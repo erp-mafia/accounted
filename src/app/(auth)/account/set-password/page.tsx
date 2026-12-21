@@ -5,8 +5,8 @@ import { useRouter, useSearchParams } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import { fetchSessionUser, signOutEverywhereAndLeave } from '@/lib/auth/session-client'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
+import { NewPasswordFields } from '@/components/auth/NewPasswordFields'
+import { newPasswordProblem } from '@/lib/auth/new-password'
 import { useToast } from '@/components/ui/use-toast'
 import { AuthFormError } from '@/components/auth/AuthFormError'
 import { StandaloneHeading, StandalonePage, StandaloneStack } from '@/components/standalone/StandalonePage'
@@ -35,6 +35,8 @@ function SetPasswordContent() {
   // as unchanged. In its place is the way out the message names.
   const [savedUnconfirmed, setSavedUnconfirmed] = useState(false)
   const tCommon = useTranslations('common')
+  const tAuth = useTranslations('auth')
+  const t = useTranslations('reset_password')
   const { toast } = useToast()
   const router = useRouter()
   const searchParams = useSearchParams()
@@ -66,23 +68,9 @@ function SetPasswordContent() {
     setIsLoading(true)
     setFormError(null)
 
-    const strong =
-      password.length >= 8 &&
-      /[a-z]/.test(password) &&
-      /[A-Z]/.test(password) &&
-      /[0-9]/.test(password) &&
-      /[^a-zA-Z0-9]/.test(password)
-
-    if (!strong) {
-      setFormError(
-        'Lösenordet måste vara minst 8 tecken och innehålla versaler, gemener, siffror och specialtecken.',
-      )
-      setIsLoading(false)
-      return
-    }
-
-    if (password !== confirmPassword) {
-      setFormError('Lösenorden matchar inte. Kontrollera att du skrev samma lösenord i båda fälten.')
+    const problem = newPasswordProblem(password, confirmPassword)
+    if (problem) {
+      setFormError(problem === 'weak' ? t('weak_description') : `${t('mismatch_title')}. ${t('mismatch_description')}`)
       setIsLoading(false)
       return
     }
@@ -96,20 +84,20 @@ function SetPasswordContent() {
 
       if (!res.ok) {
         const body = (await res.json().catch(() => ({}))) as { error?: string }
-        setFormError(getErrorMessage(body, { fallback: 'Kunde inte spara lösenord. Försök igen senare.' }))
+        setFormError(getErrorMessage(body, { fallback: t('set_password_save_failed') }))
         if (passwordSavedDespiteFailure(body)) setSavedUnconfirmed(true)
         return
       }
 
       toast({
-        title: 'Lösenord sparat',
-        description: 'Du kan nu aktivera tvåfaktorsautentisering.',
+        title: t('saved_title'),
+        description: t('set_password_saved_description'),
       })
 
       router.push(returnTo)
       router.refresh()
     } catch {
-      setFormError('Något gick fel. Försök igen senare.')
+      setFormError(t('set_password_unexpected'))
     } finally {
       setIsLoading(false)
     }
@@ -123,8 +111,8 @@ function SetPasswordContent() {
   return (
     <StandalonePage>
         <StandaloneHeading
-          title="Sätt ett lösenord"
-          sub="Du loggade in med BankID. För att aktivera tvåfaktorsautentisering eller logga in med e-post behöver du först sätta ett lösenord."
+          title={t('set_password_title')}
+          sub={t('set_password_subtitle')}
         />
         <StandaloneStack>
           {formError && <AuthFormError message={formError} />}
@@ -139,38 +127,16 @@ function SetPasswordContent() {
             </Button>
           ) : (
             <form onSubmit={handleSetPassword} className="flex flex-col gap-3">
-              <div className="space-y-2">
-                <Label htmlFor="password">Lösenord</Label>
-                <Input
-                  id="password"
-                  type="password"
-                  autoComplete="new-password"
-                  placeholder="Minst 8 tecken, Aa1!"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  required
-                  minLength={8}
-                  disabled={isLoading}
-                  className="h-11"
-                />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="confirm_password">Bekräfta lösenord</Label>
-                <Input
-                  id="confirm_password"
-                  type="password"
-                  autoComplete="new-password"
-                  placeholder="Upprepa lösenordet"
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                  required
-                  minLength={8}
-                  disabled={isLoading}
-                  className="h-11"
-                />
-              </div>
+              <NewPasswordFields
+                passwordLabel={tAuth('password_label')}
+                password={password}
+                confirmPassword={confirmPassword}
+                onPasswordChange={setPassword}
+                onConfirmPasswordChange={setConfirmPassword}
+                disabled={isLoading}
+              />
               <Button type="submit" size="lg" className="w-full" loading={isLoading}>
-                {isLoading ? 'Sparar...' : 'Spara lösenord'}
+                {isLoading ? t('submitting') : t('submit')}
               </Button>
             </form>
           )}

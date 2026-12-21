@@ -1,6 +1,7 @@
 'use client'
 
 import React, { useState } from 'react'
+import { useTranslations } from 'next-intl'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { AccountNumber } from '@/components/ui/account-number'
@@ -13,7 +14,8 @@ import {
   agingCell,
 } from '@/components/reports/report-view-shared'
 import { useReportData } from '@/lib/hooks/use-report-data'
-import { formatAmount, formatDate } from '@/lib/utils'
+import { cn, formatAmount, formatCurrency, formatDate } from '@/lib/utils'
+import { TOTAL_TD_CLASS, VTD_CLASS, VTH_CLASS } from '@/components/ui/dry-table'
 import type { ReportSourceLine, ReportSourceFetcher } from '@/lib/reports/source-lines'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { todayIsoStockholm } from '@/lib/dates/iso'
@@ -47,10 +49,11 @@ interface SupplierLedgerData {
 }
 
 export default function SupplierLedgerView({ periodId }: { periodId: string }) {
+  const t = useTranslations('reskontra')
   const [asOfDate, setAsOfDate] = useState(() => todayIsoStockholm())
   const { data, loading, error, refetch } = useReportData<SupplierLedgerData>(
     periodId ? `/api/reports/supplier-ledger?period_id=${periodId}&as_of_date=${asOfDate}` : null,
-    'Kunde inte hämta leverantörsreskontra',
+    t('ap_load_failed'),
   )
 
   if (loading) {
@@ -64,8 +67,8 @@ export default function SupplierLedgerView({ periodId }: { periodId: string }) {
   if (!data || !data.ledger) {
     return (
       <ReportEmptyState
-        title="Ingen leverantörsreskontra"
-        description="Det finns inga leverantörsfakturor att visa för den valda perioden."
+        title={t('ap_empty_title')}
+        description={t('ap_empty_description')}
       />
     )
   }
@@ -84,32 +87,32 @@ export default function SupplierLedgerView({ periodId }: { periodId: string }) {
       <div className="grid md:grid-cols-3 gap-4">
         <Card>
           <CardHeader>
-            <CardTitle className="text-sm text-muted-foreground">Totalt utestående</CardTitle>
+            <CardTitle className="text-sm text-muted-foreground">{t('total_outstanding')}</CardTitle>
           </CardHeader>
           <CardContent>
-            <p className="font-display text-2xl tabular-nums">{formatAmount(ledger.total_outstanding)} kr</p>
-            <p className="text-xs text-muted-foreground">{ledger.unpaid_count} fakturor</p>
+            <p className="font-display text-2xl tabular-nums">{formatCurrency(ledger.total_outstanding)}</p>
+            <p className="text-xs text-muted-foreground">{t('invoice_count', { count: ledger.unpaid_count })}</p>
             {ledger.unconverted_fx_count > 0 && (
               <p className="mt-1 text-xs text-muted-foreground">
-                {ledger.unconverted_fx_count} faktura i utländsk valuta utan växelkurs är inte med i totalen.
+                {t('unconverted_fx_total', { count: ledger.unconverted_fx_count })}
               </p>
             )}
           </CardContent>
         </Card>
         <Card>
           <CardHeader>
-            <CardTitle className="text-sm text-muted-foreground">Ej förfallet</CardTitle>
+            <CardTitle className="text-sm text-muted-foreground">{t('not_due')}</CardTitle>
           </CardHeader>
           <CardContent>
-            <p className="font-display text-2xl tabular-nums text-success">{formatAmount(ledger.total_current)} kr</p>
+            <p className="font-display text-2xl tabular-nums text-success">{formatCurrency(ledger.total_current)}</p>
           </CardContent>
         </Card>
         <Card>
           <CardHeader>
-            <CardTitle className="text-sm text-muted-foreground">Förfallet</CardTitle>
+            <CardTitle className="text-sm text-muted-foreground">{t('overdue')}</CardTitle>
           </CardHeader>
           <CardContent>
-            <p className="font-display text-2xl tabular-nums text-destructive">{formatAmount(ledger.total_overdue)} kr</p>
+            <p className="font-display text-2xl tabular-nums text-destructive">{formatCurrency(ledger.total_overdue)}</p>
           </CardContent>
         </Card>
       </div>
@@ -118,20 +121,20 @@ export default function SupplierLedgerView({ periodId }: { periodId: string }) {
       {ledger.entries.length > 0 && (
         <Card>
           <CardHeader>
-            <CardTitle>Ålderfördelning per leverantör</CardTitle>
+            <CardTitle>{t('ap_aging_title')}</CardTitle>
           </CardHeader>
           <CardContent>
             <div className="overflow-x-auto -mx-2 px-2"><table className="w-full text-sm tabular-nums min-w-[500px]">
-              <thead className="[&_th]:font-medium [&_th]:text-xs [&_th]:tracking-wider [&_th]:text-muted-foreground">
-                <tr className="border-b text-left">
-                  <th className="py-2 w-8"></th>
-                  <th className="py-2">Leverantör</th>
-                  <th className="py-2 text-right">Ej förfallet</th>
-                  <th className="py-2 text-right">1-30 dagar</th>
-                  <th className="py-2 text-right">31-60 dagar</th>
-                  <th className="py-2 text-right">61-90 dagar</th>
-                  <th className="py-2 text-right">90+ dagar</th>
-                  <th className="py-2 text-right font-semibold">Totalt</th>
+              <thead>
+                <tr>
+                  <th className={cn(VTH_CLASS, 'w-8')}></th>
+                  <th className={VTH_CLASS}>{t('col_supplier')}</th>
+                  <th className={cn(VTH_CLASS, 'text-right')}>{t('not_due')}</th>
+                  <th className={cn(VTH_CLASS, 'text-right')}>{t('col_1_30')}</th>
+                  <th className={cn(VTH_CLASS, 'text-right')}>{t('col_31_60')}</th>
+                  <th className={cn(VTH_CLASS, 'text-right')}>{t('col_61_90')}</th>
+                  <th className={cn(VTH_CLASS, 'text-right')}>{t('col_90_plus')}</th>
+                  <th className={cn(VTH_CLASS, 'pr-0 text-right')}>{t('col_total')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -140,15 +143,15 @@ export default function SupplierLedgerView({ periodId }: { periodId: string }) {
                 ))}
               </tbody>
               <tfoot>
-                <tr className="font-semibold border-t-2">
-                  <td className="py-2"></td>
-                  <td className="py-2">Summa</td>
-                  <td className="py-2 text-right">{formatAmount(ledger.entries.reduce((s, e) => s + e.current, 0))}</td>
-                  <td className="py-2 text-right">{formatAmount(ledger.entries.reduce((s, e) => s + e.days_1_30, 0))}</td>
-                  <td className="py-2 text-right">{formatAmount(ledger.entries.reduce((s, e) => s + e.days_31_60, 0))}</td>
-                  <td className="py-2 text-right">{formatAmount(ledger.entries.reduce((s, e) => s + e.days_61_90, 0))}</td>
-                  <td className="py-2 text-right text-destructive">{formatAmount(ledger.entries.reduce((s, e) => s + e.days_90_plus, 0))}</td>
-                  <td className="py-2 text-right">{formatAmount(ledger.total_outstanding)}</td>
+                <tr>
+                  <td className={TOTAL_TD_CLASS}></td>
+                  <td className={TOTAL_TD_CLASS}>{t('sum')}</td>
+                  <td className={cn(TOTAL_TD_CLASS, 'text-right')}>{formatAmount(ledger.entries.reduce((s, e) => s + e.current, 0))}</td>
+                  <td className={cn(TOTAL_TD_CLASS, 'text-right')}>{formatAmount(ledger.entries.reduce((s, e) => s + e.days_1_30, 0))}</td>
+                  <td className={cn(TOTAL_TD_CLASS, 'text-right')}>{formatAmount(ledger.entries.reduce((s, e) => s + e.days_31_60, 0))}</td>
+                  <td className={cn(TOTAL_TD_CLASS, 'text-right')}>{formatAmount(ledger.entries.reduce((s, e) => s + e.days_61_90, 0))}</td>
+                  <td className={cn(TOTAL_TD_CLASS, 'text-right text-destructive')}>{formatAmount(ledger.entries.reduce((s, e) => s + e.days_90_plus, 0))}</td>
+                  <td className={cn(TOTAL_TD_CLASS, 'pr-0 text-right')}>{formatAmount(ledger.total_outstanding)}</td>
                 </tr>
               </tfoot>
             </table></div>
@@ -160,33 +163,33 @@ export default function SupplierLedgerView({ periodId }: { periodId: string }) {
       {reconciliation && (
         <Card>
           <CardHeader>
-            <CardTitle>Avstämning mot <AccountNumber number="2440" /></CardTitle>
+            <CardTitle>{t('reconcile_against')} <AccountNumber number="2440" /></CardTitle>
           </CardHeader>
           <CardContent>
             <div className="space-y-2 text-sm">
               <div className="flex justify-between">
-                <span>Leverantörsreskontra (summa utestående){reconciliation.as_of_date && ` ${formatDate(reconciliation.as_of_date)}`}</span>
-                <span className="tabular-nums">{formatAmount(reconciliation.supplier_ledger_total)} kr</span>
+                <span>{t('ap_ledger_sum')}{reconciliation.as_of_date && ` ${formatDate(reconciliation.as_of_date)}`}</span>
+                <span className="tabular-nums">{formatCurrency(reconciliation.supplier_ledger_total)}</span>
               </div>
               <div className="flex justify-between">
-                <span><AccountNumber number="2440" /> saldo (huvudbok)</span>
-                <span className="tabular-nums">{formatAmount(reconciliation.account_2440_balance)} kr</span>
+                <span><AccountNumber number="2440" /> {t('balance_general_ledger')}</span>
+                <span className="tabular-nums">{formatCurrency(reconciliation.account_2440_balance)}</span>
               </div>
-              <div className="flex justify-between pt-2 border-t font-semibold">
-                <span>Differens</span>
+              <div className="flex justify-between pt-2 border-t-total font-medium text-strong">
+                <span>{t('difference')}</span>
                 <span className={`tabular-nums ${reconciliation.is_reconciled ? 'text-success' : 'text-destructive'}`}>
-                  {formatAmount(reconciliation.difference)} kr
+                  {formatCurrency(reconciliation.difference)}
                 </span>
               </div>
               <div className="pt-2 space-y-2">
                 {reconciliation.is_reconciled ? (
-                  <span className="text-sm text-muted-foreground">Avstämd</span>
+                  <span className="text-sm text-muted-foreground">{t('reconciled')}</span>
                 ) : (
-                  <Badge variant="destructive">Ej avstämd - kontrollera bokföring</Badge>
+                  <Badge variant="destructive">{t('not_reconciled')}</Badge>
                 )}
                 {reconciliation.unconverted_fx_count > 0 && (
                   <p className="text-xs text-muted-foreground">
-                    {reconciliation.unconverted_fx_count} leverantörsfaktura i utländsk valuta saknar växelkurs: differensen kan bero på saknade kursuppgifter snarare än felbokning.
+                    {t('ap_unconverted_fx_recon', { count: reconciliation.unconverted_fx_count })}
                   </p>
                 )}
               </div>
@@ -198,13 +201,13 @@ export default function SupplierLedgerView({ periodId }: { periodId: string }) {
   )
 }
 
-function makeSupplierFetcher(supplierId: string): ReportSourceFetcher {
+function makeSupplierFetcher(supplierId: string, loadFailed: string): ReportSourceFetcher {
   return async () => {
     const res = await fetch(
       `/api/reports/supplier-ledger/supplier/${encodeURIComponent(supplierId)}/invoices`
     )
     const json = await res.json()
-    if (!res.ok) throw new Error(getErrorMessage(json, { fallback: 'Kunde inte hämta leverantörsfakturor' }))
+    if (!res.ok) throw new Error(getErrorMessage(json, { fallback: loadFailed }))
     const lines: ReportSourceLine[] = json.data?.lines || []
     return { lines, next_cursor: json.data?.next_cursor ?? null }
   }
@@ -224,22 +227,24 @@ function SupplierLedgerRow({
     total_outstanding: number
   }
 }) {
+  const t = useTranslations('reskontra')
+  const loadFailed = t('ap_invoices_load_failed')
   const fetcher = React.useMemo(
-    () => makeSupplierFetcher(entry.supplier_id),
-    [entry.supplier_id]
+    () => makeSupplierFetcher(entry.supplier_id, loadFailed),
+    [entry.supplier_id, loadFailed]
   )
   const { toggle, panel } = useReportRowExpansion(fetcher, `sup-${entry.supplier_id}`)
   return (
     <>
-      <tr className="border-b last:border-0 hover:bg-secondary/35 transition-colors">
-        <td className="py-2">{toggle}</td>
-        <td className="py-2">{entry.supplier_name}</td>
-        <td className="py-2 text-right tabular-nums">{agingCell(entry.current)}</td>
-        <td className="py-2 text-right tabular-nums">{agingCell(entry.days_1_30)}</td>
-        <td className="py-2 text-right tabular-nums">{agingCell(entry.days_31_60)}</td>
-        <td className="py-2 text-right tabular-nums">{agingCell(entry.days_61_90)}</td>
-        <td className="py-2 text-right tabular-nums text-destructive">{agingCell(entry.days_90_plus)}</td>
-        <td className="py-2 text-right tabular-nums font-semibold">{formatAmount(entry.total_outstanding)}</td>
+      <tr className="hover:bg-secondary/35 transition-colors">
+        <td className={VTD_CLASS}>{toggle}</td>
+        <td className={VTD_CLASS}>{entry.supplier_name}</td>
+        <td className={cn(VTD_CLASS, 'text-right tabular-nums')}>{agingCell(entry.current)}</td>
+        <td className={cn(VTD_CLASS, 'text-right tabular-nums')}>{agingCell(entry.days_1_30)}</td>
+        <td className={cn(VTD_CLASS, 'text-right tabular-nums')}>{agingCell(entry.days_31_60)}</td>
+        <td className={cn(VTD_CLASS, 'text-right tabular-nums')}>{agingCell(entry.days_61_90)}</td>
+        <td className={cn(VTD_CLASS, 'text-right tabular-nums text-destructive')}>{agingCell(entry.days_90_plus)}</td>
+        <td className={cn(VTD_CLASS, 'pr-0 text-right tabular-nums font-medium')}>{formatAmount(entry.total_outstanding)}</td>
       </tr>
       {panel(8)}
     </>

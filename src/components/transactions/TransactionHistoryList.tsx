@@ -240,7 +240,7 @@ export default function TransactionHistoryList({
         </div>
       ) : filtered.length === 0 ? (
         <DataListEmpty
-          icon={<ArrowsRightLeftIcon className="h-6 w-6" />}
+          icon={<ArrowsRightLeftIcon className="h-5 w-5" />}
           title={t('empty_title')}
           description={filter === 'ignored' ? t('empty_ignored') : t('empty_filter')}
         />

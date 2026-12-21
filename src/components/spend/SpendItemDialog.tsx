@@ -334,7 +334,7 @@ export default function SpendItemDialog({ itemId, open, onOpenChange, onBooked }
                         href={`/api/documents/${documentId}/inline`}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="underline decoration-border underline-offset-4 hover:text-foreground"
+                        className="underline decoration-border underline-offset-[3px] hover:text-foreground"
                       >
                         {t('receipt_label', { number: i + 1 })}
                       </a>
@@ -437,7 +437,7 @@ export default function SpendItemDialog({ itemId, open, onOpenChange, onBooked }
                 {linkedByHand
                   ? t('linked_outcome', { voucher: linkedByHand.voucher_number ? formatVoucher(linkedByHand) : '' })
                   : t('booked_outcome')}{' '}
-                <Link href={`/bookkeeping/${item.journal_entry_id}`} className="underline decoration-border underline-offset-4 hover:text-foreground">
+                <Link href={`/bookkeeping/${item.journal_entry_id}`} className="underline decoration-border underline-offset-[3px] hover:text-foreground">
                   {t('open_voucher')}
                 </Link>
               </p>

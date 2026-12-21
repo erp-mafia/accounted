@@ -244,7 +244,7 @@ export default function RuleDetail({ id }: { id: string }) {
             <span className="text-muted-foreground">{t('read_lead')}</span> {read}
           </p>
 
-          <h2 className="mb-2 mt-6 text-xs font-semibold text-muted-foreground">
+          <h2 className="mb-2 mt-6 text-xs font-medium text-muted-foreground">
             {t('matches_title')}
           </h2>
           <table className="w-full border-collapse text-[13px]">
@@ -275,11 +275,11 @@ export default function RuleDetail({ id }: { id: string }) {
                     </td>
                     <td className={cn(TD_CLASS, '!pr-0 whitespace-nowrap')}>
                       {m.journal_entry_id ? (
-                        <Link href={`/bookkeeping/${m.journal_entry_id}`} className="underline underline-offset-2">
+                        <Link href={`/bookkeeping/${m.journal_entry_id}`} className="underline underline-offset-[3px]">
                           {t('open_entry')}
                         </Link>
                       ) : (
-                        <span className="text-muted-foreground">–</span>
+                        <span className="text-muted-foreground">-</span>
                       )}
                     </td>
                   </tr>
@@ -337,8 +337,8 @@ export default function RuleDetail({ id }: { id: string }) {
             />
           </Section>
           <Section title={t('sect_linked')}>
-            <Kv k={t('linked_transactions')} v={<Link href="/transactions" className="underline underline-offset-2">{t('open_transactions')}</Link>} />
-            <Kv k={t('linked_counterparty')} v={<Link href="/parties" className="underline underline-offset-2">{counterpartyTitle(rule.counterparty_name)}</Link>} />
+            <Kv k={t('linked_transactions')} v={<Link href="/transactions" className="underline underline-offset-[3px]">{t('open_transactions')}</Link>} />
+            <Kv k={t('linked_counterparty')} v={<Link href="/parties" className="underline underline-offset-[3px]">{counterpartyTitle(rule.counterparty_name)}</Link>} />
             <Kv k={t('linked_agents')} v={<span className="text-muted-foreground">{t('agents_same_rule')}</span>} />
           </Section>
         </aside>
@@ -374,7 +374,7 @@ function TrackRecordValue({ record }: { record: RuleTrackRecord }) {
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <div className="mb-5">
-      <h2 className="mb-2 text-xs font-semibold text-muted-foreground">{title}</h2>
+      <h2 className="mb-2 text-xs font-medium text-muted-foreground">{title}</h2>
       <dl className="grid grid-cols-[110px_1fr] gap-x-3 gap-y-1.5">{children}</dl>
     </div>
   )

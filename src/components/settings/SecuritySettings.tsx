@@ -316,7 +316,7 @@ export function SecuritySettings() {
                       router.push(`/mfa/enroll?returnTo=${encodeURIComponent('/settings/account')}`)
                     }
                   >
-                    <ShieldCheckIcon className="h-3.5 w-3.5" />
+                    <ShieldCheckIcon className="h-4 w-4" />
                     {t('enable_mfa')}
                   </Button>
                 )}

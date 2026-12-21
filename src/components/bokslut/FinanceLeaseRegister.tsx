@@ -13,7 +13,7 @@ import { Skeleton, LateReveal } from '@/components/ui/skeleton'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
 import { AttnLine } from '@/components/ui/attn-line'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogFailure, DialogFooter, DialogHeader, DialogTitle, useDialogFailure } from '@/components/ui/dialog'
 import { TD_CLASS, TH_CLASS, QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { useFiscalScope } from '@/components/providers/FiscalScopeProvider'
 import { SettingsSelect } from '@/components/settings/SettingsRows'
@@ -145,12 +145,9 @@ export function FinanceLeaseRegister() {
   const [form, setForm] = useState<FormState>(EMPTY_FORM)
   const [saving, setSaving] = useState(false)
 
-  const fail = useCallback(
-    (title: string, body: unknown): void => {
-      toast({ title, description: getErrorMessage(body, { locale, fallback: title }), variant: 'destructive' })
-    },
-    [locale, toast],
-  )
+  // A failure as one sentence, for a dialog or confirm to say in its footer.
+  const failText = (title: string, body: unknown): string => `${title}: ${getErrorMessage(body, { locale, fallback: title })}`
+  const [createFailure, setCreateFailure] = useDialogFailure(creating)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -212,7 +209,7 @@ export function FinanceLeaseRegister() {
       body: JSON.stringify({ fiscal_period_id: periodId }),
     })
     const body = await res.json().catch(() => ({}))
-    if (!res.ok) return fail(t('book_failed'), body)
+    if (!res.ok) return failText(t('book_failed'), body)
     const vouchers: Voucher[] = [...(body.data?.initial_entries ?? []), ...(body.data?.year_end_entry ? [body.data.year_end_entry] : [])]
     // Nothing to book leaves the year unbooked, open to a lease added later.
     toast(
@@ -232,20 +229,21 @@ export function FinanceLeaseRegister() {
     try {
       res = await fetch(`/api/bookkeeping/finance-leases/${selected.id}`, { method: 'DELETE' })
     } catch (err) {
-      // No answer came back: say so, and keep the lease selected to try again.
-      return fail(t('delete_failed'), err)
+      // No answer came back: say so in the confirm, and keep the lease selected to try again.
+      return failText(t('delete_failed'), err)
     }
     const body = await res.json().catch(() => ({}))
-    if (!res.ok) return fail(t('delete_failed'), body)
+    if (!res.ok) return failText(t('delete_failed'), body)
     toast({ title: t('deleted') })
     setSelected(null)
     await load()
   }
 
   async function create() {
+    setCreateFailure(null)
     const body = toBody(form)
     if (!body) {
-      toast({ title: t('invalid_numbers'), variant: 'destructive' })
+      setCreateFailure(t('invalid_numbers'))
       return
     }
     setSaving(true)
@@ -256,7 +254,7 @@ export function FinanceLeaseRegister() {
         body: JSON.stringify(body),
       })
       const json = await res.json().catch(() => ({}))
-      if (!res.ok) return fail(t('create_failed'), json)
+      if (!res.ok) return setCreateFailure(failText(t('create_failed'), json))
       toast({ title: t('created') })
       setCreating(false)
       setForm(EMPTY_FORM)
@@ -369,7 +367,7 @@ export function FinanceLeaseRegister() {
       {selected && (
         <section className="space-y-3">
           <div className="flex items-center justify-between gap-4">
-            <h2 className="text-sm font-medium text-muted-foreground" data-ph-mask="">
+            <h2 className="text-xs font-medium text-muted-foreground" data-ph-mask="">
               {t('schedule_heading', { name: selected.name })}
             </h2>
             <div className="flex items-center gap-4">
@@ -528,7 +526,8 @@ export function FinanceLeaseRegister() {
             ))}
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setCreating(false)} disabled={saving}>
+            {createFailure && <DialogFailure>{createFailure}</DialogFailure>}
+            <Button variant="ghost" onClick={() => setCreating(false)} disabled={saving}>
               {t('cancel')}
             </Button>
             <Button onClick={create} loading={saving} disabled={!form.name.trim() || !form.start_date}>

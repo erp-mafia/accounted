@@ -101,7 +101,7 @@ export function MergeDialog({
           <DialogDescription>{t('merge_body')}</DialogDescription>
         </DialogHeader>
         <div className="space-y-4">
-          <ul className="divide-y divide-border">
+          <ul className="divide-y-hairline">
             {[subject, ...candidates].map((c) => {
               const isSubject = c.id === subject.id
               const included = isSubject || picked.has(c.id)
@@ -146,7 +146,7 @@ export function MergeDialog({
           ) : null}
         </div>
         <DialogFooter>
-          <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={busy}>
+          <Button type="button" variant="ghost" onClick={() => onOpenChange(false)} disabled={busy}>
             {tCommon('cancel')}
           </Button>
           <Button type="button" onClick={() => void onMerge(survivor, mergedIds)} disabled={busy || mergedIds.length === 0}>

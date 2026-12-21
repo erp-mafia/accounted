@@ -23,6 +23,8 @@ import { Switch } from '@/components/ui/switch'
 import { KPI_DEFINITIONS, getDefaultPreferences } from '@/lib/reports/kpi-definitions'
 import type { KPIPreferences } from '@/types'
 import { ACCOUNT_NUMBER_RE } from '@/lib/invariants/account-number'
+import { FIELD_CLASS, FIELD_LINE_CLASS } from '@/components/ui/field-classes'
+import { cn } from '@/lib/utils'
 
 interface KPISettingsDialogProps {
   preferences: KPIPreferences
@@ -110,7 +112,7 @@ export function KPISettingsDialog({ preferences, onSave, saving }: KPISettingsDi
       <DialogTrigger asChild>
         {/* Same height as the year picker beside it (review 2026-09-07). */}
         <Button size="toolbar" variant="outline" className="gap-1.5">
-          <AdjustmentsHorizontalIcon className="h-3.5 w-3.5" />
+          <AdjustmentsHorizontalIcon className="h-4 w-4" />
           {t('customize')}
         </Button>
       </DialogTrigger>
@@ -198,7 +200,7 @@ export function KPISettingsDialog({ preferences, onSave, saving }: KPISettingsDi
                             setAccountOverride(def.id, e.target.value)
                           }
                           placeholder={def.defaultAccounts.join(', ')}
-                          className="w-full rounded-lg px-2.5 py-1.5 text-xs font-mono tabular-nums placeholder:text-muted-foreground/50 bg-control shadow-raised"
+                          className={cn(FIELD_CLASS, FIELD_LINE_CLASS, 'font-mono tabular-nums')}
                         />
                         <p className="mt-1 text-xs text-muted-foreground">
                           {t('settings_account_hint', { example: def.defaultAccounts.slice(0, 3).join(', ') })}
@@ -240,7 +242,7 @@ export function KPISettingsDialog({ preferences, onSave, saving }: KPISettingsDi
           </div>
         </div>
 
-        <div className="flex items-center justify-between pt-2 border-t mt-2">
+        <div className="flex items-center justify-between pt-2 border-t-hairline mt-2">
           <button
             type="button"
             onClick={handleReset}
@@ -251,7 +253,7 @@ export function KPISettingsDialog({ preferences, onSave, saving }: KPISettingsDi
           </button>
           <div className="flex gap-2">
             <DialogClose asChild>
-              <Button variant="outline" disabled={saving}>
+              <Button variant="ghost" disabled={saving}>
                 {tCommon('cancel')}
               </Button>
             </DialogClose>

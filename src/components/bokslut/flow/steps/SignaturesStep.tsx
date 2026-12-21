@@ -510,7 +510,7 @@ export function SignaturesStep() {
       primary={
         <Button variant={allSigned ? 'default' : 'outline'} size="toolbar" onClick={() => goTo('filing')}>
           {t('signatures.continue')}
-          <ArrowRightIcon className="h-3.5 w-3.5" aria-hidden="true" />
+          <ArrowRightIcon className="h-4 w-4" aria-hidden="true" />
         </Button>
       }
     />
@@ -598,7 +598,7 @@ export function SignaturesStep() {
                         disabled={busy !== null}
                         onClick={() => void removeSigner(slot.id)}
                       >
-                        <TrashIcon className="h-3.5 w-3.5" aria-hidden="true" />
+                        <TrashIcon className="h-4 w-4" aria-hidden="true" />
                       </Button>
                     ) : null}
                   </SignerRow>

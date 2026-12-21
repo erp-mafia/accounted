@@ -50,6 +50,7 @@ import { RoutineOffer, RoutinePanel } from './RoutinePanel'
 import { isPeriodFlow, parseRoutineQuery, parseRoutineSent } from '@/lib/agent-skills/routine'
 import { agentIdFromSegment, agentStatus, fetchConnections, readAgents, readCatalog, readOptions, readUsage, readWorklist, knowledgeHref, simulatedClient, simulatedConnection, KNOWLEDGE_FAILED_PARAM, KNOWLEDGE_FAILED_VALUE, type SkillSummary } from './data'
 import styles from './skills.module.css'
+import { Checkbox } from '@/components/ui/checkbox'
 
 // Skriv själv, loaded when an own flow is edited (it imports this file's fields, so not statically).
 const CreateItem = dynamic(() => import('./CreateItem').then((m) => m.CreateItem))
@@ -410,7 +411,7 @@ export function Field({ label, note, copy, children }: {
 /** "Redigera" on an own item: opens Skriv själv filled in with what was saved. */
 export function EditOwnButton({ disabled, onClick }: { disabled: boolean; onClick: () => void }) {
   const t = useTranslations('skills_registry')
-  return <Button variant="outline" className="gap-2" disabled={disabled} onClick={onClick}><PencilIcon className="h-3.5 w-3.5" aria-hidden />{t('edit')}</Button>
+  return <Button variant="outline" className="gap-2" disabled={disabled} onClick={onClick}><PencilIcon className="h-4 w-4" aria-hidden />{t('edit')}</Button>
 }
 
 /** A panel sub-view: back to the agent, a title, its content. `backLabel` names the way out where "Klar" would read as saved. */
@@ -603,7 +604,7 @@ export function ShareBox({ status, canWrite, onShare, publishedUrl, reviewNote, 
       <Dialog open={open} onOpenChange={(next) => state !== 'sending' && setOpen(next)}>
         <DialogContent size="confirm">
           <DialogHeader>
-            <DialogTitle className="text-lg">{t('share_title')}</DialogTitle>
+            <DialogTitle>{t('share_title')}</DialogTitle>
             <DialogDescription className="text-[13px] leading-relaxed">{t('share_body')}</DialogDescription>
           </DialogHeader>
           <form id="share-form" className={styles.shareForm} onSubmit={(e) => { e.preventDefault(); if (handleOk && confirmed) void send({ author_handle: handle }) }}>
@@ -621,14 +622,14 @@ export function ShareBox({ status, canWrite, onShare, publishedUrl, reviewNote, 
               <small id="share-handle-hint" className={styles.shareRule} data-invalid={handle && !handleOk ? '' : undefined}>{t(reserved ? 'share_handle_reserved' : 'share_handle_hint')}</small>
             </label>
             <label className={styles.shareCheck} htmlFor="share-confirm">
-              <input id="share-confirm" type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />
+              <Checkbox id="share-confirm" checked={confirmed} onCheckedChange={(value) => setConfirmed(value === true)} />
               {t('share_confirm')}
             </label>
             <small className={styles.muted}>{t('share_license')}</small>
             {failed && <p role="alert" className={styles.shareHint}>{failed}</p>}
           </form>
           <DialogFooter className="gap-2 sm:gap-2">
-            <Button variant="outline" onClick={() => setOpen(false)}>{t('cancel')}</Button>
+            <Button variant="ghost" onClick={() => setOpen(false)}>{t('cancel')}</Button>
             <Button type="submit" form="share-form" disabled={!canWrite || !confirmed || !handleOk} loading={state === 'sending'}>{t('share_submit')}</Button>
           </DialogFooter>
         </DialogContent>

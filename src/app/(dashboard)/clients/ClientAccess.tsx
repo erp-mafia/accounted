@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation'
 import { useLocale, useTranslations } from 'next-intl'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogFailure, DialogFooter, DialogHeader, DialogTitle, useDialogFailure } from '@/components/ui/dialog'
 import { useToast } from '@/components/ui/use-toast'
 import type { ClientAccessState } from '@/lib/byra-billing/access-state'
 import type { ClientsAccessView } from '@/lib/byra-billing/view'
@@ -150,6 +150,7 @@ function AccessChoice({
   const byraPossible = access.price !== null
   const [payer, setPayer] = useState<Payer>(requested || !byraPossible ? 'company' : 'byra')
   const [pending, setPending] = useState(false)
+  const [failure, setFailure] = useDialogFailure()
 
   const price = access.price
   const testEnd = access.licence.kind === 'test' ? access.licence.endsAt : null
@@ -157,6 +158,7 @@ function AccessChoice({
     interval === 'year' ? t('per_year', { amount: kronor(ore) }) : t('per_month', { amount: kronor(ore) })
 
   async function submit() {
+    setFailure(null)
     if (pending) return
     setPending(true)
     try {
@@ -167,7 +169,7 @@ function AccessChoice({
       })
       const body = (await res.json().catch(() => ({}))) as { data?: { kind?: string; url?: string }; error?: unknown }
       if (!res.ok || !body.data) {
-        toast({ title: t('access_failed'), description: getErrorMessage(body, { locale, statusCode: res.status }), variant: 'destructive' })
+        setFailure(`${t('access_failed')}: ${getErrorMessage(body, { locale, statusCode: res.status })}`)
         setPending(false)
         return
       }
@@ -182,7 +184,7 @@ function AccessChoice({
       onDone()
       router.refresh()
     } catch (error) {
-      toast({ title: t('access_failed'), description: getErrorMessage(error, { locale }), variant: 'destructive' })
+      setFailure(`${t('access_failed')}: ${getErrorMessage(error, { locale })}`)
     }
     setPending(false)
   }
@@ -256,7 +258,8 @@ function AccessChoice({
         <p className="pt-1 text-xs text-muted-foreground">{t('access_terms')}</p>
       </div>
       <DialogFooter>
-        <Button variant="outline" disabled={pending} onClick={onDone}>
+        {failure && <DialogFailure>{failure}</DialogFailure>}
+        <Button variant="ghost" disabled={pending} onClick={onDone}>
           {t('cancel')}
         </Button>
         <Button

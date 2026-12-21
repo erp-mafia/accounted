@@ -511,7 +511,7 @@ export function SupportLink({
   }
 
   const fmt = (iso: string) =>
-    new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).format(new Date(iso))
+    new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(iso))
 
   // A ticket's name is the day it was opened: PostHog's ticket list carries no
   // subject, and the last message alone does not tell two tickets apart.
@@ -609,7 +609,7 @@ export function SupportLink({
     list.length > 0 && (
       <section>
         <p className={SECTION_LABEL_CLASS}>{label}</p>
-        <ul className="overflow-hidden divide-y divide-border">{list.map(ticketRow)}</ul>
+        <ul className="overflow-hidden divide-y-hairline">{list.map(ticketRow)}</ul>
       </section>
     )
 
@@ -641,7 +641,7 @@ export function SupportLink({
       <button
         type="button"
         className={cn(
-          'inline-flex items-center gap-1 text-primary hover:text-primary/80 underline-offset-4 hover:underline transition-colors text-sm cursor-pointer',
+          'inline-flex items-center gap-1 text-primary hover:text-primary/80 underline-offset-[3px] hover:underline transition-colors text-sm cursor-pointer',
           className
         )}
       >

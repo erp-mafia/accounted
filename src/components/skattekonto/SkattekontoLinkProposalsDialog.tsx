@@ -188,7 +188,7 @@ export function SkattekontoLinkProposalsDialog({
     <Dialog open={open} onOpenChange={(next) => !linking && onOpenChange(next)}>
       <DialogContent size="form">
         <DialogHeader>
-          <DialogTitle data-ph-mask="" className="text-lg">
+          <DialogTitle data-ph-mask="">
             {summary && !empty ? t('title', { count: summary.row_count }) : t('empty_title')}
           </DialogTitle>
           {summary && !empty && (
@@ -216,7 +216,7 @@ export function SkattekontoLinkProposalsDialog({
           </LateReveal>
         ) : !empty ? (
           <div className="space-y-3 text-[13px]">
-            <ul className="divide-y divide-border">
+            <ul className="divide-y-hairline">
               {summary.pairs.slice(0, SHOWN_VOUCHERS).map((p) => (
                 <li
                   key={`${p.journal_entry_id}:${p.external_ids[0]}`}

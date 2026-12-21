@@ -1,5 +1,6 @@
 'use client'
 
+import { useTranslations } from 'next-intl'
 import { ArrowDownIcon } from '@/components/icons'
 import { formatCurrency, formatDate } from '@/lib/utils'
 
@@ -12,6 +13,7 @@ interface MatchTransactionInvoicePreviewProps {
  * AttachDocumentPreview's layout so reviewers learn one matching idiom.
  */
 export function MatchTransactionInvoicePreview({ data }: MatchTransactionInvoicePreviewProps) {
+  const t = useTranslations('transactions')
   const txDescription = (data.transaction_description as string) || '-'
   const txAmount = data.transaction_amount as number | undefined
   const txCurrency = (data.transaction_currency as string) || 'SEK'
@@ -67,8 +69,7 @@ export function MatchTransactionInvoicePreview({ data }: MatchTransactionInvoice
 
       {showDateDriftHint && (
         <p className="text-xs text-muted-foreground">
-          Transaktionsdatum och fakturadatum skiljer sig med mer än en månad: kontrollera att
-          matchningen avser rätt affärshändelse.
+          {t('match_preview_date_drift')}
         </p>
       )}
     </div>

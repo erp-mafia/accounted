@@ -347,7 +347,7 @@ export default function ByraTasksView({ data }: { data: ByraTasksPageData }) {
                       aria-label={t('edit_named', { title: rule.title, client: rule.companyName })}
                       onClick={() => openDialog(rule)}
                     >
-                      <PencilIcon className="h-3.5 w-3.5" aria-hidden="true" />
+                      <PencilIcon className="h-4 w-4" aria-hidden="true" />
                     </Button>
                     <Button
                       size="icon"
@@ -355,7 +355,7 @@ export default function ByraTasksView({ data }: { data: ByraTasksPageData }) {
                       aria-label={t('remove_named', { title: rule.title, client: rule.companyName })}
                       onClick={() => remove(rule)}
                     >
-                      <TrashIcon className="h-3.5 w-3.5" aria-hidden="true" />
+                      <TrashIcon className="h-4 w-4" aria-hidden="true" />
                     </Button>
                   </span>
                 </li>

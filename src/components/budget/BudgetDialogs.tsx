@@ -71,7 +71,7 @@ export function NewBudgetDialog({
         </div>
         {error && <p className="text-sm text-destructive">{error}</p>}
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={busy}>
+          <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={busy}>
             {t('cancel')}
           </Button>
           <Button onClick={submit} disabled={name.trim() === ''} loading={busy}>
@@ -170,7 +170,7 @@ export function SpreadDialog({
         </div>
         {error && <p className="text-sm text-destructive">{error}</p>}
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={busy}>
+          <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={busy}>
             {t('cancel')}
           </Button>
           <Button onClick={submit} disabled={!valid} loading={busy}>
@@ -261,7 +261,7 @@ export function CopyActualsDialog({
         </div>
         {error && <p className="text-sm text-destructive">{error}</p>}
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={busy}>
+          <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={busy}>
             {t('cancel')}
           </Button>
           <Button onClick={submit} disabled={!valid} loading={busy}>

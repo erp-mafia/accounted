@@ -49,10 +49,10 @@ export function TransactionPartsSection({ transactionId, onMatch, processing }: 
 
   return (
     <div className="border-b-hairline px-6 py-3">
-      <p className="mb-1.5 text-xs font-semibold text-muted-foreground">
+      <p className="mb-1.5 text-xs font-medium text-muted-foreground">
         {t('heading', { count: parts.length })}
       </p>
-      <ul className="divide-y divide-border text-xs">
+      <ul className="divide-y-hairline text-xs">
         {parts.map((part) => {
           const orgNumber = part.counterparty_org_number ? formatOrgNumberDisplay(part.counterparty_org_number) : null
           const suggested = part.suggested_invoice

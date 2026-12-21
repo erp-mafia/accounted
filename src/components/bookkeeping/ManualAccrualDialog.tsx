@@ -183,7 +183,8 @@ export function ManualAccrualDialog({
       toast({ title: t('manual_created') })
       onCreated()
     } catch (error) {
-      toast({ title: t('manual_failed'), description: getErrorMessage(error, { locale, context: 'journal_entry' }), variant: 'destructive' })
+      // Not swallowed: the confirm stays open and says it in its footer.
+      return `${t('manual_failed')}: ${getErrorMessage(error, { locale, context: 'journal_entry' })}`
     }
   }
 
@@ -280,7 +281,7 @@ export function ManualAccrualDialog({
           {showMaterialityHint && (
             <p>
               {t(accrualHintKey(company?.entity_type ?? null), {
-                amount: new Intl.NumberFormat(locale === 'en' ? 'en-US' : 'sv-SE').format(thresholdSek ?? 0),
+                amount: formatCurrency(thresholdSek ?? 0),
               })}
             </p>
           )}

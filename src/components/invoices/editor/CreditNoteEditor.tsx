@@ -76,6 +76,7 @@ import type { InvoiceWithRelations } from '@/components/invoices/types'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { invoiceRowStatus } from '@/lib/invoices/status-display'
 import { postalPlaceLine } from '@/lib/invoices/postal-address'
+import { VTD_CLASS, VTH_CLASS } from '@/components/ui/dry-table'
 
 type CreditIntent = { kind: 'send'; channel: EditorChannel } | { kind: 'create' }
 
@@ -823,24 +824,24 @@ export function CreditNoteEditor({ invoiceId }: { invoiceId: string }) {
             <EditorSection label={t('rows_title')}>
               <table className="w-full border-collapse text-[13px]">
                 <thead>
-                  <tr className="border-b-hairline text-xs text-muted-foreground">
-                    <th className="px-2 pb-2 text-left font-normal">{t('th_description')}</th>
-                    <th className="px-2 pb-2 text-right font-normal">{t('th_quantity')}</th>
-                    <th className="px-2 pb-2 text-right font-normal">{t('th_unit_price')}</th>
-                    <th className="px-2 pb-2 text-right font-normal">{t('th_amount')}</th>
+                  <tr>
+                    <th className={VTH_CLASS}>{t('th_description')}</th>
+                    <th className={cn(VTH_CLASS, 'text-right')}>{t('th_quantity')}</th>
+                    <th className={cn(VTH_CLASS, 'text-right')}>{t('th_unit_price')}</th>
+                    <th className={cn(VTH_CLASS, 'pr-0 text-right')}>{t('th_amount')}</th>
                   </tr>
                 </thead>
                 <tbody>
                   {creditRows.map((item) =>
                     item.line_type === 'text' ? (
-                      <tr key={item.id} className="border-b-hairline">
-                        <td colSpan={4} className="px-2 py-2 italic text-muted-foreground">
+                      <tr key={item.id}>
+                        <td colSpan={4} className={cn(VTD_CLASS, 'italic text-muted-foreground')}>
                           {item.description}
                         </td>
                       </tr>
                     ) : (
-                      <tr key={item.id} className="border-b-hairline align-top">
-                        <td className="px-2 py-2">
+                      <tr key={item.id} className="align-top">
+                        <td className={VTD_CLASS}>
                           <span className="block">{item.description}</span>
                           {hasLineDiscount(item.discount_percent) && (
                             <Badge variant="secondary" className="mt-1 tabular-nums">
@@ -848,7 +849,7 @@ export function CreditNoteEditor({ invoiceId }: { invoiceId: string }) {
                             </Badge>
                           )}
                         </td>
-                        <td className="whitespace-nowrap px-2 py-2 text-right tabular-nums">
+                        <td className={cn(VTD_CLASS, 'whitespace-nowrap text-right tabular-nums')}>
                           {partialAllowed || unfinished ? (
                             <>
                               <span className="inline-flex items-baseline justify-end gap-1">
@@ -876,10 +877,10 @@ export function CreditNoteEditor({ invoiceId }: { invoiceId: string }) {
                             </>
                           )}
                         </td>
-                        <td className="whitespace-nowrap px-2 py-2 text-right tabular-nums">
+                        <td className={cn(VTD_CLASS, 'whitespace-nowrap text-right tabular-nums')}>
                           {formatRowAmount(item.unit_price, currency)}
                         </td>
-                        <td className="whitespace-nowrap px-2 py-2 text-right tabular-nums">
+                        <td className={cn(VTD_CLASS, 'whitespace-nowrap pr-0 text-right tabular-nums')}>
                           {formatRowAmount(item.line_total, currency)}
                         </td>
                       </tr>

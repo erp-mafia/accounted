@@ -2,10 +2,9 @@
 
 import { useMemo, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogFailure, DialogFooter, DialogHeader, DialogTitle, useDialogFailure } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
-import { useToast } from '@/components/ui/use-toast'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { cn, formatCurrency } from '@/lib/utils'
 import { approvePaymentOrders, orderInvoiceLabel, payeeLabel, PaymentsClientError, type PaymentOrder } from './payments-client'
@@ -36,9 +35,9 @@ function confirmKey(order: Pick<PaymentOrder, 'id' | 'supplier_invoice_id'>): st
 export function ApprovePaymentOrdersDialog({ orders, onOpenChange, onApproved, onRequestSignature }: ApprovePaymentOrdersDialogProps) {
   const t = useTranslations('bank_payments')
   const locale = useLocale() as ErrorLocale
-  const { toast } = useToast()
   const [confirmed, setConfirmed] = useState<Set<string>>(new Set())
   const [busy, setBusy] = useState(false)
+  const [failure, setFailure] = useDialogFailure()
   const [then, setThen] = useState<'close' | 'request'>('close')
   const [documentKey, setDocumentKey] = useState<string | null>(null)
   const payments = useMemo(() => orders.map(paymentFromOrder), [orders])
@@ -75,6 +74,7 @@ export function ApprovePaymentOrdersDialog({ orders, onOpenChange, onApproved, o
   }
 
   async function approve(next: 'close' | 'request' = 'close') {
+    setFailure(null)
     setThen(next)
     setBusy(true)
     try {
@@ -90,7 +90,7 @@ export function ApprovePaymentOrdersDialog({ orders, onOpenChange, onApproved, o
       if (next === 'request') onRequestSignature?.(orders.filter((o) => approved.includes(o.id)).map((o) => ({ ...o, status: 'approved' as const })))
     } catch (error) {
       const body = error instanceof PaymentsClientError ? error.body : null
-      toast({ title: t('approve_failed_title'), description: getErrorMessage(body, { locale }), variant: 'destructive' })
+      setFailure(`${t('approve_failed_title')}: ${getErrorMessage(body, { locale })}`)
     } finally {
       setBusy(false)
     }
@@ -151,7 +151,8 @@ export function ApprovePaymentOrdersDialog({ orders, onOpenChange, onApproved, o
         <InvoiceDocumentSheet payment={payments.find((p) => p.key === documentKey) ?? null} onClose={() => setDocumentKey(null)} />
         {/* Three buttons can outgrow one line (a longer count, English): let the footer wrap instead of clipping the first button. */}
         <DialogFooter className="sm:flex-wrap sm:gap-y-2">
-          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={busy}>
+          {failure && <DialogFailure>{failure}</DialogFailure>}
+          <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={busy}>
             {t('cancel')}
           </Button>
           {onRequestSignature && (

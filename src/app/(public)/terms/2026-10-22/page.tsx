@@ -7,7 +7,7 @@ export function generateMetadata(): Metadata {
   return { title: 'Användarvillkor, tidigare version - Accounted' }
 }
 
-const link = 'text-primary underline underline-offset-4'
+const link = 'text-primary underline underline-offset-[3px]'
 
 /**
  * The terms that applied before terms v2: the wording of 2026-10-22

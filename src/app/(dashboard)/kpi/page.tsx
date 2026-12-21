@@ -208,7 +208,7 @@ export default function KpiPage() {
                 disabled={!report || isLoadingReport}
                 title={t('print_hint')}
               >
-                <PrinterIcon className="h-3.5 w-3.5" />
+                <PrinterIcon className="h-4 w-4" />
                 {t('print')}
               </Button>
               {preferences ? (
@@ -228,7 +228,7 @@ export default function KpiPage() {
                   disabled
                   aria-describedby={prefsError ? prefsStatusId : undefined}
                 >
-                  <AdjustmentsHorizontalIcon className="h-3.5 w-3.5" />
+                  <AdjustmentsHorizontalIcon className="h-4 w-4" />
                   {t('customize')}
                 </Button>
               )}

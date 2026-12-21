@@ -125,10 +125,10 @@ export function RoutinePanel({ run, name, item, kind, company, onBack, initial, 
         </div>
         <p role="status" className={`${styles.muted} empty:hidden`}>
           {status && <>{t(`routine_sent_${status}`)} {status === 'blocked'
-            ? <a className="underline underline-offset-4" href={COWORK_WEB} target="_blank" rel="noreferrer">{t('routine_open_claude')}</a>
+            ? <a className="underline underline-offset-[3px]" href={COWORK_WEB} target="_blank" rel="noreferrer">{t('routine_open_claude')}</a>
             : t('routine_after')}</>}
         </p>
-        <small className={styles.muted}>{t('routine_note')} · <a className="underline underline-offset-4" href={CLAUDE_DOWNLOAD} target="_blank" rel="noreferrer">{t('routine_download')}</a></small>
+        <small className={styles.muted}>{t('routine_note')} · <a className="underline underline-offset-[3px]" href={CLAUDE_DOWNLOAD} target="_blank" rel="noreferrer">{t('routine_download')}</a></small>
       </div>
     </SubView>
   )
@@ -203,7 +203,7 @@ export function RoutineRow({ value, onChange, target, onTarget }: {
       </span>
       {value && (
         <small className={styles.routineInlineNote}>
-          {t('routine_create_hint')}{target === 'desktop' && <> · <a className="underline underline-offset-4" href={CLAUDE_DOWNLOAD} target="_blank" rel="noreferrer">{t('routine_download')}</a></>}
+          {t('routine_create_hint')}{target === 'desktop' && <> · <a className="underline underline-offset-[3px]" href={CLAUDE_DOWNLOAD} target="_blank" rel="noreferrer">{t('routine_download')}</a></>}
         </small>
       )}
     </div>

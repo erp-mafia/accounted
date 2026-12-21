@@ -19,7 +19,7 @@ import { supplierInvoicePaymentState } from '@/lib/supplier-invoices/payment-sta
 import { VoucherPeekLink } from '@/components/bookkeeping/VoucherPeekLink'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import type { PurchaseKind, PurchasePage, PurchaseRow } from '@/lib/bookkeeping/purchase-list'
-import { cn, formatCurrency, formatDate } from '@/lib/utils'
+import { cn, formatCurrency, formatDate, formatRowAmount } from '@/lib/utils'
 
 type Filter = 'all' | PurchaseKind
 
@@ -144,7 +144,7 @@ export function PurchaseList() {
   const yearEmpty = page !== null && page.counts.all === 0 && !needle && filter === 'all'
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-8">
       <PageHeader title={t('title')} help={<HelpPopover>{t('help')}</HelpPopover>} />
 
       {/* The toolbar hides while there is nothing to filter (convention 17). */}
@@ -198,7 +198,7 @@ export function PurchaseList() {
                     {t('no_hits')}{' '}
                     <button
                       type="button"
-                      className="text-foreground underline underline-offset-4"
+                      className="text-foreground underline underline-offset-[3px]"
                       onClick={() => {
                         setQuery('')
                         setNeedle('')
@@ -246,7 +246,7 @@ export function PurchaseList() {
                       {row.missingUnderlag ? <span className="text-muted-foreground">{t('underlag_missing')}</span> : null}
                     </td>
                     <td className={cn(TD_CLASS, 'whitespace-nowrap text-right tabular-nums text-strong')} data-ph-mask="">
-                      {formatCurrency(row.amount)}
+                      {formatRowAmount(row.amount)}
                     </td>
                   </tr>
                 ))

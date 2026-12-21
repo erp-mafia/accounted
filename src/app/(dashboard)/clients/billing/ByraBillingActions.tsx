@@ -61,8 +61,7 @@ export function StopPayingButton({ companyId, clientName }: { companyId: string;
     })
     const body = res ? ((await res.json().catch(() => ({}))) as { data?: unknown; error?: unknown }) : {}
     if (!res?.ok || !body.data) {
-      toast({ title: t('billing_stop_failed'), description: getErrorMessage(body, { locale, statusCode: res?.status }), variant: 'destructive' })
-      throw new Error('stop failed')
+      return [t('billing_stop_failed'), getErrorMessage(body, { locale, statusCode: res?.status })].filter(Boolean).join(': ')
     }
     toast({ title: t('billing_stopped', { client: clientName }) })
     router.refresh()

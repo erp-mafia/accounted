@@ -1376,7 +1376,7 @@ export default function SupplierInvoiceDetailPage() {
               type="button"
               onClick={() => setIsDueDateDialogOpen(true)}
               aria-label={t('due_date_dialog_title')}
-              className="ml-1.5 text-muted-foreground underline-offset-2 hover:underline"
+              className="ml-1.5 text-muted-foreground underline-offset-[3px] hover:underline"
             >
               {t('due_date_edit')}
             </button>
@@ -1398,7 +1398,7 @@ export default function SupplierInvoiceDetailPage() {
               <button
                 type="button"
                 onClick={() => setIsOcrDialogOpen(true)}
-                className={cn('text-foreground underline-offset-2 hover:underline', invoice.payment_reference && 'ml-1.5 text-muted-foreground')}
+                className={cn('text-foreground underline-offset-[3px] hover:underline', invoice.payment_reference && 'ml-1.5 text-muted-foreground')}
               >
                 {invoice.payment_reference ? t('ocr_edit') : t('ocr_add')}
               </button>
@@ -1476,7 +1476,7 @@ export default function SupplierInvoiceDetailPage() {
                       <td className={TD_CLASS}>
                         <InlineAccountCell item={item} editable={lineAccountEditable} entityType={(company?.entity_type ?? 'aktiebolag') as EntityType} accounts={accounts} label={t('line_account_edit')} onCommit={changeLineAccount} />
                       </td>
-                      <td className={cn(TD_CLASS, 'text-right tabular-nums')}>{Math.round(item.vat_rate * 100)}%</td>
+                      <td className={cn(TD_CLASS, 'text-right tabular-nums')}>{Math.round(item.vat_rate * 100)} %</td>
                       <td className={cn(TD_CLASS, 'text-right tabular-nums')}>
                         {formatRowAmount(item.line_total, invoice.currency)}
                       </td>
@@ -1490,7 +1490,7 @@ export default function SupplierInvoiceDetailPage() {
             </div>
 
             {/* Narrow screens: one flat row per line, no numeric columns to cram. */}
-            <div className="divide-y divide-border text-sm md:hidden">
+            <div className="divide-y-hairline text-sm md:hidden">
               {items.map((item) => (
                 <div key={item.id} className="flex items-start justify-between gap-4 py-3">
                   <div className="min-w-0">
@@ -1542,7 +1542,7 @@ export default function SupplierInvoiceDetailPage() {
                   <button
                     type="button"
                     onClick={() => setIsNoteDialogOpen(true)}
-                    className="text-xs text-muted-foreground underline-offset-2 hover:underline"
+                    className="text-xs text-muted-foreground underline-offset-[3px] hover:underline"
                   >
                     {t('notes_edit')}
                   </button>
@@ -1555,7 +1555,7 @@ export default function SupplierInvoiceDetailPage() {
                 <button
                   type="button"
                   onClick={() => setIsNoteDialogOpen(true)}
-                  className="py-2 text-sm text-foreground underline-offset-2 hover:underline"
+                  className="py-2 text-sm text-foreground underline-offset-[3px] hover:underline"
                 >
                   {t('notes_add')}
                 </button>
@@ -1575,7 +1575,7 @@ export default function SupplierInvoiceDetailPage() {
             )}
             {lifecycle?.batch && (
               <DefRow label={t('payment_file_label')}>
-                <Link href="/supplier-invoices/payment-files" className="hover:underline underline-offset-4">
+                <Link href="/supplier-invoices/payment-files" className="hover:underline underline-offset-[3px]">
                   {t('payment_file_created', { date: formatDate(lifecycle.batch.created_at) })}
                 </Link>
               </DefRow>
@@ -1586,7 +1586,7 @@ export default function SupplierInvoiceDetailPage() {
                 approved and signed. */}
             {lifecycle?.payment_order && (
               <DefRow label={t('bank_payment_label')}>
-                <Link href="/payments" className="hover:underline underline-offset-4">
+                <Link href="/payments" className="hover:underline underline-offset-[3px]">
                   {t('bank_payment_created', {
                     date: formatDate(lifecycle.payment_order.created_at),
                     payDate: formatDate(lifecycle.payment_order.requested_execution_date),
@@ -1665,7 +1665,7 @@ export default function SupplierInvoiceDetailPage() {
             </DefRow>
             {payments.length > 0 && (
               <DefRow label={t('payment_history_title')} className="items-baseline">
-                <ul className="divide-y divide-border">
+                <ul className="divide-y-hairline">
                   {payments.map((p) => (
                     <li key={p.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 py-2 first:pt-0 last:pb-0">
                       <span className="tabular-nums text-muted-foreground">{formatDate(p.payment_date)}</span>

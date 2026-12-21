@@ -2,6 +2,7 @@
 
 import React, { useMemo, useState } from 'react'
 import Link from 'next/link'
+import { useTranslations } from 'next-intl'
 import { ChevronDownIcon, ChevronRightIcon } from '@/components/icons'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
@@ -14,7 +15,8 @@ import {
   agingCell,
 } from '@/components/reports/report-view-shared'
 import { useReportData } from '@/lib/hooks/use-report-data'
-import { formatAmount, formatDate } from '@/lib/utils'
+import { cn, formatAmount, formatCurrency, formatDate } from '@/lib/utils'
+import { TOTAL_TD_CLASS, VTD_CLASS, VTH_CLASS } from '@/components/ui/dry-table'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { PINNED_JURISDICTION, resolveAccountRole } from '@/lib/bookkeeping/account-roles'
 import { todayIsoStockholm } from '@/lib/dates/iso'
@@ -103,12 +105,13 @@ function ARCustomerInvoiceRows({
     currency: string
   }[]
 }) {
+  const t = useTranslations('reskontra')
   // ARCustomerInvoiceRows is mounted lazily: only when a customer is
   // expanded. A failed fetch is silent: the rows still render, without the
   // verifikat link.
   const { data, loading } = useReportData<{ lines?: ARCustomerInvoiceLine[] }>(
     `/api/reports/ar-ledger/customer/${encodeURIComponent(customerId)}/invoices`,
-    'Kunde inte hämta verifikat',
+    t('vouchers_load_failed'),
   )
   const enriched = useMemo(() => {
     const map: Record<string, { journal_entry_id: string; voucher_series: string; voucher_number: number } | undefined> = {}
@@ -132,11 +135,11 @@ function ARCustomerInvoiceRows({
           ? `/bookkeeping/${entry.journal_entry_id}`
           : `/invoices/${inv.invoice_id}`
         return (
-          <tr key={inv.invoice_id} className="bg-muted/30 border-b last:border-0">
-            <td></td>
-            <td className="py-1 text-xs date-figures" colSpan={2}>
-              <Link href={targetHref} className="font-mono hover:underline underline-offset-4">
-                {inv.invoice_number || '(utkast)'}
+          <tr key={inv.invoice_id} className="bg-muted/30">
+            <td className={VTD_CLASS} />
+            <td className={cn(VTD_CLASS, 'text-xs date-figures')} colSpan={2}>
+              <Link href={targetHref} className="font-mono hover:underline underline-offset-[3px]">
+                {inv.invoice_number || t('draft')}
               </Link>
               {entry && (
                 <span className="ml-2 text-muted-foreground font-mono">
@@ -144,16 +147,16 @@ function ARCustomerInvoiceRows({
                 </span>
               )}
               <span className="text-muted-foreground ml-2 tabular-nums">{formatDate(inv.invoice_date)}</span>
-              <span className="text-muted-foreground ml-2 tabular-nums">förfaller {formatDate(inv.due_date)}</span>
+              <span className="text-muted-foreground ml-2 tabular-nums">{t('due_on', { date: formatDate(inv.due_date) })}</span>
             </td>
-            <td className="py-1 text-right text-xs text-muted-foreground" colSpan={2}>
-              {inv.days_overdue > 0 ? `${inv.days_overdue} dagar förfallen` : 'Ej förfallen'}
+            <td className={cn(VTD_CLASS, 'text-right text-xs text-muted-foreground')} colSpan={2}>
+              {inv.days_overdue > 0 ? t('days_overdue', { days: inv.days_overdue }) : t('invoice_not_due')}
             </td>
-            <td className="py-1 text-right text-xs text-muted-foreground">
-              {inv.paid_amount > 0 ? `Betalt: ${formatAmount(inv.paid_amount)} ${inv.currency}` : ''}
+            <td className={cn(VTD_CLASS, 'text-right text-xs text-muted-foreground')}>
+              {inv.paid_amount > 0 ? t('paid', { amount: formatAmount(inv.paid_amount), currency: inv.currency }) : ''}
             </td>
-            <td></td>
-            <td className="py-1 text-right text-xs font-medium tabular-nums">
+            <td className={VTD_CLASS} />
+            <td className={cn(VTD_CLASS, 'pr-0 text-right text-xs font-medium tabular-nums')}>
               {formatAmount(inv.outstanding)} {inv.currency}
             </td>
           </tr>
@@ -161,8 +164,8 @@ function ARCustomerInvoiceRows({
       })}
       {loading && (
         <tr className="bg-muted/30">
-          <td></td>
-          <td colSpan={7} className="py-1 text-xs text-muted-foreground">Letar verifikat…</td>
+          <td className={VTD_CLASS} />
+          <td colSpan={7} className={cn(VTD_CLASS, 'text-xs text-muted-foreground')}>{t('finding_vouchers')}</td>
         </tr>
       )}
     </>
@@ -170,11 +173,12 @@ function ARCustomerInvoiceRows({
 }
 
 export default function ARLedgerView({ periodId }: { periodId: string }) {
+  const t = useTranslations('reskontra')
   const [expandedCustomers, setExpandedCustomers] = useState<Set<string>>(new Set())
   const [asOfDate, setAsOfDate] = useState(() => todayIsoStockholm())
   const { data, loading, error, refetch } = useReportData<ARLedgerData>(
     periodId ? `/api/reports/ar-ledger?period_id=${periodId}&as_of_date=${asOfDate}` : null,
-    'Kunde inte hämta kundreskontra',
+    t('ar_load_failed'),
   )
 
   const toggleCustomer = (customerId: string) => {
@@ -200,8 +204,8 @@ export default function ARLedgerView({ periodId }: { periodId: string }) {
   if (!data || !data.ledger) {
     return (
       <ReportEmptyState
-        title="Ingen kundreskontra"
-        description="Det finns inga kundfakturor att visa för den valda perioden."
+        title={t('ar_empty_title')}
+        description={t('ar_empty_description')}
       />
     )
   }
@@ -220,37 +224,37 @@ export default function ARLedgerView({ periodId }: { periodId: string }) {
       <div className="grid md:grid-cols-3 gap-4">
         <Card>
           <CardHeader>
-            <CardTitle className="text-sm text-muted-foreground">Totalt utestående</CardTitle>
+            <CardTitle className="text-sm text-muted-foreground">{t('total_outstanding')}</CardTitle>
           </CardHeader>
           <CardContent>
-            <p className="font-display text-2xl tabular-nums">{formatAmount(ledger.total_outstanding)} kr</p>
-            <p className="text-xs text-muted-foreground">{ledger.unpaid_count} fakturor</p>
+            <p className="font-display text-2xl tabular-nums">{formatCurrency(ledger.total_outstanding)}</p>
+            <p className="text-xs text-muted-foreground">{t('invoice_count', { count: ledger.unpaid_count })}</p>
             {ledger.unconverted_fx_count > 0 && (
               <p className="mt-1 text-xs text-muted-foreground">
-                {ledger.unconverted_fx_count} faktura i utländsk valuta utan växelkurs är inte med i totalen.
+                {t('unconverted_fx_total', { count: ledger.unconverted_fx_count })}
               </p>
             )}
             {ledger.register_coverage?.has_pre_register_invoices && ledger.register_coverage.covers_from && (
               <p className="mt-1 text-xs text-muted-foreground">
-                Fakturor före {formatDate(ledger.register_coverage.covers_from)} kan ligga som bokförda verifikat och ingår inte i reskontran.
+                {t('ar_pre_register', { date: formatDate(ledger.register_coverage.covers_from) })}
               </p>
             )}
           </CardContent>
         </Card>
         <Card>
           <CardHeader>
-            <CardTitle className="text-sm text-muted-foreground">Ej förfallet</CardTitle>
+            <CardTitle className="text-sm text-muted-foreground">{t('not_due')}</CardTitle>
           </CardHeader>
           <CardContent>
-            <p className="font-display text-2xl tabular-nums text-success">{formatAmount(ledger.total_current)} kr</p>
+            <p className="font-display text-2xl tabular-nums text-success">{formatCurrency(ledger.total_current)}</p>
           </CardContent>
         </Card>
         <Card>
           <CardHeader>
-            <CardTitle className="text-sm text-muted-foreground">Förfallet</CardTitle>
+            <CardTitle className="text-sm text-muted-foreground">{t('overdue')}</CardTitle>
           </CardHeader>
           <CardContent>
-            <p className="font-display text-2xl tabular-nums text-destructive">{formatAmount(ledger.total_overdue)} kr</p>
+            <p className="font-display text-2xl tabular-nums text-destructive">{formatCurrency(ledger.total_overdue)}</p>
           </CardContent>
         </Card>
       </div>
@@ -259,20 +263,20 @@ export default function ARLedgerView({ periodId }: { periodId: string }) {
       {ledger.entries.length > 0 && (
         <Card>
           <CardHeader>
-            <CardTitle>Ålderfördelning per kund</CardTitle>
+            <CardTitle>{t('ar_aging_title')}</CardTitle>
           </CardHeader>
           <CardContent>
             <div className="overflow-x-auto -mx-2 px-2"><table className="w-full text-sm tabular-nums min-w-[500px]">
-              <thead className="[&_th]:font-medium [&_th]:text-xs [&_th]:tracking-wider [&_th]:text-muted-foreground">
-                <tr className="border-b text-left">
-                  <th className="py-2 w-8"></th>
-                  <th className="py-2">Kund</th>
-                  <th className="py-2 text-right">Ej förfallet</th>
-                  <th className="py-2 text-right">1-30 dagar</th>
-                  <th className="py-2 text-right">31-60 dagar</th>
-                  <th className="py-2 text-right">61-90 dagar</th>
-                  <th className="py-2 text-right">90+ dagar</th>
-                  <th className="py-2 text-right font-semibold">Totalt</th>
+              <thead>
+                <tr>
+                  <th className={cn(VTH_CLASS, 'w-8')}></th>
+                  <th className={VTH_CLASS}>{t('col_customer')}</th>
+                  <th className={cn(VTH_CLASS, 'text-right')}>{t('not_due')}</th>
+                  <th className={cn(VTH_CLASS, 'text-right')}>{t('col_1_30')}</th>
+                  <th className={cn(VTH_CLASS, 'text-right')}>{t('col_31_60')}</th>
+                  <th className={cn(VTH_CLASS, 'text-right')}>{t('col_61_90')}</th>
+                  <th className={cn(VTH_CLASS, 'text-right')}>{t('col_90_plus')}</th>
+                  <th className={cn(VTH_CLASS, 'pr-0 text-right')}>{t('col_total')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -281,23 +285,23 @@ export default function ARLedgerView({ periodId }: { periodId: string }) {
                   return (
                     <React.Fragment key={entry.customer_id}>
                       <tr
-                        className="border-b cursor-pointer hover:bg-secondary/35"
+                        className="cursor-pointer hover:bg-secondary/35"
                         onClick={() => toggleCustomer(entry.customer_id)}
                       >
-                        <td className="py-2">
+                        <td className={VTD_CLASS}>
                           {isExpanded ? (
                             <ChevronDownIcon className="h-4 w-4" />
                           ) : (
                             <ChevronRightIcon className="h-4 w-4" />
                           )}
                         </td>
-                        <td className="py-2">{entry.customer_name}</td>
-                        <td className="py-2 text-right">{agingCell(entry.current)}</td>
-                        <td className="py-2 text-right">{agingCell(entry.days_1_30)}</td>
-                        <td className="py-2 text-right">{agingCell(entry.days_31_60)}</td>
-                        <td className="py-2 text-right">{agingCell(entry.days_61_90)}</td>
-                        <td className="py-2 text-right text-destructive">{agingCell(entry.days_90_plus)}</td>
-                        <td className="py-2 text-right font-semibold">{formatAmount(entry.total_outstanding)}</td>
+                        <td className={VTD_CLASS}>{entry.customer_name}</td>
+                        <td className={cn(VTD_CLASS, 'text-right')}>{agingCell(entry.current)}</td>
+                        <td className={cn(VTD_CLASS, 'text-right')}>{agingCell(entry.days_1_30)}</td>
+                        <td className={cn(VTD_CLASS, 'text-right')}>{agingCell(entry.days_31_60)}</td>
+                        <td className={cn(VTD_CLASS, 'text-right')}>{agingCell(entry.days_61_90)}</td>
+                        <td className={cn(VTD_CLASS, 'text-right text-destructive')}>{agingCell(entry.days_90_plus)}</td>
+                        <td className={cn(VTD_CLASS, 'pr-0 text-right font-medium')}>{formatAmount(entry.total_outstanding)}</td>
                       </tr>
                       {isExpanded && (
                         <ARCustomerInvoiceRows
@@ -310,15 +314,15 @@ export default function ARLedgerView({ periodId }: { periodId: string }) {
                 })}
               </tbody>
               <tfoot>
-                <tr className="font-semibold border-t-2">
-                  <td className="py-2"></td>
-                  <td className="py-2">Summa</td>
-                  <td className="py-2 text-right">{formatAmount(ledger.entries.reduce((s, e) => s + e.current, 0))}</td>
-                  <td className="py-2 text-right">{formatAmount(ledger.entries.reduce((s, e) => s + e.days_1_30, 0))}</td>
-                  <td className="py-2 text-right">{formatAmount(ledger.entries.reduce((s, e) => s + e.days_31_60, 0))}</td>
-                  <td className="py-2 text-right">{formatAmount(ledger.entries.reduce((s, e) => s + e.days_61_90, 0))}</td>
-                  <td className="py-2 text-right text-destructive">{formatAmount(ledger.entries.reduce((s, e) => s + e.days_90_plus, 0))}</td>
-                  <td className="py-2 text-right">{formatAmount(ledger.total_outstanding)}</td>
+                <tr>
+                  <td className={TOTAL_TD_CLASS}></td>
+                  <td className={TOTAL_TD_CLASS}>{t('sum')}</td>
+                  <td className={cn(TOTAL_TD_CLASS, 'text-right')}>{formatAmount(ledger.entries.reduce((s, e) => s + e.current, 0))}</td>
+                  <td className={cn(TOTAL_TD_CLASS, 'text-right')}>{formatAmount(ledger.entries.reduce((s, e) => s + e.days_1_30, 0))}</td>
+                  <td className={cn(TOTAL_TD_CLASS, 'text-right')}>{formatAmount(ledger.entries.reduce((s, e) => s + e.days_31_60, 0))}</td>
+                  <td className={cn(TOTAL_TD_CLASS, 'text-right')}>{formatAmount(ledger.entries.reduce((s, e) => s + e.days_61_90, 0))}</td>
+                  <td className={cn(TOTAL_TD_CLASS, 'text-right text-destructive')}>{formatAmount(ledger.entries.reduce((s, e) => s + e.days_90_plus, 0))}</td>
+                  <td className={cn(TOTAL_TD_CLASS, 'pr-0 text-right')}>{formatAmount(ledger.total_outstanding)}</td>
                 </tr>
               </tfoot>
             </table></div>
@@ -330,33 +334,33 @@ export default function ARLedgerView({ periodId }: { periodId: string }) {
       {reconciliation && (
         <Card>
           <CardHeader>
-            <CardTitle>Avstämning mot <AccountNumber number={RECEIVABLES_ACCOUNT} /></CardTitle>
+            <CardTitle>{t('reconcile_against')} <AccountNumber number={RECEIVABLES_ACCOUNT} /></CardTitle>
           </CardHeader>
           <CardContent>
             <div className="space-y-2 text-sm">
               <div className="flex justify-between">
-                <span>Kundreskontra (summa utestående){reconciliation.as_of_date && ` ${formatDate(reconciliation.as_of_date)}`}</span>
-                <span className="tabular-nums">{formatAmount(reconciliation.ar_ledger_total)} kr</span>
+                <span>{t('ar_ledger_sum')}{reconciliation.as_of_date && ` ${formatDate(reconciliation.as_of_date)}`}</span>
+                <span className="tabular-nums">{formatCurrency(reconciliation.ar_ledger_total)}</span>
               </div>
               <div className="flex justify-between">
-                <span>Kundfordringar (<AccountNumber number={RECEIVABLES_ACCOUNT} /> + <AccountNumber number={ROT_RUT_RECEIVABLE_ACCOUNT} />) saldo</span>
-                <span className="tabular-nums">{formatAmount(reconciliation.account_1510_balance)} kr</span>
+                <span>{t('ar_receivables')} (<AccountNumber number={RECEIVABLES_ACCOUNT} /> + <AccountNumber number={ROT_RUT_RECEIVABLE_ACCOUNT} />) {t('balance')}</span>
+                <span className="tabular-nums">{formatCurrency(reconciliation.account_1510_balance)}</span>
               </div>
-              <div className="flex justify-between pt-2 border-t font-semibold">
-                <span>Differens</span>
+              <div className="flex justify-between pt-2 border-t-total font-medium text-strong">
+                <span>{t('difference')}</span>
                 <span className={`tabular-nums ${reconciliation.is_reconciled ? 'text-success' : 'text-destructive'}`}>
-                  {formatAmount(reconciliation.difference)} kr
+                  {formatCurrency(reconciliation.difference)}
                 </span>
               </div>
               <div className="pt-2 space-y-2">
                 {reconciliation.is_reconciled ? (
-                  <span className="text-sm text-muted-foreground">Avstämd</span>
+                  <span className="text-sm text-muted-foreground">{t('reconciled')}</span>
                 ) : (
-                  <Badge variant="destructive">Ej avstämd - kontrollera bokföring</Badge>
+                  <Badge variant="destructive">{t('not_reconciled')}</Badge>
                 )}
                 {reconciliation.unconverted_fx_count > 0 && (
                   <p className="text-xs text-muted-foreground">
-                    {reconciliation.unconverted_fx_count} kundfaktura i utländsk valuta saknar växelkurs: differensen kan bero på saknade kursuppgifter snarare än felbokning.
+                    {t('ar_unconverted_fx_recon', { count: reconciliation.unconverted_fx_count })}
                   </p>
                 )}
                 {/* Only when pre-register AR debits exist IN the reconciled
@@ -367,7 +371,13 @@ export default function ARLedgerView({ periodId }: { periodId: string }) {
                   reconciliation.pre_register_ar_in_period &&
                   ledger.register_coverage?.covers_from && (
                     <p className="text-xs text-muted-foreground">
-                      Perioden innehåller verifikat med kundfordringar före {formatDate(ledger.register_coverage.covers_from)} som inte ligger i fakturaregistret (t.ex. efter en migrering): differensen kan bero på det. Kontrollera huvudboken på <AccountNumber number={RECEIVABLES_ACCOUNT} /> och <AccountNumber number={ROT_RUT_RECEIVABLE_ACCOUNT} /> innan du letar felbokning.
+                      {t.rich('ar_pre_register_recon', {
+                        date: formatDate(ledger.register_coverage.covers_from),
+                        acc1: RECEIVABLES_ACCOUNT,
+                        acc2: ROT_RUT_RECEIVABLE_ACCOUNT,
+                        a1: () => <AccountNumber number={RECEIVABLES_ACCOUNT} />,
+                        a2: () => <AccountNumber number={ROT_RUT_RECEIVABLE_ACCOUNT} />,
+                      })}
                     </p>
                   )}
               </div>

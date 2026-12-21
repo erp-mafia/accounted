@@ -640,7 +640,7 @@ function InkorgPageInner({
             style={{ top: dropRect.top, left: dropRect.left, width: dropRect.width, height: dropRect.height }}
           >
             <div className="flex flex-col items-center gap-2 text-center">
-              <ArrowUpTrayIcon className="h-8 w-8 text-primary" />
+              <ArrowUpTrayIcon className="h-5 w-5 text-primary" />
               <p className="text-sm font-medium text-foreground">{t('page_drop_surface_prompt')}</p>
               <p className="text-xs text-muted-foreground">{t('page_drop_surface_hint')}</p>
             </div>

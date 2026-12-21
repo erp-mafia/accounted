@@ -511,10 +511,10 @@ describe('messages', () => {
 
 describe('formatOriginalSize', () => {
   it('formats bytes, kilobytes and megabytes for the locale', () => {
-    expect(formatOriginalSize(512, 'sv')).toBe('512 B')
-    expect(formatOriginalSize(4300, 'sv')).toBe('4,2 kB')
-    expect(formatOriginalSize(4300, 'en')).toBe('4.2 kB')
-    expect(formatOriginalSize(1.5 * 1024 * 1024, 'sv')).toBe('1,5 MB')
+    expect(formatOriginalSize(512, 'sv')).toBe('512\u00a0B')
+    expect(formatOriginalSize(4300, 'sv')).toBe('4,2\u00a0kB')
+    expect(formatOriginalSize(4300, 'en')).toBe('4.2\u00a0kB')
+    expect(formatOriginalSize(1.5 * 1024 * 1024, 'sv')).toBe('1,5\u00a0MB')
   })
 
   it('is null for an unknown size', () => {

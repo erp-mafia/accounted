@@ -1,4 +1,5 @@
 import Link from 'next/link'
+import { useTranslations } from 'next-intl'
 import { LockClosedIcon } from '@/components/icons'
 import { cn } from '@/lib/utils'
 import { isSelfHosted } from '@/lib/env/public-flags'
@@ -17,13 +18,14 @@ import { isSelfHosted } from '@/lib/env/public-flags'
 export function UpgradeNote({
   children,
   className,
-  linkLabel = 'Uppgradera',
+  linkLabel,
 }: {
   children?: React.ReactNode
   className?: string
-  /** The link's text in the page's language; the Swedish default predates translated callers. */
+  /** The link's text; common.upgrade unless the caller words it. */
   linkLabel?: string
 }) {
+  const t = useTranslations('common')
   const frame = (content: React.ReactNode) => (
     <div
       className={cn(
@@ -38,16 +40,15 @@ export function UpgradeNote({
   if (isSelfHosted()) {
     return frame(
       <>
-        Den här funktionen kräver en connector-nyckel från Accounted (GNUBOK_CONNECTOR_KEY) eller
-        instansens egna API-uppgifter för tjänsten.
+        {t('upgrade_note_self_hosted')}
       </>,
     )
   }
   return frame(
     <>
-      {children ?? 'Den här funktionen kräver ett abonnemang.'}{' '}
-      <Link href="/settings/billing" className="underline underline-offset-2 text-foreground">
-        {linkLabel}
+      {children ?? t('upgrade_note_default')}{' '}
+      <Link href="/settings/billing" className="underline underline-offset-[3px] text-foreground">
+        {linkLabel ?? t('upgrade')}
       </Link>
     </>,
   )

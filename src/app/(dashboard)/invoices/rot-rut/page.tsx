@@ -325,53 +325,49 @@ export default function RotRutOverviewPage() {
     const bookingDate = request.decided_at
       ? todayIsoStockholm(new Date(request.decided_at))
       : todayIsoStockholm()
-    const confirmed = await confirm({
-      title: t('reclaim_confirm_title'),
-      description: t('reclaim_confirm_description', {
-        amount: formatCurrency(state.refused),
-        count: request.items.length,
-        name: request.name,
-        date: formatDate(bookingDate),
-      }),
-      confirmLabel: t('reclaim_confirm_action'),
-      variant: 'warning',
-    })
-    if (!confirmed) return
-    setBusyId(request.id)
-    try {
-      const response = await fetch(`/api/rot-rut/payout-requests/${request.id}/reclaim`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ booking_date: bookingDate }),
-      })
-      if (!response.ok) {
-        toast({
-          title: t('reclaim_failed_title'),
-          description: await getResponseErrorMessage(response, 'invoice', locale),
-          variant: 'destructive',
-        })
-        return
-      }
-      const body = (await response.json()) as {
-        data: { reclaimed_total: number; invoices: Array<{ invoice_id: string }> }
-      }
-      toast({
-        title: t('reclaim_done_title'),
-        description: t('reclaim_done_description', {
-          amount: formatCurrency(body.data.reclaimed_total),
-          count: body.data.invoices.length,
+    // The action runs inside the confirm: a refusal stays there, said in its footer.
+    await confirm(
+      {
+        title: t('reclaim_confirm_title'),
+        description: t('reclaim_confirm_description', {
+          amount: formatCurrency(state.refused),
+          count: request.items.length,
+          name: request.name,
+          date: formatDate(bookingDate),
         }),
-      })
-      await load()
-    } catch (error) {
-      toast({
-        title: t('reclaim_failed_title'),
-        description: getErrorMessage(error, { context: 'invoice', locale }),
-        variant: 'destructive',
-      })
-    } finally {
-      setBusyId(null)
-    }
+        confirmLabel: t('reclaim_confirm_action'),
+        variant: 'warning',
+      },
+      async () => {
+        setBusyId(request.id)
+        try {
+          const response = await fetch(`/api/rot-rut/payout-requests/${request.id}/reclaim`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ booking_date: bookingDate }),
+          })
+          if (!response.ok) {
+            return `${t('reclaim_failed_title')}: ${await getResponseErrorMessage(response, 'invoice', locale)}`
+          }
+          const body = (await response.json()) as {
+            data: { reclaimed_total: number; invoices: Array<{ invoice_id: string }> }
+          }
+          toast({
+            title: t('reclaim_done_title'),
+            description: t('reclaim_done_description', {
+              amount: formatCurrency(body.data.reclaimed_total),
+              count: body.data.invoices.length,
+            }),
+          })
+          await load()
+        } catch (error) {
+          // Not swallowed: the confirm stays open and says it in its footer.
+          return `${t('reclaim_failed_title')}: ${getErrorMessage(error, { context: 'invoice', locale })}`
+        } finally {
+          setBusyId(null)
+        }
+      },
+    )
   }
 
   async function importBeslut(file: File) {
@@ -684,7 +680,7 @@ export default function RotRutOverviewPage() {
                             buttons (touch keeps them visible). */}
                         {request.file_document_id && (
                           <Button type="button" variant="ghost" className={HOVER_REVEAL_CLASS} disabled={isBusy} onClick={() => void downloadArchivedFile(request)}>
-                            <ArrowDownTrayIcon className="h-3.5 w-3.5" />
+                            <ArrowDownTrayIcon className="h-4 w-4" />
                             {t('download')}
                           </Button>
                         )}

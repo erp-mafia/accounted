@@ -140,6 +140,7 @@ function tabQuery(tab: StatusTab): string {
 export default function OrdersPage() {
   const t = useTranslations('webshop_orders')
   const tCommon = useTranslations('common')
+  const tNav = useTranslations('nav')
   const errorLocale = useLocale() as ErrorLocale
   const { canWrite } = useCanWrite()
   const { toast } = useToast()
@@ -416,7 +417,7 @@ export default function OrdersPage() {
 
   return (
     <div className="space-y-8">
-      <PageHeader title={t('title')} />
+      <PageHeader title={tNav('webshop_orders')} />
 
       {/* Toolbar: the status views live behind one filter chip, like the
           invoice lists; the store scope sits far right and only when there
@@ -792,7 +793,7 @@ function OrderRow({
         }
       >
         {order.customer_company || order.customer_name || (
-          <span className="text-muted-foreground">{'–'}</span>
+          <span className="text-muted-foreground">{'-'}</span>
         )}
       </td>
       {/* ISO code in the cell, the country name in the native tooltip. For
@@ -939,7 +940,7 @@ function OrderStatus({
       return order.manually_booked_journal_entry_id ? (
         <Link
           href={`/bookkeeping/${order.manually_booked_journal_entry_id}`}
-          className="text-xs text-muted-foreground underline decoration-foreground/25 underline-offset-4 hover:text-foreground"
+          className="text-xs text-muted-foreground underline decoration-foreground/25 underline-offset-[3px] hover:text-foreground"
         >
           {t('status_marked_booked')}
         </Link>
@@ -967,7 +968,7 @@ function OrderStatus({
       return (
         <Link
           href={`/invoices/${order.invoice_id}`}
-          className="text-xs text-muted-foreground underline decoration-foreground/25 underline-offset-4 hover:text-foreground"
+          className="text-xs text-muted-foreground underline decoration-foreground/25 underline-offset-[3px] hover:text-foreground"
         >
           {t('status_invoiced')}
         </Link>

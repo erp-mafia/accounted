@@ -10,7 +10,7 @@ import type { BankIdResult } from '@/components/auth/BankIdAuth'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useToast } from '@/components/ui/use-toast'
-import { formatDateLong } from '@/lib/utils'
+import { useFormat } from '@/lib/hooks/use-format'
 import {
   SettingsRow,
   SettingsRowEnd,
@@ -25,6 +25,7 @@ interface BankIdIdentity {
 
 export function BankIdSettings() {
   const t = useTranslations('settings_bankid')
+  const { formatDateLong } = useFormat()
   const [identity, setIdentity] = useState<BankIdIdentity | null>(null)
   const [isLoading, setIsLoading] = useState(true)
   const [isLinking, setIsLinking] = useState(false)

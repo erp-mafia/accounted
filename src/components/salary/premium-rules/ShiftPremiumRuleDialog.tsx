@@ -459,7 +459,7 @@ export function ShiftPremiumRuleDialog({
         <DialogFooter>
           <Button
             type="button"
-            variant="outline"
+            variant="ghost"
             disabled={saving}
             onClick={() => {
               setAttempted(false)

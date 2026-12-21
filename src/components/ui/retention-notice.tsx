@@ -33,7 +33,7 @@ export function RetentionNotice({ variant, className }: RetentionNoticeProps) {
               {t('company_body_prefix', { appName: appName.toLowerCase() })}
               <Link
                 href="/settings/backup"
-                className="underline underline-offset-2 hover:text-foreground"
+                className="underline underline-offset-[3px] hover:text-foreground"
               >
                 {t('company_body_link')}
               </Link>
@@ -48,7 +48,7 @@ export function RetentionNotice({ variant, className }: RetentionNoticeProps) {
               {t('account_body_prefix')}
               <Link
                 href="/settings/backup"
-                className="underline underline-offset-2 hover:text-foreground"
+                className="underline underline-offset-[3px] hover:text-foreground"
               >
                 {t('account_body_link')}
               </Link>

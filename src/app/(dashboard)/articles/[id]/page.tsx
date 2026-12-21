@@ -181,38 +181,38 @@ export default function ArticleDetailPage({
 
   async function handleDelete() {
     if (!article) return
-    const ok = await confirmAction({
-      title: t('delete_confirm_title', { name: article.name }),
-      description: t('delete_confirm_description'),
-      confirmLabel: t('delete_confirm_label'),
-      variant: 'destructive',
-    })
-    if (!ok) return
-
-    setIsDeleting(true)
-    try {
-      const response = await fetch(`/api/articles/${id}`, {
-        method: 'DELETE',
-      })
-
-      await throwOnStructuredError(response)
-
-      toast({
-        title: t('deleted_title'),
-        description: article.name,
-      })
-      void invalidateReferenceData('ref:articles')
-      router.push('/articles')
-    } catch (err) {
-      const body = (err as { body?: unknown }).body
-      toast({
-        title: t('delete_failed_title'),
-        description: getErrorMessage(body ?? err, { context: 'article', locale: errorLocale }),
+    // The action runs inside the confirm: a refusal stays there, said in its footer.
+    await confirmAction(
+      {
+        title: t('delete_confirm_title', { name: article.name }),
+        description: t('delete_confirm_description'),
+        confirmLabel: t('delete_confirm_label'),
         variant: 'destructive',
-      })
-    } finally {
-      setIsDeleting(false)
-    }
+      },
+      async () => {
+        setIsDeleting(true)
+        try {
+          const response = await fetch(`/api/articles/${id}`, {
+            method: 'DELETE',
+          })
+
+          await throwOnStructuredError(response)
+
+          toast({
+            title: t('deleted_title'),
+            description: article.name,
+          })
+          void invalidateReferenceData('ref:articles')
+          router.push('/articles')
+        } catch (err) {
+          const body = (err as { body?: unknown }).body
+          // Not swallowed: the confirm stays open and says it in its footer.
+          return `${t('delete_failed_title')}: ${getErrorMessage(body ?? err, { context: 'article', locale: errorLocale })}`
+        } finally {
+          setIsDeleting(false)
+        }
+      },
+    )
   }
 
   if (isLoading) {

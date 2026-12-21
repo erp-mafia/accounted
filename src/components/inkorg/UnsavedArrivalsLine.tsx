@@ -11,7 +11,7 @@ import { formatDateTime } from '@/lib/utils'
 
 const UNSAVED_URL = '/api/inkorg/unsaved-arrivals'
 
-const QUIET_CONTROL_CLASS = 'text-muted-foreground underline underline-offset-2 hover:text-foreground'
+const QUIET_CONTROL_CLASS = 'text-muted-foreground underline underline-offset-[3px] hover:text-foreground'
 
 /**
  * The line at the top of both inbox pages (the Inkorg and the Underlag

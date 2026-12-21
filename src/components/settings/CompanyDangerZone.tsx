@@ -11,9 +11,11 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFailure,
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  useDialogFailure,
 } from '@/components/ui/dialog'
 import { RetentionNotice } from '@/components/ui/retention-notice'
 import {
@@ -65,6 +67,7 @@ export function CompanyDangerZone({ deleteDoor, onDeleteDoorChange }: CompanyDan
   const [showResetDialog, setShowResetDialog] = useState(false)
   const [confirmText, setConfirmText] = useState('')
   const [isDeleting, setIsDeleting] = useState(false)
+  const [failure, setFailure] = useDialogFailure(deleteDoor !== null)
 
   if (!company || role !== 'owner') return null
 
@@ -74,6 +77,7 @@ export function CompanyDangerZone({ deleteDoor, onDeleteDoorChange }: CompanyDan
   }
 
   async function handleDelete() {
+    setFailure(null)
     if (!company || !deleteDoor) return
     if (confirmText.trim() !== company.name.trim()) return
 
@@ -96,11 +100,7 @@ export function CompanyDangerZone({ deleteDoor, onDeleteDoorChange }: CompanyDan
       router.push(afterCompanyDeleteHref(deleteDoor, body?.data?.nextCompanyId))
       router.refresh()
     } catch (err) {
-      toast({
-        title: t('danger_delete_failed_title'),
-        description: err instanceof Error ? getUserErrorMessage(err) : t('danger_try_again'),
-        variant: 'destructive',
-      })
+      setFailure(`${t('danger_delete_failed_title')}: ${err instanceof Error ? getUserErrorMessage(err) : t('danger_try_again')}`)
       setIsDeleting(false)
     }
   }
@@ -119,7 +119,7 @@ export function CompanyDangerZone({ deleteDoor, onDeleteDoorChange }: CompanyDan
             <button
               type="button"
               onClick={() => setShowResetDialog(true)}
-              className="text-sm font-medium text-destructive underline underline-offset-2 transition-colors duration-150 hover:text-destructive/80"
+              className="text-sm font-medium text-destructive underline underline-offset-[3px] transition-colors duration-150 hover:text-destructive/80"
             >
               {t('reset_row_action')}
             </button>
@@ -138,7 +138,7 @@ export function CompanyDangerZone({ deleteDoor, onDeleteDoorChange }: CompanyDan
             <button
               type="button"
               onClick={() => onDeleteDoorChange('danger_zone')}
-              className="text-sm font-medium text-destructive underline underline-offset-2 transition-colors duration-150 hover:text-destructive/80"
+              className="text-sm font-medium text-destructive underline underline-offset-[3px] transition-colors duration-150 hover:text-destructive/80"
             >
               {t('danger_delete_row_action')}
             </button>
@@ -199,7 +199,8 @@ export function CompanyDangerZone({ deleteDoor, onDeleteDoorChange }: CompanyDan
             />
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={closeDeleteDialog} disabled={isDeleting}>
+            {failure && <DialogFailure>{failure}</DialogFailure>}
+            <Button variant="ghost" onClick={closeDeleteDialog} disabled={isDeleting}>
               {t('danger_cancel')}
             </Button>
             <Button

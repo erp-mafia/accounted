@@ -57,8 +57,8 @@ export function StartNote({ route, outcome, client, target, prompt, onWeb, banne
     </span>
   ) : outcome === 'no_app' ? (
     <span className={styles.startNoteActions}>
-      <a className="underline underline-offset-4" href={CLAUDE_DOWNLOAD} target="_blank" rel="noreferrer">{t('no_app_download')}</a>
-      <button type="button" className="underline underline-offset-4" onClick={onWeb}>{t('no_app_web')}</button>
+      <a className="underline underline-offset-[3px]" href={CLAUDE_DOWNLOAD} target="_blank" rel="noreferrer">{t('no_app_download')}</a>
+      <button type="button" className="underline underline-offset-[3px]" onClick={onWeb}>{t('no_app_web')}</button>
     </span>
   ) : null
 

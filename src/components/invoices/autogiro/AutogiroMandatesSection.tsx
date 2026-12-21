@@ -11,9 +11,11 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFailure,
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  useDialogFailure,
 } from '@/components/ui/dialog'
 import { DestructiveConfirmDialog } from '@/components/ui/destructive-confirm-dialog'
 import { HOVER_REVEAL_CLASS, QUIET_LINK_CLASS, TD_CLASS, TH_CLASS } from '@/components/ui/dry-table'
@@ -174,8 +176,10 @@ function LinkCustomerDialog({
   const { customers, isLoading } = useCustomers({ keepId: mandate.customer_id })
   const [customerId, setCustomerId] = useState(mandate.customer_id ?? '')
   const [saving, setSaving] = useState(false)
+  const [failure, setFailure] = useDialogFailure()
 
   async function save() {
+    setFailure(null)
     setSaving(true)
     const result = await requestAutogiro<{ mandate: AutogiroMandateRow }>(
       `/api/invoices/autogiro/mandates/${mandate.id}`,
@@ -184,7 +188,7 @@ function LinkCustomerDialog({
     )
     setSaving(false)
     if (!result.ok) {
-      toast({ title: t('mandate_link_failed'), description: result.message, variant: 'destructive' })
+      setFailure([t('mandate_link_failed'), result.message].filter(Boolean).join(': '))
       return
     }
     toast({ title: customerId ? t('mandate_linked') : t('mandate_unlinked') })
@@ -211,7 +215,8 @@ function LinkCustomerDialog({
           />
         </div>
         <DialogFooter className="gap-2 sm:gap-0">
-          <Button type="button" variant="outline" disabled={saving} onClick={onClose}>
+          {failure && <DialogFailure>{failure}</DialogFailure>}
+          <Button type="button" variant="ghost" disabled={saving} onClick={onClose}>
             {tCommon('cancel')}
           </Button>
           <Button

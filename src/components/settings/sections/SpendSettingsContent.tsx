@@ -28,6 +28,7 @@ import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { useAccounts } from '@/lib/reference-data/hooks'
 import { formatDate } from '@/lib/utils'
 import { ConnectDialogSlot, useConnectDialog, type ConnectStep } from '@/components/connect/use-connect-dialog'
+import { SettingsSaveBar } from '@/components/settings/SettingsFormWrapper'
 
 /** A code from the return route's ?spend_error=, never free text from the URL. */
 const RETURN_ERROR_CODE = /^[A-Z][A-Z0-9_]{2,63}$/
@@ -157,19 +158,18 @@ export function SpendSettingsContent() {
         confirmLabel: t('disconnect_confirm'),
       },
       async () => {
-        // The action owns its error feedback: a request that never answers, or answers unreadably, says so too.
+        // A failure stays in the confirm, said in its footer: a request that never answers, or answers unreadably, too.
         let res: Response
         let json: { error?: unknown }
         try {
           res = await fetch(`/api/spend/connections/${connection.id}/disconnect`, { method: 'POST' })
           json = await res.json()
-        } catch (err) {
-          toast({ title: t('disconnect_failed'), variant: 'destructive' })
-          throw err
+        } catch {
+          // Not swallowed: the confirm stays open and says it in its footer.
+          return t('disconnect_failed')
         }
         if (!res.ok || json.error) {
-          toast({ title: t('disconnect_failed'), description: getErrorMessage(json, { statusCode: res.status, locale: errorLocale }), variant: 'destructive' })
-          throw new Error('disconnect failed')
+          return `${t('disconnect_failed')}: ${getErrorMessage(json, { statusCode: res.status, locale: errorLocale })}`
         }
         void load()
       },
@@ -445,16 +445,18 @@ function ConnectionSettings({
         </SettingsRow>
       </SettingsGroup>
 
-      {dirty ? (
-        <div className="sticky bottom-0 flex items-center gap-4 border-t border-border bg-background px-1 pb-3 pt-4">
-          <Button loading={saving} disabled={!canWrite} onClick={() => void save()}>
-            {t('save')}
-          </Button>
-          <Button variant="ghost" disabled={saving} onClick={() => setDraft(connection.resolved_settings)}>
+      <SettingsSaveBar
+        visible={dirty}
+        saving={saving}
+        saved={false}
+        canWrite={canWrite}
+        onSave={() => void save()}
+        secondary={
+          <Button variant="ghost" disabled={saving} tabIndex={dirty ? 0 : -1} onClick={() => setDraft(connection.resolved_settings)}>
             {t('discard')}
           </Button>
-        </div>
-      ) : null}
+        }
+      />
     </>
   )
 }

@@ -128,7 +128,7 @@ export function PayInBankDialog({ target, onClose }: { target: PayInBankTarget |
         {details?.settled && <p className="text-[13px] text-muted-foreground">{t('pay_nothing_left')}</p>}
 
         {details && !details.settled && (
-          <dl className="divide-y divide-border border-y border-border">
+          <dl className="divide-y-hairline border-y-hairline">
             {details.held ? (
               <div className="py-3">
                 <dt className="sr-only">{t('pay_account')}</dt>

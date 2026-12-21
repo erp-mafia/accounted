@@ -2,7 +2,6 @@
 
 import { useMemo, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
-import { SpinnerIcon } from '@/components/icons'
 import { Switch } from '@/components/ui/switch'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
@@ -16,6 +15,7 @@ import { buildVoucherSeriesOptions } from '@/lib/bookkeeping/voucher-series-reso
 import { isHeldByBank } from '@/lib/cash-accounts/held-by-bank'
 import { primaryIneligibleReason } from '@/lib/cash-accounts/primary'
 import type { CashAccount, CompanySettings } from '@/types'
+import { SettingsListSkeleton } from '@/components/settings/SettingsLoadingSkeleton'
 
 // Sentinel for "no override" in the <select>: an empty option value renders
 // as the placeholder in some browsers, so use an explicit token instead.
@@ -171,12 +171,7 @@ export function VoucherSeriesPerCashAccountForm({ settings }: Props) {
       const res = await fetch(`/api/cash-accounts/${account.id}/primary`, { method: 'POST' })
       const json = await res.json().catch(() => null)
       if (!res.ok) {
-        toast({
-          title: t('per_account_save_failed'),
-          description: getErrorMessage(json, { context: 'settings', statusCode: res.status, locale: errorLocale }),
-          variant: 'destructive',
-        })
-        return
+        return `${t('per_account_save_failed')}: ${getErrorMessage(json, { context: 'settings', statusCode: res.status, locale: errorLocale })}`
       }
       await refresh()
       toast({
@@ -184,11 +179,8 @@ export function VoucherSeriesPerCashAccountForm({ settings }: Props) {
         description: t('per_account_primary_changed_body', { account: accountLabel(account) }),
       })
     } catch (err) {
-      toast({
-        title: t('per_account_save_failed'),
-        description: getErrorMessage(err, { context: 'settings', locale: errorLocale }),
-        variant: 'destructive',
-      })
+      // Not swallowed: the confirm stays open and says it in its footer.
+      return `${t('per_account_save_failed')}: ${getErrorMessage(err, { context: 'settings', locale: errorLocale })}`
     } finally {
       setSavingId(null)
     }
@@ -198,9 +190,8 @@ export function VoucherSeriesPerCashAccountForm({ settings }: Props) {
     <>
       <SettingsGroup label={t('per_account_heading')} help={t('per_account_help')}>
         {isLoading ? (
-          <div className="flex items-center gap-2 px-1 py-3 text-sm text-muted-foreground">
-            <SpinnerIcon className="h-4 w-4 animate-spin" aria-hidden="true" />
-            {t('per_account_loading')}
+          <div role="status" aria-label={t('per_account_loading')}>
+            <SettingsListSkeleton lineClassName="h-8" />
           </div>
         ) : cashAccounts.length === 0 ? (
           <p className="px-1 py-3 text-sm text-muted-foreground">{t('per_account_empty')}</p>
@@ -330,9 +321,7 @@ export function VoucherSeriesPerCashAccountForm({ settings }: Props) {
           primaryTarget ? t('per_account_make_primary_confirm_body', { account: accountLabel(primaryTarget) }) : undefined
         }
         confirmLabel={t('per_account_make_primary')}
-        onConfirm={async () => {
-          if (primaryTarget) await handleMakePrimary(primaryTarget)
-        }}
+        onConfirm={async () => (primaryTarget ? await handleMakePrimary(primaryTarget) : undefined)}
       />
       <RemoveCashAccountDialog
         account={removeTarget ? { id: removeTarget.id, label: accountLabel(removeTarget) } : null}

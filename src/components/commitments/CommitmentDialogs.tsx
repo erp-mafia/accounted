@@ -7,9 +7,9 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
+import { DialogFailure, useDialogFailure } from '@/components/ui/dialog'
 import { SlideOver, SlideOverBody, SlideOverContent, SlideOverFooter, SlideOverHeader } from '@/components/ui/slide-over'
 import { SettingsSelect } from '@/components/settings/SettingsRows'
-import { useToast } from '@/components/ui/use-toast'
 import { TrashIcon } from '@/components/icons'
 import { parseAmountInput, parseDecimalInput } from '@/lib/money'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
@@ -39,18 +39,20 @@ async function send(url: string, method: 'POST' | 'PATCH' | 'DELETE', body: Reco
 function useSubmit(onDone: (created: boolean) => Promise<void> | void) {
   const t = useTranslations('bolaget_commitments')
   const locale = useLocale() as ErrorLocale
-  const { toast } = useToast()
   const [saving, setSaving] = useState(false)
+  // Why the last save failed, said in the dialog's footer (never a toast).
+  const [failure, setFailure] = useDialogFailure()
   const submit = async (url: string, method: 'POST' | 'PATCH', body: Record<string, unknown> | null) => {
+    setFailure(null)
     if (!body) {
-      toast({ title: t('invalid_numbers'), variant: 'destructive' })
+      setFailure(t('invalid_numbers'))
       return
     }
     setSaving(true)
     try {
       const out = await send(url, method, body)
       if (!out.ok) {
-        toast({ title: t('save_failed'), description: getErrorMessage(out.body, { locale, fallback: t('save_failed') }), variant: 'destructive' })
+        setFailure(`${t('save_failed')}: ${getErrorMessage(out.body, { locale, fallback: t('save_failed') })}`)
         return
       }
       await onDone(method === 'POST')
@@ -58,7 +60,7 @@ function useSubmit(onDone: (created: boolean) => Promise<void> | void) {
       setSaving(false)
     }
   }
-  return { saving, submit }
+  return { saving, submit, failure }
 }
 
 function Field({ id, label, children, wide = false, optional = false }: { id: string; label: string; children: React.ReactNode; wide?: boolean; optional?: boolean }) {
@@ -132,7 +134,7 @@ export function AgreementDialog({
 }) {
   const t = useTranslations('bolaget_commitments')
   const [form, setForm] = useState<Form>(() => agreementForm(agreement))
-  const { saving, submit } = useSubmit(onSaved)
+  const { saving, submit, failure } = useSubmit(onSaved)
   const field = (key: string) => ({
     id: `agreement-${key}`,
     value: form[key],
@@ -214,7 +216,8 @@ export function AgreementDialog({
           ) : (
             <span />
           )}
-          <div className="flex gap-2">
+          <div className="flex items-center gap-2">
+            {failure && <DialogFailure>{failure}</DialogFailure>}
             <Button variant="ghost" onClick={onClose} disabled={saving}>
               {t('cancel')}
             </Button>
@@ -241,14 +244,11 @@ export function EndAgreementDialog({
 }) {
   const t = useTranslations('bolaget_commitments')
   const locale = useLocale() as ErrorLocale
-  const { toast } = useToast()
   const [endedOn, setEndedOn] = useState(today)
   const confirm = async () => {
     const out = await send(`/api/commitments/agreements/${agreement.agreement_id}/end`, 'POST', endedOn ? { ended_on: endedOn } : {})
-    if (!out.ok) {
-      toast({ title: t('save_failed'), description: getErrorMessage(out.body, { locale, fallback: t('save_failed') }), variant: 'destructive' })
-      return
-    }
+    // A refusal stays in the confirm, said in its footer.
+    if (!out.ok) return `${t('save_failed')}: ${getErrorMessage(out.body, { locale, fallback: t('save_failed') })}`
     await onEnded()
   }
   return (
@@ -314,7 +314,7 @@ export function SecurityDialog({
 }) {
   const t = useTranslations('bolaget_commitments')
   const [form, setForm] = useState<Form>(() => securityForm(security))
-  const { saving, submit } = useSubmit(onSaved)
+  const { saving, submit, failure } = useSubmit(onSaved)
   const field = (key: string) => ({
     id: `security-${key}`,
     value: form[key],
@@ -388,6 +388,7 @@ export function SecurityDialog({
         </div>
         </SlideOverBody>
         <SlideOverFooter>
+          {failure && <DialogFailure>{failure}</DialogFailure>}
           <Button variant="ghost" onClick={onClose} disabled={saving}>
             {t('cancel')}
           </Button>
@@ -450,7 +451,7 @@ export function GroupLinkDialog({
 }) {
   const t = useTranslations('bolaget_commitments')
   const [form, setForm] = useState<Form>(() => groupForm(link))
-  const { saving, submit } = useSubmit(onSaved)
+  const { saving, submit, failure } = useSubmit(onSaved)
   const field = (key: string) => ({
     id: `group-${key}`,
     value: form[key],
@@ -512,6 +513,7 @@ export function GroupLinkDialog({
               {t('group_remove')}
             </Button>
           )}
+          {failure && <DialogFailure className="mr-0">{failure}</DialogFailure>}
           <Button variant="ghost" onClick={onClose} disabled={saving}>
             {t('cancel')}
           </Button>
@@ -535,13 +537,10 @@ export function RemoveGroupLinkDialog({
 }) {
   const t = useTranslations('bolaget_commitments')
   const locale = useLocale() as ErrorLocale
-  const { toast } = useToast()
   const confirm = async () => {
     const out = await send(`/api/commitments/group-links/${link.group_link_id}`, 'DELETE', null)
-    if (!out.ok) {
-      toast({ title: t('group_remove_failed'), description: getErrorMessage(out.body, { locale, fallback: t('group_remove_failed') }), variant: 'destructive' })
-      return
-    }
+    // A refusal stays in the confirm, said in its footer.
+    if (!out.ok) return `${t('group_remove_failed')}: ${getErrorMessage(out.body, { locale, fallback: t('group_remove_failed') })}`
     await onRemoved()
   }
   return (

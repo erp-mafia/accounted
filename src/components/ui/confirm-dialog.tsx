@@ -10,6 +10,8 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  DialogFailure,
+  useDialogFailure,
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 
@@ -27,8 +29,13 @@ interface ConfirmDialogProps {
   children?: React.ReactNode
   confirmLabel: string
   cancelLabel?: string
-  /** Await-able: the dialog shows a pending state until the promise settles. */
-  onConfirm: () => void | Promise<void>
+  /**
+   * Await-able: the dialog shows a pending state until the promise settles.
+   * Answer why it failed, as one sentence, to keep the dialog open with the
+   * reason in its footer (design.md convention 17); the next press runs it
+   * again.
+   */
+  onConfirm: () => void | string | null | Promise<void | string | null>
   /** Terracotta confirm for destructive outcomes (avvisa, makulera). */
   destructive?: boolean
   /**
@@ -62,11 +69,17 @@ export function ConfirmDialog({
 }: ConfirmDialogProps) {
   const tCommon = useTranslations('common')
   const [pending, setPending] = useState(false)
+  const [failure, setFailure] = useDialogFailure(open)
 
   const handleConfirm = async () => {
     try {
       setPending(true)
-      await onConfirm()
+      setFailure(null)
+      const reason = await onConfirm()
+      if (typeof reason === 'string' && reason) {
+        setFailure(reason)
+        return
+      }
       onOpenChange(false)
     } finally {
       setPending(false)
@@ -92,6 +105,7 @@ export function ConfirmDialog({
         </DialogHeader>
         {children}
         <DialogFooter>
+          {failure && <DialogFailure>{failure}</DialogFailure>}
           <Button
             variant="ghost"
             onClick={() => onOpenChange(false)}

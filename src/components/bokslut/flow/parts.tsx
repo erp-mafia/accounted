@@ -200,7 +200,7 @@ export function FlowContinueButton() {
   return (
     <Button size="toolbar" onClick={() => goTo(nextStep)}>
       {t('footer.continue')}
-      <ArrowRightIcon className="h-3.5 w-3.5" aria-hidden="true" />
+      <ArrowRightIcon className="h-4 w-4" aria-hidden="true" />
     </Button>
   )
 }
@@ -286,7 +286,7 @@ export function FlowFooter({
       }
     >
       <Button variant="outline" size="toolbar" onClick={openPreview}>
-        <EyeIcon className="h-3.5 w-3.5" aria-hidden="true" />
+        <EyeIcon className="h-4 w-4" aria-hidden="true" />
         {t('footer.preview')}
       </Button>
       {primary ??
@@ -298,7 +298,7 @@ export function FlowFooter({
             title={!settled && !canWrite ? lockedTitle : undefined}
           >
             {settled || !canWrite ? t('footer.continue') : t('footer.approve')}
-            <ArrowRightIcon className="h-3.5 w-3.5" aria-hidden="true" />
+            <ArrowRightIcon className="h-4 w-4" aria-hidden="true" />
           </Button>
         ) : null)}
     </StepBar>

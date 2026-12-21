@@ -9,9 +9,11 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFailure,
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  useDialogFailure,
 } from '@/components/ui/dialog'
 import { TH_CLASS, TD_CLASS } from '@/components/ui/dry-table'
 import { useToast } from '@/components/ui/use-toast'
@@ -53,6 +55,7 @@ export default function RegisterDeliveryDialog({
   const [deliveryDate, setDeliveryDate] = useState<string>(todayIsoStockholm())
   const [quantities, setQuantities] = useState<Record<string, string>>({})
   const [isSubmitting, setIsSubmitting] = useState(false)
+  const [failure, setFailure] = useDialogFailure(open)
 
   // Re-seed from the order every time the dialog opens: the order may have
   // changed since the last registration.
@@ -73,6 +76,7 @@ export default function RegisterDeliveryDialog({
   }
 
   async function handleSubmit() {
+    setFailure(null)
     setIsSubmitting(true)
     try {
       const response = await fetch(`/api/sales-orders/${order.id}/deliver`, {
@@ -88,22 +92,14 @@ export default function RegisterDeliveryDialog({
       })
       const json = await response.json().catch(() => null)
       if (!response.ok) {
-        toast({
-          title: t('delivery_failed_title'),
-          description: getErrorMessage(json, { locale: errorLocale, statusCode: response.status }),
-          variant: 'destructive',
-        })
+        setFailure(`${t('delivery_failed_title')}: ${getErrorMessage(json, { locale: errorLocale, statusCode: response.status })}`)
         return
       }
       toast({ title: t('delivery_success') })
       onRegistered(json.data as SalesOrder)
       onOpenChange(false)
     } catch (err) {
-      toast({
-        title: t('delivery_failed_title'),
-        description: getErrorMessage(err, { locale: errorLocale }),
-        variant: 'destructive',
-      })
+      setFailure(`${t('delivery_failed_title')}: ${getErrorMessage(err, { locale: errorLocale })}`)
     } finally {
       setIsSubmitting(false)
     }
@@ -173,6 +169,7 @@ export default function RegisterDeliveryDialog({
         </div>
 
         <DialogFooter>
+          {failure && <DialogFailure>{failure}</DialogFailure>}
           <Button type="button" variant="ghost" onClick={() => onOpenChange(false)} disabled={isSubmitting}>
             {tCommon('cancel')}
           </Button>

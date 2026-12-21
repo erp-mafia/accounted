@@ -166,7 +166,7 @@ export function FactRows({ groups, totalsFrom = 1 }: { groups: FactRow[][]; tota
     <>
       {groups.map((rows, index) =>
         rows.length === 0 ? null : (
-          <FactList key={index} className={cn(!template && index > 0 && 'border-t pt-2')}>
+          <FactList key={index} className={cn(!template && index > 0 && 'border-t-hairline pt-2')}>
             {rows.map((fact) => (
               <Fact
                 key={fact.id}

@@ -78,7 +78,7 @@ export function CompanyInfoForm({ settings, companyOrgNumber, onWrongCompany, re
                           close()
                           onWrongCompany()
                         }}
-                        className="underline underline-offset-2 transition-colors duration-150 hover:text-foreground"
+                        className="underline underline-offset-[3px] transition-colors duration-150 hover:text-foreground"
                       >
                         {t('org_number_wrong_company_action')}
                       </button>

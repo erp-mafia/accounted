@@ -8,7 +8,9 @@ import {
   DialogHeader,
   DialogTitle,
   DialogDescription,
+  DialogFailure,
   DialogFooter,
+  useDialogFailure,
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -56,6 +58,7 @@ export default function CreatePeriodDialog({ open, onOpenChange, entryDate, peri
   const [periodStart, setPeriodStart] = useState(suggested.period_start)
   const [periodEnd, setPeriodEnd] = useState(suggested.period_end)
   const [isSubmitting, setIsSubmitting] = useState(false)
+  const [failure, setFailure] = useDialogFailure(open)
   // Set when the period was created AND the route attached an advisory. The
   // dialog then holds on a done-state so the sentence is actually read.
   const [created, setCreated] = useState<CreatedWithAdvisory | null>(null)
@@ -93,6 +96,7 @@ export default function CreatePeriodDialog({ open, onOpenChange, entryDate, peri
   }
 
   const handleCreate = async () => {
+    setFailure(null)
     setIsSubmitting(true)
     try {
       const res = await fetch('/api/bookkeeping/fiscal-periods', {
@@ -104,15 +108,11 @@ export default function CreatePeriodDialog({ open, onOpenChange, entryDate, peri
       const result = await res.json()
 
       if (!res.ok) {
-        toast({
-          title: t('create_period_failed'),
-          description: getErrorMessage(result, {
+        setFailure(`${t('create_period_failed')}: ${getErrorMessage(result, {
             locale,
             statusCode: res.status,
             fallback: t('create_period_failed_unexpected'),
-          }),
-          variant: 'destructive',
-        })
+          })}`)
         return
       }
 
@@ -135,11 +135,7 @@ export default function CreatePeriodDialog({ open, onOpenChange, entryDate, peri
       onOpenChange(false)
       onCreated()
     } catch {
-      toast({
-        title: t('create_period_failed'),
-        description: t('create_period_failed_network'),
-        variant: 'destructive',
-      })
+      setFailure(`${t('create_period_failed')}: ${t('create_period_failed_network')}`)
     } finally {
       setIsSubmitting(false)
     }
@@ -167,6 +163,7 @@ export default function CreatePeriodDialog({ open, onOpenChange, entryDate, peri
             <AttnLine>{created.advisory}</AttnLine>
 
             <DialogFooter>
+              {failure && <DialogFailure>{failure}</DialogFailure>}
               <Button onClick={handleClose}>{tCommon('close')}</Button>
             </DialogFooter>
           </>
@@ -202,7 +199,7 @@ export default function CreatePeriodDialog({ open, onOpenChange, entryDate, peri
             </div>
 
             <DialogFooter>
-              <Button variant="outline" onClick={() => onOpenChange(false)} disabled={isSubmitting}>
+              <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={isSubmitting}>
                 {tCommon('cancel')}
               </Button>
               <Button onClick={handleCreate} disabled={!name || !periodStart || !periodEnd} loading={isSubmitting}>

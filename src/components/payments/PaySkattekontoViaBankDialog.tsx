@@ -391,7 +391,7 @@ export default function PaySkattekontoViaBankDialog({ open, onOpenChange, onDone
             </p>
           ))}
           {payAllDue && source && (
-            <button type="button" className="underline underline-offset-2 hover:opacity-80" onClick={() => payAllDueOn(null)}>
+            <button type="button" className="underline underline-offset-[3px] hover:opacity-80" onClick={() => payAllDueOn(null)}>
               {t('pay_only_this')}
             </button>
           )}

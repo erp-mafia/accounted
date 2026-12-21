@@ -458,7 +458,7 @@ export default function DeadlinesPage() {
         <HelpPopover>
           <p>{t('help_text')}</p>
           <p className="mt-2">
-            <Link href="/settings/tax" className="underline underline-offset-2">
+            <Link href="/settings/tax" className="underline underline-offset-[3px]">
               {t('generate_open_settings')}
             </Link>
           </p>

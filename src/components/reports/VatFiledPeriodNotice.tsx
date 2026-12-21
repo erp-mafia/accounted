@@ -134,7 +134,7 @@ export function VatFiledPeriodNotice({ changed, booked, selected, fiscalPeriods,
           {' '}
           <button
             type="button"
-            className="underline underline-offset-2"
+            className="underline underline-offset-[3px]"
             onClick={() => onOpen({ period_type, year: found.year, period: found.period })}
           >
             {t('vat_filed_changed_open')}

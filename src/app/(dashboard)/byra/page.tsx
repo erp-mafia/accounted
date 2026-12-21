@@ -67,7 +67,7 @@ export default async function ByraHomePage() {
       <p className="text-base text-muted-foreground">
         <Link
           href="/clients"
-          className="font-medium text-strong underline decoration-foreground/25 underline-offset-4 transition-colors duration-150 hover:decoration-foreground/60"
+          className="font-medium text-strong underline decoration-foreground/25 underline-offset-[3px] transition-colors duration-150 hover:decoration-foreground/60"
         >
           {needsAction === clients.length && clients.length > 1
             ? t('home_summary_attention_all', { total: clients.length })
@@ -78,7 +78,7 @@ export default async function ByraHomePage() {
       </p>
 
       <section className="space-y-4">
-        <h2 className="text-sm font-medium text-muted-foreground">
+        <h2 className="text-xs font-medium text-muted-foreground">
           {t('deadlines_title')}
         </h2>
         {deadlineRows.length === 0 ? (

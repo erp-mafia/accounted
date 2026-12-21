@@ -1,5 +1,6 @@
 'use client'
 
+import { useTranslations } from 'next-intl'
 import dynamic from 'next/dynamic'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { ChartCardSkeleton } from '@/components/reports/ChartCardSkeleton'
@@ -13,7 +14,7 @@ import {
   reportQuery,
 } from '@/components/reports/report-view-shared'
 import { useReportData } from '@/lib/hooks/use-report-data'
-import { formatAmount } from '@/lib/utils'
+import { formatCurrency } from '@/lib/utils'
 import { NET_RESULT_LABEL } from '@/lib/reports/income-definitions'
 import { incomeStatementLayout, type IncomeStatementClass8Block } from '@/lib/reports/financial-statement-pdf'
 import { RESULT_AFTER_FINANCIAL_LABEL } from '@/lib/reports/class-8-groups'
@@ -31,10 +32,11 @@ const IncomeExpenseChart = dynamic(
 )
 
 export default function IncomeStatementView({ periodId, dateRange, dimensionFilter = null, drilldown }: { periodId: string; dateRange: DateRangeValue; dimensionFilter?: DimensionFilterValue | null; drilldown?: AccountDrilldown }) {
+  const t = useTranslations('reports')
   const reportQs = reportQuery(periodId, dateRange, dimensionFilter)
   const { data, dataStatus, loading, error, refetch } = useReportData<IncomeStatementReport>(
     `/api/reports/income-statement?${reportQs}`,
-    'Kunde inte hämta resultaträkning',
+    t('view_income_statement_load_failed'),
   )
 
   // Monthly breakdown is full-period by design (it IS the per-month view),
@@ -43,7 +45,7 @@ export default function IncomeStatementView({ periodId, dateRange, dimensionFilt
   // silently chart company-wide months. A failure just leaves the chart out.
   const monthly = useReportData<{ months?: MonthlyDataPoint[] }>(
     `/api/reports/monthly-breakdown?${reportQuery(periodId, undefined, dimensionFilter)}`,
-    'Kunde inte hämta resultaträkning',
+    t('view_income_statement_load_failed'),
   )
   const monthlyLoading = monthly.loading
   const monthlyData = monthly.data?.months ?? []
@@ -59,8 +61,8 @@ export default function IncomeStatementView({ periodId, dateRange, dimensionFilt
   if (!data) {
     return (
       <ReportEmptyState
-        title="Ingen data för perioden"
-        description="Välj ett annat räkenskapsår eller datumintervall."
+        title={t('view_no_data_title')}
+        description={t('view_choose_other_period')}
       />
     )
   }
@@ -94,13 +96,13 @@ export default function IncomeStatementView({ periodId, dateRange, dimensionFilt
       {/* Revenue */}
       <Card>
         <CardHeader>
-          <CardTitle className="text-base">Rörelseintäkter</CardTitle>
+          <CardTitle className="text-base">{t('view_operating_income')}</CardTitle>
         </CardHeader>
         <CardContent>
           <ReportSectionTable
             sections={data.revenue_sections}
             drilldown={drilldown}
-            footer={{ label: 'Summa rörelseintäkter', amount: data.total_revenue }}
+            footer={{ label: t('view_operating_income_total'), amount: data.total_revenue }}
           />
         </CardContent>
       </Card>
@@ -108,19 +110,19 @@ export default function IncomeStatementView({ periodId, dateRange, dimensionFilt
       {/* Expenses */}
       <Card>
         <CardHeader>
-          <CardTitle className="text-base">Rörelsekostnader</CardTitle>
+          <CardTitle className="text-base">{t('view_operating_expenses')}</CardTitle>
         </CardHeader>
         <CardContent>
           <ReportSectionTable
             sections={data.expense_sections}
             negate
             drilldown={drilldown}
-            footer={{ label: 'Summa rörelsekostnader', amount: data.total_expenses, negate: true }}
+            footer={{ label: t('view_operating_expenses_total'), amount: data.total_expenses, negate: true }}
           />
         </CardContent>
       </Card>
 
-      <ResultLine label="Rörelseresultat" amount={layout.operatingResult} />
+      <ResultLine label={t('view_operating_result')} amount={layout.operatingResult} />
 
       {/* Class 8 in the uppställningsform's blocks, as the PDF prints it:
           Finansiella poster, then Resultat efter finansiella poster, then
@@ -147,7 +149,7 @@ function ResultLine({ label, amount }: { label: string; amount: number }) {
       <CardContent className="flex items-baseline justify-between">
         <span className="text-sm font-medium">{label}</span>
         <span className={`font-display text-xl tabular-nums ${amount >= 0 ? 'text-success' : 'text-destructive'}`}>
-          {formatAmount(amount)} kr
+          {formatCurrency(amount)}
         </span>
       </CardContent>
     </Card>

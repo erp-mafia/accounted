@@ -29,7 +29,7 @@ export default function SkattekontoFileResultStep({
       <Card>
         <CardContent>
           <div className="flex flex-col items-center gap-4 py-6 text-center">
-            <CheckCircleIcon className="h-12 w-12 text-success" />
+            <CheckCircleIcon className="h-5 w-5 text-success" />
             <div>
               <p className="text-[15px] font-medium leading-[22px] text-strong">{t('skattekonto_result_title')}</p>
               <p className="mt-2 text-sm text-muted-foreground">

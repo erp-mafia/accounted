@@ -337,7 +337,7 @@ export default function DuplicateBookingDialog({
               </Button>
             )}
             <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-              <Button variant="outline" onClick={onCancel} disabled={busy}>
+              <Button variant="ghost" onClick={onCancel} disabled={busy}>
                 {t('dialog_duplicate_cancel')}
               </Button>
               {canMatch ? (

@@ -1051,10 +1051,10 @@ export function AccountOverview({ account, otherBankAccounts = [], window, onCha
                   })
                 return (
                   <Fragment key={bucket}>
-                    <tr className="bg-muted/30">
+                    <tr>
                       <td
                         colSpan={7}
-                        className="px-0 py-2 text-xs font-semibold text-muted-foreground"
+                        className="border-b-hairline px-0 pt-4 pb-1 text-xs font-medium text-muted-foreground"
                       >
                         <span className="flex items-center gap-3">
                           <span>
@@ -1067,7 +1067,7 @@ export function AccountOverview({ account, otherBankAccounts = [], window, onCha
                             <button
                               type="button"
                               onClick={toggle}
-                              className="normal-case tracking-normal text-xs font-normal text-muted-foreground underline decoration-foreground/25 underline-offset-4 hover:text-foreground"
+                              className="normal-case tracking-normal text-xs font-normal text-muted-foreground underline decoration-foreground/25 underline-offset-[3px] hover:text-foreground"
                             >
                               {folded ? t('show_all', { count: rows.length }) : t('hide')}
                             </button>
@@ -1080,7 +1080,7 @@ export function AccountOverview({ account, otherBankAccounts = [], window, onCha
                               type="button"
                               onClick={() => onMatchManually()}
                               disabled={locked}
-                              className="normal-case tracking-normal text-xs font-normal text-muted-foreground underline decoration-foreground/25 underline-offset-4 hover:text-foreground"
+                              className="normal-case tracking-normal text-xs font-normal text-muted-foreground underline decoration-foreground/25 underline-offset-[3px] hover:text-foreground"
                             >
                               {t('action_settle_ledger')}
                             </button>

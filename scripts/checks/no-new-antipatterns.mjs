@@ -292,6 +292,11 @@
  *      that failed for a moment passes for "there is nothing". Per-file count
  *      ratchet. Implementation, paths and the marker for a site where that is
  *      right in dropped-read-error.mjs.
+ *   38. failure-toast: a failed action said in a destructive toast
+ *      (`variant: 'destructive'`) instead of where the action is: the dialog
+ *      footer (DialogFailure), the drawer's `error`, the row (design.md
+ *      convention 17). Per-file count ratchet, same rules as 27.
+ *      Implementation and rationale in failure-toast.mjs.
  *
  * Usage:
  *   node scripts/checks/no-new-antipatterns.mjs            # check (CI)
@@ -370,6 +375,7 @@ import { findSwedishUiLiterals, SWEDISH_UI_LITERAL_HINT } from './swedish-ui-lit
 import { findDuplicateBlocks, formatDuplicateBlock, WINDOW as DUPLICATE_WINDOW } from './duplicate-blocks.mjs'
 import { findErrorMasking, formatErrorMasking } from './error-masking.mjs'
 import { findDroppedReadErrors, DROPPED_READ_ERROR_HINT } from './dropped-read-error.mjs'
+import { findFailureToasts, FAILURE_TOAST_HINT } from './failure-toast.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
 const SOURCE_ROOT = path.join(ROOT, 'src')
@@ -1435,6 +1441,7 @@ const current = {
   duplicateBlocks: findDuplicateBlocks(SOURCE_ROOT),
   errorMasking: findErrorMasking(SOURCE_ROOT),
   droppedReadErrors: findDroppedReadErrors(SOURCE_ROOT),
+  failureToasts: findFailureToasts(SOURCE_ROOT),
 }
 
 const dialogOverflowFiles = [...new Set(current.dialogOverflowRisk.map((f) => f.file))].sort()
@@ -1451,6 +1458,7 @@ const duplicatePairs = current.duplicateBlocks.pairs
 const duplicateLineCount = Object.values(duplicatePairs).reduce((n, v) => n + v, 0)
 const errorMaskingCounts = countByFile(current.errorMasking)
 const droppedReadErrorCounts = countByFile(current.droppedReadErrors)
+const failureToastCounts = countByFile(current.failureToasts)
 
 const isUpdate = process.argv.includes('--update')
 
@@ -1542,6 +1550,10 @@ if (isUpdate) {
     droppedReadError: {
       count: current.droppedReadErrors.length,
       files: droppedReadErrorCounts,
+    },
+    failureToast: {
+      count: current.failureToasts.length,
+      files: failureToastCounts,
     },
   }
   // The jurisdiction-weld ratchets may only be raised with the reason in the
@@ -2544,6 +2556,20 @@ if (baseline.droppedReadError && droppedReadErrorRatchet.grown.length) {
   )
 }
 
+// 1p. failure-toast: destructive toasts per file, from failure-toast.mjs.
+const failureToastRatchet = compareFileCounts(baseline.failureToast?.files ?? {}, failureToastCounts)
+if (baseline.failureToast && failureToastRatchet.grown.length) {
+  failed = true
+  console.error(`\n✗ failure-toast: ${failureToastRatchet.grown.length} file(s) say more failures in a toast than before:`)
+  for (const g of failureToastRatchet.grown) {
+    console.error(`    ${g.file}: ${g.current} (baseline ${g.baseline})`)
+    const inFile = current.failureToasts.filter((s) => s.file === g.file)
+    inFile.slice(0, 20).forEach((s) => console.error(`        src/${s.file}:${s.line}`))
+    if (g.baseline > 0) console.error('        (a count cannot say which toast is new: find it in your diff of this file)')
+  }
+  console.error(FAILURE_TOAST_HINT.map((line, i) => `  ${i === 0 ? '→' : ' '} ${line}\n`).join('') + NEVER_RAISE)
+}
+
 // 2. naive-ore-round: count may not increase.
 if (current.naiveOreRound > baseline.naiveOreRound.count) {
   failed = true
@@ -2588,6 +2614,7 @@ if (
   duplicateRatchet.shrunk.length ||
   errorMaskingRatchet.shrunk.length ||
   droppedReadErrorRatchet.shrunk.length ||
+  failureToastRatchet.shrunk.length ||
   current.naiveOreRound < baseline.naiveOreRound.count ||
   current.mcpBareErrorThrows < mcpBareErrorBaseline ||
   current.literalLegalForm.length < literalLegalFormBaseline ||
@@ -2620,6 +2647,10 @@ if (
   if (droppedReadErrorRatchet.shrunk.length)
     console.log(
       `    dropped-read-error: -${shrunkBy(droppedReadErrorRatchet)} read(s) in ${droppedReadErrorRatchet.shrunk.length} file(s)`,
+    )
+  if (failureToastRatchet.shrunk.length)
+    console.log(
+      `    failure-toast: -${shrunkBy(failureToastRatchet)} toast(s) in ${failureToastRatchet.shrunk.length} file(s)`,
     )
   if (postingBypassRatchet.removed.length) {
     console.log(
@@ -2721,5 +2752,5 @@ if (failed) {
   process.exit(1)
 }
 console.log(
-  `\n✓ Antipattern guard passed (raw-route-auth: ${current.rawRouteAuth.length}, naive-ore-round: ${current.naiveOreRound}, mcp-bare-error: ${current.mcpBareErrorThrows}, hand-rolled-invariant: ${current.handRolledInvariants}, literal-legal-form: ${current.literalLegalForm.length}, hand-built-voucher-ref: ${current.handBuiltVoucherRef.length}, ledger-scanning-report: ${current.ledgerScanningReports.length}, direct-jel-insert: 0, direct-invoice-payment-insert: 0, hand-written-sie-extensions: 0, leaky-supabase-client: 0, pinned-dep: 0, raw-user-error: 0, hand-read-api-error: 0, sek-labelled-amount: 0, off-ladder-radius: 0, ui-uniformity: 0, folded-public-flag: 0, cross-extension-import: 0, ungated-extension-route: ${current.extensionRoutes.ungated.length}/${UNGATED_EXTENSION_ROUTES.size} allowlisted, static-init-import: 0, lazy-init-reach: ${current.lazyInitEntries.length}/${lazyInitBaseline?.count ?? 'no baseline'}, dialog-overflow-risk: ${dialogOverflowFiles.length} file(s), raw-reference-fetch: ${current.rawReferenceFetch.length} file(s), client-node-builtin: ${current.clientNodeBuiltins.length}, client-server-only: ${current.clientServerOnly.length}, consent-token-access: 0, ambiguous-embed: ${current.ambiguousEmbeds.length}, provider-host: ${current.providerHosts.length} file(s), provider-name-denylist: ${current.providerNameDenylist.skipped ? 'skipped' : current.providerNameDenylist.findings.length}, table-without-grant: ${tableWithoutGrantFiles.length}/${tableWithoutGrantBaseline.size} grandfathered file(s), functiondef-patch: ${functiondefPatchFiles.length}/${functiondefPatchBaseline.size} grandfathered file(s), direct-ai-client: ${current.directAiClients.length}/${DIRECT_AI_CLIENT_ALLOWED.size} allowlisted, limit-above-page: ${limitAbovePageFilesNow.size}/${LIMIT_ABOVE_PAGE_ALLOWED.size} allowlisted file(s), uuid-path-param: ${uuidPathParamsNow.size}/${UUID_PATH_PARAM_ALLOWED.size} allowlisted route(s), uuid-param-name: 0, utc-today: ${current.utcToday.length} in ${UTC_TODAY_ALLOWED.size} allowlisted file(s), bas-account-literal: ${current.jurisdictionWelds.basAccountLiteral.length} in ${Object.keys(basLiteralCounts).length} file(s), sek-literal: ${current.jurisdictionWelds.sekLiteral.length} in ${Object.keys(sekLiteralCounts).length} file(s), kernel-import: ${kernelImportEdgeCount} edge(s), posting-port-bypass: ${postingBypassEdgeCount}/${countEdges(postingBypassBaseline)} baselined edge(s) + ${countEdges(current.postingPort.allowlisted)} permanent, swedish-ui-literal: ${current.swedishUiLiterals.length} in ${Object.keys(swedishUiLiteralCounts).length} file(s), script-init-condition: 0, duplicate-block: ${duplicateLineCount} shared line(s) in ${Object.keys(duplicatePairs).length} file pair(s), error-masking: ${current.errorMasking.length} in ${Object.keys(errorMaskingCounts).length} file(s), dropped-read-error: ${current.droppedReadErrors.length} in ${Object.keys(droppedReadErrorCounts).length} file(s), identity-in-tests: ${current.identityInTests.length} in ${Object.keys(identityCounts).length}/${Object.keys(IDENTITY_IN_TESTS_ALLOWED).length} allowlisted file(s)).`,
+  `\n✓ Antipattern guard passed (raw-route-auth: ${current.rawRouteAuth.length}, naive-ore-round: ${current.naiveOreRound}, mcp-bare-error: ${current.mcpBareErrorThrows}, hand-rolled-invariant: ${current.handRolledInvariants}, literal-legal-form: ${current.literalLegalForm.length}, hand-built-voucher-ref: ${current.handBuiltVoucherRef.length}, ledger-scanning-report: ${current.ledgerScanningReports.length}, direct-jel-insert: 0, direct-invoice-payment-insert: 0, hand-written-sie-extensions: 0, leaky-supabase-client: 0, pinned-dep: 0, raw-user-error: 0, hand-read-api-error: 0, sek-labelled-amount: 0, off-ladder-radius: 0, ui-uniformity: 0, folded-public-flag: 0, cross-extension-import: 0, ungated-extension-route: ${current.extensionRoutes.ungated.length}/${UNGATED_EXTENSION_ROUTES.size} allowlisted, static-init-import: 0, lazy-init-reach: ${current.lazyInitEntries.length}/${lazyInitBaseline?.count ?? 'no baseline'}, dialog-overflow-risk: ${dialogOverflowFiles.length} file(s), raw-reference-fetch: ${current.rawReferenceFetch.length} file(s), client-node-builtin: ${current.clientNodeBuiltins.length}, client-server-only: ${current.clientServerOnly.length}, consent-token-access: 0, ambiguous-embed: ${current.ambiguousEmbeds.length}, provider-host: ${current.providerHosts.length} file(s), provider-name-denylist: ${current.providerNameDenylist.skipped ? 'skipped' : current.providerNameDenylist.findings.length}, table-without-grant: ${tableWithoutGrantFiles.length}/${tableWithoutGrantBaseline.size} grandfathered file(s), functiondef-patch: ${functiondefPatchFiles.length}/${functiondefPatchBaseline.size} grandfathered file(s), direct-ai-client: ${current.directAiClients.length}/${DIRECT_AI_CLIENT_ALLOWED.size} allowlisted, limit-above-page: ${limitAbovePageFilesNow.size}/${LIMIT_ABOVE_PAGE_ALLOWED.size} allowlisted file(s), uuid-path-param: ${uuidPathParamsNow.size}/${UUID_PATH_PARAM_ALLOWED.size} allowlisted route(s), uuid-param-name: 0, utc-today: ${current.utcToday.length} in ${UTC_TODAY_ALLOWED.size} allowlisted file(s), bas-account-literal: ${current.jurisdictionWelds.basAccountLiteral.length} in ${Object.keys(basLiteralCounts).length} file(s), sek-literal: ${current.jurisdictionWelds.sekLiteral.length} in ${Object.keys(sekLiteralCounts).length} file(s), kernel-import: ${kernelImportEdgeCount} edge(s), posting-port-bypass: ${postingBypassEdgeCount}/${countEdges(postingBypassBaseline)} baselined edge(s) + ${countEdges(current.postingPort.allowlisted)} permanent, swedish-ui-literal: ${current.swedishUiLiterals.length} in ${Object.keys(swedishUiLiteralCounts).length} file(s), script-init-condition: 0, duplicate-block: ${duplicateLineCount} shared line(s) in ${Object.keys(duplicatePairs).length} file pair(s), error-masking: ${current.errorMasking.length} in ${Object.keys(errorMaskingCounts).length} file(s), dropped-read-error: ${current.droppedReadErrors.length} in ${Object.keys(droppedReadErrorCounts).length} file(s), failure-toast: ${current.failureToasts.length} in ${Object.keys(failureToastCounts).length} file(s), identity-in-tests: ${current.identityInTests.length} in ${Object.keys(identityCounts).length}/${Object.keys(IDENTITY_IN_TESTS_ALLOWED).length} allowlisted file(s)).`,
 )

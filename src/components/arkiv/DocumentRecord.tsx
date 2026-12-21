@@ -323,7 +323,7 @@ export function DocumentRecord({ documentId, initialPage = null }: { documentId:
           {view.record && (folded > 0 || showAll) ? (
             <button
               type="button"
-              className="text-xs text-muted-foreground underline decoration-foreground/25 underline-offset-2 hover:text-foreground"
+              className="text-xs text-muted-foreground underline decoration-foreground/25 underline-offset-[3px] hover:text-foreground"
               onClick={() => setShowAll((v) => !v)}
             >
               {showAll ? t('show_fewer_fields') : t('show_all_fields', { count: allFields.length })}
@@ -430,7 +430,7 @@ export function DocumentRecord({ documentId, initialPage = null }: { documentId:
                 {(!textOpen && (text.pages.length > 1 || (text.pages[0]?.text.length ?? 0) > 1500)) || text.truncated ? (
                   <button
                     type="button"
-                    className="text-xs text-muted-foreground underline decoration-foreground/25 underline-offset-2 hover:text-foreground"
+                    className="text-xs text-muted-foreground underline decoration-foreground/25 underline-offset-[3px] hover:text-foreground"
                     onClick={() => setTextOpen((v) => !v)}
                   >
                     {textOpen ? t('show_fewer_fields') : t('record_text_all', { count: text.page_count ?? text.pages.length })}

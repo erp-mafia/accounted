@@ -19,7 +19,7 @@ export default function SubprocessorsPage() {
         <p>
           Här är de företag som {LEGAL_PROVIDER.name} anlitar för att behandla personuppgifter i
           ditt företags bokföring för din räkning. Förteckningen är en del av{' '}
-          <Link href="/dpa" className="text-primary underline underline-offset-4">
+          <Link href="/dpa" className="text-primary underline underline-offset-[3px]">
             personuppgiftsbiträdesavtalet
           </Link>
           . Vi meddelar dig via e-post minst 30 dagar innan ett underbiträde läggs till eller byts
@@ -52,7 +52,7 @@ export default function SubprocessorsPage() {
         <p>
           Vilka företag vi själva anlitar för uppgifter som vi är personuppgiftsansvariga för,
           till exempel produktanalys och betalning av abonnemang, står i{' '}
-          <Link href="/privacy" className="text-primary underline underline-offset-4">
+          <Link href="/privacy" className="text-primary underline underline-offset-[3px]">
             integritetspolicyn
           </Link>
           .

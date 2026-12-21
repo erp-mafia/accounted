@@ -45,7 +45,7 @@ export default function CorrectionChain({ currentEntryId, chain }: Props) {
   )
 
   return (
-    <ul className="divide-y divide-border text-sm">
+    <ul className="divide-y-hairline text-sm">
       {sorted.map((entry) => {
         const total = getTotal(entry)
         const isCurrent = entry.id === currentEntryId

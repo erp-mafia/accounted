@@ -1036,7 +1036,7 @@ export default function SendInvoiceDialog({
           <div className="space-y-5">
             {isSandbox && mode === 'email' && (
               <AttnLine tone="info">
-                E-postutskick är avstängt i sandlådan. Använd istället
+                E-postutskick är avstängt i sandlådan. Använd i stället
                 &laquo;Markera som skickad&raquo; för att testa det resterande
                 flödet.
               </AttnLine>

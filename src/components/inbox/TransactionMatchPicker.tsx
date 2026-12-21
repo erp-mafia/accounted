@@ -8,12 +8,12 @@ import {
   DialogHeader,
   DialogTitle,
   DialogDescription,
+  useDialogFailure,
 } from '@/components/ui/dialog'
 import { Badge } from '@/components/ui/badge'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 import { LoadError } from '@/components/ui/empty-state'
 import { Button } from '@/components/ui/button'
-import { useToast } from '@/components/ui/use-toast'
 import { cn, formatCurrency, formatDate } from '@/lib/utils'
 import { MagnifyingGlassIcon, SpinnerIcon } from '@/components/icons'
 import { Input } from '@/components/ui/input'
@@ -71,11 +71,13 @@ export default function TransactionMatchPicker({
   extractedData,
   onMatched,
 }: Props) {
-  const { toast } = useToast()
   const tCommon = useTranslations('common')
   const tInbox = useTranslations('inbox_workspace')
   const [search, setSearch] = useState('')
   const [matchingId, setMatchingId] = useState<string | null>(null)
+  // A pick that failed says so above the list it was made in (a failed
+  // action says so where the action is, never a toast).
+  const [pickError, setPickError] = useDialogFailure(open)
 
   // Rows, FX rate and ranking: the one hook both inbox surfaces use.
   const {
@@ -129,6 +131,7 @@ export default function TransactionMatchPicker({
 
   async function handlePick(transactionId: string) {
     setMatchingId(transactionId)
+    setPickError(null)
     try {
       const res = await fetch(
         `/api/extensions/ext/invoice-inbox/items/${inboxItemId}/match-transaction`,
@@ -140,15 +143,13 @@ export default function TransactionMatchPicker({
       )
       const json = (await res.json().catch(() => ({}))) as { error?: string }
       if (!res.ok) {
-        toast({
-          title: 'Kunde inte matcha',
-          description: getErrorMessage(json, { statusCode: res.status }),
-          variant: 'destructive',
-        })
+        setPickError(getErrorMessage(json, { statusCode: res.status }))
         return
       }
       onMatched(transactionId)
       onClose()
+    } catch (err) {
+      setPickError(getErrorMessage(err))
     } finally {
       setMatchingId(null)
     }
@@ -158,9 +159,9 @@ export default function TransactionMatchPicker({
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
       <DialogContent size="wide">
         <DialogHeader>
-          <DialogTitle>Matcha mot transaktion</DialogTitle>
+          <DialogTitle>{tInbox('match_picker_title')}</DialogTitle>
           <DialogDescription>
-            Välj banktransaktionen som hör till underlaget.
+            {tInbox('match_picker_description')}
           </DialogDescription>
         </DialogHeader>
 
@@ -196,8 +197,7 @@ export default function TransactionMatchPicker({
 
         {amountMatchUnavailable && (
           <p className="text-xs text-muted-foreground -mt-1">
-            Växelkurs saknas för {receiptCurrency}: kandidaterna rankas på datum
-            och leverantör, inte belopp.
+            {tInbox('match_picker_no_rate', { currency: receiptCurrency })}
           </p>
         )}
 
@@ -206,17 +206,23 @@ export default function TransactionMatchPicker({
           <Input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Sök i alla transaktioner…"
+            placeholder={tInbox('match_picker_search')}
             className="pl-9"
           />
         </div>
 
+        {pickError && (
+          <p role="alert" className="px-1 text-[13px] text-destructive">
+            {tInbox('match_picker_failed')}: {pickError}
+          </p>
+        )}
+
         <div className="flex items-center justify-between px-1 text-xs text-muted-foreground">
-          <span>{hasSearchText ? 'Sökresultat' : 'Föreslagna matchningar'}</span>
-          {!loading && <span className="tabular-nums">{filtered.length} st</span>}
+          <span>{hasSearchText ? tInbox('match_picker_results') : tInbox('match_picker_suggested')}</span>
+          {!loading && <span className="tabular-nums">{tInbox('match_picker_count', { count: filtered.length })}</span>}
         </div>
 
-        <div className="max-h-[55vh] overflow-y-auto -mx-6 px-6 divide-y">
+        <div className="max-h-[55vh] overflow-y-auto -mx-6 px-6 divide-y-hairline">
           {loading ? (
             <LateReveal className="space-y-3 py-3">
               {Array.from({ length: 5 }).map((_, i) => (
@@ -225,11 +231,11 @@ export default function TransactionMatchPicker({
             </LateReveal>
           ) : loadError ? (
             // The list could not load: said in place of the rows, never a toast.
-            <LoadError title="Kunde inte hämta transaktioner" description={loadError} onRetry={retryLoad} />
+            <LoadError title={tInbox('match_picker_load_failed')} description={loadError} onRetry={retryLoad} />
           ) : filtered.length === 0 ? (
             hasSearchText ? (
               <div className="flex flex-wrap items-center gap-x-3 py-3 text-[13px] text-muted-foreground">
-                <span data-ph-mask="">{`Inga okategoriserade transaktioner matchar "${search.trim()}".`}</span>
+                <span data-ph-mask="">{tInbox('match_picker_no_match', { query: search.trim() })}</span>
                 <Button variant="link" onClick={() => setSearch('')}>
                   {tCommon('clear_search')}
                 </Button>
@@ -237,7 +243,7 @@ export default function TransactionMatchPicker({
             ) : notSuggested > 0 ? (
               <p className="py-3 text-[13px] text-muted-foreground">{tInbox('bank_rows_none_alike')}</p>
             ) : (
-              <p className="py-3 text-[13px] text-muted-foreground">Inga okategoriserade transaktioner att matcha mot.</p>
+              <p className="py-3 text-[13px] text-muted-foreground">{tInbox('match_picker_none')}</p>
             )
           ) : (
             filtered.map((c) => {
@@ -251,10 +257,10 @@ export default function TransactionMatchPicker({
                     : 'outline'
               const tierLabel =
                 c.confidence >= STRONG_MATCH_CONFIDENCE
-                  ? 'Stark match'
+                  ? tInbox('match_picker_strong')
                   : c.confidence >= POSSIBLE_MATCH_CONFIDENCE
-                    ? 'Möjlig match'
-                    : 'Svag match'
+                    ? tInbox('match_picker_possible')
+                    : tInbox('match_picker_weak')
               const isMatching = matchingId === c.id
               return (
                 <button
@@ -270,7 +276,7 @@ export default function TransactionMatchPicker({
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2 min-w-0">
                       <span className="text-sm font-medium truncate">
-                        {c.merchant_name ?? c.description ?? 'Okänd transaktion'}
+                        {c.merchant_name ?? c.description ?? tInbox('match_picker_unknown')}
                       </span>
                       {tier ? (
                         <Badge variant={tier} className="shrink-0 text-xs">

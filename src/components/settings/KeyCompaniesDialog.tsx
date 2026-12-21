@@ -8,9 +8,11 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFailure,
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  useDialogFailure,
 } from '@/components/ui/dialog'
 import { useToast } from '@/components/ui/use-toast'
 import {
@@ -62,8 +64,10 @@ export function KeyCompaniesDialog({
   })
   const [readOnly, setReadOnly] = useState<Set<string>>(() => new Set(keyRow.read_only_company_ids ?? []))
   const [isSaving, setIsSaving] = useState(false)
+  const [failure, setFailure] = useDialogFailure()
 
   async function handleSave() {
+    setFailure(null)
     setIsSaving(true)
     try {
       const res = await fetch(`/api/settings/api-keys/${keyRow.id}`, {
@@ -80,14 +84,14 @@ export function KeyCompaniesDialog({
       const json = await res.json()
       if (!res.ok) {
         const message = getErrorMessage(json, { locale: errorLocale, fallback: t('toast_companies_failed') })
-        toast({ title: message, variant: 'destructive' })
+        setFailure(message)
         return
       }
       toast({ title: t('toast_companies_saved') })
       onSaved()
       onClose()
     } catch {
-      toast({ title: t('toast_companies_failed'), variant: 'destructive' })
+      setFailure(t('toast_companies_failed'))
     } finally {
       setIsSaving(false)
     }
@@ -123,7 +127,8 @@ export function KeyCompaniesDialog({
           <p className="text-xs text-muted-foreground">{t('companies_help')}</p>
         </div>
         <DialogFooter>
-          <Button variant="outline" onClick={onClose}>
+          {failure && <DialogFailure>{failure}</DialogFailure>}
+          <Button variant="ghost" onClick={onClose}>
             {t('cancel')}
           </Button>
           <Button onClick={handleSave} disabled={selected.size === 0} loading={isSaving}>

@@ -139,7 +139,7 @@ export function CloseImportedYearsOffer({
           {t('close_years_action')}
         </Button>
         {showUnderlagLink ? (
-          <a href="/import?mode=underlag" onClick={followed} className="text-muted-foreground underline underline-offset-4 hover:text-foreground">
+          <a href="/import?mode=underlag" onClick={followed} className="text-muted-foreground underline underline-offset-[3px] hover:text-foreground">
             {t('close_years_underlag_link')}
           </a>
         ) : null}
@@ -147,7 +147,7 @@ export function CloseImportedYearsOffer({
           <Link
             href="/reports/vat-declaration?mark_earlier_filed=1"
             onClick={followed}
-            className="text-muted-foreground underline underline-offset-4 hover:text-foreground"
+            className="text-muted-foreground underline underline-offset-[3px] hover:text-foreground"
           >
             {t('close_years_vat_link')}
           </Link>

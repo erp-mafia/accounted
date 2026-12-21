@@ -10,9 +10,11 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFailure,
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  useDialogFailure,
 } from '@/components/ui/dialog'
 import { DetailSection, DefRow } from '@/components/ui/detail-section'
 import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
@@ -111,6 +113,7 @@ export function PaymentFilePanel({
   // the earlier file was not approved at the bank. No confirmation, no file.
   const [newVersionOpen, setNewVersionOpen] = useState(false)
   const [newVersionConfirmed, setNewVersionConfirmed] = useState(false)
+  const [newVersionFailure, setNewVersionFailure] = useDialogFailure(newVersionOpen)
   const nextVersion = paymentFileVersion + 1
 
   const banks = BANKS_BY_FORMAT[format]
@@ -201,6 +204,7 @@ export function PaymentFilePanel({
   async function handleNewVersion() {
     if (downloading || !newVersionConfirmed) return
     setDownloading(true)
+    setNewVersionFailure(null)
     try {
       const result = await downloadFile({
         url: `/api/salary/runs/${salaryRunId}/payment/pain001`,
@@ -209,14 +213,12 @@ export function PaymentFilePanel({
         postJson: { confirm_previous_not_approved: true },
       })
       if (!result.ok) {
-        toast({
-          title: t('download_failed_title'),
-          description: failureDescription(result, {
+        setNewVersionFailure(
+          `${t('download_failed_title')}: ${failureDescription(result, {
             timeout: t('download_timeout'),
             network: t('download_network'),
-          }),
-          variant: 'destructive',
-        })
+          })}`,
+        )
         return
       }
       setNewVersionOpen(false)
@@ -326,7 +328,7 @@ export function PaymentFilePanel({
               {format === 'bg_lb' && (
                 <p className="text-xs text-muted-foreground">
                   {t('sunset_warning')}{' '}
-                  <Link href="/settings/salary" className="underline underline-offset-2 hover:text-foreground">
+                  <Link href="/settings/salary" className="underline underline-offset-[3px] hover:text-foreground">
                     {t('sunset_link')}
                   </Link>
                 </p>
@@ -370,7 +372,7 @@ export function PaymentFilePanel({
               <button
                 type="button"
                 onClick={() => setNewVersionOpen(true)}
-                className="text-xs text-muted-foreground underline-offset-4 transition-colors duration-150 hover:text-foreground hover:underline"
+                className="text-xs text-muted-foreground underline-offset-[3px] transition-colors duration-150 hover:text-foreground hover:underline"
               >
                 {t('new_version_action')}
               </button>
@@ -379,7 +381,7 @@ export function PaymentFilePanel({
 
           {showInstructions && (
             <div className="text-xs">
-              <div className="divide-y divide-border">
+              <div className="divide-y-hairline">
                 {shownBanks.map((bank) => (
                   <p key={bank} className="py-2">
                     <span className="text-foreground">
@@ -394,7 +396,7 @@ export function PaymentFilePanel({
                 <button
                   type="button"
                   onClick={() => setOtherBanks(true)}
-                  className="pt-2 text-muted-foreground underline-offset-4 transition-colors duration-150 hover:text-foreground hover:underline"
+                  className="pt-2 text-muted-foreground underline-offset-[3px] transition-colors duration-150 hover:text-foreground hover:underline"
                 >
                   {t('instructions_other_banks')}
                 </button>
@@ -429,7 +431,8 @@ export function PaymentFilePanel({
           {t('new_version_confirm')}
         </label>
         <DialogFooter>
-          <Button variant="outline" onClick={() => setNewVersionOpen(false)} disabled={downloading}>
+          {newVersionFailure && <DialogFailure>{newVersionFailure}</DialogFailure>}
+          <Button variant="ghost" onClick={() => setNewVersionOpen(false)} disabled={downloading}>
             {t('new_version_cancel')}
           </Button>
           <Button onClick={() => void handleNewVersion()} disabled={!newVersionConfirmed} loading={downloading}>

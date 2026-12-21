@@ -158,7 +158,7 @@ export default function NoDocRequiredToggle({
   )
 
   return (
-    <div className="mt-4 pt-3 border-t">
+    <div className="mt-4 pt-3 border-t-hairline">
       <div className="flex items-center gap-2">
         <Switch
           id={`no-doc-${entryId}`}

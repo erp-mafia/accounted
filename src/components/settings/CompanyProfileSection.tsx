@@ -14,7 +14,6 @@ import {
   SettingsRow,
   SettingsRowNote,
 } from '@/components/settings/SettingsRows'
-import { formatDateLong } from '@/lib/utils'
 import { useFormat } from '@/lib/hooks/use-format'
 
 type Snapshot = Parameters<typeof CompanyProfileView>[0]['snapshot']
@@ -29,11 +28,12 @@ const INCOMPLETE_SECTION_LABELS: ReadonlyArray<[keys: readonly string[], labelKe
   [['fiscalYear'], 'profile_section_fiscal_year'],
 ]
 
-const ERROR_MESSAGES: Record<string, string> = {
-  org_number_invalid: 'Ogiltigt organisations- eller personnummer.',
-  not_found: 'Inga bolagsuppgifter hittades för det numret.',
-  unauthorized: 'Du har inte behörighet att hämta uppgifter.',
-  persist_failed: 'Något gick fel. Försök igen.',
+// The fetch's own refusals, as settings_company message keys.
+const ERROR_KEYS: Record<string, string> = {
+  org_number_invalid: 'profile_error_org_number_invalid',
+  not_found: 'profile_error_not_found',
+  unauthorized: 'profile_error_unauthorized',
+  persist_failed: 'profile_error_persist_failed',
 }
 
 // The org number rule's refusals (lib/company/org-number-rule.ts), translated.
@@ -102,7 +102,7 @@ export function CompanyProfileSection() {
             ? t('profile_error_unavailable')
             : RULE_ERROR_KEYS[code]
               ? t(RULE_ERROR_KEYS[code])
-              : (ERROR_MESSAGES[code] ?? ERROR_MESSAGES.persist_failed),
+              : t(ERROR_KEYS[code] ?? ERROR_KEYS.persist_failed),
       )
     }
     setSubmitting(false)
@@ -132,8 +132,8 @@ export function CompanyProfileSection() {
       )}
 
       <SettingsRow
-        label={snapshot ? 'Uppdatera bolagsuppgifter' : 'Hämta bolagsuppgifter'}
-        help="Uppgifterna hämtas från Bolagsverket. För enskild firma anges personnumret."
+        label={snapshot ? t('profile_refresh_label') : t('profile_fetch_label')}
+        help={t('profile_fetch_help')}
         borderless
       >
         <form
@@ -142,7 +142,7 @@ export function CompanyProfileSection() {
         >
           <SettingsInput
             id="tic_org_number"
-            aria-label="Organisationsnummer eller personnummer"
+            aria-label={t('profile_number_label')}
             value={orgInput}
             onChange={(e) => setOrgInput(e.target.value)}
             placeholder="XXXXXX-XXXX"
@@ -151,10 +151,10 @@ export function CompanyProfileSection() {
             className="max-w-xs tabular-nums"
           />
           <Button type="submit" disabled={!orgInput.trim()} loading={submitting}>
-            {submitting ? 'Hämtar…' : 'Hämta'}
+            {submitting ? t('profile_fetching') : t('profile_fetch')}
           </Button>
           {fetchedAt && (
-            <SettingsRowNote>Uppdaterad {formatDateLong(fetchedAt)}</SettingsRowNote>
+            <SettingsRowNote>{t('profile_updated_on', { date: formatLocalDate(fetchedAt) })}</SettingsRowNote>
           )}
           {error && <span className="basis-full text-xs text-destructive">{error}</span>}
         </form>

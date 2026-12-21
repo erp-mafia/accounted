@@ -2,7 +2,7 @@
 
 import { useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogFailure, DialogFooter, DialogHeader, DialogTitle, useDialogFailure } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -39,12 +39,14 @@ export function ForecastRowDialog({ today, onOpenChange, onAdded }: ForecastRowD
   const [confidence, setConfidence] = useState<(typeof FORECAST_ROW_CONFIDENCES)[number]>('likely')
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
+  const [failure, setFailure] = useDialogFailure()
 
   const amount = parseAmountInput(amountText)
   const amountValid = amount !== null && amount > 0
   const canSubmit = amountValid && date >= today
 
   async function submit(event: React.FormEvent) {
+    setFailure(null)
     event.preventDefault()
     if (!canSubmit || busy) return
     setBusy(true)
@@ -56,14 +58,14 @@ export function ForecastRowDialog({ today, onOpenChange, onAdded }: ForecastRowD
       })
       const body = await res.json().catch(() => ({}))
       if (!res.ok) {
-        toast({ title: t('form_failed'), description: getErrorMessage(body, { locale }), variant: 'destructive' })
+        setFailure(`${t('form_failed')}: ${getErrorMessage(body, { locale })}`)
         return
       }
       toast({ title: t('form_added') })
       onAdded()
       onOpenChange(false)
     } catch (err) {
-      toast({ title: t('form_failed'), description: getErrorMessage(err, { locale }), variant: 'destructive' })
+      setFailure(`${t('form_failed')}: ${getErrorMessage(err, { locale })}`)
     } finally {
       setBusy(false)
     }
@@ -145,7 +147,8 @@ export function ForecastRowDialog({ today, onOpenChange, onAdded }: ForecastRowD
             {amountText !== '' && !amountValid && <div className="text-xs text-destructive">{t('form_amount_invalid')}</div>}
           </div>
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={busy}>
+            {failure && <DialogFailure>{failure}</DialogFailure>}
+            <Button type="button" variant="ghost" onClick={() => onOpenChange(false)} disabled={busy}>
               {t('form_cancel')}
             </Button>
             <Button type="submit" loading={busy} disabled={!canSubmit}>

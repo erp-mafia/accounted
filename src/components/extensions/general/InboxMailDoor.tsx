@@ -85,7 +85,7 @@ export function InboxMailDoor({
                 ) : (
                   <Link
                     href={MAIL_SETTINGS_HREF}
-                    className="text-attn underline underline-offset-2 hover:opacity-80"
+                    className="text-attn underline underline-offset-[3px] hover:opacity-80"
                   >
                     {t('source_gmail_needs_reconnect')}
                   </Link>

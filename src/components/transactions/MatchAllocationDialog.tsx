@@ -1481,7 +1481,7 @@ export default function MatchAllocationDialog({
                     aria-label={t('paste_close')}
                     className="shrink-0 text-muted-foreground"
                   >
-                    <XMarkIcon className="h-3.5 w-3.5" />
+                    <XMarkIcon className="h-4 w-4" />
                   </Button>
                 </div>
                 {pasteResult.skipped.length > 0 && (
@@ -1629,7 +1629,7 @@ export default function MatchAllocationDialog({
                           aria-label={t('remove_aria', { label: c.label })}
                           className="text-muted-foreground"
                         >
-                          <XMarkIcon className="h-3.5 w-3.5" />
+                          <XMarkIcon className="h-4 w-4" />
                         </Button>
                       </li>
                     )
@@ -1686,7 +1686,7 @@ export default function MatchAllocationDialog({
                             aria-label={t('fee_remove_aria', { n })}
                             className="text-muted-foreground"
                           >
-                            <XMarkIcon className="h-3.5 w-3.5" />
+                            <XMarkIcon className="h-4 w-4" />
                           </Button>
                         </div>
                         {accountInvalid && (
@@ -1752,7 +1752,7 @@ export default function MatchAllocationDialog({
                             aria-label={incoming ? t('receivable_remove_aria', { n }) : t('debt_remove_aria', { n })}
                             className="text-muted-foreground"
                           >
-                            <XMarkIcon className="h-3.5 w-3.5" />
+                            <XMarkIcon className="h-4 w-4" />
                           </Button>
                         </div>
                         {accountInvalid && (
@@ -1804,7 +1804,7 @@ export default function MatchAllocationDialog({
                             aria-label={t('payout_remove_aria', { name: payout.request.name })}
                             className="text-muted-foreground"
                           >
-                            <XMarkIcon className="h-3.5 w-3.5" />
+                            <XMarkIcon className="h-4 w-4" />
                           </Button>
                         </div>
                       </li>

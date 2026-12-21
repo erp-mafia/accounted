@@ -155,7 +155,7 @@ export function ArkivSearch({
                   <h3 className="mb-1 text-xs font-medium text-muted-foreground">
                     {t(group.labelKey)} <span className="tabular-nums">({documents.length})</span>
                   </h3>
-                  <ul className="divide-y divide-border">
+                  <ul className="divide-y-hairline">
                     {documents.map((doc) => (
                       <li key={doc.record_ref} className="flex items-start justify-between gap-4 py-2">
                         <div className="min-w-0">
@@ -189,7 +189,7 @@ export function ArkivSearch({
                 <h3 className="mb-1 text-xs font-medium text-muted-foreground">
                   {t(group.labelKey)} <span className="tabular-nums">({hits.length})</span>
                 </h3>
-                <ul className="divide-y divide-border">
+                <ul className="divide-y-hairline">
                   {hits.map((hit) => (
                     <li key={`${hit.record_ref}:${hit.page ?? 0}`} className="flex items-start justify-between gap-4 py-2">
                       <div className="min-w-0">

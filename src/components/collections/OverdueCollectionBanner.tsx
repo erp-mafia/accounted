@@ -119,7 +119,7 @@ export function OverdueCollectionBanner({
         {banner.kind === 'batch' && (
           <p className="text-xs text-muted-foreground">
             {tp(banner.labelKey)}{' '}
-            <Link href={BATCH_REVIEW_HREF} className="text-foreground underline underline-offset-2">
+            <Link href={BATCH_REVIEW_HREF} className="text-foreground underline underline-offset-[3px]">
               {tp('banner_in_batch_link')}
             </Link>
           </p>

@@ -16,6 +16,7 @@
 import { partitionAccounts } from './claimed-accounts'
 import { cronLookbackDays } from './cron-lookback'
 import type { StoredAccount } from '../types'
+import type { SyncTextFn } from './sync-text'
 
 /** Days before consent expiry at which renewal becomes the primary action.
  *  Must match isConsentExpiringSoon in api-client.ts. */
@@ -267,58 +268,57 @@ export function selectPageAttention<T extends ConnectionStateInput>(
   return null
 }
 
-/** The one page-level attention sentence. Swedish by the enable-banking
- *  component convention (extension UI is hardcoded Swedish). */
+/** The one page-level attention sentence, in the reader's language: the
+ *  state picks the sentence, the catalogue (bank_sync_text) holds its words. */
 export function buildPageAttentionSentence(
   attention: PageAttention<ConnectionStateInput & { bank_name: string }>,
-  now: number = Date.now(),
+  now: number,
+  t: SyncTextFn,
 ): string {
   const bank = attention.connection.bank_name
   // While renewals are closed, the way on is the switch or the file import:
   // never "förnya", which the server would refuse.
   const closed = attention.connection.renewal_closed ?? null
-  const closedReason = 'den gamla bankkopplingen tar inte emot förnyelser'
   switch (attention.state) {
     case 'sunset':
       // The old provider is gone. Where the new one reaches the bank the row
       // offers the switch; where it does not, the file import is the way.
       return attention.connection.sunset === 'import'
-        ? `${bank}: den gamla bankkopplingen har upphört, och banken nås inte än genom den nya leverantören. Importera kontoutdrag som fil (SIE eller CSV) tills vidare.`
-        : `${bank}: den gamla bankkopplingen har upphört och hämtar inga transaktioner. Byt till ny koppling för att fortsätta.`
+        ? t('attention_sunset_import', { bank })
+        : t('attention_sunset_switch', { bank })
     case 'paused':
       // The cron skips the company and "Synka" is refused, so the only way on
       // is the capability: never "kör Synka", which reads as a broken bank.
       return attention.connection.paused === 'connector_key'
-        ? `${bank}: synkningen är pausad eftersom connector-nyckeln saknas. Lägg in nyckeln för att hämta transaktioner igen.`
-        : `${bank}: synkningen är pausad eftersom abonnemanget saknas. Uppgradera för att hämta transaktioner igen.`
+        ? t('attention_paused_key', { bank })
+        : t('attention_paused_subscription', { bank })
     case 'error':
-      if (closed === 'switch') return `${bank}: anslutningen har ett fel. Försök igen eller byt till ny koppling.`
-      if (closed === 'import') return `${bank}: anslutningen har ett fel. Försök igen eller importera kontoutdrag som fil.`
-      return `${bank}: anslutningen har ett fel. Försök igen eller förnya samtycket.`
+      if (closed === 'switch') return t('attention_error_switch', { bank })
+      if (closed === 'import') return t('attention_error_import', { bank })
+      return t('attention_error', { bank })
     case 'needs_configuration':
-      return `${bank}: synkningen har stannat. Öppna Välj konton och spara kontovalet igen.`
+      return t('attention_needs_configuration', { bank })
     case 'abandoned':
-      return `${bank}: anslutningen slutfördes inte hos banken. Starta bankkopplingen på nytt och slutför alla steg direkt.`
+      return t('attention_abandoned', { bank })
     case 'expired':
-      if (closed === 'switch') return `${bank}: PSD2-samtycket har löpt ut, och ${closedReason}. Byt till ny koppling för att återuppta synkroniseringen.`
-      if (closed === 'import') return `${bank}: PSD2-samtycket har löpt ut, och ${closedReason}. Importera kontoutdrag som fil (SIE eller CSV) tills vidare.`
-      return `${bank}: PSD2-samtycket har löpt ut. Förnya samtycket för att återuppta synkroniseringen.`
+      if (closed === 'switch') return t('attention_expired_switch', { bank })
+      if (closed === 'import') return t('attention_expired_import', { bank })
+      return t('attention_expired', { bank })
     case 'expiring': {
       const expires = attention.connection.consent_expires
       const days = expires
         ? Math.max(0, Math.ceil((new Date(expires).getTime() - now) / DAY_MS))
         : 0
-      const ends = `${bank}: samtycket går ut om ${days} ${days === 1 ? 'dag' : 'dagar'}`
-      if (closed === 'switch') return `${ends}, och ${closedReason}. Byt till ny koppling för att undvika avbrott i synkroniseringen.`
-      if (closed === 'import') return `${ends}, och ${closedReason}. Importera kontoutdrag som fil (SIE eller CSV) när det har gått ut.`
-      return `${ends}. Förnya det för att undvika avbrott i synkroniseringen.`
+      if (closed === 'switch') return t('attention_expiring_switch', { bank, days })
+      if (closed === 'import') return t('attention_expiring_import', { bank, days })
+      return t('attention_expiring', { bank, days })
     }
     case 'stale': {
       const last = attention.connection.last_synced_at
       const days = last ? Math.floor((now - new Date(last).getTime()) / DAY_MS) : 0
-      return `${bank}: ingen synkning på ${days} dagar. Kör Synka för att kontrollera att anslutningen fortfarande fungerar.`
+      return t('attention_stale', { bank, days })
     }
     case 'never_synced':
-      return `${bank}: anslutningen har aldrig synkat. Kör Synka för att hämta transaktioner.`
+      return t('attention_never_synced', { bank })
   }
 }

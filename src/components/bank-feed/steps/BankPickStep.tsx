@@ -65,7 +65,7 @@ export function BankPickStep({ state, dispatch, banks, banksFailed, sparbanker =
   return (
     <div className="space-y-4">
       {state.bankLocked && state.bank ? (
-        <div className="flex items-center gap-3 border-y border-border px-1 py-3">
+        <div className="flex items-center gap-3 border-y-hairline px-1 py-3">
           <OpenPaymentsBankMark bank={{ name: state.bank.name, logo_url: chosen?.logo_url ?? null }} />
           <span className="min-w-0 flex-1 truncate text-[13px]">{state.bank.name}</span>
         </div>
@@ -123,7 +123,7 @@ export function BankPickStep({ state, dispatch, banks, banksFailed, sparbanker =
 
       {guideUrl && (
         <p className="px-1 text-xs">
-          <a href={guideUrl} target="_blank" rel="noopener noreferrer" className="text-muted-foreground underline underline-offset-2 transition-colors duration-150 hover:text-foreground">
+          <a href={guideUrl} target="_blank" rel="noopener noreferrer" className="text-muted-foreground underline underline-offset-[3px] transition-colors duration-150 hover:text-foreground">
             {t('guide_link', { bank: bankName })}
           </a>
         </p>

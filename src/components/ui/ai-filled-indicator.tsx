@@ -1,5 +1,6 @@
 'use client'
 
+import { useTranslations } from 'next-intl'
 import { cn } from '@/lib/utils'
 
 interface Props {
@@ -25,10 +26,11 @@ interface Props {
 // Design: a small filled dot, success color when the extraction succeeded.
 // Optional uppercase micro-label for forms where space allows.
 export default function AiFilledIndicator({ active, label, className, title }: Props) {
+  const t = useTranslations('common')
   if (!active) return null
   return (
     <span
-      title={title ?? 'Värdet är ifyllt av AI baserat på dokumentet'}
+      title={title ?? t('ai_filled_title')}
       className={cn(
         'inline-flex items-center gap-1 text-xs text-muted-foreground',
         className,

@@ -217,12 +217,12 @@ export function CollectionCaseCard({
             <span className="tabular-nums">{tp('card_last_synced', { time: formatDateTime(view.lastSyncedAt) })}</span>
           )}
           {view.isOpen && (
-            <button type="button" onClick={() => void refresh()} disabled={refreshing} className="underline underline-offset-2">
+            <button type="button" onClick={() => void refresh()} disabled={refreshing} className="underline underline-offset-[3px]">
               {tp('card_refresh')}
             </button>
           )}
           {availability.portalUrl && view.submissionStatus === 'registered' && (
-            <a href={availability.portalUrl} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">
+            <a href={availability.portalUrl} target="_blank" rel="noopener noreferrer" className="underline underline-offset-[3px]">
               {tp('card_open_provider')}
             </a>
           )}
@@ -309,7 +309,7 @@ export function CollectionCaseCard({
               </p>
               {canWrite && (
                 <div className="flex flex-wrap items-center gap-3 pt-1.5">
-                  <Link href={`/transactions?highlight=${encodeURIComponent(payment.transactionId)}`} className="underline underline-offset-2">
+                  <Link href={`/transactions?highlight=${encodeURIComponent(payment.transactionId)}`} className="underline underline-offset-[3px]">
                     {tp('possible_payment_book')}
                   </Link>
                   <Button variant="ghost" disabled={busy} onClick={() => void dismissPossiblePayment(payment.id)}>
@@ -364,7 +364,7 @@ export function CollectionCaseCard({
               {(timeline.hidden > 0 || showAllEvents) && view.events.length > 1 && (
                 <button
                   type="button"
-                  className="text-xs underline underline-offset-2"
+                  className="text-xs underline underline-offset-[3px]"
                   aria-expanded={showAllEvents}
                   onClick={() => setShowAllEvents((v) => !v)}
                 >
@@ -375,7 +375,7 @@ export function CollectionCaseCard({
             {view.events.length === 0 ? (
               <p className="py-2 text-[13px] text-muted-foreground">{tp('card_no_events')}</p>
             ) : (
-              <ul className="divide-y divide-border text-[13px]" data-ph-mask="">
+              <ul className="divide-y-hairline text-[13px]" data-ph-mask="">
                 {timeline.shown.map((event) => (
                   <li key={event.id} className="flex flex-wrap items-baseline gap-x-4 gap-y-1 py-2">
                     <span className="tabular-nums text-muted-foreground">
@@ -401,7 +401,7 @@ export function CollectionCaseCard({
         {dialog && spec && (
           <DialogContent size="confirm">
             <DialogHeader>
-              <DialogTitle className="text-lg">{tp(spec.titleKey)}</DialogTitle>
+              <DialogTitle>{tp(spec.titleKey)}</DialogTitle>
               {spec.bodyKeys.map((key) => (
                 <DialogDescription key={key} className="text-[13px] leading-relaxed">
                   {tp(key)}
@@ -461,7 +461,7 @@ export function CollectionCaseCard({
             )}
             {error && <p className="text-[13px] text-destructive">{error}</p>}
             <DialogFooter>
-              <Button variant="outline" onClick={() => setDialog(null)} disabled={busy}>
+              <Button variant="ghost" onClick={() => setDialog(null)} disabled={busy}>
                 {tp('send_cancel')}
               </Button>
               <Button variant={spec.destructive ? 'destructive' : 'default'} onClick={() => void confirm()} loading={busy} disabled={!canConfirm}>

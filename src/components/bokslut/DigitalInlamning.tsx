@@ -51,6 +51,7 @@ import { CONNECTED_FILING_PUBLIC_RELEASED } from '@/lib/bokslut/arsredovisning/c
 import type { AnnualReportVersionSummary } from '@/lib/bokslut/arsredovisning/compliance-types'
 import { lockingVersion } from '@/lib/bokslut/arsredovisning/flow/state'
 import { certificateRole } from '@/lib/bokslut/ixbrl/certificate-role'
+import { Checkbox } from '@/components/ui/checkbox'
 
 /** Inlämningen till Bolagsverket väntar på avtal + organisationscertifikat
  *  (M0). Tills dess visas hela digital inlämning-sektionen blurrad med en
@@ -790,18 +791,17 @@ export function DigitalInlamning({ periodId }: { periodId: string }) {
               )}
 
               {avtal && (
-                <div className="space-y-3 border-y border-border py-4">
+                <div className="space-y-3 border-y-hairline py-4">
                   <p className="font-medium">Villkor för eget utrymme hos Bolagsverket</p>
                   <p className="text-muted-foreground whitespace-pre-wrap text-xs max-h-48 overflow-y-auto">
                     {avtal.text}
                   </p>
                   <label className="flex cursor-pointer items-start gap-3 text-sm">
-                    <input
-                      type="checkbox"
+                    <Checkbox
                       className="mt-0.5"
                       checked={avtal.accepted}
-                      onChange={(event) =>
-                        setAvtal({ ...avtal, accepted: event.target.checked })
+                      onCheckedChange={(value) =>
+                        setAvtal({ ...avtal, accepted: value === true })
                       }
                     />
                     <span>

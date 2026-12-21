@@ -9,10 +9,10 @@ import { Skeleton, LateReveal } from '@/components/ui/skeleton'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
 import { SegmentedControl } from '@/components/ui/segmented-control'
 import { ToolbarSearch, TOOLBAR_SEARCH_END_CLASS } from '@/components/ui/toolbar-search'
-import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
+import { LIST_BLEED_CLASS, QUIET_LINK_CLASS, TD_CLASS, TH_CLASS } from '@/components/ui/dry-table'
 import { ContextPicker } from '@/components/common/ContextPicker'
 import { REPORT_FILTER_SLOT_ID, ReportExportMenu } from '@/components/reports/ReportExportMenu'
-import { formatDateTime } from '@/lib/utils'
+import { cn, formatDateTime } from '@/lib/utils'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import type { DateRangeValue } from '@/components/common/ReportDateRange'
 import {
@@ -243,29 +243,29 @@ export function BehandlingshistorikView({
       ) : (
         <Card>
           <CardContent>
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm min-w-[760px]">
-                <thead className="[&_th]:font-medium [&_th]:text-xs [&_th]:text-muted-foreground">
-                  <tr className="border-b text-left">
-                    <th className="px-4 py-2 w-40">{t('bh_col_time')}</th>
-                    <th className="px-4 py-2">{t('bh_col_event')}</th>
-                    <th className="px-4 py-2 w-56">{t('bh_col_actor')}</th>
-                    <th className="px-4 py-2">{t('bh_col_details')}</th>
+            <div className={cn(LIST_BLEED_CLASS, 'overflow-x-auto')}>
+              <table className="w-full min-w-[760px] border-collapse text-sm">
+                <thead>
+                  <tr>
+                    <th className={cn(TH_CLASS, 'w-40')}>{t('bh_col_time')}</th>
+                    <th className={TH_CLASS}>{t('bh_col_event')}</th>
+                    <th className={cn(TH_CLASS, 'w-56')}>{t('bh_col_actor')}</th>
+                    <th className={TH_CLASS}>{t('bh_col_details')}</th>
                   </tr>
                 </thead>
                 <tbody>
                   {filtered.rows.map(({ event: e, kind: rowKind }) => (
-                    <tr key={e.id} className="border-b last:border-0 align-top">
-                      <td className="px-4 py-2 tabular-nums whitespace-nowrap text-muted-foreground">
+                    <tr key={e.id}>
+                      <td className={cn(TD_CLASS, 'date-figures whitespace-nowrap text-muted-foreground')}>
                         {formatDateTime(e.occurred_at)}
                       </td>
-                      <td className="px-4 py-2">
+                      <td className={TD_CLASS}>
                         <div>{e.event}</div>
                         {e.object && (
                           <div className="font-mono text-xs text-muted-foreground">{e.object}</div>
                         )}
                       </td>
-                      <td className="px-4 py-2 text-muted-foreground break-words">
+                      <td className={cn(TD_CLASS, 'text-muted-foreground break-words')}>
                         <div className="flex items-start gap-1.5">
                           <ActorKindGlyph kind={rowKind} label={t(`bh_actor_kind_${rowKind}`)} />
                           <div className="min-w-0">
@@ -278,7 +278,7 @@ export function BehandlingshistorikView({
                           </div>
                         </div>
                       </td>
-                      <td className="px-4 py-2">
+                      <td className={TD_CLASS}>
                         {e.details.length > 0 && (
                           <ul className="space-y-0.5 text-xs text-muted-foreground">
                             {e.details.map((d, i) => (

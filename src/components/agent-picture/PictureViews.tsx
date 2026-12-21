@@ -263,7 +263,7 @@ function CheckRow({ line, when }: { line: PictureCheckLine; when: (instant: stri
         <div className="text-xs tabular-nums text-muted-foreground">{state}</div>
       </div>
       {line.href && (
-        <Link href={line.href} className="shrink-0 text-xs font-medium text-strong underline-offset-2 hover:underline">
+        <Link href={line.href} className="shrink-0 text-xs font-medium text-strong underline-offset-[3px] hover:underline">
           {t('picture.check_open')}
         </Link>
       )}

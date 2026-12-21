@@ -10,6 +10,7 @@
  * values, so Swedish and English read from the same decision.
  */
 import type { ArrivalSource, ArrivalSummary } from '@/lib/intake/arrivals'
+import { formatFileSize } from '@/lib/utils'
 
 /** A message in the `inbox_arrivals` namespace and the values it takes. */
 export interface MessageRef {
@@ -380,8 +381,5 @@ export function provenanceFor(arrivals: readonly ArrivalSummary[], opts: Provena
 /** A file size for people: `4,2 kB`, `1,3 MB`. Null when unknown. */
 export function formatOriginalSize(bytes: number | null | undefined, locale: string): string | null {
   if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes < 0) return null
-  const nf = new Intl.NumberFormat(locale === 'en' ? 'en-US' : 'sv-SE', { maximumFractionDigits: 1 })
-  if (bytes < 1024) return `${nf.format(bytes)} B`
-  if (bytes < 1024 * 1024) return `${nf.format(bytes / 1024)} kB`
-  return `${nf.format(bytes / (1024 * 1024))} MB`
+  return formatFileSize(bytes, locale)
 }

@@ -1,5 +1,9 @@
 import { describe, it, expect } from 'vitest'
-import { describeEmptySync, describeOtherCurrency, emptySyncKind } from '../empty-sync-text'
+import { describeEmptySync as describeEmptySyncIn, describeOtherCurrency as describeOtherCurrencyIn, emptySyncKind, type SyncCounts } from '../empty-sync-text'
+import { svSyncText } from './sync-text-sv'
+
+const describeEmptySync = (counts: SyncCounts) => describeEmptySyncIn(counts, svSyncText)
+const describeOtherCurrency = (n: number | undefined) => describeOtherCurrencyIn(n, svSyncText)
 
 describe('emptySyncKind (PH 221)', () => {
   it('names entries the bank sent but has not booked', () => {

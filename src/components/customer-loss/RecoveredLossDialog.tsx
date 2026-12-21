@@ -3,7 +3,7 @@
 import { useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogFailure, DialogFooter, DialogHeader, DialogTitle, useDialogFailure } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
@@ -41,6 +41,7 @@ export function RecoveredLossDialog({ invoiceId, invoiceNumber, left, closing, t
   const [reason, setReason] = useState('')
   const [entryDate, setEntryDate] = useState(today)
   const [sending, setSending] = useState(false)
+  const [failure, setFailure] = useDialogFailure(open)
 
   // Start from a clean form each time the dialog opens.
   const [openedFor, setOpenedFor] = useState(open)
@@ -65,6 +66,7 @@ export function RecoveredLossDialog({ invoiceId, invoiceNumber, left, closing, t
     isIsoDateShaped(entryDate)
 
   async function send() {
+    setFailure(null)
     setSending(true)
     const result = await postCustomerLoss(invoiceId, {
       kind: 'recovered',
@@ -79,7 +81,7 @@ export function RecoveredLossDialog({ invoiceId, invoiceNumber, left, closing, t
       onOpenChange(false)
       onDone()
     } else {
-      toast({ title: t('failed_toast'), description: result.message ?? undefined, variant: 'destructive' })
+      setFailure([t('failed_toast'), result.message].filter(Boolean).join(': '))
     }
   }
 
@@ -115,7 +117,8 @@ export function RecoveredLossDialog({ invoiceId, invoiceNumber, left, closing, t
           </div>
         </div>
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={sending}>
+          {failure && <DialogFailure>{failure}</DialogFailure>}
+          <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={sending}>
             {t('cancel')}
           </Button>
           <Button onClick={() => void send()} loading={sending} disabled={!canSend}>

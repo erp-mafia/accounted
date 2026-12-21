@@ -344,7 +344,7 @@ export default function SupplierForm({
       </div>
 
       {/* Address */}
-      <div className="space-y-4 pt-4 border-t">
+      <div className="space-y-4 pt-4 border-t-hairline">
         <h3>{t('address_section')}</h3>
         <div className="space-y-2">
           <Label htmlFor="address_line1" optional>{t('street_label')}</Label>
@@ -406,7 +406,7 @@ export default function SupplierForm({
       </div>
 
       {/* Payment details */}
-      <div className="space-y-4 pt-4 border-t">
+      <div className="space-y-4 pt-4 border-t-hairline">
         <h3>{t('payment_section')}</h3>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div className="space-y-2">
@@ -461,7 +461,7 @@ export default function SupplierForm({
       </div>
 
       {/* Defaults */}
-      <div className="space-y-4 pt-4 border-t">
+      <div className="space-y-4 pt-4 border-t-hairline">
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <div className="space-y-2">
             <Label>{t('default_account_label')}</Label>

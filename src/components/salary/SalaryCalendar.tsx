@@ -367,7 +367,7 @@ export function SalaryCalendar({
   return (
     <div className="rounded-lg bg-control shadow-raised">
       {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b-hairline px-3 py-2">
         <div className="flex items-center gap-2">
           <Button
             variant="ghost"
@@ -395,14 +395,14 @@ export function SalaryCalendar({
             className="text-xs"
             title={t('fill_weekdays_title')}
           >
-            <CalendarIcon className="h-3.5 w-3.5" />
+            <CalendarIcon className="h-4 w-4" />
             {t('fill_weekdays')}
           </Button>
         )}
       </div>
 
       {/* Weekday header */}
-      <div className="grid grid-cols-7 border-b bg-muted/40 text-xs font-medium text-muted-foreground">
+      <div className="grid grid-cols-7 border-b-hairline bg-muted/40 text-xs font-medium text-muted-foreground">
         {(['wd_mon', 'wd_tue', 'wd_wed', 'wd_thu', 'wd_fri', 'wd_sat', 'wd_sun'] as const).map(d => (
           <div key={d} className="px-2 py-1.5 text-center">{t(d)}</div>
         ))}
@@ -429,7 +429,7 @@ export function SalaryCalendar({
               onDoubleClick={() => handleCellDblClick(date)}
               disabled={readOnly}
               className={cn(
-                'relative flex min-h-[5.5rem] flex-col items-start gap-0.5 border-b border-r p-1.5 text-left text-xs transition-colors',
+                'relative flex min-h-[5.5rem] flex-col items-start gap-0.5 border-b-hairline border-r-hairline p-1.5 text-left text-xs transition-colors',
                 !readOnly && 'hover:bg-secondary/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring',
                 readOnly && 'cursor-default',
                 !inMonth && 'bg-muted/30 text-muted-foreground',
@@ -476,7 +476,7 @@ export function SalaryCalendar({
       </div>
 
       {/* Summary + hint */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t px-3 py-2 text-xs text-muted-foreground">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t-hairline px-3 py-2 text-xs text-muted-foreground">
         <span>
           {canEnterWorked && (
             <>
@@ -496,7 +496,7 @@ export function SalaryCalendar({
       </div>
 
       {/* Legend */}
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t px-3 py-2 text-xs text-muted-foreground">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t-hairline px-3 py-2 text-xs text-muted-foreground">
         {isHourly && (
           <span className="inline-flex items-center gap-1">
             <span className="inline-flex h-3 w-3 items-center justify-center rounded-full bg-secondary">
@@ -517,21 +517,21 @@ export function SalaryCalendar({
       </div>
 
       {error && (
-        <div className="border-t bg-destructive/10 px-3 py-2 text-xs text-destructive">
+        <div className="border-t-hairline bg-destructive/10 px-3 py-2 text-xs text-destructive">
           {error}
         </div>
       )}
 
       {/* Floating action bar */}
       {selected.size > 0 && !readOnly && (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t bg-muted/40 px-3 py-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t-hairline bg-muted/40 px-3 py-2">
           <div className="text-xs">
             <span className="font-medium tabular-nums">{selected.size}</span>{' '}
             {t('days_selected', { count: selected.size })}
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <Button variant="ghost" onClick={clearSelection} disabled={deleting}>
-              <XMarkIcon className="h-3.5 w-3.5" />
+              <XMarkIcon className="h-4 w-4" />
               {t('clear_selection')}
             </Button>
             <Button

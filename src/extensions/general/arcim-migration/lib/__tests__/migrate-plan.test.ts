@@ -44,7 +44,7 @@ describe('buildMigrateRequests', () => {
 
   it('carries a Swedish label per step for the progress line', () => {
     const [request] = buildMigrateRequests('consent-1', { importAssets: true })
-    expect(request.label).toBe('Importerar anläggningstillgångar...')
+    expect(request.label).toBe('Importerar anläggningstillgångar…')
   })
 })
 

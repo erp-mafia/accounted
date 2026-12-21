@@ -1,10 +1,12 @@
 'use client'
 
 import { useState } from 'react'
+import { useTranslations } from 'next-intl'
 import { Card, CardContent, CardHeader, CardDescription } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Label } from '@/components/ui/label'
+import { ImportMappingPreview } from '@/components/import/ImportMappingPreview'
 import { ImportNotices } from '@/components/import/ImportNotices'
 import type { ImportNotice } from '@/lib/import/notices'
 
@@ -36,10 +38,11 @@ export default function RegisterColumnMappingStep<K extends string>({
   notices = [],
 }: RegisterColumnMappingStepProps<K>) {
   const [mapping, setMapping] = useState<Record<K, number | null>>(initial)
+  const t = useTranslations('import')
 
   const columnOptions = headers.map((h, i) => ({
     value: String(i),
-    label: `${i + 1}: ${h || '(tom)'}`,
+    label: `${i + 1}: ${h || t('mapping_empty_header')}`,
   }))
 
   const canContinue = specs
@@ -50,8 +53,7 @@ export default function RegisterColumnMappingStep<K extends string>({
     <Card>
       <CardHeader>
         <CardDescription>
-          Vi kunde inte automatiskt identifiera alla kolumner. Ange vilka kolumner i din fil
-          som motsvarar respektive fält. Lämna tomt för fält som inte finns.
+          {t('register_mapping_intro')}
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-6">
@@ -73,10 +75,10 @@ export default function RegisterColumnMappingStep<K extends string>({
                 }
               >
                 <SelectTrigger>
-                  <SelectValue placeholder="Välj kolumn" />
+                  <SelectValue placeholder={t('mapping_choose_column')} />
                 </SelectTrigger>
                 <SelectContent>
-                  {!spec.required && <SelectItem value="none">(ingen)</SelectItem>}
+                  {!spec.required && <SelectItem value="none">{t('mapping_none')}</SelectItem>}
                   {columnOptions.map((opt) => (
                     <SelectItem key={opt.value} value={opt.value}>
                       {opt.label}
@@ -88,41 +90,12 @@ export default function RegisterColumnMappingStep<K extends string>({
           ))}
         </div>
 
-        {previewRows.length > 0 && (
-          <div className="space-y-2">
-            <Label className="text-muted-foreground">Förhandsgranskning (5 första raderna)</Label>
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead className="[&_th]:font-medium [&_th]:text-xs [&_th]:tracking-wider [&_th]:text-muted-foreground">
-                  <tr className="border-b">
-                    {headers.map((h, i) => (
-                      /* data-ph-mask: CSV headers are user data */
-                      <th key={i} data-ph-mask="" className="px-3 py-2 text-left whitespace-nowrap">
-                        {h || `Kolumn ${i + 1}`}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {previewRows.slice(0, 5).map((row, ri) => (
-                    <tr key={ri} className="border-b last:border-0">
-                      {row.map((cell, ci) => (
-                        <td key={ci} className="px-3 py-1.5 whitespace-nowrap">
-                          {cell}
-                        </td>
-                      ))}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        )}
+        <ImportMappingPreview headers={headers} rows={previewRows} />
 
         <div className="flex justify-between">
-          <Button variant="ghost" onClick={onBack}>Tillbaka</Button>
+          <Button variant="ghost" onClick={onBack}>{t('mapping_back')}</Button>
           <Button onClick={() => onConfirm(mapping)} disabled={!canContinue}>
-            Fortsätt
+            {t('mapping_continue')}
           </Button>
         </div>
       </CardContent>

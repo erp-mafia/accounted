@@ -12,16 +12,8 @@ import { SettingsGroup } from '@/components/settings/SettingsRows'
 import { ChevronDownIcon, PencilIcon, TrashIcon, UsersIcon } from '@/components/icons'
 import { formatAccountWithName } from '@/lib/bookkeeping/client-account-names'
 import { formatCounterpartyName } from '@/lib/bookkeeping/counterparty-template-format'
+import { useFormat } from '@/lib/hooks/use-format'
 import type { CategorizationTemplate } from '@/types'
-
-function formatDate(iso: string | null) {
-  if (!iso) return '-'
-  return new Date(iso).toLocaleDateString('sv-SE', {
-    year: 'numeric',
-    month: 'short',
-    day: 'numeric',
-  })
-}
 
 function confidenceColor(c: number): string {
   if (c >= 0.8) return 'text-success'
@@ -31,6 +23,7 @@ function confidenceColor(c: number): string {
 
 export function CounterpartyTemplatesPanel() {
   const t = useTranslations('settings_counterparty_templates')
+  const { formatDateLong } = useFormat()
   const { toast } = useToast()
   const { canWrite, lockedTitle } = useViewerLock()
 
@@ -42,9 +35,9 @@ export function CounterpartyTemplatesPanel() {
   }
 
   const VAT_LABELS: Record<string, string> = {
-    standard_25: '25%',
-    reduced_12: '12%',
-    reduced_6: '6%',
+    standard_25: '25 %',
+    reduced_12: '12 %',
+    reduced_6: '6 %',
     reverse_charge: t('vat_reverse_charge'),
     export: t('vat_export'),
     exempt: t('vat_exempt'),
@@ -202,7 +195,7 @@ export function CounterpartyTemplatesPanel() {
                     )}
                     <span>· {t('times_count', { count: tt.occurrence_count })}</span>
                     <span className={`tabular-nums ${confidenceColor(Number(tt.confidence))}`}>
-                      {Math.round(Number(tt.confidence) * 100)}%
+                      {Math.round(Number(tt.confidence) * 100)} %
                     </span>
                     <span>· {SOURCE_LABELS[tt.source] || tt.source}</span>
                   </span>
@@ -264,12 +257,12 @@ export function CounterpartyTemplatesPanel() {
                     <div className="flex justify-between">
                       <span className="text-muted-foreground">{t('confidence_label')}</span>
                       <span className={`tabular-nums ${confidenceColor(Number(tt.confidence))}`}>
-                        {Math.round(Number(tt.confidence) * 100)}%
+                        {Math.round(Number(tt.confidence) * 100)} %
                       </span>
                     </div>
                     <div className="flex justify-between">
                       <span className="text-muted-foreground">{t('last_seen_label')}</span>
-                      <span>{formatDate(tt.last_seen_date)}</span>
+                      <span>{tt.last_seen_date ? formatDateLong(tt.last_seen_date) : '-'}</span>
                     </div>
                     {tt.counterparty_aliases && tt.counterparty_aliases.length > 1 && (
                       <div className="col-span-2 flex justify-between">
@@ -323,7 +316,7 @@ export function CounterpartyTemplatesPanel() {
                       disabled={!canWrite || deletingId === tt.id}
                       title={lockedTitle}
                     >
-                      <PencilIcon className="h-3 w-3" />
+                      <PencilIcon className="h-4 w-4" />
                       {t('rename_button')}
                     </Button>
                     <Button

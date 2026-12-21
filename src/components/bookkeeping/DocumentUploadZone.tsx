@@ -6,6 +6,7 @@ import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { cn } from '@/lib/utils'
+import { useFormat } from '@/lib/hooks/use-format'
 import {
   ArrowUpTrayIcon,
   DocumentTextIcon,
@@ -107,12 +108,6 @@ function TruncatedFileName({ fileName }: { fileName: string }) {
   )
 }
 
-function formatFileSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
-}
-
 function isImageType(type: string): boolean {
   return type.startsWith('image/')
 }
@@ -152,6 +147,7 @@ export default function DocumentUploadZone({
   fileInputRef,
   actions,
 }: DocumentUploadZoneProps) {
+  const { formatFileSize } = useFormat()
   const t = useTranslations('document_upload')
   const locale = useLocale()
   const [isDragging, setIsDragging] = useState(false)
@@ -371,7 +367,7 @@ export default function DocumentUploadZone({
             style={{ top: surfaceRect.top, left: surfaceRect.left, width: surfaceRect.width, height: surfaceRect.height }}
           >
             <div className="flex flex-col items-center gap-2 text-center">
-              <ArrowUpTrayIcon className="h-8 w-8 text-primary" />
+              <ArrowUpTrayIcon className="h-5 w-5 text-primary" />
               <p className="text-sm font-medium text-foreground">{t('drop_surface_prompt')}</p>
               <p className="text-xs text-muted-foreground">{t('format_hint')}</p>
             </div>
@@ -406,7 +402,7 @@ export default function DocumentUploadZone({
           onDrop={handleDrop}
         >
           <Button variant="outline" onClick={() => inputRef.current?.click()} disabled={disabled}>
-            <ArrowUpTrayIcon className="h-3.5 w-3.5" aria-hidden="true" />
+            <ArrowUpTrayIcon className="h-4 w-4" aria-hidden="true" />
             {t('upload_button')}
           </Button>
           {actions}
@@ -415,18 +411,18 @@ export default function DocumentUploadZone({
       ) : (
         <div
           ref={zoneRef}
-          className={`
-            relative border-2 border-dashed rounded-lg text-center transition-colors p-6
-            ${isDragging ? 'border-primary bg-primary/5' : 'border-muted-foreground/25'}
-            ${disabled ? 'pointer-events-none opacity-50' : 'cursor-pointer hover:border-primary/50'}
-          `}
+          className={cn(
+            'relative rounded-lg border border-dashed p-6 text-center transition-colors duration-150',
+            isDragging ? 'border-foreground/40 bg-secondary/60' : 'border-foreground/20',
+            disabled ? 'pointer-events-none opacity-60' : 'cursor-pointer hover:border-foreground/35 hover:bg-secondary/35',
+          )}
           onDragOver={handleDragOver}
           onDragLeave={handleDragLeave}
           onDrop={handleDrop}
           onClick={() => inputRef.current?.click()}
         >
           <div className="space-y-2">
-            <ArrowUpTrayIcon className="mx-auto h-8 w-8 text-muted-foreground" />
+            <ArrowUpTrayIcon className="mx-auto h-5 w-5 text-muted-foreground" />
             <div>
               <p className="text-sm font-medium">{t('prompt')}</p>
               <p className="text-xs text-muted-foreground">{t('format_hint')}</p>
@@ -485,7 +481,7 @@ export default function DocumentUploadZone({
                 // locks it while it links what the list held when it began.
                 disabled={disabled || file.status === 'uploading'}
               >
-                <XMarkIcon className="h-3 w-3" />
+                <XMarkIcon className="h-4 w-4" />
               </Button>
             </div>
           ))}

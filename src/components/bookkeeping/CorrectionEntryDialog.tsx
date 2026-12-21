@@ -35,7 +35,7 @@ import { useAccounts } from '@/lib/reference-data/hooks'
 import { invalidateReferenceData } from '@/lib/reference-data/invalidate'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { SpinnerIcon } from '@/components/icons'
-import { formatDate } from '@/lib/utils'
+import { formatAmount, formatDate } from '@/lib/utils'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import {
   changeCorrectionLineAccount,
@@ -359,7 +359,7 @@ export default function CorrectionEntryDialog({ entry, open, onOpenChange, onCor
               <p>
                 Tar du bort ett konto ur de rättade raderna nollställs det
                 (stornon återför det). Vill du bara återföra hela verifikatet
-                utan att ersätta det, använd Återför (storno) istället.
+                utan att ersätta det, använd Återför (storno) i stället.
               </p>
             </RattelseExplainer>
           </div>
@@ -470,17 +470,17 @@ export default function CorrectionEntryDialog({ entry, open, onOpenChange, onCor
           />
 
           {/* Balance summary */}
-          <div className="flex justify-end gap-6 text-sm pt-2 border-t">
+          <div className="flex justify-end gap-6 text-sm pt-2 border-t-hairline">
             <div>
               <span className="text-muted-foreground mr-2">Debet:</span>
               <span className={!isBalanced ? 'text-destructive font-medium' : 'font-medium'}>
-                {roundedDebit.toLocaleString('sv-SE', { minimumFractionDigits: 2 })}
+                {formatAmount(roundedDebit)}
               </span>
             </div>
             <div>
               <span className="text-muted-foreground mr-2">Kredit:</span>
               <span className={!isBalanced ? 'text-destructive font-medium' : 'font-medium'}>
-                {roundedCredit.toLocaleString('sv-SE', { minimumFractionDigits: 2 })}
+                {formatAmount(roundedCredit)}
               </span>
             </div>
           </div>
@@ -496,7 +496,7 @@ export default function CorrectionEntryDialog({ entry, open, onOpenChange, onCor
               {t('negates_original_inline', { voucher: formatVoucher(entry) })}{' '}
               <button
                 type="button"
-                className="underline underline-offset-4"
+                className="underline underline-offset-[3px]"
                 onClick={() => setLines(originalToCorrectionLines(originalLines))}
               >
                 {t('negates_original_reset')}
@@ -506,14 +506,14 @@ export default function CorrectionEntryDialog({ entry, open, onOpenChange, onCor
         </div>
 
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={isSubmitting}>
+          <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={isSubmitting}>
             Avbryt
           </Button>
           <Button
             onClick={() => handleSubmit()}
             disabled={!isBalanced || !hasValidLines || (entryDate.length === 0 && !originalLocked) || isSubmitting}
           >
-            {isSubmitting ? 'Skapar...' : 'Skapa ändringsverifikation'}
+            {isSubmitting ? 'Skapar…' : 'Skapa ändringsverifikation'}
           </Button>
         </DialogFooter>
 
@@ -529,7 +529,7 @@ export default function CorrectionEntryDialog({ entry, open, onOpenChange, onCor
               {t('deep_chain_body', { depth: deepChainDepth ?? 3 })}
             </p>
             <DialogFooter>
-              <Button variant="outline" onClick={() => setDeepChainDepth(null)} disabled={isSubmitting}>
+              <Button variant="ghost" onClick={() => setDeepChainDepth(null)} disabled={isSubmitting}>
                 {t('deep_chain_cancel')}
               </Button>
               <Button
@@ -554,7 +554,7 @@ export default function CorrectionEntryDialog({ entry, open, onOpenChange, onCor
               {t('negates_original_body', { voucher: formatVoucher(entry) })}
             </p>
             <DialogFooter>
-              <Button variant="outline" onClick={() => setNegatesOriginal(false)} disabled={isSubmitting}>
+              <Button variant="ghost" onClick={() => setNegatesOriginal(false)} disabled={isSubmitting}>
                 {t('negates_original_cancel')}
               </Button>
               <Button

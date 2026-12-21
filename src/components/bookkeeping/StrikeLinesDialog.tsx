@@ -26,7 +26,7 @@ import { changeCorrectionLineAccount, getSelectableCorrectionCatalog } from '@/l
 import { splitCreateAccountPrefill } from '@/lib/bookkeeping/create-account-prefill'
 import { loadBasCatalog, type CatalogAccount } from '@/lib/bookkeeping/bas-catalog-client'
 import { SpinnerIcon } from '@/components/icons'
-import { formatDate } from '@/lib/utils'
+import { formatAmount, formatDate } from '@/lib/utils'
 import type { JournalEntry, JournalEntryLine } from '@/types'
 
 interface NewLine {
@@ -277,7 +277,7 @@ export default function StrikeLinesDialog({ entry, open, onOpenChange, onCorrect
         {/* Original lines with strike checkboxes */}
         <div className="space-y-1">
           <p className="text-sm font-medium">Markera rader som ska strykas</p>
-          <div className="divide-y">
+          <div className="divide-y-hairline">
             {originalLines.map((line) => {
               const struck = strikeIds.has(line.id)
               // The RPC strikes an FX line only when every added line names
@@ -302,8 +302,8 @@ export default function StrikeLinesDialog({ entry, open, onOpenChange, onCorrect
                   </span>
                   <span className={`tabular-nums shrink-0 ${struck ? 'line-through text-muted-foreground' : ''}`}>
                     {Number(line.debit_amount) > 0
-                      ? `${Number(line.debit_amount).toLocaleString('sv-SE', { minimumFractionDigits: 2 })} D`
-                      : `${Number(line.credit_amount).toLocaleString('sv-SE', { minimumFractionDigits: 2 })} K`}
+                      ? `${formatAmount(Number(line.debit_amount))} D`
+                      : `${formatAmount(Number(line.credit_amount))} K`}
                   </span>
                 </label>
               )
@@ -362,17 +362,17 @@ export default function StrikeLinesDialog({ entry, open, onOpenChange, onCorrect
         </div>
 
         {/* Effective balance after the rättelse */}
-        <div className="flex justify-end gap-6 text-sm pt-2 border-t">
+        <div className="flex justify-end gap-6 text-sm pt-2 border-t-hairline">
           <div>
             <span className="text-muted-foreground mr-2">Debet efter rättelse:</span>
             <span className={!isBalanced ? 'text-destructive font-medium' : 'font-medium'}>
-              {totalDebit.toLocaleString('sv-SE', { minimumFractionDigits: 2 })}
+              {formatAmount(totalDebit)}
             </span>
           </div>
           <div>
             <span className="text-muted-foreground mr-2">Kredit efter rättelse:</span>
             <span className={!isBalanced ? 'text-destructive font-medium' : 'font-medium'}>
-              {totalCredit.toLocaleString('sv-SE', { minimumFractionDigits: 2 })}
+              {formatAmount(totalCredit)}
             </span>
           </div>
         </div>
@@ -396,11 +396,11 @@ export default function StrikeLinesDialog({ entry, open, onOpenChange, onCorrect
               <span data-ph-mask="">{refusalMessage}</span>
             </DialogConsequence>
           )}
-          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={isSubmitting}>
+          <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={isSubmitting}>
             Avbryt
           </Button>
           <Button onClick={handleSubmit} disabled={!canSubmit || isSubmitting}>
-            {isSubmitting ? 'Rättar...' : 'Rätta verifikatet'}
+            {isSubmitting ? 'Rättar…' : 'Rätta verifikatet'}
           </Button>
         </DialogFooter>
       </DialogContent>

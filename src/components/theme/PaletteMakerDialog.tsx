@@ -381,7 +381,7 @@ function MakerBody({
             {t('maker_remove')}
           </Button>
         )}
-        <Button variant="outline" onClick={onCancel}>
+        <Button variant="ghost" onClick={onCancel}>
           {tCommon('cancel')}
         </Button>
         <Button onClick={save}>{editing ? t('maker_save_changes') : t('maker_save')}</Button>

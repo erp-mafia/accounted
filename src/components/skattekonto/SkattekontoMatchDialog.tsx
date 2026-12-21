@@ -283,7 +283,7 @@ export function SkattekontoMatchDialog({
           <div className="space-y-2 py-4 text-sm">
             <p>{t('covered_title', { count: group ? group.length : 1, skattekonto: skattekontoAccount })}</p>
             <p>
-              <Link href={skattekontoManualMatchHref(latestDate)} className="underline underline-offset-4" onClick={onClose}>
+              <Link href={skattekontoManualMatchHref(latestDate)} className="underline underline-offset-[3px]" onClick={onClose}>
                 {t('covered_cta')}
               </Link>
             </p>

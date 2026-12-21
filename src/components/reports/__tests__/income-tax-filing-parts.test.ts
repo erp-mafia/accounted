@@ -310,7 +310,7 @@ describe('the saved underlag', () => {
     // One date format: 04/05/2026 beside 2026-05-05 would read as another day.
     expect(english).toContain('2026-05-04 12:00')
     expect(panel({ upload: saved({ state: 'filed' }), status: FILED, locale: 'en' }).text).toContain(
-      'Skatteverket has received a signed return for the financial year.',
+      'Skatteverket has received a signed return for the fiscal year.',
     )
     expect(panel({ upload: saved({ state: 'unknown' }), status: DECIDED, locale: 'en' }).text).toContain('request for reassessment')
   })

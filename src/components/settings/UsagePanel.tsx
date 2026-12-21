@@ -13,7 +13,7 @@ import { TD_CLASS, TH_CLASS } from '@/components/ui/dry-table'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
-import { cn, formatCurrency } from '@/lib/utils'
+import { cn, formatCurrency, formatRowAmount } from '@/lib/utils'
 import type { CompanyUsage, CompanyUsageLine } from '@/lib/usage/summary'
 
 /**
@@ -104,7 +104,7 @@ export function UsagePanel() {
                 <td className={cn(TD_CLASS, 'whitespace-nowrap text-right tabular-nums')}>{priceCell(line, t)}</td>
                 {anyBilled && (
                   <td className={cn(TD_CLASS, 'whitespace-nowrap text-right tabular-nums')}>
-                    {line.billed ? formatCurrency(line.amount_ore / 100) : '–'}
+                    {line.billed ? formatRowAmount(line.amount_ore / 100) : '-'}
                   </td>
                 )}
               </tr>
@@ -235,11 +235,11 @@ type Translate = ReturnType<typeof useTranslations<'settings_billing'>>
 function includedCell(line: CompanyUsageLine, t: Translate): string {
   if (line.included_once !== null) return t('usage_included_left', { left: Math.max(0, (line.included ?? 0) - line.used), total: line.included_once })
   if (line.included !== null) return String(line.included)
-  return line.unit_price_ore === 0 ? t('usage_all_included') : '–'
+  return line.unit_price_ore === 0 ? t('usage_all_included') : '-'
 }
 
 function priceCell(line: CompanyUsageLine, t: Translate): string {
-  if (line.unit_price_ore === null) return '–'
+  if (line.unit_price_ore === null) return '-'
   if (line.unit_price_ore === 0) return t('usage_included')
   const price = formatCurrency(line.unit_price_ore / 100)
   return line.kind === 'peppol_addon' ? t('usage_unit_price_month', { price }) : t('usage_unit_price', { price })

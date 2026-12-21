@@ -10,9 +10,11 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFailure,
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  useDialogFailure,
 } from '@/components/ui/dialog'
 import { TH_CLASS, TD_CLASS } from '@/components/ui/dry-table'
 import { ToastAction } from '@/components/ui/toast'
@@ -70,6 +72,7 @@ export default function CreateInvoiceDialog({
   const [invoiceDate, setInvoiceDate] = useState('')
   const [dueDate, setDueDate] = useState('')
   const [isSubmitting, setIsSubmitting] = useState(false)
+  const [failure, setFailure] = useDialogFailure(open)
 
   const lines = productLines(order)
 
@@ -99,8 +102,9 @@ export default function CreateInvoiceDialog({
     .filter((l) => l.quantity > 0)
 
   async function handleSubmit() {
+    setFailure(null)
     if (picked.length === 0) {
-      toast({ title: t('invoice_nothing_selected'), variant: 'destructive' })
+      setFailure(t('invoice_nothing_selected'))
       return
     }
     setIsSubmitting(true)
@@ -116,11 +120,7 @@ export default function CreateInvoiceDialog({
       })
       const json = await response.json().catch(() => null)
       if (!response.ok) {
-        toast({
-          title: t('invoice_failed_title'),
-          description: getErrorMessage(json, { locale: errorLocale, statusCode: response.status }),
-          variant: 'destructive',
-        })
+        setFailure(`${t('invoice_failed_title')}: ${getErrorMessage(json, { locale: errorLocale, statusCode: response.status })}`)
         return
       }
       const invoiceId: string = json.invoice_id
@@ -136,11 +136,7 @@ export default function CreateInvoiceDialog({
       onCreated(json.data.order as SalesOrder, invoiceId)
       onOpenChange(false)
     } catch (err) {
-      toast({
-        title: t('invoice_failed_title'),
-        description: getErrorMessage(err, { locale: errorLocale }),
-        variant: 'destructive',
-      })
+      setFailure(`${t('invoice_failed_title')}: ${getErrorMessage(err, { locale: errorLocale })}`)
     } finally {
       setIsSubmitting(false)
     }
@@ -227,6 +223,7 @@ export default function CreateInvoiceDialog({
         </div>
 
         <DialogFooter>
+          {failure && <DialogFailure>{failure}</DialogFailure>}
           <Button type="button" variant="ghost" onClick={() => onOpenChange(false)} disabled={isSubmitting}>
             {tCommon('cancel')}
           </Button>

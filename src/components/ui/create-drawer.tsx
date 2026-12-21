@@ -3,7 +3,7 @@
 import * as React from 'react'
 import { useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
-import { holdEscapeWhileUnsaved, useEditedSinceOpen } from '@/components/ui/dialog'
+import { DialogFailure, holdEscapeWhileUnsaved, useEditedSinceOpen } from '@/components/ui/dialog'
 import { SlideOver, SlideOverBody, SlideOverContent, SlideOverFooter, SlideOverHeader } from '@/components/ui/slide-over'
 
 /**
@@ -70,11 +70,7 @@ export function CreateDrawer({
         </SlideOverBody>
         {formId && submitLabel && (
           <SlideOverFooter>
-            {error ? (
-              <p role="alert" className="mr-auto min-w-0 text-[12px] leading-4 text-destructive">
-                {error}
-              </p>
-            ) : null}
+            {error ? <DialogFailure>{error}</DialogFailure> : null}
             <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
               {t('cancel')}
             </Button>

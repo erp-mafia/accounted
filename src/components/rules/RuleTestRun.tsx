@@ -89,7 +89,7 @@ export function RuleTestRunDifferences({ state }: { state: RuleTestRunState }) {
   const { result } = state
   return (
     <section className="mt-6 text-[13px]">
-      <h2 className="mb-2 text-xs font-semibold text-muted-foreground">{t('dry_run_differences_title')}</h2>
+      <h2 className="mb-2 text-xs font-medium text-muted-foreground">{t('dry_run_differences_title')}</h2>
       <table className="w-full border-collapse">
         <thead>
           <tr>
@@ -121,7 +121,7 @@ export function RuleTestRunDifferences({ state }: { state: RuleTestRunState }) {
                 </span>
               </td>
               <td className={cn(VTD_CLASS, '!pr-0 whitespace-nowrap')}>
-                <Link href={`/bookkeeping/${d.journal_entry_id}`} className="underline underline-offset-2">
+                <Link href={`/bookkeeping/${d.journal_entry_id}`} className="underline underline-offset-[3px]">
                   {d.voucher ?? t('open_entry')}
                 </Link>
               </td>

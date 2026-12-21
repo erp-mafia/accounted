@@ -5,7 +5,7 @@ import { useTranslations } from 'next-intl'
 import { createClient } from '@/lib/supabase/client'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog'
 import { useCompany } from '@/contexts/CompanyContext'
 import { formatCurrency, formatDate } from '@/lib/utils'
 import {
@@ -48,6 +48,7 @@ export default function BankTransactionPicker({
   const supabase = useMemo(() => createClient(), [])
   const [transactions, setTransactions] = useState<UnmatchedOutgoingTransaction[]>([])
   const tCommon = useTranslations('common')
+  const t = useTranslations('transactions')
   const [isLoading, setIsLoading] = useState(false)
   // The rows could not be read: said in place of them, with "Försök igen".
   const [loadFailed, setLoadFailed] = useState(false)
@@ -118,9 +119,9 @@ export default function BankTransactionPicker({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent size="wide" className="flex flex-col">
         <DialogHeader>
-          <DialogTitle>Välj banktransaktion</DialogTitle>
+          <DialogTitle>{t('bank_tx_picker_title')}</DialogTitle>
           <DialogDescription>
-            Välj den utgående banktransaktion som motsvarar denna faktura. Fakturan registreras och markeras som betald i ett steg.
+            {t('bank_tx_picker_description')}
           </DialogDescription>
         </DialogHeader>
 
@@ -128,7 +129,7 @@ export default function BankTransactionPicker({
           <MagnifyingGlassIcon className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
           <Input
             autoFocus
-            placeholder="Sök på beskrivning..."
+            placeholder={t('bank_tx_picker_search')}
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
             className="pl-10"
@@ -137,7 +138,7 @@ export default function BankTransactionPicker({
 
         <div className="flex-1 overflow-y-auto space-y-2 -mx-1 px-1">
           {isLoading ? (
-            <LateReveal aria-label="Laddar transaktioner" className="space-y-2">
+            <LateReveal aria-label={t('bank_tx_picker_loading')} className="space-y-2">
               {[1, 2, 3, 4].map((i) => (
                 <Skeleton key={i} className="h-12 w-full rounded-lg" />
               ))}
@@ -146,10 +147,10 @@ export default function BankTransactionPicker({
             <LoadError onRetry={() => setAttempt((n) => n + 1)} />
           ) : filtered.length === 0 ? (
             appliedSearch === '' ? (
-              <EmptyState icon={ArrowDownRightIcon} title="Inga okategoriserade utgifts­transaktioner hittades." />
+              <EmptyState icon={ArrowDownRightIcon} title={t('bank_tx_picker_empty')} />
             ) : (
               <div className="flex flex-wrap items-center gap-x-3 py-3 text-[13px] text-muted-foreground">
-                <span data-ph-mask="">{`Inga transaktioner matchar "${appliedSearch}".`}</span>
+                <span data-ph-mask="">{t('bank_tx_picker_no_match', { query: appliedSearch })}</span>
                 <Button variant="link" onClick={() => setSearchTerm('')}>
                   {tCommon('clear_search')}
                 </Button>
@@ -196,11 +197,11 @@ export default function BankTransactionPicker({
           )}
         </div>
 
-        <div className="flex justify-end pt-2">
-          <Button variant="outline" onClick={() => onOpenChange(false)}>
-            Avbryt
+        <DialogFooter>
+          <Button variant="ghost" onClick={() => onOpenChange(false)}>
+            {tCommon('cancel')}
           </Button>
-        </div>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   )

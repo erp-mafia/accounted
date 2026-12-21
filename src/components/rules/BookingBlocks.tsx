@@ -157,8 +157,7 @@ export default function BookingBlocks() {
         const res = await fetch(`/api/rules/blocks/${rule.rule_id}`, { method: 'DELETE' })
         const body = await res.json().catch(() => ({}))
         if (!res.ok) {
-          toast({ title: t('toast_failed'), description: getErrorMessage(body, { statusCode: res.status }), variant: 'destructive' })
-          throw new Error('archive failed')
+          return `${t('toast_failed')}: ${getErrorMessage(body, { statusCode: res.status })}`
         }
         toast({ title: t('toast_archived') })
         await mutate()
@@ -280,7 +279,7 @@ export default function BookingBlocks() {
       <Dialog open={adding} onOpenChange={(open) => !saving && setAdding(open)}>
         <DialogContent size="confirm">
           <DialogHeader>
-            <DialogTitle className="text-lg">{t('form_title')}</DialogTitle>
+            <DialogTitle>{t('form_title')}</DialogTitle>
             <DialogDescription className="text-[13px] leading-relaxed">
               {t('lead')} {t('form_description')}
             </DialogDescription>
@@ -358,7 +357,7 @@ export default function BookingBlocks() {
               </p>
             )}
             <DialogFooter className="gap-2 sm:gap-2">
-              <Button type="button" variant="outline" onClick={() => setAdding(false)} disabled={saving}>
+              <Button type="button" variant="ghost" onClick={() => setAdding(false)} disabled={saving}>
                 {t('cancel')}
               </Button>
               <Button type="submit" loading={saving}>

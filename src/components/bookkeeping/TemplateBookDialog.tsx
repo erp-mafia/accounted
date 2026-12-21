@@ -8,6 +8,7 @@ import {
   DialogContent,
   DialogHeader,
   DialogTitle,
+  DialogFooter,
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -334,7 +335,7 @@ export default function TemplateBookDialog({ open, onOpenChange, onCreated }: Pr
       >
         <DialogHeader>
           {/* data-ph-mask: the template name is user data */}
-          <DialogTitle data-ph-mask="" className="text-lg">
+          <DialogTitle data-ph-mask="">
             {selectedName ?? t('tpl_dialog_title')}
           </DialogTitle>
         </DialogHeader>
@@ -509,7 +510,7 @@ export default function TemplateBookDialog({ open, onOpenChange, onCreated }: Pr
                             aria-expanded={dimRow === index}
                             title={tLines('row_dimensions_aria')}
                           >
-                            <HashtagIcon className="h-3.5 w-3.5" />
+                            <HashtagIcon className="h-4 w-4" />
                           </Button>
                         )
                       : undefined
@@ -533,7 +534,7 @@ export default function TemplateBookDialog({ open, onOpenChange, onCreated }: Pr
                           setEdits(null)
                         }}
                       >
-                        <ArrowUturnLeftIcon className="h-3.5 w-3.5" aria-hidden />
+                        <ArrowUturnLeftIcon className="h-4 w-4" aria-hidden />
                         {t('tpl_reset_lines')}
                       </Button>
                     ) : undefined
@@ -570,7 +571,7 @@ export default function TemplateBookDialog({ open, onOpenChange, onCreated }: Pr
               disabled={submitting !== null}
             />
 
-            <div className="flex justify-end gap-2">
+            <DialogFooter>
               <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={submitting !== null}>
                 {t('tpl_cancel')}
               </Button>
@@ -590,7 +591,7 @@ export default function TemplateBookDialog({ open, onOpenChange, onCreated }: Pr
               >
                 {t('tpl_book')}
               </Button>
-            </div>
+            </DialogFooter>
           </div>
         )}
       </DialogContent>

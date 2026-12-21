@@ -156,7 +156,7 @@ export async function executeMigration(options: MigrationOptions): Promise<Migra
   try {
     // ── Step 1: Company information ───────────────────────────────
     if (options.importCompanyInfo !== false) {
-      emitProgress(options, { status: 'fetching', currentStep: 'Hämtar företagsinformation...', progress: 5 })
+      emitProgress(options, { status: 'fetching', currentStep: 'Hämtar företagsinformation…', progress: 5 })
       try {
         const companyInfo = await fetchCompanyInfoDirect(provider, accessToken, providerCompanyId)
         if (companyInfo) {
@@ -233,7 +233,7 @@ export async function executeMigration(options: MigrationOptions): Promise<Migra
     // writes journal entries. A consent without the Fortnox assets scope
     // reports scopesMissing instead of failing the migration.
     if (options.importAssets !== false) {
-      emitProgress(options, { status: 'importing', currentStep: 'Importerar anläggningstillgångar...', progress: 92 })
+      emitProgress(options, { status: 'importing', currentStep: 'Importerar anläggningstillgångar…', progress: 92 })
       try {
         const assets = await importProviderAssets({ supabase, companyId, userId, consentId })
         if (assets) results.assets = assets
@@ -255,7 +255,7 @@ export async function executeMigration(options: MigrationOptions): Promise<Migra
     // as overdue. Auto-link the unambiguous matches. Best-effort: a failure here
     // must never fail the migration: the imported data is already persisted.
     if (options.reconcileVouchers !== false) {
-      emitProgress(options, { status: 'importing', currentStep: 'Stämmer av betalningar mot verifikationer...', progress: 95 })
+      emitProgress(options, { status: 'importing', currentStep: 'Stämmer av betalningar mot verifikationer…', progress: 95 })
       try {
         const recon = await reconcileSupplierInvoiceVouchers({ supabase, companyId, userId })
         results.reconciliation = {

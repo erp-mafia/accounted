@@ -169,7 +169,7 @@ export function SalaryBankPaymentSection({ payments, canPay, payButton = false, 
       }
     >
       <p className="text-[13px] text-muted-foreground">{t('section_progress', { executed, count: live.length })}</p>
-      <ul className="mt-2 divide-y divide-border text-[13px]">
+      <ul className="mt-2 divide-y-hairline text-[13px]">
         {live.map((order) => (
           <li key={order.id} className="flex items-baseline justify-between gap-4 py-2">
             <span className="min-w-0 truncate">{order.payee_name}</span>

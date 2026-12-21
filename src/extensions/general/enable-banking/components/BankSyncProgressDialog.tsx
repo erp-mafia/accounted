@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
+import { useTranslations } from 'next-intl'
 import {
   Dialog,
   DialogContent,
@@ -68,6 +69,7 @@ export function BankSyncProgressDialog({
   accounts,
   state,
 }: BankSyncProgressDialogProps) {
+  const t = useTranslations('bank_sync_progress')
   const enabledAccounts = accounts.filter((a) => a.enabled !== false)
 
   // Tick a visible elapsed counter while syncing so a slow bank doesn't look
@@ -142,32 +144,23 @@ export function BankSyncProgressDialog({
         <DialogHeader>
           {/* data-ph-mask: the bank name reveals which bank the user uses */}
           <DialogTitle data-ph-mask="">
-            {state.kind === 'syncing' && `Hämtar transaktioner från ${bankName}`}
-            {state.kind === 'done' && 'Klart'}
-            {state.kind === 'failed' && 'Synkningen misslyckades'}
+            {state.kind === 'syncing' && t('title_syncing', { bank: bankName })}
+            {state.kind === 'done' && t('title_done')}
+            {state.kind === 'failed' && t('title_failed')}
           </DialogTitle>
           <DialogDescription>
             {state.kind === 'syncing' && (
               overGrace ? (
-                <>
-                  Det tar längre tid än vanligt. Vi fortsätter i bakgrunden: du kan
-                  stänga rutan och komma tillbaka senare.
-                </>
+                <>{t('description_slow')}</>
               ) : (
-                <>
-                  Vi hämtar transaktioner från {enabledAccounts.length}{' '}
-                  {enabledAccounts.length === 1 ? 'konto' : 'konton'}. Detta kan ta upp till en minut. Stäng inte fönstret.
-                </>
+                <>{t('description_syncing', { count: enabledAccounts.length })}</>
               )
             )}
             {state.kind === 'done' && (
-              <>
-                Vi hämtade {state.summary.imported}{' '}
-                {state.summary.imported === 1 ? 'transaktion' : 'transaktioner'}.
-              </>
+              <>{t('description_done', { count: state.summary.imported })}</>
             )}
             {state.kind === 'failed' && (
-              <>Vi försöker igen automatiskt i bakgrunden. Du kan stänga den här rutan.</>
+              <>{t('description_failed')}</>
             )}
           </DialogDescription>
         </DialogHeader>
@@ -175,12 +168,12 @@ export function BankSyncProgressDialog({
         {state.kind === 'syncing' && (
           <div className="space-y-3 py-2">
             <div className="flex flex-col items-center justify-center gap-2 py-6">
-              <SpinnerIcon className="h-8 w-8 animate-spin text-muted-foreground" />
+              <SpinnerIcon className="h-5 w-5 animate-spin text-muted-foreground" />
               <span className="text-xs text-muted-foreground tabular-nums" aria-live="polite">
                 {formatElapsed(elapsedSec)}
               </span>
             </div>
-            <ul className="divide-y divide-border text-sm">
+            <ul className="divide-y-hairline text-sm">
               {enabledAccounts.map((a) => (
                 <li key={a.uid} className="flex items-center justify-between gap-3 px-3 py-2">
                   <span className="truncate">{a.name || a.iban || a.uid}</span>
@@ -209,13 +202,13 @@ export function BankSyncProgressDialog({
                 variant="ghost"
                 onClick={() => onOpenChange(false)}
               >
-                Stäng
+                {t('close')}
               </Button>
               <Button asChild>
                 <Link href="/transactions">
                   {workCounts && workCounts.book > 0
-                    ? `Visa ${workCounts.book} att bokföra`
-                    : 'Öppna transaktionerna'}
+                    ? t('show_to_book', { count: workCounts.book })
+                    : t('open_transactions')}
                 </Link>
               </Button>
             </>
@@ -226,8 +219,8 @@ export function BankSyncProgressDialog({
               disabled={blockClose}
             >
               {state.kind === 'syncing'
-                ? (overGrace ? 'Fortsätt i bakgrunden' : 'Hämtar…')
-                : 'Klar'}
+                ? (overGrace ? t('continue_in_background') : t('fetching'))
+                : t('done')}
             </Button>
           )}
         </DialogFooter>
@@ -243,6 +236,8 @@ function DoneBody({
   summary: SyncProgressSummary
   workCounts: { book: number; matches: number } | null
 }) {
+  const t = useTranslations('bank_sync_progress')
+  const tSync = useTranslations('bank_sync_text')
   const requestedDays = daysBetween(summary.requested_from)
   const returnedDays =
     summary.returned_min_date && summary.returned_max_date
@@ -255,35 +250,37 @@ function DoneBody({
     duplicates: summary.duplicates,
     notBooked: summary.not_booked,
     otherCurrency: summary.other_currency,
-  })
+  }, tSync)
   // Rows set aside as another currency than the account's are named even
   // when others came in (crm#1767), in the same notice with the file import.
-  const noticeText = emptyText ?? describeOtherCurrency(summary.other_currency)
+  const noticeText = emptyText ?? describeOtherCurrency(summary.other_currency, tSync)
   const wasTruncated = summary.returned_min_date !== null && requestedDays - returnedDays > 7
 
   return (
     <div className="space-y-3 py-2">
       <div className="flex items-center gap-3 rounded-lg p-4 bg-control shadow-raised">
-        <CheckCircleIcon className="h-6 w-6 shrink-0 text-foreground" />
+        <CheckCircleIcon className="h-5 w-5 shrink-0 text-foreground" />
         <div className="text-sm">
           <p>
-            <span className="tabular-nums font-medium">{summary.imported}</span> nya transaktioner
-            importerade.
+            {t.rich('imported', {
+              count: summary.imported,
+              num: (chunks) => <span className="tabular-nums font-medium">{chunks}</span>,
+            })}
           </p>
           {summary.returned_min_date && summary.returned_max_date && (
             <p className="text-xs text-muted-foreground">
-              Datum: {summary.returned_min_date} → {summary.returned_max_date}
+              {t('date_range', { from: summary.returned_min_date, to: summary.returned_max_date })}
             </p>
           )}
           {(summary.auto_matched ?? 0) > 0 && (
             <p className="text-xs text-muted-foreground tabular-nums">
-              {summary.auto_matched} kopplades automatiskt till redan bokförda verifikat.
+              {t('auto_matched', { count: summary.auto_matched ?? 0 })}
             </p>
           )}
           {workCounts && workCounts.book > 0 && (
             <p className="mt-1 text-xs text-muted-foreground tabular-nums">
-              {workCounts.book} att bokföra
-              {workCounts.matches > 0 && <> · {workCounts.matches} matchar fakturor</>}
+              {t('work_to_book', { count: workCounts.book })}
+              {workCounts.matches > 0 && <> · {t('work_matches', { count: workCounts.matches })}</>}
             </p>
           )}
         </div>
@@ -294,8 +291,8 @@ function DoneBody({
           <ExclamationTriangleIcon className="mt-0.5 h-4 w-4 shrink-0" />
           <span>
             {noticeText}{' '}
-            <Link href="/import?mode=bank" className="text-foreground underline underline-offset-2">
-              Till bankfilsimporten
+            <Link href="/import?mode=bank" className="text-foreground underline underline-offset-[3px]">
+              {t('to_bank_file_import')}
             </Link>
           </span>
         </div>
@@ -305,11 +302,13 @@ function DoneBody({
         <div className="flex items-start gap-2 rounded-lg p-3 text-xs text-muted-foreground bg-control shadow-raised">
           <ExclamationTriangleIcon className="mt-0.5 h-4 w-4 shrink-0" />
           <span>
-            Banken returnerade kortare historik än begärt. För äldre data, använd{' '}
-            <Link href="/import?mode=sie" className="text-foreground underline underline-offset-2">
-              SIE- eller bankfil-import
-            </Link>
-            .
+            {t.rich('truncated', {
+              link: (chunks) => (
+                <Link href="/import?mode=sie" className="text-foreground underline underline-offset-[3px]">
+                  {chunks}
+                </Link>
+              ),
+            })}
           </span>
         </div>
       )}

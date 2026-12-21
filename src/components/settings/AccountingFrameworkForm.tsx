@@ -8,9 +8,11 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFailure,
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  useDialogFailure,
 } from '@/components/ui/dialog'
 import { useToast } from '@/components/ui/use-toast'
 import {
@@ -78,6 +80,7 @@ function dayBefore(iso: string): string {
  */
 export function AccountingFrameworkForm({ current, onSaved }: AccountingFrameworkFormProps) {
   const t = useTranslations('accounting_framework')
+  const tCommon = useTranslations('common')
   const { toast } = useToast()
   const [list, setList] = useState<FrameworkList | null>(null)
   const [loadFailed, setLoadFailed] = useState(false)
@@ -85,6 +88,7 @@ export function AccountingFrameworkForm({ current, onSaved }: AccountingFramewor
   const [defaultFramework, setDefaultFramework] = useState<AccountingFramework>(current)
   const [pending, setPending] = useState<AccountingFramework | null>(null)
   const [saving, setSaving] = useState(false)
+  const [failure, setFailure] = useDialogFailure(pending !== null)
   const [reason, setReason] = useState('')
   const [previouslyK2, setPreviouslyK2] = useState(false)
   const [specialReasons, setSpecialReasons] = useState(false)
@@ -144,6 +148,7 @@ export function AccountingFrameworkForm({ current, onSaved }: AccountingFramewor
 
   async function persist(next: AccountingFramework) {
     setSaving(true)
+    setFailure(null)
     try {
       const res = await fetch('/api/company/current', {
         method: 'PATCH',
@@ -163,23 +168,20 @@ export function AccountingFrameworkForm({ current, onSaved }: AccountingFramewor
       })
       const body = await res.json()
       if (!res.ok) {
-        toast({
-          title: 'Kunde inte spara',
-          description: getErrorMessage(body, { fallback: 'Försök igen.' }),
-          variant: 'destructive',
-        })
+        // Said in the dialog's footer, which stays open with what was filled in.
+        setFailure(`${t('save_failed')}: ${getErrorMessage(body, { fallback: t('try_again') })}`)
         return
       }
       const cascaded = (body?.data?.fiscal_year?.cascaded_period_ids ?? []) as string[]
       const yearName = year?.name ?? ''
       toast({
-        title: 'Sparat',
+        title: t('saved_title'),
         description: [
           year
             ? next === 'k3' ? t('saved_k3', { year: yearName }) : t('saved_k2', { year: yearName })
             : next === 'k3'
-              ? 'Bolaget redovisar nu enligt K3 (BFNAR 2012:1).'
-              : 'Bolaget redovisar nu enligt K2 (BFNAR 2016:10).',
+              ? t('saved_company_k3')
+              : t('saved_company_k2'),
           cascaded.length > 0 ? t('saved_cascade', { count: cascaded.length }) : null,
         ]
           .filter(Boolean)
@@ -188,16 +190,12 @@ export function AccountingFrameworkForm({ current, onSaved }: AccountingFramewor
       const companyFramework = (body?.data?.accounting_framework ?? next) as AccountingFramework
       setDefaultFramework(companyFramework)
       onSaved?.(companyFramework)
+      resetDialog()
       await load()
     } catch {
-      toast({
-        title: 'Kunde inte spara',
-        description: 'Försök igen.',
-        variant: 'destructive',
-      })
+      setFailure(`${t('save_failed')}: ${t('try_again')}`)
     } finally {
       setSaving(false)
-      resetDialog()
     }
   }
 
@@ -231,7 +229,7 @@ export function AccountingFrameworkForm({ current, onSaved }: AccountingFramewor
         </SettingsRow>
       )}
       <SettingsRow
-        label="Regelverk"
+        label={t('framework_label')}
         htmlFor="accounting_framework"
         help={
           <>
@@ -262,10 +260,10 @@ export function AccountingFrameworkForm({ current, onSaved }: AccountingFramewor
           onInput={(e) => e.stopPropagation()}
           disabled={saving || yearLocked || (list === null && !loadFailed)}
         >
-          <option value="k2">K2 (BFNAR 2016:10): mindre företag</option>
-          <option value="k3">K3 (BFNAR 2012:1): större företag</option>
+          <option value="k2">{t('option_k2')}</option>
+          <option value="k3">{t('option_k3')}</option>
         </SettingsSelect>
-        {saving && <SettingsRowNote>Sparar…</SettingsRowNote>}
+        {saving && <SettingsRowNote>{t('saving')}</SettingsRowNote>}
         {!saving && list === null && !loadFailed && <SettingsRowNote>{t('loading')}</SettingsRowNote>}
         {!saving && loadFailed && <SettingsRowNote>{t('load_failed')}</SettingsRowNote>}
         {!saving && yearLocked && <SettingsRowNote>{t('year_locked_note')}</SettingsRowNote>}
@@ -279,7 +277,7 @@ export function AccountingFrameworkForm({ current, onSaved }: AccountingFramewor
       >
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>{pending === 'k2' ? 'Byta till K2?' : 'Byta till K3?'}</DialogTitle>
+            <DialogTitle>{pending === 'k2' ? t('dialog_title_k2') : t('dialog_title_k3')}</DialogTitle>
             <DialogDescription className="space-y-2 pt-2">
               {year && <span className="block">{t('applies_to', { year: year.name })}</span>}
               {pending === 'k2' ? (
@@ -370,8 +368,9 @@ export function AccountingFrameworkForm({ current, onSaved }: AccountingFramewor
             </div>
           )}
           <DialogFooter>
-            <Button variant="outline" onClick={resetDialog} disabled={saving}>
-              Avbryt
+            {failure && <DialogFailure>{failure}</DialogFailure>}
+            <Button variant="ghost" onClick={resetDialog} disabled={saving}>
+              {tCommon('cancel')}
             </Button>
             <Button
               onClick={() => {
@@ -381,13 +380,7 @@ export function AccountingFrameworkForm({ current, onSaved }: AccountingFramewor
               loading={saving}
               disabled={confirmBlocked}
             >
-              {saving ? (
-                'Sparar…'
-              ) : pending === 'k2' ? (
-                'Byt till K2'
-              ) : (
-                'Byt till K3'
-              )}
+              {saving ? t('saving') : pending === 'k2' ? t('confirm_k2') : t('confirm_k3')}
             </Button>
           </DialogFooter>
         </DialogContent>

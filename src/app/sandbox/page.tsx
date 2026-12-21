@@ -164,7 +164,7 @@ export default function SandboxPage() {
             loading={isLoading}
             disabled={isTurnstileSubmissionBlocked(captchaToken)}
           >
-            {isLoading ? 'Startar...' : 'Starta sandbox'}
+            {isLoading ? 'Startar…' : 'Starta sandbox'}
           </Button>
 
           <p className="text-xs text-muted-foreground text-center mt-3">
@@ -176,7 +176,7 @@ export default function SandboxPage() {
           Har du redan ett konto?{' '}
           <Link
             href="/login"
-            className="font-medium text-foreground underline underline-offset-2 hover:text-primary transition-colors"
+            className="font-medium text-foreground underline underline-offset-[3px] hover:text-primary transition-colors"
           >
             Logga in
           </Link>

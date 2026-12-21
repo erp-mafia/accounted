@@ -94,7 +94,7 @@ export function BankList({ banks, selectedBic, onPick, sparbanker = null, select
         <p className="px-1 py-6 text-center text-[13px] text-muted-foreground">{t('bank_no_matches')}</p>
       ) : (
         // max-h-96 is exactly eight 48px rows: a scroll box with a reason.
-        <div role="listbox" aria-label={t('bank_search')} className="max-h-96 divide-y divide-border overflow-y-auto overscroll-contain border-y border-border">
+        <div role="listbox" aria-label={t('bank_search')} className="max-h-96 divide-y-hairline overflow-y-auto overscroll-contain border-y-hairline">
           {shown.map((row) => {
             if (row.kind === 'affiliate') {
               const selected = selectedBic === row.parent.bic && selectedAffiliateId === row.affiliate.id

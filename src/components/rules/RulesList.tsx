@@ -308,7 +308,7 @@ export default function RulesList() {
                   <td className={cn(TD_CLASS, 'max-w-0 min-w-[240px] py-2.5')}>
                     <div className="flex min-w-0 items-center gap-2">
                       <BrandMark name={counterpartyTitle(r.counterparty_name)} className="shrink-0" />
-                      <Link href={`/rules/${r.id}`} title={ruleTitle(r)} className="min-w-0 truncate underline-offset-4 hover:underline">
+                      <Link href={`/rules/${r.id}`} title={ruleTitle(r)} className="min-w-0 truncate underline-offset-[3px] hover:underline">
                         <span className="text-foreground">{counterpartyTitle(r.counterparty_name)}</span>
                         <span className="text-muted-foreground"> → {accountLabel(ruleCategoryAccount(r))}</span>
                       </Link>
@@ -323,7 +323,7 @@ export default function RulesList() {
                   </td>
                   <td className={cn(TD_CLASS, 'text-right tabular-nums')}>{r.occurrence_count}</td>
                   <td className={cn(TD_CLASS, 'text-right tabular-nums', r.corrections === 0 && 'text-muted-foreground')}>
-                    {r.corrections || '–'}
+                    {r.corrections || '-'}
                   </td>
                   <td className={cn(TD_CLASS, 'whitespace-nowrap')}>
                     {/* A flex box, not a line box: the inline switch would add 4px to the row. */}
@@ -337,7 +337,7 @@ export default function RulesList() {
                     </div>
                   </td>
                   <td className={cn(TD_CLASS, 'whitespace-nowrap text-muted-foreground date-figures')}>
-                    {r.last_seen_date ? formatDate(r.last_seen_date) : '–'}
+                    {r.last_seen_date ? formatDate(r.last_seen_date) : '-'}
                   </td>
                   {/* py-2 and a flex box keep the 28px menu button inside the 44px row. */}
                   <td className={cn(TD_CLASS, 'py-2')}>

@@ -47,7 +47,7 @@ const glossaryTerms: GlossaryTerm[] = [
     term: 'Egenavgifter',
     simpleTerm: 'Sociala avgifter',
     definition:
-      'Som enskild näringsidkare betalar du egenavgifter (ca 28,97%) istället för arbetsgivaravgifter. Avgifterna finansierar socialförsäkringar som pension, sjukpenning och föräldrapenning - saker som anställda får via sin arbetsgivare.',
+      'Som enskild näringsidkare betalar du egenavgifter (ca 28,97%) i stället för arbetsgivaravgifter. Avgifterna finansierar socialförsäkringar som pension, sjukpenning och föräldrapenning - saker som anställda får via sin arbetsgivare.',
     category: 'skatt',
     skatteverketUrl: 'https://www.skatteverket.se/foretag/foretagarguiden/avgifterochegenavgifter/egenavgifter.4.361dc8c15312eff6fd1e5e7.html',
     relatedTerms: ['Enskild firma'],
@@ -63,7 +63,7 @@ const glossaryTerms: GlossaryTerm[] = [
     term: 'Schablonavdrag',
     simpleTerm: 'Enkla avdrag',
     definition:
-      'Förenklade avdrag där du använder fasta belopp istället för att spara kvitton. Exempel: hemmakontor (2 000 kr/år) eller milersättning (25 kr/mil för bil). Perfekt om du inte vill krångla med att spara alla kvitton.',
+      'Förenklade avdrag där du använder fasta belopp i stället för att spara kvitton. Exempel: hemmakontor (2 000 kr/år) eller milersättning (25 kr/mil för bil). Perfekt om du inte vill krångla med att spara alla kvitton.',
     category: 'skatt',
     skatteverketUrl: 'https://www.skatteverket.se/privat/skatter/arbeteochinkomst/avdrag.4.6efe6285127ab4f1d25800023187.html',
     relatedTerms: ['Avdrag', 'Hemmakontor'],
@@ -378,7 +378,7 @@ export default function HelpPage() {
 
       {/* Document templates */}
       <section>
-        <h2 className="flex items-center gap-2 px-1 pb-2 text-sm font-medium text-muted-foreground">
+        <h2 className="flex items-center gap-2 px-1 pb-2 text-xs font-medium text-muted-foreground">
           {t('templates_title')}
           <HelpPopover className="shrink-0">{t('templates_subtitle')}</HelpPopover>
         </h2>
@@ -400,7 +400,7 @@ export default function HelpPage() {
 
       {/* External resources */}
       <section>
-        <h2 className="px-1 pb-2 text-sm font-medium text-muted-foreground">
+        <h2 className="px-1 pb-2 text-xs font-medium text-muted-foreground">
           {t('external_resources_title')}
         </h2>
         <HelpLink

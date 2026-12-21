@@ -289,7 +289,7 @@ export function WeekScreen({
             <button type="button" className={cn('flex min-h-12 w-full items-center gap-3 text-left', PHONE_PRESS)} onClick={() => setWeekendOpen(true)}>
               <span className={cn('w-[92px] shrink-0', PHONE_TEXT, 'text-strong')}>{t('week_weekend')}</span>
               <span className="flex-1 text-base text-muted-foreground">{t('week_off')}</span>
-              <span className="shrink-0 text-sm text-foreground underline decoration-foreground/25 underline-offset-4">{t('week_weekend_worked')}</span>
+              <span className="shrink-0 text-sm text-foreground underline decoration-foreground/25 underline-offset-[3px]">{t('week_weekend_worked')}</span>
             </button>
           </li>
         )}

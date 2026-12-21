@@ -43,9 +43,9 @@ export function KindsIntro({ companyId }: { companyId: string }) {
   }, [companyId])
   return (
     <Dialog open={!seen} onOpenChange={(open) => { if (!open) close() }}>
-      <DialogContent className={`sm:max-w-[520px] ${styles.kindsIntro}`}>
+      <DialogContent className={styles.kindsIntro}>
         <DialogHeader>
-          <DialogTitle className="text-xl">{t('intro_label')}</DialogTitle>
+          <DialogTitle>{t('intro_label')}</DialogTitle>
           <DialogDescription className="text-[13px] leading-relaxed">{t('intro_together')}</DialogDescription>
         </DialogHeader>
         <ul className={styles.introRows}>

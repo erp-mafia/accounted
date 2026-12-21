@@ -90,12 +90,12 @@ export default function RegisterUploadStep({
         >
           {isLoading ? (
             <div className="flex flex-col items-center gap-3">
-              <SpinnerIcon className="h-8 w-8 animate-spin text-primary" />
-              <p className="text-sm text-muted-foreground">Läser fil och identifierar kolumner...</p>
+              <SpinnerIcon className="h-5 w-5 animate-spin text-muted-foreground" />
+              <p className="text-sm text-muted-foreground">Läser fil och identifierar kolumner…</p>
             </div>
           ) : (
             <>
-              <ArrowUpTrayIcon className="h-8 w-8 text-muted-foreground mb-3" />
+              <ArrowUpTrayIcon className="h-5 w-5 text-muted-foreground mb-3" />
               <p className="text-sm font-medium">Dra och släpp din fil här</p>
               <p className="text-sm text-muted-foreground mt-1">eller</p>
               {/* The zone is the button: this only looks like one. */}

@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogFailure, DialogFooter, DialogHeader, DialogTitle, useDialogFailure } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
@@ -45,6 +45,7 @@ export function PayeeChangeDialog({ supplierInvoiceId, initial = null, onOpenCha
   const [updateCard, setUpdateCard] = useState(true)
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState<'confirmed' | 'rejected' | null>(null)
+  const [failure, setFailure] = useDialogFailure()
 
   useEffect(() => {
     if (initial) return
@@ -84,6 +85,7 @@ export function PayeeChangeDialog({ supplierInvoiceId, initial = null, onOpenCha
   }, [giroNumber, giroType])
 
   async function decide(decision: 'confirmed' | 'rejected') {
+    setFailure(null)
     setBusy(decision)
     try {
       await decideInvoicePayee(supplierInvoiceId, {
@@ -96,7 +98,7 @@ export function PayeeChangeDialog({ supplierInvoiceId, initial = null, onOpenCha
       onOpenChange(false)
     } catch (error) {
       const body = error instanceof PaymentsClientError ? error.body : null
-      toast({ title: t('decide_failed_title'), description: getErrorMessage(body, { locale }), variant: 'destructive' })
+      setFailure(`${t('decide_failed_title')}: ${getErrorMessage(body, { locale })}`)
     } finally {
       setBusy(null)
     }
@@ -157,6 +159,7 @@ export function PayeeChangeDialog({ supplierInvoiceId, initial = null, onOpenCha
           </div>
         )}
         <DialogFooter>
+          {failure && <DialogFailure>{failure}</DialogFailure>}
           <Button
             variant="outline"
             onClick={() => void decide('rejected')}

@@ -38,6 +38,7 @@ import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { useBasCatalog } from '@/lib/hooks/use-bas-catalog'
 import { useAccounts, useCashAccounts } from '@/lib/reference-data/hooks'
 import { formatDate } from '@/lib/utils'
+import { SettingsSaveBar } from '@/components/settings/SettingsFormWrapper'
 import { paymentFeedLabel } from '@/lib/webshop-orders/payment-feeds/provider-label'
 
 const API = '/api/webshop-orders/payment-feeds'
@@ -530,16 +531,18 @@ function ConnectionSettings({
         </SettingsGroup>
       ) : null}
 
-      {dirty ? (
-        <div className="sticky bottom-0 flex items-center gap-4 border-t border-border bg-background px-1 pb-3 pt-4">
-          <Button loading={saving} disabled={!canWrite} onClick={() => void save()}>
-            {t('save')}
-          </Button>
-          <Button variant="ghost" disabled={saving} onClick={() => setDraft(connection.resolved_settings)}>
+      <SettingsSaveBar
+        visible={dirty}
+        saving={saving}
+        saved={false}
+        canWrite={canWrite}
+        onSave={() => void save()}
+        secondary={
+          <Button variant="ghost" disabled={saving} tabIndex={dirty ? 0 : -1} onClick={() => setDraft(connection.resolved_settings)}>
             {t('discard')}
           </Button>
-        </div>
-      ) : null}
+        }
+      />
     </>
   )
 }

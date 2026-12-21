@@ -78,7 +78,7 @@ export default function JournalEntryTransactionLinks({
   if (variant === 'detail') {
     return (
       <DefRow label={t('label')} className="items-baseline">
-        <ul className="divide-y divide-border">
+        <ul className="divide-y-hairline">
           {links.map((ref) => {
             const Icon = ref.kind === 'skattekonto' ? BuildingLibraryIcon : BanknotesIcon
             return (

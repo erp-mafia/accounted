@@ -21,10 +21,11 @@ import {
   expectedRotRutPayoutAmount,
   getRotRutPayoutMatchTargetState,
 } from '@/lib/invoices/rot-rut-payout-matching'
-import { CheckCircleIcon, ExclamationTriangleIcon } from '@/components/icons'
 import type { DeductionType } from '@/types'
 import { DEDUCTION_TYPE_LABEL_KEYS } from '@/lib/bookkeeping/rot-rut-rules'
 import type { TransactionWithInvoice } from './transaction-types'
+import { AttnLine } from '@/components/ui/attn-line'
+import { StatusGlyph } from '@/components/ui/status-glyph'
 
 interface RotRutPayoutMatchDialogProps {
   open: boolean
@@ -199,7 +200,7 @@ export default function RotRutPayoutMatchDialog({
                     )}
                   </div>
                   {request.invoices.length > 0 && (
-                    <div className="pt-2 border-t space-y-1">
+                    <div className="pt-2 border-t-hairline space-y-1">
                       <p className="text-xs font-medium text-muted-foreground">{t('invoices_title')}</p>
                       <ul className="text-sm space-y-0.5">
                         {request.invoices.map((inv, i) => (
@@ -216,7 +217,7 @@ export default function RotRutPayoutMatchDialog({
                 </div>
               ))}
               {isSet && (
-                <div className="flex justify-between border-t pt-2 text-sm font-medium">
+                <div className="flex justify-between border-t-total pt-2 text-sm font-medium">
                   <span>{t('requests_total_label')}</span>
                   <span className="tabular-nums">{formatCurrency(expected, 'SEK')}</span>
                 </div>
@@ -224,10 +225,9 @@ export default function RotRutPayoutMatchDialog({
             </div>
 
             {targetBlocked ? (
-              <div className="flex items-start gap-2 p-3 rounded-lg bg-muted/30 text-attn">
-                <ExclamationTriangleIcon className="h-4 w-4 flex-shrink-0 mt-0.5" />
-                <div className="text-sm">
-                  <p className="font-medium">
+              <AttnLine>
+                <div>
+                  <p className="font-medium text-strong">
                     {t(blockedState === 'settled' ? 'target_settled_title' : 'target_not_open_title')}
                   </p>
                   <p>
@@ -238,19 +238,18 @@ export default function RotRutPayoutMatchDialog({
                     )}
                   </p>
                 </div>
-              </div>
+              </AttnLine>
             ) : amountsMatch ? (
-              <div className="flex items-center gap-2 p-3 rounded-lg bg-success/10 text-success">
-                <CheckCircleIcon className="h-4 w-4 flex-shrink-0" />
-                <p className="text-sm font-medium">
+              <div className="flex items-start gap-2 text-[13px] leading-5 text-foreground/80">
+                <StatusGlyph tone="ok" className="mt-[3px]" />
+                <p className="font-medium text-strong">
                   {isSet ? t('amounts_match_set') : t('amounts_match')}
                 </p>
               </div>
             ) : (
-              <div className="flex items-start gap-2 p-3 rounded-lg bg-muted/30 text-attn">
-                <ExclamationTriangleIcon className="h-4 w-4 flex-shrink-0 mt-0.5" />
-                <div className="text-sm">
-                  <p className="font-medium">{isSet ? t('amounts_differ_set') : t('amounts_differ')}</p>
+              <AttnLine>
+                <div>
+                  <p className="font-medium text-strong">{isSet ? t('amounts_differ_set') : t('amounts_differ')}</p>
                   <p>{t('amount_diff', { amount: formatCurrency(diff, currency) })}</p>
                   {setBlocked && <p className="mt-1">{t('set_exact_required')}</p>}
                   {overBlocked && <p className="mt-1">{t('over_payout_blocked')}</p>}
@@ -259,7 +258,7 @@ export default function RotRutPayoutMatchDialog({
                     <p className="mt-1">{t('partial_with_beslut_note')}</p>
                   )}
                 </div>
-              </div>
+              </AttnLine>
             )}
 
             {!targetBlocked && (
@@ -325,7 +324,7 @@ export default function RotRutPayoutMatchDialog({
             )}
 
             {!targetBlocked && (
-              <div className="rounded-lg bg-muted/50 p-4 space-y-2">
+              <div className="space-y-2">
                 <p className="text-sm font-medium">{t('on_confirm_title')}</p>
                 <ul className="text-sm text-muted-foreground space-y-1">
                   <li>• {t('on_confirm_link')}</li>
@@ -340,7 +339,7 @@ export default function RotRutPayoutMatchDialog({
         )}
 
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={isConfirming}>
+          <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={isConfirming}>
             {t('cancel')}
           </Button>
           <Button

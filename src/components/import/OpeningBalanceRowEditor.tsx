@@ -12,7 +12,8 @@ import { Input } from '@/components/ui/input'
 import { AnchoredDropdownPanel } from '@/components/bookkeeping/AnchoredDropdownPanel'
 import { useAnchoredDropdown } from '@/components/bookkeeping/use-anchored-dropdown'
 import { ExclamationTriangleIcon, PlusIcon, ScaleIcon, TrashIcon } from '@/components/icons'
-import { cn, formatAmount } from '@/lib/utils'
+import { cn, formatAmount, formatCurrency } from '@/lib/utils'
+import { TOTAL_TD_CLASS, VTD_CLASS, VTH_CLASS } from '@/components/ui/dry-table'
 import { getBasLoaded } from '@/lib/bookkeeping/bas-lazy'
 import { useBasReference } from '@/lib/bookkeeping/use-bas-reference'
 import type { BASReferenceAccount } from '@/lib/bookkeeping/bas-reference'
@@ -351,13 +352,13 @@ export default function OpeningBalanceRowEditor({
       {/* Table */}
       <div className="overflow-x-auto">
         <table className="w-full text-sm">
-          <thead className="[&_th]:font-medium [&_th]:text-xs [&_th]:tracking-wider [&_th]:text-muted-foreground">
-            <tr className="border-b">
-              <th className="px-3 py-2 text-left w-28">Konto</th>
-              <th className="px-3 py-2 text-left">Kontonamn</th>
-              <th className="px-3 py-2 text-right w-32">Debet</th>
-              <th className="px-3 py-2 text-right w-32">Kredit</th>
-              <th className="px-3 py-2 w-10" />
+          <thead>
+            <tr>
+              <th className={cn(VTH_CLASS, 'w-28')}>Konto</th>
+              <th className={VTH_CLASS}>Kontonamn</th>
+              <th className={cn(VTH_CLASS, 'text-right w-32')}>Debet</th>
+              <th className={cn(VTH_CLASS, 'text-right w-32')}>Kredit</th>
+              <th className={cn(VTH_CLASS, 'w-10 pr-0')} />
             </tr>
           </thead>
           <tbody>
@@ -365,11 +366,11 @@ export default function OpeningBalanceRowEditor({
               <tr
                 key={row.id}
                 className={cn(
-                  'border-b last:border-0',
+                  'border-b-hairline last:border-0',
                   row.validation_errors.length > 0 && 'bg-destructive/5',
                 )}
               >
-                <td className="px-3 py-1.5">
+                <td className={VTD_CLASS}>
                   <AccountNumberField
                     value={row.account_number}
                     suggestions={activeAutocomplete === row.id ? autocompleteResults : NO_SUGGESTIONS}
@@ -388,7 +389,7 @@ export default function OpeningBalanceRowEditor({
                     onSelect={(account) => selectAutocompleteItem(row.id, account)}
                   />
                 </td>
-                <td className="px-3 py-1.5">
+                <td className={VTD_CLASS}>
                   <div className="flex items-center gap-2">
                     <span className="text-sm truncate max-w-xs">{row.account_name}</span>
                     {row.validation_errors.length > 0 && (
@@ -401,51 +402,41 @@ export default function OpeningBalanceRowEditor({
                     )}
                   </div>
                 </td>
-                <td className="px-3 py-1.5">{amountInput(row, 'debit_amount', 'Debet')}</td>
-                <td className="px-3 py-1.5">{amountInput(row, 'credit_amount', 'Kredit')}</td>
-                <td className="px-3 py-1.5">
+                <td className={VTD_CLASS}>{amountInput(row, 'debit_amount', 'Debet')}</td>
+                <td className={VTD_CLASS}>{amountInput(row, 'credit_amount', 'Kredit')}</td>
+                <td className={cn(VTD_CLASS, 'pr-0')}>
                   <Button
                     variant="ghost"
                     size="icon"
                     onClick={() => deleteRow(row.id)}
                     aria-label={tCommon('delete')}
                   >
-                    <TrashIcon className="h-3.5 w-3.5 text-muted-foreground" />
+                    <TrashIcon className="h-4 w-4 text-muted-foreground" />
                   </Button>
                 </td>
               </tr>
             ))}
           </tbody>
           <tfoot>
-            <tr className="border-t-2 font-medium">
-              <td className="px-3 py-2" colSpan={2}>
+            <tr>
+              <td className={TOTAL_TD_CLASS} colSpan={2}>
                 Summa
               </td>
-              <td className="px-3 py-2 text-right tabular-nums">
-                {totals.debit.toLocaleString('sv-SE', {
-                  minimumFractionDigits: 2,
-                  maximumFractionDigits: 2,
-                })}
+              <td className={cn(TOTAL_TD_CLASS, 'text-right tabular-nums')}>
+                {formatAmount(totals.debit)}
               </td>
-              <td className="px-3 py-2 text-right tabular-nums">
-                {totals.credit.toLocaleString('sv-SE', {
-                  minimumFractionDigits: 2,
-                  maximumFractionDigits: 2,
-                })}
+              <td className={cn(TOTAL_TD_CLASS, 'text-right tabular-nums')}>
+                {formatAmount(totals.credit)}
               </td>
-              <td />
+              <td className={cn(TOTAL_TD_CLASS, 'pr-0')} />
             </tr>
             {!totals.isBalanced && (
               <tr className="text-destructive">
-                <td className="px-3 py-1 text-sm" colSpan={2}>
+                <td className="py-1 pr-4 text-sm" colSpan={2}>
                   Differens
                 </td>
-                <td className="px-3 py-1 text-right tabular-nums text-sm" colSpan={2}>
-                  {totals.diff.toLocaleString('sv-SE', {
-                    minimumFractionDigits: 2,
-                    maximumFractionDigits: 2,
-                  })}{' '}
-                  SEK
+                <td className="py-1 pr-4 text-right tabular-nums text-sm" colSpan={2}>
+                  {formatCurrency(totals.diff)}
                 </td>
                 <td />
               </tr>
@@ -457,12 +448,12 @@ export default function OpeningBalanceRowEditor({
       {/* Actions row */}
       <div className="flex items-center gap-2">
         <Button variant="outline" onClick={addRow}>
-          <PlusIcon className="h-3.5 w-3.5" />
+          <PlusIcon className="h-4 w-4" />
           Lägg till rad
         </Button>
         {!totals.isBalanced && Math.abs(totals.diff) <= 1 && Math.abs(totals.diff) >= 0.01 && (
           <Button variant="outline" onClick={handleAutoBalance}>
-            <ScaleIcon className="h-3.5 w-3.5" />
+            <ScaleIcon className="h-4 w-4" />
             Avrunda ({totals.diff > 0 ? '+' : ''}
             {formatAmount(totals.diff)} till 2099)
           </Button>
@@ -474,7 +465,7 @@ export default function OpeningBalanceRowEditor({
         <ImportNotices
           notices={[
             makeNotice('ob_editor_unbalanced', 'action', {
-              diff: `${totals.diff.toLocaleString('sv-SE', { minimumFractionDigits: 2 })} SEK`,
+              diff: formatCurrency(totals.diff),
             }),
           ]}
         />

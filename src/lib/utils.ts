@@ -144,6 +144,32 @@ export function formatDateTime(date: Date | string): string {
 }
 
 /**
+ * Time of day for a moment shown on its own: `14:30`. 24-hour and
+ * locale-independent, the same clock as `formatDateTime`, so a time reads
+ * alike in both UI languages ("checked at 14:30", a list of today's events).
+ */
+export function formatTime(date: Date | string): string {
+  const d = typeof date === 'string' ? parseISO(date) : date
+  if (!isValid(d)) return INVALID_DATE_PLACEHOLDER
+  return formatDateFns(d, 'HH:mm')
+}
+
+/**
+ * A month's name in the UI language: `december` / `December`, or with the
+ * year (`december 2026`) when `year` is set. For month labels in sentences
+ * and pickers; a date inside a month uses `formatDate` / `formatDateLong`.
+ * A bare `yyyy-MM-dd` is read as a local date, like `formatDate`.
+ */
+export function formatMonth(date: Date | string, locale: string = 'sv', options?: { year?: boolean }): string {
+  const d = typeof date === 'string' ? parseISO(date) : date
+  if (!isValid(d)) return INVALID_DATE_PLACEHOLDER
+  return new Intl.DateTimeFormat(locale === 'en' ? 'en-GB' : 'sv-SE', {
+    month: 'long',
+    ...(options?.year ? { year: 'numeric' as const } : {}),
+  }).format(d)
+}
+
+/**
  * Bare amount with sv-SE grouping and exactly two decimals, no currency symbol:
  * `1234.5` → `1 234,50`. Use in table cells / inputs where the column header or
  * surrounding context already conveys "kr" and `formatCurrency`'s symbol would
@@ -211,6 +237,27 @@ export function formatWholeKr(amount: number): string {
     minimumFractionDigits: 0,
     maximumFractionDigits: 0,
   }).format(amount)
+}
+
+const FILE_SIZE_UNITS = ['B', 'kB', 'MB', 'GB'] as const
+
+/**
+ * A file size: B, kB, MB or GB on a 1024 step, at most one decimal, in the UI
+ * language's number style, with a no-break space before the unit:
+ * `512` → `512 B`, `1536` → `1,5 kB` (en: `1.5 kB`), `5242880` → `5 MB`.
+ * For client UI use the useFormat() hook, which passes the active locale.
+ */
+export function formatFileSize(bytes: number, locale: string = 'sv'): string {
+  let value = Math.max(0, bytes)
+  let unit = 0
+  while (value >= 1024 && unit < FILE_SIZE_UNITS.length - 1) {
+    value /= 1024
+    unit++
+  }
+  const number = new Intl.NumberFormat(locale === 'en' ? 'en-GB' : 'sv-SE', {
+    maximumFractionDigits: unit === 0 ? 0 : 1,
+  }).format(value)
+  return `${number}\u00a0${FILE_SIZE_UNITS[unit]}`
 }
 
 /**

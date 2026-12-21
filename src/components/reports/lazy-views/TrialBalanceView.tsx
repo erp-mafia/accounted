@@ -8,6 +8,7 @@ import { Badge } from '@/components/ui/badge'
 import { ChartCardSkeleton } from '@/components/reports/ChartCardSkeleton'
 import { SegmentedControl } from '@/components/ui/segmented-control'
 import { AccountNumber } from '@/components/ui/account-number'
+import { TOTAL_TD_CLASS, VTD_CLASS, VTH_CLASS } from '@/components/ui/dry-table'
 import { ReportExportMenu } from '@/components/reports/ReportExportMenu'
 import { KPIFreshness } from '@/components/kpi/KPIFreshness'
 import { accountDrilldownClick, type AccountDrilldown } from '@/components/reports/drilldown-click'
@@ -20,7 +21,7 @@ import {
 } from '@/components/reports/report-view-shared'
 import type { DateRangeValue } from '@/components/common/ReportDateRange'
 import { useReportData } from '@/lib/hooks/use-report-data'
-import { formatAmount } from '@/lib/utils'
+import { cn, formatAmount } from '@/lib/utils'
 import { roundOre } from '@/lib/money'
 import type { ReportSourceLine, ReportSourceFetcher } from '@/lib/reports/source-lines'
 import type { TrialBalanceRow } from '@/types'
@@ -124,14 +125,14 @@ export default function TrialBalanceView({
           <div className="overflow-x-auto -mx-2 px-2">
             {viewMode === 'simplified' ? (
               <table className="w-full text-sm tabular-nums min-w-[500px]">
-                <thead className="[&_th]:font-medium [&_th]:text-xs [&_th]:tracking-wider [&_th]:text-muted-foreground">
-                  <tr className="border-b text-left">
-                    <th className="py-2 w-8"></th>
-                    <th className="py-2 w-20">Konto</th>
-                    <th className="py-2">Namn</th>
-                    <th className="py-2 w-32 text-right">Ingående saldo</th>
-                    <th className="py-2 w-32 text-right">Förändring</th>
-                    <th className="py-2 w-32 text-right">Utgående saldo</th>
+                <thead>
+                  <tr>
+                    <th className={cn(VTH_CLASS, 'w-8')}></th>
+                    <th className={cn(VTH_CLASS, 'w-20')}>Konto</th>
+                    <th className={VTH_CLASS}>Namn</th>
+                    <th className={cn(VTH_CLASS, 'w-32 text-right')}>Ingående saldo</th>
+                    <th className={cn(VTH_CLASS, 'w-32 text-right')}>Förändring</th>
+                    <th className={cn(VTH_CLASS, 'w-32 pr-0 text-right')}>Utgående saldo</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -150,15 +151,15 @@ export default function TrialBalanceView({
               </table>
             ) : (
               <table className="w-full text-sm tabular-nums min-w-[600px]">
-                <thead className="[&_th]:font-medium [&_th]:text-xs [&_th]:tracking-wider [&_th]:text-muted-foreground">
-                  <tr className="border-b text-left">
-                    <th className="py-2 w-8"></th>
-                    <th className="py-2 w-20">Konto</th>
-                    <th className="py-2">Namn</th>
-                    <th className="py-2 w-28 text-right">Period debet</th>
-                    <th className="py-2 w-28 text-right">Period kredit</th>
-                    <th className="py-2 w-28 text-right">Saldo debet</th>
-                    <th className="py-2 w-28 text-right">Saldo kredit</th>
+                <thead>
+                  <tr>
+                    <th className={cn(VTH_CLASS, 'w-8')}></th>
+                    <th className={cn(VTH_CLASS, 'w-20')}>Konto</th>
+                    <th className={VTH_CLASS}>Namn</th>
+                    <th className={cn(VTH_CLASS, 'w-28 text-right')}>Period debet</th>
+                    <th className={cn(VTH_CLASS, 'w-28 text-right')}>Period kredit</th>
+                    <th className={cn(VTH_CLASS, 'w-28 text-right')}>Saldo debet</th>
+                    <th className={cn(VTH_CLASS, 'w-28 pr-0 text-right')}>Saldo kredit</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -173,19 +174,19 @@ export default function TrialBalanceView({
                   ))}
                 </tbody>
                 <tfoot>
-                  <tr className="font-semibold border-t-2">
-                    <td className="py-2"></td>
-                    <td colSpan={2} className="py-2">Summa</td>
-                    <td className="py-2 text-right">
+                  <tr>
+                    <td className={TOTAL_TD_CLASS}></td>
+                    <td colSpan={2} className={TOTAL_TD_CLASS}>Summa</td>
+                    <td className={cn(TOTAL_TD_CLASS, 'text-right')}>
                       {formatAmount(data.rows.reduce((s, r) => s + r.period_debit, 0))}
                     </td>
-                    <td className="py-2 text-right">
+                    <td className={cn(TOTAL_TD_CLASS, 'text-right')}>
                       {formatAmount(data.rows.reduce((s, r) => s + r.period_credit, 0))}
                     </td>
-                    <td className={`py-2 text-right ${data.isBalanced ? 'text-success' : 'text-destructive'}`}>
+                    <td className={cn(TOTAL_TD_CLASS, 'text-right', data.isBalanced ? 'text-success' : 'text-destructive')}>
                       {formatAmount(data.totalDebit)}
                     </td>
-                    <td className={`py-2 text-right ${data.isBalanced ? 'text-success' : 'text-destructive'}`}>
+                    <td className={cn(TOTAL_TD_CLASS, 'pr-0 text-right', data.isBalanced ? 'text-success' : 'text-destructive')}>
                       {formatAmount(data.totalCredit)}
                     </td>
                   </tr>
@@ -245,29 +246,29 @@ function TrialBalanceSimplifiedRow({
 
   return (
     <>
-      <tr className="border-b last:border-0 hover:bg-secondary/35 transition-colors">
-        <td className="py-2" onClick={(e) => e.stopPropagation()}>
+      <tr className="hover:bg-secondary/35 transition-colors">
+        <td className={VTD_CLASS} onClick={(e) => e.stopPropagation()}>
           {toggle}
         </td>
         <td
-          className="py-2 cursor-pointer"
+          className={cn(VTD_CLASS, 'cursor-pointer')}
           onClick={accountDrilldownClick(drilldown, row.account_number)}
         >
           <AccountNumber number={row.account_number} name={row.account_name} />
         </td>
         <td
-          className="py-2 cursor-pointer"
+          className={cn(VTD_CLASS, 'cursor-pointer')}
           onClick={accountDrilldownClick(drilldown, row.account_number)}
         >
           <Link href={drilldown.href(row.account_number)} className="block">{row.account_name}</Link>
         </td>
-        <td className={`py-2 text-right tabular-nums ${ob < 0 ? 'text-destructive' : ''}`}>
+        <td className={cn(VTD_CLASS, 'text-right tabular-nums', ob < 0 ? 'text-destructive' : '')}>
           {formatSigned(ob)}
         </td>
-        <td className={`py-2 text-right tabular-nums ${ch < 0 ? 'text-destructive' : ''}`}>
+        <td className={cn(VTD_CLASS, 'text-right tabular-nums', ch < 0 ? 'text-destructive' : '')}>
           {formatSigned(ch)}
         </td>
-        <td className={`py-2 text-right tabular-nums font-medium ${cb < 0 ? 'text-destructive' : ''}`}>
+        <td className={cn(VTD_CLASS, 'pr-0 text-right tabular-nums font-medium', cb < 0 ? 'text-destructive' : '')}>
           {formatSigned(cb)}
         </td>
       </tr>
@@ -296,32 +297,32 @@ function TrialBalanceDetailedRow({
 
   return (
     <>
-      <tr className="border-b last:border-0 hover:bg-secondary/35 transition-colors">
-        <td className="py-2" onClick={(e) => e.stopPropagation()}>
+      <tr className="hover:bg-secondary/35 transition-colors">
+        <td className={VTD_CLASS} onClick={(e) => e.stopPropagation()}>
           {toggle}
         </td>
         <td
-          className="py-2 cursor-pointer"
+          className={cn(VTD_CLASS, 'cursor-pointer')}
           onClick={accountDrilldownClick(drilldown, row.account_number)}
         >
           <AccountNumber number={row.account_number} name={row.account_name} />
         </td>
         <td
-          className="py-2 cursor-pointer"
+          className={cn(VTD_CLASS, 'cursor-pointer')}
           onClick={accountDrilldownClick(drilldown, row.account_number)}
         >
           <Link href={drilldown.href(row.account_number)} className="block">{row.account_name}</Link>
         </td>
-        <td className="py-2 text-right">
+        <td className={cn(VTD_CLASS, 'text-right')}>
           {row.period_debit > 0 ? formatAmount(row.period_debit) : ''}
         </td>
-        <td className="py-2 text-right">
+        <td className={cn(VTD_CLASS, 'text-right')}>
           {row.period_credit > 0 ? formatAmount(row.period_credit) : ''}
         </td>
-        <td className="py-2 text-right">
+        <td className={cn(VTD_CLASS, 'text-right')}>
           {row.closing_debit > 0 ? formatAmount(row.closing_debit) : ''}
         </td>
-        <td className="py-2 text-right">
+        <td className={cn(VTD_CLASS, 'pr-0 text-right')}>
           {row.closing_credit > 0 ? formatAmount(row.closing_credit) : ''}
         </td>
       </tr>

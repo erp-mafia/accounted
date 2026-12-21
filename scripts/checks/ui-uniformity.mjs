@@ -29,6 +29,70 @@
  *   small-caps-label        `uppercase` beside tracking or a label size: every
  *                           label is 12px in sentence case (Stil v3), never
  *                           tracked capitals.
+ *   tracked-label           wide letter spacing (tracking-wide, -wider,
+ *                           -widest) on a 12px label, also through
+ *                           [&_th]:: the uppercase is gone (small-caps-label),
+ *                           and TH_CLASS sets labels without tracking.
+ *   underline-offset        a link underlined at another offset than the 3px
+ *                           the link primitives use (Button link, AttnLine,
+ *                           QUIET_LINK_CLASS). A dotted hint underline is a
+ *                           different mark and passes.
+ *   hand-rolled-field       a native <select>, <input> or <textarea> that
+ *                           draws its own field (bg-control, shadow-raised,
+ *                           border-border) instead of composing FIELD_CLASS:
+ *                           heights drifted to 36px and the focus halo and
+ *                           the invalid hairline went missing.
+ *   hand-appended-kr        formatAmount(x) or formatWholeKr(x) followed by
+ *                           " kr" written by hand: the plain space lets "kr"
+ *                           wrap away from the number, where formatCurrency
+ *                           keeps them together with a no-break space.
+ *   own-currency-format     a screen building its own Intl currency format
+ *                           instead of calling formatCurrency.
+ *   sv-split-adverb         "idag", "igår", "imorgon", "istället" in Swedish
+ *                           text: the app writes "i dag", "i går", "i morgon",
+ *                           "i stället", the form Språkrådet recommends.
+ *   sv-straight-quote       straight double quotes in Swedish text: Swedish
+ *                           quotes with ” on both sides. A prompt handed to an
+ *                           AI (get_task, company_id, a skill's name) keeps its
+ *                           straight quotes: they are code there.
+ *   own-amount-format       toLocaleString with minimumFractionDigits: 2 and no
+ *                           maximum: a third decimal shows ("123,457") where
+ *                           formatAmount always writes two.
+ *   hand-rolled-file-size   a file size built with toFixed and a typed unit
+ *                           ("1.5 KB"): screens wrote KB and kB and the
+ *                           English decimal point; formatFileSize (useFormat)
+ *                           writes one form in the UI language.
+ *   state-icon-size         an icon drawn at 24px or more: icons are 16px in
+ *                           rows and 20px in state blocks (EmptyState,
+ *                           LoadError, a drop zone, a running import), where
+ *                           the older screens drew 24 to 48px. The few
+ *                           deliberate larger marks are named in
+ *                           STATE_ICON_EXEMPT.
+ *   filled-box              a padded box on the muted fill (bg-muted, a radius,
+ *                           p-3 or more) inside the panel: summaries, stat
+ *                           tiles and review headers drew their own card.
+ *                           They sit flat, divided by a hairline. Code
+ *                           blocks (font-mono) keep their fill.
+ *   eleven-px-off-tile      text-[11px] on anything but a count or key tile
+ *                           (a fixed h-N box) or print: labels, meta and
+ *                           step names drifted to 11px beside 12px ones.
+ *   dialog-title-size       a text size on a DialogTitle: the title is 15px,
+ *                           set once in components/ui/dialog.tsx; some were
+ *                           20px and one 13px. The public BankID signing
+ *                           dialogs keep the public pages' 20px heading.
+ *   en-spelling             American spelling in en.json (organization,
+ *                           color, authorize, analyze) or "e-mail": the
+ *                           English catalogue is British (cancelled,
+ *                           organisation) and writes "email".
+ *   native-checkbox         an <input type="checkbox"> outside components/ui:
+ *                           the browser's box beside the Checkbox primitive
+ *                           (a 16px ink box) on the next form.
+ *   radio-look              a native radio without the 16px ink look
+ *                           (h-4 w-4 accent-foreground): some were the
+ *                           browser's blue, some 14px.
+ *   button-icon-size        an icon in a <Button> set at 12 or 14px: button
+ *                           icons are 16px (h-4 w-4) at every button size;
+ *                           a chevron caret may be smaller.
  *   button-spinner          a SpinnerIcon rendered inside a <Button>. Pass
  *                           loading={...}; the button owns the spinner.
  *   off-token-duration      a duration other than 100 (the press), 150 (state
@@ -63,6 +127,42 @@
  *   see-through-sticky      a sticky element filled with a see-through tint
  *                           (bg-muted is about 7 %): the rows scrolled under it
  *                           show through its text.
+ *   raw-date-format         toLocaleDateString / toLocaleTimeString, or
+ *                           toLocaleString on a date. Each call site picked its
+ *                           own shape ("2026-05-11", "11 maj 2026", seconds or
+ *                           not, a 12-hour clock in English); the house
+ *                           helpers in lib/utils are formatDate, formatDateLong,
+ *                           formatDateTime, formatTime and formatMonth.
+ *   three-dot-ellipsis      "Sparar..." in UI text: the app writes the one
+ *                           character "…" ("Sparar…").
+ *   dash-placeholder        an en or em dash standing for an empty value: the
+ *                           empty value is "-" everywhere (lists, DefEmpty,
+ *                           formatDate's unreadable date).
+ *   full-divider            a divider drawn as a 1px border (border-t,
+ *                           border-b, border-y, border-t-2, divide-y
+ *                           divide-border)
+ *                           beside the 0.5px hairlines every other list and
+ *                           section divides with. A line that carries its own
+ *                           colour (a red rule, a split button's seam) or is
+ *                           dashed is a different line and passes.
+ *   long-date-without-locale  formatDateLong(date) from lib/utils in a client
+ *                           component: it writes Swedish month names under the
+ *                           English UI. Use useFormat()'s formatDateLong, or
+ *                           pass the locale ('sv' on a Swedish-only screen).
+ *   cancel-not-ghost        an outline <Button> that only says Avbryt
+ *                           ({t('cancel')}, {tCommon('cancel')}, "Avbryt"): the
+ *                           dismiss is the quiet ghost button, the primary is
+ *                           the one raised choice (convention 13).
+ *
+ * The message catalogues (messages/sv.json, messages/en.json) are read too:
+ *   three-dot-ellipsis      a message written with "..." instead of "…".
+ *   em-dash-in-text         a message with an em dash; the house punctuation
+ *                           is a colon, comma or semicolon (a range keeps its
+ *                           en dash: "1–28").
+ *   mail-spelling           "mail", "mailet" in Swedish text: the app writes
+ *                           "mejl", "mejlet" (the address field is "E-post").
+ *   percent-spacing         a percent written the other language's way:
+ *                           Swedish "25 %" (with a space), English "25%".
  */
 import fs from 'node:fs'
 import path from 'node:path'
@@ -73,6 +173,17 @@ const IGNORE_DIRS = new Set(['node_modules', '.next', '__tests__'])
 
 // The button primitive defines its own hover states.
 const HOVER_TINT_EXEMPT = new Set(['components/ui/button.tsx'])
+
+/** Public signing pages, whose headings are 20px like the rest of the public pages. */
+const DIALOG_TITLE_EXEMPT = new Set(['components/signing/SigningPage.tsx', 'components/pending-operations/BankIdLinkPage.tsx'])
+
+/** Larger marks on purpose: a photo placeholder, the public signing receipt, the year-end badge, the phone prompt in BankID. */
+const STATE_ICON_EXEMPT = new Set([
+  'app/anstalld/receipt-screen.tsx',
+  'components/signing/SigningPage.tsx',
+  'components/bookkeeping/year-end/ResultStep.tsx',
+  'components/auth/BankIdAuth.tsx',
+])
 
 const TEXT_SCALE = new Set(['11', '12', '13', '15', '20'])
 const DURATIONS = new Set(['0', '100', '150', '300'])
@@ -123,6 +234,32 @@ export function seeThroughSticky(tokens) {
   const utilities = tokens.map((t) => splitVariants(t).utility)
   if (!utilities.includes('sticky')) return null
   return utilities.find((u) => SEE_THROUGH_FILL_RE.test(u)) ?? null
+}
+
+// A side border drawn at the default 1px, and the divide colour that draws
+// divide-y at 1px. The hairline versions are border-*-hairline,
+// border-t-total and divide-y-hairline (app/globals.css).
+const FULL_DIVIDER_RE = /^(?:border-[tblrxy]|border-t-2|divide-y)$/
+// A border colour other than the default ones (border-border, border-input)
+// makes the line a different line: a red rule, a seam, a heavy result rule.
+const OWN_LINE_RE = /^border-(?!border$|input$|hairline$|[tblrxy]-|[tblrxy]$|0$|2$|solid$)[a-z]/
+
+/** True for wide tracking on a 12px label (with or without uppercase). */
+export function isTrackedLabel(tokens) {
+  const utilities = tokens.map((t) => splitVariants(t).utility)
+  if (utilities.includes('uppercase')) return false // small-caps-label says it
+  return utilities.some((u) => /^tracking-wide(?:r|st)?$/.test(u)) && utilities.some((u) => LABEL_SIZE_RE.test(u))
+}
+
+/** The divider in a class list that is drawn at 1px instead of a hairline, or null. */
+export function fullDivider(tokens) {
+  const utilities = tokens.map((t) => splitVariants(t).utility)
+  const divider = utilities.find((u) => FULL_DIVIDER_RE.test(u))
+  if (!divider) return null
+  // divide-y with a colour of its own (a red list of failed rows) is a different line.
+  if (divider === 'divide-y') return utilities.some((u) => u.startsWith('divide-') && u !== 'divide-y' && u !== 'divide-border') ? null : 'divide-y'
+  if (utilities.some((u) => OWN_LINE_RE.test(u) || u === 'border-dashed' || u === 'border-dotted')) return null
+  return divider
 }
 
 /** Rules that judge a single class token. Returns a rule name or null. */
@@ -252,11 +389,96 @@ function containsTag(node, sf, test) {
   return found
 }
 
+// "Sparar..." or "Hämtar kunder ..." as text; not a spread, not "gnubok_sk_..."
+// (a placeholder for a key, which is code), not an example id ("3f1a...").
+const THREE_DOTS_RE = /[\p{L})] ?\.\.\.(?=\s|$)/u
+const DASH_PLACEHOLDERS = new Set(['–', '—'])
+
+// A date the call formats: `new Date(...)`, or a name that says it is one
+// (`expiresAtDate`, `createdAt`, `row.updated_at` is a string, not matched).
+const DATE_NAME_RE = /(?:Date|At)$/
+function isDateLike(node, sf) {
+  if (ts.isNewExpression(node)) return node.expression.getText(sf) === 'Date'
+  if (ts.isParenthesizedExpression(node)) return isDateLike(node.expression, sf)
+  if (ts.isIdentifier(node)) return DATE_NAME_RE.test(node.text)
+  if (ts.isPropertyAccessExpression(node)) return DATE_NAME_RE.test(node.name.text)
+  return false
+}
+
+// Whether `name` is bound by a declaration in a block around `node` (the
+// `const { formatDateLong } = useFormat()` that shadows an import), below the
+// file's own top level.
+function bindsName(binding, name) {
+  if (ts.isIdentifier(binding)) return binding.text === name
+  return binding.elements.some((e) => !ts.isOmittedExpression(e) && bindsName(e.name, name))
+}
+function declaredInScope(node, name) {
+  for (let n = node.parent; n && !ts.isSourceFile(n); n = n.parent) {
+    if (ts.isBlock(n) && n.statements.some((st) => ts.isVariableStatement(st) && st.declarationList.declarations.some((d) => bindsName(d.name, name)))) return true
+    if (ts.isFunctionLike(n) && n.parameters.some((p) => bindsName(p.name, name))) return true
+  }
+  return false
+}
+
+// A JSX text that is all its element holds (`<span>–</span>`), not a
+// separator between two values (`{from} – {to}`).
+function isOnlyChild(node) {
+  const el = node.parent
+  return ts.isJsxElement(el) && el.children.every((c) => c === node || (ts.isJsxText(c) && !c.text.trim()))
+}
+
+// A string a person reads: a JSX attribute value (placeholder, title,
+// aria-label) or a JSX child, also through `cond ? 'a' : 'b'`, `a ?? 'b'`
+// and `(...)`.
+function isUiText(node) {
+  let n = node.parent
+  while (n && (ts.isConditionalExpression(n) || ts.isBinaryExpression(n) || ts.isParenthesizedExpression(n))) n = n.parent
+  return !!n && (ts.isJsxAttribute(n) || ts.isJsxExpression(n))
+}
+
+// An icon set at 12 or 14px.
+const SMALL_ICON_RE = /(?<![\w:-])(?:h-3(?:\.5)? w-3(?:\.5)?|w-3(?:\.5)? h-3(?:\.5)?|size-3(?:\.5)?)(?![\w.-])/
+
+// A button whose whole label is the dismiss: "Avbryt", a message key named
+// cancel or *_cancel (t('cancel'), t('form_cancel')), or one of two such
+// keys (`cancelLabel ?? t('cancel')`, `done ? t('close') : t('cancel')`).
+const CANCEL_CALL_RE = /^\w+\((['"])(?:[\w.]*_)?cancel\1\)$/
+function isCancelExpression(e, sf) {
+  if (ts.isParenthesizedExpression(e)) return isCancelExpression(e.expression, sf)
+  if (ts.isConditionalExpression(e)) return isCancelExpression(e.whenTrue, sf) || isCancelExpression(e.whenFalse, sf)
+  if (ts.isBinaryExpression(e) && e.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken) return isCancelExpression(e.right, sf)
+  return CANCEL_CALL_RE.test(e.getText(sf))
+}
+function isCancelLabel(el, sf) {
+  const parts = el.children.filter((c) => !(ts.isJsxText(c) && !c.text.trim()))
+  if (parts.length !== 1) return false
+  const only = parts[0]
+  if (ts.isJsxText(only)) return only.text.trim() === 'Avbryt'
+  return ts.isJsxExpression(only) && !!only.expression && isCancelExpression(only.expression, sf)
+}
+
+// A call to a bare-number formatter: formatAmount(x) or formatWholeKr(x).
+const isBareNumberCall = (e) => !!e && ts.isCallExpression(e) && ts.isIdentifier(e.expression) && ['formatAmount', 'formatWholeKr'].includes(e.expression.text)
+
+// A number fixed with toFixed, followed by a typed file-size unit.
+const isToFixedCall = (e) => !!e && ts.isCallExpression(e) && ts.isPropertyAccessExpression(e.expression) && e.expression.name.text === 'toFixed'
+const FILE_UNIT_RE = /^\s*[kKMG]i?B\b/
+
 /** All findings in one source file. `file` is the path relative to the source root. */
 export function findInSource(file, text) {
   const kind = file.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS
   const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, kind)
   const findings = []
+  // formatDateLong taken from lib/utils (not from useFormat) in a client file.
+  const isClient = /^\s*['"]use client['"]/.test(text)
+  const rawLongDate = isClient && sf.statements.some(
+    (st) =>
+      ts.isImportDeclaration(st) &&
+      st.moduleSpecifier.text === '@/lib/utils' &&
+      st.importClause?.namedBindings &&
+      ts.isNamedImports(st.importClause.namedBindings) &&
+      st.importClause.namedBindings.elements.some((e) => e.name.text === 'formatDateLong'),
+  )
   const push = (node, rule, detail) => {
     const { line } = sf.getLineAndCharacterOfPosition(node.getStart(sf))
     findings.push({ file, where: `${file}:${line + 1}`, rule, detail })
@@ -291,12 +513,132 @@ export function findInSource(file, text) {
           if (rule) push(node, rule, token)
         }
         if (isSmallCapsLabel(tokens)) push(node, 'small-caps-label', 'uppercase')
+        if (isTrackedLabel(tokens)) push(node, 'tracked-label', 'tracking-wide*')
+        if (!tokens.includes('decoration-dotted')) {
+          const offset = tokens.find((t) => /^underline-offset-(?!\[3px\]$)/.test(splitVariants(t).utility))
+          if (offset) push(node, 'underline-offset', offset)
+        }
+        const divider = fullDivider(tokens)
+        if (divider) push(node, 'full-divider', divider)
       }
     }
 
     if (ts.isJsxAttribute(node) && node.name.getText(sf) === 'className' && node.initializer) {
       const fill = seeThroughSticky(stringsIn(node.initializer).flatMap((s) => s.split(/\s+/)))
       if (fill) push(node, 'see-through-sticky', fill)
+    }
+
+    if (ts.isJsxElement(node) && tagName(node.openingElement) === 'Button' && isCancelLabel(node, sf)) {
+      const variant = node.openingElement.attributes.properties.find((a) => ts.isJsxAttribute(a) && a.name.getText(sf) === 'variant')
+      if (variant?.initializer && variant.initializer.getText(sf).replace(/["'{}]/g, '') === 'outline') {
+        push(node, 'cancel-not-ghost', 'variant="outline"')
+      }
+    }
+
+    if ((ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) && !file.startsWith('components/ui/')) {
+      const cls = node.attributes.properties.find((a) => ts.isJsxAttribute(a) && a.name.getText(sf) === 'className')?.initializer
+      const flat = cls ? stringsIn(cls).join(' ') : ''
+      if (
+        ['DialogTitle', 'AlertDialogTitle'].includes(tagName(node) ?? '') &&
+        !DIALOG_TITLE_EXEMPT.has(file) &&
+        /(?:^|\s)(?:text-(?:xs|sm|base|lg|xl|2xl|3xl)|text-\[\d+px\])(?:\s|$)/.test(flat)
+      ) {
+        push(node, 'dialog-title-size', tagName(node))
+      }
+      if (/(?:^|\s)text-\[11px\](?:\s|$)/.test(flat) && !/(?:^|\s)h-(?:4|4\.5|5|6)(?:\s|$)/.test(flat)) {
+        push(node, 'eleven-px-off-tile', tagName(node))
+      }
+      if (
+        /(?:^|\s)bg-muted(?:\/\d+)?(?:\s|$)/.test(flat) &&
+        /(?:^|\s)rounded-(?:lg|xl)(?:\s|$)/.test(flat) &&
+        /(?:^|\s)p-(?:3|4|5|6)(?:\s|$)/.test(flat) &&
+        !/(?:^|\s)font-mono(?:\s|$)/.test(flat)
+      ) {
+        push(node, 'filled-box', tagName(node))
+      }
+    }
+
+    if (
+      (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) &&
+      /^[A-Z]\w*Icon$/.test(tagName(node) ?? '') &&
+      !file.startsWith('components/ui/') &&
+      !STATE_ICON_EXEMPT.has(file)
+    ) {
+      const cls = node.attributes.properties.find((a) => ts.isJsxAttribute(a) && a.name.getText(sf) === 'className')?.initializer
+      if (cls && stringsIn(cls).some((v) => /(?:^|\s)h-(?:6|7|8|9|10|11|12|14|16)(?:\s|$)/.test(v))) {
+        push(node, 'state-icon-size', tagName(node))
+      }
+    }
+
+    if ((ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) && ['select', 'input', 'textarea'].includes(tagName(node) ?? '')) {
+      const attr = (name) => node.attributes.properties.find((a) => ts.isJsxAttribute(a) && a.name.getText(sf) === name)
+      const type = attr('type')?.initializer?.getText(sf) ?? ''
+      const cls = attr('className')?.initializer
+      if (tagName(node) === 'input' && /^["']checkbox["']$/.test(type) && !file.startsWith('components/ui/')) {
+        push(node, 'native-checkbox', 'input')
+      }
+      if (tagName(node) === 'input' && /^["']radio["']$/.test(type)) {
+        const text = cls ? stringsIn(cls).join(' ') : ''
+        if (!/(?:^|\s)sr-only(?:\s|$)/.test(text) && !(/(?:^|\s)h-4(?:\s|$)/.test(text) && /(?:^|\s)accent-foreground(?:\s|$)/.test(text))) {
+          push(node, 'radio-look', 'input')
+        }
+      }
+      if (cls && !/checkbox|radio|file|hidden|range|color/.test(type)) {
+        const text = cls.getText(sf)
+        if (!/FIELD_CLASS/.test(text) && stringsIn(cls).some((v) => /(?:^|\s)(?:bg-control|shadow-raised|border-border)(?:\s|$)/.test(v))) {
+          push(node, 'hand-rolled-field', tagName(node))
+        }
+      }
+    }
+
+    // `${formatAmount(x)} kr` or {formatAmount(x)} kr: the krona sign typed
+    // after the number with a plain space.
+    if (ts.isTemplateExpression(node)) {
+      for (const span of node.templateSpans) {
+        if (isBareNumberCall(span.expression) && /^ kr\b/.test(span.literal.text)) push(span, 'hand-appended-kr', `${span.expression.expression.text}(…) kr`)
+        if (isToFixedCall(span.expression) && FILE_UNIT_RE.test(span.literal.text)) push(span, 'hand-rolled-file-size', span.literal.text.trim().split(/\s/)[0])
+      }
+    }
+    if (ts.isJsxExpression(node) && isBareNumberCall(node.expression) && node.parent && 'children' in node.parent) {
+      const siblings = node.parent.children
+      const next = siblings[siblings.indexOf(node) + 1]
+      if (next && ts.isJsxText(next) && /^\s+kr\b/.test(next.text)) push(node, 'hand-appended-kr', `${node.expression.expression.text}(…) kr`)
+    }
+    if (ts.isJsxExpression(node) && isToFixedCall(node.expression) && node.parent && 'children' in node.parent) {
+      const siblings = node.parent.children
+      const next = siblings[siblings.indexOf(node) + 1]
+      if (next && ts.isJsxText(next) && FILE_UNIT_RE.test(next.text)) push(node, 'hand-rolled-file-size', next.text.trim().split(/\s/)[0])
+    }
+    if (
+      file.endsWith('.tsx') &&
+      ts.isNewExpression(node) &&
+      node.expression.getText(sf) === 'Intl.NumberFormat' &&
+      node.arguments?.some((a) => ts.isObjectLiteralExpression(a) && a.properties.some((p) => ts.isPropertyAssignment(p) && p.name.getText(sf) === 'style' && /^['"]currency['"]$/.test(p.initializer.getText(sf))))
+    ) {
+      push(node, 'own-currency-format', 'Intl.NumberFormat currency')
+    }
+    if (
+      file.endsWith('.tsx') &&
+      ts.isCallExpression(node) &&
+      ts.isPropertyAccessExpression(node.expression) &&
+      node.expression.name.text === 'toLocaleString' &&
+      node.arguments.some((a) => {
+        if (!ts.isObjectLiteralExpression(a)) return false
+        const names = a.properties.filter(ts.isPropertyAssignment).map((p) => [p.name.getText(sf), p.initializer.getText(sf)])
+        return names.some(([n, v]) => n === 'minimumFractionDigits' && v === '2') && !names.some(([n]) => n === 'maximumFractionDigits')
+      })
+    ) {
+      push(node, 'own-amount-format', 'toLocaleString minimumFractionDigits: 2')
+    }
+
+    if (ts.isJsxElement(node) && tagName(node.openingElement) === 'Button') {
+      for (const c of node.children) {
+        if (!ts.isJsxSelfClosingElement(c)) continue
+        const tag = c.tagName.getText(sf)
+        if (!/Icon$/.test(tag) || /^Chevron/.test(tag) || tag === 'SpinnerIcon') continue
+        const cls = c.attributes.properties.find((a) => ts.isJsxAttribute(a) && a.name.getText(sf) === 'className')
+        if (cls?.initializer && stringsIn(cls.initializer).some((v) => SMALL_ICON_RE.test(v))) push(c, 'button-icon-size', tag)
+      }
     }
 
     if (ts.isJsxElement(node) && tagName(node.openingElement) === 'Button' && containsTag(node, sf, (t) => t === 'SpinnerIcon')) {
@@ -322,6 +664,34 @@ export function findInSource(file, text) {
         }
       }
     }
+
+    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
+      const method = node.expression.name.text
+      const receiver = node.expression.expression
+      if (method === 'toLocaleDateString' || method === 'toLocaleTimeString') {
+        push(node, 'raw-date-format', method)
+      } else if (method === 'toLocaleString' && isDateLike(receiver, sf)) {
+        push(node, 'raw-date-format', `${receiver.getText(sf)}.toLocaleString`)
+      }
+    }
+
+    if (
+      rawLongDate &&
+      ts.isCallExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      node.expression.text === 'formatDateLong' &&
+      node.arguments.length === 1 &&
+      !declaredInScope(node, 'formatDateLong')
+    ) {
+      push(node, 'long-date-without-locale', 'formatDateLong(date)')
+    }
+
+    if (ts.isJsxText(node) && THREE_DOTS_RE.test(node.text)) push(node, 'three-dot-ellipsis', node.text.trim())
+    if ((ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) && isUiText(node)) {
+      if (THREE_DOTS_RE.test(node.text)) push(node, 'three-dot-ellipsis', node.text)
+      if (DASH_PLACEHOLDERS.has(node.text)) push(node, 'dash-placeholder', node.text)
+    }
+    if (ts.isJsxText(node) && DASH_PLACEHOLDERS.has(node.text.trim()) && isOnlyChild(node)) push(node, 'dash-placeholder', node.text.trim())
 
     if (ts.isCallExpression(node)) {
       const callee = node.expression
@@ -360,6 +730,42 @@ function walk(dir, out = []) {
   return out
 }
 
+const MESSAGE_FILES = ['messages/sv.json', 'messages/en.json']
+// A message line: `"key": "value",`. Keys never hold these characters, so the
+// value is the text after the key's colon.
+const MESSAGE_LINE_RE = /^\s*"[^"]+":\s*"(.*)",?\s*$/
+// A key placeholder written in a message ("byt gnubok_sk_... mot din nyckel")
+// is code the reader copies, not an ellipsis.
+const CODE_DOTS_RE = /\w_\.\.\./
+// A Swedish string that is a prompt for an AI: its quoted values are code.
+const SV_QUOTE_CODE_RE = /get_task|company_id|unattended|create-skill|company-facts-import/
+// A staged title the code stores word for word (lib/operations/salary-run-structure.ts):
+// sv.json must say exactly what is stored, straight quotes included.
+const SV_QUOTE_STORED_KEYS = new Set(['add_payslip_text_row'])
+
+/** Findings in one message catalogue's text. `file` is the path relative to the source root. */
+export function findInMessages(file, text) {
+  const findings = []
+  text.split('\n').forEach((line, i) => {
+    const m = MESSAGE_LINE_RE.exec(line)
+    if (!m) return
+    const value = m[1]
+    const where = `${file}:${i + 1}`
+    if (value.includes('...') && !CODE_DOTS_RE.test(value)) findings.push({ file, where, rule: 'three-dot-ellipsis', detail: value })
+    if (value.includes('—')) findings.push({ file, where, rule: 'em-dash-in-text', detail: value })
+    if (file.endsWith('sv.json') && /\b[Mm]ail(?:et|en|a|ar|ade|at|as)?\b/.test(value)) findings.push({ file, where, rule: 'mail-spelling', detail: value })
+    if (file.endsWith('en.json')) {
+      // ICU placeholders ({analyzed}) and the HTTP header name are code, not prose.
+      const prose = value.replace(/\{\s*\w+\s*(?:,\s*(?:number|date|time)[^{}]*)?\}/g, '').replace(/Authorization(?=: Bearer| as the name)/g, '')
+      if (/\b(?:[Oo]rganiz|[Cc]olors?\b|[Aa]uthoriz|[Aa]nalyz|[Ee]-mail)/.test(prose)) findings.push({ file, where, rule: 'en-spelling', detail: value })
+    }
+    if ((file.endsWith('sv.json') ? /[\d}]%/ : /[\d}] %/).test(value)) findings.push({ file, where, rule: 'percent-spacing', detail: value })
+    if (file.endsWith('sv.json') && /\b[Ii](?:dag|går|morgon|stället)\b/.test(value)) findings.push({ file, where, rule: 'sv-split-adverb', detail: value })
+    if (file.endsWith('sv.json') && value.includes('\\"') && !SV_QUOTE_CODE_RE.test(value) && !SV_QUOTE_STORED_KEYS.has(/^\s*"([^"]+)"/.exec(line)?.[1] ?? '')) findings.push({ file, where, rule: 'sv-straight-quote', detail: value })
+  })
+  return findings
+}
+
 /** Findings across the UI directories under `sourceRoot` (the repo's src/). */
 export function findUiUniformityFindings(sourceRoot) {
   const findings = []
@@ -369,6 +775,10 @@ export function findUiUniformityFindings(sourceRoot) {
       findings.push(...findInSource(file, fs.readFileSync(full, 'utf8')))
     }
   }
+  for (const file of MESSAGE_FILES) {
+    const full = path.join(sourceRoot, file)
+    if (fs.existsSync(full)) findings.push(...findInMessages(file, fs.readFileSync(full, 'utf8')))
+  }
   return findings.sort((a, b) => a.where.localeCompare(b.where, undefined, { numeric: true }))
 }
 
@@ -377,6 +787,23 @@ export const UI_UNIFORMITY_HINTS = {
   'toolbar-button-size': 'a button in a toolbar or the top bar takes the toolbar height: size="toolbar" (or "icon-toolbar")',
   'pill-button': 'buttons are 6px rectangles: drop rounded-full, the radius lives in components/ui/button.tsx',
   'small-caps-label': 'labels are 12px/500 in sentence case: drop uppercase (and its tracking), use text-xs font-medium',
+  'tracked-label': 'labels are 12px/500 without tracking, like TH_CLASS: drop tracking-wide*',
+  'underline-offset': 'links underline at underline-offset-[3px], like QUIET_LINK_CLASS and the Button link variant',
+  'hand-rolled-field': 'compose FIELD_CLASS (and FIELD_LINE_CLASS for one line) from components/ui/field-classes, or use Input / Textarea / Select',
+  'hand-appended-kr': 'write formatCurrency(x) instead of formatAmount(x) + " kr" (whole kronor: formatCurrency(x, \'SEK\', { maximumFractionDigits: 0 })): same digits, and "kr" stays on the number\'s line',
+  'own-currency-format': 'call formatCurrency(amount, currency) from lib/utils: it guards a missing or invalid currency code',
+  'sv-split-adverb': 'write "i dag", "i går", "i morgon", "i stället" as two words',
+  'sv-straight-quote': 'quote with ” on both sides in Swedish text (”Glömt lösenord?”), not straight quotes',
+  'own-amount-format': 'call formatAmount(x) from lib/utils: exactly two decimals, the same as every other amount',
+  'hand-rolled-file-size': 'use formatFileSize from useFormat() (lib/hooks/use-format): B, kB, MB, GB in the UI language',
+  'state-icon-size': 'an icon is 16px in a row (h-4 w-4) and 20px in a state block (h-5 w-5); a deliberate larger mark is added to STATE_ICON_EXEMPT',
+  'filled-box': 'no cards inside the panel: let the block sit flat, divided by border-t-hairline or border-b-hairline; a single object uses Card variant="object"',
+  'eleven-px-off-tile': 'labels and meta are text-xs (12px); text-[11px] belongs to a count or key tile (a fixed h-4 to h-6 box)',
+  'dialog-title-size': 'drop the text size: DialogTitle is 15px/500 by itself (components/ui/dialog.tsx)',
+  'en-spelling': 'write British English in en.json: organisation, colour, authorise, analyse, and "email"',
+  'native-checkbox': 'use <Checkbox> from components/ui/checkbox (checked may be \'indeterminate\'; onCheckedChange gives the value)',
+  'radio-look': 'give a native radio h-4 w-4 shrink-0 accent-foreground, or sr-only when a card draws the choice',
+  'button-icon-size': 'a button icon is h-4 w-4 (16px); only a chevron caret may be smaller',
   'button-spinner': 'pass loading={busy} to <Button>; it renders and spaces the spinner itself',
   'off-token-duration': 'use duration-100 for the press, duration-150 for state changes, duration-300 for layout changes',
   'literal-easing': 'use ease-out, ease-emphasized or ease-drawer',
@@ -390,5 +817,14 @@ export const UI_UNIFORMITY_HINTS = {
   'off-scale-text': 'use the text scale: text-xs 12 (labels, meta), text-sm 13 (body, rows), text-base 15 (titles), text-xl 20 (rare heading); text-[11px] only in count and key tiles',
   'decorative-animation': 'motion is functional: use animate-fade-in, stagger-enter or animate-typing-dot',
   'icon-in-paragraph': 'make the text block a <div>: an icon renders a <div>, which a <p> cannot hold (hydration mismatch)',
+  'raw-date-format': 'use the lib/utils helpers: formatDate (2026-05-11), formatDateLong (11 maj 2026), formatDateTime (2026-05-11 14:30), formatTime (14:30), formatMonth (december 2026)',
+  'three-dot-ellipsis': 'write the ellipsis as one character: "Sparar…", not "Sparar..."',
+  'dash-placeholder': "an empty value is '-', as in every list and DefEmpty",
+  'mail-spelling': 'Swedish writes "mejl" / "mejlet"; the address field is "E-post"',
+  'percent-spacing': 'Swedish writes a space before the percent sign ("25 %"), English does not ("25%")',
+  'em-dash-in-text': 'use a colon, comma or semicolon instead of an em dash; a range keeps its en dash (1–28)',
+  'long-date-without-locale': "take formatDateLong from useFormat() (lib/hooks/use-format), or pass the locale: formatDateLong(date, locale)",
+  'cancel-not-ghost': 'a dismiss is variant="ghost"; the dialog\'s one primary carries the weight',
+  'full-divider': 'divide with the hairline: border-t-hairline / border-b-hairline / border-y-hairline, border-t-total on a Summa row, divide-y-hairline on a list',
   'see-through-sticky': 'give it an opaque background and lay the tint over it: POPOVER_STICKY_FILL_CLASS (components/ui/popover-surface.ts) in a popover, bg-background bg-linear-to-b from-muted to-muted on the page',
 }

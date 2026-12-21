@@ -9,7 +9,7 @@ import { AccountNumber } from '@/components/ui/account-number'
 import { VoucherLinesTable } from '@/components/bookkeeping/VoucherLinesTable'
 import { BookingBlockNotice } from '@/components/rules/BookingBlockNotice'
 import { voucherLineViews } from '@/lib/bookkeeping/voucher-line-view'
-import { formatAmount, formatCurrency, formatDate } from '@/lib/utils'
+import { cn, formatAmount, formatCurrency, formatDate } from '@/lib/utils'
 import type { ChartVatTreatments } from '@/lib/bookkeeping/vat-entries'
 import { buildSupplierDescription } from '@/lib/bookkeeping/supplier-invoice-description'
 import {
@@ -24,6 +24,7 @@ import { roundOre } from '@/lib/money'
 import { itemHasAccrual } from '@/lib/bookkeeping/accruals/account-suggestions'
 import type { InvoiceBookingMoment } from '@/lib/bookkeeping/booking-mode'
 import type { Supplier, SupplierInvoiceReverseChargeKind } from '@/types'
+import { VTD_CLASS, VTH_CLASS } from '@/components/ui/dry-table'
 
 interface ReviewLineItem {
   description: string
@@ -200,7 +201,7 @@ export function SupplierInvoiceReviewContent({
   return (
     <div className="space-y-4">
       {/* Supplier info */}
-      <div className="bg-muted rounded-lg p-3 sm:p-4 flex flex-col sm:flex-row sm:items-center gap-2 sm:justify-between">
+      <div className="border-b-hairline pb-4 flex flex-col sm:flex-row sm:items-center gap-2 sm:justify-between">
         <div className="min-w-0">
           <p className="font-medium text-base truncate">{supplier.name}</p>
           <p className="text-sm text-muted-foreground">{t('review_invoice_number_label', { number: invoiceNumber })}</p>
@@ -241,13 +242,13 @@ export function SupplierInvoiceReviewContent({
       {/* Line items: table on desktop, cards on mobile */}
       <div className="hidden sm:block">
         <table className="w-full text-sm">
-          <thead className="[&_th]:font-medium [&_th]:text-xs [&_th]:tracking-wider [&_th]:text-muted-foreground">
-            <tr className="border-b text-left">
-              <th className="py-2 w-20">{t('col_account')}</th>
-              <th className="py-2">{t('col_description')}</th>
-              <th className="py-2 w-28 text-right">{t('col_amount')}</th>
-              <th className="py-2 w-16 text-right">{t('col_vat_rate')}</th>
-              <th className="py-2 w-24 text-right">{t('col_vat')}</th>
+          <thead>
+            <tr>
+              <th className={cn(VTH_CLASS, 'w-20')}>{t('col_account')}</th>
+              <th className={VTH_CLASS}>{t('col_description')}</th>
+              <th className={cn(VTH_CLASS, 'w-28 text-right')}>{t('col_amount')}</th>
+              <th className={cn(VTH_CLASS, 'w-16 text-right')}>{t('col_vat_rate')}</th>
+              <th className={cn(VTH_CLASS, 'w-24 pr-0 text-right')}>{t('col_vat')}</th>
             </tr>
           </thead>
           <tbody>
@@ -258,11 +259,11 @@ export function SupplierInvoiceReviewContent({
               // ordinary deductible VAT, never to RC self-assessment.
               const { vatRate: displayRate, vatAmount } = itemTotals[index]
               return (
-                <tr key={index} className="border-b last:border-0">
-                  <td className="py-2">
+                <tr key={index}>
+                  <td className={VTD_CLASS}>
                     <AccountNumber number={item.account_number} size="sm" />
                   </td>
-                  <td className="py-2">
+                  <td className={VTD_CLASS}>
                     {item.description}
                     {itemHasAccrual(item) && (
                       <div className="mt-1 flex items-center gap-1 text-xs text-muted-foreground">
@@ -276,9 +277,9 @@ export function SupplierInvoiceReviewContent({
                       </div>
                     )}
                   </td>
-                  <td className="py-2 text-right tabular-nums">{formatAmount(item.amount)}</td>
-                  <td className="py-2 text-right">{Math.round(displayRate * 100)}%</td>
-                  <td className="py-2 text-right tabular-nums">{formatAmount(vatAmount)}</td>
+                  <td className={cn(VTD_CLASS, 'text-right tabular-nums')}>{formatAmount(item.amount)}</td>
+                  <td className={cn(VTD_CLASS, 'text-right')}>{Math.round(displayRate * 100)} %</td>
+                  <td className={cn(VTD_CLASS, 'pr-0 text-right tabular-nums')}>{formatAmount(vatAmount)}</td>
                 </tr>
               )
             })}
@@ -306,7 +307,7 @@ export function SupplierInvoiceReviewContent({
                 </div>
               )}
               <div className="flex items-center justify-between text-muted-foreground">
-                <span>{formatAmount(item.amount)} kr</span>
+                <span>{formatCurrency(item.amount, currency)}</span>
                 <span className="text-xs">{t('review_vat_inline', { rate: Math.round(displayRate * 100), amount: formatAmount(vatAmount) })}</span>
               </div>
             </div>
@@ -331,9 +332,9 @@ export function SupplierInvoiceReviewContent({
           </div>
         )}
         <Separator />
-        <div className="flex justify-between font-bold text-xl sm:text-2xl">
-          <span>{t('total_payable_label')}</span>
-          <span className="tabular-nums">{formatCurrency(figures.toPay, currency)}</span>
+        <div className="flex items-baseline justify-between">
+          <span className="text-[15px] font-medium text-strong">{t('total_payable_label')}</span>
+          <span className="font-display text-xl tabular-nums">{formatCurrency(figures.toPay, currency)}</span>
         </div>
         {currency !== 'SEK' && exchangeRate && (
           <div className="flex justify-between text-muted-foreground">
@@ -351,7 +352,7 @@ export function SupplierInvoiceReviewContent({
       {/* Verifikation preview */}
       {showsVoucher ? (
         <div className="rounded-lg p-3 sm:p-4 space-y-2 bg-control shadow-raised">
-          <p className="text-sm font-semibold text-muted-foreground">
+          <p className="text-sm font-medium text-muted-foreground">
             {t('review_voucher_preview_title')}
             {showingSek && (
               <span className="ml-1.5 font-normal text-xs">{t('review_voucher_in_sek_suffix')}</span>
@@ -377,7 +378,7 @@ export function SupplierInvoiceReviewContent({
 
       {/* Payment reference */}
       {paymentReference && (
-        <div className="border-t pt-3 text-sm text-muted-foreground">
+        <div className="border-t-hairline pt-3 text-sm text-muted-foreground">
           <p>{t('review_payment_reference_inline', { reference: paymentReference })}</p>
         </div>
       )}

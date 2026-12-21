@@ -37,7 +37,7 @@ import { BuyPaymentPacksDialog, RequestMorePaymentsDialog, usePaymentPacks } fro
 import { useFormat } from '@/lib/hooks/use-format'
 import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { NEEDS_LINK_STATES } from '@/lib/payments/orders/verification-state'
-import { formatCurrency } from '@/lib/utils'
+import { formatCurrency, formatMonth, formatTime } from '@/lib/utils'
 
 /**
  * Kopplingar → Betalningar via banken: whether the payment provider has
@@ -165,7 +165,7 @@ export function BankPaymentsSettingsContent() {
   const verified = verification !== null && verification !== 'failed' && verification.state === 'valid'
   // A new form is offered when none is out: first time, a dead link, or a renewal.
   const canStart = verification !== null && verification !== 'failed' && NEEDS_LINK_STATES.has(verification.state)
-  const usageMonth = usage ? new Date(`${usage.period}-15T12:00:00Z`).toLocaleDateString(locale, { month: 'long' }) : ''
+  const usageMonth = usage ? formatMonth(`${usage.period}-15`, locale) : ''
   // The cap is hard: at it, no bank payment goes out this month until it is raised.
   // While extra payments are billed it is the safety ceiling, not what is included.
   const { decidesBankPayments } = useDecidesUsageCharge(usage?.byra_name)
@@ -177,7 +177,7 @@ export function BankPaymentsSettingsContent() {
   const moreLabel = offered && decidesBankPayments ? t('open_more') : canBuy ? t('buy_more') : t('request_more')
   const askOrBuy = () => (canBuy ? setBuying(true) : setRequesting(true))
   const checkedAtText = checkedAt
-    ? t('checked_at', { time: checkedAt.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' }) })
+    ? t('checked_at', { time: formatTime(checkedAt) })
     : null
 
   return (

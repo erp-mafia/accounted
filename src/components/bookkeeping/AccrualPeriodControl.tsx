@@ -247,7 +247,7 @@ export default function AccrualPeriodControl({
             onClick={onRemove}
             aria-label={t('remove_aria')}
           >
-            <XMarkIcon className="h-3.5 w-3.5 text-muted-foreground" />
+            <XMarkIcon className="h-4 w-4 text-muted-foreground" />
           </Button>
         </div>
       </div>
@@ -313,7 +313,7 @@ export default function AccrualPeriodControl({
       )}
       {showMaterialityHint && (
         <p className="text-xs text-muted-foreground">
-          {t(materialityHintKey, { amount: new Intl.NumberFormat(locale === 'en' ? 'en-US' : 'sv-SE').format(thresholdSek ?? 0) })}
+          {t(materialityHintKey, { amount: formatCurrency(thresholdSek ?? 0) })}
         </p>
       )}
     </div>

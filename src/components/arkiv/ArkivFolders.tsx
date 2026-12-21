@@ -385,7 +385,7 @@ function OpenFolder({
       {page && !page.loading && page.next != null ? (
         <button
           type="button"
-          className="text-xs text-muted-foreground underline decoration-foreground/25 underline-offset-2 hover:text-foreground"
+          className="text-xs text-muted-foreground underline decoration-foreground/25 underline-offset-[3px] hover:text-foreground"
           onClick={() => onLoad(page.next as number)}
         >
           {t('tree_show_more', { count: nextRows })}

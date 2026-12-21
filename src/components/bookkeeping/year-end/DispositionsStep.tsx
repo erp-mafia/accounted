@@ -314,7 +314,7 @@ export function DispositionsStep({
               förhandsgranska bokslutet.{' '}
               <Link
                 href="/reports/ink3-declaration"
-                className="text-foreground underline underline-offset-2"
+                className="text-foreground underline underline-offset-[3px]"
               >
                 Öppna INK3-underlaget
               </Link>
@@ -676,7 +676,7 @@ function TaxAdjustmentsCard({
         </div>
 
         {computation && (
-          <div className="rounded-lg bg-muted/50 p-4 text-sm space-y-1">
+          <div className="border-t-hairline pt-3 text-sm space-y-1">
             {taxBasis && pending.length > 0 && (
               <>
                 <CalculationRow label={t('booked_result')} amount={taxBasis.bookedResultBeforeTax} />

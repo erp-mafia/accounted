@@ -1,6 +1,7 @@
 'use client'
 
 import { useCallback } from 'react'
+import { useTranslations } from 'next-intl'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import {
@@ -27,6 +28,7 @@ export default function OpeningBalanceUploadStep({
 }: OpeningBalanceUploadStepProps) {
   const ACCEPTED_TYPES = '.xlsx,.xls,.csv,.ods'
 
+  const t = useTranslations('import')
   const handleFile = useCallback((file: File) => {
     const ext = file.name.split('.').pop()?.toLowerCase()
     if (!ext || !['xlsx', 'xls', 'csv', 'ods'].includes(ext)) {
@@ -38,10 +40,9 @@ export default function OpeningBalanceUploadStep({
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Ladda upp fil med ingående balanser</CardTitle>
+        <CardTitle>{t('ob_upload_title')}</CardTitle>
         <CardDescription>
-          Ladda upp en Excel- eller CSV-fil med ditt företags ingående balanser.
-          Filen bör innehålla kontonummer och belopp (debet/kredit eller saldo).
+          {t('ob_upload_description')}
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
@@ -50,29 +51,29 @@ export default function OpeningBalanceUploadStep({
           onFile={handleFile}
           accept={ACCEPTED_TYPES}
           disabled={isLoading}
-          label="Välj fil med ingående balanser"
+          label={t('ob_upload_choose_file')}
           className="flex flex-col items-center justify-center p-10"
         >
           {isLoading ? (
             <div className="flex flex-col items-center gap-3">
-              <SpinnerIcon className="h-8 w-8 animate-spin text-primary" />
-              <p className="text-sm text-muted-foreground">Läser fil och identifierar kolumner...</p>
+              <SpinnerIcon className="h-5 w-5 animate-spin text-muted-foreground" />
+              <p className="text-sm text-muted-foreground">{t('ob_upload_reading')}</p>
             </div>
           ) : (
             <>
-              <ArrowUpTrayIcon className="h-8 w-8 text-muted-foreground mb-3" />
+              <ArrowUpTrayIcon className="h-5 w-5 text-muted-foreground mb-3" />
               <p className="text-sm font-medium">
-                Dra och släpp din fil här
+                {t('ob_upload_drop')}
               </p>
               <p className="text-sm text-muted-foreground mt-1">
-                eller
+                {t('ob_upload_or')}
               </p>
               {/* The zone is the button: this only looks like one. */}
               <Button variant="outline" className="mt-2" asChild>
-                <span>Välj fil</span>
+                <span>{t('ob_upload_choose')}</span>
               </Button>
               <p className="text-xs text-muted-foreground mt-3">
-                XLSX, XLS, CSV, ODS: max 10 MB
+                {t('ob_upload_formats')}
               </p>
             </>
           )}
@@ -97,11 +98,9 @@ export default function OpeningBalanceUploadStep({
         <div className="flex items-start gap-3 rounded-lg px-4 py-3 bg-control shadow-raised">
           <TableCellsIcon className="h-4 w-4 text-muted-foreground mt-0.5 shrink-0" />
           <div className="text-sm text-muted-foreground space-y-1">
-            <p className="font-medium text-foreground">Filformat</p>
+            <p className="font-medium text-foreground">{t('ob_upload_format_title')}</p>
             <p>
-              Filen bör ha en rubrikrad med kolumner för kontonummer och belopp.
-              Vanliga format stöds automatiskt: t.ex. kolumner som heter &quot;Konto&quot;,
-              &quot;Debet&quot;, &quot;Kredit&quot; eller &quot;Saldo&quot;.
+              {t('ob_upload_format_hint')}
             </p>
           </div>
         </div>

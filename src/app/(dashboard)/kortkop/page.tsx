@@ -19,7 +19,7 @@ import { ListStatusFilter } from '@/components/common/ListStatusFilter'
 import { TH_CLASS, TD_CLASS, HOVER_REVEAL_CLASS } from '@/components/ui/dry-table'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
-import { cn, formatCurrency, formatDate } from '@/lib/utils'
+import { cn, formatDate, formatRowAmount } from '@/lib/utils'
 import { useSpendFetchToast, useSpendHealthText, useSpendKindText, type SpendFetchResultJson } from '@/components/spend/reason-text'
 import type { SpendConnectionJson, SpendItemJson } from '@/components/spend/types'
 
@@ -310,7 +310,7 @@ export default function SpendPage() {
                     <td className={cn(TD_CLASS, 'whitespace-nowrap text-muted-foreground')}>{kindText(item.kind)}</td>
                     <td className={cn(TD_CLASS, 'max-w-[220px] truncate')}>{item.merchant_name ?? ''}</td>
                     <td className={cn(TD_CLASS, 'max-w-[160px] truncate text-muted-foreground')}>{item.person_name ?? ''}</td>
-                    <td className={cn(TD_CLASS, 'whitespace-nowrap text-right tabular-nums')}>{formatCurrency(item.amount, item.currency)}</td>
+                    <td className={cn(TD_CLASS, 'whitespace-nowrap text-right tabular-nums')}>{formatRowAmount(item.amount, item.currency)}</td>
                     <td className={cn(TD_CLASS, 'whitespace-nowrap text-right tabular-nums text-muted-foreground')}>
                       {item.document_ids.length > 0 ? item.document_ids.length : ''}
                     </td>
@@ -370,7 +370,7 @@ function ItemStatus({ item, t }: { item: SpendItemJson; t: ReturnType<typeof use
       <Link
         href={`/bookkeeping/${item.journal_entry_id}`}
         onClick={(e) => e.stopPropagation()}
-        className="text-xs text-muted-foreground underline decoration-border underline-offset-4 hover:text-foreground"
+        className="text-xs text-muted-foreground underline decoration-border underline-offset-[3px] hover:text-foreground"
       >
         {t('status_booked')}
       </Link>

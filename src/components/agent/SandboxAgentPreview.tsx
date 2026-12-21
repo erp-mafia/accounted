@@ -1,6 +1,7 @@
 'use client'
 
 import Link from 'next/link'
+import { useTranslations } from 'next-intl'
 import { ArrowRightIcon, SparklesIcon } from '@/components/icons'
 import { signOutAndNavigate } from '@/lib/auth/session-client'
 import { Button } from '@/components/ui/button'
@@ -22,7 +23,8 @@ export default function SandboxAgentPreview({
 }: {
   agentName: string | null
 }) {
-  const name = agentName?.trim() || 'din assistent'
+  const t = useTranslations('agent_chat')
+  const name = agentName?.trim() || t('assistant_name_fallback')
 
   async function handleCreateAccount() {
     // Sign-out is best-effort: a transient failure shouldn't strand the user
@@ -38,18 +40,13 @@ export default function SandboxAgentPreview({
           <div className="rounded-lg bg-secondary/40 p-5 bg-control shadow-raised">
             <div className="flex items-center gap-2 text-sm font-medium">
               <SparklesIcon className="h-4 w-4" />
-              Förhandsvisning i sandlådan
+              {t('sandbox_preview_title')}
             </div>
             <p className="text-sm text-muted-foreground mt-2 leading-relaxed">
-              {name} är en specialiserad bokföringsassistent som kan
-              kategorisera transaktioner, granska leverantörsfakturor och
-              svara på frågor om din bokföring: kalibrerad mot dina
-              kontoplaner, verksamhet och svensk skattelagstiftning.
+              {t('sandbox_preview_body', { name })}
             </p>
             <p className="text-sm text-muted-foreground mt-3 leading-relaxed">
-              I sandlådan är AI-funktionerna avstängda eftersom de använder
-              externa AI-tjänster som kostar pengar att köra. Skapa ett
-              konto för att aktivera assistenten på riktigt.
+              {t('sandbox_preview_off')}
             </p>
           </div>
 
@@ -57,22 +54,19 @@ export default function SandboxAgentPreview({
             <li className="flex items-start gap-2">
               <span className="text-foreground mt-0.5">·</span>
               <span>
-                <span className="text-foreground">Föreslår bokföring</span>{' '}
-                för oklassificerade transaktioner: du godkänner i ett klick.
+                {t.rich('sandbox_preview_suggests', { em: (chunks) => <span className="text-foreground">{chunks}</span> })}
               </span>
             </li>
             <li className="flex items-start gap-2">
               <span className="text-foreground mt-0.5">·</span>
               <span>
-                <span className="text-foreground">Förklarar momsrutor</span>,
-                årets resultat och vad som driver KPI:erna.
+                {t.rich('sandbox_preview_explains', { em: (chunks) => <span className="text-foreground">{chunks}</span> })}
               </span>
             </li>
             <li className="flex items-start gap-2">
               <span className="text-foreground mt-0.5">·</span>
               <span>
-                <span className="text-foreground">Granskar verifikat</span>{' '}
-                och föreslår rättningar enligt BFL och K2.
+                {t.rich('sandbox_preview_reviews', { em: (chunks) => <span className="text-foreground">{chunks}</span> })}
               </span>
             </li>
           </ul>
@@ -86,16 +80,18 @@ export default function SandboxAgentPreview({
             className="flex-1"
             onClick={handleCreateAccount}
           >
-            Skapa konto för att använda {name}
+            {t('sandbox_create_account', { name })}
             <ArrowRightIcon className="h-4 w-4" />
           </Button>
         </div>
         <p className="mt-2 text-xs text-muted-foreground">
-          Sandlådedata raderas efter 24 timmar.{' '}
-          <Link href="/register" className="underline underline-offset-2 hover:text-foreground">
-            Skapa konto
-          </Link>
-          .
+          {t.rich('sandbox_preview_data_deleted', {
+            link: (chunks) => (
+              <Link href="/register" className="underline underline-offset-[3px] hover:text-foreground">
+                {chunks}
+              </Link>
+            ),
+          })}
         </p>
       </div>
     </div>

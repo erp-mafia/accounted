@@ -226,7 +226,7 @@ export default function SignupAccessManager({ canEdit }: { canEdit: boolean }) {
       </div>
 
       <section className="space-y-4">
-        <h2 className="text-sm font-medium text-muted-foreground">
+        <h2 className="text-xs font-medium text-muted-foreground">
           {t('access_list_heading')}
         </h2>
 

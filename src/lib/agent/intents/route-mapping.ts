@@ -18,15 +18,15 @@ export interface RouteIntent {
   intentArgs: Record<string, unknown>
   // Persisted on agent_conversations.context_ref so /chat can back-link.
   contextRef?: string
-  // Short suffix appended to the FAB label ("Fråga [namn] om denna faktura").
-  // null → just "Fråga [namn]".
-  labelSuffix: string | null
+  // The agent_chat message key of the FAB label when the page has a subject
+  // ("Fråga {name} om denna faktura"); null → just "Fråga {name}".
+  labelKey: 'pill_ask_about_invoice' | 'pill_ask_about_supplier_invoice' | 'pill_ask_about_year_end' | 'pill_ask_about_kpis' | null
 }
 
 const GENERAL_HELP = (route: string | null): RouteIntent => ({
   intentId: 'general.help',
   intentArgs: { route: route ?? undefined },
-  labelSuffix: null,
+  labelKey: null,
 })
 
 export interface RouteIntentOptions {
@@ -55,7 +55,7 @@ export function routeToIntent(
     return {
       intentId: 'invoice.draft',
       intentArgs: {},
-      labelSuffix: 'om denna faktura',
+      labelKey: 'pill_ask_about_invoice',
     }
   }
 
@@ -65,7 +65,7 @@ export function routeToIntent(
       intentId: 'invoice.draft',
       intentArgs: { invoice_id: second },
       contextRef: `invoice:${second}`,
-      labelSuffix: 'om denna faktura',
+      labelKey: 'pill_ask_about_invoice',
     }
   }
 
@@ -78,7 +78,7 @@ export function routeToIntent(
       intentId: 'supplier_invoice.review',
       intentArgs: { supplier_invoice_id: second },
       contextRef: `supplier_invoice:${second}`,
-      labelSuffix: 'om denna leverantörsfaktura',
+      labelKey: 'pill_ask_about_supplier_invoice',
     }
   }
 
@@ -89,7 +89,7 @@ export function routeToIntent(
       intentId: 'bokslut.step',
       intentArgs: { step_id: null },
       contextRef: 'bokslut:overview',
-      labelSuffix: 'om bokslutet',
+      labelKey: 'pill_ask_about_year_end',
     }
   }
 
@@ -105,7 +105,7 @@ export function routeToIntent(
       intentId: 'kpi.explain',
       intentArgs: { kpi_key: 'översikt' },
       contextRef: 'kpi:översikt',
-      labelSuffix: 'om nyckeltalen',
+      labelKey: 'pill_ask_about_kpis',
     }
   }
 
@@ -121,7 +121,7 @@ export function routeToIntent(
     return {
       intentId: 'settings.help',
       intentArgs: { panel: second },
-      labelSuffix: null,
+      labelKey: null,
     }
   }
 

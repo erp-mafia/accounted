@@ -5142,7 +5142,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
                           {' '}
                           <Link
                             href={`/customers/${selectedCustomer.id}`}
-                            className="underline underline-offset-2 hover:text-foreground"
+                            className="underline underline-offset-[3px] hover:text-foreground"
                           >
                             {tForm('language_change')}
                           </Link>

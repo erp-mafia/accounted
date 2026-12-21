@@ -93,7 +93,7 @@ import {
 } from '@/lib/bokslut/arsredovisning/registered-office-fill'
 
 const TEXT_LINK_CLASS =
-  'text-foreground underline underline-offset-4 decoration-foreground/25 hover:decoration-foreground'
+  'text-foreground underline underline-offset-[3px] decoration-foreground/25 hover:decoration-foreground'
 
 function sameNoteOverrides(a: Record<string, string>, b: Record<string, string>): boolean {
   const keys = Object.keys(a)

@@ -608,13 +608,13 @@ export function GraphStage({ nodes, edges, layout, width, height, selected, onSe
       {children}
       <div data-graph-ui="" role="group" aria-label={labels.zoomGroup} className="absolute bottom-4 right-4 flex cursor-default gap-1.5 md:right-6">
         <Button variant="outline" size="icon" aria-label={labels.zoomOut} title={labels.zoomOut} onClick={() => zoomButton(1 / 1.35)}>
-          <MinusIcon className="h-3.5 w-3.5" />
+          <MinusIcon className="h-4 w-4" />
         </Button>
         <Button variant="outline" size="icon" aria-label={labels.zoomIn} title={labels.zoomIn} onClick={() => zoomButton(1.35)}>
-          <PlusIcon className="h-3.5 w-3.5" />
+          <PlusIcon className="h-4 w-4" />
         </Button>
         <Button variant="outline" size="icon" aria-label={labels.zoomReset} title={labels.zoomReset} onClick={reset}>
-          <ArrowsPointingOutIcon className="h-3.5 w-3.5" />
+          <ArrowsPointingOutIcon className="h-4 w-4" />
         </Button>
       </div>
     </div>

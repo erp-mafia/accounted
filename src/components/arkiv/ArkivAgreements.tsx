@@ -61,7 +61,7 @@ export function ArkivAgreements() {
   const sourceHref = (a: AgreementListItem) => `/api/documents/${a.source.document_id}/inline${a.source.page ? `#page=${a.source.page}` : ''}`
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-8">
       <PageHeader title={t('agreements_title')} help={<HelpPopover>{t('agreements_help')}</HelpPopover>} />
 
       <div className="flex flex-wrap items-center gap-2">

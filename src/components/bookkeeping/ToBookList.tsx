@@ -216,7 +216,7 @@ export function ToBookList({ inkorgV2Enabled }: { inkorgV2Enabled: boolean }) {
   }
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-8">
       <PageHeader title={t('title')} help={<HelpPopover>{t('help')}</HelpPopover>} />
 
       {/* The page's one attention line (design convention 6), once the list

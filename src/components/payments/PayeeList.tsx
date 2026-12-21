@@ -41,7 +41,7 @@ export function PayeeList({
     // figures stay out of page translation, which would leave an old figure
     // on screen when the list changes in place.
     <div className="text-[13px]" data-ph-mask="">
-      <ul className="divide-y divide-border">
+      <ul className="divide-y-hairline">
         {rows.map((row) => (
           <li key={row.key} className="flex items-baseline justify-between gap-4 py-2">
             {/* Wraps on a phone rather than cut, each part whole: the tag is

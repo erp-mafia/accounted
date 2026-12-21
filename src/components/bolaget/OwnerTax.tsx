@@ -205,7 +205,7 @@ export function OwnerTax() {
   function footer(onCancel: () => void, onPreview: () => void, onConfirm: () => void, confirmLabel: string) {
     return (
       <DialogFooter>
-        <Button variant="outline" onClick={onCancel}>
+        <Button variant="ghost" onClick={onCancel}>
           {t('cancel')}
         </Button>
         {preview ? (

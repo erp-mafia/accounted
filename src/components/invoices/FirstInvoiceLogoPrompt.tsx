@@ -41,14 +41,14 @@ export function FirstInvoiceLogoPrompt({
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
       <DialogContent size="confirm">
         <DialogHeader>
-          <DialogTitle className="text-xl">
+          <DialogTitle>
             {t('title')}
           </DialogTitle>
           <DialogDescription>
             {t.rich('description', {
               doc: documentLabel,
               link: (chunks) => (
-                <a href="/settings/company" className="underline underline-offset-2 hover:text-foreground">
+                <a href="/settings/company" className="underline underline-offset-[3px] hover:text-foreground">
                   {chunks}
                 </a>
               ),

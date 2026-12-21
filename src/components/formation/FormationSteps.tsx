@@ -24,6 +24,8 @@ import {
 import { bankLogoUrl } from '@/lib/cash-accounts/bank-logos'
 import type { FormationIssue } from '@/lib/formation/rules'
 import { ChoiceGroup, FieldIssues, NumberField, StepSection, TextField, ToggleChips } from './FormationFields'
+import { cn } from '@/lib/utils'
+import { FIELD_CLASS, FIELD_LINE_CLASS } from '@/components/ui/field-classes'
 
 export interface StepProps {
   answers: FormationAnswers
@@ -373,7 +375,7 @@ export function DetailsStep({ answers: a, update, issues }: StepProps) {
             <Label htmlFor="formation-fy-month">{td('fiscal_start_label')}</Label>
             <select
               id="formation-fy-month"
-              className="mt-1.5 h-8 w-full rounded-lg bg-control px-2.5 text-sm shadow-raised focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/70 sm:w-56"
+              className={cn(FIELD_CLASS, FIELD_LINE_CLASS, 'mt-1.5 sm:w-56')}
               value={a.fiscalYearStartMonth}
               onChange={(e) => update({ ...a, fiscalYearStartMonth: Number(e.target.value) })}
             >

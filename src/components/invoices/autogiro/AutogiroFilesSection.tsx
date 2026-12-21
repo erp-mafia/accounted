@@ -78,8 +78,7 @@ export function AutogiroFilesSection({
           locale,
         )
         if (!result.ok) {
-          toast({ title: t('withdraw_failed'), description: result.message, variant: 'destructive' })
-          throw new Error(result.message)
+          return [t('withdraw_failed'), result.message].filter(Boolean).join(': ')
         }
         toast({ title: t('withdraw_done', { count: result.data.cancelled }) })
       },

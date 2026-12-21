@@ -417,7 +417,7 @@ export default function AddCardAccountDialog({
         </div>
 
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={submitting}>
+          <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={submitting}>
             {tCommon('cancel')}
           </Button>
           <Button onClick={submit} disabled={!canSubmit} loading={submitting}>

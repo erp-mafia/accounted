@@ -10,7 +10,7 @@ import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 import { LoadError, NotFoundState } from '@/components/ui/empty-state'
 import { QUIET_LINK_CLASS, TD_CLASS, TH_CLASS } from '@/components/ui/dry-table'
 import type { AgreementFactView, AgreementRecordView } from '@/app/api/arkiv/agreements/[id]/route'
-import { formatCurrency, formatRowAmount } from '@/lib/utils'
+import { formatCurrency, formatMonth, formatRowAmount } from '@/lib/utils'
 import { AgreementLinksGraph, type LinkNode } from './AgreementLinksGraph'
 import { DefList, DefRow, Section, SourceLink, inlineHref, shortFileName } from './DefList'
 import { todayIsoStockholm } from '@/lib/dates/iso'
@@ -89,7 +89,7 @@ export function AgreementRecord({ agreementId }: { agreementId: string }) {
   const amountLabel =
     view.amount != null ? `${formatCurrency(view.amount, view.currency)}${view.period && view.period !== 'one_time' ? t(`period_short_${view.period}` as never) : ''}` : null
 
-  const monthOf = (iso: string) => new Date(`${iso}T00:00:00Z`).toLocaleDateString(locale, { month: 'long', timeZone: 'UTC' })
+  const monthOf = (iso: string) => formatMonth(iso, locale)
   const what = (o: AgreementRecordView['obligations'][number]) => {
     if (o.kind !== 'payment') return t(`obligation_kind_${o.kind}` as never)
     const noun = t(`payment_noun_${view.kind}` as never)

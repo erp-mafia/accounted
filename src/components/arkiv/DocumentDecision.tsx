@@ -212,7 +212,7 @@ export function DocumentDecision({
                 {/* eslint-disable-next-line @next/next/no-img-element -- a same-origin preview behind auth, not a static asset */}
                 <img src={inlineHref(doc.document_id, null)} alt={doc.file_name} className="min-h-0 flex-1 rounded-sm object-contain" />
                 <p className="mt-2 text-xs text-muted-foreground">
-                  <a href={inlineHref(doc.document_id, null)} target="_blank" rel="noreferrer" className="underline decoration-foreground/25 underline-offset-2 hover:text-foreground">
+                  <a href={inlineHref(doc.document_id, null)} target="_blank" rel="noreferrer" className="underline decoration-foreground/25 underline-offset-[3px] hover:text-foreground">
                     {t('record_open_document')}
                   </a>
                 </p>
@@ -232,7 +232,7 @@ export function DocumentDecision({
               <div className="mt-3 h-[5px] w-[88%] rounded-sm bg-border" />
               <div className="mt-1.5 h-[5px] w-[76%] rounded-sm bg-border" />
               <p className="mt-3.5 text-xs text-muted-foreground">
-                <a href={inlineHref(doc.document_id, null)} target="_blank" rel="noreferrer" className="underline decoration-foreground/25 underline-offset-2 hover:text-foreground">
+                <a href={inlineHref(doc.document_id, null)} target="_blank" rel="noreferrer" className="underline decoration-foreground/25 underline-offset-[3px] hover:text-foreground">
                   {t('record_open_document')}
                 </a>
               </p>
@@ -342,7 +342,7 @@ export function DocumentDecision({
                             ) : (
                               <button
                                 type="button"
-                                className="text-xs text-muted-foreground underline decoration-foreground/25 underline-offset-2 hover:text-foreground"
+                                className="text-xs text-muted-foreground underline decoration-foreground/25 underline-offset-[3px] hover:text-foreground"
                                 onClick={() => setCustom((c) => ({ ...c, [name]: true }))}
                               >
                                 {t('decision_custom_value')}
@@ -356,7 +356,7 @@ export function DocumentDecision({
                   {settledAll.length > settled.length || showAll ? (
                     <button
                       type="button"
-                      className="mt-1 text-xs text-muted-foreground underline decoration-foreground/25 underline-offset-2 hover:text-foreground"
+                      className="mt-1 text-xs text-muted-foreground underline decoration-foreground/25 underline-offset-[3px] hover:text-foreground"
                       onClick={() => setShowAll((v) => !v)}
                     >
                       {showAll ? t('show_fewer_fields') : t('show_all_fields', { count: settledAll.length })}

@@ -6,6 +6,7 @@ import { ArrowRightIcon, CheckCircleIcon, XCircleIcon } from '@/components/icons
 import Link from 'next/link'
 import { useTranslations } from 'next-intl'
 import type { OpeningBalanceExecuteResult } from '@/lib/import/opening-balance/types'
+import { formatWholeKr } from '@/lib/utils'
 
 interface OpeningBalanceResultStepProps {
   result: OpeningBalanceExecuteResult
@@ -26,9 +27,9 @@ export default function OpeningBalanceResultStep({
       <CardHeader>
         <div className="flex items-center gap-3">
           {result.success ? (
-            <CheckCircleIcon className="h-6 w-6 text-success" />
+            <CheckCircleIcon className="h-5 w-5 text-success" />
           ) : (
-            <XCircleIcon className="h-6 w-6 text-destructive" />
+            <XCircleIcon className="h-5 w-5 text-destructive" />
           )}
           <CardTitle>
             {result.success
@@ -45,28 +46,22 @@ export default function OpeningBalanceResultStep({
             {/* Stats */}
             <div className="grid grid-cols-3 gap-4">
               <div className="rounded-lg p-4 text-center bg-control shadow-raised">
-                <p className="text-2xl font-semibold tabular-nums">
+                <p className="font-display text-2xl tabular-nums">
                   {result.lines_created}
                 </p>
                 <p className="text-sm text-muted-foreground mt-1">Kontorader</p>
               </div>
               <div className="rounded-lg p-4 text-center bg-control shadow-raised">
-                <p className="text-2xl font-semibold tabular-nums">
-                  {result.total_debit.toLocaleString('sv-SE', {
-                    minimumFractionDigits: 0,
-                    maximumFractionDigits: 0,
-                  })}
+                <p className="font-display text-2xl tabular-nums">
+                  {formatWholeKr(result.total_debit)}
                 </p>
-                <p className="text-sm text-muted-foreground mt-1">Debet (SEK)</p>
+                <p className="text-sm text-muted-foreground mt-1">Debet (kr)</p>
               </div>
               <div className="rounded-lg p-4 text-center bg-control shadow-raised">
-                <p className="text-2xl font-semibold tabular-nums">
-                  {result.total_credit.toLocaleString('sv-SE', {
-                    minimumFractionDigits: 0,
-                    maximumFractionDigits: 0,
-                  })}
+                <p className="font-display text-2xl tabular-nums">
+                  {formatWholeKr(result.total_credit)}
                 </p>
-                <p className="text-sm text-muted-foreground mt-1">Kredit (SEK)</p>
+                <p className="text-sm text-muted-foreground mt-1">Kredit (kr)</p>
               </div>
             </div>
 

@@ -90,7 +90,7 @@ export function PayFromDocumentDialog({
             ))}
           </LateReveal>
         ) : (
-          <dl className="divide-y divide-border border-y border-border">
+          <dl className="divide-y-hairline border-y-hairline">
             {details.held ? (
               <div className="py-3">
                 <dt className="sr-only">{t('pay_account')}</dt>

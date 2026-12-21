@@ -1,5 +1,6 @@
 'use client'
 
+import { useTranslations } from 'next-intl'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { StatusGlyph } from '@/components/ui/status-glyph'
 import { ReportExportMenu } from '@/components/reports/ReportExportMenu'
@@ -12,16 +13,17 @@ import {
   reportQuery,
 } from '@/components/reports/report-view-shared'
 import { useReportData } from '@/lib/hooks/use-report-data'
-import { formatAmount } from '@/lib/utils'
+import { formatCurrency } from '@/lib/utils'
 import type { DateRangeValue } from '@/components/common/ReportDateRange'
 import type { BalanceSheetReport } from '@/types'
 import type { AccountDrilldown } from '@/components/reports/drilldown-click'
 
 export default function BalanceSheetView({ periodId, dateRange, drilldown }: { periodId: string; dateRange: DateRangeValue; drilldown: AccountDrilldown }) {
+  const t = useTranslations('reports')
   const reportQs = reportQuery(periodId, dateRange)
   const { data, dataStatus, loading, error, refetch } = useReportData<BalanceSheetReport>(
     `/api/reports/balance-sheet?${reportQs}`,
-    'Kunde inte hämta balansräkning',
+    t('view_balance_sheet_load_failed'),
   )
 
   if (loading) {
@@ -35,8 +37,8 @@ export default function BalanceSheetView({ periodId, dateRange, drilldown }: { p
   if (!data) {
     return (
       <ReportEmptyState
-        title="Ingen data för perioden"
-        description="Det finns inget bokfört underlag för den valda perioden."
+        title={t('view_no_data_title')}
+        description={t('view_nothing_booked')}
       />
     )
   }
@@ -58,13 +60,13 @@ export default function BalanceSheetView({ periodId, dateRange, drilldown }: { p
       {/* Assets */}
       <Card>
         <CardHeader>
-          <CardTitle className="text-base">Tillgångar</CardTitle>
+          <CardTitle className="text-base">{t('view_assets')}</CardTitle>
         </CardHeader>
         <CardContent>
           <ReportSectionTable
             sections={data.asset_sections}
             drilldown={drilldown}
-            footer={{ label: 'Summa tillgångar', amount: data.total_assets, headline: true }}
+            footer={{ label: t('view_assets_total'), amount: data.total_assets, headline: true }}
           />
         </CardContent>
       </Card>
@@ -72,13 +74,13 @@ export default function BalanceSheetView({ periodId, dateRange, drilldown }: { p
       {/* Equity and liabilities */}
       <Card>
         <CardHeader>
-          <CardTitle className="text-base">Eget kapital och skulder</CardTitle>
+          <CardTitle className="text-base">{t('view_equity_liabilities')}</CardTitle>
         </CardHeader>
         <CardContent>
           <ReportSectionTable
             sections={data.equity_liability_sections}
             drilldown={drilldown}
-            footer={{ label: 'Summa eget kapital och skulder', amount: data.total_equity_liabilities, headline: true }}
+            footer={{ label: t('view_equity_liabilities_total'), amount: data.total_equity_liabilities, headline: true }}
           />
         </CardContent>
       </Card>
@@ -86,16 +88,16 @@ export default function BalanceSheetView({ periodId, dateRange, drilldown }: { p
       {/* Balance check: one line under the totals (board Rapporter-v3). */}
       <div className="border-t-hairline pt-4">
         <div className="flex items-center justify-between">
-          <span className="text-[13px] font-medium text-strong">Balanscheck</span>
+          <span className="text-[13px] font-medium text-strong">{t('view_balance_check')}</span>
           {isBalanced ? (
             <span className="inline-flex items-center gap-1.5 text-[13px] text-muted-foreground">
               <StatusGlyph tone="ok" />
-              Balanserar
+              {t('view_balances')}
             </span>
           ) : (
             <span className="inline-flex items-center gap-1.5 text-[13px] text-destructive tabular-nums">
               <StatusGlyph tone="error" />
-              Balanserar ej: differens {formatAmount(Math.abs(data.total_assets - data.total_equity_liabilities))} kr
+              {t('view_not_balanced', { difference: formatCurrency(Math.abs(data.total_assets - data.total_equity_liabilities)) })}
             </span>
           )}
         </div>

@@ -1,5 +1,6 @@
 'use client'
 
+import { useTranslations } from 'next-intl'
 import { useRouter } from 'next/navigation'
 import { useState } from 'react'
 import AgentChat from './AgentChat'
@@ -23,6 +24,7 @@ export default function ChatNewStarter({
   /** The /chat start page: the cursor starts in the text box (not on touch). */
   autoFocusComposer?: boolean
 }) {
+  const tChat = useTranslations('agent_chat')
   const router = useRouter()
   const { identity } = useAgentSheet()
   const companyCtx = useCompanyOptional()
@@ -47,7 +49,7 @@ export default function ChatNewStarter({
         <div className="min-w-0">
           <h1 className="text-lg truncate">{agentName}</h1>
           <p className="text-xs text-muted-foreground truncate">
-            {isSandbox ? 'Förhandsvisning: avstängd i sandlådan' : 'Ny konversation'}
+            {isSandbox ? tChat('sandbox_preview_subtitle') : tChat('new_conversation')}
           </p>
         </div>
       </header>

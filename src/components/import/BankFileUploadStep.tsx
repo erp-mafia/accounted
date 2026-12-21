@@ -22,6 +22,7 @@ import {
   SpinnerIcon,
 } from '@/components/icons'
 import { bankLogoUrl } from '@/lib/cash-accounts/bank-logos'
+import { useFormat } from '@/lib/hooks/use-format'
 import type { BankFileFormatId } from '@/lib/import/bank-file/types'
 
 const FORMAT_NAMES: Record<string, string> = {
@@ -40,7 +41,7 @@ const FORMAT_NAMES: Record<string, string> = {
   mynt: 'Mynt',
   paypal: 'PayPal',
   pleo: 'Pleo',
-  generic_csv: 'CSV (manuell mappning)',
+  generic_csv: 'CSV',
   camt053: 'ISO 20022 camt.053',
 }
 
@@ -84,6 +85,7 @@ export default function BankFileUploadStep({
   detectedFormatName,
   skattekontoDetected,
 }: BankFileUploadStepProps) {
+  const { formatFileSize } = useFormat()
   const t = useTranslations('import')
   const [selectedFile, setSelectedFile] = useState<File | null>(null)
   const [formatOverride, setFormatOverride] = useState<BankFileFormatId | undefined>(undefined)
@@ -187,25 +189,25 @@ export default function BankFileUploadStep({
             accept={acceptedExtensions}
             disabled={isLoading}
             invalid={!!error}
-            label="Välj bankfil"
+            label={t('bank_upload_choose_file')}
             className="relative p-8 text-center"
           >
 
             {isLoading ? (
               <div className="space-y-4">
-                <DocumentTextIcon className="mx-auto h-12 w-12 text-muted-foreground" />
+                <DocumentTextIcon className="mx-auto h-5 w-5 text-muted-foreground" />
                 <div className="flex items-center justify-center gap-2 text-muted-foreground">
                   <SpinnerIcon className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                  Analyserar fil...
+                  {t('bank_upload_analyzing')}
                 </div>
               </div>
             ) : selectedFile && detectedFormat ? (
               <div className="space-y-4">
-                <CheckCircleIcon className="mx-auto h-12 w-12 text-success" />
+                <CheckCircleIcon className="mx-auto h-5 w-5 text-success" />
                 <div>
                   <p className="font-medium">{selectedFile.name}</p>
                   <p className="text-sm text-muted-foreground">
-                    {(selectedFile.size / 1024).toFixed(1)} KB
+                    {formatFileSize(selectedFile.size)}
                   </p>
                   <Badge variant="secondary" className="mt-2">
                     {detectedLogo ? (
@@ -216,16 +218,18 @@ export default function BankFileUploadStep({
                     )}
                     {detectedFormat === 'wise_statement'
                       ? t('bank_format_wise_statement')
-                      : detectedFormatName || FORMAT_NAMES[detectedFormat] || detectedFormat}
+                      : detectedFormat === 'generic_csv'
+                        ? t('bank_format_generic_csv')
+                        : detectedFormatName || FORMAT_NAMES[detectedFormat] || detectedFormat}
                   </Badge>
                 </div>
               </div>
             ) : (
               <div className="space-y-4">
-                <ArrowUpTrayIcon className="mx-auto h-12 w-12 text-muted-foreground" />
+                <ArrowUpTrayIcon className="mx-auto h-5 w-5 text-muted-foreground" />
                 <div>
-                  <p className="font-medium hidden sm:block">Dra och släpp bankfil här</p>
-                  <p className="font-medium sm:hidden">Tryck för att välja bankfil</p>
+                  <p className="font-medium hidden sm:block">{t('bank_upload_drop')}</p>
+                  <p className="font-medium sm:hidden">{t('bank_upload_tap')}</p>
                   <p className="text-sm text-muted-foreground">
                     {t('bank_upload_formats')}
                   </p>
@@ -242,7 +246,7 @@ export default function BankFileUploadStep({
                 <p className="font-medium">{t('skattekonto_detected_title')}</p>
                 <p className="mt-1 text-muted-foreground">
                   {t('skattekonto_detected_body')}{' '}
-                  <Link href="/import?mode=skattekonto" className="underline underline-offset-2">
+                  <Link href="/import?mode=skattekonto" className="underline underline-offset-[3px]">
                     {t('skattekonto_detected_link')}
                   </Link>
                 </p>
@@ -255,7 +259,7 @@ export default function BankFileUploadStep({
             <div className="bg-destructive/8 p-4 rounded-lg flex gap-3">
               <ExclamationCircleIcon className="h-5 w-5 text-destructive flex-shrink-0 mt-0.5" />
               <div>
-                <p className="font-medium text-destructive">{errorTitle || 'Kunde inte läsa filen'}</p>
+                <p className="font-medium text-destructive">{errorTitle || t('bank_upload_read_failed')}</p>
                 <p className="text-sm text-muted-foreground">{error}</p>
               </div>
             </div>

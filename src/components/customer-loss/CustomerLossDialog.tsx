@@ -3,7 +3,7 @@
 import { useRef, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogFailure, DialogFooter, DialogHeader, DialogTitle, useDialogFailure } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
@@ -18,6 +18,7 @@ import { useAccounts } from '@/lib/reference-data/hooks'
 import { getBasLoadedByNumber } from '@/lib/bookkeeping/bas-lazy'
 import { useBasReference } from '@/lib/bookkeeping/use-bas-reference'
 import { postCustomerLoss, uploadEvidence } from './use-customer-loss'
+import { VTD_CLASS, VTH_CLASS } from '@/components/ui/dry-table'
 
 interface Props {
   invoiceId: string
@@ -59,6 +60,7 @@ export function CustomerLossDialog({ invoiceId, invoiceNumber, view, providerNam
   const [uploading, setUploading] = useState(false)
   const [uploadFailed, setUploadFailed] = useState(false)
   const [sending, setSending] = useState(false)
+  const [failure, setFailure] = useDialogFailure(open)
   // The voucher's rows sit behind "Visa verifikationen"; the sentence above says what is booked.
   const [showVoucher, setShowVoucher] = useState(false)
   const fileInput = useRef<HTMLInputElement>(null)
@@ -120,6 +122,7 @@ export function CustomerLossDialog({ invoiceId, invoiceNumber, view, providerNam
   }
 
   async function send() {
+    setFailure(null)
     if (!kind) return
     setSending(true)
     const result = await postCustomerLoss(invoiceId, {
@@ -134,7 +137,7 @@ export function CustomerLossDialog({ invoiceId, invoiceNumber, view, providerNam
       onOpenChange(false)
       onDone()
     } else {
-      toast({ title: t('failed_toast'), description: result.message ?? undefined, variant: 'destructive' })
+      setFailure([t('failed_toast'), result.message].filter(Boolean).join(': '))
     }
   }
 
@@ -225,7 +228,7 @@ export function CustomerLossDialog({ invoiceId, invoiceNumber, view, providerNam
             <div className="space-y-1.5">
               <button
                 type="button"
-                className="text-xs underline underline-offset-2"
+                className="text-xs underline underline-offset-[3px]"
                 aria-expanded={showVoucher}
                 onClick={() => setShowVoucher((v) => !v)}
               >
@@ -244,7 +247,8 @@ export function CustomerLossDialog({ invoiceId, invoiceNumber, view, providerNam
         </div>
 
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={sending}>
+          {failure && <DialogFailure>{failure}</DialogFailure>}
+          <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={sending}>
             {t('cancel')}
           </Button>
           <Button onClick={() => void send()} loading={sending} disabled={!canSend}>
@@ -264,18 +268,18 @@ function LossVoucherTable({ lines, t }: { lines: PreviewLine[]; t: (key: string)
   return (
     <table className="w-full border-collapse text-[13px]">
       <thead>
-        <tr className="text-xs text-muted-foreground">
-          <th className="py-1 text-left font-normal">{t('preview_account')}</th>
-          <th className="py-1 text-right font-normal">{t('preview_debit')}</th>
-          <th className="py-1 text-right font-normal">{t('preview_credit')}</th>
+        <tr>
+          <th className={VTH_CLASS}>{t('preview_account')}</th>
+          <th className={cn(VTH_CLASS, 'text-right')}>{t('preview_debit')}</th>
+          <th className={cn(VTH_CLASS, 'pr-0 text-right')}>{t('preview_credit')}</th>
         </tr>
       </thead>
       <tbody>
         {lines.map((line, i) => (
           <tr key={`${line.account_number}-${i}`} className="border-t-hairline">
-            <td className="py-1 pr-3">{accountWithName(line.account_number, accounts, getBasLoadedByNumber(line.account_number)?.account_name)}</td>
-            <td className="py-1 text-right tabular-nums">{line.debit_amount > 0 ? formatLossAmount(line.debit_amount) : ''}</td>
-            <td className="py-1 text-right tabular-nums">{line.credit_amount > 0 ? formatLossAmount(line.credit_amount) : ''}</td>
+            <td className={VTD_CLASS}>{accountWithName(line.account_number, accounts, getBasLoadedByNumber(line.account_number)?.account_name)}</td>
+            <td className={cn(VTD_CLASS, 'text-right tabular-nums')}>{line.debit_amount > 0 ? formatLossAmount(line.debit_amount) : ''}</td>
+            <td className={cn(VTD_CLASS, 'pr-0 text-right tabular-nums')}>{line.credit_amount > 0 ? formatLossAmount(line.credit_amount) : ''}</td>
           </tr>
         ))}
       </tbody>

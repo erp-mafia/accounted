@@ -63,7 +63,7 @@ export function TrialExpiredDialog({
     <Dialog open={open} onOpenChange={(next) => { if (!next) acknowledge() }}>
       <DialogContent size="confirm">
         <DialogHeader>
-          <DialogTitle className="text-xl">
+          <DialogTitle>
             {state === 'lapsed_subscription' ? t('title_lapsed') : t('title')}
           </DialogTitle>
           <DialogDescription className="sr-only">{t('body_included')}</DialogDescription>

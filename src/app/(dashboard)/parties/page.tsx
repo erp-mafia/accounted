@@ -7,7 +7,7 @@ import { useLocale, useTranslations } from 'next-intl'
 import { ContextPicker } from '@/components/common/ContextPicker'
 import { AttnLine } from '@/components/ui/attn-line'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogFailure, DialogFooter, DialogHeader, DialogTitle, useDialogFailure } from '@/components/ui/dialog'
 import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
 import { HelpPopover } from '@/components/ui/help-popover'
@@ -78,6 +78,7 @@ function CounterpartsPage() {
   const [merge, setMerge] = useState<{ subject: MergeCandidate; suggested: MergeCandidate[] } | null>(null)
   const [picker, setPicker] = useState<{ partyId: string; name: string } | null>(null)
   const [rename, setRename] = useState<{ row: CounterpartRow; name: string } | null>(null)
+  const [renameFailure, setRenameFailure] = useDialogFailure(rename !== null)
   const searchParams = useSearchParams()
 
   // ?party=<id> opens the dossier straight away: the archive and the graph link to a counterparty this way.
@@ -121,16 +122,18 @@ function CounterpartsPage() {
     setDossierReload((k) => k + 1)
   }, [])
 
-  const fail = useCallback(
+  // Why an action failed, as one sentence: the rename dialog says it in its
+  // footer, the row actions in a toast (they have no row line yet).
+  const failureText = useCallback(
     (err?: unknown) =>
-      toast({
-        title:
-          err instanceof PostRefused
-            ? getErrorMessage(err.body, { statusCode: err.status, locale: errorLocale, fallback: t('cp_action_failed') })
-            : getErrorMessage(err, { locale: errorLocale, fallback: t('cp_action_failed') }),
-        variant: 'destructive',
-      }),
-    [toast, t, errorLocale],
+      err instanceof PostRefused
+        ? getErrorMessage(err.body, { statusCode: err.status, locale: errorLocale, fallback: t('cp_action_failed') })
+        : getErrorMessage(err, { locale: errorLocale, fallback: t('cp_action_failed') }),
+    [t, errorLocale],
+  )
+  const fail = useCallback(
+    (err?: unknown) => toast({ title: failureText(err), variant: 'destructive' }),
+    [toast, failureText],
   )
 
   // Read new ledger suggestions and bank strings on the explicit action.
@@ -244,13 +247,14 @@ function CounterpartsPage() {
     const name = rename.name.trim()
     if (!name) return
     setBusy(true)
+    setRenameFailure(null)
     try {
       await post('/api/parties/aliases', { aliasKeys: rename.row.aliasKeys, action: 'rename', name })
       toast({ title: t('cp_renamed') })
       setRename(null)
       reload()
     } catch (err) {
-      fail(err)
+      setRenameFailure(failureText(err))
     } finally {
       setBusy(false)
     }
@@ -273,7 +277,7 @@ function CounterpartsPage() {
   const scbEnabled = !!list?.scbConfigured
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-8">
       <PageHeader
         title={t('cp_title')}
         help={<HelpPopover>{t('cp_help')}</HelpPopover>}
@@ -420,7 +424,8 @@ function CounterpartsPage() {
               }}
             />
             <DialogFooter>
-              <Button variant="outline" onClick={() => setRename(null)}>
+              {renameFailure && <DialogFailure>{renameFailure}</DialogFailure>}
+              <Button variant="ghost" onClick={() => setRename(null)}>
                 {tCommon('cancel')}
               </Button>
               <Button onClick={() => void saveRename()} disabled={busy || !rename.name.trim()}>

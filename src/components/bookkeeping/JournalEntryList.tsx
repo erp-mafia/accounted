@@ -1701,7 +1701,7 @@ export default function JournalEntryList({
     return (
       <DataList className="stagger-enter">
         <DataListEmpty
-          icon={<BookOpenIcon className="h-6 w-6" />}
+          icon={<BookOpenIcon className="h-5 w-5" />}
           title={t('empty_title')}
           description={t('empty_description')}
         />
@@ -1773,7 +1773,7 @@ export default function JournalEntryList({
                   : t('filter')
               }
             >
-              <AdjustmentsHorizontalIcon className="h-3.5 w-3.5" />
+              <AdjustmentsHorizontalIcon className="h-4 w-4" />
               {t('filter')}
               {dialogFilterCount > 0 && (
                 <Badge
@@ -2121,7 +2121,7 @@ export default function JournalEntryList({
         >
           <FiscalYearEmpty
             offer={emptyYear}
-            icon={<BookOpenIcon className="h-6 w-6" />}
+            icon={<BookOpenIcon className="h-5 w-5" />}
             title={(year) => t('empty_year_title', { year })}
             description={t('empty_year_description')}
             onScopeChange={() => {
@@ -2140,7 +2140,7 @@ export default function JournalEntryList({
           aria-busy={loading || undefined}
         >
           <DataListEmpty
-            icon={<BookOpenIcon className="h-6 w-6" />}
+            icon={<BookOpenIcon className="h-5 w-5" />}
             title={listMode === 'drafts' ? t('empty_drafts_title') : t('empty_title')}
             description={listMode === 'drafts' ? t('empty_drafts_description') : t('empty_description')}
           />
@@ -2514,7 +2514,7 @@ export default function JournalEntryList({
             )}
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setBulkOpen(false)} disabled={bulkSubmitting}>
+            <Button variant="ghost" onClick={() => setBulkOpen(false)} disabled={bulkSubmitting}>
               {t('bulk_cancel')}
             </Button>
             <Button onClick={handleBulkConfirm} disabled={!bulkCount} loading={bulkSubmitting}>

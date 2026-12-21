@@ -49,7 +49,7 @@ export function AccountsStep({ state, dispatch, onActivate, closeButton }: Accou
     <div className="space-y-4">
       <p className="text-[13px] leading-relaxed text-muted-foreground">{t('accounts_intro')}</p>
 
-      <ul className="divide-y divide-border border-y border-border">
+      <ul className="divide-y-hairline border-y-hairline">
         {state.accounts.map((account) => {
           const choice = state.selection[account.uid]
           const enabled = Boolean(choice?.enabled)

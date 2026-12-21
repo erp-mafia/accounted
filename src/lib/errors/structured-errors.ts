@@ -462,13 +462,13 @@ const BOOKKEEPING: Record<string, StructuredErrorEntry> = {
   },
   ACCOUNT_SYSTEM_DELETE: {
     httpStatus: 400,
-    message_sv: 'Systemkonton kan inte tas bort. Inaktivera kontot istället.',
+    message_sv: 'Systemkonton kan inte tas bort. Inaktivera kontot i stället.',
     message_en: 'System accounts cannot be deleted. Deactivate the account instead (is_active=false).',
   },
   ACCOUNT_IN_USE: {
     httpStatus: 409,
     message_sv:
-      'Kontot kan inte tas bort eftersom det används i bokförda verifikationer. Inaktivera det istället.',
+      'Kontot kan inte tas bort eftersom det används i bokförda verifikationer. Inaktivera det i stället.',
     message_en:
       'The account has journal lines in this company and cannot be deleted (BFL: verifikat are immutable). Deactivate it instead (is_active=false).',
     remediation: {
@@ -770,7 +770,7 @@ const BOOKKEEPING: Record<string, StructuredErrorEntry> = {
   CORRECTION_CHAIN_TOO_DEEP: {
     httpStatus: 409,
     message_sv:
-      'Rättelsekedjan är redan flera nivåer djup. Räkna ut nettoeffekten av hela kedjan och gör EN rättelse istället, eller skicka allow_deep_chain=true för att rätta ändå.',
+      'Rättelsekedjan är redan flera nivåer djup. Räkna ut nettoeffekten av hela kedjan och gör EN rättelse i stället, eller skicka allow_deep_chain=true för att rätta ändå.',
     message_en:
       'The correction chain is already several levels deep. Compute the net effect of the whole chain and book ONE correction instead, or pass allow_deep_chain=true to override.',
     remediation: {
@@ -1753,7 +1753,7 @@ const TRANSACTIONS: Record<string, StructuredErrorEntry> = {
   TX_CATEGORIZE_SUGGEST_SI_MATCH: {
     httpStatus: 409,
     message_sv:
-      'Det finns en öppen leverantörsfaktura från samma leverantör med samma belopp. Matcha mot fakturan istället för att bokföra direkt på leverantörsskuldskontot: annars skapas en dubblerad verifikation som måste stornas (BFL 5 kap 5 §).',
+      'Det finns en öppen leverantörsfaktura från samma leverantör med samma belopp. Matcha mot fakturan i stället för att bokföra direkt på leverantörsskuldskontot: annars skapas en dubblerad verifikation som måste stornas (BFL 5 kap 5 §).',
     message_en:
       'An open supplier invoice from the same supplier matches this amount. Suggest matching to the invoice instead of a plain 244x categorization to avoid producing a duplicate verifikation (BFL 5 kap 5 §).',
     remediation: {
@@ -1764,7 +1764,7 @@ const TRANSACTIONS: Record<string, StructuredErrorEntry> = {
   TX_CATEGORIZE_SUGGEST_CI_MATCH: {
     httpStatus: 409,
     message_sv:
-      'Det finns en obetald kundfaktura från samma kund med samma belopp. Matcha mot fakturan istället för att bokföra direkt mot kundfordringskontot: annars skapas en dubblerad verifikation som måste stornas (BFL 5 kap 5 §).',
+      'Det finns en obetald kundfaktura från samma kund med samma belopp. Matcha mot fakturan i stället för att bokföra direkt mot kundfordringskontot: annars skapas en dubblerad verifikation som måste stornas (BFL 5 kap 5 §).',
     message_en:
       'An unpaid customer invoice from the same customer matches this amount. Suggest matching to the invoice instead of a plain 151x categorization to avoid producing a duplicate verifikation (BFL 5 kap 5 §).',
     remediation: {
@@ -1950,7 +1950,7 @@ const MATCH_INVOICE: Record<string, StructuredErrorEntry> = {
   MATCH_INVOICE_ALREADY_HAS_PAYMENT_VOUCHER: {
     httpStatus: 409,
     message_sv:
-      'Fakturan har redan en betalningsverifikation. Koppla istället bankhändelsen till befintlig verifikation, eller rätta tidigare bokföring först.',
+      'Fakturan har redan en betalningsverifikation. Koppla i stället bankhändelsen till befintlig verifikation, eller rätta tidigare bokföring först.',
     message_en:
       'Invoice already has a payment journal entry. Link the bank transaction to the existing voucher instead, or correct the prior bookkeeping first.',
   },
@@ -3362,7 +3362,7 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
   },
   INVOICE_MARK_SENT_LINES_INVALID: {
     httpStatus: 400,
-    message_sv: 'Verifikationsraderna kan inte användas: en rad har både debet och kredit, eller använder ett interimskonto (29xx). Använd periodisering på fakturaraden istället.',
+    message_sv: 'Verifikationsraderna kan inte användas: en rad har både debet och kredit, eller använder ett interimskonto (29xx). Använd periodisering på fakturaraden i stället.',
     message_en: 'Custom journal lines are invalid: a row carries both debit and credit, or uses a 29xx interim account. Use line-level periodisering instead.',
   },
   INVOICE_MARK_SENT_BOOK_FAILED: {
@@ -3884,7 +3884,7 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
   },
   INVOICE_SEND_CANCELLED: {
     httpStatus: 400,
-    message_sv: 'Makulerade fakturor kan inte skickas. Skapa en ny faktura istället.',
+    message_sv: 'Makulerade fakturor kan inte skickas. Skapa en ny faktura i stället.',
     message_en: 'Cancelled invoices cannot be sent; create a new invoice instead.',
   },
   INVOICE_PAID_NOT_FOUND: {
@@ -4065,7 +4065,7 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
   INVOICE_PAID_LIKELY_DUPLICATE: {
     httpStatus: 409,
     message_sv:
-      'Det finns redan en obokförd inkommande banktransaktion som kan vara denna betalning. Länka den istället, eller markera som betald ändå om du är säker.',
+      'Det finns redan en obokförd inkommande banktransaktion som kan vara denna betalning. Länka den i stället, eller markera som betald ändå om du är säker.',
     message_en:
       'A likely-matching unlinked inbound bank transaction was found for this customer. Suggest linking it instead of creating a new payment entry.',
     remediation: {
@@ -4127,7 +4127,7 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
   },
   INVOICE_DELETE_NOT_DRAFT: {
     httpStatus: 400,
-    message_sv: 'Endast utkast kan tas bort. Bokförda fakturor måste krediteras istället.',
+    message_sv: 'Endast utkast kan tas bort. Bokförda fakturor måste krediteras i stället.',
     message_en: 'Only draft invoices can be deleted; non-drafts must be credited.',
     remediation: {
       description: 'Issue a credit note instead of deleting a posted invoice.',
@@ -4135,7 +4135,7 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
   },
   INVOICE_UPDATE_NOT_DRAFT: {
     httpStatus: 409,
-    message_sv: 'Endast utkast kan ändras. Bokförda fakturor är oföränderliga: utfärda en kreditfaktura istället.',
+    message_sv: 'Endast utkast kan ändras. Bokförda fakturor är oföränderliga: utfärda en kreditfaktura i stället.',
     message_en: 'Only draft invoices can be updated. Issued invoices are immutable: issue a credit note instead.',
     remediation: {
       description: 'Issue a credit note via POST /invoices/{id}:credit and create a fresh invoice with the corrected details.',
@@ -7653,7 +7653,7 @@ const PROVIDER_MIGRATION: Record<string, StructuredErrorEntry> = {
   PROVIDER_SIE_NOT_SUPPORTED: {
     httpStatus: 400,
     message_sv:
-      'Den här leverantören stöder inte SIE-hämtning via API. Ladda upp en SIE-fil manuellt istället.',
+      'Den här leverantören stöder inte SIE-hämtning via API. Ladda upp en SIE-fil manuellt i stället.',
     message_en:
       'This provider does not support fetching SIE via API. Upload a SIE file manually instead.',
   },
@@ -9138,7 +9138,7 @@ const SUPPLIER_INVOICE_WAVE4: Record<string, StructuredErrorEntry> = {
   SI_PAID_LIKELY_DUPLICATE: {
     httpStatus: 409,
     message_sv:
-      'Det finns redan en banktransaktion som kan vara denna betalning. Länka den istället, eller markera som betald ändå om du är säker.',
+      'Det finns redan en banktransaktion som kan vara denna betalning. Länka den i stället, eller markera som betald ändå om du är säker.',
     message_en:
       'A likely-matching bank transaction was found for this supplier. Suggest linking it instead of creating a new payment entry.',
     remediation: {
@@ -10672,7 +10672,7 @@ const SALARY: Record<string, StructuredErrorEntry> = {
   SALARY_RUN_PAYMENT_DATE_PASSED_UNCONFIRMED: {
     httpStatus: 422,
     message_sv:
-      'Lönens utbetalningsdag är idag eller har redan varit, och lönen hinner inte betalas ut samma dag som lönekörningen godkänns. Flytta utbetalningsdagen till dagen lönen betalas ut, eller bekräfta att lönen redan har betalats ut för att godkänna med dagen som den är.',
+      'Lönens utbetalningsdag är i dag eller har redan varit, och lönen hinner inte betalas ut samma dag som lönekörningen godkänns. Flytta utbetalningsdagen till dagen lönen betalas ut, eller bekräfta att lönen redan har betalats ut för att godkänna med dagen som den är.',
     message_en:
       'The salary payment date (details.payment_date) is today or has passed: salaries approved now cannot leave the bank that day, and the date decides the verifikat date and the AGI month. Move it to the day the salaries will be paid (details.suggested_payment_date is the first banking day), or, if they have already been paid, send confirm_payment_date_passed: true to approve with the date as it is.',
     remediation: {
@@ -13965,7 +13965,7 @@ const DIMENSION: Record<string, StructuredErrorEntry> = {
   },
   DIMENSION_SYSTEM_DELETE: {
     httpStatus: 400,
-    message_sv: 'Systemdimensioner (kostnadsställe och projekt) kan inte tas bort: avaktivera dem istället.',
+    message_sv: 'Systemdimensioner (kostnadsställe och projekt) kan inte tas bort: avaktivera dem i stället.',
     message_en: 'System dimensions (kostnadsställe/projekt) cannot be deleted: archive (inactivate) them instead.',
   },
   // The DB registry guard (enforce_dimension_registry_guards) raises when any
@@ -13975,7 +13975,7 @@ const DIMENSION: Record<string, StructuredErrorEntry> = {
   DIMENSION_REFERENCED: {
     httpStatus: 409,
     message_sv:
-      'Dimensionen används på bokförda verifikat och kan inte tas bort: avaktivera den istället.',
+      'Dimensionen används på bokförda verifikat och kan inte tas bort: avaktivera den i stället.',
     message_en:
       'The dimension is referenced by posted vouchers and cannot be deleted: archive (inactivate) it instead.',
     remediation: {
@@ -14045,7 +14045,7 @@ const DIMENSION: Record<string, StructuredErrorEntry> = {
   DIMENSION_VALUE_REFERENCED: {
     httpStatus: 409,
     message_sv:
-      'Värdet används på bokförda verifikat och kan inte tas bort: arkivera det istället.',
+      'Värdet används på bokförda verifikat och kan inte tas bort: arkivera det i stället.',
     message_en:
       'The value is referenced by posted vouchers and cannot be deleted: archive (inactivate) it instead.',
     remediation: {

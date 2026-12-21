@@ -16,7 +16,8 @@ import {
 } from '@/components/reports/report-view-shared'
 import { useDimensions } from '@/lib/reference-data/hooks'
 import { useReportData } from '@/lib/hooks/use-report-data'
-import { formatAmount, formatDate } from '@/lib/utils'
+import { cn, formatAmount, formatCurrency, formatDate } from '@/lib/utils'
+import { TOTAL_TD_CLASS, VTD_CLASS, VTH_CLASS } from '@/components/ui/dry-table'
 import type { DateRangeValue } from '@/components/common/ReportDateRange'
 import type { DimensionPnlReport } from '@/types'
 
@@ -32,7 +33,7 @@ export default function DimensionPnlView({ periodId, dateRange, budgetId = null 
   // answer for the current query string lands.
   const { data: raw, loading, error, refetch } = useReportData<DimensionPnlReport>(
     `/api/reports/dimension-pnl?${reportQs}`,
-    'Kunde inte hämta rapporten',
+    t('dimension_cross_load_error'),
   )
 
   // Registered dimensions for the pivot picker, from the session cache
@@ -89,8 +90,8 @@ export default function DimensionPnlView({ periodId, dateRange, budgetId = null 
       <div className="space-y-4">
         {pivotPicker}
         <ReportEmptyState
-          title="Inga taggade poster"
-          description="Inga intäkter eller kostnader är taggade med en dimension i den valda perioden."
+          title={t('dimension_cross_empty_title')}
+          description={t('view_dimension_pnl_empty')}
         />
       </div>
     )
@@ -139,50 +140,50 @@ export default function DimensionPnlView({ periodId, dateRange, budgetId = null 
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
-                <tr className="border-b text-xs text-muted-foreground">
-                  <th className="text-left font-medium px-4 py-2 w-20">Konto</th>
-                  <th className="text-left font-medium px-4 py-2">Kontonamn</th>
+                <tr>
+                  <th className={cn(VTH_CLASS, 'w-20')}>{t('months_col_account')}</th>
+                  <th className={VTH_CLASS}>Kontonamn</th>
                   {data.columns.map((c, i) => (
                     /* data-ph-mask: the pivot column header is a user dimension
                        value. No title attribute: replay masking covers text
                        nodes, not attributes. */
-                    <th key={i} data-ph-mask="" className="text-right font-medium px-4 py-2 w-32 tabular-nums">
+                    <th key={i} data-ph-mask="" className={cn(VTH_CLASS, 'text-right w-32 tabular-nums')}>
                       {columnLabel(c)}
                     </th>
                   ))}
-                  <th className="text-right font-medium px-4 py-2 w-32 tabular-nums">Totalt</th>
+                  <th className={cn(VTH_CLASS, 'pr-0 text-right w-32 tabular-nums')}>Totalt</th>
                 </tr>
               </thead>
               <tbody>
                 {data.groups.map((group) => (
                   <React.Fragment key={group.class}>
-                    <tr className="bg-muted/30">
-                      <td colSpan={colCount} className="px-4 py-2 text-xs font-semibold text-muted-foreground">
+                    <tr>
+                      <td colSpan={colCount} className="border-b-hairline pb-1 pt-4 text-xs font-medium text-muted-foreground">
                         {group.class_label}
                       </td>
                     </tr>
                     {group.rows.map((row) => (
-                      <tr key={row.account_number} className="border-b last:border-0">
-                        <td className="px-4 py-1.5">
+                      <tr key={row.account_number}>
+                        <td className={VTD_CLASS}>
                           <AccountNumber number={row.account_number} name={row.account_name} />
                         </td>
-                        <td className="px-4 py-1.5">{row.account_name}</td>
+                        <td className={VTD_CLASS}>{row.account_name}</td>
                         {row.values.map((v, i) => (
-                          <td key={i} className="px-4 py-1.5 text-right tabular-nums">
+                          <td key={i} className={cn(VTD_CLASS, 'text-right tabular-nums')}>
                             {Math.abs(v) >= 0.005 ? formatAmount(v) : ''}
                           </td>
                         ))}
-                        <td className="px-4 py-1.5 text-right tabular-nums font-medium">{formatAmount(row.total)}</td>
+                        <td className={cn(VTD_CLASS, 'pr-0 text-right tabular-nums font-medium')}>{formatAmount(row.total)}</td>
                       </tr>
                     ))}
-                    <tr className="border-b font-medium">
-                      <td colSpan={2} className="px-4 py-1.5 text-right text-muted-foreground">
+                    <tr>
+                      <td colSpan={2} className={cn(TOTAL_TD_CLASS, 'text-right')}>
                         Summa
                       </td>
                       {group.subtotals.map((v, i) => (
-                        <td key={i} className="px-4 py-1.5 text-right tabular-nums">{formatAmount(v)}</td>
+                        <td key={i} className={cn(TOTAL_TD_CLASS, 'text-right')}>{formatAmount(v)}</td>
                       ))}
-                      <td className="px-4 py-1.5 text-right tabular-nums">{formatAmount(group.subtotal_total)}</td>
+                      <td className={cn(TOTAL_TD_CLASS, 'pr-0 text-right')}>{formatAmount(group.subtotal_total)}</td>
                     </tr>
                   </React.Fragment>
                 ))}
@@ -198,15 +199,15 @@ export default function DimensionPnlView({ periodId, dateRange, budgetId = null 
             <table className="w-full text-sm">
               <tbody>
                 <tr>
-                  <td className="px-4 text-sm font-medium">Beräknat resultat</td>
-                  <td className="px-4" />
+                  <td className="pr-4 text-sm font-medium">{t('months_net_result')}</td>
+                  <td className="pr-4" />
                   {data.net_per_column.map((v, i) => (
-                    <td key={i} className={`px-4 text-right tabular-nums font-medium w-32 ${v >= 0 ? 'text-success' : 'text-destructive'}`}>
+                    <td key={i} className={cn('pr-4 text-right tabular-nums font-medium w-32', v >= 0 ? 'text-success' : 'text-destructive')}>
                       {formatAmount(v)}
                     </td>
                   ))}
-                  <td className={`px-4 text-right font-display text-xl tabular-nums w-32 ${data.net_total >= 0 ? 'text-success' : 'text-destructive'}`}>
-                    {formatAmount(data.net_total)} kr
+                  <td className={cn('text-right font-display text-xl tabular-nums w-32', data.net_total >= 0 ? 'text-success' : 'text-destructive')}>
+                    {formatCurrency(data.net_total)}
                   </td>
                 </tr>
               </tbody>

@@ -225,7 +225,7 @@ export function DraftPaymentDialogFrame({
           <div className="space-y-4 text-[13px]">{children}</div>
         </BankPaymentAccountGate>
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={busy}>
+          <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={busy}>
             {tDialog('cancel')}
           </Button>
           <Button onClick={onCreate} disabled={!ready || busy}>
@@ -334,7 +334,7 @@ export function BankPaymentDialogFrame({
   }
 
   const closeButton = (
-    <Button variant="outline" onClick={() => close(false)}>
+    <Button variant="ghost" onClick={() => close(false)}>
       {onlyCloses ? tb('close') : tb('cancel')}
     </Button>
   )

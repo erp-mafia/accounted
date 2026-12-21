@@ -8,9 +8,11 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFailure,
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  useDialogFailure,
 } from '@/components/ui/dialog'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useToast } from '@/components/ui/use-toast'
@@ -80,6 +82,7 @@ function RemoveCashAccountBody({
   const { toast } = useToast()
   const [state, setState] = useState<RemovalState>({ kind: 'checking' })
   const [pending, setPending] = useState(false)
+  const [failure, setFailure] = useDialogFailure()
 
   useEffect(() => {
     let cancelled = false
@@ -123,6 +126,7 @@ function RemoveCashAccountBody({
   }, [account.id, locale])
 
   const handleRemove = async () => {
+    setFailure(null)
     setPending(true)
     try {
       const res = await fetch(`/api/cash-accounts/${account.id}`, { method: 'DELETE' })
@@ -149,17 +153,14 @@ function RemoveCashAccountBody({
       })
       onClose()
     } catch (err) {
-      toast({
-        title: t('remove_failed'),
-        description: getErrorMessage(err, { context: 'settings', locale }),
-        variant: 'destructive',
-      })
+      setFailure(`${t('remove_failed')}: ${getErrorMessage(err, { context: 'settings', locale })}`)
     } finally {
       setPending(false)
     }
   }
 
   const handleArchive = async () => {
+    setFailure(null)
     setPending(true)
     try {
       const res = await fetch(`/api/cash-accounts/${account.id}/archive`, { method: 'POST' })
@@ -177,11 +178,7 @@ function RemoveCashAccountBody({
       toast({ title: t('archive_done_title'), description: t('archive_done_body', { account: account.label }) })
       onClose()
     } catch (err) {
-      toast({
-        title: t('archive_failed'),
-        description: getErrorMessage(err, { context: 'settings', locale }),
-        variant: 'destructive',
-      })
+      setFailure(`${t('archive_failed')}: ${getErrorMessage(err, { context: 'settings', locale })}`)
     } finally {
       setPending(false)
     }
@@ -192,7 +189,7 @@ function RemoveCashAccountBody({
       <DialogContent size="confirm">
         <DialogHeader>
           {/* data-ph-mask: the title names the account (user data). */}
-          <DialogTitle data-ph-mask="" className="text-lg">
+          <DialogTitle data-ph-mask="">
             {state.kind === 'refused'
               ? t('remove_refused_title', { account: account.label })
               : state.kind === 'archivable'
@@ -225,6 +222,7 @@ function RemoveCashAccountBody({
           </div>
         )}
         <DialogFooter className="gap-2 sm:gap-2">
+          {failure && <DialogFailure>{failure}</DialogFailure>}
           {state.kind === 'refused' ? (
             <>
               <Button variant="ghost" onClick={onClose}>

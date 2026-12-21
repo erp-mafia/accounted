@@ -26,6 +26,8 @@ vi.mock('@/components/ui/dialog', () => {
     DialogTitle: pass,
     DialogDescription: pass,
     DialogFooter: pass,
+    DialogFailure: pass,
+    useDialogFailure: () => [null, () => {}],
   }
 })
 vi.mock('@/components/ui/use-toast', () => ({ useToast: () => ({ toast: () => {} }) }))

@@ -89,7 +89,7 @@ export function ReskontraTieSentence({ tie, ledger }: { tie: ReskontraTie; ledge
       <Link
         href={reskontraHref(ledger)}
         title={tReports(ledger === 'supplier' ? 'name_supplier_ledger' : 'name_kundreskontra')}
-        className="underline-offset-2 transition-colors duration-150 hover:text-foreground hover:underline"
+        className="underline-offset-[3px] transition-colors duration-150 hover:text-foreground hover:underline"
       >
         {t('account_shows', { account: tie.account, amount: formatCurrency(tie.accountBalance, 'SEK') })}
       </Link>

@@ -59,7 +59,7 @@ export function PaymentReferenceDialog(props: HeaderFieldDialogProps) {
           {notOcr && <p className="text-[13px] text-muted-foreground">{t('ocr_not_valid')}</p>}
         </form>
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>
+          <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={saving}>
             {tCommon('cancel')}
           </Button>
           <Button onClick={() => void save()} loading={saving} disabled={!reference || reference === (current ?? '')}>

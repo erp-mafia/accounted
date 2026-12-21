@@ -154,7 +154,7 @@ export function useBankLedgerSuggestionNotice(options: BankLedgerSuggestionNotic
           <DialogFooter className="gap-2 sm:gap-0">
             {suggestion.one_click ? (
               <>
-                <Button variant="outline" onClick={() => setConfirmingId(null)} disabled={applying}>
+                <Button variant="ghost" onClick={() => setConfirmingId(null)} disabled={applying}>
                   {tCommon('cancel')}
                 </Button>
                 <Button onClick={() => void apply()} loading={applying}>

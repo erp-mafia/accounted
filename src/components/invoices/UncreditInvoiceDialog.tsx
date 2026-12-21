@@ -9,13 +9,16 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFailure,
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  useDialogFailure,
 } from '@/components/ui/dialog'
 import { useToast } from '@/components/ui/use-toast'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { formatDate } from '@/lib/utils'
+import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 
 /** What the dry run of POST /api/invoices/[id]/uncredit answers. */
 interface UncreditPreview {
@@ -72,6 +75,7 @@ export default function UncreditInvoiceDialog({
   const [view, setView] = useState<View>({ kind: 'loading' })
   const [attested, setAttested] = useState(false)
   const [submitting, setSubmitting] = useState(false)
+  const [failure, setFailure] = useDialogFailure(open)
 
   useEffect(() => {
     if (!open) return
@@ -111,6 +115,7 @@ export default function UncreditInvoiceDialog({
   const number = invoice.invoice_number ?? ''
 
   async function confirm() {
+    setFailure(null)
     if (view.kind !== 'preview' || submitting) return
     setSubmitting(true)
     try {
@@ -121,11 +126,7 @@ export default function UncreditInvoiceDialog({
       })
       const body = await response.json()
       if (!response.ok) {
-        toast({
-          title: t('uncredit_failed_title'),
-          description: getErrorMessage(body, { context: 'invoice', locale }),
-          variant: 'destructive',
-        })
+        setFailure(`${t('uncredit_failed_title')}: ${getErrorMessage(body, { context: 'invoice', locale })}`)
         return
       }
       toast({
@@ -138,11 +139,7 @@ export default function UncreditInvoiceDialog({
       onOpenChange(false)
       await onUncredited()
     } catch (error) {
-      toast({
-        title: t('uncredit_failed_title'),
-        description: getErrorMessage(error, { context: 'invoice', locale }),
-        variant: 'destructive',
-      })
+      setFailure(`${t('uncredit_failed_title')}: ${getErrorMessage(error, { context: 'invoice', locale })}`)
     } finally {
       setSubmitting(false)
     }
@@ -151,9 +148,14 @@ export default function UncreditInvoiceDialog({
   let body: ReactNode
   let footer: ReactNode
   if (view.kind === 'loading') {
-    body = <p className="text-sm text-muted-foreground">{t('uncredit_loading')}</p>
+    body = (
+      <LateReveal className="space-y-2" role="status" aria-label={t('uncredit_loading')}>
+        <Skeleton className="h-4 w-3/4" />
+        <Skeleton className="h-4 w-1/2" />
+      </LateReveal>
+    )
     footer = (
-      <Button variant="outline" onClick={() => onOpenChange(false)}>
+      <Button variant="ghost" onClick={() => onOpenChange(false)}>
         {tCommon('cancel')}
       </Button>
     )
@@ -219,7 +221,7 @@ export default function UncreditInvoiceDialog({
     )
     footer = (
       <>
-        <Button variant="outline" onClick={() => onOpenChange(false)} disabled={submitting}>
+        <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={submitting}>
           {tCommon('cancel')}
         </Button>
         <Button
@@ -241,7 +243,7 @@ export default function UncreditInvoiceDialog({
           <DialogDescription>{t('uncredit_intro')}</DialogDescription>
         </DialogHeader>
         {body}
-        <DialogFooter>{footer}</DialogFooter>
+        <DialogFooter>{failure && <DialogFailure>{failure}</DialogFailure>}{footer}</DialogFooter>
       </DialogContent>
     </Dialog>
   )

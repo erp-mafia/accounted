@@ -56,7 +56,7 @@ export function ReminderSendResults({
           {notSent > 0 && <> {t('results_not_sent', { count: notSent })}</>}
         </p>
       )}
-      <ul className="divide-y divide-border border-y border-border">
+      <ul className="divide-y-hairline border-y-hairline">
         {results.map((result) => (
           <li key={result.invoice_id} className="py-2 text-[13px]">
             {describe && (

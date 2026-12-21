@@ -227,7 +227,7 @@ export function InvoiceArchivePicker({
             />
           </div>
 
-          <div className="-mx-6 max-h-[55vh] divide-y overflow-y-auto px-6">
+          <div className="-mx-6 max-h-[55vh] divide-y-hairline overflow-y-auto px-6">
             {loading ? (
               <LateReveal className="space-y-3 py-3">
                 {Array.from({ length: 5 }).map((_, i) => (
@@ -325,7 +325,7 @@ export function InvoiceArchivePicker({
           )}
 
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={close}>
+            <Button type="button" variant="ghost" onClick={close}>
               {t('picker_cancel')}
             </Button>
             <Button type="button" onClick={confirm} disabled={selected.length === 0}>

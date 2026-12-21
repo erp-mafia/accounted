@@ -9,6 +9,7 @@ import { Input } from '@/components/ui/input'
 import { SegmentedControl } from '@/components/ui/segmented-control'
 import { Skeleton } from '@/components/ui/skeleton'
 import { SlideOver, SlideOverBody, SlideOverContent, SlideOverFooter, SlideOverHeader } from '@/components/ui/slide-over'
+import { DialogFailure, useDialogFailure } from '@/components/ui/dialog'
 import { useToast } from '@/components/ui/use-toast'
 import { useCompany } from '@/contexts/CompanyContext'
 import { useBranding } from '@/lib/branding/brand-context'
@@ -75,6 +76,8 @@ function TurnOnRemindersSheetContent({ open, onOpenChange, onChanged }: TurnOnRe
   const [level, setLevel] = useState<ReminderLevel>(1)
   const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set())
   const [busy, setBusy] = useState<Busy>(null)
+  // Why turning on or saving the days failed, said in the footer (never a toast).
+  const [failure, setFailure] = useDialogFailure(open)
   const [results, setResults] = useState<PickedSendResult[] | null>(null)
   // The sent invoices leave the pick list on the next read; their rows keep the names they had.
   const [sentNames, setSentNames] = useState<Readonly<Record<string, string>>>({})
@@ -152,12 +155,13 @@ function TurnOnRemindersSheetContent({ open, onOpenChange, onChanged }: TurnOnRe
 
   async function turnOn() {
     if (!daysCheck?.ok) return
+    setFailure(null)
     setBusy('turn_on')
     setSendError(null)
     try {
       const saved = await saveReminderSettings(locale, { on: true, days: daysCheck.days })
       if (!saved.ok) {
-        toast({ title: t('save_failed'), description: saved.message, variant: 'destructive' })
+        setFailure([t('save_failed'), saved.message].filter(Boolean).join(': '))
         return
       }
       setTypedDays(null)
@@ -182,11 +186,12 @@ function TurnOnRemindersSheetContent({ open, onOpenChange, onChanged }: TurnOnRe
 
   async function saveDays() {
     if (!daysCheck?.ok) return
+    setFailure(null)
     setBusy('days')
     try {
       const saved = await saveReminderSettings(locale, { days: daysCheck.days })
       if (!saved.ok) {
-        toast({ title: t('save_failed'), description: saved.message, variant: 'destructive' })
+        setFailure([t('save_failed'), saved.message].filter(Boolean).join(': '))
         return
       }
       setTypedDays(null)
@@ -203,8 +208,7 @@ function TurnOnRemindersSheetContent({ open, onOpenChange, onChanged }: TurnOnRe
     try {
       const saved = await saveReminderSettings(locale, { on: false })
       if (!saved.ok) {
-        toast({ title: t('save_failed'), description: saved.message, variant: 'destructive' })
-        return
+        return [t('save_failed'), saved.message].filter(Boolean).join(': ')
       }
       toast({ title: t('toast_off') })
       const next = await load()
@@ -354,6 +358,7 @@ function TurnOnRemindersSheetContent({ open, onOpenChange, onChanged }: TurnOnRe
                 {t('turn_off')}
               </Button>
             )}
+            {failure && <DialogFailure className={mode === 'on' && canManage ? 'mr-0' : undefined}>{failure}</DialogFailure>}
             {mode === 'off' ? (
               <>
                 <Button variant="ghost" disabled={busy !== null} onClick={() => handleOpenChange(false)}>
@@ -442,7 +447,7 @@ function PickList({
 }) {
   const t = useTranslations('reminders_setup')
   return (
-    <ul className="divide-y divide-border border-y border-border">
+    <ul className="divide-y-hairline border-y-hairline">
       {invoices.map((invoice) => (
         <li key={invoice.invoice_id}>
           <label className="flex cursor-pointer items-start gap-3 px-2 py-2 text-[13px] transition-colors hover:bg-secondary/35">

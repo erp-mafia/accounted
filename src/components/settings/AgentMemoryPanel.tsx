@@ -380,7 +380,7 @@ export function AgentMemoryView({ plain = false, memory }: { plain?: boolean; me
         )}
         {canWrite && (
           <Button className="ml-auto" onClick={() => setShowAdd((v) => !v)} disabled={adding}>
-            <PlusIcon className="h-3.5 w-3.5" aria-hidden />
+            <PlusIcon className="h-4 w-4" aria-hidden />
             {t('memory_add')}
           </Button>
         )}
@@ -408,7 +408,7 @@ export function AgentMemoryView({ plain = false, memory }: { plain?: boolean; me
               </SettingsSelect>
             </div>
             <div className="flex items-center gap-2">
-              <Button variant="outline" onClick={() => { setShowAdd(false); setNewContent('') }}>
+              <Button variant="ghost" onClick={() => { setShowAdd(false); setNewContent('') }}>
                 {tCommon('cancel')}
               </Button>
               <Button onClick={addMemory} disabled={newContent.trim().length < 2} loading={adding}>
@@ -502,7 +502,7 @@ export function AgentMemoryView({ plain = false, memory }: { plain?: boolean; me
                         <Button onClick={() => saveEdit(row)} disabled={editDraft.trim().length < 2} loading={isBusy}>
                           {tCommon('save')}
                         </Button>
-                        <Button variant="outline" onClick={() => setEditingId(null)} disabled={isBusy}>
+                        <Button variant="ghost" onClick={() => setEditingId(null)} disabled={isBusy}>
                           {tCommon('cancel')}
                         </Button>
                       </div>

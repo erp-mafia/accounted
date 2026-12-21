@@ -65,6 +65,7 @@ import { articleLinePrice } from '@/lib/articles/line-price'
 import { hasDimensionValues } from '@/lib/invoices/editor-payload'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { roundOre } from '@/lib/money'
+import { Checkbox } from '@/components/ui/checkbox'
 
 const currencies: readonly Currency[] = CURRENCIES
 
@@ -834,13 +835,12 @@ function NewRecurringScheduleForm({
                 control={control}
                 name="auto_send"
                 render={({ field }) => (
-                  <input
-                    type="checkbox"
+                  <Checkbox
                     id="auto_send"
                     checked={field.value}
-                    onChange={(e) => field.onChange(e.target.checked)}
+                    onCheckedChange={(value) => field.onChange(value === true)}
                     disabled={autoSendBlocked}
-                    className="mt-1 h-4 w-4"
+                    className="mt-1"
                   />
                 )}
               />
@@ -1006,10 +1006,17 @@ function NewRecurringScheduleForm({
               {(accrualOffered || items[index]?.accrue_to_period) && (
                 <div className="col-span-12">
                   <label className="flex min-h-11 items-center gap-2 text-sm sm:min-h-0">
-                    <input
-                      type="checkbox"
-                      className="h-4 w-4"
-                      {...register(`items.${index}.accrue_to_period`)}
+                    <Controller
+                      control={control}
+                      name={`items.${index}.accrue_to_period`}
+                      render={({ field }) => (
+                        <Checkbox
+                          checked={field.value === true}
+                          onCheckedChange={(value) => field.onChange(value === true)}
+                          onBlur={field.onBlur}
+                          ref={field.ref}
+                        />
+                      )}
                     />
                     {t('accrue_label')}
                   </label>
@@ -1137,7 +1144,7 @@ function NewRecurringScheduleForm({
       </Card>
 
       <div className="flex justify-end gap-2">
-        <Button type="button" variant="outline" onClick={onCancel}>
+        <Button type="button" variant="ghost" onClick={onCancel}>
           {t('cancel')}
         </Button>
         <Button type="submit" disabled={isSubmitting}>

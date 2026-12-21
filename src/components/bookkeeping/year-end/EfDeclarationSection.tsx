@@ -15,7 +15,7 @@ import {
   ExclamationTriangleIcon,
   InformationCircleIcon,
 } from '@/components/icons'
-import { formatCurrency, formatRowAmount } from '@/lib/utils'
+import { cn, formatCurrency, formatRowAmount } from '@/lib/utils'
 import { roundOre } from '@/lib/money'
 import { isFiscalYear } from '@/lib/invariants/fiscal-year'
 import { egenavgiftReducedBornUpTo, type EgenavgiftCategory } from '@/lib/bokslut/enskild-firma/egenavgifter-calculator'
@@ -25,6 +25,7 @@ import { NE_SIDA2_FIELD_CODES, type NeSida2Ruta } from '@/lib/reports/ne-bilaga/
 import { EF_NE_BOOKED_ROWS, EF_NE_PENSION_ROWS, type EfDeclarationItem, type EfNeRutor, type EfOvrigUppgift } from '@/lib/bokslut/enskild-firma/types'
 import type { EfFondState } from '@/lib/bokslut/enskild-firma/periodiseringsfond-ef'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
+import { FIELD_CLASS, FIELD_LINE_CLASS } from '@/components/ui/field-classes'
 
 interface EfDeclarationSectionProps {
   fiscalPeriodId: string
@@ -380,7 +381,7 @@ export function EfDeclarationSection({
                 <Label htmlFor="ne-arsbokslut" className="text-xs">{t('arsbokslut_label')}</Label>
                 <select
                   id="ne-arsbokslut"
-                  className="rounded-lg h-9 text-sm px-2 w-full bg-control shadow-raised"
+                  className={cn(FIELD_CLASS, FIELD_LINE_CLASS)}
                   value={overrides.arsbokslut}
                   onChange={(e) => update('arsbokslut', e.target.value as EfOverrideInputs['arsbokslut'])}
                 >
@@ -394,7 +395,7 @@ export function EfDeclarationSection({
                 <Label htmlFor="ne-uppdragstagare" className="text-xs">{t('uppdragstagare_label')}</Label>
                 <select
                   id="ne-uppdragstagare"
-                  className="rounded-lg h-9 text-sm px-2 w-full bg-control shadow-raised"
+                  className={cn(FIELD_CLASS, FIELD_LINE_CLASS)}
                   value={overrides.uppdragstagare}
                   onChange={(e) => update('uppdragstagare', e.target.value as EfOverrideInputs['uppdragstagare'])}
                 >
@@ -412,7 +413,7 @@ export function EfDeclarationSection({
               <Label htmlFor="ne-egenavgift-category" className="text-xs">{t('category_label')}</Label>
               <select
                 id="ne-egenavgift-category"
-                className="rounded-lg h-9 text-sm px-2 w-full bg-control shadow-raised"
+                className={cn(FIELD_CLASS, FIELD_LINE_CLASS)}
                 value={overrides.category || usedCategory?.category || 'full'}
                 onChange={(e) => update('category', e.target.value as EgenavgiftCategory)}
               >

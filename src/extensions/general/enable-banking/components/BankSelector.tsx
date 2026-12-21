@@ -189,7 +189,7 @@ export function BankSelector({
           // array; without this guard it falls through to the "no banks
           // available" empty state, which misreads as a successful-but-empty
           // load rather than a failure.
-          setError('Kunde inte ladda banker')
+          setError(t('selector_load_failed'))
           return
         }
         const data = await res.json()
@@ -203,14 +203,14 @@ export function BankSelector({
           onPsuTypeDetected(data.psu_type)
         }
       } catch {
-        setError('Kunde inte ladda banker')
+        setError(t('selector_load_failed'))
       } finally {
         setIsLoading(false)
       }
     }
     fetchBanks()
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- onPsuTypeDetected is a stable setter, only run on mount
-  }, [onPsuTypeDetected])
+  // onPsuTypeDetected is a stable setter and t changes only with the language: in effect, once on mount.
+  }, [onPsuTypeDetected, t])
 
   const offeredBanks = offered ? banks.filter(offered) : banks
   const filteredBanks = offeredBanks.filter((bank) => bankMatchesQuery(bank, searchQuery))
@@ -244,8 +244,8 @@ export function BankSelector({
         <Input
           ref={searchRef}
           type="text"
-          placeholder="Sök efter din bank..."
-          aria-label="Sök efter din bank"
+          placeholder={t('selector_search_placeholder')}
+          aria-label={t('selector_search_label')}
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
           className="pl-10"
@@ -263,7 +263,7 @@ export function BankSelector({
               <Skeleton className="h-4 w-40" />
             </div>
           ))}
-          <span className="sr-only">Laddar banker...</span>
+          <span className="sr-only">{t('selector_loading')}</span>
         </div>
       )}
 
@@ -280,12 +280,12 @@ export function BankSelector({
             <div className="px-1 py-8 text-center">
               <p className="text-sm text-muted-foreground">
                 {searchQuery
-                  ? `Inga banker matchar "${searchQuery}"`
-                  : 'Inga banker tillgängliga'}
+                  ? t('selector_no_match', { query: searchQuery })
+                  : t('selector_none_available')}
               </p>
               {searchQuery && !elsewhereHint && (
                 <p className="mt-1 text-xs text-muted-foreground">
-                  Försök med ett annat sökord
+                  {t('selector_try_another')}
                 </p>
               )}
             </div>
@@ -299,8 +299,8 @@ export function BankSelector({
             <div className="-mx-1 max-h-96 space-y-6 overflow-y-auto overscroll-contain">
               {popularBanks.length > 0 && (
                 <section>
-                  <SectionLabel>Populära banker</SectionLabel>
-                  <div className="divide-y divide-border border-t-hairline">
+                  <SectionLabel>{t('selector_popular')}</SectionLabel>
+                  <div className="divide-y-hairline border-t-hairline">
                     {popularBanks.map((bank) => (
                       <BankRow key={bank.name} bank={bank} isConnecting={isConnecting} connectingBankName={connectingBankName} onConnect={onConnect} />
                     ))}
@@ -309,8 +309,8 @@ export function BankSelector({
               )}
               {otherBanks.length > 0 && (
                 <section>
-                  {popularBanks.length > 0 && <SectionLabel>Alla banker</SectionLabel>}
-                  <div className="divide-y divide-border border-t-hairline">
+                  {popularBanks.length > 0 && <SectionLabel>{t('selector_all')}</SectionLabel>}
+                  <div className="divide-y-hairline border-t-hairline">
                     {otherBanks.map((bank) => (
                       <BankRow key={bank.name} bank={bank} isConnecting={isConnecting} connectingBankName={connectingBankName} onConnect={onConnect} />
                     ))}
@@ -338,7 +338,7 @@ export function BankSelector({
       {isConnecting && connectingBankName && (
         <div role="status" className="flex items-center gap-2 px-1 text-xs leading-relaxed text-muted-foreground">
           <SpinnerIcon className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
-          Ansluter till {connectingBankName}...
+          {t('selector_connecting', { bank: connectingBankName })}
         </div>
       )}
     </div>

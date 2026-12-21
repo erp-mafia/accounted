@@ -23,7 +23,7 @@ import {
 } from '@/components/reports/report-view-shared'
 import { useReportData } from '@/lib/hooks/use-report-data'
 import { useReportPages } from '@/lib/hooks/use-report-pages'
-import { formatAmount, formatDate } from '@/lib/utils'
+import { formatAmount, formatCurrency, formatDate } from '@/lib/utils'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import {
   LEDGER_ROW_ORDER,
@@ -317,7 +317,7 @@ function LedgerAccountCard({ account, linesQuery, defaultOpen }: { account: Gene
               </Button>
             ))}
             <span className="text-sm text-muted-foreground">
-              IB: {formatAmount(account.opening_balance)} kr
+              IB: {formatCurrency(account.opening_balance)}
             </span>
           </div>
         </div>
@@ -451,8 +451,8 @@ function LedgerLinesTable({ account, lines, controls, found, loading = false }: 
   })
   return (
     <div className="overflow-x-auto -mx-2 px-2"><table className="w-full text-sm min-w-[500px]">
-      <thead className="[&_th]:font-medium [&_th]:text-xs [&_th]:tracking-wider [&_th]:text-muted-foreground">
-        <tr className="border-b text-left">
+      <thead className="[&_th]:font-medium [&_th]:text-xs [&_th]:text-muted-foreground">
+        <tr className="border-b-hairline text-left">
           <SortableTh label={t('th_voucher')} {...sortHead('voucher')} className={`${LEDGER_SORT_TH_START_CLASS} w-16`} />
           <SortableTh label={t('th_date')} {...sortHead('date')} className={`${LEDGER_SORT_TH_START_CLASS} w-24`} />
           <th className="py-2">{t('th_description')}</th>
@@ -469,11 +469,11 @@ function LedgerLinesTable({ account, lines, controls, found, loading = false }: 
       </thead>
       <tbody>
         {lines.map((line, i) => (
-          <tr key={i} className="border-b last:border-0">
+          <tr key={i} className="border-b-hairline last:border-0">
             <td className="py-1.5 font-mono text-xs">
               <Link
                 href={`/bookkeeping/${line.journal_entry_id}`}
-                className="text-foreground underline underline-offset-4 decoration-foreground/25 hover:decoration-foreground transition-colors"
+                className="text-foreground underline underline-offset-[3px] decoration-foreground/25 hover:decoration-foreground transition-colors"
               >
                 {formatVoucher(line)}
               </Link>
@@ -511,14 +511,14 @@ function LedgerLinesTable({ account, lines, controls, found, loading = false }: 
       <tfoot>
         {/* What the search found, named as that: the row under it stays the whole account. */}
         {found && found.count > 0 && (
-          <tr className="border-t-2 text-muted-foreground">
+          <tr className="border-t-total text-muted-foreground">
             <td colSpan={3} className="py-2">{t('found_total', { count: found.count })}</td>
             <td className="py-2 text-right tabular-nums">{formatAmount(found.debit)}</td>
             <td className="py-2 text-right tabular-nums">{formatAmount(found.credit)}</td>
             <td className="py-2" />
           </tr>
         )}
-        <tr className={found && found.count > 0 ? 'font-semibold border-t' : 'font-semibold border-t-2'}>
+        <tr className={found && found.count > 0 ? 'font-medium border-t-hairline text-strong' : 'font-medium border-t-total text-strong'}>
           <td colSpan={3} className="py-2">{search ? t('account_total_searched') : t('account_total')}</td>
           <td className="py-2 text-right tabular-nums">{formatAmount(account.total_debit)}</td>
           <td className="py-2 text-right tabular-nums">{formatAmount(account.total_credit)}</td>

@@ -82,7 +82,7 @@ export function AffiliatePicker({ parentName, officeRequired = false, affiliates
         </div>
       </div>
       {/* max-h-60 is six 40px rows: a scroll box with a reason. */}
-      <div role="listbox" aria-labelledby="bank-connect-affiliate-label" className="max-h-60 divide-y divide-border overflow-y-auto overscroll-contain border-y border-border">
+      <div role="listbox" aria-labelledby="bank-connect-affiliate-label" className="max-h-60 divide-y-hairline overflow-y-auto overscroll-contain border-y-hairline">
         {parentShown && row('parent', parentName, value === null, () => onChange(null))}
         {shown.map((affiliate) => row(affiliate.id, affiliate.name, value?.id === affiliate.id, () => onChange(affiliate)))}
         {!parentShown && shown.length === 0 && <p className="px-1 py-6 text-center text-[13px] text-muted-foreground">{officeRequired ? t('office_no_matches') : t('affiliate_no_matches')}</p>}

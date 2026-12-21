@@ -75,7 +75,7 @@ export default function ExpensePayoutMatchDialog({
         )}
 
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={isConfirming}>
+          <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={isConfirming}>
             {t('cancel')}
           </Button>
           <Button onClick={onConfirm} disabled={!match} loading={isConfirming}>

@@ -129,7 +129,7 @@ export default function PayExpensesViaBankDialog({
       <p className="text-xs text-muted-foreground">{t('account_hint')}</p>
       <p className="text-xs text-muted-foreground">
         {t('next_step')}{' '}
-        <Link href="/payments" className="underline underline-offset-2">
+        <Link href="/payments" className="underline underline-offset-[3px]">
           {t('next_step_link')}
         </Link>
       </p>

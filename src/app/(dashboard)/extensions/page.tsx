@@ -14,7 +14,7 @@ export default async function ExtensionsPage() {
       <PageHeader title={t('page_title')} parent={{ label: tSettings('connections'), href: '/settings/connections' }} />
 
       <section>
-        <h2 className="text-sm text-muted-foreground mb-4">
+        <h2 className="text-xs text-muted-foreground mb-4 font-medium">
           {t('sector_general_name')}
         </h2>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 stagger-enter">

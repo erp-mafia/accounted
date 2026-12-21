@@ -6,7 +6,7 @@ import { useRouter } from 'next/navigation'
 import { useLocale, useTranslations } from 'next-intl'
 import { ArrowTopRightOnSquareIcon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogFailure, DialogFooter, DialogHeader, DialogTitle, useDialogFailure } from '@/components/ui/dialog'
 import { Switch } from '@/components/ui/switch'
 import { useToast } from '@/components/ui/use-toast'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
@@ -42,11 +42,13 @@ export function LegalAcceptanceDialog({ documents, initialAnalytics, company, ca
   const [analytics, setAnalytics] = useState(initialAnalytics === true)
   const [contribution, setContribution] = useState(false)
   const [busy, setBusy] = useState<'accept_all' | 'accept_documents' | null>(null)
+  const [failure, setFailure] = useDialogFailure()
 
   const showContribution = company !== null && canDecideForCompany
   const links: LegalDocumentKey[] = [...documents.map((d) => d.key), 'privacy']
 
   async function accept(method: 'accept_all' | 'accept_documents') {
+    setFailure(null)
     setBusy(method)
     const all = method === 'accept_all'
     try {
@@ -69,14 +71,14 @@ export function LegalAcceptanceDialog({ documents, initialAnalytics, company, ca
         return
       }
       if (!res.ok) {
-        toast({ title: t('failed'), description: getErrorMessage(body, { statusCode: res.status, locale }), variant: 'destructive' })
+        setFailure(`${t('failed')}: ${getErrorMessage(body, { statusCode: res.status, locale })}`)
         return
       }
       // The layout re-reads the acceptance and the consent: the prompt goes,
       // and analytics starts if the person said yes.
       router.refresh()
     } catch (error) {
-      toast({ title: t('failed'), description: getErrorMessage(error, { locale }), variant: 'destructive' })
+      setFailure(`${t('failed')}: ${getErrorMessage(error, { locale })}`)
     } finally {
       setBusy(null)
     }
@@ -102,7 +104,7 @@ export function LegalAcceptanceDialog({ documents, initialAnalytics, company, ca
                 href={LEGAL_DOCUMENTS[key].path}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-2 underline underline-offset-4"
+                className="inline-flex items-center gap-2 underline underline-offset-[3px]"
               >
                 {t(`doc_${key}`)}
                 <ArrowTopRightOnSquareIcon className="h-3.5 w-3.5" aria-hidden="true" />
@@ -136,13 +138,14 @@ export function LegalAcceptanceDialog({ documents, initialAnalytics, company, ca
         {company ? (
           <p className="text-xs text-muted-foreground">
             {t('export_note')}{' '}
-            <Link href="/export#full-archive" className="underline underline-offset-4">
+            <Link href="/export#full-archive" className="underline underline-offset-[3px]">
               {t('export_link')}
             </Link>
           </p>
         ) : null}
 
         <DialogFooter>
+          {failure && <DialogFailure>{failure}</DialogFailure>}
           {/* Same variant, same size, side by side: neither choice is the easy one. */}
           <Button variant="outline" onClick={() => void accept('accept_documents')} loading={busy === 'accept_documents'} disabled={busy !== null}>
             {t('accept_documents')}

@@ -6,7 +6,7 @@ import { useTranslations } from 'next-intl'
 import { offersStatementFile, type UnfinishedBankState } from '@/lib/bank-sync/company-bank-state'
 import { useBankFeedFailureText } from './use-bank-feed-failure-text'
 
-const LINK = 'underline decoration-foreground/25 underline-offset-4 transition-colors hover:text-foreground'
+const LINK = 'underline decoration-foreground/25 underline-offset-[3px] transition-colors hover:text-foreground'
 
 /**
  * What a bank connection that is not finished is waiting for, in a sentence:

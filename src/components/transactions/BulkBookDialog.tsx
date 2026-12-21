@@ -816,7 +816,7 @@ export default function BulkBookDialog({
                             onClick={() => removeManualLine(line.id)}
                             aria-label={t('manual_remove_line')}
                           >
-                            <XMarkIcon className="h-3.5 w-3.5" />
+                            <XMarkIcon className="h-4 w-4" />
                           </Button>
                         </td>
                       </tr>
@@ -836,7 +836,7 @@ export default function BulkBookDialog({
                 </table>
               </div>
               <Button type="button" variant="ghost" onClick={addManualLine} className="-ml-2.5">
-                <PlusIcon className="h-3.5 w-3.5" />
+                <PlusIcon className="h-4 w-4" />
                 {t('manual_add_line')}
               </Button>
               {previewLines.length > 0 && invariants}

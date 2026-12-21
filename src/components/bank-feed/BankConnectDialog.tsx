@@ -204,7 +204,7 @@ function BankConnectDialogInner({ session, onClose: dismiss, onConnected, onImpo
   const titleMark = flowShowsBankMark(state, titleBank)
   const title = flowTitle(state, titleBank, t)
   const cancelButton = (
-    <Button variant="outline" onClick={requestClose}>
+    <Button variant="ghost" onClick={requestClose}>
       {t('cancel')}
     </Button>
   )

@@ -11,12 +11,14 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFailure,
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  useDialogFailure,
 } from '@/components/ui/dialog'
 import { DestructiveConfirmDialog, useDestructiveConfirm } from '@/components/ui/destructive-confirm-dialog'
-import { EmptyState } from '@/components/ui/empty-state'
+import { EmptyState, LoadError } from '@/components/ui/empty-state'
 import { HelpPopover } from '@/components/ui/help-popover'
 import { useToast } from '@/components/ui/use-toast'
 import { SettingsGroup } from '@/components/settings/SettingsRows'
@@ -41,8 +43,11 @@ export function OAuthClientsPanel({ className }: { className?: string } = {}) {
 
   const [clients, setClients] = useState<OAuthClient[]>([])
   const [isLoading, setIsLoading] = useState(true)
+  // A list that could not be read says so (LoadError), never "no clients".
+  const [loadFailed, setLoadFailed] = useState(false)
   const [isCreating, setIsCreating] = useState(false)
   const [showCreateDialog, setShowCreateDialog] = useState(false)
+  const [createFailure, setCreateFailure] = useDialogFailure(showCreateDialog)
   const [clientName, setClientName] = useState('')
   const [redirectUri, setRedirectUri] = useState('')
 
@@ -50,21 +55,25 @@ export function OAuthClientsPanel({ className }: { className?: string } = {}) {
     try {
       const res = await fetch('/api/settings/oauth-clients')
       const json = await res.json()
-      if (json.data) {
-        setClients(json.data.filter((c: OAuthClient) => !c.revoked_at))
+      if (!res.ok || !Array.isArray(json.data)) {
+        setLoadFailed(true)
+        return
       }
+      setClients(json.data.filter((c: OAuthClient) => !c.revoked_at))
+      setLoadFailed(false)
     } catch {
-      toast({ title: t('toast_fetch_failed'), variant: 'destructive' })
+      setLoadFailed(true)
     } finally {
       setIsLoading(false)
     }
-  }, [toast, t])
+  }, [])
 
   useEffect(() => {
     fetchClients()
   }, [fetchClients])
 
   async function handleCreate() {
+    setCreateFailure(null)
     setIsCreating(true)
     try {
       const res = await fetch('/api/settings/oauth-clients', {
@@ -78,7 +87,7 @@ export function OAuthClientsPanel({ className }: { className?: string } = {}) {
       const json = await res.json()
 
       if (!res.ok) {
-        toast({ title: getErrorMessage(json, { locale: locale as ErrorLocale, fallback: t('toast_register_failed') }), variant: 'destructive' })
+        setCreateFailure(getErrorMessage(json, { locale: locale as ErrorLocale, fallback: t('toast_register_failed') }))
         return
       }
 
@@ -87,35 +96,35 @@ export function OAuthClientsPanel({ className }: { className?: string } = {}) {
       setRedirectUri('')
       fetchClients()
     } catch {
-      toast({ title: t('toast_register_failed'), variant: 'destructive' })
+      setCreateFailure(t('toast_register_failed'))
     } finally {
       setIsCreating(false)
     }
   }
 
   async function handleRevoke(id: string, name: string) {
-    const ok = await confirmRevoke({
-      title: t('revoke_dialog_title'),
-      description: t('revoke_dialog_description', { name }),
-      confirmLabel: t('revoke_confirm'),
-    })
-    if (!ok) return
-
-    try {
-      const res = await fetch(`/api/settings/oauth-clients/${id}`, { method: 'DELETE' })
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}))
-        toast({
-          title: getErrorMessage(body, { locale: locale as ErrorLocale, fallback: t('toast_revoke_failed') }),
-          variant: 'destructive',
-        })
-        return
-      }
-      setClients((prev) => prev.filter((c) => c.id !== id))
-      toast({ title: t('toast_revoked') })
-    } catch {
-      toast({ title: t('toast_revoke_failed'), variant: 'destructive' })
-    }
+    // The revoke runs inside the confirm: a refusal stays there, said in its footer.
+    await confirmRevoke(
+      {
+        title: t('revoke_dialog_title'),
+        description: t('revoke_dialog_description', { name }),
+        confirmLabel: t('revoke_confirm'),
+      },
+      async () => {
+        try {
+          const res = await fetch(`/api/settings/oauth-clients/${id}`, { method: 'DELETE' })
+          if (!res.ok) {
+            const body = await res.json().catch(() => ({}))
+            return getErrorMessage(body, { locale: locale as ErrorLocale, fallback: t('toast_revoke_failed') })
+          }
+        } catch {
+          // Not swallowed: the confirm stays open and says it in its footer.
+          return t('toast_revoke_failed')
+        }
+        setClients((prev) => prev.filter((c) => c.id !== id))
+        toast({ title: t('toast_revoked') })
+      },
+    )
   }
 
   return (
@@ -130,13 +139,21 @@ export function OAuthClientsPanel({ className }: { className?: string } = {}) {
             <HelpPopover className="shrink-0">{t('description')}</HelpPopover>
           </p>
           <Button onClick={() => setShowCreateDialog(true)} disabled={!canWrite} title={lockedTitle}>
-            <PlusIcon className="h-3.5 w-3.5" />
+            <PlusIcon className="h-4 w-4" />
             {t('register_uri')}
           </Button>
         </div>
 
         {isLoading ? (
           <SettingsListSkeleton lineClassName="h-7" />
+        ) : loadFailed && clients.length === 0 ? (
+          <LoadError
+            title={t('toast_fetch_failed')}
+            onRetry={() => {
+              setIsLoading(true)
+              void fetchClients()
+            }}
+          />
         ) : clients.length === 0 ? (
           <EmptyState
             icon={GlobeAltIcon}
@@ -167,7 +184,7 @@ export function OAuthClientsPanel({ className }: { className?: string } = {}) {
                 onClick={() => handleRevoke(c.id, c.client_name)}
                 aria-label={t('revoke_aria', { name: c.client_name })}
               >
-                <TrashIcon className="h-3.5 w-3.5" />
+                <TrashIcon className="h-4 w-4" />
               </Button>
             </div>
           ))
@@ -208,7 +225,8 @@ export function OAuthClientsPanel({ className }: { className?: string } = {}) {
             </div>
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setShowCreateDialog(false)}>
+            {createFailure && <DialogFailure>{createFailure}</DialogFailure>}
+            <Button variant="ghost" onClick={() => setShowCreateDialog(false)}>
               {t('cancel')}
             </Button>
             <Button onClick={handleCreate} disabled={!redirectUri.trim()} loading={isCreating}>

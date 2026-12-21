@@ -195,7 +195,7 @@ export function DirectorsReportStep() {
                     else events.setValue(next)
                   }}
                 >
-                  <PlusIcon className="h-3 w-3" aria-hidden="true" />
+                  <PlusIcon className="h-4 w-4" aria-hidden="true" />
                   {t(`suggestions.${suggestion}`)}
                 </Button>
               ))}

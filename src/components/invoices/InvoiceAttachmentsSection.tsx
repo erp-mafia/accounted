@@ -393,7 +393,7 @@ export function InvoiceAttachmentsSection({
                 disabled={disabled || removing !== null}
                 onClick={() => void remove(a.document_id)}
               >
-                <XMarkIcon className="h-3 w-3" />
+                <XMarkIcon className="h-4 w-4" />
               </Button>
             </li>
           ))}

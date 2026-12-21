@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { formatAmount, formatRowAmount, formatWholeKr, formatDateTime, formatDate, isSaneDateString, listMixesCurrencies } from '@/lib/utils'
+import { formatAmount, formatRowAmount, formatWholeKr, formatDateTime, formatDate, formatMonth, formatTime, isSaneDateString, listMixesCurrencies } from '@/lib/utils'
 
 // Intl sv-SE groups thousands with a non-breaking / narrow space (U+00A0 or
 // U+202F depending on ICU version) and may render negatives with U+2212. Both
@@ -79,6 +79,42 @@ describe('formatDateTime', () => {
   it('stays date-aligned with formatDate on the date portion', () => {
     const iso = '2026-12-31T23:59:00'
     expect(formatDateTime(iso).startsWith(formatDate(iso))).toBe(true)
+  })
+})
+
+describe('formatTime', () => {
+  it('renders a 24-hour time in both UI languages', () => {
+    expect(formatTime('2026-05-11T14:30:00')).toBe('14:30')
+    expect(formatTime(new Date('2026-05-11T09:05:00'))).toBe('09:05')
+  })
+
+  it('matches the time formatDateTime writes', () => {
+    const iso = '2026-12-31T23:59:00'
+    expect(formatDateTime(iso).endsWith(formatTime(iso))).toBe(true)
+  })
+
+  it('fails closed on an unreadable value', () => {
+    expect(formatTime('not-a-date')).toBe('-')
+  })
+})
+
+describe('formatMonth', () => {
+  it('names the month in the UI language', () => {
+    expect(formatMonth('2026-10-15')).toBe('oktober')
+    expect(formatMonth('2026-10-15', 'en')).toBe('October')
+  })
+
+  it('adds the year when asked', () => {
+    expect(formatMonth(new Date(2026, 11, 1), 'sv', { year: true })).toBe('december 2026')
+    expect(formatMonth(new Date(2026, 11, 1), 'en', { year: true })).toBe('December 2026')
+  })
+
+  it('reads a bare date as a local date, so the first of a month stays in it', () => {
+    expect(formatMonth('2026-03-01')).toBe('mars')
+  })
+
+  it('fails closed on an unreadable value', () => {
+    expect(formatMonth('2026-13-40')).toBe('-')
   })
 })
 

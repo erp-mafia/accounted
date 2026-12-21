@@ -9,6 +9,7 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFailure,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -37,6 +38,7 @@ export function TeamCompanyAccessDialog({
   value,
   lockedIds = [],
   saving = false,
+  failure = null,
   onSave,
 }: {
   open: boolean
@@ -46,6 +48,8 @@ export function TeamCompanyAccessDialog({
   value: string[] | null
   lockedIds?: string[]
   saving?: boolean
+  /** Why the last save failed, said in the footer while the dialog stays open. */
+  failure?: string | null
   onSave: (value: string[] | null) => void
 }) {
   const t = useTranslations('settings_team_panel')
@@ -63,6 +67,7 @@ export function TeamCompanyAccessDialog({
             value={value}
             lockedIds={lockedIds}
             saving={saving}
+            failure={failure}
             onCancel={() => onOpenChange(false)}
             onSave={onSave}
           />
@@ -77,6 +82,7 @@ function AccessForm({
   value,
   lockedIds,
   saving,
+  failure,
   onCancel,
   onSave,
 }: {
@@ -84,6 +90,7 @@ function AccessForm({
   value: string[] | null
   lockedIds: string[]
   saving: boolean
+  failure: string | null
   onCancel: () => void
   onSave: (value: string[] | null) => void
 }) {
@@ -153,7 +160,8 @@ function AccessForm({
       )}
 
       <DialogFooter>
-        <Button variant="outline" onClick={onCancel} disabled={saving}>
+        {failure && <DialogFailure>{failure}</DialogFailure>}
+        <Button variant="ghost" onClick={onCancel} disabled={saving}>
           {tCommon('cancel')}
         </Button>
         <Button onClick={() => onSave(all ? null : chosen)} disabled={!canSave} loading={saving}>

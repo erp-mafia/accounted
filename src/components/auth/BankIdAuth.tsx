@@ -168,7 +168,7 @@ export function BankIdAuth({ mode, onComplete, hero = false, startLabel }: BankI
       if (Date.now() - pollStartedAtRef.current > POLL_DEADLINE_MS) {
         cleanup()
         setStatus('failed')
-        setErrorMessage('BankID-sessionen löpte ut. Försök igen.')
+        setErrorMessage(t('bankid_session_expired'))
         return
       }
 
@@ -223,7 +223,7 @@ export function BankIdAuth({ mode, onComplete, hero = false, startLabel }: BankI
           if (pollFailureCount.current >= MAX_POLL_FAILURES) {
             cleanup()
             setStatus('service_unavailable')
-            setErrorMessage('BankID-tjänsten är inte tillgänglig just nu')
+            setErrorMessage(t('bankid_service_unavailable'))
             onCompleteRef.current({ error: 'service_unavailable' })
           }
           return
@@ -282,7 +282,7 @@ export function BankIdAuth({ mode, onComplete, hero = false, startLabel }: BankI
                   : completeJson.error
                 if (errorCode === 'service_unavailable') {
                   setStatus('service_unavailable')
-                  setErrorMessage('BankID-tjänsten är inte tillgänglig just nu')
+                  setErrorMessage(t('bankid_service_unavailable'))
                 }
                 onCompleteRef.current({
                   error: errorCode,
@@ -352,7 +352,7 @@ export function BankIdAuth({ mode, onComplete, hero = false, startLabel }: BankI
         if (pollFailureCount.current >= MAX_POLL_FAILURES) {
           cleanup()
           setStatus('service_unavailable')
-          setErrorMessage('BankID-tjänsten är inte tillgänglig just nu')
+          setErrorMessage(t('bankid_service_unavailable'))
           onCompleteRef.current({ error: 'service_unavailable' })
         }
       } finally {
@@ -404,20 +404,20 @@ export function BankIdAuth({ mode, onComplete, hero = false, startLabel }: BankI
         if (err.error === 'service_unavailable' || err.error === 'not_configured' || res.status === 502 || res.status === 503) {
           cleanup()
           setStatus('service_unavailable')
-          setErrorMessage('BankID-tjänsten är inte tillgänglig just nu')
+          setErrorMessage(t('bankid_service_unavailable'))
           onCompleteRef.current({ error: 'service_unavailable' })
           return
         }
         if (res.status === 429 || err.error === 'rate_limit') {
           setStatus('failed')
-          setErrorMessage('För många försök. Vänta en stund och försök igen.')
+          setErrorMessage(t('bankid_too_many_attempts'))
           return
         }
         // Unknown error: server messages are not user-facing copy; keep the
         // detail in the console and show Swedish.
         console.error('[bankid] start failed', res.status, err)
         setStatus('failed')
-        setErrorMessage('Ett oväntat fel uppstod. Försök igen.')
+        setErrorMessage(t('bankid_unexpected_error'))
         return
       }
 
@@ -439,11 +439,11 @@ export function BankIdAuth({ mode, onComplete, hero = false, startLabel }: BankI
       if (gen !== startGenRef.current) return
       console.error('[bankid] start failed', error)
       setStatus('failed')
-      setErrorMessage('Ett oväntat fel uppstod. Försök igen.')
+      setErrorMessage(t('bankid_unexpected_error'))
     } finally {
       startingRef.current = false
     }
-  }, [cleanup, mode, beginPolling])
+  }, [cleanup, mode, beginPolling, t])
 
   /**
    * Start (or continue) polling the flow this browser holds. Called from the
@@ -596,10 +596,10 @@ export function BankIdAuth({ mode, onComplete, hero = false, startLabel }: BankI
 
   if (status === 'idle') {
     const label = mode === 'login'
-      ? 'Logga in med BankID'
+      ? t('bankid_login')
       : mode === 'link'
-        ? 'Koppla BankID'
-        : 'Skapa konto med BankID'
+        ? t('bankid_link')
+        : t('bankid_signup')
 
     return (
       <Button
@@ -623,21 +623,21 @@ export function BankIdAuth({ mode, onComplete, hero = false, startLabel }: BankI
           <ExclamationTriangleIcon className="mt-0.5 h-4 w-4 shrink-0 text-attn" />
           <div className="space-y-1.5">
             <p className="text-sm font-medium">
-              BankID är inte tillgängligt just nu
+              {t('bankid_unavailable_heading')}
             </p>
             <p className="text-sm text-muted-foreground">
               {mode === 'login'
-                ? 'Logga in med e-post och lösenord nedan, eller använd "Glömt lösenord?" för en inloggningslänk via e-post.'
+                ? t('bankid_unavailable_login_hint')
                 : mode === 'signup'
-                  ? 'Skapa konto med e-post och lösenord nedan istället.'
-                  : 'Försök igen senare.'}
+                  ? t('bankid_unavailable_signup_hint')
+                  : t('bankid_try_later')}
             </p>
             <Button
               onClick={startSession}
               variant="ghost"
-              className="mt-1 h-auto px-0 text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground"
+              className="mt-1 h-auto px-0 text-xs text-muted-foreground underline underline-offset-[3px] hover:text-foreground"
             >
-              Försök med BankID igen
+              {t('bankid_retry_bankid')}
             </Button>
           </div>
         </div>
@@ -651,7 +651,7 @@ export function BankIdAuth({ mode, onComplete, hero = false, startLabel }: BankI
         <p className="text-sm text-destructive">{errorMessage}</p>
         <Button onClick={startSession} variant="outline" className="gap-2">
           <BankIdIcon />
-          Försök igen
+          {t('bankid_retry')}
         </Button>
       </div>
     )
@@ -683,8 +683,8 @@ export function BankIdAuth({ mode, onComplete, hero = false, startLabel }: BankI
               variant="ghost"
               className="gap-1.5 text-muted-foreground"
             >
-              <ComputerDesktopIcon className="h-3.5 w-3.5" />
-              BankID på den här enheten
+              <ComputerDesktopIcon className="h-4 w-4" />
+              {t('bankid_on_this_device')}
             </Button>
           )}
         </>
@@ -716,7 +716,7 @@ export function BankIdAuth({ mode, onComplete, hero = false, startLabel }: BankI
         variant="ghost"
         className="text-muted-foreground"
       >
-        Avbryt
+        {t('bankid_cancel')}
       </Button>
     </div>
   )

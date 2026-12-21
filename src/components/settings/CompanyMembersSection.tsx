@@ -24,7 +24,8 @@ import { PROFILES, isProfileId, latestProfile, packagesOffIn, type ProfileId } f
 import { isInviteExpired } from '@/components/settings/invite-expiry'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { GRANTABLE_COMPANY_ROLES } from '@/lib/company/member-roles'
-import { cn, formatDateLong } from '@/lib/utils'
+import { cn } from '@/lib/utils'
+import { useFormat } from '@/lib/hooks/use-format'
 import { ArrowPathIcon, EnvelopeIcon, PlusIcon, TrashIcon } from '@/components/icons'
 
 interface CompanyMemberItem {
@@ -67,6 +68,7 @@ interface ShareableInvite {
 export function CompanyMembersSection() {
   const t = useTranslations('settings_company')
   const locale = useLocale()
+  const { formatDateLong } = useFormat()
   const errorLocale = locale as ErrorLocale
   const { toast } = useToast()
   const { company, showsEmployees } = useCompany()
@@ -499,7 +501,7 @@ export function CompanyMembersSection() {
   const employeeLoginNote = showsEmployees && (
     <p className="text-xs leading-5 text-muted-foreground">
       {t('members_employee_login_note')}{' '}
-      <Link href="/salary/employees" className="underline underline-offset-2 hover:text-foreground">
+      <Link href="/salary/employees" className="underline underline-offset-[3px] hover:text-foreground">
         {t('members_employee_login_cta')}
       </Link>
     </p>
@@ -628,7 +630,7 @@ export function CompanyMembersSection() {
                 <button
                   type="button"
                   onClick={() => void handleCopyInviteLink(shareInvite.url)}
-                  className="underline underline-offset-2 hover:text-foreground"
+                  className="underline underline-offset-[3px] hover:text-foreground"
                 >
                   {t('members_invite_link_copy_action')}
                 </button>
@@ -654,7 +656,7 @@ export function CompanyMembersSection() {
             {t('members_invite_upgrade')}{' '}
             <Link
               href="/settings/billing"
-              className="underline underline-offset-2 hover:text-foreground"
+              className="underline underline-offset-[3px] hover:text-foreground"
             >
               {t('members_invite_upgrade_cta')}
             </Link>

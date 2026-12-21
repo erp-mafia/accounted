@@ -33,7 +33,7 @@ function fmtKr(n: number, locale: string): string {
 }
 
 function dayLabel(d: Date, locale: string): string {
-  return d.toLocaleDateString(locale, { day: 'numeric', month: 'short' }).replace('.', '')
+  return new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short' }).format(d).replace('.', '')
 }
 
 /** "+4 749" / "−1 240": every named moment carries its signed amount. */

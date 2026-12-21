@@ -2,12 +2,13 @@
 
 import { useEffect, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogFailure, DialogFooter, DialogHeader, DialogTitle, useDialogFailure } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useToast } from '@/components/ui/use-toast'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
-import { formatCurrency, formatDate } from '@/lib/utils'
+import { cn, formatCurrency, formatDate } from '@/lib/utils'
+import { FIELD_CLASS, FIELD_LINE_CLASS } from '@/components/ui/field-classes'
 import {
   fetchSupplierInvoicePayments,
   orderInvoiceLabel,
@@ -41,6 +42,7 @@ export function ResolvePaymentOrderDialog({ order, onOpenChange, onResolved }: R
   const [payments, setPayments] = useState<SupplierInvoicePaymentRow[] | null>(null)
   const [paymentId, setPaymentId] = useState<string>('')
   const [busy, setBusy] = useState(false)
+  const [failure, setFailure] = useDialogFailure()
 
   const invoiceId = order.supplier_invoice_id
   useEffect(() => {
@@ -64,6 +66,7 @@ export function ResolvePaymentOrderDialog({ order, onOpenChange, onResolved }: R
   }, [invoiceId])
 
   async function resolve() {
+    setFailure(null)
     if (!choice) return
     setBusy(true)
     try {
@@ -76,7 +79,7 @@ export function ResolvePaymentOrderDialog({ order, onOpenChange, onResolved }: R
       onOpenChange(false)
     } catch (error) {
       const body = error instanceof PaymentsClientError ? error.body : null
-      toast({ title: t('resolve_failed_title'), description: getErrorMessage(body, { locale }), variant: 'destructive' })
+      setFailure(`${t('resolve_failed_title')}: ${getErrorMessage(body, { locale })}`)
     } finally {
       setBusy(false)
     }
@@ -98,7 +101,7 @@ export function ResolvePaymentOrderDialog({ order, onOpenChange, onResolved }: R
             <input
               type="radio"
               name="resolution"
-              className="mt-1"
+              className="mt-1 h-4 w-4 shrink-0 accent-foreground"
               checked={choice === 'not_at_bank'}
               onChange={() => setChoice('not_at_bank')}
             />
@@ -108,7 +111,7 @@ export function ResolvePaymentOrderDialog({ order, onOpenChange, onResolved }: R
             </span>
           </label>
           <label className="flex items-start gap-3 rounded-lg p-4 bg-control shadow-raised">
-            <input type="radio" name="resolution" className="mt-1" checked={choice === 'paid'} onChange={() => setChoice('paid')} />
+            <input type="radio" name="resolution" className="mt-1 h-4 w-4 shrink-0 accent-foreground" checked={choice === 'paid'} onChange={() => setChoice('paid')} />
             <span className="min-w-0 flex-1">
               <span className="block">{t('resolve_paid')}</span>
               <span className="block text-xs text-muted-foreground">{t('resolve_paid_hint')}</span>
@@ -119,7 +122,7 @@ export function ResolvePaymentOrderDialog({ order, onOpenChange, onResolved }: R
                   <span className="mt-3 block text-xs text-attn">{t('resolve_no_payment_rows')}</span>
                 ) : (
                   <select
-                    className="mt-3 h-9 w-full rounded-lg px-3 text-[13px] bg-control shadow-raised"
+                    className={cn(FIELD_CLASS, FIELD_LINE_CLASS, 'mt-3')}
                     value={paymentId}
                     onChange={(e) => setPaymentId(e.target.value)}
                   >
@@ -135,7 +138,8 @@ export function ResolvePaymentOrderDialog({ order, onOpenChange, onResolved }: R
           </label>
         </div>
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={busy}>
+          {failure && <DialogFailure>{failure}</DialogFailure>}
+          <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={busy}>
             {t('cancel')}
           </Button>
           <Button onClick={resolve} loading={busy} disabled={!canResolve}>

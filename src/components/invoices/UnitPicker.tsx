@@ -20,6 +20,7 @@ import {
   type CustomUnitTrigger,
 } from '@/lib/invoices/units'
 import { cn } from '@/lib/utils'
+import { FIELD_CLASS, FIELD_LINE_CLASS } from '@/components/ui/field-classes'
 
 // In-table trigger: borderless like the cell inputs around it, 28px tall
 // (40px on touch), the chevron always visible so it reads as a picker.
@@ -240,8 +241,8 @@ const UnitPicker = forwardRef<HTMLButtonElement, UnitPickerProps>(function UnitP
             aria-invalid={draftInvalid || undefined}
             aria-describedby={draftInvalid ? draftErrorId : undefined}
             className={cn(
-              'h-8 w-full rounded-sm border border-border bg-background px-2 text-[13px] placeholder:text-muted-foreground/60 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring',
-              draftInvalid && 'border-destructive',
+              FIELD_CLASS,
+              FIELD_LINE_CLASS,
             )}
             onKeyDown={(event) => {
               if (event.key === 'Enter') {

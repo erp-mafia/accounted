@@ -4,7 +4,7 @@ import { useLocale, useTranslations } from 'next-intl'
 import { useMemo, useState, useRef } from 'react'
 import { Button } from '@/components/ui/button'
 import { SettingsListSkeleton } from '@/components/settings/SettingsLoadingSkeleton'
-import { LoadError } from '@/components/ui/empty-state'
+import { EmptyState, LoadError } from '@/components/ui/empty-state'
 import { Badge } from '@/components/ui/badge'
 import { HelpPopover } from '@/components/ui/help-popover'
 import { useToast } from '@/components/ui/use-toast'
@@ -38,6 +38,7 @@ import type { BookingTemplateLibrary, BookingTemplateLibraryLine } from '@/types
 import { invalidateReferenceData } from '@/lib/reference-data/invalidate'
 import { useAccounts, useBookingTemplates } from '@/lib/reference-data/hooks'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
+import { VTD_CLASS, VTH_CLASS } from '@/components/ui/dry-table'
 
 export function BookingTemplatesPanel() {
   const t = useTranslations('settings_booking_templates')
@@ -221,7 +222,7 @@ export function BookingTemplatesPanel() {
               onClick={() => importRef.current?.click()}
               className="text-muted-foreground hover:text-foreground"
             >
-              <ArrowUpTrayIcon className="h-3.5 w-3.5" />
+              <ArrowUpTrayIcon className="h-4 w-4" />
               {t('import')}
             </Button>
             <input
@@ -234,7 +235,7 @@ export function BookingTemplatesPanel() {
             <Dialog open={showCreate} onOpenChange={setShowCreate}>
               <DialogTrigger asChild>
                 <Button>
-                  <PlusIcon className="h-3.5 w-3.5" />
+                  <PlusIcon className="h-4 w-4" />
                   {t('new_template')}
                 </Button>
               </DialogTrigger>
@@ -262,9 +263,7 @@ export function BookingTemplatesPanel() {
       ) : loadFailed ? (
         <LoadError title={t('toast_fetch_failed')} onRetry={() => void retryTemplates()} />
       ) : templates.length === 0 ? (
-        <p className="py-12 text-center text-sm text-muted-foreground">
-          {t('empty_state')}
-        </p>
+        <EmptyState title={t('empty_state')} className="pt-4" />
       ) : null}
     </SettingsGroup>
 
@@ -495,7 +494,7 @@ function TemplateSection({
                     title={t('customize')}
                     className="shrink-0 text-muted-foreground hover:text-foreground"
                   >
-                    <Square2StackIcon className="h-3.5 w-3.5" />
+                    <Square2StackIcon className="h-4 w-4" />
                   </Button>
                 )}
                 {canHide && onHide && (
@@ -520,7 +519,7 @@ function TemplateSection({
                     title={t('edit')}
                     className="shrink-0 text-muted-foreground hover:text-foreground"
                   >
-                    <PencilIcon className="h-3.5 w-3.5" />
+                    <PencilIcon className="h-4 w-4" />
                   </Button>
                 )}
                 {canDelete && (
@@ -543,29 +542,29 @@ function TemplateSection({
                     <p className="mb-2 text-xs text-muted-foreground">{tt.description}</p>
                   )}
                   <table className="w-full text-xs">
-                    <thead className="[&_th]:font-medium [&_th]:text-xs [&_th]:tracking-wider [&_th]:text-muted-foreground">
-                      <tr className="border-b-hairline">
-                        <th className="w-14 py-1 text-left">{t('th_account')}</th>
-                        <th className="py-1 text-left">{t('th_description')}</th>
-                        <th className="w-16 py-1 text-center">{t('th_type')}</th>
-                        <th className="w-12 py-1 text-right">{t('th_debit')}</th>
-                        <th className="w-12 py-1 text-right">{t('th_credit')}</th>
+                    <thead>
+                      <tr>
+                        <th className={cn(VTH_CLASS, 'w-14')}>{t('th_account')}</th>
+                        <th className={VTH_CLASS}>{t('th_description')}</th>
+                        <th className={cn(VTH_CLASS, 'w-16 text-center')}>{t('th_type')}</th>
+                        <th className={cn(VTH_CLASS, 'w-12 text-right')}>{t('th_debit')}</th>
+                        <th className={cn(VTH_CLASS, 'w-12 pr-0 text-right')}>{t('th_credit')}</th>
                       </tr>
                     </thead>
                     <tbody>
                       {tt.lines.map((line: BookingTemplateLibraryLine, i: number) => {
                         const vatRate = line.type === 'vat' ? templateLineVatRate(line) : undefined
                         return (
-                          <tr key={i} className="border-b-hairline last:border-0">
-                            <td className="py-1 font-mono">{line.account}</td>
-                            <td className="py-1">{templateLineLabel(line, (account) => accountNames.get(account))}</td>
-                            <td className="py-1 text-center">
+                          <tr key={i}>
+                            <td className={cn(VTD_CLASS, 'font-mono')}>{line.account}</td>
+                            <td className={VTD_CLASS}>{templateLineLabel(line, (account) => accountNames.get(account))}</td>
+                            <td className={cn(VTD_CLASS, 'text-center')}>
                               {vatRate
                                 ? t('vat_with_rate', { rate: (vatRate * 100).toFixed(0) })
                                 : line.type === 'settlement' ? t('type_settlement') : t('type_cost_revenue')}
                             </td>
-                            <td className="py-1 text-right">{line.side === 'debit' ? t('debit_short') : ''}</td>
-                            <td className="py-1 text-right">{line.side === 'credit' ? t('credit_short') : ''}</td>
+                            <td className={cn(VTD_CLASS, 'text-right')}>{line.side === 'debit' ? t('debit_short') : ''}</td>
+                            <td className={cn(VTD_CLASS, 'pr-0 text-right')}>{line.side === 'credit' ? t('credit_short') : ''}</td>
                           </tr>
                         )
                       })}

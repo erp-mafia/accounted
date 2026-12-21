@@ -23,7 +23,7 @@ import { useFieldLabel } from './useFieldLabel'
  * not on a chip. Used by Granska and by the Underlag rail, so a question
  * reads the same wherever it is met.
  */
-export const QUIET_ACTION_CLASS = 'text-xs text-muted-foreground underline decoration-foreground/25 underline-offset-2 hover:text-foreground disabled:opacity-50'
+export const QUIET_ACTION_CLASS = 'text-xs text-muted-foreground underline decoration-foreground/25 underline-offset-[3px] hover:text-foreground disabled:opacity-50'
 
 type DismissNote = 'not_exists' | 'not_applicable'
 

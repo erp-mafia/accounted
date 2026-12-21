@@ -99,7 +99,7 @@ export default function EditTransactionTitleDialog({
                 type="button"
                 onClick={() => void persist(originalTitle as string)}
                 disabled={isSaving}
-                className="underline underline-offset-2 hover:text-foreground transition-colors disabled:opacity-50"
+                className="underline underline-offset-[3px] hover:text-foreground transition-colors disabled:opacity-50"
               >
                 {t('edit_title_restore')}
               </button>
@@ -108,7 +108,7 @@ export default function EditTransactionTitleDialog({
         </div>
         <DialogFooter className="gap-2 sm:gap-0">
           <Button
-            variant="outline"
+            variant="ghost"
             onClick={() => onOpenChange(false)}
             disabled={isSaving}
           >

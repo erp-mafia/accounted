@@ -307,7 +307,7 @@ export default function RecordateEntryDialog({ entry, open, onOpenChange, onMove
         </div>
 
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={isSubmitting}>
+          <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={isSubmitting}>
             Avbryt
           </Button>
           <Button onClick={() => handleSubmit()} disabled={!canSubmit}>
@@ -327,7 +327,7 @@ export default function RecordateEntryDialog({ entry, open, onOpenChange, onMove
               {t('deep_chain_body', { depth: deepChainDepth ?? 3 })}
             </p>
             <DialogFooter>
-              <Button variant="outline" onClick={() => setDeepChainDepth(null)} disabled={isSubmitting}>
+              <Button variant="ghost" onClick={() => setDeepChainDepth(null)} disabled={isSubmitting}>
                 {t('deep_chain_cancel')}
               </Button>
               <Button

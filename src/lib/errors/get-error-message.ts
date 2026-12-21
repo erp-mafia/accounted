@@ -1125,7 +1125,7 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
         const rootPart = details?.chainRootVoucher
           ? ` (ursprungsverifikat ${details.chainRootVoucher})`
           : ''
-        return `${depthPart}${rootPart}. Räkna ut nettoeffekten av hela kedjan och gör EN rättelse istället, eller skicka allow_deep_chain=true för att rätta ändå.`
+        return `${depthPart}${rootPart}. Räkna ut nettoeffekten av hela kedjan och gör EN rättelse i stället, eller skicka allow_deep_chain=true för att rätta ändå.`
       }
 
       if (structured.code === 'BOOKKEEPING_DATABASE_ERROR' || structured.code === 'PERIOD_LOCKED') {

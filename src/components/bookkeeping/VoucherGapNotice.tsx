@@ -18,9 +18,11 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFailure,
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  useDialogFailure,
 } from '@/components/ui/dialog'
 import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { useToast } from '@/components/ui/use-toast'
@@ -131,6 +133,7 @@ export default function VoucherGapNotice({
   const [target, setTarget] = useState<{ gap: VoucherGap; periodId: string } | null>(null)
   const [draft, setDraft] = useState('')
   const [saving, setSaving] = useState(false)
+  const [failure, setFailure] = useDialogFailure(target !== null)
   // Only the newest probe may write state: a slow earlier response for a
   // previous period or series must not paint its gaps over the current one.
   const fetchGenRef = useRef(0)
@@ -209,6 +212,7 @@ export default function VoucherGapNotice({
 
   /** Saves the draft through the existing voucher-gaps route, then reloads. */
   const save = async () => {
+    setFailure(null)
     if (!target) return
     const explanation = draft.trim()
     if (!explanation) return
@@ -226,11 +230,11 @@ export default function VoucherGapNotice({
         }),
       })
       if (res.status === 403) {
-        toast({ title: t('gap_forbidden'), variant: 'destructive' })
+        setFailure(t('gap_forbidden'))
         return
       }
       if (!res.ok) {
-        toast({ title: t('gap_save_failed'), variant: 'destructive' })
+        setFailure(t('gap_save_failed'))
         return
       }
       toast({ title: t('gap_saved') })
@@ -246,7 +250,7 @@ export default function VoucherGapNotice({
       }
       await load()
     } catch {
-      toast({ title: t('gap_save_failed'), variant: 'destructive' })
+      setFailure(t('gap_save_failed'))
     } finally {
       setSaving(false)
     }
@@ -319,7 +323,7 @@ export default function VoucherGapNotice({
       </div>
 
       {showExplained && explained.length > 0 && (
-        <div className="divide-y divide-border border-b-hairline text-[13px] leading-5">
+        <div className="divide-y-hairline border-b-hairline text-[13px] leading-5">
           {explained.map((gap) => {
             const key = gapKey(gap)
             const range = formatVoucherGapRange(gap, joiner)
@@ -354,7 +358,7 @@ export default function VoucherGapNotice({
       )}
 
       {showCancelled && cancelled.length > 0 && (
-        <div className="divide-y divide-border border-b-hairline text-[13px] leading-5">
+        <div className="divide-y-hairline border-b-hairline text-[13px] leading-5">
           {cancelled.map((entry) => (
             <div
               key={entry.id}
@@ -419,7 +423,8 @@ export default function VoucherGapNotice({
             {t('gap_dialog_counter', { count: draft.length, max: EXPLANATION_MAX })}
           </p>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setTarget(null)} disabled={saving}>
+            {failure && <DialogFailure>{failure}</DialogFailure>}
+            <Button variant="ghost" onClick={() => setTarget(null)} disabled={saving}>
               {t('gap_cancel')}
             </Button>
             <Button onClick={save} loading={saving} disabled={draft.trim().length === 0}>

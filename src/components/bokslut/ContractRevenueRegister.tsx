@@ -12,7 +12,7 @@ import { Skeleton, LateReveal } from '@/components/ui/skeleton'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
 import { AttnLine } from '@/components/ui/attn-line'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogFailure, DialogFooter, DialogHeader, DialogTitle, useDialogFailure } from '@/components/ui/dialog'
 import { TD_CLASS, TH_CLASS, QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { useFiscalScope } from '@/components/providers/FiscalScopeProvider'
 import { SettingsGroup, SettingsRow, SettingsSelect } from '@/components/settings/SettingsRows'
@@ -137,6 +137,9 @@ export function ContractRevenueRegister() {
     },
     [locale, toast],
   )
+  // The same failure as one sentence, for a dialog or confirm to say in its footer.
+  const failText = (title: string, body: unknown): string => `${title}: ${getErrorMessage(body, { locale, fallback: title })}`
+  const [editFailure, setEditFailure] = useDialogFailure(editing !== null)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -219,7 +222,7 @@ export function ContractRevenueRegister() {
   async function removeSettings() {
     const res = await fetch('/api/bookkeeping/contract-revenue', { method: 'DELETE' })
     const body = await res.json().catch(() => ({}))
-    if (!res.ok) return fail(t('settings_remove_failed'), body)
+    if (!res.ok) return failText(t('settings_remove_failed'), body)
     toast({ title: t('settings_removed') })
     setPreview(null)
     await load()
@@ -231,9 +234,10 @@ export function ContractRevenueRegister() {
   }
 
   async function saveContract() {
+    setEditFailure(null)
     const body = toBody(form)
     if (!body) {
-      toast({ title: t('invalid_numbers'), variant: 'destructive' })
+      setEditFailure(t('invalid_numbers'))
       return
     }
     setSaving(true)
@@ -244,7 +248,7 @@ export function ContractRevenueRegister() {
         { method: isNew ? 'POST' : 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) },
       )
       const json = await res.json().catch(() => ({}))
-      if (!res.ok) return fail(t('save_failed'), json)
+      if (!res.ok) return setEditFailure(failText(t('save_failed'), json))
       toast({ title: t('saved') })
       setEditing(null)
       await load()
@@ -257,7 +261,7 @@ export function ContractRevenueRegister() {
     if (!deleting) return
     const res = await fetch(`/api/bookkeeping/contract-revenue/contracts/${deleting.id}`, { method: 'DELETE' })
     const body = await res.json().catch(() => ({}))
-    if (!res.ok) return fail(t('save_failed'), body)
+    if (!res.ok) return failText(t('save_failed'), body)
     toast({ title: t('deleted') })
     await load()
   }
@@ -270,7 +274,7 @@ export function ContractRevenueRegister() {
       body: JSON.stringify({ fiscal_period_id: periodId }),
     })
     const body = await res.json().catch(() => ({}))
-    if (!res.ok) return fail(t('book_failed'), body)
+    if (!res.ok) return failText(t('book_failed'), body)
     toast({ title: body.data ? t('book_done', { voucher: formatVoucher(body.data) }) : t('book_nothing') })
     await loadPreview()
   }
@@ -430,7 +434,7 @@ export function ContractRevenueRegister() {
 
       {preview && preview.positions.length > 0 && (
         <section className="space-y-3">
-          <h2 className="text-sm font-medium text-muted-foreground">
+          <h2 className="text-xs font-medium text-muted-foreground">
             {t('preview_heading', { date: formatDate(preview.balansdag) })}
           </h2>
           <div className="-mx-2 overflow-x-auto">
@@ -582,7 +586,8 @@ export function ContractRevenueRegister() {
             </div>
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setEditing(null)} disabled={saving}>
+            {editFailure && <DialogFailure>{editFailure}</DialogFailure>}
+            <Button variant="ghost" onClick={() => setEditing(null)} disabled={saving}>
               {t('cancel')}
             </Button>
             <Button onClick={saveContract} loading={saving} disabled={!form.name.trim() || !form.figures_as_of}>

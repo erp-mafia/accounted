@@ -93,8 +93,7 @@ export function OpenPaymentsConnectionRow({ connection, flow, onChanged, canRene
       onChanged()
     } catch (error) {
       const body = error instanceof OpenPaymentsClientError ? error.body : null
-      toast({ title: t('disconnect_failed_title'), description: getErrorMessage(body, { locale }), variant: 'destructive' })
-      throw error
+      return `${t('disconnect_failed_title')}: ${getErrorMessage(body, { locale })}`
     }
   }
 

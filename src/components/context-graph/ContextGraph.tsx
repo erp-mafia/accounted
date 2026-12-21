@@ -215,7 +215,7 @@ function NodePanel({
         <FamilyDot family={node.family} />
         <span className="min-w-0 flex-1 truncate">{text.kind}</span>
         <Button variant="ghost" size="icon" aria-label={t('graph.close')} onClick={onClose} className="-my-1 -mr-1 shrink-0 text-muted-foreground">
-          <XMarkIcon className="h-3.5 w-3.5" />
+          <XMarkIcon className="h-4 w-4" />
         </Button>
       </div>
       <div className="mt-0.5 break-words font-medium text-strong" data-ph-mask="">

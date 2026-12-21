@@ -1628,14 +1628,14 @@ export default function InvoicesPage() {
           // and offer the current one, never "try another tab".
           <FiscalYearEmpty
             offer={emptyYear}
-            icon={<DocumentTextIcon className="h-6 w-6" />}
+            icon={<DocumentTextIcon className="h-5 w-5" />}
             title={(year) => t(isQuotesList ? 'quotes_empty_year_title' : 'empty_year_title', { year })}
             description={t(isQuotesList ? 'quotes_empty_year_description' : 'empty_year_description')}
             onScopeChange={resetPaging}
           />
         ) : (
           <DataListEmpty
-            icon={isQuotesList ? <DocumentTextIcon className="h-6 w-6" /> : <DocumentTextIcon className="h-6 w-6" />}
+            icon={isQuotesList ? <DocumentTextIcon className="h-5 w-5" /> : <DocumentTextIcon className="h-5 w-5" />}
             title={t(
               isQuotesList
                 ? 'no_quotes_title'

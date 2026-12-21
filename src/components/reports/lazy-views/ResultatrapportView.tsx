@@ -6,6 +6,7 @@ import { useTranslations } from 'next-intl'
 import { Card, CardContent } from '@/components/ui/card'
 import { AttnLine } from '@/components/ui/attn-line'
 import { AccountNumber } from '@/components/ui/account-number'
+import { TOTAL_TD_CLASS, VTD_CLASS, VTH_CLASS } from '@/components/ui/dry-table'
 import { accountDrilldownClick, type AccountDrilldown } from '@/components/reports/drilldown-click'
 import {
   ReportEmptyState,
@@ -16,7 +17,7 @@ import {
   useReportFilterSlot,
 } from '@/components/reports/report-view-shared'
 import { useReportData } from '@/lib/hooks/use-report-data'
-import { cn, formatAmount } from '@/lib/utils'
+import { cn, formatAmount, formatCurrency } from '@/lib/utils'
 import { formatLatestVouchers } from '@/lib/reports/latest-vouchers-format'
 import type { DateRangeValue } from '@/components/common/ReportDateRange'
 import type { DimensionFilterValue } from '@/components/reports/DimensionFilter'
@@ -29,13 +30,14 @@ function formatPercent(percent: number | null): string {
 }
 
 /** Budget, Avvikelse (kr) and Avvikelse (%): a positive deviation is a better result. */
-function BudgetCells({ figures }: { figures: BudgetComparison | undefined }) {
+function BudgetCells({ figures, total = false }: { figures: BudgetComparison | undefined; total?: boolean }) {
   const tone = !figures || figures.deviation === 0 ? '' : figures.deviation > 0 ? 'text-success' : 'text-destructive'
+  const cell = total ? TOTAL_TD_CLASS : VTD_CLASS
   return (
     <>
-      <td className="px-4 py-1.5 text-right tabular-nums">{figures ? formatAmount(figures.budget) : ''}</td>
-      <td className={`px-4 py-1.5 text-right tabular-nums ${tone}`}>{figures ? formatAmount(figures.deviation) : ''}</td>
-      <td className={`px-4 py-1.5 text-right tabular-nums ${tone}`}>{figures ? formatPercent(figures.deviation_percent) : ''}</td>
+      <td className={cn(cell, 'text-right tabular-nums')}>{figures ? formatAmount(figures.budget) : ''}</td>
+      <td className={cn(cell, 'text-right tabular-nums', tone)}>{figures ? formatAmount(figures.deviation) : ''}</td>
+      <td className={cn(cell, 'text-right tabular-nums', tone)}>{figures ? formatPercent(figures.deviation_percent) : ''}</td>
     </>
   )
 }
@@ -50,13 +52,13 @@ function SumRow({ label, current, prior, budget, hasBudget, hasPrior }: {
   hasPrior: boolean
 }) {
   return (
-    <tr className="border-b font-medium">
-      <td colSpan={2} className="px-4 py-1.5 text-right text-muted-foreground">
+    <tr>
+      <td colSpan={2} className={cn(TOTAL_TD_CLASS, 'text-right')}>
         {label}
       </td>
-      <td className="px-4 py-1.5 text-right tabular-nums">{formatAmount(current)}</td>
-      {hasBudget && <BudgetCells figures={budget} />}
-      <td className="px-4 py-1.5 text-right tabular-nums text-muted-foreground">
+      <td className={cn(TOTAL_TD_CLASS, 'text-right')}>{formatAmount(current)}</td>
+      {hasBudget && <BudgetCells figures={budget} total />}
+      <td className={cn(TOTAL_TD_CLASS, 'pr-0 text-right text-muted-foreground')}>
         {hasPrior ? formatAmount(prior) : '-'}
       </td>
     </tr>
@@ -69,7 +71,7 @@ export default function ResultatrapportView({ periodId, dateRange, dimensionFilt
   const reportQs = `${reportQuery(periodId, dateRange, dimensionFilter)}${budgetId ? `&budget_id=${budgetId}` : ''}`
   const { data, loading, error, refetch } = useReportData<ResultatrapportReport>(
     `/api/reports/resultatrapport?${reportQs}`,
-    'Kunde inte hämta resultatrapport',
+    t('view_result_report_load_failed'),
   )
   const latestVouchers = formatLatestVouchers(data?.latest_vouchers)
   const filterSlot = useReportFilterSlot()
@@ -85,8 +87,8 @@ export default function ResultatrapportView({ periodId, dateRange, dimensionFilt
   if (!data || data.groups.length === 0) {
     return (
       <ReportEmptyState
-        title="Inga intäkter eller kostnader i perioden"
-        description="Välj ett annat räkenskapsår eller datumintervall."
+        title={t('view_no_income_or_expenses')}
+        description={t('view_choose_other_period')}
       />
     )
   }
@@ -99,18 +101,18 @@ export default function ResultatrapportView({ periodId, dateRange, dimensionFilt
     <tr
       key={row.account_number}
       // No drill-down on a report over several dimension values (FocusedReport).
-      className={cn('border-b last:border-0', drilldown && 'cursor-pointer hover:bg-secondary/35 transition-colors')}
+      className={cn(drilldown && 'cursor-pointer hover:bg-secondary/35 transition-colors')}
       onClick={drilldown ? accountDrilldownClick(drilldown, row.account_number) : undefined}
     >
-      <td className="px-4 py-1.5">
+      <td className={VTD_CLASS}>
         <AccountNumber number={row.account_number} name={row.account_name} />
       </td>
-      <td className="px-4 py-1.5">
+      <td className={VTD_CLASS}>
         {drilldown ? <Link href={drilldown.href(row.account_number)} className="block">{row.account_name}</Link> : row.account_name}
       </td>
-      <td className="px-4 py-1.5 text-right tabular-nums">{formatAmount(row.current_period)}</td>
+      <td className={cn(VTD_CLASS, 'text-right tabular-nums')}>{formatAmount(row.current_period)}</td>
       {hasBudget && <BudgetCells figures={row.budget} />}
-      <td className="px-4 py-1.5 text-right tabular-nums text-muted-foreground">
+      <td className={cn(VTD_CLASS, 'pr-0 text-right tabular-nums text-muted-foreground')}>
         {hasPrior ? formatAmount(row.prior_period) : '-'}
       </td>
     </tr>
@@ -119,7 +121,7 @@ export default function ResultatrapportView({ periodId, dateRange, dimensionFilt
   const renderSubgroup = (sub: ResultatrapportSubgroup) => (
     <React.Fragment key={sub.key}>
       <tr>
-        <td colSpan={colCount} className="px-4 pt-3 pb-1 text-xs font-medium text-muted-foreground">
+        <td colSpan={colCount} className="border-b-hairline pb-1 pt-4 text-xs font-medium text-muted-foreground">
           {sub.label}
         </td>
       </tr>
@@ -151,13 +153,13 @@ export default function ResultatrapportView({ periodId, dateRange, dimensionFilt
       <Card>
         <CardContent>
           <div className="overflow-x-auto">
-            <table className="w-full text-sm">
+            <table className="w-full border-collapse text-sm">
               <thead>
-                <tr className="border-b text-xs text-muted-foreground">
-                  <th className="text-left font-medium px-4 py-2 w-20">Konto</th>
-                  <th className="text-left font-medium px-4 py-2">Kontonamn</th>
+                <tr>
+                  <th className={cn(VTH_CLASS, 'w-20')}>{t('months_col_account')}</th>
+                  <th className={VTH_CLASS}>Kontonamn</th>
                   <th
-                    className="text-right font-medium px-4 py-2 w-32 tabular-nums"
+                    className={cn(VTH_CLASS, 'w-32 text-right tabular-nums')}
                     title={`${data.period.start} till ${data.period.end}`}
                   >
                     Innevarande
@@ -165,28 +167,28 @@ export default function ResultatrapportView({ periodId, dateRange, dimensionFilt
                   {hasBudget && (
                     <>
                       <th
-                        className="text-right font-medium px-4 py-2 w-32 tabular-nums"
+                        className={cn(VTH_CLASS, 'w-32 text-right tabular-nums')}
                         title={`${data.budget!.name}: ${data.budget!.from_month} - ${data.budget!.to_month}`}
                       >
                         {t('budget_column')}
                       </th>
-                      <th className="text-right font-medium px-4 py-2 w-32 tabular-nums">{t('deviation_column')}</th>
-                      <th className="text-right font-medium px-4 py-2 w-24 tabular-nums">{t('deviation_percent_column')}</th>
+                      <th className={cn(VTH_CLASS, 'w-32 text-right tabular-nums')}>{t('deviation_column')}</th>
+                      <th className={cn(VTH_CLASS, 'w-24 text-right tabular-nums')}>{t('deviation_percent_column')}</th>
                     </>
                   )}
                   <th
-                    className="text-right font-medium px-4 py-2 w-32 tabular-nums"
-                    title={hasPrior ? `${data.prior_period!.start} till ${data.prior_period!.end}` : undefined}
+                    className={cn(VTH_CLASS, 'w-32 pr-0 text-right tabular-nums')}
+                    title={hasPrior ? t('view_range', { from: data.prior_period!.start, to: data.prior_period!.end }) : undefined}
                   >
-                    Föregående
+                    {t('view_previous')}
                   </th>
                 </tr>
               </thead>
               <tbody>
                 {data.groups.map((group) => (
                   <React.Fragment key={group.class}>
-                    <tr className="bg-muted/30">
-                      <td colSpan={colCount} className="px-4 py-2 text-xs font-semibold text-muted-foreground">
+                    <tr>
+                      <td colSpan={colCount} className="border-b-hairline pb-1 pt-4 text-xs font-medium text-muted-foreground">
                         {group.class_label}
                       </td>
                     </tr>
@@ -196,11 +198,11 @@ export default function ResultatrapportView({ periodId, dateRange, dimensionFilt
                       <>
                         {group.subgroups.filter((sub) => sub.above_result_after_financial).map(renderSubgroup)}
                         {data.result_after_financial && (
-                          <tr className="border-b font-semibold">
-                            <td colSpan={2} className="px-4 py-2">{data.result_after_financial.label}</td>
-                            <td className="px-4 py-2 text-right tabular-nums">{formatAmount(data.result_after_financial.current)}</td>
-                            {hasBudget && <BudgetCells figures={data.result_after_financial.budget} />}
-                            <td className="px-4 py-2 text-right tabular-nums text-muted-foreground">
+                          <tr>
+                            <td colSpan={2} className={TOTAL_TD_CLASS}>{data.result_after_financial.label}</td>
+                            <td className={cn(TOTAL_TD_CLASS, 'text-right')}>{formatAmount(data.result_after_financial.current)}</td>
+                            {hasBudget && <BudgetCells figures={data.result_after_financial.budget} total />}
+                            <td className={cn(TOTAL_TD_CLASS, 'pr-0 text-right text-muted-foreground')}>
                               {hasPrior ? formatAmount(data.result_after_financial.prior) : '-'}
                             </td>
                           </tr>
@@ -231,9 +233,9 @@ export default function ResultatrapportView({ periodId, dateRange, dimensionFilt
       <Card>
         <CardContent>
           <div className={`grid gap-x-3 sm:gap-x-6 items-baseline ${hasBudget ? 'grid-cols-[1fr_auto_auto_auto]' : 'grid-cols-[1fr_auto_auto]'}`}>
-            <span className="text-sm font-medium">Beräknat resultat</span>
+            <span className="text-sm font-medium">{t('months_net_result')}</span>
             <span className={`font-display text-xl tabular-nums sm:w-32 text-right ${data.net_result_current >= 0 ? 'text-success' : 'text-destructive'}`}>
-              {formatAmount(data.net_result_current)} kr
+              {formatCurrency(data.net_result_current)}
             </span>
             {hasBudget && data.net_result_budget && (
               <span className="tabular-nums text-sm text-right" title={t('budget_column')}>
@@ -244,7 +246,7 @@ export default function ResultatrapportView({ periodId, dateRange, dimensionFilt
               </span>
             )}
             <span className="tabular-nums text-sm text-muted-foreground sm:w-32 text-right">
-              {hasPrior ? `${formatAmount(data.net_result_prior)} kr` : '-'}
+              {hasPrior ? formatCurrency(data.net_result_prior) : '-'}
             </span>
           </div>
         </CardContent>

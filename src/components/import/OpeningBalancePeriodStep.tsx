@@ -1,6 +1,7 @@
 'use client'
 
 import { useState, useEffect, useCallback, useRef } from 'react'
+import { useTranslations } from 'next-intl'
 import { ImportNotices } from '@/components/import/ImportNotices'
 import { makeNotice } from '@/lib/import/notices'
 import { pickDefaultOpeningBalancePeriod } from '@/lib/import/opening-balance/period-selection'
@@ -10,8 +11,10 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/com
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Label } from '@/components/ui/label'
-import { CheckCircleIcon, ExclamationCircleIcon } from '@/components/icons'
+import { ExclamationCircleIcon } from '@/components/icons'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
+import { StatusGlyph } from '@/components/ui/status-glyph'
+import { formatCurrency } from '@/lib/utils'
 
 interface EditableRow {
   id: string
@@ -38,6 +41,7 @@ export default function OpeningBalancePeriodStep({
   isLoading,
   error,
 }: OpeningBalancePeriodStepProps) {
+  const t = useTranslations('import')
   // Session-cached period list (lib/reference-data).
   const { periods, isLoading: loadingPeriods } = useFiscalPeriods()
   const [selectedPeriodId, setSelectedPeriodId] = useState<string>('')
@@ -79,18 +83,18 @@ export default function OpeningBalancePeriodStep({
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Välj räkenskapsperiod</CardTitle>
+        <CardTitle>{t('ob_period_title')}</CardTitle>
         <CardDescription>
-          Välj vilken räkenskapsperiod de ingående balanserna ska bokföras på.
+          {t('ob_period_description')}
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-6">
         {/* Period selector */}
         <div className="space-y-2">
-          <Label>Räkenskapsperiod</Label>
+          <Label>{t('ob_period_label')}</Label>
           {loadingPeriods ? (
             // The field's own shape while the periods load.
-            <LateReveal aria-label="Hämtar perioder">
+            <LateReveal aria-label={t('ob_period_loading')}>
               <Skeleton className="h-8 w-full rounded-lg" />
             </LateReveal>
           ) : periods.length === 0 ? (
@@ -98,15 +102,15 @@ export default function OpeningBalancePeriodStep({
           ) : (
             <Select value={selectedPeriodId} onValueChange={setSelectedPeriodId}>
               <SelectTrigger>
-                <SelectValue placeholder="Välj period" />
+                <SelectValue placeholder={t('ob_period_placeholder')} />
               </SelectTrigger>
               <SelectContent>
                 {periods.map((p) => (
                   <SelectItem key={p.id} value={p.id} disabled={p.is_closed || !!p.locked_at}>
-                    {p.name} ({p.period_start} till {p.period_end})
-                    {p.opening_balances_set && ', har redan IB'}
-                    {p.is_closed && ', stängd'}
-                    {p.locked_at && !p.is_closed && ', låst'}
+                    {t('ob_period_option', { name: p.name, start: p.period_start, end: p.period_end })}
+                    {p.opening_balances_set && t('ob_period_has_ib_suffix')}
+                    {p.is_closed && t('ob_period_closed_suffix')}
+                    {p.locked_at && !p.is_closed && t('ob_period_locked_suffix')}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -121,33 +125,32 @@ export default function OpeningBalancePeriodStep({
 
         {/* Summary */}
         <div className="rounded-lg p-4 space-y-3 bg-control shadow-raised">
-          <h4 className="text-sm font-medium">Sammanfattning</h4>
+          <h4 className="text-sm font-medium">{t('ob_period_summary')}</h4>
           <div className="grid grid-cols-2 gap-y-2 text-sm">
-            <span className="text-muted-foreground">Antal konton:</span>
+            <span className="text-muted-foreground">{t('ob_period_account_count')}</span>
             <span className="tabular-nums text-right">{rows.length}</span>
-            <span className="text-muted-foreground">Total debet:</span>
+            <span className="text-muted-foreground">{t('ob_period_total_debit')}</span>
             <span className="tabular-nums text-right">
-              {totalDebit.toLocaleString('sv-SE', { minimumFractionDigits: 2 })} SEK
+              {formatCurrency(totalDebit)}
             </span>
-            <span className="text-muted-foreground">Total kredit:</span>
+            <span className="text-muted-foreground">{t('ob_period_total_credit')}</span>
             <span className="tabular-nums text-right">
-              {totalCredit.toLocaleString('sv-SE', { minimumFractionDigits: 2 })} SEK
+              {formatCurrency(totalCredit)}
             </span>
           </div>
           {isBalanced ? (
-            <div className="flex items-center gap-2 pt-1 border-t text-sm">
-              <CheckCircleIcon className="h-4 w-4 text-success" />
-              <span className="text-success font-medium">Balanserar</span>
+            <div className="flex items-center gap-2 pt-1 border-t-hairline text-sm">
+              <StatusGlyph tone="ok" />
+              <span>{t('ob_period_balanced')}</span>
             </div>
           ) : (
-            <div className="flex items-center gap-2 pt-1 border-t text-sm">
-              <ExclamationCircleIcon className="h-4 w-4 text-destructive shrink-0" />
-              <span className="text-destructive font-medium">
-                Balanserar inte (differens{' '}
-                <span className="tabular-nums">
-                  {balanceDiff.toLocaleString('sv-SE', { minimumFractionDigits: 2 })}
-                </span>{' '}
-                SEK)
+            <div className="flex items-center gap-2 pt-1 border-t-hairline text-sm">
+              <StatusGlyph tone="error" className="shrink-0" />
+              <span>
+                {t.rich('ob_period_not_balanced', {
+                  difference: formatCurrency(balanceDiff),
+                  num: (chunks) => <span className="tabular-nums">{chunks}</span>,
+                })}
               </span>
             </div>
           )}
@@ -164,15 +167,15 @@ export default function OpeningBalancePeriodStep({
         {/* Actions */}
         <div className="flex justify-between pt-2">
           <Button variant="ghost" onClick={onBack} disabled={isLoading}>
-            Tillbaka
+            {t('mapping_back')}
           </Button>
           <Button onClick={handleExecute} disabled={!canExecute} loading={isLoading}>
             {isLoading ? (
-              periodHasOB ? 'Ersätter...' : 'Bokför...'
+              periodHasOB ? t('ob_replacing') : t('ob_booking')
             ) : periodHasOB ? (
-              'Ersätt ingående balanser'
+              t('ob_period_replace')
             ) : (
-              'Bokför ingående balanser'
+              t('ob_period_book')
             )}
           </Button>
         </div>

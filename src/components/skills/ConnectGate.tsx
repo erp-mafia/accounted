@@ -30,7 +30,7 @@ export function ConnectGate({ open, onClose, onConnect }: {
                 <Button key={c.id} variant="outline" size="lg" onClick={() => onConnect(c.id)}>{t('connect_client', { client: c.name })}</Button>
               ))}
             </div>
-            <div className={styles.cfoot}><Button variant="outline" onClick={onClose}>{t('cancel')}</Button></div>
+            <div className={styles.cfoot}><Button variant="ghost" onClick={onClose}>{t('cancel')}</Button></div>
           </div>
         </DialogPrimitive.Content>
       </DialogPrimitive.Portal>

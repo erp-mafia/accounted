@@ -11,9 +11,11 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFailure,
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  useDialogFailure,
 } from '@/components/ui/dialog'
 import { DetailSection } from '@/components/ui/detail-section'
 import { HelpPopover } from '@/components/ui/help-popover'
@@ -52,7 +54,7 @@ interface EmployeeRecurringLine {
 
 // In-row text action: same idiom as EmployeeBenefitsPanel.
 const ROW_ACTION_CLASS =
-  'text-xs text-muted-foreground underline decoration-foreground/25 underline-offset-4 transition-colors duration-150 hover:text-foreground hover:decoration-foreground disabled:opacity-50'
+  'text-xs text-muted-foreground underline decoration-foreground/25 underline-offset-[3px] transition-colors duration-150 hover:text-foreground hover:decoration-foreground disabled:opacity-50'
 
 export function EmployeeRecurringLinesPanel({
   employeeId,
@@ -75,6 +77,7 @@ export function EmployeeRecurringLinesPanel({
   const [loadFailed, setLoadFailed] = useState(false)
   const [adding, setAdding] = useState(false)
   const [submitting, setSubmitting] = useState(false)
+  const [addFailure, setAddFailure] = useDialogFailure(adding)
   // Monotonic request id: a reload issued after a create/delete must not be
   // overwritten by an earlier, slower in-flight load resolving late.
   const loadSeq = useRef(0)
@@ -130,6 +133,7 @@ export function EmployeeRecurringLinesPanel({
   }
 
   async function handleAdd() {
+    setAddFailure(null)
     const text = normalizeTextRow(description)
     if (isText && text === '') {
       setTextMissing(true)
@@ -172,14 +176,10 @@ export function EmployeeRecurringLinesPanel({
         await load()
       } else {
         const result = await res.json()
-        toast({
-          title: t('recurring_save_failed'),
-          description: getErrorMessage(result, { statusCode: res.status }),
-          variant: 'destructive',
-        })
+        setAddFailure(`${t('recurring_save_failed')}: ${getErrorMessage(result, { statusCode: res.status })}`)
       }
     } catch {
-      toast({ title: t('recurring_save_failed'), variant: 'destructive' })
+      setAddFailure(t('recurring_save_failed'))
     } finally {
       setSubmitting(false)
     }
@@ -221,7 +221,7 @@ export function EmployeeRecurringLinesPanel({
       ) : lines.filter((l) => l.is_active).length === 0 ? (
         <p className="text-sm text-muted-foreground">{t('recurring_empty')}</p>
       ) : (
-        <ul className="divide-y divide-border text-sm">
+        <ul className="divide-y-hairline text-sm">
           {/* Deactivated lines are hidden: "Ta bort" soft-deactivates a line
               that has already been derived into a run, and showing it again
               would read as the delete having failed. */}
@@ -406,7 +406,8 @@ export function EmployeeRecurringLinesPanel({
           </div>
 
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={reset} disabled={submitting}>{t('form_cancel')}</Button>
+            {addFailure && <DialogFailure>{addFailure}</DialogFailure>}
+            <Button type="button" variant="ghost" onClick={reset} disabled={submitting}>{t('form_cancel')}</Button>
             <Button type="button" onClick={handleAdd} loading={submitting}>
               {t('form_save')}
             </Button>

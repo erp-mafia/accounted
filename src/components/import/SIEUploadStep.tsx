@@ -16,6 +16,7 @@ import {
   XCircleIcon,
 } from '@/components/icons'
 import { hasSIEFileExtension, SIE_FILE_EXTENSIONS_EN, SIE_FILE_EXTENSIONS_SV } from '@/lib/import/sie-file-extensions'
+import { useFormat } from '@/lib/hooks/use-format'
 
 const LOADING_PHASES = [
   { message: 'phase_reading', progress: 10 },
@@ -39,6 +40,7 @@ interface SIEUploadStepProps {
 }
 
 export default function SIEUploadStep({ onFileSelect, onFilesSelect, isLoading, error, errorType, validationErrors, validationWarnings, duplicateImportId, onReplace, isReplacing }: SIEUploadStepProps) {
+  const { formatFileSize } = useFormat()
   const [selectedFiles, setSelectedFiles] = useState<File[]>([])
   const selectedFile = selectedFiles.length === 1 ? selectedFiles[0] : null
   const [loadingPhase, setLoadingPhase] = useState(0)
@@ -93,12 +95,12 @@ export default function SIEUploadStep({ onFileSelect, onFilesSelect, isLoading, 
         <Card>
           <CardContent>
             <div className="flex flex-col items-center text-center space-y-6">
-              <SpinnerIcon className="h-10 w-10 text-primary animate-spin" />
+              <SpinnerIcon className="h-5 w-5 text-muted-foreground animate-spin" />
               <div className="space-y-1">
                 <p className="font-medium text-lg">{t(phase.message)}</p>
                 <p className="text-sm text-muted-foreground">
                   {selectedFile
-                    ? `${selectedFile.name} (${(selectedFile.size / 1024).toFixed(1)} KB)`
+                    ? `${selectedFile.name} (${formatFileSize(selectedFile.size)})`
                     : t('reading_files', { count: selectedFiles.length })}
                 </p>
               </div>
@@ -155,19 +157,19 @@ export default function SIEUploadStep({ onFileSelect, onFilesSelect, isLoading, 
 
             {selectedFiles.length > 0 ? (
               <div className="space-y-4">
-                <CheckCircleIcon className="mx-auto h-12 w-12 text-success" />
+                <CheckCircleIcon className="mx-auto h-5 w-5 text-success" />
                 <div>
                   <p className="font-medium">{selectedFile ? selectedFile.name : t('files_chosen', { count: selectedFiles.length })}</p>
                   {selectedFile && (
                     <p className="text-sm text-muted-foreground">
-                      {(selectedFile.size / 1024).toFixed(1)} KB
+                      {formatFileSize(selectedFile.size)}
                     </p>
                   )}
                 </div>
               </div>
             ) : (
               <div className="space-y-4">
-                <ArrowUpTrayIcon className="mx-auto h-12 w-12 text-muted-foreground" />
+                <ArrowUpTrayIcon className="mx-auto h-5 w-5 text-muted-foreground" />
                 <div>
                   <p className="font-medium hidden sm:block">{t('drop_here')}</p>
                   <p className="font-medium sm:hidden">{t('tap_to_choose')}</p>
@@ -196,11 +198,7 @@ export default function SIEUploadStep({ onFileSelect, onFilesSelect, isLoading, 
           {/* Error display */}
           {error && (
             <div className="mt-4 space-y-3">
-              <div className={`p-4 rounded-lg flex gap-3 ${
-                errorType === 'duplicate' || errorType === 'duplicate_period'
-                  ? 'bg-muted/30 border border-border'
-                  : 'bg-destructive/8'
-              }`}>
+              <div className="flex gap-3">
                 <ExclamationCircleIcon className={`h-5 w-5 flex-shrink-0 mt-0.5 ${
                   errorType === 'duplicate' || errorType === 'duplicate_period'
                     ? 'text-warning'

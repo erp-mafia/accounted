@@ -107,32 +107,33 @@ export function FiscalYearsManager() {
   }, [earliestCandidateId])
 
   async function handleDelete(period: FiscalPeriod) {
-    const ok = await confirm({
-      title: t('fy_delete_confirm_title', { name: period.name }),
-      description: t('fy_delete_confirm_body', { name: period.name }),
-      confirmLabel: t('fy_action_delete'),
-      cancelLabel: t('fy_confirm_cancel'),
-      variant: 'destructive',
-    })
-    if (!ok) return
-    setMutatingId(period.id)
-    try {
-      const res = await fetch(`/api/bookkeeping/fiscal-periods/${period.id}`, { method: 'DELETE' })
-      const body = await res.json().catch(() => ({}))
-      if (!res.ok) {
-        throw new Error(getUserErrorMessage(body, { locale: errorLocale, fallback: t('fy_action_error') }))
-      }
-      toast({ title: t('fy_delete_success') })
-      await refreshPeriods()
-    } catch (err) {
-      toast({
-        title: t('fy_action_error'),
-        description: err instanceof Error ? getUserErrorMessage(err) : undefined,
+    // The action runs inside the confirm: a refusal stays there, said in its footer.
+    await confirm(
+      {
+        title: t('fy_delete_confirm_title', { name: period.name }),
+        description: t('fy_delete_confirm_body', { name: period.name }),
+        confirmLabel: t('fy_action_delete'),
+        cancelLabel: t('fy_confirm_cancel'),
         variant: 'destructive',
-      })
-    } finally {
-      setMutatingId(null)
-    }
+      },
+      async () => {
+        setMutatingId(period.id)
+        try {
+          const res = await fetch(`/api/bookkeeping/fiscal-periods/${period.id}`, { method: 'DELETE' })
+          const body = await res.json().catch(() => ({}))
+          if (!res.ok) {
+            throw new Error(getUserErrorMessage(body, { locale: errorLocale, fallback: t('fy_action_error') }))
+          }
+          toast({ title: t('fy_delete_success') })
+          await refreshPeriods()
+        } catch (err) {
+          // Not swallowed: the confirm stays open and says it in its footer.
+          return [t('fy_action_error'), err instanceof Error ? getUserErrorMessage(err) : undefined].filter(Boolean).join(': ')
+        } finally {
+          setMutatingId(null)
+        }
+      },
+    )
   }
 
   function openEdit(period: FiscalPeriod, mode: 'edit' | 'start') {

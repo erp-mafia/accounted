@@ -660,7 +660,7 @@ export default function ChartOfAccountsManager() {
           type="button"
           onClick={onToggle}
           aria-expanded={open}
-          className="flex w-full items-center gap-1.5 bg-muted/40 px-3 py-[7px] text-left text-xs font-semibold text-muted-foreground transition-colors duration-150 hover:bg-secondary/35"
+          className="flex w-full items-center gap-1.5 bg-muted/40 px-3 py-[7px] text-left text-xs font-medium text-muted-foreground transition-colors duration-150 hover:bg-secondary/35"
         >
           <ChevronRightIcon className={cn('h-3 w-3 shrink-0 transition-transform duration-150', open && 'rotate-90')} />
           {t('class_heading', { cls, label: classLabel(cls) })}
@@ -919,7 +919,7 @@ export default function ChartOfAccountsManager() {
                                     disabled={!canWrite}
                                     title={lockedTitle}
                                   >
-                                    <PencilIcon className="h-3.5 w-3.5" />
+                                    <PencilIcon className="h-4 w-4" />
                                   </Button>
                                   {!account.is_system_account && (
                                     <Button

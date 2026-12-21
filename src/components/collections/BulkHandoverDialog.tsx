@@ -113,13 +113,13 @@ export function BulkHandoverDialog({ open, onOpenChange, invoices, displayName, 
     <Dialog open={open} onOpenChange={(next) => !summary.running && onOpenChange(next)}>
       <DialogContent size="form">
         <DialogHeader>
-          <DialogTitle className="text-lg">{title.key === 'bulk_title' ? tp('bulk_title', { count: title.count }) : tp('bulk_title_plain')}</DialogTitle>
+          <DialogTitle>{title.key === 'bulk_title' ? tp('bulk_title', { count: title.count }) : tp('bulk_title_plain')}</DialogTitle>
           <DialogDescription className="text-[13px] leading-relaxed">
             {sandbox ? `${tp('bulk_intro')} ${tp('sandbox_note')}` : tp('bulk_intro')}
           </DialogDescription>
         </DialogHeader>
 
-        <ul className="divide-y divide-border border-y border-border" data-ph-mask="">
+        <ul className="divide-y-hairline border-y-hairline" data-ph-mask="">
           {invoices.map((invoice) => {
             const row = rows[invoice.id]!
             const outcome = outcomes[invoice.id]
@@ -158,7 +158,7 @@ export function BulkHandoverDialog({ open, onOpenChange, invoices, displayName, 
                   {row.state === 'held' && (
                     <p className="text-xs text-attn">
                       {holdText(row.reason, tp)}{' '}
-                      <Link href={`/invoices/${invoice.id}`} className="text-foreground underline underline-offset-2">
+                      <Link href={`/invoices/${invoice.id}`} className="text-foreground underline underline-offset-[3px]">
                         {tp('bulk_open_invoice')}
                       </Link>
                     </p>
@@ -186,7 +186,7 @@ export function BulkHandoverDialog({ open, onOpenChange, invoices, displayName, 
             <Button onClick={() => onOpenChange(false)}>{tp('batch_close')}</Button>
           ) : (
             <>
-              <Button variant="outline" onClick={() => onOpenChange(false)} disabled={summary.running}>
+              <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={summary.running}>
                 {tp('send_cancel')}
               </Button>
               <Button onClick={() => void send()} loading={summary.running} disabled={loading || toSend.length === 0 || ran}>

@@ -206,7 +206,7 @@ export function AddAccountDialog({
             <div className="flex items-start gap-2 rounded-lg p-3 bg-control shadow-raised">
               <ExclamationTriangleIcon className="h-4 w-4 text-attn mt-0.5 shrink-0" />
               <p className="text-sm text-attn">
-                Kontonummer {accountNumber} finns i BAS-standarden. Använd &quot;BAS-katalog&quot;-fliken för att aktivera standardkonton istället.
+                Kontonummer {accountNumber} finns i BAS-standarden. Använd &quot;BAS-katalog&quot;-fliken för att aktivera standardkonton i stället.
               </p>
             </div>
           )}
@@ -339,7 +339,7 @@ export function AddAccountDialog({
                 onClick={() => void handleReactivate()}
                 loading={isSaving}
               >
-                Aktivera kontot istället
+                Aktivera kontot i stället
               </Button>
             </div>
           )}

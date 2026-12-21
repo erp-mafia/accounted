@@ -19,17 +19,7 @@ import {
   DestructiveConfirmDialog,
   useDestructiveConfirm,
 } from '@/components/ui/destructive-confirm-dialog'
-import {
-  ArrowTopRightOnSquareIcon,
-  CheckCircleIcon,
-  EllipsisHorizontalIcon,
-  ExclamationCircleIcon,
-  ExclamationTriangleIcon,
-  InformationCircleIcon,
-  PaperAirplaneIcon,
-  ShieldExclamationIcon,
-  SpinnerIcon,
-} from '@/components/icons'
+import { ArrowTopRightOnSquareIcon, CheckCircleIcon, EllipsisHorizontalIcon, ExclamationCircleIcon, InformationCircleIcon, PaperAirplaneIcon, SpinnerIcon } from '@/components/icons'
 import type { VatPeriodType } from '@/types'
 import { formatRedovisare, formatRedovisningsperiod } from '@/lib/skatteverket/format'
 import { readVatFilings, vatFilingAfterLock, type VatFiling, type VatLock } from '@/lib/skatteverket/inlamnat'
@@ -39,8 +29,9 @@ import { useCapability, useCompanyOptional } from '@/contexts/CompanyContext'
 import { CAPABILITY } from '@/lib/entitlements/keys'
 import { BankIdMark } from '@/components/bankid/BankIdMark'
 import { UpgradeNote } from '@/components/billing/UpgradeNote'
-import { formatAmount } from '@/lib/utils'
+import { formatAmount, formatDateLong } from '@/lib/utils'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
+import { StatusGlyph } from '@/components/ui/status-glyph'
 
 interface SkatteverketStatus {
   connected: boolean
@@ -143,15 +134,15 @@ function redovisareNotice(err: unknown): Notice | null {
  * so a slow SKV round-trip is never silent.
  */
 const ACTION_IN_FLIGHT_LABELS: Record<string, string> = {
-  validate: 'Validerar deklarationen...',
-  draft: 'Sparar utkast...',
-  lock: 'Låser utkastet...',
-  fetchDraft: 'Hämtar utkast...',
-  check: 'Kontrollerar inlämning...',
-  fetchDecided: 'Hämtar beslut...',
-  unlock: 'Låser upp...',
-  delete: 'Raderar utkast...',
-  disconnect: 'Kopplar bort Skatteverket...',
+  validate: 'Validerar deklarationen…',
+  draft: 'Sparar utkast…',
+  lock: 'Låser utkastet…',
+  fetchDraft: 'Hämtar utkast…',
+  check: 'Kontrollerar inlämning…',
+  fetchDecided: 'Hämtar beslut…',
+  unlock: 'Låser upp…',
+  delete: 'Raderar utkast…',
+  disconnect: 'Kopplar bort Skatteverket…',
 }
 
 const SKV_ENABLED = ENABLED_EXTENSION_IDS.has('skatteverket')
@@ -726,7 +717,7 @@ function SkatteverketPanelInner({
         setNotice({ kind: 'info', text: 'Inget beslut hittades för perioden' })
       } else {
         const tid = result.data?.beslutadTidpunkt
-        const tidLabel = tid ? ` (beslutad ${new Date(tid).toLocaleDateString('sv-SE')})` : ''
+        const tidLabel = tid ? ` (beslutad ${formatDateLong(tid, 'sv')})` : ''
         setNotice({ kind: 'success', text: `Beslut hittades${tidLabel}` })
         onFilingConfirmed?.()
       }
@@ -975,7 +966,7 @@ function SkatteverketPanelInner({
                 onSelect={() => handleDeleteDraftConfirmed()}
               >
                 <div>
-                  <p>Radera utkast...</p>
+                  <p>Radera utkast…</p>
                   <p className="text-xs text-muted-foreground">
                     Radera sparat utkast från Eget utrymme
                   </p>
@@ -988,7 +979,7 @@ function SkatteverketPanelInner({
                 className="text-destructive focus:text-destructive"
               >
                 <div>
-                  <p>Koppla bort Skatteverket...</p>
+                  <p>Koppla bort Skatteverket…</p>
                   <p className="text-xs text-muted-foreground">
                     Kräver ny BankID-anslutning för direktinlämning
                   </p>
@@ -1006,7 +997,7 @@ function SkatteverketPanelInner({
               onClick={handleConnect}
               disabled={!canWrite}
               title={lockedTitle}
-              className="underline underline-offset-2 hover:opacity-80"
+              className="underline underline-offset-[3px] hover:opacity-80"
             >
               Förnya med BankID
             </button>
@@ -1063,17 +1054,9 @@ function SkatteverketPanelInner({
             {kontroller.map((k, i) => (
               <div
                 key={`${k.kod}-${i}`}
-                className={`flex items-start gap-2 text-sm rounded-lg p-3 ${
-                  k.status === 'ERROR'
-                    ? 'bg-destructive/5 text-destructive'
-                    : 'border border-border bg-muted/30'
-                }`}
+                className="flex items-start gap-2 text-[13px] leading-5 text-foreground/80"
               >
-                {k.status === 'ERROR' ? (
-                  <ShieldExclamationIcon className="h-4 w-4 mt-1 shrink-0" />
-                ) : (
-                  <ExclamationTriangleIcon className="h-4 w-4 mt-1 shrink-0 text-warning" />
-                )}
+                <StatusGlyph tone={k.status === 'ERROR' ? 'error' : 'warning'} className="mt-[3px]" />
                 <div>
                   <span className="font-mono text-xs mr-2">{k.kod}</span>
                   {k.beskrivning}

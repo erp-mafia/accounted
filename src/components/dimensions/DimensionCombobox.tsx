@@ -350,7 +350,7 @@ export default function DimensionCombobox({
             <button
               type="button"
               data-highlighted={highlightedIndex === filteredValues.length}
-              className={`w-full text-left px-2 py-1.5 text-sm cursor-pointer flex items-center gap-2 border-t border-input ${
+              className={`w-full text-left px-2 py-1.5 text-sm cursor-pointer flex items-center gap-2 border-t-hairline ${
                 highlightedIndex === filteredValues.length
                   ? 'bg-primary/10 text-primary'
                   : 'hover:bg-secondary/60'
@@ -370,7 +370,7 @@ export default function DimensionCombobox({
             </button>
           )}
           {createError && (
-            <p className="px-2 py-1.5 text-xs text-destructive border-t border-input">
+            <p className="px-2 py-1.5 text-xs text-destructive border-t-hairline">
               {createError}
             </p>
           )}

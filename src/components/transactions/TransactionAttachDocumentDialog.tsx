@@ -8,7 +8,9 @@ import {
   DialogHeader,
   DialogTitle,
   DialogDescription,
+  DialogFailure,
   DialogFooter,
+  useDialogFailure,
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { useToast } from '@/components/ui/use-toast'
@@ -61,6 +63,7 @@ export default function TransactionAttachDocumentDialog({
   const [pickedDoc, setPickedDoc] = useState<AvailableInboxDoc | null>(null)
   const [inboxPickerOpen, setInboxPickerOpen] = useState(false)
   const [isAttaching, setIsAttaching] = useState(false)
+  const [failure, setFailure] = useDialogFailure()
 
   if (!transaction) return null
 
@@ -80,6 +83,7 @@ export default function TransactionAttachDocumentDialog({
   }
 
   const handleAttach = async () => {
+    setFailure(null)
     if (!selectedDocumentId || isAttaching) return
     setIsAttaching(true)
     try {
@@ -92,11 +96,7 @@ export default function TransactionAttachDocumentDialog({
         const json: unknown = await res.json().catch(() => null)
         // The route answers the structured envelope with a Swedish domain
         // message (immutability, locked period): surface it.
-        toast({
-          title: t('error_toast'),
-          description: getErrorMessage(json, { statusCode: res.status }),
-          variant: 'destructive',
-        })
+        setFailure(`${t('error_toast')}: ${getErrorMessage(json, { statusCode: res.status })}`)
         return
       }
       toast({ title: t('success_toast') })
@@ -112,7 +112,7 @@ export default function TransactionAttachDocumentDialog({
       onOpenChange(false)
     } catch {
       // Network-level failure: fetch rejected before a response existed.
-      toast({ title: t('error_toast'), variant: 'destructive' })
+      setFailure(t('error_toast'))
     } finally {
       setIsAttaching(false)
     }
@@ -215,7 +215,7 @@ export default function TransactionAttachDocumentDialog({
                 aria-label={t('selected_remove')}
                 onClick={() => setPickedDoc(null)}
               >
-                <XMarkIcon className="h-3 w-3" />
+                <XMarkIcon className="h-4 w-4" />
               </Button>
             </div>
           )}
@@ -232,7 +232,8 @@ export default function TransactionAttachDocumentDialog({
         </div>
 
         <DialogFooter>
-          <Button variant="outline" disabled={isAttaching} onClick={() => onOpenChange(false)}>
+          {failure && <DialogFailure>{failure}</DialogFailure>}
+          <Button variant="ghost" disabled={isAttaching} onClick={() => onOpenChange(false)}>
             {t('cancel')}
           </Button>
           <Button disabled={!selectedDocumentId} loading={isAttaching} onClick={handleAttach}>

@@ -31,7 +31,7 @@ describe('the star on a menu row', () => {
   })
 
   it('is filled on a favourite and an outline otherwise', () => {
-    expect(sidebar).toContain("<StarIcon className=\"h-3.5 w-3.5\" fill={isFavorite ? 'currentColor' : undefined} />")
+    expect(sidebar).toContain("<StarIcon className=\"h-4 w-4\" fill={isFavorite ? 'currentColor' : undefined} />")
   })
 
   it('lies over the row end, shown on hover, on keyboard focus and where there is no hover', () => {

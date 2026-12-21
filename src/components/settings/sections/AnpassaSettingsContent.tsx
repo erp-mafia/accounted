@@ -84,7 +84,8 @@ export function AnpassaSettingsContent({ profileNameSv, profileName, packages, f
   const list = (codes: string[]) =>
     new Intl.ListFormat(locale, { type: 'conjunction' }).format(codes.map((code) => t(`obligations.${code}`)))
 
-  async function switchPackage(pkg: AnpassaPackage, enabled: boolean): Promise<void> {
+  /** Null when the switch went through, or why it failed as one sentence. */
+  async function switchPackage(pkg: AnpassaPackage, enabled: boolean): Promise<string | null> {
     const name = nameOf(pkg.id)
     setBusy(pkg.id)
     try {
@@ -94,25 +95,13 @@ export function AnpassaSettingsContent({ profileNameSv, profileName, packages, f
         body: JSON.stringify({ enabled }),
       })
       const stagedBody = await staged.json().catch(() => null)
-      if (!staged.ok) {
-        toast({
-          title: t('switch_failed', { name }),
-          description: getErrorMessage(stagedBody, { statusCode: staged.status, locale }),
-          variant: 'destructive',
-        })
-        return
-      }
+      if (!staged.ok) return `${t('switch_failed', { name })}: ${getErrorMessage(stagedBody, { statusCode: staged.status, locale })}`
       const operationId = stagedBody?.data?.pending_operation_id as string
       const committed = await fetch(`/api/pending-operations/${operationId}/commit`, { method: 'POST' })
       const committedBody = await committed.json().catch(() => null)
       if (!committed.ok) {
         const reason = getErrorMessage(committedBody, { statusCode: committed.status, locale })
-        toast({
-          title: t('switch_failed', { name }),
-          description: committed.status === 403 ? `${reason} ${t('waiting_for_admin')}` : reason,
-          variant: 'destructive',
-        })
-        return
+        return `${t('switch_failed', { name })}: ${committed.status === 403 ? `${reason} ${t('waiting_for_admin')}` : reason}`
       }
       const result = committedBody?.data as { winding_down?: boolean } | undefined
       if (enabled) toast({ title: t('switched_on', { name }) })
@@ -120,8 +109,9 @@ export function AnpassaSettingsContent({ profileNameSv, profileName, packages, f
       else toast({ title: t('switched_off', { name }) })
       // The menu, the agent's tools and this page read the new switch.
       router.refresh()
+      return null
     } catch (error) {
-      toast({ title: t('switch_failed', { name }), description: getErrorMessage(error, { locale }), variant: 'destructive' })
+      return `${t('switch_failed', { name })}: ${getErrorMessage(error, { locale })}`
     } finally {
       setBusy(null)
     }
@@ -199,7 +189,8 @@ export function AnpassaSettingsContent({ profileNameSv, profileName, packages, f
                 disabled={!canSwitch || busy !== null || blocked || pkg.availability === 'not_in_country'}
                 aria-label={t('switch_aria', { name })}
                 onCheckedChange={(next) => {
-                  if (next) void switchPackage(pkg, true)
+                  // Turning one on from its switch: a failure is said in a toast for now (no row line yet).
+                  if (next) void switchPackage(pkg, true).then((failure) => failure && toast({ title: failure, variant: 'destructive' }))
                   else void openOffDialog(pkg)
                 }}
               />
@@ -222,9 +213,7 @@ export function AnpassaSettingsContent({ profileNameSv, profileName, packages, f
         }}
         title={t('off_dialog_title', { name: offName })}
         confirmLabel={t('off_dialog_confirm', { name: offName })}
-        onConfirm={async () => {
-          if (offTarget) await switchPackage(offTarget, false)
-        }}
+        onConfirm={async () => (offTarget ? await switchPackage(offTarget, false) : undefined)}
         description={
           offPreview.state === 'ready' && offPreview.obligations.length > 0
             ? t('off_dialog_winding', { name: offName })

@@ -7,7 +7,7 @@ import { XCircleIcon } from '@/components/icons'
 import { AttnLine } from '@/components/ui/attn-line'
 import { Button } from '@/components/ui/button'
 import { DetailSection } from '@/components/ui/detail-section'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogFailure, DialogFooter, DialogHeader, DialogTitle, useDialogFailure } from '@/components/ui/dialog'
 import { Textarea } from '@/components/ui/textarea'
 import { useToast } from '@/components/ui/use-toast'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
@@ -105,6 +105,7 @@ export function SupplierInvoiceAttestPanel({
   const { toast } = useToast()
   const [busy, setBusy] = useState<'reject' | null>(null)
   const [rejectOpen, setRejectOpen] = useState(false)
+  const [failure, setFailure] = useDialogFailure(rejectOpen)
   const [comment, setComment] = useState('')
 
   if (!state.required && state.attestations.length === 0) return null
@@ -127,6 +128,7 @@ export function SupplierInvoiceAttestPanel({
   const coveringAmount = levels && state.needs_covering && state.amount_sek !== null ? formatCurrency(state.amount_sek) : null
 
   async function reject() {
+    setFailure(null)
     setBusy('reject')
     try {
       const res = await fetch(`/api/supplier-invoices/${state.supplier_invoice_id}/reject`, {
@@ -136,7 +138,7 @@ export function SupplierInvoiceAttestPanel({
       })
       const body = await res.json().catch(() => null)
       if (!res.ok) {
-        toast({ title: t('reject_failed'), description: getErrorMessage(body, { statusCode: res.status, locale, context: 'supplier_invoice' }), variant: 'destructive' })
+        setFailure(`${t('reject_failed')}: ${getErrorMessage(body, { statusCode: res.status, locale, context: 'supplier_invoice' })}`)
         return
       }
       toast({ title: t('rejected_done') })
@@ -144,7 +146,7 @@ export function SupplierInvoiceAttestPanel({
       setComment('')
       await onChanged()
     } catch (error) {
-      toast({ title: t('reject_failed'), description: getErrorMessage(error, { locale, context: 'supplier_invoice' }), variant: 'destructive' })
+      setFailure(`${t('reject_failed')}: ${getErrorMessage(error, { locale, context: 'supplier_invoice' })}`)
     } finally {
       setBusy(null)
     }
@@ -277,7 +279,8 @@ export function SupplierInvoiceAttestPanel({
             aria-label={t('reject_comment_label')}
           />
           <DialogFooter>
-            <Button variant="outline" onClick={() => setRejectOpen(false)} disabled={busy !== null}>
+            {failure && <DialogFailure>{failure}</DialogFailure>}
+            <Button variant="ghost" onClick={() => setRejectOpen(false)} disabled={busy !== null}>
               {t('cancel')}
             </Button>
             <Button onClick={() => void reject()} loading={busy === 'reject'}>

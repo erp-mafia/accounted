@@ -109,12 +109,12 @@ export function ActivateAccountsDialog({
           {loading && (
             <div className="flex items-center gap-2 text-muted-foreground">
               <SpinnerIcon className="h-4 w-4 animate-spin" />
-              Hämtar kontouppgifter...
+              Hämtar kontouppgifter…
             </div>
           )}
 
           {!loading && knownRows.length > 0 && (
-            <ul className="divide-y divide-border">
+            <ul className="divide-y-hairline">
               {knownRows.map((r) => (
                 <li key={r.account_number} className="flex items-baseline gap-3 px-3 py-2">
                   <span className="font-mono text-foreground w-14 shrink-0">{r.account_number}</span>
@@ -145,7 +145,7 @@ export function ActivateAccountsDialog({
                       variant="outline"
                       onClick={() => onCreateUnknown(r.account_number)}
                     >
-                      <PlusIcon className="h-3 w-3" />
+                      <PlusIcon className="h-4 w-4" />
                       Skapa <span data-ph-mask="">{r.account_number}</span>
                     </Button>
                   ))}
@@ -156,12 +156,12 @@ export function ActivateAccountsDialog({
         </div>
 
         <DialogFooter>
-          <Button variant="outline" onClick={onCancel} disabled={submitting}>
+          <Button variant="ghost" onClick={onCancel} disabled={submitting}>
             Avbryt
           </Button>
           <Button onClick={handleConfirm} disabled={!canConfirm} loading={submitting}>
             {submitting ? (
-              'Aktiverar...'
+              'Aktiverar…'
             ) : (
               <>
                 <PlusIcon className="h-4 w-4" />

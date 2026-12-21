@@ -41,7 +41,7 @@ export default function NewClientCompanyDialog({
           <DialogDescription>{t('added_to_agreement')}</DialogDescription>
         </DialogHeader>
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={navigating}>
+          <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={navigating}>
             {t('cancel')}
           </Button>
           <Button

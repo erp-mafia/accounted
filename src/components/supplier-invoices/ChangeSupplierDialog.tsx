@@ -3,7 +3,7 @@
 import { useMemo, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogFailure, DialogFooter, DialogHeader, DialogTitle, useDialogFailure } from '@/components/ui/dialog'
 import { Label } from '@/components/ui/label'
 import { useToast } from '@/components/ui/use-toast'
 import CustomerCombobox from '@/components/customers/CustomerCombobox'
@@ -39,11 +39,13 @@ export function ChangeSupplierDialog({
   const { suppliers, isLoading } = useSuppliers()
   const [supplierId, setSupplierId] = useState('')
   const [saving, setSaving] = useState(false)
+  const [failure, setFailure] = useDialogFailure()
   // The invoice's own supplier is no choice (the list holds no archived one).
   const choices = useMemo(() => suppliers.filter((s) => s.id !== currentSupplierId), [suppliers, currentSupplierId])
 
   async function save() {
     setSaving(true)
+    setFailure(null)
     try {
       const res = await fetch(`/api/supplier-invoices/${invoiceId}/change-supplier`, {
         method: 'POST',
@@ -52,18 +54,14 @@ export function ChangeSupplierDialog({
       })
       const body = await res.json().catch(() => null)
       if (!res.ok) {
-        toast({
-          title: t('change_supplier_failed'),
-          description: getErrorMessage(body, { statusCode: res.status, locale, context: 'supplier_invoice' }),
-          variant: 'destructive',
-        })
+        setFailure(`${t('change_supplier_failed')}: ${getErrorMessage(body, { statusCode: res.status, locale, context: 'supplier_invoice' })}`)
         return
       }
       toast({ title: t('change_supplier_success') })
       onChanged()
       onOpenChange(false)
     } catch (err) {
-      toast({ title: t('change_supplier_failed'), description: getErrorMessage(err, { locale, context: 'supplier_invoice' }), variant: 'destructive' })
+      setFailure(`${t('change_supplier_failed')}: ${getErrorMessage(err, { locale, context: 'supplier_invoice' })}`)
     } finally {
       setSaving(false)
     }
@@ -90,7 +88,8 @@ export function ChangeSupplierDialog({
           {booked && <p className="text-[13px] text-muted-foreground">{t('change_supplier_booked_note')}</p>}
         </div>
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>
+          {failure && <DialogFailure>{failure}</DialogFailure>}
+          <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={saving}>
             {tCommon('cancel')}
           </Button>
           <Button onClick={() => void save()} loading={saving} disabled={!supplierId}>

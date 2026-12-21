@@ -10,9 +10,11 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFailure,
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  useDialogFailure,
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -54,6 +56,7 @@ export function FiscalYearResetDialog({
   const [loadError, setLoadError] = useState<string | null>(null)
   const [isLoading, setIsLoading] = useState(false)
   const [isResetting, setIsResetting] = useState(false)
+  const [failure, setFailure] = useDialogFailure(open)
   const [confirmName, setConfirmName] = useState('')
 
   useEffect(() => {
@@ -145,6 +148,7 @@ export function FiscalYearResetDialog({
     !isResetting
 
   async function handleReset() {
+    setFailure(null)
     if (!canReset) return
     setIsResetting(true)
     try {
@@ -158,11 +162,7 @@ export function FiscalYearResetDialog({
       )
       const body = await response.json().catch(() => ({}))
       if (!response.ok) {
-        toast({
-          title: t('fy_reset_failed_title'),
-          description: getUserErrorMessage(body, { locale: errorLocale, fallback: t('fy_reset_failed_default') }),
-          variant: 'destructive',
-        })
+        setFailure(`${t('fy_reset_failed_title')}: ${getUserErrorMessage(body, { locale: errorLocale, fallback: t('fy_reset_failed_default') })}`)
         setIsResetting(false)
         return
       }
@@ -177,11 +177,7 @@ export function FiscalYearResetDialog({
       resetForm()
       onReset()
     } catch (error) {
-      toast({
-        title: t('fy_reset_failed_title'),
-        description: getUserErrorMessage(error, { locale: errorLocale, fallback: t('fy_reset_failed_default') }),
-        variant: 'destructive',
-      })
+      setFailure(`${t('fy_reset_failed_title')}: ${getUserErrorMessage(error, { locale: errorLocale, fallback: t('fy_reset_failed_default') })}`)
       setIsResetting(false)
     }
   }
@@ -221,7 +217,7 @@ export function FiscalYearResetDialog({
 
             {!retainedHistory && <div>
               <h3 className="mb-2 text-sm font-medium">{t('fy_reset_summary_heading')}</h3>
-              <dl className="divide-y divide-border border-y border-border">
+              <dl className="divide-y-hairline border-y-hairline">
                 <div className="flex items-center justify-between py-2 text-sm">
                   <dt className="text-muted-foreground">{t('fy_reset_summary_year')}</dt>
                   <dd className="font-medium">
@@ -274,6 +270,7 @@ export function FiscalYearResetDialog({
         ) : null}
 
         <DialogFooter>
+          {failure && <DialogFailure>{failure}</DialogFailure>}
           {retainedHistory && role === 'owner' && (
             <Button asChild variant="outline">
               <Link href="/settings/company#archive-start-fresh" onClick={() => handleOpenChange(false)}>
@@ -282,7 +279,7 @@ export function FiscalYearResetDialog({
             </Button>
           )}
           <Button
-            variant="outline"
+            variant="ghost"
             onClick={() => handleOpenChange(false)}
             disabled={isResetting}
           >

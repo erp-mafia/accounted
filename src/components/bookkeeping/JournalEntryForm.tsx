@@ -63,7 +63,7 @@ import {
   type DocumentLinkFailure,
 } from '@/lib/documents/link-documents'
 import { underlagLinkTargets } from '@/components/transactions/review-underlag'
-import { cn, formatAmount, formatCurrency } from '@/lib/utils'
+import { cn, formatAmount, formatCurrency, formatMonth } from '@/lib/utils'
 import { POPOVER_ENTER_CLASS, POPOVER_SURFACE_CLASS } from '@/components/ui/popover-surface'
 import { roundOre, formatAmountInput } from '@/lib/money'
 import { lineBalance } from '@/lib/bookkeeping/line-balance'
@@ -1248,10 +1248,7 @@ export default function JournalEntryForm({
     (ym: string) => {
       const [y, m] = ym.split('-').map(Number)
       if (!y || !m) return ym
-      return new Date(y, m - 1, 1).toLocaleDateString(locale === 'en' ? 'en-GB' : 'sv-SE', {
-        month: 'long',
-        year: 'numeric',
-      })
+      return formatMonth(new Date(y, m - 1, 1), locale, { year: true })
     },
     [locale]
   )
@@ -1510,7 +1507,7 @@ export default function JournalEntryForm({
             : 'fx_unplaceable_no_carrier'
       const message = t(messageKey, {
         currency: entryCurrency,
-        amount: computedForeignAmount.toLocaleString('sv-SE', { minimumFractionDigits: 2 }),
+        amount: formatAmount(computedForeignAmount),
         rate: rate.toLocaleString('sv-SE', { minimumFractionDigits: 4 }),
         accounts: fxSlot.accounts.join(', '),
         lineCurrency: fxSlot.lineCurrency ?? '',
@@ -2130,7 +2127,7 @@ export default function JournalEntryForm({
             </div>
             {rate > 0 && computedForeignAmount > 0 && (
               <p className="text-xs text-muted-foreground pb-1">
-                {computedForeignAmount.toLocaleString('sv-SE', { minimumFractionDigits: 2 })} {entryCurrency} × {rate.toLocaleString('sv-SE', { minimumFractionDigits: 4 })} = {computedSekAmount.toLocaleString('sv-SE', { minimumFractionDigits: 2 })} SEK
+                {formatAmount(computedForeignAmount)} {entryCurrency} × {rate.toLocaleString('sv-SE', { minimumFractionDigits: 4 })} = {formatAmount(computedSekAmount)} SEK
               </p>
             )}
           </div>
@@ -2190,7 +2187,7 @@ export default function JournalEntryForm({
                 onClick={() => chooseDate(preFyClampTarget.period_start)}
                 className="shrink-0"
               >
-                <CalendarIcon className="h-3.5 w-3.5" />
+                <CalendarIcon className="h-4 w-4" />
                 {t('pre_fy_book_on_first_day', { date: preFyClampTarget.period_start })}
               </Button>
             ) : (
@@ -2199,7 +2196,7 @@ export default function JournalEntryForm({
                 onClick={() => setShowCreatePeriod(true)}
                 className="shrink-0"
               >
-                <CalendarIcon className="h-3.5 w-3.5" />
+                <CalendarIcon className="h-4 w-4" />
                 {t('create_period')}
               </Button>
             )}
@@ -2325,7 +2322,7 @@ export default function JournalEntryForm({
                     aria-expanded={dimPopoverRow === index}
                     title={t('row_dimensions_aria')}
                   >
-                    <HashtagIcon className="h-3.5 w-3.5" />
+                    <HashtagIcon className="h-4 w-4" />
                   </Button>
                   {dimPopoverRow === index && (
                     <div
@@ -2369,8 +2366,8 @@ export default function JournalEntryForm({
         }}
         totals={{
           label: t('sum'),
-          debit: shownTotalDebit.toLocaleString('sv-SE', { minimumFractionDigits: 2 }),
-          credit: shownTotalCredit.toLocaleString('sv-SE', { minimumFractionDigits: 2 }),
+          debit: formatAmount(shownTotalDebit),
+          credit: formatAmount(shownTotalCredit),
           amountClassName: isBalanced ? 'text-success' : undefined,
         }}
         toolbar={
@@ -2381,7 +2378,7 @@ export default function JournalEntryForm({
             />
             {derivedTemplateLines.length >= 2 && (
               <Button variant="outline" onClick={() => setShowSaveTemplate(true)}>
-                <BookmarkIcon className="h-3 w-3" />
+                <BookmarkIcon className="h-4 w-4" />
                 {t('save_as_template')}
               </Button>
             )}
@@ -2665,7 +2662,7 @@ export default function JournalEntryForm({
             <DialogDescription>{t('clear_all_confirm_body')}</DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setShowClearConfirm(false)}>
+            <Button variant="ghost" onClick={() => setShowClearConfirm(false)}>
               {t('clear_all_cancel')}
             </Button>
             <Button

@@ -8,7 +8,9 @@ import {
   DialogHeader,
   DialogTitle,
   DialogDescription,
+  DialogFailure,
   DialogFooter,
+  useDialogFailure,
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -62,6 +64,7 @@ export function PruneAccountsDialog({ open, onOpenChange, onPruned }: PruneAccou
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [searchQuery, setSearchQuery] = useState('')
   const [isDeleting, setIsDeleting] = useState(false)
+  const [failure, setFailure] = useDialogFailure(open)
 
   // Grouping only: imported/manually added accounts (the typical cleanup
   // target) are listed separately from unused accounts in the seeded base
@@ -160,6 +163,7 @@ export function PruneAccountsDialog({ open, onOpenChange, onPruned }: PruneAccou
   }
 
   async function handlePrune() {
+    setFailure(null)
     if (selected.size === 0) return
     const confirmed = await confirm({
       title: t('prune_confirm_title', { count: selected.size }),
@@ -181,10 +185,7 @@ export function PruneAccountsDialog({ open, onOpenChange, onPruned }: PruneAccou
         // `{ error: { code, message } }` to "[object Object]" and loses the
         // route's own reason (an account still referenced by a posted entry
         // is refused with a specific message). Map the body plus the status.
-        toast({
-          title: getUserErrorMessage(body, { statusCode: res.status }),
-          variant: 'destructive',
-        })
+        setFailure(getUserErrorMessage(body, { statusCode: res.status }))
         return
       }
       const deleted: string[] = body?.data?.deleted ?? []
@@ -202,10 +203,7 @@ export function PruneAccountsDialog({ open, onOpenChange, onPruned }: PruneAccou
       onPruned()
       onOpenChange(false)
     } catch (err) {
-      toast({
-        title: err instanceof Error && getUserErrorMessage(err) ? getUserErrorMessage(err) : t('toast_prune_failed'),
-        variant: 'destructive',
-      })
+      setFailure(err instanceof Error && getUserErrorMessage(err) ? getUserErrorMessage(err) : t('toast_prune_failed'))
     } finally {
       setIsDeleting(false)
     }
@@ -231,7 +229,7 @@ export function PruneAccountsDialog({ open, onOpenChange, onPruned }: PruneAccou
             <p className="text-xs text-muted-foreground">{t(hintKey)}</p>
           </div>
         </div>
-        <div className="w-full divide-y divide-border">
+        <div className="w-full divide-y-hairline">
           {group.map((c) => (
             <label
               key={c.account_number}
@@ -333,7 +331,8 @@ export function PruneAccountsDialog({ open, onOpenChange, onPruned }: PruneAccou
         )}
 
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={isDeleting}>
+          {failure && <DialogFailure>{failure}</DialogFailure>}
+          <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={isDeleting}>
             {tCommon('cancel')}
           </Button>
           <Button

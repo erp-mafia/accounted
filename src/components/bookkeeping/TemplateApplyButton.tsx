@@ -121,7 +121,7 @@ export default function TemplateApplyButton({ onApply, entityType, defaultAmount
         disabled={disabled}
         onClick={(e) => (anchor ? close() : open(e.currentTarget))}
       >
-        <BookOpenIcon className="h-3.5 w-3.5" aria-hidden />
+        <BookOpenIcon className="h-4 w-4" aria-hidden />
         {t('use_template')}
       </Button>
       {anchor && (

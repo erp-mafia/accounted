@@ -119,12 +119,10 @@ export function ShiftPremiumRulesPanel() {
       },
       async () => {
         const res = await fetch(`/api/salary/premium-rules/${rule.id}`, { method: 'DELETE' })
-        if (!res.ok) {
-          toast({ title: await failureText(res), variant: 'destructive' })
-        } else {
-          const body = (await res.json().catch(() => ({}))) as { data?: { deactivated?: boolean } }
-          if (body.data?.deactivated) toast({ title: t('deactivated_instead') })
-        }
+        // A refusal stays in the confirm, said in its footer.
+        if (!res.ok) return await failureText(res)
+        const body = (await res.json().catch(() => ({}))) as { data?: { deactivated?: boolean } }
+        if (body.data?.deactivated) toast({ title: t('deactivated_instead') })
         await reload()
       },
     )

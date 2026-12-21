@@ -267,7 +267,7 @@ export function InvoicePaymentDetailsPanel({
               <button
                 type="button"
                 onClick={() => setTyping(true)}
-                className="text-muted-foreground underline underline-offset-2 transition-colors duration-150 hover:text-foreground"
+                className="text-muted-foreground underline underline-offset-[3px] transition-colors duration-150 hover:text-foreground"
               >
                 {t('type_yourself')}
               </button>

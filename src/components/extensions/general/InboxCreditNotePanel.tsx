@@ -137,17 +137,12 @@ export function InboxCreditNotePanel({
             })
             if (!res.ok) {
               notifySessionExpired(res)
-              toast({
-                title: t('credit_note_failed'),
-                description: await getResponseErrorMessage(res),
-                variant: 'destructive',
-              })
-              return
+              return `${t('credit_note_failed')}: ${await getResponseErrorMessage(res)}`
             }
             toast({ title: t('credit_note_success') })
             await onCredited()
           } catch (err) {
-            toast({ title: t('credit_note_failed'), description: getErrorMessage(err), variant: 'destructive' })
+            return `${t('credit_note_failed')}: ${getErrorMessage(err)}`
           } finally {
             setBusy(false)
           }

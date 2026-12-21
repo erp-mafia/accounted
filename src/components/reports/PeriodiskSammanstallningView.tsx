@@ -286,34 +286,34 @@ export function PeriodiskSammanstallningView() {
                 <div>
                   <div className="text-xs text-muted-foreground">Tjänster (typ 3)</div>
                   <div className="font-display text-xl tabular-nums">
-                    {formatWholeKr(data.totals.services)} kr
+                    {formatCurrency(data.totals.services, 'SEK', { maximumFractionDigits: 0 })}
                   </div>
                 </div>
                 <div>
                   <div className="text-xs text-muted-foreground">Varor (typ 1)</div>
                   <div className="font-display text-xl tabular-nums">
-                    {formatWholeKr(data.totals.goods)} kr
+                    {formatCurrency(data.totals.goods, 'SEK', { maximumFractionDigits: 0 })}
                   </div>
                 </div>
                 <div>
                   <div className="text-xs text-muted-foreground">Trepart (typ 2)</div>
                   <div className="font-display text-xl tabular-nums">
-                    {formatWholeKr(data.totals.triangulation)} kr
+                    {formatCurrency(data.totals.triangulation, 'SEK', { maximumFractionDigits: 0 })}
                   </div>
                 </div>
               </div>
 
               {/* Reconciliation */}
               {data.reconciliation.matches !== null && (data.totals.rowCount > 0 || !data.reconciliation.matches) && (
-                <div className="text-sm text-muted-foreground border-t pt-3">
+                <div className="text-sm text-muted-foreground border-t-hairline pt-3">
                   {data.reconciliation.matches ? (
                     <span className="text-foreground inline-flex items-start gap-2">
                       <CheckCircleIcon className="h-4 w-4 mt-1 shrink-0 text-success" />
                       <span>
                         Stämmer mot momsdeklarationen
-                        {' '}(Ruta 39: {formatWholeKr(data.reconciliation.ruta39 ?? 0)} kr,
-                        {' '}Ruta 35: {formatWholeKr(data.reconciliation.ruta35 ?? 0)} kr,
-                        {' '}Ruta 38: {formatWholeKr(data.reconciliation.ruta38 ?? 0)} kr)
+                        {' '}(Ruta 39: {formatCurrency(data.reconciliation.ruta39 ?? 0, 'SEK', { maximumFractionDigits: 0 })},
+                        {' '}Ruta 35: {formatCurrency(data.reconciliation.ruta35 ?? 0, 'SEK', { maximumFractionDigits: 0 })},
+                        {' '}Ruta 38: {formatCurrency(data.reconciliation.ruta38 ?? 0, 'SEK', { maximumFractionDigits: 0 })})
                       </span>
                     </span>
                   ) : (
@@ -321,9 +321,9 @@ export function PeriodiskSammanstallningView() {
                       <ExclamationTriangleIcon className="h-4 w-4 mt-1 shrink-0" />
                       <span>
                         Avviker från momsdeklarationen: kontrollera bokföringen.
-                        {' '}Ruta 39: {formatWholeKr(data.reconciliation.ruta39 ?? 0)} kr,
-                        {' '}Ruta 35: {formatWholeKr(data.reconciliation.ruta35 ?? 0)} kr,
-                        {' '}Ruta 38: {formatWholeKr(data.reconciliation.ruta38 ?? 0)} kr.
+                        {' '}Ruta 39: {formatCurrency(data.reconciliation.ruta39 ?? 0, 'SEK', { maximumFractionDigits: 0 })},
+                        {' '}Ruta 35: {formatCurrency(data.reconciliation.ruta35 ?? 0, 'SEK', { maximumFractionDigits: 0 })},
+                        {' '}Ruta 38: {formatCurrency(data.reconciliation.ruta38 ?? 0, 'SEK', { maximumFractionDigits: 0 })}.
                       </span>
                     </span>
                   )}
@@ -332,7 +332,7 @@ export function PeriodiskSammanstallningView() {
 
               {/* Deadline banner */}
               {data.totals.rowCount > 0 && (
-                <div className="text-sm border-t pt-3">
+                <div className="text-sm border-t-hairline pt-3">
                   <strong>Inlämnas digitalt senast den {deadlineLabel(data.period.end)}</strong>
                   {' '}via e-tjänsten hos Skatteverket. Förseningsavgift: 1 250 kr.
                 </div>
@@ -351,7 +351,7 @@ export function PeriodiskSammanstallningView() {
               </CardHeader>
               <CardContent className="space-y-2 text-sm">
                 {errors.map((w, i) => <WarningItem key={`${w.code}-${w.journalEntryId ?? w.invoiceId ?? w.customerId ?? ''}-${i}`} warning={w} onBuyerSaved={() => setRetryKey((k) => k + 1)} />)}
-                <div className="text-xs text-muted-foreground pt-2 border-t">
+                <div className="text-xs text-muted-foreground pt-2 border-t-hairline">
                   CSV-nedladdning är blockerad tills alla fel åtgärdats.
                 </div>
               </CardContent>
@@ -423,7 +423,7 @@ export function PeriodiskSammanstallningView() {
                             ? rowCustomers(row).map((customer, j) => (
                                 <span key={customer.id}>
                                   {j > 0 && ', '}
-                                  <Link href={`/customers/${customer.id}`} className="underline-offset-4 hover:underline">{customer.name ?? '-'}</Link>
+                                  <Link href={`/customers/${customer.id}`} className="underline-offset-[3px] hover:underline">{customer.name ?? '-'}</Link>
                                 </span>
                               ))
                             : <span className="text-muted-foreground">-</span>
@@ -455,7 +455,7 @@ export function PeriodiskSammanstallningView() {
                 href="https://www.skatteverket.se/foretag/skatterochavdrag/moms/periodisksammanstallning.html"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="text-sm text-muted-foreground hover:text-foreground inline-flex items-center gap-1 underline underline-offset-4"
+                className="text-sm text-muted-foreground hover:text-foreground inline-flex items-center gap-1 underline underline-offset-[3px]"
               >
                 Läs mer hos Skatteverket
                 <ArrowTopRightOnSquareIcon className="h-3 w-3" />
@@ -479,17 +479,17 @@ function WarningItem({ warning, onBuyerSaved }: { warning: PsWarning; onBuyerSav
         {(warning.customerId || warning.invoiceId || warning.journalEntryId) && (
           <div className="text-xs text-muted-foreground mt-1 flex gap-3">
             {warning.customerId && (
-              <Link href={`/customers/${warning.customerId}`} className="underline-offset-4 hover:underline">
+              <Link href={`/customers/${warning.customerId}`} className="underline-offset-[3px] hover:underline">
                 Öppna kund
               </Link>
             )}
             {warning.invoiceId && (
-              <Link href={`/invoices/${warning.invoiceId}`} className="underline-offset-4 hover:underline">
+              <Link href={`/invoices/${warning.invoiceId}`} className="underline-offset-[3px] hover:underline">
                 Öppna faktura
               </Link>
             )}
             {warning.journalEntryId && (
-              <Link href={`/bookkeeping/${warning.journalEntryId}`} className="underline-offset-4 hover:underline">
+              <Link href={`/bookkeeping/${warning.journalEntryId}`} className="underline-offset-[3px] hover:underline">
                 {t('ps_open_voucher', { voucher: warning.voucher ?? '' })}
               </Link>
             )}

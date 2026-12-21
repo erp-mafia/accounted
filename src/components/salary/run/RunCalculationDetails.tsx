@@ -56,7 +56,7 @@ export function RunCalculationDetails({ periodYear, employees, calculationParams
                   <span className="text-muted-foreground">{t('calculation_show')}</span>
                 </summary>
                 {/* Flat calculation steps: one hairline per step, no box. */}
-                <div className="mt-1 divide-y divide-border pl-6 text-xs">
+                <div className="mt-1 divide-y-hairline pl-6 text-xs">
                   {(breakdown?.steps || []).map((step, i) => (
                     <div key={i} className="flex justify-between gap-4 py-1">
                       <span className="min-w-0 text-muted-foreground">
@@ -75,7 +75,7 @@ export function RunCalculationDetails({ periodYear, employees, calculationParams
         {declared && (
           <div>
             <h4 className="text-sm font-medium">{t('calculation_declared_title')}</h4>
-            <div className="mt-1 divide-y divide-border text-xs">
+            <div className="mt-1 divide-y-hairline text-xs">
               <div className="flex justify-between gap-4 py-1">
                 <span className="min-w-0 text-muted-foreground">{t('calculation_computed_label')}</span>
                 <span className="shrink-0 tabular-nums">{formatRunAmount(declared.computed)}</span>

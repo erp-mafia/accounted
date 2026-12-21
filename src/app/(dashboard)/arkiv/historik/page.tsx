@@ -12,7 +12,7 @@ export default async function ArkivHistoryPage() {
   if (!companyId || !isArkivSectionEnabled(companyId)) notFound()
   const [t, tNav] = await Promise.all([getTranslations('arkiv'), getTranslations('nav')])
   return (
-    <div className="space-y-6">
+    <div className="space-y-8">
       <PageHeader parent={{ label: tNav('v3_archive'), href: '/arkiv' }} title={t('history_title')} help={<HelpPopover>{t('history_help')}</HelpPopover>} />
       <ArkivHistory />
     </div>

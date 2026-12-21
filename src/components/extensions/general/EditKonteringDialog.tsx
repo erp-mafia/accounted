@@ -88,7 +88,7 @@ export default function EditKonteringDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent size="document">
         <DialogHeader>
-          <DialogTitle>Ändra kontering</DialogTitle>
+          <DialogTitle>{t('dialog_edit_kontering_title')}</DialogTitle>
           {matchedTransaction && (
             <p className="text-xs text-muted-foreground tabular-nums">
               {t('dialog_matched_transaction')}: {formatCurrency(matchedTransaction.amount_sek)} ·{' '}

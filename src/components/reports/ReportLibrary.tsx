@@ -159,10 +159,10 @@ function SectionRows({
   const [pickingSlug, setPickingSlug] = useState<string | null>(null)
   return (
     <>
-      <tr className="bg-muted/30 max-sm:block">
+      <tr className="max-sm:block">
         <td
           colSpan={3}
-          className="px-4 py-2 text-xs font-semibold text-muted-foreground max-sm:block max-sm:px-2"
+          className="border-b-hairline px-4 pt-4 pb-1 text-xs font-medium text-muted-foreground max-sm:block max-sm:px-2"
         >
           {label}
         </td>

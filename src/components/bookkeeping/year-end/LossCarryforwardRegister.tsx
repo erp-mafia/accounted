@@ -335,7 +335,7 @@ export function LossCarryforwardRegister({ periodId, onSaved }: { periodId: stri
         )}
 
         <div className="space-y-4 border-t-hairline pt-6">
-          <h3 className="text-xs text-muted-foreground">
+          <h3 className="text-xs text-muted-foreground font-medium">
             {t('year_heading', { name: proposal.fiscal_period.name })}
           </h3>
 
@@ -551,7 +551,7 @@ export function LossCarryforwardRegister({ periodId, onSaved }: { periodId: stri
           </div>
 
           {shown && (
-            <div className="rounded-lg bg-muted/50 p-4 text-sm space-y-1">
+            <div className="border-t-hairline pt-3 text-sm space-y-1">
               {shown.ownership_change?.amount_block_limit != null && (
                 <ResultRow label={t('result_limit')} amount={shown.ownership_change.amount_block_limit} />
               )}

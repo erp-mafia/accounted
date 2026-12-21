@@ -32,25 +32,11 @@ interface RegisterResultStepProps {
   onNewImport: () => void
 }
 
-const ENTITY_COPY = {
-  customers: {
-    successTitle: 'Kunder importerade',
-    failTitle: 'Importen misslyckades',
-    listLabel: 'Visa alla kunder',
-    listHref: '/customers',
-  },
-  suppliers: {
-    successTitle: 'Leverantörer importerade',
-    failTitle: 'Importen misslyckades',
-    listLabel: 'Visa alla leverantörer',
-    listHref: '/suppliers',
-  },
-  articles: {
-    successTitle: 'Artiklar importerade',
-    failTitle: 'Importen misslyckades',
-    listLabel: 'Visa alla artiklar',
-    listHref: '/articles',
-  },
+// Where each register's list lives; its words are in import.register_flow.
+const ENTITY_LIST_HREF = {
+  customers: '/customers',
+  suppliers: '/suppliers',
+  articles: '/articles',
 } as const
 
 export default function RegisterResultStep({
@@ -68,7 +54,12 @@ export default function RegisterResultStep({
           listLabel: tEmployees('result_list_label'),
           listHref: '/salary/employees',
         }
-      : ENTITY_COPY[entity]
+      : {
+          successTitle: t(`${entity}.imported_title`),
+          failTitle: t('result_fail_title'),
+          listLabel: t(`result_list_${entity}`),
+          listHref: ENTITY_LIST_HREF[entity],
+        }
   const totalProcessed = result.created + result.updated + result.skipped + result.failed
   const isPartial = result.failed > 0 && result.created + result.updated > 0
 
@@ -77,17 +68,17 @@ export default function RegisterResultStep({
       <CardHeader>
         <div className="flex items-center gap-3">
           {result.success ? (
-            <CheckCircleIcon className="h-6 w-6 text-success" />
+            <CheckCircleIcon className="h-5 w-5 text-success" />
           ) : isPartial ? (
-            <ExclamationTriangleIcon className="h-6 w-6 text-warning" />
+            <ExclamationTriangleIcon className="h-5 w-5 text-warning" />
           ) : (
-            <XCircleIcon className="h-6 w-6 text-destructive" />
+            <XCircleIcon className="h-5 w-5 text-destructive" />
           )}
           <CardTitle>
             {result.success
               ? copy.successTitle
               : isPartial
-                ? 'Import slutförd med fel'
+                ? t('imported_with_errors_title')
                 : copy.failTitle}
           </CardTitle>
         </div>
@@ -95,25 +86,25 @@ export default function RegisterResultStep({
       <CardContent className="space-y-6">
         {/* Stats */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-          <Stat label="Skapade" value={result.created} accent="success" />
-          <Stat label="Uppdaterade" value={result.updated} accent="warning" />
-          <Stat label="Hoppades över" value={result.skipped} />
-          <Stat label="Misslyckades" value={result.failed} accent={result.failed > 0 ? 'destructive' : 'muted'} />
+          <Stat label={t('stat_created')} value={result.created} accent="success" />
+          <Stat label={t('stat_updated')} value={result.updated} accent="warning" />
+          <Stat label={t('stat_skipped')} value={result.skipped} />
+          <Stat label={t('stat_failed')} value={result.failed} accent={result.failed > 0 ? 'destructive' : 'muted'} />
         </div>
 
         {totalProcessed === 0 && (
-          <p className="text-sm text-muted-foreground">Inga rader bearbetades.</p>
+          <p className="text-sm text-muted-foreground">{t('no_rows_processed')}</p>
         )}
 
         {/* Errors */}
         {result.errors.length > 0 && (
           <div className="space-y-2">
-            <h4 className="text-sm font-medium">Rader som inte kunde importeras</h4>
+            <h4 className="text-sm font-medium">{t('rows_failed_title')}</h4>
             <div className="bg-destructive/8 rounded-lg max-h-60 overflow-y-auto">
               <ul className="divide-y divide-destructive/20">
                 {result.errors.map((e, i) => (
                   <li key={i} className="px-3 py-2 text-sm">
-                    <span className="font-medium">Rad {e.row_index}: {e.name}</span>
+                    <span className="font-medium">{t('row_error', { row: e.row_index, name: e.name })}</span>
                     <span className="text-muted-foreground">: {e.reason}</span>
                   </li>
                 ))}
@@ -140,7 +131,7 @@ export default function RegisterResultStep({
               <ArrowRightIcon className="h-4 w-4 ml-2" />
             </Link>
           </Button>
-          <Button variant="ghost" onClick={onNewImport}>Ny import</Button>
+          <Button variant="ghost" onClick={onNewImport}>{t('new_import')}</Button>
         </div>
       </CardContent>
     </Card>
@@ -160,10 +151,10 @@ function Stat({
     <div className="rounded-lg p-4 text-center bg-control shadow-raised">
       <p
         className={
-          accent === 'success' ? 'text-2xl font-semibold tabular-nums text-success' :
-          accent === 'warning' ? 'text-2xl font-semibold tabular-nums text-warning' :
-          accent === 'destructive' ? 'text-2xl font-semibold tabular-nums text-destructive' :
-          'text-2xl font-semibold tabular-nums'
+          accent === 'success' ? 'font-display text-2xl tabular-nums text-success' :
+          accent === 'warning' ? 'font-display text-2xl tabular-nums text-warning' :
+          accent === 'destructive' ? 'font-display text-2xl tabular-nums text-destructive' :
+          'font-display text-2xl tabular-nums'
         }
       >
         {value}

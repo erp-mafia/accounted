@@ -474,7 +474,7 @@ function MonthCellPanel({
                   <td className={cn(VTD_CLASS, 'whitespace-nowrap')}>
                     <Link
                       href={`/bookkeeping/${line.journal_entry_id}`}
-                      className="font-mono text-xs text-foreground underline decoration-foreground/25 underline-offset-4 transition-colors duration-150 hover:decoration-foreground"
+                      className="font-mono text-xs text-foreground underline decoration-foreground/25 underline-offset-[3px] transition-colors duration-150 hover:decoration-foreground"
                     >
                       {formatVoucher(line)}
                     </Link>

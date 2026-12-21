@@ -120,7 +120,7 @@ export function CounterpartList({
                   <div className="flex min-w-0 items-center gap-2">
                     <BrandMark name={row.name} className="shrink-0" />
                     {row.partyId ? (
-                      <button type="button" className="min-w-0 truncate text-left text-foreground hover:underline underline-offset-4" onClick={() => onOpen(row)}>
+                      <button type="button" className="min-w-0 truncate text-left text-foreground hover:underline underline-offset-[3px]" onClick={() => onOpen(row)}>
                         {row.name}
                       </button>
                     ) : (

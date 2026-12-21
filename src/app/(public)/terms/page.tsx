@@ -7,7 +7,7 @@ export function generateMetadata(): Metadata {
   return { title: 'Användarvillkor - Accounted' }
 }
 
-const link = 'text-primary underline underline-offset-4'
+const link = 'text-primary underline underline-offset-[3px]'
 
 /**
  * Terms, version 2 (published 2026-11-04). It binds

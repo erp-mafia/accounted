@@ -61,7 +61,7 @@ function MarkdownLink({
 
   if (isInternalHref(href)) {
     return (
-      <Link href={href} title={title} className="underline underline-offset-2">
+      <Link href={href} title={title} className="underline underline-offset-[3px]">
         {children}
       </Link>
     )
@@ -73,7 +73,7 @@ function MarkdownLink({
       title={title}
       target="_blank"
       rel="noopener noreferrer"
-      className="underline underline-offset-2"
+      className="underline underline-offset-[3px]"
     >
       {children}
     </a>

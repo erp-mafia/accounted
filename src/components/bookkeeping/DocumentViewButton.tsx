@@ -1,5 +1,6 @@
 'use client'
 
+import { useTranslations } from 'next-intl'
 import { UUID_RE } from '@/lib/invariants/uuid'
 import { ArrowTopRightOnSquareIcon, PaperClipIcon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
@@ -34,14 +35,15 @@ export function DocumentViewButton({ documentId, label = 'Visa dokument', classN
   const { toast } = useToast()
   const { appName } = useBranding()
 
+  const t = useTranslations('common')
   const handleClick = () => {
     // documentId originates from staged preview_data (Record<string, unknown>);
     // validate the shape before interpolating into the URL so a malformed
     // payload can't point the tab at another internal endpoint.
     if (!UUID_RE.test(documentId)) {
       toast({
-        title: 'Ogiltigt dokument-ID',
-        description: 'Försök ladda om sidan eller kontakta support.',
+        title: t('document_open_invalid_title'),
+        description: t('document_open_invalid_description'),
         variant: 'destructive',
       })
       return
@@ -56,8 +58,8 @@ export function DocumentViewButton({ documentId, label = 'Visa dokument', classN
       tab.opener = null
     } else {
       toast({
-        title: 'Kunde inte öppna dokumentet',
-        description: `Tillåt popupfönster för ${appName} i webbläsaren och försök igen.`,
+        title: t('document_open_failed_title'),
+        description: t('document_open_popup_blocked', { app: appName }),
         variant: 'destructive',
       })
     }
@@ -90,7 +92,7 @@ export function DocumentViewButton({ documentId, label = 'Visa dokument', classN
     >
       {/* It opens a new tab, which is what this glyph says; the eye it
           replaced reads as a show/hide toggle (crm#1003). */}
-      <ArrowTopRightOnSquareIcon className="h-3.5 w-3.5" aria-hidden />
+      <ArrowTopRightOnSquareIcon className="h-4 w-4" aria-hidden />
       {label}
     </Button>
   )

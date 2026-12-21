@@ -66,17 +66,17 @@ interface CreateAssetDialogProps {
 // Mark (land) is never depreciated: no years, its label from the messages.
 // A förbättringsutgift på annans fastighet (1120/1129, 7840) prefills 5
 // years; its label is from the messages too.
-const CATEGORY_OPTIONS: { value: AssetCategory; label: string; defaultYears: number }[] = [
-  { value: 'computer', label: 'Dator / IT-utrustning', defaultYears: 3 },
-  { value: 'equipment', label: 'Inventarier', defaultYears: 5 },
-  { value: 'machinery', label: 'Maskiner', defaultYears: 10 },
-  { value: 'vehicle', label: 'Fordon', defaultYears: 5 },
-  { value: 'building', label: 'Byggnad', defaultYears: 25 },
-  { value: 'leasehold_improvement', label: '', defaultYears: 5 },
-  { value: 'land', label: '', defaultYears: 0 },
-  { value: 'land_improvement', label: 'Markanläggning', defaultYears: 10 },
-  { value: 'immaterial', label: 'Immateriell tillgång', defaultYears: 5 },
-  { value: 'other_tangible', label: 'Övrig materiell tillgång', defaultYears: 5 },
+const CATEGORY_OPTIONS: { value: AssetCategory; defaultYears: number }[] = [
+  { value: 'computer', defaultYears: 3 },
+  { value: 'equipment', defaultYears: 5 },
+  { value: 'machinery', defaultYears: 10 },
+  { value: 'vehicle', defaultYears: 5 },
+  { value: 'building', defaultYears: 25 },
+  { value: 'leasehold_improvement', defaultYears: 5 },
+  { value: 'land', defaultYears: 0 },
+  { value: 'land_improvement', defaultYears: 10 },
+  { value: 'immaterial', defaultYears: 5 },
+  { value: 'other_tangible', defaultYears: 5 },
 ]
 
 // An account left empty is not sent: the server resolves the default
@@ -150,12 +150,8 @@ export function CreateAssetDialog({ open, onOpenChange, onCreated }: CreateAsset
   // never silently undone by an account outside 101x.
   const ownDevelopmentPair = category === 'immaterial' && isK3 && internallyGenerated
   const isLand = category === 'land'
-  const optionLabel = (option: { value: AssetCategory; label: string }) =>
-    option.value === 'land'
-      ? t('category_land')
-      : option.value === 'leasehold_improvement'
-        ? t('category_leasehold_improvement')
-        : option.label
+  // The asset register's name for each category (assets.category_*).
+  const optionLabel = (option: { value: AssetCategory }) => t(`category_${option.value}`)
 
   const parsedAcquisitionCost = parseFloat(acquisitionCost)
   const parsedOpeningAmount = openingAmount.trim() === '' ? 0 : parseFloat(openingAmount)
@@ -183,7 +179,7 @@ export function CreateAssetDialog({ open, onOpenChange, onCreated }: CreateAsset
     const lifeMissing = !isLand && (!Number.isInteger(months) || months <= 0 || (takenOver && months > 600))
     if (basicsMissing || lifeMissing) {
       setError(
-        !basicsMissing && takenOver ? t('remaining_life.error') : 'Fyll i namn, anskaffningsvärde och avskrivningstid.',
+        !basicsMissing && takenOver ? t('remaining_life.error') : t('dialog_fill_basics'),
       )
       return
     }
@@ -270,7 +266,7 @@ export function CreateAssetDialog({ open, onOpenChange, onCreated }: CreateAsset
       })
       const body = await res.json()
       if (!res.ok) {
-        setError(getUserErrorMessage(body?.error) ?? 'Kunde inte spara tillgången')
+        setError(getUserErrorMessage(body?.error) ?? t('dialog_create_failed'))
         return
       }
       if (identificationChanges && body?.data?.id) {
@@ -283,7 +279,7 @@ export function CreateAssetDialog({ open, onOpenChange, onCreated }: CreateAsset
           })
         }
       }
-      toast({ title: 'Tillgång sparad', description: name.trim() })
+      toast({ title: t('dialog_created_title'), description: name.trim() })
       setIdentificationValue(identificationFrom())
       // Reset form for next entry
       setName('')
@@ -299,7 +295,7 @@ export function CreateAssetDialog({ open, onOpenChange, onCreated }: CreateAsset
       setComponentDrafts([])
       onCreated()
     } catch (err) {
-      setError(err instanceof Error ? getUserErrorMessage(err) : 'Okänt fel')
+      setError(err instanceof Error ? getUserErrorMessage(err) : t('dialog_unknown_error'))
     } finally {
       setSubmitting(false)
     }
@@ -307,13 +303,13 @@ export function CreateAssetDialog({ open, onOpenChange, onCreated }: CreateAsset
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className={isK3 ? 'sm:max-w-2xl' : 'sm:max-w-md'}>
+      <DialogContent size={isK3 ? 'wide' : 'form'}>
         <DialogHeader>
-          <DialogTitle>Ny anläggningstillgång</DialogTitle>
+          <DialogTitle>{t('dialog_create_title')}</DialogTitle>
         </DialogHeader>
         <div className="space-y-4">
           <div className="space-y-1.5">
-            <Label htmlFor="asset-name">Namn</Label>
+            <Label htmlFor="asset-name">{t('dialog_name')}</Label>
             <Input
               id="asset-name"
               value={name}
@@ -323,7 +319,7 @@ export function CreateAssetDialog({ open, onOpenChange, onCreated }: CreateAsset
             />
           </div>
           <div className="space-y-1.5">
-            <Label htmlFor="asset-category">Kategori</Label>
+            <Label htmlFor="asset-category">{t('dialog_category')}</Label>
             <Select value={category} onValueChange={(v) => handleCategoryChange(v as AssetCategory)}>
               <SelectTrigger id="asset-category">
                 <SelectValue />
@@ -341,8 +337,7 @@ export function CreateAssetDialog({ open, onOpenChange, onCreated }: CreateAsset
             )}
             {category === 'immaterial' && !isK3 && (
               <p className="text-xs text-muted-foreground">
-                Bokförs som förvärvad immateriell tillgång (konto 1090). Egenupparbetad
-                utveckling får inte aktiveras enligt K2 (BFNAR 2016:10 punkt 10.4): det kräver K3.
+                {t('dialog_immaterial_k2')}
               </p>
             )}
             {category === 'immaterial' && isK3 && (
@@ -369,7 +364,7 @@ export function CreateAssetDialog({ open, onOpenChange, onCreated }: CreateAsset
           />
           <div className="grid grid-cols-2 gap-4">
             <div className="space-y-1.5">
-              <Label htmlFor="asset-date">Anskaffat</Label>
+              <Label htmlFor="asset-date">{t('dialog_acquired')}</Label>
               <Input
                 id="asset-date"
                 type="date"
@@ -379,7 +374,7 @@ export function CreateAssetDialog({ open, onOpenChange, onCreated }: CreateAsset
             </div>
             <div className="space-y-1.5">
               <div className="flex items-center gap-2">
-                <Label htmlFor="asset-cost">Anskaffningsvärde (kr)</Label>
+                <Label htmlFor="asset-cost">{t('components.cost')}</Label>
                 <HelpPopover>{t('register_help')}</HelpPopover>
               </div>
               <Input
@@ -419,7 +414,7 @@ export function CreateAssetDialog({ open, onOpenChange, onCreated }: CreateAsset
           ) : (
           <div className="space-y-1.5">
             <div className="flex items-center gap-2">
-              <Label htmlFor="asset-life">Avskrivningstid (år)</Label>
+              <Label htmlFor="asset-life">{t('dialog_useful_life')}</Label>
               <HelpPopover>{t('life_help')}</HelpPopover>
             </div>
             <Input
@@ -546,14 +541,14 @@ export function CreateAssetDialog({ open, onOpenChange, onCreated }: CreateAsset
           )}
         </div>
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={submitting}>
-            Avbryt
+          <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={submitting}>
+            {t('dialog_cancel')}
           </Button>
           <Button onClick={handleSubmit} loading={submitting}>
             {submitting ? (
-              'Sparar…'
+              t('dialog_saving')
             ) : (
-              'Spara'
+              t('dialog_save')
             )}
           </Button>
         </DialogFooter>

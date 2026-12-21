@@ -8,9 +8,11 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFailure,
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  useDialogFailure,
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -101,6 +103,7 @@ export default function CreateInvoiceFromOrderDialog({
   const router = useRouter()
   const { toast } = useToast()
   const [submitting, setSubmitting] = useState(false)
+  const [failure, setFailure] = useDialogFailure(open)
 
   const confirmCustomer = needsCustomerInput(order)
   // '' = a new customer from the fields below.
@@ -170,6 +173,7 @@ export default function CreateInvoiceFromOrderDialog({
   const paidDay = formatDate(defaultEntryDate(order))
 
   async function handleCreate() {
+    setFailure(null)
     setSubmitting(true)
     try {
       const res = await fetch(`/api/webshop-orders/${order.id}/create-invoice`, {
@@ -179,11 +183,7 @@ export default function CreateInvoiceFromOrderDialog({
       })
       const json = (await res.json()) as { invoice_id?: string }
       if (!res.ok || !json.invoice_id) {
-        toast({
-          title: t('invoice_create_failed'),
-          description: getErrorMessage(json, { statusCode: res.status, locale }),
-          variant: 'destructive',
-        })
+        setFailure(`${t('invoice_create_failed')}: ${getErrorMessage(json, { statusCode: res.status, locale })}`)
         return
       }
       onCreated()
@@ -196,7 +196,7 @@ export default function CreateInvoiceFromOrderDialog({
       toast({ title: t('invoice_created') })
       router.push(`/invoices/${json.invoice_id}`)
     } catch {
-      toast({ title: t('invoice_create_failed'), variant: 'destructive' })
+      setFailure(t('invoice_create_failed'))
     } finally {
       setSubmitting(false)
     }
@@ -282,7 +282,8 @@ export default function CreateInvoiceFromOrderDialog({
         </div>
 
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={submitting}>
+          {failure && <DialogFailure>{failure}</DialogFailure>}
+          <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={submitting}>
             {t('cancel')}
           </Button>
           <Button onClick={handleCreate} disabled={submitting || blocked}>

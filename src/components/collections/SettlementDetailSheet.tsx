@@ -41,6 +41,7 @@ import { accountWithName } from '@/lib/collections/voucher-text'
 import { getBasLoadedByNumber } from '@/lib/bookkeeping/bas-lazy'
 import { useBasReference } from '@/lib/bookkeeping/use-bas-reference'
 import { cn, formatDate } from '@/lib/utils'
+import { VTD_CLASS, VTH_CLASS } from '@/components/ui/dry-table'
 
 interface SettlementDetailSheetProps {
   settlementId: string | null
@@ -171,7 +172,7 @@ export function SettlementDetailSheet({ settlementId, words, canWrite, onClose, 
                     <span className="text-xs text-muted-foreground">{t(SETTLEMENT_STATUS_KEYS[detail.status])}</span>
                   )}
                   {detail.journalEntryId && (
-                    <Link href={`/bookkeeping/${detail.journalEntryId}`} className="underline underline-offset-4">
+                    <Link href={`/bookkeeping/${detail.journalEntryId}`} className="underline underline-offset-[3px]">
                       {t('voucher_link', { number: detail.voucher ?? '' })}
                     </Link>
                   )}
@@ -182,7 +183,7 @@ export function SettlementDetailSheet({ settlementId, words, canWrite, onClose, 
                     {detail.duplicateOf?.voucher ? (
                       <>
                         {tw('duplicate_body', { voucher: detail.duplicateOf.voucher })}{' '}
-                        <Link href={`/bookkeeping/${detail.duplicateOf.journalEntryId}`} className="underline underline-offset-4">
+                        <Link href={`/bookkeeping/${detail.duplicateOf.journalEntryId}`} className="underline underline-offset-[3px]">
                           {t('voucher_link', { number: detail.duplicateOf.voucher ?? '' })}
                         </Link>
                       </>
@@ -348,7 +349,7 @@ export function SettlementDetailSheet({ settlementId, words, canWrite, onClose, 
             {voucherRows && (
               <button
                 type="button"
-                className="text-xs underline underline-offset-2"
+                className="text-xs underline underline-offset-[3px]"
                 aria-expanded={showVoucher}
                 onClick={() => setShowVoucher((v) => !v)}
               >
@@ -398,22 +399,22 @@ function VoucherTable({
   return (
     <table className="w-full border-collapse text-[13px]" aria-label={t('confirm_voucher_heading')}>
       <thead>
-        <tr className="text-xs text-muted-foreground">
-          <th className="py-1 text-left font-normal">{t('col_account')}</th>
-          <th className="py-1 text-right font-normal">{t('col_debit')}</th>
-          <th className="py-1 text-right font-normal">{t('col_credit')}</th>
+        <tr>
+          <th className={VTH_CLASS}>{t('col_account')}</th>
+          <th className={cn(VTH_CLASS, 'text-right')}>{t('col_debit')}</th>
+          <th className={cn(VTH_CLASS, 'pr-0 text-right')}>{t('col_credit')}</th>
         </tr>
       </thead>
       <tbody>
         {rows.map((row, index) => (
-          <tr key={`${row.accountNumber ?? 'waiting'}-${index}`} className="border-t-hairline">
-            <td className={cn('py-1 pr-3', row.waiting && 'text-attn')}>
+          <tr key={`${row.accountNumber ?? 'waiting'}-${index}`}>
+            <td className={cn(VTD_CLASS, row.waiting && 'text-attn')}>
               {row.accountNumber
                 ? accountWithName(row.accountNumber, accounts, getBasLoadedByNumber(row.accountNumber)?.account_name)
                 : t('voucher_waiting')}
             </td>
-            <td className="py-1 text-right tabular-nums">{row.debit ? formatSettlementAmount(row.debit) : ''}</td>
-            <td className="py-1 text-right tabular-nums">{row.credit ? formatSettlementAmount(row.credit) : ''}</td>
+            <td className={cn(VTD_CLASS, 'text-right tabular-nums')}>{row.debit ? formatSettlementAmount(row.debit) : ''}</td>
+            <td className={cn(VTD_CLASS, 'pr-0 text-right tabular-nums')}>{row.credit ? formatSettlementAmount(row.credit) : ''}</td>
           </tr>
         ))}
       </tbody>

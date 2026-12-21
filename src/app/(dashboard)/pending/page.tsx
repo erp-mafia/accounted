@@ -23,7 +23,7 @@ import { AnchoredPanel } from '@/components/ui/anchored-panel'
 import { Kbd } from '@/components/ui/count-tile'
 import { ContextPicker } from '@/components/common/ContextPicker'
 import { SegmentedControl } from '@/components/ui/segmented-control'
-import { RowSelectCheckbox, HOVER_REVEAL_CLASS, LIST_BLEED_CLASS, QUIET_LINK_CLASS } from '@/components/ui/dry-table'
+import { HOVER_REVEAL_CLASS, LIST_BLEED_CLASS, QUIET_LINK_CLASS, RowSelectCheckbox, VTD_CLASS, VTH_CLASS } from '@/components/ui/dry-table'
 import { useBulkSelection } from '@/lib/hooks/use-bulk-selection'
 import {
   SlideOver,
@@ -1654,7 +1654,7 @@ export default function PendingOperationsPage() {
       message: failureText(failure),
       action:
         fixHref && copy ? (
-          <Link href={fixHref} className="underline underline-offset-2">
+          <Link href={fixHref} className="underline underline-offset-[3px]">
             {t(copy.link)}
           </Link>
         ) : undefined,
@@ -1981,7 +1981,7 @@ export default function PendingOperationsPage() {
             aria-pressed={sortOrder === 'asc'}
             title={sortOrder === 'asc' ? t('sort_oldest_first') : t('sort_newest_first')}
           >
-            <ArrowsUpDownIcon className="h-3.5 w-3.5" aria-hidden="true" />
+            <ArrowsUpDownIcon className="h-4 w-4" aria-hidden="true" />
             {sortOrder === 'asc' ? t('sort_oldest_first') : t('sort_newest_first')}
           </Button>
         )}
@@ -2122,7 +2122,7 @@ export default function PendingOperationsPage() {
             />
           ) : (
             <DataListEmpty
-              icon={<ClipboardDocumentCheckIcon className="h-6 w-6" />}
+              icon={<ClipboardDocumentCheckIcon className="h-5 w-5" />}
               title={t('empty_history_title')}
               description={t('empty_finished_description')}
             />
@@ -2381,7 +2381,7 @@ export default function PendingOperationsPage() {
                           {rowLine.text}
                         </span>
                         {rowLine.fixHref && (
-                          <a href={rowLine.fixHref} className="shrink-0 underline underline-offset-2" onClick={(e) => e.stopPropagation()}>
+                          <a href={rowLine.fixHref} className="shrink-0 underline underline-offset-[3px]" onClick={(e) => e.stopPropagation()}>
                             {rowLine.fixLabel}
                           </a>
                         )}
@@ -2952,21 +2952,21 @@ function BulkApproveSummary({ ops, titleId }: { ops: PendingOperation[]; titleId
           {group.accounts.length > 0 && (
             <table className="w-full text-xs tabular-nums">
               <thead>
-                <tr className="text-muted-foreground">
-                  <th className="py-1 text-left font-normal">{t('shared_ack_account')}</th>
-                  <th className="py-1 text-right font-normal">{t('shared_ack_debit')}</th>
-                  <th className="py-1 text-right font-normal">{t('shared_ack_credit')}</th>
+                <tr>
+                  <th className={VTH_CLASS}>{t('shared_ack_account')}</th>
+                  <th className={cn(VTH_CLASS, 'text-right')}>{t('shared_ack_debit')}</th>
+                  <th className={cn(VTH_CLASS, 'pr-0 text-right')}>{t('shared_ack_credit')}</th>
                 </tr>
               </thead>
               <tbody>
                 {group.accounts.map((account) => (
                   <tr key={account.account_number} className="border-t-hairline">
-                    <td className="py-1">
+                    <td className={VTD_CLASS}>
                       <span className="font-mono">{account.account_number}</span>
                       {account.account_name ? ` ${account.account_name}` : ''}
                     </td>
-                    <td className="py-1 text-right font-mono">{account.debit > 0 ? formatAmount(account.debit) : ''}</td>
-                    <td className="py-1 text-right font-mono">{account.credit > 0 ? formatAmount(account.credit) : ''}</td>
+                    <td className={cn(VTD_CLASS, 'text-right font-mono')}>{account.debit > 0 ? formatAmount(account.debit) : ''}</td>
+                    <td className={cn(VTD_CLASS, 'pr-0 text-right font-mono')}>{account.credit > 0 ? formatAmount(account.credit) : ''}</td>
                   </tr>
                 ))}
               </tbody>

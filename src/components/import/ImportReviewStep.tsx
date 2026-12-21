@@ -291,7 +291,7 @@ export default function ImportReviewStep({
               </div>
             ) : (
               <div className="flex flex-col items-center text-center space-y-6">
-                <SpinnerIcon className="h-10 w-10 text-primary animate-spin" />
+                <SpinnerIcon className="h-5 w-5 text-muted-foreground animate-spin" />
                 <div className="space-y-1">
                   <p className="font-medium text-lg">{tStep('importing')}</p>
                   <p className="text-sm text-muted-foreground">
@@ -339,15 +339,15 @@ export default function ImportReviewStep({
         </CardHeader>
         <CardContent className="space-y-4">
           <div className="grid gap-4 md:grid-cols-3">
-            <div className="flex items-center gap-3 p-3 bg-muted rounded-lg">
-              <DocumentTextIcon className="h-8 w-8 text-muted-foreground" />
+            <div className="flex items-center gap-3">
+              <DocumentTextIcon className="h-5 w-5 text-muted-foreground" />
               <div>
                 <p className="font-medium">{preview.companyName || tStep('unknown_company')}</p>
                 <p className="text-sm text-muted-foreground">{preview.orgNumber || tStep('no_org_number')}</p>
               </div>
             </div>
-            <div className="flex items-center gap-3 p-3 bg-muted rounded-lg">
-              <CalendarIcon className="h-8 w-8 text-muted-foreground" />
+            <div className="flex items-center gap-3">
+              <CalendarIcon className="h-5 w-5 text-muted-foreground" />
               <div>
                 <p className="font-medium">{tStep('fiscal_year')}</p>
                 <p className="text-sm text-muted-foreground">
@@ -361,8 +361,8 @@ export default function ImportReviewStep({
                 </p>
               </div>
             </div>
-            <div className="flex items-center gap-3 p-3 bg-muted rounded-lg">
-              <CircleStackIcon className="h-8 w-8 text-muted-foreground" />
+            <div className="flex items-center gap-3">
+              <CircleStackIcon className="h-5 w-5 text-muted-foreground" />
               <div>
                 <p className="font-medium">{tStep('accounts_mapped', { count: mappedCount })}</p>
                 <p className="text-sm text-muted-foreground">
@@ -546,7 +546,7 @@ export default function ImportReviewStep({
 
           {/* No-underlag exemption: keeps a multi-year migration from flooding
               "Att hantera: saknade underlag" with thousands of items. */}
-          <div className="flex items-start justify-between border-t pt-6">
+          <div className="flex items-start justify-between border-t-hairline pt-6">
             <div className="space-y-0.5 pr-4">
               <Label htmlFor="mark-no-doc-required" className="font-medium flex items-center gap-2">
                 {tStep('no_doc_required')}

@@ -42,12 +42,7 @@ export function MonthlyFxRevaluationAction() {
     })
     const body = await res.json().catch(() => ({}))
     if (!res.ok) {
-      toast({
-        title: t('fx_monthly_failed'),
-        description: getErrorMessage(body, { locale, fallback: t('fx_monthly_failed') }),
-        variant: 'destructive',
-      })
-      return
+      return `${t('fx_monthly_failed')}: ${getErrorMessage(body, { locale, fallback: t('fx_monthly_failed') })}`
     }
     toast({
       title: body.data

@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog'
 import { submitOnEnter } from '@/components/ui/dialog-keyboard'
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs'
 import { useToast } from '@/components/ui/use-toast'
@@ -408,7 +408,7 @@ export function SupplierPaymentDialog({
                 <BankAppQrDisclosure qr={bankAppQr} />
 
                 <div className="flex justify-end gap-2">
-                  <Button variant="outline" onClick={() => onOpenChange(false)}>
+                  <Button variant="ghost" onClick={() => onOpenChange(false)}>
                     {t('cancel')}
                   </Button>
                   <Button
@@ -495,14 +495,14 @@ export function SupplierPaymentDialog({
                 )
               })}
             </div>
-            <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-              <Button variant="outline" onClick={() => setDuplicateCandidates(null)}>
+            <DialogFooter>
+              <Button variant="ghost" onClick={() => setDuplicateCandidates(null)}>
                 {t('cancel')}
               </Button>
               <Button variant="outline" onClick={() => handleMarkPaid(true)} disabled={isProcessing}>
                 {isProcessing ? t('processing') : t('create_voucher_anyway')}
               </Button>
-            </div>
+            </DialogFooter>
           </div>
         </DialogContent>
       </Dialog>

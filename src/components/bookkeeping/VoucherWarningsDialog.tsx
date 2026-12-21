@@ -2,7 +2,7 @@
 
 import { useState, type ReactNode } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { HelpPopover } from '@/components/ui/help-popover'
 import type { VoucherWarning } from '@/lib/bookkeeping/voucher-plausibility'
@@ -61,7 +61,7 @@ export default function VoucherWarningsDialog({
                       href={`/bookkeeping/${voucherId}`}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="text-xs text-muted-foreground underline underline-offset-2"
+                      className="text-xs text-muted-foreground underline underline-offset-[3px]"
                     >
                       {t('view_voucher')}
                     </a>
@@ -70,14 +70,14 @@ export default function VoucherWarningsDialog({
               )
             })}
           </ul>
-          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-            <Button variant="outline" onClick={onCancel} disabled={processing}>
+          <DialogFooter>
+            <Button variant="ghost" onClick={onCancel} disabled={processing}>
               {cancelLabel ?? t('cancel')}
             </Button>
             <Button onClick={onConfirm} loading={processing}>
               {t('confirm')}
             </Button>
-          </div>
+          </DialogFooter>
         </div>
       </DialogContent>
     </Dialog>

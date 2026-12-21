@@ -113,7 +113,7 @@ export function CustomerMergeDialog({
             />
           </div>
           {other ? (
-            <ul className="divide-y divide-border">
+            <ul className="divide-y-hairline">
               {cards.map((c) => (
                 <li key={c.id} className="flex items-center gap-3 px-4 py-3 text-[13px]">
                   <span className="min-w-0 flex-1 truncate font-medium">{label(c)}</span>
@@ -145,7 +145,7 @@ export function CustomerMergeDialog({
           {error ? <p className="text-[13px] text-destructive">{error}</p> : null}
         </div>
         <DialogFooter>
-          <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={busy}>
+          <Button type="button" variant="ghost" onClick={() => onOpenChange(false)} disabled={busy}>
             {tCommon('cancel')}
           </Button>
           <Button type="button" onClick={() => void confirm()} loading={busy} disabled={!preview || !!error}>

@@ -216,7 +216,7 @@ export function CreditSetoffDialog({
         )}
 
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={sending}>
+          <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={sending}>
             {tCommon('cancel')}
           </Button>
           <Button onClick={() => void book()} loading={sending} disabled={!ready}>

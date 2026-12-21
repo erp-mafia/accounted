@@ -38,20 +38,20 @@ export default function BankFileResultStep({
           <CardTitle className="flex items-center gap-2">
             {isSuccess ? (
               <>
-                <CheckCircleIcon className="h-6 w-6 text-success" />
-                Import genomförd
+                <CheckCircleIcon className="h-5 w-5 text-success" />
+                {t('bank_file_result_done')}
               </>
             ) : (
               <>
-                <XCircleIcon className="h-6 w-6 text-destructive" />
-                Import misslyckades
+                <XCircleIcon className="h-5 w-5 text-destructive" />
+                {t('bank_file_result_failed')}
               </>
             )}
           </CardTitle>
           <CardDescription>
             {isSuccess
-              ? `${result.imported} transaktioner importerades framgångsrikt.`
-              : `${result.errors} fel uppstod under importen.`}
+              ? t('bank_file_result_imported', { count: result.imported })
+              : t('bank_file_result_errors', { count: result.errors })}
           </CardDescription>
           {/* Close the silent-dedup loop: without this line, skipped rows just
               look like they vanished (fewer imported than parsed, no
@@ -65,7 +65,7 @@ export default function BankFileResultStep({
         {!isSuccess && result.first_error && (
           <CardContent>
             <div className="bg-destructive/8 rounded-lg p-3 text-sm">
-              <p className="font-medium text-destructive">Databasfel</p>
+              <p className="font-medium text-destructive">{t('bank_file_result_database_error')}</p>
               <p className="mt-1 font-mono text-xs text-muted-foreground break-all">
                 {result.first_error.message}
                 {result.first_error.details ? `: ${result.first_error.details}` : ''}
@@ -80,7 +80,7 @@ export default function BankFileResultStep({
       {isSuccess && (
         <Card>
           <CardHeader>
-            <CardTitle className="text-base">Nästa steg</CardTitle>
+            <CardTitle className="text-base">{t('bank_file_result_next_steps')}</CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
             <div className="flex items-start gap-3">
@@ -88,11 +88,11 @@ export default function BankFileResultStep({
                 1
               </div>
               <div>
-                <p className="font-medium">Granska obokförda transaktioner</p>
+                <p className="font-medium">{t('bank_file_result_review_unbooked')}</p>
                 <p className="text-sm text-muted-foreground">
                   {result.imported - result.auto_categorized > 0
-                    ? `${result.imported - result.auto_categorized} transaktioner behöver bokföras manuellt.`
-                    : 'Alla transaktioner bokfördes automatiskt.'}
+                    ? t('bank_file_result_to_book', { count: result.imported - result.auto_categorized })
+                    : t('bank_file_result_all_booked')}
                 </p>
               </div>
             </div>
@@ -101,11 +101,11 @@ export default function BankFileResultStep({
                 2
               </div>
               <div>
-                <p className="font-medium">Bekräfta fakturamatchningar</p>
+                <p className="font-medium">{t('bank_file_result_confirm_matches')}</p>
                 <p className="text-sm text-muted-foreground">
                   {result.auto_matched_invoices > 0
-                    ? `${result.auto_matched_invoices} transaktioner matchades mot fakturor. Bekräfta dessa på transaktionssidan.`
-                    : 'Inga automatiska fakturamatchningar hittades.'}
+                    ? t('bank_file_result_matched', { count: result.auto_matched_invoices })
+                    : t('bank_file_result_no_matches')}
                 </p>
               </div>
             </div>
@@ -114,9 +114,9 @@ export default function BankFileResultStep({
                 3
               </div>
               <div>
-                <p className="font-medium">Importera fler kontoutdrag</p>
+                <p className="font-medium">{t('bank_file_result_more_statements')}</p>
                 <p className="text-sm text-muted-foreground">
-                  Importera löpande kontoutdrag för att hålla bokföringen uppdaterad.
+                  {t('bank_file_result_more_statements_hint')}
                 </p>
               </div>
             </div>
@@ -128,12 +128,12 @@ export default function BankFileResultStep({
       <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-between">
         <Button variant="outline" onClick={onNewImport}>
           <ArrowUturnLeftIcon className="h-4 w-4" />
-          Ny import
+          {t('bank_file_result_new_import')}
         </Button>
         {isSuccess && (
           <Button asChild>
             <Link href={transactionsHref}>
-              {card ? t('import_card_book_purchases') : 'Visa transaktioner'}
+              {card ? t('import_card_book_purchases') : t('bank_file_result_show_transactions')}
               <ArrowRightIcon className="ml-2 h-4 w-4" />
             </Link>
           </Button>

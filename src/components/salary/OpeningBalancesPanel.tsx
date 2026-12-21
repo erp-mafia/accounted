@@ -341,7 +341,7 @@ export function OpeningBalancesPanel({ employeeId, canWrite }: { employeeId: str
       {' '}
       <Link
         href={`/salary/runs/${lockedByRunId}`}
-        className="underline underline-offset-2 hover:text-foreground"
+        className="underline underline-offset-[3px] hover:text-foreground"
       >
         {t('opening_balances_locked_open_run')}
       </Link>

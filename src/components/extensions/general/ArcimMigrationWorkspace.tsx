@@ -18,7 +18,7 @@ import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { Checkbox } from '@/components/ui/checkbox'
 import { useToast } from '@/components/ui/use-toast'
-import { cn, formatDate } from '@/lib/utils'
+import { cn, formatAmount, formatDate, formatDateLong } from '@/lib/utils'
 import { useFormat } from '@/lib/hooks/use-format'
 import { ConfirmationDialog } from '@/components/ui/confirmation-dialog'
 import { AttnLine } from '@/components/ui/attn-line'
@@ -646,7 +646,7 @@ function SieFallbackLine({ message, label = 'Ladda upp SIE-fil' }: { message: st
       {message}{' '}
       <Link
         href="/import?mode=sie"
-        className="underline decoration-foreground/25 underline-offset-4 transition-colors duration-150 hover:text-foreground"
+        className="underline decoration-foreground/25 underline-offset-[3px] transition-colors duration-150 hover:text-foreground"
       >
         {label}
       </Link>
@@ -911,7 +911,7 @@ export function UnderlagNotFetchedLine({ provider, vouchers }: { provider: strin
         {t('ext_arcim_documents_not_fetched_files', { provider })}{' '}
         <Link
           href={UNDERLAG_UPLOAD_HREF}
-          className="underline decoration-foreground/25 underline-offset-4 transition-colors duration-150 hover:text-foreground"
+          className="underline decoration-foreground/25 underline-offset-[3px] transition-colors duration-150 hover:text-foreground"
         >
           {t('ext_arcim_documents_upload_link')}
         </Link>
@@ -1068,7 +1068,7 @@ export function ProviderStep({
       {/* Unfinished connect: one hairline row in the shape of the active
           connections below, with the two ways forward. */}
       {!isLoadingStatus && unfinished && unfinishedInfo && (
-        <div className="flex flex-wrap items-center gap-3 border-y border-border py-3 sm:flex-nowrap sm:gap-4">
+        <div className="flex flex-wrap items-center gap-3 border-y-hairline py-3 sm:flex-nowrap sm:gap-4">
           <ProviderMark provider={unfinishedInfo.id} name={unfinishedInfo.name} />
           <p className="min-w-0 flex-1 text-sm font-medium">
             {t('ext_arcim_unfinished_connect', { provider: unfinishedInfo.name })}
@@ -1076,7 +1076,7 @@ export function ProviderStep({
           <div className="flex w-full shrink-0 flex-wrap items-center gap-2 sm:w-auto">
             {unfinishedCanRetry && (
               <Button onClick={() => onSelect(unfinishedInfo.id)}>
-                <ArrowUturnLeftIcon className="h-3.5 w-3.5" />
+                <ArrowUturnLeftIcon className="h-4 w-4" />
                 {t('ext_arcim_unfinished_connect_retry')}
               </Button>
             )}
@@ -1092,7 +1092,7 @@ export function ProviderStep({
       {activeConsents.length > 0 && (
         <section className="space-y-3">
           <SectionKicker>Aktiva anslutningar</SectionKicker>
-          <div className="stagger-enter divide-y divide-border" data-no-stagger>
+          <div className="stagger-enter divide-y-hairline" data-no-stagger>
             {activeConsents.map((consent) => {
               const providerInfo = ARCIM_PROVIDERS.find(p => p.id === consent.provider)
               const completedImports = connectionStatus?.sieImports.filter(i => i.status === 'completed') ?? []
@@ -1115,13 +1115,13 @@ export function ProviderStep({
                       {consent.companyName && <>{consent.companyName} · </>}
                       {lastImport ? (
                         <>
-                          Senaste import {new Date(lastImport.imported_at ?? lastImport.created_at).toLocaleDateString('sv-SE')}
+                          Senaste import {formatDateLong(lastImport.imported_at ?? lastImport.created_at, 'sv')}
                           {lastImport.transactions_count != null && (
                             <span className="tabular-nums">, {lastImport.transactions_count} verifikationer</span>
                           )}
                         </>
                       ) : (
-                        <>Ansluten {consent.createdAt ? new Date(consent.createdAt).toLocaleDateString('sv-SE') : ''}</>
+                        <>Ansluten {consent.createdAt ? formatDateLong(consent.createdAt, 'sv') : ''}</>
                       )}
                     </p>
                     {(connectionStatus?.entityCounts.customers ?? 0) > 0 && (
@@ -1206,14 +1206,14 @@ export function ProviderStep({
                         <Button
                           onClick={() => (onReconnectDocuments ?? onFetchDocuments)(consent.id, consent.provider)}
                         >
-                          <ArrowPathIcon className="h-3.5 w-3.5" />
+                          <ArrowPathIcon className="h-4 w-4" />
                           {t('ext_arcim_documents_reconnect_provider', { provider: providerInfo?.name ?? consent.provider })}
                         </Button>
                       ) : (
                         <Button
                           onClick={() => onFetchDocuments(consent.id, consent.provider)}
                         >
-                          <PaperClipIcon className="h-3.5 w-3.5" />
+                          <PaperClipIcon className="h-4 w-4" />
                           {t('ext_arcim_documents_fetch_action')}
                         </Button>
                       )
@@ -1221,14 +1221,14 @@ export function ProviderStep({
                     {continuesImport(consent.provider) ? (
                       <Button onClick={() => onResync(consent.provider, consent.id)}>
                         {connectionAction(consent.provider)}
-                        <ArrowRightIcon className="h-3.5 w-3.5" />
+                        <ArrowRightIcon className="h-4 w-4" />
                       </Button>
                     ) : (
                       <Button
                         variant="outline"
                         onClick={() => onResync(consent.provider, consent.id)}
                       >
-                        <ArrowUturnLeftIcon className="h-3.5 w-3.5" />
+                        <ArrowUturnLeftIcon className="h-4 w-4" />
                         {connectionAction(consent.provider)}
                       </Button>
                     )}
@@ -1238,7 +1238,7 @@ export function ProviderStep({
                         disabled
                         aria-describedby={`underlag-after-ledger-${consent.id}`}
                       >
-                        <PaperClipIcon className="h-3.5 w-3.5" />
+                        <PaperClipIcon className="h-4 w-4" />
                         {t('ext_arcim_documents_fetch_action')}
                       </Button>
                     )}
@@ -1246,7 +1246,7 @@ export function ProviderStep({
                         instead of the bare icon below. */}
                     {keyIdle && (
                       <Button variant="outline" onClick={() => onDisconnect(consent.id)}>
-                        <TrashIcon className="h-3.5 w-3.5" />
+                        <TrashIcon className="h-4 w-4" />
                         {t('ext_arcim_key_remove')}
                       </Button>
                     )}
@@ -1271,7 +1271,7 @@ export function ProviderStep({
 
       {/* Provider selection: quiet list rows on the page, hairline-divided. */}
       {isLoadingStatus ? (
-        <LateReveal className="divide-y divide-border">
+        <LateReveal className="divide-y-hairline">
           {[0, 1, 2, 3].map((i) => (
             <div key={i} className="flex items-center gap-4 py-3">
               <Skeleton className="h-8 w-8 shrink-0 rounded-sm" />
@@ -1280,7 +1280,7 @@ export function ProviderStep({
           ))}
         </LateReveal>
       ) : (
-        <div className="stagger-enter divide-y divide-border" data-no-stagger>
+        <div className="stagger-enter divide-y-hairline" data-no-stagger>
           {offeredProviders(connectionStatus).map((provider) => {
             const comingSoon = COMING_SOON_PROVIDERS.has(provider.id)
             const alreadyConnected = activeConsents.some(c => c.provider === provider.id)
@@ -1456,7 +1456,7 @@ function ConnectStep({
           : `Logga in i ${providerName} för att ge ${branding.appName.toLowerCase()} tillgång att läsa din bokföringsdata.`}
       />
 
-      {isLoading && <SpinnerLine>Förbereder anslutning...</SpinnerLine>}
+      {isLoading && <SpinnerLine>Förbereder anslutning…</SpinnerLine>}
 
       {error && (
         <div className="space-y-1">
@@ -1749,7 +1749,7 @@ export function PreviewStep({
 
         {isLoading && (
           <div className="mt-3">
-            <SpinnerLine>Hämtar bokföringsdata...</SpinnerLine>
+            <SpinnerLine>Hämtar bokföringsdata…</SpinnerLine>
           </div>
         )}
 
@@ -1807,7 +1807,7 @@ export function PreviewStep({
               ? t('ext_arcim_year_select_oldest_first', { max: maxSelectable ?? 0 })
               : t('ext_arcim_year_select_lede')}
           </p>
-          <div className="stagger-enter divide-y divide-border" data-no-stagger>
+          <div className="stagger-enter divide-y-hairline" data-no-stagger>
             {sourceYears.map((fy) => {
               const id = `arcim-year-${fy.year}-${fy.fromDate ?? ''}`
               return (
@@ -1927,7 +1927,7 @@ function MappingStep({
   onBack: () => void
 }) {
   if (isLoading) {
-    return <SpinnerLine>Analyserar bokföringsdata och förbereder kontomappning...</SpinnerLine>
+    return <SpinnerLine>Analyserar bokföringsdata och förbereder kontomappning…</SpinnerLine>
   }
 
   if (error) {
@@ -1947,7 +1947,7 @@ function MappingStep({
             </ul>
           )}
         </div>
-        <SieFallbackLine message="Om problemet kvarstår kan du importera din SIE-fil manuellt istället." />
+        <SieFallbackLine message="Om problemet kvarstår kan du importera din SIE-fil manuellt i stället." />
         <div className="flex border-t-hairline pt-6">
           <Button variant="outline" onClick={onBack}>
             <ArrowLeftIcon className="h-4 w-4" />
@@ -2071,7 +2071,7 @@ export function OptionsStep({
 
       {/* Clean hairline rows with the toggle on the right: no bordered box
           per row, no nested boxes. */}
-      <div className="stagger-enter divide-y divide-border" data-no-stagger>
+      <div className="stagger-enter divide-y-hairline" data-no-stagger>
         <OptionRow
           label="Företagsinformation"
           description="Namn, organisationsnummer, adress"
@@ -2335,7 +2335,7 @@ function MigratingStep({ currentStep, progress }: { currentStep: string; progres
             <SpinnerIcon className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden="true" />
             <span className="truncate" role="status" aria-live="polite">{currentStep}</span>
           </span>
-          <span className="shrink-0 tabular-nums">{progress}%</span>
+          <span className="shrink-0 tabular-nums">{progress} %</span>
         </div>
         <Progress value={progress} className="h-1" />
       </div>
@@ -2370,7 +2370,7 @@ function getFYStatus(r: ImportResult): { tone: 'success' | 'warning' | 'error'; 
 
 /** Compose the opening-balance adjustment into one quiet sentence. */
 function openingBalanceSentence(ob: NonNullable<NonNullable<ImportResult['details']>['openingBalance']>): string {
-  const amount = `${Math.abs(ob.imbalance).toLocaleString('sv-SE', { minimumFractionDigits: 2 })} SEK`
+  const amount = `${formatAmount(Math.abs(ob.imbalance))} SEK`
   if (ob.explanation === 'unallocated_result') {
     return `Ingående balanser justerade: differens på ${amount} bokförd på konto ${ob.bookedToAccount}, troligen för att föregående års resultat inte allokerats till eget kapital i källsystemet (vanligt vid byte av bokföringsprogram).`
   }
@@ -2450,7 +2450,7 @@ function untransferredResultSentences(results: ImportResult[]): string[] {
       if (seen.has(u.fiscal_period_id)) continue
       seen.set(
         u.fiscal_period_id,
-        `${u.period_name}: årets resultat på ${u.pl_net.toLocaleString('sv-SE', { minimumFractionDigits: 2 })} SEK är inte omfört till eget kapital i det året; året efter öppnar ändå med resultatet i eget kapital.`
+        `${u.period_name}: årets resultat på ${formatAmount(u.pl_net)} SEK är inte omfört till eget kapital i det året; året efter öppnar ändå med resultatet i eget kapital.`
       )
     }
   }
@@ -2494,7 +2494,7 @@ function FiscalYearLine({ result, index }: { result: ImportResult; index: number
               type="button"
               onClick={() => setShowRemarks((v) => !v)}
               aria-expanded={showRemarks}
-              className="text-muted-foreground underline-offset-2 hover:underline"
+              className="text-muted-foreground underline-offset-[3px] hover:underline"
             >
               {remarks.length === 1 ? '1 anmärkning' : `${remarks.length} anmärkningar`}
             </button>
@@ -2641,7 +2641,7 @@ function FailedUnderlagList({
               {sample.journalEntryId ? (
                 <Link
                   href={`/bookkeeping/${sample.journalEntryId}`}
-                  className="underline decoration-foreground/25 underline-offset-4 transition-colors duration-150 hover:text-foreground"
+                  className="underline decoration-foreground/25 underline-offset-[3px] transition-colors duration-150 hover:text-foreground"
                 >
                   {text}
                 </Link>
@@ -2795,7 +2795,7 @@ export function DocumentImportFollowUp({
   const openYearsLink = (
     <Link
       href="/settings/fiscal-years"
-      className="underline decoration-foreground/25 underline-offset-4 transition-colors duration-150 hover:text-foreground"
+      className="underline decoration-foreground/25 underline-offset-[3px] transition-colors duration-150 hover:text-foreground"
     >
       {t('ext_arcim_documents_locked_open_years')}
     </Link>
@@ -2825,7 +2825,7 @@ export function DocumentImportFollowUp({
           icon={InformationCircleIcon}
           action={entry.scope === reconnectScope ? (
             <Button variant="outline" onClick={onReconnect}>
-              <ArrowPathIcon className="h-3.5 w-3.5" />
+              <ArrowPathIcon className="h-4 w-4" />
               {state.provider === 'fortnox'
                 ? t('ext_arcim_documents_reconnect_action')
                 : t('ext_arcim_documents_reconnect_provider', { provider })}
@@ -2862,7 +2862,7 @@ export function DocumentImportFollowUp({
       {t('ext_arcim_documents_upload_instead')}{' '}
       <Link
         href={UNDERLAG_UPLOAD_HREF}
-        className="underline decoration-foreground/25 underline-offset-4 transition-colors duration-150 hover:text-foreground"
+        className="underline decoration-foreground/25 underline-offset-[3px] transition-colors duration-150 hover:text-foreground"
       >
         {t('ext_arcim_documents_upload_link')}
       </Link>
@@ -3040,7 +3040,7 @@ export function DocumentImportFollowUp({
           ) : undefined}
         >
           {(failed > 0 || lockedCount > 0 || unmatched > 0) && (
-            <ul className="divide-y divide-border border-y border-border">
+            <ul className="divide-y-hairline border-y-hairline">
               {failed > 0 && (
                 <DocumentOutcomeRow
                   count={failed}
@@ -3050,7 +3050,7 @@ export function DocumentImportFollowUp({
                   detail={<FailedUnderlagList samples={failedSamples ?? []} failed={failed} provider={provider} />}
                 >
                   <Button variant="outline" onClick={onImport}>
-                    <ArrowUturnLeftIcon className="h-3.5 w-3.5" />
+                    <ArrowUturnLeftIcon className="h-4 w-4" />
                     {t('ext_arcim_documents_retry_import')}
                   </Button>
                 </DocumentOutcomeRow>
@@ -3065,7 +3065,7 @@ export function DocumentImportFollowUp({
                     <Link href="/settings/fiscal-years">{t('ext_arcim_documents_locked_open_years')}</Link>
                   </Button>
                   <Button variant="outline" onClick={onDiscover}>
-                    <ArrowUturnLeftIcon className="h-3.5 w-3.5" />
+                    <ArrowUturnLeftIcon className="h-4 w-4" />
                     {t('ext_arcim_documents_retry_discovery')}
                   </Button>
                 </DocumentOutcomeRow>
@@ -3288,7 +3288,7 @@ export function ResultStep({
             </p>
           </div>
         )}
-        <SieFallbackLine message="Du kan istället importera din bokföringsdata manuellt via en SIE-fil." />
+        <SieFallbackLine message="Du kan i stället importera din bokföringsdata manuellt via en SIE-fil." />
         <div className="flex flex-col-reverse gap-3 border-t-hairline pt-6 sm:flex-row sm:justify-between">
           <Button variant="outline" onClick={onDone}>Klar</Button>
           <Button onClick={onRetry}>
@@ -3662,7 +3662,7 @@ export function ResultStep({
       {sieResults.length > 0 && (
         <section className="space-y-3">
           <SectionKicker>Bokföringsdata (SIE)</SectionKicker>
-          <div className="stagger-enter divide-y divide-border" data-no-stagger>
+          <div className="stagger-enter divide-y-hairline" data-no-stagger>
             {sieResults.map((r, i) => (
               <FiscalYearLine key={i} result={r} index={i} />
             ))}
@@ -3682,7 +3682,7 @@ export function ResultStep({
       {sieResults.length > 0 && omittedYears.length > 0 && (
         <section className="space-y-3">
           <SectionKicker>{t('ext_arcim_omitted_years_kicker')}</SectionKicker>
-          <div className="stagger-enter divide-y divide-border" data-no-stagger>
+          <div className="stagger-enter divide-y-hairline" data-no-stagger>
             {omittedYears.map((fy) => (
               <p key={`${fy.year}-${fy.fromDate ?? ''}`} className="py-3 text-sm tabular-nums">
                 {fiscalYearSpanLabel(fy)}
@@ -3746,7 +3746,7 @@ export function ResultStep({
       {!nothingNew && (
         <section className="space-y-3">
           <SectionKicker>Nästa steg</SectionKicker>
-          <ol className="stagger-enter divide-y divide-border" data-no-stagger>
+          <ol className="stagger-enter divide-y-hairline" data-no-stagger>
             {NEXT_STEPS.map((step, i) => (
               <li key={step.title} className="flex items-baseline gap-4 py-3">
                 <span className="text-[13px] text-muted-foreground tabular-nums">{i + 1}</span>
@@ -4873,7 +4873,7 @@ export default function ArcimMigrationWorkspace({
 
     setStep('migrating')
     setDocumentsOnly(false)
-    setMigrationStep('Startar migrering...')
+    setMigrationStep('Startar migrering…')
     setMigrationProgress(5)
     setError(null)
     dispatchDocumentImport({ type: 'reset' })
@@ -4893,7 +4893,7 @@ export default function ArcimMigrationWorkspace({
       // preview, including on retries.
       const filesToImport = sieData ? sieFilesToImport(sieData.fileStatuses, migrationOptions) : []
       if (sieData && filesToImport.length > 0) {
-        setMigrationStep('Importerar bokföringsdata (SIE)...')
+        setMigrationStep('Importerar bokföringsdata (SIE)…')
         setMigrationProgress(10)
         setSieImportResults([])
 
@@ -4985,7 +4985,7 @@ export default function ArcimMigrationWorkspace({
 
       let hadStepErrors = false
       if (hasApiImport) {
-        setMigrationStep('Importerar kunder, leverantörer och fakturor...')
+        setMigrationStep('Importerar kunder, leverantörer och fakturor…')
         setMigrationProgress(55)
 
         // Company metadata and the optional asset register retain their existing

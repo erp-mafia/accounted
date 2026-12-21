@@ -54,7 +54,7 @@ export default function SIELegacyRecoveryPanel({ importId, filename, onClose, on
         onCloseAutoFocus()
       }}>
         <div className="shrink-0 border-b-hairline px-6 py-4">
-          <DialogTitle className="text-lg leading-6">{t('title')}</DialogTitle>
+          <DialogTitle>{t('title')}</DialogTitle>
           <DialogDescription data-ph-mask="" className="mt-2 break-words">{filename}</DialogDescription>
         </div>
         <SlideOverBody className="space-y-6">
@@ -82,7 +82,7 @@ export default function SIELegacyRecoveryPanel({ importId, filename, onClose, on
                 <section className="space-y-3" aria-label={t('periodEntries')}>
                   <h3 className="text-sm tabular-nums">{formatDate(period.period_start)} / {formatDate(period.period_end)}</h3>
                   <p className="text-sm text-muted-foreground">{t('periodScope')}</p>
-                  <dl className="divide-y divide-border text-sm">
+                  <dl className="divide-y-hairline text-sm">
                     {([
                       ['allEntries', assessment.entries.all],
                       ['postedEntries', assessment.entries.posted],
@@ -100,12 +100,12 @@ export default function SIELegacyRecoveryPanel({ importId, filename, onClose, on
                   {period.import_hold && (
                     <p className="text-sm">
                       {t('importHold')}{' '}
-                      <Link href={`/import?mode=sie&job=${period.import_hold}`} className="underline underline-offset-4">{t('openJob')}</Link>
+                      <Link href={`/import?mode=sie&job=${period.import_hold}`} className="underline underline-offset-[3px]">{t('openJob')}</Link>
                     </p>
                   )}
                 </section>
               )}
-              <dl className="divide-y divide-border text-sm">
+              <dl className="divide-y-hairline text-sm">
                 <div className="space-y-1 py-3">
                   <dt className="font-medium">{t('companyLock')}</dt>
                   <dd className="text-muted-foreground">{!assessment.companyLock.known ? t('unknown') :
@@ -119,7 +119,7 @@ export default function SIELegacyRecoveryPanel({ importId, filename, onClose, on
               {legacySIENextStep(assessment) === 'reset_year' ? (
                 <p className="text-sm leading-6 text-muted-foreground">
                   {t('nextStepResetYear')}{' '}
-                  <Link href="/settings/fiscal-years" className="underline underline-offset-4">{t('openFiscalYears')}</Link>
+                  <Link href="/settings/fiscal-years" className="underline underline-offset-[3px]">{t('openFiscalYears')}</Link>
                 </p>
               ) : (
                 <p className="text-sm leading-6 text-muted-foreground">{t('nextStep')}</p>

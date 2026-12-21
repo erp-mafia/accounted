@@ -9,7 +9,7 @@ import { useTranslations, useLocale } from 'next-intl'
 import { Button } from '@/components/ui/button'
 import { FLOATING_BULK_BAR_CLASS } from '@/components/ui/floating-bulk-bar'
 import { PAGE_BOTTOM_BAR_PROPS } from '@/components/ui/fab-clearance'
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogVeil, useDashShellInert } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogVeil, useDashShellInert, DialogFooter } from '@/components/ui/dialog'
 import { useToast } from '@/components/ui/use-toast'
 import { ToastAction } from '@/components/ui/toast'
 import { DestructiveConfirmDialog, useDestructiveConfirm } from '@/components/ui/destructive-confirm-dialog'
@@ -5716,7 +5716,7 @@ export default function TransactionsPage() {
           <div className="space-y-4">
             <p className="text-sm text-muted-foreground">
               Det finns en obetald kundfaktura med samma belopp från samma kund. Matcha mot fakturan
-              istället för att bokföra direkt mot kundfordringskontot, annars skapas en dubblerad
+              i stället för att bokföra direkt mot kundfordringskontot, annars skapas en dubblerad
               verifikation som måste stornas (BFL 5 kap 5 §).
             </p>
             <div className="space-y-2 rounded-lg p-3 bg-control shadow-raised">
@@ -5744,8 +5744,8 @@ export default function TransactionsPage() {
                 </div>
               ))}
             </div>
-            <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-              <Button variant="outline" onClick={() => setCiMatchSuggestion(null)}>
+            <DialogFooter>
+              <Button variant="ghost" onClick={() => setCiMatchSuggestion(null)}>
                 Avbryt
               </Button>
               <Button
@@ -5759,7 +5759,7 @@ export default function TransactionsPage() {
               >
                 Bokför på kundfordringar ändå
               </Button>
-            </div>
+            </DialogFooter>
           </div>
         </DialogContent>
       </Dialog>}

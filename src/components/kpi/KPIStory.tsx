@@ -282,7 +282,7 @@ function metricPane(id: string, report: KPIReport, t: TFn): MetricPane | null {
         : {
             id,
             title: t('def_grossMargin_label'),
-            value: `${report.grossMargin}%`,
+            value: t('percent_value', { value: report.grossMargin }),
             note: t('sub_av_intakter'),
             tooltip,
           }
@@ -292,7 +292,7 @@ function metricPane(id: string, report: KPIReport, t: TFn): MetricPane | null {
         : {
             id,
             title: t('def_expenseRatio_label'),
-            value: `${report.expenseRatio}%`,
+            value: t('percent_value', { value: report.expenseRatio }),
             note: t('sub_av_intakter'),
             tooltip,
           }
@@ -386,7 +386,7 @@ export function KPIPanes({
         href={source.href}
         title={t('figure_link_title', { report: reportName })}
         aria-label={t('figure_link_aria', { figure: pane.title, amount: pane.value, report: reportName })}
-        className="block w-fit rounded-sm decoration-foreground/30 underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="block w-fit rounded-sm decoration-foreground/30 underline-offset-[3px] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         {value}
       </Link>
@@ -477,7 +477,7 @@ export function KPIBreakdown({ report }: { report: KPIReport }) {
   return (
     <div>
       <div className="mb-1 flex items-center gap-3 px-1">
-        <h2 className="text-xs text-muted-foreground">
+        <h2 className="text-xs text-muted-foreground font-medium">
           {t('costs_title')}
         </h2>
         <div className="h-px flex-1 bg-border/60" />

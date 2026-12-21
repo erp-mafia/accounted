@@ -1088,7 +1088,7 @@ export default function BookDirectlyDialog({ open, onOpenChange, item, docUrl = 
                                 title={tJournal('row_dimensions_aria')}
                                 className={cn('shrink-0', line.dimensions != null ? 'text-foreground' : 'text-muted-foreground')}
                               >
-                                <HashtagIcon className="h-3.5 w-3.5" />
+                                <HashtagIcon className="h-4 w-4" />
                               </Button>
                             )}
                           </div>
@@ -1129,7 +1129,7 @@ export default function BookDirectlyDialog({ open, onOpenChange, item, docUrl = 
                             disabled={isSubmitting || lines.length <= 2}
                             aria-label={tJournal('remove_line')}
                           >
-                            <XMarkIcon className="h-3.5 w-3.5" />
+                            <XMarkIcon className="h-4 w-4" />
                           </Button>
                         </td>
                       </tr>,
@@ -1212,7 +1212,7 @@ export default function BookDirectlyDialog({ open, onOpenChange, item, docUrl = 
                   disabled={isSubmitting}
                   className="-ml-2.5"
                 >
-                  <PlusIcon className="h-3.5 w-3.5" />
+                  <PlusIcon className="h-4 w-4" />
                   {tJournal('add_line')}
                 </Button>
                 {totals.diff !== 0 && (
@@ -1268,7 +1268,7 @@ export default function BookDirectlyDialog({ open, onOpenChange, item, docUrl = 
                           : undefined
                       }
                     >
-                      <BookmarkIcon className="h-3.5 w-3.5" />
+                      <BookmarkIcon className="h-4 w-4" />
                       Spara som mall
                     </Button>
                   </div>

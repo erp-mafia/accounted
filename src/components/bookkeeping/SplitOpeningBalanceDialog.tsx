@@ -6,9 +6,11 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFailure,
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  useDialogFailure,
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -67,6 +69,7 @@ export default function SplitOpeningBalanceDialog({ fiscalPeriodId, open, onOpen
   const [preview, setPreview] = useState<OpeningBalanceSplitPreview | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [applying, setApplying] = useState(false)
+  const [failure, setFailure] = useDialogFailure(open)
 
   const load = useCallback(async () => {
     setPreview(null)
@@ -88,6 +91,7 @@ export default function SplitOpeningBalanceDialog({ fiscalPeriodId, open, onOpen
   }, [open, load])
 
   async function apply() {
+    setFailure(null)
     if (!preview) return
     setApplying(true)
     try {
@@ -102,7 +106,7 @@ export default function SplitOpeningBalanceDialog({ fiscalPeriodId, open, onOpen
       toast({ title: result.applied ? t('applied') : t('applied_noop') })
       onApplied()
     } catch (err) {
-      toast({ title: t('apply_error'), description: getErrorMessage(err, { locale }), variant: 'destructive' })
+      setFailure(`${t('apply_error')}: ${getErrorMessage(err, { locale })}`)
       // The split may have changed under the user (or a part was applied):
       // show the server's current view instead of the stale one.
       void load()
@@ -189,7 +193,7 @@ export default function SplitOpeningBalanceDialog({ fiscalPeriodId, open, onOpen
                     return (
                       <Fragment key={account.account_number}>
                         <TableRow className="bg-muted/30">
-                          <TableCell colSpan={3} className="py-2 text-xs font-semibold text-muted-foreground">
+                          <TableCell colSpan={3} className="py-2 text-xs font-medium text-muted-foreground">
                             <span className="tabular-nums">{account.account_number}</span>
                             {account.account_name ? ` ${account.account_name}` : ''}
                             <span className="ml-2 font-normal tabular-nums">{formatRowAmount(account.total)}</span>
@@ -242,7 +246,8 @@ export default function SplitOpeningBalanceDialog({ fiscalPeriodId, open, onOpen
         )}
 
         <DialogFooter>
-          <Button variant="outline" disabled={applying} onClick={() => onOpenChange(false)}>
+          {failure && <DialogFailure>{failure}</DialogFailure>}
+          <Button variant="ghost" disabled={applying} onClick={() => onOpenChange(false)}>
             {t('cancel')}
           </Button>
           <Button disabled={!preview?.can_apply} loading={applying} onClick={apply}>

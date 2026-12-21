@@ -54,7 +54,7 @@ export function InvoiceEditorShell({ pane, onPaneChange, renderTopBar, form, pre
         <div
           className={cn(
             'min-w-0 flex-1 px-4 pb-12 pt-6 md:overflow-y-auto md:px-6',
-            preview && '@min-[900px]:w-[560px] @min-[900px]:flex-none @min-[900px]:border-r @min-[900px]:border-border',
+            preview && '@min-[900px]:w-[560px] @min-[900px]:flex-none @min-[900px]:border-r-hairline',
             preview && pane === 'preview' && 'hidden @min-[900px]:block',
           )}
         >

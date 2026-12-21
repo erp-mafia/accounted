@@ -8,9 +8,11 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFailure,
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  useDialogFailure,
 } from '@/components/ui/dialog'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
@@ -88,6 +90,7 @@ export function ForaReportDialog({ open, onOpenChange, year, month }: ForaReport
   const { toast } = useToast()
   const [state, setState] = useState<LoadState>({ kind: 'loading' })
   const [downloading, setDownloading] = useState(false)
+  const [failure, setFailure] = useDialogFailure(open)
   const period = `${year}-${String(month).padStart(2, '0')}`
 
   useEffect(() => {
@@ -130,6 +133,7 @@ export function ForaReportDialog({ open, onOpenChange, year, month }: ForaReport
   }
 
   async function handleDownload() {
+    setFailure(null)
     if (state.kind !== 'ready') return
     setDownloading(true)
     try {
@@ -140,14 +144,10 @@ export function ForaReportDialog({ open, onOpenChange, year, month }: ForaReport
         errorContext: 'salary',
       })
       if (!result.ok) {
-        toast({
-          title: t('toast_failed'),
-          description: failureDescription(result, {
+        setFailure(`${t('toast_failed')}: ${failureDescription(result, {
             timeout: tCommon('download_timeout'),
             network: tCommon('download_network'),
-          }),
-          variant: 'destructive',
-        })
+          })}`)
         return
       }
       toast({ title: t('toast_downloaded') })
@@ -236,6 +236,7 @@ export function ForaReportDialog({ open, onOpenChange, year, month }: ForaReport
         )}
 
         <DialogFooter>
+          {failure && <DialogFailure>{failure}</DialogFailure>}
           <Button variant="outline" onClick={() => onOpenChange(false)}>
             {t('close')}
           </Button>

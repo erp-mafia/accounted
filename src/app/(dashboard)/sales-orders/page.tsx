@@ -6,6 +6,7 @@ import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { useLocale, useTranslations } from 'next-intl'
 import { ClipboardDocumentListIcon, LockClosedIcon, PlusIcon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
+import { PageHeader } from '@/components/ui/page-header'
 import { Badge } from '@/components/ui/badge'
 import { TableSkeleton } from '@/components/ui/table-skeleton'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
@@ -114,22 +115,24 @@ function SalesOrdersPageInner() {
 
   return (
     <div className="space-y-8">
-      <div className="page-header flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <h1 className="page-header-title">{t('title')}</h1>
-        <Button size="toolbar" asChild={canWrite} disabled={!canWrite} title={!canWrite ? t('viewer_disabled_tooltip') : undefined}>
-          {canWrite ? (
-            <Link href="/sales-orders/new">
-              <PlusIcon className="h-4 w-4" />
-              {t('new_order')}
-            </Link>
-          ) : (
-            <span>
-              <LockClosedIcon className="h-4 w-4" />
-              {t('new_order')}
-            </span>
-          )}
-        </Button>
-      </div>
+      <PageHeader
+        title={t('title')}
+        action={
+          <Button size="toolbar" asChild={canWrite} disabled={!canWrite} title={!canWrite ? t('viewer_disabled_tooltip') : undefined}>
+            {canWrite ? (
+              <Link href="/sales-orders/new">
+                <PlusIcon className="h-4 w-4" />
+                {t('new_order')}
+              </Link>
+            ) : (
+              <span>
+                <LockClosedIcon className="h-4 w-4" />
+                {t('new_order')}
+              </span>
+            )}
+          </Button>
+        }
+      />
 
       <div className="flex flex-wrap items-center gap-2">
         <ContextPicker

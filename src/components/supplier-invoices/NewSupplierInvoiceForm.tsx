@@ -2230,7 +2230,7 @@ export default function NewSupplierInvoiceForm({
       )}
 
       <form onSubmit={handleSubmit(onSubmit)}>
-        <div className="divide-y divide-border">
+        <div className="divide-y-hairline">
           {/* ── Underlag (first: dokument-först) ─────────────────── */}
           <section className="pb-6">
             <SectionLabel>{t('section_underlag')}</SectionLabel>
@@ -2752,7 +2752,7 @@ export default function NewSupplierInvoiceForm({
 
             <div className="overflow-x-auto">
               <table className="w-full min-w-[560px] border-collapse text-[13px]">
-                <thead className="[&_th]:font-medium [&_th]:text-xs [&_th]:tracking-wider [&_th]:text-muted-foreground">
+                <thead className="[&_th]:font-medium [&_th]:text-xs [&_th]:text-muted-foreground">
                   <tr className="border-b-hairline text-left">
                     <th className="w-28 pb-2 pr-2">{t('col_account')}</th>
                     <th className="pb-2 pr-2">{t('col_description')}</th>
@@ -3385,7 +3385,7 @@ export default function NewSupplierInvoiceForm({
               <div className="space-y-2">
                 <Label>{t('new_supplier_vat_number_label')}</Label>
                 <Input
-                  placeholder="SE..."
+                  placeholder="SE…"
                   value={newSupplier.vat_number}
                   onChange={(e) => setNewSupplier((p) => ({ ...p, vat_number: e.target.value }))}
                 />
@@ -3427,7 +3427,7 @@ export default function NewSupplierInvoiceForm({
             </div>
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setShowNewSupplier(false)}>
+            <Button variant="ghost" onClick={() => setShowNewSupplier(false)}>
               {t('cancel')}
             </Button>
             <Button onClick={handleCreateSupplier} loading={isCreatingSupplier}>

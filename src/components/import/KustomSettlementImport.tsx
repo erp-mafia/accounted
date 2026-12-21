@@ -108,7 +108,7 @@ export default function KustomSettlementImport({
         <Card>
           <CardContent>
             <div className="flex flex-col items-center gap-4 py-6 text-center">
-              <CheckCircleIcon className="h-12 w-12 text-success" />
+              <CheckCircleIcon className="h-5 w-5 text-success" />
               <div>
                 <p className="text-[15px] font-medium leading-[22px] text-strong">{t('kustom_result_title')}</p>
                 <p className="mt-2 text-sm text-muted-foreground">
@@ -160,7 +160,7 @@ export default function KustomSettlementImport({
                     <dd className="tabular-nums">{formatCurrency(amount, payout.currency)}</dd>
                   </div>
                 ))}
-                <div className="flex justify-between gap-4 border-t pt-1 font-medium">
+                <div className="flex justify-between gap-4 border-t-total pt-1 font-medium">
                   <dt>{t('kustom_payout_settlement')}</dt>
                   <dd className="tabular-nums">{formatCurrency(payout.settlement, payout.currency)}</dd>
                 </div>
@@ -231,7 +231,7 @@ export default function KustomSettlementImport({
           >
             {isLoading ? (
               <div className="space-y-4">
-                <DocumentTextIcon className="mx-auto h-12 w-12 text-muted-foreground" />
+                <DocumentTextIcon className="mx-auto h-5 w-5 text-muted-foreground" />
                 <div className="flex items-center justify-center gap-2 text-muted-foreground">
                   <SpinnerIcon className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
                   {t('kustom_reading')}
@@ -239,7 +239,7 @@ export default function KustomSettlementImport({
               </div>
             ) : (
               <div className="space-y-4">
-                <ArrowUpTrayIcon className="mx-auto h-12 w-12 text-muted-foreground" />
+                <ArrowUpTrayIcon className="mx-auto h-5 w-5 text-muted-foreground" />
                 <div>
                   <p className="font-medium hidden sm:block">{t('kustom_drop_here')}</p>
                   <p className="font-medium sm:hidden">{t('kustom_tap_select')}</p>

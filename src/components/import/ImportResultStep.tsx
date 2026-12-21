@@ -159,7 +159,7 @@ export default function ImportResultStep({
                     </Button>
                     <Link
                       href="/"
-                      className="text-xs text-muted-foreground underline decoration-foreground/25 underline-offset-4 transition-colors hover:text-foreground"
+                      className="text-xs text-muted-foreground underline decoration-foreground/25 underline-offset-[3px] transition-colors hover:text-foreground"
                     >
                       {t('reveal_cta_open')}
                     </Link>
@@ -288,7 +288,7 @@ export default function ImportResultStep({
                         {' '}
                         {tStep.rich('dimensions_enabled', {
                           link: (chunks) => (
-                            <Link href="/dimensions" className="underline underline-offset-4">
+                            <Link href="/dimensions" className="underline underline-offset-[3px]">
                               {chunks}
                             </Link>
                           ),
@@ -343,12 +343,12 @@ export default function ImportResultStep({
         <p className="text-[13px] text-muted-foreground">
           {tStep.rich('not_in_file', {
             assets: (chunks) => (
-              <Link href="/assets" className="underline underline-offset-4">
+              <Link href="/assets" className="underline underline-offset-[3px]">
                 {chunks}
               </Link>
             ),
             accruals: (chunks) => (
-              <Link href="/bookkeeping/periodiseringar" className="underline underline-offset-4">
+              <Link href="/bookkeeping/periodiseringar" className="underline underline-offset-[3px]">
                 {chunks}
               </Link>
             ),

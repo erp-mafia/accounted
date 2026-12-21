@@ -103,11 +103,13 @@ function SignatoryLinkDialogInner({ options, onClose }: { options: SignatoryLink
 
   async function copy() {
     if (!issued) return
+    setError(null)
     try {
       await navigator.clipboard.writeText(issued.url)
       toast({ title: t('copied') })
     } catch {
-      toast({ title: t('copy_failed'), variant: 'destructive' })
+      // Said on the line under the link, where the copy was asked for.
+      setError(t('copy_failed'))
     }
   }
 
@@ -167,7 +169,7 @@ function SignatoryLinkDialogInner({ options, onClose }: { options: SignatoryLink
             <p className="text-xs text-muted-foreground">{t('valid_days')}</p>
             {error && <AttnLine>{error}</AttnLine>}
             <DialogFooter>
-              <Button type="button" variant="outline" onClick={onClose}>
+              <Button type="button" variant="ghost" onClick={onClose}>
                 {t('cancel')}
               </Button>
               <Button type="submit" loading={busy} disabled={!emailValid}>

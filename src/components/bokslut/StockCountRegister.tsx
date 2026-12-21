@@ -14,7 +14,7 @@ import { EmptyNoFiscalYear, EmptyState, LoadError } from '@/components/ui/empty-
 import { AttnLine } from '@/components/ui/attn-line'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { SegmentedControl } from '@/components/ui/segmented-control'
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogFailure, DialogFooter, DialogHeader, DialogTitle, useDialogFailure } from '@/components/ui/dialog'
 import { TD_CLASS, TH_CLASS, QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { useFiscalScope } from '@/components/providers/FiscalScopeProvider'
 import { SettingsSelect } from '@/components/settings/SettingsRows'
@@ -177,6 +177,9 @@ export function StockCountRegister() {
     },
     [locale, toast],
   )
+  // The same failure as one sentence, for a dialog or confirm to say in its footer.
+  const failText = (title: string, body: unknown): string => `${title}: ${getErrorMessage(body, { locale, fallback: title })}`
+  const [signFailure, setSignFailure] = useDialogFailure(signOpen)
 
   useEffect(() => {
     void fetchSigningAvailability()
@@ -340,7 +343,7 @@ export function StockCountRegister() {
     if (!count) return
     const res = await fetch(`/api/bookkeeping/inventory-counts/${count.id}`, { method: 'DELETE' })
     const body = await res.json().catch(() => ({}))
-    if (!res.ok) return fail(t('delete_failed'), body)
+    if (!res.ok) return failText(t('delete_failed'), body)
     toast({ title: t('deleted') })
     setSelectedId(null)
     await reload()
@@ -348,6 +351,7 @@ export function StockCountRegister() {
 
   async function sign() {
     if (!count || !signerName.trim()) return
+    setSignFailure(null)
     setSaving(true)
     try {
       if (signMode === 'bankid') {
@@ -357,7 +361,7 @@ export function StockCountRegister() {
           body: JSON.stringify({ signer_name: signerName.trim(), email: signerEmail.trim() || null }),
         })
         const body = await res.json().catch(() => ({}))
-        if (!res.ok) return fail(t('sign_failed'), body)
+        if (!res.ok) return setSignFailure(failText(t('sign_failed'), body))
         const url = (body.data?.signers?.[0]?.url as string | null | undefined) ?? null
         setSignOpen(false)
         if (url) {
@@ -373,7 +377,7 @@ export function StockCountRegister() {
         if (signedCopy) data.set('file', signedCopy)
         const res = await fetch(`/api/bookkeeping/inventory-counts/${count.id}/sign`, { method: 'POST', body: data })
         const body = await res.json().catch(() => ({}))
-        if (!res.ok) return fail(t('sign_failed'), body)
+        if (!res.ok) return setSignFailure(failText(t('sign_failed'), body))
         toast({ title: t('sign_done') })
         setSignOpen(false)
       }
@@ -397,7 +401,7 @@ export function StockCountRegister() {
     if (!count) return
     const res = await fetch(`/api/bookkeeping/inventory-counts/${count.id}/book`, { method: 'POST' })
     const body = await res.json().catch(() => ({}))
-    if (!res.ok) return fail(t('book_failed'), body)
+    if (!res.ok) return failText(t('book_failed'), body)
     toast({
       title: body.data?.journal_entry_id
         ? t('book_done', { voucher: formatVoucher({ voucher_series: body.data.voucher_series, voucher_number: body.data.voucher_number }) })
@@ -552,7 +556,7 @@ export function StockCountRegister() {
           <TotalsTable totals={formTotals} label={categoryLabel} t={t} />
 
           <div className="flex justify-end gap-2">
-            <Button variant="outline" onClick={() => setForm(null)} disabled={saving}>{t('cancel')}</Button>
+            <Button variant="ghost" onClick={() => setForm(null)} disabled={saving}>{t('cancel')}</Button>
             <Button onClick={saveForm} loading={saving}>{t('save')}</Button>
           </div>
         </section>
@@ -677,7 +681,7 @@ export function StockCountRegister() {
             // overflow-x-auto on a wrapper wide enough for the 8px bleed, so the
             // bleed is not clipped while a narrow screen scrolls the table.
             <div className="-mx-2 space-y-2 overflow-x-auto px-2">
-              <h2 className="text-sm font-medium text-muted-foreground">{t('booking_heading')}</h2>
+              <h2 className="text-xs font-medium text-muted-foreground">{t('booking_heading')}</h2>
               <table className="-mx-2 w-[calc(100%+1rem)] border-collapse text-[13px]">
                 <thead>
                   <tr>
@@ -705,7 +709,7 @@ export function StockCountRegister() {
 
           {counts.length > 1 && (
             <div className="-mx-2 space-y-2 overflow-x-auto px-2">
-              <h2 className="text-sm font-medium text-muted-foreground">{t('earlier_counts')}</h2>
+              <h2 className="text-xs font-medium text-muted-foreground">{t('earlier_counts')}</h2>
               <table className="-mx-2 w-[calc(100%+1rem)] border-collapse text-[13px]">
                 <thead>
                   <tr>
@@ -781,7 +785,8 @@ export function StockCountRegister() {
             )}
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setSignOpen(false)} disabled={saving}>{t('cancel')}</Button>
+            {signFailure && <DialogFailure>{signFailure}</DialogFailure>}
+            <Button variant="ghost" onClick={() => setSignOpen(false)} disabled={saving}>{t('cancel')}</Button>
             <Button onClick={sign} loading={saving} disabled={!signerName.trim()}>
               {signMode === 'bankid' ? t('sign_bankid') : t('sign')}
             </Button>
@@ -824,7 +829,7 @@ function TotalsTable({
   const total = sumOre(totals.map((row) => row.value))
   return (
     <div className="-mx-2 space-y-2 overflow-x-auto px-2">
-      <h2 className="text-sm font-medium text-muted-foreground">{t('totals_heading')}</h2>
+      <h2 className="text-xs font-medium text-muted-foreground">{t('totals_heading')}</h2>
       <table className="-mx-2 w-[calc(100%+1rem)] border-collapse text-[13px]">
         <thead>
           <tr>

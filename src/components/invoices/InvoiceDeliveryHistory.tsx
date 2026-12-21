@@ -114,6 +114,8 @@ export function InvoiceDeliveryHistory({
       hour: '2-digit',
       minute: '2-digit',
       second: '2-digit',
+      // A 24-hour clock in both languages, like every other time in the app.
+      hourCycle: 'h23',
     })
 
   return (
@@ -124,7 +126,7 @@ export function InvoiceDeliveryHistory({
       {entries.length === 0 ? (
         <p className="text-sm text-muted-foreground">{t(EMPTY_STATE_KEYS[emptyState ?? 'predates_history'])}</p>
       ) : (
-        <div className="divide-y divide-border">
+        <div className="divide-y-hairline">
           {entries.map((entry) => {
             if (entry.kind === 'mailbox') {
               // A mailbox send: provider, time and outcome on one line. A

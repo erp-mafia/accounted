@@ -6,7 +6,7 @@ import { useCompany } from '@/contexts/CompanyContext'
 import { paysSportsCompensation } from '@/lib/company/entity-type'
 import { invalidateReferenceData } from '@/lib/reference-data/invalidate'
 import { useRouter } from 'next/navigation'
-import { useTranslations } from 'next-intl'
+import { useLocale, useTranslations } from 'next-intl'
 import { LateReveal, Skeleton } from "@/components/ui/skeleton"
 import { LoadError, NotFoundState } from '@/components/ui/empty-state'
 import { Button } from '@/components/ui/button'
@@ -27,7 +27,7 @@ import {
 import { useToast } from '@/components/ui/use-toast'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
-import { formatCurrency, formatDate } from '@/lib/utils'
+import { formatCurrency, formatDate, formatDateLong } from '@/lib/utils'
 import {
   semestertillaggRateFromPercentInput,
   semestertillaggRateToPercent,
@@ -81,7 +81,7 @@ const F_SKATT_LABELS: Record<string, string> = {
 
 // Section headers inside the edit dialog (same idiom as NewEmployeeDialog:
 // borderless sections split by hairline dividers, no per-section cards).
-const SECTION_HEADER = 'text-xs font-semibold text-muted-foreground'
+const SECTION_HEADER = 'text-xs font-medium text-muted-foreground'
 
 function RequiredMark() {
   return <span className="text-destructive ml-0.5">*</span>
@@ -92,6 +92,7 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
   const t = useTranslations('salary_employee')
   const tNav = useTranslations('nav')
   const tCommon = useTranslations('common')
+  const locale = useLocale()
   const router = useRouter()
   const { toast } = useToast()
   const { canWrite } = useCanWrite()
@@ -496,7 +497,7 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
         ? formatCurrency(employee.monthly_salary)
         : null
   const fSkattVerifiedLabel = employee.f_skatt_verified_at
-    ? t('detail_f_skatt_verified', { date: new Date(employee.f_skatt_verified_at).toLocaleDateString('sv-SE') })
+    ? t('detail_f_skatt_verified', { date: formatDateLong(employee.f_skatt_verified_at, locale) })
     : null
 
   const employeeFacts = (
@@ -833,7 +834,7 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
           </DialogHeader>
           <form {...editFormProps} onSubmit={handleSave} className="flex min-h-0 flex-1 flex-col">
             <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
-              <div className="divide-y divide-border">
+              <div className="divide-y-hairline">
                 {/* Person & kontakt - name, contact, and address */}
                 <section className="space-y-4 py-4 first:pt-0">
                   <h3 className={SECTION_HEADER}>{t('form_personal_info')}</h3>
@@ -1255,7 +1256,7 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
             {/* Solid footer outside the scroll area: always visible, never
                 overlaps content (the body above scrolls independently). */}
             <div className="flex justify-end gap-3 border-t-hairline bg-background px-6 py-4">
-              <Button type="button" variant="outline" onClick={() => setIsEditOpen(false)}>
+              <Button type="button" variant="ghost" onClick={() => setIsEditOpen(false)}>
                 {t('form_cancel')}
               </Button>
               <Button type="submit" disabled={saving || !canWrite}>

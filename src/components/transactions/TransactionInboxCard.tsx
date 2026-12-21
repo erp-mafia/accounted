@@ -597,7 +597,7 @@ export default function TransactionInboxCard({
         <td className={cn(TD_CLASS, 'relative whitespace-nowrap py-2 text-right')}>
           <span className="row-collapsible inline-flex items-center justify-end gap-2">
             {/* Stil v3 polish P1: Bokför is the routine row action, quiet until
-                the row is hovered; a match (Matcha Faktura 1043) needs a look,
+                the row is hovered; a match (Matcha faktura 1043) needs a look,
                 so it keeps the raised button. */}
             <Button
               variant={matchLabel ? 'outline' : 'row-primary'}

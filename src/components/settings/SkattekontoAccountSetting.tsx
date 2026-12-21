@@ -181,7 +181,7 @@ export function SkattekontoAccountSetting() {
         <SettingsRow label={t('left_label', { account: other })} help={t('left_help')} borderless>
           <SettingsRowNote>{t('left_amount', { amount: formatCurrency(leftOnOther), account: other })}</SettingsRowNote>
           {draftId ? (
-            <Link href={`/bookkeeping/${draftId}`} className="text-[13px] underline underline-offset-2">
+            <Link href={`/bookkeeping/${draftId}`} className="text-[13px] underline underline-offset-[3px]">
               {t('draft_open')}
             </Link>
           ) : (

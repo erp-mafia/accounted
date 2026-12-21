@@ -21,7 +21,7 @@ export function SourceCodeFooter({ className }: { className?: string }) {
         href={SOURCE_REPO_URL}
         target="_blank"
         rel="noopener noreferrer"
-        className="underline underline-offset-2 hover:text-foreground transition-colors"
+        className="underline underline-offset-[3px] hover:text-foreground transition-colors"
       >
         {t('source_code')}
       </a>

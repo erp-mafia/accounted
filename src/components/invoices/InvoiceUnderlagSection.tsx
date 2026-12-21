@@ -226,7 +226,7 @@ export function InvoiceUnderlagSection({
       }
       aside={
         rows.length > 0 ? (
-          <span className="text-[11px] tabular-nums text-muted-foreground">{t('count', { count: rows.length })}</span>
+          <span className="text-xs tabular-nums text-muted-foreground">{t('count', { count: rows.length })}</span>
         ) : undefined
       }
     >
@@ -238,7 +238,7 @@ export function InvoiceUnderlagSection({
       ) : rows.length + pending.length === 0 ? (
         <p className="text-sm text-muted-foreground">{t('empty')}</p>
       ) : (
-        <ul className="stagger-enter divide-y divide-border text-sm">
+        <ul className="stagger-enter divide-y-hairline text-sm">
           {rows.map((row) => (
             <li key={row.document_id} className="flex min-w-0 items-center gap-3 py-2">
               <DocumentTextIcon className="h-4 w-4 shrink-0 text-muted-foreground" />
@@ -247,7 +247,7 @@ export function InvoiceUnderlagSection({
                 type="button"
                 onClick={() => open(row.document_id)}
                 title={t('open', { name: row.file_name })}
-                className="min-w-0 flex-1 truncate text-left underline-offset-4 hover:underline focus-visible:underline focus-visible:outline-none"
+                className="min-w-0 flex-1 truncate text-left underline-offset-[3px] hover:underline focus-visible:underline focus-visible:outline-none"
                 data-ph-mask=""
               >
                 {row.file_name}

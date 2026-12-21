@@ -5,11 +5,13 @@ import { useLocale, useTranslations } from 'next-intl'
 import {
   Dialog,
   DialogContent,
+  DialogFailure,
   DialogFooter,
   DialogHeader,
   DialogTitle,
   holdEscapeWhileUnsaved,
   useEditedSinceOpen,
+  useDialogFailure,
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -17,7 +19,6 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { useToast } from '@/components/ui/use-toast'
 import { cn } from '@/lib/utils'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { todayIsoStockholm } from '@/lib/dates/iso'
@@ -79,7 +80,6 @@ function TaskRuleForm({
 }: TaskRuleDialogProps) {
   const t = useTranslations('byra_tasks')
   const locale = useLocale()
-  const { toast } = useToast()
   const today = todayIsoStockholm()
 
   // A rule whose owner left the client or the team asks for a new one rather than taking the editor.
@@ -99,6 +99,7 @@ function TaskRuleForm({
   const [chosen, setChosen] = useState<Set<string>>(new Set())
   const [query, setQuery] = useState('')
   const [saving, setSaving] = useState(false)
+  const [failure, setFailure] = useDialogFailure()
   const [showErrors, setShowErrors] = useState(false)
 
   const ownerReach = useMemo(
@@ -134,6 +135,7 @@ function TaskRuleForm({
   }
 
   async function save() {
+    setFailure(null)
     const startedIn = session
     if (titleMissing || clientsMissing || ownerMissing) {
       setShowErrors(true)
@@ -160,15 +162,12 @@ function TaskRuleForm({
       })
       const json = await response.json().catch(() => null)
       if (!response.ok) {
-        toast({
-          title: getErrorMessage(json, { locale: locale as ErrorLocale, fallback: t('error_toast') }),
-          variant: 'destructive',
-        })
+        setFailure(getErrorMessage(json, { locale: locale as ErrorLocale, fallback: t('error_toast') }))
         return
       }
       onSaved(rule ? t('saved_toast') : t('created_toast', { count: chosenInReach.length }), startedIn)
     } catch {
-      toast({ title: t('error_toast'), variant: 'destructive' })
+      setFailure(t('error_toast'))
     } finally {
       setSaving(false)
     }
@@ -355,7 +354,8 @@ function TaskRuleForm({
       </div>
 
       <DialogFooter>
-        <Button type="button" variant="outline" disabled={saving} onClick={() => onOpenChange(false)}>
+        {failure && <DialogFailure>{failure}</DialogFailure>}
+        <Button type="button" variant="ghost" disabled={saving} onClick={() => onOpenChange(false)}>
           {t('cancel')}
         </Button>
         <Button type="submit" loading={saving}>

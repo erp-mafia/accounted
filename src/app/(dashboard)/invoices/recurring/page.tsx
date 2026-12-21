@@ -198,39 +198,34 @@ export default function RecurringInvoicesPage() {
   }
 
   async function deleteSchedule(s: ScheduleRow) {
-    // In-flight guard: the confirm dialog closes before the DELETE settles,
-    // so a second click would fire a duplicate request.
+    // In-flight guard: a second click on another row's delete while one runs.
     if (deletingId) return
-    const ok = await confirmAction({
-      title: t('delete_confirm_title'),
-      description: t('delete_confirm', { name: s.name }),
-      confirmLabel: t('delete'),
-      variant: 'destructive',
-    })
-    if (!ok) return
-    setDeletingId(s.id)
-    try {
-      const res = await fetch(`/api/invoices/recurring/${s.id}`, { method: 'DELETE' })
-      if (res.ok) {
-        toast({ title: t('schedule_deleted_title') })
-        fetchSchedules()
-      } else {
-        const json = await res.json().catch(() => null)
-        toast({
-          title: t('schedule_delete_failed_title'),
-          description: getErrorMessage(json, { locale, statusCode: res.status }),
-          variant: 'destructive',
-        })
-      }
-    } catch (err) {
-      toast({
-        title: t('schedule_delete_failed_title'),
-        description: getErrorMessage(err, { locale }),
+    // The action runs inside the confirm: a refusal stays there, said in its footer.
+    await confirmAction(
+      {
+        title: t('delete_confirm_title'),
+        description: t('delete_confirm', { name: s.name }),
+        confirmLabel: t('delete'),
         variant: 'destructive',
-      })
-    } finally {
-      setDeletingId(null)
-    }
+      },
+      async () => {
+        setDeletingId(s.id)
+        try {
+          const res = await fetch(`/api/invoices/recurring/${s.id}`, { method: 'DELETE' })
+          if (!res.ok) {
+            const json = await res.json().catch(() => null)
+            return `${t('schedule_delete_failed_title')}: ${getErrorMessage(json, { locale, statusCode: res.status })}`
+          }
+          toast({ title: t('schedule_deleted_title') })
+          fetchSchedules()
+        } catch (err) {
+          // Not swallowed: the confirm stays open and says it in its footer.
+          return `${t('schedule_delete_failed_title')}: ${getErrorMessage(err, { locale })}`
+        } finally {
+          setDeletingId(null)
+        }
+      },
+    )
   }
 
   return (
@@ -330,7 +325,7 @@ export default function RecurringInvoicesPage() {
                       {canWrite ? (
                         <button
                           type="button"
-                          className="hover:underline underline-offset-4"
+                          className="hover:underline underline-offset-[3px]"
                           onClick={(e) => {
                             e.stopPropagation()
                             openEdit(s.id)

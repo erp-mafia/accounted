@@ -19,11 +19,20 @@ describe('settings, salary and year-end layout', () => {
 
   it.each([
     'components/settings/SettingsFormWrapper.tsx',
-    'components/settings/sections/AttestSettingsContent.tsx',
     'components/settings/sections/PosSalesSettingsContent.tsx',
   ])('%s save bar sticks above the mobile bottom nav', (rel) => {
     const src = read(rel)
     expect(src).toContain('sticky bottom-[var(--bottom-nav-h)]')
+    expect(src).not.toContain('sticky bottom-0')
+  })
+
+  it.each([
+    'components/settings/sections/AttestSettingsContent.tsx',
+    'components/settings/sections/SpendSettingsContent.tsx',
+    'components/settings/sections/PaymentFeedsSettingsContent.tsx',
+  ])('%s saves through the shared Fönster save bar, not one of its own', (rel) => {
+    const src = read(rel)
+    expect(src).toContain('<SettingsSaveBar')
     expect(src).not.toContain('sticky bottom-0')
   })
 

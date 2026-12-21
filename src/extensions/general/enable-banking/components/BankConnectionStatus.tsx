@@ -2,6 +2,7 @@
 
 import { useState } from 'react'
 import Link from 'next/link'
+import { useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
 import { useViewerLock } from '@/components/ui/viewer-lock'
 import { Badge } from '@/components/ui/badge'
@@ -13,7 +14,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { cn, formatDate } from '@/lib/utils'
+import { cn, formatCurrency, formatDate } from '@/lib/utils'
 import { ChevronRightIcon, EllipsisHorizontalIcon, SpinnerIcon } from '@/components/icons'
 import { BANK_FILE_IMPORT_PATH, switchDeepLink } from '@/lib/bank-feed/switch-link'
 import { getConnectionUiState, offersAccountChoice, type SunsetPath, type SyncPauseReason } from '../lib/connection-state'
@@ -21,10 +22,10 @@ import { describeClaimedElsewhere, describeMirrorCards, partitionAccounts } from
 import type { BankConnection } from '@/types'
 
 /** The way on from the old provider, as the row's button and its menu entry name it. */
-const WAY_ON_LABEL: Record<SunsetPath, string> = {
-  switch: 'Byt till ny koppling',
-  import: 'Importera kontoutdrag',
-}
+const WAY_ON_LABEL = {
+  switch: 'way_on_switch',
+  import: 'way_on_import',
+} as const satisfies Record<SunsetPath, string>
 
 interface BankConnectionStatusProps {
   connection: BankConnection
@@ -75,6 +76,8 @@ export function BankConnectionStatus({
 }: BankConnectionStatusProps) {
   // Sync stays live for a read-only member; connecting, renewing, account choice and removal do not.
   const { canWrite, lockedTitle } = useViewerLock()
+  const t = useTranslations('bank_connection_row')
+  const tSync = useTranslations('bank_sync_text')
   const [now] = useState(() => Date.now())
   const [detailsOpen, setDetailsOpen] = useState(false)
 
@@ -103,10 +106,10 @@ export function BankConnectionStatus({
 
   function formatBalanceAge(updatedAt: string): string {
     const hoursAgo = Math.floor((now - new Date(updatedAt).getTime()) / (1000 * 60 * 60))
-    if (hoursAgo < 1) return 'Nyss uppdaterat'
-    if (hoursAgo < 24) return `${hoursAgo}h sedan`
+    if (hoursAgo < 1) return t('balance_just_now')
+    if (hoursAgo < 24) return t('balance_hours_ago', { hours: hoursAgo })
     const daysAgo = Math.floor(hoursAgo / 24)
-    return `${daysAgo}d sedan`
+    return t('balance_days_ago', { days: daysAgo })
   }
 
   // An attempt the bank never answered: the user timed out or closed the
@@ -117,11 +120,11 @@ export function BankConnectionStatus({
     return (
       <div className="flex min-h-10 flex-wrap items-center gap-x-3 gap-y-1 border-b-hairline px-1 py-3">
         <span className="text-sm font-medium">{connection.bank_name}</span>
-        <span className="text-xs text-muted-foreground">Anslutningen slutfördes inte hos banken</span>
+        <span className="text-xs text-muted-foreground">{t('abandoned')}</span>
         <span className="ml-auto flex shrink-0 items-center gap-1">
           {onRetry && (
             <Button disabled={!canWrite} title={lockedTitle} onClick={() => onRetry(connection)}>
-              Försök igen
+              {t('retry')}
             </Button>
           )}
           <Button
@@ -131,7 +134,7 @@ export function BankConnectionStatus({
             title={lockedTitle}
             onClick={() => onDisconnect(connection.id)}
           >
-            Ta bort
+            {t('remove')}
           </Button>
         </span>
       </div>
@@ -147,7 +150,7 @@ export function BankConnectionStatus({
         <span className="text-sm font-medium">{connection.bank_name}</span>
         <span className="flex items-center gap-2 text-xs text-muted-foreground">
           <SpinnerIcon className="h-3.5 w-3.5 animate-spin" />
-          Väntar på banken…
+          {t('waiting')}
         </span>
         <span className="ml-auto shrink-0">
           <Button
@@ -157,7 +160,7 @@ export function BankConnectionStatus({
             title={lockedTitle}
             onClick={() => onDisconnect(connection.id)}
           >
-            Avbryt
+            {t('cancel')}
           </Button>
         </span>
       </div>
@@ -172,21 +175,21 @@ export function BankConnectionStatus({
   const statusDisplay: StatusEntry = (() => {
     switch (uiState) {
       case 'sunset':
-        return { kind: 'badge', label: 'Upphört', variant: 'destructive' }
+        return { kind: 'badge', label: t('status_sunset'), variant: 'destructive' }
       case 'paused':
-        return { kind: 'badge', label: 'Pausad', variant: 'warning' }
+        return { kind: 'badge', label: t('status_paused'), variant: 'warning' }
       case 'pending_selection':
-        return { kind: 'badge', label: 'Välj konton', variant: 'warning' }
+        return { kind: 'badge', label: t('choose_accounts'), variant: 'warning' }
       case 'error':
-        return { kind: 'badge', label: 'Fel', variant: 'destructive' }
+        return { kind: 'badge', label: t('status_error'), variant: 'destructive' }
       case 'needs_configuration':
-        return { kind: 'badge', label: 'Synkningen har stannat', variant: 'warning' }
+        return { kind: 'badge', label: t('status_stopped'), variant: 'warning' }
       case 'expired':
-        return { kind: 'badge', label: 'Utgånget samtycke', variant: 'warning' }
+        return { kind: 'badge', label: t('status_expired'), variant: 'warning' }
       case 'expiring':
-        return { kind: 'badge', label: 'Går ut snart', variant: 'warning' }
+        return { kind: 'badge', label: t('status_expiring'), variant: 'warning' }
       default:
-        return { kind: 'text', label: 'Aktiv' }
+        return { kind: 'text', label: t('status_active') }
     }
   })()
 
@@ -207,7 +210,7 @@ export function BankConnectionStatus({
     const way: SunsetPath = path === 'import' ? 'import' : 'switch'
     return (
       <Button asChild>
-        <Link href={way === 'import' ? BANK_FILE_IMPORT_PATH : switchDeepLink(connection.id)}>{WAY_ON_LABEL[way]}</Link>
+        <Link href={way === 'import' ? BANK_FILE_IMPORT_PATH : switchDeepLink(connection.id)}>{t(WAY_ON_LABEL[way])}</Link>
       </Button>
     )
   }
@@ -222,20 +225,20 @@ export function BankConnectionStatus({
         // connector key, which the page's sentence names.
         return paused === 'subscription' ? (
           <Button asChild>
-            <Link href="/settings/billing">Uppgradera</Link>
+            <Link href="/settings/billing">{t('upgrade')}</Link>
           </Button>
         ) : null
       case 'pending_selection':
       case 'needs_configuration':
         return onManageAccounts ? (
           <Button disabled={!canWrite} title={lockedTitle} onClick={() => onManageAccounts(connection.id)}>
-            Välj konton
+            {t('choose_accounts')}
           </Button>
         ) : null
       case 'error':
         return (
           <Button onClick={() => onSync(connection.id)} loading={isSyncing}>
-            Försök igen
+            {t('retry')}
           </Button>
         )
       case 'expired':
@@ -247,14 +250,14 @@ export function BankConnectionStatus({
         // is one click. Switching account type lives in the menu.
         return canReconnect ? (
           <Button disabled={!canWrite} title={lockedTitle} onClick={() => onReconnect!(connection)}>
-            Förnya samtycke
+            {t('renew_consent')}
           </Button>
         ) : null
       case 'stale':
       case 'never_synced':
         return (
           <Button onClick={() => onSync(connection.id)} loading={isSyncing}>
-            Synka nu
+            {t('sync_now')}
           </Button>
         )
       default:
@@ -267,7 +270,7 @@ export function BankConnectionStatus({
             onClick={() => onSync(connection.id)}
             loading={isSyncing}
           >
-            Synka
+            {t('sync')}
           </Button>
         )
     }
@@ -293,21 +296,21 @@ export function BankConnectionStatus({
         {uiState === 'pending_selection' ? (
           <span className="text-xs text-muted-foreground">
             {ownAccounts.length > 0
-              ? `${ownAccounts.length} ${ownAccounts.length === 1 ? 'konto tillgängligt' : 'konton tillgängliga'}: inga transaktioner synkas ännu`
+              ? t('pending_accounts', { count: ownAccounts.length })
               : claimedElsewhere.length > 0
-                ? 'Alla konton i kopplingen synkas redan i andra bolag'
-                : 'Inga konton i kopplingen: inga transaktioner synkas ännu'}
+                ? t('pending_all_claimed')
+                : t('pending_none')}
           </span>
         ) : (
           <>
             {connection.last_synced_at && (
               <span className="text-xs text-muted-foreground tabular-nums">
-                Synkad {formatDate(connection.last_synced_at)}
+                {t('synced_at', { date: formatDate(connection.last_synced_at) })}
               </span>
             )}
             {connection.consent_expires && !isExpired && !isSunset && (
               <span className="text-xs text-muted-foreground tabular-nums">
-                Samtycke till {formatDate(connection.consent_expires)}
+                {t('consent_until', { date: formatDate(connection.consent_expires) })}
               </span>
             )}
           </>
@@ -320,7 +323,7 @@ export function BankConnectionStatus({
                 variant="ghost"
                 size="icon"
                 className="text-muted-foreground hover:text-foreground"
-                aria-label={`Fler åtgärder för ${connection.bank_name}`}
+                aria-label={t('more_actions_for', { bank: connection.bank_name })}
               >
                 <EllipsisHorizontalIcon className="h-4 w-4" />
               </Button>
@@ -335,28 +338,28 @@ export function BankConnectionStatus({
                   disabled={!canWrite}
                   onSelect={() => onDisconnect(connection.id)}
                 >
-                  Ta bort anslutningen
+                  {t('remove_connection')}
                 </DropdownMenuItem>
               ) : (
                 <>
                   {onManageAccounts && uiState !== 'needs_configuration' && !isSunset && (
                     <DropdownMenuItem disabled={!canWrite} onSelect={() => onManageAccounts(connection.id)}>
-                      Välj konton
+                      {t('choose_accounts')}
                     </DropdownMenuItem>
                   )}
                   {canSync && !primaryIsSync && (
                     <DropdownMenuItem onSelect={() => onSync(connection.id)}>
-                      Synka
+                      {t('sync')}
                     </DropdownMenuItem>
                   )}
                   {canReconnect && !primaryIsReconnect && (
                     <DropdownMenuItem disabled={!canWrite} onSelect={() => onReconnect!(connection)}>
-                      Förnya samtycke
+                      {t('renew_consent')}
                     </DropdownMenuItem>
                   )}
                   {menuOffersSwitch && (
                     <DropdownMenuItem asChild>
-                      <Link href={switchDeepLink(connection.id)}>{WAY_ON_LABEL.switch}</Link>
+                      <Link href={switchDeepLink(connection.id)}>{t(WAY_ON_LABEL.switch)}</Link>
                     </DropdownMenuItem>
                   )}
                   {canReconnect && (
@@ -366,26 +369,26 @@ export function BankConnectionStatus({
                           account type: keep the explicit choice reachable even
                           though the primary renew reuses the stored type. */}
                       <DropdownMenuLabel className="text-xs font-normal normal-case tracking-normal">
-                        Förnya och logga in som
+                        {t('renew_as')}
                       </DropdownMenuLabel>
                       <DropdownMenuItem disabled={!canWrite} onSelect={() => onReconnect!(connection, 'business')}>
-                        Företagskonto
+                        {t('business_account')}
                       </DropdownMenuItem>
                       <DropdownMenuItem disabled={!canWrite} onSelect={() => onReconnect!(connection, 'personal')}>
-                        Privatkonto
+                        {t('personal_account')}
                       </DropdownMenuItem>
                     </>
                   )}
                   <DropdownMenuSeparator />
                   <DropdownMenuItem asChild>
-                    <Link href="/import?mode=bank">Importera bankfil</Link>
+                    <Link href="/import?mode=bank">{t('import_bank_file')}</Link>
                   </DropdownMenuItem>
                   <DropdownMenuItem
                     className="text-destructive focus:text-destructive"
                     disabled={!canWrite}
                     onSelect={() => onDisconnect(connection.id)}
                   >
-                    Koppla från
+                    {t('disconnect')}
                   </DropdownMenuItem>
                 </>
               )}
@@ -399,9 +402,7 @@ export function BankConnectionStatus({
           every other sunset row still says where to go. */}
       {isSunset && (
         <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-          {sunset === 'import'
-            ? 'Den gamla leverantören har stängts och banken nås inte än genom den nya. Importera kontoutdrag som fil (SIE eller CSV) tills vidare; historiken behålls.'
-            : 'Den gamla leverantören har stängts. Bytet signeras med BankID och tar cirka två minuter; historiken behålls.'}
+          {sunset === 'import' ? t('sunset_import') : t('sunset_switch')}
         </p>
       )}
 
@@ -429,7 +430,7 @@ export function BankConnectionStatus({
                 className={cn('h-3.5 w-3.5 transition-transform duration-150', detailsOpen && 'rotate-90')}
               />
               <span className="tabular-nums">
-                {enabledCount} av {ownAccounts.length} {ownAccounts.length === 1 ? 'konto' : 'konton'} synkas
+                {t('accounts_syncing', { enabled: enabledCount, total: ownAccounts.length })}
               </span>
             </button>
             {/* Where the row says an account of this company does not sync,
@@ -441,12 +442,12 @@ export function BankConnectionStatus({
             {onManageAccounts && offersAccountChoice(connection, accounts, now) && (
               <Button
                 variant="outline"
-                aria-label={`Välj konton för ${connection.bank_name}`}
+                aria-label={t('choose_accounts_for', { bank: connection.bank_name })}
                 disabled={!canWrite}
                 title={lockedTitle}
                 onClick={() => onManageAccounts(connection.id)}
               >
-                Välj konton
+                {t('choose_accounts')}
               </Button>
             )}
           </div>
@@ -473,15 +474,17 @@ export function BankConnectionStatus({
                   return (
                     <div className="flex flex-wrap items-center gap-2 py-2 text-xs text-muted-foreground">
                       <span>
-                        Initial historik:{' '}
-                        <span className="tabular-nums">
-                          {min ? formatDate(min) : '-'} → {max ? formatDate(max) : '-'}
-                        </span>{' '}
-                        (begärde <span className="tabular-nums">{formatDate(requested)}</span>)
+                        {t.rich('initial_history', {
+                          from: min ? formatDate(min) : '-',
+                          to: max ? formatDate(max) : '-',
+                          requested: formatDate(requested),
+                          num: (chunks) => <span className="tabular-nums">{chunks}</span>,
+                          num2: (chunks) => <span className="tabular-nums">{chunks}</span>,
+                        })}
                       </span>
                       {truncated && (
                         <Badge variant="outline">
-                          Bankens API returnerade kortare period än begärt: importera äldre bankhistorik som bankfil (Importera, Bankfil)
+                          {t('truncated')}
                         </Badge>
                       )}
                     </div>
@@ -499,11 +502,11 @@ export function BankConnectionStatus({
                     )}
                   >
                     <span className="text-sm">
-                      {account.name || account.iban || 'Okänt konto'}
+                      {account.name || account.iban || t('unknown_account')}
                     </span>
                     {isDisabled && (
                       <Badge variant="outline" className="text-xs text-muted-foreground">
-                        Synkas ej
+                        {t('not_synced')}
                       </Badge>
                     )}
                     {account.iban && (
@@ -519,10 +522,7 @@ export function BankConnectionStatus({
                           </span>
                         )}
                         <span className="text-sm tabular-nums">
-                          {new Intl.NumberFormat('sv-SE', {
-                            style: 'currency',
-                            currency: account.currency,
-                          }).format(account.balance)}
+                          {formatCurrency(account.balance, account.currency)}
                         </span>
                       </span>
                     )}
@@ -538,7 +538,7 @@ export function BankConnectionStatus({
                   words, and offers nothing. */}
               {mirrorCards.length > 0 && (
                 <div className="py-2 text-xs text-muted-foreground">
-                  {describeMirrorCards(mirrorCards)}
+                  {describeMirrorCards(mirrorCards, tSync)}
                 </div>
               )}
               {/* Sibling companies' accounts carried by this consent: one
@@ -547,7 +547,7 @@ export function BankConnectionStatus({
                   deliberate tick inside a disclosure. */}
               {claimedElsewhere.length > 0 && (
                 <div className="py-2 text-xs text-muted-foreground tabular-nums" data-ph-mask="">
-                  {describeClaimedElsewhere(claimedElsewhere)}
+                  {describeClaimedElsewhere(claimedElsewhere, tSync)}
                 </div>
               )}
             </div>

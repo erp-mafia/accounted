@@ -37,9 +37,10 @@ describe('/kortkop, the list', () => {
     expect(load).toContain('setPage(lastPage)')
   })
 
-  it('shows each amount in its own currency', () => {
-    expect(page).toContain('formatCurrency(item.amount, item.currency)')
-    expect(page).not.toContain('formatCurrency(item.amount)}')
+  it('shows each amount in its own currency, without "kr" in the row', () => {
+    // formatRowAmount keeps a foreign currency's code and leaves out "kr" on a krona row.
+    expect(page).toContain('formatRowAmount(item.amount, item.currency)')
+    expect(page).not.toMatch(/format(?:Currency|RowAmount)\(item\.amount\)/)
   })
 
   it('opens every row from the keyboard, not only the ones with a booking button', () => {
@@ -118,7 +119,8 @@ describe('the spend settings', () => {
 
   it('says so when a disconnect never answers', () => {
     const disconnect = slice(settings, 'async function disconnect(connection: SpendConnectionJson) {', '\n  }\n')
-    expect(disconnect).toContain("} catch (err) {\n          toast({ title: t('disconnect_failed'), variant: 'destructive' })")
+    // The confirm stays open and says it in its footer (the action answers the reason).
+    expect(disconnect).toContain("} catch {\n          // Not swallowed: the confirm stays open and says it in its footer.\n          return t('disconnect_failed')")
   })
 
   it('never offers Koppla for Kortköp when the connections could not be read', () => {

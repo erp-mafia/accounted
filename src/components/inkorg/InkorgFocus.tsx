@@ -130,7 +130,7 @@ export function InkorgFocus({
           />
         )}
         <Button variant="ghost" onClick={onBack}>
-          <ArrowLeftIcon aria-hidden="true" className="h-3.5 w-3.5" />
+          <ArrowLeftIcon aria-hidden="true" className="h-4 w-4" />
           {viewLabel}
         </Button>
         {position && (

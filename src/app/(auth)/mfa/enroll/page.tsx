@@ -104,7 +104,7 @@ function MfaEnrollContent() {
       // Focus the code input after render
       setTimeout(() => inputRef.current?.focus(), 100)
     } catch {
-      setPanelError('Kunde inte aktivera 2FA. Ett oväntat fel uppstod.')
+      setPanelError(t('enroll_failed'))
     } finally {
       setIsEnrolling(false)
     }
@@ -124,7 +124,7 @@ function MfaEnrollContent() {
       const { error: verifyError } = await verifyTotp(factorId, code)
 
       if (verifyError && verifyError.code?.startsWith('mfa_challenge')) {
-        setPanelError('Kunde inte starta verifiering. Försök igen.')
+        setPanelError(t('verify_challenge_failed_description'))
         setIsVerifying(false)
         return
       }
@@ -132,7 +132,7 @@ function MfaEnrollContent() {
       if (verifyError) {
         // The code stays so it can be compared with the app; it is selected,
         // so typing the next one replaces it.
-        setCodeError('Fel kod. Kontrollera att koden stämmer och försök igen.')
+        setCodeError(t('enroll_wrong_code'))
         inputRef.current?.focus()
         inputRef.current?.select()
         setIsVerifying(false)
@@ -140,13 +140,13 @@ function MfaEnrollContent() {
       }
 
       toast({
-        title: 'Tvåfaktorsautentisering aktiverad',
-        description: 'Ditt konto är nu skyddat med 2FA.',
+        title: t('enroll_done_title'),
+        description: t('enroll_done_description'),
       })
 
       leave()
     } catch {
-      setPanelError('Verifiering misslyckades. Ett oväntat fel uppstod. Försök igen.')
+      setPanelError(t('enroll_verify_failed'))
     } finally {
       setIsVerifying(false)
     }
@@ -164,20 +164,19 @@ function MfaEnrollContent() {
     return (
       <StandalonePage>
         <StandaloneHeading
-          title="Aktivera tvåfaktorsautentisering"
-          sub="Skydda ditt konto med en autentiseringsapp som Google Authenticator eller Authy"
+          title={t('enroll_title')}
+          sub={t('enroll_subtitle')}
         />
         <StandaloneStack>
           {panelError && <AuthFormError message={panelError} />}
           <p className="text-sm text-foreground">
-            Du behöver en autentiseringsapp på din telefon. Appen genererar en
-            tidsbegränsad kod som du anger vid varje inloggning.
+            {t('enroll_intro')}
           </p>
           <Button size="lg" className="w-full" onClick={handleEnroll} loading={isEnrolling}>
-            {isEnrolling ? 'Förbereder...' : 'Fortsätt'}
+            {isEnrolling ? t('preparing') : t('enroll_continue')}
           </Button>
           <Button variant="ghost" size="lg" className="w-full" onClick={abort}>
-            Tillbaka
+            {t('enroll_back')}
           </Button>
         </StandaloneStack>
       </StandalonePage>
@@ -187,7 +186,7 @@ function MfaEnrollContent() {
   // Step 2: Show QR code and verification
   return (
     <StandalonePage>
-      <StandaloneHeading title="Skanna QR-koden" sub="Öppna din autentiseringsapp och skanna koden nedan" />
+      <StandaloneHeading title={t('enroll_scan_title')} sub={t('enroll_scan_subtitle')} />
       <StandaloneStack>
         {panelError && <AuthFormError message={panelError} />}
         {/* QR code: always dark on white, so every scanner reads it in both themes. */}
@@ -201,7 +200,7 @@ function MfaEnrollContent() {
 
         {/* Manual secret */}
         <div>
-          <p className="text-xs font-medium text-muted-foreground">Kan du inte skanna? Ange denna nyckel manuellt:</p>
+          <p className="text-xs font-medium text-muted-foreground">{t('enroll_manual_key')}</p>
           <div className="mt-1 flex items-center gap-2">
             <code className="min-w-0 flex-1 select-all break-all font-mono text-[13px] text-strong">{secret}</code>
             <Button variant="ghost" className="shrink-0" onClick={copySecret}>
@@ -215,7 +214,7 @@ function MfaEnrollContent() {
         <form onSubmit={handleVerify} className="flex flex-col gap-3">
             <TotpCodeField
               ref={inputRef}
-              label="Ange koden från appen"
+              label={t('enroll_code_label')}
               value={code}
               onChange={(next) => {
                 setCode(next)
@@ -225,11 +224,11 @@ function MfaEnrollContent() {
               disabled={isVerifying}
             />
           <Button type="submit" size="lg" className="w-full" loading={isVerifying} disabled={code.length !== 6}>
-            {isVerifying ? 'Verifierar...' : 'Aktivera 2FA'}
+            {isVerifying ? t('verifying') : t('enroll_activate')}
           </Button>
         </form>
         <Button variant="ghost" size="lg" className="w-full" onClick={abort}>
-          Tillbaka
+          {t('enroll_back')}
         </Button>
       </StandaloneStack>
     </StandalonePage>

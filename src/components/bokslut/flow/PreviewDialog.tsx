@@ -30,7 +30,7 @@ export function PreviewDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent size="document" className="flex h-[calc(100dvh-4rem)] flex-col gap-0 p-0">
         <div className="flex h-14 shrink-0 items-center gap-2.5 border-b-hairline pr-12 pl-5">
-          <DialogTitle className="text-sm font-medium text-strong">{title}</DialogTitle>
+          <DialogTitle>{title}</DialogTitle>
           <Badge variant="default">{status}</Badge>
           <Button asChild variant="outline" size="toolbar" className="ml-auto">
             <a href={src} download>

@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 
 import { Button } from '@/components/ui/button'
+import { PageHeader } from '@/components/ui/page-header'
 import { Badge } from '@/components/ui/badge'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
 import { TableSkeleton } from '@/components/ui/table-skeleton'
@@ -108,12 +109,7 @@ export default function AssetsPage() {
           const res = await fetch(`/api/assets/${asset.id}`, { method: 'DELETE' })
           if (!res.ok) {
             const body = await res.json().catch(() => null)
-            toast({
-              title: t('delete_failed_title'),
-              description: getErrorMessage(body?.error ?? body),
-              variant: 'destructive',
-            })
-            throw new Error('asset delete failed')
+            return [t('delete_failed_title'), getErrorMessage(body?.error ?? body)].filter(Boolean).join(': ')
           }
         },
       )
@@ -128,13 +124,15 @@ export default function AssetsPage() {
   return (
     <div className="space-y-8">
       {/* Page header (concept scene 29): title + Ny tillgång */}
-      <div className="page-header flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <h1 className="page-header-title">{tNav('v3_assets')}</h1>
-        <Button size="toolbar" onClick={() => setDialogOpen(true)} disabled={!canWrite} title={lockedTitle}>
-          <PlusIcon className="h-4 w-4" />
-          {t('new_asset')}
-        </Button>
-      </div>
+      <PageHeader
+        title={tNav('v3_assets')}
+        action={
+          <Button size="toolbar" onClick={() => setDialogOpen(true)} disabled={!canWrite} title={lockedTitle}>
+            <PlusIcon className="h-4 w-4" />
+            {t('new_asset')}
+          </Button>
+        }
+      />
 
       {assets === null && !error && (
         <TableSkeleton

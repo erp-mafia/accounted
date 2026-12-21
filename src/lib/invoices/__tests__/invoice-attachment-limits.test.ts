@@ -135,10 +135,10 @@ describe('archivedAttachmentRefusal (accounted#42)', () => {
 })
 
 describe('formatAttachmentSize', () => {
-  it('shows KB under a megabyte and MB above, in the reader\'s locale', () => {
+  it('shows the size the way every file list does, in the reader\'s locale', () => {
     expect(formatAttachmentSize(null, 'sv')).toBe('')
-    expect(formatAttachmentSize(512, 'en')).toBe('0.5 KB')
-    expect(formatAttachmentSize(5 * MB, 'en')).toBe('5 MB')
-    expect(formatAttachmentSize(1.5 * MB, 'sv')).toBe('1,5 MB')
+    expect(formatAttachmentSize(512, 'en')).toBe('512\u00a0B')
+    expect(formatAttachmentSize(5 * MB, 'en')).toBe('5\u00a0MB')
+    expect(formatAttachmentSize(1.5 * MB, 'sv')).toBe('1,5\u00a0MB')
   })
 })
