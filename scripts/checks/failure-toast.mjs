@@ -9,11 +9,11 @@
  * button that was pressed, and fades while the person is still reading it;
  * the dialog behind it looks as if nothing happened.
  *
- * Flagged: an object property `variant: 'destructive'` (or with double
- * quotes) in a .ts/.tsx file under src, tests and generated files excluded.
- * In this codebase that object form is the destructive toast and nothing
- * else (a destructive button is the JSX prop `variant="destructive"`, which
- * is not flagged).
+ * Flagged: `variant: 'destructive'` (or with double quotes) inside the
+ * arguments of a `toast(...)` call, in a .ts/.tsx file under src, tests and
+ * generated files excluded. The same property elsewhere is not a toast and
+ * is not flagged: a confirm dialog's red action (`confirm({ ..., variant:
+ * 'destructive' })`), a badge's tone, a destructive button (the JSX prop).
  *
  * Per-file count ratchet, same rules as swedish-ui-literal: a file's count
  * may only go down, a new file may not introduce one.
@@ -31,6 +31,27 @@ export const FAILURE_TOAST_HINT = [
 const IGNORE_DIRS = new Set(['node_modules', '.next', '.git', 'dist', 'build', 'coverage', '__tests__', '__fixtures__', '_generated'])
 const GENERATED_HEADER = /AUTO-GENERATED|@generated|DO NOT EDIT/
 const PATTERN = /\bvariant:\s*['"]destructive['"]/g
+const TOAST_CALL = /\btoast\s*(?:\?\.)?\(/g
+
+/** The [start, end) spans of every `toast(...)` call's arguments, strings skipped when matching parentheses. */
+function toastCallSpans(src) {
+  const spans = []
+  for (const m of src.matchAll(TOAST_CALL)) {
+    let k = m.index + m[0].length
+    let depth = 1
+    while (depth > 0 && k < src.length) {
+      const c = src[k]
+      if (c === "'" || c === '"' || c === '`') {
+        k++
+        while (k < src.length && src[k] !== c) k += src[k] === '\\' ? 2 : 1
+      } else if (c === '(') depth++
+      else if (c === ')') depth--
+      k++
+    }
+    spans.push([m.index, k])
+  }
+  return spans
+}
 
 function* walk(dir) {
   if (!fs.existsSync(dir)) return
@@ -42,10 +63,12 @@ function* walk(dir) {
   }
 }
 
-/** The failure toasts in one file's source: one finding per `variant: 'destructive'`, with its line. */
+/** The failure toasts in one file's source: one finding per `variant: 'destructive'` inside a toast call, with its line. */
 export function findFailureToastsInSource(src) {
+  const spans = toastCallSpans(src)
   const findings = []
   for (const m of src.matchAll(PATTERN)) {
+    if (!spans.some(([start, end]) => m.index >= start && m.index < end)) continue
     findings.push({ line: src.slice(0, m.index).split('\n').length })
   }
   return findings

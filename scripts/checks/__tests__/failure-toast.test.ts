@@ -38,12 +38,19 @@ describe('failure-toast guard', () => {
     expect(findFailureToastsInSource(TOASTS)).toEqual([{ line: 1 }, { line: 4 }])
   })
 
-  it('leaves a destructive button and an ordinary toast alone', () => {
+  it('leaves a destructive button, a confirm and a badge alone, and an ordinary toast', () => {
     const src = [
       '<Button variant="destructive" onClick={remove}>{t(\'delete\')}</Button>',
       "toast({ title: t('saved') })",
+      "await confirm({ title: t('remove_title'), variant: 'destructive' }, remove)",
+      "const badge = { label: t('status_error'), variant: 'destructive' }",
     ].join('\n')
     expect(findFailureToastsInSource(src)).toEqual([])
+  })
+
+  it('reads a toast call to its closing parenthesis, past parentheses inside strings', () => {
+    const src = ["toast({ title: t('failed') + ' (x)', description: `a ) b`,", "  variant: 'destructive' })"].join('\n')
+    expect(findFailureToastsInSource(src)).toEqual([{ line: 2 }])
   })
 
   it('scans source files and skips tests and generated files', () => {
