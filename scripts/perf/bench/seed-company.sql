@@ -706,11 +706,12 @@ COMMIT;
 BEGIN;
 INSERT INTO employees (id, company_id, user_id, first_name, last_name, personnummer, personnummer_last4,
   employment_start, employment_type, personnel_category, salary_type, monthly_salary, vacation_rule,
-  vacation_days_per_year, workdays_per_week, tax_column, employment_degree)
+  vacation_days_per_year, workdays_per_week, tax_column, employment_degree, specification_number)
 SELECT pg_temp.uid(:'co'::uuid || ':emp:' || g), :'co'::uuid, :'uid'::uuid, 'Anställd', 'Nummer ' || g,
   encode(sha256(('pnr' || g)::bytea), 'hex') || encode(sha256(('pnr2' || g)::bytea), 'hex'),
   lpad((1000 + g)::text, 4, '0'), '2023-09-01', 'employee', 'tjansteman', 'monthly', 34000 + g * 1200,
-  'sammaloneregeln', 25, 5, 1, 100
+  -- employees_assign_spec_number is off with the other triggers: the number it would give.
+  'sammaloneregeln', 25, 5, 1, 100, g
 FROM generate_series(1, 15) g;
 INSERT INTO salary_runs (id, company_id, user_id, period_year, period_month, payment_date, status, voucher_series,
   salary_entry_id, avgifter_entry_id, vacation_entry_id, booked_at, booked_by, approved_at, approved_by, paid_at,
