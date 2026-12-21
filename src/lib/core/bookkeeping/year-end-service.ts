@@ -1179,7 +1179,11 @@ export async function executeYearEndClosing(
   }
 
   // 4. Create closing entry via the journal engine, through the posting port
-  //    (year_end.closing, recorded only while POSTING_EVENTS is on).
+  //    (year_end.closing, recorded only while POSTING_EVENTS is on). Two closes
+  //    at once both pass the readiness check above; the database posts one
+  //    closing verifikat per year (refuse_second_year_closing, migration
+  //    20261221150000), and the close that comes second stops here, with
+  //    nothing of its own posted.
   const closingEntry = await postingPort.postJournalEntry({
     supabase,
     companyId,
@@ -1201,6 +1205,14 @@ export async function executeYearEndClosing(
       // systemdokumentation publishes), as every other producer does.
       lines: preview.closingLines,
     },
+  }).catch((err: unknown) => {
+    if (isSecondClosingRefusal(err)) {
+      throw userFacing(
+        new Error('Bokslutet kan inte verkställas: årets bokslutsverifikat bokfördes nyss i en annan körning. Ladda om sidan.'),
+        'CONFLICT',
+      )
+    }
+    throw err
   })
 
   // 4a. INVARIANT: after the closing entry, class 3-8 net must be exactly 0
@@ -1394,6 +1406,19 @@ export async function executeYearEndClosing(
     resultAppropriationFailed,
     continuity,
   }
+}
+
+/**
+ * refuse_second_year_closing's refusal (migration 20261221150000): the year
+ * has a closing verifikat posted by another close, as createJournalEntry
+ * carries it. The engine has cancelled this close's draft; no number drawn.
+ */
+function isSecondClosingRefusal(err: unknown): boolean {
+  return (
+    err instanceof BookkeepingDatabaseError &&
+    err.pgCode === 'PT409' &&
+    err.cause === 'YEAR_END_CLOSING_ALREADY_POSTED'
+  )
 }
 
 /**
