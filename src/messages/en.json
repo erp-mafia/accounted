@@ -8132,7 +8132,8 @@
     "wa_participants_label": "Participants",
     "wa_purpose_label": "Purpose",
     "wa_note_label": "Note",
-    "wa_question_unanswered": "The question in the chat was not answered. Fill in what is missing here."
+    "wa_question_unanswered": "The question in the chat was not answered. Fill in what is missing here.",
+    "back_to_list": "Back to the list"
   },
   "inbox_arrivals": {
     "line": {
