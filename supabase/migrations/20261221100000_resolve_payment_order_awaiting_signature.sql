@@ -17,7 +17,9 @@
 -- So the function now reads the order's signing itself and refuses
 -- (signing_recent) when it was made or its BankID started within two weeks.
 -- That holds for every status the branch takes, so it refuses more than
--- before, never less.
+-- before, never less. An order awaiting its signature in a signing that
+-- awaits a second signer is not let go at all: a second signature may still
+-- sign it with the rest of the basket.
 --
 -- Copied from the newest definition (20261010090000_payment_orders.sql, the
 -- same body production runs); only the not_at_bank branch with a payment id
@@ -44,6 +46,7 @@ DECLARE
   v_payment     public.supplier_invoice_payments%ROWTYPE;
   v_answer      text;
   v_signing_at  timestamptz;
+  v_signing_st  text;
 BEGIN
   IF v_jwt_role IN ('anon', 'authenticated') THEN
     RAISE EXCEPTION 'unauthorized: payment orders are resolved through the server only' USING ERRCODE = '42501';
@@ -92,9 +95,17 @@ BEGIN
       -- which the caller counts by the day and so never less) may still sign
       -- the payment. The caller's own count stands; this only refuses a
       -- signing that began after it read.
-      SELECT greatest(b.created_at, coalesce(b.signing_started_at, b.created_at)) INTO v_signing_at
+      SELECT greatest(b.created_at, coalesce(b.signing_started_at, b.created_at)), b.status
+        INTO v_signing_at, v_signing_st
         FROM public.payment_order_batches b
        WHERE b.id = v_order.batch_id AND b.company_id = p_company_id;
+      -- A payment awaiting its signature in a signing that awaits a second
+      -- signer: the second signature, begun at any time, may sign it with
+      -- the rest of the basket, so it waits for that signing to end.
+      IF v_order.status = 'awaiting_signature' AND v_signing_st = 'awaiting_second_signer' THEN
+        RETURN jsonb_build_object('ok', false, 'code', 'not_resolvable',
+                                  'details', jsonb_build_object('status', v_order.status, 'signing_status', v_signing_st));
+      END IF;
       IF v_signing_at > now() - interval '14 days' THEN
         RETURN jsonb_build_object('ok', false, 'code', 'signing_recent',
                                   'details', jsonb_build_object('status', v_order.status, 'signing_at', v_signing_at));

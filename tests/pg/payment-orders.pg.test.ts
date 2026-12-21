@@ -1163,6 +1163,10 @@ describe('resolve_payment_order', () => {
     await signingDaysAgo(ctx.batchId, 13)
     expect(await resolve(ctx, 'not_at_bank', { bankAnswer: 'not_found' })).toMatchObject({ ok: false, code: 'signing_recent' })
     await signingDaysAgo(ctx.batchId, 15)
+    // A second signature over its basket may still sign it.
+    await getPool().query(`UPDATE public.payment_order_batches SET status = 'awaiting_second_signer' WHERE id = $1`, [ctx.batchId])
+    expect(await resolve(ctx, 'not_at_bank', { bankAnswer: 'not_found' })).toMatchObject({ ok: false, code: 'not_resolvable' })
+    await getPool().query(`UPDATE public.payment_order_batches SET status = 'signed' WHERE id = $1`, [ctx.batchId])
     expect(await resolve(ctx, 'not_at_bank')).toMatchObject({ ok: false, code: 'not_resolvable' })
     expect(await resolve(ctx, 'not_at_bank', { bankAnswer: 'still_there' })).toMatchObject({ ok: false, code: 'not_resolvable' })
     expect(await resolve(ctx, 'not_at_bank', { bankAnswer: 'not_found' })).toEqual({ ok: true, status: 'cancelled' })

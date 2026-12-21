@@ -802,6 +802,10 @@ export async function resolvePaymentOrder(
     // not carry the start of the one before it, so its own making counts too,
     // and a signing that cannot be read may have started now.
     const signing = await readSigning(ctx, order)
+    // A second signature over its basket may still sign it: never let go this way (resolve_payment_order).
+    if (order.status === 'awaiting_signature' && signing?.status === 'awaiting_second_signer') {
+      return { ok: false, code: 'PAYMENT_ORDER_NOT_RESOLVABLE', details: { payment_order_id: order.id, status: order.status } }
+    }
     const unreadable = order.batch_id && !signing ? new Date().toISOString() : null
     const countedFrom = [order.provider_status_at, signing?.created_at, signing?.signing_started_at, unreadable]
       .filter((at): at is string => Boolean(at))

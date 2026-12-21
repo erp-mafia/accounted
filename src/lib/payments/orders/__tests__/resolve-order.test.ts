@@ -140,6 +140,15 @@ describe('a person saying that a payment the bank was given is not at the bank',
       expect(rpc).not.toHaveBeenCalled()
     })
 
+    it('never lets it go while its signing awaits a second signer, who may still sign it with the rest of the basket', async () => {
+      bankDoesNotFindIt()
+      db.setTable('payment_orders', { data: [left(60)] })
+      db.setTable('payment_order_batches', { data: batch({ status: 'awaiting_second_signer', signing_started_at: new Date(Date.now() - 60 * 86_400_000).toISOString() }) })
+
+      expect(await resolvePaymentOrder(ctx, { orderId: 'o1', resolution: 'not_at_bank', checkedOnlineBank: true })).toMatchObject({ ok: false, code: 'PAYMENT_ORDER_NOT_RESOLVABLE' })
+      expect(rpc).not.toHaveBeenCalled()
+    })
+
     it('lets it go once the payment day and its BankID are more than two weeks past and the person has looked in the online bank', async () => {
       bankDoesNotFindIt()
       db.setTable('payment_orders', { data: [left(20)] })
