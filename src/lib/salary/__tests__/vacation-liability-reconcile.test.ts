@@ -80,6 +80,8 @@ beforeEach(() => {
     company_members: { data: { role: 'owner' } },
     vacation_liability_remeasurements: { data: null },
     journal_entries: { data: [] },
+    salary_runs: { data: [] },
+    vacation_year_closures: { data: [] },
   })
   ctx = { supabase: table.supabase as unknown as SupabaseClient, companyId: COMPANY, userId: 'user-1', log: log as never }
   mocks.bookedVacationBalances.mockResolvedValue({ ok: true, data: { booked2920: 10000, booked2940: 3142 } })
@@ -130,7 +132,16 @@ describe('reconcileVacationLiability', () => {
     expect(request.event()).toMatchObject({ kind: 'payroll.vacation_liability_adjusted', occurredOn: '2026-10-25' })
     const [row] = table.payloads('vacation_liability_remeasurements', 'insert') as Array<Record<string, unknown>>
     expect(row).toMatchObject({ company_id: COMPANY, as_of_date: '2026-10-25', kind: 'standalone', journal_entry_id: 'je-41' })
-    expect(row.id).toBe(request.input.source_id)
+    // The verifikat names what it was computed from, a name-based uuid; the row names the verifikat.
+    expect(request.input.source_id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
+    expect(row.id).not.toBe(request.input.source_id)
+  })
+
+  it('names the same source for two requests that read the same reconciles, so the database posts one', async () => {
+    await reconcileVacationLiability(ctx, { as_of: '2026-10-25' }, { dryRun: false })
+    await reconcileVacationLiability(ctx, { as_of: '2026-09-30' }, { dryRun: false })
+    const [first, second] = mocks.postJournalEntry.mock.calls.map((call) => call[0].input.source_id)
+    expect(second).toBe(first)
   })
 
   it('refuses a locked period before anything posts', async () => {
