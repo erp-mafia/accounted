@@ -1144,7 +1144,7 @@
     }
   },
   "failureToast": {
-    "count": 915,
+    "count": 912,
     "files": {
       "app/(auth)/login/login-client.tsx": 1,
       "app/(auth)/mfa/verify/page.tsx": 1,
@@ -1202,9 +1202,8 @@
       "components/bank-feed/BankConnectDialog.tsx": 2,
       "components/bank-feed/use-bank-connect-controller.ts": 2,
       "components/bokslut/AnnualReportStudio.tsx": 6,
-      "components/bokslut/ContractRevenueRegister.tsx": 2,
+      "components/bokslut/ContractRevenueRegister.tsx": 1,
       "components/bokslut/DigitalInlamning.tsx": 16,
-      "components/bokslut/FinanceLeaseRegister.tsx": 2,
       "components/bokslut/flow/AnnualReportFlow.tsx": 2,
       "components/bokslut/flow/notes-report-save.ts": 1,
       "components/bokslut/flow/paper-signing.tsx": 1,
