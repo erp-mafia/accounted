@@ -397,7 +397,7 @@ describe('POST /system-connection/deeplink: the register is asked first', () => 
     expect(mockRecordProbeResult).not.toHaveBeenCalled()
   })
 
-  it('skattekontot counted (BankID proof), momsombud signed before the opt-in: still nothing to sign', async () => {
+  it('skattekontot counted (BankID proof), momsombud signed before the opt-in: nothing to sign, and already appointed', async () => {
     mockProbeCompanyGrants.mockResolvedValue({
       connection: {
         ...verified,
@@ -409,8 +409,11 @@ describe('POST /system-connection/deeplink: the register is asked first', () => 
       momsOmbud: predates,
     })
     const res = await findRoute().handler(request(), makeContext())
-    expect(res.status).toBe(409)
-    expect((await res.json()).error.code).toBe('SKV_OMBUD_NOTHING_TO_SIGN')
+    expect(res.status).toBe(200)
+    const body = await res.json()
+    expect(body.data.already_appointed).toBe(true)
+    expect(body.data.connection.status).toBe('partial')
+    expect(body.data).not.toHaveProperty('djuplank')
     expect(mockCreateDeepLink).not.toHaveBeenCalled()
   })
 

@@ -621,7 +621,14 @@ async function mintOmbudDeepLink(
   // partial or missing grant gets the link for both roles.
   const checked = await checkBeforeLink(companyId, orgNumber, userId)
   if (checked?.status === 'verified') return { kind: 'appointed', connection: checked }
-  if (opts.refuseNothingToSign && ombudNothingToSign(checked)) return { kind: 'nothing_to_sign' }
+  if (opts.refuseNothingToSign && checked && ombudNothingToSign(checked)) {
+    // One behörighet already counts (the skattekonto after a BankID connect)
+    // and the other was signed before the opt-in: the company is appointed,
+    // so the button says Klart, as the check on return from the link did.
+    return ombudAppointment(checked).state === 'appointed'
+      ? { kind: 'appointed', connection: checked }
+      : { kind: 'nothing_to_sign' }
+  }
 
   const link = await createUtseOmbudDeepLink(orgNumber, { companyId, userId }, OMBUD_ROLE_KEYS)
   // Minting the link is the tenant's opt-in, also after a Koppla från: record
