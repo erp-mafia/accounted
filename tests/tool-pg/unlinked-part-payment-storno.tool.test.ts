@@ -26,10 +26,13 @@ import { createToolPgClient } from './client'
 
 const DAY = '2026-03-10'
 
-/** The database posts the next verifikat; its answer never arrives. */
+/** The database posts the next verifikat; its answer never arrives, and the connection stays down: nothing after it is sent, so no read-back finds it posted. */
 function clientLosingFirstCommitAnswer() {
   let lost = false
   return createToolPgClient({
+    beforeRequest: async () => {
+      if (lost) throw new TypeError('fetch failed')
+    },
     afterResponse: async (method, url) => {
       if (lost || method !== 'POST' || !url.includes('/rpc/commit_journal_entry')) return
       lost = true

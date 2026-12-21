@@ -42,10 +42,13 @@ const supabase = createToolPgClient()
 type Client = typeof supabase
 const refused = { ok: false, code: 'VOUCHER_POSTED_NOT_LINKED' }
 
-/** The database posts the first verifikat; its answer never arrives. */
+/** The database posts the first verifikat; its answer never arrives, and the connection stays down: nothing after it is sent, so no read-back finds it posted. */
 function clientLosingFirstCommitAnswer(): Client {
   let lost = false
   return createToolPgClient({
+    beforeRequest: async () => {
+      if (lost) throw new TypeError('fetch failed')
+    },
     afterResponse: async (method, url) => {
       if (lost || method !== 'POST' || !url.includes('/rpc/commit_journal_entry')) return
       lost = true
