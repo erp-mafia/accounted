@@ -349,7 +349,14 @@
     "pill_ask_about_kpis": "Ask {name} about the key figures",
     "pill_working": "{name} is working",
     "pill_done": "{name} is done",
-    "pill_hide_until_next_visit": "Hide until the next visit"
+    "pill_hide_until_next_visit": "Hide until the next visit",
+    "sandbox_preview_title": "Preview in the sandbox",
+    "sandbox_preview_body": "{name} is a specialised bookkeeping assistant that can categorise transactions, review supplier invoices and answer questions about your bookkeeping: tuned to your chart of accounts, your business and Swedish tax law.",
+    "sandbox_preview_off": "In the sandbox the AI features are off, because they use external AI services that cost money to run. Create an account to turn the assistant on for real.",
+    "sandbox_preview_suggests": "<em>Suggests bookings</em> for unclassified transactions: you approve in one click.",
+    "sandbox_preview_explains": "<em>Explains VAT boxes</em>, the year's result and what drives the KPIs.",
+    "sandbox_preview_reviews": "<em>Reviews vouchers</em> and suggests corrections under BFL and K2.",
+    "sandbox_preview_data_deleted": "Sandbox data is deleted after 24 hours. <link>Create an account</link>."
   },
   "wiki": {
     "title": "Wiki",

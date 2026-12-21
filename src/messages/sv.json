@@ -349,7 +349,14 @@
     "pill_ask_about_kpis": "Fråga {name} om nyckeltalen",
     "pill_working": "{name} arbetar",
     "pill_done": "{name} är klar",
-    "pill_hide_until_next_visit": "Dölj tills nästa besök"
+    "pill_hide_until_next_visit": "Dölj tills nästa besök",
+    "sandbox_preview_title": "Förhandsvisning i sandlådan",
+    "sandbox_preview_body": "{name} är en specialiserad bokföringsassistent som kan kategorisera transaktioner, granska leverantörsfakturor och svara på frågor om din bokföring: kalibrerad mot dina kontoplaner, verksamhet och svensk skattelagstiftning.",
+    "sandbox_preview_off": "I sandlådan är AI-funktionerna avstängda eftersom de använder externa AI-tjänster som kostar pengar att köra. Skapa ett konto för att aktivera assistenten på riktigt.",
+    "sandbox_preview_suggests": "<em>Föreslår bokföring</em> för oklassificerade transaktioner: du godkänner i ett klick.",
+    "sandbox_preview_explains": "<em>Förklarar momsrutor</em>, årets resultat och vad som driver KPI:erna.",
+    "sandbox_preview_reviews": "<em>Granskar verifikat</em> och föreslår rättningar enligt BFL och K2.",
+    "sandbox_preview_data_deleted": "Sandlådedata raderas efter 24 timmar. <link>Skapa konto</link>."
   },
   "wiki": {
     "title": "Wiki",
