@@ -5,20 +5,29 @@ import { fiscalYearLockedToCalendar, isEntityType } from '@/lib/company/entity-t
 import type { EntityType } from '@/types'
 
 /**
- * Map validatePeriodDuration's English messages to user-facing Swedish copy.
+ * What is wrong with a first fiscal period, as a settings_company message key:
+ * validatePeriodDuration's English reasons mapped to the user's words.
  */
-function toSwedishError(msg: string): string {
-  if (msg.includes('after period start')) return 'Slutdatum måste vara efter startdatum.'
-  if (msg.includes('1st of a month')) return 'Startdatum måste vara den första i månaden.'
-  if (msg.includes('last day of a month')) return 'Slutdatum måste vara den sista i månaden.'
-  if (msg.includes('exceeds maximum 18 months')) return 'Räkenskapsåret får vara högst 18 månader (BFL 3 kap.).'
-  if (msg.includes('31 December')) return 'Enskild firma måste ha slutdatum 31 december (BFL 3 kap.).'
-  return msg
+export type FiscalPeriodErrorKey =
+  | 'period_error_end_before_start'
+  | 'period_error_start_not_first'
+  | 'period_error_end_not_last'
+  | 'period_error_too_long'
+  | 'period_error_ef_calendar'
+  | 'period_error_invalid'
+
+function errorKey(msg: string): FiscalPeriodErrorKey {
+  if (msg.includes('after period start')) return 'period_error_end_before_start'
+  if (msg.includes('1st of a month')) return 'period_error_start_not_first'
+  if (msg.includes('last day of a month')) return 'period_error_end_not_last'
+  if (msg.includes('exceeds maximum 18 months')) return 'period_error_too_long'
+  if (msg.includes('31 December')) return 'period_error_ef_calendar'
+  return 'period_error_invalid'
 }
 
 export interface FiscalPeriodValidation {
-  /** User-facing Swedish error, or null if valid */
-  error: string | null
+  /** What is wrong (a settings_company message key), or null if valid */
+  error: FiscalPeriodErrorKey | null
   /** Integer month count, or null if inputs are incomplete/invalid */
   months: number | null
   /** True if inputs are complete enough to render the summary */
@@ -27,7 +36,7 @@ export interface FiscalPeriodValidation {
 
 /**
  * Validation for the first fiscal period, used by the settings
- * FiscalPeriodEditor. Returns Swedish error copy.
+ * FiscalPeriodEditor. The error is a message key the editor words.
  */
 export function validateFirstPeriod(
   startDate: string,
@@ -39,7 +48,7 @@ export function validateFirstPeriod(
   }
   if (endDate <= startDate) {
     return {
-      error: 'Slutdatum måste vara efter startdatum.',
+      error: 'period_error_end_before_start',
       months: null,
       canSummarise: false,
     }
@@ -50,7 +59,7 @@ export function validateFirstPeriod(
     calendarYearOnly: isEntityType(entityType) && fiscalYearLockedToCalendar(entityType),
   })
   return {
-    error: baseError ? toSwedishError(baseError) : null,
+    error: baseError ? errorKey(baseError) : null,
     months: monthsBetween(startDate, endDate),
     canSummarise: true,
   }

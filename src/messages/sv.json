@@ -5100,7 +5100,24 @@
     "take_in_request_confirm_body": "Bolaget hamnar bland klienterna hos {byra} och byråns medarbetare får tillgång till det. Du kan inte flytta tillbaka bolaget själv i appen.",
     "take_in_request_accepted": "Bolaget ligger nu hos {byra}",
     "take_in_request_declined": "Du har avböjt byråns fråga",
-    "take_in_request_failed": "Svaret kunde inte sparas"
+    "take_in_request_failed": "Svaret kunde inte sparas",
+    "period_error_end_before_start": "Slutdatum måste vara efter startdatum.",
+    "period_error_start_not_first": "Startdatum måste vara den första i månaden.",
+    "period_error_end_not_last": "Slutdatum måste vara den sista i månaden.",
+    "period_error_too_long": "Räkenskapsåret får vara högst 18 månader (BFL 3 kap.).",
+    "period_error_ef_calendar": "Enskild firma måste ha slutdatum 31 december (BFL 3 kap.).",
+    "period_error_invalid": "Perioden är inte giltig.",
+    "profile_error_org_number_invalid": "Ogiltigt organisations- eller personnummer.",
+    "profile_error_not_found": "Inga bolagsuppgifter hittades för det numret.",
+    "profile_error_unauthorized": "Du har inte behörighet att hämta uppgifter.",
+    "profile_error_persist_failed": "Något gick fel. Försök igen.",
+    "profile_refresh_label": "Uppdatera bolagsuppgifter",
+    "profile_fetch_label": "Hämta bolagsuppgifter",
+    "profile_fetch_help": "Uppgifterna hämtas från Bolagsverket. För enskild firma anges personnumret.",
+    "profile_number_label": "Organisationsnummer eller personnummer",
+    "profile_fetching": "Hämtar…",
+    "profile_fetch": "Hämta",
+    "profile_updated_on": "Uppdaterad {date}"
   },
   "settings_invoicing_preview": {
     "title": "Förhandsvisning",
@@ -8366,7 +8383,22 @@
     "wa_purpose_label": "Syfte",
     "wa_note_label": "Anteckning",
     "wa_question_unanswered": "Chattens fråga fick inget svar. Fyll i det som saknas här.",
-    "back_to_list": "Till listan"
+    "back_to_list": "Till listan",
+    "match_picker_failed": "Kunde inte matcha",
+    "match_picker_title": "Matcha mot transaktion",
+    "match_picker_description": "Välj banktransaktionen som hör till underlaget.",
+    "match_picker_no_rate": "Växelkurs saknas för {currency}: kandidaterna rankas på datum och leverantör, inte belopp.",
+    "match_picker_search": "Sök i alla transaktioner…",
+    "match_picker_results": "Sökresultat",
+    "match_picker_suggested": "Föreslagna matchningar",
+    "match_picker_count": "{count} st",
+    "match_picker_load_failed": "Kunde inte hämta transaktioner",
+    "match_picker_no_match": "Inga okategoriserade transaktioner matchar \"{query}\".",
+    "match_picker_none": "Inga okategoriserade transaktioner att matcha mot.",
+    "match_picker_strong": "Stark match",
+    "match_picker_possible": "Möjlig match",
+    "match_picker_weak": "Svag match",
+    "match_picker_unknown": "Okänd transaktion"
   },
   "inbox_arrivals": {
     "line": {
@@ -13836,7 +13868,13 @@
     "bank_file_preview_reference": "Referens",
     "bank_file_preview_showing": "Visar {shown} av {total} transaktioner",
     "bank_file_preview_blocking_errors": "Filen innehåller fel som förhindrar import",
-    "bank_file_preview_row_issue": "Rad {row}: {message}"
+    "bank_file_preview_row_issue": "Rad {row}: {message}",
+    "bank_tx_picker_title": "Välj banktransaktion",
+    "bank_tx_picker_description": "Välj den utgående banktransaktion som motsvarar denna faktura. Fakturan registreras och markeras som betald i ett steg.",
+    "bank_tx_picker_search": "Sök på beskrivning…",
+    "bank_tx_picker_loading": "Laddar transaktioner",
+    "bank_tx_picker_empty": "Inga okategoriserade utgifts­transaktioner hittades.",
+    "bank_tx_picker_no_match": "Inga transaktioner matchar \"{query}\"."
   },
   "bookkeeping": {
     "toast_post_failed": "Kunde inte bokföra",

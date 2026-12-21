@@ -267,7 +267,7 @@ export function FiscalPeriodEditor() {
               </p>
             )}
             {!isLoading && validation.error && (
-              <p className="px-1 pt-1 text-xs text-destructive">{validation.error}</p>
+              <p className="px-1 pt-1 text-xs text-destructive">{t(validation.error)}</p>
             )}
           </>
         )}

@@ -5100,7 +5100,24 @@
     "take_in_request_confirm_body": "The company joins the clients of {byra} and the byrå's staff get access to it. You cannot move it back yourself in the app.",
     "take_in_request_accepted": "The company is now with {byra}",
     "take_in_request_declined": "You declined the byrå's request",
-    "take_in_request_failed": "The answer could not be saved"
+    "take_in_request_failed": "The answer could not be saved",
+    "period_error_end_before_start": "The end date must be after the start date.",
+    "period_error_start_not_first": "The start date must be the first of a month.",
+    "period_error_end_not_last": "The end date must be the last day of a month.",
+    "period_error_too_long": "The fiscal year can be at most 18 months (BFL 3 kap.).",
+    "period_error_ef_calendar": "A sole trader's fiscal year must end on 31 December (BFL 3 kap.).",
+    "period_error_invalid": "The period is not valid.",
+    "profile_error_org_number_invalid": "Invalid organisation or personal identity number.",
+    "profile_error_not_found": "No company details were found for that number.",
+    "profile_error_unauthorized": "You are not allowed to fetch the details.",
+    "profile_error_persist_failed": "Something went wrong. Try again.",
+    "profile_refresh_label": "Update company details",
+    "profile_fetch_label": "Fetch company details",
+    "profile_fetch_help": "The details are fetched from Bolagsverket. For a sole trader, enter the personal identity number.",
+    "profile_number_label": "Organisation or personal identity number",
+    "profile_fetching": "Fetching…",
+    "profile_fetch": "Fetch",
+    "profile_updated_on": "Updated {date}"
   },
   "settings_invoicing_preview": {
     "title": "Preview",
@@ -8366,7 +8383,22 @@
     "wa_purpose_label": "Purpose",
     "wa_note_label": "Note",
     "wa_question_unanswered": "The question in the chat was not answered. Fill in what is missing here.",
-    "back_to_list": "Back to the list"
+    "back_to_list": "Back to the list",
+    "match_picker_failed": "Could not match",
+    "match_picker_title": "Match to a transaction",
+    "match_picker_description": "Choose the bank transaction this document belongs to.",
+    "match_picker_no_rate": "No exchange rate for {currency}: the candidates are ranked by date and supplier, not amount.",
+    "match_picker_search": "Search all transactions…",
+    "match_picker_results": "Search results",
+    "match_picker_suggested": "Suggested matches",
+    "match_picker_count": "{count}",
+    "match_picker_load_failed": "Could not fetch the transactions",
+    "match_picker_no_match": "No uncategorised transactions match \"{query}\".",
+    "match_picker_none": "No uncategorised transactions to match against.",
+    "match_picker_strong": "Strong match",
+    "match_picker_possible": "Possible match",
+    "match_picker_weak": "Weak match",
+    "match_picker_unknown": "Unknown transaction"
   },
   "inbox_arrivals": {
     "line": {
@@ -13836,7 +13868,13 @@
     "bank_file_preview_reference": "Reference",
     "bank_file_preview_showing": "Showing {shown} of {total} transactions",
     "bank_file_preview_blocking_errors": "The file has errors that stop the import",
-    "bank_file_preview_row_issue": "Row {row}: {message}"
+    "bank_file_preview_row_issue": "Row {row}: {message}",
+    "bank_tx_picker_title": "Choose a bank transaction",
+    "bank_tx_picker_description": "Choose the outgoing bank transaction that matches this invoice. The invoice is registered and marked as paid in one step.",
+    "bank_tx_picker_search": "Search by description…",
+    "bank_tx_picker_loading": "Loading transactions",
+    "bank_tx_picker_empty": "No uncategorised expense transactions found.",
+    "bank_tx_picker_no_match": "No transactions match \"{query}\"."
   },
   "bookkeeping": {
     "toast_post_failed": "Could not post",
