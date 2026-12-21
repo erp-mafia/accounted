@@ -113,7 +113,9 @@ describe('takeOutPrivatePurchase', () => {
   it('takes out what the model reads as plainly private, as the system, and shows it fields only', async () => {
     expect(await takeOutPrivatePurchase(setup(item()), COMPANY, ITEM, log)).toEqual({ reason: 'Pendlarbiljett' })
     expect(runWithActor).toHaveBeenCalledWith({ type: 'system', label: INBOX_PRIVATE_ACTOR_LABEL }, expect.any(Function))
-    expect(deleteInboxItem).toHaveBeenCalledWith(expect.objectContaining({ companyId: COMPANY, userId: USER }), ITEM)
+    expect(deleteInboxItem).toHaveBeenCalledWith(expect.objectContaining({ companyId: COMPANY, userId: USER }), ITEM, {
+      because: { id: 'private_purchase', result: 'pass', detail: null },
+    })
     const request = generateStructured.mock.calls[0][0]
     expect(request.meter).toEqual({ feature: 'mailbox_private_check', companyId: COMPANY })
     const prompt = JSON.parse(request.prompt)

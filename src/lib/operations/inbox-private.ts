@@ -221,7 +221,8 @@ export async function takeOutPrivatePurchase(
     if (verdict !== 'private') return null
 
     const ctx = { supabase, companyId, userId: item.user_id, log: defaultLog }
-    const outcome = await runWithActor({ type: 'system', label: INBOX_PRIVATE_ACTOR_LABEL }, () => deleteInboxItem(ctx, inboxItemId))
+    const because = { id: 'private_purchase' as const, result: 'pass' as const, detail: null }
+    const outcome = await runWithActor({ type: 'system', label: INBOX_PRIVATE_ACTOR_LABEL }, () => deleteInboxItem(ctx, inboxItemId, { because }))
     if (!outcome.ok) {
       log.warn('private purchase not taken out', { inboxItemId, code: outcome.code })
       return null

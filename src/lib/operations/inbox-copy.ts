@@ -144,7 +144,8 @@ export async function removeCopyOfBookedPurchase(
     if (!found) return null
 
     const ctx = { supabase, companyId, userId: item.user_id, log: defaultLog }
-    const outcome = await runWithActor({ type: 'system', label: INBOX_COPY_ACTOR_LABEL }, () => deleteInboxItem(ctx, inboxItemId))
+    const because = { id: 'copy_of_booked' as const, result: 'pass' as const, detail: found.basis }
+    const outcome = await runWithActor({ type: 'system', label: INBOX_COPY_ACTOR_LABEL }, () => deleteInboxItem(ctx, inboxItemId, { because }))
     if (!outcome.ok) {
       log.warn('inbox copy not removed', { inboxItemId, code: outcome.code })
       return null

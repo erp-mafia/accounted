@@ -78,7 +78,10 @@ describe('removeCopyOfBookedPurchase', () => {
     const removed = await removeCopyOfBookedPurchase(supabase, COMPANY, NEW, log)
     expect(removed).toEqual({ copyOf: OLD, basis: 'subject' })
     expect(runWithActor).toHaveBeenCalledWith({ type: 'system', label: INBOX_COPY_ACTOR_LABEL }, expect.any(Function))
-    expect(deleteInboxItem).toHaveBeenCalledWith(expect.objectContaining({ companyId: COMPANY, userId: USER }), NEW)
+    // The decision row says why, so Senast borttagna can tell a copy from a person's removal.
+    expect(deleteInboxItem).toHaveBeenCalledWith(expect.objectContaining({ companyId: COMPANY, userId: USER }), NEW, {
+      because: { id: 'copy_of_booked', result: 'pass', detail: 'subject' },
+    })
     // The candidates are read by company and by the copy's own total, never across companies.
     const filters = mock.findCalls('invoice_inbox_items', 'eq')
     expect(filters).toContainEqual(['extracted_data->totals->>total', '60.82'])

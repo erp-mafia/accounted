@@ -25057,6 +25057,8 @@
     "removed_untitled": "Dokument utan namn",
     "removed_when": "Borttagen {date}",
     "removed_when_by": "Borttagen {date} av {who}",
+    "removed_when_copy": "Borttagen {date}: kopia av ett köp som redan är bokfört",
+    "removed_when_private": "Borttagen {date}: privat köp från en personlig brevlåda",
     "removed_restore": "Lägg tillbaka",
     "removed_restore_aria": "Lägg tillbaka {name}",
     "removed_restored": "{count, plural, one {Dokumentet ligger i Inkorgen igen} other {# dokument ligger i Inkorgen igen}}",

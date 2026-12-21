@@ -25057,6 +25057,8 @@
     "removed_untitled": "Unnamed document",
     "removed_when": "Removed {date}",
     "removed_when_by": "Removed {date} by {who}",
+    "removed_when_copy": "Removed {date}: a copy of a purchase already booked",
+    "removed_when_private": "Removed {date}: a private purchase from a personal mailbox",
     "removed_restore": "Put back",
     "removed_restore_aria": "Put back {name}",
     "removed_restored": "{count, plural, one {The document is back in the Inbox} other {# documents are back in the Inbox}}",

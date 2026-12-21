@@ -573,6 +573,7 @@ describe('GET /inbox-items/removed', () => {
         email_subject: 'Ditt kvitto',
         removed_at: '2026-11-16T09:12:44.000Z',
         removed_by: { actor_type: 'user', user_id: 'user-1' },
+        removed_because: null,
       },
     ])
   })
