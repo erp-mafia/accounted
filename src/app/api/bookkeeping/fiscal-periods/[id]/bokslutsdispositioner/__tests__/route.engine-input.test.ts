@@ -154,7 +154,12 @@ async function runScenarios(opts: { refuseEvent?: boolean } = {}): Promise<Run[]
       targetReserve: 10000,
       maximumSignedChange: 10000,
     } as never)
+    // The dispositions the year holds, counted before each one is computed:
+    // one more for each posted, so each names a source of its own.
+    let dispositionsHeld = 0
     const { supabase, payloads } = createTableMockSupabase({
+      journal_entries: (chain) =>
+        chain.some((call) => call.method === 'like') ? { data: null, count: dispositionsHeld++ } : { data: null },
       companies: { data: { entity_type: 'aktiebolag' } },
       fiscal_periods: {
         data: {

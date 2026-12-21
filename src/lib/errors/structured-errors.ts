@@ -15403,6 +15403,15 @@ const DB_CONFLICTS = {
     message_en:
       'The voucher does not book the transaction amount on the bank ledger in the bank direction: a withdrawal must credit the bank ledger, a deposit must debit it. If the bank account settings just changed, reload and try again.',
   },
+  // 20261221150100 (refuse_second_year_end_disposition): a bokslutsdisposition
+  // is posted once per set of dispositions it was computed from. The
+  // dispositions route answers it with its own sentence; any other door that
+  // commits such a draft left behind meets the trigger and answers this.
+  YEAR_END_DISPOSITION_ALREADY_POSTED: {
+    httpStatus: 409,
+    message_sv: 'Bokslutsdispositionerna ändrades nyss i en annan körning. Ladda om sidan, så visas det som är kvar att bokföra.',
+    message_en: 'The dispositions were just changed by another request. Reload the page to see what is left to post.',
+  },
   BANK_BOOKING_SOURCE_CHANGED: {
     httpStatus: 409,
     message_sv: 'Transaktionen har ändrats sedan du öppnade den. Ladda om sidan och bokför igen.',

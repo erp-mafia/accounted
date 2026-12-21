@@ -12,6 +12,7 @@
           "entry_date": "2025-12-31",
           "description": "Bokslutsdisposition: Avsättning till periodiseringsfond 2025",
           "source_type": "year_end",
+          "source_id": "bbf1dec8-9928-5c92-a7aa-5dc7dfb384b8",
           "lines": [
             {
               "account_number": "8811",
@@ -70,6 +71,7 @@
           "entry_date": "2025-12-31",
           "description": "Bokslutsdisposition: Återföring periodiseringsfond",
           "source_type": "year_end",
+          "source_id": "bbf1dec8-9928-5c92-a7aa-5dc7dfb384b8",
           "lines": [
             {
               "account_number": "2129",
@@ -108,6 +110,7 @@
           "entry_date": "2025-12-31",
           "description": "Bokslutsdisposition: Ökning av överavskrivningar (maskiner & inventarier)",
           "source_type": "year_end",
+          "source_id": "dab2d3ac-ec5f-5aae-bac5-38772a8eeaa4",
           "lines": [
             {
               "account_number": "8853",
@@ -134,6 +137,7 @@
           "entry_date": "2025-12-31",
           "description": "Bokslutsdisposition: Särskild löneskatt på pensionskostnader",
           "source_type": "year_end",
+          "source_id": "1d745670-57cd-5b80-9124-21b1544e413f",
           "lines": [
             {
               "account_number": "7533",
