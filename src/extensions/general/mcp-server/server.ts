@@ -13912,7 +13912,6 @@ export const tools: McpTool[] = [
       } else {
         const refused = emailSendRefusal(invoice)
         if (refused) throw emailSendRefusalError(refused, invoiceId)
-        await refuseStandingIssueVerifikat(supabase, companyId, invoice, 'gnubok_send_invoice')
       }
 
       // The customer was deleted while the draft pointed at it (crm#263).
@@ -13925,6 +13924,8 @@ export const tools: McpTool[] = [
       const parties = await stagedInvoiceParties(supabase, companyId, invoice)
       if (parties === 'seller_missing') throw registryError('INVOICE_SEND_SELLER_ADDRESS_MISSING')
       if (parties === 'buyer_missing') throw registryError('INVOICE_SEND_BUYER_ADDRESS_MISSING')
+      // A draft whose sale verifikat already stands: the issue step refuses it.
+      if (!isCreditNote) await refuseStandingIssueVerifikat(supabase, companyId, invoice, 'gnubok_send_invoice')
       // With a note: a förenklad faktura without a party's address, an
       // address the email goes to whose domain takes no mail, and a document
       // already emailed (a warning, not a refusal).

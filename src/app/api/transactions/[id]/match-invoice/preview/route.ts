@@ -355,12 +355,13 @@ export const GET = withRouteContext(
 
     // A verifikat that already books this payment, posted while its answer or
     // its link was lost: the POST refuses it (bookCustomerBankMatch), so the
-    // preview answers the same, as a payment that settles in full when the
-    // dialog will ask for the fee that makes it one.
+    // preview answers the same. A payment is taken as settling in full when
+    // the dialog will ask for the fee that makes it one, and while the rate
+    // that decides it is not known yet.
     try {
       const standing = await unlinkedMatchRefusal(supabase, companyId!, invoice, {
         accountingMethod,
-        isFullyPaid: isFullyPaid || feeRequired,
+        isFullyPaid: isFullyPaid || feeRequired || fxRateUnavailable,
       })
       if (standing) return sessionFailureResponse({ ok: false, ...standing }, log, requestId)
     } catch (err) {
