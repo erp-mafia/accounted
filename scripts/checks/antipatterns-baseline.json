@@ -1144,7 +1144,7 @@
     }
   },
   "failureToast": {
-    "count": 978,
+    "count": 976,
     "files": {
       "app/(auth)/login/login-client.tsx": 1,
       "app/(auth)/mfa/verify/page.tsx": 1,
@@ -1365,7 +1365,6 @@
       "components/settings/InvoiceSenderDomainSettings.tsx": 2,
       "components/settings/LogoUpload.tsx": 4,
       "components/settings/MonthlyFxRevaluationAction.tsx": 1,
-      "components/settings/OAuthClientsPanel.tsx": 2,
       "components/settings/PdfPrintSettings.tsx": 2,
       "components/settings/PeppolReceiveSettings.tsx": 2,
       "components/settings/sections/AccountSettingsContent.tsx": 4,

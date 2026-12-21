@@ -103,28 +103,27 @@ export function OAuthClientsPanel({ className }: { className?: string } = {}) {
   }
 
   async function handleRevoke(id: string, name: string) {
-    const ok = await confirmRevoke({
-      title: t('revoke_dialog_title'),
-      description: t('revoke_dialog_description', { name }),
-      confirmLabel: t('revoke_confirm'),
-    })
-    if (!ok) return
-
-    try {
-      const res = await fetch(`/api/settings/oauth-clients/${id}`, { method: 'DELETE' })
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}))
-        toast({
-          title: getErrorMessage(body, { locale: locale as ErrorLocale, fallback: t('toast_revoke_failed') }),
-          variant: 'destructive',
-        })
-        return
-      }
-      setClients((prev) => prev.filter((c) => c.id !== id))
-      toast({ title: t('toast_revoked') })
-    } catch {
-      toast({ title: t('toast_revoke_failed'), variant: 'destructive' })
-    }
+    // The revoke runs inside the confirm: a refusal stays there, said in its footer.
+    await confirmRevoke(
+      {
+        title: t('revoke_dialog_title'),
+        description: t('revoke_dialog_description', { name }),
+        confirmLabel: t('revoke_confirm'),
+      },
+      async () => {
+        try {
+          const res = await fetch(`/api/settings/oauth-clients/${id}`, { method: 'DELETE' })
+          if (!res.ok) {
+            const body = await res.json().catch(() => ({}))
+            return getErrorMessage(body, { locale: locale as ErrorLocale, fallback: t('toast_revoke_failed') })
+          }
+        } catch {
+          return t('toast_revoke_failed')
+        }
+        setClients((prev) => prev.filter((c) => c.id !== id))
+        toast({ title: t('toast_revoked') })
+      },
+    )
   }
 
   return (
