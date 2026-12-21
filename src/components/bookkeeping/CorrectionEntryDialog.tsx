@@ -35,7 +35,7 @@ import { useAccounts } from '@/lib/reference-data/hooks'
 import { invalidateReferenceData } from '@/lib/reference-data/invalidate'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { SpinnerIcon } from '@/components/icons'
-import { formatDate } from '@/lib/utils'
+import { formatAmount, formatDate } from '@/lib/utils'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import {
   changeCorrectionLineAccount,
@@ -474,13 +474,13 @@ export default function CorrectionEntryDialog({ entry, open, onOpenChange, onCor
             <div>
               <span className="text-muted-foreground mr-2">Debet:</span>
               <span className={!isBalanced ? 'text-destructive font-medium' : 'font-medium'}>
-                {roundedDebit.toLocaleString('sv-SE', { minimumFractionDigits: 2 })}
+                {formatAmount(roundedDebit)}
               </span>
             </div>
             <div>
               <span className="text-muted-foreground mr-2">Kredit:</span>
               <span className={!isBalanced ? 'text-destructive font-medium' : 'font-medium'}>
-                {roundedCredit.toLocaleString('sv-SE', { minimumFractionDigits: 2 })}
+                {formatAmount(roundedCredit)}
               </span>
             </div>
           </div>

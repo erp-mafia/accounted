@@ -48,6 +48,9 @@
  *                           keeps them together with a no-break space.
  *   own-currency-format     a screen building its own Intl currency format
  *                           instead of calling formatCurrency.
+ *   own-amount-format       toLocaleString with minimumFractionDigits: 2 and no
+ *                           maximum: a third decimal shows ("123,457") where
+ *                           formatAmount always writes two.
  *   hand-rolled-file-size   a file size built with toFixed and a typed unit
  *                           ("1.5 KB"): screens wrote KB and kB and the
  *                           English decimal point; formatFileSize (useFormat)
@@ -607,6 +610,19 @@ export function findInSource(file, text) {
     ) {
       push(node, 'own-currency-format', 'Intl.NumberFormat currency')
     }
+    if (
+      file.endsWith('.tsx') &&
+      ts.isCallExpression(node) &&
+      ts.isPropertyAccessExpression(node.expression) &&
+      node.expression.name.text === 'toLocaleString' &&
+      node.arguments.some((a) => {
+        if (!ts.isObjectLiteralExpression(a)) return false
+        const names = a.properties.filter(ts.isPropertyAssignment).map((p) => [p.name.getText(sf), p.initializer.getText(sf)])
+        return names.some(([n, v]) => n === 'minimumFractionDigits' && v === '2') && !names.some(([n]) => n === 'maximumFractionDigits')
+      })
+    ) {
+      push(node, 'own-amount-format', 'toLocaleString minimumFractionDigits: 2')
+    }
 
     if (ts.isJsxElement(node) && tagName(node.openingElement) === 'Button') {
       for (const c of node.children) {
@@ -762,6 +778,7 @@ export const UI_UNIFORMITY_HINTS = {
   'hand-rolled-field': 'compose FIELD_CLASS (and FIELD_LINE_CLASS for one line) from components/ui/field-classes, or use Input / Textarea / Select',
   'hand-appended-kr': 'write formatCurrency(x) instead of formatAmount(x) + " kr" (whole kronor: formatCurrency(x, \'SEK\', { maximumFractionDigits: 0 })): same digits, and "kr" stays on the number\'s line',
   'own-currency-format': 'call formatCurrency(amount, currency) from lib/utils: it guards a missing or invalid currency code',
+  'own-amount-format': 'call formatAmount(x) from lib/utils: exactly two decimals, the same as every other amount',
   'hand-rolled-file-size': 'use formatFileSize from useFormat() (lib/hooks/use-format): B, kB, MB, GB in the UI language',
   'state-icon-size': 'an icon is 16px in a row (h-4 w-4) and 20px in a state block (h-5 w-5); a deliberate larger mark is added to STATE_ICON_EXEMPT',
   'filled-box': 'no cards inside the panel: let the block sit flat, divided by border-t-hairline or border-b-hairline; a single object uses Card variant="object"',

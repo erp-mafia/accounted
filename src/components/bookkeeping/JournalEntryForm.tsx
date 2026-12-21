@@ -1507,7 +1507,7 @@ export default function JournalEntryForm({
             : 'fx_unplaceable_no_carrier'
       const message = t(messageKey, {
         currency: entryCurrency,
-        amount: computedForeignAmount.toLocaleString('sv-SE', { minimumFractionDigits: 2 }),
+        amount: formatAmount(computedForeignAmount),
         rate: rate.toLocaleString('sv-SE', { minimumFractionDigits: 4 }),
         accounts: fxSlot.accounts.join(', '),
         lineCurrency: fxSlot.lineCurrency ?? '',
@@ -2127,7 +2127,7 @@ export default function JournalEntryForm({
             </div>
             {rate > 0 && computedForeignAmount > 0 && (
               <p className="text-xs text-muted-foreground pb-1">
-                {computedForeignAmount.toLocaleString('sv-SE', { minimumFractionDigits: 2 })} {entryCurrency} × {rate.toLocaleString('sv-SE', { minimumFractionDigits: 4 })} = {computedSekAmount.toLocaleString('sv-SE', { minimumFractionDigits: 2 })} SEK
+                {formatAmount(computedForeignAmount)} {entryCurrency} × {rate.toLocaleString('sv-SE', { minimumFractionDigits: 4 })} = {formatAmount(computedSekAmount)} SEK
               </p>
             )}
           </div>
@@ -2366,8 +2366,8 @@ export default function JournalEntryForm({
         }}
         totals={{
           label: t('sum'),
-          debit: shownTotalDebit.toLocaleString('sv-SE', { minimumFractionDigits: 2 }),
-          credit: shownTotalCredit.toLocaleString('sv-SE', { minimumFractionDigits: 2 }),
+          debit: formatAmount(shownTotalDebit),
+          credit: formatAmount(shownTotalCredit),
           amountClassName: isBalanced ? 'text-success' : undefined,
         }}
         toolbar={

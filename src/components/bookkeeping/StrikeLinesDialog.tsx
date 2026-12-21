@@ -26,7 +26,7 @@ import { changeCorrectionLineAccount, getSelectableCorrectionCatalog } from '@/l
 import { splitCreateAccountPrefill } from '@/lib/bookkeeping/create-account-prefill'
 import { loadBasCatalog, type CatalogAccount } from '@/lib/bookkeeping/bas-catalog-client'
 import { SpinnerIcon } from '@/components/icons'
-import { formatDate } from '@/lib/utils'
+import { formatAmount, formatDate } from '@/lib/utils'
 import type { JournalEntry, JournalEntryLine } from '@/types'
 
 interface NewLine {
@@ -302,8 +302,8 @@ export default function StrikeLinesDialog({ entry, open, onOpenChange, onCorrect
                   </span>
                   <span className={`tabular-nums shrink-0 ${struck ? 'line-through text-muted-foreground' : ''}`}>
                     {Number(line.debit_amount) > 0
-                      ? `${Number(line.debit_amount).toLocaleString('sv-SE', { minimumFractionDigits: 2 })} D`
-                      : `${Number(line.credit_amount).toLocaleString('sv-SE', { minimumFractionDigits: 2 })} K`}
+                      ? `${formatAmount(Number(line.debit_amount))} D`
+                      : `${formatAmount(Number(line.credit_amount))} K`}
                   </span>
                 </label>
               )
@@ -366,13 +366,13 @@ export default function StrikeLinesDialog({ entry, open, onOpenChange, onCorrect
           <div>
             <span className="text-muted-foreground mr-2">Debet efter rättelse:</span>
             <span className={!isBalanced ? 'text-destructive font-medium' : 'font-medium'}>
-              {totalDebit.toLocaleString('sv-SE', { minimumFractionDigits: 2 })}
+              {formatAmount(totalDebit)}
             </span>
           </div>
           <div>
             <span className="text-muted-foreground mr-2">Kredit efter rättelse:</span>
             <span className={!isBalanced ? 'text-destructive font-medium' : 'font-medium'}>
-              {totalCredit.toLocaleString('sv-SE', { minimumFractionDigits: 2 })}
+              {formatAmount(totalCredit)}
             </span>
           </div>
         </div>

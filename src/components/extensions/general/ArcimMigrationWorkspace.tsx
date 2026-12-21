@@ -18,7 +18,7 @@ import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { Checkbox } from '@/components/ui/checkbox'
 import { useToast } from '@/components/ui/use-toast'
-import { cn, formatDate, formatDateLong } from '@/lib/utils'
+import { cn, formatAmount, formatDate, formatDateLong } from '@/lib/utils'
 import { useFormat } from '@/lib/hooks/use-format'
 import { ConfirmationDialog } from '@/components/ui/confirmation-dialog'
 import { AttnLine } from '@/components/ui/attn-line'
@@ -2370,7 +2370,7 @@ function getFYStatus(r: ImportResult): { tone: 'success' | 'warning' | 'error'; 
 
 /** Compose the opening-balance adjustment into one quiet sentence. */
 function openingBalanceSentence(ob: NonNullable<NonNullable<ImportResult['details']>['openingBalance']>): string {
-  const amount = `${Math.abs(ob.imbalance).toLocaleString('sv-SE', { minimumFractionDigits: 2 })} SEK`
+  const amount = `${formatAmount(Math.abs(ob.imbalance))} SEK`
   if (ob.explanation === 'unallocated_result') {
     return `Ingående balanser justerade: differens på ${amount} bokförd på konto ${ob.bookedToAccount}, troligen för att föregående års resultat inte allokerats till eget kapital i källsystemet (vanligt vid byte av bokföringsprogram).`
   }
@@ -2450,7 +2450,7 @@ function untransferredResultSentences(results: ImportResult[]): string[] {
       if (seen.has(u.fiscal_period_id)) continue
       seen.set(
         u.fiscal_period_id,
-        `${u.period_name}: årets resultat på ${u.pl_net.toLocaleString('sv-SE', { minimumFractionDigits: 2 })} SEK är inte omfört till eget kapital i det året; året efter öppnar ändå med resultatet i eget kapital.`
+        `${u.period_name}: årets resultat på ${formatAmount(u.pl_net)} SEK är inte omfört till eget kapital i det året; året efter öppnar ändå med resultatet i eget kapital.`
       )
     }
   }

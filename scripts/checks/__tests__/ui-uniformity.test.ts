@@ -248,6 +248,14 @@ describe('findInSource', () => {
     expect(rules("const s = new Intl.NumberFormat('en', { style: 'currency', currency: c })", 'extensions/x/lib/money.ts')).toEqual([])
   })
 
+  it('flags an amount format that leaves the third decimal open', () => {
+    expect(rules("const p = <p>{total.toLocaleString('sv-SE', { minimumFractionDigits: 2 })}</p>")).toEqual(['own-amount-format'])
+    expect(rules("const p = <p>{rate.toLocaleString('sv-SE', { minimumFractionDigits: 4 })}</p>")).toEqual([])
+    expect(rules("const p = <p>{v.toLocaleString('sv-SE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</p>")).toEqual([])
+    expect(rules("const p = <p>{count.toLocaleString('sv-SE')}</p>")).toEqual([])
+    expect(rules("const s = total.toLocaleString('sv-SE', { minimumFractionDigits: 2 })", 'lib/x/pdf.ts')).toEqual([])
+  })
+
   it('flags a file size built with toFixed and a typed unit, not formatFileSize or other decimals', () => {
     expect(rules('const s = `${(bytes / 1024).toFixed(1)} KB`')).toEqual(['hand-rolled-file-size'])
     expect(rules('const s = `${mb.toFixed(1)} MB`')).toEqual(['hand-rolled-file-size'])
