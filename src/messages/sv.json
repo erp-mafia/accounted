@@ -841,7 +841,21 @@
     "terms_prefix": "Genom att logga in godkänner du våra",
     "terms_link": "villkor",
     "terms_and": "och",
-    "privacy_link": "integritetspolicy"
+    "privacy_link": "integritetspolicy",
+    "bankid_service_unavailable": "BankID-tjänsten är inte tillgänglig just nu",
+    "bankid_too_many_attempts": "För många försök. Vänta en stund och försök igen.",
+    "bankid_unexpected_error": "Ett oväntat fel uppstod. Försök igen.",
+    "bankid_login": "Logga in med BankID",
+    "bankid_link": "Koppla BankID",
+    "bankid_signup": "Skapa konto med BankID",
+    "bankid_unavailable_heading": "BankID är inte tillgängligt just nu",
+    "bankid_unavailable_login_hint": "Logga in med e-post och lösenord nedan, eller använd \"Glömt lösenord?\" för en inloggningslänk via e-post.",
+    "bankid_unavailable_signup_hint": "Skapa konto med e-post och lösenord nedan i stället.",
+    "bankid_try_later": "Försök igen senare.",
+    "bankid_retry_bankid": "Försök med BankID igen",
+    "bankid_retry": "Försök igen",
+    "bankid_on_this_device": "BankID på den här enheten",
+    "bankid_cancel": "Avbryt"
   },
   "session_timeout": {
     "warning_title": "Du loggas snart ut",

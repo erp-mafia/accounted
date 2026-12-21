@@ -841,7 +841,21 @@
     "terms_prefix": "By signing in you agree to our",
     "terms_link": "terms",
     "terms_and": "and",
-    "privacy_link": "privacy policy"
+    "privacy_link": "privacy policy",
+    "bankid_service_unavailable": "The BankID service is not available right now",
+    "bankid_too_many_attempts": "Too many attempts. Wait a while and try again.",
+    "bankid_unexpected_error": "Something unexpected went wrong. Try again.",
+    "bankid_login": "Sign in with BankID",
+    "bankid_link": "Link BankID",
+    "bankid_signup": "Create an account with BankID",
+    "bankid_unavailable_heading": "BankID is not available right now",
+    "bankid_unavailable_login_hint": "Sign in with email and password below, or use \"Forgot password?\" for a sign-in link by email.",
+    "bankid_unavailable_signup_hint": "Create an account with email and password below instead.",
+    "bankid_try_later": "Try again later.",
+    "bankid_retry_bankid": "Try BankID again",
+    "bankid_retry": "Try again",
+    "bankid_on_this_device": "BankID on this device",
+    "bankid_cancel": "Cancel"
   },
   "session_timeout": {
     "warning_title": "You will be signed out soon",
