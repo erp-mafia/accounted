@@ -1151,8 +1151,8 @@ describe('a verifikat no payment row names, on an invoice that came from another
     await expect(assertPaymentStornoTakesBackItsOwn(supabase, 'co-1', verifikat)).rejects.toMatchObject({
       code: 'PAYMENT_STORNO_UNEXPLAINED_PAID',
       invoiceId: verifikat.source_id,
-      messageSv: expect.stringContaining(sv),
-      message: expect.stringContaining(en),
+      message: expect.stringContaining(sv),
+      messageEn: expect.stringContaining(en),
     })
     expect(tablesUpdated('invoices')).toEqual([])
     expect(tablesUpdated('supplier_invoices')).toEqual([])

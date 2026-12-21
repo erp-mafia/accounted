@@ -402,12 +402,12 @@ export class WithdrawnInvoiceStornoError extends Error {
  * row names would be reversed on an invoice that came from another system with
  * a paid amount no payment row records: the storno cannot tell its own share
  * from the migrated one (assertPaymentStornoTakesBackItsOwn in
- * lib/bookkeeping/payment-sync.ts). messageSv and the English message name
+ * lib/bookkeeping/payment-sync.ts). The Swedish message and messageEn name
  * the invoice.
  */
 export class UnexplainedPaidStornoError extends Error {
   readonly code = PAYMENT_STORNO_UNEXPLAINED_PAID
-  readonly messageSv: string
+  readonly messageEn: string
   constructor(
     public readonly invoiceId: string,
     public readonly invoiceNumber: string | null,
@@ -418,9 +418,9 @@ export class UnexplainedPaidStornoError extends Error {
     const nameSv = invoiceNumber ? `${sv} ${invoiceNumber}` : `en ${sv}`
     const nameEn = invoiceNumber ? `${en} ${invoiceNumber}` : `an ${en}`
     super(
-      `The voucher pays ${nameEn}, but no payment row on the invoice records it, and part of what the invoice has paid came from the previous accounting system. A reversal could take that part back too, so the voucher is not reversed. Link the voucher to the invoice as its payment first, then reverse it.`,
+      `Verifikationen betalar ${nameSv}, men ingen betalningsrad på fakturan visar det, och en del av det som är betalt på fakturan kom från det tidigare bokföringssystemet. En återföring kunde ta tillbaka den delen också, så verifikationen återförs inte. Koppla verifikationen till fakturan som dess betalning först och återför den sedan.`,
     )
-    this.messageSv = `Verifikationen betalar ${nameSv}, men ingen betalningsrad på fakturan visar det, och en del av det som är betalt på fakturan kom från det tidigare bokföringssystemet. En återföring kunde ta tillbaka den delen också, så verifikationen återförs inte. Koppla verifikationen till fakturan som dess betalning först och återför den sedan.`
+    this.messageEn = `The voucher pays ${nameEn}, but no payment row on the invoice records it, and part of what the invoice has paid came from the previous accounting system. A reversal could take that part back too, so the voucher is not reversed. Link the voucher to the invoice as its payment first, then reverse it.`
     this.name = 'UnexplainedPaidStornoError'
   }
 }
@@ -1952,7 +1952,7 @@ export function bookkeepingErrorResponse(err: unknown): NextResponse | null {
 
   if (err instanceof UnexplainedPaidStornoError) {
     return NextResponse.json(
-      { error: { code: err.code, message: err.messageSv, message_en: err.message, details: unexplainedPaidStornoDetails(err) } },
+      { error: { code: err.code, message: err.message, message_en: err.messageEn, details: unexplainedPaidStornoDetails(err) } },
       { status: 409 }
     )
   }

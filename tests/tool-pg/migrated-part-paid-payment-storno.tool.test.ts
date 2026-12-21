@@ -119,8 +119,8 @@ describe('the storno of an unlinked payment on an invoice migrated as paid in pa
       code: 'PAYMENT_STORNO_UNEXPLAINED_PAID',
       invoiceId,
       invoiceNumber,
-      messageSv: expect.stringContaining(`faktura ${invoiceNumber}`),
-      message: expect.stringContaining(`invoice ${invoiceNumber}`),
+      message: expect.stringContaining(`faktura ${invoiceNumber}`),
+      messageEn: expect.stringContaining(`invoice ${invoiceNumber}`),
     })
     const { rows: stillPosted } = await pool.query<{ status: string }>(
       `SELECT status FROM public.journal_entries WHERE id = $1`,

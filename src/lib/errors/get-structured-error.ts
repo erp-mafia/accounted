@@ -351,7 +351,7 @@ export function classifyError(error: unknown): ErrorClassification {
     const { code, details } = extractBookkeepingDetails(error)
     // A refusal that names its record in both sentences keeps them.
     const own = error instanceof UnexplainedPaidStornoError
-      ? { message_sv: error.messageSv, message_en: error.message }
+      ? { message_sv: error.message, message_en: error.messageEn }
       : {}
     return { code, details: asDetails(details), ...own, transient: false }
   }
