@@ -19,6 +19,7 @@ vi.mock('@/lib/auth/resource-psu', () => ({
 }))
 
 import { resolvePaymentOrder } from '../lifecycle'
+import { UNANSWERED_READ_STOP_DAYS } from '../status'
 
 const SIGNED_AT = '2026-10-01T08:05:00Z'
 const NOT_FOUND = new PaymentProviderError('gone', 'PAYMENT_NOT_FOUND', false, 404)
@@ -159,12 +160,16 @@ describe('a person saying that a payment the bank was given is not at the bank',
     })
   })
 
-  it('keeps it when a signing of it began after the days were counted', async () => {
+  it.each(['signing_recent', 'bank_answer_recent'])('keeps it and names the day when the function saw %s after the days were counted', async (code) => {
     bankDoesNotFindIt()
     db.setTable('payment_orders', { data: [accepted(60)] })
-    rpc.mockResolvedValue({ data: { ok: false, code: 'signing_recent' }, error: null })
+    const at = new Date()
+    rpc.mockResolvedValue({ data: { ok: false, code, details: { status: 'accepted', at: at.toISOString() } }, error: null })
 
-    expect(await resolvePaymentOrder(ctx, { orderId: 'o1', resolution: 'not_at_bank', checkedOnlineBank: true })).toMatchObject({ ok: false, code: 'PAYMENT_RELEASE_NEEDS_BANK_CHECK' })
+    const outcome = await resolvePaymentOrder(ctx, { orderId: 'o1', resolution: 'not_at_bank', checkedOnlineBank: true })
+    const day = addDaysIso(todayIsoStockholm(at), UNANSWERED_READ_STOP_DAYS + 1)
+    expect(outcome).toMatchObject({ ok: false, code: 'PAYMENT_RELEASE_NEEDS_BANK_CHECK', details: { releasable_from: day } })
+    expect(outcome).toMatchObject({ messageSv: expect.stringContaining(day), messageEn: expect.stringContaining(day) })
   })
 
   it.each(['executed', 'cancelled'] as const)('names no day for one that is %s: it is never let go this way', async (status) => {

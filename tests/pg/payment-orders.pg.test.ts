@@ -1162,13 +1162,37 @@ describe('resolve_payment_order', () => {
     expect(await resolve(ctx, 'not_at_bank', { bankAnswer: 'not_found' })).toMatchObject({ ok: false, code: 'signing_recent' })
     await signingDaysAgo(ctx.batchId, 13)
     expect(await resolve(ctx, 'not_at_bank', { bankAnswer: 'not_found' })).toMatchObject({ ok: false, code: 'signing_recent' })
-    await signingDaysAgo(ctx.batchId, 15)
+    await signingDaysAgo(ctx.batchId, 16)
     // A second signature over its basket may still sign it.
     await getPool().query(`UPDATE public.payment_order_batches SET status = 'awaiting_second_signer' WHERE id = $1`, [ctx.batchId])
     expect(await resolve(ctx, 'not_at_bank', { bankAnswer: 'not_found' })).toMatchObject({ ok: false, code: 'not_resolvable' })
+    // A status sync moving its signing to a second signer while the function
+    // reads it: the function waits for that move and keeps the order.
+    const sync = await getPool().connect()
+    try {
+      // Back to the signing the sync reads (a move the lifecycle never makes: written past the trigger).
+      await sync.query('BEGIN')
+      await sync.query(`SET LOCAL session_replication_role = replica`)
+      await sync.query(`UPDATE public.payment_order_batches SET status = 'awaiting_signature' WHERE id = $1`, [ctx.batchId])
+      await sync.query('COMMIT')
+      await sync.query('BEGIN')
+      await sync.query(`UPDATE public.payment_order_batches SET status = 'awaiting_second_signer' WHERE id = $1`, [ctx.batchId])
+      let settled = false
+      const racing = resolve(ctx, 'not_at_bank', { bankAnswer: 'not_found' }).finally(() => { settled = true })
+      await new Promise((done) => setTimeout(done, 300))
+      expect(settled).toBe(false)
+      await sync.query('COMMIT')
+      expect(await racing).toMatchObject({ ok: false, code: 'not_resolvable' })
+    } finally {
+      sync.release()
+    }
     await getPool().query(`UPDATE public.payment_order_batches SET status = 'signed' WHERE id = $1`, [ctx.batchId])
     expect(await resolve(ctx, 'not_at_bank')).toMatchObject({ ok: false, code: 'not_resolvable' })
     expect(await resolve(ctx, 'not_at_bank', { bankAnswer: 'still_there' })).toMatchObject({ ok: false, code: 'not_resolvable' })
+    // A bank answer within two weeks, as the locked order holds it.
+    await getPool().query(`UPDATE public.payment_orders SET provider_status = 'RCVD', provider_status_at = now() - interval '13 days' WHERE id = $1`, [ctx.orderId])
+    expect(await resolve(ctx, 'not_at_bank', { bankAnswer: 'not_found' })).toMatchObject({ ok: false, code: 'bank_answer_recent' })
+    await getPool().query(`UPDATE public.payment_orders SET provider_status_at = now() - interval '16 days' WHERE id = $1`, [ctx.orderId])
     expect(await resolve(ctx, 'not_at_bank', { bankAnswer: 'not_found' })).toEqual({ ok: true, status: 'cancelled' })
 
     const { rows } = await getPool().query(`SELECT status, cancelled_by, provider_payment_id FROM public.payment_orders WHERE id = $1`, [ctx.orderId])

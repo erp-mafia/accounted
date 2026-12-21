@@ -15,9 +15,13 @@
 -- A signing the order is in may begin between that check and this call: it
 -- moves the order to awaiting_signature, which the function used to refuse.
 -- So the function now reads the order's signing itself and refuses
--- (signing_recent) when it was made or its BankID started within two weeks.
+-- (signing_recent) when it was made or its BankID started within two weeks,
+-- and (bank_answer_recent) when the locked order holds a bank answer from
+-- within two weeks, both counted by the Stockholm day as the caller counts.
 -- That holds for every status the branch takes, so it refuses more than
--- before, never less. An order awaiting its signature in a signing that
+-- before, never less; the caller turns either into the day to name. For an
+-- order awaiting its signature the signing is locked before it is read, so a
+-- status sync moving it to a second signer is seen. An order awaiting its signature in a signing that
 -- awaits a second signer is not let go at all: a second signature may still
 -- sign it with the rest of the basket.
 --
@@ -47,6 +51,8 @@ DECLARE
   v_answer      text;
   v_signing_at  timestamptz;
   v_signing_st  text;
+  v_recent_at   timestamptz;
+  v_today       date;
 BEGIN
   IF v_jwt_role IN ('anon', 'authenticated') THEN
     RAISE EXCEPTION 'unauthorized: payment orders are resolved through the server only' USING ERRCODE = '42501';
@@ -90,11 +96,20 @@ BEGIN
     ELSIF v_order.provider_payment_id IS NOT NULL
           AND v_order.status IN ('submitted', 'awaiting_signature', 'awaiting_second_signer', 'accepted')
           AND p_bank_answer IN ('not_found', 'no_provider') THEN
-      -- Its signing as it stands now, not as the caller read it: a signing
-      -- made or a BankID started within two weeks (UNANSWERED_READ_STOP_DAYS,
-      -- which the caller counts by the day and so never less) may still sign
-      -- the payment. The caller's own count stands; this only refuses a
-      -- signing that began after it read.
+      -- Its signing and the bank's last answer as they stand now, not as the
+      -- caller read them: a signing made, a BankID started or a bank answer
+      -- within two weeks (UNANSWERED_READ_STOP_DAYS) may still mean the
+      -- payment is signed. Counted by the Stockholm day, as the caller counts,
+      -- so this refuses only what came after the caller's count.
+      -- The signing of an order awaiting its signature is locked first, so a
+      -- status sync moving it to a second signer finishes before it is read.
+      -- Only then: a resign takes the signing before its orders, and it never
+      -- holds orders awaiting their signature.
+      PERFORM 1
+         FROM public.payment_order_batches b
+        WHERE b.id = v_order.batch_id AND b.company_id = p_company_id
+          AND v_order.status = 'awaiting_signature'
+          FOR UPDATE;
       SELECT greatest(b.created_at, coalesce(b.signing_started_at, b.created_at)), b.status
         INTO v_signing_at, v_signing_st
         FROM public.payment_order_batches b
@@ -106,9 +121,13 @@ BEGIN
         RETURN jsonb_build_object('ok', false, 'code', 'not_resolvable',
                                   'details', jsonb_build_object('status', v_order.status, 'signing_status', v_signing_st));
       END IF;
-      IF v_signing_at > now() - interval '14 days' THEN
-        RETURN jsonb_build_object('ok', false, 'code', 'signing_recent',
-                                  'details', jsonb_build_object('status', v_order.status, 'signing_at', v_signing_at));
+      v_today := (now() AT TIME ZONE 'Europe/Stockholm')::date;
+      v_recent_at := greatest(v_signing_at, v_order.provider_status_at);
+      IF (v_recent_at AT TIME ZONE 'Europe/Stockholm')::date > v_today - 15 THEN
+        RETURN jsonb_build_object('ok', false,
+                                  'code', CASE WHEN (v_signing_at AT TIME ZONE 'Europe/Stockholm')::date > v_today - 15
+                                               THEN 'signing_recent' ELSE 'bank_answer_recent' END,
+                                  'details', jsonb_build_object('status', v_order.status, 'at', v_recent_at));
       END IF;
       v_answer := p_bank_answer;
       UPDATE public.payment_orders
