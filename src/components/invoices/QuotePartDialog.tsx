@@ -144,7 +144,6 @@ export default function QuotePartDialog({ quote, conversions, open, onOpenChange
         </div>
 
         <DialogFooter>
-
           {failure && <DialogFailure>{failure}</DialogFailure>}
           <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={creating}>
             {t('quote_part_cancel')}

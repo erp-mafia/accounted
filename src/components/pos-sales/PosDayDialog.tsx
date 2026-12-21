@@ -6,7 +6,7 @@ import Link from 'next/link'
 import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogFailure, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 import { LoadError } from '@/components/ui/empty-state'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
@@ -46,6 +46,8 @@ export default function PosDayDialog({ dayId, open, onOpenChange, onBooked }: Pr
   const [loadFailed, setLoadFailed] = useState(false)
   const [acknowledged, setAcknowledged] = useState(false)
   const [booking, setBooking] = useState(false)
+  // Why the last action failed, said in the footer where it was asked for (never a toast).
+  const [failure, setFailure] = useState<string | null>(null)
 
   const load = useCallback(async () => {
     setLoadFailed(false)
@@ -71,6 +73,7 @@ export default function PosDayDialog({ dayId, open, onOpenChange, onBooked }: Pr
     canWrite && !!day && !booked && day.status !== 'empty' && !blocking && detail!.proposal.lines.length > 0 && (!needsAck || acknowledged)
 
   async function book() {
+    setFailure(null)
     if (!day) return
     setBooking(true)
     try {
@@ -81,11 +84,7 @@ export default function PosDayDialog({ dayId, open, onOpenChange, onBooked }: Pr
       })
       const json = await res.json()
       if (!res.ok || json.error) {
-        toast({
-          title: t('book_failed'),
-          description: getErrorMessage(json, { context: 'transaction', statusCode: res.status, locale: errorLocale }),
-          variant: 'destructive',
-        })
+        setFailure(`${t('book_failed')}: ${getErrorMessage(json, { context: 'transaction', statusCode: res.status, locale: errorLocale })}`)
         if (res.status === 409) void load()
         return
       }
@@ -93,7 +92,7 @@ export default function PosDayDialog({ dayId, open, onOpenChange, onBooked }: Pr
       toast({ title: t('booked_toast', { date: formatDate(day.business_date), voucher }) })
       onBooked()
     } catch {
-      toast({ title: t('book_failed'), variant: 'destructive' })
+      setFailure(t('book_failed'))
     } finally {
       setBooking(false)
     }
@@ -247,6 +246,7 @@ export default function PosDayDialog({ dayId, open, onOpenChange, onBooked }: Pr
         )}
 
         <DialogFooter>
+          {failure && <DialogFailure>{failure}</DialogFailure>}
           {day ? (
             <Button variant="outline" asChild>
               <a href={`/api/pos-sales/days/${day.id}/report`} target="_blank" rel="noopener noreferrer">

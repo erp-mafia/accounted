@@ -59,11 +59,13 @@ export function RequestSigningLinkPanel({ orders, onClose, onIssued, withHeader 
   const emailValid = trimmedEmail.length === 0 || EMAIL_RE.test(trimmedEmail)
 
   async function copyUrl(url: string) {
+    setError(null)
     try {
       await navigator.clipboard.writeText(url)
       toast({ title: t('copied') })
     } catch {
-      toast({ title: t('copy_failed'), variant: 'destructive' })
+      // Said on the line under the link, where the copy was asked for.
+      setError(t('copy_failed'))
     }
   }
 
@@ -219,16 +221,19 @@ export function SigningLinkRowNote({ link, canCancel, onCancelled }: { link: Ope
   const locale = useLocale() as ErrorLocale
   const { toast } = useToast()
   const [busy, setBusy] = useState(false)
+  // A cancel that failed says so in the row, beside the link that was pressed.
+  const [failure, setFailure] = useState<string | null>(null)
 
   async function cancel() {
     setBusy(true)
+    setFailure(null)
     try {
       await cancelSigningLink(link.signing_link_id)
       toast({ title: t('cancelled') })
       onCancelled()
     } catch (err) {
       const body = err instanceof PaymentsClientError ? err.body : null
-      toast({ title: t('cancel_link_failed'), description: getErrorMessage(body, { locale }), variant: 'destructive' })
+      setFailure(`${t('cancel_link_failed')}: ${getErrorMessage(body, { locale })}`)
     } finally {
       setBusy(false)
     }
@@ -241,6 +246,11 @@ export function SigningLinkRowNote({ link, canCancel, onCancelled }: { link: Ope
         <button type="button" className={QUIET_LINK_CLASS} onClick={cancel} disabled={busy}>
           {t('cancel_link')}
         </button>
+      )}
+      {failure && (
+        <span role="alert" className="text-destructive">
+          {failure}
+        </span>
       )}
     </span>
   )

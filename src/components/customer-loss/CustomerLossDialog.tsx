@@ -3,7 +3,7 @@
 import { useRef, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogFailure, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
@@ -60,6 +60,8 @@ export function CustomerLossDialog({ invoiceId, invoiceNumber, view, providerNam
   const [uploading, setUploading] = useState(false)
   const [uploadFailed, setUploadFailed] = useState(false)
   const [sending, setSending] = useState(false)
+  // Why the last action failed, said in the footer where it was asked for (never a toast).
+  const [failure, setFailure] = useState<string | null>(null)
   // The voucher's rows sit behind "Visa verifikationen"; the sentence above says what is booked.
   const [showVoucher, setShowVoucher] = useState(false)
   const fileInput = useRef<HTMLInputElement>(null)
@@ -121,6 +123,7 @@ export function CustomerLossDialog({ invoiceId, invoiceNumber, view, providerNam
   }
 
   async function send() {
+    setFailure(null)
     if (!kind) return
     setSending(true)
     const result = await postCustomerLoss(invoiceId, {
@@ -135,7 +138,7 @@ export function CustomerLossDialog({ invoiceId, invoiceNumber, view, providerNam
       onOpenChange(false)
       onDone()
     } else {
-      toast({ title: t('failed_toast'), description: result.message ?? undefined, variant: 'destructive' })
+      setFailure([t('failed_toast'), result.message].filter(Boolean).join(': '))
     }
   }
 
@@ -245,6 +248,7 @@ export function CustomerLossDialog({ invoiceId, invoiceNumber, view, providerNam
         </div>
 
         <DialogFooter>
+          {failure && <DialogFailure>{failure}</DialogFailure>}
           <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={sending}>
             {t('cancel')}
           </Button>

@@ -6,6 +6,7 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFailure,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -15,7 +16,6 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { AttnLine } from '@/components/ui/attn-line'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { useToast } from '@/components/ui/use-toast'
 import { useCashAccounts } from '@/lib/reference-data/hooks'
 import { cashAccountBankName } from '@/lib/cash-accounts/labels'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
@@ -62,7 +62,6 @@ export default function RefundCreditNoteDialog({
   onSuccess,
 }: RefundCreditNoteDialogProps) {
   const t = useTranslations('credit_note_refund_dialog')
-  const { toast } = useToast()
   const { company } = useCompany()
   const [bookedOre, setBookedOre] = useState<number | null>(null)
   const [oreReadFailed, setOreReadFailed] = useState(false)
@@ -71,6 +70,8 @@ export default function RefundCreditNoteDialog({
   const [cashAccountId, setCashAccountId] = useState<string>('')
   const [booked, setBooked] = useState<BookedCandidate[] | null>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
+  // Why the last action failed, said in the footer where it was asked for (never a toast).
+  const [failure, setFailure] = useState<string | null>(null)
 
   // The account the customer paid to first (the credit note keeps the
   // original's payee), then the primary account.
@@ -115,6 +116,7 @@ export default function RefundCreditNoteDialog({
   const account = useMemo(() => cashAccounts.find((a) => a.id === cashAccountId) ?? null, [cashAccounts, cashAccountId])
 
   const submit = async (force: boolean) => {
+    setFailure(null)
     if (!account || owed === null) return
     setIsSubmitting(true)
     try {
@@ -137,17 +139,13 @@ export default function RefundCreditNoteDialog({
           setBooked(error.details?.candidates ?? [])
           return
         }
-        toast({
-          title: t('failed_title'),
-          description: getErrorMessage(data, { context: 'invoice', statusCode: response.status }),
-          variant: 'destructive',
-        })
+        setFailure(`${t('failed_title')}: ${getErrorMessage(data, { context: 'invoice', statusCode: response.status })}`)
         return
       }
       onOpenChange(false)
       onSuccess()
     } catch (error) {
-      toast({ title: t('failed_title'), description: getErrorMessage(error, { context: 'invoice' }), variant: 'destructive' })
+      setFailure(`${t('failed_title')}: ${getErrorMessage(error, { context: 'invoice' })}`)
     } finally {
       setIsSubmitting(false)
     }
@@ -220,6 +218,7 @@ export default function RefundCreditNoteDialog({
         )}
 
         <DialogFooter>
+          {failure && <DialogFailure>{failure}</DialogFailure>}
           <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={isSubmitting}>
             {t('cancel')}
           </Button>

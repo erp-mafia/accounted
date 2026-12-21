@@ -8,6 +8,7 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFailure,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -46,6 +47,8 @@ export default function RotRutLinkVoucherDialog({
   const [candidates, setCandidates] = useState<RotRutPayoutVoucherCandidate[] | null>(null)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [linking, setLinking] = useState(false)
+  // Why the last action failed, said in the footer where it was asked for (never a toast).
+  const [failure, setFailure] = useState<string | null>(null)
   // Why the candidates could not be read: said in place of the list, with
   // "Försök igen" (bumps reloadKey).
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -86,6 +89,7 @@ export default function RotRutLinkVoucherDialog({
   const rounding = selected ? roundOre(covered(selected) - request.expected) : 0
 
   async function link() {
+    setFailure(null)
     if (!selected || linking) return
     setLinking(true)
     try {
@@ -95,21 +99,13 @@ export default function RotRutLinkVoucherDialog({
         body: JSON.stringify({ journal_entry_id: selected.journal_entry_id }),
       })
       if (!response.ok) {
-        toast({
-          title: t('link_voucher_failed'),
-          description: await getResponseErrorMessage(response, 'invoice', locale),
-          variant: 'destructive',
-        })
+        setFailure(`${t('link_voucher_failed')}: ${await getResponseErrorMessage(response, 'invoice', locale)}`)
         return
       }
       toast({ title: t('link_voucher_done', { name: request.name }) })
       onLinked()
     } catch (error) {
-      toast({
-        title: t('link_voucher_failed'),
-        description: getErrorMessage(error, { context: 'invoice', locale }),
-        variant: 'destructive',
-      })
+      setFailure(`${t('link_voucher_failed')}: ${getErrorMessage(error, { context: 'invoice', locale })}`)
     } finally {
       setLinking(false)
     }
@@ -196,6 +192,7 @@ export default function RotRutLinkVoucherDialog({
         )}
 
         <DialogFooter>
+          {failure && <DialogFailure>{failure}</DialogFailure>}
           <Button type="button" variant="ghost" onClick={() => onOpenChange(false)} disabled={linking}>
             {t('link_voucher_cancel')}
           </Button>

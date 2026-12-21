@@ -8,6 +8,7 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFailure,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -80,6 +81,8 @@ function RemoveCashAccountBody({
   const { toast } = useToast()
   const [state, setState] = useState<RemovalState>({ kind: 'checking' })
   const [pending, setPending] = useState(false)
+  // Why the last action failed, said in the footer where it was asked for (never a toast).
+  const [failure, setFailure] = useState<string | null>(null)
 
   useEffect(() => {
     let cancelled = false
@@ -123,6 +126,7 @@ function RemoveCashAccountBody({
   }, [account.id, locale])
 
   const handleRemove = async () => {
+    setFailure(null)
     setPending(true)
     try {
       const res = await fetch(`/api/cash-accounts/${account.id}`, { method: 'DELETE' })
@@ -149,17 +153,14 @@ function RemoveCashAccountBody({
       })
       onClose()
     } catch (err) {
-      toast({
-        title: t('remove_failed'),
-        description: getErrorMessage(err, { context: 'settings', locale }),
-        variant: 'destructive',
-      })
+      setFailure(`${t('remove_failed')}: ${getErrorMessage(err, { context: 'settings', locale })}`)
     } finally {
       setPending(false)
     }
   }
 
   const handleArchive = async () => {
+    setFailure(null)
     setPending(true)
     try {
       const res = await fetch(`/api/cash-accounts/${account.id}/archive`, { method: 'POST' })
@@ -177,11 +178,7 @@ function RemoveCashAccountBody({
       toast({ title: t('archive_done_title'), description: t('archive_done_body', { account: account.label }) })
       onClose()
     } catch (err) {
-      toast({
-        title: t('archive_failed'),
-        description: getErrorMessage(err, { context: 'settings', locale }),
-        variant: 'destructive',
-      })
+      setFailure(`${t('archive_failed')}: ${getErrorMessage(err, { context: 'settings', locale })}`)
     } finally {
       setPending(false)
     }
@@ -225,6 +222,7 @@ function RemoveCashAccountBody({
           </div>
         )}
         <DialogFooter className="gap-2 sm:gap-2">
+          {failure && <DialogFailure>{failure}</DialogFailure>}
           {state.kind === 'refused' ? (
             <>
               <Button variant="ghost" onClick={onClose}>
