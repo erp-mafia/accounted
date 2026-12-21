@@ -139,6 +139,23 @@ describe('a skattekonto event', () => {
   })
 })
 
+describe('a document addressed to another company', () => {
+  it('asks about that before its own question', () => {
+    const item = makeItem({
+      id: 'doc-other',
+      extracted_data: {
+        ...reading({ documentKind: 'receipt', supplier: { name: 'Butiken AB' }, totals: { total: 120 } }),
+        buyer: { name: 'Annat AB', orgNumber: '5590123450', vatNumber: null },
+        buyerIsOtherCompany: true,
+      },
+    })
+    const { list, faces } = build({ items: [item] })
+    const row = list.groups.flatMap((g) => g.rows).find((r) => r.subject.kind === 'to_book')
+    expect(row).toBeDefined()
+    expect(rowFace(row!, faces).ask).toEqual({ kind: 'other_company' })
+  })
+})
+
 describe('a document', () => {
   it("asks the Inkorg's own question for it, with the sender's stored icon", () => {
     const receipt = makeItem({ id: 'r', logo_url: '/vendor-logos/abc.png', extracted_data: reading({ documentKind: 'receipt', supplier: { name: 'Clas Ohlson' }, totals: { total: 249 } }) })

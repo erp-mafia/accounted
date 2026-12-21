@@ -286,6 +286,12 @@ export interface FocusDecision {
    * null when the person picks one from the list.
    */
   paymentAccount?: InkorgPaymentAccount | null
+  /**
+   * The document is addressed to another company (its buyer's number is not
+   * the company's, markBuyerElsewhere): who, said before anything is booked
+   * from it, with Ta bort ur Inkorgen first. Absent on everything else.
+   */
+  addressedElsewhere?: { name: string | null; orgNumber: string | null }
 }
 
 export const MAX_DECISION_ACTIONS = 3
@@ -533,7 +539,52 @@ export function paidByReceipt(item: Pick<InkorgItem, 'pairing' | 'kind_hint' | '
   return item.pairing?.role === 'invoice' && resolveInboxKind({ kind_hint: item.kind_hint ?? null, extracted_data: item.extracted_data }) === 'supplier_invoice'
 }
 
-export function focusDecision(
+/** What the company is asked about a document before anything is booked or registered from it. */
+const PURCHASE_QUESTIONS: ReadonlySet<DecisionQuestion> = new Set<DecisionQuestion>([
+  'already_paid',
+  'invoice_paid',
+  'who_paid',
+  'credit_note',
+  'book_purchase',
+  'payment_booked',
+  'which_payment',
+  'company_card',
+  'underlag_off_entry',
+  'already_booked_with',
+])
+
+/**
+ * The buyer a document is addressed to when the reading proved it another
+ * company (buyerIsOtherCompany); null otherwise, and for the company's own
+ * sales document, whose buyer is its customer.
+ */
+export function addressedElsewhere(item: Pick<InkorgItem, 'extracted_data'>): { name: string | null; orgNumber: string | null } | null {
+  const data = item.extracted_data
+  if (!data || data.buyerIsOtherCompany !== true || isOwnIssuedInvoice(data)) return null
+  return { name: data.buyer?.name?.trim() || null, orgNumber: data.buyer?.orgNumber?.trim() || null }
+}
+
+/**
+ * The opened item's one question and its answers (focusDecisionOf). A
+ * purchase addressed to another company (a personal mailbox's private
+ * purchase, another of the owner's companies) keeps its question and its
+ * answers, so a reading that got the buyer wrong is booked as before, but
+ * says who it is addressed to and leads with Ta bort ur Inkorgen.
+ */
+export function focusDecision(item: InkorgItem, context: Parameters<typeof focusDecisionOf>[1] = {}): FocusDecision {
+  const decision = focusDecisionOf(item, context)
+  const elsewhere = PURCHASE_QUESTIONS.has(decision.question) ? addressedElsewhere(item) : null
+  if (!elsewhere) return decision
+  const answers: DecisionAction[] = ['not_underlag', ...decision.actions.filter((action) => action !== 'not_underlag')]
+  return {
+    ...decision,
+    addressedElsewhere: elsewhere,
+    actions: answers.slice(0, 3),
+    quietActions: [...answers.slice(3), ...decision.quietActions.filter((action) => action !== 'not_underlag' && !answers.includes(action))],
+  }
+}
+
+function focusDecisionOf(
   item: InkorgItem,
   context: {
     bankMatch?: BankMatch | null

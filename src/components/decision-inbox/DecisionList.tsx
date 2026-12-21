@@ -132,6 +132,8 @@ function useAskText(): (ask: RowAsk) => string {
         return ask.text
       case 'document':
         return ask.paidOn ? tInkorg('q_already_paid_on', { date: shortDate(ask.paidOn, locale) }) : tInkorg(`q_${ask.question}`)
+      case 'other_company':
+        return tInkorg('q_other_company')
       case 'match':
         return t('match_to', { what: matchWhat(ask.suggestion) })
       case 'link_paid':
