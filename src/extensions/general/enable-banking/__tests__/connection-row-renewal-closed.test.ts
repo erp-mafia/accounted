@@ -10,6 +10,8 @@
  */
 import { Fragment, createElement, type ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
+import { NextIntlClientProvider } from 'next-intl'
+import sv from '@/messages/sv.json'
 import { describe, expect, it, vi } from 'vitest'
 import type { BankConnection } from '@/types'
 import type { SunsetPath } from '../lib/connection-state'
@@ -70,14 +72,18 @@ const connection = (overrides: Partial<BankConnection> = {}): BankConnection => 
 
 const row = (conn: BankConnection, renewalClosed: SunsetPath | null, sunset: SunsetPath | null = null) =>
   renderToStaticMarkup(
-    createElement(BankConnectionStatus, {
-      connection: conn,
-      onSync: () => undefined,
-      onDisconnect: () => undefined,
-      onReconnect: () => undefined,
-      renewalClosed,
-      sunset,
-    }),
+    createElement(
+      NextIntlClientProvider,
+      { locale: 'sv', messages: sv, timeZone: 'Europe/Stockholm' },
+      createElement(BankConnectionStatus, {
+        connection: conn,
+        onSync: () => undefined,
+        onDisconnect: () => undefined,
+        onReconnect: () => undefined,
+        renewalClosed,
+        sunset,
+      }),
+    ),
   )
 
 const switchLinks = (html: string) => html.split(`href="${switchDeepLink('conn-1')}"`).length - 1

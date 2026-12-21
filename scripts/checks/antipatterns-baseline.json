@@ -681,7 +681,7 @@
     "files": {}
   },
   "swedishUiLiteral": {
-    "count": 2201,
+    "count": 2168,
     "files": {
       "app/(auth)/account/set-password/page.tsx": 12,
       "app/(auth)/auth/email-change/page.tsx": 8,
@@ -830,7 +830,7 @@
       "components/ui/confirmation-dialog.tsx": 2,
       "components/ui/destructive-confirm-dialog.tsx": 2,
       "extensions/general/enable-banking/components/AccountPickerDialog.tsx": 0,
-      "extensions/general/enable-banking/components/BankConnectionStatus.tsx": 33,
+      "extensions/general/enable-banking/components/BankConnectionStatus.tsx": 0,
       "extensions/general/enable-banking/components/BankingSettingsPanel.tsx": 48,
       "extensions/general/enable-banking/components/BankSelector.tsx": 9,
       "extensions/general/enable-banking/components/BankSyncProgressDialog.tsx": 17,

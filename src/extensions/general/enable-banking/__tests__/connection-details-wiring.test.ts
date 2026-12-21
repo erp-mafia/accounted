@@ -19,9 +19,12 @@ const STATUS = read('BankConnectionStatus.tsx')
 const PICKER = read('AccountPickerDialog.tsx')
 // The picker's text is in the catalogue (bank_account_picker); Swedish is the
 // wording the pins below were written against.
-const PICKER_SV = (JSON.parse(fs.readFileSync(path.resolve(EXTENSION_DIR, '../../../messages/sv.json'), 'utf8')) as {
+const SV = JSON.parse(fs.readFileSync(path.resolve(EXTENSION_DIR, '../../../messages/sv.json'), 'utf8')) as {
   bank_account_picker: Record<string, string>
-}).bank_account_picker
+  bank_connection_row: Record<string, string>
+}
+const PICKER_SV = SV.bank_account_picker
+const ROW_SV = SV.bank_connection_row
 
 function sourceFiles(dir: string): string[] {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
@@ -67,21 +70,23 @@ describe('bank connection details (crm#1097)', () => {
     expect(gate).toBeGreaterThan(-1)
     const action = STATUS.slice(gate, STATUS.indexOf('</Button>', gate))
     expect(action).toContain('onManageAccounts(connection.id)')
-    expect(action).toContain('Välj konton')
+    expect(action).toContain("t('choose_accounts')")
+    expect(ROW_SV.choose_accounts).toBe('Välj konton')
     // It sits before the details body, on the line that says what syncs.
-    const countLine = STATUS.indexOf('{enabledCount} av {ownAccounts.length}')
+    const countLine = STATUS.indexOf("t('accounts_syncing', { enabled: enabledCount, total: ownAccounts.length })")
     expect(countLine).toBeGreaterThan(-1)
     expect(gate).toBeGreaterThan(countLine)
     expect(gate).toBeLessThan(STATUS.indexOf('{detailsOpen && ('))
     // Named with its bank, like the row's "..." menu, so several rows'
     // buttons are told apart by a screen reader.
-    expect(action).toContain('aria-label={`Välj konton för ${connection.bank_name}`}')
+    expect(action).toContain("aria-label={t('choose_accounts_for', { bank: connection.bank_name })}")
+    expect(ROW_SV.choose_accounts_for).toBe('Välj konton för {bank}')
   })
 
   it('count one account in the singular, now that a card account is not counted', () => {
     // A typical Svea connection is one main account plus the card account.
-    expect(STATUS).toContain("{enabledCount} av {ownAccounts.length} {ownAccounts.length === 1 ? 'konto' : 'konton'} synkas")
-    expect(STATUS).toContain("ownAccounts.length === 1 ? 'konto tillgängligt' : 'konton tillgängliga'")
+    expect(ROW_SV.accounts_syncing).toBe('{enabled} av {total} {total, plural, one {konto} other {konton}} synkas')
+    expect(ROW_SV.pending_accounts).toContain('{count, plural, one {konto tillgängligt} other {konton tillgängliga}}')
     expect(PICKER_SV.saved_description).toContain('{total, plural, one {konto} other {konton}} kommer synkas')
   })
 
