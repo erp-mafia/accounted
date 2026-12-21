@@ -8,13 +8,17 @@
  * cannot be made), and every other row offers the switch in its menu. While
  * renewals are open the rows offer the renewal as before.
  */
-import { Fragment, createElement, type ReactNode } from 'react'
+import { Fragment, createElement, type ComponentProps, type ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { NextIntlClientProvider } from 'next-intl'
 import sv from '@/messages/sv.json'
 import { describe, expect, it, vi } from 'vitest'
 import type { BankConnection } from '@/types'
 import type { SunsetPath } from '../lib/connection-state'
+
+const IntlProvider = NextIntlClientProvider as (
+  props: Omit<ComponentProps<typeof NextIntlClientProvider>, 'children'>,
+) => ReturnType<typeof NextIntlClientProvider>
 
 vi.mock('next/link', () => ({
   // prefetch is next/link's own prop, not an anchor attribute.
@@ -73,7 +77,7 @@ const connection = (overrides: Partial<BankConnection> = {}): BankConnection => 
 const row = (conn: BankConnection, renewalClosed: SunsetPath | null, sunset: SunsetPath | null = null) =>
   renderToStaticMarkup(
     createElement(
-      NextIntlClientProvider,
+      IntlProvider,
       { locale: 'sv', messages: sv, timeZone: 'Europe/Stockholm' },
       createElement(BankConnectionStatus, {
         connection: conn,
