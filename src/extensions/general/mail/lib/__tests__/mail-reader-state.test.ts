@@ -22,6 +22,9 @@ import {
   claimMailbox,
   clearReaderWatch,
   companyOwnerIds,
+  completeBackfill,
+  oldestOpenFiscalYearStart,
+  startBackfill,
   handledMessageIds,
   listAllReadableMailboxes,
   listReadableMailboxes,
@@ -540,5 +543,37 @@ describe('push marks', () => {
     expect(calls[0].ops[0]).toEqual(['update', expect.objectContaining({ reader_push_pending_at: null })])
     await claimMailbox(supabase, connection('m1'), NOW_MS)
     expect(calls[1].ops[0][1]).not.toHaveProperty('reader_push_pending_at')
+  })
+})
+
+describe('the catch-up state', () => {
+  it("reads the first day of the company's oldest open fiscal year, and none when the read fails", async () => {
+    const { supabase, calls } = client(() => ({ data: [{ period_start: '2025-07-01' }], error: null }))
+    expect(await oldestOpenFiscalYearStart(supabase, COMPANY)).toBe('2025-07-01')
+    expect(calls[0].table).toBe('fiscal_periods')
+    expect(calls[0].ops).toContainEqual(['eq', 'company_id', COMPANY])
+    expect(calls[0].ops).toContainEqual(['eq', 'is_closed', false])
+    expect(calls[0].ops).toContainEqual(['order', 'period_start', { ascending: true }])
+    const failed = client(() => ({ data: null, error: { message: 'down' } }))
+    expect(await oldestOpenFiscalYearStart(failed.supabase, COMPANY)).toBeNull()
+    const none = client(() => ({ data: [], error: null }))
+    expect(await oldestOpenFiscalYearStart(none.supabase, COMPANY)).toBeNull()
+  })
+
+  it('begins once: the first day set, the cursor and the held answer let go, only where none began', async () => {
+    const { supabase, calls } = client(() => ({ data: [{ id: 'm-1' }], error: null }))
+    expect(await startBackfill(supabase, connection('m-1'), '2026-01-01')).toBe(true)
+    expect(calls[0].ops[0]).toEqual(['update', { backfill_from: '2026-01-01', reader_cursor: null, reader_page_filed: [], reader_failures: {} }])
+    expect(calls[0].ops).toContainEqual(['eq', 'company_id', COMPANY])
+    expect(calls[0].ops).toContainEqual(['is', 'backfill_from', null])
+    const already = client(() => ({ data: [], error: null }))
+    expect(await startBackfill(already.supabase, connection('m-1'), '2026-01-01')).toBe(false)
+  })
+
+  it('is done once', async () => {
+    const { supabase, calls } = client(() => ({ data: null, error: null }))
+    await completeBackfill(supabase, connection('m-1'), Date.parse('2026-12-21T12:00:00Z'))
+    expect(calls[0].ops[0]).toEqual(['update', { backfill_completed_at: '2026-12-21T12:00:00.000Z' }])
+    expect(calls[0].ops).toContainEqual(['is', 'backfill_completed_at', null])
   })
 })

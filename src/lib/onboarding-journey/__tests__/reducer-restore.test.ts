@@ -25,6 +25,9 @@ function openTab(init: JourneyInit = {}) {
     record()
   }
   const tab = {
+    get state() {
+      return state
+    },
     get step() {
       return state.step
     },
@@ -203,7 +206,10 @@ describe('a name the owner typed, when the number changes', () => {
   })
 
   it('is offered as the answer when nothing is known of the other number', () => {
+    // Nor its form: the first number's register said it, so it is asked.
     const tab = named().do(submit(OTHER_NUMBER), noAnswer)
+    expect(tab.step).toBe('form')
+    tab.do(pickForm)
     expect([tab.step, tab.name, tab.nameConfirmed]).toEqual(['name', 'Nya Firman', false])
   })
 
@@ -273,5 +279,251 @@ describe("a register's name, through Back and a refresh", () => {
     const tab = openTab().do(submit(), found(''), typeName('Nya Firman')).back().back()
     tab.do(submit(), fromScb('Gamla Firman'))
     expect([tab.step, tab.name, tab.nameConfirmed]).toEqual(['name', 'Gamla Firman', false])
+  })
+})
+
+describe('what a register said about one number, when another is given', () => {
+  const AB = '556677-8899'
+  const OTHER_AB = '559999-9999'
+  /** A register's answer for an aktiebolag: the name, the form, an address and F-skatt. */
+  const foundAb: JourneyAction = {
+    type: 'LOOKUP_RESULT',
+    outcome: {
+      status: 'found',
+      result: {
+        companyName: 'Första Bolaget AB',
+        isCeased: false,
+        address: { street: 'Storgatan 1', postalCode: '211 34', city: 'Malmö' },
+        registration: { fTax: true, vat: false },
+        bankAccounts: [],
+        email: null,
+        phone: null,
+        sniCodes: [],
+        legalEntityType: 'AB',
+      },
+    },
+  }
+  const facts = (tab: ReturnType<typeof openTab>) => {
+    const s = tab.state.settings
+    return {
+      step: tab.step,
+      name: s.company_name,
+      form: s.entity_type,
+      fskatt: s.f_skatt,
+      fromRegister: tab.state.fSkattFromRegister,
+      street: s.address_line1,
+    }
+  }
+  const nothingOfTheFirst = { name: undefined, form: undefined, fskatt: undefined, fromRegister: false, street: undefined }
+
+  it.each([
+    ['fails', [noAnswer]],
+    ['is off', [{ type: 'LOOKUP_RESULT', outcome: { status: 'disabled' } } as JourneyAction]],
+    ['finds nothing', [{ type: 'LOOKUP_RESULT', outcome: { status: 'not_found' } } as JourneyAction, { type: 'NOTFOUND_CONTINUE' } as JourneyAction]],
+  ])('asks the second number for its form and name when the lookup %s', (_, miss) => {
+    const tab = openTab().do(submit(AB), foundAb).back().do(submit(OTHER_AB), ...miss)
+    expect(facts(tab)).toEqual({ step: 'form', ...nothingOfTheFirst })
+    tab.do({ type: 'ENTITY_PICKED', entityType: 'aktiebolag' })
+    expect(tab.step).toBe('name')
+  })
+
+  it('asks the same of a company that came in through BankID, also after a refresh', () => {
+    const viaBankId: JourneyInit = { initialOrgNumber: AB, initialEntityType: 'aktiebolag', initialLegalName: 'Första Bolaget' }
+    const tab = openTab(viaBankId).do(submit(AB), foundAb).refresh().back().do(submit(OTHER_AB), noAnswer)
+    expect(facts(tab)).toEqual({ step: 'form', ...nothingOfTheFirst })
+  })
+
+  it('asks a second sole trader for the name, the address and F-skatt', () => {
+    // Skatteverket's test personnummer: valid, so the second one settles the form.
+    const tab = openTab().do(submit('19900101-2385'), found('Gamla Firman')).back().do(submit('19900209-2386'), noAnswer)
+    expect(facts(tab)).toEqual({ step: 'name', ...nothingOfTheFirst, form: 'enskild_firma' })
+    tab.do(typeName('Nya Firman'))
+    expect([tab.step, tab.state.settings.address_line1]).toEqual(['address', undefined])
+    tab.do({ type: 'ADDRESS_SUBMITTED', addressLine1: 'Nygatan 2' })
+    expect(tab.step).toBe('fskatt')
+  })
+
+  it('drops what SCB said for the first number', () => {
+    const scb: JourneyAction = {
+      type: 'LOOKUP_RESULT',
+      outcome: {
+        status: 'not_found',
+        registry: {
+          source: 'scb',
+          companyName: 'Första Bolaget AB',
+          legalEntityType: 'AB',
+          address: { street: 'Storgatan 1', postalCode: '211 34', city: 'Malmö' },
+          registration: { fTax: true, vat: null },
+        },
+      },
+    }
+    const tab = openTab().do(submit(AB), scb).back().do(submit(OTHER_AB), noAnswer)
+    expect(facts(tab)).toEqual({ step: 'form', ...nothingOfTheFirst })
+  })
+
+  it('asks for the address again once the first number\'s address is dropped', () => {
+    // SCB gives an address but no form; the owner picks one, then another.
+    const scbNoForm: JourneyAction = {
+      type: 'LOOKUP_RESULT',
+      outcome: {
+        status: 'not_found',
+        registry: {
+          source: 'scb',
+          companyName: 'Första Bolaget AB',
+          legalEntityType: null,
+          address: { street: 'Storgatan 1', postalCode: '211 34', city: 'Malmö' },
+          registration: { fTax: null, vat: null },
+        },
+      },
+    }
+    const tab = openTab().do(submit(AB), scbNoForm, { type: 'ENTITY_PICKED', entityType: 'aktiebolag' })
+    expect(tab.step).toBe('fskatt')
+    tab.back().do({ type: 'ENTITY_PICKED', entityType: 'enskild_firma' }, submit('19900209-2386'), noAnswer, typeName('Nya Firman'))
+    expect([tab.step, tab.state.settings.address_line1]).toEqual(['address', undefined])
+  })
+
+  it("keeps only the second company's own facts when it is picked from the suggestions", () => {
+    const tab = openTab().do(submit(AB), foundAb).back().do(
+      {
+        type: 'SUGGESTION_PICKED',
+        suggestion: { orgNumber: OTHER_AB, name: 'Andra Bolaget AB', legalEntityType: 'AB', city: null, active: true },
+      },
+      noAnswer,
+    )
+    expect(facts(tab)).toEqual({ step: 'address', ...nothingOfTheFirst, name: 'Andra Bolaget AB', form: 'aktiebolag' })
+  })
+
+  const afterBankId: JourneyInit = { initialOrgNumber: AB, initialEntityType: 'aktiebolag', initialLegalName: 'Första Bolaget' }
+  const pickSoleTrader: JourneyAction[] = [
+    {
+      type: 'SUGGESTION_PICKED',
+      suggestion: { orgNumber: OTHER_NUMBER, name: 'Gamla Firman', legalEntityType: 'Enskild näringsidkare', city: null, active: true },
+    },
+    { type: 'LOOKUP_RESULT', outcome: { status: 'not_found' } },
+    { type: 'NOTFOUND_CONTINUE' },
+  ]
+  it.each([
+    ['picked from the suggestions', {}, pickSoleTrader],
+    ['picked from the suggestions after a BankID aktiebolag', afterBankId, pickSoleTrader],
+    ['typed, with SCB answering', {}, [submit(OTHER_NUMBER), fromScb('Gamla Firman')]],
+    ['typed, with SCB answering, after a BankID aktiebolag', afterBankId, [submit(OTHER_NUMBER), fromScb('Gamla Firman')]],
+  ] as [string, JourneyInit, JourneyAction[]][])("asks a sole trader %s to confirm SCB's name", (_, init, actions) => {
+    const tab = openTab(init).do(submit(AB), foundAb).back().do(...actions)
+    expect([tab.step, tab.name, tab.nameConfirmed]).toEqual(['name', 'Gamla Firman', false])
+  })
+
+  it('still answers for the first number when it is sent again', () => {
+    const tab = openTab().do(submit(AB), foundAb).back().do(submit(AB), noAnswer)
+    expect(facts(tab)).toEqual({
+      step: 'address',
+      name: 'Första Bolaget AB',
+      form: 'aktiebolag',
+      fskatt: true,
+      fromRegister: true,
+      street: 'Storgatan 1',
+    })
+  })
+
+  it("keeps the owner's own answers for a corrected number", () => {
+    const tab = openTab().do(
+      submit(AB),
+      noAnswer,
+      { type: 'ENTITY_PICKED', entityType: 'aktiebolag' },
+      typeName('Mitt Bolag AB'),
+      { type: 'ADDRESS_SUBMITTED', addressLine1: 'Nygatan 2', postalCode: '111 22', city: 'Stockholm' },
+      { type: 'FSKATT_ANSWERED', fskatt: true },
+    )
+    tab.jumpToFirst('orgnr').do(submit(OTHER_AB), noAnswer)
+    // The name is offered, not taken: the other number can be another company.
+    expect(facts(tab)).toEqual({
+      step: 'name',
+      name: 'Mitt Bolag AB',
+      form: 'aktiebolag',
+      fskatt: true,
+      fromRegister: false,
+      street: 'Nygatan 2',
+    })
+    tab.do(typeName('Mitt Bolag AB'))
+    expect(tab.step).toBe('address')
+  })
+
+  it.each(['Registrets Firma', 'Min Firma'])("asks an aktiebolag for its name when a sole trader's was given before it (%s)", (given) => {
+    const pickAb: JourneyAction = { type: 'ENTITY_PICKED', entityType: 'aktiebolag' }
+    const tab = openTab().do(submit(), fromScb('Registrets Firma'), typeName(given)).jumpToFirst('orgnr')
+    tab.do(submit(AB), noAnswer)
+    expect(tab.step).toBe('form')
+    tab.do(pickAb)
+    expect([tab.step, tab.name]).toEqual(['name', given])
+    // Not skipped by going back and answering the same again.
+    tab.back().do(pickAb)
+    expect(tab.step).toBe('name')
+    tab.jumpToFirst('orgnr').do(submit(AB), noAnswer)
+    expect(tab.step).toBe('name')
+    tab.do(typeName('Bolaget AB'))
+    expect([tab.step, tab.name]).toEqual(['address', 'Bolaget AB'])
+  })
+
+  it('asks for the form when a personnummer settled it and an aktiebolag number follows', () => {
+    const tab = openTab().do(submit('19900101-2385'), noAnswer, typeName('Min Firma')).jumpToFirst('orgnr')
+    tab.do(submit(AB), noAnswer)
+    expect([tab.step, tab.state.settings.entity_type]).toEqual(['form', undefined])
+    tab.do({ type: 'ENTITY_PICKED', entityType: 'aktiebolag' })
+    expect([tab.step, tab.name]).toEqual(['name', 'Min Firma'])
+  })
+
+  it('asks for the name when the register finds the second number without one', () => {
+    if (foundAb.type !== 'LOOKUP_RESULT' || foundAb.outcome.status !== 'found') throw new Error('not a found result')
+    const nameless: JourneyAction = {
+      type: 'LOOKUP_RESULT',
+      outcome: { status: 'found', result: { ...foundAb.outcome.result, companyName: '' } },
+    }
+    const tab = openTab().do(submit(AB), noAnswer, { type: 'ENTITY_PICKED', entityType: 'aktiebolag' }, typeName('Mitt Bolag AB'))
+    tab.jumpToFirst('orgnr').do(submit(OTHER_AB), nameless)
+    expect([tab.step, tab.name]).toEqual(['name', 'Mitt Bolag AB'])
+  })
+
+  it('asks a BankID sole trader for the name again when the number is changed', () => {
+    const tab = openTab(bankId).do(submit('19900101-2385'), noAnswer, typeName('Min Firma')).jumpToFirst('orgnr')
+    tab.do(submit('19900209-2386'), noAnswer)
+    expect([tab.step, tab.name]).toEqual(['name', 'Min Firma'])
+  })
+
+  it("keeps a register's name the owner confirmed, offered again for the other number", () => {
+    const tab = openTab().do(submit(), fromScb('Gamla Firman'), typeName('Gamla Firman')).back().back()
+    tab.do(submit(OTHER_NUMBER), noAnswer)
+    expect(tab.step).toBe('form')
+    tab.do(pickForm)
+    expect([tab.step, tab.name, tab.nameConfirmed]).toEqual(['name', 'Gamla Firman', false])
+  })
+
+  it("keeps the owner's own F-skatt answer when it matches what the register said", () => {
+    const tab = openTab().do(
+      submit(AB),
+      noAnswer,
+      { type: 'ENTITY_PICKED', entityType: 'aktiebolag' },
+      typeName('Mitt Bolag AB'),
+      { type: 'ADDRESS_SUBMITTED', addressLine1: 'Nygatan 2', postalCode: '111 22', city: 'Stockholm' },
+      { type: 'FSKATT_ANSWERED', fskatt: true },
+      { type: 'FY_CALENDAR_CONFIRMED' },
+      { type: 'VAT_ANSWERED', registered: false },
+      { type: 'METHOD_PICKED', method: 'cash' },
+      { type: 'SUBMIT_FAILED', code: 'org_number_invalid' },
+      submit(AB),
+      foundAb,
+    )
+    expect([tab.state.settings.f_skatt, tab.state.fSkattFromRegister]).toEqual([true, true])
+    tab.jumpToFirst('fskatt').do({ type: 'FSKATT_ANSWERED', fskatt: true })
+    expect([tab.state.settings.f_skatt, tab.state.fSkattFromRegister]).toEqual([true, false])
+    tab.jumpToFirst('orgnr').do(submit(OTHER_AB), noAnswer)
+    expect(facts(tab)).toEqual({ step: 'form', ...nothingOfTheFirst, fskatt: true, fromRegister: false })
+  })
+
+  it("drops a BankID role's facts restored by a refresh after the number went away and came back", () => {
+    const viaBankId: JourneyInit = { initialOrgNumber: AB, initialEntityType: 'aktiebolag', initialLegalName: 'Rollens Bolag AB' }
+    const tab = openTab(viaBankId).do(submit(AB), noAnswer).back().do(submit(OTHER_AB), noAnswer).back().do(submit(AB), noAnswer)
+    tab.refresh()
+    expect([tab.step, tab.name, tab.state.settings.entity_type]).toEqual(['form', 'Rollens Bolag AB', 'aktiebolag'])
+    tab.back().do(submit(OTHER_AB), noAnswer)
+    expect(facts(tab)).toEqual({ step: 'form', ...nothingOfTheFirst })
   })
 })

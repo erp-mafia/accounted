@@ -277,16 +277,22 @@ describe('the K3 transition in the kassaflödesanalys', () => {
 
   it('moves nothing the company\'s transition did not book', async () => {
     // A verifikat shaped like the transition, in a company that has made none,
-    // or whose transition is made on another year, reads as it always did.
-    const lookalike = transitionVoucher(BOOKS, 'k3-lookalike', 'fp-2025', '2025-01-01', 16_480)
+    // or whose transition is made on another year, reads as booked. It moves a
+    // working-capital debt: one against uppskjuten skatt alone is a
+    // transaction without a payment, whoever booked it (isWithoutPayment).
+    const lookalike = withVoucher(
+      BOOKS,
+      { id: 'k3-lookalike', fiscal_period_id: 'fp-2025', entry_date: '2025-01-01', description: TRANSITION_DESCRIPTION, source_type: 'system' },
+      [['2091', 16_480, 0], ['2990', 0, 16_480]],
+    )
     const withoutRecord = await cashFlow(lookalike)
     const recordOnAnotherYear = await cashFlow(transitionRecord(lookalike, 'fp-2024', null))
     const without = await cashFlow(BOOKS)
 
     for (const report of [withoutRecord, recordOnAnotherYear]) {
       expect(report.statement.current.amounts.utbetald_utdelning).toBe(-21_480)
-      expect(report.statement.current.amounts.justeringar_ej_kassaflode).toBe(
-        without.statement.current.amounts.justeringar_ej_kassaflode + 16_480,
+      expect(report.statement.current.amounts.forandring_rorelseskulder).toBe(
+        without.statement.current.amounts.forandring_rorelseskulder + 16_480,
       )
       expect(report.statement.current.amounts.arets_kassaflode).toBe(without.statement.current.amounts.arets_kassaflode)
     }

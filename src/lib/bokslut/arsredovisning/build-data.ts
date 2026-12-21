@@ -35,7 +35,7 @@ import { normalizePreviousYearEquityMovements } from './balance-file-equity'
 import { getNarrative, listFixedAssetNoteRows, type NarrativeRow } from './narrative-service'
 import { formatPdfKronor } from './pdf-format'
 import { dispositionText } from './disposition-text'
-import { loadRegisterNoteTexts } from '@/lib/commitments/disclosures'
+import { loadRegisterNotes, type RegisterNotes } from '@/lib/commitments/disclosures'
 import {
   effectiveDisclosureTexts,
   registerOverrideWarnings,
@@ -50,6 +50,13 @@ import {
 } from './comparison-figures'
 import { orderK2Notes, orderK3Notes } from './k3-note-order'
 import { contractRevenueNotes } from './k3-contract-revenue-notes'
+import {
+  contingentLiabilityFigures,
+  pledgedSecurityFigures,
+  specifiedNoteBody,
+  TAX_ALLOCATION_RESERVES_POST,
+  taxAllocationReservesNote,
+} from './k3-specified-notes'
 import { financeLeaseFact } from './disclosures/k3-leasing'
 import { capitalisedFinanceLeasesOfYear } from '@/lib/bokslut/leasing/register'
 import { contractRevenueOfYear, type ContractRevenueYearFigures } from '@/lib/bokslut/pagaende-arbeten/register'
@@ -80,12 +87,15 @@ import {
   normalizeFixedAssetNoteRows,
   postsWithStatedRows,
   fixedAssetPostTieOut,
+  isFixedAssetRevaluationRow,
+  statedRevaluationIssues,
   carriedFromEarlierYears,
   carriedIntoK3Year,
   fixedAssetGrossOpeningDifferences,
   k2KoncessionerSplit,
   k2KoncessionerSplitWithoutK2Amounts,
   statedTranslationIssues,
+  understatedRevaluationNotices,
   statedWriteDownIssues,
   unstatedWriteDownReleases,
   K2_FIXED_ASSET_NOTE_POSTS,
@@ -127,6 +137,7 @@ import {
 import {
   buildFinancialFixedAssetsNote,
   buildTangibleImpairmentNote,
+  costDebitsByPost,
   grossMovementsByPost,
   grossOpeningsByPost,
   hasBothWriteDownMovements,
@@ -352,7 +363,8 @@ export async function buildArsredovisningReport(
   // free text overrides them (register-disclosures.ts). Null outside the
   // rollout and when nothing is registered, which leaves the document as
   // it was.
-  const registerTexts = await loadRegisterNoteTexts(supabase, companyId, period.period_end)
+  const registerNotes = await loadRegisterNotes(supabase, companyId, period.period_end)
+  const registerTexts = registerNotes?.texts ?? null
   const companyRow = companyResult.data as { entity_type?: string | null } | null
   const companyName = settings?.company_name ?? 'Bolaget'
   const orgNumber = settings?.org_number ?? ''
@@ -696,6 +708,7 @@ export async function buildArsredovisningReport(
   let shareCapital: ShareCapital | null = null
   let k3Assets: Asset[] = []
   let k3FixedAssetNoteFromRegister = false
+  let k3RevaluedInYear = false
   let k3FinanceLeases: FinanceLeaseFact | null = null
   let k3LeasedAssets: LeasedAssetsFact | undefined
   let k3ContractRevenueYear: ContractRevenueYearFigures | null = null
@@ -712,7 +725,7 @@ export async function buildArsredovisningReport(
         tbFull.rows,
         fiscalPeriodId,
         (periodList ?? []) as PeriodRow[],
-        registerTexts,
+        registerNotes,
         k3Presentation?.br ?? null,
         longTermDebtPrinted,
       ),
@@ -731,6 +744,7 @@ export async function buildArsredovisningReport(
     shareCapital = noterResult.shareCapital
     k3Assets = noterResult.assets
     k3FixedAssetNoteFromRegister = noterResult.fixedAssetNoteFromRegister
+    k3RevaluedInYear = noterResult.revaluedInYear
     k3FinanceLeases = noterResult.financeLeases
     k3LeasedAssets = noterResult.leasedAssets
     k3ContractRevenueYear = noterResult.contractRevenueYear
@@ -807,6 +821,7 @@ export async function buildArsredovisningReport(
       assets: k3Assets,
       equitySpecification: equity_specification,
       fixedAssetNoteFromRegister: k3FixedAssetNoteFromRegister,
+      revaluedInYear: k3RevaluedInYear,
       financeLeases: k3FinanceLeases,
       leasedAssets: k3LeasedAssets,
       contractRevenueUppdrag: k3ContractRevenueYear?.contracts.length ?? 0,
@@ -1397,7 +1412,8 @@ async function carriedFromYearsBeforeK3Year(
     input.earlier.map(async ({ period, rows }): Promise<EarlierYearRows> => {
       const koncessioner = rows[K2_KONCESSIONER]
       const translated = Boolean(koncessioner?.['cost.omrakningsdifferenser'] || koncessioner?.['depreciation.omrakningsdifferenser'])
-      if (!translated && rows[K2_KONCESSIONER_SPLIT_POST] === undefined) return { rows }
+      const revalued = Object.values(rows).some((stated) => Object.keys(stated ?? {}).some(isFixedAssetRevaluationRow))
+      if (!translated && !revalued && rows[K2_KONCESSIONER_SPLIT_POST] === undefined) return { rows }
       const { framework } = await getFiscalPeriodFramework(supabase, companyId, period.id)
       if (framework !== 'k2') return { rows }
       const koncessionerAssetPosts = new Set(
@@ -1533,6 +1549,8 @@ async function fixedAssetTablesNote(
   note: NoteEntry | null
   /** The note holds assets of the register, not only rows of the ledger or stated ones. */
   fromRegister: boolean
+  /** A table states årets uppskrivningar. */
+  revaluedInYear: boolean
   /** The full trial balance less the write-down accounts of the posts with a table. */
   ledgerNoteRows: TrialBalanceRow[]
   registeredWriteDowns: ReturnType<typeof registerWriteDownsByAccount>
@@ -1670,12 +1688,21 @@ async function fixedAssetTablesNote(
     // A stated omräkningsdifferens must be booked on the post's anskaffnings-
     // or avskrivningskonton. The tie of the post's value cannot see two rows
     // that cancel, so the posts that tie are checked block by block.
+    const tiedTables = fixedAssetTables.filter((table) => table.post === null || !perPost.untiedPosts.has(table.post))
+    const grossMovements = grossMovementsByPost(tbFullRows, postOfAccount, registerAccounts)
+    warnings.push(...understatedRevaluationNotices(tiedTables, statedRows, grossMovements))
     errors.push(
       ...statedTranslationIssues(
-        fixedAssetTables.filter((table) => table.post === null || !perPost.untiedPosts.has(table.post)),
+        tiedTables,
         statedRows,
-        grossMovementsByPost(tbFullRows, postOfAccount, registerAccounts),
+        grossMovements,
         notePosts,
+      ),
+      // Nor two uppskrivning rows that cancel (K3).
+      ...statedRevaluationIssues(
+        tiedTables,
+        statedRows,
+        costDebitsByPost(tbFullRows, postOfAccount, registerAccounts),
       ),
     )
     if (!perPost.closingBlocked) {
@@ -1743,7 +1770,10 @@ async function fixedAssetTablesNote(
     }
   }
   const fromRegister = note !== null && buildRollforward(rollforwardAssets, periodStart, periodEnd).length > 0
-  return { note, fromRegister, ledgerNoteRows, registeredWriteDowns, errors, warnings }
+  const revaluedInYear = fixedAssetTables.some((table) =>
+    table.blocks.some((block) => block.rows.some((row) => row.key === 'revaluation.arets')),
+  )
+  return { note, fromRegister, revaluedInYear, ledgerNoteRows, registeredWriteDowns, errors, warnings }
 }
 
 async function buildK2Noter(
@@ -2065,7 +2095,7 @@ async function buildK3Noter(
   tbFullRows: TrialBalanceRow[],
   fiscalPeriodId: string,
   allPeriods: PeriodRow[],
-  registerTexts: RegisterDisclosureTexts | null = null,
+  registerNotes: RegisterNotes | null = null,
   /** The K3 balance sheet posts as the document prints them (the K3 presentation's br): the notes repeat them. */
   balanceSheet: K2MappingResult['br'] | null = null,
   /** The balansräkning prints posts under the rubrik Långfristiga skulder (longTermDebtNote). */
@@ -2076,6 +2106,7 @@ async function buildK3Noter(
   errors: string[]
   assets: Asset[]
   fixedAssetNoteFromRegister: boolean
+  revaluedInYear: boolean
   shareCapital: ShareCapital | null
   /** The register's capitalised finansiella leasingavtal per post, for the disclosure matrix; null when it holds none. */
   financeLeases: FinanceLeaseFact | null
@@ -2292,20 +2323,34 @@ async function buildK3Noter(
   const longTermDebt = longTermDebtNote(narrative?.long_term_debt_over_five_years ?? null, longTermDebtPrinted)
   if (longTermDebt) notes.push({ number: notes.length + 1, ...longTermDebt })
 
+  // 6b. Periodiseringsfonder per year, when the ledger names each fund's year
+  // (k3-specified-notes.ts).
+  const taxAllocationReserves = taxAllocationReservesNote({
+    rows: tbFullRows,
+    periodEnd: periodEndIso,
+    postOfAccount,
+    printed: balanceSheet?.[TAX_ALLOCATION_RESERVES_POST]?.current,
+  })
+  if (taxAllocationReserves) notes.push(taxAllocationReserves)
+
   // 7. Eventualförpliktelser (K3 punkt 21: separate disclosure). The
   // register writes it, the manual text overrides (register-disclosures.ts).
-  const disclosed = effectiveDisclosureTexts(narrative, registerTexts)
+  // What the register writes is specified per type, each amount tagged
+  // (k3-specified-notes.ts); a text of the company's own stays its text.
+  const disclosed = effectiveDisclosureTexts(narrative, registerNotes?.texts)
+  const fromRegister = (key: 'securities_pledged' | 'contingent_liabilities') =>
+    registerNotes && disclosed[key] !== null && disclosed[key] === registerNotes.texts[key] ? registerNotes.sums[key] : []
   notes.push({
     number: notes.length + 1,
     title: 'Eventualförpliktelser',
-    body: disclosed.contingent_liabilities || 'Inga.',
+    ...specifiedNoteBody(contingentLiabilityFigures(fromRegister('contingent_liabilities')), disclosed.contingent_liabilities),
   })
 
-  // 8. Ställda säkerheter (ÅRL 5:14 §).
+  // 8. Ställda säkerheter (ÅRL 5:14 §), likewise.
   notes.push({
     number: notes.length + 1,
     title: 'Ställda säkerheter',
-    body: disclosed.securities_pledged || 'Inga.',
+    ...specifiedNoteBody(pledgedSecurityFigures(fromRegister('securities_pledged')), disclosed.securities_pledged),
   })
 
   // 9. Koncernförhållanden (BFNAR 2012:1 kap. 8: moderföretagets namn,
@@ -2342,6 +2387,7 @@ async function buildK3Noter(
     errors,
     assets,
     fixedAssetNoteFromRegister: fixedAssetNote.fromRegister,
+    revaluedInYear: fixedAssetNote.revaluedInYear,
     shareCapital,
     financeLeases: financeLeaseNote,
     leasedAssets: {

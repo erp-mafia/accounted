@@ -43,7 +43,10 @@ npm run test:sim:k3                                              # the files aga
 npm run validate:ixbrl -- .local/sim-k3/files/arsredovisning-k3-2024.xhtml   # Arelle, about five minutes a file
 ```
 
-Neither is part of `npm test` or the nightly run. `answer-key.ts` works the
+`npm test` runs neither. The nightly run builds the case and judges its files
+(`.github/workflows/nightly.yml`, job `sim-company-k3`), and so does a pull
+request that changes `tests/sim/` or `scripts/sim/`; the files are kept with
+the run. Arelle stays by hand. `answer-key.ts` works the
 figures out from the events and the rules, and imports no product code but the
 öre rounding (`roundOre`).
 

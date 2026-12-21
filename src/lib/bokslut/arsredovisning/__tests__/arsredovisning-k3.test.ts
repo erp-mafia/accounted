@@ -35,9 +35,9 @@ vi.mock('@/lib/supabase/fetch-all', () => ({
 }))
 // The registers in Avtal och åtaganden (lib/commitments): nothing registered
 // unless a test plants it, so every other test reads the narrative alone.
-const mockRegisterNoteTexts = vi.hoisted(() => vi.fn())
+const mockRegisterNotes = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/commitments/disclosures', () => ({
-  loadRegisterNoteTexts: mockRegisterNoteTexts,
+  loadRegisterNotes: mockRegisterNotes,
 }))
 
 import {
@@ -554,7 +554,7 @@ function plantStandardReports() {
 beforeEach(() => {
   vi.clearAllMocks()
   mockFetchAllRows.mockResolvedValue([])
-  mockRegisterNoteTexts.mockResolvedValue(null)
+  mockRegisterNotes.mockResolvedValue(null)
   plantStandardReports()
 })
 
@@ -565,14 +565,30 @@ describe('buildArsredovisningData: the registers in Avtal och åtaganden', () =>
     parent_company: { name: 'Ägarbolaget AB', org_number: '559000-0000', city: 'Stockholm' },
   }
 
+  /** The same register as amounts per type (commitments/note-text.ts, securityNoteSums). */
+  const sums = {
+    securities_pledged: [{ kind: 'foretagsinteckning', label: 'Företagsinteckningar', for_group_company: false, for_own_agreement: true, amount: 500_000 }],
+    contingent_liabilities: [{ kind: 'borgen', label: 'Borgensförbindelser', for_group_company: false, for_own_agreement: false, amount: 300_000 }],
+  }
+  const plain = (text: string | undefined) => text?.replace(/\u00a0/g, ' ')
+
   it.each(['k2', 'k3'] as const)('%s: writes the säkerheter, eventualförpliktelser and parent notes from the registers', async (framework) => {
-    mockRegisterNoteTexts.mockResolvedValue(registers)
+    mockRegisterNotes.mockResolvedValue({ texts: registers, sums })
     const supabase = makeSupabase({ accountingFramework: framework })
     // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
     const data = await buildArsredovisningData(supabase, 'co1', 'fp1')
-    expect(mockRegisterNoteTexts).toHaveBeenCalledWith(supabase, 'co1', '2025-12-31')
-    expect(data.noter.find((n) => n.title === 'Ställda säkerheter')?.body).toBe('Företagsinteckningar 500 000 kr.')
-    expect(data.noter.find((n) => n.title === 'Eventualförpliktelser')?.body).toBe('Borgensförbindelser 300 000 kr.')
+    expect(mockRegisterNotes).toHaveBeenCalledWith(supabase, 'co1', '2025-12-31')
+    // K2 gives the register's sentence; K3 the same amounts per type with their sum.
+    expect(plain(data.noter.find((n) => n.title === 'Ställda säkerheter')?.body)).toBe(
+      framework === 'k2'
+        ? 'Företagsinteckningar 500 000 kr.'
+        : 'För egna skulder och avsättningar\n  Företagsinteckningar: 500 000 kr\nSumma ställda säkerheter: 500 000 kr',
+    )
+    expect(plain(data.noter.find((n) => n.title === 'Eventualförpliktelser')?.body)).toBe(
+      framework === 'k2'
+        ? 'Borgensförbindelser 300 000 kr.'
+        : 'Borgensförbindelser: 300 000 kr\nSumma eventualförpliktelser: 300 000 kr',
+    )
     expect(data.noter.find((n) => n.title === 'Koncernförhållanden')?.body).toBe(
       'Moderföretag: Ägarbolaget AB. Organisationsnummer: 559000-0000. Säte: Stockholm.',
     )
@@ -581,11 +597,26 @@ describe('buildArsredovisningData: the registers in Avtal och åtaganden', () =>
     expect(data.disclosures.securities_pledged).toBeNull()
   })
 
-  it('leaves the document as before when nothing is registered', async () => {
-    const supabase = makeSupabase({ accountingFramework: 'k2' })
+  it('k3: a text of the company\'s own prints as written, with no amounts read out of it', async () => {
+    mockRegisterNotes.mockResolvedValue({ texts: registers, sums })
+    const supabase = makeSupabase({
+      accountingFramework: 'k3',
+      narrativeFields: { securities_pledged: 'Företagsinteckning om 700 000 kr till banken.' },
+    })
+    // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
+    const data = await buildArsredovisningData(supabase, 'co1', 'fp1')
+    const pledged = data.noter.find((n) => n.title === 'Ställda säkerheter')
+    expect(pledged?.body).toBe('Företagsinteckning om 700 000 kr till banken.')
+    expect(pledged).not.toHaveProperty('figures')
+    expect(data.noter.find((n) => n.title === 'Eventualförpliktelser')).toHaveProperty('figures')
+  })
+
+  it.each(['k2', 'k3'] as const)('%s: leaves the notes and the stored disclosures as before when nothing is registered', async (framework) => {
+    const supabase = makeSupabase({ accountingFramework: framework })
     // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
     const data = await buildArsredovisningData(supabase, 'co1', 'fp1')
     expect(data.noter.find((n) => n.title === 'Ställda säkerheter')?.body).toBe('Inga.')
+    expect(data.noter.find((n) => n.title === 'Ställda säkerheter')).not.toHaveProperty('figures')
     expect(data.noter.find((n) => n.title === 'Koncernförhållanden')).toBeUndefined()
     expect(data.disclosures).not.toHaveProperty('from_registers')
   })
@@ -1361,10 +1392,13 @@ describe('buildArsredovisningData: K3', () => {
   })
 
   it('puts the notes in K3\'s order, numbered from 1 (ÅRL 5 kap. 3 §, K3 8.2)', async () => {
-    mockRegisterNoteTexts.mockResolvedValue({
-      securities_pledged: 'Företagsinteckningar 500 000 kr.',
-      contingent_liabilities: 'Borgensförbindelser 300 000 kr.',
-      parent_company: { name: 'Moderbolaget AB', org_number: '559000-0000', city: 'Sundsvall' },
+    mockRegisterNotes.mockResolvedValue({
+      texts: {
+        securities_pledged: 'Företagsinteckningar 500 000 kr.',
+        contingent_liabilities: 'Borgensförbindelser 300 000 kr.',
+        parent_company: { name: 'Moderbolaget AB', org_number: '559000-0000', city: 'Sundsvall' },
+      },
+      sums: { securities_pledged: [], contingent_liabilities: [] },
     })
     // A stated amount due after five years: the long-term debt note prints.
     const supabase = makeSupabase({
@@ -1700,6 +1734,97 @@ describe('buildArsredovisningData: write-downs in the anläggningar note (ÅRL 5
       expect.stringMatching(/^Anläggningsnoten för Byggnader och mark: redovisat värde \(970\s000 kr\) .*\(770\s000 kr\)\. Noten har rader som angetts för året eller tidigare år.*innan årsredovisningen kan låsas/),
     ])
     expect(data.warnings.find((w) => w.startsWith('Anläggningsnoten'))).toBeUndefined()
+  })
+
+  // K3 only: an uppskrivning, which the register does not hold (ÅRL 4 kap. 6 §).
+  const written = (accountingFramework: 'k2' | 'k3', rows: Record<string, number>, earlier?: Record<string, number>) =>
+    buildArsredovisningData(
+      // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
+      makeSupabase({
+        accountingFramework,
+        fixedAssetNoteRows: { ByggnaderMark: rows },
+        ...(earlier ? { fixedAssetNoteRowsByPeriod: { fp0: { ByggnaderMark: earlier } } } : {}),
+      }),
+      'co1',
+      'fp1',
+    )
+
+  it('K3: prints an uppskrivning booked on the post\'s account, tied to the balance sheet', async () => {
+    plantLedger([ledgerRow('1130', 900_000, 300_000)], [landWithoutWriteDowns])
+    const data = await written('k3', { 'revaluation.arets': 300_000 })
+    const note = data.noter.find((n) => n.title === 'Anläggningstillgångar')
+    expect(note?.body).toMatch(/Utgående anskaffningsvärden: 900\s000 kr/)
+    expect(note?.body).toMatch(/Årets uppskrivningar: 300\s000 kr/)
+    expect(note?.body).toMatch(/Utgående uppskrivningar: 300\s000 kr/)
+    expect(note?.fixedAssets?.map((table) => [table.post, table.carrying])).toEqual([['ByggnaderMark', 1_200_000]])
+    expect((data.errors ?? []).filter((e) => e.startsWith('Anläggningsnot'))).toEqual([])
+  })
+
+  it('K3: opens the year with the uppskrivning an earlier year stated', async () => {
+    plantLedger([ledgerRow('1130', 1_200_000)], [landWithoutWriteDowns], [
+      { id: 'fp0', name: '2024', period_start: '2024-01-01', period_end: '2024-12-31' },
+      { id: 'fp1', name: '2025', period_start: '2025-01-01', period_end: '2025-12-31' },
+    ])
+    const data = await written('k3', {}, { 'revaluation.arets': 300_000 })
+    const note = data.noter.find((n) => n.title === 'Anläggningstillgångar')
+    expect(note?.body).toMatch(/Ingående uppskrivningar: 300\s000 kr/)
+    expect((data.errors ?? []).filter((e) => e.startsWith('Anläggningsnot'))).toEqual([])
+  })
+
+  it('K3: blocks an uppskrivning that was never booked, also when an avskrivning on it cancels the amount', async () => {
+    plantLedger([ledgerRow('1130', 900_000)], [landWithoutWriteDowns])
+    const unbooked = await written('k3', { 'revaluation.arets': 300_000 })
+    expect(unbooked.errors).toEqual([expect.stringMatching(/^Anläggningsnoten för Byggnader och mark: redovisat värde .*\(uppskrivningar, /)])
+    const cancelling = await written('k3', { 'revaluation.arets': 50_000, 'revaluation.avskrivningar': 50_000 })
+    expect(cancelling.errors).toEqual([expect.stringMatching(/de angivna raderna ökar uppskrivningarna med 50\s000 kr/)])
+  })
+
+  it('K3: blocks omräkningsdifferenser that were never booked, also in a year with an avskrivning on uppskrivet belopp', async () => {
+    plantLedger([ledgerRow('1130', 1_200_000), { ...ledgerRow('1119', 0, 0, 20_000), account_name: 'Ackumulerade avskrivningar på byggnader' }], [landWithoutWriteDowns], [
+      { id: 'fp0', name: '2024', period_start: '2024-01-01', period_end: '2024-12-31' },
+      { id: 'fp1', name: '2025', period_start: '2025-01-01', period_end: '2025-12-31' },
+    ])
+    const earlier = { 'revaluation.arets': 300_000 }
+    const booked = await written('k3', { 'revaluation.avskrivningar': 20_000 }, earlier)
+    expect((booked.errors ?? []).filter((e) => e.startsWith('Anläggningsnot'))).toEqual([])
+    const invented = { 'cost.omrakningsdifferenser': 50_000, 'depreciation.omrakningsdifferenser': -50_000 }
+    const data = await written('k3', { 'revaluation.avskrivningar': 20_000, ...invented }, earlier)
+    expect(data.errors).toEqual([
+      expect.stringMatching(/omräkningsdifferensen i anskaffningsvärdena är angiven till/),
+      expect.stringMatching(/omräkningsdifferensen i avskrivningarna är angiven till/),
+    ])
+  })
+
+  it('K3: says when an uppskrivning is stated net of the avskrivning on it', async () => {
+    plantLedger([ledgerRow('1130', 900_000, 300_000), { ...ledgerRow('1119', 0, 0, 30_000), account_name: 'Ackumulerade avskrivningar på byggnader' }], [landWithoutWriteDowns])
+    const notices = (data: Awaited<ReturnType<typeof written>>) => data.warnings.filter((w) => w.startsWith('Uppskrivningar, '))
+    expect(notices(await written('k3', { 'revaluation.arets': 270_000 }))).toEqual([
+      expect.stringMatching(/ökat med 300\s000 kr .* ökar uppskrivningarna med 270\s000 kr/),
+    ])
+    expect(notices(await written('k3', { 'revaluation.arets': 300_000, 'revaluation.avskrivningar': 30_000 }))).toEqual([])
+  })
+
+  it('K3: asks what the uppskrivning of the year was used for, and only that year', async () => {
+    plantLedger([ledgerRow('1130', 900_000, 300_000)], [landWithoutWriteDowns])
+    const factsOf = async (rows: Record<string, number>) => {
+      const supabase = makeSupabase({ accountingFramework: 'k3', fixedAssetNoteRows: { ByggnaderMark: rows } })
+      // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
+      return (await buildArsredovisningReport(supabase, 'co1', 'fp1')).k3?.facts
+    }
+    expect((await factsOf({ 'revaluation.arets': 300_000 }))?.revaluedInYear).toBe(true)
+    plantLedger([ledgerRow('1130', 900_000)], [landWithoutWriteDowns])
+    const without = await factsOf({})
+    expect(without).toBeDefined()
+    expect(without?.revaluedInYear).toBeUndefined()
+  })
+
+  it('K2: never prints uppskrivningar stored while the year was reported under K3', async () => {
+    plantLedger([ledgerRow('1130', 900_000)], [landWithoutWriteDowns])
+    const data = await written('k2', { 'revaluation.arets': 300_000 })
+    const note = data.noter.find((n) => n.title === 'Anläggningstillgångar')
+    expect(note?.body).not.toContain('ppskrivningar')
+    expect(note?.fixedAssets?.map((table) => [table.post, table.carrying])).toEqual([['ByggnaderMark', 900_000]])
+    expect(data.errors).toBeUndefined()
   })
 
   // K2 over two years: what an earlier year stated is still on the post's

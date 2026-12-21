@@ -166,6 +166,20 @@ export type Received = 'filed' | 'final_tax' | null
 
 export interface FilingView {
   received: Received
+  /**
+   * Skatteverket waits for the return: its status says "Deklaration
+   * utskickad", and no signed return has been seen for the year. Said as "not
+   * filed", since Skatteverket's own words read as if the company had sent it.
+   */
+  notFiled: boolean
+  /**
+   * A return just signed may be missing from the status. Skatteverket loads
+   * it once a night (Tjänstebeskrivning v1.04 avsnitt 4.4) and names no hour,
+   * and our own check runs at night too, so neither the day nor the time it
+   * was read settles this. True where the status could contradict the
+   * signature: no signed return is seen, or an underlag waits beside one.
+   */
+  filingMayNotShow: boolean
   /** The underlag that waits, or waited, in eget utrymme. */
   saved: Attempt | null
   stale: boolean | null
@@ -189,8 +203,8 @@ export interface FilingView {
  * Skatteverket after it.
  */
 export function filingView({ stored, upload }: Pick<Overview, 'stored' | 'upload'>, sent: Sent | null): FilingView {
-  const decided = stored?.current && STATUS_KEYS[stored.current.status] === 'status_final_tax'
-  const received = decided ? 'final_tax' : stored?.filed ? 'filed' : null
+  const status = stored?.current ? STATUS_KEYS[stored.current.status] : undefined
+  const received = status === 'status_final_tax' ? 'final_tax' : stored?.filed ? 'filed' : null
 
   const { latest, latestUnclear } = upload
   const unlisted = sent && !isAfter(latest, sent.before) ? sent.outcome : null
@@ -202,6 +216,8 @@ export function filingView({ stored, upload }: Pick<Overview, 'stored' | 'upload
 
   return {
     received,
+    notFiled: status === 'status_sent_out' && received === null,
+    filingMayNotShow: stored !== null && (received === null || (received === 'filed' && saved?.state === 'waiting')),
     saved,
     stale,
     refused,

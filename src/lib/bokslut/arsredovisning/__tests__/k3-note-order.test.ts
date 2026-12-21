@@ -25,6 +25,7 @@ const BUILDER_NOTES = [
   'Fakturerad men ej upparbetad intäkt',
   'Medelantal anställda',
   'Långfristiga skulder',
+  'Periodiseringsfonder',
   'Eventualförpliktelser',
   'Ställda säkerheter',
   'Koncernförhållanden',
@@ -58,6 +59,7 @@ describe('orderK3Notes', () => {
         'Exceptionella intäkter och kostnader',
         // c) the balansräkning, in the order of its posts
         'Anläggningstillgångar',
+        'Uppskrivningar',
         'Nedskrivningar av anläggningstillgångar',
         'Finansiella leasingavtal',
         'Finansiella anläggningstillgångar',
@@ -66,6 +68,7 @@ describe('orderK3Notes', () => {
         'Upparbetad men ej fakturerad intäkt',
         'Aktiekapital',
         'Uppskrivningsfond',
+        'Periodiseringsfonder',
         'Långfristiga skulder',
         'Fakturerad men ej upparbetad intäkt',
         'Ställda säkerheter',

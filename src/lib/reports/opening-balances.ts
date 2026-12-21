@@ -4,6 +4,20 @@ import { carriesObjectBalances, fetchAccumulatingDimensions } from '@/lib/bookke
 import { findUnlinkedOpeningBalance, type UnlinkedOpeningBalance } from '@/lib/import/opening-balance/unlinked'
 
 /**
+ * The year's IB verifikat, the entry a read of the year's movements leaves
+ * out: the one the period points at, or its posted but unlinked one. The same
+ * id getOpeningBalances reports, without reading the balances.
+ */
+export async function openingBalanceEntryId(
+  supabase: SupabaseClient,
+  companyId: string,
+  period: { period_start: string; opening_balance_entry_id: string | null },
+): Promise<string | null> {
+  if (period.opening_balance_entry_id) return period.opening_balance_entry_id
+  return (await findUnlinkedOpeningBalance(supabase, companyId, period.period_start))?.entryId ?? null
+}
+
+/**
  * Get opening balances (ingående balans) for a fiscal period.
  *
  * Uses the opening_balance_entry set by year-end closing when available

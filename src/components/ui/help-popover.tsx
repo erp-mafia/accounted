@@ -34,10 +34,11 @@ export function HelpPopover({ children, className }: HelpPopoverProps) {
   const updatePosition = useCallback(() => {
     if (!triggerRef.current || !panelRef.current) return
     const t = triggerRef.current.getBoundingClientRect()
-    const p = panelRef.current.getBoundingClientRect()
+    // The laid-out size: the bounding box is 2% smaller while the panel zooms in.
+    const { offsetWidth: width, offsetHeight: height } = panelRef.current
     const margin = 8
-    const left = Math.max(margin, Math.min(t.left, window.innerWidth - p.width - margin))
-    const top = Math.min(t.bottom + 6, window.innerHeight - p.height - margin)
+    const left = Math.max(margin, Math.min(t.left, window.innerWidth - width - margin))
+    const top = Math.min(t.bottom + 6, window.innerHeight - height - margin)
     setPos({ top, left })
   }, [])
 
@@ -70,9 +71,18 @@ export function HelpPopover({ children, className }: HelpPopoverProps) {
         triggerRef.current?.focus()
       }
     }
+    // A modal dialog cancels wheel and touch scrolling outside its own DOM,
+    // where this panel lies. Stopped here, the events never reach it and the
+    // browser scrolls the panel (as in use-anchored-dropdown.ts).
+    const panel = panelRef.current
+    const stopPropagation = (e: Event) => e.stopPropagation()
+    panel?.addEventListener('wheel', stopPropagation)
+    panel?.addEventListener('touchmove', stopPropagation)
     document.addEventListener('mousedown', handleClick)
     document.addEventListener('keydown', handleKey)
     return () => {
+      panel?.removeEventListener('wheel', stopPropagation)
+      panel?.removeEventListener('touchmove', stopPropagation)
       document.removeEventListener('mousedown', handleClick)
       document.removeEventListener('keydown', handleKey)
     }
@@ -116,7 +126,9 @@ export function HelpPopover({ children, className }: HelpPopoverProps) {
             data-dialog-companion=""
             // data-ph-unmask: page help is static i18n chrome in session replays.
             data-ph-unmask=""
-            className={cn('pointer-events-auto fixed z-[60] w-[300px] p-4 outline-none text-[13px] leading-relaxed', POPOVER_SURFACE_CLASS, POPOVER_ENTER_CLASS)}
+            // Help taller than the screen (a phone, more so on its side) scrolls
+            // inside the 8px margins instead of running off the top.
+            className={cn('pointer-events-auto fixed z-[60] max-h-[calc(100dvh-16px)] w-[300px] overflow-y-auto p-4 outline-none text-[13px] leading-relaxed', POPOVER_SURFACE_CLASS, POPOVER_ENTER_CLASS)}
             style={{ top: pos.top, left: pos.left }}
           >
             {typeof children === 'function' ? children(() => setOpen(false)) : children}

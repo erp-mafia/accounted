@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatNoteKr, parentOn, registerNoteTexts, securityNoteTexts, type GroupLinkNoteRow, type SecurityNoteRow } from '../note-text'
+import { formatNoteKr, parentOn, registerNoteTexts, securityNoteSums, securityNoteTexts, type GroupLinkNoteRow, type SecurityNoteRow } from '../note-text'
 
 const BALANCE = '2026-12-31'
 const kr = (n: number) => formatNoteKr(n)
@@ -56,6 +56,30 @@ describe('securityNoteTexts', () => {
 
   it('prints whole kronor with Swedish digit grouping', () => {
     expect(formatNoteKr(1234567.6).replace(/\s/g, ' ')).toBe('1 234 568')
+  })
+})
+
+describe('securityNoteSums', () => {
+  it('gives the amounts the text states, per type, with what was given for group companies apart', () => {
+    const rows = [
+      row({ kind: 'borgen', amount: 300000, for_group_company: true }),
+      row({ kind: 'borgen', amount: '50000.50' }),
+      row({ kind: 'fastighetsinteckning', amount: 1200000, agreement_id: 'agreement-1' }),
+      row({ kind: 'foretagsinteckning', amount: 500000 }),
+      row({ kind: 'foretagsinteckning', amount: 250000 }),
+      row({ kind: 'other_security', amount: 9000, valid_to: '2026-06-30' }),
+    ]
+    expect(securityNoteSums(rows, BALANCE)).toEqual({
+      securities_pledged: [
+        { kind: 'foretagsinteckning', label: 'Företagsinteckningar', for_group_company: false, for_own_agreement: false, amount: 750000 },
+        { kind: 'fastighetsinteckning', label: 'Fastighetsinteckningar', for_group_company: false, for_own_agreement: true, amount: 1200000 },
+      ],
+      contingent_liabilities: [
+        { kind: 'borgen', label: 'Borgensförbindelser', for_group_company: false, for_own_agreement: false, amount: 50000.5 },
+        { kind: 'borgen', label: 'Borgensförbindelser', for_group_company: true, for_own_agreement: false, amount: 300000 },
+      ],
+    })
+    expect(securityNoteSums([], BALANCE)).toEqual({ securities_pledged: [], contingent_liabilities: [] })
   })
 })
 

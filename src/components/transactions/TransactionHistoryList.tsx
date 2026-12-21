@@ -35,7 +35,8 @@ import {
   TrashIcon,
 } from '@/components/icons'
 import { TransactionAttachmentIndicator } from './TransactionAttachmentIndicator'
-import { NARROW_LINE_CLASS, ROW_BADGE_CLASS, ROW_NOTE_CLASS } from './list-widths'
+import { BUTTON_LABEL_CLASS, NARROW_LINE_CLASS, ROW_BADGE_CLASS, ROW_NOTE_CLASS } from './list-widths'
+import { suggestedMatchDialog } from './potential-matches'
 import { WithCorrection } from '@/components/bookkeeping/WithCorrection'
 import { VoucherPeekLink } from '@/components/bookkeeping/VoucherPeekLink'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
@@ -375,6 +376,8 @@ function BankHistoryRow({
 }) {
   const t = useTranslations('tx_history')
   const tDetach = useTranslations('tx_detach')
+  // The repayment labels are the Obokförda button's own words.
+  const tCard = useTranslations('tx_inbox_card')
   const giroText = useGiroText()
   // Viewers must not see write affordances. CorrectionAffordance opens a
   // dialog that stages a storno + correction journal entry; the API path
@@ -401,6 +404,28 @@ function BankHistoryRow({
   const isIgnored = transaction.is_ignored === true && !isBooked
   const hasInvoiceMatch =
     !isLinkedToInvoice && !!transaction.potential_invoice && !isBooked && !isIgnored
+  // A transfer that repays a person's registered utlägg, or Skatteverket's
+  // ROT/RUT payout, is confirmed in its own dialog, as under Obokförda: that
+  // dialog books it and settles the utlägg or the begäran. The booking screen
+  // would book the same lines and leave them owed. An invoice wins, as on the
+  // Obokförda button; Alla offers it in the badge and the menu.
+  const isPrivate = transaction.is_business === false
+  const repaymentDialog = isBooked || isIgnored || isPrivate ? null : suggestedMatchDialog(transaction)
+  const rotRutRequests = transaction.potential_rot_rut_payout?.requests ?? []
+  const repaymentLabel =
+    repaymentDialog === 'expense_payout'
+      ? tCard('match_expense_payout_btn', { name: transaction.potential_expense_payout!.claimant_name })
+      : repaymentDialog === 'rot_rut' && rotRutRequests.length > 0
+        ? rotRutRequests.length === 1
+          ? tCard('match_rot_rut_payout_btn', { name: rotRutRequests[0].name })
+          : tCard('match_rot_rut_payout_set_btn', { count: rotRutRequests.length })
+        : null
+  // The short word, as under Obokförda: a ROT/RUT payout is matched, a utlägg
+  // repayment books a new verifikat.
+  const repaymentShortLabel = repaymentDialog === 'rot_rut' ? tCard('match') : t('review')
+  // The matcher pairs on the amount alone, so an unrelated transfer can carry
+  // the suggestion: the menu keeps the booking screen for it.
+  const showBookItem = !!repaymentLabel && canWrite
 
   // Underlag status: see computeJeUnderlagStatus. Unknown/not-yet-loaded JE
   // renders neither badge (no false "saknas" flash while the enrichment loads).
@@ -422,9 +447,8 @@ function BankHistoryRow({
   const showMatchVoucherItem = canWrite && !isBooked && !isIgnored && !!onOpenMatchVoucher
   const correctionEntryId = isBooked && canWrite ? primaryEntryId : null
   const showOverflowMenu =
-    hasInvoiceMatch || (canDelete && !!onDelete) || (isBooked && canWrite) || showAttachItem || showDetachItem || showMatchVoucherItem
+    hasInvoiceMatch || showBookItem || (canDelete && !!onDelete) || (isBooked && canWrite) || showAttachItem || showDetachItem || showMatchVoucherItem
 
-  const isPrivate = transaction.is_business === false
   const categoryLabel = bankRowCategoryLabel(transaction)
   const matchText = hasInvoiceMatch
     ? t('possible_match_invoice', { number: transaction.potential_invoice!.invoice_number ?? '' })
@@ -558,16 +582,30 @@ function BankHistoryRow({
             // One signal per row: the button already says the row is not
             // booked, so no "Ej bokförd" chip beside it. It opens the booking
             // screen where it is switched on, else the picker: nothing is
-            // booked on this click, so it is not called a bare "Bokför". In a
+            // booked on this click, so it is not called a bare "Bokför". A
+            // repayment opens its own confirm dialog (repaymentLabel). In a
             // narrow table the full label would push the columns sideways.
             <Button
               variant="outline"
-              onClick={() => (onOpenBookingScreen ?? onOpenCategoryDialog)(transaction)}
+              onClick={() => (repaymentLabel ? onOpenMatchDialog : (onOpenBookingScreen ?? onOpenCategoryDialog))(transaction)}
               disabled={!canWrite}
               title={lockedTitle}
             >
-              <span className="@lg:hidden">{t('review')}</span>
-              <span className="hidden @lg:inline">{t('review_and_book')}</span>
+              {repaymentLabel ? (
+                // The long label gives way to the short word until the list has room, as under Obokförda.
+                // data-ph-mask: the label names a person, so a session replay masks it.
+                <>
+                  <span className={BUTTON_LABEL_CLASS.long.short}>{repaymentShortLabel}</span>
+                  <span className={BUTTON_LABEL_CLASS.long.whole} data-ph-mask="">
+                    {repaymentLabel}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span className="@lg:hidden">{t('review')}</span>
+                  <span className="hidden @lg:inline">{t('review_and_book')}</span>
+                </>
+              )}
             </Button>
           )}
           {showOverflowMenu && (
@@ -593,6 +631,11 @@ function BankHistoryRow({
                         {t('possible_match_invoice', {
                           number: transaction.potential_invoice!.invoice_number ?? '',
                         })}
+                      </DropdownMenuItem>
+                    )}
+                    {showBookItem && (
+                      <DropdownMenuItem onSelect={() => (onOpenBookingScreen ?? onOpenCategoryDialog)(transaction)}>
+                        {t('review_and_book')}
                       </DropdownMenuItem>
                     )}
                     {showMatchVoucherItem && (
@@ -622,7 +665,7 @@ function BankHistoryRow({
                     )}
                     {canDelete && onDelete && (
                       <>
-                        {(hasInvoiceMatch || showAttachItem || showDetachItem || showMatchVoucherItem) && <DropdownMenuSeparator />}
+                        {(hasInvoiceMatch || showBookItem || showAttachItem || showDetachItem || showMatchVoucherItem) && <DropdownMenuSeparator />}
                         <DropdownMenuItem
                           onSelect={() => onDelete(transaction.id)}
                           className="text-destructive focus:text-destructive"

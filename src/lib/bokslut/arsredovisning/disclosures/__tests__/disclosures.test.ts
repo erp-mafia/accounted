@@ -279,6 +279,7 @@ describe('the K3 disclosure matrix', () => {
           ownShares: true,
           fixedAssetsInLedger: true,
           revaluationReserveChanged: true,
+          revaluedInYear: true,
           equityBelowHalfShareCapital: true,
           publicCompany: true,
           equityUnclassified: [

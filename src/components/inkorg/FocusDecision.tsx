@@ -50,6 +50,7 @@ import { planEditorLines, planVatCode } from './plan-vat-code'
 import { creditSetoffHref } from '@/lib/invoices/supplier-credit-setoff/href'
 import { AccrualPeriodLine } from './AccrualPeriodLine'
 import type { BookingPlan, OneClickAnswers, OneClickBooking } from './use-booking-plan'
+import { formatOrgNumberDisplay } from '@/lib/invariants/org-number'
 
 // The registration form, with its schemas, loads after the page: no one opens it before the card shows.
 const NewSupplierInvoiceDialog = dynamic(() => import('@/components/supplier-invoices/NewSupplierInvoiceDialog'), { ssr: false })
@@ -871,6 +872,16 @@ export function FocusDecision({
             state={supplierInvoicePaymentState(registeredFacts, { proof: registeredFacts.proof })}
             size="sm"
           />
+        )}
+        {/* Addressed to another company: who, before anything is booked from it (markBuyerElsewhere). */}
+        {decision.addressedElsewhere && (
+          <p className="text-[13px] text-attn" data-ph-mask="">
+            {t('ev_other_company', {
+              buyer: [decision.addressedElsewhere.name, decision.addressedElsewhere.orgNumber ? formatOrgNumberDisplay(decision.addressedElsewhere.orgNumber) : null]
+                .filter(Boolean)
+                .join(', ') || t('ev_other_company_unnamed'),
+            })}
+          </p>
         )}
         {evidence?.kind === 'bank_match' ? (
           <BankMatchEvidence evidence={evidence} item={item} />

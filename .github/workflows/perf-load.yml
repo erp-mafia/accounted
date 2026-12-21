@@ -1,0 +1,108 @@
+name: API load test
+
+# The hot API endpoints under load, the pull request against its base, and the
+# contract lock (scripts/perf/load/README.md, PERF.md): fails when the pull
+# request changes what any planned request answers, or makes an endpoint's
+# p99 or p95 worse than two runs of the base by more than their gap.
+#
+# Runs on pull requests labelled perf:load-test that change server code, and
+# by hand. Everything runs on the runner: a local Supabase stack, two production
+# builds (base and pull request), k6 at a fixed arrival rate. Nothing reaches
+# production and no secret is read. About 45 minutes.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+    paths:
+      - 'src/lib/**'
+      - 'src/app/api/**'
+      - 'src/extensions/**'
+      - 'src/proxy.ts'
+      - 'supabase/migrations/**'
+      - 'package-lock.json'
+      - 'next.config.ts'
+      - 'extensions.config.json'
+      - 'scripts/perf/load/**'
+      - 'scripts/perf/bench/**'
+      - '.github/workflows/perf-load.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  K6_VERSION: v2.4.0
+  K6_SHA256: 5a5ecf23529ccf93135bc7e5b0c1cd5126ecf5f2672e22eed1556a0ab74abb87
+  SUPABASE_CLI_VERSION: v2.115.0
+  SUPABASE_CLI_SHA256: ff099608ce758b625532ef03a61f4c9520b995e94ff6cd5480dc0428cad64cb3
+
+jobs:
+  load:
+    name: API load test
+    # Adding the label starts it, a push to a labelled pull request starts it
+    # again; any other label leaves it alone.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.action == 'labeled' && github.event.label.name == 'perf:load-test') ||
+      (github.event.action != 'labeled' && contains(github.event.pull_request.labels.*.name, 'perf:load-test'))
+    # Per job, so a run whose job is skipped does not cancel one that measures.
+    concurrency:
+      group: perf-load-${{ github.event.pull_request.number || github.ref }}
+      cancel-in-progress: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Base commit
+        id: base
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.sha || 'origin/main' }}
+        run: |
+          base=$(git merge-base "$BASE_REF" HEAD)
+          echo "sha=$base" >> "$GITHUB_OUTPUT"
+          git worktree add --detach ../base "$base"
+
+      # Production's extensions: the MCP endpoint is one.
+      - uses: ./.github/actions/setup-core
+        with:
+          zero-extensions: 'false'
+
+      - name: Base dependencies
+        working-directory: ../base
+        run: npm ci --prefer-offline --no-audit --fund=false
+
+      - name: k6 and the Supabase CLI
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -fsSL -o "$RUNNER_TEMP/k6.tgz" "https://github.com/grafana/k6/releases/download/${K6_VERSION}/k6-${K6_VERSION}-linux-amd64.tar.gz"
+          echo "${K6_SHA256}  $RUNNER_TEMP/k6.tgz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/k6.tgz" -C "$RUNNER_TEMP" && mv "$RUNNER_TEMP/k6-${K6_VERSION}-linux-amd64/k6" "$RUNNER_TEMP/bin/k6"
+          curl -fsSL -o "$RUNNER_TEMP/supabase.tgz" "https://github.com/supabase/cli/releases/download/${SUPABASE_CLI_VERSION}/supabase_linux_amd64.tar.gz"
+          echo "${SUPABASE_CLI_SHA256}  $RUNNER_TEMP/supabase.tgz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/supabase.tgz" -C "$RUNNER_TEMP/bin" supabase supabase-go
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: Load test and contract lock
+        env:
+          BASE_DIR: ../base
+        run: bash scripts/perf/load/ci.sh
+
+      - name: Keep the results
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: api-load-test
+          path: |
+            .local/load/results/
+            .local/load/noise.json
+            .local/load/build-*.log
+          retention-days: 14
+          if-no-files-found: ignore
+
+      - name: Stop the stack
+        if: always()
+        run: npm run local:down || true

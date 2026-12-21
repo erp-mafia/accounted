@@ -31,6 +31,7 @@ import { issueOreRoundingDelta } from '@/lib/bookkeeping/invoice-lines'
 import { dbError } from '@/lib/errors/db-error'
 import { ORE_ROUNDING_ACCOUNT, ORE_TOLERANCE, equalOre, multiplyDivideOre, roundOre } from '@/lib/money'
 import { chunk } from '@/lib/utils'
+import { mapWithConcurrency } from '@/lib/concurrency'
 
 /** Which ledger carries the document: 1510 or 244x. */
 export type LedgerSide = 'customer' | 'supplier'
@@ -181,8 +182,14 @@ export function statedSettlement(opts: { cleared: number; sekAtRate: number; dif
   return { bankSek, gainSek: roundOre(bankSek - cleared) }
 }
 
-/** How many invoice ids one invoice_issue_receivable_sek call carries; the batches are read one after another. */
+/** How many invoice ids one invoice_issue_receivable_sek call carries. */
 const ISSUE_RECEIVABLE_BATCH = 200
+/**
+ * How many of those calls are in flight at once. A company with a few thousand
+ * documents needs a dozen batches; read one after another they made the
+ * reconciliation overview and the agent briefing wait a round trip each.
+ */
+const ISSUE_RECEIVABLE_CONCURRENCY = 6
 
 /** One row of invoice_issue_receivable_sek: what the issue put on 151x and the invoice facts it is compared with. */
 interface IssueReceivableRow {
@@ -271,22 +278,26 @@ export async function fetchIssueBookedFacts(
   return out
 }
 
-/** The rows of public.invoice_issue_receivable_sek, read in batches. Throws on a read error. */
+/** The rows of public.invoice_issue_receivable_sek, read in batches side by side. Throws on a read error. */
 async function fetchIssueReceivables(
   supabase: Pick<SupabaseClient, 'rpc'>,
   companyId: string,
   invoiceIds: readonly string[],
 ): Promise<IssueReceivableRow[]> {
-  const rows: IssueReceivableRow[] = []
-  for (const batch of chunk([...new Set(invoiceIds)], ISSUE_RECEIVABLE_BATCH)) {
-    const { data, error } = await supabase.rpc('invoice_issue_receivable_sek', {
-      p_company_id: companyId,
-      p_invoice_ids: batch,
-    })
-    if (error) throw dbError(error, 'issue receivable')
-    if (Array.isArray(data)) rows.push(...(data as IssueReceivableRow[]))
-  }
-  return rows
+  const batches = await mapWithConcurrency(
+    chunk([...new Set(invoiceIds)], ISSUE_RECEIVABLE_BATCH),
+    ISSUE_RECEIVABLE_CONCURRENCY,
+    async (batch) => {
+      const { data, error } = await supabase.rpc('invoice_issue_receivable_sek', {
+        p_company_id: companyId,
+        p_invoice_ids: batch,
+      })
+      if (error) throw dbError(error, 'issue receivable')
+      return Array.isArray(data) ? (data as IssueReceivableRow[]) : []
+    },
+  )
+  // In batch order, as the sequential read returned them.
+  return batches.flat()
 }
 
 /** fetchIssueBookedFacts, the öre alone. */

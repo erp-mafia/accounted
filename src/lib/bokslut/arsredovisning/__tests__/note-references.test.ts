@@ -137,6 +137,7 @@ describe('statementNoteReferences', () => {
       'Finansiella anläggningstillgångar',
       'Aktiekapital',
       'Uppskrivningsfond',
+      'Periodiseringsfonder',
       'Långfristiga skulder',
     ])
     const input = makeCompleteFixedAssetNoteInput()

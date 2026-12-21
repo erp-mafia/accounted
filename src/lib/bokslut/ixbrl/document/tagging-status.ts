@@ -10,7 +10,9 @@
  * heading is an h element and every row and column label a th:
  *   - text inside a fact (ix:nonNumeric, ix:nonFraction, ix:continuation,
  *     ix:footnote) is tagged;
- *   - headings and table headers (h1 to h6, th, caption) are labels;
+ *   - headings and table headers (h1 to h6, th, caption) are labels, except
+ *     a row header of the class `untagged`: what the row is about is data the
+ *     taxonomy has a concept for, given in words only (note-figures.ts);
  *   - an untagged figure, a digit outside a fact and a label, is information;
  *   - so is untagged text in a paragraph, list item or table cell that holds
  *     no fact: the words around a fact are its own wording.
@@ -21,7 +23,7 @@
  * headers, the title page, the signatures and fixed sentences untagged; the
  * caller leaves out the title page and the signatures.
  */
-import { isElement, parse, type Element as MarkupElement, type Node as MarkupNode } from './print-model'
+import { hasClass, isElement, parse, type Element as MarkupElement, type Node as MarkupNode } from './print-model'
 
 const FACT_TAGS = new Set(['ix:nonNumeric', 'ix:nonFraction', 'ix:continuation', 'ix:footnote'])
 const LABEL_TAGS = new Set(['h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'th', 'caption'])
@@ -39,6 +41,7 @@ function untagged(node: MarkupNode, content: MarkupElement | null): boolean {
     if (/\p{N}/u.test(words)) return true
     return /\p{L}/u.test(words) && !(content && holdsFact(content))
   }
+  if (node.tag === 'th' && hasClass(node, 'untagged')) return true
   if (FACT_TAGS.has(node.tag) || LABEL_TAGS.has(node.tag)) return false
   const next = CONTENT_TAGS.has(node.tag) ? node : content
   return node.children.some((child) => untagged(child, next))

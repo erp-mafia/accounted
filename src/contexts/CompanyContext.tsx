@@ -6,8 +6,6 @@ import { CAPABILITY, type CapabilityKey } from '@/lib/entitlements/keys'
 import type { EntitlementState } from '@/lib/entitlements/has-capability'
 import type { OfferedCompany } from '@/lib/company-lookup/engagements'
 import { inboxHref } from '@/lib/inkorg/flag'
-import { KALLOR_HREF } from '@/lib/navigation/came-from'
-import { WAYS_IN_HREF } from '@/lib/navigation/settings-sections'
 
 /** The user's byrå team membership (teams.kind = 'byra'), when any (WL-08). */
 export interface ByraTeamRef {
@@ -175,12 +173,13 @@ export function useInboxHref(): string {
 }
 
 /**
- * Where the active company's Källor is: under Att göra beside the Inkorg it
- * fills where the decision inbox is on, else under Inställningar. One page
- * either way, so Kopplingar and the settings menu never open a second copy.
+ * Whether the active company has the decision inbox (the Inkorg under Att
+ * göra), as the layout read it for the menu. There Källor holds every
+ * source, so Kopplingar names the payment providers and shops only as its
+ * Källor row. Off outside a CompanyProvider and while the layout did not say.
  */
-export function useKallorHref(): string {
-  return useContext(CompanyContext)?.decisionInbox === true ? KALLOR_HREF : WAYS_IN_HREF
+export function useDecisionInboxEnabled(): boolean {
+  return useContext(CompanyContext)?.decisionInbox === true
 }
 
 export function CompanyProvider({

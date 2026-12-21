@@ -39,37 +39,46 @@ export function scopeCashFlowEntries(
 /**
  * Net debit per account and voucher. A storno is grouped with the entry it
  * reverses, so a reversed borrowing is neither a borrowing nor an
- * amortisation.
+ * amortisation. In the order of the verifikat's dates, a group on the day of
+ * the entry that was reversed. With `isBank`, the payments out of the bank come
+ * first on a day: voucher numbers of different series tell no order.
  */
 export async function fetchVoucherMovements(
   supabase: SupabaseClient,
   companyId: string,
   fiscalPeriodId: string,
   scope: CashFlowEntryScope,
+  isBank: (account: string) => boolean = () => false,
 ): Promise<VoucherMovements[]> {
   type Line = {
     account_number: string
     debit_amount: number
     credit_amount: number
-    entry?: { id: string; reverses_id: string | null }
+    entry?: { id: string; reverses_id: string | null; entry_date: string }
   }
   const lines = await fetchEntryLines<Line>({
     supabase,
-    entryColumns: 'id, reverses_id',
+    entryColumns: 'id, reverses_id, entry_date',
     lineColumns: 'account_number, debit_amount, credit_amount',
     attachEntriesAs: 'entry',
     filterEntries: (query) => scopeCashFlowEntries(query, companyId, fiscalPeriodId, scope),
   })
   const groups = new Map<string, Map<string, number>>()
+  const bookedOn = new Map<string, string>()
   for (const line of lines) {
     const key = line.entry?.reverses_id ?? line.entry?.id ?? ''
     const group = groups.get(key) ?? new Map<string, number>()
+    if (!bookedOn.has(key) || line.entry?.id === key) bookedOn.set(key, line.entry?.entry_date ?? '')
     const net = (group.get(line.account_number) ?? 0)
       + (Number(line.debit_amount) || 0) - (Number(line.credit_amount) || 0)
     group.set(line.account_number, net)
     groups.set(key, group)
   }
-  return [...groups.values()]
+  const paysOut = (group: VoucherMovements) => [...group].some(([account, netDebit]) => netDebit < 0 && isBank(account))
+  return [...groups]
+    .sort(([a, one], [b, other]) =>
+      (bookedOn.get(a) ?? '').localeCompare(bookedOn.get(b) ?? '') || Number(paysOut(other)) - Number(paysOut(one)))
+    .map(([, group]) => group)
 }
 
 /** A line of a verifikat as the trial balance sums it. */

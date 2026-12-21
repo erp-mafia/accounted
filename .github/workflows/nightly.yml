@@ -1,15 +1,15 @@
 name: Nightly
 
-# The two long runs that gate nothing: the simulated company and the report
-# benchmark. Both run on a schedule and by hand (Run workflow); the
-# simulated company also runs on a pull request that changes the company
-# itself. Scheduled runs use the workflow on main.
+# The long runs that gate nothing: the simulated company, its K3 case and the
+# report benchmark. All run on a schedule and by hand (Run workflow); the
+# simulated companies also run on a pull request that changes the companies
+# themselves. Scheduled runs use the workflow on main.
 #
 # No job here reads a secret. Runners: see the header of ci.yml (CI_RUNNER).
 
 on:
   schedule:
-    # The report benchmark at 02:00 UTC, the simulated company at 03:00 UTC.
+    # The report benchmark at 02:00 UTC, the simulated companies at 03:00 UTC.
     - cron: '0 2 * * *'
     - cron: '0 3 * * *'
   workflow_dispatch:
@@ -75,6 +75,62 @@ jobs:
         with:
           name: sim-company
           path: .local/sim/
+          include-hidden-files: true
+          retention-days: 14
+          if-no-files-found: ignore
+      - name: Stop PostgREST
+        # Started by hand in tool-pg-stack, so nothing removes it for us. Left
+        # running it keeps the name and port 3000, and the next job that
+        # starts PostgREST on this runner fails.
+        if: ${{ always() }}
+        run: docker rm -f postgrest >/dev/null 2>&1 || true
+      - name: Stop Postgres
+        # Started by hand (start-postgres), so nothing else removes it. When an
+        # earlier step failed, its log goes to the job log first.
+        if: ${{ always() }}
+        env:
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          if [ "$JOB_STATUS" != "success" ]; then docker logs --tail 200 ci-postgres 2>&1 || true; fi
+          docker rm -f -v ci-postgres >/dev/null 2>&1 || true
+
+  # The K3 case (tests/sim/k3): a company moved from K2 to K3, its two K3
+  # årsredovisningar locked, signed and written as files, then judged against
+  # the case's own answer key. A job of its own: both cases want the database
+  # to themselves, and neither waits for the other.
+  sim-company-k3:
+    name: Simulated K3 company
+    if: >-
+      github.event_name == 'pull_request'
+      || (github.event_name == 'schedule' && github.event.schedule == '0 3 * * *')
+      || (github.event_name == 'workflow_dispatch' && inputs.job != 'perf-reports')
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 30
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
+      TOOL_PG_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
+      TOOL_PG_REST_URL: http://127.0.0.1:3000
+      PGPASSWORD: postgres
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Postgres downloads and starts while the toolchain installs.
+      - uses: ./.github/actions/start-postgres
+      - uses: ./.github/actions/setup-core
+        with:
+          zero-extensions: 'false'
+      - uses: ./.github/actions/tool-pg-stack
+      - name: Build the company
+        run: npm run sim:build -- --k3
+      - name: Judge the files against the answer key
+        run: npm run test:sim:k3
+      - name: Keep the company
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: sim-company-k3
+          path: .local/sim-k3/
           include-hidden-files: true
           retention-days: 14
           if-no-files-found: ignore

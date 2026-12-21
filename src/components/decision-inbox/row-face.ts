@@ -30,6 +30,8 @@ export type RowAsk =
   | { kind: 'text'; text: string }
   /** The Inkorg's question for a document (inkorg.q_*), with the day a bank row looks to have paid it. */
   | { kind: 'document'; question: DecisionQuestion; paidOn: string | null }
+  /** A purchase addressed to another company (FocusDecision.addressedElsewhere): said before its own question. */
+  | { kind: 'other_company' }
   /** Koppla to the match the product has for a bank row; null names no verifikat of its own. */
   | { kind: 'match'; suggestion: ToBookSuggestion | null }
   /** A supplier invoice whose payment a posted verifikat books: Koppla to it. */
@@ -179,6 +181,7 @@ export function rowFace(row: NextStepRow, sources: RowFaceSources): RowFace {
       // An unpaid invoice under Betala says when it falls due, as the supplier invoices beside it do.
       if (row.place === 'betala' && row.date) return { ...face, ask: { kind: 'pay', dueDate: row.date, overdue: row.overdue } }
       const decision = focusDecision(found, { bankMatch: found.bank_match ?? null, today: sources.today })
+      if (decision.addressedElsewhere) return { ...face, ask: { kind: 'other_company' } }
       const paidOn = decision.evidence?.kind === 'bank_match' ? decision.evidence.date : null
       return { ...face, ask: { kind: 'document', question: decision.question, paidOn } }
     }

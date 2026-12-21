@@ -25,12 +25,14 @@ import {
 import { DISCLOSURE_REQUIREMENTS } from './disclosures'
 import { USER_CLASSIFIABLE_KINDS } from './equity-kinds'
 import {
+  FIXED_ASSET_REVALUATION_ROWS,
   FIXED_ASSET_STATED_ROWS,
   isK2KoncessionerSplitRow,
   K2_KONCESSIONER_SPLIT_POST,
   K2_KONCESSIONER_SPLIT_ROWS,
   K3_FIXED_ASSET_NOTE_POSTS,
   statedRowIssue,
+  statedRowPostIssue,
   type FixedAssetStatedRow,
 } from './k2-fixed-asset-note'
 import { STATED_EQUITY_KINDS, STATED_EQUITY_POSTS, statedEquityAmountIssue } from './balance-file-equity'
@@ -225,7 +227,7 @@ export const narrativeShape = {
       z.enum(K3_FIXED_ASSET_NOTE_POSTS),
       z
         .partialRecord(
-          z.enum([...FIXED_ASSET_STATED_ROWS, ...K2_KONCESSIONER_SPLIT_ROWS]),
+          z.enum([...FIXED_ASSET_STATED_ROWS, ...FIXED_ASSET_REVALUATION_ROWS, ...K2_KONCESSIONER_SPLIT_ROWS]),
           z.number().min(-1_000_000_000_000).max(1_000_000_000_000).nullable(),
         )
         .nullable(),
@@ -233,7 +235,7 @@ export const narrativeShape = {
     .nullable()
     .optional()
     .describe(
-      'Anläggningstillgångar note (K2 and K3): the rows neither the anläggningsregister nor the ledger can tell apart, per balance sheet post (for example MaskinerAndraTekniskaAnlaggningar; BalanseradeUtgifterUtvecklingsarbetenLiknandeArbeten only for a K3 year) and row, whole SEK, positive as the taxonomy names the row: cost.omrakningsdifferenser (raises anskaffningsvärden), depreciation.omrakningsdifferenser (lowers accumulated avskrivningar), and for nedskrivningar booked on the post\'s write-down accounts outside the register: impairment.fusion (taken over, never negative), impairment.forsaljningar (left with an asset sold or scrapped, never negative), impairment.omklassificeringar and impairment.omrakningsdifferenser (lower accumulated nedskrivningar). K3 only, on BalanseradeUtgifterUtvecklingsarbetenLiknandeArbeten: k2.cost.omrakningsdifferenser and k2.depreciation.omrakningsdifferenser, the part of the omräkningsdifferenser stated on KoncessionerPatentLicenserVarumarkenLiknandeRattigheter in all K2 years together that is on accounts 1010-1019, positive as on those rows (it can exceed their total or have the other sign); each row on its own replaces the register\'s placement of its amounts for every K2 year and holds for the later years until one states it again, 0 included; needed only when the register cannot tell. Everything else in the note comes from the register, where each asset says how it was acquired (acquisition_type). Merged per row: a row sent replaces that row, null removes a row, a post or everything.',
+      'Anläggningstillgångar note (K2 and K3): the rows neither the anläggningsregister nor the ledger can tell apart, per balance sheet post (for example MaskinerAndraTekniskaAnlaggningar; BalanseradeUtgifterUtvecklingsarbetenLiknandeArbeten only for a K3 year) and row, whole SEK, positive as the taxonomy names the row: cost.omrakningsdifferenser (raises anskaffningsvärden), depreciation.omrakningsdifferenser (lowers accumulated avskrivningar), and for nedskrivningar booked on the post\'s write-down accounts outside the register: impairment.fusion (taken over, never negative), impairment.forsaljningar (left with an asset sold or scrapped, never negative), impairment.omklassificeringar and impairment.omrakningsdifferenser (lower accumulated nedskrivningar). K3 only, on BalanseradeUtgifterUtvecklingsarbetenLiknandeArbeten: k2.cost.omrakningsdifferenser and k2.depreciation.omrakningsdifferenser, the part of the omräkningsdifferenser stated on KoncessionerPatentLicenserVarumarkenLiknandeRattigheter in all K2 years together that is on accounts 1010-1019, positive as on those rows (it can exceed their total or have the other sign); each row on its own replaces the register\'s placement of its amounts for every K2 year and holds for the later years until one states it again, 0 included; needed only when the register cannot tell. K3 only, the uppskrivningar of a post (not Goodwill), booked on the post\'s own accounts and never on its write-down accounts: revaluation.arets (the year\'s uppskrivningar), revaluation.avskrivningar and revaluation.nedskrivningar (the year\'s on the uppskrivet belopp, lower it), revaluation.forsaljningar (left with an asset sold or scrapped, lowers it), revaluation.fusion, revaluation.omklassificeringar and revaluation.omrakningsdifferenser (raise it), and revaluation.ingaende (uppskrivningar at the start of the year that no earlier year states here); they carry into the later years\' opening balances. Everything else in the note comes from the register, where each asset says how it was acquired (acquisition_type). Merged per row: a row sent replaces that row, null removes a row, a post or everything.',
     ),
   // K3: the comparison year's movements in equity that an SIE balance file
   // cannot show (balance-file-equity.ts), per equity post. Merged per row
@@ -303,7 +305,7 @@ export function narrativeRule(value: NarrativeRuleInput, ctx: z.RefinementCtx): 
               ? 'Raden anger den del av omräkningsdifferenserna från K2-år på koncessioner som ligger på konto 1010-1019 och anges bara på posten Balanserade utgifter för utvecklingsarbeten och liknande arbeten.'
               : // Signed and in whole kronor, as the omräkningsdifferenser it splits.
                 statedRowIssue('cost.omrakningsdifferenser', amount)
-            : statedRowIssue(row as FixedAssetStatedRow, amount)
+            : (statedRowPostIssue(post, row) ?? statedRowIssue(row as FixedAssetStatedRow, amount))
       if (issue) ctx.addIssue({ code: 'custom', path: ['fixed_asset_note_rows', post, row], message: issue })
     }
   }

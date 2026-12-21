@@ -1097,6 +1097,25 @@ export const K3_MINDRE_REQUIREMENTS: readonly DisclosureRequirement[] = [
     missingMessage: 'Ange om väsentliga händelser har inträffat efter räkenskapsårets slut (ÅRL 5 kap. 22 §).',
   },
   {
+    // The tables of the note on anläggningstillgångar give the amounts; what
+    // the uppskrivning was used for is in no row, and an uppskrivning used
+    // for a fondemission never touches the uppskrivningsfond (ÅRL 4 kap. 6 §).
+    id: 'not.uppskrivningar',
+    code: 'AR-K3-NOTE-REVALUATION',
+    title: 'Uppskrivningar',
+    sources: ['ÅRL 5 kap. 8 §', 'ÅRL 4 kap. 6 §'],
+    frameworks: K3,
+    sizes: ALL_SIZES,
+    placement: 'note',
+    producer: 'typed',
+    textLabel:
+      'Ange vad årets uppskrivningsbelopp har använts till (avsättning till uppskrivningsfonden eller ökning av aktiekapitalet) och hur mycket av det som är oavskrivet vid årets slut.',
+    applicability: (ctx) => (ctx.facts.revaluedInYear ? 'applies' : 'not_applicable'),
+    render: (_ctx, answer) => text(answer),
+    missingMessage:
+      'En anläggningstillgång har skrivits upp under året: ange vad uppskrivningsbeloppet har använts till och hur mycket av det som är oavskrivet (ÅRL 5 kap. 8 §).',
+  },
+  {
     id: 'not.uppskrivningsfond',
     code: 'AR-K3-NOTE-REVALUATION-RESERVE',
     title: 'Uppskrivningsfond',
