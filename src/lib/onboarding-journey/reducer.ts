@@ -151,7 +151,10 @@ export interface JourneyState extends JourneySnapshot {
   /** Name-search hits awaiting a pick on the orgnr step; empty otherwise.
    *  Not snapshotted: leaving the step drops them, Back re-asks. */
   searchHits: CompanySearchHit[]
-  /** BankID CompanyRoles prefill present (name/entity trusted without lookup). */
+  /**
+   * BankID CompanyRoles prefill present (name/entity trusted without lookup).
+   * It is about the role's number: another number ends it (withOrgNumber).
+   */
   viaPrefill: boolean
   mode: 'first' | 'add'
   submitting: boolean
@@ -348,7 +351,8 @@ function withOrgNumber(state: JourneyState, orgNumber: string): JourneyState {
     if (key === 'address_line1' || key === 'postal_code' || key === 'city') addressAsked = false
     delete settings[key]
   }
-  return stay(state, { settings, fSkattFromRegister, addressAsked, registerSaid: null })
+  // A BankID role is one of those registers: its name is trusted for its own number only.
+  return stay(state, { settings, fSkattFromRegister, addressAsked, registerSaid: null, viaPrefill: false })
 }
 
 /** `facts` said by a register about the current number, added to what it said before. */
@@ -767,8 +771,8 @@ export function journeyReducer(state: JourneyState, action: JourneyAction): Jour
     case 'PLANNED_EDIT': {
       // Back to the orgnr question; the fresh submit re-runs the single lookup.
       // The abandoned number's name and form go with it (a picked SCB row or
-      // a ceased lookup put them there); BankID's CompanyRoles prefill stays,
-      // it was never about this number.
+      // a ceased lookup put them there); BankID's CompanyRoles prefill stays
+      // for its own number, and another number ends it (withOrgNumber).
       return go(state, 'orgnr', {
         settings: {
           ...state.settings,

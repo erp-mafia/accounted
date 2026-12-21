@@ -393,6 +393,25 @@ describe('what a register said about one number, when another is given', () => {
     expect(facts(tab)).toEqual({ step: 'address', ...nothingOfTheFirst, name: 'Andra Bolaget AB', form: 'aktiebolag' })
   })
 
+  const afterBankId: JourneyInit = { initialOrgNumber: AB, initialEntityType: 'aktiebolag', initialLegalName: 'Första Bolaget' }
+  const pickSoleTrader: JourneyAction[] = [
+    {
+      type: 'SUGGESTION_PICKED',
+      suggestion: { orgNumber: OTHER_NUMBER, name: 'Gamla Firman', legalEntityType: 'Enskild näringsidkare', city: null, active: true },
+    },
+    { type: 'LOOKUP_RESULT', outcome: { status: 'not_found' } },
+    { type: 'NOTFOUND_CONTINUE' },
+  ]
+  it.each([
+    ['picked from the suggestions', {}, pickSoleTrader],
+    ['picked from the suggestions after a BankID aktiebolag', afterBankId, pickSoleTrader],
+    ['typed, with SCB answering', {}, [submit(OTHER_NUMBER), fromScb('Gamla Firman')]],
+    ['typed, with SCB answering, after a BankID aktiebolag', afterBankId, [submit(OTHER_NUMBER), fromScb('Gamla Firman')]],
+  ] as [string, JourneyInit, JourneyAction[]][])("asks a sole trader %s to confirm SCB's name", (_, init, actions) => {
+    const tab = openTab(init).do(submit(AB), foundAb).back().do(...actions)
+    expect([tab.step, tab.name, tab.nameConfirmed]).toEqual(['name', 'Gamla Firman', false])
+  })
+
   it('still answers for the first number when it is sent again', () => {
     const tab = openTab().do(submit(AB), foundAb).back().do(submit(AB), noAnswer)
     expect(facts(tab)).toEqual({
