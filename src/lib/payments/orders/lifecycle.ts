@@ -163,6 +163,8 @@ const RESOLVE_CODES: Record<string, string> = {
   not_resolvable: 'PAYMENT_ORDER_NOT_RESOLVABLE',
   payment_not_found: 'PAYMENT_ORDER_PAYMENT_NOT_FOUND',
   payment_mismatch: 'PAYMENT_ORDER_PAYMENT_MISMATCH',
+  // A signing of the order began after resolvePaymentOrder counted its days.
+  signing_recent: 'PAYMENT_RELEASE_NEEDS_BANK_CHECK',
 }
 
 function providerFailure(error: unknown): { code: string; details: { provider_code: string } } {

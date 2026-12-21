@@ -1128,9 +1128,26 @@ describe('resolve_payment_order', () => {
     expect(events).toEqual([{ actor_user_id: ctx.userId, detail: { resolution: 'not_at_bank', by: 'person', bank_answer: 'outcome_unknown' } }])
   })
 
+  /** The signing of the order made, and its BankID started, so long ago (created_at is immutable: written past the trigger). */
+  async function signingDaysAgo(batchId: string, days: number) {
+    const client = await getPool().connect()
+    try {
+      await client.query('BEGIN')
+      await client.query(`SET LOCAL session_replication_role = replica`)
+      await client.query(
+        `UPDATE public.payment_order_batches SET created_at = now() - make_interval(days => $2), signing_started_at = now() - make_interval(days => $2) WHERE id = $1`,
+        [batchId, days],
+      )
+      await client.query('COMMIT')
+    } finally {
+      client.release()
+    }
+  }
+
   it('cancels a stranded payment only when the bank does not know it or cannot be asked', async () => {
     const ctx = await claimedOrder('op-pay-s1')
     await setStatus(ctx.orderId, 'accepted')
+    await signingDaysAgo(ctx.batchId, 20)
     expect(await resolve(ctx, 'not_at_bank')).toMatchObject({ ok: false, code: 'not_resolvable' })
     expect(await resolve(ctx, 'not_at_bank', { bankAnswer: 'still_there' })).toMatchObject({ ok: false, code: 'not_resolvable' })
     expect(await resolve(ctx, 'not_at_bank', { bankAnswer: 'no_provider' })).toEqual({ ok: true, status: 'cancelled' })
@@ -1141,6 +1158,11 @@ describe('resolve_payment_order', () => {
   it('cancels a payment left awaiting its signature on the same terms, and records who and what the bank said', async () => {
     const ctx = await claimedOrder('op-pay-w1')
     await setStatus(ctx.orderId, 'awaiting_signature')
+    // A signing made or a BankID started within two weeks may still sign it, whatever the caller counted.
+    expect(await resolve(ctx, 'not_at_bank', { bankAnswer: 'not_found' })).toMatchObject({ ok: false, code: 'signing_recent' })
+    await signingDaysAgo(ctx.batchId, 13)
+    expect(await resolve(ctx, 'not_at_bank', { bankAnswer: 'not_found' })).toMatchObject({ ok: false, code: 'signing_recent' })
+    await signingDaysAgo(ctx.batchId, 15)
     expect(await resolve(ctx, 'not_at_bank')).toMatchObject({ ok: false, code: 'not_resolvable' })
     expect(await resolve(ctx, 'not_at_bank', { bankAnswer: 'still_there' })).toMatchObject({ ok: false, code: 'not_resolvable' })
     expect(await resolve(ctx, 'not_at_bank', { bankAnswer: 'not_found' })).toEqual({ ok: true, status: 'cancelled' })

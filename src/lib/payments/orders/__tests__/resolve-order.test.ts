@@ -150,6 +150,14 @@ describe('a person saying that a payment the bank was given is not at the bank',
     })
   })
 
+  it('keeps it when a signing of it began after the days were counted', async () => {
+    bankDoesNotFindIt()
+    db.setTable('payment_orders', { data: [accepted(60)] })
+    rpc.mockResolvedValue({ data: { ok: false, code: 'signing_recent' }, error: null })
+
+    expect(await resolvePaymentOrder(ctx, { orderId: 'o1', resolution: 'not_at_bank', checkedOnlineBank: true })).toMatchObject({ ok: false, code: 'PAYMENT_RELEASE_NEEDS_BANK_CHECK' })
+  })
+
   it.each(['executed', 'cancelled'] as const)('names no day for one that is %s: it is never let go this way', async (status) => {
     bankDoesNotFindIt()
     db.setTable('payment_orders', { data: [waitingOrder('o1', 1, { status })] })

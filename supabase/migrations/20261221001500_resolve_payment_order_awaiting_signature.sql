@@ -12,8 +12,15 @@
 -- BankID start) is checked by its only caller, resolvePaymentOrder
 -- (src/lib/payments/orders/lifecycle.ts), as before.
 --
+-- A signing the order is in may begin between that check and this call: it
+-- moves the order to awaiting_signature, which the function used to refuse.
+-- So the function now reads the order's signing itself and refuses
+-- (signing_recent) when it was made or its BankID started within two weeks.
+-- That holds for every status the branch takes, so it refuses more than
+-- before, never less.
+--
 -- Copied from the newest definition (20261010090000_payment_orders.sql, the
--- same body production runs); only the status list of the not_at_bank branch
+-- same body production runs); only the not_at_bank branch with a payment id
 -- changes. Same signature, SECURITY DEFINER, search_path and grants.
 
 CREATE OR REPLACE FUNCTION public.resolve_payment_order(
@@ -36,6 +43,7 @@ DECLARE
   v_order       public.payment_orders%ROWTYPE;
   v_payment     public.supplier_invoice_payments%ROWTYPE;
   v_answer      text;
+  v_signing_at  timestamptz;
 BEGIN
   IF v_jwt_role IN ('anon', 'authenticated') THEN
     RAISE EXCEPTION 'unauthorized: payment orders are resolved through the server only' USING ERRCODE = '42501';
@@ -79,6 +87,18 @@ BEGIN
     ELSIF v_order.provider_payment_id IS NOT NULL
           AND v_order.status IN ('submitted', 'awaiting_signature', 'awaiting_second_signer', 'accepted')
           AND p_bank_answer IN ('not_found', 'no_provider') THEN
+      -- Its signing as it stands now, not as the caller read it: a signing
+      -- made or a BankID started within two weeks (UNANSWERED_READ_STOP_DAYS,
+      -- which the caller counts by the day and so never less) may still sign
+      -- the payment. The caller's own count stands; this only refuses a
+      -- signing that began after it read.
+      SELECT greatest(b.created_at, coalesce(b.signing_started_at, b.created_at)) INTO v_signing_at
+        FROM public.payment_order_batches b
+       WHERE b.id = v_order.batch_id AND b.company_id = p_company_id;
+      IF v_signing_at > now() - interval '14 days' THEN
+        RETURN jsonb_build_object('ok', false, 'code', 'signing_recent',
+                                  'details', jsonb_build_object('status', v_order.status, 'signing_at', v_signing_at));
+      END IF;
       v_answer := p_bank_answer;
       UPDATE public.payment_orders
          SET status = 'cancelled', cancelled_at = now(), cancelled_by = v_actor
