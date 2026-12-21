@@ -5,6 +5,21 @@
  */
 export const SALARY_IN_BANK_PAYMENT_HINT = 'salary_run_in_bank_payment'
 
+/**
+ * The states in which a salary payment is with the bank or has left it:
+ * approved, at the bank or executed. The database's own list is the one in
+ * salary_run_recall_guard_bank_payments (20261027100000), which refuses the
+ * step back to review or draft on the same states.
+ */
+export const SALARY_BANK_PAYMENT_LIVE_STATUSES = [
+  'approved',
+  'submitted',
+  'awaiting_signature',
+  'awaiting_second_signer',
+  'accepted',
+  'executed',
+] as const
+
 /** Whether a database error is that refusal. */
 export function isSalaryInBankPaymentError(error: unknown): boolean {
   return (error as { hint?: string | null } | null)?.hint === SALARY_IN_BANK_PAYMENT_HINT

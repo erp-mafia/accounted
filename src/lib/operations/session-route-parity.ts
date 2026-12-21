@@ -1000,6 +1000,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'POST /api/salary/runs/:id/approve': covered([`POST ${V}/salary-runs/:id/approve`, 'gnubok_approve_salary_run']),
   'POST /api/salary/runs/:id/unapprove': covered([`POST ${V}/salary-runs/:id/unapprove`, 'gnubok_unapprove_salary_run']),
   'POST /api/salary/runs/:id/paid': covered([`POST ${V}/salary-runs/:id/mark-paid`, 'gnubok_mark_salary_run_paid']),
+  'POST /api/salary/runs/:id/unmark-paid': gap('P2', 'take back Markera som betald (paid -> approved) while nothing of the run is booked or with the bank; the run menu only so far'),
   'POST /api/salary/runs/:id/book': covered([`POST ${V}/salary-runs/:id/book`, 'gnubok_book_salary_run']),
   'POST /api/salary/runs/:id/correct': covered([`POST ${V}/salary-runs/:id/correct`, 'gnubok_correct_salary_run']),
   'POST /api/salary/runs/:id/payment/pain001': covered(
@@ -1467,5 +1468,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
  * gap like setting the mark.
  * 182 -> 183: Avvisa förslaget for a supplier invoice suggested for a bank row,
  * a person's answer in the match dialog.
+ * 183 -> 184: Ångra betald on a salary run nothing has booked (paid back to
+ * approved), the run menu first; an agent's door needs a pending type of its own.
  */
-export const GAP_CEILING = 183
+export const GAP_CEILING = 184

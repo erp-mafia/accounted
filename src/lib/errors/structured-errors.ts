@@ -10776,9 +10776,9 @@ const SALARY: Record<string, StructuredErrorEntry> = {
   SALARY_RUN_UNAPPROVE_NOT_APPROVED: {
     httpStatus: 400,
     message_sv:
-      'Bara en godkänd lönekörning kan låsas upp. En betald eller bokförd körning korrigeras via korrigeringsflödet.',
+      'Bara en godkänd lönekörning kan låsas upp. En betald körning som inte är bokförd backas först med Ångra betald, en bokförd korrigeras via korrigeringsflödet.',
     message_en:
-      'Only an approved salary run can be unlocked. A paid or booked run is corrected through the correction flow.',
+      'Only an approved salary run can be unlocked. A paid run that is not booked is first taken back with Undo paid, a booked one is corrected through the correction flow.',
   },
   SALARY_RUN_UNAPPROVE_AGI_FILED: {
     httpStatus: 409,
@@ -10791,6 +10791,34 @@ const SALARY: Record<string, StructuredErrorEntry> = {
     httpStatus: 500,
     message_sv: 'Kunde inte återkalla godkännandet.',
     message_en: 'Could not recall the approval.',
+  },
+  // lib/salary/run-status-recall.ts unmarkSalaryRunPaid: Ångra betald on the
+  // run page, paid -> approved while nothing of the run is booked or with the bank.
+  SALARY_RUN_UNMARK_PAID_NOT_PAID: {
+    httpStatus: 400,
+    message_sv: 'Bara en lönekörning som är markerad som betald kan backas till godkänd.',
+    message_en: 'Only a salary run marked paid can be taken back to approved.',
+  },
+  SALARY_RUN_UNMARK_PAID_BOOKED: {
+    httpStatus: 409,
+    message_sv:
+      'Lönekörningen har verifikat i bokföringen eller bokförs just nu, så den kan inte backas till godkänd. Bokför den och korrigera den sedan med Korrigera lönekörning.',
+    message_en:
+      'The salary run has vouchers in the ledger or is being booked right now, so it cannot be taken back to approved. Book it, then correct it with Correct salary run.',
+  },
+  SALARY_RUN_UNMARK_PAID_AGI_FILED: {
+    httpStatus: 409,
+    message_sv:
+      'Arbetsgivardeklarationen för perioden har redan lämnats till Skatteverket, så körningen kan inte backas till godkänd. Bokför den och korrigera den sedan med Korrigera lönekörning.',
+    message_en:
+      'The employer declaration for the period has already been filed with Skatteverket, so the run cannot be taken back to approved. Book it, then correct it with Correct salary run.',
+  },
+  SALARY_RUN_UNMARK_PAID_BANK_PAYMENT: {
+    httpStatus: 409,
+    message_sv:
+      'Lönen betalas eller har betalats via banken, så körningen kan inte backas till godkänd. Se betalningarna under Betalningar.',
+    message_en:
+      'The salaries are being paid, or were paid, through the bank, so the run cannot be taken back to approved. See the payments under Payments.',
   },
   SALARY_RUN_STATUS_CHANGED: {
     httpStatus: 409,
