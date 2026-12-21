@@ -280,7 +280,7 @@ export function ManualAccrualDialog({
           {showMaterialityHint && (
             <p>
               {t(accrualHintKey(company?.entity_type ?? null), {
-                amount: new Intl.NumberFormat(locale === 'en' ? 'en-US' : 'sv-SE').format(thresholdSek ?? 0),
+                amount: formatCurrency(thresholdSek ?? 0),
               })}
             </p>
           )}

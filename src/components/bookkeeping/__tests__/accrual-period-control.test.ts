@@ -120,7 +120,7 @@ describe('AccrualPeriodControl, Använd på alla rader', () => {
 
 describe('AccrualPeriodControl, the hint that an amount below the limit need not be deferred', () => {
   // No company in context and no fiscal year: K2's lower 5 000 kr.
-  const hint = /Belopp under 5\s000 kr behöver normalt inte periodiseras \(K2\)/
+  const hint = /Belopp under 5\s000\skr behöver normalt inte periodiseras \(K2\)/
   const supplierLine = { direction: 'expense' as const, account: '1790', targetAccount: '5420', start: '2026-10-01', end: '2026-12-31' }
 
   it('measures the line where it is all the caller has', () => {

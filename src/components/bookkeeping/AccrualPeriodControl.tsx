@@ -313,7 +313,7 @@ export default function AccrualPeriodControl({
       )}
       {showMaterialityHint && (
         <p className="text-xs text-muted-foreground">
-          {t(materialityHintKey, { amount: new Intl.NumberFormat(locale === 'en' ? 'en-US' : 'sv-SE').format(thresholdSek ?? 0) })}
+          {t(materialityHintKey, { amount: formatCurrency(thresholdSek ?? 0) })}
         </p>
       )}
     </div>
