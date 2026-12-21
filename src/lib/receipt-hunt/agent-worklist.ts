@@ -65,8 +65,9 @@ export interface AgentWorklistItem {
    * issue) and for verifikat imported from earlier books: the agent skips the
    * mail search and reports them as needing a human. A booked transfer between
    * the company's own accounts is not on the list at all: the bank statement is
-   * its underlag. An unbooked one whose other side the booking already pairs it
-   * with (OwnTransfersOf) is, false, with the errand to book it as a transfer.
+   * its underlag. An unbooked one whose other side, dated the same day, the
+   * booking already pairs it with (OwnTransfersOf) is, false, with the errand
+   * to book it as a transfer.
    */
   mail_searchable: boolean
   /** Where the invoice lives when the vendor does not mail it. */
@@ -137,7 +138,10 @@ function mayBeUnbookedTransfer(item: AgentWorklistItem): item is AgentWorklistIt
  * The page's unbooked rows that would send the agent to the mail, read again
  * as transfers where the booking pairs them (OwnTransfersOf). Only those: a
  * row already off the mail search, or one whose words name a seller, keeps
- * its own errand. Best effort: a failed read leaves the page as it was.
+ * its own errand. Only a pair dated the same day skips the mail: a pair a day
+ * apart was booked as the transfer two times in three (own-transfer.ts), too
+ * weak to stop the search for a receipt. Best effort: a failed read leaves
+ * the page as it was.
  */
 async function withUnbookedTransfers(
   items: AgentWorklistItem[],
@@ -158,7 +162,7 @@ async function withUnbookedTransfers(
   }
   return items.map((item) => {
     const pair = mayBeUnbookedTransfer(item) ? pairs.get(item.transaction_id) : undefined
-    return pair ? { ...item, mail_searchable: false, next_step: unbookedTransferStep(pair) } : item
+    return pair && pair.date === item.date ? { ...item, mail_searchable: false, next_step: unbookedTransferStep(pair) } : item
   })
 }
 

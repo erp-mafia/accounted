@@ -457,6 +457,16 @@ describe('resolveAgentWorklist', () => {
       expect(item('tx-lunch')).toMatchObject({ mail_searchable: true, tip_possible: true })
     })
 
+    it('keeps the mail errand of a row paired with money a day apart', async () => {
+      // Only two in three such pairs were booked as the transfer: too weak to
+      // stop the search for a receipt.
+      mockFetchPurchases.mockResolvedValue([sorter])
+      const ownTransfersOf = vi.fn(async () => new Map([['tx-sorter', { ...PAIR, date: '2026-03-16' }]]))
+      const supabase = mockSupabase(fixture(), { ok: true, total_count: 0, verifikat: [] })
+      const { items } = await resolveAgentWorklist(supabase, 'co-1', { ownTransfersOf })
+      expect(items[0]).toMatchObject({ transaction_id: 'tx-sorter', mail_searchable: true })
+      expect(items[0].next_step).toMatch(/kvittoadressen/)
+    })
     it('leaves the page as it was when the transfers cannot be read', async () => {
       mockFetchPurchases.mockResolvedValue([sorter])
       const ownTransfersOf = vi.fn(async () => {
