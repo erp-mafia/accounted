@@ -390,8 +390,8 @@ describe('POST /system-connection/deeplink: the register is asked first', () => 
     const body = await res.json()
     expect(body.error.code).toBe('SKV_OMBUD_NOTHING_TO_SIGN')
     expect(getErrorMessage(body, { locale: 'sv' })).toMatch(/finns redan hos Skatteverket/)
-    expect(getErrorMessage(body, { locale: 'sv' })).toMatch(/BankID under Inställningar → Kopplingar → Skatteverket/)
-    expect(getErrorMessage(body, { locale: 'en' })).toMatch(/BankID under Settings → Connections → Skatteverket/)
+    expect(getErrorMessage(body, { locale: 'sv' })).toMatch(/BankID under Inställningar → Källor → Skatteverket/)
+    expect(getErrorMessage(body, { locale: 'en' })).toMatch(/BankID under Settings → Sources → Skatteverket/)
     expect(mockCreateDeepLink).not.toHaveBeenCalled()
     // The probe opted the company in, so the hourly sync counts the grant once the proof is there.
     expect(mockRecordProbeResult).not.toHaveBeenCalled()
