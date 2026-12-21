@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react'
 import {
   fetchReportData,
+  pagesShareSnapshot,
   viewReportPages,
   withoutFailedPages,
   type ReportPageChain,
@@ -19,6 +20,16 @@ export interface UseReportPagesResult<T> extends ReportPagesView<T> {
   retry: () => void
 }
 
+export interface UseReportPagesOptions<T> {
+  /**
+   * Whether a later page was cut from the same snapshot as the first. When a
+   * page answers false, the chain is dropped and the first page is read
+   * again, so rows from a list that changed while paging (e.g. a posting
+   * landed) are not appended to the earlier pages.
+   */
+  sameSnapshot?: (first: T, page: T) => boolean
+}
+
 /**
  * The paged sibling of useReportData: `url` is the first page (null fetches
  * nothing), `nextUrl` turns an answered page into the next page's URL, or
@@ -30,11 +41,13 @@ export function useReportPages<T>(
   url: string | null,
   fallbackError: string,
   nextUrl: (page: T) => string | null,
+  options?: UseReportPagesOptions<T>,
 ): UseReportPagesResult<T> {
   const [chain, setChain] = useState<ReportPageChain>({ base: null, urls: [] })
   const [settled, setSettled] = useState<SettledReportPages<T>>({ base: null, results: {} })
   const view = viewReportPages(url, chain, settled)
   const { pending } = view
+  const pagesMatch = pagesShareSnapshot(view.pages, options?.sameSnapshot)
 
   useEffect(() => {
     if (url === null || pending === null) return
@@ -49,8 +62,17 @@ export function useReportPages<T>(
     return () => controller.abort()
   }, [url, pending, fallbackError])
 
-  const last = view.pages[view.pages.length - 1]
-  const more = url !== null && !view.loading && view.error === null && last !== undefined ? nextUrl(last) : null
+  useEffect(() => {
+    if (pagesMatch) return
+    setChain({ base: null, urls: [] })
+    setSettled({ base: null, results: {} })
+  }, [pagesMatch])
+
+  const pages = pagesMatch ? view.pages : view.pages.slice(0, 1)
+  const last = pages[pages.length - 1]
+  const more = pagesMatch && url !== null && !view.loading && view.error === null && last !== undefined
+    ? nextUrl(last)
+    : null
 
   const loadMore = () => {
     if (url === null || more === null) return
@@ -63,5 +85,5 @@ export function useReportPages<T>(
 
   const retry = () => setSettled((prev) => withoutFailedPages(prev))
 
-  return { ...view, hasMore: more !== null, loadMore, retry }
+  return { ...view, pages, hasMore: more !== null, loadMore, retry }
 }

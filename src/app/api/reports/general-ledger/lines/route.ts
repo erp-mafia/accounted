@@ -26,7 +26,8 @@ const MAX_SEARCH_LENGTH = 200
  * (text, a voucher label, an amount or a date) arrange the account's lines
  * instead: the answer is then a page of that arrangement, with `line_count`,
  * `next_offset` (continue with `offset`) and, under a search, the debit and
- * credit of everything it found. Every line keeps the balance it has in
+ * credit of everything it found, and the balance after the account's last
+ * ledger-order line in the window. Every line keeps the balance it has in
  * ledger order. A request with none of the three is the ledger page above.
  */
 export const GET = withRouteContext(
