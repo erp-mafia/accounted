@@ -13,19 +13,21 @@ import { beforeAll, describe, expect, it } from 'vitest'
 import { createExpenseClaim } from '@/lib/expenses/expense-claim-actions'
 import { registerExpenseClaim, type RegisterExpenseClaimInput } from '@/lib/expenses/expense-claims-service'
 import { whenInitialized } from '@/lib/initialized'
-import { seedCompany } from '@/tests/pg/fixtures'
+import { refuseWhenPairBooked } from '@/lib/operations/inbox-pair-guard'
+import { insertPostedJournalEntry, seedCompany } from '@/tests/pg/fixtures'
 import { getPool } from '@/tests/pg/setup'
 import { createToolPgClient } from './client'
-import { clientDyingAfter, clientLosing, contextOf, standing } from './lost-answer'
+import { clientDyingAfter, clientLosing, contextOf, standing, withTriggersOff } from './lost-answer'
 
 const committing = (_: string, url: string) => url.includes('/rpc/commit_journal_entry')
 const linkingTheClaim = (method: string, url: string) => method === 'PATCH' && url.includes('/expense_claims?')
 
 let companyId: string
 let userId: string
+let fiscalPeriodId: string
 
 beforeAll(async () => {
-  ;({ companyId, userId } = await seedCompany())
+  ;({ companyId, userId, fiscalPeriodId } = await seedCompany())
   const pool = getPool()
   await pool.query(`INSERT INTO public.company_settings (user_id, company_id, company_name, accounting_method) VALUES ($1, $2, 'Utlägg AB', 'accrual')`, [
     userId,
@@ -109,5 +111,53 @@ describe('an expense registered from an inbox item after a lost answer', () => {
 
     expect(again).toMatchObject({ ok: true })
     expect(await standing({ companyId }, `Utlägg: ${text}`)).toBe(1)
+  })
+
+  it('is refused by every door that books an inbox item, through the guard they all ask', async () => {
+    const item = await inboxItem()
+    const text = `Hotell ${randomUUID()}`
+    expect(await registerExpenseClaim(clientDyingAfter(committing), companyId, userId, registration(item, text))).toMatchObject({ ok: false })
+
+    expect(await refuseWhenPairBooked(createToolPgClient(), companyId, item)).toMatchObject({
+      ok: false,
+      code: 'VOUCHER_POSTED_NOT_LINKED',
+      details: { inbox_item_id: item },
+    })
+  })
+
+  it('is not booked a second time after the verifikat the claim names was corrected by storno', async () => {
+    const item = await inboxItem()
+    const text = `Parkering ${randomUUID()}`
+    expect(await registerExpenseClaim(clientLosing(linkingTheClaim), companyId, userId, registration(item, text))).toMatchObject({
+      ok: false,
+      code: 'LINK_WRITE_FAILED',
+    })
+    // The storno correction: the original reversed, its correction posted with no claim as its
+    // source, and the claim's pointer moved onto the correction (correction-payment-relink.ts).
+    const { rows } = await getPool().query<{ id: string; journal_entry_id: string }>(
+      `SELECT id, journal_entry_id FROM public.expense_claims WHERE company_id = $1 AND metadata ->> 'inbox_item_id' = $2`,
+      [companyId, item],
+    )
+    const correction = await insertPostedJournalEntry({
+      userId,
+      companyId,
+      fiscalPeriodId,
+      entryDate: '2026-03-02',
+      description: `Rättelse ${text}`,
+      voucherNumber: 900 + Math.floor(Math.random() * 1000),
+      sourceType: 'correction',
+      lines: [
+        { accountNumber: '5800', debitAmount: 400, creditAmount: 0 },
+        { accountNumber: '2641', debitAmount: 100, creditAmount: 0 },
+        { accountNumber: '2893', debitAmount: 0, creditAmount: 500 },
+      ],
+    })
+    await withTriggersOff(`UPDATE public.journal_entries SET status = 'reversed' WHERE id = $1`, [rows[0]!.journal_entry_id])
+    await withTriggersOff(`UPDATE public.expense_claims SET journal_entry_id = $1 WHERE id = $2`, [correction, rows[0]!.id])
+
+    const again = await registerExpenseClaim(createToolPgClient(), companyId, userId, registration(item, text))
+
+    expect(again).toMatchObject({ ok: false, code: 'VOUCHER_POSTED_NOT_LINKED', details: { journal_entry_id: correction } })
+    expect(await standing({ companyId }, `Utlägg: ${text}`)).toBe(0)
   })
 })

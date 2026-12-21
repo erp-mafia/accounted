@@ -69,7 +69,6 @@ import {
   type RegisterExpenseClaimFailure,
   type RegisterExpenseClaimInput,
 } from '@/lib/expenses/expense-claims-service'
-import { standingClaimEntryOfItem } from '@/lib/expenses/standing-claim-entry'
 
 type Failure = Extract<OperationOutcome<never>, { ok: false }>
 
@@ -303,12 +302,9 @@ async function checkUnderlag(ctx: OperationContext, input: RegisterExpenseClaimI
       },
     })
   }
-  // The other half of this purchase is booked already: an utlägg of it books the purchase twice.
+  // The other half of this purchase is booked already, or an earlier utlägg of this item: booking it again books the purchase twice.
   const pairBooked = await refuseWhenPairBooked(ctx.supabase, ctx.companyId, input.inbox_item_id)
   if (pairBooked) return refuse({ ok: false, code: pairBooked.code, details: pairBooked.details, messageSv: pairBooked.messageSv })
-  // An earlier registration of the item that stopped after its verifikat was posted, as the registration refuses it.
-  const standing = await standingClaimEntryOfItem(ctx.supabase, ctx.companyId, input.inbox_item_id)
-  if (standing) return refuse({ ok: false, code: 'VOUCHER_POSTED_NOT_LINKED', details: standing })
   return { ok: true, inboxDocumentId: booking.document_id ?? null }
 }
 

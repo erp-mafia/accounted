@@ -7,13 +7,9 @@ import { createLogger } from '@/lib/logger'
 vi.mock('@/lib/api/v1/check-period-lock', () => ({
   checkPeriodLock: vi.fn(async () => ({ locked: false })),
 }))
+const refuseWhenPairBookedMock = vi.hoisted(() => vi.fn(async (): Promise<unknown> => null))
 vi.mock('@/lib/operations/inbox-pair-guard', () => ({
-  refuseWhenPairBooked: vi.fn(async () => null),
-}))
-// The guard itself runs over a real PostgREST (tests/tool-pg/expense-claim-lost-answer.tool.test.ts).
-const standingClaimEntryMock = vi.hoisted(() => vi.fn(async (): Promise<unknown> => null))
-vi.mock('@/lib/expenses/standing-claim-entry', () => ({
-  standingClaimEntryOfItem: (...args: unknown[]) => standingClaimEntryMock(...(args as [])),
+  refuseWhenPairBooked: (...args: unknown[]) => refuseWhenPairBookedMock(...(args as [])),
 }))
 vi.mock('@/lib/bookkeeping/account-validation', () => ({
   findUnresolvableAccounts: vi.fn(async () => []),
@@ -97,12 +93,12 @@ describe('createExpenseClaim dry run (the staged preview)', () => {
   it('refuses an inbox item an earlier claim posted a verifikat for, as the registration does', async () => {
     enqueue({ data: { created_journal_entry_id: null, created_supplier_invoice_id: null, document_id: 'doc-item' } }) // inbox item read
     const standing = { journal_entry_id: 'je-1', voucher: 'A7', inbox_item_id: 'inbox-1' }
-    standingClaimEntryMock.mockResolvedValueOnce(standing)
+    refuseWhenPairBookedMock.mockResolvedValueOnce({ ok: false, code: 'VOUCHER_POSTED_NOT_LINKED', details: standing, messageSv: 'Underlaget är redan bokfört som utlägg på verifikat A7', messageEn: 'A7' })
 
     const outcome = await createExpenseClaim(ctx, INPUT, { dryRun: true })
 
     expect(outcome).toMatchObject({ ok: false, code: 'VOUCHER_POSTED_NOT_LINKED', details: standing })
-    expect(standingClaimEntryMock).toHaveBeenCalledWith(supabase, COMPANY, 'inbox-1')
+    expect(refuseWhenPairBookedMock).toHaveBeenCalledWith(supabase, COMPANY, 'inbox-1')
   })
 })
 

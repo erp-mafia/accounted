@@ -102,3 +102,26 @@ describe('refuseWhenPairBooked', () => {
     expect(refusal?.messageEn).toContain('voucher A66')
   })
 })
+
+describe('refuseWhenPairBooked: an earlier utlägg of the item itself', () => {
+  // A registration that stopped after its verifikat was posted and before it settled the item
+  // (lib/expenses/standing-claim-entry.ts; over a real PostgREST in tests/tool-pg/expense-claim-lost-answer.tool.test.ts).
+  it('refuses with VOUCHER_POSTED_NOT_LINKED, naming the verifikat', async () => {
+    const { supabase } = db([row('receipt', RECEIPT_READ)], {
+      expense_claims: { data: [{ id: 'claim-1', journal_entry_id: null }] },
+      journal_entries: { data: [{ id: 'je-7', voucher_series: 'A', voucher_number: 7, entry_date: '2026-10-15' }] },
+    })
+    expect(await refuseWhenPairBooked(supabase as unknown as SupabaseClient, COMPANY, 'receipt')).toMatchObject({
+      ok: false,
+      code: 'VOUCHER_POSTED_NOT_LINKED',
+      details: { journal_entry_id: 'je-7', voucher: 'A7', inbox_item_id: 'receipt' },
+      messageSv: expect.stringContaining('A7'),
+      messageEn: expect.stringContaining('A7'),
+    })
+  })
+
+  it('fails closed when the earlier claims cannot be read', async () => {
+    const { supabase } = db([row('receipt', RECEIPT_READ)], { expense_claims: { data: null, error: { message: 'timeout' } } })
+    await expect(refuseWhenPairBooked(supabase as unknown as SupabaseClient, COMPANY, 'receipt')).rejects.toThrow()
+  })
+})

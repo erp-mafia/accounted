@@ -6,12 +6,6 @@ vi.mock('@/lib/operations/inbox-pair-guard', () => ({
   refuseWhenPairBooked: (...args: unknown[]) => refuseWhenPairBookedMock(...args),
 }))
 
-// The standing-verifikat guard runs over a real PostgREST (tests/tool-pg/expense-claim-lost-answer.tool.test.ts): here only that the door asks and obeys.
-const standingClaimEntryMock = vi.hoisted(() => vi.fn(async (): Promise<unknown> => null))
-vi.mock('@/lib/expenses/standing-claim-entry', () => ({
-  standingClaimEntryOfItem: (...args: unknown[]) => standingClaimEntryMock(...(args as [])),
-}))
-
 import { createQueuedMockSupabase } from '@/tests/helpers'
 
 const createJournalEntryMock = vi.fn()
@@ -508,12 +502,12 @@ describe('registerExpenseClaim', () => {
 
   it('refuses an item an earlier registration posted a verifikat for and never settled, before writing anything', async () => {
     const standing = { journal_entry_id: 'je-first', voucher: 'A7', inbox_item_id: 'inbox-1' }
-    standingClaimEntryMock.mockResolvedValueOnce(standing)
+    refuseWhenPairBookedMock.mockResolvedValueOnce({ ok: false, code: 'VOUCHER_POSTED_NOT_LINKED', details: standing, messageSv: 'A7', messageEn: 'A7' })
     enqueue({ data: { entity_type: 'aktiebolag' } }) // companies entity_type
     enqueue({ data: { created_journal_entry_id: null, created_supplier_invoice_id: null } }) // the item names no verifikat
     const result = await registerExpenseClaim(sb, COMPANY, USER, INBOX_CLAIM_INPUT)
     expect(result).toEqual({ ok: false, code: 'VOUCHER_POSTED_NOT_LINKED', details: standing })
-    expect(standingClaimEntryMock).toHaveBeenCalledWith(sb, COMPANY, 'inbox-1')
+    expect(refuseWhenPairBookedMock).toHaveBeenCalledWith(sb, COMPANY, 'inbox-1')
     expect(createJournalEntryMock).not.toHaveBeenCalled()
     expect(findCall('expense_claims', 'insert')).toBeUndefined()
   })
