@@ -44,11 +44,11 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
     })
 
     if (error?.code === 'P0002') return errorResponseFromCode('NOT_FOUND', log, { requestId })
-    if (error?.code === 'PT403') {
+    if (error?.code === 'PT403' || error?.code === 'AK403') {
       return errorResponseFromCode('FORBIDDEN', log, {
         requestId,
         details: {
-          reason: error.message === 'key_owner_required' ? 'key_owner_required' : 'key_company_admin_required',
+          reason: error.code === 'AK403' ? 'key_owner_required' : 'key_company_admin_required',
           company_id: existing.company_id,
         },
       })

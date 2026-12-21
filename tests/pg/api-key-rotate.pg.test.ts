@@ -121,7 +121,7 @@ describe('rotate_api_key', () => {
       const actor = await insertAuthUser()
       await insertCompanyMember({ userId: actor, companyId, role })
       await expect(rotate(keyId, actor, generateApiKey('test'))).rejects.toMatchObject({
-        code: 'PT403',
+        code: role === 'admin' ? 'AK403' : 'PT403',
         message: role === 'admin' ? 'key_owner_required' : 'key_company_admin_required',
       })
     }

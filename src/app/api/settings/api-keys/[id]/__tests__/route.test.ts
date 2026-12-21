@@ -698,7 +698,7 @@ describe('POST /api/settings/api-keys/[id]/rotate', () => {
 
   it.each([
     ['PT403', 'key_company_admin_required', 403],
-    ['PT403', 'key_owner_required', 403],
+    ['AK403', 'key_owner_required', 403],
     ['PT409', 'rotation_not_supported', 409],
     ['P0002', 'api_key_not_found', 404],
     ['23505', 'duplicate hash', 500],

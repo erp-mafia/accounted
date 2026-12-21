@@ -49,7 +49,7 @@ BEGIN
 
   -- A person's key can also act in other companies as that person.
   IF v_old.service_account_id IS NULL AND v_old.user_id IS DISTINCT FROM p_actor THEN
-    RAISE EXCEPTION 'key_owner_required' USING ERRCODE = 'PT403';
+    RAISE EXCEPTION 'key_owner_required' USING ERRCODE = 'AK403';
   END IF;
 
   -- Keep the principal and its current rate-limit window. Insert before
