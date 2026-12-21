@@ -29,6 +29,12 @@ describe('carriesUntaggedInformation', () => {
     ).toBe(false)
   })
 
+  it('is true for a row header marked untagged: what the row is about is given in words only', () => {
+    const rowOf = (header: string) => `<table><tr>${header}<td class="num">${amount('85 000')}</td></tr></table>`
+    expect(carriesUntaggedInformation([rowOf('<th scope="row" class="indent">Företagsinteckningar</th>')])).toBe(false)
+    expect(carriesUntaggedInformation([rowOf('<th scope="row" class="indent untagged">Tillgångar med äganderättsförbehåll</th>')])).toBe(true)
+  })
+
   it('is true for a paragraph without a fact', () => {
     expect(carriesUntaggedInformation([`${fact('<p>Tagged.</p>')}<p>Inga skulder förfaller senare än fem år efter balansdagen.</p>`])).toBe(true)
   })

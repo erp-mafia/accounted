@@ -310,7 +310,7 @@ export class FactWriter {
 
   // ---- vallistor (hidden enumeration facts, TA §2.15 / §3.9.3) ------------
 
-  hiddenEnum(name: string, contextRef: string, memberQName: string): void {
+  hiddenEnum(name: string, contextRef: string, memberQName: string, opts: { tupleRef?: string; order?: string } = {}): void {
     const concept = mustGetConcept(this.registry, name)
     this.resolveContext(contextRef, concept, name)
     const memberLocal = memberQName.split(':')[1]
@@ -320,7 +320,11 @@ export class FactWriter {
       if (!member) throw new Error(`Vallista ${name}: unknown member ${memberQName}`)
     }
     this.hiddenFacts.push(
-      el('ix:nonNumeric', { name: this.qname(concept, name), contextRef }, escapeText(memberQName)),
+      el(
+        'ix:nonNumeric',
+        { name: this.qname(concept, name), contextRef, tupleRef: opts.tupleRef ?? null, order: opts.order ?? null },
+        escapeText(memberQName),
+      ),
     )
   }
 

@@ -65,6 +65,8 @@ const LINES_OF_NOTE: Readonly<Record<string, (note: ReferencedNote, statements: 
   'Finansiella anläggningstillgångar': (note) => note.posts ?? [],
   Aktiekapital: () => ['Aktiekapital'],
   Uppskrivningsfond: () => ['Uppskrivningsfond'],
+  // K3: the funds per year, which add up to the post.
+  Periodiseringsfonder: () => ['Periodiseringsfonder'],
   // ÅRL 5 kap. 13 §: the posts under the rubrik Långfristiga skulder.
   'Långfristiga skulder': (_note, statements) => groupPosts(statements.equityLiabilities, 'langfristigaSkulder'),
 }

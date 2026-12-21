@@ -35,7 +35,7 @@ import { normalizePreviousYearEquityMovements } from './balance-file-equity'
 import { getNarrative, listFixedAssetNoteRows, type NarrativeRow } from './narrative-service'
 import { formatPdfKronor } from './pdf-format'
 import { dispositionText } from './disposition-text'
-import { loadRegisterNoteTexts } from '@/lib/commitments/disclosures'
+import { loadRegisterNotes, type RegisterNotes } from '@/lib/commitments/disclosures'
 import {
   effectiveDisclosureTexts,
   registerOverrideWarnings,
@@ -50,6 +50,13 @@ import {
 } from './comparison-figures'
 import { orderK2Notes, orderK3Notes } from './k3-note-order'
 import { contractRevenueNotes } from './k3-contract-revenue-notes'
+import {
+  contingentLiabilityFigures,
+  pledgedSecurityFigures,
+  specifiedNoteBody,
+  TAX_ALLOCATION_RESERVES_POST,
+  taxAllocationReservesNote,
+} from './k3-specified-notes'
 import { financeLeaseFact } from './disclosures/k3-leasing'
 import { capitalisedFinanceLeasesOfYear } from '@/lib/bokslut/leasing/register'
 import { contractRevenueOfYear, type ContractRevenueYearFigures } from '@/lib/bokslut/pagaende-arbeten/register'
@@ -352,7 +359,8 @@ export async function buildArsredovisningReport(
   // free text overrides them (register-disclosures.ts). Null outside the
   // rollout and when nothing is registered, which leaves the document as
   // it was.
-  const registerTexts = await loadRegisterNoteTexts(supabase, companyId, period.period_end)
+  const registerNotes = await loadRegisterNotes(supabase, companyId, period.period_end)
+  const registerTexts = registerNotes?.texts ?? null
   const companyRow = companyResult.data as { entity_type?: string | null } | null
   const companyName = settings?.company_name ?? 'Bolaget'
   const orgNumber = settings?.org_number ?? ''
@@ -712,7 +720,7 @@ export async function buildArsredovisningReport(
         tbFull.rows,
         fiscalPeriodId,
         (periodList ?? []) as PeriodRow[],
-        registerTexts,
+        registerNotes,
         k3Presentation?.br ?? null,
         longTermDebtPrinted,
       ),
@@ -2065,7 +2073,7 @@ async function buildK3Noter(
   tbFullRows: TrialBalanceRow[],
   fiscalPeriodId: string,
   allPeriods: PeriodRow[],
-  registerTexts: RegisterDisclosureTexts | null = null,
+  registerNotes: RegisterNotes | null = null,
   /** The K3 balance sheet posts as the document prints them (the K3 presentation's br): the notes repeat them. */
   balanceSheet: K2MappingResult['br'] | null = null,
   /** The balansräkning prints posts under the rubrik Långfristiga skulder (longTermDebtNote). */
@@ -2292,20 +2300,34 @@ async function buildK3Noter(
   const longTermDebt = longTermDebtNote(narrative?.long_term_debt_over_five_years ?? null, longTermDebtPrinted)
   if (longTermDebt) notes.push({ number: notes.length + 1, ...longTermDebt })
 
+  // 6b. Periodiseringsfonder per year, when the ledger names each fund's year
+  // (k3-specified-notes.ts).
+  const taxAllocationReserves = taxAllocationReservesNote({
+    rows: tbFullRows,
+    periodEnd: periodEndIso,
+    postOfAccount,
+    printed: balanceSheet?.[TAX_ALLOCATION_RESERVES_POST]?.current,
+  })
+  if (taxAllocationReserves) notes.push(taxAllocationReserves)
+
   // 7. Eventualförpliktelser (K3 punkt 21: separate disclosure). The
   // register writes it, the manual text overrides (register-disclosures.ts).
-  const disclosed = effectiveDisclosureTexts(narrative, registerTexts)
+  // What the register writes is specified per type, each amount tagged
+  // (k3-specified-notes.ts); a text of the company's own stays its text.
+  const disclosed = effectiveDisclosureTexts(narrative, registerNotes?.texts)
+  const fromRegister = (key: 'securities_pledged' | 'contingent_liabilities') =>
+    registerNotes && disclosed[key] !== null && disclosed[key] === registerNotes.texts[key] ? registerNotes.sums[key] : []
   notes.push({
     number: notes.length + 1,
     title: 'Eventualförpliktelser',
-    body: disclosed.contingent_liabilities || 'Inga.',
+    ...specifiedNoteBody(contingentLiabilityFigures(fromRegister('contingent_liabilities')), disclosed.contingent_liabilities),
   })
 
-  // 8. Ställda säkerheter (ÅRL 5:14 §).
+  // 8. Ställda säkerheter (ÅRL 5:14 §), likewise.
   notes.push({
     number: notes.length + 1,
     title: 'Ställda säkerheter',
-    body: disclosed.securities_pledged || 'Inga.',
+    ...specifiedNoteBody(pledgedSecurityFigures(fromRegister('securities_pledged')), disclosed.securities_pledged),
   })
 
   // 9. Koncernförhållanden (BFNAR 2012:1 kap. 8: moderföretagets namn,
