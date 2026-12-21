@@ -13,7 +13,7 @@
  * refusal: the answer says nothing was adjusted, so a repeat is harmless.
  */
 
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { findFiscalPeriod } from '@/lib/bookkeeping/engine'
 import { checkPeriodLock } from '@/lib/api/v1/check-period-lock'
@@ -21,6 +21,7 @@ import { todayIsoStockholm } from '@/lib/dates/iso'
 import { linkBasisColumns } from '@/lib/links/stamp'
 import { postingPort } from '@/lib/posting/port'
 import { writeCompanySettings } from '@/lib/company/settings-writer'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import type { Logger } from '@/lib/logger'
 import type { OperationOutcome, OperationWarning } from '@/lib/operations/types'
 import {
@@ -104,8 +105,14 @@ export async function reconcileVacationLiability(
     return { ok: false, code: 'VACATION_LIABILITY_DATE_AHEAD', details: { as_of: asOf, today } }
   }
 
+  // What the remeasurement is computed from, read before it is: two requests
+  // that read the same books name the same source, and the database posts
+  // one of them (refuse_second_vacation_liability_reconcile). A dry run posts
+  // nothing and needs none.
+  let sourceId: string | null = null
   let planned
   try {
+    if (!options.dryRun) sourceId = await reconcileSourceId(ctx.supabase, ctx.companyId)
     planned = await planVacationLiabilityRemeasure(ctx.supabase, ctx.companyId, asOf)
   } catch (err) {
     ctx.log.error('vacation liability remeasurement failed', err as Error, { asOf })
@@ -150,9 +157,11 @@ export async function reconcileVacationLiability(
 
   const fiscalPeriodId = await findFiscalPeriod(ctx.supabase, ctx.companyId, asOf)
   if (!fiscalPeriodId) return { ok: false, code: 'VACATION_LIABILITY_NO_FISCAL_PERIOD', details: { as_of: asOf } }
+  if (!sourceId) throw new Error('reconcile commit without a source')
 
-  // The remeasurement's id is the verifikat's source_id, so the row and the
-  // voucher name each other; the row is written once the voucher is posted.
+  // The row names the verifikat (journal_entry_id) and is written once the
+  // voucher is posted. The verifikat's source_id names what it was computed
+  // from (reconcileSourceId).
   const remeasurementId = randomUUID()
   let entry
   try {
@@ -166,7 +175,7 @@ export async function reconcileVacationLiability(
         entry_date: asOf,
         description: remeasureDescription(asOf),
         source_type: 'salary_payment',
-        source_id: remeasurementId,
+        source_id: sourceId,
         lines: plan.lines,
       },
     })
@@ -211,6 +220,60 @@ export async function reconcileVacationLiability(
     },
     ...(warnings.length ? { warnings } : {}),
   }
+}
+
+/**
+ * The source_id of a reconcile verifikat: a name-based uuid of the company
+ * and the reconcile verifikat it holds (posted or stornoed) when read, taken
+ * before the remeasurement is computed. Each reconcile posted joins that set,
+ * so one computed after it names another source; two requests that read the
+ * same set name the same one, whatever dates they reconcile at, and
+ * refuse_second_vacation_liability_reconcile (migration 20261221200000)
+ * posts only the first. A set never comes back to an earlier one while the
+ * reconcile computed from it stands. A reconcile verifikat is a salary_payment
+ * verifikat that names neither a salary run nor a semesterårsavslut: those
+ * are left out, so a run booked between two requests' reads does not set
+ * them apart. Read by source_id, never by the description, which an inline
+ * rättelse may change on a posted verifikat.
+ */
+async function reconcileSourceId(supabase: SupabaseClient, companyId: string): Promise<string> {
+  // The verifikat first, then the runs and closures they may name: a run or
+  // a closure is written before its verifikat, so every one read here is
+  // known as such below, also when it posts between the reads.
+  const entries = await fetchAllRows<{ id: string; source_id: string | null }>(({ from, to }) =>
+    supabase
+      .from('journal_entries')
+      .select('id, source_id')
+      .eq('company_id', companyId)
+      .eq('source_type', 'salary_payment')
+      .in('status', ['posted', 'reversed'])
+      .order('id')
+      .range(from, to),
+  )
+  const [runs, closures] = await Promise.all([
+    fetchAllRows<{ id: string }>(({ from, to }) =>
+      supabase.from('salary_runs').select('id').eq('company_id', companyId).order('id').range(from, to),
+    ),
+    fetchAllRows<{ id: string }>(({ from, to }) =>
+      supabase.from('vacation_year_closures').select('id').eq('company_id', companyId).order('id').range(from, to),
+    ),
+  ])
+  const notReconciles = new Set([...runs, ...closures].map((row) => row.id))
+  // A set: a row that moved across a page boundary while the pages were
+  // read comes back twice, and must not name another source.
+  const held = [
+    ...new Set(entries.filter((entry) => entry.source_id && !notReconciles.has(entry.source_id)).map((entry) => entry.id)),
+  ]
+    .sort()
+    .join(',')
+  const bytes = createHash('sha1')
+    .update(`accounted:vacation-liability-reconcile:${companyId}:${held}`, 'utf8')
+    .digest()
+    .subarray(0, 16)
+  bytes[6] = (bytes[6]! & 0x0f) | 0x50
+  bytes[8] = (bytes[8]! & 0x3f) | 0x80
+  const hex = bytes.toString('hex')
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
 }
 
 export interface VacationLiabilityMethodResult {

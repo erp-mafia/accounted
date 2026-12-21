@@ -3807,6 +3807,7 @@ Computes the vacation liability as of `as_of` per employee (unpaid vacation pay 
 - `as_of` must not be in the future: 400 VACATION_LIABILITY_DATE_AHEAD.
 - A closed or locked period, or a date on or before the company lock date, answers 400 PERIOD_LOCKED; no voucher number is spent.
 - Salary runs count when they are booked and were paid on or before `as_of`, or deduct leave that ended by then. Book the month's run first, or reconcile as of a date before it.
+- Two reconciles at once post one: the other answers 409 VACATION_LIABILITY_RECONCILE_ALREADY_POSTED with nothing posted. Read the liability again before retrying.
 - A posted verifikat is permanent: undo it with storno (POST /journal-entries/{id}/reverse), never by editing. After a storno the report starts from the previous remeasurement or close again.
 
 | Parameter | In | Type | Required | Notes |
