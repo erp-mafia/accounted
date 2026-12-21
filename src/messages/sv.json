@@ -8132,7 +8132,8 @@
     "wa_participants_label": "Deltagare",
     "wa_purpose_label": "Syfte",
     "wa_note_label": "Anteckning",
-    "wa_question_unanswered": "Chattens fråga fick inget svar. Fyll i det som saknas här."
+    "wa_question_unanswered": "Chattens fråga fick inget svar. Fyll i det som saknas här.",
+    "back_to_list": "Till listan"
   },
   "inbox_arrivals": {
     "line": {

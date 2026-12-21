@@ -30,6 +30,7 @@ import { DestructiveConfirmDialog, useDestructiveConfirm } from '@/components/ui
 import {
   ArrowRightIcon,
   ArrowTopRightOnSquareIcon,
+  ArrowUpIcon,
   ArrowUpTrayIcon,
   ArrowUturnLeftIcon,
   ArrowsPointingOutIcon,
@@ -454,6 +455,21 @@ const ROUTED_TYPES_NAMED_MAX = 3
 const WorkspaceSkeleton = InvoiceInboxSkeleton
 
 // ── Main component ───────────────────────────────────────────
+
+/**
+ * Below xl the list, the preview and the fields stack into one column, so a
+ * tapped row's document opens below the whole list: on a phone, nothing in
+ * view changed but the row's highlight. A selection the person made brings
+ * the preview into view there; at xl the panes sit side by side and nothing
+ * moves. The query is the exact opposite of Tailwind's xl (width >= 80rem).
+ */
+const STACKED_QUERY = '(width < 80rem)'
+
+function scrollIntoViewWhenStacked(element: HTMLElement | null | undefined, block: ScrollLogicalPosition) {
+  if (!element || !window.matchMedia(STACKED_QUERY).matches) return
+  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  requestAnimationFrame(() => element.scrollIntoView({ block, behavior: reduceMotion ? 'auto' : 'smooth' }))
+}
 
 export default function InvoiceInboxWorkspace(_props: WorkspaceComponentProps) {
   const { toast } = useToast()
@@ -1022,10 +1038,10 @@ export default function InvoiceInboxWorkspace(_props: WorkspaceComponentProps) {
     const request = ++detailRequestRef.current
     setSelectedId(id)
     setSelectedPurchaseId(null)
-    // Intentionally no auto-scroll: in the vertical-stack layout (below xl)
-    // scrolling the preview into view pushes the list off-screen, and the
-    // user has no obvious way back to pick another item. The row-highlight
-    // + the preview content update are enough feedback that the tap took.
+    // No scrolling here: a re-read after a booking or a processing flip
+    // selects again and must leave the page where it is. A row the person
+    // tapped brings the preview into view below xl (revealDetails), and
+    // "Till listan" above the preview leads back to that row.
 
     // Seed the detail pane synchronously from the list row already in hand
     // (fetchItems returns full rows: status, amounts, extracted fields), and
@@ -1484,6 +1500,20 @@ export default function InvoiceInboxWorkspace(_props: WorkspaceComponentProps) {
     }
   }, [toast, inboxAddress, addressLoadFailed, confirmRotate, t])
 
+  // The list column and the preview pane, for the stacked layout below xl:
+  // a tapped row scrolls its preview into view, and "Till listan" scrolls
+  // back to the selected row and gives it focus.
+  const listRef = useRef<HTMLElement>(null)
+  const previewRef = useRef<HTMLElement>(null)
+  const revealDetails = useCallback(() => {
+    scrollIntoViewWhenStacked(previewRef.current, 'start')
+  }, [])
+  const backToList = useCallback(() => {
+    const row = listRef.current?.querySelector<HTMLElement>('[aria-current="true"]')
+    scrollIntoViewWhenStacked(row ?? listRef.current, 'center')
+    row?.focus({ preventScroll: true })
+  }, [])
+
   // ── Render ─────────────────────────────────────────────────
 
   if (isLoading) return <WorkspaceSkeleton />
@@ -1587,7 +1617,7 @@ export default function InvoiceInboxWorkspace(_props: WorkspaceComponentProps) {
       </header>
 
       {/* Mailed files that were not saved, and why (the Inkorg page shows the same line). */}
-      <UnsavedArrivalsLine className="mx-4 mt-3" onOpenItem={(id) => void handleSelect(id)} />
+      <UnsavedArrivalsLine className="mx-4 mt-3" onOpenItem={(id) => { void handleSelect(id); revealDetails() }} />
       {routedToArkiv.length > 0 && (
         <div className="mx-4 mt-3">
           <AttnLine action={arkivSection ? { label: tArkiv('underlag_routed_open'), href: '/arkiv' } : undefined}>
@@ -1728,7 +1758,7 @@ export default function InvoiceInboxWorkspace(_props: WorkspaceComponentProps) {
           sit side-by-side as three panes. */}
       <div className="xl:flex-1 grid grid-cols-1 xl:grid-cols-[280px_minmax(0,1fr)_340px] xl:min-h-0 xl:overflow-hidden">
         {/* List: flows naturally below xl; bounded with internal scroll at xl+ */}
-        <aside className="border-b xl:border-b-0 xl:border-r bg-muted/20 pt-3 xl:overflow-y-auto xl:block">
+        <aside ref={listRef} className="border-b xl:border-b-0 xl:border-r bg-muted/20 pt-3 xl:overflow-y-auto xl:block">
           {items.length > 0 && (
             <div className="px-3 pb-3 space-y-2 border-b">
               <div className="relative">
@@ -1866,6 +1896,7 @@ export default function InvoiceInboxWorkspace(_props: WorkspaceComponentProps) {
                       onClick={() => {
                         setSelectedPurchaseId(p.id)
                         setSelectedId(null)
+                        revealDetails()
                       }}
                     />
                   ))
@@ -1875,7 +1906,10 @@ export default function InvoiceInboxWorkspace(_props: WorkspaceComponentProps) {
                       item={item}
                       hasQuestion={!!item.document_id && !!questionForDocument(arkivQuestions, item.document_id)}
                       selected={item.id === selectedId}
-                      onClick={() => handleSelect(item.id)}
+                      onClick={() => {
+                        void handleSelect(item.id)
+                        revealDetails()
+                      }}
                       isChecked={selectedIds.has(item.id)}
                       onToggleChecked={(extend) => toggleSelected(item.id, extend)}
                       anyChecked={selectedIds.size > 0}
@@ -1890,11 +1924,22 @@ export default function InvoiceInboxWorkspace(_props: WorkspaceComponentProps) {
             this pane is hidden: the list's compact onboarding card is the
             single onboarding surface, avoiding a duplicated card. */}
         <main
+          ref={previewRef}
           className={cn(
-            'xl:overflow-hidden bg-muted/10 relative xl:block min-h-[55vh] xl:min-h-0',
+            'xl:overflow-hidden bg-muted/10 relative xl:block min-h-[55vh] xl:min-h-0 scroll-mt-2',
             !hasAnyItem && 'hidden xl:block'
           )}
         >
+          {(selected || selectedPurchase) && (
+            // Stacked below xl, the list is above this pane: the way back to
+            // it, to the row this document was opened from.
+            <div className="xl:hidden border-b px-2 py-1.5">
+              <Button variant="ghost" size="default" onClick={backToList}>
+                <ArrowUpIcon className="h-3.5 w-3.5 mr-1.5" />
+                {t('back_to_list')}
+              </Button>
+            </div>
+          )}
           {selectedPurchase ? (
             // There is no file to show, so the pane says why and then offers
             // the one thing that resolves it. Telling somebody a document is
@@ -2457,6 +2502,7 @@ function InboxRow({
         type="button"
         onClick={onClick}
         disabled={isPlaceholder}
+        aria-current={selected ? 'true' : undefined}
         className={cn(
           'flex-1 text-left px-3 py-2 flex flex-col gap-0.5 min-w-0',
           isPlaceholder && 'cursor-default'
@@ -2713,6 +2759,7 @@ function PurchaseRow({
       <button
         type="button"
         onClick={onClick}
+        aria-current={selected ? 'true' : undefined}
         className={cn(
           'w-full text-left px-3 py-2 border-b transition-colors',
           selected ? 'bg-secondary' : 'hover:bg-secondary/60',
