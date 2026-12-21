@@ -45,6 +45,7 @@ import { ensureInvoiceNumber, invoiceNumberingFailure } from '@/lib/invoices/ens
 import { invoiceLacksCustomer } from '@/lib/invoices/invoice-customer'
 import {
   finishIssuedInvoice,
+  issueStandingRefusal,
   markInvoiceSentAndBook,
   restoreUnbookedDraft,
   type MarkSentAndBookResult,
@@ -513,6 +514,12 @@ export async function sendInvoiceViaPeppol(
   const document = generated
 
   if (dryRun) {
+    // A verifikat already posted for the draft: the issue step refuses it
+    // (submitStagedDocument), so the dry run answers the same.
+    if (wasDraft) {
+      const standing = await issueStandingRefusal(supabase, companyId, invoice, company, false, log)
+      if (standing) return refuse(standing.code, standing.details ? { details: standing.details } : {})
+    }
     return {
       ok: true,
       dryRun: true,
@@ -1038,6 +1045,9 @@ export async function getInvoicePeppolReadiness(
         blockers.push(blocker('INVOICE_SEND_PAYMENT_ACCOUNT_MISSING', { field: 'company.payment_accounts' }))
       }
     }
+    // A verifikat already posted for the draft, which the issue step refuses.
+    const standing = await issueStandingRefusal(supabase, companyId, invoice, company, false, ctx.log)
+    if (standing) blockers.push(blocker(standing.code))
   }
 
   // The files the e-faktura would carry (crm#1545), checked on the stored

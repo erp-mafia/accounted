@@ -79,6 +79,7 @@ import {
   emailRefusal,
   issuable,
   lacksMomsRuta,
+  issueStandingRefusal,
   markInvoiceSentAndBook,
   restoreUnbookedDraft,
 } from '@/lib/invoices/issue-and-book-invoice'
@@ -517,6 +518,15 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
     }
 
     if (ctx.dryRun) {
+      // A verifikat already posted for the draft: the issue step below
+      // refuses it, so the dry run answers the same.
+      const standing = await issueStandingRefusal(ctx.supabase, ctx.companyId!, typed, settings, false, ctx.log)
+      if (standing) {
+        return v1ErrorResponseFromCode(standing.code, ctx.log, {
+          requestId: ctx.requestId,
+          ...(standing.details ? { details: standing.details } : {}),
+        })
+      }
       // Dry-run stops here. Validated everything that doesn't have side
       // effects; preview the would-be sent state.
       const response = dryRunPreview(

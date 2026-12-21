@@ -1686,6 +1686,26 @@ function standingVerifikatRefusal(
   )
 }
 
+/**
+ * The issue step's refusal of a draft whose sale verifikat already stands,
+ * asked at the staging of a send that issues it.
+ */
+async function refuseStandingIssueVerifikat(
+  supabase: SupabaseClient,
+  companyId: string,
+  invoice: Pick<Invoice, 'id' | 'document_type' | 'vat_treatment'>,
+  tool: string,
+): Promise<void> {
+  const settings = await supabase
+    .from('company_settings')
+    .select('accounting_method, defer_invoice_booking')
+    .eq('company_id', companyId)
+    .maybeSingle()
+  if (settings.error) throw dbError(settings.error)
+  const standing = await issueStandingRefusal(supabase, companyId, invoice, settings.data, false, log)
+  if (standing) throw standingVerifikatRefusal(tool, standing)
+}
+
 /** The approval's refusal of a bank match whose payment verifikat already stands, asked at staging. */
 async function refuseStandingMatchVerifikat(
   supabase: SupabaseClient,
@@ -13892,6 +13912,7 @@ export const tools: McpTool[] = [
       } else {
         const refused = emailSendRefusal(invoice)
         if (refused) throw emailSendRefusalError(refused, invoiceId)
+        await refuseStandingIssueVerifikat(supabase, companyId, invoice, 'gnubok_send_invoice')
       }
 
       // The customer was deleted while the draft pointed at it (crm#263).
@@ -14085,6 +14106,26 @@ export const tools: McpTool[] = [
         .eq('company_id', companyId)
         .maybeSingle()
       if (settingsError) throw dbError(settingsError)
+      // A draft whose sale verifikat already stands: the issue step refuses it.
+      for (const [index, invoiceId] of invoiceIds.entries()) {
+        const standing = await issueStandingRefusal(
+          supabase,
+          companyId,
+          byId.get(invoiceId) as Invoice,
+          settings as Parameters<typeof issueBooksDocument>[1],
+          false,
+          log,
+        )
+        if (!standing) continue
+        const entry = getErrorEntry(standing.code)
+        const voucher = standing.details?.voucher ? ` Voucher: ${standing.details.voucher}.` : ''
+        issues.push({
+          field: `invoice_ids[${index}]`,
+          en: `${standing.code}: ${entry?.message_en ?? standing.code}${voucher}`,
+          sv: entry?.message_sv ?? standing.code,
+        })
+      }
+      if (issues.length > 0) throw fieldValidationError('gnubok_bulk_send_invoices', issues)
       // Per draft, by the issue step's rule: under kontantmetoden only an EU
       // sale books at issue (customerInvoiceBookingMoment).
       const postsOnIssue = (invoice: Invoice): boolean =>
