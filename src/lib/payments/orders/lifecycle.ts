@@ -163,6 +163,9 @@ const RESOLVE_CODES: Record<string, string> = {
   not_resolvable: 'PAYMENT_ORDER_NOT_RESOLVABLE',
   payment_not_found: 'PAYMENT_ORDER_PAYMENT_NOT_FOUND',
   payment_mismatch: 'PAYMENT_ORDER_PAYMENT_MISMATCH',
+  // A signing of the order began after resolvePaymentOrder counted its days.
+  signing_recent: 'PAYMENT_RELEASE_NEEDS_BANK_CHECK',
+  bank_answer_recent: 'PAYMENT_RELEASE_NEEDS_BANK_CHECK',
 }
 
 function providerFailure(error: unknown): { code: string; details: { provider_code: string } } {
@@ -741,6 +744,20 @@ export async function cancelPaymentOrder(
 }
 
 /**
+ * The refusal that names the day a person may let go of a payment the bank no
+ * longer knows, once they have looked in the online bank (resolvePaymentOrder).
+ */
+function releaseNeedsBankCheck(orderId: string, bankAnswer: string | null, releasableFrom: string): OperationOutcome<never> {
+  return {
+    ok: false,
+    code: 'PAYMENT_RELEASE_NEEDS_BANK_CHECK',
+    details: { payment_order_id: orderId, bank_answer: bankAnswer, releasable_from: releasableFrom },
+    messageSv: `Banken har inte bekräftat att betalningen är stoppad. Har den signerats kan den redan vara betald eller betalas senare. Därför ligger den kvar här. Gör ingen ny betalning. Kontrollera i internetbanken den ${releasableFrom} eller senare att den inte finns bland kommande, genomförda eller osignerade betalningar.`,
+    messageEn: `The bank has not confirmed that the payment is stopped. If it was signed, it may already be paid or be paid later. So it stays here. Do not make a new payment. Check in the online bank on ${releasableFrom} or later that it is not among the upcoming, completed or unsigned payments.`,
+  }
+}
+
+/**
  * A person settles an order the bank cannot settle (resolve_payment_order in
  * the payments migration): one whose bank outcome is unknown, or one
  * stranded with a payment id the bank no longer knows or cannot be asked
@@ -755,7 +772,9 @@ export async function cancelPaymentOrder(
  *     the bank's last answer and the last BankID start are all more than
  *     UNANSWERED_READ_STOP_DAYS past: by then a payment that went out shows
  *     there. Signed or not: our record misses a BankID the bank never
- *     answered about.
+ *     answered about. So also an order left awaiting its signature after
+ *     its BankID finished, which the bank never reported on and no status
+ *     read closes once the sync stops asking.
  *   paid: the bank paid it; the person names the payment row on the invoice
  *     that booked it (an outcome-unknown order paid in the online bank, a
  *     stranded payment whose debit was matched by hand).
@@ -798,6 +817,10 @@ export async function resolvePaymentOrder(
     // not carry the start of the one before it, so its own making counts too,
     // and a signing that cannot be read may have started now.
     const signing = await readSigning(ctx, order)
+    // A second signature over its basket may still sign it: never let go this way (resolve_payment_order).
+    if (order.status === 'awaiting_signature' && signing?.status === 'awaiting_second_signer') {
+      return { ok: false, code: 'PAYMENT_ORDER_NOT_RESOLVABLE', details: { payment_order_id: order.id, status: order.status } }
+    }
     const unreadable = order.batch_id && !signing ? new Date().toISOString() : null
     const countedFrom = [order.provider_status_at, signing?.created_at, signing?.signing_started_at, unreadable]
       .filter((at): at is string => Boolean(at))
@@ -806,16 +829,10 @@ export async function resolvePaymentOrder(
     const releasableFrom = addDaysIso(countedFrom, UNANSWERED_READ_STOP_DAYS + 1)
     if (!input.checkedOnlineBank || todayIsoStockholm() < releasableFrom) {
       // resolve_payment_order never lets go of one in any other status: no day to name.
-      if (!['submitted', 'awaiting_second_signer', 'accepted'].includes(order.status)) {
+      if (!['submitted', 'awaiting_signature', 'awaiting_second_signer', 'accepted'].includes(order.status)) {
         return { ok: false, code: 'PAYMENT_ORDER_NOT_RESOLVABLE', details: { payment_order_id: order.id, status: order.status } }
       }
-      return {
-        ok: false,
-        code: 'PAYMENT_RELEASE_NEEDS_BANK_CHECK',
-        details: { payment_order_id: order.id, bank_answer: bankAnswer, releasable_from: releasableFrom },
-        messageSv: `Banken har inte bekräftat att betalningen är stoppad. Har den signerats kan den redan vara betald eller betalas senare. Därför ligger den kvar här. Gör ingen ny betalning. Kontrollera i internetbanken den ${releasableFrom} eller senare att den inte finns bland kommande, genomförda eller osignerade betalningar.`,
-        messageEn: `The bank has not confirmed that the payment is stopped. If it was signed, it may already be paid or be paid later. So it stays here. Do not make a new payment. Check in the online bank on ${releasableFrom} or later that it is not among the upcoming, completed or unsigned payments.`,
-      }
+      return releaseNeedsBankCheck(order.id, bankAnswer, releasableFrom)
     }
   }
 
@@ -830,6 +847,14 @@ export async function resolvePaymentOrder(
   })
   if (error) throw error
   const result = data as { ok: boolean; status?: string; code?: string; details?: unknown }
+  // A signing or a bank answer that came after the count above, seen by the
+  // function under its lock: the day counts from it.
+  const recentAt = result.code === 'signing_recent' || result.code === 'bank_answer_recent'
+    ? (result.details as { at?: string } | undefined)?.at
+    : undefined
+  if (!result.ok && recentAt) {
+    return releaseNeedsBankCheck(order.id, bankAnswer, addDaysIso(todayIsoStockholm(new Date(recentAt)), UNANSWERED_READ_STOP_DAYS + 1))
+  }
   if (!result.ok || !result.status) {
     return {
       ok: false,

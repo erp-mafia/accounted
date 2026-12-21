@@ -1128,14 +1128,127 @@ describe('resolve_payment_order', () => {
     expect(events).toEqual([{ actor_user_id: ctx.userId, detail: { resolution: 'not_at_bank', by: 'person', bank_answer: 'outcome_unknown' } }])
   })
 
+  /** resolve_payment_order not_at_bank on a connection of its own, whose pid a test can watch wait. */
+  async function resolveOnOwnConnection(ctx: { companyId: string; orderId: string; userId: string }, bankAnswer: string) {
+    const client = await getPool().connect()
+    const { rows } = await client.query(`SELECT pg_backend_pid() AS pid`)
+    const result = client
+      .query(`SELECT public.resolve_payment_order($1, $2, 'not_at_bank', $3, $4, NULL) AS result`, [ctx.companyId, ctx.orderId, ctx.userId, bankAnswer])
+      .then(({ rows: [row] }) => row!.result as { ok: boolean; status?: string; code?: string })
+      .finally(() => client.release())
+    return { pid: rows[0]!.pid as number, result }
+  }
+
+  /** Until the session waits on a row lock; throws after five seconds. */
+  async function waitUntilBlocked(pid: number) {
+    for (let i = 0; i < 100; i += 1) {
+      const { rows } = await getPool().query(`SELECT wait_event_type FROM pg_stat_activity WHERE pid = $1`, [pid])
+      if (rows[0]?.wait_event_type === 'Lock') return
+      await new Promise((done) => setTimeout(done, 50))
+    }
+    throw new Error(`session ${pid} never waited on a lock`)
+  }
+
+  /** The signing of the order made, and its BankID started, so long ago (created_at is immutable: written past the trigger). */
+  async function signingDaysAgo(batchId: string, days: number) {
+    const client = await getPool().connect()
+    try {
+      await client.query('BEGIN')
+      await client.query(`SET LOCAL session_replication_role = replica`)
+      await client.query(
+        `UPDATE public.payment_order_batches SET created_at = now() - make_interval(days => $2), signing_started_at = now() - make_interval(days => $2) WHERE id = $1`,
+        [batchId, days],
+      )
+      await client.query('COMMIT')
+    } finally {
+      client.release()
+    }
+  }
+
   it('cancels a stranded payment only when the bank does not know it or cannot be asked', async () => {
     const ctx = await claimedOrder('op-pay-s1')
     await setStatus(ctx.orderId, 'accepted')
+    await signingDaysAgo(ctx.batchId, 20)
     expect(await resolve(ctx, 'not_at_bank')).toMatchObject({ ok: false, code: 'not_resolvable' })
     expect(await resolve(ctx, 'not_at_bank', { bankAnswer: 'still_there' })).toMatchObject({ ok: false, code: 'not_resolvable' })
     expect(await resolve(ctx, 'not_at_bank', { bankAnswer: 'no_provider' })).toEqual({ ok: true, status: 'cancelled' })
     const { rows } = await getPool().query(`SELECT status, provider_payment_id FROM public.payment_orders WHERE id = $1`, [ctx.orderId])
     expect(rows[0]).toEqual({ status: 'cancelled', provider_payment_id: 'op-pay-s1' })
+  })
+
+  it('cancels a payment left awaiting its signature on the same terms, and records who and what the bank said', async () => {
+    const ctx = await claimedOrder('op-pay-w1')
+    await setStatus(ctx.orderId, 'awaiting_signature')
+    // A signing made or a BankID started within two weeks may still sign it, whatever the caller counted.
+    expect(await resolve(ctx, 'not_at_bank', { bankAnswer: 'not_found' })).toMatchObject({ ok: false, code: 'signing_recent' })
+    await signingDaysAgo(ctx.batchId, 13)
+    expect(await resolve(ctx, 'not_at_bank', { bankAnswer: 'not_found' })).toMatchObject({ ok: false, code: 'signing_recent' })
+    await signingDaysAgo(ctx.batchId, 16)
+    // A second signature over its basket may still sign it.
+    await getPool().query(`UPDATE public.payment_order_batches SET status = 'awaiting_second_signer' WHERE id = $1`, [ctx.batchId])
+    expect(await resolve(ctx, 'not_at_bank', { bankAnswer: 'not_found' })).toMatchObject({ ok: false, code: 'not_resolvable' })
+    // A status sync moving its signing to a second signer while the function
+    // reads it: the function waits for that move and keeps the order.
+    const sync = await getPool().connect()
+    let racing: Promise<unknown> = Promise.resolve()
+    try {
+      // Back to the signing the sync reads (a move the lifecycle never makes: written past the trigger).
+      await sync.query('BEGIN')
+      await sync.query(`SET LOCAL session_replication_role = replica`)
+      await sync.query(`UPDATE public.payment_order_batches SET status = 'awaiting_signature' WHERE id = $1`, [ctx.batchId])
+      await sync.query('COMMIT')
+      await sync.query('BEGIN')
+      await sync.query(`UPDATE public.payment_order_batches SET status = 'awaiting_second_signer' WHERE id = $1`, [ctx.batchId])
+      const waiting = await resolveOnOwnConnection(ctx, 'not_found')
+      racing = waiting.result
+      await waitUntilBlocked(waiting.pid)
+      await sync.query('COMMIT')
+      expect(await waiting.result).toMatchObject({ ok: false, code: 'not_resolvable' })
+    } finally {
+      await sync.query('ROLLBACK').catch(() => undefined)
+      sync.release()
+      await racing.catch(() => undefined)
+    }
+    // It waits for the signing before it takes the order, as a resign takes them, so the two never deadlock.
+    const resign = await getPool().connect()
+    const other = await getPool().connect()
+    racing = Promise.resolve()
+    try {
+      await resign.query('BEGIN')
+      await resign.query(`SELECT id FROM public.payment_order_batches WHERE id = $1 FOR UPDATE`, [ctx.batchId])
+      const waiting = await resolveOnOwnConnection(ctx, 'not_found')
+      racing = waiting.result
+      await waitUntilBlocked(waiting.pid)
+      await other.query('BEGIN')
+      await expect(other.query(`SELECT id FROM public.payment_orders WHERE id = $1 FOR UPDATE NOWAIT`, [ctx.orderId])).resolves.toBeTruthy()
+      await other.query('ROLLBACK')
+      await resign.query('COMMIT')
+      expect(await waiting.result).toMatchObject({ ok: false, code: 'not_resolvable' })
+    } finally {
+      await other.query('ROLLBACK').catch(() => undefined)
+      await resign.query('ROLLBACK').catch(() => undefined)
+      other.release()
+      resign.release()
+      await racing.catch(() => undefined)
+    }
+    await getPool().query(`UPDATE public.payment_order_batches SET status = 'signed' WHERE id = $1`, [ctx.batchId])
+    expect(await resolve(ctx, 'not_at_bank')).toMatchObject({ ok: false, code: 'not_resolvable' })
+    expect(await resolve(ctx, 'not_at_bank', { bankAnswer: 'still_there' })).toMatchObject({ ok: false, code: 'not_resolvable' })
+    // A bank answer within two weeks, as the locked order holds it.
+    await getPool().query(`UPDATE public.payment_orders SET provider_status = 'RCVD', provider_status_at = now() - interval '13 days' WHERE id = $1`, [ctx.orderId])
+    expect(await resolve(ctx, 'not_at_bank', { bankAnswer: 'not_found' })).toMatchObject({ ok: false, code: 'bank_answer_recent' })
+    await getPool().query(`UPDATE public.payment_orders SET provider_status_at = now() - interval '16 days' WHERE id = $1`, [ctx.orderId])
+    expect(await resolve(ctx, 'not_at_bank', { bankAnswer: 'not_found' })).toEqual({ ok: true, status: 'cancelled' })
+
+    const { rows } = await getPool().query(`SELECT status, cancelled_by, provider_payment_id FROM public.payment_orders WHERE id = $1`, [ctx.orderId])
+    expect(rows[0]).toEqual({ status: 'cancelled', cancelled_by: ctx.userId, provider_payment_id: 'op-pay-w1' })
+    const { rows: events } = await getPool().query(
+      `SELECT from_status, actor_user_id, detail FROM public.payment_order_events WHERE payment_order_id = $1 AND event_type = 'cancelled'`,
+      [ctx.orderId],
+    )
+    expect(events).toEqual([
+      { from_status: 'awaiting_signature', actor_user_id: ctx.userId, detail: { resolution: 'not_at_bank', by: 'person', bank_answer: 'not_found', provider_payment_id: 'op-pay-w1' } },
+    ])
   })
 
   it('settles an order a person confirms paid against the payment row on its invoice', async () => {
