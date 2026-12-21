@@ -47,9 +47,9 @@ const log: Logger = {
 
 /** What the issue answers for a credit note dated 2027-01-07 where no fiscal year covers it. */
 const NO_YEAR_SV =
-  'Det finns inget räkenskapsår som täcker fakturadatumet 2027-01-07. Skapa räkenskapsåret under Inställningar → Bokföring → Räkenskapsår och försök igen. Är företagets första räkenskapsår kortare än tolv månader kan du i stället förlänga det där, till högst 18 månader.'
+  'Det finns inget räkenskapsår som täcker fakturadatumet 2027-01-07. Skapa räkenskapsåret under Inställningar → Bokföring och skatt → Räkenskapsår och försök igen. Är företagets första räkenskapsår kortare än tolv månader kan du i stället förlänga det där, till högst 18 månader.'
 const NO_YEAR_EN =
-  'No fiscal year covers the invoice date 2027-01-07. Create the fiscal year under Settings → Bookkeeping → Fiscal years and try again. If the company\'s first fiscal year is shorter than twelve months, you can extend it there instead, to at most 18 months.'
+  'No fiscal year covers the invoice date 2027-01-07. Create the fiscal year under Settings → Bookkeeping and tax → Fiscal years and try again. If the company\'s first fiscal year is shorter than twelve months, you can extend it there instead, to at most 18 months.'
 
 function makeCreditNote(overrides: Partial<CreditNote> = {}) {
   return {

@@ -250,7 +250,7 @@ interface ClosedPeriodState {
  * map to three different remedies:
  *
  *   - klarmarkerad (closed_externally, no closing entry): "Öppna igen" in
- *     Inställningar > Bokföring > Räkenskapsår undoes it, so say so.
+ *     Inställningar > Bokföring och skatt > Räkenskapsår undoes it, so say so.
  *   - closed by a year-end run (closing entry): nothing self-serve reopens it.
  *   - locked only: "Lås upp" in the same settings section.
  */
@@ -260,7 +260,7 @@ export function closedPeriodRefusal(period: ClosedPeriodState): string | null {
     if (period.closed_externally && !period.closing_entry_id) {
       return (
         `${label} är markerat som avslutat i ett tidigare program och tar inte emot verifikationer. ` +
-        `Öppna det igen under Inställningar > Bokföring > Räkenskapsår (knappen Öppna igen), ` +
+        `Öppna det igen under Inställningar > Bokföring och skatt > Räkenskapsår (knappen Öppna igen), ` +
         `importera filen på nytt och klarmarkera året igen efteråt.`
       )
     }
@@ -272,12 +272,12 @@ export function closedPeriodRefusal(period: ClosedPeriodState): string | null {
     }
     return (
       `${label} är stängt och tar inte emot fler verifikationer. ` +
-      `Öppna räkenskapsåret under Inställningar > Bokföring > Räkenskapsår och importera sedan filen på nytt.`
+      `Öppna räkenskapsåret under Inställningar > Bokföring och skatt > Räkenskapsår och importera sedan filen på nytt.`
     )
   }
   if (period.locked_at) {
     return (
-      `${label} är låst. Lås upp det under Inställningar > Bokföring > Räkenskapsår ` +
+      `${label} är låst. Lås upp det under Inställningar > Bokföring och skatt > Räkenskapsår ` +
       `och importera sedan filen på nytt.`
     )
   }
@@ -393,7 +393,7 @@ export async function precheckFiscalPeriod(
       message:
         `SIE-filens räkenskapsår (${startDate} till ${endDate}) överlappar men matchar inte ett befintligt räkenskapsår i Accounted ` +
         `(${existingPeriod.name}: ${existingPeriod.periodStart} till ${existingPeriod.periodEnd}). ` +
-        `Justera räkenskapsåret i Inställningar → Bokföring → Räkenskapsår så att det matchar SIE-filen exakt, eller importera en SIE-fil som täcker exakt samma period.`,
+        `Justera räkenskapsåret i Inställningar → Bokföring och skatt → Räkenskapsår så att det matchar SIE-filen exakt, eller importera en SIE-fil som täcker exakt samma period.`,
     }
   }
 
@@ -544,7 +544,7 @@ export async function ensureFiscalPeriod(
       throw userFacing(
         new Error(
           `Räkenskapsåret som överlappar SIE-filens räkenskapsår (${startDate} till ${endDate}) är tomt men kan inte ersättas, ` +
-            `eftersom andra uppgifter är kopplade till det. Ändra dess datum under Inställningar > Bokföring > Räkenskapsår ` +
+            `eftersom andra uppgifter är kopplade till det. Ändra dess datum under Inställningar > Bokföring och skatt > Räkenskapsår ` +
             `till ${startDate} till ${endDate}, så används det för importen, eller så att det inte längre överlappar. ` +
             `Importera sedan filen på nytt.`,
         ),

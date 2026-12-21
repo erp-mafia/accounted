@@ -76,7 +76,7 @@ export type AnnualReportIssueSeverity = 'error' | 'warning' | 'info'
 /**
  * Where a finding's remediation starts when it starts outside the
  * årsredovisning: the year-end (bokslut) of the year, the company lock date
- * under Inställningar, Bokföring, or the year under Inställningar,
+ * under Inställningar, Bokföring och skatt, or the year under Inställningar,
  * Räkenskapsår, to unlock it or to open it again.
  */
 export type AnnualReportIssueWayOut = 'bokslut' | 'lock_date' | 'unlock_year' | 'reopen_year'

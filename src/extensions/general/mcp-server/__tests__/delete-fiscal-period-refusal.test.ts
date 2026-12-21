@@ -36,7 +36,7 @@ describe('gnubok_delete_fiscal_period: a year with verifikat', () => {
     expect(error.retryable).toBe(false)
     expect(error.message_sv).toContain('12 verifikationer')
     expect(error.remediation?.description).toContain('Nollställ')
-    expect(error.remediation?.description).toContain('Inställningar > Bokföring > Räkenskapsår')
+    expect(error.remediation?.description).toContain('Inställningar > Bokföring och skatt > Räkenskapsår')
     expect(findCall('pending_operations', 'insert')).toBeUndefined()
   })
 })

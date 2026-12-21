@@ -159,7 +159,7 @@ describe('durable SIE HTTP boundaries',()=>{
     // route hands to errorResponse (it is not a SIEJobValidationError).
     const { userFacing } = await import('@/lib/errors/user-facing')
     const refusal = 'Räkenskapsåret 2021 (2021-01-01 till 2021-12-31) är markerat som avslutat i ett tidigare program och tar inte emot verifikationer. ' +
-      'Öppna det igen under Inställningar > Bokföring > Räkenskapsår (knappen Öppna igen), importera filen på nytt och klarmarkera året igen efteråt.'
+      'Öppna det igen under Inställningar > Bokföring och skatt > Räkenskapsår (knappen Öppna igen), importera filen på nytt och klarmarkera året igen efteråt.'
     submit.mockRejectedValueOnce(userFacing(new Error(refusal)))
     const form = new FormData()
     form.set('file', new File(['#SIETYP 4\n#RAR 0 20210101 20211231'], 'closed.se'))

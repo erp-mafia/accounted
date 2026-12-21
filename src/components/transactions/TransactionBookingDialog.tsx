@@ -389,7 +389,7 @@ export default function TransactionBookingDialog({
                 sourceType="bank_transaction"
                 sourceId={transaction.id}
                 // Series picker seeded from the bank account's own series
-                // (Inställningar → Bokföring → Verifikationsserie per bankkonto).
+                // (Inställningar → Bokföring och skatt → Verifikationsserie per bankkonto).
                 seriesPicker
                 cashAccountId={transaction.cash_account_id ?? null}
                 underlagDocumentIds={attachments.documentIds}

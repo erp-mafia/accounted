@@ -167,7 +167,7 @@ describe('sendRecurringInvoiceByWay: a refused verifikat', () => {
   // draft untouched, as the e-post send says it.
   it('says the issue step\'s sentence when no fiscal year covers the invoice date', async () => {
     const dated =
-      'Det finns inget räkenskapsår som täcker fakturadatumet 2027-01-07. Skapa räkenskapsåret under Inställningar → Bokföring → Räkenskapsår, eller ändra fakturadatumet. Är företagets första räkenskapsår kortare än tolv månader kan du i stället förlänga det där, till högst 18 månader.'
+      'Det finns inget räkenskapsår som täcker fakturadatumet 2027-01-07. Skapa räkenskapsåret under Inställningar → Bokföring och skatt → Räkenskapsår, eller ändra fakturadatumet. Är företagets första räkenskapsår kortare än tolv månader kan du i stället förlänga det där, till högst 18 månader.'
     mockSendToMailbox.mockResolvedValue({
       ok: false,
       code: 'INVOICE_BOOK_NO_FISCAL_PERIOD',

@@ -209,7 +209,7 @@ describe('the recurring invoice run on the first day of a year not recorded yet'
     expect(post).not.toHaveBeenCalled()
     expect(mail).not.toHaveBeenCalled()
     expect(db.tables.invoices).toMatchObject([{ status: 'draft', invoice_date: '2027-01-01' }])
-    expect(schedule().last_run_warning).toContain('Skapa räkenskapsåret under Inställningar → Bokföring → Räkenskapsår')
+    expect(schedule().last_run_warning).toContain('Skapa räkenskapsåret under Inställningar → Bokföring och skatt → Räkenskapsår')
     expect(schedule().last_run_warning).toContain('Fakturan ligger kvar som utkast')
 
     // The schedule has moved on: the refused invoice waits as a draft for a

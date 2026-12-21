@@ -785,7 +785,7 @@ describe('executeRecurringSchedule auto-send', () => {
     expect(result.autoSent).toBe(false)
     expect(result.warning).toContain('Auto-utskick stoppades: faktura F-1 kunde inte bokföras')
     expect(result.warning).toContain('Det finns inget räkenskapsår som täcker fakturadatumet 2026-07-06.')
-    expect(result.warning).toContain('Inställningar → Bokföring → Räkenskapsår')
+    expect(result.warning).toContain('Inställningar → Bokföring och skatt → Räkenskapsår')
     expect(result.warning).toContain('ligger kvar som utkast')
     expect(mockSendEmail).not.toHaveBeenCalled()
   })

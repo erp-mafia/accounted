@@ -372,7 +372,7 @@ function refusalOf(error: unknown, parsed: ParsedSIEFile | null): string | null 
       return getErrorEntry(error.code)?.message_sv ?? error.message
     default:
       return error.message === NO_MATCHING_FISCAL_YEAR
-        ? 'Filen gäller ett räkenskapsår som inte finns här. Skapa det under Inställningar > Bokföring > Räkenskapsår och mejla filen igen.'
+        ? 'Filen gäller ett räkenskapsår som inte finns här. Skapa det under Inställningar > Bokföring och skatt > Räkenskapsår och mejla filen igen.'
         : error.message
   }
 }

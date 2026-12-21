@@ -100,14 +100,14 @@ describe('/api/import/opening-balance/split-per-project', () => {
     const { status, body } = await parseJsonResponse<Envelope>(await post({ fiscal_period_id: PERIOD_ID }))
     expect(status).toBe(409)
     expect(body.error?.code).toBe('OB_SPLIT_PERIOD_LOCKED')
-    expect(body.error?.message).toMatch(/Inställningar › Bokföring › Räkenskapsår › Lås upp/)
+    expect(body.error?.message).toMatch(/Inställningar › Bokföring och skatt › Räkenskapsår › Lås upp/)
   })
 
   it('refuses a closed year with the guidance to reopen it', async () => {
     mockSplit.mockResolvedValue({ ok: false, code: 'OB_SPLIT_PERIOD_CLOSED' })
     const { status, body } = await parseJsonResponse<Envelope>(await post({ fiscal_period_id: PERIOD_ID }))
     expect(status).toBe(409)
-    expect(body.error?.message).toMatch(/Inställningar › Bokföring › Räkenskapsår › Öppna igen/)
+    expect(body.error?.message).toMatch(/Inställningar › Bokföring och skatt › Räkenskapsår › Öppna igen/)
   })
 
   it('passes a composed Swedish message through (unresolved project codes)', async () => {

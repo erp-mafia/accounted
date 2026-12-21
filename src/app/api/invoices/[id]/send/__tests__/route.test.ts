@@ -775,9 +775,9 @@ describe('POST /api/invoices/[id]/send', () => {
   // year to create, the send passes it on, and nothing is emailed.
   it('answers 400 INVOICE_BOOK_NO_FISCAL_PERIOD, naming the date, for a credit note dated where no fiscal year exists', async () => {
     const noYearSv =
-      'Det finns inget räkenskapsår som täcker fakturadatumet 2027-01-07. Skapa räkenskapsåret under Inställningar → Bokföring → Räkenskapsår och försök igen. Är företagets första räkenskapsår kortare än tolv månader kan du i stället förlänga det där, till högst 18 månader.'
+      'Det finns inget räkenskapsår som täcker fakturadatumet 2027-01-07. Skapa räkenskapsåret under Inställningar → Bokföring och skatt → Räkenskapsår och försök igen. Är företagets första räkenskapsår kortare än tolv månader kan du i stället förlänga det där, till högst 18 månader.'
     const noYearEn =
-      'No fiscal year covers the invoice date 2027-01-07. Create the fiscal year under Settings → Bookkeeping → Fiscal years and try again. If the company\'s first fiscal year is shorter than twelve months, you can extend it there instead, to at most 18 months.'
+      'No fiscal year covers the invoice date 2027-01-07. Create the fiscal year under Settings → Bookkeeping and tax → Fiscal years and try again. If the company\'s first fiscal year is shorter than twelve months, you can extend it there instead, to at most 18 months.'
     const creditNote = makeInvoice({
       id: 'credit-1',
       invoice_number: 'KR-F-2024001',
@@ -1096,7 +1096,7 @@ describe('POST /api/invoices/[id]/send', () => {
     expect(body.error.code).toBe('INVOICE_BOOK_NO_FISCAL_PERIOD')
     expect(body.error.details).toEqual({ invoiceDate: '2027-01-07' })
     expect(body.error.message).toContain('fakturadatumet 2027-01-07')
-    expect(body.error.message).toContain('Inställningar → Bokföring → Räkenskapsår')
+    expect(body.error.message).toContain('Inställningar → Bokföring och skatt → Räkenskapsår')
     expect(body.error.message_en).toContain('the invoice date 2027-01-07')
     expect(mockSendEmail).not.toHaveBeenCalled()
     expect(findCalls('invoices', 'update')).toEqual([[{ status: 'sent' }], [{ status: 'draft' }]])

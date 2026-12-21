@@ -7,7 +7,7 @@ import { readSIEUndoLockRefusal,withSIEPeriodRead,withSIEExternalReport } from '
 
 // crm#1022: the stage-time and dry-run lock answer is the database's own.
 describe('SIE undo lock answer', () => {
-  const sentence = 'Räkenskapsåret 2024 (2024-01-01 till 2024-12-31) är låst. Lås upp det under Inställningar > Bokföring > Räkenskapsår först och försök igen.'
+  const sentence = 'Räkenskapsåret 2024 (2024-01-01 till 2024-12-31) är låst. Lås upp det under Inställningar > Bokföring och skatt > Räkenskapsår först och försök igen.'
   it('asks sie_undo_lock_refusal for the company and import and returns its sentence', async () => {
     const {supabase}=createMockSupabase()
     supabase.rpc.mockResolvedValue({data:sentence,error:null})

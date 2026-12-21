@@ -162,7 +162,7 @@ describe('ensureFiscalPeriod replacing an empty year the next year is linked to'
     expect(error.code).toBe('VALIDATION_ERROR')
     expect(error.message).toBe(
       'Räkenskapsåret som överlappar SIE-filens räkenskapsår (2023-07-01 till 2024-12-31) är tomt men kan inte ersättas, ' +
-        'eftersom andra uppgifter är kopplade till det. Ändra dess datum under Inställningar > Bokföring > Räkenskapsår ' +
+        'eftersom andra uppgifter är kopplade till det. Ändra dess datum under Inställningar > Bokföring och skatt > Räkenskapsår ' +
         'till 2023-07-01 till 2024-12-31, så används det för importen, eller så att det inte längre överlappar. ' +
         'Importera sedan filen på nytt.',
     )

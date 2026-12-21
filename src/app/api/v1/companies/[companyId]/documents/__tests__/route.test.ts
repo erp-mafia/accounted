@@ -357,7 +357,7 @@ describe('POST /api/v1/companies/:companyId/documents', () => {
     expect(res.status).toBe(400)
     expect(body.error.code).toBe('DOC_UPLOAD_PERIOD_LOCKED')
     expect(body.error.message).toBe(answer.message_sv)
-    expect(body.error.message).toContain('Lås upp året eller öppna det igen under Inställningar → Bokföring → Räkenskapsår')
+    expect(body.error.message).toContain('Lås upp året eller öppna det igen under Inställningar → Bokföring och skatt → Räkenskapsår')
     expect(body.error.message_en).toBe(answer.message_en)
     expect(body.error.recovery_hint).toBe(answer.remediation!.description)
     expect(JSON.stringify(body)).not.toContain('Cannot attach')
