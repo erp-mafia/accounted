@@ -22,30 +22,9 @@ import {
 import { getPool } from '@/tests/pg/setup'
 import { withCompanyHeader } from '@/lib/supabase/company-pin'
 import { TOOL_PG_JWT_SECRET, TOOL_PG_REST_URL } from './client'
+import { installClaimsAuthUid } from './claims-auth-uid'
 
-// The Postgres image ships the legacy auth.uid(), which reads only the
-// one-claim setting PostgREST stopped sending; a hosted project's reads the
-// claims object too, and a user's session over HTTP needs it. Service role
-// requests carry no sub, so nothing changes for the other suites.
-beforeAll(async () => {
-  const client = await getPool().connect()
-  try {
-    await client.query('BEGIN')
-    await client.query('SET LOCAL ROLE supabase_auth_admin')
-    await client.query(`CREATE OR REPLACE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$
-      SELECT COALESCE(
-        NULLIF(current_setting('request.jwt.claim.sub', true), ''),
-        NULLIF(current_setting('request.jwt.claims', true), '')::jsonb ->> 'sub'
-      )::uuid
-    $$`)
-    await client.query('COMMIT')
-  } catch (err) {
-    await client.query('ROLLBACK')
-    throw err
-  } finally {
-    client.release()
-  }
-})
+beforeAll(installClaimsAuthUid)
 
 /** Realtime is never used here; Node 20 has no WebSocket to resolve (see ./client.ts). */
 class UnusedRealtimeTransport {

@@ -417,7 +417,10 @@ export default function JournalEntryDetailPage({ params }: { params: Promise<{ i
   const handleDelete = useCallback(async () => {
     setIsDeleting(true)
     try {
-      const res = await fetch(`/api/bookkeeping/journal-entries/${id}`, { method: 'DELETE' })
+      // The status this page shows and the dialog described: a draft posted
+      // since the page was read is refused instead of deleted.
+      const query = entry ? `?expected_status=${encodeURIComponent(entry.status)}` : ''
+      const res = await fetch(`/api/bookkeeping/journal-entries/${id}${query}`, { method: 'DELETE' })
       const result = await res.json()
       if (res.ok) {
         const wasDraft = result.data?.was_draft === true
@@ -431,6 +434,7 @@ export default function JournalEntryDetailPage({ params }: { params: Promise<{ i
       } else {
         toast({ title: t('toast_delete_failed'), description: getErrorMessage(result, { context: 'journal_entry' }), variant: 'destructive' })
         setShowDeleteConfirm(false)
+        if (result?.error?.code === 'JOURNAL_ENTRY_STATUS_CHANGED') void fetchData()
       }
     } catch {
       toast({ title: t('toast_delete_failed_generic'), variant: 'destructive' })
@@ -438,7 +442,7 @@ export default function JournalEntryDetailPage({ params }: { params: Promise<{ i
     } finally {
       setIsDeleting(false)
     }
-  }, [id, router, toast, t, listHref])
+  }, [id, entry, router, toast, t, listHref, fetchData])
 
   // The verifikation as a PDF (rows, sums, underlag by name, rättelser). The
   // server names the file; a refusal comes back as a toast, never as a saved

@@ -259,6 +259,34 @@ describe('POST .../journal-entries/{id}/reverse', () => {
     expect((await res.json()).data.owned_by).toBeNull()
   })
 
+  // A payment verifikat no payment row names, on an invoice migrated with part
+  // of it paid: the storno cannot tell its own share from the migrated one,
+  // and the engine's payment reversal hook refuses it. The dry run asks the
+  // same check, so it never says yes where the real call refuses.
+  it('409 PAYMENT_STORNO_UNEXPLAINED_PAID for an unlinked payment on a migrated invoice, dry run and live', async () => {
+    const migrated = {
+      company_members: OWNER,
+      journal_entries: { data: { ...ORIGINAL.data, source_type: 'invoice_paid', source_id: 'inv-1' }, error: null },
+      fiscal_periods: YEAR_2025,
+      company_settings: NO_LOCK_DATE,
+      invoice_payments: { data: [], error: null },
+      invoices: { data: { paid_amount: 400, total: 1250, number: 'F-7', credited_invoice_id: null }, error: null },
+      migration_source_records: { data: [{ id: 'm-1' }], error: null },
+    }
+    for (const query of ['?dry_run=true', '']) {
+      mockServiceClient.mockReturnValue(makeClient(migrated))
+
+      const res = await POST(request(undefined, query), params())
+
+      expect(res.status).toBe(409)
+      expect((await res.json()).error).toMatchObject({
+        code: 'PAYMENT_STORNO_UNEXPLAINED_PAID',
+        details: { invoiceId: 'inv-1', invoiceNumber: 'F-7', invoiceKind: 'customer' },
+      })
+    }
+    expect(reverseEntryMock).not.toHaveBeenCalled()
+  })
+
   it('maps a lock taken between the pre-flight and the engine to PERIOD_LOCKED', async () => {
     mockServiceClient.mockReturnValue(openYear())
     reverseEntryMock.mockRejectedValueOnce(new TargetPeriodLockedError('2025-11-15', '2026-02-01T00:00:00Z'))

@@ -101,6 +101,7 @@ import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-m
 import { paymentPrecedesCarry } from '@/lib/bookkeeping/kontantmetod-carry-guard'
 import { isMatchableSupplierInvoiceStatus, MATCHABLE_SUPPLIER_INVOICE_STATUSES } from '@/lib/bookkeeping/matchable-statuses'
 import { recordSupplierInvoicePaymentRow } from '@/lib/invoices/supplier-invoice-payment-row'
+import { unlinkedVerifikatRefusal } from '@/lib/invoices/unlinked-verifikat'
 import { linkBasisColumns, linkBasisColumnsFor, type LinkBasisInput } from '@/lib/links/stamp'
 import {
   bookRegistrationBeforeSettlement,
@@ -365,6 +366,17 @@ async function runSupplierBankMatch(
     }
   }
   const replaced = rebooking.outcome === 'replace' ? rebooking : null
+
+  // A verifikat that already books a payment of this invoice, posted while its
+  // answer or its link was lost: refused, whatever `force` says, before the
+  // duplicate guard below asks about one a person may dismiss.
+  try {
+    const standing = await unlinkedVerifikatRefusal(supabase, companyId, [supplierInvoiceId], 'supplier_payment')
+    if (standing) return { ok: false, ...standing }
+  } catch (err) {
+    log.error('supplier bank match stopped: a verifikat already posted could not be ruled out', err as Error)
+    return { ok: false, code: 'BANK_ROW_READ_FAILED', details: { read: 'journal_entries' } }
+  }
 
   // Does a posted verifikat already book this payment? The customer match's
   // soft-duplicate guard, same detector, same force binding (accounted#58):

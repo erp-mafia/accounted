@@ -65,6 +65,7 @@ import { coerceDimensionsBag } from '@/lib/bookkeeping/dimension-resolver'
 import { resolveSettlementAccount } from '@/lib/bookkeeping/settlement-account'
 import { fetchExchangeRate } from '@/lib/currency/riksbanken'
 import { planSaleBeforeSettlement } from '@/lib/invoices/sale-first'
+import { unlinkedMatchRefusal } from '@/lib/invoices/book-customer-bank-match'
 import { sessionFailureResponse } from '@/lib/operations/session'
 import type { CreateJournalEntryLineInput, Currency, EntityType, Invoice } from '@/types'
 import { z } from 'zod'
@@ -351,6 +352,22 @@ export const GET = withRouteContext(
         : unplacedFee !== null
           ? { fee: unplacedFee, account: null, required: feeRequired }
           : null
+
+    // A verifikat that already books this payment, posted while its answer or
+    // its link was lost: the POST refuses it (bookCustomerBankMatch), so the
+    // preview answers the same. A payment is taken as settling in full when
+    // the dialog will ask for the fee that makes it one, and while the rate
+    // that decides it is not known yet.
+    try {
+      const standing = await unlinkedMatchRefusal(supabase, companyId!, invoice, {
+        accountingMethod,
+        isFullyPaid: isFullyPaid || feeRequired || fxRateUnavailable,
+      })
+      if (standing) return sessionFailureResponse({ ok: false, ...standing }, log, requestId)
+    } catch (err) {
+      log.error('match preview stopped: a verifikat already posted could not be ruled out', err as Error)
+      return errorResponseFromCode('BANK_ROW_READ_FAILED', log, { requestId, details: { read: 'journal_entries' } })
+    }
 
     // The POST books a deferring company's unbooked invoice first, through
     // the Bokför step: its dry run is every check that booking runs, and the

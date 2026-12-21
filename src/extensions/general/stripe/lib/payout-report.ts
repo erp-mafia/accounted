@@ -11,7 +11,7 @@ import { describeBalanceTxn, isoDate, withheldTaxOf, type BalanceTxnLike } from 
  */
 
 /** The part of a Stripe payout the report states. */
-type ReportedPayout = Pick<Stripe.Payout, 'id' | 'amount' | 'currency' | 'created' | 'arrival_date'>
+type ReportedPayout = Pick<Stripe.Payout, 'id' | 'amount' | 'currency' | 'created' | 'arrival_date' | 'balance_transaction'>
 
 /** Lines the report lists one by one; a larger payout is listed per day and kind. */
 export const MAX_LISTED = 500
@@ -23,6 +23,7 @@ const KINDS = [
   'Justeringar',
   'Stripe-avgifter',
   'Moms som Stripe redovisar',
+  'Andra utbetalningar',
   'Återförda utbetalningar',
   'Övrigt',
 ] as const
@@ -48,6 +49,9 @@ function kindOf(txn: BalanceTxnLike): Kind {
     case 'tax':
     case 'tax_fee':
       return 'Stripe-avgifter'
+    case 'payout':
+      // Another payout than this one: one the account made by hand since the last automatic one.
+      return 'Andra utbetalningar'
     case 'payout_failure':
     case 'payout_cancel':
       return 'Återförda utbetalningar'
@@ -108,13 +112,18 @@ function printed(sum: { gross: number; fee: number }): { gross: number; fee: num
  * The report of one payout from the balance transactions Stripe lists for it
  * (the payout's own is among them and is left out). Null when they do not add
  * up to the payout: a report that states another sum is no underlag for it.
+ *
+ * Only the payout's own is left out. A payout the account made by hand since
+ * the last automatic one is listed too, and took its part of the balance:
+ * without it the rest adds up to more than this payout.
  */
 export function buildPayoutReport(
   payout: ReportedPayout,
   txns: readonly BalanceTxnLike[],
   accountLabel: string,
 ): PayoutReportModel | null {
-  const parts = txns.filter((txn) => txn.type !== 'payout').sort((a, b) => a.created - b.created)
+  const own = typeof payout.balance_transaction === 'string' ? payout.balance_transaction : payout.balance_transaction?.id
+  const parts = txns.filter((txn) => txn.id !== own).sort((a, b) => a.created - b.created)
   if (parts.some((txn) => txn.currency.toLowerCase() !== payout.currency.toLowerCase())) return null
   const lines = parts.flatMap(linesOf)
   const total = lines.reduce(plus, NOTHING)

@@ -75,6 +75,7 @@ function invoice(id: string, overrides: Record<string, unknown> = {}) {
 const noBlocks = (): InvoicePaymentBlocks => ({
   payeeHolds: new Map(),
   attestBlocked: new Set(),
+  paymentBooked: new Map(),
   companyAttests: true,
   inBankPayment: new Set(),
   inPaymentFile: new Map(),
@@ -140,7 +141,7 @@ describe('previewSupplierInvoiceHandoff', () => {
   })
 
   it('leaves out, with the reason, what another channel pays or a rule holds back', async () => {
-    db.tables.supplier_invoices = ['bank', 'file', 'provider', 'attest', 'held'].map((id) => invoice(id)).concat([
+    db.tables.supplier_invoices = ['bank', 'file', 'provider', 'attest', 'booked', 'held'].map((id) => invoice(id)).concat([
       invoice('paid', { status: 'paid', remaining_amount: 0 }),
       invoice('credit', { is_credit_note: true }),
       invoice('debited', { auto_debit: true }),
@@ -155,15 +156,17 @@ describe('previewSupplierInvoiceHandoff', () => {
       inPaymentFile: new Map([['file', 'batch-1']]),
       atProvider: new Map([['provider', {}]]),
       attestBlocked: new Set(['attest']),
+      paymentBooked: new Set(['booked']),
       payeeHolds: new Map([['held', { hold: 'payee_unconfirmed' }]]),
     } as unknown as InvoicePaymentBlocks)
-    const ids = ['bank', 'file', 'provider', 'attest', 'held', 'paid', 'credit', 'debited', 'abroad', 'nowhere', 'unnamed', 'typed', 'unknown']
+    const ids = ['bank', 'file', 'provider', 'attest', 'booked', 'held', 'paid', 'credit', 'debited', 'abroad', 'nowhere', 'unnamed', 'typed', 'unknown']
     const outcome = await previewSupplierInvoiceHandoff(ctx(), input(...ids))
     expect(outcome.ok && !outcome.dryRun && Object.fromEntries(outcome.data.excluded.map((e) => [e.id, e.reason]))).toEqual({
       bank: 'in_bank_payment',
       file: 'in_payment_file',
       provider: 'at_payment_provider',
       attest: 'attest_required',
+      booked: 'payment_already_booked',
       held: 'payee_unconfirmed',
       paid: 'not_payable',
       credit: 'credit_note',

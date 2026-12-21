@@ -25,6 +25,9 @@
  *   2. already-explained guard: posted vouchers that already book this bank
  *      row (each invoice marked paid by hand, a Bankgirot aggregate) refuse
  *      the batch unless force=true names exactly that set;
+ *   2b. a payment of one of the supplier invoices the books already hold
+ *      without the invoice knowing (lib/invoices/unlinked-verifikat.ts)
+ *      refuses the batch; customer invoices are asked the same in 3s;
  *   3. kontantmetoden: an invoice with no booking yet has no 1510/2440 to
  *      clear. Customer invoices of SEK paid in full book their sale in the
  *      samlingsverifikat instead, each with the single cash match's lines
@@ -132,6 +135,7 @@ import { rotRutPayoutBusinessEvent } from '@/lib/bookkeeping/rot-rut-business-ev
 import { ID_READ_CHUNK } from '@/lib/reconciliation/limits'
 import { invoiceDocumentRefusal, type InvoiceDocumentFields } from '@/lib/transactions/invoice-document-refusal'
 import { bankRowRefusalCode, decideBankRowRebookingById } from '@/lib/transactions/is-booked'
+import { unlinkedVerifikatRefusal } from '@/lib/invoices/unlinked-verifikat'
 import { chunk } from '@/lib/utils'
 import { scheduleCollectionForwardDrain } from '@/lib/collections/forward-hook'
 import {
@@ -374,6 +378,20 @@ export async function matchTransactionBatch(
     }
   }
 
+  // 2b. A verifikat that already books a payment of one of the supplier
+  // invoices, posted while its answer or its link was lost: never a second
+  // one, whatever force says. The customer invoices are asked in 3s.
+  const supplierInvoiceIds = allocations.flatMap((a) =>
+    a.kind === 'supplier_invoice' && a.supplier_invoice_id ? [a.supplier_invoice_id] : [],
+  )
+  try {
+    const standing = await unlinkedVerifikatRefusal(supabase, companyId, supplierInvoiceIds, 'supplier_payment')
+    if (standing) return { ok: false, code: standing.code, details: { ...standing.details } }
+  } catch (err) {
+    txLog.error('match-batch: a verifikat already posted could not be ruled out', err as Error)
+    return failed(err)
+  }
+
   // 3. Kontantmetoden. Fail closed on a lookup error: booking the wrong
   // shape is worse than a retry.
   const cashCheck = await findCashMethodUnbookedAllocations(supabase, companyId, allocations)
@@ -475,9 +493,6 @@ export async function matchTransactionBatch(
   // 3b. A deferring company's unbooked supplier invoices are booked first,
   // dated as the Bokför step dates them; the batch's own date must take the
   // samlingsverifikation, checked before anything is booked.
-  const supplierInvoiceIds = allocations.flatMap((a) =>
-    a.kind === 'supplier_invoice' && a.supplier_invoice_id ? [a.supplier_invoice_id] : [],
-  )
   const registrations = await planRegistrationsBeforeBatchSettlement(ctx, supplierInvoiceIds, {
     // Throws on a failed read, which the planner answers as its refusal: an
     // unread date is not an unknown one, and the date's period check decides

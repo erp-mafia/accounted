@@ -53,11 +53,24 @@ export class ReminderChannelError extends Error {
    * it again could remind the customer twice.
    */
   readonly outcomeUnknown: boolean
+  /**
+   * The provider's id when it took the message for some recipients but not
+   * all (an SMTP relay that refused one address): the mail reached someone,
+   * so the failed row keeps the id and the answer link in it still opens
+   * (answer.ts).
+   */
+  readonly provider?: string
+  readonly providerMessageId?: string
 
-  constructor(code: string, options: { outcomeUnknown: boolean; detail?: string; cause?: unknown }) {
+  constructor(
+    code: string,
+    options: { outcomeUnknown: boolean; detail?: string; cause?: unknown; provider?: string; providerMessageId?: string },
+  ) {
     super(options.detail ? `${code}: ${options.detail}` : code, options.cause === undefined ? undefined : { cause: options.cause })
     this.name = 'ReminderChannelError'
     this.code = code
     this.outcomeUnknown = options.outcomeUnknown
+    if (options.provider) this.provider = options.provider
+    if (options.providerMessageId) this.providerMessageId = options.providerMessageId
   }
 }

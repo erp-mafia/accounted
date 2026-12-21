@@ -51,7 +51,7 @@ const healthSummary = {
   found: { delivery_failed: 1, delivery_stuck: 0, delivery_retry_stuck: 0, inbound_unrouted: 0 },
   claimed: { delivery_failed: 1, delivery_stuck: 0, delivery_retry_stuck: 0, inbound_unrouted: 0 },
   digest: 'sent',
-  senderMails: { sent: 1, failed: 0, noRecipient: 0 },
+  senderMails: { sent: 1, unconfirmed: 0, failed: 0, noRecipient: 0 },
   released: 0,
 }
 

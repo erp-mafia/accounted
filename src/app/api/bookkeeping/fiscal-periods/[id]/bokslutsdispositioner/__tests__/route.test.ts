@@ -132,9 +132,18 @@ function periodClient(period: unknown, error: unknown = null, entityType = 'akti
     select: vi.fn(),
     eq: vi.fn(),
     single: vi.fn().mockResolvedValue({ data: period, error }),
+    // The year's dispositions, read before one is computed.
+    in: vi.fn(),
+    neq: vi.fn(),
+    order: vi.fn(),
+    // The year's dispositions, read before one is computed: none.
+    range: vi.fn().mockResolvedValue({ data: [], error: null }),
   }
   builder.select.mockReturnValue(builder)
   builder.eq.mockReturnValue(builder)
+  builder.in.mockReturnValue(builder)
+  builder.neq.mockReturnValue(builder)
+  builder.order.mockReturnValue(builder)
   const companyBuilder = {
     select: vi.fn(),
     eq: vi.fn(),
@@ -800,6 +809,47 @@ describe('POST /api/bookkeeping/fiscal-periods/[id]/bokslutsdispositioner', () =
       undefined,
       undefined,
     )
+  })
+
+  it('answers 409 when another request posted the disposition computed from the same ledger first', async () => {
+    // Two requests at once read the same ledger: each names the same source,
+    // and refuse_second_year_end_disposition refuses the second where it posts.
+    const supabase = periodClient(openPeriod)
+    requireAuthMock.mockResolvedValue({ user: { id: 'user-1' }, supabase, error: null })
+    vi.mocked(calculateOveravskrivningar).mockResolvedValue({
+      status: 'ready',
+      proposal: {
+        kind: 'overavskrivningar',
+        label: 'Överavskrivningar',
+        description: 'Skillnad mellan bokförd och skattemässig avskrivning.',
+        amount: 10_000,
+        signedAmount: 10_000,
+        lines: [
+          { account_number: '8853', debit_amount: 10_000, credit_amount: 0 },
+          { account_number: '2153', debit_amount: 0, credit_amount: 10_000 },
+        ],
+        warnings: [],
+      },
+      warning: null,
+      currentReserve: 0,
+      currentPeriodChange: 0,
+      targetReserve: 10_000,
+      maximumSignedChange: 10_000,
+    } as never)
+    vi.mocked(createJournalEntry).mockRejectedValue(
+      new BookkeepingDatabaseError('commit_entry', 'YEAR_END_DISPOSITION_ALREADY_POSTED', 'PT409'),
+    )
+
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(
+      await post({ items: [{ kind: 'overavskrivningar', additionalAmount: 8_000 }] }),
+    )
+
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('YEAR_END_DISPOSITION_ALREADY_POSTED')
+    // Named after the year and the dispositions it held when read.
+    expect(vi.mocked(createJournalEntry).mock.calls[0]![3]).toMatchObject({
+      source_id: expect.stringMatching(/^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/),
+    })
   })
 
   it('does not post a duplicate excess depreciation decision', async () => {

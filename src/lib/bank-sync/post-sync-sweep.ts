@@ -17,9 +17,13 @@
  *     rows earlier syncs stored were swept on the wrong ledger account.
  *
  * Non-critical for the sync: a failure leaves the rows for manual review and
- * counts 0. It is never swept again (the sweep runs only when a sync imports
- * rows), so the failure is an error: those rows sit unhandled next to the
- * verifikat that already book them, which invites booking them twice.
+ * counts 0. A later sync sweeps only the rows it imports, so a sweep that did
+ * not finish (it threw, an account or a link failed, or a bank account was not
+ * moved onto the books' ledger account) is handed to the retry of the covering
+ * SIE import's own sweep (reopenSIEBankSweep), which sweeps the whole history
+ * within that import's five attempts. It stays an error: until then those rows
+ * sit unhandled next to the verifikat that already book them, which invites
+ * booking them twice.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createLogger } from '@/lib/logger'
@@ -27,6 +31,7 @@ import {
   runUnattendedReconciliationSweep,
   toSweepSummary,
 } from '@/lib/reconciliation/unattended-sweep'
+import { reopenSIEBankSweep } from '@/lib/bookkeeping/sie-bank-sweep-pending'
 import { ledgerAccountsAfterMoves, moveBankAccountsToBooksLedgers } from './ledger-from-books'
 
 const errorLog = createLogger('bank-sync/post-sync-sweep')
@@ -45,6 +50,8 @@ export interface PostSyncSweepInput {
   toDate: string
   /** Oldest booking date the bank returned, when it said. */
   returnedMin: string | null
+  /** The completed SIE import that covers the window, when the overlap check found one: it retries a sweep that did not finish. */
+  sieImportId?: string | null
   log: PostSyncSweepLog
 }
 
@@ -59,7 +66,7 @@ export async function sweepAfterOverlappingSync(
     new Set(input.ledgerAccounts.filter((l): l is string => typeof l === 'string' && l.length > 0)),
   )
   try {
-    const moves = await moveBankAccountsToBooksLedgers(supabase, { companyId, userId, connectionId })
+    const { moves, stopped } = await moveBankAccountsToBooksLedgers(supabase, { companyId, userId, connectionId })
     const window = moves.length > 0 ? {} : { dateFrom: sweepFrom, dateTo: toDate }
     const sweep = await runUnattendedReconciliationSweep(supabase, companyId, userId, {
       ...window,
@@ -83,12 +90,25 @@ export async function sweepAfterOverlappingSync(
         })),
       })
     }
+    if (sweep.errors > 0 || stopped) {
+      const retried = await reopenSIEBankSweep(companyId, input.sieImportId)
+      // Retried, it is in hand; not, the rows stay beside their verifikat: an error.
+      errorLog[retried ? 'warn' : 'error']('Post-sync reconciliation sweep did not finish', {
+        connectionId,
+        companyId,
+        errors: sweep.errors,
+        failedAccounts: sweep.failedAccounts,
+        ledgerMoveStopped: stopped,
+        retried,
+      })
+    }
     return sweep.applied
   } catch (sweepError) {
     errorLog.error('Post-sync reconciliation sweep failed', {
       connectionId,
       companyId,
       message: sweepError instanceof Error ? sweepError.message : String(sweepError),
+      retried: await reopenSIEBankSweep(companyId, input.sieImportId),
     })
     return 0
   }

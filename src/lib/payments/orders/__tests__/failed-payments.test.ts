@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { createTableMockSupabase } from '@/tests/helpers'
-import { listInvoicesAfterFailedPayment } from '../failed-payments'
+import { createRowsMockSupabase, createTableMockSupabase } from '@/tests/helpers'
+import { BANK_REFUSED_ORDER_FILTER, listInvoicesAfterFailedPayment } from '../failed-payments'
 
 const COMPANY = 'company-1'
 
@@ -57,7 +57,7 @@ describe('listInvoicesAfterFailedPayment', () => {
         ended_at: '2026-10-20T09:00:43Z',
       },
     ])
-    expect(db.findCall('payment_orders', 'in')).toEqual(['status', ['rejected', 'failed']])
+    expect(db.findCall('payment_orders', 'or')).toEqual([BANK_REFUSED_ORDER_FILTER])
     expect(db.findCall('payment_orders', 'eq')).toEqual(['company_id', COMPANY])
   })
 
@@ -75,6 +75,23 @@ describe('listInvoicesAfterFailedPayment', () => {
     const db = database([credited, paid], [paid, credited], [invoice('inv-1', 'paid'), invoice('inv-2', 'credited')])
 
     expect(await list(db)).toEqual([])
+  })
+
+  it('lists an unpaid invoice whose payment the bank refused in a signing and closed as cancelled, and no other cancelled one', async () => {
+    const cancelled = (id: string, invoiceId: string, overrides: Record<string, unknown>) =>
+      failedOrder(id, invoiceId, '2026-12-20T09:00:00Z', { company_id: COMPANY, purpose: 'supplier_invoice', status: 'cancelled', cancelled_by: null, provider_payment_id: `op-${id}`, ...overrides })
+    const refused = cancelled('o1', 'inv-1', { provider_error_code: 'FORMAT_ERROR' })
+    const closedWithIt = cancelled('o2', 'inv-2', { provider_error_code: null })
+    const repeatsTheSigning = cancelled('o3', 'inv-3', { provider_error_code: 'PAYMENT_FAILED' })
+    const byAPerson = cancelled('o4', 'inv-4', { cancelled_by: 'user-1', provider_error_code: 'FORMAT_ERROR' })
+    // Back to approved with nothing at the bank, then cancelled: an older reason is no refusal.
+    const releasedFirst = cancelled('o5', 'inv-5', { provider_payment_id: null, provider_error_code: 'FORMAT_ERROR' })
+    const db = createRowsMockSupabase({
+      payment_orders: [refused, closedWithIt, repeatsTheSigning, byAPerson, releasedFirst],
+      supplier_invoices: ['inv-1', 'inv-2', 'inv-3', 'inv-4', 'inv-5'].map((id) => ({ ...invoice(id, 'approved'), company_id: COMPANY })),
+    })
+
+    expect(await list(db)).toEqual([expect.objectContaining({ payment_order_id: 'o1', supplier_invoice_id: 'inv-1', status: 'rejected', reason_code: 'FORMAT_ERROR' })])
   })
 
   it('puts the most pressing due date first', async () => {

@@ -25,6 +25,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { createLogger } from '@/lib/logger'
 import { readPairableItem } from '@/lib/inkorg/pairs-read'
 import { readInboxPairings } from './inbox-pairings'
+import { standingClaimEntryOfItem, type StandingClaimEntry } from '@/lib/operations/standing-claim-entry'
 
 const log = createLogger('operations/inbox-pair-guard')
 
@@ -117,12 +118,40 @@ export async function pairSiblingAlreadyBooked(
   }
 }
 
-/** The guard as an operation failure, or null when the item may be booked. */
+/**
+ * The item itself is booked already, on an earlier utlägg's verifikat that
+ * the item does not name: the registration stopped before it settled the
+ * item (lib/operations/standing-claim-entry.ts).
+ */
+export interface StandingVerifikatFailure {
+  ok: false
+  code: 'VOUCHER_POSTED_NOT_LINKED'
+  details: StandingClaimEntry
+  messageSv: string
+  messageEn: string
+}
+
+/**
+ * The guard as an operation failure, or null when the item may be booked:
+ * the purchase is booked already through the item's other half, or through
+ * an earlier utlägg of the item itself that never settled it. The second is
+ * read before the first and fails closed: a read that fails throws.
+ */
 export async function refuseWhenPairBooked(
   supabase: SupabaseClient,
   companyId: string,
   inboxItemId: string,
-): Promise<PairAlreadyBookedFailure | null> {
+): Promise<PairAlreadyBookedFailure | StandingVerifikatFailure | null> {
+  const standing = await standingClaimEntryOfItem(supabase, companyId, inboxItemId)
+  if (standing) {
+    return {
+      ok: false,
+      code: 'VOUCHER_POSTED_NOT_LINKED',
+      details: standing,
+      messageSv: `Underlaget är redan bokfört som utlägg på verifikat ${standing.voucher}, men det är inte kopplat dit. Koppla underlaget till ${standing.voucher}, eller ta bort utlägget (då återförs verifikatet), så bokförs köpet inte två gånger.`,
+      messageEn: `The document is booked already as an expense claim on voucher ${standing.voucher}, but it is not linked to it. Link the document to ${standing.voucher}, or delete the expense claim (which reverses the voucher), so the purchase is not booked twice.`,
+    }
+  }
   const found = await pairSiblingAlreadyBooked(supabase, companyId, inboxItemId)
   if (!found) return null
   return { ok: false, code: PAIR_ALREADY_BOOKED_CODE, details: { inbox_item_id: inboxItemId, ...found }, ...pairAlreadyBookedMessages(found) }

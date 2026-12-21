@@ -500,6 +500,18 @@ describe('registerExpenseClaim', () => {
     expect(findCall('expense_claims', 'insert')).toBeUndefined()
   })
 
+  it('refuses an item an earlier registration posted a verifikat for and never settled, before writing anything', async () => {
+    const standing = { journal_entry_id: 'je-first', voucher: 'A7', inbox_item_id: 'inbox-1' }
+    refuseWhenPairBookedMock.mockResolvedValueOnce({ ok: false, code: 'VOUCHER_POSTED_NOT_LINKED', details: standing, messageSv: 'A7', messageEn: 'A7' })
+    enqueue({ data: { entity_type: 'aktiebolag' } }) // companies entity_type
+    enqueue({ data: { created_journal_entry_id: null, created_supplier_invoice_id: null } }) // the item names no verifikat
+    const result = await registerExpenseClaim(sb, COMPANY, USER, INBOX_CLAIM_INPUT)
+    expect(result).toEqual({ ok: false, code: 'VOUCHER_POSTED_NOT_LINKED', details: standing, detail: 'A7' })
+    expect(refuseWhenPairBookedMock).toHaveBeenCalledWith(sb, COMPANY, 'inbox-1')
+    expect(createJournalEntryMock).not.toHaveBeenCalled()
+    expect(findCall('expense_claims', 'insert')).toBeUndefined()
+  })
+
   it('loses the claim to a concurrent registration: reverses its verifikat, removes its row, attaches nothing', async () => {
     reverseEntryMock.mockResolvedValue({ id: 'je-storno' })
     findPayslipLineForClaimMock.mockResolvedValue(null)

@@ -489,6 +489,72 @@ describe('delete_last_voucher: ordinary supplier payment vouchers', () => {
     expect(state.payments).toBe(1)
   })
 
+  // Brought over from another system with part of it paid there: the
+  // migration records the paid amount and no payment rows, so what of the
+  // unexplained amount the deleted verifikat had put on the invoice cannot be
+  // told from the migrated payment. Nothing is taken back, as the storno's
+  // sync leaves such an invoice (paidWithoutRow in payment-sync.ts). The app
+  // refuses the delete first (Radera verifikat, as the storno); this is the
+  // function's own answer when it is reached anyway.
+  it.each([
+    ['a cash payment, no payment rows at all', 'supplier_invoice_cash_payment', 1250, 0, 'paid'],
+    ['a payment beside a row for another payment', 'supplier_invoice_paid', 1000, 300, 'partially_paid'],
+  ] as const)('a migrated invoice keeps what is paid on it: %s', async (_what, sourceType, paid, rowed, status) => {
+    const seed = await seedCompany()
+    const supplierId = await insertSupplier(seed)
+    const first = await insertPostedJournalEntry({ ...seed, voucherSeries: 'A', voucherNumber: 1, sourceType: 'supplier_invoice_paid' })
+    const second = await insertPostedJournalEntry({ ...seed, voucherSeries: 'A', voucherNumber: 2, sourceType })
+    const invoiceId = await insertSupplierInvoice(seed, supplierId, {
+      total: 1250,
+      paidAmount: paid,
+      status,
+      approved: true,
+      paymentEntryId: second,
+    })
+    if (rowed > 0) await insertSupplierPayment(seed, invoiceId, first, rowed)
+    await getPool().query(
+      `INSERT INTO public.migration_source_records (company_id, user_id, provider, account_key, resource, source_id, target_id)
+       VALUES ($1, $2, 'fortnox', 'account-1', 'supplierInvoices', 'source-1', $3)`,
+      [seed.companyId, seed.userId, invoiceId],
+    )
+
+    const invoice = await withUserContext(seed.userId, async (client) => {
+      await deleteVoucher(client, seed, second)
+      return invoiceState(client, invoiceId)
+    })
+
+    expect(invoice).toMatchObject({
+      status,
+      paid_amount: paid,
+      remaining_amount: 1250 - paid,
+      has_paid_at: true,
+      payment_journal_entry_id: null,
+    })
+  })
+
+  // Only the invoice that came from another system: one made here gives back
+  // what no row accounts for, as above.
+  it('a migrated invoice whose rows account for all that is paid changes nothing either', async () => {
+    const seed = await seedCompany()
+    const supplierId = await insertSupplier(seed)
+    const first = await insertPostedJournalEntry({ ...seed, voucherSeries: 'A', voucherNumber: 1, sourceType: 'supplier_invoice_paid' })
+    const second = await insertPostedJournalEntry({ ...seed, voucherSeries: 'A', voucherNumber: 2, sourceType: 'supplier_invoice_paid' })
+    const invoiceId = await insertSupplierInvoice(seed, supplierId, { total: 100, paidAmount: 60, status: 'partially_paid', approved: true, paymentEntryId: second })
+    await insertSupplierPayment(seed, invoiceId, first, 60)
+    await getPool().query(
+      `INSERT INTO public.migration_source_records (company_id, user_id, provider, account_key, resource, source_id, target_id)
+       VALUES ($1, $2, 'fortnox', 'account-1', 'supplierInvoices', 'source-1', $3)`,
+      [seed.companyId, seed.userId, invoiceId],
+    )
+
+    const invoice = await withUserContext(seed.userId, async (client) => {
+      await deleteVoucher(client, seed, second)
+      return invoiceState(client, invoiceId)
+    })
+
+    expect(invoice).toMatchObject({ status: 'partially_paid', paid_amount: 60, remaining_amount: 40, payment_journal_entry_id: null })
+  })
+
   // Credited after it was paid: the credit note stands, so nothing is left to
   // pay when the payment goes.
   it.each(['credited', 'reversed'])('an invoice %s since stays so, with nothing left to pay', async (status) => {

@@ -722,7 +722,12 @@ export async function syncPaymentOrderStatuses(
 
   // Unsigned payments whose invoice no longer needs paying, and those already asked about once.
   const unsigned = orders.filter((o) => o.status === 'submitted')
-  const unpayable = await unpayableOrders(writer, unsigned)
+  // Unread, nothing is cancelled this run: the bank is still read and the
+  // debits are still settled.
+  const unpayable = await unpayableOrders(writer, unsigned).catch((err: unknown) => {
+    log.error('payment status sync: could not read whether unsigned payments are still owed; none is cancelled this run', err as Error)
+    return new Set<string>()
+  })
   const asked = await closedInvoiceCancelsAsked(writer, unsigned.filter((o) => unpayable.has(o.id)))
 
   const nextToRead = readingOrder(orders, limits.banks)

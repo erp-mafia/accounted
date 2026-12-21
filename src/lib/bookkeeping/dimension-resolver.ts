@@ -24,7 +24,7 @@ import {
 } from '@/lib/bookkeeping/dimension-bag'
 
 // The parts without Zod, for the modules a page's first load reaches.
-export { DIM_COST_CENTER, DIM_PROJECT, normalizeLineDimensions } from '@/lib/bookkeeping/dimension-bag'
+export { DIM_COST_CENTER, DIM_PROJECT, mergeDimensionBags, normalizeLineDimensions } from '@/lib/bookkeeping/dimension-bag'
 export type { DimensionAliasInput, LineDimensions } from '@/lib/bookkeeping/dimension-bag'
 
 /**
@@ -58,25 +58,6 @@ export function coerceDimensionsBag(raw: unknown): LineDimensions | undefined {
   if (!parsed.success) return undefined
   const dims = normalizeLineDimensions({ dimensions: parsed.data })
   return Object.keys(dims).length > 0 ? dims : undefined
-}
-
-/**
- * Merge a line/item-level dimensions bag over a document-level default
- * (producers, PR7: invoice default_dimensions under item.dimensions). The
- * override wins per key; an explicit empty-string override clears the key:
- * the same clear-semantics as normalizeLineDimensions, which does the final
- * cleanup. Returns undefined when the merged bag is empty so callers can
- * assign it to an optional field without writing `{}` noise.
- */
-export function mergeDimensionBags(
-  base?: LineDimensions | null,
-  override?: LineDimensions | null
-): LineDimensions | undefined {
-  if (!base && !override) return undefined
-  const merged = normalizeLineDimensions({
-    dimensions: { ...(base ?? {}), ...(override ?? {}) },
-  })
-  return Object.keys(merged).length > 0 ? merged : undefined
 }
 
 /**

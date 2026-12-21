@@ -162,6 +162,7 @@ function buildSupabase(stub: SupabaseStub) {
           eq: vi.fn().mockReturnThis(),
           or: vi.fn().mockReturnThis(),
           gte: vi.fn().mockReturnThis(),
+          order: vi.fn().mockReturnThis(),
           limit: vi.fn().mockReturnThis(),
           maybeSingle: vi.fn().mockResolvedValue({ data: stub.sieImportRow ?? null, error: null }),
         }

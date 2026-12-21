@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { NextResponse } from 'next/server'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { z } from 'zod'
@@ -14,6 +15,7 @@ import { calculateSarskildLoneskatt } from '@/lib/bokslut/tax-provision/sarskild
 import { proposeOveravskrivningar } from '@/lib/bokslut/reserves/overavskrivningar-service'
 import { calculateOveravskrivningar } from '@/lib/bokslut/reserves/overavskrivningar-calculator'
 import { roundOre } from '@/lib/money'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { ACCOUNT_NUMBER_RE } from '@/lib/invariants'
 import {
   ateforingDispositions,
@@ -302,6 +304,11 @@ export const POST = withRouteContext(
           if (entry) created.push({ kind: item.kind, entry })
           continue
         }
+        // What the disposition is computed from, read before it is: two
+        // requests that read the same ledger name the same source, and the
+        // database posts one of them (refuse_second_year_end_disposition).
+        // Bolagsskatt keeps the year as its source (its own unique index).
+        const sourceId = item.kind === 'bolagsskatt' ? id : await dispositionSourceId(supabase, companyId, id)
         const proposal = await computeProposal(item, supabase, companyId, period)
         if (!proposal) continue
 
@@ -325,7 +332,7 @@ export const POST = withRouteContext(
             entry_date: period.period_end,
             description: `Bokslutsdisposition: ${proposal.label}`,
             source_type: 'year_end',
-            source_id: item.kind === 'bolagsskatt' ? id : undefined,
+            source_id: sourceId,
             lines: proposal.lines,
           },
         })
@@ -364,6 +371,13 @@ export const POST = withRouteContext(
       }
       if (
         err instanceof BookkeepingDatabaseError
+        && err.pgCode === 'PT409'
+        && err.cause === 'YEAR_END_DISPOSITION_ALREADY_POSTED'
+      ) {
+        return errorResponseFromCode('YEAR_END_DISPOSITION_ALREADY_POSTED', opLog, { requestId })
+      }
+      if (
+        err instanceof BookkeepingDatabaseError
         && err.operation === 'create_draft_entry'
         && err.cause?.includes('uq_year_end_corporate_tax_per_period')
       ) {
@@ -381,6 +395,46 @@ export const POST = withRouteContext(
 )
 
 type PostItem = z.infer<typeof ItemSchema>
+
+/**
+ * The source_id of a disposition: a name-based uuid of the fiscal year and
+ * the dispositions it holds (posted or stornoed) when read, taken before the
+ * disposition is computed. Each disposition posted joins that set, so one
+ * computed after it names another source; two requests that read the same
+ * dispositions name the same one, and refuse_second_year_end_disposition
+ * (migration 20261221150100) posts only the first. A set never comes back
+ * to an earlier one while the disposition computed from it stands, also when
+ * the latest voucher is deleted. Read by source_id, never by the description
+ * an inline rättelse may change; bolagsskatt and the kontantmetod cut-off
+ * name the year itself and are left out.
+ */
+async function dispositionSourceId(
+  supabase: SupabaseClient,
+  companyId: string,
+  fiscalPeriodId: string,
+): Promise<string> {
+  const rows = await fetchAllRows<{ id: string }>(({ from, to }) =>
+    supabase
+      .from('journal_entries')
+      .select('id')
+      .eq('company_id', companyId)
+      .eq('fiscal_period_id', fiscalPeriodId)
+      .eq('source_type', 'year_end')
+      .in('status', ['posted', 'reversed'])
+      .neq('source_id', fiscalPeriodId)
+      .order('id')
+      .range(from, to),
+  )
+  const held = rows.map((row) => row.id).join(',')
+  const bytes = createHash('sha1')
+    .update(`accounted:year-end-disposition:${fiscalPeriodId}:${held}`, 'utf8')
+    .digest()
+    .subarray(0, 16)
+  bytes[6] = (bytes[6]! & 0x0f) | 0x50
+  bytes[8] = (bytes[8]! & 0x3f) | 0x80
+  const hex = bytes.toString('hex')
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
+}
 
 /** The period row the POST handler already validated. Passed through so the
  *  per-item computations never re-fetch it: a transient DB failure on a

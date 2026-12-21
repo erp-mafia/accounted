@@ -50,6 +50,12 @@ vi.mock('@/lib/reconciliation/unattended-sweep', async (importOriginal) => {
   }
 })
 
+const serviceRpc = vi.hoisted(() => vi.fn())
+vi.mock('@/lib/auth/api-keys', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/auth/api-keys')>()),
+  createServiceClientNoCookies: () => ({ rpc: serviceRpc }),
+}))
+
 import { POST } from '../route'
 
 const emptyParams = { params: Promise.resolve({}) }
@@ -143,6 +149,36 @@ describe('POST /api/import/bank-file/execute (SIE overlap)', () => {
       dateFrom: '2025-01-05',
       dateTo: '2025-03-10',
     })
+  })
+
+  it('hands a sweep that failed to the retry of the import that covers the file, and the import stays done', async () => {
+    enqueue({ data: { id: 'import-1' } }) // bank_file_imports upsert
+    enqueue({ data: { id: 'sie-1' } }) // sie_imports overlap: found
+    enqueue({ data: null }) // bank_file_imports status update
+    enqueue({ data: [{ id: 't-1' }, { id: 't-2' }] }) // imported tx for event
+    sweepMock.mockRejectedValue(new Error('statement timeout'))
+    serviceRpc.mockResolvedValue({ data: true, error: null })
+
+    const response = await POST(createMockRequest('/api/import/bank-file/execute', { method: 'POST', body: makeBody() }), emptyParams)
+    const { status } = await parseJsonResponse(response)
+
+    expect(status).toBe(200)
+    expect(serviceRpc).toHaveBeenCalledWith('reopen_sie_import_bank_sweep', { p_company_id: 'company-1', p_import_id: 'sie-1' })
+  })
+
+  it('hands a sweep that finished with errors to the same retry', async () => {
+    enqueue({ data: { id: 'import-1' } }) // bank_file_imports upsert
+    enqueue({ data: { id: 'sie-1' } }) // sie_imports overlap: found
+    enqueue({ data: null }) // bank_file_imports status update
+    enqueue({ data: null }) // sie_sweep stamp update
+    enqueue({ data: [{ id: 't-1' }, { id: 't-2' }] }) // imported tx for event
+    sweepMock.mockResolvedValue(emptySweepResult({ errors: 1 }))
+    serviceRpc.mockResolvedValue({ data: true, error: null })
+
+    const response = await POST(createMockRequest('/api/import/bank-file/execute', { method: 'POST', body: makeBody() }), emptyParams)
+
+    expect((await parseJsonResponse(response)).status).toBe(200)
+    expect(serviceRpc).toHaveBeenCalledWith('reopen_sie_import_bank_sweep', { p_company_id: 'company-1', p_import_id: 'sie-1' })
   })
 
   it('runs no sweep and keeps categorization when there is no SIE overlap', async () => {

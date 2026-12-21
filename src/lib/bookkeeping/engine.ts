@@ -82,6 +82,7 @@ import {
 import { REVERSAL_HOOKS } from '@/lib/composition/reversal-hooks'
 import { defaultCommitMethod, getActor } from '@/lib/bookkeeping/actor-context'
 import { rpcWithActor } from '@/lib/bookkeeping/actor-rpc'
+import { postedDespiteCommitError } from '@/lib/posting/commit-recovery'
 import { assertLinesWithinUnattendedCeiling, entryUnattendedCeilingRefusal } from '@/lib/bookkeeping/unattended-ceiling'
 import { commitAsReviewed, isBookingReviewRefusal } from '@/lib/bookkeeping/booking-review-commit'
 import { linkBusinessEventToDraft, type BusinessEventLink, type SqlBusinessEventLink } from '@/lib/bookkeeping/business-event-link'
@@ -2612,6 +2613,40 @@ export async function createJournalEntry(
         companyId,
         entityType: 'journal_entry',
         entityId: draft.id,
+      })
+    }
+    // The commit's answer can be lost after the database committed (a
+    // dropped connection, a timeout on the way back). The draft is this
+    // call's own, so a posted one is this call's verifikat: answered and
+    // announced as any commit, never as a failure its caller would undo or
+    // book again (commit-recovery.ts).
+    const lostAnswer = commitError instanceof BookkeepingDatabaseError && commitError.operation === 'commit_entry'
+    // A read that fails is no answer either way: the commit's own error stands.
+    const posted = lostAnswer
+      ? await postedDespiteCommitError(supabase, draft.id).catch((readError: unknown) => {
+          log.warn('whether a failed commit posted could not be read', {
+            operation: 'create_journal_entry',
+            companyId,
+            entityType: 'journal_entry',
+            entityId: draft.id,
+            error: readError instanceof Error ? readError.message : String(readError),
+          })
+          return null
+        })
+      : null
+    if (posted) {
+      log.warn('the commit answered an error but the verifikat stands', {
+        operation: 'create_journal_entry',
+        companyId,
+        entityType: 'journal_entry',
+        entityId: draft.id,
+        error: commitError instanceof Error ? commitError.message : String(commitError),
+      })
+      return reloadCommittedSqlEntry(supabase, companyId, userId, draft.id, {
+        operation: 'commit_entry',
+        fetchOperation: 'fetch_committed_entry',
+        what: 'journal entry',
+        standIn: { ...draft, status: 'posted', voucher_series: posted.voucher_series, voucher_number: posted.voucher_number },
       })
     }
     throw commitError

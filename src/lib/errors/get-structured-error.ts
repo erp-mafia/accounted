@@ -66,6 +66,8 @@ import {
   SupplierInvoiceRegistrationCreditedError,
   IssuedInvoiceStornoError,
   WithdrawnInvoiceStornoError,
+  UnexplainedPaidStornoError,
+  unexplainedPaidStornoDetails,
   BookedSalaryRunStornoError,
   RegisteredExpenseClaimStornoError,
   PaidExpenseClaimStornoError,
@@ -347,7 +349,11 @@ export function classifyError(error: unknown): ErrorClassification {
   // Typed bookkeeping errors carry their own code and the fields behind it.
   if (isBookkeepingError(error)) {
     const { code, details } = extractBookkeepingDetails(error)
-    return { code, details: asDetails(details), transient: false }
+    // A refusal that names its record in both sentences keeps them.
+    const own = error instanceof UnexplainedPaidStornoError
+      ? { message_sv: error.message, message_en: error.messageEn }
+      : {}
+    return { code, details: asDetails(details), ...own, transient: false }
   }
 
   // A Zod `.parse()` that threw past its call site. A parse of data the
@@ -793,6 +799,9 @@ export function extractBookkeepingDetails(err: unknown): { code: string; details
   }
   if (err instanceof WithdrawnInvoiceStornoError) {
     return { code: err.code, details: { invoiceId: err.invoiceId, invoiceStatus: err.invoiceStatus } }
+  }
+  if (err instanceof UnexplainedPaidStornoError) {
+    return { code: err.code, details: unexplainedPaidStornoDetails(err) }
   }
   if (err instanceof BookedSalaryRunStornoError) {
     return { code: err.code, details: { salaryRunId: err.salaryRunId } }

@@ -2481,11 +2481,23 @@ export async function bulkBookMatchedInboxItems(
       skipped.push({ item_id: itemId, reason: 'not_matched' })
       continue
     }
-    // The other half of this purchase (the invoice or the receipt it came with) is booked already:
-    // booking this one's row too would book the purchase twice. The detail names that verifikat.
-    const pairBooked = await refuseWhenPairBooked(supabase, companyId, itemId)
+    // The other half of this purchase (the invoice or the receipt it came with) is booked already,
+    // or an earlier utlägg of this item stands unlinked: booking this one's row too would book the
+    // purchase twice. The detail names that verifikat.
+    let pairBooked: Awaited<ReturnType<typeof refuseWhenPairBooked>>
+    try {
+      pairBooked = await refuseWhenPairBooked(supabase, companyId, itemId)
+    } catch (guardError) {
+      log.warn('bulk booking: the inbox pair guard could not read the books', {
+        itemId,
+        error: guardError instanceof Error ? guardError.message : String(guardError),
+      })
+      skipped.push({ item_id: itemId, reason: 'error', detail: 'Underlaget kunde inte läsas. Försök igen.' })
+      continue
+    }
     if (pairBooked) {
-      skipped.push({ item_id: itemId, reason: 'pair_already_booked', detail: pairBooked.messageSv })
+      const reason = pairBooked.code === 'VOUCHER_POSTED_NOT_LINKED' ? 'already_booked' : 'pair_already_booked'
+      skipped.push({ item_id: itemId, reason, detail: pairBooked.messageSv })
       continue
     }
 

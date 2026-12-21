@@ -1,5 +1,6 @@
 import { sumOre } from '@/lib/money'
 import { orderDebitAmount } from '@/lib/payments/orders/debit-match'
+import { PAYMENT_REFUSAL_CODES } from '@/lib/payments/orders/failed-payment-reason'
 import type { PaymentOrderStatus } from '@/lib/payments/orders/status'
 
 /**
@@ -138,28 +139,19 @@ export function canCancel(order: { status: PaymentOrderStatus; outcome_unknown_a
 }
 
 /**
- * The bank's reasons that are about the payment itself. A cancelled order
- * shows one: the bank refused the payment in a signing and closed it. The
- * other codes an order can hold say how a BankID ended, which is no reason
- * once the order is closed.
+ * The bank's reasons that are about the payment itself (PAYMENT_REFUSAL_CODES).
+ * A cancelled order shows one: the bank refused the payment in a signing and
+ * closed it. The other codes an order can hold say how a BankID ended, which
+ * is no reason once the order is closed.
  */
-const PAYMENT_REFUSAL_CODES: ReadonlySet<string> = new Set([
-  'FORMAT_ERROR',
-  'CREDITOR_ACCOUNT_INVALID',
-  'DEBTOR_ACCOUNT_INVALID',
-  'FUNDS_NOT_AVAILABLE',
-  'OCR_REF_REQUIRED',
-  'PAYMENT_DUPLICATES_EXISTS',
-  'EXECUTION_DATE_INVALID',
-  'EXECUTION_DATE_INVALID_PAST',
-])
+const PAYMENT_REFUSAL: ReadonlySet<string> = new Set(PAYMENT_REFUSAL_CODES)
 
 /** The bank's reason to show beside an order the bank did not carry out; null when it has none to show. */
 export function shownRefusalCode(order: { status: PaymentOrderStatus; provider_error_code: string | null }): string | null {
   const code = order.provider_error_code
   if (!code) return null
   if (order.status === 'failed' || order.status === 'rejected') return code
-  return order.status === 'cancelled' && PAYMENT_REFUSAL_CODES.has(code) ? code : null
+  return order.status === 'cancelled' && PAYMENT_REFUSAL.has(code) ? code : null
 }
 
 /**

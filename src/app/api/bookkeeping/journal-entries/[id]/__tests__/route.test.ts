@@ -32,6 +32,7 @@ vi.mock('@/lib/events/bus', () => ({
 // is the contract under test. Only the I/O is mocked.
 vi.mock('@/lib/bookkeeping/payment-sync', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/bookkeeping/payment-sync')>()),
+  assertPaymentStornoTakesBackItsOwn: vi.fn().mockResolvedValue(undefined),
   loadPaymentEntryLinks: vi.fn().mockResolvedValue(null),
   syncInvoiceStatusFromPaymentEntry: vi.fn().mockResolvedValue(undefined),
 }))
@@ -54,7 +55,12 @@ vi.mock('@/lib/core/documents/supplier-invoice-underlag', () => ({
 
 import { reanchorOrphanedSupplierInvoiceDocuments } from '@/lib/core/documents/supplier-invoice-underlag'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
-import { loadPaymentEntryLinks, syncInvoiceStatusFromPaymentEntry } from '@/lib/bookkeeping/payment-sync'
+import {
+  assertPaymentStornoTakesBackItsOwn,
+  loadPaymentEntryLinks,
+  syncInvoiceStatusFromPaymentEntry,
+} from '@/lib/bookkeeping/payment-sync'
+import { UnexplainedPaidStornoError } from '@/lib/bookkeeping/errors'
 
 import { DELETE } from '../route'
 
@@ -148,6 +154,54 @@ describe('DELETE /api/bookkeeping/journal-entries/[id]', () => {
     expect(syncInvoiceStatusFromPaymentEntry).not.toHaveBeenCalled()
   })
 
+  // A posted payment verifikat whose share of a migrated invoice's paid amount
+  // cannot be told (assertPaymentStornoTakesBackItsOwn, the storno's own
+  // check): refused with its answer before the RPC deletes anything.
+  it.each([
+    ['a customer payment', 'invoice_paid', 'customer'],
+    ['a supplier cash payment', 'supplier_invoice_cash_payment', 'supplier'],
+  ] as const)('refuses %s the storno would refuse, before the RPC', async (_label, sourceType, kind) => {
+    vi.mocked(assertPaymentStornoTakesBackItsOwn).mockRejectedValueOnce(new UnexplainedPaidStornoError('inv-1', 'F-7', kind))
+    enqueue({ data: { id: 'je-1', status: 'posted', source_type: sourceType, source_id: 'inv-1' } })
+
+    const { status, body } = await parseJsonResponse<{ error: { code: string; details: unknown } }>(await run())
+
+    expect(status).toBe(409)
+    expect(body.error).toMatchObject({
+      code: 'PAYMENT_STORNO_UNEXPLAINED_PAID',
+      details: { invoiceId: 'inv-1', invoiceNumber: 'F-7', invoiceKind: kind },
+    })
+    expect(assertPaymentStornoTakesBackItsOwn).toHaveBeenCalledWith(
+      expect.anything(),
+      'company-1',
+      expect.objectContaining({ id: 'je-1', source_type: sourceType, source_id: 'inv-1' }),
+    )
+    expect(mockSupabase.rpc).not.toHaveBeenCalled()
+    expect(syncInvoiceStatusFromPaymentEntry).not.toHaveBeenCalled()
+  })
+
+  it('stops the delete when the check cannot read the invoice', async () => {
+    vi.mocked(assertPaymentStornoTakesBackItsOwn).mockRejectedValueOnce(new Error('payment storno: invoice lookup failed: boom'))
+    enqueue({ data: { id: 'je-1', status: 'posted', source_type: 'invoice_paid', source_id: 'inv-1' } })
+
+    const { status } = await parseJsonResponse(await run())
+
+    expect(status).toBe(500)
+    expect(mockSupabase.rpc).not.toHaveBeenCalled()
+  })
+
+  // A draft never changed an invoice, and is deleted whatever links it.
+  it('does not ask the check for a draft', async () => {
+    enqueue({ data: { id: 'je-1', status: 'draft', source_type: 'invoice_paid', source_id: 'inv-1' } })
+    enqueue({ data: [] })
+    enqueue({ data: { deleted: true, voucher_series: 'A', voucher_number: 3, was_draft: true } })
+
+    const { status } = await parseJsonResponse(await run())
+
+    expect(status).toBe(200)
+    expect(assertPaymentStornoTakesBackItsOwn).not.toHaveBeenCalled()
+  })
+
   // The RPC refuses BEFORE deleting when the utlägg carries payout state. Its
   // message is already user-facing Swedish and must reach the user as written.
   it('answers 400 with the RPC refusal verbatim when the utlägg is already paid out', async () => {
@@ -197,6 +251,73 @@ describe('DELETE /api/bookkeeping/journal-entries/[id]', () => {
     expect(body.error).toBe(refusal)
     expect(getErrorMessage(body, { context: 'journal_entry' })).toBe(refusal)
     expect(reanchorOrphanedSupplierInvoiceDocuments).not.toHaveBeenCalled()
+  })
+
+  // The verifikat page confirms a delete for the status it shows. A draft
+  // posted in another tab or by a colleague while the page still showed it
+  // was deleted on a dialog that said it had never been posted (A76 in the
+  // production sandbox, 2026-12-21). With expected_status the delete goes
+  // through delete_voucher_if_status, which refuses a changed row by name.
+  describe('expected_status', () => {
+    const runWith = (query: string) =>
+      DELETE(
+        createMockRequest(`/api/bookkeeping/journal-entries/je-1${query}`, { method: 'DELETE' }),
+        createMockRouteParams({ id: 'je-1' }),
+      )
+
+    it('deletes through delete_voucher_if_status with the confirmed status', async () => {
+      enqueue({ data: { id: 'je-1', source_type: 'manual', source_id: null, import_batch_id: null, reverses_id: null } })
+      enqueue({ data: [] })
+      enqueue({ data: { deleted: true, voucher_series: 'A', voucher_number: 0, was_draft: true } })
+
+      const { status, body } = await parseJsonResponse<{ data: { was_draft: boolean } }>(await runWith('?expected_status=draft'))
+
+      expect(status).toBe(200)
+      expect(body.data.was_draft).toBe(true)
+      expect(mockSupabase.rpc).toHaveBeenCalledWith('delete_voucher_if_status', {
+        p_company_id: 'company-1',
+        p_entry_id: 'je-1',
+        p_expected_status: 'draft',
+      })
+      expect(mockSupabase.rpc).not.toHaveBeenCalledWith('delete_last_voucher', expect.anything())
+    })
+
+    it('answers a typed 409 and deletes nothing when the draft was posted meanwhile', async () => {
+      enqueue({ data: { id: 'je-1', source_type: 'manual', source_id: null, import_batch_id: null, reverses_id: null } })
+      enqueue({ data: [{ id: 'doc-1' }] })
+      enqueue({ error: { code: 'PT409', message: 'JOURNAL_ENTRY_STATUS_CHANGED', details: 'posted' } })
+
+      const { status, body } = await parseJsonResponse<{
+        error: { code: string; message: string; details?: { entry_id?: string; expected_status?: string; status?: string } }
+      }>(await runWith('?expected_status=draft'))
+
+      expect(status).toBe(409)
+      expect(body.error.code).toBe('JOURNAL_ENTRY_STATUS_CHANGED')
+      expect(body.error.message).toMatch(/^Verifikatet har ändrats sedan du öppnade det/)
+      expect(body.error.details).toMatchObject({ entry_id: 'je-1', expected_status: 'draft', status: 'posted' })
+      expect(reanchorOrphanedSupplierInvoiceDocuments).not.toHaveBeenCalled()
+      expect(logRecords.filter((r) => r.level === 'error')).toEqual([])
+    })
+
+    it('refuses an unknown status with a 400 before anything is read', async () => {
+      const { status, body } = await parseJsonResponse<{ error: { code: string } }>(await runWith('?expected_status=cancelled'))
+
+      expect(status).toBe(400)
+      expect(body.error.code).toBe('VALIDATION_ERROR')
+      expect(mockSupabase.from).not.toHaveBeenCalled()
+      expect(mockSupabase.rpc).not.toHaveBeenCalled()
+    })
+
+    it('keeps delete_last_voucher for a caller that names no status', async () => {
+      enqueue({ data: { id: 'je-1', source_type: 'manual', source_id: null, import_batch_id: null, reverses_id: null } })
+      enqueue({ data: [] })
+      enqueue({ data: { deleted: true, voucher_series: 'A', voucher_number: 3 } })
+
+      const { status } = await parseJsonResponse(await run())
+
+      expect(status).toBe(200)
+      expect(mockSupabase.rpc).toHaveBeenCalledWith('delete_last_voucher', { p_company_id: 'company-1', p_entry_id: 'je-1' })
+    })
   })
 
   // The verifikat a K3 transition was booked with is undone by storno, which

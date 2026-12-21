@@ -705,6 +705,23 @@ describe('syncPaymentOrderStatuses', () => {
     ])
   })
 
+  it('cancels nothing, and still reads the bank, when it cannot read whether the invoices are still owed', async () => {
+    const cancelPayment = vi.fn().mockResolvedValue({ outcome: 'cancelled', providerStatus: 'CANC' })
+    const status = vi.fn().mockResolvedValue({ providerStatus: 'RCVD', status: 'submitted', messages: [] })
+    registerPaymentInitiationProvider(provider(status, cancelPayment))
+    db.setTable('supplier_invoices', { data: null, error: { message: 'timeout' } })
+    db.setTable('payment_orders', [
+      { data: [order('o1', { status: 'submitted' })] },
+      { data: [{ id: 'o1' }] },
+    ])
+
+    const result = await run()
+
+    expect(status).toHaveBeenCalled()
+    expect(cancelPayment).not.toHaveBeenCalled()
+    expect(result).toMatchObject({ cancelledForClosedInvoice: 0 })
+  })
+
   it('leaves an unsigned skattekonto payment waiting beside a supplier payment whose invoice was paid another way', async () => {
     const cancelPayment = vi.fn().mockResolvedValue({ outcome: 'cancelled', providerStatus: 'CANC' })
     registerPaymentInitiationProvider(provider(vi.fn().mockResolvedValue({ providerStatus: 'RCVD', status: 'submitted', messages: [] }), cancelPayment))

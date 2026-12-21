@@ -3,6 +3,7 @@ import { eventBus } from '@/lib/events/bus'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { createLogger } from '@/lib/logger'
 import {
+  assertPaymentStornoTakesBackItsOwn,
   isCustomerPaymentSourceType,
   loadPaymentEntryLinks,
   syncInvoiceStatusFromPaymentEntry,
@@ -56,8 +57,21 @@ export const GET = withRouteContext<{ params: Promise<{ id: string }> }>(
 
 export const DELETE = withRouteContext<{ params: Promise<{ id: string }> }>(
   'bookkeeping.journal_entry.delete',
-  async (_request, { supabase, companyId, user, log, requestId }, { params }) => {
+  async (request, { supabase, companyId, user, log, requestId }, { params }) => {
     const { id } = await params
+
+  // The status the person confirmed the delete for (the verifikat page sends
+  // the one it shows). Given, the delete runs only while the verifikat still
+  // has it, checked under a row lock in the same transaction
+  // (delete_voucher_if_status): a draft posted meanwhile is not deleted on a
+  // confirmation that called it a draft. Absent, the delete is as before.
+  const expectedStatus = new URL(request.url).searchParams.get('expected_status')
+  if (expectedStatus !== null && expectedStatus !== 'draft' && expectedStatus !== 'posted') {
+    return errorResponseFromCode('VALIDATION_ERROR', log, {
+      requestId,
+      details: { field: 'expected_status', allowed: ['draft', 'posted'] },
+    })
+  }
 
   // Registers that hang on a verifikat live outside the GL, and their FKs are
   // ON DELETE SET NULL: without a revert they keep asserting a verifikat that
@@ -77,7 +91,7 @@ export const DELETE = withRouteContext<{ params: Promise<{ id: string }> }>(
   // or the document re-anchoring that hang on them.
   const { data: entryBefore, error: entryBeforeError } = await supabase
     .from('journal_entries')
-    .select('id, source_type, source_id, import_batch_id, reverses_id')
+    .select('id, status, source_type, source_id, import_batch_id, reverses_id')
     .eq('id', id)
     .eq('company_id', companyId)
     .maybeSingle()
@@ -93,6 +107,22 @@ export const DELETE = withRouteContext<{ params: Promise<{ id: string }> }>(
       requestId,
       details: { entry_id: id },
     })
+  }
+
+  // A posted payment verifikat no payment row names, on an invoice that came
+  // from another system with a paid amount no row records: what it put on the
+  // invoice cannot be told from the migrated payment, so neither the sync
+  // below nor delete_last_voucher can take back the right amount. Refused
+  // before anything is deleted, with the storno's own check and answer
+  // (assertPaymentStornoTakesBackItsOwn): linked to the invoice first, the
+  // verifikat has a row, and both take back exactly that. A read that fails
+  // stops the delete too.
+  if (entryBefore?.status === 'posted') {
+    try {
+      await assertPaymentStornoTakesBackItsOwn(supabase, companyId, entryBefore)
+    } catch (refusal) {
+      return errorResponse(refusal, log, { requestId })
+    }
   }
 
   const customerPaymentEntry =
@@ -121,10 +151,16 @@ export const DELETE = withRouteContext<{ params: Promise<{ id: string }> }>(
     .eq('journal_entry_id', id)
   if (linkedDocsError) return errorResponse(dbError(linkedDocsError, 'Linked documents'), log, { requestId })
 
-  const { data, error } = await supabase.rpc('delete_last_voucher', {
-    p_company_id: companyId,
-    p_entry_id: id,
-  })
+  const { data, error } = expectedStatus
+    ? await supabase.rpc('delete_voucher_if_status', {
+        p_company_id: companyId,
+        p_entry_id: id,
+        p_expected_status: expectedStatus,
+      })
+    : await supabase.rpc('delete_last_voucher', {
+        p_company_id: companyId,
+        p_entry_id: id,
+      })
 
   if (error) {
     // The same refusals raised by the triggers themselves (the state changed
@@ -134,6 +170,13 @@ export const DELETE = withRouteContext<{ params: Promise<{ id: string }> }>(
       return errorResponseFromCode(SIE_DELETE_BLOCK_CODE[raisedBlock], log, {
         requestId,
         details: { entry_id: id },
+      })
+    }
+    // No longer in the status the delete was confirmed for: nothing deleted.
+    if (error.code === 'PT409' && conflictCode(error.message) === 'JOURNAL_ENTRY_STATUS_CHANGED') {
+      return errorResponseFromCode('JOURNAL_ENTRY_STATUS_CHANGED', log, {
+        requestId,
+        details: { entry_id: id, expected_status: expectedStatus, status: error.details ?? null },
       })
     }
     // The verifikat a K3 transition was booked with: the RPC refuses it by

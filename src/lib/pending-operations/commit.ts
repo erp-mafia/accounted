@@ -5652,7 +5652,13 @@ async function commitCreateVoucher(
       }
     }
     // The other half of this purchase is booked already: approving would book it twice.
-    const pairBooked = await refuseWhenPairBooked(supabase, companyId, inboxItemId)
+    // A read that fails is not "nothing booked": nothing is written yet, so the proposal stays pending.
+    let pairBooked: Awaited<ReturnType<typeof refuseWhenPairBooked>>
+    try {
+      pairBooked = await refuseWhenPairBooked(supabase, companyId, inboxItemId)
+    } catch (guardError) {
+      return readFailureKeepsPending(guardError, companyId, 'inbox_pair_guard')
+    }
     if (pairBooked) return { error: pairBooked.messageSv, errorCode: pairBooked.code, status: 409, data: pairBooked.details }
   }
 

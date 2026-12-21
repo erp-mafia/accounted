@@ -15,7 +15,7 @@ import {
 } from '@/lib/bookkeeping/vat-entries'
 import { rcBasisAccountRate } from '@/lib/reports/vat-filing-gate'
 import { isCashLedger } from '@/lib/bookkeeping/bank-leg'
-import { mergeDimensionBags } from '@/lib/bookkeeping/dimension-resolver'
+import { mergeDimensionBags } from '@/lib/bookkeeping/dimension-bag'
 import { lineBalance } from '@/lib/bookkeeping/line-balance'
 import { formatAmountInput, roundOre } from '@/lib/money'
 import { grossVat, netVat, splitGrossVat, treatmentForRate } from '@/lib/bookkeeping/gross-split'

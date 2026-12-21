@@ -515,7 +515,13 @@ export async function convertInboxItemToSupplierInvoice(
   })
   if (!options.ownCredit && resolveInboxKind(item) === 'credit_note') return creditNoteRefusal()
   // The other half of this purchase is booked already: registering it would book the purchase twice.
-  const pairBooked = await refuseWhenPairBooked(supabase, companyId, inboxItemId)
+  // A read that fails is not "nothing booked". Nothing is written yet: at approval the proposal stays pending.
+  let pairBooked: Awaited<ReturnType<typeof refuseWhenPairBooked>>
+  try {
+    pairBooked = await refuseWhenPairBooked(supabase, companyId, inboxItemId)
+  } catch (guardError) {
+    return { ...failed(guardError), returnToPending: true }
+  }
   if (pairBooked) return { ok: false, code: pairBooked.code, details: pairBooked.details, messageSv: pairBooked.messageSv }
 
   const { data: supplier, error: supplierError } = await supabase

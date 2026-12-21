@@ -946,6 +946,7 @@ export default function SupplierInvoiceDetailPage() {
   // (lib/supplier-invoices/payment-state.ts). Undefined until what covers an
   // open invoice is read: "Att betala" must not flash over a payment on its way.
   const waitsForAttest = (invoice as SupplierInvoice & { waits_for_attest?: boolean | null }).waits_for_attest
+  const paymentBooked = (invoice as SupplierInvoice & { payment_already_booked?: boolean | null }).payment_already_booked
   // A failed lifecycle read (null, or an error) says nothing of what covers
   // it: the state is then not told, and the header shows the stored status.
   const stateFacts = {
@@ -1023,15 +1024,16 @@ export default function SupplierInvoiceDetailPage() {
   const canPayViaBank = canAddToFile && bankPaymentsAvailable
   // "Visa QR-kod för bankappen" in the payment dialogs: the invoice paid with
   // a code scanned in the person's own bank app, the way to the bank that
-  // needs no bank connection. Only once the lifecycle, the bank-details hold
-  // and the attest hold are read (a failed read offers no code) and nothing
-  // else pays the invoice (no payment file, no bank payment).
+  // needs no bank connection. Only once the lifecycle, the bank-details hold,
+  // the attest hold and the books are read (a failed read offers no code) and
+  // nothing else pays the invoice (no payment file, no bank payment).
   const bankAppQr =
     lifecycle != null && !lifecycle.batch && !lifecycle.payment_order && !lifecycle.provider_handoff && payeeView && !payeeViewError &&
-    typeof waitsForAttest === 'boolean'
+    typeof waitsForAttest === 'boolean' && typeof paymentBooked === 'boolean'
       ? supplierInvoiceBankAppQr(invoice, invoice.supplier, {
           payeeHold: payeeView.hold,
           waitsForAttest,
+          paymentBooked,
           today: todayIsoStockholm(),
         })
       : null

@@ -48,6 +48,7 @@ import {
   type RegistrationFirstPlan,
 } from '@/lib/supplier-invoices/registration-first'
 import { isSupplierPaymentAccount } from '@/lib/invoices/supplier-payment-account'
+import { unlinkedVerifikatRefusal } from '@/lib/invoices/unlinked-verifikat'
 import { supplierMovedFrom } from '@/lib/bookkeeping/supplier-invoice-moved'
 import type { CreateJournalEntryInput, CreateJournalEntryLineInput, Supplier, SupplierInvoice, SupplierInvoiceItem } from '@/types'
 
@@ -203,6 +204,16 @@ export async function planSupplierSettlement(
   const signedBankPayment = await findSignedBankPayment(supabase, companyId, invoice.id)
   if (signedBankPayment) {
     return { ok: false, code: 'SI_BANK_PAYMENT_UNDER_WAY', details: signedBankPaymentDetails(signedBankPayment) }
+  }
+
+  // A verifikat that already books a payment of this invoice, posted while its
+  // answer or its link was lost. No force: the way out is linking or reversing it.
+  try {
+    const standing = await unlinkedVerifikatRefusal(supabase, companyId, [invoice.id], 'supplier_payment')
+    if (standing) return { ok: false, code: standing.code, details: { ...standing.details } }
+  } catch (err) {
+    log.error('supplier payment stopped: a verifikat already posted could not be ruled out', err as Error)
+    return { ok: false, code: 'SI_PAID_FAILED', details: { reason: getErrorMessage(err, { context: 'invoice' }) } }
   }
 
   const lock = await checkBookingPeriod(supabase, companyId, paymentDate)

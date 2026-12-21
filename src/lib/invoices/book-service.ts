@@ -44,7 +44,7 @@ import { failedForCompanyContext } from '@/lib/company/company-context-refusal'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { bookInvoiceDeferred, invoiceEntryText, INVOICE_BOOKABLE_STATUSES, standingSaleOf } from '@/lib/invoices/book-invoice-deferred'
 import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
-import { issuable, issueAndBookInvoice, type IssuableInvoice } from '@/lib/invoices/issue-and-book-invoice'
+import { issuable, issueAndBookInvoice, issueStandingRefusal, type IssuableInvoice } from '@/lib/invoices/issue-and-book-invoice'
 import type { OperationContext, OperationOutcome, OperationWarning } from '@/lib/operations/types'
 import type { CompanySettings, EntityType, Invoice } from '@/types'
 import { roundOre } from '@/lib/money'
@@ -427,6 +427,21 @@ export async function bulkBookInvoices(
       if (refused) {
         push(failItem(id, refused.code))
         continue
+      }
+      // A verifikat already posted for it refuses the commit, so the preview
+      // too: the issue step's check for a draft, the Bokför step's otherwise.
+      if (action === 'issue_and_book') {
+        const standing = await issueStandingRefusal(supabase, companyId, invoice, settings, false, log)
+        if (standing) {
+          push(failItem(id, standing.code))
+          continue
+        }
+      } else {
+        const standing = await standingSaleOf(supabase, companyId, invoice, log)
+        if (!standing.ok) {
+          push(failItem(id, standing.refusal?.code ?? 'INVOICE_BOOK_FAILED'))
+          continue
+        }
       }
       const preview = await previewInvoiceEntry(ctx, invoice, entityType)
       if (!preview.ok) {

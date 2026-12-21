@@ -250,7 +250,7 @@ export class SmtpEmailService implements EmailService {
     let attempted = false
     try {
       const transport = await getTransport(settings)
-      let info: { messageId?: string }
+      let info: { messageId?: string; accepted?: unknown[]; rejected?: unknown[] }
       try {
         attempted = true
         info = await transport.sendMail({ from, ...mail })
@@ -267,6 +267,18 @@ export class SmtpEmailService implements EmailService {
           error: error instanceof Error ? error.message : String(error),
         })
         info = await transport.sendMail({ from: platformFrom, ...mail })
+      }
+      // A relay that refuses some recipients at RCPT TO still takes the
+      // message for the others, and nodemailer resolves. That is not a send
+      // to everyone, and not a refusal either: sending again would reach the
+      // recipients who got it a second time. So it is an unknown outcome, and
+      // a person checks with the recipients first.
+      const refused = info.rejected?.length ?? 0
+      if (refused > 0) {
+        const total = refused + (info.accepted?.length ?? 0)
+        const error = `The SMTP relay refused ${refused} of ${total} recipients and took the mail for the others`
+        log.warn(error, { messageId: info.messageId })
+        return { success: false, provider: 'smtp', messageId: info.messageId, error, outcomeUnknown: true }
       }
       return { success: true, provider: 'smtp', messageId: info.messageId }
     } catch (error) {

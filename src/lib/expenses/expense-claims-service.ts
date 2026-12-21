@@ -38,6 +38,7 @@ import {
   releaseInboxItemClaim,
 } from '@/lib/documents/inbox-item-claim'
 import { fetchExchangeRate } from '@/lib/currency/riksbanken'
+import type { StandingClaimEntry } from '@/lib/operations/standing-claim-entry'
 import { findPayslipLineForClaim } from '@/lib/salary/expense-claim-lines'
 import type { PayslipLineForClaim } from '@/lib/salary/expense-claim-lines'
 import { readLiveBankPaymentsForClaims, withExpenseClaimPayoutState, type ExpenseClaimPayoutState } from '@/lib/salary/expense-claim-payout-state'
@@ -175,6 +176,8 @@ export type RegisterExpenseClaimResult =
         | 'INBOX_ITEM_PAIR_BOOKED'
       detail?: string
     }
+  /** An earlier claim of the same inbox item has a posted verifikat the item does not name (standingClaimEntryOfItem). */
+  | { ok: false; code: 'VOUCHER_POSTED_NOT_LINKED'; details: StandingClaimEntry; detail?: string }
   /** The claim and its verifikat stand, but their underlag was not settled on them. */
   | { ok: false; code: 'INBOX_ITEM_NOT_SETTLED'; claim: ExpenseClaimRow; detail?: string }
   /** The booking failed and the books could not be asked whether it was posted: the claim is kept. */
@@ -539,6 +542,10 @@ export async function registerExpenseClaim(
     // The other half of this purchase is booked already (one purchase was booked twice, as
     // utlägg, from the invoice and from the receipt of the same mail): refused before anything is written.
     const pairBooked = await refuseWhenPairBooked(supabase, companyId, registration.inbox_item_id)
+    // So is an earlier registration of the item that stopped after its verifikat was posted.
+    if (pairBooked?.code === 'VOUCHER_POSTED_NOT_LINKED') {
+      return { ok: false, code: 'VOUCHER_POSTED_NOT_LINKED', details: pairBooked.details, detail: pairBooked.messageSv }
+    }
     if (pairBooked) return { ok: false, code: 'INBOX_ITEM_PAIR_BOOKED', detail: pairBooked.messageSv }
   }
   // The item's document is the receipt, so a caller that sends only

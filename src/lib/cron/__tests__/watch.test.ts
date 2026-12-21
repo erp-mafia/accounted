@@ -232,13 +232,25 @@ describe('watchCronRuns: a job that failed', () => {
 
   it('releases its claims when the digest could not be sent, so the next run reports the lot', async () => {
     rows.push(run('f1', { status: 'failed' }))
-    sendEmail.mockResolvedValueOnce({ success: false, error: 'rate limited' })
+    sendEmail.mockResolvedValueOnce({ success: false, error: 'rate limited', outcomeUnknown: false })
 
     expect(await watch()).toMatchObject({ reportedJobs: 0, reportedRuns: 0, mailed: false, errors: 1 })
     expect(rows[0].alerted_at).toBeNull()
     expect(log.error).toHaveBeenCalledWith('cron watch digest could not be sent', { alert: true, reason: 'rate limited' })
 
     expect(await watch()).toMatchObject({ reportedJobs: 1, mailed: true })
+  })
+
+  it('keeps its claims when the digest has no clear answer: it may have arrived, so the next run does not mail the lot again', async () => {
+    rows.push(run('f1', { status: 'failed' }))
+    sendEmail.mockResolvedValueOnce({ success: false, error: 'The SMTP relay refused 1 of 2 recipients', outcomeUnknown: true })
+
+    expect(await watch()).toMatchObject({ reportedJobs: 1, mailed: false, errors: 1 })
+    expect(rows[0].alerted_at).not.toBeNull()
+    expect(log.error).toHaveBeenCalledWith('cron watch digest may not have arrived', { alert: true, reason: 'The SMTP relay refused 1 of 2 recipients' })
+
+    await watch()
+    expect(sendEmail).toHaveBeenCalledTimes(1)
   })
 
   it('says so when a failed digest\'s claims could not be released either: those problems were logged, not mailed', async () => {

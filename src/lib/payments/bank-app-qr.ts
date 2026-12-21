@@ -54,6 +54,8 @@ export const BANK_APP_QR_PROBLEMS = [
   'payee_held',
   /** The attest policy holds the invoice back from payment until it is attested (paymentWaitsForAttest). */
   'attest_required',
+  /** The books hold a payment verifikat the invoice does not know of: it may be paid already (unlinkedVerifikat). */
+  'payment_already_booked',
   /** The supplier card has no bankgiro or plusgiro. */
   'payee_missing',
   /** The card's bankgiro or plusgiro has a wrong check digit. */
@@ -91,6 +93,7 @@ export type BankAppQr = ({ ok: true } & BankAppQrPayment) | { ok: false; reason:
 export const BANK_APP_QR_FIXABLE: ReadonlySet<BankAppQrProblem> = new Set([
   'payee_held',
   'attest_required',
+  'payment_already_booked',
   'payee_missing',
   'payee_invalid',
   'payee_bank_account',
@@ -161,6 +164,12 @@ export interface SupplierInvoiceBankAppQrContext {
    * file's attest_required). A caller that could not read it offers no code.
    */
   waitsForAttest: boolean
+  /**
+   * The books hold a payment of the invoice that it does not know of
+   * (payment_already_booked on GET /api/supplier-invoices/:id). A caller that
+   * could not read it offers no code.
+   */
+  paymentBooked: boolean
   /** YYYY-MM-DD in Stockholm. */
   today: string
 }
@@ -169,7 +178,7 @@ export interface SupplierInvoiceBankAppQrContext {
 export function supplierInvoiceBankAppQr(
   invoice: BankAppQrSupplierInvoice,
   supplier: BankAppQrSupplier | null | undefined,
-  { payeeHold, waitsForAttest, today }: SupplierInvoiceBankAppQrContext,
+  { payeeHold, waitsForAttest, paymentBooked, today }: SupplierInvoiceBankAppQrContext,
 ): BankAppQr {
   // Never a second payment: a credit note, an invoice the supplier debits
   // itself, or one the person already entered at the bank by hand.
@@ -184,6 +193,9 @@ export function supplierInvoiceBankAppQr(
   if (!isLedgerCurrency(invoice.currency)) return { ok: false, reason: 'not_sek' }
   const amount = roundOre(Number(invoice.remaining_amount ?? 0))
   if (!(amount > 0)) return { ok: false, reason: 'nothing_due' }
+
+  // The books may hold the payment already: every door refuses a second one.
+  if (paymentBooked) return { ok: false, reason: 'payment_already_booked' }
 
   // The holds the payment file and Betala via banken refuse on: attest the
   // policy still waits for (attest_required), and bank details nobody has

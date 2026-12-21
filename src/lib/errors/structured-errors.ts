@@ -680,6 +680,19 @@ const BOOKKEEPING: Record<string, StructuredErrorEntry> = {
         'details.invoiceStatus is credited or written_off. A credit is undone by the person on the invoice page (Ångra kreditering); a customer loss by reversing its customer_loss voucher (gnubok_reverse_journal_entry). Nothing was written.',
     },
   },
+  PAYMENT_STORNO_UNEXPLAINED_PAID: {
+    httpStatus: 409,
+    message_sv:
+      'Verifikationen betalar en faktura som ingen betalningsrad visar att den betalade, och en del av det som är betalt på fakturan kom från det tidigare bokföringssystemet. En återföring kunde ta tillbaka den delen också, så verifikationen återförs inte. Koppla verifikationen till fakturan som dess betalning först och återför den sedan. Går den inte att koppla, till exempel för att fakturan redan är betald, kontakta supporten.',
+    message_en:
+      'The voucher pays an invoice on which no payment row records it, and part of what the invoice has paid came from the previous accounting system. A reversal could take that part back too, so the voucher is not reversed. Link the voucher to the invoice as its payment first, then reverse it. If it cannot be linked, for example because the invoice is already paid, contact support.',
+    // The thrown sentences name the invoice (UnexplainedPaidStornoError).
+    thrown_message_sv: true,
+    remediation: {
+      description:
+        'details.invoiceId and details.invoiceNumber name the invoice, details.invoiceKind says customer or supplier. Link the voucher to it as its payment (gnubok_link_invoice_to_voucher, or gnubok_link_supplier_invoice_to_voucher for a supplier invoice; state the amount when the voucher is larger than what is left to pay), then reverse the voucher again: its storno then takes back exactly what the link recorded. The link refuses an invoice that is no longer open (paid, credited); then no step in the app reverses the voucher, and support settles it. Nothing was written.',
+    },
+  },
   SI_REGISTRATION_STORNO_CREDITED: {
     httpStatus: 409,
     message_sv:
@@ -15390,6 +15403,15 @@ const DB_CONFLICTS = {
     message_en:
       'The voucher does not book the transaction amount on the bank ledger in the bank direction: a withdrawal must credit the bank ledger, a deposit must debit it. If the bank account settings just changed, reload and try again.',
   },
+  // 20261221150100 (refuse_second_year_end_disposition): a bokslutsdisposition
+  // is posted once per set of dispositions it was computed from. The
+  // dispositions route answers it with its own sentence; any other door that
+  // commits such a draft left behind meets the trigger and answers this.
+  YEAR_END_DISPOSITION_ALREADY_POSTED: {
+    httpStatus: 409,
+    message_sv: 'Bokslutsdispositionerna ändrades nyss i en annan körning. Ladda om sidan, så visas det som är kvar att bokföra.',
+    message_en: 'The dispositions were just changed by another request. Reload the page to see what is left to post.',
+  },
   BANK_BOOKING_SOURCE_CHANGED: {
     httpStatus: 409,
     message_sv: 'Transaktionen har ändrats sedan du öppnade den. Ladda om sidan och bokför igen.',
@@ -15474,6 +15496,24 @@ const DB_CONFLICTS = {
     httpStatus: 409,
     message_sv: 'En valutaomvärdering finns redan för denna period.',
     message_en: 'Currency revaluation already exists for this period.',
+  },
+  // 20261221163917 (delete_voucher_if_status): the verifikat is no longer in
+  // the status the person confirmed the delete for, typically a draft posted
+  // in another tab or by a colleague while "Radera utkast" was open. Nothing
+  // was deleted; the page reads the verifikat again.
+  JOURNAL_ENTRY_STATUS_CHANGED: {
+    httpStatus: 409,
+    message_sv: 'Verifikatet har ändrats sedan du öppnade det, till exempel bokförts, och raderades inte. Sidan visar nu hur det ser ut.',
+    message_en: 'The voucher changed after you opened it (it may have been posted), so it was not deleted. The page now shows it as it is.',
+  },
+  // 20261221150000 (refuse_second_year_closing): a fiscal year's årsbokslut
+  // is posted once. The year-end close answers the second of two closes at
+  // once with its own sentence; any other door that commits a closing draft
+  // left behind, such as the voucher list, meets the trigger and answers this.
+  YEAR_END_CLOSING_ALREADY_POSTED: {
+    httpStatus: 409,
+    message_sv: 'Räkenskapsårets bokslutsverifikat är redan bokfört.',
+    message_en: "The fiscal year's closing entry is already posted.",
   },
   // 20261210060512 (delete_last_voucher): the verifikat a K3 transition was
   // booked with. Deleted, it took the transition and its split records with

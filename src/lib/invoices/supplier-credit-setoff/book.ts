@@ -31,6 +31,7 @@ import { buildSupplierDescription, supplierInvoiceReference } from '@/lib/bookke
 import { addDaysIso, todayIsoStockholm } from '@/lib/dates/iso'
 import { paymentInFlightSupplierInvoiceIds } from '@/lib/invoices/counterparty-setoff/state'
 import { linkSupplierInvoiceToVoucher } from '@/lib/invoices/supplier-voucher-matching'
+import { unlinkedVerifikatRefusal } from '@/lib/invoices/unlinked-verifikat'
 import { linkBasisColumns } from '@/lib/links/stamp'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { postingPort } from '@/lib/posting/port'
@@ -338,6 +339,15 @@ export async function bookCreditSetoff(
   })
   if (!planned.ok) return planned
   const { plan } = planned
+
+  // A payment of one of them that the books already hold: the set-off would
+  // settle the same skuld a second time.
+  try {
+    const standing = await unlinkedVerifikatRefusal(supabase, companyId, [...rows.keys()], 'supplier_payment')
+    if (standing) return { ok: false, code: standing.code, details: { ...standing.details } }
+  } catch (err) {
+    return failed(err)
+  }
 
   const lock = await checkPeriodLock(supabase, companyId, plan.setoffDate)
   if (lock.locked) {

@@ -39,6 +39,7 @@ export const SI_REGISTRATION_STORNO_HAS_PAYMENTS = 'SI_REGISTRATION_STORNO_HAS_P
 export const INVOICE_STORNO_ISSUED = 'INVOICE_STORNO_ISSUED' as const
 export const SALARY_RUN_STORNO_BOOKED = 'SALARY_RUN_STORNO_BOOKED' as const
 export const INVOICE_STORNO_WITHDRAWN = 'INVOICE_STORNO_WITHDRAWN' as const
+export const PAYMENT_STORNO_UNEXPLAINED_PAID = 'PAYMENT_STORNO_UNEXPLAINED_PAID' as const
 export const SI_REGISTRATION_STORNO_CREDITED = 'SI_REGISTRATION_STORNO_CREDITED' as const
 export const EXPENSE_CLAIM_STORNO_REGISTERED = 'EXPENSE_CLAIM_STORNO_REGISTERED' as const
 export const EXPENSE_CLAIM_STORNO_PAID = 'EXPENSE_CLAIM_STORNO_PAID' as const
@@ -397,6 +398,39 @@ export class WithdrawnInvoiceStornoError extends Error {
 }
 
 /**
+ * Raised before anything is written when a payment verifikat that no payment
+ * row names would be reversed on an invoice that came from another system with
+ * a paid amount no payment row records: the storno cannot tell its own share
+ * from the migrated one (assertPaymentStornoTakesBackItsOwn in
+ * lib/bookkeeping/payment-sync.ts). The Swedish message and messageEn name
+ * the invoice.
+ */
+export class UnexplainedPaidStornoError extends Error {
+  readonly code = PAYMENT_STORNO_UNEXPLAINED_PAID
+  readonly messageEn: string
+  constructor(
+    public readonly invoiceId: string,
+    public readonly invoiceNumber: string | null,
+    public readonly invoiceKind: 'customer' | 'supplier',
+  ) {
+    const sv = invoiceKind === 'supplier' ? 'leverantörsfaktura' : 'faktura'
+    const en = invoiceKind === 'supplier' ? 'supplier invoice' : 'invoice'
+    const nameSv = invoiceNumber ? `${sv} ${invoiceNumber}` : `en ${sv}`
+    const nameEn = invoiceNumber ? `${en} ${invoiceNumber}` : `an ${en}`
+    super(
+      `Verifikationen betalar ${nameSv}, men ingen betalningsrad på fakturan visar det, och en del av det som är betalt på fakturan kom från det tidigare bokföringssystemet. En återföring kunde ta tillbaka den delen också, så verifikationen återförs inte. Koppla verifikationen till fakturan som dess betalning först och återför den sedan. Går den inte att koppla, till exempel för att fakturan redan är betald, kontakta supporten.`,
+    )
+    this.messageEn = `The voucher pays ${nameEn}, but no payment row on the invoice records it, and part of what the invoice has paid came from the previous accounting system. A reversal could take that part back too, so the voucher is not reversed. Link the voucher to the invoice as its payment first, then reverse it. If it cannot be linked, for example because the invoice is already paid, contact support.`
+    this.name = 'UnexplainedPaidStornoError'
+  }
+}
+
+/** The invoice the refused storno is about, as every door answers it. */
+export function unexplainedPaidStornoDetails(err: UnexplainedPaidStornoError) {
+  return { invoiceId: err.invoiceId, invoiceNumber: err.invoiceNumber, invoiceKind: err.invoiceKind }
+}
+
+/**
  * Raised before anything is written when the registration verifikat of a
  * supplier invoice (source_type supplier_invoice_registered) would be
  * reversed while the invoice is credited: its credit note already took the
@@ -534,6 +568,7 @@ export type AssetValueAdjustmentBlock =
   | 'components_changed'
   | 'exceeds_carrying_amount'
   | 'exceeds_write_down'
+  | 'already_posted'
 
 const VALUE_ADJUSTMENT_BLOCK_SV: Record<AssetValueAdjustmentBlock, string> = {
   disposed: 'Tillgången är avyttrad och kan inte skrivas ned.',
@@ -552,6 +587,7 @@ const VALUE_ADJUSTMENT_BLOCK_SV: Record<AssetValueAdjustmentBlock, string> = {
   components_changed: 'Komponenterna har ändrats sedan beräkningen. Räkna om och försök igen.',
   exceeds_carrying_amount: 'Nedskrivningen är större än det redovisade värdet. Räkna om och försök igen.',
   exceeds_write_down: 'Återföringen är större än nedskrivningen som återstår. Räkna om och försök igen.',
+  already_posted: 'En nedskrivning eller återföring av tillgången bokfördes nyss i en annan körning. Ladda om sidan och räkna om.',
 }
 
 /** The refusals commit_asset_value_adjustment raises (PT409 message) by reason. */
@@ -564,6 +600,8 @@ const VALUE_ADJUSTMENT_RPC_REFUSALS: Record<string, AssetValueAdjustmentBlock> =
   EXCEEDS_WRITE_DOWN: 'exceeds_write_down',
   GOODWILL_REVERSAL_FORBIDDEN: 'goodwill_reversal',
   ASSET_COMPONENTS_CHANGED: 'components_changed',
+  // refuse_second_value_adjustment (migration 20261221150200): two requests at once.
+  VALUE_ADJUSTMENT_ALREADY_POSTED: 'already_posted',
 }
 
 export function valueAdjustmentBlockFromRpc(message: string): AssetValueAdjustmentBlock | null {
@@ -1635,6 +1673,7 @@ export function isBookkeepingError(err: unknown): boolean {
     err instanceof IssuedInvoiceStornoError ||
     err instanceof BookedSalaryRunStornoError ||
     err instanceof WithdrawnInvoiceStornoError ||
+    err instanceof UnexplainedPaidStornoError ||
     err instanceof SupplierInvoiceRegistrationCreditedError ||
     err instanceof RegisteredExpenseClaimStornoError ||
     err instanceof PaidExpenseClaimStornoError ||
@@ -1911,6 +1950,13 @@ export function bookkeepingErrorResponse(err: unknown): NextResponse | null {
   if (err instanceof WithdrawnInvoiceStornoError) {
     return NextResponse.json(
       { error: { code: err.code, message: err.message, details: { invoiceId: err.invoiceId, invoiceStatus: err.invoiceStatus } } },
+      { status: 409 }
+    )
+  }
+
+  if (err instanceof UnexplainedPaidStornoError) {
+    return NextResponse.json(
+      { error: { code: err.code, message: err.message, message_en: err.messageEn, details: unexplainedPaidStornoDetails(err) } },
       { status: 409 }
     )
   }

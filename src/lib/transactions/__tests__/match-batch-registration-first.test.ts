@@ -16,6 +16,11 @@ const { mockCommitBatch, mockPlanBatch, mockBookBatch } = vi.hoisted(() => ({
   mockPlanBatch: vi.fn(),
   mockBookBatch: vi.fn(),
 }))
+// Nothing stands unlinked in these tests: unlinked-verifikat.test.ts covers the check itself.
+vi.mock('@/lib/invoices/unlinked-verifikat', () => ({
+  unlinkedVerifikatRefusal: vi.fn(async () => null),
+  unlinkedVerifikat: vi.fn(async () => new Map()),
+}))
 // The gate has its own door test (src/lib/transactions/__tests__/match-batch-booked-row.test.ts);
 // this suite queues what follows it.
 vi.mock('@/lib/transactions/is-booked', async (importOriginal) => ({

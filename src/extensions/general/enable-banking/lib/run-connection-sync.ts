@@ -125,6 +125,8 @@ export async function runConnectionSync(input: ConnectionSyncInput): Promise<Con
       .eq('company_id', companyId),
   )
     .gte('fiscal_year_end', fromDate)
+    // The newest first: its sweep retries a bank sweep that did not finish.
+    .order('imported_at', { ascending: false })
     .limit(1)
     .maybeSingle()
   // An unanswered check counts as an overlap: auto-categorizing rows an
@@ -219,6 +221,7 @@ export async function runConnectionSync(input: ConnectionSyncInput): Promise<Con
       fromDate,
       toDate,
       returnedMin,
+      sieImportId: sieImport?.id ?? null,
       log,
     })
   }

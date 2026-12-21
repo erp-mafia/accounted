@@ -17,6 +17,7 @@
 import { randomUUID } from 'node:crypto'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { evaluateForeignInvoiceForBank, evaluateInvoiceForBatch, type BatchExclusionReason } from '@/lib/payments/batch-eligibility'
+import { unlinkedVerifikat } from '@/lib/invoices/unlinked-verifikat'
 import { loadOpenProviderHandoffs } from '../provider-handoffs'
 import { holdFor, loadPayeeHolds } from '@/lib/payments/payee-alerts'
 import { openPaymentsDoor } from './switched-on'
@@ -218,8 +219,9 @@ export async function preparePaymentOrders(
   // (the unattested warning; a company without an attest step has none,
   // crm#1141): the same
   // reads the payment file makes, the second only when an invoice lacks attest.
-  const [attestBlocked, companyAttests, atProvider] = await Promise.all([
+  const [attestBlocked, paymentBooked, companyAttests, atProvider] = await Promise.all([
     PAYMENT_ATTEST_GATE.blockedInvoiceIds(supabase, companyId, ids),
+    unlinkedVerifikat(supabase, companyId, ids, 'supplier_payment'),
     invoices.some((invoice) => !invoice.approved_at) ? PAYMENT_ATTEST_GATE.attestsSupplierInvoices(supabase, companyId) : true,
     loadOpenProviderHandoffs(supabase, companyId, ids),
   ])
@@ -260,7 +262,7 @@ export async function preparePaymentOrders(
       const foreign = evaluateForeignInvoiceForBank(
         { ...invoice, remaining_amount: Number(invoice.remaining_amount), payee_hold: holdFor(payeeHolds, id) },
         supplier,
-        { today: input.today, attestBlocked, companyAttests },
+        { today: input.today, attestBlocked, paymentBooked, companyAttests },
       )
       if (!foreign.eligible) {
         skipped.push({ supplier_invoice_id: id, reason: foreign.reason })
@@ -313,7 +315,7 @@ export async function preparePaymentOrders(
     const evaluation = evaluateInvoiceForBatch(
       { ...invoice, remaining_amount: Number(invoice.remaining_amount), payee_hold: holdFor(payeeHolds, id) },
       supplier,
-      { today: input.today, attestBlocked, companyAttests },
+      { today: input.today, attestBlocked, paymentBooked, companyAttests },
     )
     if (!evaluation.eligible) {
       skipped.push({ supplier_invoice_id: id, reason: evaluation.reason })

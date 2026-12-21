@@ -54,6 +54,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { getBranding } from '@/lib/branding/service'
 import { getBaseUrlForBrand, getSenderForCompany } from '@/lib/email/brand-sender'
 import { getEmailService, type EmailService } from '@/lib/email/service'
+import { sendOutcome } from '@/lib/email/send-outcome'
 import { escapeHtml, sanitizeSubjectLine } from '@/lib/email/user-text'
 import { createLogger, type Logger } from '@/lib/logger'
 import { resolveMemberEmail } from '@/lib/notifications/member-email'
@@ -166,8 +167,9 @@ export interface PeppolHealthSummary {
   found: Record<PeppolAlertKind, number>
   /** Problems claimed (reported for the first time) this run. */
   claimed: Record<PeppolAlertKind, number>
-  digest: 'sent' | 'failed' | 'none'
-  senderMails: { sent: number; failed: number; noRecipient: number }
+  /** unconfirmed: the provider gave no clear answer, so the digest may have arrived and its claims stand. */
+  digest: 'sent' | 'unconfirmed' | 'failed' | 'none'
+  senderMails: { sent: number; unconfirmed: number; failed: number; noRecipient: number }
   /** Claims deleted after a failed mail; the next run reports them again. */
   released: number
   /** New problems over this run's budget, left for the next run. */
@@ -184,7 +186,7 @@ function emptySummary(): PeppolHealthSummary {
     found: perKind(),
     claimed: perKind(),
     digest: 'none',
-    senderMails: { sent: 0, failed: 0, noRecipient: 0 },
+    senderMails: { sent: 0, unconfirmed: 0, failed: 0, noRecipient: 0 },
     released: 0,
     deferred: 0,
   }
@@ -458,7 +460,7 @@ async function sendDigest(
   problems: PeppolProblem[],
   names: Map<string, string>,
   now: Date,
-): Promise<{ ok: boolean; reason?: string }> {
+): Promise<{ outcome: 'sent' } | { outcome: 'unconfirmed' | 'failed'; reason: string }> {
   const lines = problems.map((problem) => digestLine(problem, names, now))
   const count = problems.length
   const subject = `[${getBranding().appName.toLowerCase()} peppol] ${count} ${count === 1 ? 'nytt Peppol-problem' : 'nya Peppol-problem'}`
@@ -477,13 +479,15 @@ async function sendDigest(
   ].join('\n')
   try {
     const result = await email.sendEmail({ to: getPeppolAlertRecipients(), subject, text, html })
-    return result.success ? { ok: true } : { ok: false, reason: result.error ?? 'send failed' }
+    const outcome = sendOutcome(result)
+    if (outcome === 'sent') return { outcome: 'sent' }
+    return { outcome: outcome === 'unknown' ? 'unconfirmed' : 'failed', reason: result.error ?? 'send failed' }
   } catch (err) {
-    return { ok: false, reason: errorText(err) }
+    return { outcome: 'failed', reason: errorText(err) }
   }
 }
 
-type SenderMailOutcome = { outcome: 'sent' } | { outcome: 'no_recipient' } | { outcome: 'failed'; reason: string }
+type SenderMailOutcome = { outcome: 'sent' } | { outcome: 'no_recipient' } | { outcome: 'unconfirmed' | 'failed'; reason: string }
 
 async function mailSender(
   email: EmailService,
@@ -524,7 +528,9 @@ async function mailSender(
     ...(sender.fromAddress ? { fromAddress: sender.fromAddress } : {}),
     ...(sender.replyTo ? { replyTo: sender.replyTo } : {}),
   })
-  return result.success ? { outcome: 'sent' } : { outcome: 'failed', reason: result.error ?? 'send failed' }
+  const outcome = sendOutcome(result)
+  if (outcome === 'sent') return { outcome: 'sent' }
+  return { outcome: outcome === 'unknown' ? 'unconfirmed' : 'failed', reason: result.error ?? 'send failed' }
 }
 
 // ---------------------------------------------------------------------------
@@ -572,7 +578,7 @@ export async function runPeppolHealthCheck(
   const companyIds = [...new Set(claimed.map((problem) => problem.companyId).filter((id): id is string => !!id))]
   const names = await loadCompanyNames(service, companyIds, log)
   const digest = await sendDigest(email, claimed, names, now)
-  if (!digest.ok) {
+  if (digest.outcome === 'failed') {
     summary.digest = 'failed'
     summary.released += await release(service, claimed, log)
     log.error('peppol health: team digest failed, claims released for the next run', {
@@ -582,7 +588,18 @@ export async function runPeppolHealthCheck(
     })
     return summary
   }
-  summary.digest = 'sent'
+  if (digest.outcome === 'unconfirmed') {
+    // It may have arrived: a release would mail the same problems again, so
+    // the claims stand and the sender mails go out as after a sent digest.
+    summary.digest = 'unconfirmed'
+    log.error('peppol health: team digest may not have arrived, claims kept', {
+      alert: true,
+      count: claimed.length,
+      reason: digest.reason,
+    })
+  } else {
+    summary.digest = 'sent'
+  }
 
   for (const problem of claimed) {
     if (problem.kind !== 'delivery_failed') continue
@@ -601,6 +618,15 @@ export async function runPeppolHealthCheck(
       log.info('peppol health: no member address for the sender of a failed delivery', {
         deliveryId: problem.refId,
         companyId: problem.companyId,
+      })
+    } else if (mail.outcome === 'unconfirmed') {
+      // It may have arrived: the claim stands, so the sender is not mailed twice.
+      summary.senderMails.unconfirmed += 1
+      log.error('peppol health: sender mail may not have arrived, claim kept', {
+        alert: true,
+        deliveryId: problem.refId,
+        companyId: problem.companyId,
+        reason: mail.reason,
       })
     } else {
       summary.senderMails.failed += 1

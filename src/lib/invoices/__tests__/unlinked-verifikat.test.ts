@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import { createQueuedMockSupabase } from '@/tests/helpers'
-import { unlinkedVerifikatRefusal } from '../unlinked-verifikat'
+import { unlinkedVerifikat, unlinkedVerifikatRefusal } from '../unlinked-verifikat'
 
 const { supabase, enqueue, reset, findCalls } = createQueuedMockSupabase()
 const ask = (booking: Parameters<typeof unlinkedVerifikatRefusal>[3], ids = ['inv-1']) =>
@@ -96,6 +96,47 @@ describe('unlinkedVerifikatRefusal', () => {
   ])('throws when %s cannot be read: that is not "none"', async (_what, answers) => {
     answers.forEach((answer) => enqueue(answer))
     await expect(ask('payment')).rejects.toThrow()
+  })
+
+  describe('for a supplier invoice', () => {
+    const payment = { id: 'je-1', source_id: 'si-1', source_type: 'supplier_invoice_paid', voucher_series: 'B', voucher_number: 4 }
+    const row = (id: string, amount: number, created_at: string) =>
+      ({ journal_entry_id: id, invoice_id: 'si-1', amount, created_at, journal_entry: { ...payment, id, status: 'posted' } })
+    const invoice = (paid: number, named: string | null = null) => ({ id: 'si-1', payment_journal_entry_id: named, paid_amount: paid })
+
+    it.each([
+      ['refuses a payment nothing names', [], invoice(0), 'je-1'],
+      ['lets an earlier part payment its row names through', [row('je-1', 500, '2026-03-10')], invoice(500), null],
+      ['lets a payment the invoice itself names through, row or no row', [], invoice(500, 'je-1'), null],
+      ['refuses a payment whose row the invoice never counted', [row('je-0', 500, '2026-03-10'), row('je-1', 300, '2026-03-11')], invoice(500, 'je-0'), 'je-1'],
+      ['lets a counted supplier credit below zero through', [row('je-1', -500, '2026-03-10')], invoice(-500), null],
+    ])('%s', async (_label, rows, paid, named) => {
+      enqueue({ data: [payment], error: null })
+      enqueue({ data: rows, error: null })
+      enqueue({ data: [paid], error: null })
+      expect((await ask('supplier_payment', ['si-1']))?.details.journal_entry_id ?? null).toBe(named)
+      expect(findCalls('journal_entries', 'in')).toEqual([
+        ['source_id', ['si-1']],
+        ['source_type', ['supplier_invoice_paid', 'supplier_invoice_cash_payment']],
+      ])
+    })
+
+    it('answers every invoice that has one, for the doors that take many', async () => {
+      enqueue({ data: [payment, { ...payment, id: 'je-2', source_id: 'si-2', voucher_number: 5 }], error: null })
+      enqueue({ data: [], error: null })
+      enqueue({ data: [], error: null })
+      const standing = await unlinkedVerifikat(supabase as never, 'company-1', ['si-1', 'si-2', 'si-3'], 'supplier_payment')
+      expect([...standing].map(([id, details]) => [id, details.voucher])).toEqual([['si-1', 'B4'], ['si-2', 'B5']])
+    })
+
+    it.each([
+      ['the payment rows', [{ data: null, error: { message: 'timeout' } }]],
+      ['the supplier invoice', [{ data: [], error: null }, { data: null, error: { message: 'timeout' } }]],
+    ])('throws when %s cannot be read', async (_what, answers) => {
+      enqueue({ data: [payment], error: null })
+      answers.forEach((answer) => enqueue(answer))
+      await expect(ask('supplier_payment', ['si-1'])).rejects.toThrow()
+    })
   })
 
   it('reads nothing for no invoices', async () => {
