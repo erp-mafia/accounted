@@ -11249,6 +11249,7 @@
     "vouchers_title": "Verifikat (sambandskrav)",
     "registration_voucher": "Registreringsverifikat",
     "no_registration_voucher": "Inget registreringsverifikat (kontantmetoden)",
+    "awaiting_refund": "Väntar på återbetalning av {amount}",
     "not_booked_yet": "Ej bokförd ännu",
     "book_action": "Bokför",
     "book_confirm_title": "Bokför fakturan?",

@@ -928,6 +928,15 @@ export default function SupplierInvoiceDetailPage() {
   // A credit from the supplier registered on its own, below zero: set off
   // against the supplier's open invoices, never paid.
   const standaloneCredit = isStandaloneSupplierCredit(invoice)
+  // Under kontantmetoden such a credit books nothing until the supplier pays
+  // it back (ownCreditRegistration 'waits_for_refund'): it waits for the
+  // refund, which is linked as its payment. It is not set off here.
+  const waitsForRefund =
+    standaloneCredit &&
+    companySettings?.accounting_method === 'cash' &&
+    !invoice.registration_journal_entry_id &&
+    isUnsettledSupplierInvoiceStatus(invoice.status) &&
+    Number(invoice.remaining_amount ?? 0) < 0
   // A självfaktura (crm#1367) is titled as one: the number is the company's.
   const title = !docNumber
     ? t('arrival_header', { number: invoice.arrival_number })
@@ -1105,7 +1114,10 @@ export default function SupplierInvoiceDetailPage() {
       : []),
   ].map((option) => ({ ...option, disabled: isProcessing || !canWrite, disabledTitle: payDisabledTitle }))
   // "Kvitta mot fakturor": a supplier's credit against its open invoices.
-  const canSetOff = standaloneCredit && isMatchableSupplierInvoiceStatus(invoice.status)
+  const canSetOff = standaloneCredit && !waitsForRefund && isMatchableSupplierInvoiceStatus(invoice.status)
+  const refundText = t('awaiting_refund', {
+    amount: formatCurrency(Math.abs(Number(invoice.remaining_amount ?? 0)), invoice.currency),
+  })
   // A bank row that looks like its payment (the state's "Ser betald ut?"): the
   // next step is to confirm that row, from the state's chip, not to pay again.
   const looksPaid = paymentState?.code === 'looks_paid' || paymentState?.code === 'looks_booked'
@@ -1141,7 +1153,11 @@ export default function SupplierInvoiceDetailPage() {
 
   const statusChips = (
     <>
-      {paymentState !== undefined && <PaymentStateChips invoice={stateFacts} state={paymentState} attests={attests} size="sm" />}
+      {waitsForRefund ? (
+        <span className="text-sm text-muted-foreground">{refundText}</span>
+      ) : (
+        paymentState !== undefined && <PaymentStateChips invoice={stateFacts} state={paymentState} attests={attests} size="sm" />
+      )}
       {items.some(itemHasAccrual) && (
         <Badge variant="outline" className="gap-1">
           <CalendarDaysIcon className="h-3 w-3" />
@@ -1568,10 +1584,14 @@ export default function SupplierInvoiceDetailPage() {
               exist, so a partly paid invoice exposes what is still open. */}
           <DetailSection kicker={t('payment_section')}>
             {/* Paid or not, as the header says it: the section's first line. */}
-            {paymentState !== undefined && (
-              <div className="py-2">
-                <PaymentStateChips invoice={stateFacts} state={paymentState} attests={attests} size="sm" />
-              </div>
+            {waitsForRefund ? (
+              <div className="py-2 text-sm text-muted-foreground">{refundText}</div>
+            ) : (
+              paymentState !== undefined && (
+                <div className="py-2">
+                  <PaymentStateChips invoice={stateFacts} state={paymentState} attests={attests} size="sm" />
+                </div>
+              )
             )}
             {lifecycle?.batch && (
               <DefRow label={t('payment_file_label')}>

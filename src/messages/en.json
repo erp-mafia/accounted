@@ -11249,6 +11249,7 @@
     "vouchers_title": "Verifikat (sambandskrav)",
     "registration_voucher": "Registration verifikat",
     "no_registration_voucher": "No registration verifikat (cash method)",
+    "awaiting_refund": "Waiting for the refund of {amount}",
     "not_booked_yet": "Not booked yet",
     "book_action": "Book",
     "book_confirm_title": "Book the invoice?",
