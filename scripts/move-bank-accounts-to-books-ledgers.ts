@@ -116,7 +116,8 @@ async function main(): Promise<void> {
       if (COMPANY_ID) console.log(`${companyId}: no active bank connection`)
       continue
     }
-    const moves = await moveBankAccountsToBooksLedgers(supabase, { companyId, userId: actor, dryRun: !EXECUTE })
+    const { moves, stopped } = await moveBankAccountsToBooksLedgers(supabase, { companyId, userId: actor, dryRun: !EXECUTE })
+    if (stopped) console.log(`${companyId}: stopped on a failure; run it again`)
     if (moves.length === 0) {
       if (COMPANY_ID) console.log(`${companyId}: nothing sure to move`)
       continue

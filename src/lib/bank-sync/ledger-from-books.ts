@@ -32,7 +32,9 @@
  * (keepPrimaryOnMainLedger).
  *
  * Never throws: after a failure an account not moved yet stays where it was,
- * and its suggestion stays on the bank pages for a person to take.
+ * and its suggestion stays on the bank pages for a person to take. The result
+ * says so (stopped), so that an unattended caller tries again: its sweep read
+ * such an account on a ledger account the books do not use.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createLogger } from '@/lib/logger'
@@ -52,6 +54,12 @@ export interface BooksLedgerMove {
   cashAccountId: string | null
   from: string | null
   to: string
+}
+
+/** The moves made, and whether the run stopped on a failure before it had made every sure one. */
+export interface BooksLedgerMoves {
+  moves: BooksLedgerMove[]
+  stopped: boolean
 }
 
 /** Whether a suggestion may be taken without a person's review (see the header). */
@@ -175,7 +183,7 @@ async function keepPrimaryOnMainLedger(supabase: SupabaseClient, companyId: stri
 export async function moveBankAccountsToBooksLedgers(
   supabase: SupabaseClient,
   input: { companyId: string; userId: string; connectionId?: string; dryRun?: boolean },
-): Promise<BooksLedgerMove[]> {
+): Promise<BooksLedgerMoves> {
   const { companyId, userId, connectionId } = input
   const moves: BooksLedgerMove[] = []
   // The ledger accounts given out in this run, and the accounts that only
@@ -183,8 +191,9 @@ export async function moveBankAccountsToBooksLedgers(
   const given = new Set<string>()
   const madeRoom = new Set<string>()
   let primaryOnMain: string | null = null
+  let stopped = false
   try {
-    if (!(await hasAccountWithNothingLinked(supabase, companyId, connectionId))) return []
+    if (!(await hasAccountWithNothingLinked(supabase, companyId, connectionId))) return { moves, stopped }
     // A move can free the ledger account the next one needs (the busy account
     // wants 1930, held by a savings account whose rows the books keep on
     // 1940), so the suggestions are read again after one. A ledger account
@@ -199,13 +208,16 @@ export async function moveBankAccountsToBooksLedgers(
           !suggestion.accounts.some((account) => given.has(account.from_ledger) || given.has(account.to_ledger)),
       )
       if (input.dryRun) {
-        return sure.flatMap((suggestion) =>
-          suggestion.accounts.map((account) => ({
-            cashAccountId: account.cash_account_id,
-            from: account.from_ledger,
-            to: account.to_ledger,
-          })),
-        )
+        return {
+          moves: sure.flatMap((suggestion) =>
+            suggestion.accounts.map((account) => ({
+              cashAccountId: account.cash_account_id,
+              from: account.from_ledger,
+              to: account.to_ledger,
+            })),
+          ),
+          stopped,
+        }
       }
 
       for (const suggestion of sure) {
@@ -237,6 +249,7 @@ export async function moveBankAccountsToBooksLedgers(
       }
     } while (moves.length > movesBefore)
   } catch (error) {
+    stopped = true
     log.warn('ledger move from the books stopped; an account not moved yet stays where it was', {
       companyId,
       connectionId,
@@ -248,7 +261,7 @@ export async function moveBankAccountsToBooksLedgers(
     // The account that made room for it took 1930 on its own rows.
     if (primaryOnMain && madeRoom.has(primaryOnMain)) await keepPrimaryOnMainLedger(supabase, companyId, primaryOnMain)
   }
-  return moves
+  return { moves, stopped }
 }
 
 /**

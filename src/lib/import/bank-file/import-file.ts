@@ -40,6 +40,7 @@ import { dominantCurrency } from './currency-summary'
 import { toRawTransaction } from './parser'
 import type { BankFileAccountIdentity, BankFileFormatId, BankFileParseIssue, ParsedBankTransaction } from './types'
 import { whereMigrationImportInPlace } from '@/lib/bookkeeping/sie-import-in-place'
+import { reopenSIEBankSweep } from '@/lib/bookkeeping/sie-bank-sweep-pending'
 import { mailedFileSyncOverlap } from '@/lib/bookkeeping/imported-entries'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { BankFileCurrencyAccounts } from './currency-accounts'
@@ -473,6 +474,7 @@ export async function importBankFile(
     const importId = importRecord.id as string
 
     let sieOverlap = false
+    let sieImportId: string | null = null
     if (dateFrom) {
       const { data, error: sieError } = await whereMigrationImportInPlace(
         supabase
@@ -481,12 +483,15 @@ export async function importBankFile(
           .eq('company_id', companyId),
       )
         .gte('fiscal_year_end', dateFrom)
+        // The newest first: its sweep retries a bank sweep that did not finish.
+        .order('imported_at', { ascending: false })
         .limit(1)
         .maybeSingle()
       // The import record is written by now, so a failed read does not stop
       // the import: it counts as an overlap, as the mailed-file check does,
       // so no row is auto-categorized beside a verifikat that may book it.
       if (sieError) log.warn('sie_imports overlap read failed: treating the window as covered', { importId, error: sieError.message })
+      sieImportId = (data as { id: string } | null)?.id ?? null
       // A mailed SIE file is no migration, but its verifikat on the file's
       // accounts in its dates may book these rows (imported-entries.ts).
       sieOverlap = Boolean(data) || Boolean(sieError) || (dateTo !== undefined && await mailedFileSyncOverlap(
@@ -612,7 +617,7 @@ export async function importBankFile(
 
     // No sweep for a raw insert: it updates transactions, which a viewer cannot.
     if (sieOverlap && ingest.imported > 0 && !input.rawInsertOnly) {
-      await sweepOverlap(ctx, importId, dateFrom, dateTo)
+      await sweepOverlap(ctx, importId, sieImportId, dateFrom, dateTo)
     }
 
     await announceEntered()
@@ -649,9 +654,11 @@ export async function importBankFile(
  * The reconciliation sweep after a file that overlaps a SIE import: one scoped
  * run per enabled cash account. At 0.9 and above it links, the 0.75-0.89 band
  * persists as reviewable suggestions. Non-critical: rows stay in "Att bokföra"
- * for manual matching.
+ * for manual matching, and the import is done. A sweep that did not finish is
+ * handed to the retry of the covering SIE import's own sweep
+ * (reopenSIEBankSweep): nothing else sweeps these rows again.
  */
-async function sweepOverlap(ctx: OperationContext, importId: string, dateFrom?: string, dateTo?: string): Promise<void> {
+async function sweepOverlap(ctx: OperationContext, importId: string, sieImportId: string | null, dateFrom?: string, dateTo?: string): Promise<void> {
   const { supabase, companyId, userId, log } = ctx
   try {
     const sweep = await runUnattendedReconciliationSweep(supabase, companyId, userId, { dateFrom, dateTo })
@@ -668,7 +675,14 @@ async function sweepOverlap(ctx: OperationContext, importId: string, dateFrom?: 
         applied: sweep.applied, suggested: sweep.suggested, unmatched: sweep.unmatched,
       })
     }
+    if (sweep.errors > 0) {
+      log.warn('post-import SIE reconciliation sweep did not finish', {
+        importId, errors: sweep.errors, retried: await reopenSIEBankSweep(companyId, sieImportId),
+      })
+    }
   } catch (err) {
-    log.warn('post-import SIE reconciliation sweep failed', err as Error)
+    log.warn('post-import SIE reconciliation sweep failed', {
+      importId, message: err instanceof Error ? err.message : String(err), retried: await reopenSIEBankSweep(companyId, sieImportId),
+    })
   }
 }

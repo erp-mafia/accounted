@@ -531,6 +531,9 @@ describe('a replacement SIE import and the post-import bank sweep receipt (issue
   async function claimSweep(importId: string): Promise<boolean> {
     return (await client.query<{ ok: boolean }>('SELECT claim_sie_import_bank_sweep($1,$2) ok', [company, importId])).rows[0].ok
   }
+  async function reopenSweep(importId: string, companyId = company): Promise<boolean> {
+    return (await client.query<{ ok: boolean }>('SELECT reopen_sie_import_bank_sweep($1,$2) ok', [companyId, importId])).rows[0].ok
+  }
   async function bankSweep(importId: string) {
     return (await client.query<{ bank_sweep: Record<string, unknown> | null }>('SELECT bank_sweep FROM sie_imports WHERE id=$1', [importId])).rows[0].bank_sweep
   }
@@ -658,7 +661,63 @@ describe('a replacement SIE import and the post-import bank sweep receipt (issue
     expect(await claimSweep(first.importId)).toBe(false)
   })
 
-  it('cannot be forged: the receipt is written by the two service_role RPCs and nothing else', async () => {
+  it('hands a bank sweep that did not finish to the retry of the import: its attempts kept, taken over after ten minutes, never past five', async () => {
+    const first = await firstImport()
+    expect(await reopenSweep(first.importId)).toBe(false) // not completed yet
+    await complete(first.importId, first.attempt)
+
+    // Before its own sweep ran: reopened as one attempt spent, so the claim that takes it over is a retry.
+    expect(await reopenSweep(randomUUID())).toBe(false)
+    expect(await reopenSweep(first.importId, randomUUID())).toBe(false) // another company's import
+    expect(await reopenSweep(first.importId)).toBe(true)
+    expect(await bankSweep(first.importId)).toMatchObject({ state: 'running', attempt: 1 })
+    expect(await reopenSweep(first.importId)).toBe(false) // a live claim is left to itself
+    expect(await claimSweep(first.importId)).toBe(false) // not before ten minutes
+
+    const elapse = () =>
+      asOwner(() =>
+        client.query(
+          `UPDATE sie_imports SET bank_sweep = jsonb_set(bank_sweep, '{started_at}', to_jsonb(clock_timestamp() - interval '11 minutes')) WHERE id = $1`,
+          [first.importId],
+        ),
+      )
+    await elapse()
+    expect(await claimSweep(first.importId)).toBe(true)
+    expect(await bankSweep(first.importId)).toMatchObject({ state: 'running', attempt: 2 })
+
+    // A finished receipt is reopened with its attempts, and the next claim spends one more.
+    const summary = { auto_linked: 0, suggested: 0, unmatched: 0, errors: 0, date_from: null, date_to: null, ran_at: '2026-12-20T00:00:00.000Z' }
+    await client.query('SELECT record_sie_import_bank_sweep($1,$2,$3::jsonb)', [company, first.importId, JSON.stringify(summary)])
+    expect(await reopenSweep(first.importId)).toBe(true)
+    expect(await bankSweep(first.importId)).toMatchObject({ state: 'running', attempt: 2 })
+    await elapse()
+    expect(await claimSweep(first.importId)).toBe(true)
+    expect(await bankSweep(first.importId)).toMatchObject({ state: 'running', attempt: 3 })
+
+    // A dead claim the cron no longer nominates (a day old) is reopened as it stands.
+    await asOwner(() =>
+      client.query(`UPDATE sie_imports SET bank_sweep = $2::jsonb WHERE id = $1`, [
+        first.importId,
+        JSON.stringify({ state: 'running', started_at: new Date(Date.now() - 25 * 3_600_000).toISOString(), attempt: 3 }),
+      ]),
+    )
+    expect(await reopenSweep(first.importId)).toBe(true)
+    expect(await bankSweep(first.importId)).toMatchObject({ state: 'running', attempt: 3 })
+    expect(await claimSweep(first.importId)).toBe(false) // a fresh ten minutes
+
+    // The import's five attempts are the limit of both.
+    await asOwner(() =>
+      client.query(`UPDATE sie_imports SET bank_sweep = $2::jsonb WHERE id = $1`, [first.importId, JSON.stringify({ ...summary, state: 'done', attempt: 5 })]),
+    )
+    expect(await reopenSweep(first.importId)).toBe(false)
+    expect(await bankSweep(first.importId)).toMatchObject({ state: 'done', attempt: 5 })
+
+    // The import itself is exactly as complete_sie_import_job left it.
+    const job = (await client.query('SELECT job_state,status,error_message FROM sie_imports WHERE id=$1', [first.importId])).rows[0]
+    expect(job).toEqual({ job_state: 'completed', status: 'completed', error_message: null })
+  })
+
+  it('cannot be forged: the receipt is written by the three service_role RPCs and nothing else', async () => {
     const first = await firstImport()
     await complete(first.importId, first.attempt)
 
@@ -674,7 +733,8 @@ describe('a replacement SIE import and the post-import bank sweep receipt (issue
       client.query<{ fn: string; role: string; can: boolean }>(
         `SELECT f AS fn, r AS role, has_function_privilege(r, f, 'EXECUTE') AS can
            FROM unnest(ARRAY['public.claim_sie_import_bank_sweep(uuid, uuid)',
-                             'public.record_sie_import_bank_sweep(uuid, uuid, jsonb)']) AS f,
+                             'public.record_sie_import_bank_sweep(uuid, uuid, jsonb)',
+                             'public.reopen_sie_import_bank_sweep(uuid, uuid)']) AS f,
                 unnest(ARRAY['anon', 'authenticated', 'service_role']) AS r`,
       ),
     )

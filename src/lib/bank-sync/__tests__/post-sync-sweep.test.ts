@@ -14,6 +14,9 @@ vi.mock('../ledger-from-books', async (importOriginal) => ({
   moveBankAccountsToBooksLedgers: moveToBooks,
 }))
 
+const serviceRpc = vi.hoisted(() => vi.fn())
+vi.mock('@/lib/auth/api-keys', () => ({ createServiceClientNoCookies: () => ({ rpc: serviceRpc }) }))
+
 import { createTableMockSupabase } from '@/tests/helpers'
 import { runUnattendedReconciliationSweep, toSweepSummary } from '@/lib/reconciliation/unattended-sweep'
 import { sweepAfterOverlappingSync } from '../post-sync-sweep'
@@ -35,7 +38,7 @@ function input(overrides: Record<string, unknown> = {}) {
 
 beforeEach(() => {
   vi.clearAllMocks()
-  moveToBooks.mockResolvedValue([])
+  moveToBooks.mockResolvedValue({ moves: [], stopped: false })
 })
 
 describe('sweepAfterOverlappingSync', () => {
@@ -52,10 +55,13 @@ describe('sweepAfterOverlappingSync', () => {
   it('after the books moved an account, sweeps the whole history on the ledger accounts the accounts are on now', async () => {
     const { supabase } = createTableMockSupabase({ bank_connections: [{ data: null, error: null }] })
     // The busy account got 1931 and the books keep it on 1930; the other one traded places.
-    moveToBooks.mockResolvedValue([
-      { cashAccountId: 'ca-busy', from: '1931', to: '1930' },
-      { cashAccountId: 'ca-savings', from: '1930', to: '1931' },
-    ])
+    moveToBooks.mockResolvedValue({
+      moves: [
+        { cashAccountId: 'ca-busy', from: '1931', to: '1930' },
+        { cashAccountId: 'ca-savings', from: '1930', to: '1931' },
+      ],
+      stopped: false,
+    })
     mockSweep.mockResolvedValue(sweepResult(150))
     const applied = await sweepAfterOverlappingSync(supabase as never, input({ ledgerAccounts: ['1930', '1931'] }))
     expect(applied).toBe(150)
@@ -66,7 +72,7 @@ describe('sweepAfterOverlappingSync', () => {
 
   it('sweeps an account that moved onto a free ledger account there, and no longer on the one it left', async () => {
     const { supabase } = createTableMockSupabase({ bank_connections: [{ data: null, error: null }] })
-    moveToBooks.mockResolvedValue([{ cashAccountId: 'ca-1', from: '1931', to: '1940' }])
+    moveToBooks.mockResolvedValue({ moves: [{ cashAccountId: 'ca-1', from: '1931', to: '1940' }], stopped: false })
     mockSweep.mockResolvedValue(sweepResult(0))
     await sweepAfterOverlappingSync(supabase as never, input())
     expect(mockSweep).toHaveBeenCalledWith(supabase, 'co-1', 'user-1', { ledgerAccounts: ['1930', '1940'] })
@@ -86,6 +92,37 @@ describe('sweepAfterOverlappingSync', () => {
     expect(applied).toBe(0)
     // Never swept again, and the rows sit unhandled next to their verifikat: an error, not a warning.
     expect(errorLog.error).toHaveBeenCalledWith('Post-sync reconciliation sweep failed', expect.objectContaining({ connectionId: 'conn-1', companyId: 'co-1', message: 'boom' }))
+  })
+
+  it.each([
+    ['the sweep throws', () => mockSweep.mockRejectedValue(new Error('boom'))],
+    ['an account could not be matched', () => mockSweep.mockResolvedValue({ ...sweepResult(2), errors: 1, failedAccounts: 1 })],
+    ['a link the matcher chose was refused', () => mockSweep.mockResolvedValue({ ...sweepResult(2), errors: 1 })],
+  ])('hands the sweep to the retry of the import that covers the window when %s', async (_label, arrange) => {
+    const { supabase } = createTableMockSupabase({ bank_connections: [{ data: null, error: null }] })
+    arrange()
+    serviceRpc.mockResolvedValue({ data: true, error: null })
+
+    await sweepAfterOverlappingSync(supabase as never, input({ sieImportId: 'imp-1' }))
+
+    expect(serviceRpc).toHaveBeenCalledWith('reopen_sie_import_bank_sweep', { p_company_id: 'co-1', p_import_id: 'imp-1' })
+  })
+
+  it('hands the sweep to the retry when moving a bank account onto the books\' ledger account stopped', async () => {
+    // The move never throws: it stops on a failed read, and the sweep reads the
+    // account on the ledger account the books do not use.
+    const { supabase } = createTableMockSupabase({
+      cash_accounts: [{ data: null, error: { code: '57014', message: 'statement timeout' } }],
+      bank_connections: [{ data: null, error: null }],
+    })
+    const actual = await vi.importActual<typeof import('../ledger-from-books')>('../ledger-from-books')
+    moveToBooks.mockImplementation(actual.moveBankAccountsToBooksLedgers)
+    mockSweep.mockResolvedValue(sweepResult(2))
+    serviceRpc.mockResolvedValue({ data: true, error: null })
+
+    await sweepAfterOverlappingSync(supabase as never, input({ sieImportId: 'imp-1' }))
+
+    expect(serviceRpc).toHaveBeenCalledWith('reopen_sie_import_bank_sweep', { p_company_id: 'co-1', p_import_id: 'imp-1' })
   })
 
   it('reports a summary that could not be stamped on the connection', async () => {
