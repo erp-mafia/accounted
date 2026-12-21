@@ -24,7 +24,7 @@ import { invoicePdfFilename } from '@/lib/invoices/pdf-filename'
 import { invoiceRequiresPaymentAccount } from '@/lib/cash-accounts/invoice-payment-accounts'
 import { issuable, type IssueRefusal } from '@/lib/invoices/issuable'
 import { invoiceLacksCustomer } from '@/lib/invoices/invoice-customer'
-import { unlinkedVerifikatRefusal } from '@/lib/invoices/unlinked-verifikat'
+import { unlinkedVerifikatRefusal, type UnlinkedVerifikatRefusal } from '@/lib/invoices/unlinked-verifikat'
 import { uploadDocument } from '@/lib/core/documents/document-service'
 import { dbError } from '@/lib/errors/db-error'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
@@ -314,6 +314,42 @@ export type PaidAtIssueSettleFailureCode =
   | 'INVOICE_PAID_RACE'
   | 'PAYMENT_DATE_IN_FUTURE'
 
+/** Why the issue step refuses an invoice for a verifikat that already stands. */
+export interface IssueStandingRefusal {
+  code: 'VOUCHER_POSTED_NOT_LINKED' | 'INVOICE_MARK_SENT_BOOK_FAILED'
+  details?: UnlinkedVerifikatRefusal['details']
+}
+
+/**
+ * A draft can have a verifikat: one whose answer was lost landed after the
+ * invoice was put back to draft. The issue step refuses it before anything
+ * changes, never links it: a draft can be edited, and the verifikat books
+ * what it was. Asked only when the issue books (a faktura that books at
+ * issue, or a kontantfaktura). Books that cannot be read refuse too
+ * (INVOICE_MARK_SENT_BOOK_FAILED): unread is not "none".
+ *
+ * The issue step asks it, and so do its previews (the v1 mark-sent dry run,
+ * the agent's mark-sent staging, the bulk Bokför dry run), so a preview never
+ * says yes where the issue refuses.
+ */
+export async function issueStandingRefusal(
+  supabase: SupabaseClient,
+  companyId: string,
+  invoice: Pick<Invoice, 'id' | 'document_type' | 'vat_treatment'>,
+  settings: Parameters<typeof issueBooksDocument>[1],
+  paidAtIssue: boolean,
+  log: Logger,
+): Promise<IssueStandingRefusal | null> {
+  if (!issueBooksDocument(invoice, settings) && !paidAtIssue) return null
+  try {
+    const refusal = await unlinkedVerifikatRefusal(supabase, companyId, [invoice.id], 'payment_with_sale')
+    return refusal ? { code: refusal.code, details: refusal.details } : null
+  } catch (err) {
+    log.error('issue stopped: a verifikat already posted could not be ruled out', err as Error, { invoiceId: invoice.id })
+    return { code: 'INVOICE_MARK_SENT_BOOK_FAILED' }
+  }
+}
+
 /**
  * The issue step every path runs BEFORE an invoice reaches anyone: compare-
  * and-set the numbered draft to 'sent', then (a real invoice that books at
@@ -350,18 +386,8 @@ export async function markInvoiceSentAndBook(
   // the same predicate the send dialog describes the outcome with.
   const booksOnIssue = issueBooksDocument(invoice, settings)
 
-  // A draft can have a verifikat: one whose answer was lost landed after the
-  // invoice was put back to draft. Refused before anything changes, never
-  // linked: a draft can be edited, and the verifikat books what it was.
-  if (booksOnIssue || opts.paidAtIssue) {
-    try {
-      const refusal = await unlinkedVerifikatRefusal(supabase, companyId, [id], 'payment_with_sale')
-      if (refusal) return { ok: false, errorCode: refusal.code, details: { ...refusal.details } }
-    } catch (err) {
-      log.error('issue stopped: a verifikat already posted could not be ruled out', err as Error, { invoiceId: id })
-      return { ok: false, errorCode: 'INVOICE_MARK_SENT_BOOK_FAILED' }
-    }
-  }
+  const standing = await issueStandingRefusal(supabase, companyId, invoice, settings, !!opts.paidAtIssue, log)
+  if (standing) return { ok: false, errorCode: standing.code, ...(standing.details ? { details: standing.details } : {}) }
 
   // Compare-and-set prevents two concurrent requests from posting two journal
   // entries for the same draft.
