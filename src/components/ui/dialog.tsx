@@ -355,6 +355,25 @@ const DialogConsequence = ({
 DialogConsequence.displayName = "DialogConsequence"
 
 /**
+ * The footer's left side when the primary failed (design.md convention 17: a
+ * failed action says so where the action is, never a toast): the reason in
+ * one sentence, in the consequence's place, so the dialog stays open on the
+ * input and the person can fix it or try again. Set by the dialog's own error
+ * state and cleared when the primary is pressed again.
+ */
+const DialogFailure = ({
+  className,
+  ...props
+}: React.HTMLAttributes<HTMLParagraphElement>) => (
+  <p
+    role="alert"
+    className={cn("mr-auto min-w-0 text-[12px] leading-4 text-destructive max-sm:order-last max-sm:text-center", className)}
+    {...props}
+  />
+)
+DialogFailure.displayName = "DialogFailure"
+
+/**
  * The look of a dialog's title and of the context line under it, for a
  * surface that carries the same header without being a Radix dialog (the
  * docked support panel, components/ui/support-link.tsx).
@@ -405,6 +424,7 @@ export {
   DialogHeader,
   DialogFooter,
   DialogConsequence,
+  DialogFailure,
   DialogTitle,
   DialogDescription,
   DIALOG_TITLE_CLASS,

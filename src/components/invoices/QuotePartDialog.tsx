@@ -8,6 +8,7 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFailure,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -46,6 +47,8 @@ export default function QuotePartDialog({ quote, conversions, open, onOpenChange
   const [mode, setMode] = useState<Mode>('percent')
   const [value, setValue] = useState('')
   const [creating, setCreating] = useState(false)
+  // Why the last action failed, said in the footer where it was asked for (never a toast).
+  const [failure, setFailure] = useState<string | null>(null)
 
   const parsed = mode === 'percent' ? parseDecimalInput(value) : parseAmountInput(value)
   const part: QuoteInvoicePart | null =
@@ -59,6 +62,7 @@ export default function QuotePartDialog({ quote, conversions, open, onOpenChange
   const money = (n: number) => formatCurrency(n, quote.currency, { minimumFractionDigits: 2 })
 
   async function create() {
+    setFailure(null)
     if (!part || !resolved?.ok || creating) return
     setCreating(true)
     try {
@@ -69,7 +73,7 @@ export default function QuotePartDialog({ quote, conversions, open, onOpenChange
       })
       if (!response.ok) {
         const description = await getResponseErrorMessage(response, 'invoice', locale)
-        toast({ title: t('convert_failed_title'), description, variant: 'destructive' })
+        setFailure(`${t('convert_failed_title')}: ${description}`)
         setCreating(false)
         return
       }
@@ -81,11 +85,7 @@ export default function QuotePartDialog({ quote, conversions, open, onOpenChange
       onOpenChange(false)
       router.push(`/invoices/${body.data.id}`)
     } catch (error) {
-      toast({
-        title: t('convert_failed_title'),
-        description: getErrorMessage(error, { context: 'invoice', locale }),
-        variant: 'destructive',
-      })
+      setFailure(`${t('convert_failed_title')}: ${getErrorMessage(error, { context: 'invoice', locale })}`)
       setCreating(false)
     }
   }
@@ -144,6 +144,8 @@ export default function QuotePartDialog({ quote, conversions, open, onOpenChange
         </div>
 
         <DialogFooter>
+
+          {failure && <DialogFailure>{failure}</DialogFailure>}
           <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={creating}>
             {t('quote_part_cancel')}
           </Button>

@@ -9,6 +9,7 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFailure,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -77,6 +78,8 @@ export function KeyLimitDialog({
   const fieldId = useId()
   const [text, setText] = useState(() => limitInputText(keyLimitOf(keyRow)))
   const [isSaving, setIsSaving] = useState(false)
+  // Why the last action failed, said in the footer where it was asked for (never a toast).
+  const [failure, setFailure] = useState<string | null>(null)
   // Cancel stays open while saving. A save that finishes after this dialog
   // was closed must not close the one opened after it.
   const mounted = useRef(true)
@@ -89,6 +92,7 @@ export function KeyLimitDialog({
   const parsed = keyLimitFromInput(text)
 
   async function handleSave() {
+    setFailure(null)
     if (!parsed.valid || isSaving) return
     setIsSaving(true)
     try {
@@ -106,14 +110,14 @@ export function KeyLimitDialog({
           res.status === 404
             ? t('toast_limit_not_admin')
             : getErrorMessage(json, { locale: errorLocale, fallback: t('toast_limit_failed') })
-        toast({ title: message, variant: 'destructive' })
+        setFailure(message)
         return
       }
       toast({ title: parsed.limit === null ? t('toast_limit_removed') : t('toast_limit_saved') })
       onSaved()
       if (mounted.current) onClose()
     } catch {
-      toast({ title: t('toast_limit_failed'), variant: 'destructive' })
+      setFailure(t('toast_limit_failed'))
     } finally {
       setIsSaving(false)
     }
@@ -150,6 +154,7 @@ export function KeyLimitDialog({
           </p>
         </div>
         <DialogFooter>
+          {failure && <DialogFailure>{failure}</DialogFailure>}
           <Button variant="ghost" onClick={onClose}>
             {t('cancel')}
           </Button>

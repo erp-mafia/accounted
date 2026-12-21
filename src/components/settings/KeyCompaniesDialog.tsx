@@ -8,6 +8,7 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFailure,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -62,8 +63,11 @@ export function KeyCompaniesDialog({
   })
   const [readOnly, setReadOnly] = useState<Set<string>>(() => new Set(keyRow.read_only_company_ids ?? []))
   const [isSaving, setIsSaving] = useState(false)
+  // Why the last action failed, said in the footer where it was asked for (never a toast).
+  const [failure, setFailure] = useState<string | null>(null)
 
   async function handleSave() {
+    setFailure(null)
     setIsSaving(true)
     try {
       const res = await fetch(`/api/settings/api-keys/${keyRow.id}`, {
@@ -80,14 +84,14 @@ export function KeyCompaniesDialog({
       const json = await res.json()
       if (!res.ok) {
         const message = getErrorMessage(json, { locale: errorLocale, fallback: t('toast_companies_failed') })
-        toast({ title: message, variant: 'destructive' })
+        setFailure(message)
         return
       }
       toast({ title: t('toast_companies_saved') })
       onSaved()
       onClose()
     } catch {
-      toast({ title: t('toast_companies_failed'), variant: 'destructive' })
+      setFailure(t('toast_companies_failed'))
     } finally {
       setIsSaving(false)
     }
@@ -123,6 +127,7 @@ export function KeyCompaniesDialog({
           <p className="text-xs text-muted-foreground">{t('companies_help')}</p>
         </div>
         <DialogFooter>
+          {failure && <DialogFailure>{failure}</DialogFailure>}
           <Button variant="ghost" onClick={onClose}>
             {t('cancel')}
           </Button>

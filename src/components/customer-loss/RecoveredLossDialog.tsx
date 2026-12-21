@@ -3,7 +3,7 @@
 import { useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogFailure, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
@@ -41,6 +41,8 @@ export function RecoveredLossDialog({ invoiceId, invoiceNumber, left, closing, t
   const [reason, setReason] = useState('')
   const [entryDate, setEntryDate] = useState(today)
   const [sending, setSending] = useState(false)
+  // Why the last action failed, said in the footer where it was asked for (never a toast).
+  const [failure, setFailure] = useState<string | null>(null)
 
   // Start from a clean form each time the dialog opens.
   const [openedFor, setOpenedFor] = useState(open)
@@ -65,6 +67,7 @@ export function RecoveredLossDialog({ invoiceId, invoiceNumber, left, closing, t
     isIsoDateShaped(entryDate)
 
   async function send() {
+    setFailure(null)
     setSending(true)
     const result = await postCustomerLoss(invoiceId, {
       kind: 'recovered',
@@ -79,7 +82,7 @@ export function RecoveredLossDialog({ invoiceId, invoiceNumber, left, closing, t
       onOpenChange(false)
       onDone()
     } else {
-      toast({ title: t('failed_toast'), description: result.message ?? undefined, variant: 'destructive' })
+      setFailure([t('failed_toast'), result.message].filter(Boolean).join(': '))
     }
   }
 
@@ -115,6 +118,7 @@ export function RecoveredLossDialog({ invoiceId, invoiceNumber, left, closing, t
           </div>
         </div>
         <DialogFooter>
+          {failure && <DialogFailure>{failure}</DialogFailure>}
           <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={sending}>
             {t('cancel')}
           </Button>

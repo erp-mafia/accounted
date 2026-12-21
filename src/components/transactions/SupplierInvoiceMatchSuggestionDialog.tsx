@@ -3,7 +3,7 @@
 import { useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFailure, DialogFooter } from '@/components/ui/dialog'
 import { useToast } from '@/components/ui/use-toast'
 import { BankHeldPaymentNotes, useBankHeldPaymentWarnings } from '@/components/payments/BankHeldPaymentNotes'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
@@ -47,12 +47,15 @@ export default function SupplierInvoiceMatchSuggestionDialog({
   const tCommon = useTranslations('common')
   const { toast } = useToast()
   const [processing, setProcessing] = useState(false)
+  // Why the last action failed, said in the footer where it was asked for (never a toast).
+  const [failure, setFailure] = useState<string | null>(null)
   const bankPayments = useBankHeldPaymentWarnings(
     candidates.map((c) => c.supplier_invoice_id),
     'bank_row',
   )
 
   async function match(supplierInvoiceId: string) {
+    setFailure(null)
     setProcessing(true)
     try {
       const response = await fetch(`/api/transactions/${transactionId}/match-supplier-invoice`, {
@@ -62,17 +65,13 @@ export default function SupplierInvoiceMatchSuggestionDialog({
       })
       const result = await response.json()
       if (!response.ok) {
-        toast({
-          title: t('match_failed_title'),
-          description: getErrorMessage(result, { context: 'transaction', statusCode: response.status }),
-          variant: 'destructive',
-        })
+        setFailure(`${t('match_failed_title')}: ${getErrorMessage(result, { context: 'transaction', statusCode: response.status })}`)
         return
       }
       toast({ title: t('supplier_invoice_matched_title'), description: t('supplier_invoice_matched_description') })
       onMatched(supplierInvoiceId, (result as { journal_entry_id?: string | null }).journal_entry_id ?? null)
     } catch {
-      toast({ title: t('match_failed_title'), description: t('match_failed_description_retry'), variant: 'destructive' })
+      setFailure(`${t('match_failed_title')}: ${t('match_failed_description_retry')}`)
     } finally {
       setProcessing(false)
     }
@@ -112,6 +111,7 @@ export default function SupplierInvoiceMatchSuggestionDialog({
             ))}
           </div>
           <DialogFooter>
+            {failure && <DialogFailure>{failure}</DialogFailure>}
             <Button variant="ghost" onClick={onCancel}>
               {tCommon('cancel')}
             </Button>
