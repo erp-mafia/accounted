@@ -5711,7 +5711,7 @@ export default function TransactionsPage() {
           <div className="space-y-4">
             <p className="text-sm text-muted-foreground">
               Det finns en obetald kundfaktura med samma belopp från samma kund. Matcha mot fakturan
-              istället för att bokföra direkt mot kundfordringskontot, annars skapas en dubblerad
+              i stället för att bokföra direkt mot kundfordringskontot, annars skapas en dubblerad
               verifikation som måste stornas (BFL 5 kap 5 §).
             </p>
             <div className="space-y-2 rounded-lg p-3 bg-control shadow-raised">

@@ -359,7 +359,7 @@ export default function CorrectionEntryDialog({ entry, open, onOpenChange, onCor
               <p>
                 Tar du bort ett konto ur de rättade raderna nollställs det
                 (stornon återför det). Vill du bara återföra hela verifikatet
-                utan att ersätta det, använd Återför (storno) istället.
+                utan att ersätta det, använd Återför (storno) i stället.
               </p>
             </RattelseExplainer>
           </div>

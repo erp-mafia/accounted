@@ -48,6 +48,9 @@
  *                           keeps them together with a no-break space.
  *   own-currency-format     a screen building its own Intl currency format
  *                           instead of calling formatCurrency.
+ *   sv-split-adverb         "idag", "igår", "imorgon", "istället" in Swedish
+ *                           text: the app writes "i dag", "i går", "i morgon",
+ *                           "i stället", the form Språkrådet recommends.
  *   own-amount-format       toLocaleString with minimumFractionDigits: 2 and no
  *                           maximum: a third decimal shows ("123,457") where
  *                           formatAmount always writes two.
@@ -744,10 +747,11 @@ export function findInMessages(file, text) {
     if (file.endsWith('sv.json') && /\b[Mm]ail(?:et|en|a|ar|ade|at|as)?\b/.test(value)) findings.push({ file, where, rule: 'mail-spelling', detail: value })
     if (file.endsWith('en.json')) {
       // ICU placeholders ({analyzed}) and the HTTP header name are code, not prose.
-      const prose = value.replace(/\{[^{}]*\}/g, '').replace(/Authorization(?=: Bearer| as the name)/g, '')
+      const prose = value.replace(/\{\s*\w+\s*(?:,\s*(?:number|date|time)[^{}]*)?\}/g, '').replace(/Authorization(?=: Bearer| as the name)/g, '')
       if (/\b(?:[Oo]rganiz|[Cc]olors?\b|[Aa]uthoriz|[Aa]nalyz|[Ee]-mail)/.test(prose)) findings.push({ file, where, rule: 'en-spelling', detail: value })
     }
     if ((file.endsWith('sv.json') ? /[\d}]%/ : /[\d}] %/).test(value)) findings.push({ file, where, rule: 'percent-spacing', detail: value })
+    if (file.endsWith('sv.json') && /\b[Ii](?:dag|går|morgon|stället)\b/.test(value)) findings.push({ file, where, rule: 'sv-split-adverb', detail: value })
   })
   return findings
 }
@@ -778,6 +782,7 @@ export const UI_UNIFORMITY_HINTS = {
   'hand-rolled-field': 'compose FIELD_CLASS (and FIELD_LINE_CLASS for one line) from components/ui/field-classes, or use Input / Textarea / Select',
   'hand-appended-kr': 'write formatCurrency(x) instead of formatAmount(x) + " kr" (whole kronor: formatCurrency(x, \'SEK\', { maximumFractionDigits: 0 })): same digits, and "kr" stays on the number\'s line',
   'own-currency-format': 'call formatCurrency(amount, currency) from lib/utils: it guards a missing or invalid currency code',
+  'sv-split-adverb': 'write "i dag", "i går", "i morgon", "i stället" as two words',
   'own-amount-format': 'call formatAmount(x) from lib/utils: exactly two decimals, the same as every other amount',
   'hand-rolled-file-size': 'use formatFileSize from useFormat() (lib/hooks/use-format): B, kB, MB, GB in the UI language',
   'state-icon-size': 'an icon is 16px in a row (h-4 w-4) and 20px in a state block (h-5 w-5); a deliberate larger mark is added to STATE_ICON_EXEMPT',

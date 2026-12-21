@@ -1947,7 +1947,7 @@ function MappingStep({
             </ul>
           )}
         </div>
-        <SieFallbackLine message="Om problemet kvarstår kan du importera din SIE-fil manuellt istället." />
+        <SieFallbackLine message="Om problemet kvarstår kan du importera din SIE-fil manuellt i stället." />
         <div className="flex border-t-hairline pt-6">
           <Button variant="outline" onClick={onBack}>
             <ArrowLeftIcon className="h-4 w-4" />
@@ -3288,7 +3288,7 @@ export function ResultStep({
             </p>
           </div>
         )}
-        <SieFallbackLine message="Du kan istället importera din bokföringsdata manuellt via en SIE-fil." />
+        <SieFallbackLine message="Du kan i stället importera din bokföringsdata manuellt via en SIE-fil." />
         <div className="flex flex-col-reverse gap-3 border-t-hairline pt-6 sm:flex-row sm:justify-between">
           <Button variant="outline" onClick={onDone}>Klar</Button>
           <Button onClick={onRetry}>

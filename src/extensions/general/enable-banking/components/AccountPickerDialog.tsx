@@ -464,7 +464,7 @@ export function AccountPickerDialog({
     if (noneSelected) {
       toast({
         title: 'Välj minst ett konto',
-        description: 'Avmarkera alla konton och koppla bort banken istället om inga konton ska synkas.',
+        description: 'Avmarkera alla konton och koppla bort banken i stället om inga konton ska synkas.',
         variant: 'destructive',
       })
       return

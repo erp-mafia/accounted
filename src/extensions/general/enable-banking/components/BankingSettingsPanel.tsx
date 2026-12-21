@@ -795,7 +795,7 @@ export default function BankingSettingsPanel() {
             Försök igen
           </Button>
           <Button variant="outline" asChild>
-            <Link href="/import?mode=bank">Importera bankfil istället</Link>
+            <Link href="/import?mode=bank">Importera bankfil i stället</Link>
           </Button>
         </div>
       </div>

@@ -345,6 +345,9 @@ describe('findInMessages', () => {
     expect(en('Confirm your e-mail address')).toEqual(['en-spelling'])
     expect(en('Extracted from {analyzed} of {total} pages')).toEqual([])
     expect(en('Send it as Authorization: Bearer')).toEqual([])
+    expect(en('{count, plural, =1 {1 document from e-mail} other {# documents from e-mail}}')).toEqual(['en-spelling'])
+    expect(en('{count, plural, =1 {1 document from email} other {# documents from email}}')).toEqual([])
+    expect(en('{share, number} of {total}')).toEqual([])
   })
 
   it('flags three dots and em dashes in message text', () => {
@@ -359,6 +362,10 @@ describe('findInMessages', () => {
 
   it('flags the English mail spelling in Swedish text, not Gmail', () => {
     expect(found('{\n  "a": "Koden från mailet",\n  "b": "Koppla Gmail",\n  "c": "Koden från mejlet"\n}')).toEqual(['messages/sv.json:2 mail-spelling'])
+  })
+
+  it('flags the one-word idag, igår, imorgon and istället in Swedish text', () => {
+    expect(found('{\n  "a": "Förfaller idag",\n  "b": "Förfaller i dag",\n  "c": "Inaktivera det istället",\n  "d": "Idaho"\n}')).toEqual(['messages/sv.json:2 sv-split-adverb', 'messages/sv.json:4 sv-split-adverb'])
   })
 
   it('leaves an API key placeholder alone', () => {

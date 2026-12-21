@@ -629,7 +629,7 @@ export function BankIdAuth({ mode, onComplete, hero = false, startLabel }: BankI
               {mode === 'login'
                 ? 'Logga in med e-post och lösenord nedan, eller använd "Glömt lösenord?" för en inloggningslänk via e-post.'
                 : mode === 'signup'
-                  ? 'Skapa konto med e-post och lösenord nedan istället.'
+                  ? 'Skapa konto med e-post och lösenord nedan i stället.'
                   : 'Försök igen senare.'}
             </p>
             <Button
