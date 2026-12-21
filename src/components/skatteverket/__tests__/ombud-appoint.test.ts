@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { OMBUD_VERIFY_MAX_AUTO_RETRIES } from '@/lib/skatteverket/ombud-verify-retry'
-import { requestOmbudDeepLink, verifyOmbudGrantWithRetries } from '../ombud-appoint'
+import { OMBUD_LINK_TIMEOUT_MS, requestOmbudDeepLink, verifyOmbudGrantWithRetries } from '../ombud-appoint'
 
 const fetchMock = vi.fn(async (..._a: unknown[]) => new Response())
 
@@ -90,7 +90,10 @@ describe('requestOmbudDeepLink', () => {
     )
     const link = await requestOmbudDeepLink('sv')
     expect(link).toEqual({ ok: true, alreadyAppointed: false, url: 'https://sso.skatteverket.se/ea/x', expiresOn: '2027-01-03' })
-    expect(fetchMock).toHaveBeenCalledWith('/api/extensions/ext/skatteverket/system-connection/deeplink', { method: 'POST' })
+    expect(fetchMock).toHaveBeenCalledWith('/api/extensions/ext/skatteverket/system-connection/deeplink', {
+      method: 'POST',
+      signal: expect.any(AbortSignal),
+    })
     expect(open).not.toHaveBeenCalled()
   })
 
@@ -118,5 +121,22 @@ describe('requestOmbudDeepLink', () => {
     expect(await requestOmbudDeepLink('sv', 'Länken kunde inte skapas')).toEqual({ ok: false, error: 'Länken kunde inte skapas' })
     fetchMock.mockRejectedValueOnce(new TypeError('network'))
     expect(await requestOmbudDeepLink('sv', 'Länken kunde inte skapas')).toEqual({ ok: false, error: 'Länken kunde inte skapas' })
+  })
+
+  it("a request that stalls ends at the deadline as a failure with the caller's sentence", async () => {
+    const deadline = new AbortController()
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(deadline.signal)
+    fetchMock.mockImplementationOnce(
+      (_url, init) =>
+        new Promise((_resolve, reject) => {
+          const signal = (init as RequestInit).signal as AbortSignal
+          signal.addEventListener('abort', () => reject(signal.reason))
+        }),
+    )
+    const pending = requestOmbudDeepLink('sv', 'Länken kunde inte skapas')
+    expect(timeout).toHaveBeenCalledWith(OMBUD_LINK_TIMEOUT_MS)
+    deadline.abort(new DOMException('The operation timed out.', 'TimeoutError'))
+    expect(await pending).toEqual({ ok: false, error: 'Länken kunde inte skapas' })
+    timeout.mockRestore()
   })
 })

@@ -71,6 +71,26 @@ export function ombudAppointment(connection: OmbudConnectionFacts | null): Ombud
 }
 
 /**
+ * True when the deep link would have nothing to sign: Skatteverket already
+ * lists every behörighet it asks for (counted, or signed before the opt-in),
+ * and at least one does not count for want of BankID proof. Skatteverket's
+ * e-service refuses to sign a behörighet that already stands ("Behörigheten
+ * finns redan"), so the link only sends the person back to where they were.
+ * What counts such a grant is a BankID connection in the app (grantCountsFor
+ * in the skatteverket extension's ombud-client). A behörighet that is
+ * missing, withdrawn or not known (an error) can still be signed: false.
+ */
+export function ombudNothingToSign(connection: OmbudConnectionFacts | null): boolean {
+  if (!connection || connection.status === 'revoked') return false
+  const stands = ROLES.map((role) => {
+    const status = role === 'lasombud' ? connection.lasombud_status : connection.moms_ombud_status
+    if (status === 'granted') return 'counted'
+    return storedReason(connection, role) === 'predates_opt_in' ? 'predates' : 'signable'
+  })
+  return !stands.includes('signable') && stands.includes('predates')
+}
+
+/**
  * What the check on the return from signing through the deep link tells the
  * person, in the words the card uses. läsombud decides 'granted': the
  * background reads run on it. Anything short of it is a wait: the link's
