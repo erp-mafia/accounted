@@ -424,4 +424,43 @@ describe('what a register said about one number, when another is given', () => {
       street: 'Nygatan 2',
     })
   })
+
+  it("keeps a register's name the owner confirmed, offered again for the other number", () => {
+    const tab = openTab().do(submit(), fromScb('Gamla Firman'), typeName('Gamla Firman')).back().back()
+    tab.do(submit(OTHER_NUMBER), noAnswer)
+    expect(tab.step).toBe('form')
+    tab.do(pickForm)
+    expect([tab.step, tab.name, tab.nameConfirmed]).toEqual(['name', 'Gamla Firman', false])
+  })
+
+  it("keeps the owner's own F-skatt answer when it matches what the register said", () => {
+    const tab = openTab().do(
+      submit(AB),
+      noAnswer,
+      { type: 'ENTITY_PICKED', entityType: 'aktiebolag' },
+      typeName('Mitt Bolag AB'),
+      { type: 'ADDRESS_SUBMITTED', addressLine1: 'Nygatan 2', postalCode: '111 22', city: 'Stockholm' },
+      { type: 'FSKATT_ANSWERED', fskatt: true },
+      { type: 'FY_CALENDAR_CONFIRMED' },
+      { type: 'VAT_ANSWERED', registered: false },
+      { type: 'METHOD_PICKED', method: 'cash' },
+      { type: 'SUBMIT_FAILED', code: 'org_number_invalid' },
+      submit(AB),
+      foundAb,
+    )
+    expect([tab.state.settings.f_skatt, tab.state.fSkattFromRegister]).toEqual([true, true])
+    tab.jumpToFirst('fskatt').do({ type: 'FSKATT_ANSWERED', fskatt: true })
+    expect([tab.state.settings.f_skatt, tab.state.fSkattFromRegister]).toEqual([true, false])
+    tab.jumpToFirst('orgnr').do(submit(OTHER_AB), noAnswer)
+    expect(facts(tab)).toEqual({ step: 'form', ...nothingOfTheFirst, fskatt: true, fromRegister: false })
+  })
+
+  it("drops a BankID role's facts restored by a refresh after the number went away and came back", () => {
+    const viaBankId: JourneyInit = { initialOrgNumber: AB, initialEntityType: 'aktiebolag', initialLegalName: 'Rollens Bolag AB' }
+    const tab = openTab(viaBankId).do(submit(AB), noAnswer).back().do(submit(OTHER_AB), noAnswer).back().do(submit(AB), noAnswer)
+    tab.refresh()
+    expect([tab.step, tab.name, tab.state.settings.entity_type]).toEqual(['form', 'Rollens Bolag AB', 'aktiebolag'])
+    tab.back().do(submit(OTHER_AB), noAnswer)
+    expect(facts(tab)).toEqual({ step: 'form', ...nothingOfTheFirst })
+  })
 })
