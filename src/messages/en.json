@@ -816,7 +816,21 @@
     "period_yearly": "Yearly",
     "unknown": "Not set",
     "yes": "Yes",
-    "no": "No"
+    "no": "No",
+    "skills_loading": "Loading…",
+    "skills_blurb_horizontal": "Swedish bookkeeping and tax rules the assistant always carries.",
+    "skills_blurb_vertical": "Industry knowledge chosen from what your company does. Dormant areas exist but are not used for you.",
+    "skills_blurb_modifier": "Special rules for how your particular company is set up.",
+    "skills_read_failed": "Could not read the knowledge",
+    "skills_count": "{total} knowledge areas · {active} active for your company",
+    "skills_help": "Beyond what it remembers about your company, the assistant builds on a set of knowledge areas about Swedish bookkeeping and tax. Core competence applies to everyone; industry and company adaptation is chosen for your company. Click an area to read all of it.",
+    "skills_retry": "Try again",
+    "skills_load_failed": "The knowledge areas could not be loaded right now.",
+    "skills_load_failed_detail": "The knowledge areas could not be loaded right now. {detail}",
+    "skills_empty_title": "No knowledge areas yet",
+    "skills_empty_description": "Once your assistant is put together, its knowledge areas show up here.",
+    "badge_active": "Active",
+    "skills_body_failed": "The content could not be loaded."
   },
   "auth": {
     "login_title": "Sign in",

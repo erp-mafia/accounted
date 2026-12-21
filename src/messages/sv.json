@@ -816,7 +816,21 @@
     "period_yearly": "Årsvis",
     "unknown": "Ej angiven",
     "yes": "Ja",
-    "no": "Nej"
+    "no": "Nej",
+    "skills_loading": "Läser in…",
+    "skills_blurb_horizontal": "Svenska bokförings- och skatteregler som assistenten alltid har med sig.",
+    "skills_blurb_vertical": "Branschkunskap som valts utifrån vad ditt företag gör. Vilande områden finns men används inte för dig.",
+    "skills_blurb_modifier": "Särskilda regler för hur just ditt bolag är uppbyggt.",
+    "skills_read_failed": "Kunde inte läsa kunskapen",
+    "skills_count": "{total} kunskapsområden · {active} aktiva för ditt företag",
+    "skills_help": "Utöver vad den minns om ditt företag bygger assistenten på en uppsättning kunskapsområden om svensk bokföring och skatt. Kärnkompetensen gäller alla; bransch- och bolagsanpassningen väljs utifrån ditt företag. Klicka på ett område för att läsa hela kunskapen.",
+    "skills_retry": "Försök igen",
+    "skills_load_failed": "Kunskapsområdena kunde inte läsas in just nu.",
+    "skills_load_failed_detail": "Kunskapsområdena kunde inte läsas in just nu. {detail}",
+    "skills_empty_title": "Inga kunskapsområden ännu",
+    "skills_empty_description": "När din assistent har komponerats dyker dess kunskapsområden upp här.",
+    "badge_active": "Aktiv",
+    "skills_body_failed": "Innehållet kunde inte läsas in."
   },
   "auth": {
     "login_title": "Logga in",
