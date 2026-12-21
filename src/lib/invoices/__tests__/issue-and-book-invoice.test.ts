@@ -463,10 +463,22 @@ describe('issueAndBookInvoice', () => {
 
   it('returns INVOICE_MARK_SENT_RACE when another request flipped the draft first', async () => {
     enqueue({ data: [], error: null }) // CAS update matches no row
+    enqueue({ data: { status: 'sent' }, error: null }) // issued by the other one
 
     const result = await issue()
 
     expect(result).toEqual({ ok: false, errorCode: 'INVOICE_MARK_SENT_RACE' })
+    expect(mockCreateInvoiceJournalEntry).not.toHaveBeenCalled()
+    expect(mockUploadDocument).not.toHaveBeenCalled()
+  })
+
+  it('does not issue a draft that was saved again since it was read', async () => {
+    enqueue({ data: [], error: null }) // CAS: the row no longer says what was read
+    enqueue({ data: { status: 'draft' }, error: null }) // and it is still a draft
+
+    const result = await issue()
+
+    expect(result).toEqual({ ok: false, errorCode: 'INVOICE_CHANGED_DURING_ISSUE' })
     expect(mockCreateInvoiceJournalEntry).not.toHaveBeenCalled()
     expect(mockUploadDocument).not.toHaveBeenCalled()
   })

@@ -786,6 +786,22 @@ describe('executeRecurringSchedule auto-send', () => {
     expect(sentEvents).toEqual([])
   })
 
+  it('a draft changed while it was being issued stops the send, and the schedule says so', async () => {
+    enqueueUntilSendPath()
+    enqueue({ data: [], error: null }) // status flip: the row no longer says what was read
+    enqueue({ data: { status: 'draft' }, error: null }) // and it is still a draft
+
+    const result = await executeRecurringSchedule(client, makeSchedule(), today)
+
+    expect(result.autoSent).toBe(false)
+    expect(result.warning).toBe(
+      'Auto-utskick stoppades: faktura F-1 har inte skickats till kunden. Fakturan ändrades medan den ställdes ut. Inget har skickats eller bokförts. Ladda om, kontrollera fakturan och försök igen.',
+    )
+    expect(mockSendEmail).not.toHaveBeenCalled()
+    expect(mockSendTrackedInvoiceEmail).not.toHaveBeenCalled()
+    expect(mockCreateJE).not.toHaveBeenCalled()
+  })
+
   it('no fiscal year for the invoice date stops the send the same way, the date and what to do on the schedule', async () => {
     enqueueUntilSendPath()
     enqueue({ data: [{ id: 'inv-1' }], error: null }) // status flip draft -> sent

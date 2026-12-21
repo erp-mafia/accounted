@@ -1257,8 +1257,10 @@ async function sendInvoiceFromSchedule(
         warning: `Auto-utskick stoppades: faktura ${label} kunde inte bokföras och har inte skickats till kunden.${reason} Fakturan ligger kvar som utkast: åtgärda orsaken (i schemat om den kommer därifrån) och skicka fakturan manuellt.`,
       }
     }
-    if (issued.errorCode === 'INVOICE_MARK_SENT_BOOKING_UNREAD') {
-      log.warn('recurring invoice not sent: whether its verifikat was posted could not be read', { invoiceId: invoice.id })
+    // Neither is the verifikat's refusal: whether it was posted could not be
+    // read, or the draft was saved again meanwhile. Their own text says so.
+    if (issued.errorCode === 'INVOICE_MARK_SENT_BOOKING_UNREAD' || issued.errorCode === 'INVOICE_CHANGED_DURING_ISSUE') {
+      log.warn('recurring invoice not sent: its issue was not carried out', { invoiceId: invoice.id, errorCode: issued.errorCode })
       return {
         sent: false,
         warning: `Auto-utskick stoppades: faktura ${label} har inte skickats till kunden. ${getErrorEntry(issued.errorCode)?.message_sv ?? ''}`.trim(),

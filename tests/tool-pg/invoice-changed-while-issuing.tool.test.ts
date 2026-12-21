@@ -18,6 +18,7 @@ vi.mock('@/lib/supabase/server', async () => {
   return { createClient: vi.fn(), createServiceClient: () => createToolPgClient() }
 })
 
+import { snapshotInvoicePayee } from '@/lib/invoices/invoice-payee'
 import { markInvoiceSentAndBook, type IssuableInvoice } from '@/lib/invoices/issue-and-book-invoice'
 import type { CompanySettings } from '@/types'
 import { insertCashAccount, seedCompany } from '@/tests/pg/fixtures'
@@ -88,7 +89,7 @@ async function draft() {
     )
     return { verifikat: Number(rows[0]!.entries), receivable: Number(rows[0]!.receivable) }
   }
-  return { companyId, customer, read, issue, save, books }
+  return { supabase, companyId, customer, read, issue, save, books }
 }
 
 const NOTHING_BOOKED = { verifikat: 0, receivable: 0 }
@@ -109,7 +110,7 @@ describe('a draft saved again while it is being issued', () => {
     expect(await sale.books()).toEqual(NOTHING_BOOKED)
   })
 
-  it('is not issued to an account, a customer or a date it no longer has', async () => {
+  it('is not issued to an account, a customer, a date or a VAT treatment it no longer has', async () => {
     const sale = await draft()
     const first = await insertCashAccount({ companyId: sale.companyId, ledgerAccount: '1930' })
     const second = await insertCashAccount({ companyId: sale.companyId, ledgerAccount: '1940' })
@@ -121,6 +122,11 @@ describe('a draft saved again while it is being issued', () => {
       ['customer_id = $2', [await sale.customer('Annan kund AB')]],
       ["invoice_date = '2026-03-11'", []],
       ["due_date = '2026-05-09'", []],
+      ["delivery_date = '2026-03-01'", []],
+      ['exchange_rate = 11.4325', []],
+      ['exchange_rate = NULL', []],
+      ["vat_treatment = 'export'", []],
+      ["vat_treatment = 'standard_25'", []],
     ]
     for (const [set, values] of changes) {
       const asRead = await sale.read()
@@ -133,6 +139,24 @@ describe('a draft saved again while it is being issued', () => {
     // Read again, it is issued as it now stands.
     expect(await sale.issue(await sale.read())).toMatchObject({ ok: true })
     expect(await sale.books()).toEqual({ verifikat: 1, receivable: 1250 })
+  })
+})
+
+describe('a draft whose payment account was removed while it was being issued', () => {
+  it('does not get the payee of the account it had', async () => {
+    const sale = await draft()
+    const account = await insertCashAccount({ companyId: sale.companyId, ledgerAccount: '1930' })
+    await getPool().query(`UPDATE public.cash_accounts SET invoice_payee = true, bankgiro = '5050-1055' WHERE id = $1`, [account])
+    await sale.save('payment_cash_account_id = $2', [account])
+    const asRead = await sale.read()
+    await sale.save('payment_cash_account_id = NULL, payment_details = NULL')
+
+    expect(await snapshotInvoicePayee(sale.supabase, sale.companyId, asRead)).toMatchObject({ ok: true, payee: { bankgiro: '5050-1055' } })
+
+    // With no account chosen the stored payee is printed as it is, so the
+    // next send would have carried the removed account's.
+    expect(await sale.read()).toMatchObject({ payment_cash_account_id: null, payment_details: null })
+    expect(await sale.issue(asRead)).toMatchObject({ ok: false, errorCode: 'INVOICE_CHANGED_DURING_ISSUE' })
   })
 })
 

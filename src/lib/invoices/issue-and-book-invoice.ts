@@ -274,6 +274,8 @@ export type MarkSentAndBookResult =
       errorCode:
         | 'INVOICE_MARK_SENT_STATUS_FAILED'
         | 'INVOICE_MARK_SENT_RACE'
+        /** Still a draft, but saved again since the caller read it (ISSUED_AS_READ). */
+        | 'INVOICE_CHANGED_DURING_ISSUE'
         | 'INVOICE_MARK_SENT_BOOK_FAILED'
         /** Issued, and whether its verifikat was posted could not be read: Bokför finishes it. */
         | 'INVOICE_MARK_SENT_BOOKING_UNREAD'
@@ -352,6 +354,29 @@ export async function issueStandingRefusal(
 }
 
 /**
+ * What the PDF, the delivery and the verifikat are built on: who pays, where
+ * to, when and how much. The caller read the draft before it took a number,
+ * rendered the PDF and fetched a payment link, and a draft can be saved again
+ * meanwhile: these must still be what was read. The number, the frozen payee
+ * and the payment link are left out, since the caller writes them itself in
+ * between, and so is updated_at, which those writes move.
+ */
+const ISSUED_AS_READ = [
+  'customer_id',
+  'payment_cash_account_id',
+  'invoice_date',
+  'due_date',
+  'delivery_date',
+  'currency',
+  'exchange_rate',
+  'subtotal',
+  'vat_amount',
+  'vat_treatment',
+  'total',
+  'deduction_total',
+] as const satisfies ReadonlyArray<keyof Invoice>
+
+/**
  * The issue step every path runs BEFORE an invoice reaches anyone: compare-
  * and-set the numbered draft to 'sent', then (a real invoice that books at
  * issue under faktureringsmetoden) post and link its revenue verifikat.
@@ -391,21 +416,34 @@ export async function markInvoiceSentAndBook(
   if (standing) return { ok: false, errorCode: standing.code, ...(standing.details ? { details: standing.details } : {}) }
 
   // Compare-and-set prevents two concurrent requests from posting two journal
-  // entries for the same draft.
-  const { data: updatedRows, error: updateError } = await supabase
+  // entries for the same draft, and an issue of a draft that was saved again
+  // since it was read.
+  let draftAsRead = supabase
     .from('invoices')
     .update({ status: 'sent' })
     .eq('id', id)
     .eq('company_id', companyId)
     .eq('status', 'draft')
-    .select('id')
+  for (const column of ISSUED_AS_READ) {
+    const value = invoice[column]
+    if (value === undefined) continue
+    draftAsRead = value === null ? draftAsRead.is(column, null) : draftAsRead.eq(column, value)
+  }
+  const { data: updatedRows, error: updateError } = await draftAsRead.select('id')
 
   if (updateError) {
     log.error('invoice status update to sent failed', updateError)
     return { ok: false, errorCode: 'INVOICE_MARK_SENT_STATUS_FAILED' }
   }
   if (!updatedRows || updatedRows.length === 0) {
-    return { ok: false, errorCode: 'INVOICE_MARK_SENT_RACE' }
+    const { data: now, error: readError } = await supabase
+      .from('invoices')
+      .select('status')
+      .eq('id', id)
+      .eq('company_id', companyId)
+      .maybeSingle()
+    if (readError) log.warn('issue: why the draft was not issued could not be read', { invoiceId: id, error: readError.message })
+    return { ok: false, errorCode: now?.status === 'draft' ? 'INVOICE_CHANGED_DURING_ISSUE' : 'INVOICE_MARK_SENT_RACE' }
   }
 
   // A kontantfaktura is paid at issue: its one verifikat is the payment's
