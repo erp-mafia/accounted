@@ -52,11 +52,15 @@ describe('Alla: a row that repays a registered utlägg', () => {
     expect(html).not.toContain('review_and_book')
     // The long label gives way to the short word until the list has room for it.
     expect(html).toContain(`class="${BUTTON_LABEL_CLASS.long.short}">review<`)
-    expect(html).toContain(`class="${BUTTON_LABEL_CLASS.long.whole}">match_expense_payout_btn<`)
+    // The label names a person, so a session replay masks it inside the button's unmasked chrome.
+    expect(html).toContain(`class="${BUTTON_LABEL_CLASS.long.whole}" data-ph-mask="">match_expense_payout_btn<`)
   })
 
   it('names a ROT/RUT payout the same way, one begäran or several', () => {
-    expect(allaRow({ amount: 15000, potential_rot_rut_payout: { requests: [{ id: 'r1', name: 'Andersson' }] } })).toContain('match_rot_rut_payout_btn')
+    const one = allaRow({ amount: 15000, potential_rot_rut_payout: { requests: [{ id: 'r1', name: 'Andersson' }] } })
+    expect(one).toContain('match_rot_rut_payout_btn')
+    // Its short word is Matcha, as under Obokförda: the payout is matched, not booked anew.
+    expect(one).toContain(`class="${BUTTON_LABEL_CLASS.long.short}">match<`)
     expect(
       allaRow({ amount: 45000, potential_rot_rut_payout: { requests: [{ id: 'r1', name: 'A' }, { id: 'r2', name: 'B' }] } }),
     ).toContain('match_rot_rut_payout_set_btn')
@@ -68,6 +72,9 @@ describe('Alla: a row that repays a registered utlägg', () => {
     expect(row).toContain('onClick={() => (repaymentLabel ? onOpenMatchDialog : (onOpenBookingScreen ?? onOpenCategoryDialog))(transaction)}')
     // The dialog is chosen the way the page's own match door chooses it.
     expect(row).toContain('suggestedMatchDialog(transaction)')
+    // The matcher pairs on the amount alone: the menu keeps the booking screen for an unrelated transfer.
+    expect(row).toContain('{showBookItem && (')
+    expect(row).toContain('<DropdownMenuItem onSelect={() => (onOpenBookingScreen ?? onOpenCategoryDialog)(transaction)}>')
   })
 
   it('leaves a row without one, a booked row and an ignored row as they were', () => {
@@ -76,6 +83,8 @@ describe('Alla: a row that repays a registered utlägg', () => {
     expect(booked).not.toContain('match_expense_payout_btn')
     const ignored = allaRow({ potential_expense_payout: expensePayout, is_ignored: true })
     expect(ignored).not.toContain('match_expense_payout_btn')
+    const privateRow = allaRow({ potential_expense_payout: expensePayout, is_business: false })
+    expect(privateRow).not.toContain('match_expense_payout_btn')
     // An invoice wins, as on the row's button under Obokförda: Alla keeps its badge and menu item for it.
     const invoice = allaRow({ amount: 500, potential_invoice: { id: 'i1', invoice_number: '1042' }, potential_expense_payout: expensePayout })
     expect(invoice).not.toContain('match_expense_payout_btn')

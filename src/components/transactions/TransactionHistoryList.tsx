@@ -409,7 +409,8 @@ function BankHistoryRow({
   // dialog books it and settles the utlägg or the begäran. The booking screen
   // would book the same lines and leave them owed. An invoice wins, as on the
   // Obokförda button; Alla offers it in the badge and the menu.
-  const repaymentDialog = isBooked || isIgnored ? null : suggestedMatchDialog(transaction)
+  const isPrivate = transaction.is_business === false
+  const repaymentDialog = isBooked || isIgnored || isPrivate ? null : suggestedMatchDialog(transaction)
   const rotRutRequests = transaction.potential_rot_rut_payout?.requests ?? []
   const repaymentLabel =
     repaymentDialog === 'expense_payout'
@@ -419,6 +420,12 @@ function BankHistoryRow({
           ? tCard('match_rot_rut_payout_btn', { name: rotRutRequests[0].name })
           : tCard('match_rot_rut_payout_set_btn', { count: rotRutRequests.length })
         : null
+  // The short word, as under Obokförda: a ROT/RUT payout is matched, a utlägg
+  // repayment books a new verifikat.
+  const repaymentShortLabel = repaymentDialog === 'rot_rut' ? tCard('match') : t('review')
+  // The matcher pairs on the amount alone, so an unrelated transfer can carry
+  // the suggestion: the menu keeps the booking screen for it.
+  const showBookItem = !!repaymentLabel && canWrite
 
   // Underlag status: see computeJeUnderlagStatus. Unknown/not-yet-loaded JE
   // renders neither badge (no false "saknas" flash while the enrichment loads).
@@ -440,9 +447,8 @@ function BankHistoryRow({
   const showMatchVoucherItem = canWrite && !isBooked && !isIgnored && !!onOpenMatchVoucher
   const correctionEntryId = isBooked && canWrite ? primaryEntryId : null
   const showOverflowMenu =
-    hasInvoiceMatch || (canDelete && !!onDelete) || (isBooked && canWrite) || showAttachItem || showDetachItem || showMatchVoucherItem
+    hasInvoiceMatch || showBookItem || (canDelete && !!onDelete) || (isBooked && canWrite) || showAttachItem || showDetachItem || showMatchVoucherItem
 
-  const isPrivate = transaction.is_business === false
   const categoryLabel = bankRowCategoryLabel(transaction)
   const matchText = hasInvoiceMatch
     ? t('possible_match_invoice', { number: transaction.potential_invoice!.invoice_number ?? '' })
@@ -587,9 +593,12 @@ function BankHistoryRow({
             >
               {repaymentLabel ? (
                 // The long label gives way to the short word until the list has room, as under Obokförda.
+                // data-ph-mask: the label names a person, so a session replay masks it.
                 <>
-                  <span className={BUTTON_LABEL_CLASS.long.short}>{t('review')}</span>
-                  <span className={BUTTON_LABEL_CLASS.long.whole}>{repaymentLabel}</span>
+                  <span className={BUTTON_LABEL_CLASS.long.short}>{repaymentShortLabel}</span>
+                  <span className={BUTTON_LABEL_CLASS.long.whole} data-ph-mask="">
+                    {repaymentLabel}
+                  </span>
                 </>
               ) : (
                 <>
@@ -624,6 +633,11 @@ function BankHistoryRow({
                         })}
                       </DropdownMenuItem>
                     )}
+                    {showBookItem && (
+                      <DropdownMenuItem onSelect={() => (onOpenBookingScreen ?? onOpenCategoryDialog)(transaction)}>
+                        {t('review_and_book')}
+                      </DropdownMenuItem>
+                    )}
                     {showMatchVoucherItem && (
                       <DropdownMenuItem onSelect={() => onOpenMatchVoucher!(transaction)}>
                         <DocumentMagnifyingGlassIcon className="h-3.5 w-3.5" />
@@ -651,7 +665,7 @@ function BankHistoryRow({
                     )}
                     {canDelete && onDelete && (
                       <>
-                        {(hasInvoiceMatch || showAttachItem || showDetachItem || showMatchVoucherItem) && <DropdownMenuSeparator />}
+                        {(hasInvoiceMatch || showBookItem || showAttachItem || showDetachItem || showMatchVoucherItem) && <DropdownMenuSeparator />}
                         <DropdownMenuItem
                           onSelect={() => onDelete(transaction.id)}
                           className="text-destructive focus:text-destructive"
