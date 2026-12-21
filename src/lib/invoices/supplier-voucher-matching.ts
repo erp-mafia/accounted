@@ -58,6 +58,8 @@ import {
   supplierInvoiceLinePostingAccounts,
   voucherBooksPurchase,
   vouchersBookingPurchase,
+  voucherRefundsPurchase,
+  vouchersRefundingPurchase,
   type PurchaseCheckLine,
   type SupplierSettlementSide,
   type SupplierSettlementSideName,
@@ -149,6 +151,7 @@ async function registrationVerifikatIds(
 /** The refusal code for a verifikat with nothing on the invoice's side. */
 function noSideCodeFor(side: SupplierSettlementSide): SupplierVoucherLinkErrorCode {
   if (side.side === 'bank_credit') return 'LINK_SI_VOUCHER_NO_BANK_CREDIT'
+  if (side.side === 'bank_debit') return 'LINK_SI_VOUCHER_NO_BANK_DEBIT'
   if (side.side === 'ap_credit') return 'LINK_SI_VOUCHER_NO_AP_CREDIT'
   return 'LINK_SI_VOUCHER_NO_AP_DEBIT'
 }
@@ -263,12 +266,12 @@ export async function findMatchingVouchersForSupplierInvoice(
       accountPrefix: settlement.accountPrefix,
       alsoAccounts: SUPPLIER_SETTLEMENT_ACCOUNTS_BEYOND_PREFIX[settlement.side],
       entrySide: settlement.entrySide,
-      bankSide: settlement.side === 'bank_credit',
+      bankSide: settlement.side === 'bank_credit' || settlement.side === 'bank_debit',
     },
     windowDays,
-    // The RPC refuses the SEK-booked fallback on ap_credit: the kursdifferens
-    // verifikat is written for a skuld only.
-    sekBookedAllowed: settlement.side !== 'ap_credit',
+    // The RPC refuses the SEK-booked fallback on ap_credit and bank_debit:
+    // the kursdifferens verifikat is written for a skuld only.
+    sekBookedAllowed: settlement.side !== 'ap_credit' && settlement.side !== 'bank_debit',
     voucher: options.voucher,
     log,
     logContext,
@@ -288,6 +291,27 @@ export async function findMatchingVouchersForSupplierInvoice(
       return []
     }
     for (const entryId of registrations) byEntry.delete(entryId)
+    if (byEntry.size === 0) return []
+  }
+
+  // On bank_debit (a kontantmetod credit note) money in on 19xx is a refund
+  // only on a verifikat that credits one of the credit note's own cost
+  // accounts, as the RPC judges it (20261221120000): never a customer
+  // payment or an owner's deposit that happens to fit the amount. A failed
+  // read offers none.
+  if (settlement.side === 'bank_debit') {
+    let refunds = new Set<string>()
+    try {
+      refunds = await vouchersRefundingPurchase(supabase, invoice.id, Array.from(byEntry.keys()))
+    } catch (error) {
+      log.warn('refund guard read failed; no bank_debit voucher candidates', {
+        ...logContext,
+        message: error instanceof Error ? error.message : String(error),
+      })
+    }
+    for (const entryId of Array.from(byEntry.keys())) {
+      if (!refunds.has(entryId)) byEntry.delete(entryId)
+    }
     if (byEntry.size === 0) return []
   }
 
@@ -413,6 +437,7 @@ export type SupplierVoucherLinkErrorCode =
   | 'LINK_SI_VOUCHER_NO_AP_DEBIT'
   | 'LINK_SI_VOUCHER_NO_AP_CREDIT'
   | 'LINK_SI_VOUCHER_NO_BANK_CREDIT'
+  | 'LINK_SI_VOUCHER_NO_BANK_DEBIT'
   | 'LINK_SI_VOUCHER_FULLY_ALLOCATED'
   | 'LINK_SI_VOUCHER_CUTOFF_ALREADY_POSTED'
   | 'LINK_SI_VOUCHER_ALREADY_LINKED'
@@ -574,6 +599,22 @@ export async function validateVoucherForSupplierInvoiceLink(
     }
   }
 
+  if (settlement.side === 'bank_debit') {
+    let refunds: boolean
+    try {
+      refunds = voucherRefundsPurchase(purchaseLines, await supplierInvoiceLinePostingAccounts(supabase, invoice.id))
+    } catch (error) {
+      return {
+        ok: false,
+        code: 'LINK_SI_VOUCHER_DB_ERROR',
+        details: { reason: error instanceof Error ? error.message : String(error) },
+      }
+    }
+    if (!refunds) {
+      return { ok: false, code: noSideCode, details: { reason: 'no_refund_of_the_purchase' } }
+    }
+  }
+
   let apDebitTotal = 0
   let lineCurrency: string | null = null
   // A settlement-side line that carries no amount in the invoice's currency.
@@ -624,7 +665,7 @@ export async function validateVoucherForSupplierInvoiceLink(
       },
     }
   }
-  if (unconvertibleLineCurrency !== undefined && settlement.side === 'ap_credit') {
+  if (unconvertibleLineCurrency !== undefined && (settlement.side === 'ap_credit' || settlement.side === 'bank_debit')) {
     // An invoice below zero: a kronor-only 244x credit is not read as the
     // return of its whole remainder (the kursdifferens verifikat is written
     // for a skuld only), as in the RPC.

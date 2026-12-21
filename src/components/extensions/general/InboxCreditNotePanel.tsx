@@ -49,6 +49,8 @@ export function InboxCreditNotePanel({
   const [target, setTarget] = useState<CreditTargetResolution | null>(null)
   // Whether the company can register the credit note on its own and set it off (canRegisterOwnCredit).
   const [registersOwn, setRegistersOwn] = useState(false)
+  // Kontantmetoden: the own credit note is booked when the money comes back.
+  const [waitsForRefund, setWaitsForRefund] = useState(false)
   const [loadFailed, setLoadFailed] = useState(false)
   // Bumped by "Försök igen" to read the credit target again.
   const [attempt, setAttempt] = useState(0)
@@ -67,6 +69,7 @@ export function InboxCreditNotePanel({
     let cancelled = false
     setTarget(null)
     setRegistersOwn(false)
+    setWaitsForRefund(false)
     setLoadFailed(false)
     setPicked('')
     ;(async () => {
@@ -74,11 +77,16 @@ export function InboxCreditNotePanel({
         const res = await fetch(`/api/extensions/ext/invoice-inbox/items/${itemId}/credit-target`)
         if (!res.ok) throw new Error(String(res.status))
         const json = (await res.json()) as {
-          data?: { credit_target?: CreditTargetResolution | null; registers_own?: boolean }
+          data?: {
+            credit_target?: CreditTargetResolution | null
+            registers_own?: boolean
+            own_waits_for_refund?: boolean
+          }
         }
         if (cancelled) return
         setTarget(json.data?.credit_target ?? null)
         setRegistersOwn(json.data?.registers_own === true)
+        setWaitsForRefund(json.data?.own_waits_for_refund === true)
       } catch {
         if (!cancelled) setLoadFailed(true)
       }
@@ -207,7 +215,7 @@ export function InboxCreditNotePanel({
   } else if (target.status === 'partial' && target.invoice) {
     body = (
       <AttnLine>
-        {t(registersOwn ? 'credit_note_partial_own' : 'credit_note_partial', {
+        {t(registersOwn ? (waitsForRefund ? 'credit_note_partial_own_cash' : 'credit_note_partial_own') : 'credit_note_partial', {
           number: numberOf(target.invoice),
           credit: formatCurrency(target.credit_total ?? 0, target.invoice.currency),
           total: amountOf(target.invoice),
@@ -254,7 +262,7 @@ export function InboxCreditNotePanel({
       </>
     )
   } else {
-    body = <p className="text-[13px] text-muted-foreground">{t(registersOwn ? 'credit_note_none_own' : 'credit_note_none')}</p>
+    body = <p className="text-[13px] text-muted-foreground">{t(registersOwn ? (waitsForRefund ? 'credit_note_none_own_cash' : 'credit_note_none_own') : 'credit_note_none')}</p>
   }
 
   // Kreditera takes one whole invoice: whatever is not that is registered on

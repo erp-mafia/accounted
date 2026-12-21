@@ -31,7 +31,7 @@ vi.mock('@/lib/dates/iso', async (importOriginal) => ({
   todayIsoStockholm: () => '2026-06-01',
 }))
 
-import { bookCreditSetoff, canRegisterOwnCredit, readCreditSetoff } from '../book'
+import { bookCreditSetoff, canRegisterOwnCredit, ownCreditRegistration, readCreditSetoff } from '../book'
 import { unlinkedVerifikatRefusal } from '@/lib/invoices/unlinked-verifikat'
 
 const { supabase, enqueueMany, reset } = createQueuedMockSupabase()
@@ -310,10 +310,19 @@ describe('canRegisterOwnCredit', () => {
   it.each([
     ['a company that books at registration', { accounting_method: 'accrual', defer_invoice_booking: false }, true],
     ['a company that books in a separate step', { accounting_method: 'accrual', defer_invoice_booking: true }, true],
-    ['kontantmetoden', { accounting_method: 'cash', defer_invoice_booking: false }, false],
+    ['kontantmetoden, where it waits for the refund', { accounting_method: 'cash', defer_invoice_booking: false }, true],
   ])('%s', async (_name, settings, expected) => {
     enqueueMany([{ data: settings }])
     expect(await canRegisterOwnCredit(supabase as never, 'co-1', reading('SEK'))).toBe(expected)
+  })
+
+  it.each([
+    [{ accounting_method: 'accrual', defer_invoice_booking: false }, 'books'],
+    [{ accounting_method: 'accrual', defer_invoice_booking: true }, 'books'],
+    [{ accounting_method: 'cash', defer_invoice_booking: false }, 'waits_for_refund'],
+  ])('says how it is registered: %o', async (settings, expected) => {
+    enqueueMany([{ data: settings }])
+    expect(await ownCreditRegistration(supabase as never, 'co-1', reading('SEK'))).toBe(expected)
   })
 
   it('offers nothing in a foreign currency, nor on settings that cannot be read', async () => {
