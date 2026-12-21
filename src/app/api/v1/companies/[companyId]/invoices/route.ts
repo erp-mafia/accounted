@@ -40,8 +40,9 @@ import { logCustomerPersonalNumberReveal } from '@/lib/customers/protect-persona
 import { invoiceMarkingForNewInvoice } from '@/lib/customers/invoice-marking'
 import { resolveInvoicePayeeChoice } from '@/lib/invoices/invoice-payee'
 import { withAmountToPay, type AmountToPayRow } from '@/lib/invoices/amount-to-pay-fields'
-import { PAYMENT_REFERENCE_PITFALL, withPaymentReference } from '@/lib/invoices/payment-reference-fields'
-import { INVOICE_REMINDER_PITFALL, withInvoiceReminders } from '@/lib/invoices/reminder-fields'
+import { PAYMENT_REFERENCE_PITFALL } from '@/lib/invoices/payment-reference-fields'
+import { INVOICE_REMINDER_PITFALL } from '@/lib/invoices/reminder-fields'
+import { withInvoiceReadFields } from '@/lib/invoices/read-fields'
 import { effectiveQuoteStatus } from '@/lib/invoices/quote-status'
 import { effectiveInvoiceStatus, filterInvoicesByReportedStatus } from '@/lib/invoices/overdue'
 import {
@@ -388,6 +389,13 @@ export const GET = withApiV1<{ params: Promise<{ companyId: string }> }>(
 
     query = applyListPage(query, { updatedSince: since.value, cursor, createdAscending: false })
 
+    // Register-coverage disclosure (meta.coverage): without it, an agent
+    // reading this list for a migrated company gets a confidently
+    // incomplete answer to "which invoices exist". Non-fatal on failure.
+    // Read beside the list: it depends on nothing the list returns.
+    const coverageRead = fetchInvoiceRegisterCoverage(ctx.supabase, ctx.companyId!).catch(
+      () => NO_INVOICE_REGISTER_COVERAGE,
+    )
     const { data, error } = await query
 
     if (error) {
@@ -422,9 +430,7 @@ export const GET = withApiV1<{ params: Promise<{ companyId: string }> }>(
     } & AmountToPayRow & Record<string, unknown>
 
     const rows = ((data ?? []) as unknown) as InvoiceRow[]
-    const priced = await withAmountToPay(ctx.supabase, ctx.companyId!, rows.slice(0, limit))
-    const referenced = await withPaymentReference(ctx.supabase, ctx.companyId!, priced)
-    const trimmed = await withInvoiceReminders(ctx.supabase, ctx.companyId!, referenced)
+    const trimmed = await withInvoiceReadFields(ctx.supabase, ctx.companyId!, rows.slice(0, limit))
     const hasMore = rows.length > limit
 
     const pickCustomer = (c: InvoiceRow['customer']): CustomerObj | null => {
@@ -475,15 +481,7 @@ export const GET = withApiV1<{ params: Promise<{ companyId: string }> }>(
       ? nextListCursor(last, since.value)
       : null
 
-    // Register-coverage disclosure (meta.coverage): without it, an agent
-    // reading this list for a migrated company gets a confidently
-    // incomplete answer to "which invoices exist". Non-fatal on failure.
-    let coverage = NO_INVOICE_REGISTER_COVERAGE
-    try {
-      coverage = await fetchInvoiceRegisterCoverage(ctx.supabase, ctx.companyId!)
-    } catch {
-      // keep NO_INVOICE_REGISTER_COVERAGE
-    }
+    const coverage = await coverageRead
 
     return paginated(invoices, {
       requestId: ctx.requestId,
