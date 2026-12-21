@@ -40,6 +40,13 @@ export interface ReadableMailbox {
   newestFiledAt: string | null
   /** The mails of the held answer the reader already filed: not filed again when it is read again. */
   pageFiled: string[]
+  /**
+   * The first day the reader's catch-up reads from (the start of the oldest
+   * open fiscal year when it began); null before it began.
+   */
+  backfillFrom: string | null
+  /** When the catch-up reached the newest mail; null while it runs or before it began. */
+  backfillCompletedAt: string | null
   /** When Gmail stops announcing new mail here (mail-push.ts); read only when asked for (listReadableMailboxes withWatch). */
   watchExpiresAt?: string | null
   /** When a verified announcement last named the mailbox; read only withWatch. */
@@ -67,7 +74,7 @@ function failuresOf(value: unknown): Record<string, number> {
 
 /** The reader's columns of a mailbox beside its id, and who connected it (whose consent it is). */
 const READER_STATE_COLUMNS =
-  'connected_by, reader_consented_at, reader_cursor, reader_last_read_at, reader_last_attempt_at, reader_next_read_at, reader_failures, reader_newest_filed_at, reader_page_filed'
+  'connected_by, reader_consented_at, reader_cursor, reader_last_read_at, reader_last_attempt_at, reader_next_read_at, reader_failures, reader_newest_filed_at, reader_page_filed, backfill_from, backfill_completed_at'
 /** The push columns (migration 20261217153000), read only while push is on. */
 const READER_WATCH_COLUMNS = 'reader_watch_expires_at, reader_last_push_at, reader_push_pending_at'
 
@@ -84,6 +91,8 @@ interface ReaderStateRow {
   reader_failures: unknown
   reader_newest_filed_at: string | null
   reader_page_filed: string[] | null
+  backfill_from?: string | null
+  backfill_completed_at?: string | null
   reader_watch_expires_at?: string | null
   reader_last_push_at?: string | null
   reader_push_pending_at?: string | null
@@ -101,6 +110,8 @@ function readableOf(connection: MailConnectionRow, state: ReaderStateRow | undef
     failures: failuresOf(state.reader_failures),
     newestFiledAt: state.reader_newest_filed_at,
     pageFiled: Array.isArray(state.reader_page_filed) ? state.reader_page_filed : [],
+    backfillFrom: state.backfill_from ?? null,
+    backfillCompletedAt: state.backfill_completed_at ?? null,
     ...(withWatch
       ? {
           watchExpiresAt: state.reader_watch_expires_at ?? null,
@@ -512,6 +523,61 @@ export async function saveReadPosition(
     .eq('id', connection.id)
     .eq('company_id', connection.company_id)
   if (error) throw new Error(`mail reader position save failed: ${error.message}`)
+}
+
+/**
+ * The first day of the company's oldest open fiscal year, the day the
+ * reader's catch-up reads from; null when the company has none open or the
+ * read failed (the catch-up then starts FIRST_READ_LOOKBACK_DAYS back).
+ */
+export async function oldestOpenFiscalYearStart(service: SupabaseClient, companyId: string): Promise<string | null> {
+  const { data, error } = await service
+    .from('fiscal_periods')
+    .select('period_start')
+    .eq('company_id', companyId)
+    .eq('is_closed', false)
+    .order('period_start', { ascending: true })
+    .limit(1)
+  if (error) return null
+  const start = (data?.[0] as { period_start?: unknown } | undefined)?.period_start
+  return typeof start === 'string' ? start.slice(0, 10) : null
+}
+
+/**
+ * The catch-up begins: the mailbox is read again from `from`, the held
+ * answer and its failures let go. Once only: a mailbox whose catch-up began
+ * is left as it is (false). What the door already filed is left out of the
+ * re-read without a download (handledMessageIds).
+ */
+export async function startBackfill(
+  service: SupabaseClient,
+  connection: Pick<MailConnectionRow, 'id' | 'company_id'>,
+  from: string,
+): Promise<boolean> {
+  const { data, error } = await service
+    .from('mail_connections')
+    .update({ backfill_from: from, reader_cursor: null, reader_page_filed: [], reader_failures: {} })
+    .eq('id', connection.id)
+    .eq('company_id', connection.company_id)
+    .is('backfill_from', null)
+    .select('id')
+  if (error) throw new Error(`mail reader backfill start failed: ${error.message}`)
+  return (data ?? []).length > 0
+}
+
+/** The catch-up reached the newest mail: from here the reader reads only what is new. */
+export async function completeBackfill(
+  service: SupabaseClient,
+  connection: Pick<MailConnectionRow, 'id' | 'company_id'>,
+  now: number,
+): Promise<void> {
+  const { error } = await service
+    .from('mail_connections')
+    .update({ backfill_completed_at: new Date(now).toISOString() })
+    .eq('id', connection.id)
+    .eq('company_id', connection.company_id)
+    .is('backfill_completed_at', null)
+  if (error) throw new Error(`mail reader backfill completion failed: ${error.message}`)
 }
 
 /** Connect refused the cursor: the next read starts again from a day (mail-reader.ts, readSince). */

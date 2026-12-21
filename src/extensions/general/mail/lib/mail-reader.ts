@@ -78,6 +78,7 @@ import {
 } from '@accounted/connect-contract'
 import { ConnectorCallError } from '@/lib/connect/instance/connector-fetch'
 import { addDaysIso, stockholmWallTimeToUtc, todayIsoStockholm } from '@/lib/dates/iso'
+import { ISO_DATE_RE } from '@/lib/invariants/iso-date'
 import { recordArrival } from '@/lib/intake/arrivals'
 import {
   FILE_RECEIVED_MAIL_SERVICE,
@@ -104,7 +105,10 @@ import {
   claimMailbox,
   companyOwnerId,
   companyOwnerIds,
+  completeBackfill,
   forgetReadPosition,
+  oldestOpenFiscalYearStart,
+  startBackfill,
   handledMessageIds,
   listAllReadableMailboxes,
   listReadableMailboxes,
@@ -132,8 +136,14 @@ export const MAX_LISTED_PER_MAILBOX = 100
 const MAX_CALLS_PER_MAILBOX = Math.ceil(MAX_LISTED_PER_MAILBOX / PAGE_LIMIT) + 2
 /** Runs a chosen mail is tried in before it is recorded as not filed and passed. */
 export const MAX_ATTEMPTS = 3
-/** The first read starts this many days back. */
+/** The first read starts this many days back, at the least: the catch-up starts at the oldest open fiscal year (backfillSince). */
 export const FIRST_READ_LOOKBACK_DAYS = 30
+/**
+ * The furthest back the catch-up reads: eighteen months, the longest a
+ * fiscal year may run (BFL 3 kap), so the oldest open year is read whole and
+ * an old year left open by mistake does not send the reader years back.
+ */
+export const BACKFILL_MAX_DAYS = 548
 /** After Connect refused the cursor, the read starts again this many days before the newest mail filed. */
 export const CURSOR_RESTART_MARGIN_DAYS = 2
 /** The wait after a rate limit that named no Retry-After: one cron interval. */
@@ -306,6 +316,24 @@ export function readSince(anchor: string | null, now: number): string {
   if (anchor) return addDaysIso(todayIsoStockholm(new Date(anchor)), -CURSOR_RESTART_MARGIN_DAYS)
   return addDaysIso(todayIsoStockholm(new Date(now)), -FIRST_READ_LOOKBACK_DAYS)
 }
+
+/**
+ * The first day the catch-up reads a mailbox from: the start of the
+ * company's oldest open fiscal year, so the books being kept get the
+ * invoices, receipts and letters of the whole year, not only of the last
+ * month. Never further back than BACKFILL_MAX_DAYS, never later than
+ * FIRST_READ_LOOKBACK_DAYS back (a year that began this week still reads a
+ * month), and FIRST_READ_LOOKBACK_DAYS back when no year is open.
+ */
+export function backfillSince(fiscalYearStart: string | null, now: number): string {
+  const today = todayIsoStockholm(new Date(now))
+  const latest = addDaysIso(today, -FIRST_READ_LOOKBACK_DAYS)
+  if (!fiscalYearStart || !ISO_DATE_RE.test(fiscalYearStart)) return latest
+  const earliest = addDaysIso(today, -BACKFILL_MAX_DAYS)
+  if (fiscalYearStart < earliest) return earliest
+  return fiscalYearStart < latest ? fiscalYearStart : latest
+}
+
 
 /** The later of two instants, either missing. */
 function later(a: string | null, b: string | null): string | null {
@@ -637,7 +665,24 @@ async function readMailbox(read: MailboxRead): Promise<string | null> {
   let token: string = firstToken
 
   let cursor = mailbox.cursor
-  let since: string | null = cursor ? null : readSince(newestFiledAt ?? mailbox.lastReadAt, now())
+  // The catch-up: a mailbox is read once from the start of the oldest open fiscal year (backfillSince),
+  // a new one from its first read, one read before the catch-up existed from its next read. It begins
+  // with its cursor let go, keeps its own first day through a cursor restart, and ends where Connect
+  // says no more mail waits.
+  const backfilling = mailbox.backfillCompletedAt === null
+  let backfillFrom = mailbox.backfillFrom
+  if (backfilling && backfillFrom === null) {
+    const from = backfillSince(await oldestOpenFiscalYearStart(service, companyId), now())
+    if (await startBackfill(service, connection, from)) {
+      backfillFrom = from
+      cursor = null
+      failures = {}
+      pageFiled = []
+    }
+  }
+  const firstDay = (): string =>
+    backfilling && backfillFrom !== null ? backfillFrom : readSince(newestFiledAt ?? mailbox.lastReadAt, now())
+  let since: string | null = cursor ? null : firstDay()
   let refreshed = false
   let restarted = false
   let listed = 0
@@ -708,7 +753,7 @@ async function readMailbox(read: MailboxRead): Promise<string | null> {
         restarted = true
         await forgetReadPosition(service, connection)
         cursor = null
-        since = readSince(newestFiledAt ?? mailbox.lastReadAt, now())
+        since = firstDay()
         continue
       }
       if (code === 'CONNECTOR_MAIL_PROVIDER_RATE_LIMITED' || code === 'CONNECTOR_RATE_LIMITED') {
@@ -897,7 +942,11 @@ async function readMailbox(read: MailboxRead): Promise<string | null> {
     pageFiled = []
     cursor = page.nextCursor
     since = null
-    if (!page.more) break
+    if (!page.more) {
+      // The catch-up reached the newest mail: from here only what is new is read.
+      if (backfilling && backfillFrom !== null) await completeBackfill(service, connection, now())
+      break
+    }
   }
   return null
 }
