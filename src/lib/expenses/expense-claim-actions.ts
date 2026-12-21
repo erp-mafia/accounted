@@ -69,6 +69,7 @@ import {
   type RegisterExpenseClaimFailure,
   type RegisterExpenseClaimInput,
 } from '@/lib/expenses/expense-claims-service'
+import { standingClaimEntryOfItem } from '@/lib/expenses/standing-claim-entry'
 
 type Failure = Extract<OperationOutcome<never>, { ok: false }>
 
@@ -222,6 +223,7 @@ const REGISTER_CODES: Record<RegisterExpenseClaimFailure['code'], string> = {
   INBOX_ITEM_NOT_FOUND: 'EXPENSE_CLAIM_INBOX_ITEM_NOT_FOUND',
   INBOX_ITEM_BOOKED: 'INBOX_ITEM_ALREADY_BOOKED',
   INBOX_ITEM_PAIR_BOOKED: 'INBOX_ITEM_PAIR_ALREADY_BOOKED',
+  VOUCHER_POSTED_NOT_LINKED: 'VOUCHER_POSTED_NOT_LINKED',
 }
 
 function registerFailure(ctx: OperationContext, failure: RegisterExpenseClaimFailure): Failure {
@@ -234,6 +236,7 @@ function registerFailure(ctx: OperationContext, failure: RegisterExpenseClaimFai
     code,
     ...(failure.code === 'INVALID_LINES' && failure.detail ? { details: { reason: failure.detail } } : {}),
     ...(failure.code === 'INBOX_ITEM_NOT_SETTLED' ? { details: { journal_entry_id: failure.claim.journal_entry_id } } : {}),
+    ...(failure.code === 'VOUCHER_POSTED_NOT_LINKED' ? { details: failure.details } : {}),
     ...(failure.code === 'KEPT_UNREAD' ? { details: { expense_claim_id: failure.claimId } } : {}),
     // The pair guard's sentence names the verifikat the other half is on.
     ...(failure.code === 'INBOX_ITEM_PAIR_BOOKED' && failure.detail ? { messageSv: failure.detail } : {}),
@@ -303,6 +306,9 @@ async function checkUnderlag(ctx: OperationContext, input: RegisterExpenseClaimI
   // The other half of this purchase is booked already: an utlägg of it books the purchase twice.
   const pairBooked = await refuseWhenPairBooked(ctx.supabase, ctx.companyId, input.inbox_item_id)
   if (pairBooked) return refuse({ ok: false, code: pairBooked.code, details: pairBooked.details, messageSv: pairBooked.messageSv })
+  // An earlier registration of the item that stopped after its verifikat was posted, as the registration refuses it.
+  const standing = await standingClaimEntryOfItem(ctx.supabase, ctx.companyId, input.inbox_item_id)
+  if (standing) return refuse({ ok: false, code: 'VOUCHER_POSTED_NOT_LINKED', details: standing })
   return { ok: true, inboxDocumentId: booking.document_id ?? null }
 }
 
