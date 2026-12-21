@@ -83,7 +83,8 @@
     "document_open_invalid_title": "Invalid document ID",
     "document_open_invalid_description": "Try reloading the page or contact support.",
     "document_open_failed_title": "Could not open the document",
-    "document_open_popup_blocked": "Allow pop-up windows for {app} in the browser and try again."
+    "document_open_popup_blocked": "Allow pop-up windows for {app} in the browser and try again.",
+    "ai_filled_title": "The value was filled in by AI from the document"
   },
   "nav": {
     "autogiro": "Autogiro",
@@ -368,7 +369,8 @@
     "sandbox_preview_suggests": "<em>Suggests bookings</em> for unclassified transactions: you approve in one click.",
     "sandbox_preview_explains": "<em>Explains VAT boxes</em>, the year's result and what drives the KPIs.",
     "sandbox_preview_reviews": "<em>Reviews vouchers</em> and suggests corrections under BFL and K2.",
-    "sandbox_preview_data_deleted": "Sandbox data is deleted after 24 hours. <link>Create an account</link>."
+    "sandbox_preview_data_deleted": "Sandbox data is deleted after 24 hours. <link>Create an account</link>.",
+    "sandbox_preview_subtitle": "Preview: off in the sandbox"
   },
   "wiki": {
     "title": "Wiki",
@@ -8433,7 +8435,8 @@
     "match_picker_strong": "Strong match",
     "match_picker_possible": "Possible match",
     "match_picker_weak": "Weak match",
-    "match_picker_unknown": "Unknown transaction"
+    "match_picker_unknown": "Unknown transaction",
+    "dialog_edit_kontering_title": "Edit the booking"
   },
   "inbox_arrivals": {
     "line": {
@@ -13918,7 +13921,8 @@
     "bank_file_confirm_account": "Bank account",
     "bank_file_confirm_account_hint": "Choose which bank account the transactions are booked to.",
     "bank_file_confirm_importing": "Importing…",
-    "bank_file_confirm_submit": "Import {count} {count, plural, =1 {transaction} other {transactions}}"
+    "bank_file_confirm_submit": "Import {count} {count, plural, =1 {transaction} other {transactions}}",
+    "match_preview_date_drift": "The transaction date and the invoice date are more than a month apart: check that the match is for the right business event."
   },
   "bookkeeping": {
     "toast_post_failed": "Could not post",
@@ -15991,7 +15995,8 @@
     "chart_expenses": "Expenses",
     "row_hide_vouchers": "Hide vouchers",
     "row_show_vouchers": "Show vouchers",
-    "row_no_vouchers": "No underlying vouchers."
+    "row_no_vouchers": "No underlying vouchers.",
+    "view_no_items": "No items."
   },
   "contract_revenue": {
     "title": "Work in progress",

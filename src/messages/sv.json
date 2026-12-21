@@ -83,7 +83,8 @@
     "document_open_invalid_title": "Ogiltigt dokument-ID",
     "document_open_invalid_description": "Försök ladda om sidan eller kontakta support.",
     "document_open_failed_title": "Kunde inte öppna dokumentet",
-    "document_open_popup_blocked": "Tillåt popupfönster för {app} i webbläsaren och försök igen."
+    "document_open_popup_blocked": "Tillåt popupfönster för {app} i webbläsaren och försök igen.",
+    "ai_filled_title": "Värdet är ifyllt av AI baserat på dokumentet"
   },
   "nav": {
     "autogiro": "Autogiro",
@@ -368,7 +369,8 @@
     "sandbox_preview_suggests": "<em>Föreslår bokföring</em> för oklassificerade transaktioner: du godkänner i ett klick.",
     "sandbox_preview_explains": "<em>Förklarar momsrutor</em>, årets resultat och vad som driver KPI:erna.",
     "sandbox_preview_reviews": "<em>Granskar verifikat</em> och föreslår rättningar enligt BFL och K2.",
-    "sandbox_preview_data_deleted": "Sandlådedata raderas efter 24 timmar. <link>Skapa konto</link>."
+    "sandbox_preview_data_deleted": "Sandlådedata raderas efter 24 timmar. <link>Skapa konto</link>.",
+    "sandbox_preview_subtitle": "Förhandsvisning: avstängd i sandlådan"
   },
   "wiki": {
     "title": "Wiki",
@@ -8433,7 +8435,8 @@
     "match_picker_strong": "Stark match",
     "match_picker_possible": "Möjlig match",
     "match_picker_weak": "Svag match",
-    "match_picker_unknown": "Okänd transaktion"
+    "match_picker_unknown": "Okänd transaktion",
+    "dialog_edit_kontering_title": "Ändra kontering"
   },
   "inbox_arrivals": {
     "line": {
@@ -13918,7 +13921,8 @@
     "bank_file_confirm_account": "Bankkonto",
     "bank_file_confirm_account_hint": "Välj vilket bankkonto transaktionerna ska bokföras mot.",
     "bank_file_confirm_importing": "Importerar…",
-    "bank_file_confirm_submit": "Importera {count} transaktioner"
+    "bank_file_confirm_submit": "Importera {count} transaktioner",
+    "match_preview_date_drift": "Transaktionsdatum och fakturadatum skiljer sig med mer än en månad: kontrollera att matchningen avser rätt affärshändelse."
   },
   "bookkeeping": {
     "toast_post_failed": "Kunde inte bokföra",
@@ -15991,7 +15995,8 @@
     "chart_expenses": "Kostnader",
     "row_hide_vouchers": "Dölj verifikat",
     "row_show_vouchers": "Visa verifikat",
-    "row_no_vouchers": "Inga underliggande verifikat."
+    "row_no_vouchers": "Inga underliggande verifikat.",
+    "view_no_items": "Inga poster."
   },
   "contract_revenue": {
     "title": "Pågående arbeten",
