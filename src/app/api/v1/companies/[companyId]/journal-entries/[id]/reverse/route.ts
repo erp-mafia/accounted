@@ -24,6 +24,7 @@ import { withApiV1 } from '@/lib/api/v1/with-api-v1'
 import { v1ErrorResponse, v1ErrorResponseFromCode, v1ValidationError } from '@/lib/api/v1/errors'
 import { stornoTargetLockedResponse } from '@/lib/api/v1/storno-target-refusal'
 import { voucherStornoBusinessEvent } from '@/lib/bookkeeping/ledger-business-events'
+import { assertPaymentStornoTakesBackItsOwn } from '@/lib/bookkeeping/payment-sync'
 import { entryUnattendedCeilingRefusal } from '@/lib/bookkeeping/unattended-ceiling'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { linkBasisColumns } from '@/lib/links/stamp'
@@ -34,6 +35,7 @@ import { voucherOwnerOrNull } from '@/lib/core/bookkeeping/voucher-owner'
 import { OWNED_BY_PITFALL, VoucherOwnerSchema } from '@/lib/api/v1/voucher-owner-schema'
 import { CorrectionChainTooDeepError, isBookkeepingError } from '@/lib/bookkeeping/errors'
 import { isoDateSchema } from '@/lib/invariants/zod'
+import type { JournalEntrySourceType } from '@/types'
 
 const ReverseRequest = z
   .object({
@@ -197,6 +199,21 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
     // before the dry-run return too. The storno is the original's amount.
     const overCeiling = await entryUnattendedCeilingRefusal(ctx.supabase, { companyId: ctx.companyId!, entryId })
     if (overCeiling) return v1ErrorResponse(overCeiling, ctx.log, { requestId: ctx.requestId })
+
+    // The storno's refusal of a payment verifikat no payment row names, on an
+    // invoice migrated with a paid amount no row records (the payment
+    // reversal hook runs it in reverseEntry): here before the dry-run return
+    // too, so the dry run gives the real verdict.
+    try {
+      await assertPaymentStornoTakesBackItsOwn(ctx.supabase, ctx.companyId!, {
+        id: typed.id,
+        source_type: typed.source_type as JournalEntrySourceType,
+        source_id: typed.source_id,
+      })
+    } catch (err) {
+      if (isBookkeepingError(err)) return v1ErrorResponse(err, ctx.log, { requestId: ctx.requestId })
+      throw err
+    }
 
     // The object the verifikat books, if any (advice, never a refusal): a
     // storno leaves it as it was, so dry run and answer name it and its action.

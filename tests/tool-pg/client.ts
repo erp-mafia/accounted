@@ -36,12 +36,15 @@ function base64url(input: Buffer | string): string {
  * HMAC. Not worth a dependency, and definitely not worth one that ships only to
  * tests.
  */
-export function signServiceRoleJwt(secret = TOOL_PG_JWT_SECRET): string {
+export function signServiceRoleJwt(secret = TOOL_PG_JWT_SECRET, actingUserId?: string): string {
   const header = base64url(JSON.stringify({ alg: 'HS256', typ: 'JWT' }))
   const payload = base64url(
     JSON.stringify({
       role: 'service_role',
       iss: 'tool-pg',
+      // auth.uid() reads sub: an RPC that asks who calls it (delete_last_voucher
+      // asks for an owner or admin) sees this user, while RLS stays bypassed.
+      ...(actingUserId ? { sub: actingUserId } : {}),
       // Fixed far-future expiry: the harness is disposable and a clock-derived
       // value would make an otherwise deterministic suite time-dependent.
       exp: 4102444800,
@@ -90,9 +93,11 @@ export function createToolPgClient(
      * dropped connection does.
      */
     afterResponse?: (method: string, url: string) => Promise<void>
+    /** The user auth.uid() names in the database (signServiceRoleJwt). */
+    actingUserId?: string
   } = {},
 ): SupabaseClient {
-  const key = signServiceRoleJwt()
+  const key = signServiceRoleJwt(TOOL_PG_JWT_SECRET, options.actingUserId)
   return createClient(TOOL_PG_REST_URL, key, {
     auth: { persistSession: false, autoRefreshToken: false },
     db: { schema: 'public' },
