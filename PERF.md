@@ -5,7 +5,7 @@ What was measured, what was changed and kept, what failed, and what waits for a 
 ## Summary
 
 - **Where the time goes.** The hot endpoints spend their time waiting on round trips to Supabase in sequence, not in the database: a call costs about 25 ms from a production function and the database's share of it is about 2 ms (Supabase's edge logs). An MCP tool call waits on 3 such calls before the tool runs; the slow endpoints wait on 7 to 22 (`v1 reconciliation/accounts` 22, `gnubok_get_agent_briefing` 21, `gnubok_query_journal` 16 for a month and many more for a year, `gnubok_get_general_ledger` 12).
-- **Kept: one change, provisionally.** `fetchIssueReceivables` read its batches one after another (a dozen round trips in a row for a company with a few thousand documents, in the reconciliation overview and the agent briefing); it now keeps six in flight. Clean rounds: `v1.reconciliation_accounts` p99 674 to 603 ms, `gnubok_get_agent_briefing` p99 1 805 to 1 145 ms. The check that nothing else got worse under mixed load could not be completed on this machine (below); the load test in CI repeats it on a quiet runner.
+- **Kept: one change.** `fetchIssueReceivables` read its batches one after another (a dozen round trips in a row for a company with a few thousand documents, in the reconciliation overview and the agent briefing); it now keeps six in flight. `gnubok_get_agent_briefing` p99 1 805 to 1 145 ms in clean local rounds and 3 008 to 1 968 ms on the CI runner; `v1.reconciliation_accounts` p99 674 to 603 ms locally, 2 005 to 1 867 ms on CI with p95 flat. Nothing got worse beyond its noise floor on the CI runner, and the contract held there too.
 - **Not yet measured: six more changes of the same kind** (independent reads side by side), on the branch `perf/api-unmeasured`, each with a predicted gain below.
 - **Found on the way.** The briefing is CPU-bound in Node (about 270 ms of work after its last read, and 8 a second saturate one server process); the report benchmark's nightly job has failed since `employees.specification_number` became NOT NULL (its seed is fixed here); `GET /api/bookkeeping/journal-entries?date_from=never` answers 500 where it should answer 400; under database saturation the API key check fails closed and answers 401, which an MCP client reads as a dead token.
 - **The largest gains need your decision**: structural changes S1 to S9 below, led by fewer gateway round trips per request.
@@ -92,7 +92,18 @@ From a trace of every planned request (each outbound call with its start and tim
 | `fetchIssueReceivables`: six batches in flight instead of one after another (`src/lib/bookkeeping/ledger-carried-sek.ts`) | `v1.reconciliation_accounts` | p99 minus 100 to 250 ms (11 waves fewer; the vacation chain beside it then sets the critical path) | p99 674 to 603 ms (-10.5 %), p50 570 to 537 ms | holds, also under load |
 | | `mcp.get_agent_briefing` | p99 minus 250 ms | p99 1 805 to 1 145 ms, p50 869 to 849 ms: the p50 barely moved, because the request is CPU-bound once the reads are done (traced) | holds |
 
-Provisional: the A/B ran four interleaved rounds (A, B, A, B) at 4 requests a second (2 for the reconciliation overview, 1 for the briefing); two of the four rounds ran while other work on the machine held the load average at 17 to 24, and there both sides saturated (p99 3 to 10 s), so only the two clean rounds are compared above, and the control endpoint (`v1.customer`) moved 7 % between them. The mixed check that nothing else got worse collapsed on both sides for the same reason (p99 of seconds on every endpoint, A and B alike). The change touches only the receivable reader, so nothing else can get slower but through the extra database concurrency (up to six RPCs at once for one request); the CI job confirms or refutes it on a dedicated runner.
+Locally the A/B ran four interleaved rounds (A, B, A, B) at 4 requests a second (2 for the reconciliation overview, 1 for the briefing); two of the four rounds ran while other work on the machine held the load average at 17 to 24, and there both sides saturated (p99 3 to 10 s), so only the two clean rounds are compared, and the control endpoint (`v1.customer`) moved 7 % between them. The local mixed check collapsed on both sides for the same reason.
+
+The CI job's first run (this branch against `main`, mixed phase, 30 requests a second for 240 s, about 120 samples for most endpoints, 7 460 in all) is the cleaner measurement:
+
+| Endpoint | Base run A p50 / p95 / p99 | This branch p50 / p95 / p99 | Base run C p50 / p95 / p99 |
+|---|---|---|---|
+| `mcp.get_agent_briefing` | 1 468 / 1 856 / 3 008 | 1 438 / 1 812 / 1 968 | 1 426 / 1 774 / 4 365 |
+| `v1.reconciliation_accounts` | 817 / 1 360 / 2 005 | 803 / 1 364 / 1 867 | 835 / 1 211 / 3 911 |
+| `v1.customer` (control) | 266 / 414 / 543 | 265 / 413 / 526 | 295 / 450 / 2 205 |
+| all together | 199 / 931 / 1 608 | 184 / 895 / 1 565 | 202 / 1 011 / 2 391 |
+
+The branch is a few percent faster on most endpoints, also on those the change cannot reach: run order, not the change. The briefing's p99 gain is the one that repeats across machines; its p50 does not move, because once its reads are done it is CPU-bound.
 
 ## Candidates written but not measured (`perf/api-unmeasured`)
 
@@ -144,4 +155,6 @@ Not worth it for these endpoints: edge or CDN caching (every answer is per user 
 
 ## The load test in CI
 
-`.github/workflows/perf-load.yml` runs [`scripts/perf/load/ci.sh`](scripts/perf/load/ci.sh) on pull requests that change server code: a local stack, the base commit's build and the pull request's, load run A on the base, B on the pull request, C on the base again; it fails when the contract does not hold, or when an endpoint's p99 or p95 is worse than both base runs by more than their gap. About 50 minutes on a GitHub-hosted runner; it reads no secret and reaches nothing outside the runner.
+`.github/workflows/perf-load.yml` runs [`scripts/perf/load/ci.sh`](scripts/perf/load/ci.sh) on pull requests that change server code: a local stack, the base commit's build and the pull request's, load run A on the base, B on the pull request, C on the base again; it fails when the contract does not hold, or when an endpoint's p99 or p95 is worse than both base runs by more than their gap. It reads no secret and reaches nothing outside the runner.
+
+Its first run (this pull request) passed in 41 minutes: the stack and seed, both builds, the contract recorded on the base and holding on the pull request (4 945 probes), three load runs, the comparison. What it can and cannot catch: the two base runs differed by 1 to 25 % in p95 (median about 9 %) and by 100 to 300 % in p99 for most endpoints, because about 120 samples make a p99 out of the second-worst request and run C had a slow stretch. So the gate catches a change of a quarter or more in p95 and a contract break; a p99 regression needs more samples per endpoint than the job's time allows. On the 4-vCPU runner one `next start` process is near saturation at 30 requests a second (p50 two to three times the local solo numbers): a lower rate for longer, or a nightly run with the solo phase, would give a tighter p99.
