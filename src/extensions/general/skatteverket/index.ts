@@ -85,7 +85,7 @@ import { formatRedovisare } from '@/lib/skatteverket/format'
 import { FilingIdentityError, orgNumberKey, sameOrgNumber } from '@/lib/invariants/org-number'
 import { readCompanyOrgNumber } from '@/lib/company/org-number'
 import { isSkvSessionRefreshable } from '@/lib/skatteverket/session-lifetime'
-import { ombudAppointment, ombudNothingToSign } from '@/lib/skatteverket/ombud-appointment'
+import { ombudAppointment, ombudCheckOutcome, ombudNothingToSign } from '@/lib/skatteverket/ombud-appointment'
 import { ombudVerifyRetryAfterSeconds } from '@/lib/skatteverket/ombud-verify-retry'
 import { resolveSkattekontoAccount, type SkattekontoLedgerAccount } from '@/lib/skatteverket/skattekonto-account'
 import { listSkattekontoPaymentDue } from '@/lib/worklist/categories'
@@ -622,10 +622,11 @@ async function mintOmbudDeepLink(
   const checked = await checkBeforeLink(companyId, orgNumber, userId)
   if (checked?.status === 'verified') return { kind: 'appointed', connection: checked }
   if (opts.refuseNothingToSign && checked && ombudNothingToSign(checked)) {
-    // One behörighet already counts (the skattekonto after a BankID connect)
-    // and the other was signed before the opt-in: the company is appointed,
-    // so the button says Klart, as the check on return from the link did.
-    return ombudAppointment(checked).state === 'appointed'
+    // The skattekonto already counts (after a BankID connect) and momsombud was
+    // signed before the opt-in: the background reads run, so the button says
+    // Klart, as the check on return from the link does (ombudCheckOutcome).
+    // A counted momsombud alone does not: the skattekonto still needs BankID.
+    return ombudCheckOutcome(checked) === 'granted'
       ? { kind: 'appointed', connection: checked }
       : { kind: 'nothing_to_sign' }
   }

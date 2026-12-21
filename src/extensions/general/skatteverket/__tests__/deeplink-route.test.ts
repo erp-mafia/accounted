@@ -417,6 +417,25 @@ describe('POST /system-connection/deeplink: the register is asked first', () => 
     expect(mockCreateDeepLink).not.toHaveBeenCalled()
   })
 
+  it('momsombud counted, the skattekonto signed before the opt-in: no link and not appointed, since the background reads need the skattekonto', async () => {
+    mockProbeCompanyGrants.mockResolvedValue({
+      connection: {
+        ...verified,
+        status: 'partial',
+        lasombud_status: 'denied',
+        last_probe_detail: { lasombud: predates, moms_ombud: { status: 'granted' } },
+      },
+      lasombud: predates,
+      momsOmbud: { status: 'granted' },
+    })
+    const res = await findRoute().handler(request(), makeContext())
+    expect(res.status).toBe(409)
+    const body = await res.json()
+    expect(body.error.code).toBe('SKV_OMBUD_NOTHING_TO_SIGN')
+    expect(getErrorMessage(body, { locale: 'sv' })).toMatch(/Minst en av dem signerades innan/)
+    expect(mockCreateDeepLink).not.toHaveBeenCalled()
+  })
+
   it('one role signed before the opt-in, the other missing: the link, for the one that can be signed', async () => {
     mockProbeCompanyGrants.mockResolvedValue({
       connection: {
