@@ -1144,7 +1144,7 @@
     }
   },
   "failureToast": {
-    "count": 932,
+    "count": 930,
     "files": {
       "app/(auth)/login/login-client.tsx": 1,
       "app/(auth)/mfa/verify/page.tsx": 1,
@@ -1159,7 +1159,7 @@
       "app/(dashboard)/bookkeeping/year-end/arsredovisning/classic-page.tsx": 13,
       "app/(dashboard)/bookkeeping/year-end/page.tsx": 2,
       "app/(dashboard)/clients/access/SignupAccessManager.tsx": 5,
-      "app/(dashboard)/clients/billing/ByraBillingActions.tsx": 3,
+      "app/(dashboard)/clients/billing/ByraBillingActions.tsx": 2,
       "app/(dashboard)/clients/ClientsTable.tsx": 3,
       "app/(dashboard)/clients/TakeInCompanyButton.tsx": 1,
       "app/(dashboard)/customers/[id]/page.tsx": 5,
@@ -1235,7 +1235,7 @@
       "components/bookkeeping/JournalEntryAttachments.tsx": 7,
       "components/bookkeeping/JournalEntryForm.tsx": 6,
       "components/bookkeeping/JournalEntryList.tsx": 7,
-      "components/bookkeeping/ManualAccrualDialog.tsx": 2,
+      "components/bookkeeping/ManualAccrualDialog.tsx": 1,
       "components/bookkeeping/NoDocRequiredToggle.tsx": 2,
       "components/bookkeeping/RecordateEntryDialog.tsx": 1,
       "components/bookkeeping/TemplateApplyButton.tsx": 1,

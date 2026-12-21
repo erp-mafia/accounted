@@ -183,7 +183,8 @@ export function ManualAccrualDialog({
       toast({ title: t('manual_created') })
       onCreated()
     } catch (error) {
-      toast({ title: t('manual_failed'), description: getErrorMessage(error, { locale, context: 'journal_entry' }), variant: 'destructive' })
+      // Not swallowed: the confirm stays open and says it in its footer.
+      return `${t('manual_failed')}: ${getErrorMessage(error, { locale, context: 'journal_entry' })}`
     }
   }
 
