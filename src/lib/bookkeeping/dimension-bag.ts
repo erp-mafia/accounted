@@ -2,7 +2,8 @@
  * The dimensions bag of a line, as plain functions: what a tag may hold and
  * how a bag is normalized. Apart from the Zod schemas built on the same rule
  * (./dimension-resolver.ts), so a page whose first load checks a filter in its
- * address or sums lines (./line-balance.ts) does not load Zod.
+ * address, sums lines (./line-balance.ts) or builds a template's lines
+ * (./template-library.ts) does not load Zod.
  */
 
 /** SIE dimension numbers with first-class mirror columns. */
@@ -61,4 +62,23 @@ export function normalizeLineDimensions(line: DimensionAliasInput): LineDimensio
   }
 
   return out
+}
+
+/**
+ * Merge a line/item-level dimensions bag over a document-level default
+ * (producers, PR7: invoice default_dimensions under item.dimensions). The
+ * override wins per key; an explicit empty-string override clears the key:
+ * the same clear-semantics as normalizeLineDimensions, which does the final
+ * cleanup. Returns undefined when the merged bag is empty so callers can
+ * assign it to an optional field without writing `{}` noise.
+ */
+export function mergeDimensionBags(
+  base?: LineDimensions | null,
+  override?: LineDimensions | null
+): LineDimensions | undefined {
+  if (!base && !override) return undefined
+  const merged = normalizeLineDimensions({
+    dimensions: { ...(base ?? {}), ...(override ?? {}) },
+  })
+  return Object.keys(merged).length > 0 ? merged : undefined
 }
