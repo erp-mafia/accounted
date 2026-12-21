@@ -145,8 +145,21 @@ describe('INK3R mapping: named accounts', () => {
     expect(ink3BasAccountTarget('123')).toBeNull()
   })
 
-  it.each(['2099', '2010', '7700', '1200', '9999', '123'])('has no INK3R box for %s', (account) => {
+  it.each(['7700', '1200', '9999', '123'])('has no INK3R box for %s', (account) => {
     expect(ink3AccountTarget(account)).toBeNull()
+  })
+
+  it('puts every account of eget kapital on 5.12, also those BAS couples for other forms only', () => {
+    for (const account of ['2000', '2010', '2013', '2019', '2050', '2081', '2083', '2088', '2091', '2097', '2098', '2099']) {
+      expect(ink3AccountTarget(account), account).toEqual({ kind: 'field', code: '8735' })
+      expect(ink3BasAccountTarget(account), account).toBeNull()
+    }
+    // BAS's own förening accounts stay BAS's.
+    for (const account of ['2061', '2067', '2069', '2070', '2079']) {
+      expect(ink3AccountExtension(account), account).toBeNull()
+      expect(ink3BasAccountTarget(account), account).toEqual({ kind: 'field', code: '8735' })
+    }
+    for (const t of Object.values(INK3_FIELD_TABLES)) expect(t.byCode.get('8735')?.ruta).toBe('5.12')
   })
 })
 
