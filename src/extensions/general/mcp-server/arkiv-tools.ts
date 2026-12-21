@@ -26,6 +26,7 @@ import { ensureDocumentRead } from '@/lib/documents/read/on-demand'
 import { listRecords, LIST_LIMIT_DEFAULT, LIST_LIMIT_MAX, originalsOf, typesFor } from '@/lib/arkiv/list-records'
 import { getDecisionReceipts, toCompactDecision } from '@/lib/suggestion-log/receipts'
 import { createLogger } from '@/lib/logger'
+import { mapWithConcurrency, startedAhead } from '@/lib/concurrency'
 import { getVoucherLinks, toCompactLinks } from '@/lib/links/voucher-links'
 import { readLinksPart } from '@/lib/documents/read/document-detail'
 import { readTransactionWithVouchers } from '@/lib/transactions/read-with-vouchers'
@@ -614,6 +615,29 @@ async function journalEntryRecord(supabase: SupabaseClient, companyId: string, j
     .maybeSingle()
   if (error) throw dbError(error)
   if (!entry) return null
+  // The decision receipt, only when one was recorded: who decided, which
+  // suggestions were on offer and which was booked. Lives inside the open
+  // journal_entry object, so tools/list pays nothing for it.
+  // A failed lookup must not fail the record read, and must not pass for "no
+  // decision": it says so with decision_unavailable instead.
+  // Started with the reads below: it needs only the verifikat's id.
+  const decisionRead = getDecisionReceipts(supabase, companyId, { journalEntryId })
+    .then((receipts) => ({ decision: toCompactDecision(receipts), unavailable: false }))
+    .catch((err: unknown) => {
+      receiptLog.warn('decision receipt lookup failed', { journalEntryId, error: err instanceof Error ? err.message : String(err) })
+      return { decision: null as ReturnType<typeof toCompactDecision>, unavailable: true }
+    })
+  // What is linked to the verifikat and why (link basis, recorded when each
+  // link was made), and the invoice, supplier invoice or skattekonto rows the
+  // verifikat books, as record_refs to open next. Same contract as the
+  // decision: a failed lookup says so with links_unavailable instead of
+  // failing the read or passing for none.
+  const linksRead = Promise.all([getVoucherLinks(supabase, companyId, journalEntryId), verifikatBookedRecords(supabase, companyId, journalEntryId)])
+    .then(([voucherLinks, booked]) => ({ links: toCompactLinks(voucherLinks) as ReturnType<typeof toCompactLinks> | null, books: booked }))
+    .catch((err: unknown) => {
+      receiptLog.warn('voucher link lookup failed', { journalEntryId, error: err instanceof Error ? err.message : String(err) })
+      return { links: null, books: [] as RecordLink[] }
+    })
   // All of them: an agent corrects a verifikat by sending back the lines it read here.
   const ledgerLines = opts.ledger
     ? (await withAllLines(supabase, entry as unknown as { id: string; lines?: JournalEntryLineRow[] | null }, JE_LINE_COLUMNS)).lines
@@ -635,14 +659,6 @@ async function journalEntryRecord(supabase: SupabaseClient, companyId: string, j
     line_description: l.line_description,
     ...(isLedgerCurrency(l.currency) ? {} : { currency: l.currency, amount_in_currency: l.amount_in_currency == null ? null : Number(l.amount_in_currency) }),
   }))
-  const rows = (docs ?? []) as Array<{ id: string; created_at: string; sha256_hash: string | null }>
-  // A later copy of the same file or text says so, so a sum over the verifikat counts it once.
-  const originals = await originalsOf(supabase, companyId, rows)
-  const documents = []
-  for (const d of rows) {
-    const record = await documentRecord(supabase, companyId, d.id)
-    if (record) documents.push({ ...record, duplicate_of: originals.has(d.id) ? `document:${originals.get(d.id)}` : null })
-  }
   const e = entry as unknown as Record<string, unknown> & {
     id: string
     status: string
@@ -650,32 +666,20 @@ async function journalEntryRecord(supabase: SupabaseClient, companyId: string, j
     reversed_by_id: string | null
     correction_of_id: string | null
   }
-  // The decision receipt, only when one was recorded: who decided, which
-  // suggestions were on offer and which was booked. Lives inside the open
-  // journal_entry object, so tools/list pays nothing for it.
-  // A failed lookup must not fail the record read, and must not pass for "no
-  // decision": it says so with decision_unavailable instead.
-  let decision: ReturnType<typeof toCompactDecision> = null
-  let decisionUnavailable = false
-  try {
-    decision = toCompactDecision(await getDecisionReceipts(supabase, companyId, { journalEntryId }))
-  } catch (err) {
-    decisionUnavailable = true
-    receiptLog.warn('decision receipt lookup failed', { journalEntryId, error: err instanceof Error ? err.message : String(err) })
+  // The rättelse log needs only the verifikat and its lines: read beside the documents.
+  const ledgerRead = opts.ledger ? startedAhead(ledgerPart(supabase, companyId, e, lines)) : null
+  const rows = (docs ?? []) as Array<{ id: string; created_at: string; sha256_hash: string | null }>
+  // A later copy of the same file or text says so, so a sum over the verifikat counts it once.
+  const [originals, records] = await Promise.all([
+    originalsOf(supabase, companyId, rows),
+    mapWithConcurrency(rows, DOCUMENTS_IN_FLIGHT, (d) => documentRecord(supabase, companyId, d.id)),
+  ])
+  const documents = []
+  for (const [i, record] of records.entries()) {
+    if (record) documents.push({ ...record, duplicate_of: originals.has(rows[i].id) ? `document:${originals.get(rows[i].id)}` : null })
   }
-  // What is linked to the verifikat and why (link basis, recorded when each
-  // link was made). Same contract as the decision: a failed lookup says so
-  // with links_unavailable instead of failing the read or passing for none.
-  let links: ReturnType<typeof toCompactLinks> | null = null
-  // The invoice, supplier invoice or skattekonto rows the verifikat books, as record_refs to open next.
-  let books: RecordLink[] = []
-  try {
-    const [voucherLinks, booked] = await Promise.all([getVoucherLinks(supabase, companyId, journalEntryId), verifikatBookedRecords(supabase, companyId, journalEntryId)])
-    links = toCompactLinks(voucherLinks)
-    books = booked
-  } catch (err) {
-    receiptLog.warn('voucher link lookup failed', { journalEntryId, error: err instanceof Error ? err.message : String(err) })
-  }
+  const { decision, unavailable: decisionUnavailable } = await decisionRead
+  const { links, books } = await linksRead
   return {
     journal_entry_id: e.id,
     voucher: formatVoucher({
@@ -684,7 +688,7 @@ async function journalEntryRecord(supabase: SupabaseClient, companyId: string, j
     }),
     entry_date: e.entry_date,
     description: e.description,
-    ...(opts.ledger ? await ledgerPart(supabase, companyId, e, lines) : {}),
+    ...(ledgerRead ? await ledgerRead : {}),
     documents,
     ...(decision ? { decision } : {}),
     ...(decisionUnavailable ? { decision_unavailable: true } : {}),
@@ -694,6 +698,9 @@ async function journalEntryRecord(supabase: SupabaseClient, companyId: string, j
     ...(links ? { links, ...(books.length > 0 ? { books } : {}) } : { links_unavailable: true }),
   }
 }
+
+/** How many of a verifikat's documents are read at once. */
+const DOCUMENTS_IN_FLIGHT = 4
 
 export function createArkivTools(deps: Deps): McpTool[] {
   return [
