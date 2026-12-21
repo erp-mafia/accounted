@@ -192,9 +192,10 @@ export function SettingsRail({ display }: SettingsRailProps) {
 /**
  * Search across the sections: matches the section name and the names of the
  * rows inside it (the `keywords_*` strings), so "Momsperiod" finds Moms och
- * skatt and "Påminnelser" finds Utskick without the user knowing where a
- * setting lives. The search-only links (Importera, Exportera) are matched
- * the same way and lead out of settings to their page.
+ * skatt and "Inkassobolag" finds Påminnelser och inkasso without the user
+ * knowing where a setting lives. The search-only links (Importera,
+ * Exportera, Betalningar via banken) are matched the same way and lead to
+ * their page.
  */
 function SettingsSearch({
   items,

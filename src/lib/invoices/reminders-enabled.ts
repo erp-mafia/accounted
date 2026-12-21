@@ -7,8 +7,9 @@ import { flagEnabled } from '@/lib/env/public-flags'
  * cron route and its email templates were removed on 2026-10-12 (Plan 2
  * step 18): reminders belong to the collections integration now
  * (lib/collections). The schedule settings (send_invoice_reminders,
- * reminder_days_level_1/2/3) stay stored, and Försäljning → Utskick reads
- * this constant to hide the schedule while automatic sending is off.
+ * reminder_days_level_1/2/3) stay stored, and Försäljning → Påminnelser och
+ * inkasso reads this constant to hide the schedule while automatic sending
+ * is off.
  *
  * Turning reminders back on is an operator product decision and means building
  * a sender again, not flipping this flag. Whatever sender comes next must be

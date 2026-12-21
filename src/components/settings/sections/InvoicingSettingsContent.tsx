@@ -111,8 +111,9 @@ export function InvoicingSettingsContent() {
           <PdfPrintSettings settings={settings} onUpdate={updateSettings} />
         </SettingsViewerScope>
 
-        {/* Påminnelser och inkasso lives under Kopplingar; linked here only
-            where the installation offers it or a connection exists. */}
+        {/* Påminnelser och inkasso is a section of its own under Försäljning;
+            linked here only where the installation offers collections or a
+            connection exists. */}
         {collectionsEntryShown(collections) ? (
           <SettingsGroup>
             <SettingsRow label={tCollections('title')} help={tConnections('collections_help')}>
