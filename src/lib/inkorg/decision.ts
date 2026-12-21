@@ -214,6 +214,8 @@ export type DecisionEvidence =
       /** Read, and nothing on it to book: no amount anywhere (none, or 0), no due date, no OCR and no account to pay to. */
       kind: 'nothing_to_book'
       zeroTotal: boolean
+      /** The mail only links to its receipt or invoice ("download your receipt here"): the document is behind the link. */
+      behindLink: boolean
     }
   | { kind: 'underlag_status'; status: Exclude<UnderlagStatus, 'anchored'> }
   | { kind: 'credit_note' }
@@ -568,6 +570,21 @@ export function readNothingToBook(item: Pick<InkorgItem, 'extracted_data' | 'kin
   return nothingToBook(data)
 }
 
+/**
+ * The mail links to its receipt or invoice instead of carrying it: a Stripe
+ * invoice page, or a link beside words that say the document is behind it
+ * ("download your receipt", "ladda ner kvittot"). The mail's text was read and
+ * held nothing, because the document is on the other side of the link.
+ */
+const DOCUMENT_HOST_LINK = /https?:\/\/(?:invoice|pay)\.stripe\.com\//i
+const LINKED_DOCUMENT_WORDS =
+  /(?<!\p{L})(?:download|view|ladda ner|hämta|visa|öppna)(?!\p{L})[^.\n]{0,60}(?<!\p{L})(?:receipt|invoice|kvitto|kvittot|faktura|fakturan)(?!\p{L})|(?<!\p{L})(?:receipt|invoice|kvitto|faktura)(?!\p{L})[^.\n]{0,40}(?<!\p{L})(?:here|här)(?!\p{L})/iu
+
+export function linksToItsDocument(body: string | null | undefined): boolean {
+  if (!body || !/https?:\/\//i.test(body)) return false
+  return DOCUMENT_HOST_LINK.test(body) || LINKED_DOCUMENT_WORDS.test(body)
+}
+
 /** An invoice its receipt from the same arrival says is paid (./pairs.ts). */
 export function paidByReceipt(item: Pick<InkorgItem, 'pairing' | 'kind_hint' | 'extracted_data'>): boolean {
   return item.pairing?.role === 'invoice' && resolveInboxKind({ kind_hint: item.kind_hint ?? null, extracted_data: item.extracted_data }) === 'supplier_invoice'
@@ -830,7 +847,11 @@ function focusDecisionOf(
     const total = item.extracted_data?.totals?.total
     return {
       question: 'nothing_to_book',
-      evidence: { kind: 'nothing_to_book', zeroTotal: typeof total === 'number' && total === 0 },
+      evidence: {
+        kind: 'nothing_to_book',
+        zeroTotal: typeof total === 'number' && total === 0,
+        behindLink: linksToItsDocument(item.email_body_text),
+      },
       actions: context.canRead && item.document_id ? ['not_underlag', 'retry_reading'] : ['not_underlag'],
       quietActions: [],
       editorEscape: true,

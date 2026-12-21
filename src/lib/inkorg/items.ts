@@ -66,6 +66,8 @@ export interface InkorgItem extends SortedItemFields {
   email_received_at?: string | null
   /** The mail it came in, by the door's key: the files of one mail share it. Null for an upload. */
   resend_email_id?: string | null
+  /** The text of the mail it came in, when it came by mail: what the mail itself says beside its files. */
+  email_body_text?: string | null
   error_message: string | null
   /** The vendor's own icon from our logos bucket (lib/vendor-logos), when one is stored. */
   logo_url?: string | null

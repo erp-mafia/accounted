@@ -172,14 +172,26 @@ describe('focusDecision with nothing to book', () => {
     const item = receipt('new', {}, { documentKind: 'other', supplier: { name: null }, totals: { total: null } })
     const decision = focusDecision(item, { canRead: true })
     expect(decision.question).toBe('nothing_to_book')
-    expect(decision.evidence).toEqual({ kind: 'nothing_to_book', zeroTotal: false })
+    expect(decision.evidence).toEqual({ kind: 'nothing_to_book', zeroTotal: false, behindLink: false })
     expect(decision.actions).toEqual(['not_underlag', 'retry_reading'])
   })
 
   it('says so for an order confirmed at 0 kr', () => {
     const item = receipt('new', {}, { totals: { total: 0 } })
-    expect(focusDecision(item).evidence).toEqual({ kind: 'nothing_to_book', zeroTotal: true })
+    expect(focusDecision(item).evidence).toEqual({ kind: 'nothing_to_book', zeroTotal: true, behindLink: false })
     expect(focusDecision(item).actions).toEqual(['not_underlag'])
+  })
+
+  it('says the receipt is behind a link when the mail only links to it', () => {
+    const read = { documentKind: 'other' as const, supplier: { name: null }, totals: { total: null } }
+    const stripe = receipt('new', { email_body_text: 'https://invoice.stripe.com/i/acct_1/live_abc?s=ap' }, read)
+    expect(focusDecision(stripe).evidence).toMatchObject({ kind: 'nothing_to_book', behindLink: true })
+    const words = receipt('new', { email_body_text: 'Thank you! To download your receipt click HERE (https://u1.ct.example/ls/click?upn=x)' }, read)
+    expect(focusDecision(words).evidence).toMatchObject({ behindLink: true })
+    const swedish = receipt('new', { email_body_text: 'Öppna kvittot i appen: https://kvitto.exempel.se/k/123' }, read)
+    expect(focusDecision(swedish).evidence).toMatchObject({ behindLink: true })
+    const plain = receipt('new', { email_body_text: 'Hej, se vår hemsida https://exempel.se för öppettider.' }, read)
+    expect(focusDecision(plain).evidence).toMatchObject({ behindLink: false })
   })
 
   it('still asks about an invoice with a due date or an OCR, even when its amount was not read', () => {

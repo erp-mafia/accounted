@@ -25172,6 +25172,7 @@
     "ev_same_purchase_open_date": "The same supplier, amount and date is already in the Inbox, so this is likely a copy.",
     "ev_nothing_to_book": "No amount was found. Remove it if it is not underlag.",
     "ev_nothing_to_book_zero": "The amount is 0, so there is nothing to book.",
+    "ev_nothing_to_book_link": "The receipt is behind a link in the email. Open the original, get the receipt there and upload it. Then remove this one.",
     "ev_payment_booked": "Paid {date}, {amount}, and booked as {voucher} without a document. This is that document.",
     "ev_payment_booked_no_voucher": "Paid {date}, {amount}, and booked without a document. This is that document.",
     "ev_tax_pay": "Pay {amount} to the tax account by {date}.",

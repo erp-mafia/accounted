@@ -1228,7 +1228,7 @@ function Evidence({ evidence, suggestion }: { evidence: DecisionEvidence | null;
       case 'same_purchase':
         return t(evidence.booked ? `ev_same_purchase_booked_${evidence.basis}` : `ev_same_purchase_open_${evidence.basis}`)
       case 'nothing_to_book':
-        return t(evidence.zeroTotal ? 'ev_nothing_to_book_zero' : 'ev_nothing_to_book')
+        return t(evidence.zeroTotal ? 'ev_nothing_to_book_zero' : evidence.behindLink ? 'ev_nothing_to_book_link' : 'ev_nothing_to_book')
       case 'company_card':
         return t(evidence.account ? 'ev_company_card_account' : 'ev_company_card_no_row', { last4: evidence.cardLast4 })
       case 'payment_candidates':

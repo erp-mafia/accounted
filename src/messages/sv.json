@@ -25172,6 +25172,7 @@
     "ev_same_purchase_open_date": "Samma leverantör, belopp och datum ligger redan i Inkorgen, så det här är troligen en kopia.",
     "ev_nothing_to_book": "Inget belopp hittades. Ta bort det om det inte är ett underlag.",
     "ev_nothing_to_book_zero": "Beloppet är 0 kr, så det finns inget att bokföra.",
+    "ev_nothing_to_book_link": "Kvittot ligger bakom en länk i mejlet. Öppna originalet, hämta kvittot där och ladda upp det. Ta sedan bort det här.",
     "ev_payment_booked": "Betald {date}, {amount}, och bokförd som {voucher} utan underlag. Det här är underlaget.",
     "ev_payment_booked_no_voucher": "Betald {date}, {amount}, och bokförd utan underlag. Det här är underlaget.",
     "ev_tax_pay": "Betala {amount} till skattekontot senast {date}.",
