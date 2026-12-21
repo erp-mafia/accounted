@@ -218,7 +218,7 @@ describe('runPeppolHealthCheck', () => {
   it('releases the claim of a sender mail that failed, so the next run retries it, and pages', async () => {
     emailMock.sendEmail
       .mockResolvedValueOnce({ success: true })
-      .mockResolvedValueOnce({ success: false, error: 'rate limited' })
+      .mockResolvedValueOnce({ success: false, error: 'rate limited', outcomeUnknown: false })
     const { service, findCalls } = setup({
       failed: [failedDelivery],
       claimed: [{ kind: 'delivery_failed', ref_id: 'delivery-failed' }],
@@ -235,6 +235,26 @@ describe('runPeppolHealthCheck', () => {
     expect(log.error).toHaveBeenCalledWith(
       'peppol health: sender mail failed, claim released for the next run',
       expect.objectContaining({ alert: true, deliveryId: 'delivery-failed', reason: 'rate limited' }),
+    )
+  })
+
+  it('keeps the claim of a sender mail with no clear answer: it may have arrived, and a retry would mail the sender twice', async () => {
+    emailMock.sendEmail
+      .mockResolvedValueOnce({ success: true })
+      .mockResolvedValueOnce({ success: false, error: 'timeout', outcomeUnknown: true })
+    const { service, findCalls } = setup({
+      failed: [failedDelivery],
+      claimed: [{ kind: 'delivery_failed', ref_id: 'delivery-failed' }],
+    })
+    const log = makeLog()
+
+    const summary = await runPeppolHealthCheck(service, { now: NOW, log: log as unknown as Logger })
+
+    expect(findCalls('peppol_alerts', 'delete')).toHaveLength(0)
+    expect(summary).toMatchObject({ digest: 'sent', senderMails: { sent: 0, unconfirmed: 1, failed: 0 }, released: 0 })
+    expect(log.error).toHaveBeenCalledWith(
+      'peppol health: sender mail may not have arrived, claim kept',
+      expect.objectContaining({ alert: true, deliveryId: 'delivery-failed', reason: 'timeout' }),
     )
   })
 
@@ -272,7 +292,7 @@ describe('runPeppolHealthCheck', () => {
   })
 
   it('releases every claim and mails no sender when the team digest fails, so nobody is mailed twice', async () => {
-    emailMock.sendEmail.mockResolvedValue({ success: false, error: 'provider down' })
+    emailMock.sendEmail.mockResolvedValue({ success: false, error: 'provider down', outcomeUnknown: false })
     const { service, findCalls } = setup({
       failed: [failedDelivery],
       stuck: [stuckDelivery],
@@ -293,6 +313,32 @@ describe('runPeppolHealthCheck', () => {
     expect(log.error).toHaveBeenCalledWith(
       'peppol health: team digest failed, claims released for the next run',
       expect.objectContaining({ alert: true, count: 2, reason: 'provider down' }),
+    )
+  })
+
+  it('keeps every claim and still mails the sender when the team digest has no clear answer: it may have arrived', async () => {
+    // Taken for one alert recipient and refused for another reads the same way.
+    emailMock.sendEmail
+      .mockResolvedValueOnce({ success: false, error: 'The SMTP relay refused 1 of 2 recipients', outcomeUnknown: true })
+      .mockResolvedValueOnce({ success: true })
+    const { service, findCalls } = setup({
+      failed: [failedDelivery],
+      stuck: [stuckDelivery],
+      claimed: [
+        { kind: 'delivery_failed', ref_id: 'delivery-failed' },
+        { kind: 'delivery_stuck', ref_id: 'delivery-stuck' },
+      ],
+    })
+    const log = makeLog()
+
+    const summary = await runPeppolHealthCheck(service, { now: NOW, log: log as unknown as Logger })
+
+    expect(findCalls('peppol_alerts', 'delete')).toHaveLength(0)
+    expect(emailMock.sendEmail).toHaveBeenCalledTimes(2)
+    expect(summary).toMatchObject({ digest: 'unconfirmed', released: 0, senderMails: { sent: 1, unconfirmed: 0, failed: 0 } })
+    expect(log.error).toHaveBeenCalledWith(
+      'peppol health: team digest may not have arrived, claims kept',
+      expect.objectContaining({ alert: true, count: 2 }),
     )
   })
 

@@ -49,6 +49,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { getBranding } from '@/lib/branding/service'
 import { getEmailService } from '@/lib/email/service'
+import { sendOutcome, type SendOutcome } from '@/lib/email/send-outcome'
 import { escapeHtml } from '@/lib/email/user-text'
 import { isSelfHosted } from '@/lib/env/public-flags'
 import type { Logger } from '@/lib/logger'
@@ -418,7 +419,8 @@ async function reportProblems(client: SupabaseClient, log: Logger, now: Date, re
   const lines = jobs.map(digestLine)
   const subject = `[${getBranding().appName.toLowerCase()} cron] ${jobs.length} jobb har problem`
   const intro = `Körningsloggen visar ${result.reportedRuns} ${result.reportedRuns === 1 ? 'ny avvikelse' : 'nya avvikelser'} i ${jobs.length} ${jobs.length === 1 ? 'schemalagt jobb' : 'schemalagda jobb'}. Ett jobb av samma slag tas upp igen tidigast om ${QUIET_HOURS} timmar.`
-  let sent = false
+  // A send that threw is read like a refusal, as before.
+  let outcome: SendOutcome = 'refused'
   let reason = 'send failed'
   try {
     const email = await getEmailService()
@@ -430,13 +432,19 @@ async function reportProblems(client: SupabaseClient, log: Logger, now: Date, re
       text: [intro, '', ...lines.map((line) => `- ${line}`)].join('\n'),
       html: [`<p>${escapeHtml(intro)}</p>`, '<ul>', ...lines.map((line) => `<li>${escapeHtml(line)}</li>`), '</ul>'].join('\n'),
     })
-    sent = answer.success
+    outcome = sendOutcome(answer)
     if (!answer.success && answer.error) reason = answer.error
   } catch (err) {
     reason = errorText(err)
   }
-  if (sent) {
+  if (outcome === 'sent') {
     result.mailed = true
+    return
+  }
+  if (outcome === 'unknown') {
+    // It may have arrived: the claims stand, so the next run does not mail the lot again.
+    result.errors += 1
+    log.error('cron watch digest may not have arrived', { alert: true, reason })
     return
   }
   // Nothing went out: release the claims so the next run reports the lot.

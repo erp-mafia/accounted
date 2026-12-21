@@ -291,6 +291,10 @@ async function recordFailure(
       error_code: failure.code,
       subject,
       outcome_unknown: failure.outcomeUnknown,
+      // Taken for some recipients: the id keeps the answer link in it working.
+      // Null otherwise, as the row was: only a sent mail writes these.
+      provider: failure.provider ?? null,
+      provider_message_id: failure.providerMessageId ?? null,
     })
     .eq('id', reminderId)
     .eq('company_id', companyId)
