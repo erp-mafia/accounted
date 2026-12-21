@@ -28,7 +28,8 @@ describe('the K3 case', () => {
   it('opens each year on the equity the year before closed on', () => {
     for (const year of K3_YEARS) {
       const { changes, balance, equity } = key[year]
-      expect(equity).toBe(key[year - 1].equity + changes.transition - changes.dividend + balance.result)
+      const writtenUp = balance.revaluationFund - key[year - 1].balance.revaluationFund
+      expect(equity).toBe(key[year - 1].equity + changes.transition - changes.dividend + writtenUp + balance.result)
       // The stämma disposes of the result the year before closed on.
       expect(changes.previousResult).toBe(key[year - 1].balance.result)
     }
@@ -40,9 +41,24 @@ describe('the K3 case', () => {
     // 119,500 kr written down: two per cent of 5,975,000.
     expect(key[2024].notes.buildingsAndLand.yearsWriteDown).toBe(119_500)
     expect(key[2024].balance.deferredTax).toBe(21_733)
-    expect(key[2025].balance.deferredTax).toBe(42_951)
+    // 42,951 kr on the building, and 41,200 kr on the land written up by 200,000 kr.
+    expect(key[2025].balance.deferredTax).toBe(84_151)
+    expect(key[2025].balance.revaluationFund).toBe(158_800)
     // The fund is what the own development is carried at.
     for (const year of K3_YEARS) expect(key[year].balance.developmentFund).toBe(key[year].balance.development)
+  })
+
+  it('sells the instrument and a third of the shares by hand', () => {
+    // 120,000 kr less two of five years, 72,000 kr, sold for 100,000 kr.
+    expect(key[2025].income.otherIncome).toBe(28_000)
+    expect(key[2025].notes.equipment.soldDepreciation).toBe(48_000)
+    expect(key[2025].balance.shares).toBe(200_000)
+    const facts = expectedFacts(key, 2025)
+    expect(facts['ForsaljningMateriellaAnlaggningstillgangar 2025']).toBe(100_000)
+    expect(facts['ForsaljningFinansiellaAnlaggningstillgangar 2025']).toBe(100_000)
+    expect(facts['InvesteringFinansiellaAnlaggningstillgangar 2024']).toBe(300_000)
+    // The land written up moved no money.
+    expect(facts['InvesteringMateriellaAnlaggningstillgangar 2025']).toBe(0)
   })
 
   it('expects figures for both years of each document', () => {
