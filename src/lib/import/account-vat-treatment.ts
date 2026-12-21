@@ -9,6 +9,7 @@ import {
   type AccountVatTreatment,
 } from '@/lib/vat/account-vat-treatment'
 import { revenueAccountNeedsVatCode } from '@/lib/reports/vat-revenue-accounts'
+import { ACCOUNT_TO_BOX } from '@/lib/vat/moms-box-mapping'
 import { rcBasisPairFinding, type RcBasisPairFinding } from './rc-basis-pairs'
 import type { AccountMapping } from './types'
 
@@ -213,11 +214,13 @@ function suggestingSourceCode(mapping: AccountMapping, treatment: AccountVatTrea
  * Both are stored as facts about the source account (providerVatCode,
  * providerVatTreatment); the row's suggestion is derived from them by
  * enrichAccountMappingsWithVat, which every consumer runs. The translated
- * code is a SUGGESTION, not a reviewed value: it still needs the row's
- * confirm (or "Bekräfta alla föreslagna"), because a reviewed row is written
- * onto an existing chart account by syncMappedAccounts and the mapping step
- * is skipped when nothing needs review. A code the user never saw must not
- * overwrite a treatment they cleared in Accounted on a later re-sync.
+ * code is a SUGGESTION, not a reviewed value, because a reviewed row is
+ * written onto an existing chart account by syncMappedAccounts and the
+ * mapping step is skipped when nothing needs review. A code the user never
+ * saw must not overwrite a treatment they cleared in Accounted on a later
+ * re-sync. The mapping step takes the suggestion without asking only where
+ * the company's chart holds no answer of its own (vatReviewToAsk); everywhere
+ * else it needs the row's confirm (or "Bekräfta alla föreslagna").
  *
  * Only class 3-6 identity mappings are touched, the same rows the label
  * suggestion covers: a remapped account gets the target's treatment, and
@@ -288,6 +291,24 @@ export function applySourceVatCodes(
 }
 
 /**
+ * Whether the company's chart holds an answer of its own about the account's
+ * momskod: the account carries one, or it was changed after it was created,
+ * where a momskod cleared in the kontoplan and an earlier import both leave
+ * their mark. A chart account that was never changed since it was created (a
+ * company's seeded accounts, one the import has just created) holds none, and
+ * neither does an account the chart does not have. Without both timestamps the
+ * account counts as decided, so a caller that does not read them still asks.
+ */
+export function vatDecidedInChart(
+  account: Pick<BASAccount, 'default_vat_treatment' | 'created_at' | 'updated_at'> | undefined,
+): boolean {
+  if (!account) return false
+  if (account.default_vat_treatment) return true
+  if (!account.created_at || !account.updated_at) return true
+  return account.updated_at !== account.created_at
+}
+
+/**
  * Add reviewable VAT suggestions to identity mappings. SIE itself has no VAT
  * treatment record, so a suggestion comes from the source system's momskod
  * when the provider reported one (applySourceVatCodes), else from the
@@ -343,13 +364,16 @@ export function enrichAccountMappingsWithVat(
     if (accountClass < 3 || accountClass > 6) return mapping
 
     const existing = existingByNumber.get(mapping.targetAccount)
+    // What the chart says about the account travels with the row, so the step
+    // knows where a momskod would replace an answer of the company's own.
+    const row: AccountMapping = { ...mapping, vatDecidedInChart: vatDecidedInChart(existing) }
     const finding = findingOf(mapping)
     if (existing?.default_vat_treatment) {
-      if (sourceCodeReopens(mapping, existing.default_vat_treatment, mapping.providerVatTreatment, finding)) {
-        return suggestingSourceCode(mapping, mapping.providerVatTreatment)
+      if (sourceCodeReopens(row, existing.default_vat_treatment, row.providerVatTreatment, finding)) {
+        return suggestingSourceCode(row, row.providerVatTreatment)
       }
       return {
-        ...mapping,
+        ...row,
         defaultVatTreatment: existing.default_vat_treatment,
         defaultVatRate: existing.default_vat_rate,
         vatTreatmentReviewed: true,
@@ -358,28 +382,28 @@ export function enrichAccountMappingsWithVat(
       }
     }
 
-    if (ruledOutByRcBasisPair(mapping, mapping.providerVatTreatment, finding)) {
-      return withoutRcMomskod(mapping, existing?.default_vat_rate ?? null)
+    if (ruledOutByRcBasisPair(row, row.providerVatTreatment, finding)) {
+      return withoutRcMomskod(row, existing?.default_vat_rate ?? null)
     }
-    if (mapping.providerVatTreatment) {
+    if (row.providerVatTreatment) {
       return {
-        ...mapping,
-        defaultVatTreatment: mapping.providerVatTreatment,
+        ...row,
+        defaultVatTreatment: row.providerVatTreatment,
         defaultVatRate:
           existing?.default_vat_rate ??
-          providerSuggestedRate(mapping.providerVatTreatment, accountClass, mapping.sourceName),
+          providerSuggestedRate(row.providerVatTreatment, accountClass, row.sourceName),
         vatTreatmentSuggested: true,
         vatTreatmentReviewed: false,
         requiresVatTreatmentReview: true,
       }
     }
 
-    const suggestion = suggestVatTreatment(mapping.sourceAccount, mapping.sourceName)
-    if (ruledOutByRcBasisPair(mapping, suggestion?.treatment, finding)) {
-      return withoutRcMomskod(mapping, existing?.default_vat_rate ?? null)
+    const suggestion = suggestVatTreatment(row.sourceAccount, row.sourceName)
+    if (ruledOutByRcBasisPair(row, suggestion?.treatment, finding)) {
+      return withoutRcMomskod(row, existing?.default_vat_rate ?? null)
     }
     return {
-      ...mapping,
+      ...row,
       defaultVatTreatment: suggestion?.treatment ?? null,
       defaultVatRate: existing?.default_vat_rate ?? suggestion?.rate ?? null,
       vatTreatmentSuggested: Boolean(suggestion),
@@ -530,4 +554,61 @@ export function vatReviewForRegistration(
       requiresVatTreatmentReview: false,
     }
   })
+}
+
+/**
+ * Whether the mapping step takes the row's momskod as it stands, without a
+ * question.
+ *
+ * The step asks because a momskod decides which ruta of the momsdeklaration an
+ * account reaches. A row whose answer nothing puts in doubt is not a question:
+ * the momskod the source system states for the account (translated ruta to
+ * ruta), the one the account's name states, or none where nothing names one
+ * and the file sells nothing on the account with utgående moms. It is taken
+ * only where the company's chart holds no answer of its own that it would
+ * replace (vatDecidedInChart). That is why the source system's code was made a
+ * suggestion to confirm: taken unseen on a later re-sync, it would overwrite a
+ * momskod the user had cleared in the kontoplan. An account nobody changed
+ * since it was created holds no such answer, so a company's first move takes
+ * its momskoder in one go and a re-sync still asks.
+ *
+ * Still asked: a sales account the file books with utgående moms that nothing
+ * names a momskod for (needsMomskodChoice), a source code that could not be
+ * read on an account no BAS number routes, a reverse-charge momskod a basis
+ * pair beside the account rules out (rcMomskodSetAside), and for a company
+ * outside the VAT register an account the file books with utgående moms.
+ */
+function takenWithoutAsking(
+  mapping: AccountMapping,
+  finding: RcBasisPairFinding | undefined,
+  vatRegistered: VatRegistration,
+): boolean {
+  if (!confirmedByReviewAll(mapping) || mapping.vatDecidedInChart !== false) return false
+  if (isNotVatRegistered(vatRegistered) && mapping.soldWithOutputVat) return false
+  if (rcMomskodSetAside(mapping, finding)) return false
+  return !(mapping.providerVatCode && !mapping.providerVatTreatment && !ACCOUNT_TO_BOX[mapping.targetAccount])
+}
+
+/**
+ * The mappings as the mapping step asks them, and as both import wizards
+ * submit them: vatReviewForRegistration, then every row the step takes without
+ * asking (takenWithoutAsking) settled, so it reaches the kontoplan with its
+ * momskod and the step opens on the rows that are real questions, or not at
+ * all. A settled row reads like one the chart settled: reviewed, not required.
+ * The rows as stored stay suggestions, so a source chart read later, and the
+ * user's own answer, still reach them.
+ *
+ * Apply it where the rows are read, like vatReviewForRegistration.
+ */
+export function vatReviewToAsk(
+  mappings: AccountMapping[],
+  vatRegistered: VatRegistration,
+): AccountMapping[] {
+  const asked = vatReviewForRegistration(mappings, vatRegistered)
+  const findings = rcBasisPairFindings(asked)
+  return asked.map((mapping) =>
+    takenWithoutAsking(mapping, findings.get(mapping.sourceAccount), vatRegistered)
+      ? { ...mapping, vatTreatmentReviewed: true, requiresVatTreatmentReview: false }
+      : mapping
+  )
 }

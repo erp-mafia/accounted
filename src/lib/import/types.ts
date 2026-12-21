@@ -327,6 +327,14 @@ export interface AccountMapping {
    * from the file and absent when there is none.
    */
   soldWithOutputVat?: true
+  /**
+   * Whether the company's chart already holds an answer of its own about this
+   * account's momskod (vatDecidedInChart): it carries one, or the account was
+   * changed after it was created. Set by enrichAccountMappingsWithVat on the
+   * rows that can carry a momskod; absent on a row it has not read, which the
+   * mapping step treats as decided.
+   */
+  vatDecidedInChart?: boolean
 }
 
 /**

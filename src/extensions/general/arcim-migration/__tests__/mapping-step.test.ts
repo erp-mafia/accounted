@@ -7,7 +7,8 @@
 import { describe, expect, it } from 'vitest'
 import { canSkipMappingStep, registrationDuringMigration, type MappingStepRow } from '../lib/mapping-step'
 import { obsAccountsOf, suggestSIEMappings } from '@/lib/import/sie-preview-mappings'
-import { vatReviewForRegistration } from '@/lib/import/account-vat-treatment'
+import { applySourceVatCodes, enrichAccountMappingsWithVat, vatReviewForRegistration, vatReviewToAsk } from '@/lib/import/account-vat-treatment'
+import { fortnoxVatCodeToTreatment } from '@/lib/providers/fortnox/vat-codes'
 import { getMappingStats } from '@/lib/import/account-mapper'
 import { parseSIEFile } from '@/lib/import/sie-parser'
 import { BAS_REFERENCE } from '@/lib/bookkeeping/bas-data'
@@ -39,6 +40,23 @@ describe('canSkipMappingStep', () => {
     }
     expect(canSkipMappingStep(vatReviewForRegistration([sales], true), { unmapped: 0 })).toBe(false)
     expect(canSkipMappingStep(vatReviewForRegistration([sales], false), { unmapped: 0 })).toBe(true)
+  })
+
+  it('skips a first move whose momskoder Fortnox states, and shows it on a re-sync over a momskod cleared in the kontoplan', () => {
+    const CREATED = '2026-12-18T15:27:27.946985+00:00'
+    const seeded = { account_number: '3001', default_vat_treatment: null, default_vat_rate: null, created_at: CREATED, updated_at: CREATED }
+    const fetched = applySourceVatCodes(
+      [{
+        sourceAccount: '3001', sourceName: 'Försäljning', targetAccount: '3001', targetName: 'Försäljning',
+        confidence: 1, matchType: 'exact', isOverride: false,
+      }],
+      new Map([['3001', 'MP1']]),
+      fortnoxVatCodeToTreatment,
+    )
+    const firstMove = enrichAccountMappingsWithVat(fetched, [seeded as never])
+    expect(canSkipMappingStep(vatReviewToAsk(firstMove, true), { unmapped: 0 })).toBe(true)
+    const resync = enrichAccountMappingsWithVat(fetched, [{ ...seeded, updated_at: '2027-03-02T09:12:00+00:00' } as never])
+    expect(canSkipMappingStep(vatReviewToAsk(resync, true), { unmapped: 0 })).toBe(false)
   })
 
   it('shows the page when the server sent a class 9 account to 2999 OBS-konto', () => {

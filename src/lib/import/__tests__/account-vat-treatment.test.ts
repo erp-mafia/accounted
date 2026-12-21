@@ -11,7 +11,9 @@ import {
   needsMomskodChoice,
   rcBasisPairFindings,
   rcMomskodSetAside,
+  vatDecidedInChart,
   vatReviewForRegistration,
+  vatReviewToAsk,
 } from '../account-vat-treatment'
 import { suggestMappings } from '../account-mapper'
 import { buildSIEVatDefaults } from '../account-sync'
@@ -756,5 +758,133 @@ describe('vatReviewForRegistration', () => {
       false,
     )
     expect(answered).toMatchObject({ defaultVatTreatment: 'standard_25', vatTreatmentReviewed: true })
+  })
+})
+
+describe('vatDecidedInChart', () => {
+  const CREATED = '2026-12-18T15:27:27.946985+00:00'
+  const account = (over: object) =>
+    ({ default_vat_treatment: null, created_at: CREATED, updated_at: CREATED, ...over }) as never
+
+  it('holds no answer for an account the chart lacks or one nobody changed since it was created', () => {
+    expect(vatDecidedInChart(undefined)).toBe(false)
+    expect(vatDecidedInChart(account({}))).toBe(false)
+  })
+
+  it('holds one where the account carries a momskod or was changed after it was created', () => {
+    expect(vatDecidedInChart(account({ default_vat_treatment: 'standard_25' }))).toBe(true)
+    expect(vatDecidedInChart(account({ updated_at: '2026-12-19T08:00:00.000000+00:00' }))).toBe(true)
+  })
+
+  it('counts an account read without its timestamps as decided', () => {
+    expect(vatDecidedInChart({ default_vat_treatment: null } as never)).toBe(true)
+  })
+})
+
+describe('vatReviewToAsk', () => {
+  const CREATED = '2026-12-18T15:27:27.946985+00:00'
+  const LATER = '2027-03-02T09:12:00.000000+00:00'
+  /** A chart account the company never changed since it was created, e.g. a seeded one. */
+  const untouched = (number: string) =>
+    ({ account_number: number, default_vat_treatment: null, default_vat_rate: null, created_at: CREATED, updated_at: CREATED }) as never
+  const asked = (rows: AccountMapping[]) =>
+    rows.filter((row) => row.requiresVatTreatmentReview && !row.vatTreatmentReviewed).map((row) => row.sourceAccount)
+  // A first move from Fortnox: a momskod on most accounts, the seeded 3001 and 4010 already in the chart.
+  const firstMove = (chart: Parameters<typeof enrichAccountMappingsWithVat>[1] = [untouched('3001'), untouched('4010')]) =>
+    enrichAccountMappingsWithVat(
+      applySourceVatCodes(
+        [
+          mapping('3001', 'Försäljning varor 25%'),
+          mapping('3004', 'Försäljning momsfri'),
+          mapping('3305', 'Försäljning tjänster EU'),
+          mapping('3990', 'Övriga intäkter'),
+          mapping('4010', 'Inköp material'),
+          mapping('5420', 'Programvaror'),
+        ],
+        new Map([['3001', 'MP1'], ['3004', 'MF'], ['5420', 'ITEU']]),
+        fortnoxVatCodeToTreatment,
+      ),
+      chart,
+    )
+
+  it('takes the momskoder of a first move without a question, and they reach the kontoplan', () => {
+    const rows = vatReviewToAsk(firstMove(), true)
+    expect(asked(rows)).toEqual([])
+    const defaults = buildSIEVatDefaults(rows)
+    expect(defaults.get('3001')).toEqual({ treatment: 'standard_25', rate: 0.25 })
+    expect(defaults.get('3004')).toEqual({ treatment: 'exempt', rate: 0 })
+    // From the account name, where the source code says nothing.
+    expect(defaults.get('3305')).toMatchObject({ treatment: 'reverse_charge_eu_services' })
+    expect(defaults.get('5420')).toMatchObject({ treatment: 'reverse_charge_eu_services' })
+    // Nothing names one and the file sells nothing on them with moms: none.
+    expect(defaults.get('3990')).toEqual({ treatment: null, rate: null })
+    expect(defaults.get('4010')).toEqual({ treatment: null, rate: null })
+  })
+
+  it('leaves the rows as stored suggestions, so a later source chart and a user\'s answer still reach them', () => {
+    const stored = firstMove()
+    vatReviewToAsk(stored, true)
+    expect(asked(stored)).toEqual(['3001', '3004', '3305', '3990', '4010', '5420'])
+    expect(stored[0]).toMatchObject({ vatTreatmentSuggested: true, vatDecidedInChart: false })
+  })
+
+  it('still asks on a re-sync about a momskod the company cleared in the kontoplan', () => {
+    const cleared = { ...(untouched('3001') as object), updated_at: LATER } as never
+    expect(asked(vatReviewToAsk(firstMove([cleared, untouched('4010')]), true))).toEqual(['3001'])
+  })
+
+  it('still asks where the source code names another momskod than the chart', () => {
+    const chart = [{ ...(untouched('3004') as object), default_vat_treatment: 'standard_25', default_vat_rate: 0.25 } as never]
+    expect(asked(vatReviewToAsk(firstMove(chart), true))).toEqual(['3004'])
+  })
+
+  it('asks about a row it has no chart reading for', () => {
+    const [row] = applySourceVatCodes([mapping('3001', 'Försäljning')], new Map([['3001', 'MP1']]), fortnoxVatCodeToTreatment)
+    expect(asked(vatReviewToAsk([row], true))).toEqual(['3001'])
+  })
+
+  it('still asks about a source code it could not read on an account no BAS number routes, not on one it does', () => {
+    const rows = enrichAccountMappingsWithVat(
+      applySourceVatCodes(
+        [mapping('3110', 'Försäljning övrigt'), mapping('4545', 'Import varor')],
+        new Map([['3110', 'X9'], ['4545', 'X9']]),
+        () => null,
+      ),
+      [],
+    )
+    expect(asked(vatReviewToAsk(rows, true))).toEqual(['3110'])
+  })
+
+  it('still asks about a sales account the file books with moms that nothing names a momskod for', () => {
+    const rows = enrichAccountMappingsWithVat([{ ...mapping('3005', 'Konsultarvode'), soldWithOutputVat: true }], [])
+    expect(asked(vatReviewToAsk(rows, true))).toEqual(['3005'])
+  })
+
+  it('still asks about a reverse-charge momskod a basis pair beside the account rules out', () => {
+    const [row] = enrichAccountMappingsWithVat(
+      applySourceVatCodes(
+        [{
+          ...mapping('5420', 'Programvaror'),
+          rcBasisPair: { pairs: [{ legs: ['4535'], offsets: ['4599'], vouchers: 8, lastAt: new Date(2026, 2, 1).getTime() }] },
+        }],
+        new Map([['5420', 'ITEU']]),
+        fortnoxVatCodeToTreatment,
+      ),
+      [],
+    )
+    expect(asked(vatReviewToAsk([row], true))).toEqual(['5420'])
+  })
+
+  it('takes for a company outside the VAT register only what its registration does not settle, and asks where the file sells with moms', () => {
+    const rows = vatReviewToAsk(
+      [...firstMove(), ...enrichAccountMappingsWithVat([{ ...mapping('3052', 'Försäljning varor 25 %'), soldWithOutputVat: true }], [])],
+      false,
+    )
+    expect(asked(rows)).toEqual(['3052'])
+    const defaults = buildSIEVatDefaults(rows)
+    // The rate-bearing ones write nothing (vatReviewForRegistration); momsfri and reverse charge do.
+    expect(defaults.has('3001')).toBe(false)
+    expect(defaults.get('3004')).toEqual({ treatment: 'exempt', rate: 0 })
+    expect(defaults.get('5420')).toMatchObject({ treatment: 'reverse_charge_eu_services' })
   })
 })

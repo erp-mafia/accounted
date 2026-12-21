@@ -399,7 +399,7 @@ import {
   applyVatTreatmentReviewAll,
   enrichChangedAccountMappingWithVat,
   enrichAccountMappingsWithVat,
-  vatReviewForRegistration,
+  vatReviewToAsk,
 } from '@/lib/import/account-vat-treatment'
 import type { VatRegistration } from '@/lib/bookkeeping/vat-registration'
 import { skippedVouchersSentence } from '@/lib/import/skipped-vouchers'
@@ -3935,7 +3935,7 @@ export default function ArcimMigrationWorkspace({
   const { settings: companySettings } = useCompanySettings()
   const vatRegistered = registrationDuringMigration(preview?.companyInfo, companySettings?.vat_registered)
   const sieData = useMemo(
-    () => fetchedSieData && { ...fetchedSieData, mappings: vatReviewForRegistration(fetchedSieData.mappings, vatRegistered) },
+    () => fetchedSieData && { ...fetchedSieData, mappings: vatReviewToAsk(fetchedSieData.mappings, vatRegistered) },
     [fetchedSieData, vatRegistered],
   )
   const companyAccountsForVatRef = useRef<BASAccount[]>([])
@@ -4782,7 +4782,7 @@ export default function ArcimMigrationWorkspace({
 
       // Auto-skip only when the page has nothing to ask: no blank target, no
       // VAT review, and no class 9 account suggested onto 2999 OBS-konto.
-      if (canSkipMappingStep(vatReviewForRegistration(enrichedMappings, vatRegistered), { unmapped: data.mappingStats.unmapped, allImported: data.allImported })) {
+      if (canSkipMappingStep(vatReviewToAsk(enrichedMappings, vatRegistered), { unmapped: data.mappingStats.unmapped, allImported: data.allImported })) {
         setStep('options')
       }
     } catch (err) {
