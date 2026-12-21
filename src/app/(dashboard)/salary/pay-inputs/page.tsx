@@ -7,6 +7,7 @@ import { PayInputsTable } from '@/components/salary/pay-import/PayInputsTable'
 import type { PayInputListRow } from '@/components/salary/pay-import/types'
 import { ArrowUpTrayIcon, ChevronLeftIcon, ChevronRightIcon, QueueListIcon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
+import { PageHeader } from '@/components/ui/page-header'
 import { DestructiveConfirmDialog, useDestructiveConfirm } from '@/components/ui/destructive-confirm-dialog'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
 import { SegmentedControl } from '@/components/ui/segmented-control'
@@ -102,15 +103,17 @@ export default function PayInputsPage() {
 
   return (
     <div className="space-y-8">
-      <div className="page-header flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <h1 className="page-header-title">{t('page_title')}</h1>
-        {canWrite && (
-          <Button size="toolbar" onClick={() => setImportOpen(true)}>
-            <ArrowUpTrayIcon className="h-4 w-4" aria-hidden="true" />
-            {t('page_import')}
-          </Button>
-        )}
-      </div>
+      <PageHeader
+        title={t('page_title')}
+        action={
+          canWrite ? (
+            <Button size="toolbar" onClick={() => setImportOpen(true)}>
+              <ArrowUpTrayIcon className="h-4 w-4" aria-hidden="true" />
+              {t('page_import')}
+            </Button>
+          ) : undefined
+        }
+      />
 
       <div className="flex flex-wrap items-center gap-2">
         {sources.length > 1 && (
