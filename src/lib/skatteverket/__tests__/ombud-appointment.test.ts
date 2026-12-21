@@ -6,7 +6,7 @@
  * wait, never red. Red is a grant that was there and is gone.
  */
 import { describe, it, expect } from 'vitest'
-import { ombudAppointment, ombudCheckOutcome, type OmbudConnectionFacts } from '../ombud-appointment'
+import { ombudAppointment, ombudCheckOutcome, ombudNothingToSign, type OmbudConnectionFacts } from '../ombud-appointment'
 
 /** The register's 404 "Ingen funnen" right after signing, as prod recorded it. */
 const NOT_LISTED_YET = {
@@ -150,5 +150,43 @@ describe('ombudCheckOutcome', () => {
   it('an older or withdrawn grant only means the new signature is not listed yet', () => {
     expect(ombudCheckOutcome(predates)).toBe('waiting')
     expect(ombudCheckOutcome(withdrawn)).toBe('waiting')
+  })
+})
+
+describe('ombudNothingToSign', () => {
+  // The register's answer for a behörighet signed before the opt-in, with no BankID proof since.
+  const PREDATES = { status: 'denied', reason: 'predates_opt_in' }
+  const GRANTED = { status: 'granted' }
+
+  it('both signed before the opt-in: nothing a link could sign (Skatteverket answers "Behörigheten finns redan")', () => {
+    expect(ombudNothingToSign(row({ last_probe_detail: { lasombud: PREDATES, moms_ombud: PREDATES } }))).toBe(true)
+  })
+
+  it('skattekontot counted by BankID proof, momsombud signed before the opt-in: still nothing to sign', () => {
+    const facts = row({ status: 'partial', lasombud_status: 'granted', last_probe_detail: { lasombud: GRANTED, moms_ombud: PREDATES } })
+    expect(ombudNothingToSign(facts)).toBe(true)
+  })
+
+  it('one signed before the opt-in, the other not listed: the other can be signed', () => {
+    expect(ombudNothingToSign(row({ last_probe_detail: { lasombud: PREDATES, moms_ombud: NOT_LISTED_YET } }))).toBe(false)
+  })
+
+  it('a behörighet the last check could not ask about may be missing: a link', () => {
+    const facts = row({ moms_ombud_status: 'error', last_probe_detail: { lasombud: PREDATES, moms_ombud: { status: 'error' } } })
+    expect(ombudNothingToSign(facts)).toBe(false)
+  })
+
+  it('withdrawn at Skatteverket: signable again', () => {
+    expect(ombudNothingToSign(row({ last_probe_detail: { lasombud: PREDATES, moms_ombud: { status: 'denied', reason: 'withdrawn' } } }))).toBe(false)
+  })
+
+  it('both counted: appointed, not this case', () => {
+    expect(ombudNothingToSign(row({ status: 'verified', lasombud_status: 'granted', moms_ombud_status: 'granted' }))).toBe(false)
+  })
+
+  it('no row, nothing listed, or the company\'s own Koppla från: a link', () => {
+    expect(ombudNothingToSign(null)).toBe(false)
+    expect(ombudNothingToSign(row())).toBe(false)
+    expect(ombudNothingToSign(row({ status: 'revoked', last_probe_detail: { lasombud: PREDATES, moms_ombud: PREDATES } }))).toBe(false)
   })
 })

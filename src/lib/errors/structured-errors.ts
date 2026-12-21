@@ -13005,6 +13005,17 @@ const SKATTEVERKET: Record<string, StructuredErrorEntry> = {
     message_en:
       'The organisation number is confirmed with BankID in more than one company, and the ombud connection can only apply to one of them. Archive the other companies with the same organisation number, or ask whoever manages them to, then try again.',
   },
+  // The appoint button on a company whose behörigheter already stand at
+  // Skatteverket but were signed before its opt-in, without BankID proof
+  // (ombudNothingToSign): the e-service refuses to sign them again, so no
+  // link, and the way that does count them.
+  SKV_OMBUD_NOTHING_TO_SIGN: {
+    httpStatus: 409,
+    message_sv:
+      'Behörigheterna finns redan hos Skatteverket, så där finns inget nytt att signera. De signerades innan företaget kopplades här. Skattekontot räknas när någon som får företräda företaget har anslutit med BankID under Inställningar → Kopplingar → Skatteverket, och momsdelen när ni har lämnat in eller kontrollerat en momsdeklaration med BankID.',
+    message_en:
+      'The authorisations already exist at Skatteverket, so there is nothing new to sign there. They were signed before the company was connected here. The tax account counts once someone who may represent the company has connected with BankID under Settings → Connections → Skatteverket, and the VAT part once you have filed or checked a VAT return with BankID.',
+  },
   // Skatteverket's Ombudshantering could not be reached when the appoint
   // button asked it for the deep link: a 502/503/504, no answer within the
   // timeout, or no connection. Its own text (status, operation, body) is for

@@ -371,27 +371,80 @@ describe('POST /system-connection/deeplink: the register is asked first', () => 
     expect(mockProbeCompanyGrants).toHaveBeenCalledTimes(1)
   })
 
-  it('a grant signed before the opt-in is not accepted: the link, so the company signs again', async () => {
+  const predates = { status: 'denied', reason: 'predates_opt_in' }
+
+  it('both roles signed before the opt-in, no BankID proof: no link, since Skatteverket will not sign what already stands, and the way that counts them', async () => {
     mockProbeCompanyGrants.mockResolvedValue({
       connection: {
         ...verified,
         status: 'pending',
         lasombud_status: 'denied',
         moms_ombud_status: 'denied',
-        last_probe_detail: {
-          lasombud: { status: 'denied', reason: 'predates_opt_in' },
-          moms_ombud: { status: 'denied', reason: 'predates_opt_in' },
-        },
+        last_probe_detail: { lasombud: predates, moms_ombud: predates },
       },
-      lasombud: { status: 'denied', reason: 'predates_opt_in' },
-      momsOmbud: { status: 'denied', reason: 'predates_opt_in' },
+      lasombud: predates,
+      momsOmbud: predates,
+    })
+    const res = await findRoute().handler(request(), makeContext())
+    expect(res.status).toBe(409)
+    const body = await res.json()
+    expect(body.error.code).toBe('SKV_OMBUD_NOTHING_TO_SIGN')
+    expect(getErrorMessage(body, { locale: 'sv' })).toMatch(/finns redan hos Skatteverket/)
+    expect(getErrorMessage(body, { locale: 'sv' })).toMatch(/BankID under Inställningar → Kopplingar → Skatteverket/)
+    expect(getErrorMessage(body, { locale: 'en' })).toMatch(/BankID under Settings → Connections → Skatteverket/)
+    expect(mockCreateDeepLink).not.toHaveBeenCalled()
+    // The probe opted the company in, so the hourly sync counts the grant once the proof is there.
+    expect(mockRecordProbeResult).not.toHaveBeenCalled()
+  })
+
+  it('skattekontot counted (BankID proof), momsombud signed before the opt-in: still nothing to sign', async () => {
+    mockProbeCompanyGrants.mockResolvedValue({
+      connection: {
+        ...verified,
+        status: 'partial',
+        moms_ombud_status: 'denied',
+        last_probe_detail: { lasombud: { status: 'granted' }, moms_ombud: predates },
+      },
+      lasombud: { status: 'granted' },
+      momsOmbud: predates,
+    })
+    const res = await findRoute().handler(request(), makeContext())
+    expect(res.status).toBe(409)
+    expect((await res.json()).error.code).toBe('SKV_OMBUD_NOTHING_TO_SIGN')
+    expect(mockCreateDeepLink).not.toHaveBeenCalled()
+  })
+
+  it('one role signed before the opt-in, the other missing: the link, for the one that can be signed', async () => {
+    mockProbeCompanyGrants.mockResolvedValue({
+      connection: {
+        ...verified,
+        status: 'pending',
+        lasombud_status: 'denied',
+        moms_ombud_status: 'denied',
+        last_probe_detail: { lasombud: predates, moms_ombud: { status: 'denied' } },
+      },
+      lasombud: predates,
+      momsOmbud: { status: 'denied' },
     })
     const res = await findRoute().handler(request(), makeContext())
     expect(res.status).toBe(200)
-    const body = await res.json()
-    expect(body.data.djuplank).toBe('https://sso.skatteverket.se/ombud?x=1')
-    expect(body.data).not.toHaveProperty('already_appointed')
+    expect((await res.json()).data.djuplank).toBe('https://sso.skatteverket.se/ombud?x=1')
     expect(mockRecordProbeResult).toHaveBeenCalledWith(expect.objectContaining({ reopened: true }))
+  })
+
+  it('the stored answer from the last minute decides the same way', async () => {
+    mockGetConnection.mockResolvedValue({
+      ...verified,
+      status: 'pending',
+      lasombud_status: 'denied',
+      moms_ombud_status: 'denied',
+      lasombud_checked_at: new Date(Date.now() - 20_000).toISOString(),
+      last_probe_detail: { lasombud: predates, moms_ombud: predates },
+    })
+    const res = await findRoute().handler(request(), makeContext())
+    expect(res.status).toBe(409)
+    expect(mockProbeCompanyGrants).not.toHaveBeenCalled()
+    expect(mockCreateDeepLink).not.toHaveBeenCalled()
   })
 
   it('a check that fails hands out the link instead of an error', async () => {
