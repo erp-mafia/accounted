@@ -697,7 +697,8 @@ export default function BankingSettingsPanel() {
     const neverCompleted = bankConnections.some(
       (c) => c.id === connectionId && c.status === 'pending',
     )
-    const ok = await confirm(
+    // The disconnect runs inside the confirm: a refusal stays there, said in its footer.
+    await confirm(
       neverCompleted
         ? {
             title: t('remove_attempt_title'),
@@ -711,45 +712,42 @@ export default function BankingSettingsPanel() {
             confirmLabel: t('disconnect_confirm'),
             variant: 'warning',
           },
+      async () => {
+        try {
+          const response = await fetch('/api/extensions/ext/enable-banking/disconnect', {
+            method: 'DELETE',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ connection_id: connectionId }),
+          })
+
+          if (!response.ok) {
+            const data = await response.json()
+            console.error('[enable-banking] Disconnect request failed', {
+              status: response.status,
+              statusText: response.statusText,
+              error: data.error,
+              connectionId,
+            })
+            throw new Error(getErrorMessage(data, { fallback: 'Disconnect failed' }))
+          }
+
+          toast(
+            neverCompleted
+              ? { title: t('attempt_removed_title'), description: t('attempt_removed_description') }
+              : { title: t('disconnected_title'), description: t('disconnected_description') },
+          )
+          fetchConnections()
+        } catch (error) {
+          console.error('[enable-banking] Disconnect flow failed', {
+            message: error instanceof Error ? error.message : String(error),
+            stack: error instanceof Error ? error.stack : undefined,
+            connectionId,
+          })
+          // Not swallowed: logged above, and the confirm stays open and says it in its footer.
+          return `${t('error_title')}: ${error instanceof Error ? error.message : t('disconnect_failed')}`
+        }
+      },
     )
-    if (!ok) return
-
-    try {
-      const response = await fetch('/api/extensions/ext/enable-banking/disconnect', {
-        method: 'DELETE',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ connection_id: connectionId }),
-      })
-
-      if (!response.ok) {
-        const data = await response.json()
-        console.error('[enable-banking] Disconnect request failed', {
-          status: response.status,
-          statusText: response.statusText,
-          error: data.error,
-          connectionId,
-        })
-        throw new Error(getErrorMessage(data, { fallback: 'Disconnect failed' }))
-      }
-
-      toast(
-        neverCompleted
-          ? { title: t('attempt_removed_title'), description: t('attempt_removed_description') }
-          : { title: t('disconnected_title'), description: t('disconnected_description') },
-      )
-      fetchConnections()
-    } catch (error) {
-      console.error('[enable-banking] Disconnect flow failed', {
-        message: error instanceof Error ? error.message : String(error),
-        stack: error instanceof Error ? error.stack : undefined,
-        connectionId,
-      })
-      toast({
-        title: t('error_title'),
-        description: error instanceof Error ? error.message : t('disconnect_failed'),
-        variant: 'destructive',
-      })
-    }
   }
 
   if (isLoading) {

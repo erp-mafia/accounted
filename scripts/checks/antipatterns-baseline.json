@@ -1144,7 +1144,7 @@
     }
   },
   "failureToast": {
-    "count": 916,
+    "count": 915,
     "files": {
       "app/(auth)/login/login-client.tsx": 1,
       "app/(auth)/mfa/verify/page.tsx": 1,
@@ -1408,7 +1408,7 @@
       "components/ui/support-link.tsx": 5,
       "extensions/general/cloud-backup/components/CloudBackupCard.tsx": 5,
       "extensions/general/enable-banking/components/AccountPickerDialog.tsx": 3,
-      "extensions/general/enable-banking/components/BankingSettingsPanel.tsx": 6,
+      "extensions/general/enable-banking/components/BankingSettingsPanel.tsx": 5,
       "extensions/general/woocommerce/components/WooCommerceSettingsPanel.tsx": 1,
       "lib/hooks/use-error-toast.ts": 1,
       "lib/hooks/use-export-download.ts": 1
