@@ -27,7 +27,7 @@ function lines(rows: Array<Array<string | number | boolean | null | undefined>>)
 export function aktiebokCsv(data: AktiebokPdfData, view: AktiebokCsvView): string {
   if (view === 'holders') {
     return lines([
-      ['Ägare', 'Person-/orgnr', 'Aktier', 'Röster', 'Kapital %', 'Röster %', 'Styrelse/VD'],
+      ['Ägare', 'Person-/org.nr', 'Aktier', 'Röster', 'Kapital %', 'Röster %', 'Styrelse/VD'],
       ...data.holders.map((h) => [h.name, h.identity, h.shares, decimal(h.votes), decimal(h.capital_pct), decimal(h.votes_pct), h.board_flag]),
     ])
   }
@@ -38,7 +38,7 @@ export function aktiebokCsv(data: AktiebokPdfData, view: AktiebokCsvView): strin
     ])
   }
   return lines([
-    ['Aktienummer från', 'Aktienummer till', 'Antal', 'Serie', 'Ägare', 'Person-/orgnr', 'Postadress', 'Aktiebrev', 'Anteckningar', 'Styrelse/VD'],
+    ['Aktienummer från', 'Aktienummer till', 'Antal', 'Serie', 'Ägare', 'Person-/org.nr', 'Postadress', 'Aktiebrev', 'Anteckningar', 'Styrelse/VD'],
     ...data.rows.map((r) => [r.range_start, r.range_end, r.count, r.class_code, r.holder_name, r.identity, r.address, r.aktiebrev ?? 'Nej', r.notes.join('; '), r.board_flag]),
   ])
 }

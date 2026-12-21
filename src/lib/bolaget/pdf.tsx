@@ -68,7 +68,7 @@ function ShareRows({ rows }: { rows: AktiebokRow[] }) {
         <Text style={{ width: COLS.count, textAlign: 'right', paddingRight: 4 }}>Antal</Text>
         <Text style={{ width: COLS.cls }}>Serie</Text>
         <Text style={{ width: COLS.holder }}>Ägare</Text>
-        <Text style={{ width: COLS.identity }}>Person-/orgnr</Text>
+        <Text style={{ width: COLS.identity }}>Person-/org.nr</Text>
         <Text style={{ width: COLS.address }}>Postadress</Text>
         <Text style={{ width: COLS.brev }}>Aktiebrev</Text>
         <Text style={{ width: COLS.notes }}>Anteckningar</Text>
@@ -143,7 +143,7 @@ export function AktiebokPDF({ data }: { data: AktiebokPdfData }) {
         <Text style={styles.section}>Ägare</Text>
         <View style={styles.headRow}>
           <Text style={{ width: '34%' }}>Ägare</Text>
-          <Text style={{ width: '18%' }}>Person-/orgnr</Text>
+          <Text style={{ width: '18%' }}>Person-/org.nr</Text>
           <Text style={{ width: '12%', textAlign: 'right' }}>Aktier</Text>
           <Text style={{ width: '12%', textAlign: 'right' }}>Röster</Text>
           <Text style={{ width: '12%', textAlign: 'right' }}>Kapital %</Text>
