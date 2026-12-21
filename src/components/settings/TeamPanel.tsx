@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button'
 import { SettingsListSkeleton } from '@/components/settings/SettingsLoadingSkeleton'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { useToast } from '@/components/ui/use-toast'
+import { useDialogFailure } from '@/components/ui/dialog'
 import {
   SettingsGroup,
   SettingsInput,
@@ -129,6 +130,7 @@ export function TeamPanel() {
   const [inviteCompanyIds, setInviteCompanyIds] = useState<string[] | null>(null)
   const [accessTarget, setAccessTarget] = useState<AccessTarget | null>(null)
   const [savingAccess, setSavingAccess] = useState(false)
+  const [accessFailure, setAccessFailure] = useDialogFailure(accessTarget !== null)
 
   const accessLabel = (ids: string[] | null) =>
     ids === null
@@ -353,6 +355,7 @@ export function TeamPanel() {
     }
     const { member } = accessTarget
     setSavingAccess(true)
+    setAccessFailure(null)
     try {
       const res = await fetch(`/api/team/members/${member.id}`, {
         method: 'PATCH',
@@ -361,14 +364,14 @@ export function TeamPanel() {
       })
       const data = await res.json().catch(() => null)
       if (!res.ok) {
-        toast({ title: errorTitle(data, t('access_save_failed')), variant: 'destructive' })
+        setAccessFailure(errorTitle(data, t('access_save_failed')))
         return
       }
       toast({ title: t('access_saved_toast') })
       setAccessTarget(null)
       void fetchMembers()
     } catch {
-      toast({ title: t('access_save_failed'), variant: 'destructive' })
+      setAccessFailure(t('access_save_failed'))
     } finally {
       setSavingAccess(false)
     }
@@ -648,6 +651,7 @@ export function TeamPanel() {
           onOpenChange={(open) => {
             if (!open && !savingAccess) setAccessTarget(null)
           }}
+          failure={accessFailure}
           description={
             accessTarget?.kind === 'member'
               ? t('access_dialog_description', { email: accessTarget.member.email })
