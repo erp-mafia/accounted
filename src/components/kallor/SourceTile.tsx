@@ -26,15 +26,17 @@ export type SourceLogoSpec =
 /** The logo slot is 40px high: marks fill it, a wordmark keeps its own height (POPULAR_BANKS) in it. */
 export function SourceLogo({ logo, size = 40 }: { logo: SourceLogoSpec; size?: 28 | 40 }) {
   if ('door' in logo) return <DoorMark door={logo.door} size={size} />
-  if ('brand' in logo) return <BrandMark name={logo.brand} vendor={logo.vendor ?? null} variant="mark" size={size} logoUrl={logo.src ?? null} />
-  if ('mark' in logo) {
+  // A logo file of our own (Svea, Qliro, Zettle) is a whole square mark: drawn inside the white chip with room
+  // around it, as a crest is. Filling the chip it was cropped by the circle and read as zoomed in.
+  if ('mark' in logo || ('brand' in logo && logo.src)) {
     return (
       <span className="inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full border border-border bg-white" style={{ width: size, height: size }}>
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={logo.mark} alt="" className="h-3/4 w-3/4 object-contain" />
+        <img src={'mark' in logo ? logo.mark : logo.src} alt="" className="h-3/4 w-3/4 object-contain" />
       </span>
     )
   }
+  if ('brand' in logo) return <BrandMark name={logo.brand} vendor={logo.vendor ?? null} variant="mark" size={size} logoUrl={null} />
   if ('wordmark' in logo) {
     return (
       // Wordmarks are drawn for white: in dark mode they sit on a white plate of their own.

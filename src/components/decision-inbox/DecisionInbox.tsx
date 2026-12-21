@@ -635,7 +635,6 @@ function DecisionInboxInner({
           onOpen={open}
           proposalCount={proposalCount}
           proposalsRead={PROPOSALS_READ}
-          help={help}
           notices={notices}
           exactCount={canWrite ? exact.length : 0}
           onPressExact={pressExact}

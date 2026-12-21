@@ -56,6 +56,7 @@ import {
   MapIcon,
 } from '@/components/icons'
 import type { NavGateFlags } from './nav-v2'
+import { CAME_FROM, CAME_FROM_PARAM, cameFromOf } from '@/lib/navigation/came-from'
 
 /**
  * The application shell's navigation (the V7/V8 prototype, 2026-11-14): an
@@ -643,6 +644,14 @@ export function resolveNavPlace(
   if (claimedHref) {
     const claimed = areas.find((area) => areaItems(area).some((item) => item.href === claimedHref))
     if (claimed) return { area: claimed.id, href: claimedHref }
+  }
+  // A page opened from another (?fran=kallor, lib/navigation/came-from.ts) keeps that page's menu
+  // shown: a source's settings opened from Källor leave the person in Att göra, not in Inställningar.
+  const from = cameFromOf(params.get(CAME_FROM_PARAM))
+  const origin = from ? CAME_FROM[from] : null
+  if (origin?.area) {
+    const home = areas.find((area) => area.id === origin.area)
+    if (home) return { area: home.id, href: areaItems(home).some((item) => item.href === origin.href) ? origin.href : null }
   }
   let best: (NavPlace & { score: number }) | null = null
   const offer = (area: NavAreaId, href: string | null, score: number) => {

@@ -6,6 +6,8 @@ import { CAPABILITY, type CapabilityKey } from '@/lib/entitlements/keys'
 import type { EntitlementState } from '@/lib/entitlements/has-capability'
 import type { OfferedCompany } from '@/lib/company-lookup/engagements'
 import { inboxHref } from '@/lib/inkorg/flag'
+import { KALLOR_HREF } from '@/lib/navigation/came-from'
+import { WAYS_IN_HREF } from '@/lib/navigation/settings-sections'
 
 /** The user's byrå team membership (teams.kind = 'byra'), when any (WL-08). */
 export interface ByraTeamRef {
@@ -139,6 +141,12 @@ interface CompanyContextValue {
    */
   inkorgV2?: boolean
   /**
+   * Whether the active company has the decision inbox (Inkorg under Att
+   * göra, isDecisionInboxEnabled), as the layout read it for the menu: its
+   * Källor is then the page under Att göra. Absent reads as no.
+   */
+  decisionInbox?: boolean
+  /**
    * Whether the active company's menu shows the employees page, by the menu's
    * own gate (passesNavGates): the members page then points to the employee's
    * own login there. Absent reads as no.
@@ -164,6 +172,15 @@ export function useBookingScreenEnabled(): boolean {
  */
 export function useInboxHref(): string {
   return inboxHref(useContext(CompanyContext)?.inkorgV2 === true)
+}
+
+/**
+ * Where the active company's Källor is: under Att göra beside the Inkorg it
+ * fills where the decision inbox is on, else under Inställningar. One page
+ * either way, so Kopplingar and the settings menu never open a second copy.
+ */
+export function useKallorHref(): string {
+  return useContext(CompanyContext)?.decisionInbox === true ? KALLOR_HREF : WAYS_IN_HREF
 }
 
 export function CompanyProvider({

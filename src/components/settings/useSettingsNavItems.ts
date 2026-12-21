@@ -2,7 +2,7 @@
 
 import { useSearchParams } from 'next/navigation'
 import { useTranslations } from 'next-intl'
-import { useCompany } from '@/contexts/CompanyContext'
+import { useCompany, useKallorHref } from '@/contexts/CompanyContext'
 import { ENABLED_EXTENSION_IDS } from '@/lib/extensions/_generated/enabled-extensions'
 import {
   SETTINGS_GROUP_ORDER,
@@ -70,6 +70,8 @@ export function useSettingsNavItems(): {
   const { company, byraTeam, role } = useCompany()
   const byraScope = useByraSettingsScope()
   const t = useTranslations('settings_nav')
+  // One Källor: where the decision inbox is on it is the page under Att göra, and this row opens it.
+  const kallorHref = useKallorHref()
 
   const hasCompany = !!company
 
@@ -81,6 +83,7 @@ export function useSettingsNavItems(): {
     role,
   }).map((section) => ({
     ...section,
+    href: section.id === 'ways-in' ? kallorHref : section.href,
     label: t(settingsMessageKey(section.id)),
     keywords: t(`keywords_${settingsMessageKey(section.id)}`),
   }))
