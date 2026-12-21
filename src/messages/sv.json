@@ -14022,7 +14022,7 @@
     "load_failed": "Ordrarna kunde inte hämtas. Kontrollera din anslutning och försök igen.",
     "retry": "Försök igen",
     "invalid_account": "Ange ett fyrsiffrigt kontonummer, t.ex. 1930.",
-    "pagination": "{from}–{to} av {total}",
+    "pagination": "{from}-{to} av {total}",
     "prev": "Föregående",
     "next": "Nästa",
     "refund_prefix": "Återbetalning",

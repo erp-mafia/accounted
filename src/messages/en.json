@@ -14022,7 +14022,7 @@
     "load_failed": "The orders could not be fetched. Check your connection and try again.",
     "retry": "Try again",
     "invalid_account": "Enter a four-digit account number, e.g. 1930.",
-    "pagination": "{from}–{to} of {total}",
+    "pagination": "{from}-{to} of {total}",
     "prev": "Previous",
     "next": "Next",
     "refund_prefix": "Refund",
