@@ -4,8 +4,9 @@ import { isRegisteredFirmLapsed } from '../registered-firm'
 
 // A stored profile snapshot of a sole trader whose firm name Bolagsverket
 // struck off years ago and who trades again, shaped as production holds it
-// (names and dates made up): the old firm name, and the innehavare
-// registered with it, under the owner's name at the time and open-ended.
+// (names, texts and dates made up): the old firm name and business, and the
+// innehavare registered with them, under the owner's name at the time and
+// open-ended.
 const innehavare = {
   name: 'Tidigare Efternamn, Förnamn',
   positionType: 'IN',
@@ -15,6 +16,7 @@ const innehavare = {
 }
 const restartedSoleTrader = {
   companyName: 'Gamla Firman',
+  purpose: 'Handel med begagnade cyklar',
   legalEntityType: 'Enskild näringsidkare',
   activityStatus: 'isActive',
   registration: { fTax: true, vat: true, payroll: false },
@@ -27,8 +29,8 @@ const restartedSoleTrader = {
 }
 
 describe('firmInForce', () => {
-  it('shows a sole trader struck off at Bolagsverket neither the former firm name nor the former innehavare', () => {
-    expect(firmInForce(restartedSoleTrader)).toEqual({ name: null, representatives: [] })
+  it('shows a sole trader struck off at Bolagsverket neither the former firm name, business nor innehavare', () => {
+    expect(firmInForce(restartedSoleTrader)).toEqual({ name: null, purpose: null, representatives: [] })
   })
 
   it('reads the strike-off from what each snapshot shape kept', () => {
@@ -36,12 +38,16 @@ describe('firmInForce', () => {
     expect(firmInForce({ ...noStatuses, activityStatus: 'ceased' }).name).toBeNull()
     // Written from the signup lookup: no statuses, its own isCeased.
     expect(firmInForce({ companyName: 'Gamla Firman', legalEntityType: 'Enskild näringsidkare', isCeased: true }).name).toBeNull()
-    expect(firmInForce({ ...noStatuses, activityStatus: 'isActive' })).toEqual({ name: 'Gamla Firman', representatives: [innehavare] })
+    expect(firmInForce({ ...noStatuses, activityStatus: 'isActive' })).toEqual({
+      name: 'Gamla Firman',
+      purpose: 'Handel med begagnade cyklar',
+      representatives: [innehavare],
+    })
   })
 
-  it('keeps the name and the people of a sole trader whose registration stands', () => {
+  it('keeps the name, the business and the people of a sole trader whose registration stands', () => {
     const registered = { ...restartedSoleTrader, statuses: restartedSoleTrader.statuses.filter((s) => !s.isCeased) }
-    expect(firmInForce(registered)).toEqual({ name: 'Gamla Firman', representatives: [innehavare] })
+    expect(firmInForce(registered)).toEqual({ name: 'Gamla Firman', purpose: 'Handel med begagnade cyklar', representatives: [innehavare] })
   })
 
   // Signup stored the very same for a sole trader whose registration had ended
@@ -52,15 +58,16 @@ describe('firmInForce', () => {
     expect(firmInForce(signup).name).toBe('Registrerade Firman')
   })
 
-  it('keeps the name and the people of an aktiebolag that is struck off: the company itself ended', () => {
+  it('keeps the name, the business and the people of an aktiebolag that is struck off: the company itself ended', () => {
     const ab = { ...restartedSoleTrader, companyName: 'Avförda AB', legalEntityType: 'Aktiebolag', activityStatus: 'ceased' }
-    expect(firmInForce(ab)).toEqual({ name: 'Avförda AB', representatives: [innehavare] })
+    expect(firmInForce(ab)).toEqual({ name: 'Avförda AB', purpose: 'Handel med begagnade cyklar', representatives: [innehavare] })
   })
 
-  it('answers no name for a blank one, and survives a snapshot that is not the shape it expects', () => {
-    expect(firmInForce({ companyName: '  ', legalEntityType: 'Aktiebolag' })).toEqual({ name: null, representatives: [] })
-    expect(firmInForce(null)).toEqual({ name: null, representatives: [] })
-    expect(firmInForce({ legalEntityType: 7, statuses: 'x', representatives: 'y', companyName: 3 } as never)).toEqual({ name: null, representatives: [] })
+  it('answers no name or business for a blank one, and survives a snapshot that is not the shape it expects', () => {
+    const nothing = { name: null, purpose: null, representatives: [] }
+    expect(firmInForce({ companyName: '  ', purpose: ' ', legalEntityType: 'Aktiebolag' })).toEqual(nothing)
+    expect(firmInForce(null)).toEqual(nothing)
+    expect(firmInForce({ legalEntityType: 7, statuses: 'x', representatives: 'y', companyName: 3, purpose: 4 } as never)).toEqual(nothing)
     expect(firmInForce({ ...restartedSoleTrader, statuses: [null, { isCeased: true }] }).name).toBeNull()
   })
 })

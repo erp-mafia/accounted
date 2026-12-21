@@ -40,6 +40,16 @@ export function representativesInForce(
   return isLensFirmRegistrationLapsed(doc) ? Promise.resolve(null) : getRepresentatives(doc.companyId, ctx)
 }
 
+/**
+ * The company's registered business (verksamhetsföremål, from Bolagsverket).
+ * Lens keeps a struck-off sole trader's as it keeps the innehavare: former.
+ */
+export function purposeInForce(
+  doc: Pick<TICCompanyDocument, 'isCeased' | 'legalEntityType' | 'registrationNumber' | 'mostRecentPurpose'>,
+): string | null {
+  return isLensFirmRegistrationLapsed(doc) ? null : doc.mostRecentPurpose?.trim() || null
+}
+
 /** The positions held now: no end, or one still to come. */
 export function currentPositions(people: readonly TICCompanyPerson[], nowIso: string): TICCompanyPerson[] {
   return people.filter((p) => !p.positionEnd || p.positionEnd > nowIso)
@@ -97,7 +107,7 @@ export function mapRegisterFacts(
     name: pickCompanyName(doc),
     org_number: lensRegistrationToOrgNumber(doc.registrationNumber) ?? orgNumber,
     active: !isLensDocumentInactive(doc),
-    business: doc.mostRecentPurpose?.trim() || null,
+    business: purposeInForce(doc),
     signatories: doc.mostRecentSignatory?.signatureDescription?.trim() || null,
     remarks: answers.statuses ? remarksOf(answers.statuses) : null,
     people: answers.people ? peopleOf(answers.people, nowIso) : null,
