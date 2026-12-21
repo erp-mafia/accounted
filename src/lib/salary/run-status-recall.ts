@@ -747,6 +747,9 @@ export async function unmarkSalaryRunPaid(
     .eq('company_id', companyId)
     .eq('status', 'paid')
     .eq('booking_claim_id', claim.claimId)
+    // The claim does not hold an AGI filing, so one may have landed since the
+    // read above: re-assert it has not, as unapprove does.
+    .is('agi_submitted_at', null)
     .select()
     .single()
 

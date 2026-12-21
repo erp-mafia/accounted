@@ -1444,7 +1444,17 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
         onPreview={handlePreview}
         onRevert={() => handleAction('revert')}
         onUnapprove={handleUnapprove}
-        onUnmarkPaid={run.status === 'paid' && bankPayments.orders !== null && !paidThroughBank ? handleUnmarkPaid : null}
+        onUnmarkPaid={
+          run.status === 'paid' &&
+          !run.agi_submitted_at &&
+          !run.salary_entry_id &&
+          !run.avgifter_entry_id &&
+          !run.vacation_entry_id &&
+          bankPayments.orders !== null &&
+          !paidThroughBank
+            ? handleUnmarkPaid
+            : null
+        }
         payslipChannels={payslipChannels}
         onSendPayslips={(channel) => void handleSendPayslips(channel)}
         onStartPayslipSend={startPayslipSend}

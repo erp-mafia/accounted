@@ -704,6 +704,7 @@ const PAYROLL: PackageDoors = {
     'POST /api/salary/runs/:id/revert',
     'POST /api/salary/runs/:id/review',
     'POST /api/salary/runs/:id/unapprove',
+    'POST /api/salary/runs/:id/unmark-paid',
     'POST /api/salary/vacation-liability/method',
     'POST /api/salary/vacation-liability/reconcile',
     'POST /api/v1/companies/:companyId/employees',

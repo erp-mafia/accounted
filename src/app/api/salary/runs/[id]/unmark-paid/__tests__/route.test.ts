@@ -244,6 +244,8 @@ describe('POST /api/salary/runs/[id]/unmark-paid', () => {
     const eqs = findCalls('salary_runs', 'eq')
     expect(eqs).toContainEqual(['status', 'paid'])
     expect(eqs).toContainEqual(['booking_claim_id', CLAIM])
+    // ...and whose AGI was not filed since the read: the claim does not hold a filing.
+    expect(findCalls('salary_runs', 'is')).toContainEqual(['agi_submitted_at', null])
     expect(eventBus.emit).toHaveBeenCalledWith({
       type: 'salary_run.paid_mark_reverted',
       payload: {
