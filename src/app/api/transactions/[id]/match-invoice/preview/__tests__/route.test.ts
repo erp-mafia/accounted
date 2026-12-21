@@ -491,6 +491,7 @@ describe('GET /api/transactions/[id]/match-invoice/preview: a customer overpayme
     })
     enqueue({ data: { accounting_method: 'accrual', entity_type: 'aktiebolag' }, error: null })
     enqueue({ data: [], error: null }) // cash accounts -> 1930
+    enqueue({ data: [], error: null }) // no payment verifikat already posted for it
     enqueue({ data: { ok: true, sek: 1965.44 }, error: null }) // what 1510 carries
     mockFetchExchangeRate.mockResolvedValue({ currency: 'EUR', rate: 11.123, date: '2026-10-26' })
 

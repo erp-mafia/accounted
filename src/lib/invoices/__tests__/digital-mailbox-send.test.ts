@@ -15,7 +15,7 @@ vi.mock('@/lib/digital-mailboxes/connections', async (orig) => ({
   getConnection,
 }))
 vi.mock('@/lib/digital-mailboxes/providers', () => ({ getDigitalMailboxProviders: () => providers.value }))
-vi.mock('@/lib/invoices/issue-and-book-invoice', () => ({ issueAndBookInvoice }))
+vi.mock('@/lib/invoices/issue-and-book-invoice', () => ({ issueAndBookInvoice, issueStandingRefusal: async () => null }))
 vi.mock('@/lib/invoices/render-invoice-pdf', () => ({ renderInvoicePdfBuffer }))
 vi.mock('@/lib/sandbox/guard', () => ({ isSandboxCompany }))
 vi.mock('@/lib/usage/gate', () => ({ usageGateRefusal }))

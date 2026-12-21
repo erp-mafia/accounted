@@ -51,6 +51,7 @@ vi.mock('@/lib/invoices/issue-and-book-invoice', () => ({
   markInvoiceSentAndBook: (...a: unknown[]) => markSentMock(...a),
   restoreUnbookedDraft: (...a: unknown[]) => restoreDraftMock(...a),
   finishIssuedInvoice: (...a: unknown[]) => finishIssuedMock(...a),
+  issueStandingRefusal: async () => null,
 }))
 
 import { validateApiKey, createServiceClientNoCookies } from '@/lib/auth/api-keys'

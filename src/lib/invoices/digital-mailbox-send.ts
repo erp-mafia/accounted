@@ -39,7 +39,7 @@ import type {
 } from '@/lib/digital-mailboxes/types'
 import { isLegalPersonOrgNumber, normalizeOrgNumber } from '@/lib/invariants/org-number'
 import { invoiceAmountDue } from '@/lib/invoices/amount-due'
-import { issueAndBookInvoice } from '@/lib/invoices/issue-and-book-invoice'
+import { issueAndBookInvoice, issueStandingRefusal } from '@/lib/invoices/issue-and-book-invoice'
 import { invoicePaymentReference, invoicePrintsBankgiro, invoicePrintsPlusgiro } from '@/lib/invoices/ocr-reference'
 import { invoicePdfFilename } from '@/lib/invoices/pdf-filename'
 import { renderInvoicePdfBuffer } from '@/lib/invoices/render-invoice-pdf'
@@ -309,6 +309,11 @@ export async function checkInvoiceMailboxSend(
 ): Promise<{ ok: true; data: InvoiceMailboxSendCheck } | MailboxSendRefusal> {
   const ready = await mailboxSendPreflight(ctx, invoiceId, providerId)
   if (!ready.ok) return ready
+  // A verifikat already posted for a draft, which the send's issue step refuses.
+  if (ready.invoice.status === 'draft') {
+    const standing = await issueStandingRefusal(ctx.supabase, ctx.companyId, ready.invoice, ready.settings, false, ctx.log)
+    if (standing) return { ok: false, code: standing.code, ...(standing.details ? { details: standing.details } : {}) }
+  }
   return {
     ok: true,
     data: { provider: providerId, recipient_kind: ready.recipient.kind, will_issue: ready.invoice.status === 'draft' },
