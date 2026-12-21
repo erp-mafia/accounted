@@ -25,7 +25,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { createLogger } from '@/lib/logger'
 import { readPairableItem } from '@/lib/inkorg/pairs-read'
 import { readInboxPairings } from './inbox-pairings'
-import { standingClaimEntryOfItem, type StandingClaimEntry } from '@/lib/expenses/standing-claim-entry'
+import { standingClaimEntryOfItem, type StandingClaimEntry } from '@/lib/operations/standing-claim-entry'
 
 const log = createLogger('operations/inbox-pair-guard')
 
@@ -121,7 +121,7 @@ export async function pairSiblingAlreadyBooked(
 /**
  * The item itself is booked already, on an earlier utlägg's verifikat that
  * the item does not name: the registration stopped before it settled the
- * item (lib/expenses/standing-claim-entry.ts).
+ * item (lib/operations/standing-claim-entry.ts).
  */
 export interface StandingVerifikatFailure {
   ok: false
@@ -148,8 +148,8 @@ export async function refuseWhenPairBooked(
       ok: false,
       code: 'VOUCHER_POSTED_NOT_LINKED',
       details: standing,
-      messageSv: `Underlaget är redan bokfört som utlägg på verifikat ${standing.voucher}, men det är inte kopplat dit. Koppla underlaget till ${standing.voucher} eller återför verifikatet, så bokförs köpet inte två gånger.`,
-      messageEn: `The document is booked already as an expense claim on voucher ${standing.voucher}, but it is not linked to it. Link the document to ${standing.voucher} or reverse the voucher, so the purchase is not booked twice.`,
+      messageSv: `Underlaget är redan bokfört som utlägg på verifikat ${standing.voucher}, men det är inte kopplat dit. Koppla underlaget till ${standing.voucher}, eller ta bort utlägget (då återförs verifikatet), så bokförs köpet inte två gånger.`,
+      messageEn: `The document is booked already as an expense claim on voucher ${standing.voucher}, but it is not linked to it. Link the document to ${standing.voucher}, or delete the expense claim (which reverses the voucher), so the purchase is not booked twice.`,
     }
   }
   const found = await pairSiblingAlreadyBooked(supabase, companyId, inboxItemId)

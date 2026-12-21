@@ -227,7 +227,7 @@ const REGISTER_CODES: Record<RegisterExpenseClaimFailure['code'], string> = {
 
 function registerFailure(ctx: OperationContext, failure: RegisterExpenseClaimFailure): Failure {
   const code = REGISTER_CODES[failure.code] ?? 'EXPENSE_CLAIM_SAVE_FAILED'
-  if (code === 'EXPENSE_CLAIM_SAVE_FAILED' || code === 'EXPENSE_CLAIM_LINK_FAILED' || code === 'EXPENSE_CLAIM_KEPT_UNREAD' || code === 'VOUCHER_POSTED_NOT_LINKED') {
+  if (code === 'EXPENSE_CLAIM_SAVE_FAILED' || code === 'EXPENSE_CLAIM_LINK_FAILED' || code === 'EXPENSE_CLAIM_KEPT_UNREAD') {
     ctx.log.error('expense claim registration failed', new Error(failure.detail ?? failure.code))
   }
   return {
@@ -238,7 +238,7 @@ function registerFailure(ctx: OperationContext, failure: RegisterExpenseClaimFai
     ...(failure.code === 'VOUCHER_POSTED_NOT_LINKED' ? { details: failure.details } : {}),
     ...(failure.code === 'KEPT_UNREAD' ? { details: { expense_claim_id: failure.claimId } } : {}),
     // The pair guard's sentence names the verifikat the other half is on.
-    ...(failure.code === 'INBOX_ITEM_PAIR_BOOKED' && failure.detail ? { messageSv: failure.detail } : {}),
+    ...((failure.code === 'INBOX_ITEM_PAIR_BOOKED' || failure.code === 'VOUCHER_POSTED_NOT_LINKED') && failure.detail ? { messageSv: failure.detail } : {}),
   }
 }
 

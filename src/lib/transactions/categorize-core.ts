@@ -2487,7 +2487,11 @@ export async function bulkBookMatchedInboxItems(
     let pairBooked: Awaited<ReturnType<typeof refuseWhenPairBooked>>
     try {
       pairBooked = await refuseWhenPairBooked(supabase, companyId, itemId)
-    } catch {
+    } catch (guardError) {
+      log.warn('bulk booking: the inbox pair guard could not read the books', {
+        itemId,
+        error: guardError instanceof Error ? guardError.message : String(guardError),
+      })
       skipped.push({ item_id: itemId, reason: 'error', detail: 'Underlaget kunde inte läsas. Försök igen.' })
       continue
     }

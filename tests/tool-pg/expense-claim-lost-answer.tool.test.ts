@@ -11,7 +11,7 @@
 import { randomUUID } from 'node:crypto'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { createExpenseClaim } from '@/lib/expenses/expense-claim-actions'
-import { registerExpenseClaim, type RegisterExpenseClaimInput } from '@/lib/expenses/expense-claims-service'
+import { deleteExpenseClaim, registerExpenseClaim, type RegisterExpenseClaimInput } from '@/lib/expenses/expense-claims-service'
 import { whenInitialized } from '@/lib/initialized'
 import { refuseWhenPairBooked } from '@/lib/operations/inbox-pair-guard'
 import { insertPostedJournalEntry, seedCompany } from '@/tests/pg/fixtures'
@@ -101,11 +101,18 @@ describe('an expense registered from an inbox item after a lost answer', () => {
     expect(preview).toMatchObject({ ok: false, code: 'VOUCHER_POSTED_NOT_LINKED', details: { inbox_item_id: item } })
   })
 
-  it('is registered again once the verifikat that stood is reversed', async () => {
+  it('is registered again once the earlier utlägg is deleted, which reverses its verifikat', async () => {
     const item = await inboxItem()
     const text = `Buss ${randomUUID()}`
     expect(await registerExpenseClaim(clientDyingAfter(committing), companyId, userId, registration(item, text))).toMatchObject({ ok: false })
-    await getPool().query(`UPDATE public.journal_entries SET status = 'reversed' WHERE company_id = $1 AND description LIKE $2`, [companyId, `Utlägg: ${text}%`])
+    const { rows: claims } = await getPool().query<{ id: string }>(
+      `SELECT id FROM public.expense_claims WHERE company_id = $1 AND metadata->>'inbox_item_id' = $2`,
+      [companyId, item],
+    )
+    expect(claims).toHaveLength(1)
+    // Ta bort on the utlägg, the way out the refusal names.
+    expect(await deleteExpenseClaim(createToolPgClient(), companyId, userId, claims[0]!.id)).toMatchObject({ ok: true })
+    expect(await standing({ companyId }, `Utlägg: ${text}`)).toBe(0)
 
     const again = await registerExpenseClaim(createToolPgClient(), companyId, userId, registration(item, text))
 

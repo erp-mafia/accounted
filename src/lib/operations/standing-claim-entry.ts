@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { dbError } from '@/lib/errors/db-error'
+import { releasedEntries } from '@/lib/supplier-invoices/released-underlag'
 
 /** The posted verifikat of an earlier claim of an inbox item. */
 export type StandingClaimEntry = {
@@ -27,7 +28,9 @@ type Entry = { id: string; voucher_series: string | null; voucher_number: number
  * The claim's verifikat is the one posted with the claim as its source, or
  * the one the claim names: a storno correction moves the claim's pointer to
  * the correction, whose source is not the claim. A reversed one does not
- * stand.
+ * stand, nor does the payment verifikat of a privately paid supplier invoice
+ * that was credited or reversed: that invoice released its underlag, which
+ * may be registered again (released-underlag.ts).
  *
  * Throws when the books cannot be read: that is not "none".
  */
@@ -61,7 +64,10 @@ export async function standingClaimEntryOfItem(
   ])
   const failed = bySource.error ?? byPointer.error
   if (failed) throw dbError(failed, 'Failed to read the verifikat of the inbox item')
-  const [entry] = [...((bySource.data ?? []) as Entry[]), ...((byPointer.data ?? []) as Entry[])].sort(
+  const posted = [...((bySource.data ?? []) as Entry[]), ...((byPointer.data ?? []) as Entry[])]
+  if (posted.length === 0) return null
+  const released = await releasedEntries(supabase, companyId, [...new Set(posted.map((entry) => entry.id))])
+  const [entry] = posted.filter((candidate) => !released.has(candidate.id)).sort(
     (a, b) => a.entry_date.localeCompare(b.entry_date) || a.id.localeCompare(b.id),
   )
   return entry ? { journal_entry_id: entry.id, voucher: formatVoucher(entry), inbox_item_id: inboxItemId } : null
