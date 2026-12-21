@@ -330,6 +330,44 @@ describe('generateINK2Declaration: saved account SRU codes', () => {
     expect(result.totals.totalEquityLiabilities).toBe(1_012_000)
   })
 
+  it('lists an account no field takes with the fields to choose between, and files it on the one saved', async () => {
+    const extraRows = [row('1601', 'Fordran kortutgivare', 50_000), row('2899', 'Övriga skulder', -50_000)]
+    stubTrialBalances([...CLOSED_ROWS, ...extraRows], [...PRE_CLOSING_ROWS, ...extraRows])
+
+    const before = await generateINK2Declaration(anySupabase(makeSupabase({ accountSruCodes: { '1601': null } })), COMPANY_ID, PERIOD_ID)
+
+    expect(before.unmappedAccounts).toEqual([
+      { accountNumber: '1601', accountName: 'Fordran kortutgivare', balance: 50_000, inChart: true, choices: ['7252', '7261', '7262'], suggested: '7261' },
+    ])
+    expect(before.sruBlockers).toContainEqual(expect.stringContaining('Konto 1601 (Fordran kortutgivare) kunde inte mappas'))
+
+    const after = await generateINK2Declaration(anySupabase(makeSupabase({ accountSruCodes: { '1601': '7261' } })), COMPANY_ID, PERIOD_ID)
+
+    expect(after.unmappedAccounts).toEqual([])
+    expect(after.breakdown['7261'].accounts).toContainEqual({ accountNumber: '1601', accountName: 'Fordran kortutgivare', amount: 50_000 })
+    expect(after.sruBlockers).toEqual([])
+  })
+
+  it('offers no field for an account the chart lacks, and says to rebook one only a BAS range can put on the form', async () => {
+    const extraRows = [row('1601', 'Fordran', 1_000), row('2141', 'Periodiseringsfond 2021', -1_500), row('16011', 'Fordran del', 500)]
+    stubTrialBalances([...CLOSED_ROWS, ...extraRows], [...PRE_CLOSING_ROWS, ...extraRows])
+
+    const result = await generateINK2Declaration(anySupabase(makeSupabase({ accountSruCodes: { '2141': null } })), COMPANY_ID, PERIOD_ID)
+
+    expect(result.unmappedAccounts).toEqual([
+      { accountNumber: '1601', accountName: 'Fordran', balance: 1_000, inChart: false, choices: ['7252', '7261', '7262'], suggested: '7261' },
+      { accountNumber: '2141', accountName: 'Periodiseringsfond 2021', balance: -1_500, inChart: true, choices: [], suggested: null },
+      { accountNumber: '16011', accountName: 'Fordran del', balance: 500, inChart: false, choices: [], suggested: null },
+    ])
+    expect(result.sruBlockers).toEqual([
+      'Konto 1601 (Fordran) kunde inte mappas till ett SRU-fält. Ange kontots SRU-kod under Kontoplan, eller boka om beloppet till ett BAS-konto med SRU-kod, så kommer beloppet med i deklarationen.',
+      // A code typed for it would put a periodiseringsfond on 7321 that INK2S 4.6a never reads.
+      'Konto 2141 (Periodiseringsfond 2021) kunde inte mappas till ett SRU-fält. Boka om beloppet till ett BAS-konto med SRU-kod, så kommer beloppet med i deklarationen.',
+      // A sub-account the card cannot offer may still get its code in Kontoplan.
+      'Konto 16011 (Fordran del) kunde inte mappas till ett SRU-fält. Ange kontots SRU-kod under Kontoplan, eller boka om beloppet till ett BAS-konto med SRU-kod, så kommer beloppet med i deklarationen.',
+    ])
+  })
+
   it('still warns when a custom account has an unknown SRU code', async () => {
     const extraRows = [row('1398', 'Kapitalförsäkring', 250_000)]
     stubTrialBalances(
