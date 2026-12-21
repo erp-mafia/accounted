@@ -15488,6 +15488,15 @@ const DB_CONFLICTS = {
     message_sv: 'En valutaomvärdering finns redan för denna period.',
     message_en: 'Currency revaluation already exists for this period.',
   },
+  // 20261221150000 (refuse_second_year_closing): a fiscal year's årsbokslut
+  // is posted once. The year-end close answers the second of two closes at
+  // once with its own sentence; any other door that commits a closing draft
+  // left behind, such as the voucher list, meets the trigger and answers this.
+  YEAR_END_CLOSING_ALREADY_POSTED: {
+    httpStatus: 409,
+    message_sv: 'Räkenskapsårets bokslutsverifikat är redan bokfört.',
+    message_en: "The fiscal year's closing entry is already posted.",
+  },
   // 20261210060512 (delete_last_voucher): the verifikat a K3 transition was
   // booked with. Deleted, it took the transition and its split records with
   // it and left the split components on the assets. A storno, the
