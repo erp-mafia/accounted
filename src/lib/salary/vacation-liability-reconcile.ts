@@ -237,17 +237,20 @@ export async function reconcileVacationLiability(
  * may change.
  */
 async function reconcileSourceId(supabase: SupabaseClient, companyId: string): Promise<string> {
-  const [entries, runs, closures] = await Promise.all([
-    fetchAllRows<{ id: string; source_id: string | null }>(({ from, to }) =>
-      supabase
-        .from('journal_entries')
-        .select('id, source_id')
-        .eq('company_id', companyId)
-        .eq('source_type', 'salary_payment')
-        .in('status', ['posted', 'reversed'])
-        .order('id')
-        .range(from, to),
-    ),
+  // The verifikat first, then the runs and closures they may name: a run or
+  // a closure is written before its verifikat, so every one read here is
+  // known as such below, also when it posts between the reads.
+  const entries = await fetchAllRows<{ id: string; source_id: string | null }>(({ from, to }) =>
+    supabase
+      .from('journal_entries')
+      .select('id, source_id')
+      .eq('company_id', companyId)
+      .eq('source_type', 'salary_payment')
+      .in('status', ['posted', 'reversed'])
+      .order('id')
+      .range(from, to),
+  )
+  const [runs, closures] = await Promise.all([
     fetchAllRows<{ id: string }>(({ from, to }) =>
       supabase.from('salary_runs').select('id').eq('company_id', companyId).order('id').range(from, to),
     ),

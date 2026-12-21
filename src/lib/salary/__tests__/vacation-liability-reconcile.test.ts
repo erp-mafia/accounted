@@ -137,6 +137,26 @@ describe('reconcileVacationLiability', () => {
     expect(row.id).not.toBe(request.input.source_id)
   })
 
+  it("leaves a salary run's and a semesterårsavslut's verifikat out of the source: one posted between two reads sets nothing apart", async () => {
+    const sourceWith = async (tables: Record<string, { data: unknown }>) => {
+      const mock = createTableMockSupabase({ vacation_liability_remeasurements: { data: null }, ...tables })
+      mocks.postJournalEntry.mockClear()
+      await reconcileVacationLiability({ ...ctx, supabase: mock.supabase as unknown as SupabaseClient }, { as_of: '2026-10-25' }, { dryRun: false })
+      return mocks.postJournalEntry.mock.calls[0][0].input.source_id as string
+    }
+    const none = { journal_entries: { data: [] }, salary_runs: { data: [] }, vacation_year_closures: { data: [] } }
+    const runAndClose = {
+      journal_entries: { data: [{ id: 'je-run', source_id: 'run-1' }, { id: 'je-close', source_id: 'closure-1' }] },
+      salary_runs: { data: [{ id: 'run-1' }] },
+      vacation_year_closures: { data: [{ id: 'closure-1' }] },
+    }
+    const reconciled = { ...none, journal_entries: { data: [{ id: 'je-reconcile', source_id: 'source-1' }] } }
+
+    const before = await sourceWith(none)
+    expect(await sourceWith(runAndClose)).toBe(before)
+    expect(await sourceWith(reconciled)).not.toBe(before)
+  })
+
   it('names the same source for two requests that read the same reconciles, so the database posts one', async () => {
     await reconcileVacationLiability(ctx, { as_of: '2026-10-25' }, { dryRun: false })
     await reconcileVacationLiability(ctx, { as_of: '2026-09-30' }, { dryRun: false })
