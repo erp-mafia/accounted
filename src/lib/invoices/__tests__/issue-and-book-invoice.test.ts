@@ -638,6 +638,30 @@ describe('issueAndBookInvoice', () => {
     expect(mockRenewPaymentLink).toHaveBeenCalledExactlyOnceWith(mockSupabase, 'company-1', 'user-1', draft, log)
   })
 
+  it('issues the draft only as it was read: everything the PDF, the email and the verifikat are built on is compared', async () => {
+    enqueue({ data: [{ id: 'inv-1' }], error: null }) // CAS flip
+    mockCreateInvoiceJournalEntry.mockResolvedValue({ id: 'je-7' })
+    enqueue({ data: null, error: null }) // journal_entry_id link
+    const asRead = {
+      customer_id: 'customer-1',
+      invoice_date: '2026-06-15',
+      due_date: '2026-07-15',
+      currency: 'SEK' as const,
+      subtotal: 1234.57,
+      vat_amount: 308.64,
+      vat_treatment: 'standard_25' as const,
+      total: 1543.21,
+      deduction_total: 0,
+    }
+    const leftEmpty = { payment_cash_account_id: null, delivery_date: null, exchange_rate: null, payment_link_url: null }
+
+    expect(await issue(makeDraft({ ...asRead, ...leftEmpty }))).toMatchObject({ ok: true })
+
+    const compared = findCalls('invoices', 'match').map(([query]) => Object.fromEntries(Object.entries(query as object).filter(([, value]) => value !== undefined)))
+    expect(compared).toEqual([asRead])
+    expect(findCalls('invoices', 'is')).toEqual(Object.keys(leftEmpty).map((column) => [column, null]))
+  })
+
   it('books, links, archives the PDF, records delivery and emits invoice.sent', async () => {
     enqueue({ data: [{ id: 'inv-1' }], error: null }) // CAS flip
     mockCreateInvoiceJournalEntry.mockResolvedValue({ id: 'je-7' })

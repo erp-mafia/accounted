@@ -69,8 +69,8 @@ async function draft() {
     if (error) throw error
     return data as IssuableInvoice
   }
-  const issue = (invoice: IssuableInvoice) =>
-    markInvoiceSentAndBook({ supabase, companyId, userId, invoice, settings, log })
+  const issue = (invoice: IssuableInvoice, overrides: Partial<CompanySettings> = {}) =>
+    markInvoiceSentAndBook({ supabase, companyId, userId, invoice, settings: { ...settings, ...overrides }, log })
   /** What an edit of the draft does to the row, with its own condition on the status. */
   const save = async (set: string, values: unknown[] = []) => {
     const { rowCount } = await pool.query(
@@ -110,13 +110,13 @@ describe('a draft saved again while it is being issued', () => {
     expect(await sale.books()).toEqual(NOTHING_BOOKED)
   })
 
-  it('is not issued to an account, a customer, a date or a VAT treatment it no longer has', async () => {
+  it('is not issued to an account, a customer, a date, a VAT treatment or a payment link it no longer has', async () => {
     const sale = await draft()
     const first = await insertCashAccount({ companyId: sale.companyId, ledgerAccount: '1930' })
     const second = await insertCashAccount({ companyId: sale.companyId, ledgerAccount: '1940' })
-    await sale.save('payment_cash_account_id = $2', [first])
 
     const changes: Array<[string, unknown[]]> = [
+      ['payment_cash_account_id = $2', [first]],
       ['payment_cash_account_id = $2', [second]],
       ['payment_cash_account_id = NULL', []],
       ['customer_id = $2', [await sale.customer('Annan kund AB')]],
@@ -127,6 +127,12 @@ describe('a draft saved again while it is being issued', () => {
       ['exchange_rate = NULL', []],
       ["vat_treatment = 'export'", []],
       ["vat_treatment = 'standard_25'", []],
+      ["currency = 'EUR'", []],
+      ["currency = 'SEK'", []],
+      ['deduction_total = 300', []],
+      ['deduction_total = 0', []],
+      ["payment_link_url = 'https://pay.example/own'", []],
+      ['payment_link_url = NULL', []],
     ]
     for (const [set, values] of changes) {
       const asRead = await sale.read()
@@ -166,9 +172,25 @@ describe('an invoice nobody else changed', () => {
     const asRead = await sale.read()
     await sale.save(`invoice_number = 'F-9001', payment_details = '{"bankgiro": "123-4567"}'::jsonb, payment_link_url = 'https://pay.example/1'`)
 
-    expect(await sale.issue(asRead)).toMatchObject({ ok: true })
+    // The door holds the link it saved (applyPaymentLinkToInvoice).
+    expect(await sale.issue({ ...asRead, payment_link_url: 'https://pay.example/1' })).toMatchObject({ ok: true })
     expect(await sale.read()).toMatchObject({ status: 'sent' })
     expect(await sale.books()).toEqual({ verifikat: 1, receivable: 1250 })
+  })
+
+  it('is issued whatever its values look like: none of them is lost between the row and the comparison', async () => {
+    const sale = await draft()
+    const account = await insertCashAccount({ companyId: sale.companyId, ledgerAccount: '1930' })
+    await sale.save(
+      `currency = 'EUR', exchange_rate = 11.432578, subtotal = 1234.57, vat_amount = 308.64, total = 1543.21,
+       remaining_amount = 1543.21, deduction_total = 0.1, delivery_date = '2026-03-01', payment_cash_account_id = $2,
+       payment_link_url = 'https://pay.example/a?ref=1,2(3)&namn=%C3%A5%20"x"'`,
+      [account],
+    )
+
+    // Kontantmetoden: nothing is booked at issue, so only the comparison decides.
+    expect(await sale.issue(await sale.read(), { accounting_method: 'cash' })).toMatchObject({ ok: true })
+    expect(await sale.read()).toMatchObject({ status: 'sent', total: 1543.21, exchange_rate: 11.432578 })
   })
 
   it('answers a second issue as before: another request got there first', async () => {
