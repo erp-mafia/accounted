@@ -19,6 +19,7 @@ import { useToast } from '@/components/ui/use-toast'
 import { getErrorMessage as getUserErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { formatDate } from '@/lib/utils'
 import type { FiscalYearReopenBlocker, FiscalYearReopenEligibility } from '@/types'
+import { AttnLine } from '@/components/ui/attn-line'
 
 interface FiscalYearReopenDialogProps {
   periodId: string
@@ -249,12 +250,9 @@ export function FiscalYearReopenDialog({
             </div>
 
             {eligibility.annual_report.agm_date ? (
-              <div className="bg-warning/12 flex items-start gap-2 rounded-lg p-3 text-sm">
-                <ExclamationTriangleIcon className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
-                <span>
-                  {t('fy_reopen_closed_agm_warning', { date: formatDate(eligibility.annual_report.agm_date) })}
-                </span>
-              </div>
+              <AttnLine>
+                {t('fy_reopen_closed_agm_warning', { date: formatDate(eligibility.annual_report.agm_date) })}
+              </AttnLine>
             ) : null}
 
             {eligibility.eligible ? (

@@ -196,11 +196,7 @@ export default function SIEUploadStep({ onFileSelect, onFilesSelect, isLoading, 
           {/* Error display */}
           {error && (
             <div className="mt-4 space-y-3">
-              <div className={`p-4 rounded-lg flex gap-3 ${
-                errorType === 'duplicate' || errorType === 'duplicate_period'
-                  ? 'bg-muted/30 border border-border'
-                  : 'bg-destructive/8'
-              }`}>
+              <div className="flex gap-3">
                 <ExclamationCircleIcon className={`h-5 w-5 flex-shrink-0 mt-0.5 ${
                   errorType === 'duplicate' || errorType === 'duplicate_period'
                     ? 'text-warning'

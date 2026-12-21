@@ -201,7 +201,7 @@ export function SupplierInvoiceReviewContent({
   return (
     <div className="space-y-4">
       {/* Supplier info */}
-      <div className="bg-muted rounded-lg p-3 sm:p-4 flex flex-col sm:flex-row sm:items-center gap-2 sm:justify-between">
+      <div className="border-b-hairline pb-4 flex flex-col sm:flex-row sm:items-center gap-2 sm:justify-between">
         <div className="min-w-0">
           <p className="font-medium text-base truncate">{supplier.name}</p>
           <p className="text-sm text-muted-foreground">{t('review_invoice_number_label', { number: invoiceNumber })}</p>

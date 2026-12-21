@@ -551,7 +551,7 @@ export function LossCarryforwardRegister({ periodId, onSaved }: { periodId: stri
           </div>
 
           {shown && (
-            <div className="rounded-lg bg-muted/50 p-4 text-sm space-y-1">
+            <div className="border-t-hairline pt-3 text-sm space-y-1">
               {shown.ownership_change?.amount_block_limit != null && (
                 <ResultRow label={t('result_limit')} amount={shown.ownership_change.amount_block_limit} />
               )}

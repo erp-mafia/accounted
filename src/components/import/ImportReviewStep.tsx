@@ -339,14 +339,14 @@ export default function ImportReviewStep({
         </CardHeader>
         <CardContent className="space-y-4">
           <div className="grid gap-4 md:grid-cols-3">
-            <div className="flex items-center gap-3 p-3 bg-muted rounded-lg">
+            <div className="flex items-center gap-3">
               <DocumentTextIcon className="h-5 w-5 text-muted-foreground" />
               <div>
                 <p className="font-medium">{preview.companyName || tStep('unknown_company')}</p>
                 <p className="text-sm text-muted-foreground">{preview.orgNumber || tStep('no_org_number')}</p>
               </div>
             </div>
-            <div className="flex items-center gap-3 p-3 bg-muted rounded-lg">
+            <div className="flex items-center gap-3">
               <CalendarIcon className="h-5 w-5 text-muted-foreground" />
               <div>
                 <p className="font-medium">{tStep('fiscal_year')}</p>
@@ -361,7 +361,7 @@ export default function ImportReviewStep({
                 </p>
               </div>
             </div>
-            <div className="flex items-center gap-3 p-3 bg-muted rounded-lg">
+            <div className="flex items-center gap-3">
               <CircleStackIcon className="h-5 w-5 text-muted-foreground" />
               <div>
                 <p className="font-medium">{tStep('accounts_mapped', { count: mappedCount })}</p>

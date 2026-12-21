@@ -246,6 +246,12 @@ describe('findInSource', () => {
     expect(rules(`const i = <CheckCircleIcon className="h-7 w-7 text-success" />`, 'components/bookkeeping/year-end/ResultStep.tsx')).toEqual([])
   })
 
+  it('flags a padded box on the muted fill, not a code block or a chip', () => {
+    expect(rules(`const b = <div className="p-4 bg-muted/50 rounded-lg" />`)).toEqual(['filled-box'])
+    expect(rules(`const c = <pre className="rounded-lg bg-muted p-4 font-mono text-xs" />`)).toEqual([])
+    expect(rules(`const c = <span className="rounded-md bg-muted px-1.5 py-0.5 text-xs" />`)).toEqual([])
+  })
+
   it('reads class strings, not comments or import paths', () => {
     expect(rules(`// the old list used shadow-lg and duration-200\nimport x from './shadow-lg'`)).toEqual([])
   })

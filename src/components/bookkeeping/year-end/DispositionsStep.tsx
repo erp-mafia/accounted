@@ -676,7 +676,7 @@ function TaxAdjustmentsCard({
         </div>
 
         {computation && (
-          <div className="rounded-lg bg-muted/50 p-4 text-sm space-y-1">
+          <div className="border-t-hairline pt-3 text-sm space-y-1">
             {taxBasis && pending.length > 0 && (
               <>
                 <CalculationRow label={t('booked_result')} amount={taxBasis.bookedResultBeforeTax} />

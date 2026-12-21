@@ -46,7 +46,7 @@ export function JournalEntryReviewContent({
   return (
     <div className="space-y-4">
       {/* Header info */}
-      <div className="bg-muted rounded-lg p-4 space-y-2">
+      <div className="border-b-hairline pb-4 space-y-2">
         <div className={`grid gap-4 text-sm ${hideDate && !voucherSeries ? 'grid-cols-1' : hideDate || !voucherSeries ? 'grid-cols-2' : 'grid-cols-3'}`}>
           <div>
             <span className="text-muted-foreground">{t('fiscal_year')}</span>

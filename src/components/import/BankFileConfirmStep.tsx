@@ -183,7 +183,7 @@ export default function BankFileConfirmStep({
         <CardContent className="space-y-6">
           {/* Stats grid */}
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-            <div className="p-4 bg-muted/50 rounded-lg">
+            <div>
               <div className="flex items-center gap-2 text-muted-foreground mb-1">
                 <DocumentTextIcon className="h-4 w-4" />
                 <span className="text-xs">Transaktioner</span>
@@ -196,7 +196,7 @@ export default function BankFileConfirmStep({
               )}
             </div>
 
-            <div className="p-4 bg-muted/50 rounded-lg">
+            <div>
               <div className="flex items-center gap-2 text-muted-foreground mb-1">
                 <CalendarIcon className="h-4 w-4" />
                 <span className="text-xs">Period</span>
@@ -206,7 +206,7 @@ export default function BankFileConfirmStep({
               </p>
             </div>
 
-            <div className="p-4 bg-muted/50 rounded-lg">
+            <div>
               <div className="flex items-center gap-2 text-muted-foreground mb-1">
                 <span className="text-xs">{card ? t('import_card_credits') : 'Inkomster'}</span>
               </div>
@@ -217,7 +217,7 @@ export default function BankFileConfirmStep({
               ))}
             </div>
 
-            <div className="p-4 bg-muted/50 rounded-lg">
+            <div>
               <div className="flex items-center gap-2 text-muted-foreground mb-1">
                 <span className="text-xs">{card ? t('import_card_charges') : 'Utgifter'}</span>
               </div>
