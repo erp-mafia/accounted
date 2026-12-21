@@ -27,14 +27,14 @@ import { useToast } from '@/components/ui/use-toast'
 import { useCapability } from '@/contexts/CompanyContext'
 import { CAPABILITY } from '@/lib/entitlements/keys'
 import { useFormat } from '@/lib/hooks/use-format'
-import { formatDateTime } from '@/lib/utils'
+import { shortDateTime } from '@/lib/inkorg/dates'
 import { useKallorSources } from './KallorSources'
 import { SourceTile } from './SourceTile'
 
 /** A mailbox's one state as a sentence: the reader's while it is on, the search's otherwise (mailboxStateLine). */
 function useMailboxStateText(): (line: MailboxStateLine) => { text: string; attention: boolean } {
   const tMail = useTranslations('mail')
-  const { formatDateLong } = useFormat()
+  const { formatDateLong, locale } = useFormat()
   return (line) => {
     switch (line.kind) {
       case 'stopped':
@@ -43,7 +43,8 @@ function useMailboxStateText(): (line: MailboxStateLine) => { text: string; atte
       case 'reader':
         switch (line.line.kind) {
           case 'read':
-            return { text: tMail('reader_read', { date: formatDateTime(line.line.at) }), attention: false }
+            // The day and time as the Inkorg says when an underlag came in ("21 dec. 09:07"), not the ledger's ISO date.
+            return { text: tMail('reader_read', { date: shortDateTime(line.line.at, locale) }), attention: false }
           case 'not_yet':
             return { text: tMail('reader_not_yet'), attention: false }
           case 'reconnect':

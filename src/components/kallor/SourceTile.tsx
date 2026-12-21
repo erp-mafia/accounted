@@ -75,9 +75,13 @@ export interface SourceTileProps {
   maskName?: boolean
 }
 
-/** The grid the tiles sit in: two columns on a phone, as many as fit from a small screen up. */
-export const SOURCE_GRID_CLASS = 'grid grid-cols-2 gap-3 sm:grid-cols-[repeat(auto-fill,minmax(13rem,1fr))]'
-export const SOURCE_GRID_COMPACT_CLASS = 'grid grid-cols-2 gap-2 sm:grid-cols-[repeat(auto-fill,minmax(8.5rem,1fr))]'
+/**
+ * The grid the tiles sit in: two columns on a phone, as many as fit from a
+ * small screen up, and never fewer than two: beside the menu on a tablet the
+ * page is a phone's width, where 13rem tiles fell to one column.
+ */
+export const SOURCE_GRID_CLASS = 'grid grid-cols-2 gap-3 sm:grid-cols-[repeat(auto-fill,minmax(min(13rem,calc(50%_-_0.375rem)),1fr))]'
+export const SOURCE_GRID_COMPACT_CLASS = 'grid grid-cols-2 gap-2 sm:grid-cols-[repeat(auto-fill,minmax(min(8.5rem,calc(50%_-_0.25rem)),1fr))]'
 
 /**
  * One source as a single object to choose (design: the raised control
@@ -178,15 +182,16 @@ export function TileFrameOptionsProvider({ value, children }: { value: TileFrame
  * tile: the row owns its state, its buttons and its dialogs, the tile only
  * places them (DoorRowFrameProps).
  */
-export const DoorTileFrame: ComponentType<DoorRowFrameProps> = function DoorTileFrame({ door, status, connected, notes, extra, children }) {
+export const DoorTileFrame: ComponentType<DoorRowFrameProps> = function DoorTileFrame({ door, status, statusConnected, connected, notes, extra, children }) {
   const { compact, line, wide } = useContext(TileFrameContext)
   const doorName = useDoorName()
   return (
     <SourceTile
       logo={{ door }}
       name={doorName(door)}
-      // The first visit's small tiles say what a door brings until it is connected; the gallery says where it stands.
-      line={compact && connected !== true ? line : (status ?? line)}
+      // The first visit's small tiles say what a door brings until it is connected; the gallery says where it
+      // stands, without the word Kopplad the tile's own mark says.
+      line={compact && connected !== true ? line : ((connected === true ? statusConnected : null) ?? status ?? line)}
       connected={connected === true}
       actions={children}
       notes={compact ? null : notes}
@@ -205,7 +210,7 @@ export const DoorTileFrame: ComponentType<DoorRowFrameProps> = function DoorTile
  * stands and Hantera opens everything the row had: the state, a failed read,
  * the sending switch, Hämta nu and Koppla från behind the menu.
  */
-export const DigitalTileFrame: ComponentType<DigitalMailboxRowFrameProps> = function DigitalTileFrame({ door, status, connected, notes, extra, sending, children }) {
+export const DigitalTileFrame: ComponentType<DigitalMailboxRowFrameProps> = function DigitalTileFrame({ door, status, statusConnected, connected, notes, extra, sending, children }) {
   const { compact, line } = useContext(TileFrameContext)
   const t = useTranslations('kallor')
   const doorName = useDoorName()
@@ -229,7 +234,7 @@ export const DigitalTileFrame: ComponentType<DigitalMailboxRowFrameProps> = func
         <SourceTile
           logo={{ door }}
           name={name}
-          line={status}
+          line={statusConnected ?? status}
           connected
           compact={compact}
           actions={

@@ -251,7 +251,7 @@ describe('the list, one place at a time', () => {
 
   it('says the ask the rows share once, over them, and a row only what differs', () => {
     expect(LIST).toContain('const shared = sharedAsk(faces.map((entry) => entry.ask))')
-    expect(LIST).toContain('{ask && ask !== shared && ')
+    expect(LIST).toContain('ask={ask && ask !== shared ? ask : null}')
   })
 
   it("is one inbox: no way to Inkommande from the page's head", () => {
@@ -306,5 +306,17 @@ describe("the inbox's groups in the menu", () => {
   it('as items of the same list after the row, so its star and focus stay its own', () => {
     expect(SIDEBAR).toContain('if (!item.children?.length) return parent')
     expect(SIDEBAR).toContain("className={cn(navRowClass(child.active, { quiet: child.quiet }), 'h-7 pl-[34px]')}")
+  })
+})
+
+describe('the rows lay out by the list, not the screen', () => {
+  it("measures the list, and puts a row's ask under its name where the list is narrow", () => {
+    expect(LIST).toContain('<ul className="stagger-enter @container border-t-hairline">')
+    expect(LIST).toContain('<span className="block truncate text-xs text-muted-foreground @xl:inline @xl:text-[13px]">')
+  })
+
+  it('keeps the selection column on every group, so the dates line up from group to group', () => {
+    expect(LIST).not.toContain('selectColumn')
+    expect(LIST.match(/hidden w-6 shrink-0/g)?.length).toBe(2)
   })
 })

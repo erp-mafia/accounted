@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { readableName } from '../names'
+import { readableName, subjectName } from '../names'
 
 describe('readableName', () => {
   it("sets a bank's capitals in title case", () => {
@@ -35,5 +35,19 @@ describe('readableName', () => {
     expect(readableName('1250')).toBe('1250')
     expect(readableName('')).toBe('')
     expect(readableName(null)).toBeNull()
+  })
+})
+
+describe('subjectName', () => {
+  it("drops a mail's reply and forward markers, stacked or not", () => {
+    expect(subjectName('Fwd: Betalning genomförd')).toBe('Betalning genomförd')
+    expect(subjectName('VB: SV: Re: Faktura 1042')).toBe('Faktura 1042')
+    expect(subjectName('fw:kvitto openai')).toBe('kvitto openai')
+  })
+
+  it('leaves a subject without markers, a marker alone and nothing at all as they are', () => {
+    expect(subjectName('Kvitto från Bageriet')).toBe('Kvitto från Bageriet')
+    expect(subjectName('Fwd:')).toBe('Fwd:')
+    expect(subjectName(null)).toBeNull()
   })
 })

@@ -22,7 +22,9 @@ import {
   type RejectFeedback,
   type ReviewPrimary,
 } from '@/components/pending-operations/ProposalReview'
+import { AccountNamesContext } from '@/components/pending-operations/OperationPreview'
 import { originLabel } from '@/components/pending-operations/origin-label'
+import { useAccountNamesSource } from '@/components/pending-operations/use-account-names'
 import { useProposalTitle } from '@/components/pending-operations/proposal-title'
 import { headlineAmount, periodStatusOf } from '@/components/pending-operations/review-model'
 import { signingUrlOf } from '@/components/pending-operations/SigningStep'
@@ -60,6 +62,8 @@ export default function ProposalStage({ operationId, ctx }: { operationId: strin
   const { toast } = useToast()
   const { format: attribute } = useAttribution()
   const titleOf = useProposalTitle()
+  // The accounts by name, as Att godkänna shows them ("6110 Kontorsmateriel"), not the number alone.
+  const accountNames = useAccountNamesSource()
   const op = ctx.read.proposals.get(operationId) ?? null
   const [rejecting, setRejecting] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -181,6 +185,7 @@ export default function ProposalStage({ operationId, ctx }: { operationId: strin
   )
 
   return (
+    <AccountNamesContext.Provider value={accountNames}>
     <FocusDesk sheet={sheet}>
       {/* The review's head: what kind of proposal and who staged it, then its title and the amount. */}
       <header className="space-y-2 border-b-hairline pb-6">
@@ -249,5 +254,6 @@ export default function ProposalStage({ operationId, ctx }: { operationId: strin
       {withUnderlag && <ReviewProposal op={op} />}
       <ReviewHistory op={op} origin={origin} retrieved={null} />
     </FocusDesk>
+    </AccountNamesContext.Provider>
   )
 }

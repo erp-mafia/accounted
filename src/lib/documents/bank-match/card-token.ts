@@ -69,3 +69,18 @@ export function cardEvidence(cardLast4: string | null | undefined, texts: Readon
   if (tokens.length === 0) return 'none'
   return tokens.includes(card) ? 'agrees' : 'contradicts'
 }
+
+/**
+ * The bank's text without the card token a list's row title does not need
+ * ("KONTORSBUTIKEN K4821" -> "KONTORSBUTIKEN"): the bank's own K token and a
+ * masked number. The text quoted as evidence keeps it; a text that is the
+ * token alone is left as it is.
+ */
+export function withoutCardToken(text: string): string {
+  const stripped = text
+    .replace(/\s*\bK\d{4}\b:?/g, '')
+    .replace(/\s*(?:\*{2,}|\bX{4,})\s?\d{4}\b/gi, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim()
+  return stripped || text.trim()
+}
