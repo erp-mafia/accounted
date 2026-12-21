@@ -184,7 +184,7 @@ function PaymentFeedTile({ provider, compact }: { provider: string; compact: boo
   const connected = mine.length > 0
   return (
     <SourceTile
-      logo={{ brand: provider, src: bankLogoUrl(provider) ?? undefined }}
+      logo={{ brand: provider, src: bankLogoUrl(provider) ?? undefined, fit: 'contain' }}
       name={paymentFeedLabel(provider)}
       line={line ?? t('payment_feed_line')}
       attention={attention}

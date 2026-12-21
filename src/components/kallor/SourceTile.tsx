@@ -17,7 +17,12 @@ import { cn } from '@/lib/utils'
 /** A source's logo, one per tile: a door's mark, a brand's mark, a bank's wordmark, or the app's glyph where no brand is the source. */
 export type SourceLogoSpec =
   | { door: IntakeSourceId }
-  | { brand: string; vendor?: VendorKey; src?: string }
+  /**
+   * A brand, by its vendor mark or a logo file. A logo file fills the round chip, as a full square mark
+   * (Zettle, WooCommerce) should; `contain` draws one whose glyph runs to its edges (Svea's, Qliro's bank
+   * logos) inside the chip with room around it, where filling it the circle cropped it.
+   */
+  | { brand: string; vendor?: VendorKey; src?: string; fit?: 'contain' }
   /** A mark that is not square (a crest with its name): the whole of it on the white chip, never cropped. */
   | { mark: string }
   | { wordmark: string; height: number }
@@ -26,9 +31,8 @@ export type SourceLogoSpec =
 /** The logo slot is 40px high: marks fill it, a wordmark keeps its own height (POPULAR_BANKS) in it. */
 export function SourceLogo({ logo, size = 40 }: { logo: SourceLogoSpec; size?: 28 | 40 }) {
   if ('door' in logo) return <DoorMark door={logo.door} size={size} />
-  // A logo file of our own (Svea, Qliro, Zettle) is a whole square mark: drawn inside the white chip with room
-  // around it, as a crest is. Filling the chip it was cropped by the circle and read as zoomed in.
-  if ('mark' in logo || ('brand' in logo && logo.src)) {
+  // A crest, and a logo file whose glyph runs to its edges, sit inside the white chip with room around them.
+  if ('mark' in logo || ('brand' in logo && logo.src && logo.fit === 'contain')) {
     return (
       <span className="inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full border border-border bg-white" style={{ width: size, height: size }}>
         {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -36,7 +40,7 @@ export function SourceLogo({ logo, size = 40 }: { logo: SourceLogoSpec; size?: 2
       </span>
     )
   }
-  if ('brand' in logo) return <BrandMark name={logo.brand} vendor={logo.vendor ?? null} variant="mark" size={size} logoUrl={null} />
+  if ('brand' in logo) return <BrandMark name={logo.brand} vendor={logo.vendor ?? null} variant="mark" size={size} logoUrl={logo.src ?? null} />
   if ('wordmark' in logo) {
     return (
       // Wordmarks are drawn for white: in dark mode they sit on a white plate of their own.

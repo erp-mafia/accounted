@@ -42,14 +42,14 @@ import {
   SettingsRowNote,
   SettingsSectionHeader,
 } from '@/components/settings/SettingsRows'
-import { useCompany, useKallorHref } from '@/contexts/CompanyContext'
+import { useCompany, useDecisionInboxEnabled } from '@/contexts/CompanyContext'
 import { ENABLED_EXTENSION_IDS } from '@/lib/extensions/_generated/enabled-extensions'
 import { createClient } from '@/lib/supabase/client'
 import { fetchPaymentsAvailability } from '@/components/payments/payments-client'
 import { paymentsConnectionRow, type PaymentsConnectionRow } from '@/lib/payments/orders/connection-row'
 import { isSelfHosted } from '@/lib/env/public-flags'
 import { skvConnectionState, type SkvStatusLike } from '@/lib/notices/predicates'
-import { KALLOR_HREF } from '@/lib/navigation/came-from'
+import { WAYS_IN_HREF } from '@/lib/navigation/settings-sections'
 import { firstSentence } from '@/lib/settings/first-sentence'
 import { paymentFeedLabel } from '@/lib/webshop-orders/payment-feeds/provider-label'
 
@@ -120,10 +120,10 @@ export function ConnectionsSettingsContent() {
   const tNav = useTranslations('settings_nav')
   const tIntro = useTranslations('settings_intro')
   const { company, isSandbox, role, entitlementState } = useCompany()
-  // The one Källor. Where it is the page under Att göra (the decision inbox) it holds every source, the
-  // payment providers and shops included: those are named there once, and here only as its row.
-  const kallorHref = useKallorHref()
-  const kallorHoldsAll = kallorHref === KALLOR_HREF
+  // Where the decision inbox is on, Källor holds every source, the payment providers and shops included:
+  // those are named there once, and here only as its row. The row opens Källor here, under Inställningar:
+  // opened from Att göra it is the page there, opened from here it stays here.
+  const kallorHoldsAll = useDecisionInboxEnabled()
   const companyId = company?.id ?? null
   // A switch starts on the account type the Enable Banking row read under (a sole trader's private one).
   const soleTrader = company ? usesPersonnummerAsOrgNumber(company.entity_type) : false
@@ -641,7 +641,7 @@ export function ConnectionsSettingsContent() {
           logo: <InboxArrowDownIcon className="h-4 w-4 text-foreground" aria-hidden="true" />,
           name: t('sources'),
           help: t(kallorHoldsAll ? 'sources_help_all' : 'sources_help'),
-          href: kallorHref,
+          href: WAYS_IN_HREF,
           connected: null,
         })}
       </SettingsGroup>
