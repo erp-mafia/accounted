@@ -133,6 +133,19 @@ function verifyScopeBinding(scopeParam: string, signature: string): boolean {
 // address in request.url (http://0.0.0.0:3000 by default), so an
 // origin-relative redirect sends the browser to an unreachable host and the
 // connector's OAuth popup dies on the first unauthenticated hit.
+/**
+ * An anonymous visitor (the sandbox, /sandbox) has no account to answer for
+ * the long-lived key a consent mints, so it is refused here rather than sent
+ * to /login, which would find a session and could send it straight back.
+ */
+function refuseAnonymousConsent(user: { is_anonymous?: boolean }): Response | null {
+  if (!user.is_anonymous) return null
+  return NextResponse.json(
+    { error: 'access_denied', error_description: 'Create an account to connect an agent: a sandbox visit has none.' },
+    { status: 403 },
+  )
+}
+
 async function buildLoginRedirect(request: Request): Promise<Response> {
   const url = new URL(request.url)
   const next = `${url.pathname}${url.search}`
@@ -306,6 +319,8 @@ export async function GET(request: Request) {
   if (!user) {
     return buildLoginRedirect(request)
   }
+  const anonymous = refuseAnonymousConsent(user)
+  if (anonymous) return anonymous
 
   const mfaRedirect = await requireAal2(supabase, user, request)
   if (mfaRedirect) return mfaRedirect
@@ -1196,6 +1211,8 @@ export async function POST(request: Request) {
   if (!user) {
     return buildLoginRedirect(request)
   }
+  const anonymous = refuseAnonymousConsent(user)
+  if (anonymous) return anonymous
 
   // An AAL1 session must not be able to approve consent (the GET step-up can
   // be bypassed by POSTing the form directly). The redirect lands back on the

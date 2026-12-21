@@ -164,6 +164,19 @@ describe('POST /api/settings/api-keys', () => {
     expect(res.status).toBe(401)
   })
 
+  it('returns 403 for an anonymous sandbox visitor: no account answers for the key, so none is minted', async () => {
+    setupFrom({ count: 0 })
+    mockSupabase.auth.getUser.mockResolvedValue({ data: { user: { ...mockUser, is_anonymous: true } } })
+    const res = await POST(
+      createMockRequest('/api/settings/api-keys', { method: 'POST', body: { name: 'Min agent', scopes: ['reports:read'] } }),
+      noParams,
+    )
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(res)
+    expect(status).toBe(403)
+    expect(body.error.code).toBe('FORBIDDEN')
+    expect(serviceSupabase.rpc).not.toHaveBeenCalled()
+  })
+
   it('returns 400 for an invalid scope', async () => {
     setupFrom({ count: 0 })
     const res = await POST(

@@ -1,5 +1,7 @@
 import { describe, it, expect, vi } from 'vitest'
-import { usageRow, withAiMeter, withMetering, recordAiUsage, AiSwitchedOffError, isAiSwitchedOffError, type AiUsageRow } from '../meter'
+import { usageRow, withAiMeter, withMetering, recordAiUsage, aiRefusedFor, AiSwitchedOffError, isAiSwitchedOffError, type AiUsageRow } from '../meter'
+import { forgetAiSwitch } from '@/lib/legal/data-choices-store'
+import { createTableMockSupabase } from '@/tests/helpers'
 import type { AiService } from '../types'
 
 const usage = { inputTokens: 1200, outputTokens: 300, cacheCreationInputTokens: null, cacheReadInputTokens: 800 }
@@ -77,5 +79,34 @@ describe('the AI meter keeps the company switch: a company that switched AI off 
     expect(service.generateText).toHaveBeenCalledTimes(2)
     // No company, nothing to ask.
     expect(switchedOff).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('aiRefusedFor: the answer the meter asks before every labelled call', () => {
+  const COMPANY = '00000000-0000-4000-8000-00000000c0de'
+
+  function db(settings: { data: unknown; error?: unknown }, aiConfig: { data: unknown; error?: unknown } = { data: null }) {
+    forgetAiSwitch()
+    const mock = createTableMockSupabase()
+    mock.setTable('company_settings', settings)
+    mock.setTable('company_capability_config', aiConfig)
+    return mock
+  }
+
+  it('refuses a sandbox company, whatever door the call came through, and when the sandbox flag cannot be read', async () => {
+    expect(await aiRefusedFor(db({ data: { is_sandbox: true } }).supabase as never, COMPANY)).toBe(true)
+    expect(await aiRefusedFor(db({ data: null, error: { message: 'boom' } }).supabase as never, COMPANY)).toBe(true)
+  })
+
+  it('lets a real company through unless it switched AI off', async () => {
+    expect(await aiRefusedFor(db({ data: { is_sandbox: false } }).supabase as never, COMPANY)).toBe(false)
+    expect(await aiRefusedFor(db({ data: null }).supabase as never, COMPANY)).toBe(false)
+    expect(await aiRefusedFor(db({ data: { is_sandbox: false } }, { data: { enabled: false } }).supabase as never, COMPANY)).toBe(true)
+  })
+
+  it('reads no sandbox flag for a label that is no company id', async () => {
+    const mock = db({ data: { is_sandbox: true } })
+    expect(await aiRefusedFor(mock.supabase as never, 'not-a-company')).toBe(false)
+    expect(mock.tables()).not.toContain('company_settings')
   })
 })

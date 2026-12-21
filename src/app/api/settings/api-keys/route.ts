@@ -254,6 +254,16 @@ export const POST = withRouteContext(
   async (request, ctx) => {
     const { user, supabase, companyId, log, requestId } = ctx
 
+    // An anonymous visitor (the sandbox) has no account to answer for a key,
+    // which outlives the visit and reaches every door an account's key does.
+    if (user.is_anonymous) {
+      return errorResponseFromCode('FORBIDDEN', log, {
+        requestId,
+        messageSv: 'Skapa ett konto för att koppla en agent.',
+        messageEn: 'Create an account to connect an agent.',
+      })
+    }
+
     let name = 'Unnamed key'
     let scopes: ApiKeyScope[] = DEFAULT_SCOPES
     let acknowledgeSod = false

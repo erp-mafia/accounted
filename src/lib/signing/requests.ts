@@ -16,6 +16,7 @@
  * (their inputs are strict, and staging refuses personnummer keys).
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { readSandboxFlag } from '@/lib/sandbox/guard'
 import { encryptPersonalNumberForStorage, hashPersonalNumber } from '@/lib/auth/bankid'
 import { hasBankIdLogin, normalizeSignerPersonalNumber } from '@/lib/auth/bankid-signer'
 import { getCompanyRole } from '@/lib/auth/require-write'
@@ -73,6 +74,10 @@ export async function signingAvailability(supabase: SupabaseClient, companyId: s
   if (!signingEnabledFor(companyId)) return off
   if ((await resolveBankIdSigning()) === null) return off
   if (!(await hasCapability(supabase, companyId, CAPABILITY.signing))) return { ...off, offered: true }
+  // Last, after the answers that read nothing: a sandbox's books are made up,
+  // so no BankID signing starts there and no signer is mailed, from any door.
+  // A flag that cannot be read refuses.
+  if ((await readSandboxFlag(supabase, companyId)) !== false) return off
   return { offered: true, available: true, arsredovisning: arsredovisningSigningEnabledFor(companyId) }
 }
 

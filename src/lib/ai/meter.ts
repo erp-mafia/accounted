@@ -4,6 +4,8 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { createServiceRoleClient } from '@/lib/supabase/service-client'
 import { createLogger } from '@/lib/logger'
 import { isAiSwitchedOff } from '@/lib/legal/data-choices-store'
+import { isUuid } from '@/lib/invariants/uuid'
+import { readSandboxFlag } from '@/lib/sandbox/guard'
 import type { AiService, AiTier, AiUsage } from './types'
 
 const log = createLogger('ai-meter')
@@ -108,6 +110,19 @@ function companyOf(requestMeter: AiMeter | undefined): string | null {
 async function readAiSwitch(companyId: string): Promise<boolean> {
   const supabase = meterClient()
   if (!supabase) return false
+  return aiRefusedFor(supabase, companyId)
+}
+
+/**
+ * Whether no model may be called for this company: it switched AI off, or it
+ * is a sandbox (company_settings.is_sandbox), whose books are made up and
+ * whose calls nobody pays for. The sandbox's own pages refuse before they get
+ * here; this holds for every other door too, an agent's key and the crons
+ * that read documents included. A sandbox flag that cannot be read refuses,
+ * as an unread switch does.
+ */
+export async function aiRefusedFor(supabase: SupabaseClient, companyId: string): Promise<boolean> {
+  if (isUuid(companyId) && (await readSandboxFlag(supabase, companyId)) !== false) return true
   return isAiSwitchedOff(supabase, companyId)
 }
 

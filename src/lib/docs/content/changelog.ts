@@ -35,6 +35,10 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
+### Sandbox companies: nothing leaves (2026-12)
+
+- **Changed: a sandbox company refuses every outward call, whatever door it comes through** (2026-12-21). \`POST /client-links\` and the bank-feed connect link answer \`403 SANDBOX_BLOCKED\`; signing is not offered there (\`SIGNING_UNAVAILABLE\`); a model call (document reading, \`ask_document\`) is refused as with AI switched off. Sends, filings and payments already refused. An anonymous sandbox visit can no longer mint a key or consent to an agent. Real companies are unaffected; the API version date is unchanged.
+
 ### Settings: the logo in the invoice email (2026-12)
 
 - **New: \`invoice_email_show_logo\` in the company settings** (2026-12-21). \`GET /settings\` returns it and \`PATCH /settings\` takes it. With \`true\`, the email that sends an invoice, credit note, quote, proforma, delivery note or order confirmation shows the company logo (\`logo_url\`) under the sign-off. Only a PNG, JPEG or GIF logo is shown, since common mail clients drop WebP and SVG. Default \`false\`. Additive; the API version date is unchanged.
