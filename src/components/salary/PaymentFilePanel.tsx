@@ -10,9 +10,11 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFailure,
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  useDialogFailure,
 } from '@/components/ui/dialog'
 import { DetailSection, DefRow } from '@/components/ui/detail-section'
 import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
@@ -111,6 +113,7 @@ export function PaymentFilePanel({
   // the earlier file was not approved at the bank. No confirmation, no file.
   const [newVersionOpen, setNewVersionOpen] = useState(false)
   const [newVersionConfirmed, setNewVersionConfirmed] = useState(false)
+  const [newVersionFailure, setNewVersionFailure] = useDialogFailure(newVersionOpen)
   const nextVersion = paymentFileVersion + 1
 
   const banks = BANKS_BY_FORMAT[format]
@@ -201,6 +204,7 @@ export function PaymentFilePanel({
   async function handleNewVersion() {
     if (downloading || !newVersionConfirmed) return
     setDownloading(true)
+    setNewVersionFailure(null)
     try {
       const result = await downloadFile({
         url: `/api/salary/runs/${salaryRunId}/payment/pain001`,
@@ -209,14 +213,12 @@ export function PaymentFilePanel({
         postJson: { confirm_previous_not_approved: true },
       })
       if (!result.ok) {
-        toast({
-          title: t('download_failed_title'),
-          description: failureDescription(result, {
+        setNewVersionFailure(
+          `${t('download_failed_title')}: ${failureDescription(result, {
             timeout: t('download_timeout'),
             network: t('download_network'),
-          }),
-          variant: 'destructive',
-        })
+          })}`,
+        )
         return
       }
       setNewVersionOpen(false)
@@ -429,6 +431,7 @@ export function PaymentFilePanel({
           {t('new_version_confirm')}
         </label>
         <DialogFooter>
+          {newVersionFailure && <DialogFailure>{newVersionFailure}</DialogFailure>}
           <Button variant="ghost" onClick={() => setNewVersionOpen(false)} disabled={downloading}>
             {t('new_version_cancel')}
           </Button>

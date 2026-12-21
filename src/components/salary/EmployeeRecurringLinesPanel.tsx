@@ -11,9 +11,11 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFailure,
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  useDialogFailure,
 } from '@/components/ui/dialog'
 import { DetailSection } from '@/components/ui/detail-section'
 import { HelpPopover } from '@/components/ui/help-popover'
@@ -75,6 +77,7 @@ export function EmployeeRecurringLinesPanel({
   const [loadFailed, setLoadFailed] = useState(false)
   const [adding, setAdding] = useState(false)
   const [submitting, setSubmitting] = useState(false)
+  const [addFailure, setAddFailure] = useDialogFailure(adding)
   // Monotonic request id: a reload issued after a create/delete must not be
   // overwritten by an earlier, slower in-flight load resolving late.
   const loadSeq = useRef(0)
@@ -130,6 +133,7 @@ export function EmployeeRecurringLinesPanel({
   }
 
   async function handleAdd() {
+    setAddFailure(null)
     const text = normalizeTextRow(description)
     if (isText && text === '') {
       setTextMissing(true)
@@ -172,14 +176,10 @@ export function EmployeeRecurringLinesPanel({
         await load()
       } else {
         const result = await res.json()
-        toast({
-          title: t('recurring_save_failed'),
-          description: getErrorMessage(result, { statusCode: res.status }),
-          variant: 'destructive',
-        })
+        setAddFailure(`${t('recurring_save_failed')}: ${getErrorMessage(result, { statusCode: res.status })}`)
       }
     } catch {
-      toast({ title: t('recurring_save_failed'), variant: 'destructive' })
+      setAddFailure(t('recurring_save_failed'))
     } finally {
       setSubmitting(false)
     }
@@ -406,6 +406,7 @@ export function EmployeeRecurringLinesPanel({
           </div>
 
           <DialogFooter>
+            {addFailure && <DialogFailure>{addFailure}</DialogFailure>}
             <Button type="button" variant="ghost" onClick={reset} disabled={submitting}>{t('form_cancel')}</Button>
             <Button type="button" onClick={handleAdd} loading={submitting}>
               {t('form_save')}

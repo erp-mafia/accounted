@@ -1144,7 +1144,7 @@
     }
   },
   "failureToast": {
-    "count": 960,
+    "count": 957,
     "files": {
       "app/(auth)/login/login-client.tsx": 1,
       "app/(auth)/mfa/verify/page.tsx": 1,
@@ -1331,12 +1331,12 @@
       "components/rules/RulesList.tsx": 2,
       "components/salary/AddPayslipLineDialog.tsx": 2,
       "components/salary/EmployeeBenefitsPanel.tsx": 1,
-      "components/salary/EmployeeRecurringLinesPanel.tsx": 4,
+      "components/salary/EmployeeRecurringLinesPanel.tsx": 2,
       "components/salary/NewEmployeeDialog.tsx": 2,
       "components/salary/OpeningBalancesPanel.tsx": 2,
       "components/salary/pay-import/PayCodeMapsPanel.tsx": 1,
       "components/salary/pay-types/PayTypesPanel.tsx": 1,
-      "components/salary/PaymentFilePanel.tsx": 2,
+      "components/salary/PaymentFilePanel.tsx": 1,
       "components/salary/premium-rules/ShiftPremiumRulesPanel.tsx": 1,
       "components/salary/SalaryOverridePanel.tsx": 3,
       "components/salary/TaxPaymentPanel.tsx": 2,
