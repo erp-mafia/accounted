@@ -196,7 +196,8 @@ describe('activateByraPays', () => {
       line_items: [{ price: 'price_byra', quantity: 1 }],
       automatic_tax: { enabled: true },
       metadata: { team_id: TEAM, activate_company_id: B, chosen_by: BYRA_OWNER },
-      success_url: 'https://app.test/clients?access=paid',
+      success_url: 'https://app.test/clients/billing?access=paid',
+      cancel_url: 'https://app.test/clients/billing',
     })
     // Never a company id: the webhook would read it as the company's own subscription.
     expect(params.metadata).not.toHaveProperty('company_id')

@@ -313,8 +313,8 @@ export async function activateByraPays(service: SupabaseClient, stripe: Stripe, 
       ...(trialEnd ? { trial_end: trialEnd } : {}),
     },
     locale: input.locale,
-    success_url: `${input.appOrigin}/clients?access=paid`,
-    cancel_url: `${input.appOrigin}/clients`,
+    success_url: `${input.appOrigin}/clients/billing?access=paid`,
+    cancel_url: `${input.appOrigin}/clients/billing`,
   })
   if (!session.url) throw new Error('Stripe Checkout answered without a URL')
   return { ok: true, kind: 'checkout', url: session.url }

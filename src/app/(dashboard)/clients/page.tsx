@@ -1,26 +1,23 @@
 import { redirect } from 'next/navigation'
 import Link from 'next/link'
 import { getLocale, getTranslations } from 'next-intl/server'
-import { ATTN_ACTION_CLASS, AttnLine } from '@/components/ui/attn-line'
+import { AttnLine } from '@/components/ui/attn-line'
 import { Button } from '@/components/ui/button'
 import { PageHeader } from '@/components/ui/page-header'
 import { switchCampaign, switchDaysLeft } from '@/lib/bank-feed/switch-campaign'
-import { hasFullAccess } from '@/lib/byra-billing/access-state'
-import { byraBillingConfigured, byraCompanyPriceId, byraPaymentsPossible } from '@/lib/byra-billing/config'
-import { byraPriceIdFor, loadByraAccess, teamSubscriptionOpen } from '@/lib/byra-billing/load-access'
+import type { TeamLicence } from '@/lib/byra-billing/access-state'
+import { byraBillingConfigured, byraPaymentsPossible } from '@/lib/byra-billing/config'
+import { readTeamLicence, teamSubscriptionOpen } from '@/lib/byra-billing/load-access'
 import { readTeamSubscription } from '@/lib/stripe/team-subscription'
-import { loadByraPrice } from '@/lib/byra-billing/price'
-import { byraPriceView, companyOwnPriceView, type ClientsAccessView } from '@/lib/byra-billing/view'
 import { readClientSort } from '@/lib/clients/aggregate'
 import { fetchClientOverview } from '@/lib/clients/fetch-client-overview'
 import { hasFormerKycClients, loadLatestAnswerByCompany, loadLatestKycByCompany } from '@/lib/clients/kyc'
 import { CLIENTS_KYC_PARAM } from '@/lib/clients/kyc-fields'
 import { loadClientConnectCells } from '@/lib/clients/connect-link/overview'
 import { listTakeInCandidates, takeInNotice } from '@/lib/clients/take-in'
-import { getStripe } from '@/lib/stripe/client'
 import { createServiceClient } from '@/lib/supabase/server'
 import { createLogger } from '@/lib/logger'
-import { formatDateLong, formatKronor } from '@/lib/utils'
+import { formatDateLong } from '@/lib/utils'
 import type { UserUiState } from '@/types'
 import { getDashboardAuthContext } from '../request-context'
 import ClientsTable from './ClientsTable'
@@ -128,76 +125,45 @@ export default async function ClientsPage({
       })
     : Promise.resolve(false)
 
-  // Who pays for each client's full access (lib/byra-billing), where byrå
-  // billing is on. The overview above checked the byrå membership; the
-  // service client reads the team's grants and subscription for it.
-  // Best-effort, like the bank switch column: a failed read leaves the
-  // column out rather than failing the client list.
+  // The byrå's licence and whether it has a subscription of its own, where
+  // byrå billing is on: for the test's end above the list and the link to
+  // Betalning, where each client's access is chosen. The service client reads
+  // the team's grants and subscription; the overview above checked the byrå
+  // membership. Best-effort: a failed read leaves both out rather than
+  // failing the client list.
   const locale = await getLocale()
-  // Read wherever a byrå may already pay (Stripe set up), so a subscription
-  // stays reachable if the byrå price is taken away; the column, which
-  // sells, only where byrå billing is on.
-  let access: ClientsAccessView | null = null
+  let licence: TeamLicence | null = null
   let subscriptionOpen = false
   if (byraPaymentsPossible()) {
     try {
       const service = createServiceClient()
       // While byrå billing is off, one read of the mirror decides: no
       // subscription to reach, nothing more is read.
-      const reachable = byraBillingConfigured() || teamSubscriptionOpen(await readTeamSubscription(service, overview.team.id))
-      const overviewAccess = reachable
-        ? await loadByraAccess(service, overview.team.id, overview.clients.map((c) => c.companyId))
-        : null
-      if (overviewAccess) {
-        // An open-ended agreement has nothing to choose: no column, no price to ask Stripe for.
-        const priceId = byraPriceIdFor(overviewAccess.subscriptionRow)
-        const agreement = overviewAccess.licence.kind === 'agreement'
-        const price = agreement || !priceId ? null : await loadByraPrice(getStripe(), priceId)
-        // A company that pays itself is sold today's byrå price, which a byrå
-        // on an older price of its own does not pay (client-price.ts).
-        const ownPriceId = byraCompanyPriceId()
-        const ownPrice = agreement || !ownPriceId ? null : ownPriceId === priceId ? price : await loadByraPrice(getStripe(), ownPriceId)
-        subscriptionOpen = teamSubscriptionOpen(overviewAccess.subscriptionRow)
-        access = {
-          licence: overviewAccess.licence,
-          companies: Object.fromEntries(overviewAccess.companies),
-          paidCount: overviewAccess.paidCount,
-          subscriptionLive:
-            overviewAccess.subscription?.row.status === 'active' || overviewAccess.subscription?.row.status === 'trialing',
-          price: byraPriceView(price, overviewAccess.paidCount),
-          companyPrice: companyOwnPriceView(ownPrice),
-          canManage: canCreate,
-        }
-      }
+      const subscription = await readTeamSubscription(service, overview.team.id)
+      subscriptionOpen = teamSubscriptionOpen(subscription)
+      if (byraBillingConfigured() || subscriptionOpen) licence = await readTeamLicence(service, overview.team.id)
     } catch (error) {
-      log.warn('client access read failed: the access column is left out', { error: error instanceof Error ? error.message : String(error) })
+      log.warn('licence read failed: the test notice and the billing link are left out', { error: error instanceof Error ? error.message : String(error) })
     }
   }
-  const showAccess = access !== null && byraBillingConfigured() && access.licence.kind !== 'agreement'
+  const choosesAccess = licence !== null && byraBillingConfigured() && licence.kind !== 'agreement'
   // Under an agreement too, while the byrå still has a subscription of its
   // own to see and stop, behind on a payment included.
-  const showBillingLink = canCreate && access !== null && (showAccess || subscriptionOpen)
-  const fullCount = access ? Object.values(access.companies).filter((c) => hasFullAccess(c.state, access.licence)).length : 0
-  const paidAmount =
-    access?.price && access.paidCount > 0
-      ? t(access.price.interval === 'year' ? 'per_year' : 'per_month', { amount: formatKronor(access.price.totalNowOre / 100) })
-      : null
+  const showBillingLink = canCreate && licence !== null && (choosesAccess || subscriptionOpen)
   const params = await searchParams
-  const paidReturn = params.access === 'paid'
+  // A card saved in Stripe Checkout before the choice moved to Betalning returns here.
+  if (params.access === 'paid') redirect('/clients/billing?access=paid')
   const takeIn = await takeInRead
   const kyc = await kycRead
   const kycAnswered = await answeredRead
   const connect = await connectRead
   const hasFormer = await formerRead
-  const accessShown = showAccess ? access : null
 
-  // One attention line at a time: back from Stripe, the card line; then the
-  // companies outside the client list; then the test's end. With none of them
-  // the list says how many assessments wait (ClientsTable).
+  // One line above the list at a time: the companies outside the client list,
+  // then the test's end. With neither, the list says how many assessments
+  // wait (ClientsTable). How many clients have full access is on Betalning.
   const attention =
-    accessShown && paidReturn ? (
-      <AttnLine tone="info">{t('access_paid_return')}</AttnLine>
-    ) : takeIn ? (
+    takeIn ? (
       <TakeInCompanyButton
         notice={{
           text: takeIn.soonestTrialEndsAt
@@ -206,10 +172,9 @@ export default async function ClientsPage({
           action: t('take_in_notice_action', { count: takeIn.count }),
         }}
       />
-    ) : accessShown?.licence.kind === 'test' ? (
-      <AttnLine>{t('access_test_notice', { date: formatDateLong(accessShown.licence.endsAt, locale) })}</AttnLine>
+    ) : choosesAccess && licence?.kind === 'test' ? (
+      <AttnLine>{t('access_test_notice', { date: formatDateLong(licence.endsAt, locale) })}</AttnLine>
     ) : null
-  const summary = accessShown && !paidReturn && accessShown.licence.kind !== 'test' && overview.clients.length > 0 ? accessShown : null
 
   return (
     <div className="space-y-8">
@@ -234,31 +199,12 @@ export default async function ClientsPage({
           </div>
         }
       />
-      {(attention || summary) && (
-        <div className="space-y-2">
-          {attention}
-          {summary && (
-            <p className="text-[13px] text-muted-foreground">
-              {t('access_summary', { full: fullCount, total: overview.clients.length })}
-              {paidAmount && <>, {t('access_summary_paid', { count: summary.paidCount, amount: paidAmount })}</>}
-              {canCreate && (
-                <>
-                  {' '}
-                  <Link href="/clients/billing" className={ATTN_ACTION_CLASS}>
-                    {t('billing_link')}
-                  </Link>
-                </>
-              )}
-            </p>
-          )}
-        </div>
-      )}
+      {attention}
       <ClientsTable
         clients={overview.clients}
         bankSwitchCampaign={bankSwitchCampaign}
         canEditClientNumber={canCreate}
         canCreate={canCreate}
-        access={showAccess ? access : null}
         kyc={kyc}
         kycAnswered={kycAnswered}
         kycOpen={overview.clients.find((c) => c.companyId === params[CLIENTS_KYC_PARAM])?.companyId ?? null}
