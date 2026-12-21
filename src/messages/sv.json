@@ -12663,6 +12663,7 @@
     "sub_att_aterfa": "att återfå",
     "sub_jamnt": "jämnt",
     "sub_av_intakter": "av intäkter",
+    "percent_value": "{value, number} %",
     "sub_snitt": "snitt",
     "def_netResult_label": "Årets beräknade resultat",
     "def_netResult_description": "Beräknat nettoresultat för valt räkenskapsår (intäkter minus kostnader ± finansiellt)",

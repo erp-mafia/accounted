@@ -282,7 +282,7 @@ function metricPane(id: string, report: KPIReport, t: TFn): MetricPane | null {
         : {
             id,
             title: t('def_grossMargin_label'),
-            value: `${report.grossMargin}%`,
+            value: t('percent_value', { value: report.grossMargin }),
             note: t('sub_av_intakter'),
             tooltip,
           }
@@ -292,7 +292,7 @@ function metricPane(id: string, report: KPIReport, t: TFn): MetricPane | null {
         : {
             id,
             title: t('def_expenseRatio_label'),
-            value: `${report.expenseRatio}%`,
+            value: t('percent_value', { value: report.expenseRatio }),
             note: t('sub_av_intakter'),
             tooltip,
           }

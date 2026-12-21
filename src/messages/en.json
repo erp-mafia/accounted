@@ -12663,6 +12663,7 @@
     "sub_att_aterfa": "to be refunded",
     "sub_jamnt": "even",
     "sub_av_intakter": "of revenue",
+    "percent_value": "{value, number}%",
     "sub_snitt": "average",
     "def_netResult_label": "Estimated result for the year",
     "def_netResult_description": "Estimated net result for the selected fiscal year (revenue minus expenses ± financial items)",
