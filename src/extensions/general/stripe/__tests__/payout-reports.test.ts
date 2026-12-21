@@ -130,13 +130,14 @@ beforeEach(() => {
   vi.mocked(uploadDocument).mockResolvedValue({ id: 'doc-1' } as Awaited<ReturnType<typeof uploadDocument>>)
   vi.mocked(renderPayoutReportPdf).mockResolvedValue(new ArrayBuffer(8))
   payoutsList.mockResolvedValue({ data: [payout(1)], has_more: false })
-  balanceTransactionsList.mockResolvedValue({
+  // Each payout's own balance transaction and one charge.
+  balanceTransactionsList.mockImplementation(async (params: { payout: string }) => ({
     data: [
-      { id: 'txn_po_1', type: 'payout', amount: -49_100, fee: 0, currency: 'sek', created: CREATED },
+      { id: `txn_${params.payout}`, type: 'payout', amount: -49_100, fee: 0, currency: 'sek', created: CREATED },
       { id: 'txn_1', type: 'charge', amount: 50_000, fee: 900, currency: 'sek', created: CREATED - 86_400 },
     ],
     has_more: false,
-  })
+  }))
 })
 
 afterEach(() => {
