@@ -2,10 +2,12 @@
 
 import { useEffect } from 'react'
 import { useRouter } from 'next/navigation'
+import { readLastSettingsPath } from '@/lib/navigation/last-settings'
 
 /**
  * Global ⌘, / Ctrl+, shortcut to open settings (mirrors CommandPalette's ⌘K).
- * Navigates to /settings, the full settings page.
+ * Opens the settings page the person last had open (lib/navigation/last-settings.ts),
+ * or /settings the first time.
  */
 export function SettingsHotkey() {
   const router = useRouter()
@@ -14,7 +16,7 @@ export function SettingsHotkey() {
     function onKey(e: KeyboardEvent) {
       if ((e.metaKey || e.ctrlKey) && e.key === ',') {
         e.preventDefault()
-        router.push('/settings')
+        router.push(readLastSettingsPath() ?? '/settings')
       }
     }
     document.addEventListener('keydown', onKey)

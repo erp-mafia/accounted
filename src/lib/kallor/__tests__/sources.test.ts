@@ -57,6 +57,14 @@ describe('kallorGroups', () => {
     expect(keys(facts({ openPayments: false }), 'money')).toContain('bank_connect')
   })
 
+  it('puts Betalningar via banken beside the banks where it is on or waits for a paid plan, and nowhere else', () => {
+    expect(keys(facts({ bankPayments: 'on' }), 'money').slice(0, 2)).toEqual(['bank_connect', 'bank_payments'])
+    expect(keys(facts({ bankPayments: 'subscription' }), 'money')).toContain('bank_payments')
+    expect(keys(facts({ bankPayments: 'hidden' }), 'money')).not.toContain('bank_payments')
+    expect(keys(facts({}), 'money')).not.toContain('bank_payments')
+    expect(keys(facts({ sandbox: true, bankPayments: 'on' }), 'money')).toEqual([])
+  })
+
   it('shows each connected mailbox, then Lägg till brevlåda where a new one may be connected', () => {
     const mail = { connections: [{ id: 'm1' }, { id: 'm2' }], canConnect: true, configured: true }
     expect(keys(facts({ mail }), 'documents').slice(0, 3)).toEqual(['mailbox:m1', 'mailbox:m2', 'mailbox_add'])

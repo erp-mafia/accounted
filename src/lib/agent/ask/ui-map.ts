@@ -425,10 +425,8 @@ export function renderUiGrounding(input: RenderUiGroundingInput): string {
   // The user menu is not in the sidebar tree, so the assistant could not say
   // where another company is added and told a new user it did not know
   // (PH 216, PH 202). Same labels and door as the menu (UserMenu).
-  const companySettings = menu.settingsPlaces.find((p) => p.href === '/settings/company')
   lines.push(
-    `Företag byts och läggs till i företagsraden överst i sidomenyn (klicka på företagsnamnet): välj ett företag i listan för att byta; "${labels.switcher('add_company')}" (${ADD_COMPANY_HREF}) ligger sist i samma lista. På mobilen: öppna menyn och tryck på företaget överst. Användarmenyn längst ned i sidomenyn (klicka på ditt namn) har ditt konto, hjälp, support och Logga ut.`
-      + (companySettings ? ` "${labels.switcher('add_company')}" finns också som knapp överst på ${companySettings.trail.join(' → ')} (${companySettings.href}).` : ''),
+    `Företag byts och läggs till i företagsraden överst i sidomenyn (klicka på företagsnamnet): välj ett företag i listan för att byta; "${labels.switcher('add_company')}" (${ADD_COMPANY_HREF}) ligger sist i samma lista. På mobilen: öppna menyn och tryck på företaget överst. Användarmenyn längst ned i sidomenyn (klicka på ditt namn) har ditt konto, hjälp, support och Logga ut. Sökfältet i ${labels.nav('settings')} hittar också "${labels.switcher('add_company')}".`,
   )
   lines.push(
     `${labels.nav('settings')} är ett eget område längst ned i ikonlisten (kugghjulet); dess sidomeny visar sektionerna i grupper. Sektionerna (grupp → sektion) och vad de innehåller:`,

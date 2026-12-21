@@ -15,6 +15,7 @@ import {
   type SettingsGroupKey,
 } from '@/lib/navigation/settings-sections'
 import { useCameFrom } from '@/components/dashboard/use-came-from'
+import { useKallorHref } from '@/contexts/CompanyContext'
 import { useByraSettingsScope } from './useSettingsNavItems'
 
 /**
@@ -77,6 +78,8 @@ export function SettingsTopBarProvider({ children }: { children: React.ReactNode
   const byraScope = useByraSettingsScope()
   // Opened from another page (Källor's tiles): that page is the way back, not the hub the section is filed under.
   const cameFrom = useCameFrom()
+  // Källor, the hub of every connection page, is the Att göra page where the decision inbox is on.
+  const kallorHref = useKallorHref()
   const t = useTranslations('settings_nav')
   const tNav = useTranslations('nav')
   const [help, setHelp] = useState<HTMLElement | null>(null)
@@ -108,7 +111,10 @@ export function SettingsTopBarProvider({ children }: { children: React.ReactNode
             {cameFrom ? (
               <PageHeaderParent label={cameFrom.label} href={cameFrom.href} />
             ) : hub ? (
-              <PageHeaderParent label={t(settingsMessageKey(hub) as never)} href={`/settings/${hub}${byraScope ? '?ctx=byra' : ''}`} />
+              <PageHeaderParent
+                label={t(settingsMessageKey(hub) as never)}
+                href={hub === 'ways-in' ? kallorHref : `/settings/${hub}${byraScope ? '?ctx=byra' : ''}`}
+              />
             ) : group ? (
               <span className="hidden shrink-0 items-center gap-1 sm:flex">
                 <span data-ph-unmask="" className="whitespace-nowrap text-[13px] text-muted-foreground">

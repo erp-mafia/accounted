@@ -222,7 +222,7 @@ export function evaluateSpendExpense(expense: SpendExpenseModel, ctx: SpendEvalu
     if (!wallet) {
       return reject(
         'wallet_account_unknown',
-        `Inget konto för kortkontot är valt. Välj det i Accounted under Inställningar, Kopplingar, ${ctx.providerName}, eller ange ett motkonto här.`,
+        `Inget konto för kortkontot är valt. Välj det i Accounted under Inställningar, Källor, ${ctx.providerName}, eller ange ett motkonto här.`,
       )
     }
     if (!ctx.isBookableAccount(wallet)) {

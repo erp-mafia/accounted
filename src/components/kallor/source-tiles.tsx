@@ -4,7 +4,7 @@ import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { useState } from 'react'
 import { useTranslations } from 'next-intl'
-import { BuildingLibraryIcon, BuildingStorefrontIcon, CpuChipIcon, CreditCardIcon } from '@/components/icons'
+import { BanknotesIcon, BuildingLibraryIcon, BuildingStorefrontIcon, CpuChipIcon, CreditCardIcon } from '@/components/icons'
 import { connectionRowState } from '@/components/bank-feed/connection-kind'
 import { BilloRow, IntakeAddressRow, KivraRow, WhatsAppRow } from '@/components/inkorg/AddMailboxDialog'
 import { useDoorName } from '@/components/inkorg/door-icon'
@@ -14,6 +14,7 @@ import { bankLogoUrl } from '@/lib/cash-accounts/bank-logos'
 import { POPULAR_BANKS } from '@/lib/cash-accounts/popular-banks'
 import { cameFromForPage, withCameFrom } from '@/lib/navigation/came-from'
 import { paymentFeedLabel } from '@/lib/webshop-orders/payment-feeds/provider-label'
+import { firstSentence } from '@/lib/settings/first-sentence'
 import type { KallorTile } from '@/lib/kallor/sources'
 import { AI_CLIENTS, type AiClient } from '@/lib/onboarding/ai-clients'
 import { useKallorSources, type ConnectedPlatform } from './KallorSources'
@@ -59,6 +60,8 @@ export function KallorTileFor({ tile, compact = false }: { tile: KallorTile; com
       return <PlatformTile kind="pos" compact={compact} />
     case 'spend':
       return <PlatformTile kind="spend" compact={compact} />
+    case 'bank_payments':
+      return <BankPaymentsTile compact={compact} />
     case 'skatteverket':
       return <SkatteverketTile compact={compact} />
     case 'ai_other':
@@ -160,6 +163,32 @@ function BankConnectTile({ more, compact }: { more: boolean; compact: boolean })
           </Button>
         ) : (
           <LinkAction href="/settings/banking" label={label} />
+        )
+      }
+    />
+  )
+}
+
+/**
+ * Betalningar via banken: its page where payments are open to the company;
+ * where a paid plan is all that is missing, that, and Abonnemang.
+ */
+function BankPaymentsTile({ compact }: { compact: boolean }) {
+  const t = useTranslations('kallor')
+  const tConn = useTranslations('settings_connections')
+  const { bankPayments } = useKallorSources()
+  const needsPlan = bankPayments === 'subscription'
+  return (
+    <SourceTile
+      logo={{ glyph: BanknotesIcon }}
+      name={tConn('bank_payments')}
+      line={needsPlan ? tConn('bank_payments_requires_subscription') : firstSentence(tConn('bank_payments_help')).first}
+      compact={compact}
+      actions={
+        needsPlan ? (
+          <LinkAction href="/settings/billing" label={tConn('bank_payments_add_card')} />
+        ) : (
+          <LinkAction href="/settings/bank-payments" label={t('open')} />
         )
       }
     />

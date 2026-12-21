@@ -24,12 +24,12 @@ describe('isActiveSender', () => {
 })
 
 describe('sendingNotActiveRefusal', () => {
-  it('off: never switched on, an admin switches it on under Inställningar › Kopplingar', () => {
+  it('off: never switched on, an admin switches it on under Inställningar › Källor', () => {
     for (const connection of [null, { send_state: 'off' as const, provider_meta: {} }, { send_state: 'ended' as const, provider_meta: {} }]) {
       const refusal = sendingNotActiveRefusal('kivra', connection)
       expect(refusal).toMatchObject({ code: 'DIGITAL_MAILBOX_SENDING_NOT_ACTIVE', details: { state: 'off' } })
       expect(refusal.messageSv).toBe(
-        'Utskick via Kivra är inte påslaget för företaget. En administratör slår på det under Inställningar › Kopplingar › Kivra › Utskick av fakturor och lönebesked. Skicka med e-post så länge.',
+        'Utskick via Kivra är inte påslaget för företaget. En administratör slår på det under Inställningar › Källor › Kivra › Utskick av fakturor och lönebesked. Skicka med e-post så länge.',
       )
       expect(refusal.messageEn).toMatch(/^Sending through Kivra is not switched on for the company\./)
       expect(refusal.remediation.description).toMatch(/^details\.state off:/)
@@ -51,7 +51,7 @@ describe('sendingNotActiveRefusal', () => {
     const refusal = sendingNotActiveRefusal('kivra', { send_state: 'off', provider_meta: request('rejected') })
     expect(refusal.details).toEqual({ state: 'rejected' })
     expect(refusal.messageSv).toMatch(/^Kivra nekade att Accounted skickar för företaget/)
-    expect(refusal.messageSv).toContain('Slå på utskicken igen under Inställningar › Kopplingar › Kivra')
+    expect(refusal.messageSv).toContain('Slå på utskicken igen under Inställningar › Källor › Kivra')
     expect(refusal.messageSv).toContain('kontakta oss')
     expect(refusal.messageEn).toMatch(/^Kivra declined to let Accounted send for the company/)
     expect(refusal.remediation.description).toMatch(/^details\.state rejected:/)

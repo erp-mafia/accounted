@@ -11,7 +11,7 @@ import { BankMark } from '@/components/banks/BankMark'
 import { useToast } from '@/components/ui/use-toast'
 import { SettingsLoadingSkeleton } from '@/components/settings/SettingsLoadingSkeleton'
 import {
-  SettingsBackLink,
+  KallorBackLink,
   SettingsGroup,
   SettingsRow,
   SettingsRowEnd,
@@ -182,7 +182,7 @@ export function BankPaymentsSettingsContent() {
 
   return (
     <div>
-      <SettingsBackLink href="/settings/connections" label={tNav('connections')} />
+      <KallorBackLink />
       <SettingsSectionHeader title={tNav('bank_payments')} intro={tIntro('bank_payments')} />
 
       {availabilityError ? (

@@ -11,7 +11,7 @@ import { useToast } from '@/components/ui/use-toast'
 import { DestructiveConfirmDialog, useDestructiveConfirm } from '@/components/ui/destructive-confirm-dialog'
 import AccountCombobox from '@/components/bookkeeping/AccountCombobox'
 import {
-  SettingsBackLink,
+  KallorBackLink,
   SettingsGroup,
   SettingsRow,
   SettingsRowEnd,
@@ -178,7 +178,7 @@ export function SpendSettingsContent() {
 
   return (
     <div>
-      <SettingsBackLink href="/settings/connections" label={tNav('connections')} />
+      <KallorBackLink />
       <SettingsSectionHeader title={tNav('spend')} intro={tIntro('spend')} />
 
       {connections === null ? (

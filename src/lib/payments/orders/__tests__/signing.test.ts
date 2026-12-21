@@ -1092,7 +1092,7 @@ describe('the monthly cap on bank payments', () => {
       ok: false,
       code: 'BANK_PAYMENTS_ALLOWANCE_EXCEEDED',
       details: { period: '2026-10', used: 9, included: 10, cap: 10, extra_offered: false, billed: false, unit_price_ore: 200, remaining: 1, requested: 2 },
-      messageSv: 'Ni har använt 9 av 10 betalningar som ingår i oktober. Välj högst 1 betalning, eller begär fler under Inställningar, Kopplingar, Betalningar via banken.',
+      messageSv: 'Ni har använt 9 av 10 betalningar som ingår i oktober. Välj högst 1 betalning, eller begär fler under Inställningar, Källor, Betalningar via banken.',
     })
     expect(db.supabase.rpc).not.toHaveBeenCalled()
     expect(provider.getBankCapabilities).not.toHaveBeenCalled()

@@ -1517,9 +1517,9 @@ const TRANSACTIONS: Record<string, StructuredErrorEntry> = {
   TRANSACTION_MOVE_OTHER_BANK_ACCOUNT: {
     httpStatus: 409,
     message_sv:
-      'Transaktionen hämtades från ett annat bankkonto och kan inte flyttas hit. Flytta den till kontot den hämtades från, eller byt bokföringskonto för hela bankkontot under Inställningar → Kopplingar.',
+      'Transaktionen hämtades från ett annat bankkonto och kan inte flyttas hit. Flytta den till kontot den hämtades från, eller byt bokföringskonto för hela bankkontot under Inställningar → Källor.',
     message_en:
-      'The transaction was fetched from another bank account and cannot be moved here. Move it to the account it was fetched from, or change the ledger account of the whole bank account under Settings → Connections.',
+      'The transaction was fetched from another bank account and cannot be moved here. Move it to the account it was fetched from, or change the ledger account of the whole bank account under Settings → Sources.',
   },
   // resolveSettlementAccount: the transaction's cash account is in another
   // currency than the transaction. The bank-booking guards look the account up
@@ -3583,10 +3583,10 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
   },
   INVOICE_SEND_PAYMENT_ACCOUNT_INVALID: {
     httpStatus: 400,
-    message_sv: 'Bankkontot som fakturan ska betalas till kan inte längre användas: det är avstängt, borttaget från kundfakturor eller saknar uppgifter för fakturans valuta. Välj ett annat konto på fakturan eller uppdatera kontot under Inställningar → Försäljning → Fakturor.',
-    message_en: 'The bank account this invoice is to be paid to can no longer be used: it is disabled, no longer shown on customer invoices, or lacks details for the invoice currency. Pick another account on the invoice or update the account under Inställningar → Försäljning → Fakturor (Settings → Sales → Invoices).',
+    message_sv: 'Bankkontot som fakturan ska betalas till kan inte längre användas: det är avstängt, borttaget från kundfakturor eller saknar uppgifter för fakturans valuta. Välj ett annat konto på fakturan eller uppdatera kontot under Inställningar → Försäljning och inköp → Fakturor.',
+    message_en: 'The bank account this invoice is to be paid to can no longer be used: it is disabled, no longer shown on customer invoices, or lacks details for the invoice currency. Pick another account on the invoice or update the account under Inställningar → Försäljning och inköp → Fakturor (Settings → Sales and purchases → Invoices).',
     remediation: {
-      description: 'Välj ett annat bankkonto på fakturan, eller återaktivera kontot och fyll i dess betaluppgifter under Inställningar → Försäljning → Fakturor.',
+      description: 'Välj ett annat bankkonto på fakturan, eller återaktivera kontot och fyll i dess betaluppgifter under Inställningar → Försäljning och inköp → Fakturor.',
     },
   },
   INVOICE_PAYEE_SNAPSHOT_FAILED: {
@@ -3616,9 +3616,9 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
   CASH_ACCOUNT_DISABLED_PAYEE: {
     httpStatus: 409,
     message_sv:
-      'Bankkontot är avstängt och markerat att visas på fakturor. En ägare eller administratör behöver aktivera det under Inställningar → Bokföring (då visas det på fakturor igen) eller dölja det på fakturor under Inställningar → Försäljning → Fakturor innan transaktioner kan läggas på det.',
+      'Bankkontot är avstängt och markerat att visas på fakturor. En ägare eller administratör behöver aktivera det under Inställningar → Bokföring (då visas det på fakturor igen) eller dölja det på fakturor under Inställningar → Försäljning och inköp → Fakturor innan transaktioner kan läggas på det.',
     message_en:
-      'This bank account is turned off and marked to be printed on invoices. An owner or admin needs to turn it on under Inställningar → Bokföring (Settings → Bookkeeping; it is then printed on invoices again) or hide it on invoices under Inställningar → Försäljning → Fakturor (Settings → Sales → Invoices) before transactions can be put on it.',
+      'This bank account is turned off and marked to be printed on invoices. An owner or admin needs to turn it on under Inställningar → Bokföring (Settings → Bookkeeping; it is then printed on invoices again) or hide it on invoices under Inställningar → Försäljning och inköp → Fakturor (Settings → Sales and purchases → Invoices) before transactions can be put on it.',
     remediation: {
       description:
         'Retrying does not help until an owner or admin turns the account on (it is then printed on invoices again) or hides it on invoices: gnubok_update_cash_account stages either (enabled or invoice_payee). Or send the row with the ledger_account of another bank account (gnubok_list_cash_accounts).',
@@ -3697,8 +3697,8 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
   // one. Nothing is removed when any of them is answered.
   CASH_ACCOUNT_REMOVE_BANK_CONNECTED: {
     httpStatus: 409,
-    message_sv: 'Kontot hämtas fortfarande via en bankkoppling och kan inte tas bort. Koppla från banken först under Inställningar > Kopplingar > Bank, tre punkter vid banken, Koppla från (kontona och deras transaktioner finns kvar), ta bort kontot och koppla sedan banken igen med bara rätt konton.',
-    message_en: 'The account is still fetched through a bank connection and cannot be removed. Disconnect the bank first under Settings > Connections > Bank, three dots at the bank, Disconnect (the accounts and their transactions stay), remove the account, then connect the bank again with only the right accounts.',
+    message_sv: 'Kontot hämtas fortfarande via en bankkoppling och kan inte tas bort. Koppla från banken först under Inställningar > Källor > Bank, tre punkter vid banken, Koppla från (kontona och deras transaktioner finns kvar), ta bort kontot och koppla sedan banken igen med bara rätt konton.',
+    message_en: 'The account is still fetched through a bank connection and cannot be removed. Disconnect the bank first under Settings > Sources > Bank, three dots at the bank, Disconnect (the accounts and their transactions stay), remove the account, then connect the bank again with only the right accounts.',
   },
   CASH_ACCOUNT_REMOVE_PRIMARY: {
     httpStatus: 409,
@@ -3752,10 +3752,10 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
     // Currency-neutral by necessity (the registry has no details). Surfaces
     // that know the invoice currency say exactly what is missing through
     // describeMissingInvoicePaymentAccount() (lib/cash-accounts/invoice-payment-accounts.ts).
-    message_sv: 'Fakturan saknar betalningsuppgifter för sin valuta: bankgiro, plusgiro, Swish eller bankkonto för SEK, IBAN för andra valutor. Lägg till dem under Inställningar → Försäljning → Fakturor innan du skapar PDF-filen eller skickar fakturan.',
-    message_en: 'The invoice has no payment details for its currency: bankgiro, plusgiro, Swish or a bank account for SEK, an IBAN for other currencies. Add them under Inställningar → Försäljning → Fakturor (Settings → Sales → Invoices) before generating the PDF or sending the invoice.',
+    message_sv: 'Fakturan saknar betalningsuppgifter för sin valuta: bankgiro, plusgiro, Swish eller bankkonto för SEK, IBAN för andra valutor. Lägg till dem under Inställningar → Försäljning och inköp → Fakturor innan du skapar PDF-filen eller skickar fakturan.',
+    message_en: 'The invoice has no payment details for its currency: bankgiro, plusgiro, Swish or a bank account for SEK, an IBAN for other currencies. Add them under Inställningar → Försäljning och inköp → Fakturor (Settings → Sales and purchases → Invoices) before generating the PDF or sending the invoice.',
     remediation: {
-      description: 'Lägg till betalningsuppgifter för fakturans valuta under Inställningar → Försäljning → Fakturor: bankgiro, plusgiro, Swish eller bankkonto för SEK, IBAN för andra valutor.',
+      description: 'Lägg till betalningsuppgifter för fakturans valuta under Inställningar → Försäljning och inköp → Fakturor: bankgiro, plusgiro, Swish eller bankkonto för SEK, IBAN för andra valutor.',
     },
   },
   INVOICE_SEND_VAT_NUMBER_MISSING: {
@@ -4643,7 +4643,7 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
     message_en: 'Sending through this digital mailbox is not active for the company.',
     remediation: {
       description:
-        'Sending through this mailbox is not active for the company; details.state says where it stands. off: a company admin switches on "Utskick av fakturor och lönebesked" under Settings, Connections (/settings/connections). pending: the provider has not yet approved Accounted\'s access request; wait, sending starts by itself once it does. rejected: the provider declined; an admin switches sending on again to ask once more, or contacts Accounted. An agent or API key cannot change it. Until then send by email: channel email, the default.',
+        'Sending through this mailbox is not active for the company; details.state says where it stands. off: a company admin switches on "Utskick av fakturor och lönebesked" under Settings, Sources (/settings/connections). pending: the provider has not yet approved Accounted\'s access request; wait, sending starts by itself once it does. rejected: the provider declined; an admin switches sending on again to ask once more, or contacts Accounted. An agent or API key cannot change it. Until then send by email: channel email, the default.',
     },
     thrown_message_sv: true,
   },
@@ -4827,8 +4827,8 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
   // default, requested from settings, enabled with a sending cap.
   PEPPOL_ACCESS_REQUIRED: {
     httpStatus: 403,
-    message_sv: 'Peppol är inte aktiverat för det här bolaget. Begär åtkomst under Inställningar > Kopplingar > E-faktura via Peppol, så aktiverar vi det.',
-    message_en: 'Peppol is not enabled for this company. Request access under Settings > Connections > E-invoicing via Peppol and we will enable it.',
+    message_sv: 'Peppol är inte aktiverat för det här bolaget. Begär åtkomst under Inställningar > Källor > E-faktura via Peppol, så aktiverar vi det.',
+    message_en: 'Peppol is not enabled for this company. Request access under Settings > Sources > E-invoicing via Peppol and we will enable it.',
   },
   PEPPOL_SEND_LIMIT_REACHED: {
     httpStatus: 409,
@@ -4880,8 +4880,8 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
   // behind PEPPOL_SEND_PRECONDITION_FAILED's prefix.
   CONNECTOR_PEPPOL_SENDER_NOT_REGISTERED: {
     httpStatus: 422,
-    message_sv: 'Bolagets Peppol-id är inte registrerat hos operatören. Slå på mottagning under Inställningar > Kopplingar > E-faktura via Peppol, eller kontakta support.',
-    message_en: 'The company\'s Peppol id is not registered with the access point. Switch on receiving under Settings > Connections > E-invoicing via Peppol, or contact support.',
+    message_sv: 'Bolagets Peppol-id är inte registrerat hos operatören. Slå på mottagning under Inställningar > Källor > E-faktura via Peppol, eller kontakta support.',
+    message_en: 'The company\'s Peppol id is not registered with the access point. Switch on receiving under Settings > Sources > E-invoicing via Peppol, or contact support.',
   },
   CONNECTOR_SCOPE_MISSING: {
     httpStatus: 403,
@@ -6790,9 +6790,9 @@ const BANK_FILE: Record<string, StructuredErrorEntry> = {
   BANK_FILE_ACCOUNT_MISMATCH: {
     httpStatus: 409,
     message_sv:
-      'Filen gäller ett bankkonto som redan finns på ett annat bokföringskonto. Importera den dit, eller byt konto under Inställningar > Kopplingar > Bank > Välj konton. Inget importerades.',
+      'Filen gäller ett bankkonto som redan finns på ett annat bokföringskonto. Importera den dit, eller byt konto under Inställningar > Källor > Bank > Välj konton. Inget importerades.',
     message_en:
-      'This file is for a bank account already set up on another ledger account. Import it there, or change the account under Settings > Connections > Bank > Choose accounts. Nothing was imported.',
+      'This file is for a bank account already set up on another ledger account. Import it there, or change the account under Settings > Sources > Bank > Choose accounts. Nothing was imported.',
   },
   // ── Wave 3: bank transaction actions and import undo (lib/transactions/manage.ts,
   // lib/import/bank-file/undo-operation.ts, lib/import/sie-job-action-service.ts) ──
@@ -6948,8 +6948,8 @@ const BANK_SELECTION: Record<string, StructuredErrorEntry> = {
   },
   CASH_ACCOUNT_RETIREMENT_STILL_LIVE: {
     httpStatus: 409,
-    message_sv: 'Ett av bankkontona hämtas fortfarande via en annan bankkoppling och kan inte slås ihop automatiskt. Koppla från den andra kopplingen under Inställningar > Kopplingar > Bank och spara sedan igen. Inget sparades.',
-    message_en: 'One of the bank accounts is still fetched through another bank connection and cannot be merged automatically. Disconnect the other connection under Settings > Connections > Bank, then save again. Nothing was saved.',
+    message_sv: 'Ett av bankkontona hämtas fortfarande via en annan bankkoppling och kan inte slås ihop automatiskt. Koppla från den andra kopplingen under Inställningar > Källor > Bank och spara sedan igen. Inget sparades.',
+    message_en: 'One of the bank accounts is still fetched through another bank connection and cannot be merged automatically. Disconnect the other connection under Settings > Sources > Bank, then save again. Nothing was saved.',
   },
   BANK_SELECTION_CHART_ACCOUNT_MISSING: {
     httpStatus: 400,
@@ -6961,8 +6961,8 @@ const BANK_SELECTION: Record<string, StructuredErrorEntry> = {
   // ended or failed. Nothing to save until it is chosen or renewed.
   BANK_LEDGER_CHANGE_NOT_ACTIVE: {
     httpStatus: 409,
-    message_sv: 'Bankkopplingen är inte aktiv, så bokföringskontot kan inte bytas nu. Välj konton eller förnya kopplingen under Inställningar > Kopplingar och byt sedan. Inget sparades.',
-    message_en: 'The bank connection is not active, so the ledger account cannot be changed now. Choose the accounts or renew the connection under Settings > Connections, then change it. Nothing was saved.',
+    message_sv: 'Bankkopplingen är inte aktiv, så bokföringskontot kan inte bytas nu. Välj konton eller förnya kopplingen under Inställningar > Källor och byt sedan. Inget sparades.',
+    message_en: 'The bank connection is not active, so the ledger account cannot be changed now. Choose the accounts or renew the connection under Settings > Sources, then change it. Nothing was saved.',
   },
   // The change would carry the bank account's invoice payee details to the
   // row on its new ledger account (crm#1445), and those are owner/admin only
@@ -6996,8 +6996,8 @@ const BANK_SYNC: Record<string, StructuredErrorEntry> = {
   },
   BANK_SYNC_NO_ACCOUNTS: {
     httpStatus: 409,
-    message_sv: 'Inga konton är valda för synkning. Aktivera minst ett konto under Inställningar → Kopplingar → Bank.',
-    message_en: 'No accounts are selected for syncing. The user must enable at least one under Settings → Connections → Bank.',
+    message_sv: 'Inga konton är valda för synkning. Aktivera minst ett konto under Inställningar → Källor → Bank.',
+    message_en: 'No accounts are selected for syncing. The user must enable at least one under Settings → Sources → Bank.',
   },
   BANK_SYNC_COOLDOWN: {
     httpStatus: 429,
@@ -12807,12 +12807,12 @@ const SKATTEVERKET: Record<string, StructuredErrorEntry> = {
   SKATTEVERKET_NOT_CONNECTED: {
     httpStatus: 401,
     message_sv:
-      'Anslutningen till Skatteverket saknas eller har gått ut. Om företaget varit anslutet tidigare är detta normalt: Skatteverkets personliga inloggning räcker i ungefär tio timmar. Be användaren ansluta (igen) med BankID under Inställningar → Kopplingar → Skatteverket.',
+      'Anslutningen till Skatteverket saknas eller har gått ut. Om företaget varit anslutet tidigare är detta normalt: Skatteverkets personliga inloggning räcker i ungefär tio timmar. Be användaren ansluta (igen) med BankID under Inställningar → Källor → Skatteverket.',
     message_en:
-      'The Skatteverket connection is missing or has expired. If the company was connected before this is expected: Skatteverket personal sessions last about ten hours. Tell the user to connect (or reconnect) with BankID under Settings → Connections → Skatteverket in Accounted. Only a person can do this; do not retry until they confirm they have reconnected.',
+      'The Skatteverket connection is missing or has expired. If the company was connected before this is expected: Skatteverket personal sessions last about ten hours. Tell the user to connect (or reconnect) with BankID under Settings → Sources → Skatteverket in Accounted. Only a person can do this; do not retry until they confirm they have reconnected.',
     remediation: {
       description:
-        'A person must connect (or reconnect) to Skatteverket with BankID: call gnubok_connect_skatteverket for the connect_url and give it to the user, or they open Settings → Connections → Skatteverket. Personal Skatteverket sessions expire after about ten hours by SKV design, so an expired session is normal, not a fault. Do not retry until the user confirms they have reconnected.',
+        'A person must connect (or reconnect) to Skatteverket with BankID: call gnubok_connect_skatteverket for the connect_url and give it to the user, or they open Settings → Sources → Skatteverket. Personal Skatteverket sessions expire after about ten hours by SKV design, so an expired session is normal, not a fault. Do not retry until the user confirms they have reconnected.',
       tool: 'gnubok_connect_skatteverket',
     },
   },
@@ -12843,9 +12843,9 @@ const SKATTEVERKET: Record<string, StructuredErrorEntry> = {
   SKATTEKONTO_NOT_IN_BOOKS: {
     httpStatus: 409,
     message_sv:
-      'Skattekontot förs inte i bokföringen för det här företaget, så händelser på det bokförs inte härifrån. Bokför betalningarna till och från Skatteverket från banken. Vill du föra skattekontot i bokföringen ändrar du det under Inställningar → Kopplingar → Skatteverket.',
+      'Skattekontot förs inte i bokföringen för det här företaget, så händelser på det bokförs inte härifrån. Bokför betalningarna till och från Skatteverket från banken. Vill du föra skattekontot i bokföringen ändrar du det under Inställningar → Källor → Skatteverket.',
     message_en:
-      'This company keeps its skattekonto outside the books, so events on it are not booked from here. Book the payments to and from Skatteverket from the bank. To run the skattekonto in the books, change it under Settings → Connections → Skatteverket.',
+      'This company keeps its skattekonto outside the books, so events on it are not booked from here. Book the payments to and from Skatteverket from the bank. To run the skattekonto in the books, change it under Settings → Sources → Skatteverket.',
     retryable: false,
   },
   // A company whose legal form may not keep the skattekonto outside the books
@@ -12993,9 +12993,9 @@ const SKATTEVERKET: Record<string, StructuredErrorEntry> = {
   ORG_NUMBER_CONTESTED: {
     httpStatus: 409,
     message_sv:
-      'Organisationsnumret används av fler än ett företag. Anslut det här företaget till Skatteverket med BankID under Inställningar → Kopplingar → Skatteverket och försök sedan igen. Den som ansluter måste få företräda företaget hos Skatteverket.',
+      'Organisationsnumret används av fler än ett företag. Anslut det här företaget till Skatteverket med BankID under Inställningar → Källor → Skatteverket och försök sedan igen. Den som ansluter måste få företräda företaget hos Skatteverket.',
     message_en:
-      'The organisation number is used by more than one company. Connect this company to Skatteverket with BankID under Settings → Connections → Skatteverket, then try again. The person connecting must be allowed to represent the company at Skatteverket.',
+      'The organisation number is used by more than one company. Connect this company to Skatteverket with BankID under Settings → Sources → Skatteverket, then try again. The person connecting must be allowed to represent the company at Skatteverket.',
   },
   // Two or more claimants are proven: the connection follows neither.
   ORG_NUMBER_PROVEN_TWICE: {
@@ -14345,9 +14345,9 @@ const WEBSHOP_ORDERS: Record<string, StructuredErrorEntry> = {
   WEBSHOP_ORDER_COUNTRY_UNKNOWN: {
     httpStatus: 422,
     message_sv:
-      'Ordern saknar leveransland, och butiken har valt konton för försäljning utanför Sverige, så massbokföringen kan inte avgöra vilka konton som gäller. Bokför ordern enskilt och granska raderna. En WooCommerce-order som hämtades innan leveranslandet lästes in får det när du hämtar äldre ordrar igen under Inställningar > Kopplingar > WooCommerce. Saknar alla Shopify-ordrar land delar butiken inte adresser med appen: kontrollera Shopify-panelen under Inställningar > Kopplingar > Shopify. En order som kom in via API saknar beskattningsland: systemet som skickar ordrarna behöver ange landet (taxed_country) och skicka ordern igen.',
+      'Ordern saknar leveransland, och butiken har valt konton för försäljning utanför Sverige, så massbokföringen kan inte avgöra vilka konton som gäller. Bokför ordern enskilt och granska raderna. En WooCommerce-order som hämtades innan leveranslandet lästes in får det när du hämtar äldre ordrar igen under Inställningar > Källor > WooCommerce. Saknar alla Shopify-ordrar land delar butiken inte adresser med appen: kontrollera Shopify-panelen under Inställningar > Källor > Shopify. En order som kom in via API saknar beskattningsland: systemet som skickar ordrarna behöver ange landet (taxed_country) och skicka ordern igen.',
     message_en:
-      'The order has no destination country and the store has chosen accounts for sales outside Sweden, so bulk booking cannot tell which accounts apply. Book the order individually and review the lines. A WooCommerce order fetched before the destination country was read gets it when you fetch older orders again under Settings > Connections > WooCommerce. If every Shopify order lacks a country, the store does not share addresses with the app: check the Shopify panel under Settings > Connections > Shopify. An order that came in over the API has no taxed country: the system that sends the orders needs to state the country (taxed_country) and send the order again.',
+      'The order has no destination country and the store has chosen accounts for sales outside Sweden, so bulk booking cannot tell which accounts apply. Book the order individually and review the lines. A WooCommerce order fetched before the destination country was read gets it when you fetch older orders again under Settings > Sources > WooCommerce. If every Shopify order lacks a country, the store does not share addresses with the app: check the Shopify panel under Settings > Sources > Shopify. An order that came in over the API has no taxed country: the system that sends the orders needs to state the country (taxed_country) and send the order again.',
   },
   WEBSHOP_ORDER_REFUND_ACCOUNTS_DIFFER: {
     httpStatus: 422,
@@ -14359,9 +14359,9 @@ const WEBSHOP_ORDERS: Record<string, StructuredErrorEntry> = {
   WEBSHOP_ORDER_COUNTRY_NOT_ROUTED: {
     httpStatus: 422,
     message_sv:
-      'Ordern skickas till ett land utanför Sverige som saknar kontoval för sin momssats, så massbokföringen skulle bokföra den som svensk försäljning. Välj konton för landet hos butiken under Inställningar > Kopplingar (för en butik som skickar sina ordrar via API: Import och flytt > Ordrar via API), eller bokför ordern enskilt.',
+      'Ordern skickas till ett land utanför Sverige som saknar kontoval för sin momssats, så massbokföringen skulle bokföra den som svensk försäljning. Välj konton för landet hos butiken under Inställningar > Källor (för en butik som skickar sina ordrar via API: Import och flytt > Ordrar via API), eller bokför ordern enskilt.',
     message_en:
-      'The order ships to a country outside Sweden that has no account choice for its VAT rate, so bulk booking would book it as a Swedish sale. Choose accounts for the country on the store under Settings > Connections (for a store that sends its orders over the API: Import and migration > Orders over the API), or book the order individually.',
+      'The order ships to a country outside Sweden that has no account choice for its VAT rate, so bulk booking would book it as a Swedish sale. Choose accounts for the country on the store under Settings > Sources (for a store that sends its orders over the API: Import and migration > Orders over the API), or book the order individually.',
   },
   WEBSHOP_COUNTRY_RULES_INVALID: {
     httpStatus: 400,
@@ -16263,7 +16263,7 @@ const PAYMENT_ORDERS: Record<string, StructuredErrorEntry> = {
     message_en: "Through Accounted, Nordea only accepts payments to bankgiro and plusgiro numbers from the company's PlusGiro account. Pay from the PlusGiro account instead.",
     remediation: {
       description:
-        'Nothing was created or sent. Send the request again with cash_account_id set to details.suggested_cash_account_id, the company\'s PlusGiro account. null: none is connected; a person connects it under Settings → Connections, or pays in Nordea\'s own app (for the skattekonto, details.payment has the OCR number, amount and day). Approved payments (details.payment_order_ids) are cancelled and prepared again from that account.',
+        'Nothing was created or sent. Send the request again with cash_account_id set to details.suggested_cash_account_id, the company\'s PlusGiro account. null: none is connected; a person connects it under Settings → Sources, or pays in Nordea\'s own app (for the skattekonto, details.payment has the OCR number, amount and day). Approved payments (details.payment_order_ids) are cancelled and prepared again from that account.',
     },
   },
   // lib/payments/bank-days.ts: the provider takes a day at most twelve months
@@ -16657,11 +16657,11 @@ const PAYMENT_ORDERS: Record<string, StructuredErrorEntry> = {
   // remaining, requested } for the screen.
   BANK_PAYMENTS_ALLOWANCE_EXCEEDED: {
     httpStatus: 409,
-    message_sv: 'Månadens bankbetalningar som ingår är använda. Välj färre betalningar, eller slå på fler under Inställningar, Kopplingar, Betalningar via banken.',
-    message_en: 'The bank payments included this month are used up. Choose fewer payments, or turn on more under Settings, Connections, Bank payments.',
+    message_sv: 'Månadens bankbetalningar som ingår är använda. Välj färre betalningar, eller slå på fler under Inställningar, Källor, Betalningar via banken.',
+    message_en: 'The bank payments included this month are used up. Choose fewer payments, or turn on more under Settings, Sources, Bank payments.',
     remediation: {
       description:
-        'Sign at most details.remaining payments this month (details.used of details.included are used in details.period). When details.extra_offered is true and details.billed false, more cost details.unit_price_ore öre each once the charge is open: a person opens it under Settings, Connections, Bank payments (Fler betalningar), at the price stated there; an agent cannot open it. Otherwise a person asks for more there and Accounted answers. Payment files are not capped.',
+        'Sign at most details.remaining payments this month (details.used of details.included are used in details.period). When details.extra_offered is true and details.billed false, more cost details.unit_price_ore öre each once the charge is open: a person opens it under Settings, Sources, Bank payments (Fler betalningar), at the price stated there; an agent cannot open it. Otherwise a person asks for more there and Accounted answers. Payment files are not capped.',
     },
     thrown_message_sv: true,
   },
@@ -16748,8 +16748,8 @@ const PAYMENT_ORDERS: Record<string, StructuredErrorEntry> = {
   // Bank payment packs on the subscription (lib/stripe/payment-packs.ts, issue #132).
   PAYMENT_PACKS_NOT_OFFERED: {
     httpStatus: 409,
-    message_sv: 'Fler betalningar går inte att köpa här. Begär fler under Inställningar, Kopplingar, Betalningar via banken.',
-    message_en: 'More payments cannot be bought here. Ask for more under Settings, Connections, Bank payments.',
+    message_sv: 'Fler betalningar går inte att köpa här. Begär fler under Inställningar, Källor, Betalningar via banken.',
+    message_en: 'More payments cannot be bought here. Ask for more under Settings, Sources, Bank payments.',
   },
   PAYMENT_PACKS_SUBSCRIPTION_NOT_ACTIVE: {
     httpStatus: 409,
@@ -16763,8 +16763,8 @@ const PAYMENT_ORDERS: Record<string, StructuredErrorEntry> = {
   },
   PAYMENT_PACKS_PLAN_INTERVAL: {
     httpStatus: 409,
-    message_sv: 'Abonnemanget debiteras med ett annat intervall än paketen, så fler betalningar går inte att köpa på det än. Begär fler under Inställningar, Kopplingar, Betalningar via banken.',
-    message_en: 'The subscription is billed on another interval than the packs, so more payments cannot be bought on it yet. Ask for more under Settings, Connections, Bank payments.',
+    message_sv: 'Abonnemanget debiteras med ett annat intervall än paketen, så fler betalningar går inte att köpa på det än. Begär fler under Inställningar, Källor, Betalningar via banken.',
+    message_en: 'The subscription is billed on another interval than the packs, so more payments cannot be bought on it yet. Ask for more under Settings, Sources, Bank payments.',
   },
   PAYMENT_PACKS_PAYMENT_FAILED: {
     httpStatus: 402,
@@ -16802,8 +16802,8 @@ const OPEN_BANKING: Record<string, StructuredErrorEntry> = {
   },
   BANK_CONNECTION_IN_PROGRESS: {
     httpStatus: 409,
-    message_sv: 'Företaget har redan en bankkoppling eller ett påbörjat försök. Ta bort den under Inställningar, Kopplingar för att koppla en annan bank, eller vänta en kvart och försök igen.',
-    message_en: 'The company already has a bank connection or an attempt in progress. Remove it under Settings, Connections to connect another bank, or wait a quarter of an hour and try again.',
+    message_sv: 'Företaget har redan en bankkoppling eller ett påbörjat försök. Ta bort den under Inställningar, Källor för att koppla en annan bank, eller vänta en kvart och försök igen.',
+    message_en: 'The company already has a bank connection or an attempt in progress. Remove it under Settings, Sources to connect another bank, or wait a quarter of an hour and try again.',
   },
   BANK_CONSENT_PERSONAL_NUMBER_REQUIRED: {
     httpStatus: 400,

@@ -87,8 +87,8 @@ describe('what a refused payment says', () => {
   })
 
   it('says to connect it, or to pay in the bank app, when there is none to name', () => {
-    expect(plusgiroAccountRequiredSv(null)).toMatch(/Koppla plusgirokontot under Inställningar → Kopplingar, eller betala i Nordeas egen app\.$/)
-    expect(plusgiroAccountRequiredEn(null)).toMatch(/Connect the PlusGiro account under Settings → Connections, or pay in Nordea's own app\.$/)
+    expect(plusgiroAccountRequiredSv(null)).toMatch(/Koppla plusgirokontot under Inställningar → Källor, eller betala i Nordeas egen app\.$/)
+    expect(plusgiroAccountRequiredEn(null)).toMatch(/Connect the PlusGiro account under Settings → Sources, or pay in Nordea's own app\.$/)
   })
 
   it('says to cancel a payment already approved before it is made again, with an account to name and without', () => {

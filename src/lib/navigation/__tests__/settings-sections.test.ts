@@ -1,8 +1,10 @@
 import { describe, it, expect } from 'vitest'
 import {
+  BYRA_SETTINGS_GROUP_ORDER,
   SETTINGS_GROUP_ORDER,
   SETTINGS_SECTION_PARENT,
   SETTINGS_SECTIONS_IN_AGENTS,
+  settingsGroupOrder,
   settingsMessageKey,
   visibleSettingsSections,
 } from '../settings-sections'
@@ -23,16 +25,24 @@ describe('visibleSettingsSections', () => {
       'fiscal-years',
       'tax',
       'salary',
-      'attest',
       'templates',
       'invoicing',
       'sending',
       'collections',
-      'connections',
+      'attest',
       'ways-in',
       'data-sharing',
     ])
     expect(ids({ ...scope, hasMcpExtension: true })).toContain('api')
+  })
+
+  it('has no Kopplingar row: Källor holds every connection, and the old address is one of its pages', () => {
+    const scope = { hasCompany: true, byraScope: false, byraRole: null, hasMcpExtension: true }
+    expect(ids(scope)).not.toContain('connections')
+    expect(SETTINGS_SECTION_PARENT.connections).toBe('ways-in')
+    for (const page of ['banking', 'bank-payments', 'skatteverket', 'peppol', 'whatsapp', 'pos', 'spend', 'payment-feeds']) {
+      expect(SETTINGS_SECTION_PARENT[page], page).toBe('ways-in')
+    }
   })
 
   it('in byrå scope: personal sections only, the brand section for owners and admins', () => {
@@ -41,18 +51,17 @@ describe('visibleSettingsSections', () => {
     expect(ids({ ...member, byraRole: 'owner' })).toEqual(['account', 'security', 'team', 'brand', 'api'])
   })
 
-  it('in byrå scope: API och MCP shows (a connection is the person\'s, not the open company\'s), still filed under tools', () => {
+  it('files API och MCP under Du: a connection is the person\'s, not the open company\'s', () => {
     const member = { hasCompany: true, byraScope: true, byraRole: 'member' as const, hasMcpExtension: true }
     expect(visibleSettingsSections(member).find((s) => s.id === 'api')).toEqual({
       id: 'api',
       href: '/settings/api',
-      group: 'tools',
+      group: 'account',
     })
     // Same gates as inside a company: the MCP extension, and a company to connect.
     expect(ids({ ...member, hasMcpExtension: false })).not.toContain('api')
     expect(ids({ ...member, hasCompany: false })).not.toContain('api')
-    // Every other tools section stays company-scoped.
-    expect(ids(member)).not.toContain('connections')
+    // Every Källor och data section stays company-scoped.
     expect(ids(member)).not.toContain('ways-in')
     expect(ids(member)).not.toContain('data-sharing')
   })
@@ -62,19 +71,24 @@ describe('visibleSettingsSections', () => {
     expect(settingsMessageKey('bookkeeping')).toBe('bookkeeping')
   })
 
-  it('groups the sidebar as the V7 shell does: the company first, then Du, then Byrå', () => {
+  it('groups the sidebar in the order a company is set up, then Du; byrå scope puts the byrå first', () => {
     expect(SETTINGS_GROUP_ORDER).toEqual(['company', 'accounting', 'sales', 'tools', 'account', 'byra'])
+    expect(BYRA_SETTINGS_GROUP_ORDER).toEqual(['byra', 'account'])
+    expect(settingsGroupOrder(false)).toBe(SETTINGS_GROUP_ORDER)
+    expect(settingsGroupOrder(true)).toBe(BYRA_SETTINGS_GROUP_ORDER)
     const owner = { hasCompany: true, byraScope: true, byraRole: 'owner' as const, hasMcpExtension: true }
     const group = (id: string) => visibleSettingsSections(owner).find((s) => s.id === id)?.group
     expect(group('team')).toBe('byra')
     expect(group('brand')).toBe('byra')
     expect(group('account')).toBe('account')
+    // Every section shown in byrå scope belongs to a group that scope draws.
+    for (const s of visibleSettingsSections(owner)) expect(BYRA_SETTINGS_GROUP_ORDER, s.id).toContain(s.group)
     const company = { hasCompany: true, byraScope: false, byraRole: null, hasMcpExtension: true }
-    expect(visibleSettingsSections(company).find((s) => s.id === 'collections')).toEqual({
-      id: 'collections',
-      href: '/settings/collections',
-      group: 'sales',
-    })
+    const companyGroup = (id: string) => visibleSettingsSections(company).find((s) => s.id === id)?.group
+    expect(companyGroup('collections')).toBe('sales')
+    expect(companyGroup('attest')).toBe('sales')
+    expect(companyGroup('salary')).toBe('accounting')
+    expect(companyGroup('data-sharing')).toBe('tools')
   })
 
   it('keeps every hub child pointing at a section that exists', () => {

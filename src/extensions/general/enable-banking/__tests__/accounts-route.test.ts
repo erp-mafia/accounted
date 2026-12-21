@@ -1759,7 +1759,7 @@ describe('PATCH /accounts (enable-banking)', () => {
       const body = await res.json()
       expect(body.error).toBe('Bokföringskonto 1935 används redan av bankkontot Sparkonto (Swedbank ••1234), ett annat bankkonto '
         + 'som hämtas via en annan bankkoppling. Inget sparades. Välj ett annat bokföringskonto, eller ge först det kontot ett annat '
-        + 'bokföringskonto: Inställningar > Kopplingar > Bank, tre punkter vid den banken, Välj konton.')
+        + 'bokföringskonto: Inställningar > Källor > Bank, tre punkter vid den banken, Välj konton.')
       expect(body.conflicting_accounts).toEqual(['1935'])
       expect(stub.selectionCalls).toBeUndefined()
     })

@@ -89,7 +89,6 @@ describe('ADD_COMPANY_HREF', () => {
     for (const file of [
       'components/dashboard/CompanySwitcher.tsx',
       'components/dashboard/UserMenu.tsx',
-      'components/settings/sections/CompanySettingsContent.tsx',
     ]) {
       const source = fs.readFileSync(path.join(SRC, file), 'utf8')
       expect(source, file).toMatch(/import \{[^}]*\bADD_COMPANY_HREF\b[^}]*\} from '@\/components\/settings\/company-deletion'/)
@@ -97,6 +96,11 @@ describe('ADD_COMPANY_HREF', () => {
       expect(source, file).toMatch(/href=\{addCompanyHref\}/)
       expect(source, file).not.toContain('/select-company?choose=1')
     }
+    // The settings search answers "Lägg till företag" with the same door (useSettingsNavItems).
+    const settingsSearch = fs.readFileSync(path.join(SRC, 'components/settings/useSettingsNavItems.ts'), 'utf8')
+    expect(settingsSearch).toMatch(/import \{[^}]*\bADD_COMPANY_HREF\b[^}]*\} from '@\/components\/settings\/company-deletion'/)
+    expect(settingsSearch).toMatch(/addCompanyHref = ADD_COMPANY_HREF \} = useCompany\(\)/)
+    expect(settingsSearch).toMatch(/searchLink\('add_company', addCompanyHref\)/)
     // ⌘K hands the context's href to actionEntries, which falls back to the constant.
     const palette = fs.readFileSync(path.join(SRC, 'components/common/CommandPalette.tsx'), 'utf8')
     expect(palette).toMatch(/href: addCompany\.href \?\? ADD_COMPANY_HREF/)

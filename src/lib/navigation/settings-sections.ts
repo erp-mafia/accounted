@@ -11,11 +11,23 @@ export type SettingsGroupKey = 'company' | 'accounting' | 'sales' | 'tools' | 'a
 export const WAYS_IN_HREF = '/settings/ways-in'
 
 /**
- * Group order of the Inställningar sidebar (the V7 shell, 2026-11-14): the
- * company first (Företaget, Bokföring, Försäljning, Kopplingar), then the
- * person (Du), then the byrå's own sections (Byrå, byrå scope only).
+ * Group order of the Inställningar sidebar inside a company: the round a new
+ * company walks once (the company, its books and tax, what it sells and buys,
+ * where its data comes from), then the person (Du). The groups say something
+ * the rows do not, so no row repeats its group's name.
  */
 export const SETTINGS_GROUP_ORDER: SettingsGroupKey[] = ['company', 'accounting', 'sales', 'tools', 'account', 'byra']
+
+/**
+ * Group order in byrå scope (?ctx=byra): the byrå's own settings first, then
+ * the person's. Nothing company-scoped shows there.
+ */
+export const BYRA_SETTINGS_GROUP_ORDER: SettingsGroupKey[] = ['byra', 'account']
+
+/** The group order for a scope. */
+export function settingsGroupOrder(byraScope: boolean): SettingsGroupKey[] {
+  return byraScope ? BYRA_SETTINGS_GROUP_ORDER : SETTINGS_GROUP_ORDER
+}
 
 /**
  * Sections that the shell lists under another area as well: Koppla en agent,
@@ -27,21 +39,25 @@ export const SETTINGS_SECTIONS_IN_AGENTS: ReadonlySet<string> = new Set(['api'])
 
 /**
  * Sections that have a page but no rail entry: each is reached from a hub
- * section and highlights that hub in the rail. Kopplingar lists the bank,
- * WhatsApp, Skatteverket and Peppol connections and links to their pages,
- * which stay at their own URLs because OAuth callbacks and deep links (bank
- * consent renewal, ?select_accounts=, ?skv_connected=) land there. Gmail
- * has its rows on Vägar in, a section of its own.
+ * section and highlights that hub in the rail. Källor (Vägar in) is the one
+ * place every connection is found: its tiles link to the bank, WhatsApp,
+ * Skatteverket, Peppol and the other connection pages, which stay at their
+ * own URLs because OAuth callbacks and deep links (bank consent renewal,
+ * ?select_accounts=, ?skv_connected=) land there. Kopplingar, the hub
+ * before Källor, keeps its address for the bank links mailed and handed out
+ * with a query (?bank_connect=, ?bank_connect_switch=); without one it opens
+ * Källor.
  */
 export const SETTINGS_SECTION_PARENT: Record<string, string> = {
-  banking: 'connections',
-  whatsapp: 'connections',
-  skatteverket: 'connections',
-  peppol: 'connections',
-  'bank-payments': 'connections',
-  pos: 'connections',
-  spend: 'connections',
-  'payment-feeds': 'connections',
+  connections: 'ways-in',
+  banking: 'ways-in',
+  whatsapp: 'ways-in',
+  skatteverket: 'ways-in',
+  peppol: 'ways-in',
+  'bank-payments': 'ways-in',
+  pos: 'ways-in',
+  spend: 'ways-in',
+  'payment-feeds': 'ways-in',
 }
 
 export interface SettingsSection {
@@ -108,35 +124,41 @@ export function visibleSettingsSections(scope: SettingsSectionScope): SettingsSe
     // Varumärke (WL-17): byrå owner/admin edits the brand logo; members see
     // nothing (the section would be read-only noise for them).
     section('brand', '/settings/brand', 'byra', byraScope && (byraRole === 'owner' || byraRole === 'admin')),
+    // Företaget: who the company is, what it has switched on, who works in
+    // it and what it pays.
     section('company', '/settings/company', 'company', hasCompany),
     // Anpassa: the company's packages (Lön, Kundfakturor, ...) with their
     // status and switch (Profiles and Suggestions, winding down and Anpassa).
     section('anpassa', '/settings/anpassa', 'company', hasCompany),
     section('members', '/settings/members', 'company', hasCompany),
     section('billing', '/settings/billing', 'company', !byraScope),
+    // Bokföring och skatt: how the books are kept, the years, tax and VAT,
+    // payroll, and the templates entries are booked with.
     section('bookkeeping', '/settings/bookkeeping', 'accounting', hasCompany),
     section('fiscal-years', '/settings/fiscal-years', 'accounting', hasCompany),
     section('tax', '/settings/tax', 'accounting', hasCompany),
     section('salary', '/settings/salary', 'accounting', hasCompany),
-    // Attest of supplier invoices (who attests, from what amount, one or all).
-    section('attest', '/settings/attest', 'accounting', hasCompany),
     section('templates', '/settings/templates', 'accounting', hasCompany),
+    // Försäljning och inköp: the invoices the company sends and the ones it
+    // receives.
     section('invoicing', '/settings/invoicing', 'sales', hasCompany),
     section('sending', '/settings/sending', 'sales', hasCompany),
     // Påminnelser och inkasso: a sales setting with a row of its own (it was
     // reached only through Fakturor and Kopplingar before the V7 shell).
     section('collections', '/settings/collections', 'sales', hasCompany),
-    section('connections', '/settings/connections', 'tools', hasCompany),
-    // Vägar in: how documents reach the company, the mailboxes included.
+    // Attest of supplier invoices (who attests, from what amount, one or all).
+    section('attest', '/settings/attest', 'sales', hasCompany),
+    // Källor och data: Källor (Vägar in) holds every connection, the banks
+    // and Skatteverket included; Datadelning och AI says what the company
+    // lets us do with what comes in (lib/legal/data-choices.ts).
     section('ways-in', WAYS_IN_HREF, 'tools', hasCompany),
+    section('data-sharing', '/settings/data-sharing', 'tools', hasCompany),
     // API och MCP is personal: a connection belongs to the person who made it
     // and reaches the companies picked when it was made, whichever company is
-    // open. A byrå user connects their clients from the cockpit, without
-    // opening one of them first.
-    section('api', '/settings/api', 'tools', hasCompany && hasMcpExtension, true),
-    // Datadelning och AI: the company's AI switch and what it lets us do with
-    // its data (lib/legal/data-choices.ts). Company-scoped like Kopplingar.
-    section('data-sharing', '/settings/data-sharing', 'tools', hasCompany),
+    // open. Inside a company the rail leaves it to Agenter (Koppla en agent);
+    // a byrå user connects their clients from the cockpit, where it is a row
+    // of Du.
+    section('api', '/settings/api', 'account', hasCompany && hasMcpExtension, true),
   ]
 
   return (

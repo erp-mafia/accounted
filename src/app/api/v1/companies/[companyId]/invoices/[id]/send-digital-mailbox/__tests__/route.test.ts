@@ -223,7 +223,7 @@ describe('POST /api/v1/companies/:companyId/invoices/:id/send-digital-mailbox', 
       details: { state: 'off' },
       messageSv: 'Utskick via Kivra är inte påslaget.',
       messageEn: 'Sending through Kivra is not switched on.',
-      remediation: { action: 'switch_on', description: 'Switch sending on under Inställningar › Kopplingar › Kivra.' },
+      remediation: { action: 'switch_on', description: 'Switch sending on under Inställningar › Källor › Kivra.' },
     })
     const res = await send({ provider: 'kivra' })
     expect(res.status).toBe(409)

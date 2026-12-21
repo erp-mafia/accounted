@@ -7,10 +7,12 @@
  *
  * Each path is checked against the real menu: the assistant's menu trail for
  * the page (ui-map.ts, built from settings-sections.ts and the rail's
- * labels), in sv and en. A group and its row with the same name (Kopplingar,
- * Bokföring) are named once, as the other texts that send people there do.
- * A renamed or moved page fails here instead of reaching a user as a dead
- * direction.
+ * labels), in sv and en. A text names the page with its group
+ * (Inställningar → Bokföring och skatt → Bokföring) or by its row alone
+ * (Inställningar → Bokföring), as settings-menu-paths-in-code.test.ts allows
+ * for the texts written in code; a page under a hub keeps the hub
+ * (Inställningar → Källor → Skatteverket). A renamed or moved page fails
+ * here instead of reaching a user as a dead direction.
  */
 import { describe, it, expect } from 'vitest'
 import sv from '@/messages/sv.json'
@@ -23,7 +25,7 @@ const TEXTS: ReadonlyArray<readonly [string, string]> = [
   // The company's organisation number and säte: Företagsuppgifter.
   ['supplier_payment_files.debtor_missing_org_link', '/settings/company'],
   ['annualReportStudio.registered_office_fetched_description', '/settings/company'],
-  // Disconnecting and reconnecting Skatteverket: Kopplingar → Skatteverket.
+  // Disconnecting and reconnecting Skatteverket: Källor → Skatteverket.
   ['salary_agi.missing_scope_description', '/settings/skatteverket'],
   ['salary_agi.kvittens_scope_description', '/settings/skatteverket'],
   ['reconciliation.v2_verdict_no_skv_saldo', '/settings/skatteverket'],
@@ -51,8 +53,10 @@ describe.each([
   it.each(TEXTS)('%s', async (key, route) => {
     const trail = menuTrail(route, { ctx: gateContext(), labels: await loadUiLabels(locale) })
     expect(trail, route).not.toBeNull()
-    const path = trail!.filter((label, i) => label !== trail![i - 1]).join(' → ')
+    const named = (labels: string[]) => labels.filter((label, i) => label !== labels[i - 1]).join(' → ')
+    const withGroup = named(trail!)
+    const rowAlone = named([trail![0], ...trail!.slice(2)])
 
-    expect(text(messages, key)).toContain(path)
+    expect([withGroup, rowAlone].some((path) => text(messages, key).includes(path)), `${withGroup} or ${rowAlone}`).toBe(true)
   })
 })

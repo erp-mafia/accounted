@@ -2,7 +2,7 @@
 
 import { useTranslations } from 'next-intl'
 import { PeppolReceiveSettings } from '@/components/settings/PeppolReceiveSettings'
-import { SettingsBackLink, SettingsSectionHeader } from '@/components/settings/SettingsRows'
+import { KallorBackLink, SettingsSectionHeader } from '@/components/settings/SettingsRows'
 
 /** Kopplingar → E-faktura via Peppol (moved out of Fakturering on 2026-09-24). */
 export function PeppolSettingsContent() {
@@ -11,7 +11,7 @@ export function PeppolSettingsContent() {
 
   return (
     <div>
-      <SettingsBackLink href="/settings/connections" label={tNav('connections')} />
+      <KallorBackLink />
       <SettingsSectionHeader title={tNav('peppol')} intro={tIntro('peppol')} />
       <PeppolReceiveSettings />
     </div>

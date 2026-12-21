@@ -224,11 +224,11 @@ async function planBankFileLedger(
         messageSv:
           `Filen gäller bankkontot som finns på ${match.ledger_account}, inte ${ledger}. ` +
           `Importera den till ${match.ledger_account}, så känns rader som redan hämtats från banken igen. ` +
-          'Ska bankkontot bokföras på ett annat konto? Byt under Inställningar > Kopplingar > Bank > Välj konton. Inget importerades.',
+          'Ska bankkontot bokföras på ett annat konto? Byt under Inställningar > Källor > Bank > Välj konton. Inget importerades.',
         messageEn:
           `This file is for the bank account set up on ${match.ledger_account}, not ${ledger}. ` +
           `Import it to ${match.ledger_account} so rows already fetched from the bank are recognized. ` +
-          'To book the bank account on another ledger account, change it under Settings > Connections > Bank > Choose accounts. Nothing was imported.',
+          'To book the bank account on another ledger account, change it under Settings > Sources > Bank > Choose accounts. Nothing was imported.',
       }
     }
   }

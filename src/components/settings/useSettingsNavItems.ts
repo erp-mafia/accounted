@@ -4,10 +4,11 @@ import { useSearchParams } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import { useCompany } from '@/contexts/CompanyContext'
 import { ENABLED_EXTENSION_IDS } from '@/lib/extensions/_generated/enabled-extensions'
+import { ADD_COMPANY_HREF } from '@/components/settings/company-deletion'
 import {
-  SETTINGS_GROUP_ORDER,
   SETTINGS_SECTIONS_IN_AGENTS,
   settingsMessageKey,
+  settingsGroupOrder,
   settingsOpenForRole,
   visibleSettingsSections,
   type SettingsGroupKey,
@@ -67,7 +68,7 @@ export function useSettingsNavItems(): {
   /** Search-only entries that link out of settings (import, export). */
   searchLinks: SettingsNavItem[]
 } {
-  const { company, byraTeam, role } = useCompany()
+  const { company, byraTeam, role, isSandbox, addCompanyHref = ADD_COMPANY_HREF } = useCompany()
   const byraScope = useByraSettingsScope()
   const t = useTranslations('settings_nav')
 
@@ -107,9 +108,13 @@ export function useSettingsNavItems(): {
     label: t(id),
     keywords: t(`keywords_${id}`),
   })
+  // Another company is added from the company menu; people also look for it
+  // in settings, so the search answers it there (never in a demo company).
+  const addCompany: SettingsNavItem = { ...searchLink('add_company', addCompanyHref), group: 'company' }
   const searchLinks: SettingsNavItem[] = [
     ...sections.filter(elsewhere),
     ...(hasCompany && !byraScope ? [searchLink('import', '/import'), searchLink('export', '/export')] : []),
+    ...(!byraScope && !isSandbox ? [addCompany] : []),
   ].filter(open)
 
   const groupLabels: Record<SettingsGroupKey, string> = {
@@ -122,7 +127,7 @@ export function useSettingsNavItems(): {
   }
 
   const grouped = (list: SettingsNavItem[]): SettingsNavGroup[] =>
-    SETTINGS_GROUP_ORDER.map((key) => ({
+    settingsGroupOrder(byraScope).map((key) => ({
       key,
       label: groupLabels[key],
       items: list.filter((i) => i.group === key),

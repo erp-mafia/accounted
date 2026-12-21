@@ -229,8 +229,8 @@ describe('from the ordinary account at Nordea', () => {
       ok: false,
       code: 'PAYMENT_ORDERS_PLUSGIRO_ACCOUNT_REQUIRED',
       details: { suggested_cash_account_id: null },
-      messageSv: expect.stringMatching(/Koppla plusgirokontot under Inställningar → Kopplingar, eller betala i Nordeas egen app\.$/),
-      messageEn: expect.stringMatching(/Connect the PlusGiro account under Settings → Connections, or pay in Nordea's own app\.$/),
+      messageSv: expect.stringMatching(/Koppla plusgirokontot under Inställningar → Källor, eller betala i Nordeas egen app\.$/),
+      messageEn: expect.stringMatching(/Connect the PlusGiro account under Settings → Sources, or pay in Nordea's own app\.$/),
     })
     expectNothingCreated()
   })

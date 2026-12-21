@@ -107,10 +107,10 @@ describe('skipReasonText: why an invoice was left out of a bank payment', () => 
 
   it('says how to get one, or where to pay instead, when none is connected', () => {
     expect(skipReasonText(tOf('sv'), 'plusgiro_account_required', null)).toBe(
-      'kan bara betalas från företagets plusgirokonto hos Nordea: koppla det under Inställningar → Kopplingar, eller betala i Nordeas egen app',
+      'kan bara betalas från företagets plusgirokonto hos Nordea: koppla det under Inställningar → Källor, eller betala i Nordeas egen app',
     )
     expect(skipReasonText(tOf('en'), 'plusgiro_account_required', null)).toBe(
-      "can only be paid from the company's PlusGiro account at Nordea: connect it under Settings → Connections, or pay in Nordea's own app",
+      "can only be paid from the company's PlusGiro account at Nordea: connect it under Settings → Sources, or pay in Nordea's own app",
     )
   })
 

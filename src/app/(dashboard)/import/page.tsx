@@ -2354,11 +2354,11 @@ export default function ImportPage() {
               />
             )}
             {/* What arrives on its own (bank, Stripe, a webshop) is set up
-                under Kopplingar: one line where five rows used to be. */}
+                under Källor: one line where five rows used to be. */}
             <p className="pt-3 text-xs leading-5 text-muted-foreground">
               {t.rich('connections_pointer', {
                 link: (chunks) => (
-                  <Link href="/settings/connections" className="text-foreground underline underline-offset-[3px]">
+                  <Link href={WAYS_IN_HREF} className="text-foreground underline underline-offset-[3px]">
                     {chunks}
                   </Link>
                 ),

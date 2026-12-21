@@ -4,7 +4,7 @@
  * stands (details.state, sendingStateOf) and what that leaves to do:
  *
  *  - off: nobody switched sending on, or it was switched off. A company
- *    admin switches it on under Inställningar › Kopplingar.
+ *    admin switches it on under Inställningar › Källor.
  *  - pending: sending is switched on and waits for the provider to accept
  *    Accounted's access request (the company already sends through it via
  *    another service). Nothing to do but wait: the cron asks the provider and
@@ -33,7 +33,7 @@ export interface SendingNotActiveRefusal {
 const SWITCH_SV = 'Utskick av fakturor och lönebesked'
 
 /** Where the switch is, in the app's own words. */
-const switchPath = (name: string) => `Inställningar › Kopplingar › ${name} › ${SWITCH_SV}`
+const switchPath = (name: string) => `Inställningar › Källor › ${name} › ${SWITCH_SV}`
 
 function texts(state: SendingNotActiveState, provider: DigitalMailboxProviderId): Omit<SendingNotActiveRefusal, 'code' | 'details'> {
   const name = DIGITAL_MAILBOX_PROVIDER_NAMES[provider]
@@ -64,7 +64,7 @@ function texts(state: SendingNotActiveState, provider: DigitalMailboxProviderId)
           `Switch sending on again under ${switchPath(name)} to ask once more, or contact us and we will help. Send by email meanwhile.`,
         remediation: {
           description:
-            `details.state rejected: ${name} declined Accounted's access request. A company admin can switch "${SWITCH_SV}" on again under Settings, Connections (/settings/connections), which asks ${name} once more, or contact Accounted for help; an agent or API key cannot. ` +
+            `details.state rejected: ${name} declined Accounted's access request. A company admin can switch "${SWITCH_SV}" on again under Settings, Sources (/settings/connections), which asks ${name} once more, or contact Accounted for help; an agent or API key cannot. ` +
             'Until then send by email: channel email, the default.',
         },
       }
@@ -76,7 +76,7 @@ function texts(state: SendingNotActiveState, provider: DigitalMailboxProviderId)
           `Sending through ${name} is not switched on for the company. An admin switches it on under ${switchPath(name)}. Send by email meanwhile.`,
         remediation: {
           description:
-            `details.state off: sending through ${name} is not switched on. A company admin switches on "${SWITCH_SV}" for ${name} under Settings, Connections (/settings/connections); an agent or API key cannot. ` +
+            `details.state off: sending through ${name} is not switched on. A company admin switches on "${SWITCH_SV}" for ${name} under Settings, Sources (/settings/connections); an agent or API key cannot. ` +
             'Until then send by email: channel email, the default.',
         },
       }

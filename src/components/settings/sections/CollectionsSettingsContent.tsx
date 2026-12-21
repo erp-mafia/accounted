@@ -17,7 +17,7 @@ import {
 } from '@/components/collections/collections-client'
 import { SettingsLoadError } from '@/components/settings/SettingsLoadError'
 import { SettingsLoadingSkeleton } from '@/components/settings/SettingsLoadingSkeleton'
-import { SettingsBackLink, SettingsGroup, SettingsRow, SettingsRowNote, SettingsSectionHeader } from '@/components/settings/SettingsRows'
+import { SettingsGroup, SettingsRow, SettingsRowNote, SettingsSectionHeader } from '@/components/settings/SettingsRows'
 
 /**
  * Inställningar -> Påminnelser och inkasso (/settings/collections), reached
@@ -29,14 +29,12 @@ import { SettingsBackLink, SettingsGroup, SettingsRow, SettingsRowNote, Settings
  * whatever the start gates say.
  */
 export function CollectionsSettingsContent() {
-  const tNav = useTranslations('settings_nav')
   const { data, failed, loading, reload } = useCollectionsSettings()
 
   if (loading && !data) return <SettingsLoadingSkeleton />
   if (failed || !data) return <SettingsLoadError onRetry={reload} />
   return (
     <div>
-      <SettingsBackLink href="/settings/connections" label={tNav('connections')} />
       <CollectionsSettingsBody data={data} reload={reload} />
     </div>
   )

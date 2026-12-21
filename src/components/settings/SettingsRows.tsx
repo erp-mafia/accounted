@@ -12,6 +12,8 @@ import { Switch } from '@/components/ui/switch'
 import { ViewerLock } from '@/components/ui/viewer-lock'
 import { SettingsTopBarPortal, useSettingsTopBarSlots } from './SettingsTopBar'
 import { useCameFrom } from '@/components/dashboard/use-came-from'
+import { useKallorHref } from '@/contexts/CompanyContext'
+import { useTranslations } from 'next-intl'
 import {
   Select,
   SelectContent,
@@ -109,6 +111,17 @@ export function SettingsBackLink({ href, label }: { href: string; label: string 
       {cameFrom?.label ?? label}
     </Link>
   )
+}
+
+/**
+ * The way back from a connection's own page (Bank, Skatteverket, Peppol, ...)
+ * to Källor, where every connection is found: the Att göra page where the
+ * decision inbox is on, the settings page otherwise (useKallorHref).
+ */
+export function KallorBackLink() {
+  const href = useKallorHref()
+  const t = useTranslations('settings_nav')
+  return <SettingsBackLink href={href} label={t('ways_in')} />
 }
 
 interface SettingsGroupProps {

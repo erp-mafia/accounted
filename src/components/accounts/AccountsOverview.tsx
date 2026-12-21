@@ -49,7 +49,7 @@ const COLUMNS = 7
  * A bank row carries "Ta bort konto" (PH 222): the dialog asks removal's dry
  * run and, when the rows must stay, offers to archive the account instead.
  * One no bank connection holds also carries "Byt bokföringskonto"; a synced
- * one has it on its connection under Inställningar > Kopplingar.
+ * one has it on its connection under Inställningar > Källor.
  */
 export default function AccountsOverview({ autorun = false }: { autorun?: boolean }) {
   const t = useTranslations('accounts_v2')

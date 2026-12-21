@@ -1,5 +1,5 @@
 /**
- * The providers read behind Inställningar > Kopplingar, through the real
+ * The providers read behind Inställningar > Källor, through the real
  * service and the real Connect round trip, with Connect answering the way a
  * deployed service does. The route envelopes (401, the read for a member who
  * may only read) are covered with the service mocked in ../../__tests__.

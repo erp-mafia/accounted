@@ -83,14 +83,14 @@ export function allowanceExceededMessage(details: BankPaymentsAllowanceDetails):
   }
   if (details.extra_offered && !details.billed) {
     const head = `Ni har använt ${details.used} av ${details.included} betalningar som ingår i ${month}. Fler kostar ${formatOre(details.unit_price_ore)} st.`
-    const where = 'under Inställningar, Kopplingar, Betalningar via banken.'
+    const where = 'under Inställningar, Källor, Betalningar via banken.'
     return details.remaining <= 0 ? `${head} Slå på fler ${where}` : `${head} Välj högst ${details.remaining} ${noun}, eller slå på fler ${where}`
   }
   const head = details.billed
     ? `Ni har skickat ${details.used} betalningar i ${month}, och taket är ${details.cap} i månaden.`
     : `Ni har använt ${details.used} av ${details.included} betalningar som ingår i ${month}.`
-  if (details.remaining <= 0) return `${head} Begär fler under Inställningar, Kopplingar, Betalningar via banken.`
-  return `${head} Välj högst ${details.remaining} ${noun}, eller begär fler under Inställningar, Kopplingar, Betalningar via banken.`
+  if (details.remaining <= 0) return `${head} Begär fler under Inställningar, Källor, Betalningar via banken.`
+  return `${head} Välj högst ${details.remaining} ${noun}, eller begär fler under Inställningar, Källor, Betalningar via banken.`
 }
 
 /**
