@@ -115,7 +115,8 @@
  *                           empty value is "-" everywhere (lists, DefEmpty,
  *                           formatDate's unreadable date).
  *   full-divider            a divider drawn as a 1px border (border-t,
- *                           border-b, border-t-2, divide-y divide-border)
+ *                           border-b, border-y, border-t-2, divide-y
+ *                           divide-border)
  *                           beside the 0.5px hairlines every other list and
  *                           section divides with. A line that carries its own
  *                           colour (a red rule, a split button's seam) or is
@@ -214,7 +215,7 @@ export function seeThroughSticky(tokens) {
 // A side border drawn at the default 1px, and the divide colour that draws
 // divide-y at 1px. The hairline versions are border-*-hairline,
 // border-t-total and divide-y-hairline (app/globals.css).
-const FULL_DIVIDER_RE = /^(?:border-[tblr]|border-t-2|divide-y)$/
+const FULL_DIVIDER_RE = /^(?:border-[tblrxy]|border-t-2|divide-y)$/
 // A border colour other than the default ones (border-border, border-input)
 // makes the line a different line: a red rule, a seam, a heavy result rule.
 const OWN_LINE_RE = /^border-(?!border$|input$|hairline$|[tblrxy]-|[tblrxy]$|0$|2$|solid$)[a-z]/
@@ -734,6 +735,6 @@ export const UI_UNIFORMITY_HINTS = {
   'em-dash-in-text': 'use a colon, comma or semicolon instead of an em dash; a range keeps its en dash (1–28)',
   'long-date-without-locale': "take formatDateLong from useFormat() (lib/hooks/use-format), or pass the locale: formatDateLong(date, locale)",
   'cancel-not-ghost': 'a dismiss is variant="ghost"; the dialog\'s one primary carries the weight',
-  'full-divider': 'divide with the hairline: border-t-hairline / border-b-hairline, border-t-total on a Summa row, divide-y-hairline on a list',
+  'full-divider': 'divide with the hairline: border-t-hairline / border-b-hairline / border-y-hairline, border-t-total on a Summa row, divide-y-hairline on a list',
   'see-through-sticky': 'give it an opaque background and lay the tint over it: POPOVER_STICKY_FILL_CLASS (components/ui/popover-surface.ts) in a popover, bg-background bg-linear-to-b from-muted to-muted on the page',
 }

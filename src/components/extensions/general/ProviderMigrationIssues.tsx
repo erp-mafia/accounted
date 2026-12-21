@@ -95,7 +95,7 @@ function ReasonBlock({ group, provider }: { group: ReasonGroup; provider: string
           {t('ext_arcim_review_reason_noted_amount_help', { provider })}
         </HelpPopover>}
       </div>
-      <ul className="divide-y-hairline border-y border-border">
+      <ul className="divide-y-hairline border-y-hairline">
         {shown.map(issue => <IssueLine key={issue.id} issue={issue} />)}
       </ul>
       {hidden > 0 && <Button variant="ghost" onClick={() => setExpanded(true)}>

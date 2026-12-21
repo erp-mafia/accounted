@@ -119,7 +119,7 @@ export function BulkHandoverDialog({ open, onOpenChange, invoices, displayName, 
           </DialogDescription>
         </DialogHeader>
 
-        <ul className="divide-y-hairline border-y border-border" data-ph-mask="">
+        <ul className="divide-y-hairline border-y-hairline" data-ph-mask="">
           {invoices.map((invoice) => {
             const row = rows[invoice.id]!
             const outcome = outcomes[invoice.id]

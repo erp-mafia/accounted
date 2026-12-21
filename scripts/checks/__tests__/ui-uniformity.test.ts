@@ -264,6 +264,11 @@ describe('findInSource', () => {
     expect(rules(`const t = <DialogTitle className="text-xl">Hej</DialogTitle>`, 'components/signing/SigningPage.tsx')).toEqual([])
   })
 
+  it('flags a 1px frame drawn with border-y around a hairline list', () => {
+    expect(rules(`const l = <ul className="divide-y-hairline border-y border-border" />`)).toEqual(['full-divider'])
+    expect(rules(`const l = <ul className="divide-y-hairline border-y-hairline" />`)).toEqual([])
+  })
+
   it('reads class strings, not comments or import paths', () => {
     expect(rules(`// the old list used shadow-lg and duration-200\nimport x from './shadow-lg'`)).toEqual([])
   })

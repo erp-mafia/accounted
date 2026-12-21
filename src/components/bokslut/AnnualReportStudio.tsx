@@ -768,7 +768,7 @@ export function AnnualReportStudio({
             )}
             {/* Two ways to freeze the document, explained side by side:
                 the draft is a review copy, the lock is what gets signed. */}
-            <div className="divide-y-hairline border-y border-border">
+            <div className="divide-y-hairline border-y-hairline">
               <div className="flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between">
                 <div className="max-w-2xl">
                   <p className="text-sm font-medium">{tSteps('draft_title')}</p>

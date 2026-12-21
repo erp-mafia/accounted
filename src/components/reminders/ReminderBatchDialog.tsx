@@ -218,7 +218,7 @@ export function ReminderBatchDialog({ operationId, open, onOpenChange, onCommitt
         {result && result.outcome.skipped.length > 0 && (
           <section>
             <h3 className={LABEL}>{t('batch_skip_heading')}</h3>
-            <ul className="mt-2 divide-y-hairline border-y border-border text-[13px]" data-ph-mask="">
+            <ul className="mt-2 divide-y-hairline border-y-hairline text-[13px]" data-ph-mask="">
               {reminderSkipLines(result.outcome, result.shown).map((line) => (
                 <InvoiceWithReason
                   key={line.invoice_id}
@@ -249,7 +249,7 @@ export function ReminderBatchDialog({ operationId, open, onOpenChange, onCommitt
                   </div>
                 )}
                 {/* Customer data throughout: names, invoice numbers, the addresses the reminders go to. */}
-                <Table className="min-w-[44rem] border-y border-border" data-ph-mask="">
+                <Table className="min-w-[44rem] border-y-hairline" data-ph-mask="">
                   <TableHeader>
                     <TableRow>
                       <TableHead className="w-8 px-2" aria-hidden />
@@ -317,7 +317,7 @@ export function ReminderBatchDialog({ operationId, open, onOpenChange, onCommitt
             {view.excluded.length > 0 && (
               <section>
                 <h3 className={LABEL}>{t('batch_excluded_heading')}</h3>
-                <ul className="mt-2 divide-y-hairline border-y border-border text-[13px]" data-ph-mask="">
+                <ul className="mt-2 divide-y-hairline border-y-hairline text-[13px]" data-ph-mask="">
                   {sortReminderExcluded(view.excluded).map((row) => (
                     <InvoiceWithReason
                       key={row.invoice_id}

@@ -50,7 +50,7 @@ export default function HomeDomainSignpost({
 
       {foreignCompanies.length > 0 && (
         <div className="mt-8">
-          <ul className="divide-y-hairline border-y border-border">
+          <ul className="divide-y-hairline border-y-hairline">
             {foreignCompanies.map((entry) => (
               <li key={entry.id}>
                 <a
@@ -74,7 +74,7 @@ export default function HomeDomainSignpost({
           <h2 className="text-xs font-medium text-muted-foreground">
             {t('homed_here')}
           </h2>
-          <ul className="mt-2 divide-y-hairline border-y border-border">
+          <ul className="mt-2 divide-y-hairline border-y-hairline">
             {homedCompanies.map((entry) => (
               <li key={entry.id}>
                 <button

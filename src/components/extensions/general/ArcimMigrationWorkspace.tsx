@@ -1068,7 +1068,7 @@ export function ProviderStep({
       {/* Unfinished connect: one hairline row in the shape of the active
           connections below, with the two ways forward. */}
       {!isLoadingStatus && unfinished && unfinishedInfo && (
-        <div className="flex flex-wrap items-center gap-3 border-y border-border py-3 sm:flex-nowrap sm:gap-4">
+        <div className="flex flex-wrap items-center gap-3 border-y-hairline py-3 sm:flex-nowrap sm:gap-4">
           <ProviderMark provider={unfinishedInfo.id} name={unfinishedInfo.name} />
           <p className="min-w-0 flex-1 text-sm font-medium">
             {t('ext_arcim_unfinished_connect', { provider: unfinishedInfo.name })}
@@ -3040,7 +3040,7 @@ export function DocumentImportFollowUp({
           ) : undefined}
         >
           {(failed > 0 || lockedCount > 0 || unmatched > 0) && (
-            <ul className="divide-y-hairline border-y border-border">
+            <ul className="divide-y-hairline border-y-hairline">
               {failed > 0 && (
                 <DocumentOutcomeRow
                   count={failed}

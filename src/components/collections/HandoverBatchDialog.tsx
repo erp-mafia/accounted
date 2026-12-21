@@ -28,6 +28,7 @@ import { formatKronor } from '@/lib/collections/amount-text'
 import { cn, formatDate } from '@/lib/utils'
 import { useCaseWords } from './case-client'
 import type { Locale } from './collections-client'
+import { TD_CLASS, TH_CLASS } from '@/components/ui/dry-table-classes'
 
 /**
  * The daily collections batch (build spec 3.6): the overdue invoices and
@@ -70,8 +71,6 @@ async function request<T>(path: string, method: 'GET' | 'PATCH' | 'POST', body: 
   }
 }
 
-const TH = 'px-2 py-1.5 text-left text-xs font-medium text-muted-foreground'
-const TD = 'px-2 py-2 align-top text-[13px]'
 
 export function HandoverBatchDialog({ operationId, open, onOpenChange, onCommitted }: Props) {
   const [availability, setAvailability] = useState<CollectionsAvailability | null>(null)
@@ -211,7 +210,7 @@ export function HandoverBatchDialog({ operationId, open, onOpenChange, onCommitt
             {result.outcome.skipped.length > 0 && (
               <div>
                 <p className="text-xs font-medium text-muted-foreground">{tp('batch_skip_heading')}</p>
-                <ul className="mt-2 divide-y-hairline border-y border-border" data-ph-mask="">
+                <ul className="mt-2 divide-y-hairline border-y-hairline" data-ph-mask="">
                   {skipLines(result.outcome, result.items).map((line) => (
                     <li key={line.invoice_id} className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)] gap-x-4 py-2 text-[13px]">
                       <span className="min-w-0 truncate">
@@ -235,25 +234,25 @@ export function HandoverBatchDialog({ operationId, open, onOpenChange, onCommitt
               <section key={group.kind}>
                 <p className="text-xs font-medium text-muted-foreground">{tp(group.labelKey)}</p>
                 <div className="mt-1.5 overflow-x-auto">
-                  <table className="w-full min-w-[34rem] border-y border-border" data-ph-mask="">
+                  <table className="w-full min-w-[34rem] border-collapse text-[13px]" data-ph-mask="">
                     <thead>
-                      <tr className="border-b-hairline">
-                        <th className="w-8 px-2 py-1.5" aria-hidden />
-                        <th className={TH}>{tp('batch_col_invoice')}</th>
-                        <th className={TH}>{tp('batch_col_customer')}</th>
-                        <th className={TH}>{tp('batch_col_due')}</th>
-                        <th className={cn(TH, 'text-right')}>{tp('batch_col_amount')}</th>
-                        <th className={TH}>{tp('batch_col_start')}</th>
-                        {group.kind !== 'approve_step' && <th className={TH}>{tp('batch_col_fee')}</th>}
+                      <tr>
+                        <th className={cn(TH_CLASS, 'w-8')} aria-hidden />
+                        <th className={TH_CLASS}>{tp('batch_col_invoice')}</th>
+                        <th className={TH_CLASS}>{tp('batch_col_customer')}</th>
+                        <th className={TH_CLASS}>{tp('batch_col_due')}</th>
+                        <th className={cn(TH_CLASS, 'text-right')}>{tp('batch_col_amount')}</th>
+                        <th className={TH_CLASS}>{tp('batch_col_start')}</th>
+                        {group.kind !== 'approve_step' && <th className={TH_CLASS}>{tp('batch_col_fee')}</th>}
                       </tr>
                     </thead>
-                    <tbody className="divide-y-hairline">
+                    <tbody>
                       {group.items.map((item) => {
                         const key = batchItemKey(item)
                         const isTicked = !unticked.includes(key)
                         return (
                           <tr key={key} className={cn('transition-colors duration-150', !isTicked && 'text-muted-foreground')}>
-                            <td className={cn(TD, 'w-8')}>
+                            <td className={cn(TD_CLASS, 'w-8')}>
                               <Checkbox
                                 checked={isTicked}
                                 disabled={view.status !== 'pending' || sending}
@@ -261,12 +260,12 @@ export function HandoverBatchDialog({ operationId, open, onOpenChange, onCommitt
                                 aria-label={tp('batch_item_aria', { number: item.invoice_number ?? '' })}
                               />
                             </td>
-                            <td className={cn(TD, 'tabular-nums')}>{item.invoice_number ?? ''}</td>
-                            <td className={cn(TD, 'max-w-[12rem] truncate')}>{item.customer_name ?? ''}</td>
-                            <td className={cn(TD, 'date-figures')}>{formatDate(item.due_date)}</td>
-                            <td className={cn(TD, 'text-right tabular-nums')}>{formatKronor(item.remaining_amount)}</td>
-                            <td className={TD}>{stepLabel(item)}</td>
-                            {group.kind !== 'approve_step' && <td className={TD}>{feeLabel(item)}</td>}
+                            <td className={cn(TD_CLASS, 'tabular-nums')}>{item.invoice_number ?? ''}</td>
+                            <td className={cn(TD_CLASS, 'max-w-[12rem] truncate')}>{item.customer_name ?? ''}</td>
+                            <td className={cn(TD_CLASS, 'date-figures')}>{formatDate(item.due_date)}</td>
+                            <td className={cn(TD_CLASS, 'text-right tabular-nums')}>{formatKronor(item.remaining_amount)}</td>
+                            <td className={TD_CLASS}>{stepLabel(item)}</td>
+                            {group.kind !== 'approve_step' && <td className={TD_CLASS}>{feeLabel(item)}</td>}
                           </tr>
                         )
                       })}
@@ -283,7 +282,7 @@ export function HandoverBatchDialog({ operationId, open, onOpenChange, onCommitt
             {view.excluded.length > 0 && (
               <section>
                 <p className="text-xs font-medium text-muted-foreground">{tp('batch_excluded_heading')}</p>
-                <ul className="mt-1.5 divide-y-hairline border-y border-border" data-ph-mask="">
+                <ul className="mt-1.5 divide-y-hairline border-y-hairline" data-ph-mask="">
                   {sortExcluded(view.excluded).map((row) => {
                     const line = excludedLine(row)
                     return (
