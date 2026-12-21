@@ -6,6 +6,10 @@ import {
   generateConsentExpiryEmailSubject,
 } from '@/lib/email/consent-notification-templates'
 import { getBranding } from '@/lib/branding/service'
+import { sendOutcome } from '@/lib/email/send-outcome'
+import { createLogger } from '@/lib/logger'
+
+const log = createLogger('bank-sync/consent-expiry-notification')
 
 /**
  * Send consent expiry notification email. Shared by the sync cron (consent
@@ -61,13 +65,28 @@ export async function sendConsentExpiryNotification(
       isExpired,
     }
 
-    await emailService.sendEmail({
+    const result = await emailService.sendEmail({
       to: userData.user.email,
       subject: generateConsentExpiryEmailSubject(emailData),
       html: generateConsentExpiryEmailHtml(emailData),
       text: generateConsentExpiryEmailText(emailData),
       replyTo: getBranding().supportEmail,
     })
+
+    // A refused mail did not go out, so it is not recorded as sent: a renewal
+    // notice is tried again on the next run (an expired mail goes once, at the
+    // status change, as before). One with no clear answer may have arrived, so
+    // it is recorded like a sent one and no run sends it again inside the
+    // cooldown.
+    const outcome = sendOutcome(result)
+    if (outcome !== 'sent') {
+      log.warn('consent expiry notification not confirmed sent', {
+        connectionId: connection.id,
+        outcome,
+        error: result.error,
+      })
+    }
+    if (outcome === 'refused') return
 
     // Update last notification timestamp
     await supabase

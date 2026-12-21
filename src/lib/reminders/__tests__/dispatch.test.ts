@@ -333,6 +333,16 @@ describe('dispatchReminder: the send', () => {
     ])
   })
 
+  it('keeps the provider id on a failed row the provider took for some recipients, so the answer link in it opens', async () => {
+    const { db, updates } = fakeDb()
+    const channel = createFakeReminderChannel()
+    channel.fail(new ReminderChannelError('EMAIL_SEND_FAILED', { outcomeUnknown: true, provider: 'smtp', providerMessageId: '<abc@relay>' }))
+    expect(await dispatchReminder(deps(db, channel), INPUT)).toMatchObject({ status: 'failed', outcomeUnknown: true })
+    expect(updates).toEqual([
+      expect.objectContaining({ status: 'failed', outcome_unknown: true, provider: 'smtp', provider_message_id: '<abc@relay>' }),
+    ])
+  })
+
   it('records a refusal as a known outcome, so the next decision may try again', async () => {
     const { db, updates } = fakeDb()
     const channel = createFakeReminderChannel()
