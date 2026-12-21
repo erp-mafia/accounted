@@ -52,15 +52,15 @@ describe('bank connection details (crm#1097)', () => {
   })
 
   it('say what the picker says about a card account, with no action on that line', () => {
-    expect(STATUS).toContain('describeMirrorCards(mirrorCards)')
-    expect(PICKER).toContain('describeMirrorCards(mirrorCards)')
-    const cardLine = blockAround(STATUS, 'describeMirrorCards(mirrorCards)')
+    expect(STATUS).toContain('describeMirrorCards(mirrorCards, tSync)')
+    expect(PICKER).toContain('describeMirrorCards(mirrorCards, tSync)')
+    const cardLine = blockAround(STATUS, 'describeMirrorCards(mirrorCards, tSync)')
     expect(cardLine).not.toContain('onClick')
     expect(cardLine).not.toContain('<Button')
   })
 
   it('keep the claimed-elsewhere line free of actions', () => {
-    const claimedLine = blockAround(STATUS, 'describeClaimedElsewhere(claimedElsewhere)')
+    const claimedLine = blockAround(STATUS, 'describeClaimedElsewhere(claimedElsewhere, tSync)')
     expect(claimedLine).not.toContain('onClick')
     expect(claimedLine).not.toContain('<Button')
   })

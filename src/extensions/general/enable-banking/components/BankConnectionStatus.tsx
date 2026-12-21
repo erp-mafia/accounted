@@ -77,6 +77,7 @@ export function BankConnectionStatus({
   // Sync stays live for a read-only member; connecting, renewing, account choice and removal do not.
   const { canWrite, lockedTitle } = useViewerLock()
   const t = useTranslations('bank_connection_row')
+  const tSync = useTranslations('bank_sync_text')
   const [now] = useState(() => Date.now())
   const [detailsOpen, setDetailsOpen] = useState(false)
 
@@ -537,7 +538,7 @@ export function BankConnectionStatus({
                   words, and offers nothing. */}
               {mirrorCards.length > 0 && (
                 <div className="py-2 text-xs text-muted-foreground">
-                  {describeMirrorCards(mirrorCards)}
+                  {describeMirrorCards(mirrorCards, tSync)}
                 </div>
               )}
               {/* Sibling companies' accounts carried by this consent: one
@@ -546,7 +547,7 @@ export function BankConnectionStatus({
                   deliberate tick inside a disclosure. */}
               {claimedElsewhere.length > 0 && (
                 <div className="py-2 text-xs text-muted-foreground tabular-nums" data-ph-mask="">
-                  {describeClaimedElsewhere(claimedElsewhere)}
+                  {describeClaimedElsewhere(claimedElsewhere, tSync)}
                 </div>
               )}
             </div>

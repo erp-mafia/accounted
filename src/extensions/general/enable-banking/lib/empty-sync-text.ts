@@ -1,3 +1,5 @@
+import type { SyncTextFn } from './sync-text'
+
 /**
  * What a sync that brought in nothing tells the person (PH 221).
  *
@@ -31,18 +33,11 @@ export function emptySyncKind(counts: SyncCounts): EmptySyncKind | null {
   return (counts.notBooked ?? 0) > 0 ? 'not_booked' : 'nothing'
 }
 
-export function describeEmptySync(counts: SyncCounts): string | null {
+export function describeEmptySync(counts: SyncCounts, t: SyncTextFn): string | null {
   const kind = emptySyncKind(counts)
-  if (kind === 'other_currency') return describeOtherCurrency(counts.otherCurrency)
-  if (kind === 'not_booked') {
-    const n = counts.notBooked ?? 0
-    return n === 1
-      ? 'Banken skickade 1 transaktion som den inte har bokfört än. Den kommer in här när banken har bokfört den.'
-      : `Banken skickade ${n} transaktioner som den inte har bokfört än. De kommer in här när banken har bokfört dem.`
-  }
-  if (kind === 'nothing') {
-    return 'Banken skickade inga transaktioner för perioden. Syns transaktioner i banken som saknas här? Importera kontoutdraget som bankfil.'
-  }
+  if (kind === 'other_currency') return describeOtherCurrency(counts.otherCurrency, t)
+  if (kind === 'not_booked') return t('empty_not_booked', { count: counts.notBooked ?? 0 })
+  if (kind === 'nothing') return t('empty_nothing')
   return null
 }
 
@@ -51,10 +46,8 @@ export function describeEmptySync(counts: SyncCounts): string | null {
  * well: those rows are counted as usual, and this says what was left out.
  * Null when nothing was set aside.
  */
-export function describeOtherCurrency(otherCurrency: number | undefined): string | null {
+export function describeOtherCurrency(otherCurrency: number | undefined, t: SyncTextFn): string | null {
   const n = otherCurrency ?? 0
   if (n <= 0) return null
-  return n === 1
-    ? 'Banken skickade 1 transaktion i en annan valuta än kontots, och den har inte importerats. Importera den som bankfil till ett konto i den valutan.'
-    : `Banken skickade ${n} transaktioner i en annan valuta än kontots, och de har inte importerats. Importera dem som bankfil till ett konto i den valutan.`
+  return t('other_currency', { count: n })
 }

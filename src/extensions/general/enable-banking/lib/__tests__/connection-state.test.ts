@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
-  buildPageAttentionSentence,
+  buildPageAttentionSentence as buildPageAttentionSentenceIn,
   getConnectionUiState,
   nextScheduledSyncFrom,
   offersAccountChoice,
@@ -10,6 +10,12 @@ import {
   STALE_SYNC_DAYS,
   PENDING_ABANDON_MS,
 } from '../connection-state'
+import { svSyncText } from './sync-text-sv'
+
+const buildPageAttentionSentence = (
+  attention: Parameters<typeof buildPageAttentionSentenceIn>[0],
+  now: number,
+) => buildPageAttentionSentenceIn(attention, now, svSyncText)
 
 const NOW = new Date('2026-08-19T12:00:00Z').getTime()
 const DAY_MS = 24 * 60 * 60 * 1000

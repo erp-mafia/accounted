@@ -1,5 +1,6 @@
 import { isMirrorCardAccount } from '@/lib/bank-sync/mirror-card-account'
 import type { StoredAccount } from '../types'
+import type { SyncTextFn } from './sync-text'
 
 /**
  * Split a connection's accounts into the ones that belong in THIS company's
@@ -93,15 +94,14 @@ export function hasSelectableAccounts(
  * save turns its flag off. Empty string for an empty list, like
  * describeClaimedElsewhere.
  */
-export function describeMirrorCards(cards: readonly Pick<StoredAccount, 'name'>[]): string {
+export function describeMirrorCards(cards: readonly Pick<StoredAccount, 'name'>[], t: SyncTextFn): string {
   if (cards.length === 0) return ''
-  const subject = cards.length === 1 ? 'Kortkontot' : 'Kortkontona'
   const names = cards.map((card) => card.name).join(', ')
-  return `${subject} ${names} hämtas inte: kortköpen finns redan på huvudkontot.`
+  return t('mirror_cards', { count: cards.length, names })
 }
 
 /**
- * One Swedish line summarising the hidden accounts, e.g.
+ * One line summarising the hidden accounts (bank_sync_text), e.g.
  * "2 konton synkas i Testbrand AB" or "3 konton synkas i andra bolag" when the
  * claimants differ (or a name is missing). "Same claimant" is decided on the
  * company id, not the display name: two companies can share a name. Empty
@@ -109,9 +109,9 @@ export function describeMirrorCards(cards: readonly Pick<StoredAccount, 'name'>[
  */
 export function describeClaimedElsewhere(
   accounts: readonly Pick<StoredAccount, 'claimed_by_company_id' | 'claimed_by_company_name'>[],
+  t: SyncTextFn,
 ): string {
   if (accounts.length === 0) return ''
-  const noun = accounts.length === 1 ? 'konto' : 'konton'
   const ids = new Set<string>()
   const names = new Set<string>()
   let anonymous = false
@@ -121,7 +121,7 @@ export function describeClaimedElsewhere(
     else anonymous = true
   }
   if (ids.size === 1 && names.size === 1 && !anonymous) {
-    return `${accounts.length} ${noun} synkas i ${[...names][0]}`
+    return t('claimed_in_company', { count: accounts.length, company: [...names][0] })
   }
-  return `${accounts.length} ${noun} synkas i ${accounts.length === 1 ? 'ett annat bolag' : 'andra bolag'}`
+  return t('claimed_in_other_companies', { count: accounts.length })
 }

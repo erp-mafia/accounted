@@ -1,13 +1,18 @@
 import { describe, it, expect } from 'vitest'
 
 import {
-  describeClaimedElsewhere,
-  describeMirrorCards,
+  describeClaimedElsewhere as describeClaimedElsewhereIn,
+  describeMirrorCards as describeMirrorCardsIn,
   hasSelectableAccounts,
   partitionAccounts,
   partitionByClaim,
 } from '../claimed-accounts'
+import { svSyncText } from './sync-text-sv'
 import type { StoredAccount } from '../../types'
+
+const describeMirrorCards = (cards: Parameters<typeof describeMirrorCardsIn>[0]) => describeMirrorCardsIn(cards, svSyncText)
+const describeClaimedElsewhere = (accounts: Parameters<typeof describeClaimedElsewhereIn>[0]) =>
+  describeClaimedElsewhereIn(accounts, svSyncText)
 
 function account(over: Partial<StoredAccount> & { uid: string }): StoredAccount {
   return { currency: 'SEK', ...over }

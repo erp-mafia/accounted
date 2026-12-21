@@ -177,6 +177,7 @@ export function AccountPickerDialog({
   // whose default is unchanged. Read while the dialog is open only.
   const tLedger = useTranslations('bank_ledger_suggestion')
   const t = useTranslations('bank_account_picker')
+  const tSync = useTranslations('bank_sync_text')
   const errorLocale = useLocale() as ErrorLocale
   const { suggestions: ledgerSuggestions } = useBankLedgerSuggestions({ enabled: open, connectionId })
   const suggestedByUid = useMemo(
@@ -1174,7 +1175,7 @@ export function AccountPickerDialog({
             One switched on before the save refused it is not fetched either
             (isSyncedAccount), and this save turns its flag off. */}
         {mirrorCards.length > 0 && (
-          <p className="text-xs text-muted-foreground">{describeMirrorCards(mirrorCards)}</p>
+          <p className="text-xs text-muted-foreground">{describeMirrorCards(mirrorCards, tSync)}</p>
         )}
 
         {/* Accounts another of the user's companies already books (one SEB
@@ -1194,7 +1195,7 @@ export function AccountPickerDialog({
                 className={cn('h-3.5 w-3.5 transition-transform duration-150', claimedOpen && 'rotate-90')}
               />
               <span className="tabular-nums" data-ph-mask="">
-                {describeClaimedElsewhere(claimedElsewhere)}
+                {describeClaimedElsewhere(claimedElsewhere, tSync)}
                 {selectedClaimedCount > 0 && ` (${t('selected_here', { count: selectedClaimedCount })})`}
               </span>
             </button>

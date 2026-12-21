@@ -167,6 +167,7 @@ export default function BankingSettingsPanel() {
   const openPayments = useOpenPaymentsAvailability()
   const offeredBank = enableBankingOffers(openPayments.status === 'available')
   const t = useTranslations('settings_banking')
+  const tSync = useTranslations('bank_sync_text')
 
   useEffect(() => {
     fetchConnections()
@@ -631,10 +632,10 @@ export default function BankingSettingsPanel() {
           duplicates: data.duplicates,
           notBooked: data.not_booked,
           otherCurrency: data.other_currency,
-        })
+        }, tSync)
       // Rows set aside as another currency than the account's are named even
       // when others came in: otherwise they are missing without a word (crm#1767).
-      const otherCurrencyText = data.incomplete || emptyText !== null ? null : describeOtherCurrency(data.other_currency)
+      const otherCurrencyText = data.incomplete || emptyText !== null ? null : describeOtherCurrency(data.other_currency, tSync)
       toast({
         title: data.incomplete ? t('sync_incomplete_title') : t('sync_done_title'),
         description: data.incomplete
@@ -932,7 +933,7 @@ export default function BankingSettingsPanel() {
           nothing (convention 6). The rows themselves stay quiet. */}
       {pageAttention && (
         <p className="px-1 pt-6 text-xs leading-relaxed text-attn">
-          {buildPageAttentionSentence(pageAttention, stateNow)}
+          {buildPageAttentionSentence(pageAttention, stateNow, tSync)}
         </p>
       )}
 
