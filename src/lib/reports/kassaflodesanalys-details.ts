@@ -258,9 +258,9 @@ export function splitFinancialAssets(input: FinancialAssetSplitInput): Kassaflod
       for (const [account, netDebit] of results) {
         add(unplaced, account, netDebit)
         if (holdings.size === 0) withoutAsset.set(account, [...(withoutAsset.get(account) ?? []), netDebit])
-        for (const asset of assets) {
-          if (!isPayment && isCost(asset.account) && asset.netDebit < 0) takenOut.push({ account, holding: asset.holding })
-        }
+        // Once per holding: its cost may stand on several accounts.
+        const costs = isPayment ? [] : assets.filter((asset) => isCost(asset.account) && asset.netDebit < 0)
+        for (const holding of new Set(costs.map((cost) => cost.holding))) takenOut.push({ account, holding })
       }
       for (const { netDebit, holding } of assets) if (netDebit < 0 || results.length > 0) disposedOrRevalued.add(holding)
 

@@ -234,6 +234,16 @@ describe('the parts of the kassaflödesanalys lines', () => {
       expectUnsplit(booked([...sold, [['1930', 25], ['8020', -25]], [['1930', 100], ['1350', -100]]], HELD), 265)
     })
 
+    it('counts a cost taken out once, also when it stood on two accounts of the kind', () => {
+      const held: Verifikat = [['1310', 50], ['1311', 50], ['1350', 100], ['1383', 5], ['2091', -205]]
+      const sold: Verifikat[] = [[['1930', 140], ['8020', -140]], [['8020', 100], ['1310', -50], ['1311', -50]]]
+      const year = booked([...sold, [['1930', 5], ['1383', -5]]], held)
+      expect(year.details).toMatchObject({ ...DISPOSED, avyttring_andelar_koncernforetag: 140, avyttring_ovriga_finansiella: 5 })
+      expectPartsAddUp(year)
+      // Two payments and one cost: the second may be for the other kind.
+      expectUnsplit(booked([...sold, [['1930', 25], ['8020', -25]], [['1930', 100], ['1350', -100]]], held), 265)
+    })
+
     it('by the name when no verifikat ties it to another kind', () => {
       // A purchase of another kind is not a sale the result could be on.
       const year = booked([
