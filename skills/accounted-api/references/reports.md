@@ -2747,7 +2747,8 @@ The income tax return of an aktiebolag or ekonomisk förening as the two SRU fil
 - Filöverföring takes the whole return from the file. A return that needs figures the file does not carry (see the pitfalls of GET /reports/ink2 and its warnings) is filed in Skatteverket's e-tjänst Inkomstdeklaration 2, 3 och 4 instead of uploading the file; after a correction, upload new files and sign again (the signed return received last applies).
 - Only for aktiebolag and ekonomisk förening: another legal form answers 400 TAX_DECL_INK2_WRONG_LEGAL_FORM.
 - Refused while an SIE import is unfinished: complete or undo it first.
-- A declaration with sruBlockers (an account without an SRU field, a balance sheet that does not tie, a closed year whose resultatavslut did not put the declared result into fritt eget kapital, 2090-2099, a postnummer or postort missing or malformed in the company details, which INFO.SRU must carry) answers 422 TAX_DECL_INK2_SRU_BLOCKED with the reason in details.reason: correct the books, do not retry.
+- A declaration with sruBlockers (an account without an SRU field, a balance sheet that does not tie, a closed year whose resultatavslut did not put the declared result into fritt eget kapital, 2090-2099, a postnummer or postort missing or malformed in the company details, which INFO.SRU must carry, the register naming the company as an ideell förening, which files INK3, or an enskild firma, whose owner files the NE) answers 422 TAX_DECL_INK2_SRU_BLOCKED with the reason in details.reason: correct the books (or, when the register names another legal form, have support correct the company form), do not retry.
+- A register form Accounted does not book for yet (handelsbolag, kommanditbolag, stiftelse, samfällighetsförening) or a bostadsrättsförening does not refuse the file: the first warning names it, and the file follows the aktiebolag or ekonomisk förening rules.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -2774,7 +2775,8 @@ The figures an ideell förening types into Skatteverket's e-tjänst Inkomstdekla
 - A field with needsInput true has no final figure yet: a shared or unclassified account feeds it. The treatments and overrides are set in the app, not over v1 or MCP.
 - allmannyttig null means the company has not stated it; INK3SUF is left out of filing until it says yes.
 - complete stays false for an allmännyttig förening until INK3SUF names at least one ändamål enligt stadgarna.
-- A non-empty blockers list says what to put right before anything is filed: the INK3R does not tie to the books (correct the entries, accounts or overrides), or something is left to fill in (complete is then false). The same sentences come first in warnings.
+- A non-empty blockers list says what to put right before anything is filed: the INK3R does not tie to the books (correct the entries, accounts or overrides), something is left to fill in (complete is then false), or the register names the förening as a form that files another return (have support correct the company form). The same sentences come first in warnings.
+- When the register names a form Accounted does not book for yet, or one that files no return here, the first warning says so and the declaration still follows the ideell förening rules.
 - Amounts are whole kronor with öre dropped.
 
 | Parameter | In | Type | Required | Notes |
@@ -3256,7 +3258,8 @@ The enskild firma's NE-bilaga as SRU files, ISO 8859-1 encoded and zipped, byte-
 - Do not send these files through Skatteverket's e-tjänst Filöverföring: a filöverförd bilaga counts as filed even before Inkomstdeklaration 1 is signed, and this blankettblock lacks R15-R28 and R44-R48, so the NE on file would lack the result that goes to Inkomstdeklaration 1. A correction must then be a complete blankettblock; single field codes are not accepted.
 - Unzip and import BLANKETTER.SRU alone (Skatteverket's steps call it blanketter.sru); do not re-encode it to UTF-8. INFO.SRU is the envelope Filöverföring asks for; it is left out of the zip when the company details lack a postnummer or postort it can carry.
 - Only for enskild firma: another legal form answers 400 TAX_DECL_NE_WRONG_LEGAL_FORM.
-- A declaration with sruBlockers (an account without a ruta, R11 not the booked result, a booked periodiseringsfond or skatt) answers 422 TAX_DECL_NE_SRU_BLOCKED with the reason in details.reason: correct the books, do not retry.
+- A declaration with sruBlockers (an account without a ruta, R11 not the booked result, a booked periodiseringsfond or skatt, the register naming the firm as an aktiebolag, an ekonomisk förening or an ideell förening, which file INK2 or INK3) answers 422 TAX_DECL_NE_SRU_BLOCKED with the reason in details.reason: correct the books (or, when the register names another legal form, have support correct the company form), do not retry.
+- A register form Accounted does not book for yet (handelsbolag, kommanditbolag, stiftelse, samfällighetsförening) does not refuse the file on its own: the first warning names it. A firm whose number is no personnummer is refused anyway, with 422 FILING_IDENTITY_REFUSED.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|

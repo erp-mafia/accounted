@@ -6350,13 +6350,13 @@ const TAX_DECL: Record<string, StructuredErrorEntry> = {
   },
   TAX_DECL_NE_SRU_BLOCKED: {
     httpStatus: 422,
-    message_sv: 'SRU-filen kan inte laddas ner förrän bokföringen är rättad. Orsaken står i NE-bilagans varningar.',
-    message_en: 'The NE-bilaga SRU file is refused until the books are corrected. details.reason and the NE-bilaga warnings name the cause.',
+    message_sv: 'SRU-filen kan inte laddas ner förrän orsaken är åtgärdad. Orsaken står först i NE-bilagans varningar.',
+    message_en: 'The NE-bilaga SRU file is refused until the cause is put right. details.reason and the NE-bilaga warnings name the cause.',
   },
   TAX_DECL_INK2_SRU_BLOCKED: {
     httpStatus: 422,
-    message_sv: 'SRU-filen kan inte laddas ner förrän deklarationen stämmer med bokföringen. Orsaken står i INK2-deklarationens varningar.',
-    message_en: 'The INK2 SRU file is refused until the declaration ties to the books. details.reason and the INK2 warnings name the cause.',
+    message_sv: 'SRU-filen kan inte laddas ner förrän orsaken är åtgärdad. Orsaken står först i INK2-deklarationens varningar.',
+    message_en: 'The INK2 SRU file is refused until the cause is put right. details.reason and the INK2 warnings name the cause.',
   },
   // The declaration as XBRL for Skatteverket's API Inkomstdeklaration 2-4 (lib/reports/income-tax-xbrl).
   TAX_DECL_XBRL_REFUSED: {
