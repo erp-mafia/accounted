@@ -49,6 +49,7 @@ export function shortDateTime(value: string, locale: string, now: Date = new Dat
   if (!parsed) return value
   const date = shortDate(value, locale, now)
   if (parsed.dateOnly) return date
-  const time = new Intl.DateTimeFormat(intlLocale(locale), { hour: '2-digit', minute: '2-digit', timeZone: TIME_ZONE }).format(parsed.at)
+  // A 24-hour clock in both languages, like every other time in the app.
+  const time = new Intl.DateTimeFormat(intlLocale(locale), { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: TIME_ZONE }).format(parsed.at)
   return `${date} ${time}`
 }

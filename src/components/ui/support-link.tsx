@@ -511,7 +511,7 @@ export function SupportLink({
   }
 
   const fmt = (iso: string) =>
-    new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).format(new Date(iso))
+    new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(iso))
 
   // A ticket's name is the day it was opened: PostHog's ticket list carries no
   // subject, and the last message alone does not tell two tickets apart.

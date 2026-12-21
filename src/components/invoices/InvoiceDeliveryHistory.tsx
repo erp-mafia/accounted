@@ -114,6 +114,8 @@ export function InvoiceDeliveryHistory({
       hour: '2-digit',
       minute: '2-digit',
       second: '2-digit',
+      // A 24-hour clock in both languages, like every other time in the app.
+      hourCycle: 'h23',
     })
 
   return (
