@@ -88,6 +88,9 @@ describe('mapPlannedLegalForm: the scoped-but-not-creatable forms', () => {
     expect(mapPlannedLegalForm('BRF')).toBeNull()
     expect(mapPlannedLegalForm('Stiftelse')?.code).toBe('stiftelse')
     expect(mapPlannedLegalForm('Annan stiftelse')?.code).toBe('stiftelse')
+    // TIC names an insamlingsstiftelse by its own category; it is a stiftelse (stiftelselagen 11 kap 1 §).
+    expect(mapPlannedLegalForm('Insamlingsstiftelse')?.code).toBe('stiftelse')
+    expect(mapEntityType('Insamlingsstiftelse')).toBeNull()
   })
 
   it('stops a handelsbolag or kommanditbolag instead of offering the aktiebolag chart (PH 207)', () => {

@@ -87,12 +87,14 @@ export function mapSetupEntityType(ticType: string | null | undefined): EntityTy
  * strict matching as above: the journey shows a "stöds inte ännu" stop for
  * these instead of the picker, so a treasurer does not register the nearest
  * supported form and get the wrong equity chart. The bare Swedish names are
- * the Bolagsverket/TIC vocabulary; "Annan stiftelse" and "Familjestiftelse"
- * are TIC's stiftelse categories.
+ * the Bolagsverket/TIC vocabulary; "Annan stiftelse", "Familjestiftelse" and
+ * "Insamlingsstiftelse" are TIC's stiftelse categories (an insamlingsstiftelse
+ * is a stiftelse, stiftelselagen 1 kap 1 §, formed by a fundraising call under
+ * 11 kap 1 §).
  */
 const PLANNED_FORM_VALUES: Readonly<Record<string, ReadonlySet<string>>> = {
   samfallighetsforening: new Set(['samfällighetsförening', 'samfallighetsforening', 'samfällighet']),
-  stiftelse: new Set(['stiftelse', 'annan stiftelse', 'familjestiftelse', 'stiftelser']),
+  stiftelse: new Set(['stiftelse', 'annan stiftelse', 'familjestiftelse', 'insamlingsstiftelse', 'stiftelser']),
   // SCB's legal form 31 names both in one code; it stops as a handelsbolag.
   handelsbolag: new Set(['handelsbolag', 'hb', 'handelsbolag eller kommanditbolag']),
   kommanditbolag: new Set(['kommanditbolag', 'kb']),
