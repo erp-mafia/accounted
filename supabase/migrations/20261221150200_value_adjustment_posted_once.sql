@@ -17,8 +17,10 @@
 -- adjustment of the asset that is posted:
 --   1. one was posted after this voucher's draft was inserted. The plan is
 --      made before the draft, so it did not see that one: two requests at
---      once whose drafts both exist before either posts, whatever
---      recoverable amounts they state.
+--      once whose drafts both exist before either starts to post, whatever
+--      recoverable amounts they state. A posting that started before the
+--      other draft was inserted and commits after it is not caught here
+--      (its row carries its transaction's start time).
 --   2. the latest posted adjustment voucher of the asset is the same plan:
 --      the same kind, balansdag, recoverable amount and amount. A plan made
 --      after it posted starts from the carrying amount it left, so the same
