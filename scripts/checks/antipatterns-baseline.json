@@ -1144,13 +1144,13 @@
     }
   },
   "failureToast": {
-    "count": 966,
+    "count": 963,
     "files": {
       "app/(auth)/login/login-client.tsx": 1,
       "app/(auth)/mfa/verify/page.tsx": 1,
       "app/(auth)/register/register-client.tsx": 1,
       "app/(auth)/reset-password/page.tsx": 1,
-      "app/(dashboard)/articles/[id]/page.tsx": 3,
+      "app/(dashboard)/articles/[id]/page.tsx": 2,
       "app/(dashboard)/articles/page.tsx": 1,
       "app/(dashboard)/assets/[id]/dispose/page.tsx": 2,
       "app/(dashboard)/bookkeeping/[id]/page.tsx": 9,
@@ -1170,7 +1170,7 @@
       "app/(dashboard)/invoices/[id]/page.tsx": 27,
       "app/(dashboard)/invoices/autogiro/page.tsx": 1,
       "app/(dashboard)/invoices/page.tsx": 2,
-      "app/(dashboard)/invoices/recurring/page.tsx": 6,
+      "app/(dashboard)/invoices/recurring/page.tsx": 4,
       "app/(dashboard)/invoices/rot-rut/page.tsx": 6,
       "app/(dashboard)/invoices/settlements/page.tsx": 4,
       "app/(dashboard)/kassa/page.tsx": 3,
