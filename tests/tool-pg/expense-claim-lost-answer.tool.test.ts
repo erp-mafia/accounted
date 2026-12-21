@@ -83,6 +83,9 @@ describe('an expense registered from an inbox item after a lost answer', () => {
     const again = await registerExpenseClaim(createToolPgClient(), companyId, userId, registration(item, text))
 
     expect(again).toMatchObject({ ok: false, code: 'VOUCHER_POSTED_NOT_LINKED' })
+    // The same item named in capitals is the same item.
+    const shouting = await registerExpenseClaim(createToolPgClient(), companyId, userId, registration(item.toUpperCase(), text))
+    expect(shouting).toMatchObject({ ok: false, code: 'VOUCHER_POSTED_NOT_LINKED' })
     expect(await standing({ companyId }, `Utlägg: ${text}`)).toBe(1)
   })
 

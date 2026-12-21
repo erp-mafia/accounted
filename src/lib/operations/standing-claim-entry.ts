@@ -43,7 +43,8 @@ export async function standingClaimEntryOfItem(
     .from('expense_claims')
     .select('id, journal_entry_id')
     .eq('company_id', companyId)
-    .eq('metadata->>inbox_item_id', inboxItemId)
+    // The id as the caller wrote it, in any letter case: the item's own uuid column ignores case.
+    .ilike('metadata->>inbox_item_id', inboxItemId)
   if (claimsError) throw dbError(claimsError, 'Failed to read the claims of the inbox item')
   const rows = (claims ?? []) as Array<{ id: string; journal_entry_id: string | null }>
   if (rows.length === 0) return null
