@@ -203,8 +203,7 @@ function TurnOnRemindersSheetContent({ open, onOpenChange, onChanged }: TurnOnRe
     try {
       const saved = await saveReminderSettings(locale, { on: false })
       if (!saved.ok) {
-        toast({ title: t('save_failed'), description: saved.message, variant: 'destructive' })
-        return
+        return [t('save_failed'), saved.message].filter(Boolean).join(': ')
       }
       toast({ title: t('toast_off') })
       const next = await load()
