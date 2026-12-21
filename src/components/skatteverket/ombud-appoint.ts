@@ -230,17 +230,18 @@ export function useOmbudAppoint(onResult: (outcome: OmbudAppointOutcome) => void
 }
 
 /**
- * useOmbudAppoint with the shared toasts. `onVerified` hears every completed
- * check, so the surface can refresh what it shows (router.refresh on Hem and
- * in Kom igång, a state reload in settings).
+ * useOmbudAppoint with the shared toasts. `onVerified` hears every outcome, so
+ * the surface can refresh what it shows (router.refresh on Hem and in Kom
+ * igång, a state reload in settings). A refused link included: the server's
+ * check before the link records the opt-in and the register's answer first.
  */
-export function useOmbudAppointWithToasts(onVerified: (result: OmbudVerifyResult) => void) {
+export function useOmbudAppointWithToasts(onVerified: (result: OmbudAppointOutcome['result']) => void) {
   const t = useTranslations('skatteverket_ombud')
   const { appName } = useBranding()
   const { toast } = useToast()
   const handle = useCallback(
     ({ result, error }: OmbudAppointOutcome) => {
-      if (result !== 'link_failed') onVerified(result)
+      onVerified(result)
       switch (result) {
         case 'granted':
           toast({ title: t('granted', { appName }) })
