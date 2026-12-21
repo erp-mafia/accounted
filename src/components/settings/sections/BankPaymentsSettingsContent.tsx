@@ -10,6 +10,10 @@ import { UpgradeNote } from '@/components/billing/UpgradeNote'
 import { BankMark } from '@/components/banks/BankMark'
 import { useToast } from '@/components/ui/use-toast'
 import { SettingsLoadingSkeleton } from '@/components/settings/SettingsLoadingSkeleton'
+import { SettingsFormWrapper } from '@/components/settings/SettingsFormWrapper'
+import { SwedbankFileIdsSettings, swedbankFileIdUpdates } from '@/components/settings/SwedbankFileIdsSettings'
+import { NordeaSignerIdSettings, nordeaSignerIdUpdates } from '@/components/settings/NordeaSignerIdSettings'
+import { useSettings } from '@/components/settings/useSettings'
 import {
   KallorBackLink,
   SettingsGroup,
@@ -38,13 +42,16 @@ import { useFormat } from '@/lib/hooks/use-format'
 import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { NEEDS_LINK_STATES } from '@/lib/payments/orders/verification-state'
 import { formatCurrency, formatMonth, formatTime } from '@/lib/utils'
+import type { CompanySettings } from '@/types'
 
 /**
  * Kopplingar → Betalningar via banken: whether the payment provider has
  * verified the company (know your customer, done once with BankID by a
  * signatory), this month's bank payments against the monthly cap (with
  * Begär fler betalningar), and which of the company's accounts a payment can
- * leave from. Shown only for companies where bank payments are switched on.
+ * leave from, for companies where bank payments are switched on. Below them,
+ * for every company, the bank's own ids that payment files (pain.001 for
+ * suppliers, salaries and tax) must carry: the one place they are edited.
  */
 export function BankPaymentsSettingsContent() {
   const t = useTranslations('settings_bank_payments')
@@ -53,6 +60,8 @@ export function BankPaymentsSettingsContent() {
   const locale = useLocale() as ErrorLocale
   const { toast } = useToast()
   const { canWrite } = useCanWrite()
+  // For the payment-file ids at the foot of the page.
+  const { settings, updateSettings } = useSettings()
 
   const [availability, setAvailability] = useState<PaymentsAvailability | null>(null)
   // The availability read failed. message: the server's sentence for a 4xx
@@ -338,6 +347,37 @@ export function BankPaymentsSettingsContent() {
           </SettingsGroup>
         </>
       )}
+
+      {/* Outside the availability above: a payment file is uploaded in the
+          internet bank, so its ids are asked for whether or not payments via
+          the bank are switched on. Each group gates itself (owner or admin of
+          a company at that bank, or ids already saved). */}
+      {settings && <PaymentFileIdsForm settings={settings} onSaved={updateSettings} />}
     </div>
+  )
+}
+
+/**
+ * Swedbank's and Nordea's ids for payment files, with the save bar of their
+ * own: the only fields on the page that save to PUT /api/settings.
+ */
+function PaymentFileIdsForm({
+  settings,
+  onSaved,
+}: {
+  settings: CompanySettings
+  onSaved: (updates: Partial<CompanySettings>) => void
+}) {
+  function handleSave(formData: FormData) {
+    return {
+      updates: { ...swedbankFileIdUpdates(formData, settings), ...nordeaSignerIdUpdates(formData, settings) },
+      onSuccess: (data: Record<string, unknown>) => onSaved(data as Partial<CompanySettings>),
+    }
+  }
+  return (
+    <SettingsFormWrapper onSave={handleSave}>
+      <SwedbankFileIdsSettings settings={settings} />
+      <NordeaSignerIdSettings settings={settings} />
+    </SettingsFormWrapper>
   )
 }

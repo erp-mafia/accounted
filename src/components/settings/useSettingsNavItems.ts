@@ -99,12 +99,14 @@ export function useSettingsNavItems(): {
   // Pages outside settings that people look for in settings: import and
   // export live under Bokföring (the same page also takes bank files and
   // SIE, which are bookkeeping), so the rail search finds them and links
-  // there instead of answering "no setting by that name". Search only, never
-  // on the rail. Company-scoped, so hidden in byrå scope like the sections.
-  const searchLink = (id: string, href: string): SettingsNavItem => ({
+  // there instead of answering "no setting by that name". Betalningar via
+  // banken is a page under Kopplingar without a row of its own, and holds the
+  // banks' ids for payment files. Search only, never on the rail.
+  // Company-scoped, so hidden in byrå scope like the sections.
+  const searchLink = (id: string, href: string, group: SettingsGroupKey = 'accounting'): SettingsNavItem => ({
     id,
     href,
-    group: 'accounting',
+    group,
     label: t(id),
     keywords: t(`keywords_${id}`),
   })
@@ -113,7 +115,13 @@ export function useSettingsNavItems(): {
   const addCompany: SettingsNavItem = { ...searchLink('add_company', addCompanyHref), group: 'company' }
   const searchLinks: SettingsNavItem[] = [
     ...sections.filter(elsewhere),
-    ...(hasCompany && !byraScope ? [searchLink('import', '/import'), searchLink('export', '/export')] : []),
+    ...(hasCompany && !byraScope
+      ? [
+          searchLink('import', '/import'),
+          searchLink('export', '/export'),
+          searchLink('bank_payments', '/settings/bank-payments', 'tools'),
+        ]
+      : []),
     ...(!byraScope && !isSandbox ? [addCompany] : []),
   ].filter(open)
 

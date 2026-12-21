@@ -70,6 +70,9 @@ const DEBTOR_MISSING_MESSAGE = {
   bankgiro: 'debtor_missing_bankgiro',
 } as const
 
+/** The bank's own ids for payment files: set under Betalningar via banken, the rest of the debtor under Fakturor. */
+const BANK_FILE_ID_MISSING: ReadonlySet<string> = new Set(['swedbank_ids', 'nordea_signer_id', 'nordea_agreement_id'])
+
 interface PaymentFileDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -246,7 +249,9 @@ export default function PaymentFileDialog({
                 action={
                   preview.debtor_missing === 'org_number'
                     ? { label: t('debtor_missing_org_link'), href: '/settings/company' }
-                    : { label: t('debtor_missing_link'), href: '/settings/invoicing' }
+                    : preview.debtor_missing && BANK_FILE_ID_MISSING.has(preview.debtor_missing)
+                      ? { label: t('debtor_missing_ids_link'), href: '/settings/bank-payments' }
+                      : { label: t('debtor_missing_link'), href: '/settings/invoicing' }
                 }
               >
                 {preview.debtor_account && (preview.debtor_missing === 'iban' || preview.debtor_missing === 'bic')
