@@ -6,6 +6,8 @@
  */
 import { describe, it, expect, beforeEach } from 'vitest'
 import { createRowsMockSupabase, createTableMockSupabase } from '@/tests/helpers'
+import { buildMappingResultFromCounterpartyTemplate, findCounterpartyTemplatesBatch } from '@/lib/bookkeeping/counterparty-templates'
+import type { Transaction } from '@/types'
 import { learnFromBankLink, learnFromBankLinks } from '../link-learning'
 
 const COMPANY = 'company-1'
@@ -58,6 +60,16 @@ const PENSION_LINES: Line[] = [
   ['1930', 0, 10000],
 ]
 
+/** A service bought from another EU country, its basis pair and fiktiv moms on the lines. */
+const REVERSE_CHARGE: Line[] = [
+  ['5420', 1000, 0],
+  ['4535', 1000, 0],
+  ['4598', 0, 1000],
+  ['2645', 250, 0],
+  ['2614', 0, 250],
+  ['1930', 0, 1000],
+]
+
 const PENSION_PATTERN = [
   { account: '7412', type: 'business', side: 'debit', ratio: 0.6734 },
   { account: '7533', type: 'business', side: 'debit', ratio: 0.1633 },
@@ -92,6 +104,22 @@ function world(input: {
     writes,
   ).supabase
 }
+
+/** A template PENSION_TEXT has been booked on five times. */
+const habit = (overrides: Row): Row => ({
+  id: 'tpl-1',
+  company_id: COMPANY,
+  counterparty_name: 'acme pension',
+  counterparty_aliases: ['acme pension'],
+  credit_account: '1930',
+  vat_treatment: null,
+  vat_account: null,
+  occurrence_count: 5,
+  corrections: 0,
+  source: 'user_approved',
+  is_active: true,
+  ...overrides,
+})
 
 const templateWrites = () => writes.filter((w) => w.table === 'categorization_templates')
 
@@ -168,6 +196,176 @@ describe('explicit links teach at once', () => {
     await learnFromBankLink(supabase as never, COMPANY, { transactionId: 'tx-1', journalEntryId: 'je-1' }, 'explicit')
 
     expect(templateWrites()[0].row).toMatchObject({ debit_account: '6970', credit_account: '1930' })
+  })
+})
+
+describe('a verifikat typed on the row itself (the booking screen, crm#3127)', () => {
+  const payout = (id: string, je: string | null, reference: string, amount: number) =>
+    bankRow(id, je, { amount, original_description: `${reference} BOK`, description: `${reference} BOK`, reconciliation_method: null })
+  const SALE: Line[] = [['1931', 1000, 0], ['3001', 0, 800], ['2611', 0, 200]]
+
+  it('teaches the accounts and moms the person typed, and the next payout is booked on them', async () => {
+    const taught = world({
+      rows: [payout('tx-1', 'je-1', '1234567890', 1000)],
+      entries: [verifikat('je-1', SALE, { source_type: 'bank_transaction', source_id: 'tx-1' })],
+      vatRegistered: true,
+    })
+
+    const result = await learnFromBankLink(taught as never, COMPANY, { transactionId: 'tx-1', journalEntryId: 'je-1' }, 'explicit')
+
+    expect(result).toEqual({ outcome: 'learned' })
+    expect(templateWrites()).toHaveLength(1)
+    const learned = { id: 'tpl-1', is_active: true, ...(templateWrites()[0].row as Row) }
+
+    // The next payout carries another reference and another amount.
+    const next = payout('tx-2', null, '9876543210', 196.25) as unknown as Transaction
+    const later = world({ rows: [], entries: [], templates: [learned] })
+    const match = (await findCounterpartyTemplatesBatch(later as never, COMPANY, [next])).get('tx-2')
+    const booked = buildMappingResultFromCounterpartyTemplate(match!, next, 'enskild_firma', true)
+
+    expect(booked.credit_account).toBe('3001')
+    expect(booked.vat_lines).toEqual([expect.objectContaining({ account_number: '2611', credit_amount: 39.25 })])
+  })
+
+  it('teaches nothing from a verifikat booked from another bank row', async () => {
+    const supabase = world({
+      rows: [payout('tx-1', 'je-1', '1234567890', 1000)],
+      entries: [verifikat('je-1', SALE, { source_type: 'bank_transaction', source_id: 'tx-other' })],
+    })
+
+    const result = await learnFromBankLink(supabase as never, COMPANY, { transactionId: 'tx-1', journalEntryId: 'je-1' }, 'explicit')
+
+    expect(result).toEqual({ outcome: 'skipped', reason: 'entry_not_learnable' })
+    expect(templateWrites()).toEqual([])
+  })
+
+  // The shares are this row's own: replayed on the next amount they book the
+  // wrong moms or interest, from one click after three.
+  it.each<[string, number, Line[]]>([
+    ['a payout net of its fee', 970, [['1930', 970, 0], ['6570', 30, 0], ['3001', 0, 800], ['2611', 0, 200]]],
+    ['sales at two rates', 2370, [['1930', 2370, 0], ['3001', 0, 1000], ['2611', 0, 250], ['3002', 0, 1000], ['2621', 0, 120]]],
+    ['a sale partly without moms', 1025, [['1930', 1025, 0], ['3001', 0, 500], ['2611', 0, 125], ['3004', 0, 400]]],
+    ['moms that is not the rate its account names', 1000, [['1930', 1000, 0], ['3001', 0, 900], ['2611', 0, 100]]],
+    ['a loan payment with interest', -5500, [['2350', 5000, 0], ['8410', 500, 0], ['1930', 0, 5500]]],
+  ])('teaches nothing from %s', async (_what, amount, lines) => {
+    const supabase = world({
+      rows: [payout('tx-1', 'je-1', '1234567890', amount)],
+      entries: [verifikat('je-1', lines, { source_type: 'bank_transaction', source_id: 'tx-1' })],
+      vatRegistered: true,
+    })
+
+    const result = await learnFromBankLink(supabase as never, COMPANY, { transactionId: 'tx-1', journalEntryId: 'je-1' }, 'explicit')
+
+    expect(result).toEqual({ outcome: 'skipped', reason: 'not_one_account' })
+    expect(templateWrites()).toEqual([])
+  })
+
+  it.each([
+    ['the cost first', REVERSE_CHARGE],
+    ['the basis first', [REVERSE_CHARGE[1], REVERSE_CHARGE[0], ...REVERSE_CHARGE.slice(2)]],
+  ])('teaches a reverse-charge purchase typed with its basis pair on its cost account, %s', async (_order, lines) => {
+    const supabase = world({
+      rows: [bankRow('tx-1', 'je-1', { amount: -1000 })],
+      entries: [verifikat('je-1', lines, { source_type: 'bank_transaction', source_id: 'tx-1' })],
+      vatRegistered: true,
+    })
+
+    const result = await learnFromBankLink(supabase as never, COMPANY, { transactionId: 'tx-1', journalEntryId: 'je-1' }, 'explicit')
+
+    expect(result).toEqual({ outcome: 'learned' })
+    expect(templateWrites()).toEqual([expect.objectContaining({ row: expect.objectContaining({ debit_account: '5420' }) })])
+  })
+
+  it('teaches nothing from a reverse charge on part of the payment', async () => {
+    const supabase = world({
+      rows: [bankRow('tx-1', 'je-1', { amount: -1000 })],
+      entries: [
+        verifikat(
+          'je-1',
+          [['5420', 1000, 0], ['4535', 500, 0], ['4598', 0, 500], ['2645', 125, 0], ['2614', 0, 125], ['1930', 0, 1000]],
+          { source_type: 'bank_transaction', source_id: 'tx-1' },
+        ),
+      ],
+      vatRegistered: true,
+    })
+
+    const result = await learnFromBankLink(supabase as never, COMPANY, { transactionId: 'tx-1', journalEntryId: 'je-1' }, 'explicit')
+
+    expect(result).toEqual({ outcome: 'skipped', reason: 'not_one_account' })
+    expect(templateWrites()).toEqual([])
+  })
+
+  it('leaves a settled habit alone when one row is split by hand', async () => {
+    const supabase = world({
+      rows: [bankRow('tx-1', 'je-1', { amount: -1000 })],
+      entries: [verifikat('je-1', [['5410', 500, 0], ['6110', 300, 0], ['2641', 200, 0], ['1930', 0, 1000]], { source_type: 'bank_transaction', source_id: 'tx-1' })],
+      templates: [habit({ debit_account: '5410', vat_treatment: 'standard_25', vat_account: '2641', line_pattern: null })],
+      vatRegistered: true,
+    })
+
+    await learnFromBankLink(supabase as never, COMPANY, { transactionId: 'tx-1', journalEntryId: 'je-1' }, 'explicit')
+
+    expect(templateWrites()).toEqual([])
+  })
+
+  it('starts the count over when a plain booking replaces a learned pattern', async () => {
+    const supabase = world({
+      rows: [bankRow('tx-1', 'je-1')],
+      entries: [verifikat('je-1', [['7412', 10000, 0], ['1930', 0, 10000]], { source_type: 'bank_transaction', source_id: 'tx-1' })],
+      templates: [habit({ debit_account: '7412', line_pattern: PENSION_PATTERN })],
+    })
+
+    await learnFromBankLink(supabase as never, COMPANY, { transactionId: 'tx-1', journalEntryId: 'je-1' }, 'explicit')
+
+    expect(templateWrites()).toEqual([
+      expect.objectContaining({ row: expect.objectContaining({ line_pattern: null, occurrence_count: 1, corrections: 1 }) }),
+    ])
+  })
+})
+
+describe('an explicit link onto other accounts than the learned ones', () => {
+  it('starts the count over when a split replaces a plain pair', async () => {
+    const supabase = world({
+      rows: [bankRow('tx-1', 'je-1')],
+      entries: [verifikat('je-1', PENSION_LINES)],
+      templates: [habit({ debit_account: '7412', line_pattern: null })],
+    })
+
+    await learnFromBankLink(supabase as never, COMPANY, { transactionId: 'tx-1', journalEntryId: 'je-1' }, 'explicit')
+
+    expect(templateWrites()).toEqual([expect.objectContaining({ row: expect.objectContaining({ occurrence_count: 1, corrections: 1 }) })])
+  })
+
+  it.each<[string, number, Line[], Row]>([
+    [
+      'a reverse-charge pair, with its basis pair on the verifikat',
+      -1000,
+      REVERSE_CHARGE,
+      { debit_account: '5420', vat_treatment: 'reverse_charge', vat_account: '2645', line_pattern: null },
+    ],
+    [
+      'an averaged pattern, with one account on two lines',
+      -1000,
+      [['5410', 350, 0], ['5410', 350, 0], ['6110', 300, 0], ['1930', 0, 1000]],
+      {
+        debit_account: '5410',
+        line_pattern: [
+          { account: '5410', type: 'business', side: 'debit', ratio: 0.7 },
+          { account: '6110', type: 'business', side: 'debit', ratio: 0.3 },
+        ],
+      },
+    ],
+  ])('counts one more approval of %s', async (_what, amount, lines, learned) => {
+    const supabase = world({
+      rows: [bankRow('tx-1', 'je-1', { amount })],
+      entries: [verifikat('je-1', lines)],
+      templates: [habit(learned)],
+      vatRegistered: true,
+    })
+
+    await learnFromBankLink(supabase as never, COMPANY, { transactionId: 'tx-1', journalEntryId: 'je-1' }, 'explicit')
+
+    expect(templateWrites()).toEqual([expect.objectContaining({ row: expect.objectContaining({ occurrence_count: 6 }) })])
   })
 })
 

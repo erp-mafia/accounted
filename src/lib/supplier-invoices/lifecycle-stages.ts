@@ -91,15 +91,31 @@ export async function loadOpenPaymentInstructions(
     return current
   }
 
-  const items = await inChunks(ids, async (chunk) => {
-    const { data, error } = await supabase
-      .from('supplier_payment_batch_items')
-      .select('supplier_invoice_id, batch:supplier_payment_batches!inner(id, status, created_at)')
-      .eq('company_id', companyId)
-      .in('supplier_invoice_id', chunk)
-    if (error) throw error
-    return (data ?? []) as unknown as BatchItemRow[]
-  })
+  // The three reads need only the ids: read side by side, applied in this order.
+  const [items, orders, handoffs] = await Promise.all([
+    inChunks(ids, async (chunk) => {
+      const { data, error } = await supabase
+        .from('supplier_payment_batch_items')
+        .select('supplier_invoice_id, batch:supplier_payment_batches!inner(id, status, created_at)')
+        .eq('company_id', companyId)
+        .in('supplier_invoice_id', chunk)
+      if (error) throw error
+      return (data ?? []) as unknown as BatchItemRow[]
+    }),
+    inChunks(ids, async (chunk) => {
+      const { data, error } = await supabase
+        .from('payment_orders')
+        .select(
+          'id, supplier_invoice_id, status, created_at, requested_execution_date, supplier_invoice_payment_id, provider_status, provider_error_code',
+        )
+        .eq('company_id', companyId)
+        .in('supplier_invoice_id', chunk)
+        .in('status', OPEN_PAYMENT_ORDER_CANDIDATE_STATUSES)
+      if (error) throw error
+      return (data ?? []) as OrderRow[]
+    }),
+    loadOpenProviderHandoffs(supabase, companyId, ids),
+  ])
   for (const item of items) {
     if (item.batch?.status !== 'created') continue
     const current = entry(item.supplier_invoice_id)
@@ -109,18 +125,6 @@ export async function loadOpenPaymentInstructions(
     }
   }
 
-  const orders = await inChunks(ids, async (chunk) => {
-    const { data, error } = await supabase
-      .from('payment_orders')
-      .select(
-        'id, supplier_invoice_id, status, created_at, requested_execution_date, supplier_invoice_payment_id, provider_status, provider_error_code',
-      )
-      .eq('company_id', companyId)
-      .in('supplier_invoice_id', chunk)
-      .in('status', OPEN_PAYMENT_ORDER_CANDIDATE_STATUSES)
-    if (error) throw error
-    return (data ?? []) as OrderRow[]
-  })
   for (const order of orders) {
     if (!isOpenPaymentOrder(order)) continue
     entry(order.supplier_invoice_id).payment_order = {
@@ -133,7 +137,7 @@ export async function loadOpenPaymentInstructions(
     }
   }
 
-  for (const [invoiceId, handoff] of await loadOpenProviderHandoffs(supabase, companyId, ids)) {
+  for (const [invoiceId, handoff] of handoffs) {
     entry(invoiceId).provider_handoff = {
       id: handoff.id,
       provider_name: handoff.provider_name,

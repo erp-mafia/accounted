@@ -527,3 +527,62 @@ describe('what a register said about one number, when another is given', () => {
     expect(facts(tab)).toEqual({ step: 'form', ...nothingOfTheFirst })
   })
 })
+
+describe('a number dropped on the way back to the number question', () => {
+  const AB = '556677-8899'
+  const missed: JourneyAction = { type: 'LOOKUP_RESULT', outcome: { status: 'not_found' } }
+  const ceased: JourneyAction = {
+    type: 'LOOKUP_RESULT',
+    outcome: {
+      status: 'found',
+      result: {
+        companyName: 'Avvecklade Bolaget AB',
+        isCeased: true,
+        address: { street: 'Storgatan 1', postalCode: '211 34', city: 'Malmö' },
+        registration: { fTax: false, vat: false },
+        bankAccounts: [],
+        email: null,
+        phone: null,
+        sniCodes: [],
+        legalEntityType: 'AB',
+      },
+    },
+  }
+  const pick = (entityType: 'aktiebolag' | 'enskild_firma'): JourneyAction => ({ type: 'ENTITY_PICKED', entityType })
+  const toTheEnd: JourneyAction[] = [
+    typeName('Mitt Bolag AB'),
+    { type: 'ADDRESS_SUBMITTED', addressLine1: 'Nygatan 2', postalCode: '111 22', city: 'Stockholm' },
+    { type: 'FSKATT_ANSWERED', fskatt: true },
+    { type: 'FY_CALENDAR_CONFIRMED' },
+    { type: 'VAT_ANSWERED', registered: false },
+  ]
+
+  it('comes back with the "not found" stop, and the company is created with it', () => {
+    const tab = openTab().do(submit(AB), missed, { type: 'NOTFOUND_EDIT' })
+    expect([tab.step, tab.state.settings.org_number]).toEqual(['orgnr', undefined])
+    tab.back()
+    expect([tab.step, tab.state.settings.org_number]).toEqual(['notfound', AB])
+    tab.do({ type: 'NOTFOUND_CONTINUE' }, pick('aktiebolag'), ...toTheEnd)
+    expect([tab.step, tab.state.settings.org_number]).toEqual(['method', AB])
+  })
+
+  it('comes back with the ceased company, its name and its form', () => {
+    const tab = openTab().do(submit(AB), ceased, { type: 'CEASED_EDIT' }).back()
+    const s = tab.state.settings
+    expect([tab.step, s.org_number, s.company_name, s.entity_type]).toEqual(['ceased', AB, 'Avvecklade Bolaget AB', 'aktiebolag'])
+  })
+
+  it('comes back with the form picker as it was, so another form asks for the number again', () => {
+    const tab = openTab().do(submit(AB), noAnswer, pick('enskild_firma')).back().do(pick('aktiebolag'))
+    expect([tab.step, tab.state.settings.org_number]).toEqual(['orgnr', undefined])
+    tab.back()
+    expect([tab.step, tab.state.settings.org_number, tab.state.settings.entity_type]).toEqual(['form', AB, 'enskild_firma'])
+    tab.do(pick('aktiebolag'))
+    expect([tab.step, tab.state.settings.org_number]).toEqual(['orgnr', undefined])
+  })
+
+  it('comes back through a refresh too', () => {
+    const tab = openTab().do(submit(AB), missed, { type: 'NOTFOUND_EDIT' }).refresh().back()
+    expect([tab.step, tab.state.settings.org_number]).toEqual(['notfound', AB])
+  })
+})

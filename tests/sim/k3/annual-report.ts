@@ -19,7 +19,7 @@ import { recordArsredovisningSignature } from '@/lib/bokslut/arsredovisning/work
 import { createLogger } from '@/lib/logger'
 import { TOOL_PG_DATABASE_URL } from '@/tests/tool-pg/client'
 import type { Answer, SimDoors } from '../doors'
-import { BOARD, CERTIFICATE_SIGNER, K2_YEAR, K3_YEARS, LOAN, REVISOR } from './generate'
+import { BOARD, CERTIFICATE_SIGNER, K2_YEAR, K3_YEARS, LOAN, REVALUATION, REVISOR } from './generate'
 
 export interface K3AnnualReport {
   doors: SimDoors
@@ -38,7 +38,7 @@ export function longTermDebtOverFiveYears(year: number): number {
 
 const IMPORTANT_EVENTS: Record<number, string> = {
   2024: 'Bolaget tillämpar K3 från och med räkenskapsåret. Den första versionen av bolagets egenutvecklade styrsystem togs i bruk i juli. Byggnaden har skrivits ned sedan en värdering visat att dess värde var lägre än det redovisade värdet.',
-  2025: 'Den andra versionen av bolagets egenutvecklade styrsystem togs i bruk i oktober.',
+  2025: 'Den andra versionen av bolagets egenutvecklade styrsystem togs i bruk i oktober. Marken har skrivits upp.',
 }
 
 /**
@@ -52,9 +52,11 @@ function texts(year: number, dividend: number) {
     description: 'Bolaget utvecklar, bygger och driftsätter styrsystem för svensk industri från en egen verkstads- och kontorsbyggnad.',
     important_events: IMPORTANT_EVENTS[year],
     proposed_dividend: dividend,
+    // Neither the register nor the ledger tells an uppskrivning from an acquisition: the company states it.
+    ...(year === REVALUATION.year ? { fixed_asset_note_rows: { ByggnaderMark: { 'revaluation.arets': REVALUATION.amount } } } : {}),
     long_term_debt_over_five_years: longTermDebtOverFiveYears(year),
     long_term_debt_over_five_years_confirmed: true,
-    securities_pledged: `Fastighetsinteckningar ${LOAN.amount.toLocaleString('sv-SE')} kr till säkerhet för skulder till kreditinstitut.`,
+    // The säkerheter come from the register (loan_security), row by row.
     securities_pledged_confirmed: true,
     contingent_liabilities_confirmed: true,
     parent_company_confirmed: true,
@@ -80,6 +82,12 @@ function texts(year: number, dividend: number) {
       'not.stallda_sakerheter_k3': { confirmed: true },
       'not.handelser_efter_balansdagen': none,
       'not.verkligt_varde': none,
+      ...(year === REVALUATION.year
+        ? {
+            'not.uppskrivningar': { applies: true, text: 'Uppskrivningen av marken har efter avdrag för uppskjuten skatt satts av till uppskrivningsfonden. Hela beloppet är oavskrivet vid årets slut.' },
+            'not.uppskrivningsfond': { applies: true, text: 'Avsättningen till uppskrivningsfonden är inte skattepliktig. Uppskjuten skatt har räknats av mot fonden.' },
+          }
+        : {}),
     },
   }
 }

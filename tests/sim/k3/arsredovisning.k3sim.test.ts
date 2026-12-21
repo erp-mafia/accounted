@@ -1,9 +1,9 @@
 /**
  * The K3 case's two årsredovisningar against the answer key, read from the
  * iXBRL files as they were written: resultaträkning, balansräkning, the
- * changes in eget kapital with the transition's row, the anläggningsnot, the
- * resultatdisposition and the flerårsöversikt, both years of each. To the
- * krona: the case has no öre.
+ * changes in eget kapital with the transition's row, the kassaflödesanalys, the
+ * anläggningsnot, the ställda säkerheter, the resultatdisposition and the
+ * flerårsöversikt, both years of each. To the krona: the case has no öre.
  *
  * A mindre företag's K3 årsredovisning has no note on uppskjuten skatt (ÅRL
  * 5 kap. 36 §, K3 29.34-29.36 ask a större företag for one): the deferred tax

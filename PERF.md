@@ -6,8 +6,8 @@ What was measured, what was changed and kept, what failed, and what waits for a 
 
 - **Where the time goes.** The hot endpoints spend their time waiting on round trips to Supabase in sequence, not in the database: a call costs about 25 ms from a production function and the database's share of it is about 2 ms (Supabase's edge logs). An MCP tool call waits on 3 such calls before the tool runs; the slow endpoints wait on 7 to 22 (`v1 reconciliation/accounts` 22, `gnubok_get_agent_briefing` 21, `gnubok_query_journal` 16 for a month and many more for a year, `gnubok_get_general_ledger` 12).
 - **Kept: one change.** `fetchIssueReceivables` read its batches one after another (a dozen round trips in a row for a company with a few thousand documents, in the reconciliation overview and the agent briefing); it now keeps six in flight. `gnubok_get_agent_briefing` p99 1 805 to 1 145 ms in clean local rounds and 3 008 to 1 968 ms on the CI runner; `v1.reconciliation_accounts` p99 674 to 603 ms locally, 2 005 to 1 867 ms on CI with p95 flat. Nothing got worse beyond its noise floor on the CI runner, and the contract held there too.
-- **Not yet measured: six more changes of the same kind** (independent reads side by side), on the branch `perf/api-unmeasured`, each with a predicted gain below.
-- **Found on the way.** The briefing is CPU-bound in Node (about 270 ms of work after its last read, and 8 a second saturate one server process); the report benchmark's nightly job has failed since `employees.specification_number` became NOT NULL (its seed is fixed here); `GET /api/bookkeeping/journal-entries?date_from=never` answers 500 where it should answer 400; under database saturation the API key check fails closed and answers 401, which an MCP client reads as a dead token.
+- **Kept next: five more changes of the same kind** (independent reads side by side), measured together by the CI job: the targeted endpoints' p50 fell 11 to 37 % (`v1.invoices` 452 to 327 ms, `v1.reconciliation_accounts` 651 to 415 ms) and their p95 19 to 40 %, against 2 % and 21 % for the endpoints they cannot reach; p99 fell too but by no more than the controls'. The contract held. Two more were left out (below).
+- **Found on the way.** The briefing is CPU-bound in Node (about 270 ms of work after its last read, and 8 a second saturate one server process); the report benchmark's nightly job has failed since `employees.specification_number` became NOT NULL (its seed is fixed here); `GET /api/bookkeeping/journal-entries?date_from=never` answered 500 where it should answer 400 (fixed in #5707); under database saturation the API key check fails closed and answers 401, which an MCP client reads as a dead token.
 - **The largest gains need your decision**: structural changes S1 to S9 below, led by fewer gateway round trips per request.
 
 ## How this was measured
@@ -105,19 +105,40 @@ The CI job's first run (this branch against `main`, mixed phase, 30 requests a s
 
 The branch is a few percent faster on most endpoints, also on those the change cannot reach: run order, not the change. The briefing's p99 gain is the one that repeats across machines; its p50 does not move, because once its reads are done it is CPU-bound.
 
-## Candidates written but not measured (`perf/api-unmeasured`)
+### Five reads side by side (measured together)
 
-Each reads exactly what it read before, side by side instead of one after another; the new helpers and orderings have tests of their own, the rest is covered by the existing tests of those modules. None was measured, so none is on the pull request's branch.
+Each reads exactly what it read before, side by side instead of one after another: the invoice read fields (amount to pay, payment reference, reminders) for the v1 invoice list and detail and the MCP invoice tools; the supplier invoice follow-up reads; the v1 verifikat's receipts and links; line chunks ten in flight, a new one as each finishes; and 2920 and 2940 in the reconciliation overview reading the booked specification alone. Measured together by the CI job (base run A, this change, base run C; mixed phase, about 120 samples per endpoint, 7 460 in all); p50 / p95 / p99 in ms:
+
+| Endpoint | Base run A | With the change | Base run C |
+|---|---|---|---|
+| `v1.invoices` | 452 / 1 027 / 1 237 | 327 / 551 / 667 | 515 / 818 / 2 097 |
+| `mcp.list_invoices` | 507 / 1 122 / 1 323 | 364 / 581 / 700 | 494 / 810 / 1 644 |
+| `v1.supplier_invoices` | 150 / 496 / 916 | 108 / 387 / 556 | 150 / 471 / 1 089 |
+| `mcp.list_supplier_invoices` | 383 / 870 / 1 154 | 358 / 573 / 676 | 415 / 709 / 1 741 |
+| `v1.journal_entry` | 167 / 573 / 907 | 145 / 450 / 577 | 169 / 606 / 1 337 |
+| `mcp.query_journal` | 741 / 1 951 / 3 237 | 627 / 1 259 / 2 153 | 666 / 1 551 / 2 862 |
+| `v1.reconciliation_accounts` | 651 / 1 239 / 1 655 | 415 / 952 / 1 202 | 671 / 1 103 / 2 402 |
+| `v1.customer` (control) | 187 / 484 / 809 | 245 / 362 / 465 | 251 / 509 / 1 363 |
+| `session.heartbeat` (control) | 10 / 94 / 197 | 10 / 89 / 185 | 8 / 111 / 364 |
+| all together | 156 / 867 / 1 349 | 143 / 682 / 1 156 | 156 / 828 / 1 587 |
+
+The 24 endpoints the change cannot reach moved by a median 2 % in p50, 21 % in p95 and 50 % in p99 against the mean of the two base runs: the run with the change had a quieter tail, so p99 here is the runner, not the change. Against that, the targeted endpoints' p50 fell 11 to 37 % and their p95 19 to 40 %, which is the change. The contract held (4 945 probes), and no endpoint got worse than both base runs.
+
+## Written and left out
+
+The original candidates, and what became of them:
 
 | Change | Endpoints | Predicted p99 |
 |---|---|---|
-| The three invoice read fields side by side (`withInvoiceReadFields`), the payment reference's two reads side by side, the register coverage read beside the list | `v1.invoices`, v1 invoice detail, `mcp.list_invoices`, `mcp.get_invoice` | minus 75 to 100 ms (3 to 4 waves) |
-| The supplier invoice follow-up reads side by side | `v1.supplier_invoices`, `mcp.list_supplier_invoices` | minus 50 ms (2 waves) |
-| The v1 verifikat's receipts and links side by side | `v1.journal_entry` | minus 25 ms (1 wave) |
-| `get_record` of a verifikat: receipts, links and the rättelse log beside the documents, the documents four at a time | `mcp.get_record` | minus 50 to 75 ms, more with several documents |
-| Line chunks: ten in flight, a new one as each finishes (`fetchLinesByEntryIds`) | `mcp.query_journal` and every report that reads lines | p99 minus 40 to 50 % for long ranges; more database concurrency |
-| 2920 and 2940 in the reconciliation overview read only the booked specification (the computed valuation was read and never used there) | `v1.reconciliation_accounts` | minus 150 to 200 ms (about 8 waves of reads that are not used) |
-| The vacation liability report reads its two halves side by side | the vacation liability report, the accrual detector | minus 150 ms |
+| (kept, above) The three invoice read fields side by side (`withInvoiceReadFields`), the payment reference's two reads side by side, the register coverage read beside the list | `v1.invoices`, v1 invoice detail, `mcp.list_invoices`, `mcp.get_invoice` | minus 75 to 100 ms (3 to 4 waves) |
+| (kept) The supplier invoice follow-up reads side by side | `v1.supplier_invoices`, `mcp.list_supplier_invoices` | minus 50 ms (2 waves) |
+| (kept) The v1 verifikat's receipts and links side by side | `v1.journal_entry` | minus 25 ms (1 wave) |
+| (left out) `get_record` of a verifikat: receipts, links and the rättelse log beside the documents, the documents four at a time | `mcp.get_record` | minus 50 to 75 ms, more with several documents |
+| (kept) Line chunks: ten in flight, a new one as each finishes (`fetchLinesByEntryIds`) | `mcp.query_journal` and every report that reads lines | p99 minus 40 to 50 % for long ranges; more database concurrency |
+| (kept) 2920 and 2940 in the reconciliation overview read only the booked specification (the computed valuation was read and never used there) | `v1.reconciliation_accounts` | minus 150 to 200 ms (about 8 waves of reads that are not used) |
+| (left out) The vacation liability report reads its two halves side by side | the vacation liability report, the accrual detector | minus 150 ms |
+
+The two left out reorder reads that their existing tests feed from a queue in a fixed order (4 and 15 tests); they need those tests rewritten to answer by request rather than by position before they can be measured.
 
 ## What failed
 

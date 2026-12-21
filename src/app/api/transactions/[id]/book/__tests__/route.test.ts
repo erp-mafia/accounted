@@ -23,6 +23,13 @@ vi.mock('@/lib/reconciliation/voucher-bank-link', () => ({
   linkOtherAccountRows: (...args: unknown[]) => mockLinkOther(...args),
 }))
 
+// What a booking teaches (its own reads) is covered in
+// lib/transactions/__tests__/link-learning.test.ts.
+const mockLearn = vi.fn()
+vi.mock('@/lib/transactions/link-learning', () => ({
+  learnFromBankLink: (...args: unknown[]) => mockLearn(...args),
+}))
+
 // The receipts series reads its own setting and the row's underlag
 // (lib/bookkeeping/receipt-voucher-series, tested there); this file's queued
 // client covers the booking. Blank by default, as for every company until it
@@ -607,6 +614,8 @@ describe('POST /api/transactions/[id]/book', () => {
       { journalEntryId: 'je-new', entryDate: je.entry_date, lines: validBody.lines },
       ['1930'], expect.anything(),
     )
+    // The person chose the accounts: they are the counterparty's next proposal.
+    expect(mockLearn).toHaveBeenCalledWith(mockSupabase, 'company-1', { transactionId: 'tx-1', journalEntryId: 'je-new' }, 'explicit')
   })
 
   it("books into the bank account's own verifikationsserie when the cash account carries one", async () => {
@@ -1102,6 +1111,7 @@ describe('POST /api/transactions/[id]/book', () => {
       expect.any(String),
       expect.any(Function), // the storno's business event, read by the posting port only while POSTING_EVENTS is on
     )
+    expect(mockLearn).not.toHaveBeenCalled()
   })
 
   it('maps the ignored-row constraint to a typed conflict and stornos the posted orphan', async () => {
@@ -1500,6 +1510,8 @@ describe('POST /api/transactions/[id]/book with a payout (clearing_ref)', () => 
       expect.objectContaining({ upload_source: 'system', journal_entry_id: 'je-new', idempotency_key: `webshop-payout:${PAYOUT_ID}` }),
     )
     expect(clearing.booking.release).not.toHaveBeenCalled()
+    // Its lines are one payout's, not how the counterparty is booked.
+    expect(mockLearn).not.toHaveBeenCalled()
   })
 
   it('books nothing when another booking holds the payout', async () => {

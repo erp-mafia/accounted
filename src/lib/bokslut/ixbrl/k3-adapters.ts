@@ -29,7 +29,7 @@
 
 import { equityMovementLabel, type EquityMovementKind, type EquityRowLabels } from '@/lib/bokslut/arsredovisning/equity-kinds'
 import { roundOre } from '@/lib/money'
-import { KASSAFLODESANALYS_LAYOUT } from '@/lib/reports/kassaflodesanalys-layout'
+import { KASSAFLODESANALYS_DETAILS, KASSAFLODESANALYS_LAYOUT } from '@/lib/reports/kassaflodesanalys-layout'
 import { cashFlowKronor, type CashFlowKronor } from './k3-cash-flow-kronor'
 import type {
   ConceptAmount,
@@ -262,6 +262,7 @@ export const K3_CASH_FLOW_RESULT_LINES = {
 
 interface Chapter7YearLike {
   amounts: Record<string, number>
+  details?: Partial<Record<string, number>>
   reconciliation: { is_reconciled: boolean }
 }
 interface Chapter7StatementLike {
@@ -285,10 +286,36 @@ function isCashFlowKronor(value: unknown, statement: Chapter7StatementLike): val
 }
 
 /**
+ * The parts to print above a line (KASSAFLODESANALYS_DETAILS): the ones with
+ * an amount in either year, in a line split in every year shown. None when
+ * the only part is the line's rest ("övriga"), which alone says no more than
+ * the line. A version stored before the parts existed carries none, and
+ * prints as it did.
+ */
+function cashFlowDetailRows(line: Pick<K3CashFlowRow, 'key' | 'section'>, kronor: CashFlowKronor): K3CashFlowRow[] {
+  const parts = KASSAFLODESANALYS_DETAILS.filter((part) => part.group === line.key)
+  const years = kronor.previous ? [kronor.current, kronor.previous] : [kronor.current]
+  if (!parts.every((part) => years.every((year) => year[part.key] !== undefined))) return []
+  const moved = parts.filter((part) => years.some((year) => year[part.key] !== 0))
+  if (moved.length === 1 && moved[0].rest) return []
+  return moved.map(({ key, label, concept }) => ({
+    key,
+    section: line.section,
+    label,
+    concept,
+    kind: 'detail',
+    current: kronor.current[key],
+    previous: kronor.previous ? kronor.previous[key] : null,
+    alwaysShow: false,
+  }))
+}
+
+/**
  * The chapter 7 statement as the document prints it: the whole-kronor
  * amounts the report was built with (k3-cash-flow-kronor.ts), or, for a
  * statement that carries none, the same rounding without the
- * resultaträkning's figure to follow.
+ * resultaträkning's figure to follow. A line stands after its parts, as
+ * their sum (the order of the K3 taxonomy's kassaflödesanalys).
  */
 export function k3CashFlowFromStatement(
   statement: Chapter7StatementLike,
@@ -296,11 +323,19 @@ export function k3CashFlowFromStatement(
 ): K3CashFlowInput {
   return {
     source: 'chapter7',
-    rows: CHAPTER7_ROWS.map((row) => ({
-      ...row,
-      current: kronor.current[row.key] ?? 0,
-      previous: kronor.previous ? kronor.previous[row.key] ?? 0 : null,
-    })),
+    rows: CHAPTER7_ROWS.flatMap((row): K3CashFlowRow[] => {
+      const details = cashFlowDetailRows(row, kronor)
+      return [
+        ...details,
+        {
+          ...row,
+          ...(details.length > 1 ? { label: `Summa ${row.label.charAt(0).toLowerCase()}${row.label.slice(1)}` } : {}),
+          current: kronor.current[row.key] ?? 0,
+          previous: kronor.previous ? kronor.previous[row.key] ?? 0 : null,
+          ...(details.length > 0 ? { detailRows: details.length } : {}),
+        },
+      ]
+    }),
     reconciled:
       statement.current.reconciliation.is_reconciled &&
       (statement.previous === null || statement.previous.reconciliation.is_reconciled),
@@ -309,10 +344,15 @@ export function k3CashFlowFromStatement(
 
 /**
  * Whether the document prints a row: a row the layout always shows, or one
- * with an amount in either year. The iXBRL document, the PDF and the flow
- * read it, so the three show the same rows.
+ * with an amount in either year. A line with a single part gives way to it:
+ * the two hold the same amounts, and the part says what they are, as
+ * Bolagsverket's K3 examples print Kundfordringar without a sum of
+ * rörelsefordringar (faststalld-arsredovisning-k3-exempel-2-2020), and as K3
+ * 7.11 andra stycket asks for the flows of a dotterföretag. The iXBRL
+ * document, the PDF and the flow read it, so the three show the same rows.
  */
-export function cashFlowRowPrinted(row: Pick<K3CashFlowRow, 'alwaysShow' | 'current' | 'previous'>): boolean {
+export function cashFlowRowPrinted(row: Pick<K3CashFlowRow, 'alwaysShow' | 'current' | 'previous' | 'detailRows'>): boolean {
+  if (row.detailRows === 1) return false
   return row.alwaysShow || row.current !== 0 || (row.previous !== null && row.previous !== 0)
 }
 

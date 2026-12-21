@@ -32,6 +32,9 @@ registerScriptInitLoader()
 letReactPdfRender()
 
 const K3 = process.argv.includes('--k3')
+// The register of avtal och säkerheter, which the K3 case's note reads: the MCP
+// server has its tools only when it is on as the server is loaded.
+if (K3) process.env.BOLAGET_COMPANY_IDS = '*'
 const DIRECTORY = path.join('.local', K3 ? 'sim-k3' : 'sim')
 const THIS_MACHINE = new Set(['127.0.0.1', 'localhost', 'postgrest'])
 

@@ -1,4 +1,5 @@
 import { chunk } from '@/lib/utils'
+import { mapWithConcurrency } from '@/lib/concurrency'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createLogger } from '@/lib/logger'
 import { fetchAllRows, PAGE_SIZE } from '@/lib/supabase/fetch-all'
@@ -34,8 +35,12 @@ const log = createLogger('bookkeeping/entry-lines')
 /** Max journal_entry ids per `.in()` filter: keeps the request URL short. */
 const ENTRY_ID_CHUNK_SIZE = 100
 
-/** How many line chunks are fetched in parallel. */
-const CHUNK_BATCH_SIZE = 5
+/**
+ * How many line chunks are in flight at once, a new one starting as each
+ * finishes. A year of a large company is a few hundred chunks: at five, read
+ * five at a time, a query waited on a hundred round trips in a row.
+ */
+const CHUNKS_IN_FLIGHT = 10
 
 /**
  * PostgREST query builders carry deep generic types that do not survive
@@ -123,30 +128,22 @@ export async function fetchLinesByEntryIds<TLine extends { id?: unknown }>(
 
   const select = ensureColumns(lineColumns, ['id', 'journal_entry_id'])
 
-  const chunks = chunk(entryIds, ENTRY_ID_CHUNK_SIZE)
-
-  const allLines: TLine[] = []
-  for (let i = 0; i < chunks.length; i += CHUNK_BATCH_SIZE) {
-    const batch = chunks.slice(i, i + CHUNK_BATCH_SIZE)
-    const results = await Promise.all(
-      batch.map((chunk) =>
-        fetchAllRows<TLine>(
-          ({ from, to }) => {
-            let query: EntryLinesQuery = supabase
-              .from('journal_entry_lines')
-              .select(select)
-              .in('journal_entry_id', chunk)
-            if (filterLines) query = filterLines(query)
-            // Stable total order on the line PK for correct paging within the
-            // chunk (see fetch-all.ts ordering invariant).
-            return query.order('id', { ascending: true }).range(from, to)
-          },
-          { dedupeBy: (r) => String((r as { id?: unknown }).id) }
-        )
-      )
+  const results = await mapWithConcurrency(chunk(entryIds, ENTRY_ID_CHUNK_SIZE), CHUNKS_IN_FLIGHT, (ids) =>
+    fetchAllRows<TLine>(
+      ({ from, to }) => {
+        let query: EntryLinesQuery = supabase
+          .from('journal_entry_lines')
+          .select(select)
+          .in('journal_entry_id', ids)
+        if (filterLines) query = filterLines(query)
+        // Stable total order on the line PK for correct paging within the
+        // chunk (see fetch-all.ts ordering invariant).
+        return query.order('id', { ascending: true }).range(from, to)
+      },
+      { dedupeBy: (r) => String((r as { id?: unknown }).id) }
     )
-    for (const rows of results) allLines.push(...rows)
-  }
+  )
+  const allLines: TLine[] = results.flat()
 
   // Chunk concatenation is not globally ordered; re-sort so callers see the
   // same id-ascending order the old single embed query produced.

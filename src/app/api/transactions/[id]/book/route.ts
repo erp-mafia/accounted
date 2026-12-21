@@ -19,6 +19,7 @@ import { bookingTargetOf } from '@/lib/transactions/booking-target'
 import { assertTransactionBookable } from '@/lib/transactions/is-booked'
 import { propagateUnderlagForBookedTransaction } from '@/lib/transactions/inbox-underlag'
 import { linkOtherAccountRows } from '@/lib/reconciliation/voucher-bank-link'
+import { learnFromBankLink } from '@/lib/transactions/link-learning'
 import { clearingBookingFor, releaseClearingAfterOrphan, settleClearing, typedLinesBookClearing } from '@/lib/transactions/clearing-booking-steps'
 import type { ClearingBooking } from '@/lib/transactions/clearing-proposals'
 import { finalFromLines, linesOf, recordDecisions, snapshotSuggestions } from '@/lib/suggestion-log/record'
@@ -488,16 +489,23 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
       await settleClearing(supabase, companyId, user.id, clearingBooking, clearing_ref, id, journalEntry.id, log)
     }
 
-    // A typed line on another bank-fed account (a transfer to the savings
-    // account) meets that account's open row. Best-effort.
-    await linkOtherAccountRows(
-      supabase,
-      companyId,
-      user.id,
-      { journalEntryId: journalEntry.id, entryDate: journalEntry.entry_date, lines },
-      [settlementAccount],
-      log,
-    )
+    await Promise.all([
+      // A typed line on another bank-fed account (a transfer to the savings
+      // account) meets that account's open row. Best-effort.
+      linkOtherAccountRows(
+        supabase,
+        companyId,
+        user.id,
+        { journalEntryId: journalEntry.id, entryDate: journalEntry.entry_date, lines },
+        [settlementAccount],
+        log,
+      ),
+      // What the person typed is the proposal for the counterparty's next row,
+      // as after a categorize booking (crm#3127). A clearing booking teaches
+      // nothing: its lines are one payout's. Before the answer, so an undo
+      // always finds what this booking taught; never fails the booking.
+      clearingBooking ? null : learnFromBankLink(supabase, companyId, { transactionId: id, journalEntryId: journalEntry.id }, 'explicit'),
+    ])
 
     // Emit event (non-blocking)
     try {

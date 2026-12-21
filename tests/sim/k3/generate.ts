@@ -50,8 +50,8 @@ export const REVISOR = { name: 'Rut Revisorsson', role: 'Huvudansvarig revisor',
  * as one unit over 50 years. At the transition (K3 35.18) its carrying amount
  * is divided on five components, each with its whole useful life counted from
  * the first day of use, so 12 months less are left of each. The tax plan
- * (IL 19 kap. 5 §) runs faster than the books, which is the case's only
- * temporary difference.
+ * (IL 19 kap. 5 §) runs faster than the books: the case's one temporary
+ * difference until the land is written up (REVALUATION).
  */
 export const BUILDING = {
   name: 'Verkstads- och kontorsbyggnad',
@@ -74,6 +74,23 @@ export const LAND = { name: 'Mark', acquired: '2023-01-01', cost: 1_250_000 } as
 
 /** A plain asset from before the transition: no components, so nothing to split. */
 export const EQUIPMENT = { name: 'Testutrustning', acquired: '2023-03-15', cost: 180_000, usefulLifeMonths: 60 } as const
+
+/**
+ * Bought on the first day of 2024 and sold on the last day of 2025, when two
+ * of its five years are written off: 72,000 kr is left of it, and it goes for
+ * 100,000 kr.
+ */
+export const SOLD_INSTRUMENT = { name: 'Mätinstrument', acquired: '2024-01-01', cost: 120_000, usefulLifeMonths: 60, sold: '2025-12-31', soldForNet: 100_000 } as const
+
+/** Shares held for the long term in another company: a third of them goes at cost, so no gain is taxed. */
+export const SHARES = { name: 'Simulerad Sensorteknik AB', bought: '2024-05-15', cost: 300_000, sold: '2025-05-15', soldAtCost: 100_000 } as const
+
+/**
+ * The land written up on the last day of 2025 (ÅRL 4 kap. 6 §). Its deferred
+ * tax goes against the uppskrivningsfond with it, not through the result. Land
+ * is not written off, so the fund stays as it is.
+ */
+export const REVALUATION = { year: 2025, amount: 200_000, deferredTax: 41_200 } as const
 
 /**
  * The company's own development, capitalised under K3 (18.7, the
@@ -151,6 +168,11 @@ export type K3Event = { date: string } & (
   | { type: 'share_capital'; amount: number }
   | { type: 'owner_contribution'; amount: number }
   | { type: 'loan'; amount: number; currentPart: number }
+  | { type: 'loan_security'; amount: number }
+  | { type: 'shares_bought'; amount: number }
+  | { type: 'shares_sold'; amount: number }
+  | { type: 'asset_sold'; name: string; net: number }
+  | { type: 'land_revaluation'; amount: number; deferredTax: number }
   | { type: 'loan_payment'; interest: number; amortisation: number }
   | { type: 'loan_current_part'; amount: number }
   | { type: 'property'; building: number; land: number }
@@ -211,6 +233,7 @@ export function generateK3Company(): K3Event[] {
     { type: 'share_capital', date: first, amount: K3_COMPANY.shareCapital },
     { type: 'owner_contribution', date: first, amount: OWNER_CONTRIBUTION },
     { type: 'loan', date: first, amount: LOAN.amount, currentPart: LOAN.amortisation },
+    { type: 'loan_security', date: first, amount: LOAN.amount },
     { type: 'property', date: first, building: BUILDING.cost, land: LAND.cost },
     { type: 'asset', date: first, name: BUILDING.name, category: 'building', acquisitionDate: BUILDING.acquired, cost: BUILDING.cost, usefulLifeMonths: BUILDING.usefulLifeMonths },
     { type: 'asset', date: first, name: LAND.name, category: 'land', acquisitionDate: LAND.acquired, cost: LAND.cost, usefulLifeMonths: 0 },
@@ -218,6 +241,14 @@ export function generateK3Company(): K3Event[] {
   )
   buy(EQUIPMENT.acquired, 'equipment', '1220', EQUIPMENT.name, EQUIPMENT.cost)
   events.push({ type: 'asset', date: EQUIPMENT.acquired, name: EQUIPMENT.name, category: 'equipment', acquisitionDate: EQUIPMENT.acquired, cost: EQUIPMENT.cost, usefulLifeMonths: EQUIPMENT.usefulLifeMonths })
+
+  buy(SOLD_INSTRUMENT.acquired, 'equipment', '1220', SOLD_INSTRUMENT.name, SOLD_INSTRUMENT.cost)
+  events.push(
+    { type: 'asset', date: SOLD_INSTRUMENT.acquired, name: SOLD_INSTRUMENT.name, category: 'equipment', acquisitionDate: SOLD_INSTRUMENT.acquired, cost: SOLD_INSTRUMENT.cost, usefulLifeMonths: SOLD_INSTRUMENT.usefulLifeMonths },
+    { type: 'asset_sold', date: SOLD_INSTRUMENT.sold, name: SOLD_INSTRUMENT.name, net: SOLD_INSTRUMENT.soldForNet },
+    { type: 'shares_bought', date: SHARES.bought, amount: SHARES.cost },
+    { type: 'shares_sold', date: SHARES.sold, amount: SHARES.soldAtCost },
+  )
 
   // K3 from the second year: elected while that year is open, and the
   // transition booked once the last K2 year is closed.
@@ -272,6 +303,9 @@ export function generateK3Company(): K3Event[] {
     )
     if (year === BUILDING.writeDown.year) {
       events.push({ type: 'impairment', date: balansdag, year, assetName: BUILDING.name, recoverableAmount: BUILDING.writeDown.recoverableAmount })
+    }
+    if (year === REVALUATION.year) {
+      events.push({ type: 'land_revaluation', date: balansdag, amount: REVALUATION.amount, deferredTax: REVALUATION.deferredTax })
     }
     events.push({ type: 'corporate_tax', date: balansdag, year })
     if (year !== K2_YEAR) {

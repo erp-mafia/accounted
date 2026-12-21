@@ -301,10 +301,13 @@ export interface K3CashFlowRow {
   label: string
   /** fcf concept, or null for a row the taxonomy has none for (untagged). */
   concept: string | null
-  kind: 'line' | 'subtotal' | 'total'
+  /** detail: a part of the line that follows it, not added to the section's sum again. */
+  kind: 'line' | 'detail' | 'subtotal' | 'total'
   current: number
   previous: number | null
   alwaysShow: boolean
+  /** On a line with its parts above it: how many there are. One takes the line's place in print. */
+  detailRows?: number
   /** LikvidaMedel is an instant concept: the balance at the year's start or end. */
   instant?: 'start' | 'end'
 }

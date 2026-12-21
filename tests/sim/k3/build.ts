@@ -28,7 +28,7 @@ import { confirmingDuplicate, createCompany, ensurePayrollYears, simBooks } from
 import { installSimClock, setSimDay } from '../clock'
 import { SimDoors } from '../doors'
 import { giveAuditorStatement, lockAndSign, recordMeeting, writeAnnualReport, type K3AnnualReport } from './annual-report'
-import { BUILDING, CUSTOMERS, DIVIDEND, EMPLOYEES, generateK3Company, K2_YEAR, K3_COMPANY, SUPPLIERS, type K3Event } from './generate'
+import { BUILDING, CUSTOMERS, DIVIDEND, EMPLOYEES, generateK3Company, K2_YEAR, K3_COMPANY, LAND, LOAN, REVALUATION, SHARES, SUPPLIERS, type K3Event } from './generate'
 
 /** What the files and the judge need to find the company again. */
 export interface K3State {
@@ -141,6 +141,52 @@ export async function buildK3Company(options: K3BuildOptions): Promise<K3State> 
         await bankVoucher(event.date, 'Banklån för fastigheten', event.amount, [
           { account_number: '2350', credit_amount: event.amount - event.currentPart },
           { account_number: '2417', credit_amount: event.currentPart },
+        ])
+        return
+      case 'loan_security': {
+        const agreement = await doors.write('gnubok_create_agreement', {
+          kind: 'loan',
+          title: 'Banklån för fastigheten',
+          counterparty_name: 'Simulerad Bank AB',
+          starts_on: event.date,
+          principal: LOAN.amount,
+        })
+        await doors.write('gnubok_create_security', {
+          kind: 'fastighetsinteckning',
+          description: 'Fastighetsinteckning för banklånet',
+          amount: event.amount,
+          in_favour_of_name: 'Simulerad Bank AB',
+          agreement_id: agreement.agreement_id,
+          valid_from: event.date,
+        })
+        return
+      }
+      case 'shares_bought':
+        await bankVoucher(event.date, `Köp av aktier i ${SHARES.name}`, -event.amount, [{ account_number: '1350', debit_amount: event.amount }])
+        return
+      case 'shares_sold':
+        await bankVoucher(event.date, `Försäljning av aktier i ${SHARES.name} till anskaffningsvärdet`, event.amount, [{ account_number: '1350', credit_amount: event.amount }])
+        return
+      case 'asset_sold': {
+        const year = Number(event.date.slice(0, 4))
+        const gross = event.net * 1.25
+        const sold = await doors.write('gnubok_dispose_asset', {
+          asset_id: assetId(event.name),
+          disposal_type: 'sale',
+          disposed_at: event.date,
+          disposed_proceeds: gross,
+          proceeds_account: '1930',
+          vat_treatment: 'standard_25',
+          fiscal_period_id: fiscalPeriods[year],
+        })
+        await linkBankRow(event.date, gross, `Försäljning av ${event.name}`, sold.disposal_journal_entry_id)
+        return
+      }
+      case 'land_revaluation':
+        await voucher(event.date, 'Uppskrivning av mark', [
+          { account_number: '1130', debit_amount: event.amount },
+          { account_number: '2085', credit_amount: event.amount - event.deferredTax },
+          { account_number: '2240', credit_amount: event.deferredTax },
         ])
         return
       case 'loan_payment':
@@ -343,7 +389,12 @@ export async function buildK3Company(options: K3BuildOptions): Promise<K3State> 
       }
       case 'deferred_tax': {
         const period = { id: fiscalPeriods[event.year], period_end: `${event.year}-12-31` }
-        await doors.write('gnubok_set_deferred_tax_inputs', { fiscal_period_id: period.id, loss_recognised: false, loss_reason: null, manual_items: [] })
+        // Land has no tax plan the register could follow: its tax value is stated.
+        const manualDifferences =
+          event.year >= REVALUATION.year
+            ? [{ label: 'Uppskriven mark', nature: 'asset', carrying_amount: LAND.cost + REVALUATION.amount, tax_value: LAND.cost }]
+            : []
+        await doors.write('gnubok_set_deferred_tax_inputs', { fiscal_period_id: period.id, loss_recognised: false, loss_reason: null, manual_items: manualDifferences })
         await requireClosingRatesForDeferredTax(supabase, companyId, period)
         const entry = await postDeferredTax(supabase, companyId, userId, period, {
           closingDeficit: () => closingDeficitOnLedger(supabase, companyId, period.id),

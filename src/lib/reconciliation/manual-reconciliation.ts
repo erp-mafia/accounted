@@ -5,7 +5,7 @@ import { roundOre } from '@/lib/money'
 import { generateTrialBalance } from '@/lib/reports/trial-balance'
 import { generateARLedger } from '@/lib/reports/ar-ledger'
 import { generateSupplierLedger } from '@/lib/reports/supplier-ledger'
-import { generateVacationLiability } from '@/lib/reports/vacation-liability'
+import { generateBookedVacationSpec } from '@/lib/reports/vacation-liability'
 import {
   manualAccountKey,
   type BridgeLine,
@@ -190,7 +190,10 @@ async function readSpecificationAmounts(
   }
   if (wants('2920') || wants('2940')) {
     tasks.push(
-      generateVacationLiability(supabase, companyId, snapshot.as_of)
+      // The booked specification alone: what 2920 and 2940 hold is its
+      // accrued totals, and the computed liability beside it (a roster
+      // valuation of its own) is not read here.
+      generateBookedVacationSpec(supabase, companyId, snapshot.as_of)
         .then((r) => {
           if (wants('2920')) out.set('2920', { amount: roundOre(-r.totals.accruedAmount), unconverted_fx_count: 0 })
           if (wants('2940')) out.set('2940', { amount: roundOre(-r.totals.accruedAvgifter), unconverted_fx_count: 0 })

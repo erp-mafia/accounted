@@ -44,12 +44,9 @@ import { deleteDraftInvoice } from '@/lib/invoices/delete-draft-invoice'
 import { replaceInvoiceItems } from '@/lib/invoices/replace-invoice-items'
 import { resolveInvoicePayeeChoice } from '@/lib/invoices/invoice-payee'
 import { withAmountToPay, type AmountToPayRow } from '@/lib/invoices/amount-to-pay-fields'
-import {
-  PAYMENT_REFERENCE_PITFALL,
-  withPaymentReference,
-  type PaymentReferenceRow,
-} from '@/lib/invoices/payment-reference-fields'
-import { INVOICE_REMINDER_PITFALL, withInvoiceReminders } from '@/lib/invoices/reminder-fields'
+import { PAYMENT_REFERENCE_PITFALL, type PaymentReferenceRow } from '@/lib/invoices/payment-reference-fields'
+import { INVOICE_REMINDER_PITFALL } from '@/lib/invoices/reminder-fields'
+import { withInvoiceReadFields } from '@/lib/invoices/read-fields'
 import type { Currency, InvoiceDocumentType } from '@/types'
 import { isoDateSchema } from '@/lib/invariants/zod'
 
@@ -272,11 +269,10 @@ export const GET = withApiV1<{ params: Promise<{ companyId: string; id: string }
       quote_status?: string | null
       valid_until?: string | null
     } & OverdueInvoiceInput & AmountToPayRow & PaymentReferenceRow
-    const [withAmounts] = await withAmountToPay(ctx.supabase, ctx.companyId!, [row])
-    // crm#1886: the reference its PDF prints, from the projection the list
-    // and the MCP reads use.
-    const [withReference] = await withPaymentReference(ctx.supabase, ctx.companyId!, [withAmounts])
-    const [withReminders] = await withInvoiceReminders(ctx.supabase, ctx.companyId!, [withReference])
+    // What it asks the customer to pay, the reference its PDF prints
+    // (crm#1886) and the reminders sent, from the projection the list and the
+    // MCP reads use.
+    const [withReminders] = await withInvoiceReadFields(ctx.supabase, ctx.companyId!, [row])
     return ok(
       { ...withReminders, status: effectiveInvoiceStatus(row), quote_status: effectiveQuoteStatus(row) },
       { requestId: ctx.requestId },
