@@ -29,6 +29,10 @@
  * task waits in Att göra until a person marks it Klar (setTaskHandled, with
  * its Ångra in Gjort) or puts it back in Inkommande (returnToInbox).
  *
+ * Before it sorts, a copy of a purchase booked already (./inbox-copy.ts) and a
+ * private purchase out of the owner's own mailbox (./inbox-private.ts) are
+ * taken out of the Inkorg, as a person's "Ta bort ur Inkorgen" would.
+ *
  * Best effort by design, like the bank proposal: a failure is logged and
  * never fails the door that filed the item.
  */
@@ -55,6 +59,8 @@ import { appendProcessingHistory } from '@/lib/processing-history/append'
 import { resolveInboxCreditTarget } from '@/lib/supplier-invoices/credit-target'
 import { lookupSupplierInvoiceDuplicates } from '@/lib/supplier-invoices/duplicate-lookup'
 import { proposeSupplierInvoiceForInboxItem } from './inbox-supplier-invoice-proposal'
+import { removeCopyOfBookedPurchase } from './inbox-copy'
+import { takeOutPrivatePurchase } from './inbox-private'
 import type { ProcessingHistoryActor } from '@/types'
 import type { OperationOutcome } from './types'
 
@@ -220,6 +226,11 @@ export async function sortInboxItem(
   log: Pick<Logger, 'warn'> = defaultLog,
 ): Promise<InboxSortOutcome | null> {
   if (!isInflowSorterEnabled(companyId)) return null
+  // A copy of a purchase booked already leaves the Inkorg as it is read
+  // (./inbox-copy.ts): nothing is left to sort.
+  if (await removeCopyOfBookedPurchase(supabase, companyId, inboxItemId, log)) return null
+  // A private purchase out of the owner's own mailbox leaves it too (./inbox-private.ts).
+  if (await takeOutPrivatePurchase(supabase, companyId, inboxItemId, log)) return null
   try {
     const { data, error } = await supabase.from('invoice_inbox_items').select(ITEM_COLUMNS).eq('id', inboxItemId).eq('company_id', companyId).maybeSingle()
     if (error) throw new Error(error.message)

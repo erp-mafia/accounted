@@ -107,7 +107,10 @@ function doorStamp(door: ReceivedMailDoor, deferExtraction: boolean): DoorStamp 
   if (door.arrivalSource === 'intake_email') return { source: 'email', channelContext: null, pipeline: null }
   // inboxSourceForIntake maps the two other doors to mail_hunt and upload.
   const source = inboxSourceForIntake(door.arrivalSource) as DoorStamp['source']
-  const channelContext: InboxChannelContext = { intake_source: door.arrivalSource }
+  const channelContext: InboxChannelContext = {
+    intake_source: door.arrivalSource,
+    ...(door.mailbox ? { mail_mailbox: door.mailbox.trim().toLowerCase() } : {}),
+  }
   return {
     source,
     channelContext,

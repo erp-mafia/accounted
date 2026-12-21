@@ -79,7 +79,7 @@ const ONE_CLICK_FORMS: Partial<Record<DecisionAction, ReadonlyArray<NonNullable<
  * Evidence that already says where the payment is, or that none is found: the
  * bank check's reason for proposing nothing would contradict it.
  */
-const BANK_CHECK_SILENT: ReadonlySet<DecisionEvidence['kind']> = new Set(['bank_match', 'payment_booked', 'payment_candidates', 'company_card'])
+const BANK_CHECK_SILENT: ReadonlySet<DecisionEvidence['kind']> = new Set(['bank_match', 'payment_booked', 'payment_candidates', 'company_card', 'same_purchase', 'nothing_to_book'])
 
 /** What POST /items/:id/suggest-booking answers, as far as the focus view reads it. */
 export interface SuggestedBooking {
@@ -1225,6 +1225,10 @@ function Evidence({ evidence, suggestion }: { evidence: DecisionEvidence | null;
       }
       case 'same_file_on':
         return t('ev_same_file_on', { voucher: evidence.voucher })
+      case 'same_purchase':
+        return t(evidence.booked ? `ev_same_purchase_booked_${evidence.basis}` : `ev_same_purchase_open_${evidence.basis}`)
+      case 'nothing_to_book':
+        return t(evidence.zeroTotal ? 'ev_nothing_to_book_zero' : 'ev_nothing_to_book')
       case 'company_card':
         return t(evidence.account ? 'ev_company_card_account' : 'ev_company_card_no_row', { last4: evidence.cardLast4 })
       case 'payment_candidates':

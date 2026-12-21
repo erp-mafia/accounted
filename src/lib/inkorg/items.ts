@@ -16,6 +16,7 @@ import type { BankMatch } from '@/lib/documents/inbox-bank-match'
 import { readableName, subjectName } from './names'
 import type { InboxPairing } from './pairs'
 import type { SameInvoice } from './same-invoice'
+import type { SamePurchase } from './same-purchase'
 import type { BookedPayment } from './booked-payment'
 import type { CardPayment } from './card-payment'
 
@@ -61,6 +62,8 @@ export interface InkorgItem extends SortedItemFields {
   document_journal_entry_id?: string | null
   email_from: string | null
   email_subject: string | null
+  /** When the mail it came in was received: for a mailbox read late, long before the item was filed (created_at). */
+  email_received_at?: string | null
   error_message: string | null
   /** The vendor's own icon from our logos bucket (lib/vendor-logos), when one is stored. */
   logo_url?: string | null
@@ -76,6 +79,12 @@ export interface InkorgItem extends SortedItemFields {
    * its other pages or a copy. Computed when the list was read; null for none.
    */
   same_invoice?: SameInvoice | null
+  /**
+   * The purchase it is a copy of (./same-purchase.ts): one booked or
+   * registered already, or an older one still open. Computed when the list
+   * was read; null for none.
+   */
+  same_purchase?: SamePurchase | null
   /**
    * The booked bank row it looks like the missing underlag of (./booked-payment.ts):
    * paid and booked already, without a document. Computed when the list was read; null for none.
@@ -185,6 +194,24 @@ export function mailSenderOf(item: InkorgItem): string | null {
   if (!MAIL_SOURCES.has(doorOf(item))) return null
   const { name, address } = parseMailbox(item.channel_context?.mail_from?.trim() || item.email_from)
   return address ?? name
+}
+
+/**
+ * The connected mailbox the item came out of, by its address
+ * (channel_context.mail_mailbox), for the opened item's facts line; null for
+ * every other door and for an item filed before the mailbox was kept.
+ */
+export function mailboxOf(item: Pick<InkorgItem, 'channel_context'>): string | null {
+  const mailbox = (item.channel_context as { mail_mailbox?: unknown } | null | undefined)?.mail_mailbox
+  return typeof mailbox === 'string' && mailbox.trim() !== '' ? mailbox.trim() : null
+}
+
+/**
+ * When the document came: the mail's own time for a mail (a connected
+ * mailbox read months of mail at once), else when it was filed.
+ */
+export function arrivedAt(item: Pick<InkorgItem, 'created_at' | 'email_received_at'>): string {
+  return item.email_received_at || item.created_at
 }
 
 /**

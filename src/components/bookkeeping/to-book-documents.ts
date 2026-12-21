@@ -1,4 +1,4 @@
-import { itemHeadline, queueFor, type InkorgItem } from '@/lib/inkorg/items'
+import { arrivedAt, itemHeadline, queueFor, type InkorgItem } from '@/lib/inkorg/items'
 import { resolveInboxKind } from '@/lib/documents/inbox-kind'
 import { pairsOnBankRow } from '@/lib/documents/inbox-bank-match'
 import type { ToBookDocument } from '@/lib/bookkeeping/to-book'
@@ -41,7 +41,8 @@ export function toBookDocuments(items: readonly InkorgItem[]): ToBookDocument[] 
       return {
         id: item.id,
         name: head.name ?? item.email_from?.trim() ?? '',
-        date: head.documentDate ?? item.created_at.slice(0, 10),
+        // No date read off it: when the mail came (a mailbox read months back), else when it was filed.
+        date: head.documentDate ?? arrivedAt(item).slice(0, 10),
         amount: head.amount,
         currency: head.amount == null ? null : head.currency,
         // A proposal on the amount alone (mojlig) is never held on its bank

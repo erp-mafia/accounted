@@ -101,9 +101,14 @@ export function UnsavedArrivalsLine({
     return t('had_inbox', { name })
   }
 
+  // A file the company already had is no problem: nothing was lost and nothing waits, so the line is a fact,
+  // not a warning. Only a mail or a file that did not come in (over the cap, refused, not fetched) is one.
+  const problems = data.arrivals.filter((arrival) => arrival.reason !== 'already_had').reduce((sum, arrival) => sum + arrival.count, 0)
+
   return (
     <div className={className}>
       <AttnLine
+        tone={problems > 0 ? 'warning' : 'info'}
         action={{ label: open ? t('collapse') : t('show'), onClick: () => setOpen((value) => !value) }}
         trailing={
           <>
@@ -114,7 +119,7 @@ export function UnsavedArrivalsLine({
           </>
         }
       >
-        {t('headline', { count: data.count })}
+        {problems > 0 ? t('headline', { count: problems }) : t('headline_had', { count: data.count })}
       </AttnLine>
       {open && (
         <ul className="mt-2 space-y-1.5 pl-6 text-xs leading-5 text-muted-foreground">

@@ -53,6 +53,8 @@ function useMailboxStateText(): (line: MailboxStateLine) => { text: string; atte
             return { text: tMail('reader_no_mailbox'), attention: true }
           case 'retrying':
             return { text: tMail('reader_retrying'), attention: false }
+          case 'catching_up':
+            return { text: tMail('reader_catching_up', { date: formatDateLong(line.line.since) }), attention: false }
         }
         break
       case 'searched':

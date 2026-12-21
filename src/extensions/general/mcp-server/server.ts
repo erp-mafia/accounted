@@ -568,6 +568,7 @@ import { resolveInboxKind } from '@/lib/documents/inbox-kind'
 import { bookingStateOfItem, type InboxItemBookingRow } from '@/lib/documents/inbox-item-claim'
 import { INBOX_ITEM_DOCUMENT_HOLD, isOpenInboxItem, whereInboxItemOpen, withDocumentHold, type DocumentHoldRow } from '@/lib/documents/inbox-item-state'
 import { sameInvoiceItems, type SameInvoiceItem } from '@/lib/inkorg/same-invoice'
+import { samePurchaseItems, type SamePurchaseItem } from '@/lib/inkorg/same-purchase'
 import { inboxAddressCarriesName, resolveInboxAddress } from '@/lib/documents/inbox-address'
 import { intakeSourceForInboxItem, type IntakeSourceId } from '@/lib/intake/sources'
 import { loadDocumentReading } from '@/lib/documents/reading/load'
@@ -20471,6 +20472,11 @@ export const tools: McpTool[] = [
       // (lib/inkorg/same-invoice.ts): register it once, the rest is underlag.
       const sameInvoice = sameInvoiceItems((data || []).map((row) =>
         withDocumentHold(row as unknown as DocumentHoldRow) as unknown as SameInvoiceItem))
+      // The same receipt or invoice that came in twice (lib/inkorg/same-purchase.ts):
+      // a copy of a purchase booked already, or of an older one still open, is
+      // never booked or paid again; the agent removes it instead.
+      const samePurchase = samePurchaseItems((data || []).map((row) =>
+        withDocumentHold(row as unknown as DocumentHoldRow) as unknown as SamePurchaseItem))
 
       const mapped = (data || []).map((item) => {
         const extracted = item.extracted_data as Record<string, unknown> | null
@@ -20515,6 +20521,7 @@ export const tools: McpTool[] = [
           email_subject: item.email_subject,
           error_message: item.error_message,
           ...(sameInvoice.has(item.id) ? { same_invoice_as: sameInvoice.get(item.id)!.item_ids } : {}),
+          ...(samePurchase.has(item.id) ? { copy_of: samePurchase.get(item.id) } : {}),
         }
       })
 
