@@ -4974,6 +4974,8 @@
     "members_employee_login_cta": "Invite from the employee's card",
     "members_count": "{count, plural, =1 {# member} other {# members}} in {companyName}",
     "members_manage_admins_only": "Only owners and admins can invite or remove members.",
+    "members_byra_reach": "Through {byra}, the company is also reached by {count, plural, =1 {one agent or key} other {# agents and keys}}.",
+    "members_byra_reach_link": "See in Access",
     "members_manage_admins_only_owner": "Only owners and admins can invite or remove members. Ask {owner}.",
     "members_load_failed": "The member list could not be loaded, so members and invitations cannot be shown right now.",
     "members_load_retry": "Try again",

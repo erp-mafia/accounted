@@ -4974,6 +4974,8 @@
     "members_employee_login_cta": "Bjud in från den anställdas kort",
     "members_count": "{count, plural, =1 {# medlem} other {# medlemmar}} i {companyName}",
     "members_manage_admins_only": "Bara ägare och administratörer kan bjuda in eller ta bort medlemmar.",
+    "members_byra_reach": "Via {byra} når också {count, plural, =1 {en agent eller nyckel} other {# agenter och nycklar}} bolaget.",
+    "members_byra_reach_link": "Se i Åtkomst",
     "members_manage_admins_only_owner": "Bara ägare och administratörer kan bjuda in eller ta bort medlemmar. Fråga {owner}.",
     "members_load_failed": "Medlemslistan kunde inte läsas in, så medlemmar och inbjudningar kan inte visas just nu.",
     "members_load_retry": "Försök igen",

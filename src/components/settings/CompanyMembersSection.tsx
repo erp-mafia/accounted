@@ -18,7 +18,7 @@ import { SettingsGroup, SettingsRowNote, SettingsSelect } from '@/components/set
 import { ROLE_TRIGGER_CLASS } from '@/components/settings/TeamPanel'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { SettingsTopBarPortal, useSettingsTopBarSlots } from '@/components/settings/SettingsTopBar'
-import { parseCompanyMembersPayload, type MembersProfileChoice } from '@/components/settings/members-payload'
+import { parseCompanyMembersPayload, type MembersByraReach, type MembersProfileChoice } from '@/components/settings/members-payload'
 import { PACKAGES } from '@/lib/modules/packages'
 import { PROFILES, isProfileId, latestProfile, packagesOffIn, type ProfileId } from '@/lib/modules/profiles'
 import { isInviteExpired } from '@/components/settings/invite-expiry'
@@ -132,6 +132,8 @@ export function CompanyMembersSection() {
   // starts at what the server preselects (the stored profile, else the one
   // derived from the legal form, else Standard) and travels with the invite.
   const [profileChoice, setProfileChoice] = useState<MembersProfileChoice | null>(null)
+  // A byrå's client: how many of the byrå's own connections also reach the company.
+  const [byraReach, setByraReach] = useState<MembersByraReach | null>(null)
   const [inviteProfile, setInviteProfile] = useState<ProfileId | null>(null)
 
   const fetchMembers = useCallback(async () => {
@@ -172,6 +174,7 @@ export function CompanyMembersSection() {
       setInviteRequiresUpgrade(parsed.inviteRequiresUpgrade)
       setProfileChoice(parsed.profileChoice)
       setInviteProfile(parsed.profileChoice?.preselected ?? null)
+      setByraReach(parsed.byraReach)
     } catch {
       setMembers(null)
       setInvitations(null)
@@ -613,6 +616,23 @@ export function CompanyMembersSection() {
           )}
         </div>
       ))}
+
+      {/* Who else reaches the company: the byrå's own agents and keys, as a
+          count under the list (never names or keys), with the way to the
+          byrå's Åtkomst for its owners and admins. One quiet line. */}
+      {byraReach && (
+        <p className="px-1 pt-3 text-[13px] text-muted-foreground">
+          {t('members_byra_reach', { byra: byraReach.byraName, count: byraReach.count })}
+          {byraReach.accessHref && (
+            <>
+              {' '}
+              <Link href={byraReach.accessHref} className="underline underline-offset-2 hover:text-foreground">
+                {t('members_byra_reach_link')}
+              </Link>
+            </>
+          )}
+        </p>
+      )}
 
       {/* Shareable accept link from the latest invite: one sentence, not a
           banner. A send that failed or was skipped (no mail provider) is the

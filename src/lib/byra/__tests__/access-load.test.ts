@@ -5,7 +5,7 @@ import { createTableMockSupabase } from '@/tests/helpers'
 const mocks = vi.hoisted(() => ({ membership: vi.fn() }))
 vi.mock('@/lib/clients/fetch-client-overview', () => ({ getByraMembership: (...a: unknown[]) => mocks.membership(...a) }))
 
-import { keyReach, loadByraAccess } from '../access'
+import { byraAccessHref, byraConnectionsReaching, keyReach, loadByraAccess } from '../access'
 
 const session = createTableMockSupabase()
 const service = createTableMockSupabase()
@@ -182,5 +182,52 @@ describe('loadByraAccess: what the byrå limits', () => {
     onlyKey(claude)
     service.setTable('connection_limits', { data: [{ id: 'l1', agent_identity_id: 'agent-1', company_id: null, paused: false, levels: { 'bookkeeping.write': 'maybe' } }] })
     await expect(load()).rejects.toThrow()
+  })
+})
+
+describe('byraConnectionsReaching: who of the byrå reaches one client, for its Användare', () => {
+  beforeEach(() => {
+    service.setTable('companies', { data: { team_id: 'team-1' } })
+    service.setTable('teams', { data: { id: 'team-1', name: 'Byrån', kind: 'byra' } })
+    service.setTable('team_members', { data: [{ user_id: 'anna', role: 'owner' }, { user_id: 'johan', role: 'member' }] })
+    service.setTable('company_members', {
+      data: [
+        { id: '1', company_id: 'c1', user_id: 'anna', role: 'owner' },
+        { id: '4', company_id: 'c1', user_id: 'johan', role: 'member' },
+        { id: '6', company_id: 'c1', user_id: 'lina', role: 'owner' },
+      ],
+    })
+  })
+
+  it('counts the byrå\'s own connections that reach the client, as Åtkomst lists them, and none of the client\'s', async () => {
+    const reach = await byraConnectionsReaching(asClient(service), 'c1', 'anna')
+    // Anna's AI sign-in and payroll key, Johan's read-only key: Lina's own key and the service account homed elsewhere are not the byrå's at c1.
+    expect(reach).toEqual({ teamId: 'team-1', teamName: 'Byrån', connections: 3, viewerManagesByra: true })
+    expect(service.calls).toContainEqual(expect.objectContaining({ table: 'companies', method: 'eq', args: ['id', 'c1'] }))
+    expect(service.calls).toContainEqual(expect.objectContaining({ table: 'company_members', method: 'in', args: ['company_id', ['c1']] }))
+    // Read on the service client only: the person asking need not be of the byrå.
+    expect(session.supabase.from).not.toHaveBeenCalled()
+  })
+
+  it('says whether the person asking manages the byrå, and so may open its Åtkomst', async () => {
+    expect((await byraConnectionsReaching(asClient(service), 'c1', 'johan'))?.viewerManagesByra).toBe(false)
+    expect((await byraConnectionsReaching(asClient(service), 'c1', 'lina'))?.viewerManagesByra).toBe(false)
+  })
+
+  it('is null for a company that is not a byrå\'s client, and reads no key', async () => {
+    service.setTable('teams', { data: { id: 'team-1', name: 'Anna', kind: 'personal' } })
+    expect(await byraConnectionsReaching(asClient(service), 'c1', 'anna')).toBeNull()
+    service.setTable('companies', { data: { team_id: null } })
+    expect(await byraConnectionsReaching(asClient(service), 'c1', 'anna')).toBeNull()
+    expect(service.calls.some((c) => c.table === 'api_keys')).toBe(false)
+  })
+
+  it('throws when the company read fails', async () => {
+    service.setTable('companies', { data: null, error: { message: 'boom' } })
+    await expect(byraConnectionsReaching(asClient(service), 'c1', 'anna')).rejects.toBeTruthy()
+  })
+
+  it('links to Åtkomst filtered to the client', () => {
+    expect(byraAccessHref('c1')).toBe('/byra/access?client=c1')
   })
 })

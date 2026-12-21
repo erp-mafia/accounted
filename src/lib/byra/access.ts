@@ -11,7 +11,10 @@
  * the team's live clients or by the people who are members of them, both
  * read on the person's own session first, so nothing outside the byrå's
  * clients is read. No key, hash or token is read: a key is shown by its
- * name, its kind and what it may do.
+ * name, its kind and what it may do. A client's own Användare reads one
+ * number from the same derivation (byraConnectionsReaching): how many of the
+ * byrå's connections reach it, on the service client, keyed by that client
+ * and its byrå.
  *
  * A person's key reaches a client when its person is a member of the client
  * and the key's company list lets it in (lib/auth/api-keys
@@ -201,11 +204,37 @@ export async function loadByraAccess(
     .map((c) => ({ id: c.id, name: settingsNames.get(c.id) || c.name }))
     .sort((a, b) => a.name.localeCompare(b.name, 'sv'))
 
+  const { people, connections } = await accessPicture(supabase, service, team.id, companyIds)
+  return {
+    allowed: true,
+    team,
+    role: membership.role,
+    clients,
+    people: sortPeople(people),
+    connections: sortConnections(connections),
+    testClient: await loadTestClient(service, membership.teamId),
+  }
+}
+
+/**
+ * The people and connections that reach the given clients of a byrå team,
+ * and what each connection may do there: Åtkomst's picture, and the one
+ * derivation of which connections reach a client. `reader` reads the team's
+ * people and the clients' members (the person's own session on Åtkomst, the
+ * service client for one client's count); keys, company lists, identities,
+ * limits and names are read through `service`. Throws when a read fails.
+ */
+async function accessPicture(
+  reader: SupabaseClient,
+  service: SupabaseClient,
+  teamId: string,
+  companyIds: string[],
+): Promise<{ people: AccessPerson[]; connections: AccessConnection[] }> {
   const [teamRows, memberRows] = await Promise.all([
-    supabase.from('team_members').select('user_id, role').eq('team_id', membership.teamId),
+    reader.from('team_members').select('user_id, role').eq('team_id', teamId),
     readInSlices<{ company_id: string; user_id: string; role: string }>(companyIds, async (slice) => ({
       data: await fetchAllRows<{ id: string; company_id: string; user_id: string; role: string }>(({ from, to }) =>
-        supabase.from('company_members').select('id, company_id, user_id, role').in('company_id', slice).order('id', { ascending: true }).range(from, to),
+        reader.from('company_members').select('id, company_id, user_id, role').in('company_id', slice).order('id', { ascending: true }).range(from, to),
       ),
       error: null,
     })),
@@ -281,7 +310,7 @@ export async function loadByraAccess(
     readInSlices<{ id: string; paused_at: string | null }>(identityIds, (slice) => service.from('agent_identities').select('id, paused_at').in('id', slice)),
     // A partner's connection is named by the partner (a failed read names it as an AI connection).
     partnerSlugs.length > 0 ? partnerClientNames(service, partnerSlugs) : Promise.resolve(new Map<string, string>()),
-    loadLimitSets(service, team.id),
+    loadLimitSets(service, teamId),
   ])
   if (lists.error) throw lists.error
   if (identities.error) throw identities.error
@@ -354,13 +383,48 @@ export async function loadByraAccess(
     })
   }
 
+  return { people, connections }
+}
+
+/** Åtkomst filtered to one client: where a byrå's owner or admin sees who reaches it. */
+export function byraAccessHref(companyId: string): string {
+  return `/byra/access?${new URLSearchParams({ client: companyId }).toString()}`
+}
+
+export interface ByraReach {
+  teamId: string
+  teamName: string
+  /** The byrå's own connections (agents, API keys, service accounts) that reach the company. */
+  connections: number
+  /** Whether the person asking manages the byrå (owner or admin), and so may open its Åtkomst. */
+  viewerManagesByra: boolean
+}
+
+/**
+ * Who of the byrå reaches one of its clients, for the client's own Användare:
+ * how many of the byrå's own connections reach the company, the connections
+ * on the byrå's side of Åtkomst filtered to that client, by the same
+ * derivation (accessPicture). Null when the company is not a byrå's client.
+ * Only the count leaves here: names and keys never do. SERVICE client: the
+ * person asking is a member of the company, not necessarily of the byrå, and
+ * every read is keyed by this company and its byrå. Throws when a read fails.
+ */
+export async function byraConnectionsReaching(service: SupabaseClient, companyId: string, viewerId: string): Promise<ByraReach | null> {
+  const { data: company, error } = await service.from('companies').select('team_id').eq('id', companyId).maybeSingle()
+  if (error) throw error
+  const teamId = (company as { team_id: string | null } | null)?.team_id ?? null
+  if (!teamId) return null
+  const { data: team, error: teamError } = await service.from('teams').select('id, name, kind').eq('id', teamId).maybeSingle()
+  if (teamError) throw teamError
+  const byra = team as { id: string; name: string | null; kind: string } | null
+  if (!byra || byra.kind !== 'byra') return null
+
+  const { people, connections } = await accessPicture(service, service, byra.id, [companyId])
+  const viewer = people.find((p) => p.userId === viewerId && p.side === 'byra')
   return {
-    allowed: true,
-    team,
-    role: membership.role,
-    clients,
-    people: sortPeople(people),
-    connections: sortConnections(connections),
-    testClient: await loadTestClient(service, membership.teamId),
+    teamId: byra.id,
+    teamName: byra.name ?? '',
+    connections: connections.filter((c) => c.side === 'byra' && c.companyIds.includes(companyId)).length,
+    viewerManagesByra: !!viewer && managesByra(viewer.role as ClientOverview['role']),
   }
 }

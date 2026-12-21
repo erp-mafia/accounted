@@ -25,13 +25,14 @@ describe('parseCompanyMembersPayload', () => {
       canInvite: true,
       inviteRequiresUpgrade: false,
       profileChoice: null,
+      byraReach: null,
     })
   })
 
   it('accepts a confirmed-empty roster (that is data, not a failure)', () => {
     expect(
       parseCompanyMembersPayload({ data: { members: [], invitations: [], canInvite: false } }),
-    ).toEqual({ members: [], invitations: [], canInvite: false, inviteRequiresUpgrade: false, profileChoice: null })
+    ).toEqual({ members: [], invitations: [], canInvite: false, inviteRequiresUpgrade: false, profileChoice: null, byraReach: null })
   })
 
   it('rejects a 200 with no data envelope instead of fabricating an empty roster', () => {
@@ -52,7 +53,7 @@ describe('parseCompanyMembersPayload', () => {
     // A truthy non-boolean must not unlock the invite form.
     expect(
       parseCompanyMembersPayload({ data: { members: [], invitations: [], canInvite: 'yes' } }),
-    ).toEqual({ members: [], invitations: [], canInvite: false, inviteRequiresUpgrade: false, profileChoice: null })
+    ).toEqual({ members: [], invitations: [], canInvite: false, inviteRequiresUpgrade: false, profileChoice: null, byraReach: null })
   })
 
   it('only swaps the invite form for the upsell on an explicit boolean true', () => {
@@ -62,12 +63,12 @@ describe('parseCompanyMembersPayload', () => {
       parseCompanyMembersPayload({
         data: { members: [], invitations: [], canInvite: true, inviteRequiresUpgrade: 'yes' },
       }),
-    ).toEqual({ members: [], invitations: [], canInvite: true, inviteRequiresUpgrade: false, profileChoice: null })
+    ).toEqual({ members: [], invitations: [], canInvite: true, inviteRequiresUpgrade: false, profileChoice: null, byraReach: null })
     expect(
       parseCompanyMembersPayload({
         data: { members: [], invitations: [], canInvite: true, inviteRequiresUpgrade: true },
       }),
-    ).toEqual({ members: [], invitations: [], canInvite: true, inviteRequiresUpgrade: true, profileChoice: null })
+    ).toEqual({ members: [], invitations: [], canInvite: true, inviteRequiresUpgrade: true, profileChoice: null, byraReach: null })
   })
 
   it('passes the byrå profile choice through only when it names known profiles', () => {
@@ -86,6 +87,24 @@ describe('parseCompanyMembersPayload', () => {
         ?.profileChoice,
     ).toBeNull()
     expect(parseCompanyMembersPayload({ data: { ...base, profileChoice: 'yes' } })?.profileChoice).toBeNull()
+  })
+
+  it('passes who of the byrå reaches the company through only when it is well formed', () => {
+    const base = { members: [], invitations: [], canInvite: false }
+    const reach = (byraReach: unknown) => parseCompanyMembersPayload({ data: { ...base, byraReach } })?.byraReach
+    expect(reach({ byraName: 'Byrån AB', count: 3, accessHref: '/byra/access?client=c1' })).toEqual({
+      byraName: 'Byrån AB',
+      count: 3,
+      accessHref: '/byra/access?client=c1',
+    })
+    expect(reach({ byraName: 'Byrån AB', count: 1, accessHref: null })).toEqual({ byraName: 'Byrån AB', count: 1, accessHref: null })
+    // A link that leaves Åtkomst is dropped, the line stays.
+    expect(reach({ byraName: 'Byrån AB', count: 1, accessHref: 'https://elsewhere.test' })?.accessHref).toBeNull()
+    // No line without a count of at least one, or from an older server.
+    expect(reach({ byraName: 'Byrån AB', count: 0, accessHref: null })).toBeNull()
+    expect(reach({ byraName: 'Byrån AB', count: 1.5, accessHref: null })).toBeNull()
+    expect(reach({ count: 2 })).toBeNull()
+    expect(reach(undefined)).toBeNull()
   })
 })
 
