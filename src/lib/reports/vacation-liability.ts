@@ -163,8 +163,12 @@ export async function generateVacationLiability(
   companyId: string,
   asOfDate: string
 ): Promise<VacationLiabilityReport> {
-  const spec = await generateBookedVacationSpec(supabase, companyId, asOfDate)
-  const valuation = await computeVacationLiability(supabase, companyId, asOfDate)
+  // Independent reads (the ledger's specification, the roster's valuation):
+  // side by side, each a chain of round trips of its own.
+  const [spec, valuation] = await Promise.all([
+    generateBookedVacationSpec(supabase, companyId, asOfDate),
+    computeVacationLiability(supabase, companyId, asOfDate),
+  ])
   return mergeComputedLiability(spec, valuation)
 }
 
