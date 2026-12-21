@@ -15,7 +15,7 @@ import {
   type SettingsGroupKey,
 } from '@/lib/navigation/settings-sections'
 import { useCameFrom } from '@/components/dashboard/use-came-from'
-import { useCompany, useKallorHref } from '@/contexts/CompanyContext'
+import { useCompany } from '@/contexts/CompanyContext'
 import { byraGroupLabel, useByraSettingsScope } from './useSettingsNavItems'
 
 /**
@@ -78,8 +78,6 @@ export function SettingsTopBarProvider({ children }: { children: React.ReactNode
   const byraScope = useByraSettingsScope()
   // Opened from another page (Källor's tiles): that page is the way back, not the hub the section is filed under.
   const cameFrom = useCameFrom()
-  // Källor, the hub of every connection page, is the Att göra page where the decision inbox is on.
-  const kallorHref = useKallorHref()
   const { byraTeam } = useCompany()
   const t = useTranslations('settings_nav')
   const tNav = useTranslations('nav')
@@ -117,7 +115,7 @@ export function SettingsTopBarProvider({ children }: { children: React.ReactNode
             ) : hub ? (
               <PageHeaderParent
                 label={t(settingsMessageKey(hub) as never)}
-                href={hub === 'ways-in' ? kallorHref : `/settings/${hub}${byraScope ? '?ctx=byra' : ''}`}
+                href={`/settings/${hub}${byraScope ? '?ctx=byra' : ''}`}
               />
             ) : group ? (
               <span className="hidden shrink-0 items-center gap-1 sm:flex">
