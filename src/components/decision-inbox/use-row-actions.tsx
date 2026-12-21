@@ -67,12 +67,7 @@ export function useRowActions({
         const res = await fetch(`/api/transactions/${id}/ignore`, { method: 'POST' })
         const body = (await res.json().catch(() => null)) as { error?: unknown } | null
         if (!res.ok || body?.error) {
-          toast({
-            title: t('ignore_failed'),
-            description: body ? getErrorMessage(body, { locale, statusCode: res.status, context: 'transaction' }) : undefined,
-            variant: 'destructive',
-          })
-          return
+          return [t('ignore_failed'), body ? getErrorMessage(body, { locale, statusCode: res.status, context: 'transaction' }) : null].filter(Boolean).join(': ')
         }
         void refreshBankRows()
         toast({

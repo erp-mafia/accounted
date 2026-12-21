@@ -108,12 +108,7 @@ export default function AssetsPage() {
           const res = await fetch(`/api/assets/${asset.id}`, { method: 'DELETE' })
           if (!res.ok) {
             const body = await res.json().catch(() => null)
-            toast({
-              title: t('delete_failed_title'),
-              description: getErrorMessage(body?.error ?? body),
-              variant: 'destructive',
-            })
-            throw new Error('asset delete failed')
+            return [t('delete_failed_title'), getErrorMessage(body?.error ?? body)].filter(Boolean).join(': ')
           }
         },
       )

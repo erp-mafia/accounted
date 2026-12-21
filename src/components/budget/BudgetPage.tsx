@@ -159,8 +159,9 @@ export function BudgetPage() {
       { title: t('delete_title', { name: budget.name }), description: t('delete_description'), confirmLabel: t('delete_confirm') },
       async () => {
         const res = await budgetCall(`/api/budgets/${budget.budget_id}`, { method: 'DELETE' }, locale)
-        if (!res.ok) toast({ title: t('action_failed'), description: res.message, variant: 'destructive' })
-        deleted = res.ok
+        // A refusal stays in the confirm, said in its footer.
+        if (!res.ok) return [t('action_failed'), res.message].filter(Boolean).join(': ')
+        deleted = true
       },
     )
     if (!deleted) return

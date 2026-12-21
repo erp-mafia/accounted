@@ -157,8 +157,7 @@ export default function BookingBlocks() {
         const res = await fetch(`/api/rules/blocks/${rule.rule_id}`, { method: 'DELETE' })
         const body = await res.json().catch(() => ({}))
         if (!res.ok) {
-          toast({ title: t('toast_failed'), description: getErrorMessage(body, { statusCode: res.status }), variant: 'destructive' })
-          throw new Error('archive failed')
+          return `${t('toast_failed')}: ${getErrorMessage(body, { statusCode: res.status })}`
         }
         toast({ title: t('toast_archived') })
         await mutate()

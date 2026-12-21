@@ -158,19 +158,17 @@ export function SpendSettingsContent() {
         confirmLabel: t('disconnect_confirm'),
       },
       async () => {
-        // The action owns its error feedback: a request that never answers, or answers unreadably, says so too.
+        // A failure stays in the confirm, said in its footer: a request that never answers, or answers unreadably, too.
         let res: Response
         let json: { error?: unknown }
         try {
           res = await fetch(`/api/spend/connections/${connection.id}/disconnect`, { method: 'POST' })
           json = await res.json()
-        } catch (err) {
-          toast({ title: t('disconnect_failed'), variant: 'destructive' })
-          throw err
+        } catch {
+          return t('disconnect_failed')
         }
         if (!res.ok || json.error) {
-          toast({ title: t('disconnect_failed'), description: getErrorMessage(json, { statusCode: res.status, locale: errorLocale }), variant: 'destructive' })
-          throw new Error('disconnect failed')
+          return `${t('disconnect_failed')}: ${getErrorMessage(json, { statusCode: res.status, locale: errorLocale })}`
         }
         void load()
       },

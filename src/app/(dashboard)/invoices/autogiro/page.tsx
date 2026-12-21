@@ -149,8 +149,7 @@ export default function AutogiroPage() {
           locale,
         )
         if (!result.ok) {
-          toast({ title: t('create_file_failed'), description: result.message, variant: 'destructive' })
-          throw new Error(result.message)
+          return [t('create_file_failed'), result.message].filter(Boolean).join(': ')
         }
         const skipped = result.data.skipped.length
         const download = await downloadAutogiroFile(result.data.file, locale)

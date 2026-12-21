@@ -11,7 +11,6 @@ import { DestructiveConfirmDialog, useDestructiveConfirm } from '@/components/ui
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
 import { SegmentedControl } from '@/components/ui/segmented-control'
 import { TableSkeleton } from '@/components/ui/table-skeleton'
-import { useToast } from '@/components/ui/use-toast'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
@@ -31,7 +30,6 @@ const ALL = '__all'
 export default function PayInputsPage() {
   const t = useTranslations('pay_import')
   const locale = useLocale() as ErrorLocale
-  const { toast } = useToast()
   const { canWrite } = useCanWrite()
   const { employees } = useEmployees({ includeInactive: true })
   const { dialogProps, confirm } = useDestructiveConfirm()
@@ -94,8 +92,7 @@ export default function PayInputsPage() {
         )
         if (!res.ok) {
           const body: unknown = await res.json().catch(() => null)
-          toast({ title: getErrorMessage(body, { statusCode: res.status, locale }), variant: 'destructive' })
-          throw new Error('refused')
+          return getErrorMessage(body, { statusCode: res.status, locale })
         }
         setSource(ALL)
         setReload((n) => n + 1)

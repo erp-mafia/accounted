@@ -155,8 +155,7 @@ export function PosSalesSettingsContent() {
         const res = await fetch(`/api/pos-sales/connections/${connection.id}/disconnect`, { method: 'POST' })
         const json = await res.json()
         if (!res.ok || json.error) {
-          toast({ title: t('disconnect_failed'), description: getErrorMessage(json, { statusCode: res.status, locale: errorLocale }), variant: 'destructive' })
-          throw new Error('disconnect failed')
+          return `${t('disconnect_failed')}: ${getErrorMessage(json, { statusCode: res.status, locale: errorLocale })}`
         }
         void load()
       },

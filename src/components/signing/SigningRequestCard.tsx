@@ -105,8 +105,7 @@ export function SigningRequestCard({ request, available, onChanged, showHeading 
         try {
           await cancelSigningRequest(request.signing_request_id)
         } catch (error) {
-          toast({ title: t('cancel_failed'), description: getErrorMessage(signingErrorBody(error), { locale }), variant: 'destructive' })
-          throw error
+          return `${t('cancel_failed')}: ${getErrorMessage(signingErrorBody(error), { locale })}`
         }
       },
     )
