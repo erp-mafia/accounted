@@ -8,8 +8,9 @@
  * (a byte-identical copy) misses it whenever the sender makes the file anew
  * per mail, so the copy was filed, read, and asked about as a purchase of its
  * own. Read here, by the purchase rule (lib/documents/same-purchase-reading.ts):
- * the same total, and the same supplier and document number, or the same
- * mail subject, as an item booked or registered already. A proof that is
+ * the same total, and the same supplier and document number, the same mail
+ * subject, or the same supplier, day and minute, as an item booked or
+ * registered already. A proof that is
  * only likely (the same supplier, price and day) never acts by itself: the
  * list says it (lib/inkorg/same-purchase.ts) and a person decides.
  *
@@ -36,7 +37,7 @@ const defaultLog = createLogger('inbox.copy')
 /** Who takes a copy out, as Senast borttagna names it. */
 export const INBOX_COPY_ACTOR_LABEL = 'inflow-sorter'
 
-const ITEM_COLUMNS = `id, user_id, status, created_at, document_id, kind_hint, email_subject, extracted_data, routed_to_arkiv_at, matched_transaction_id, created_supplier_invoice_id, created_journal_entry_id, ${INBOX_ITEM_DOCUMENT_HOLD}`
+const ITEM_COLUMNS = `id, user_id, status, created_at, document_id, kind_hint, email_subject, resend_email_id, extracted_data, routed_to_arkiv_at, matched_transaction_id, created_supplier_invoice_id, created_journal_entry_id, ${INBOX_ITEM_DOCUMENT_HOLD}`
 
 /** The most candidates one amount brings back: a copy is read against at most this many items of the same total. */
 const CANDIDATES_READ = 200
@@ -49,6 +50,7 @@ interface ItemRow {
   document_id: string | null
   kind_hint: string | null
   email_subject: string | null
+  resend_email_id: string | null
   extracted_data: Record<string, unknown> | null
   routed_to_arkiv_at: string | null
   matched_transaction_id: string | null
@@ -115,7 +117,8 @@ export async function bookedTwinOf(
   const own = new Set(arrivals.get(item.id) ?? [])
   const twins = candidates.filter((c) => !(arrivals.get(c.twin.id) ?? []).some((arrival) => own.has(arrival)))
   // The strongest proof, then the oldest booking.
-  twins.sort((a, b) => (a.basis === b.basis ? 0 : a.basis === 'number' ? -1 : 1))
+  const rank = { number: 0, subject: 1, time: 2, date: 3 } as const
+  twins.sort((a, b) => rank[a.basis] - rank[b.basis])
   return twins[0] ?? null
 }
 

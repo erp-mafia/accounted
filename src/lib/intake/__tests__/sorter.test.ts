@@ -189,6 +189,9 @@ describe('sortEnvelope: the mailbox door opens exactly what it opened before', (
     expect(expectOf(envelope({ subject: 'Orderbekräftelse 55120' }))).toEqual({ kind: 'receipt', role: 'order_confirmation' })
     expect(expectOf(envelope({ subject: 'Bokningsbekräftelse: hotellet' }))).toEqual({ kind: 'receipt', role: 'booking_confirmation' })
     expect(expectOf(envelope({ subject: 'Ditt kvitto' }))).toEqual({ kind: 'receipt', role: 'receipt' })
+    // A payment that went through is its receipt (Booking.com's "Betalning genomförd").
+    expect(expectOf(envelope({ subject: 'Betalning genomförd' }))).toEqual({ kind: 'receipt', role: 'receipt' })
+    expect(expectOf(envelope({ subject: 'Payment successful' }))).toEqual({ kind: 'receipt', role: 'receipt' })
     expect(expectOf(envelope({ subject: 'Faktura 10023' }))).toEqual({ kind: 'supplier_invoice', role: null })
     expect(expectOf(envelope({ subject: 'Hej', attachmentNames: ['underlag.pdf'] }))).toEqual({ kind: null, role: null })
     expect(expectOf(envelope({ subject: 'Faktura 10023', attachmentNames: ['kvitto.pdf'] }))).toEqual({ kind: 'supplier_invoice', role: null })

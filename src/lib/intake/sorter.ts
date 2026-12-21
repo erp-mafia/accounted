@@ -196,7 +196,16 @@ export interface EnvelopeExpectation {
 const ENVELOPE_WORD_GROUPS: ReadonlyArray<{ words: readonly string[]; expect: EnvelopeExpectation }> = [
   { words: ['kreditnota', 'credit note', 'credit memo'], expect: { kind: 'credit_note', role: null } },
   {
-    words: ['kvitto', 'betalningsbekräftelse', 'betalning mottagen', 'receipt', 'payment confirmation', 'payment received'],
+    words: [
+      'kvitto',
+      'betalningsbekräftelse',
+      'betalning mottagen',
+      'betalning genomförd',
+      'receipt',
+      'payment confirmation',
+      'payment received',
+      'payment successful',
+    ],
     expect: { kind: 'receipt', role: 'receipt' },
   },
   {

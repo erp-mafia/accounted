@@ -34,6 +34,7 @@ export function reading(overrides: {
   documentKind?: Extraction['documentKind']
   payment?: Extraction['payment']
   prominentAmounts?: Extraction['prominentAmounts']
+  purchaseTime?: Extraction['purchaseTime']
 } = {}): Extraction {
   return {
     supplier: { name: null, orgNumber: null, vatNumber: null, address: null, bankgiro: null, plusgiro: null, iban: null, bic: null, ...overrides.supplier },
@@ -45,5 +46,6 @@ export function reading(overrides: {
     documentKind: overrides.documentKind ?? null,
     payment: overrides.payment ?? null,
     prominentAmounts: overrides.prominentAmounts,
+    ...(overrides.purchaseTime !== undefined ? { purchaseTime: overrides.purchaseTime } : {}),
   } as Extraction
 }

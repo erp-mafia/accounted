@@ -14,7 +14,8 @@
  *
  * One purchase needs all of:
  *   - a receipt or a supplier invoice on both sides (a credit note, a letter
- *     or the company's own invoice never is one);
+ *     or the company's own invoice never is one); a reading from before
+ *     documents were classified counts as a receipt when it names a supplier;
  *   - the same total, to the öre, not zero, in one currency: a copy never
  *     costs another amount, and an amount that differs is another purchase;
  *   - no two read dates that disagree;
@@ -22,8 +23,11 @@
  *       number    the same supplier and the same document number;
  *       subject   the same mail subject, once Fwd:, Re: and their Swedish
  *                 forms are taken off, naming something of its own (a digit
- *                 or a #): "Receipt from SHACK15 #TRE6" twice. Two numbers
- *                 read that differ are two documents, whatever the subject;
+ *                 or a #): "Receipt from SHACK15 #TRE6" twice, in two mails
+ *                 (every file of one mail has its subject). Two numbers read
+ *                 that differ are two documents, whatever the subject;
+ *       time      the same supplier on the same read date at the same
+ *                 minute (a receipt's purchase time): one till, one moment;
  *       date      the same supplier on the same read date, both receipts:
  *                 likely, never sure (two coffees at the same price on one
  *                 day are two purchases), so nothing acts on it by itself.
@@ -37,16 +41,18 @@ import type { InvoiceExtractionResult } from '@/types'
 import { normaliseInvoiceNumber, normaliseSupplierName } from './same-invoice-reading'
 
 /** What made two readings one purchase, strongest first. */
-export type SamePurchaseBasis = 'number' | 'subject' | 'date'
+export type SamePurchaseBasis = 'number' | 'subject' | 'time' | 'date'
 
-/** The proofs a door may act on by itself: a number or a subject, never a date alone. */
-export const SURE_PURCHASE_BASES: ReadonlySet<SamePurchaseBasis> = new Set<SamePurchaseBasis>(['number', 'subject'])
+/** The proofs a door may act on by itself: a number, a subject or a minute, never a date alone. */
+export const SURE_PURCHASE_BASES: ReadonlySet<SamePurchaseBasis> = new Set<SamePurchaseBasis>(['number', 'subject', 'time'])
 
 /** An item as the rule reads it: its reading, the kind it was filed as, the subject of the mail it came in. */
 export interface PurchaseSource {
   extracted_data?: unknown
   kind_hint?: string | null
   email_subject?: string | null
+  /** The mail it came in, by the door's key (resend_email_id): the files of one mail share its subject. */
+  resend_email_id?: string | null
 }
 
 /** What the rule compares of one reading; null when the reading is no purchase with a total. */
@@ -57,7 +63,11 @@ export interface PurchaseFingerprint {
   supplier: string | null
   number: string | null
   date: string | null
+  /** The purchase time read off a receipt, to the minute ("21:01"). */
+  time: string | null
   subject: string | null
+  /** The mail it came in; null for an upload. */
+  mail: string | null
 }
 
 /** Reply and forward marks a mail client puts before a subject, Swedish and English: "Fwd:", "VB:", "Sv:", "Re:", "Fw:", "AW:", "Antw:". */
@@ -79,6 +89,13 @@ export function purchaseSubjectKey(subject: string | null | undefined): string |
   return key
 }
 
+/** A purchase time as read ("21:01", "9:05:33"), to the minute; null when none was read. */
+function purchaseMinute(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  const m = /^\s*(\d{1,2})[:.](\d{2})/.exec(value)
+  return m ? `${m[1].padStart(2, '0')}:${m[2]}` : null
+}
+
 /** A number the reading holds: a number, or a numeric string (an older reading's). */
 function amountOf(value: unknown): number | null {
   const n = typeof value === 'number' ? value : typeof value === 'string' && value.trim() !== '' ? Number(value) : NaN
@@ -92,7 +109,10 @@ const currencyCode = (code: unknown): string => (typeof code === 'string' && cod
 export function purchaseFingerprint(source: PurchaseSource): PurchaseFingerprint | null {
   const data = (source.extracted_data ?? null) as InvoiceExtractionResult | null
   if (!data) return null
-  const kind = resolveInboxKind({ kind_hint: source.kind_hint ?? null, extracted_data: data })
+  // A reading from before documents were classified names no kind: with a supplier and a total read, it is a
+  // purchase all the same (the inbox only ever read bills then), counted as a receipt.
+  const resolved = resolveInboxKind({ kind_hint: source.kind_hint ?? null, extracted_data: data })
+  const kind = resolved === null && normaliseSupplierName(data.supplier?.name) ? 'receipt' : resolved
   if (kind !== 'receipt' && kind !== 'supplier_invoice') return null
   const total = amountOf(data.totals?.total)
   if (total === null || equalOre(total, 0)) return null
@@ -104,7 +124,9 @@ export function purchaseFingerprint(source: PurchaseSource): PurchaseFingerprint
     supplier: normaliseSupplierName(data.supplier?.name),
     number: normaliseInvoiceNumber(data.invoice?.invoiceNumber),
     date: ISO_DATE_RE.test(rawDate) ? rawDate : null,
+    time: purchaseMinute(data.purchaseTime),
     subject: purchaseSubjectKey(source.email_subject),
+    mail: typeof source.resend_email_id === 'string' && source.resend_email_id.trim() ? source.resend_email_id.trim() : null,
   }
 }
 
@@ -126,7 +148,10 @@ export function samePurchaseBasis(a: PurchaseFingerprint, b: PurchaseFingerprint
   if (numbersDiffer) return null
   // A subject is the mail's: the supplier, where both are read, still has to be one.
   const suppliersDiffer = !!a.supplier && !!b.supplier && a.supplier !== b.supplier
-  if (a.subject && a.subject === b.subject && !suppliersDiffer) return 'subject'
+  // Every file of one mail has its subject: the subject tells two mails apart, never two files of one.
+  const oneMail = !!a.mail && a.mail === b.mail
+  if (a.subject && a.subject === b.subject && !suppliersDiffer && !oneMail) return 'subject'
+  if (sameSupplier && a.date && a.date === b.date && a.time && a.time === b.time) return 'time'
   if (sameSupplier && a.kind === 'receipt' && b.kind === 'receipt' && a.date && a.date === b.date) return 'date'
   return null
 }

@@ -20426,6 +20426,7 @@ export const tools: McpTool[] = [
           id, document_id, status, source, created_at, extracted_data, matched_supplier_id,
           matched_transaction_id, created_supplier_invoice_id, created_journal_entry_id,
           routed_to_arkiv_at, email_from, email_subject, error_message, bank_match_checked_at, bank_match_source_key, document_attachments(file_name, upload_source),
+          kind_hint, resend_email_id,
           intake_stamp:channel_context->>intake_source, intake_channel:channel_context->>channel, ${INBOX_ITEM_DOCUMENT_HOLD}
         `)
         .eq('company_id', companyId)

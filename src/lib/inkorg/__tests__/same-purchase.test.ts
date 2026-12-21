@@ -60,10 +60,24 @@ describe('readsAsSamePurchase', () => {
     expect(readsAsSamePurchase(receipt('old'), receipt('new', {}, { invoice: { invoiceDate: '2026-10-06', currency: 'USD' } }))).toBeNull()
   })
 
+  it('never reads two files of one mail as one purchase by the subject they share', () => {
+    const first = receipt('new-1', { email_subject: 'Parkering 1234', resend_email_id: 'mail-1' })
+    const second = receipt('new-2', { email_subject: 'Parkering 1234', resend_email_id: 'mail-1' }, { invoice: { invoiceDate: '2026-10-05', currency: 'USD' } })
+    expect(readsAsSamePurchase(first, second)).toBe('date')
+    expect(readsAsSamePurchase(first, receipt('new-3', { email_subject: 'Parkering 1234', resend_email_id: 'mail-2' }))).toBe('subject')
+  })
+
   it('reads two numbers that differ as two documents, whatever the subject says', () => {
     const a = receipt('old', {}, { invoice: { invoiceNumber: 'A-1', invoiceDate: '2026-10-05', currency: 'USD' } })
     const b = receipt('new', {}, { invoice: { invoiceNumber: 'A-2', invoiceDate: '2026-10-05', currency: 'USD' } })
     expect(readsAsSamePurchase(a, b)).toBeNull()
+  })
+
+  it('is one purchase by the same supplier, day and minute when no number or subject says so', () => {
+    const a = receipt('old', { email_subject: null }, { purchaseTime: '21:01' })
+    const b = receipt('new', { email_subject: 'Kvitto' }, { purchaseTime: '21:01:44' })
+    expect(readsAsSamePurchase(a, b)).toBe('time')
+    expect(readsAsSamePurchase(a, receipt('new', { email_subject: null }, { purchaseTime: '21:02' }))).toBe('date')
   })
 
   it('takes the same supplier on the same day at the same price as likely only, and only for receipts', () => {
@@ -72,6 +86,12 @@ describe('readsAsSamePurchase', () => {
     expect(readsAsSamePurchase(a, b)).toBe('date')
     const invoice = receipt('new', { email_subject: null }, { documentKind: 'supplier_invoice' })
     expect(readsAsSamePurchase(a, invoice)).toBeNull()
+  })
+
+  it('reads an old reading with no kind as a purchase when it names a supplier, never one that names none', () => {
+    expect(readsAsSamePurchase(receipt('old', {}, { documentKind: null }), receipt('new', {}, { documentKind: null }))).toBe('subject')
+    const nameless = { documentKind: null, supplier: { name: null } }
+    expect(readsAsSamePurchase(receipt('old', {}, nameless), receipt('new', {}, nameless))).toBeNull()
   })
 
   it('never reads a total of 0, a credit note or a reading with no total as a purchase', () => {

@@ -40,6 +40,7 @@ function row(id: string, overrides: Row = {}, reading: Row = {}): Row {
     document_id: `doc-${id}`,
     kind_hint: null,
     email_subject: id === OLD ? 'Fwd: Receipt from Example Cafe #TRE6' : 'Receipt from Example Cafe #TRE6',
+    resend_email_id: `mail-${id}`,
     extracted_data: {
       documentKind: 'receipt',
       supplier: { name: 'Example Cafe' },

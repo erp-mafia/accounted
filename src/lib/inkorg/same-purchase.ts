@@ -6,8 +6,8 @@
  * copy of it: it is never asked who paid, never matched to a payment and
  * never booked again (lib/inkorg/decision.ts same_purchase_booked). An open
  * item that reads as an older one still open is that one's copy: the older
- * one is the purchase, this one goes (same_purchase_open), on a number or a
- * subject only, never on a date alone, and never for a half of an invoice and
+ * one is the purchase, this one goes (same_purchase_open), on a number, a
+ * subject or a minute only, never on a date alone, and never for a half of an invoice and
  * its receipt from one mail (./pairs.ts makes those one purchase already).
  *
  * Read-time only: nothing is merged, moved or deleted here. Where the inflow
@@ -33,6 +33,7 @@ export type SamePurchaseItem = StageFields & {
   extracted_data?: unknown
   kind_hint?: string | null
   email_subject?: string | null
+  resend_email_id?: string | null
 }
 
 /** What an open item's row says about the purchase it is a copy of. */
@@ -45,7 +46,7 @@ export interface SamePurchase {
   basis: SamePurchaseBasis
 }
 
-const BASIS_RANK: Readonly<Record<SamePurchaseBasis, number>> = { number: 0, subject: 1, date: 2 }
+const BASIS_RANK: Readonly<Record<SamePurchaseBasis, number>> = { number: 0, subject: 1, time: 2, date: 3 }
 
 /** Booked, registered or routed away: nothing in the Inkorg waits on it. */
 function handled(item: SamePurchaseItem): boolean {
