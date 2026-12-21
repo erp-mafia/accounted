@@ -124,40 +124,41 @@ export function CalendarFeedSettings() {
   }
 
   const regenerateToken = async () => {
-    const ok = await confirmAction({
-      title: t('regen_dialog_title'),
-      description: t('regen_dialog_description'),
-      confirmLabel: t('regen_confirm'),
-      variant: 'warning',
-    })
-    if (!ok) return
+    // The action runs inside the confirm: a refusal stays there, said in its footer.
+    await confirmAction(
+      {
+        title: t('regen_dialog_title'),
+        description: t('regen_dialog_description'),
+        confirmLabel: t('regen_confirm'),
+        variant: 'warning',
+      },
+      async () => {
+        setIsRegenerating(true)
 
-    setIsRegenerating(true)
+        try {
+          const response = await fetch('/api/calendar/feed', {
+            method: 'DELETE',
+          })
 
-    try {
-      const response = await fetch('/api/calendar/feed', {
-        method: 'DELETE',
-      })
+          if (!response.ok) {
+            throw new Error('Failed to regenerate token')
+          }
 
-      if (!response.ok) {
-        throw new Error('Failed to regenerate token')
-      }
+          const { data } = await response.json()
+          setFeed(data)
 
-      const { data } = await response.json()
-      setFeed(data)
-
-      toast({
-        title: t('toast_new_link_title'),
-        description: t('toast_new_link_description'),
-      })
-    } catch {
-      toast({
-        title: t('toast_regen_failed'),
-        variant: 'destructive',
-      })
-    } finally {
-      setIsRegenerating(false)
-    }
+          toast({
+            title: t('toast_new_link_title'),
+            description: t('toast_new_link_description'),
+          })
+        } catch {
+          // Not swallowed: the confirm stays open and says it in its footer.
+          return t('toast_regen_failed')
+        } finally {
+          setIsRegenerating(false)
+        }
+      },
+    )
   }
 
   const copyToClipboard = async (text: string) => {

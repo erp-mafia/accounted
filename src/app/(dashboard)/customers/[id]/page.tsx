@@ -281,43 +281,38 @@ export default function CustomerDetailPage({
 
   async function handleDelete() {
     if (!customer) return
-    const ok = await confirmAction({
-      title: t('delete_confirm_title', { name: customer.name }),
-      description: t('delete_confirm_description'),
-      confirmLabel: t('delete_confirm_label'),
-      variant: 'destructive',
-    })
-    if (!ok) return
-
-    try {
-      const response = await fetch(`/api/customers/${id}`, {
-        method: 'DELETE',
-      })
-
-      if (!response.ok) {
-        // A refusal says why and what to do first (drafts to delete, invoices
-        // that keep the customer): show it instead of a bare "try again".
-        toast({
-          title: t('delete_failed_title'),
-          description: await getResponseErrorMessage(response, 'customer', errorLocale),
-          variant: 'destructive',
-        })
-        return
-      }
-
-      toast({
-        title: t('deleted_title'),
-        description: customer.name,
-      })
-      void invalidateReferenceData('ref:customers')
-      router.push('/customers')
-    } catch {
-      toast({
-        title: t('delete_failed_title'),
-        description: t('retry'),
+    // The action runs inside the confirm: a refusal stays there, said in its footer.
+    await confirmAction(
+      {
+        title: t('delete_confirm_title', { name: customer.name }),
+        description: t('delete_confirm_description'),
+        confirmLabel: t('delete_confirm_label'),
         variant: 'destructive',
-      })
-    }
+      },
+      async () => {
+        try {
+          const response = await fetch(`/api/customers/${id}`, {
+            method: 'DELETE',
+          })
+
+          if (!response.ok) {
+            // A refusal says why and what to do first (drafts to delete, invoices
+            // that keep the customer): show it instead of a bare "try again".
+            return `${t('delete_failed_title')}: ${await getResponseErrorMessage(response, 'customer', errorLocale)}`
+          }
+
+          toast({
+            title: t('deleted_title'),
+            description: customer.name,
+          })
+          void invalidateReferenceData('ref:customers')
+          router.push('/customers')
+        } catch {
+          // Not swallowed: the confirm stays open and says it in its footer.
+          return `${t('delete_failed_title')}: ${t('retry')}`
+        }
+      },
+    )
   }
 
   if (isLoading) {

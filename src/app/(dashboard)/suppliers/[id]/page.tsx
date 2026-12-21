@@ -200,23 +200,23 @@ export default function SupplierDetailPage() {
   }
 
   async function handleDelete() {
-    const ok = await confirmAction({
-      title: t('delete_confirm_title'),
-      description: t('delete_confirm_description', { name: supplier?.name ?? '' }),
-      confirmLabel: t('delete_confirm_label'),
-      variant: 'destructive',
-    })
-    if (!ok) return
-
-    const res = await fetch(`/api/suppliers/${params.id}`, { method: 'DELETE' })
-    const result = await res.json()
-    if (!res.ok) {
-      toast({ title: t('delete_failed_title'), description: getErrorMessage(result, { context: 'supplier' }), variant: 'destructive' })
-    } else {
-      toast({ title: t('deleted_title'), description: t('deleted_description') })
-      void invalidateReferenceData('ref:suppliers')
-      router.push('/suppliers')
-    }
+    // The action runs inside the confirm: a refusal stays there, said in its footer.
+    await confirmAction(
+      {
+        title: t('delete_confirm_title'),
+        description: t('delete_confirm_description', { name: supplier?.name ?? '' }),
+        confirmLabel: t('delete_confirm_label'),
+        variant: 'destructive',
+      },
+      async () => {
+        const res = await fetch(`/api/suppliers/${params.id}`, { method: 'DELETE' })
+        const result = await res.json()
+        if (!res.ok) return `${t('delete_failed_title')}: ${getErrorMessage(result, { context: 'supplier' })}`
+        toast({ title: t('deleted_title'), description: t('deleted_description') })
+        void invalidateReferenceData('ref:suppliers')
+        router.push('/suppliers')
+      },
+    )
   }
 
   if (isLoading) {

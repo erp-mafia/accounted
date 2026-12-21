@@ -115,27 +115,32 @@ function CompanyLinkPanel() {
   }
 
   const revoke = async (link: CompanyLink) => {
-    const ok = await confirm({
-      title: t('company_revoke_title'),
-      description: t('company_revoke_confirm', { phone: link.phoneMasked, company: companyName }),
-      confirmLabel: t('revoke_button'),
-    })
-    if (!ok) return
-    setRevokingId(link.id)
-    try {
-      const response = await fetch(`${BASE}/company-link/revoke`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ linkId: link.id }),
-      })
-      if (!response.ok) throw new Error('revoke failed')
-      setLinks((prev) => prev.filter((row) => row.id !== link.id))
-      toast({ title: t('revoked_toast') })
-    } catch {
-      toast({ title: t('revoke_failed'), variant: 'destructive' })
-    } finally {
-      setRevokingId(null)
-    }
+    // The action runs inside the confirm: a refusal stays there, said in its footer.
+    await confirm(
+      {
+        title: t('company_revoke_title'),
+        description: t('company_revoke_confirm', { phone: link.phoneMasked, company: companyName }),
+        confirmLabel: t('revoke_button'),
+      },
+      async () => {
+        setRevokingId(link.id)
+        try {
+          const response = await fetch(`${BASE}/company-link/revoke`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ linkId: link.id }),
+          })
+          if (!response.ok) throw new Error('revoke failed')
+          setLinks((prev) => prev.filter((row) => row.id !== link.id))
+          toast({ title: t('revoked_toast') })
+        } catch {
+          // Not swallowed: the confirm stays open and says it in its footer.
+          return t('revoke_failed')
+        } finally {
+          setRevokingId(null)
+        }
+      },
+    )
   }
 
   if (isLoading) {

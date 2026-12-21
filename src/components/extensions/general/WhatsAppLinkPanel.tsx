@@ -166,24 +166,29 @@ export function WhatsAppLinkPanel() {
   }
 
   const revoke = async () => {
-    const ok = await confirm({
-      title: t('disconnect_label'),
-      description: t('revoke_confirm'),
-      confirmLabel: t('revoke_button'),
-    })
-    if (!ok) return
-    setIsSaving(true)
-    try {
-      const response = await fetch(`${BASE}/link/revoke`, { method: 'POST' })
-      if (!response.ok) throw new Error('revoke failed')
-      setStatus({ linked: false })
-      setMinted(null)
-      toast({ title: t('revoked_toast') })
-    } catch {
-      toast({ title: t('revoke_failed'), variant: 'destructive' })
-    } finally {
-      setIsSaving(false)
-    }
+    // The action runs inside the confirm: a refusal stays there, said in its footer.
+    await confirm(
+      {
+        title: t('disconnect_label'),
+        description: t('revoke_confirm'),
+        confirmLabel: t('revoke_button'),
+      },
+      async () => {
+        setIsSaving(true)
+        try {
+          const response = await fetch(`${BASE}/link/revoke`, { method: 'POST' })
+          if (!response.ok) throw new Error('revoke failed')
+          setStatus({ linked: false })
+          setMinted(null)
+          toast({ title: t('revoked_toast') })
+        } catch {
+          // Not swallowed: the confirm stays open and says it in its footer.
+          return t('revoke_failed')
+        } finally {
+          setIsSaving(false)
+        }
+      },
+    )
   }
 
   const saveQuestions = async (questionsOff: boolean) => {

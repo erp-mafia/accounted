@@ -135,57 +135,57 @@ export function FiscalPeriodEditor() {
     if (!period || !company) return
     if (!isDirty) return
 
-    const ok = await confirm({
-      title: t('fp_confirm_title'),
-      description: t('fp_confirm_description', {
-        oldStart: formatSwedishDate(period.period_start),
-        oldEnd: formatSwedishDate(period.period_end),
-        newStart: formatSwedishDate(startDate),
-        newEnd: formatSwedishDate(endDate),
-      }),
-      confirmLabel: t('fp_confirm_yes'),
-      cancelLabel: t('fp_confirm_cancel'),
-      variant: 'warning',
-    })
-    if (!ok) return
-
-    setIsSaving(true)
-    try {
-      const startYear = parseDateParts(startDate).year
-      const endYear = parseDateParts(endDate).year
-      const newName =
-        startYear === endYear
-          ? t('fp_year_label_single', { year: startYear })
-          : t('fp_year_label_range', { startYear, endYear })
-      const res = await fetch(`/api/bookkeeping/fiscal-periods/${period.id}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          period_start: startDate,
-          period_end: endDate,
-          name: newName,
+    // The action runs inside the confirm: a refusal stays there, said in its footer.
+    await confirm(
+      {
+        title: t('fp_confirm_title'),
+        description: t('fp_confirm_description', {
+          oldStart: formatSwedishDate(period.period_start),
+          oldEnd: formatSwedishDate(period.period_end),
+          newStart: formatSwedishDate(startDate),
+          newEnd: formatSwedishDate(endDate),
         }),
-      })
-      const body = await res.json().catch(() => ({}))
-      if (!res.ok) {
-        throw new Error(getUserErrorMessage(body, { locale: errorLocale, fallback: t('fp_update_failed_title') }))
-      }
-      setPeriod(body.data as FiscalPeriod)
-      // Every picker reads the shared list: refresh it with the new dates.
-      void invalidateReferenceData('ref:fiscal-periods')
-      toast({
-        title: t('fp_updated_title'),
-        description: `${formatSwedishDate(body.data.period_start)}: ${formatSwedishDate(body.data.period_end)}`,
-      })
-    } catch (err) {
-      toast({
-        title: t('fp_update_failed_title'),
-        description: err instanceof Error ? getUserErrorMessage(err) : t('fp_try_again'),
-        variant: 'destructive',
-      })
-    } finally {
-      setIsSaving(false)
-    }
+        confirmLabel: t('fp_confirm_yes'),
+        cancelLabel: t('fp_confirm_cancel'),
+        variant: 'warning',
+      },
+      async () => {
+        setIsSaving(true)
+        try {
+          const startYear = parseDateParts(startDate).year
+          const endYear = parseDateParts(endDate).year
+          const newName =
+            startYear === endYear
+              ? t('fp_year_label_single', { year: startYear })
+              : t('fp_year_label_range', { startYear, endYear })
+          const res = await fetch(`/api/bookkeeping/fiscal-periods/${period.id}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              period_start: startDate,
+              period_end: endDate,
+              name: newName,
+            }),
+          })
+          const body = await res.json().catch(() => ({}))
+          if (!res.ok) {
+            throw new Error(getUserErrorMessage(body, { locale: errorLocale, fallback: t('fp_update_failed_title') }))
+          }
+          setPeriod(body.data as FiscalPeriod)
+          // Every picker reads the shared list: refresh it with the new dates.
+          void invalidateReferenceData('ref:fiscal-periods')
+          toast({
+            title: t('fp_updated_title'),
+            description: `${formatSwedishDate(body.data.period_start)}: ${formatSwedishDate(body.data.period_end)}`,
+          })
+        } catch (err) {
+          // Not swallowed: the confirm stays open and says it in its footer.
+          return [t('fp_update_failed_title'), err instanceof Error ? getUserErrorMessage(err) : t('fp_try_again')].filter(Boolean).join(': ')
+        } finally {
+          setIsSaving(false)
+        }
+      },
+    )
   }
 
   function handleReset() {
