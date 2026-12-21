@@ -10,6 +10,8 @@
  * drafts, stornos and reversed originals, supplier invoices and account
  * names, in two companies, for several window starts. The two answers must be
  * the same jsonb, as the database owner and as the company's own user (RLS).
+ * The new body reads an imported verifikat's lines and any other verifikat's
+ * lines in two halves, so the books mix both.
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { readFileSync } from 'node:fs'
@@ -325,7 +327,7 @@ describe('get_ledger_usage_stats: the one-pass body answers as the 2026110909010
     expect(pair.after).toEqual(pair.before)
   })
 
-  it("answers empty sections for another company's id, as before", async () => {
+  it('answers empty sections for a company without books, as before', async () => {
     const { companyId } = await seedCompany()
     const { before, after } = await bothAsOwner(companyId, '2025-12-21')
     expect(after).toEqual(before)

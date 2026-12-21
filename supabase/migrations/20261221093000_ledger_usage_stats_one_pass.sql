@@ -15,16 +15,23 @@
 -- each index. With warm caches the function takes under a second for the
 -- same companies; cold, the page reads alone passed the timeout.
 --
--- Now one MATERIALIZED CTE, window_lines, reads the window's posted lines
--- once, and both sections aggregate it. The rows, filters and expressions are
--- the same as before:
---   * account_usage: posted, not storno, entry_date in the window, as before;
---   * imported_counterparty_patterns: the same rows with source_type
---     'import' (an import is never a storno, so the storno filter removes none
---     of them).
+-- Now one MATERIALIZED CTE, window_lines, reads each of the window's posted
+-- lines once, and both sections aggregate it:
+--   * an imported verifikat's lines with their amounts, through
+--     idx_journal_entry_lines_entry_id and the table, as the import section
+--     read them before;
+--   * any other verifikat's account numbers alone, from
+--     idx_journal_entry_lines_entry_account without the table, as
+--     account_usage read them before (the import section never reads these).
+-- The rows, filters and expressions are the same as before:
+--   * account_usage: posted, not storno, entry_date in the window: both
+--     halves together (source_type is NOT NULL, so 'import' and the rest
+--     are every row);
+--   * imported_counterparty_patterns: the import half (an import is never a
+--     storno, so the storno filter removes none of them).
 -- counterparty_patterns, supplier_patterns, vat_treatments_used and
--- median_booking_lag_days are unchanged. No new index: the plan reads the
--- lines through the existing idx_journal_entry_lines_entry_id.
+-- median_booking_lag_days are unchanged. No new index: both halves use an
+-- existing one.
 --
 -- The rest of the body is the 20261109090100 definition, unchanged, and so is
 -- imported_voucher_counterparty (not restated here). Same signature, language,
@@ -49,9 +56,35 @@ AS $$
   -- imported_counterparty_patterns both aggregate these rows. Two separate
   -- reads went through two different line indexes, and on a cold cache each
   -- costs one random page per verifikat; the second read now comes from here.
+  -- The window's posted lines, read once (20261221093000): account_usage and
+  -- imported_counterparty_patterns both aggregate these rows, where each read
+  -- the lines itself before. A verifikat's lines sit wherever its random uuid
+  -- falls in a line index, so on a cold cache every verifikat read costs a
+  -- random page. Each line is now read once, by the cheapest path its section
+  -- needs: an imported verifikat's lines with their amounts (the import
+  -- section sums them), any other verifikat's account numbers alone, which
+  -- idx_journal_entry_lines_entry_account answers without the table.
   WITH window_lines AS MATERIALIZED (
     SELECT
       je.id AS journal_entry_id,
+      je.entry_date,
+      je.source_type,
+      NULL::text AS description,
+      l.account_number,
+      NULL::numeric AS debit_amount,
+      NULL::numeric AS credit_amount
+    FROM public.journal_entries je
+    JOIN public.journal_entry_lines l ON l.journal_entry_id = je.id
+    WHERE je.company_id = p_company_id
+      AND je.status = 'posted'
+      -- Stornos annul: counting their swapped lines re-inflates the
+      -- account the correction moved away from. Corrections stay.
+      AND je.source_type <> 'storno'
+      AND je.source_type <> 'import'
+      AND je.entry_date >= p_from_date
+    UNION ALL
+    SELECT
+      je.id,
       je.entry_date,
       je.source_type,
       je.description,
@@ -62,9 +95,7 @@ AS $$
     JOIN public.journal_entry_lines l ON l.journal_entry_id = je.id
     WHERE je.company_id = p_company_id
       AND je.status = 'posted'
-      -- Stornos annul: counting their swapped lines re-inflates the
-      -- account the correction moved away from. Corrections stay.
-      AND je.source_type <> 'storno'
+      AND je.source_type = 'import'
       AND je.entry_date >= p_from_date
   )
   SELECT jsonb_build_object(

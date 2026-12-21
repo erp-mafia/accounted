@@ -315,8 +315,8 @@ export async function buildLedgerContext(
   }
   // Secondary reads also fail loud: silently mapping a failed read to [] would
   // make "explicit_rules: []" claim the company has no rules when the truth is
-  // "read failed". The briefing digest wraps this call in try/catch and omits
-  // the stanza; the resource surfaces the error instead of lying.
+  // "read failed". The briefing digest wraps this call in try/catch and marks
+  // the stanza unavailable; the resource surfaces the error instead of lying.
   const secondary: Array<[string, { error: { message: string } | null }]> = [
     ['company_settings', settingsRes],
     ['mapping_rules', rulesRes],
