@@ -89,15 +89,6 @@ async function companyWithEndedYear(): Promise<Company> {
      VALUES ($1, $2, 'Bokslut AB', 'aktiebolag')`,
     [seed.userId, seed.companyId],
   )
-  // The closing verifikat's accounts are in the chart already: two closes at
-  // once would otherwise both add them, and the second fails on that before
-  // it reaches what is tested here.
-  await getPool().query(
-    `INSERT INTO public.chart_of_accounts (user_id, company_id, account_number, account_name, account_class, account_type, normal_balance)
-     VALUES ($1, $2, '2099', 'Årets resultat', 2, 'equity', 'credit'),
-            ($1, $2, '8999', 'Årets resultat', 8, 'expense', 'debit')`,
-    [seed.userId, seed.companyId],
-  )
   const company = { userId: seed.userId, companyId: seed.companyId, year }
   // Numbered from 1 in each company's year, without a gap.
   voucherNumber = 0
@@ -185,12 +176,18 @@ describe("a fiscal year's årsbokslut, posted once", () => {
       secondAnswered.fire()
       return outcome
     })
-    const [firstOutcome, secondOutcome] = await Promise.all([settle(close(first, company)), secondRun])
+    // A first close that fails lets the second go on, so the test fails on
+    // the reason below and not on its time limit.
+    const firstRun = settle(close(first, company)).then((outcome) => {
+      firstChecked.fire()
+      return outcome
+    })
+    const [firstOutcome, secondOutcome] = await Promise.all([firstRun, secondRun])
 
-    expect(held).toBe(true)
     expect(firstOutcome).toEqual({ ok: true })
     expect(secondOutcome.ok).toBe(false)
     expect(secondOutcome.ok === false && userFacingCode(secondOutcome.error)).toBe('CONFLICT')
+    expect(held).toBe(true)
     expect(await written(company)).toEqual([
       expect.objectContaining({ year: '2025', description: 'Årsbokslut 2025', status: 'posted', voucher_number: 1 }),
       expect.objectContaining({ year: '2026', description: 'Ingående balans 2026', status: 'posted' }),
@@ -255,7 +252,10 @@ describe("a fiscal year's årsbokslut, posted once", () => {
     })
 
     const [firstOutcome, secondOutcome] = await Promise.all([
-      settle(close(first, company)),
+      settle(close(first, company)).then((outcome) => {
+        firstChecked.fire()
+        return outcome
+      }),
       settle(close(second, company)).then((outcome) => {
         secondDrafted.fire()
         secondAnswered.fire()
@@ -263,9 +263,9 @@ describe("a fiscal year's årsbokslut, posted once", () => {
       }),
     ])
 
-    expect({ drafted, committing }).toEqual({ drafted: true, committing: true })
     expect(firstOutcome).toEqual({ ok: true })
     expect(secondOutcome.ok === false && userFacingCode(secondOutcome.error)).toBe('CONFLICT')
+    expect({ drafted, committing }).toEqual({ drafted: true, committing: true })
     // Before refuse_second_year_closing: 2025 closed with two closing
     // verifikat and 2026 without an IB.
     expect(await written(company)).toEqual([

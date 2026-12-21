@@ -6,7 +6,7 @@ import { backfillStandardBASAccounts, seedStandardBASAccounts } from '../account
  * resolves the queued result for that table+operation. Inserts are captured.
  */
 function createMockSupabase(opts: {
-  existingRows?: { account_number: string }[]
+  existingRows?: { account_number: string; is_active?: boolean }[]
   insertError?: { code?: string; message: string } | null
   /** Accounts a concurrent request inserts between the read and the write: skipped, and not answered. */
   concurrent?: string[]
@@ -85,7 +85,7 @@ describe('backfillStandardBASAccounts', () => {
     // The caller saw 3740 as missing because it is INACTIVE: deactivation is
     // a deliberate user choice, so the backfill must not touch the row.
     const { supabase, inserts } = createMockSupabase({
-      existingRows: [{ account_number: '3740' }],
+      existingRows: [{ account_number: '3740', is_active: false }],
     })
 
     const result = await backfillStandardBASAccounts(
@@ -96,6 +96,37 @@ describe('backfillStandardBASAccounts', () => {
     expect(inserts).toHaveLength(0)
   })
 
+  it('answers an account a concurrent request added after the caller read the chart as present', async () => {
+    // The caller read 2099 and 8999 as missing; another booking added both
+    // before the read here. They are active, so nobody deactivated them.
+    const { supabase, inserts } = createMockSupabase({
+      existingRows: [
+        { account_number: '2099', is_active: true },
+        { account_number: '8999', is_active: true },
+      ],
+    })
+
+    expect(await seedStandardBASAccounts(supabase as never, 'company-1', 'user-1', ['2099', '8999'])).toEqual({
+      present: ['2099', '8999'],
+      added: [],
+      failed: [],
+    })
+    expect(inserts).toHaveLength(0)
+  })
+
+  it('answers all of them when a concurrent request added one and this call adds the other', async () => {
+    const { supabase, inserts } = createMockSupabase({
+      existingRows: [{ account_number: '2099', is_active: true }],
+    })
+
+    expect(await seedStandardBASAccounts(supabase as never, 'company-1', 'user-1', ['2099', '8999'])).toEqual({
+      present: ['2099', '8999'],
+      added: ['8999'],
+      failed: [],
+    })
+    expect((inserts[0] as Record<string, unknown>[]).map((r) => r.account_number)).toEqual(['8999'])
+  })
+
   it('adds the others when a concurrent request adds one of the accounts first', async () => {
     const { supabase } = createMockSupabase({ existingRows: [], concurrent: ['3740'] })
 
@@ -104,6 +135,16 @@ describe('backfillStandardBASAccounts', () => {
       added: ['6580'],
       failed: [],
     })
+  })
+
+  it('adds them in one order, whatever order the lines name them in', async () => {
+    // Two bookings adding the same accounts the other way round would each
+    // wait for the other, and Postgres refuses one of them (40P01).
+    const { supabase, inserts } = createMockSupabase({ existingRows: [] })
+
+    await backfillStandardBASAccounts(supabase as never, 'company-1', 'user-1', ['6580', '2893', '3740'])
+
+    expect((inserts[0] as Record<string, unknown>[]).map((r) => r.account_number)).toEqual(['2893', '3740', '6580'])
   })
 
   it('returns [] when the insert is refused', async () => {
@@ -121,7 +162,7 @@ describe('backfillStandardBASAccounts', () => {
 
   it('seeds only the missing standard accounts from a mixed list', async () => {
     const { supabase, inserts } = createMockSupabase({
-      existingRows: [{ account_number: '6580' }],
+      existingRows: [{ account_number: '6580', is_active: false }],
     })
 
     const result = await backfillStandardBASAccounts(
