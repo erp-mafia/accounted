@@ -211,6 +211,17 @@ export function mailboxOf(item: Pick<InkorgItem, 'channel_context'>): string | n
 }
 
 /**
+ * The way in the source picker lists the item under: its door, or for an
+ * item out of a connected mailbox that kept its address, that mailbox
+ * ("mailbox:<address>"), so a company with several sees each one.
+ */
+export function sourceKeyOf(item: InkorgItem): IntakeSourceId | `mailbox:${string}` {
+  const door = doorOf(item)
+  const mailbox = door === 'mailbox' ? mailboxOf(item) : null
+  return mailbox ? `mailbox:${mailbox.toLowerCase()}` : door
+}
+
+/**
  * When the document came: the mail's own time for a mail (a connected
  * mailbox read months of mail at once), else when it was filed.
  */

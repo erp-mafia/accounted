@@ -191,17 +191,35 @@ export function withoutItems(list: NextStepList, itemIds: ReadonlySet<string>): 
   }
 }
 
-/** The way in an inbox item came through (lib/inkorg/items.ts doorOf), or null for an item the list has not read. */
-export type DoorOfItem = (itemId: string) => IntakeSourceId | null
+/**
+ * The way in an inbox item came through, as the source picker lists it: the
+ * door (lib/inkorg/items.ts doorOf), or for a connected mailbox the mailbox
+ * itself (lib/inkorg/items.ts sourceKeyOf), so a company with several sees
+ * each one. Null for an item the list has not read.
+ */
+export type DoorOfItem = (itemId: string) => SourceKey | null
+
+/** A door, or one connected mailbox by its address ("mailbox:ekonomi@foretaget.example"). */
+export type SourceKey = IntakeSourceId | `mailbox:${string}`
+
+/** The door a source key belongs to: a mailbox's is the mailbox door. */
+export function doorOfSourceKey(key: SourceKey): IntakeSourceId {
+  return key.startsWith('mailbox:') ? 'mailbox' : (key as IntakeSourceId)
+}
+
+/** The mailbox address a source key names, or null for a door. */
+export function mailboxOfSourceKey(key: SourceKey): string | null {
+  return key.startsWith('mailbox:') ? key.slice('mailbox:'.length) : null
+}
 
 /**
  * The list with only the rows that came in through one way in (a door:
- * Gmail, Kivra, an upload), as Inkommande's door views list them: the rows
- * that stand for an inbox item from it. A bank row with nothing found for it,
- * a skattekonto event, a question or a proposal came through none. Null
- * keeps every row.
+ * Kivra, an upload; or one connected mailbox), as Inkommande's door views
+ * list them: the rows that stand for an inbox item from it. A bank row with
+ * nothing found for it, a skattekonto event, a question or a proposal came
+ * through none. Null keeps every row.
  */
-export function fromSource(list: NextStepList, source: IntakeSourceId | null, doorOfItem: DoorOfItem): NextStepList {
+export function fromSource(list: NextStepList, source: SourceKey | null, doorOfItem: DoorOfItem): NextStepList {
   if (source === null) return list
   const kept = (row: NextStepRow) => {
     const id = rowInboxItemId(row)
@@ -213,15 +231,23 @@ export function fromSource(list: NextStepList, source: IntakeSourceId | null, do
   }
 }
 
-/** The ways in the list's rows came through, each with how many rows, in the intake order: the source picker's choices. */
-export function sourcesOf(list: NextStepList, doorOfItem: DoorOfItem): Array<{ source: IntakeSourceId; rows: number }> {
-  const counts = new Map<IntakeSourceId, number>()
+/**
+ * The ways in the list's rows came through, each with how many rows: the
+ * source picker's choices, in the intake order, each connected mailbox on its
+ * own (by address) where the doors list the mailbox door.
+ */
+export function sourcesOf(list: NextStepList, doorOfItem: DoorOfItem): Array<{ source: SourceKey; rows: number }> {
+  const counts = new Map<SourceKey, number>()
   for (const row of [...list.groups.flatMap((entry) => entry.rows), ...list.onTheWay]) {
     const id = rowInboxItemId(row)
-    const door = id === null ? null : doorOfItem(id)
-    if (door) counts.set(door, (counts.get(door) ?? 0) + 1)
+    const key = id === null ? null : doorOfItem(id)
+    if (key) counts.set(key, (counts.get(key) ?? 0) + 1)
   }
-  return INTAKE_SOURCE_IDS.filter((source) => counts.has(source)).map((source) => ({ source, rows: counts.get(source) ?? 0 }))
+  const order = (key: SourceKey) => INTAKE_SOURCE_IDS.indexOf(doorOfSourceKey(key))
+  return [...counts.keys()]
+    .filter((key) => order(key) >= 0)
+    .sort((a, b) => order(a) - order(b) || a.localeCompare(b))
+    .map((source) => ({ source, rows: counts.get(source) ?? 0 }))
 }
 
 /**
