@@ -1186,6 +1186,23 @@ describe('resolve_payment_order', () => {
     } finally {
       sync.release()
     }
+    // It waits for the signing before it takes the order, as a resign takes them, so the two never deadlock.
+    const resign = await getPool().connect()
+    const other = await getPool().connect()
+    try {
+      await resign.query('BEGIN')
+      await resign.query(`SELECT id FROM public.payment_order_batches WHERE id = $1 FOR UPDATE`, [ctx.batchId])
+      const waiting = resolve(ctx, 'not_at_bank', { bankAnswer: 'not_found' })
+      await new Promise((done) => setTimeout(done, 300))
+      await other.query('BEGIN')
+      await expect(other.query(`SELECT id FROM public.payment_orders WHERE id = $1 FOR UPDATE NOWAIT`, [ctx.orderId])).resolves.toBeTruthy()
+      await other.query('ROLLBACK')
+      await resign.query('COMMIT')
+      expect(await waiting).toMatchObject({ ok: false, code: 'not_resolvable' })
+    } finally {
+      resign.release()
+      other.release()
+    }
     await getPool().query(`UPDATE public.payment_order_batches SET status = 'signed' WHERE id = $1`, [ctx.batchId])
     expect(await resolve(ctx, 'not_at_bank')).toMatchObject({ ok: false, code: 'not_resolvable' })
     expect(await resolve(ctx, 'not_at_bank', { bankAnswer: 'still_there' })).toMatchObject({ ok: false, code: 'not_resolvable' })

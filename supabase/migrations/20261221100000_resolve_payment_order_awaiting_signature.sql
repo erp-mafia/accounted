@@ -19,9 +19,10 @@
 -- and (bank_answer_recent) when the locked order holds a bank answer from
 -- within two weeks, both counted by the Stockholm day as the caller counts.
 -- That holds for every status the branch takes, so it refuses more than
--- before, never less; the caller turns either into the day to name. For an
--- order awaiting its signature the signing is locked before it is read, so a
--- status sync moving it to a second signer is seen. An order awaiting its signature in a signing that
+-- before, never less; the caller turns either into the day to name. The
+-- signing is locked after the invoice and before the order, the order a
+-- claim and a resign take them in, so a status sync moving it to a second
+-- signer is seen. An order awaiting its signature in a signing that
 -- awaits a second signer is not let go at all: a second signature may still
 -- sign it with the rest of the basket.
 --
@@ -79,6 +80,15 @@ BEGIN
       AND si.id = (SELECT po.supplier_invoice_id FROM public.payment_orders po
                     WHERE po.id = p_order_id AND po.company_id = p_company_id)
       FOR UPDATE;
+  -- Then its signing, before the order, as a claim and a resign take them:
+  -- a status sync moving the signing to a second signer finishes before the
+  -- signing is read below.
+  PERFORM b.id
+     FROM public.payment_order_batches b
+    WHERE b.company_id = p_company_id
+      AND b.id = (SELECT po.batch_id FROM public.payment_orders po
+                   WHERE po.id = p_order_id AND po.company_id = p_company_id)
+      FOR UPDATE;
   SELECT * INTO v_order
     FROM public.payment_orders po
    WHERE po.id = p_order_id AND po.company_id = p_company_id
@@ -101,15 +111,7 @@ BEGIN
       -- within two weeks (UNANSWERED_READ_STOP_DAYS) may still mean the
       -- payment is signed. Counted by the Stockholm day, as the caller counts,
       -- so this refuses only what came after the caller's count.
-      -- The signing of an order awaiting its signature is locked first, so a
-      -- status sync moving it to a second signer finishes before it is read.
-      -- Only then: a resign takes the signing before its orders, and it never
-      -- holds orders awaiting their signature.
-      PERFORM 1
-         FROM public.payment_order_batches b
-        WHERE b.id = v_order.batch_id AND b.company_id = p_company_id
-          AND v_order.status = 'awaiting_signature'
-          FOR UPDATE;
+      -- The signing was locked above, before the order.
       SELECT greatest(b.created_at, coalesce(b.signing_started_at, b.created_at)), b.status
         INTO v_signing_at, v_signing_st
         FROM public.payment_order_batches b
