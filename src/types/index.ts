@@ -888,6 +888,10 @@ export interface CompanySettings {
   // PDF (default false). Optional in TS: absent on a row read before the
   // column's migration, which sends the full email.
   invoice_email_simple?: boolean
+  // The company logo (logo_url) under the invoice email's sign-off (default
+  // false). Optional in TS: absent on a row read before the column's
+  // migration, which shows no logo.
+  invoice_email_show_logo?: boolean
   // Fixed invoice-email recipients. null and [] both mean no fixed copies
   // (the company-email fallback ended with migration 20260914110000).
   invoice_email_cc_addresses?: string[] | null

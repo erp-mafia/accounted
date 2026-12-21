@@ -8,9 +8,10 @@ import {
 } from '@/lib/company/pending-invites'
 import type { EntityType } from '@/types'
 import type { EnrichmentCompanyRole } from '@/lib/company-lookup/types'
-import { addableEngagements } from '@/lib/company-lookup/engagements'
+import { addableEngagements, isCeasedCompanyStatus } from '@/lib/company-lookup/engagements'
 import { readOwnEngagements } from '@/lib/company-lookup/own-engagements'
 import { mapSetupEntityType as mapTicEntityType } from '@/lib/company-lookup/entity-type-map'
+import { isRegisteredFirmLapsed } from '@/lib/company-lookup/registered-firm'
 import { isScbConfigured } from '@/lib/parties/scb/config'
 import { orgNumberKey, registrationNumberKey } from '@/lib/invariants/org-number'
 import { setActiveCompany } from '@/lib/company/context'
@@ -190,7 +191,10 @@ export default async function OnboardingPage({
   // asking the questions with these role fields as prefill.
   const initialOrgNumber = role ? registrationNumberKey(role.companyRegistrationNumber) ?? undefined : undefined
   const initialEntityType: EntityType | undefined = role ? mapTicEntityType(role.legalEntityType) ?? undefined : undefined
-  const initialLegalName = role?.legalName
+  // The name of a sole trader's struck-off firm is former: not prefilled.
+  const roleFirm = role && { registrationNumber: role.companyRegistrationNumber, legalEntityType: role.legalEntityType }
+  const initialLegalName =
+    roleFirm && isRegisteredFirmLapsed(roleFirm, isCeasedCompanyStatus(role.companyStatus)) ? undefined : role?.legalName
   const backHref = await firstQuestionBackHref(supabase, user.id)
 
   return (

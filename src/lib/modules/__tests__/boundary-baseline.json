@@ -7,12 +7,12 @@
     "ledger -> deadlines": 4,
     "ledger -> import": 9,
     "ledger -> inbox": 2,
-    "ledger -> parties": 4,
+    "ledger -> parties": 5,
     "ledger -> payroll": 8,
     "ledger -> skatteverket": 5,
     "ledger -> transactions": 11,
     "ledger -> vat": 20,
-    "ledger -> year-end": 11,
+    "ledger -> year-end": 12,
     "platform -> payroll": 1
   },
   "undeclaredBlockToBlock": {

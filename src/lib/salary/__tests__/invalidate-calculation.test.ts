@@ -484,8 +484,21 @@ describe('a write that lands while the run is being approved', () => {
     const files = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', 'src'], { encoding: 'utf8' })
       .split('\n')
       .filter((file) => /\.tsx?$/.test(file) && !file.includes('__tests__'))
-    const directApproval = /from\('salary_runs'\)\s*\.update\(\s*\{[^}]*\bstatus:\s*'approved'/
-    expect(files.filter((file) => directApproval.test(readFileSync(file, 'utf8')))).toEqual([])
+    // A step back from paid (Ångra betald, unmarkSalaryRunPaid) is not an
+    // approval: the run keeps the figures it was approved with, since the
+    // doors that edit a run refuse one past review. Only that exact write is
+    // let through, and only in the file that holds it: it also clears paid_at
+    // and hands back the booking claim.
+    const STEP_BACK_FROM_PAID = "status: 'approved', paid_at: null, booking_claim_id: null, booking_claimed_at: null"
+    const STEP_BACK_HOME = 'src/lib/salary/run-status-recall.ts'
+    const updates = /from\('salary_runs'\)\s*\.update\(\s*\{([^}]*)\}/g
+    const directApprovals = (file: string, source: string) =>
+      [...source.matchAll(updates)].filter(
+        ([, body]) =>
+          /\bstatus:\s*'approved'/.test(body) &&
+          !(file === STEP_BACK_HOME && body.replace(/\s+/g, ' ').trim().replace(/,$/, '') === STEP_BACK_FROM_PAID),
+      )
+    expect(files.filter((file) => directApprovals(file, readFileSync(file, 'utf8')).length > 0)).toEqual([])
   }, 30_000)
 })
 

@@ -241,6 +241,9 @@
     "event-log",
     "webhooks"
   ],
+  "salary_run.paid_mark_reverted": [
+    "event-log"
+  ],
   "shopify.connected": [
     "suggestion-detectors"
   ],

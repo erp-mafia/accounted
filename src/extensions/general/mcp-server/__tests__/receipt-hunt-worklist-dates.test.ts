@@ -11,6 +11,11 @@ vi.mock('@/lib/receipt-hunt/agent-worklist', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/receipt-hunt/agent-worklist')>()),
   resolveAgentWorklist: (...args: unknown[]) => mockResolveAgentWorklist(...args),
 }))
+const mockProposeOwnTransfers = vi.fn()
+vi.mock('@/lib/transactions/propose', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/transactions/propose')>()),
+  proposeOwnTransfers: (...args: unknown[]) => mockProposeOwnTransfers(...args),
+}))
 
 import { tools } from '../server'
 
@@ -35,7 +40,16 @@ describe('gnubok_receipt_hunt_worklist: since and until', () => {
       offset: undefined,
       since: '2026-10-01',
       until: '2026-10-31',
+      ownTransfersOf: expect.any(Function),
     })
+  })
+
+  it("pairs an unbooked transfer between own accounts with the booking's own proposal, on the same client and company", async () => {
+    await worklist.execute({}, 'company-1', 'user-1', supabase)
+    const { ownTransfersOf } = mockResolveAgentWorklist.mock.calls[0][2]
+    mockProposeOwnTransfers.mockResolvedValue(new Map())
+    await ownTransfersOf(['tx-1'])
+    expect(mockProposeOwnTransfers).toHaveBeenCalledWith(supabase, 'company-1', ['tx-1'])
   })
 
   it('takes until alone, and neither', async () => {

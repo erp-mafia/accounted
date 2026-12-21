@@ -97,6 +97,14 @@ describe('proposeClearings', () => {
     expect([...out.keys()]).toEqual(['tx-1'])
     expect(log.warn).toHaveBeenCalledWith(expect.stringContaining('failed'), expect.objectContaining({ proposer: 'broken' }))
   })
+
+  it('strict: throws on a failing proposer instead of answering without it', async () => {
+    const { supabase } = tables()
+    const broken: ClearingProposer = { id: 'broken', module: 'pos', propose: vi.fn(async () => { throw new Error('boom') }) }
+    await expect(
+      proposeClearings(supabase, COMPANY, [incoming({ id: 'tx-1' })], [broken, proposer((ids) => ids)], undefined, { strict: true }),
+    ).rejects.toThrow('boom')
+  })
 })
 
 describe('clearingBankRows', () => {

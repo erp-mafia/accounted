@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { isInboxItemTaken, isInboxItemUnbooked, isOpenInboxItem, itemStage, whereInboxItemFree, whereInboxItemOpen, withDocumentHold } from '@/lib/documents/inbox-item-state'
-import { DEFAULT_VIEW, companionOf, doorOf, doorsInUse, focusViewFor, inboxScope, itemHeadline, isCompanionReceipt, mailProviderOf, mailSenderOf, needCount, needsYou, orderByArrival, parseViewKey, queueFor, recentlyRoutedAway, ROUTED_AWAY_NOTICE_MS, stillInInbox, viewKey } from '../items'
+import { DEFAULT_VIEW, companionOf, doorOf, doorsInUse, focusViewFor, inboxScope, itemHeadline, isCompanionReceipt, mailProviderOf, mailSenderOf, needCount, shownMailbox, needsYou, orderByArrival, parseViewKey, queueFor, recentlyRoutedAway, ROUTED_AWAY_NOTICE_MS, stillInInbox, viewKey } from '../items'
 import { INTAKE_SOURCE_IDS } from '@/lib/intake/sources'
 import { makeItem, reading } from './fixtures'
 
@@ -388,5 +388,17 @@ describe('focusViewFor: the view an item a link asks for opens in', () => {
     expect(focusViewFor(makeItem({ created_journal_entry_id: 'je-1' }))).toBeNull()
     expect(focusViewFor(makeItem({ routed_to_arkiv_at: '2026-10-02T09:00:00.000Z' }))).toBeNull()
     expect(focusViewFor(undefined)).toBeNull()
+  })
+})
+
+describe('shownMailbox', () => {
+  it('drops the plus tag, keeping the mailbox it names', () => {
+    expect(shownMailbox('invoice+statements+acct_1AbCdEf0000@stripe.com')).toBe('invoice@stripe.com')
+    expect(shownMailbox('invoice+statements@vercel.com')).toBe('invoice@vercel.com')
+  })
+
+  it('leaves an address without a tag, and a name, as they are', () => {
+    expect(shownMailbox('kvitto@bageriet.se')).toBe('kvitto@bageriet.se')
+    expect(shownMailbox('Bageriet AB')).toBe('Bageriet AB')
   })
 })

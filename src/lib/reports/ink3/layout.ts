@@ -6,7 +6,7 @@ import type { Ink3FieldDefinition, Ink3FieldTable } from './field-table'
  * taxable twin in the second column, and which boxes are sums of others.
  */
 
-/** 5.12 Eget kapital: one row for all of 206x and 207x. */
+/** 5.12 Eget kapital: one row for all of eget kapital, BAS kontogrupp 20 (account-mapping.ts). */
 export const INK3R_EQUITY = '8735'
 /** 6.20 Årets resultat enligt bokföringen, vinst and förlust. */
 export const INK3R_BOOKKEEPING_RESULT = { profit: '8663', loss: '8763' } as const

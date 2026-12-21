@@ -110,6 +110,7 @@ export const GENERAL_SETTINGS_FIELDS = [
   'invoice_send_order',
   'invoice_email_texts',
   'invoice_email_simple',
+  'invoice_email_show_logo',
   'invoice_email_cc_addresses',
   'invoice_email_bcc_addresses',
   'invoice_email_reply_to',
@@ -274,7 +275,7 @@ const SettingsResource = z.object({
   ...Object.fromEntries(
     [
       'ore_rounding', 'invoice_show_ocr', 'invoice_ocr_length_digit', 'invoice_show_bankgiro', 'invoice_show_plusgiro', 'invoice_show_swish',
-      'invoice_show_payment_qr', 'invoice_show_logo', 'invoice_show_article_number', 'invoice_show_project', 'invoice_show_org_number', 'invoice_show_company_name', 'invoice_payment_links_enabled', 'invoice_email_simple', 'send_invoice_reminders',
+      'invoice_show_payment_qr', 'invoice_show_logo', 'invoice_show_article_number', 'invoice_show_project', 'invoice_show_org_number', 'invoice_show_company_name', 'invoice_payment_links_enabled', 'invoice_email_simple', 'invoice_email_show_logo', 'send_invoice_reminders',
       'reminder_fee_enabled', 'dimensions_enabled', 'mileage_enabled', 'sales_orders_enabled',
       'quotes_enabled', 'proforma_enabled', 'recurring_invoices_enabled', 'self_billing_enabled', 'f_skatt',
       'vat_registered', 'vat_small_business_exemption', 'vat_taxable_base_over_40m', 'vat_has_eu_trade', 'periodisk_sammanstallning_enabled',

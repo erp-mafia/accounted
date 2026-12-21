@@ -326,7 +326,7 @@ export function HemCalm({
       {first.length > 0 && (
         <section aria-label={t('first_title')}>
           <h2 className={SECTION_TITLE_CLASS}>{t('first_title')}</h2>
-          <ul className="-mx-2 mt-2 border-t-hairline">
+          <ul className="@container -mx-2 mt-2 border-t-hairline">
             {first.map((row, index) =>
               row.embed ? (
                 <li key={row.key} id={anchorOf(row, index)} className="px-1">
@@ -424,11 +424,13 @@ function ListRow({ row, todayIso, t, id }: { row: NeedRow; todayIso: string; t: 
           )}
         </span>
       )}
-      <span className="flex shrink-0 justify-start empty:hidden sm:w-24 sm:empty:flex">
+      {/* The När and Belopp columns by the list's own width: beside the menu on a tablet the list is a
+          phone's width, where two empty 6rem columns and a button left the label no room at all. */}
+      <span className="flex shrink-0 justify-start empty:hidden @xl:w-24 @xl:empty:flex">
         <WhenCell row={row} todayIso={todayIso} t={t} />
       </span>
-      <span className="shrink-0 text-right text-[13px] tabular-nums empty:hidden sm:w-24 sm:empty:block">{row.amount ? amountText(row.amount) : null}</span>
-      <ChevronRightIcon className="hidden h-3.5 w-3.5 shrink-0 text-muted-foreground opacity-0 transition-opacity duration-150 group-hover:opacity-100 sm:block" />
+      <span className="shrink-0 text-right text-[13px] tabular-nums empty:hidden @xl:w-24 @xl:empty:block">{row.amount ? amountText(row.amount) : null}</span>
+      <ChevronRightIcon className="hidden h-3.5 w-3.5 shrink-0 text-muted-foreground opacity-0 transition-opacity duration-150 group-hover:opacity-100 @xl:block" />
     </li>
   )
 }
@@ -443,12 +445,12 @@ function NeedGroups({ rows, todayIso, t }: { rows: NeedRow[]; todayIso: string; 
   const groups = groupRows(rows)
   const [openGroups, setOpenGroups] = useState<ReadonlySet<NeedGroup>>(new Set())
   return (
-    <div className="-mx-2 mt-2">
-      <div className="hidden h-8 items-center gap-3 border-b-hairline px-2 text-xs font-medium text-muted-foreground sm:flex" aria-hidden>
+    <div className="@container -mx-2 mt-2">
+      <div className="hidden h-8 items-center gap-3 border-b-hairline px-2 text-xs font-medium text-muted-foreground @xl:flex" aria-hidden>
         <span className="min-w-0 flex-1">{t('col_what')}</span>
         <span className="w-24 shrink-0">{t('col_when')}</span>
         <span className="w-24 shrink-0 text-right">{t('col_amount')}</span>
-        <span className="hidden w-3.5 shrink-0 sm:block" />
+        <span className="hidden w-3.5 shrink-0 @xl:block" />
       </div>
       {groups.map(({ group, rows: groupRowsOf }) => {
         const { shown, hidden } = shownRows(groupRowsOf, openGroups.has(group))

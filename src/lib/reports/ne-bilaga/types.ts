@@ -1,3 +1,4 @@
+import type { RegisteredFormNotice } from '@/lib/company/registered-form'
 import type { EntityType } from '@/types'
 import type { NeSida2Ruta } from './sida2-fields'
 
@@ -166,9 +167,15 @@ export interface NEDeclaration {
   // R11 with the öre its rows dropped: what the books are held to.
   resultWithOre: number
   // Why the SRU file is refused (an account without a ruta, R11 differing
-  // from bookedResult, a booked periodiseringsfond or a booked skatt). Empty
-  // when it can be filed; each text is also in warnings.
+  // from bookedResult, a booked periodiseringsfond or a booked skatt, the
+  // register naming the firm as a form that files another return:
+  // lib/company/registered-form.ts). Empty when it can be filed; each text is
+  // also in warnings.
   sruBlockers: string[]
+  // The register's form when it is not the firm's (lib/company/registered-form.ts):
+  // its text is in warnings, and in sruBlockers when it stops the file. Set by
+  // the engine; absent on a declaration built by hand.
+  registeredForm?: RegisteredFormNotice | null
 }
 
 // A complete SRU submission: two files (INFO.SRU + BLANKETTER.SRU), ISO 8859-1 encoded by the route.

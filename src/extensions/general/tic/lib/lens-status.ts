@@ -1,3 +1,4 @@
+import { isRegisteredFirmLapsed } from '@/lib/company-lookup/registered-firm'
 import type { TICCompanyDocument } from './tic-types'
 
 /**
@@ -25,6 +26,13 @@ type LensState = Pick<TICCompanyDocument, 'isCeased' | 'activityStatus'>
  */
 export function isLensDocumentCeased(doc: LensState): boolean {
   return doc.isCeased === true && doc.activityStatus !== 'isActive'
+}
+
+/** The document's firm name, business and innehavare are former: a sole trader struck off at Bolagsverket (isRegisteredFirmLapsed). */
+export function isLensFirmRegistrationLapsed(
+  doc: Pick<TICCompanyDocument, 'isCeased' | 'legalEntityType' | 'registrationNumber'>,
+): boolean {
+  return isRegisteredFirmLapsed(doc, doc.isCeased === true)
 }
 
 /** Not trading: struck off, or no longer active at SCB. Ranks hits and tells a byrå the firm is "inte verksamt". */

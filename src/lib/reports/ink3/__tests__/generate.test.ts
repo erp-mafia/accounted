@@ -71,6 +71,86 @@ beforeEach(() => {
   }))
 })
 
+describe('generateInk3Underlag: the register names another legal form', () => {
+  it('stops the send for an aktiebolag set up as an ideell förening, and says so first', async () => {
+    const { supabase, setTable } = setup()
+    setTable('companies', {
+      data: { entity_type: 'ideell_forening', org_number: '802400-0000', legal_entity_type: 'Aktiebolag', snapshot_org_number: '8024000000' },
+    })
+
+    const underlag = await generateInk3Underlag(supabase, COMPANY, PERIOD)
+
+    const text =
+      'Registret anger företagsformen aktiebolag för organisationsnumret, men företaget är upplagt som ideell förening i Accounted. ' +
+      'Deklarationen här följer reglerna för ideell förening, inte för aktiebolag, så deklarationen kan inte skickas till Skatteverket. ' +
+      'Kontakta support om företagsformen behöver ändras.'
+    expect(underlag.warnings[0]).toBe(text)
+    expect(underlag.blockers[0]).toBe(text)
+  })
+
+  it("stops the send on the onboarding's snapshot, which carries no number", async () => {
+    const { supabase, setTable } = setup()
+    setTable('companies', {
+      data: { entity_type: 'ideell_forening', org_number: '802400-0000', legal_entity_type: 'Ekonomisk förening', snapshot_org_number: null },
+    })
+
+    const underlag = await generateInk3Underlag(supabase, COMPANY, PERIOD)
+
+    expect(underlag.blockers[0]).toContain('Registret anger företagsformen ekonomisk förening för organisationsnumret')
+    expect(underlag.warnings[0]).toBe(underlag.blockers[0])
+  })
+
+  it('names the register\'s form, without stopping the send, for a samfällighetsförening set up as an ideell förening', async () => {
+    const { supabase, setTable } = setup()
+    setTable('companies', {
+      data: { entity_type: 'ideell_forening', org_number: '802400-0000', legal_entity_type: 'Samfällighet', snapshot_org_number: null },
+    })
+
+    const underlag = await generateInk3Underlag(supabase, COMPANY, PERIOD)
+
+    // First after the reasons that stop the send.
+    expect(underlag.warnings[underlag.blockers.length]).toBe(
+      'Registret anger företagsformen samfällighetsförening för organisationsnumret, men företaget är upplagt som ideell förening i Accounted. ' +
+        'Accounted stöder inte samfällighetsförening ännu. Deklarationen här följer reglerna för ideell förening, inte för samfällighetsförening.',
+    )
+    expect(underlag.blockers.some((b) => b.startsWith('Registret anger'))).toBe(false)
+  })
+
+  it('puts a text that does not stop the send after the reasons that do', async () => {
+    trialBalance.mockImplementation(async () => ({
+      rows: rows({ '1930': 30_000, '2068': -20_000, '3901': -15_000, '3010': -5_000, '5010': 10_000 }),
+      totalDebit: 0,
+      totalCredit: 0,
+      isBalanced: true,
+    }))
+    const { supabase, setTable } = setup()
+    setTable('companies', {
+      data: { entity_type: 'ideell_forening', org_number: '802400-0000', legal_entity_type: 'Samfällighet', snapshot_org_number: null },
+    })
+
+    const underlag = await generateInk3Underlag(supabase, COMPANY, PERIOD)
+
+    expect(underlag.blockers).toEqual([expect.stringContaining('behöver din bedömning'), expect.stringContaining('allmännyttig')])
+    expect(underlag.warnings.slice(0, 3)).toEqual([
+      ...underlag.blockers,
+      expect.stringContaining('Registret anger företagsformen samfällighetsförening'),
+    ])
+    expect(underlag.warnings.filter((w) => w.startsWith('Registret anger'))).toHaveLength(1)
+  })
+
+  it('names nothing when the register names an ideell förening', async () => {
+    const { supabase, setTable } = setup()
+    setTable('companies', {
+      data: { entity_type: 'ideell_forening', org_number: '802400-0000', legal_entity_type: 'Ideell förening', snapshot_org_number: '802400-0000' },
+    })
+
+    const underlag = await generateInk3Underlag(supabase, COMPANY, PERIOD)
+
+    expect(underlag.warnings.some((w) => w.startsWith('Registret anger'))).toBe(false)
+    expect(underlag.blockers.some((b) => b.startsWith('Registret anger'))).toBe(false)
+  })
+})
+
 describe('generateInk3Underlag', () => {
   it('reads the period, the form, the inputs and both trial balances', async () => {
     const { supabase, findCall } = setup({

@@ -1,7 +1,9 @@
+import { isBASEquityGroupAccount } from '@/lib/bookkeeping/bas-data/class-2-equity-liabilities'
 import { isInk3GiftOrGrantAccount } from '@/lib/bookkeeping/bas-data/forening-gift-and-grant-accounts'
 import { isAccountNumber } from '@/lib/invariants/account-number'
 import coupling from './bas-ink3r-coupling.json'
 import { INK3_FIELD_TABLES } from './field-table'
+import { INK3R_EQUITY } from './layout'
 
 /**
  * Which INK3R box ("enligt redovisningen") an account's balance goes to.
@@ -69,10 +71,22 @@ export const INK3R_SERVICE_FEES = '8651'
  */
 export const INK3R_COMPANY_COUPLED_INCOME_CODES: readonly string[] = ['8650', '8651', '8652', '8653', '8654']
 
-/** The row Accounted puts an account on although BAS leaves it to the company, or null. */
+/**
+ * The row Accounted puts an account on although BAS leaves it to the company,
+ * or null.
+ *
+ * Every account of kontogrupp 20, eget kapital, goes to 5.12 Eget kapital.
+ * BAS couples only 206x-207x, the förening's own accounts, but INK3R has one
+ * row for all of eget kapital, so an equity account BAS keeps for another form
+ * (2000 to 2059, 2080 to 2099) that a chart brought along from an import or an
+ * earlier program has no other row to go to. Left off the row, its balance was
+ * off the underlag and the balance sheet could not tie. The INK2 mapping keeps
+ * 2010 to 2079 for the same reason (ink2/account-mappings.ts, 7301).
+ */
 export function ink3AccountExtension(accountNumber: string): string | null {
   if (INK3_ACCOUNT_EXTENSIONS[accountNumber]) return INK3_ACCOUNT_EXTENSIONS[accountNumber]
   if (isInk3GiftOrGrantAccount(accountNumber)) return INK3R_GIFTS_AND_GRANTS
+  if (isBASEquityGroupAccount(accountNumber) && resolveBasTarget(accountNumber) === null) return INK3R_EQUITY
   return null
 }
 
@@ -141,8 +155,8 @@ const basCache = new Map<string, Ink3AccountTarget | null>()
 
 /**
  * The INK3R target BAS's own kopplingstabell gives the account, before
- * Accounted's extensions (3901, the gåvor och bidrag accounts) and the
- * company's coupling. The engine reads it to warn about a figure saved on that
+ * Accounted's extensions (3901, the gåvor och bidrag accounts, eget kapital
+ * outside 206x-207x) and the company's coupling. The engine reads it to warn about a figure saved on that
  * row, which may still count an account that now sits on another one.
  */
 export function ink3BasAccountTarget(accountNumber: string): Ink3AccountTarget | null {

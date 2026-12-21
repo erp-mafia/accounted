@@ -193,17 +193,19 @@ export function formatAmount(amount: number): string {
  *
  * In a list that mixes currencies (`listMixesCurrencies`) a krona amount
  * keeps its "kr" too: a bare number beside "2 250 US$" does not say it is
- * kronor.
+ * kronor. An overview that reads in whole kronor passes
+ * `maximumFractionDigits: 0`, as `formatCurrency` takes it.
  */
 export function formatRowAmount(
   amount: number,
   currency?: string | null,
-  options?: { listMixesCurrencies?: boolean },
+  options?: { listMixesCurrencies?: boolean } & FractionDigitOptions,
 ): string {
-  if (!isLedgerCurrency(currency) || options?.listMixesCurrencies) return formatCurrency(amount, currency)
+  const digits = { minimumFractionDigits: options?.minimumFractionDigits, maximumFractionDigits: options?.maximumFractionDigits }
+  if (!isLedgerCurrency(currency) || options?.listMixesCurrencies) return formatCurrency(amount, currency, digits)
   // The same digits as formatCurrency (decimals only when there are öre),
   // without the unit: dropping "kr" must not change how a number reads.
-  return new Intl.NumberFormat('sv-SE', currencyFractionDigits()).format(amount)
+  return new Intl.NumberFormat('sv-SE', currencyFractionDigits(digits)).format(amount)
 }
 
 /**

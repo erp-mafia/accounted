@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { connectionPermissionStates, connectionReach, effectiveScopes, levelsWith, limitAtClient, limitedState, limitedStates, withClientPause, managesByra, readOnlyEverywhere, withinGrant } from '../access-model'
+import { connectionPermissionStates, connectionReach, effectiveScopes, groupAlikeConnections, levelsWith, limitAtClient, limitedState, limitedStates, withClientPause, managesByra, readOnlyEverywhere, withinGrant } from '../access-model'
 
 describe('connectionPermissionStates', () => {
   it('reads an AI sign-in that stages bookings as Föreslår, and its reads as Ja', () => {
@@ -111,5 +111,43 @@ describe('what the byrå limits', () => {
     const ownLevels = { paused: false, levels, exceptions: [{ companyId: 'c1', paused: true, levels: { invoicing: 'never' as const } }] }
     expect(withClientPause(ownLevels, 'c1', false)).toEqual({ paused: false, levels: { invoicing: 'never' } })
     expect(withClientPause({ ...onlyPaused, exceptions: [] }, 'c1', true)).toEqual({ paused: true, levels })
+  })
+})
+
+describe('groupAlikeConnections', () => {
+  const connection = (id: string, over: Partial<{ name: string; actorType: string; reach: 'self' | 'propose' | 'read' | 'none'; companyIds: string[]; paused: boolean; test: boolean; personName: string | null }> = {}) => ({
+    id,
+    name: 'Claude åt Anna',
+    actorType: 'mcp_oauth',
+    reach: 'propose' as const,
+    companyIds: ['c1', 'c2'],
+    paused: false,
+    test: false,
+    personName: 'Anna',
+    ...over,
+  })
+  const nameOf = (c: { name: string }) => c.name
+
+  it('folds the sign-ins that read alike into one entry, in the order the first came', () => {
+    const groups = groupAlikeConnections(
+      [connection('a'), connection('b', { name: 'Byråportalen åt Anna' }), connection('c', { companyIds: ['c2', 'c1'] }), connection('d')],
+      nameOf,
+    )
+    expect(groups.map((g) => g.map((c) => c.id))).toEqual([['a', 'c', 'd'], ['b']])
+  })
+
+  it('keeps apart what the line would say differently: reach, clients, a pause or a test key', () => {
+    const groups = groupAlikeConnections(
+      [
+        connection('a'),
+        connection('b', { reach: 'read' }),
+        connection('c', { companyIds: ['c1'] }),
+        connection('d', { paused: true }),
+        connection('e', { test: true }),
+        connection('f', { actorType: 'api_key' }),
+      ],
+      nameOf,
+    )
+    expect(groups).toHaveLength(6)
   })
 })

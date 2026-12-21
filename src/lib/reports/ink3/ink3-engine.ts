@@ -73,6 +73,7 @@ import type {
   Ink3Underlag,
 } from './types'
 import { requireFiscalPeriod } from '@/lib/bookkeeping/fiscal-period-row'
+import { readRegisteredFormNotice } from '@/lib/company/registered-form'
 
 /**
  * INK3 underlag (Inkomstdeklaration 3, ideell förening): per-ruta values for
@@ -780,7 +781,7 @@ export async function generateInk3Underlag(
 
   const table = resolveInk3FieldTable(period.period_end as string)
 
-  const [inputs, closed, preClosing, chartAccounts] = await Promise.all([
+  const [inputs, closed, preClosing, chartAccounts, registeredForm] = await Promise.all([
     loadInk3Inputs(supabase, companyId, fiscalPeriodId),
     generateTrialBalance(supabase, companyId, fiscalPeriodId, { closingEntry: 'include' }),
     generateTrialBalance(supabase, companyId, fiscalPeriodId, { closingEntry: 'exclude-final' }),
@@ -793,6 +794,8 @@ export async function generateInk3Underlag(
         .order('account_number', { ascending: true })
         .range(from, to),
     ),
+    // The register names a form whose return is not INK3 (an aktiebolag set up as an ideell förening).
+    readRegisteredFormNotice(supabase, companyId, settings?.org_number, entityType),
   ])
 
   const input: Ink3EngineInput = {
@@ -842,8 +845,14 @@ export async function generateInk3Underlag(
     accounts: result.accounts,
     totals: result.totals,
     complete: result.complete,
-    warnings: result.warnings,
-    blockers: result.blockers,
+    // The register's form stops the send only where both forms' profiles settle
+    // it; otherwise its text leads the warnings that follow the reasons.
+    warnings: !registeredForm
+      ? result.warnings
+      : registeredForm.stops
+        ? [registeredForm.text, ...result.warnings]
+        : [...result.blockers, registeredForm.text, ...result.warnings.filter((warning) => !result.blockers.includes(warning))],
+    blockers: registeredForm?.stops ? [registeredForm.text, ...result.blockers] : result.blockers,
     resultNotInEquity: result.resultNotInEquity,
   }
 }

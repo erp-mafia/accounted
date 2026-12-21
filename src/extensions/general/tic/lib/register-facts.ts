@@ -1,15 +1,17 @@
 import type { RegisterFacts, RegisterFactsOutcome, RegisterPerson } from '@/lib/company-lookup/register-facts'
 import { stripPersonalNumbersDeep } from '@/lib/invariants/personal-number-strip'
 import { toTicCallPurpose } from '@/lib/tic-budget/budget'
-import { isLensDocumentInactive } from './lens-status'
+import { isLensDocumentInactive, isLensFirmRegistrationLapsed } from './lens-status'
 import { lensRegistrationToOrgNumber, pickCompanyName, unavailableReason } from './lookup'
 import { getBeneficialOwners, getCompanyStatus, getRepresentatives, searchCompanyByOrgNumber } from './tic-client'
+import type { TicCallContext } from '@/lib/tic-budget/budget'
 import {
   TICAPIError,
   type TICBeneficialOwnerNotificationRaw,
   type TICCompanyDocument,
   type TICCompanyPerson,
   type TICCompanyStatusEntry,
+  type TICRepresentatives,
 } from './tic-types'
 
 /** The newest of the notifications, by the day it was made. */
@@ -23,6 +25,29 @@ type RawOwner = NonNullable<TICBeneficialOwnerNotificationRaw['bolagsverket_Bene
 export function beneficialOwnerName(owner: RawOwner): string {
   const parts = [owner.firstName, owner.middleName, owner.lastName].map((p) => (p ?? '').trim()).filter((p) => p.length > 0)
   return parts.length > 0 ? parts.join(' ') : (owner.fallbackName ?? '').trim()
+}
+
+/**
+ * The company's board and management from Lens. A sole trader struck off at
+ * Bolagsverket has nobody registered there today: the innehavare Lens keeps
+ * is former (isLensFirmRegistrationLapsed), so nothing is asked or paid for,
+ * and a refetch has no unanswered section to fill from an older snapshot.
+ */
+export function representativesInForce(
+  doc: Pick<TICCompanyDocument, 'companyId' | 'isCeased' | 'legalEntityType' | 'registrationNumber'>,
+  ctx: TicCallContext,
+): Promise<TICRepresentatives | null> {
+  return isLensFirmRegistrationLapsed(doc) ? Promise.resolve(null) : getRepresentatives(doc.companyId, ctx)
+}
+
+/**
+ * The company's registered business (verksamhetsföremål, from Bolagsverket).
+ * Lens keeps a struck-off sole trader's as it keeps the innehavare: former.
+ */
+export function purposeInForce(
+  doc: Pick<TICCompanyDocument, 'isCeased' | 'legalEntityType' | 'registrationNumber' | 'mostRecentPurpose'>,
+): string | null {
+  return isLensFirmRegistrationLapsed(doc) ? null : doc.mostRecentPurpose?.trim() || null
 }
 
 /** The positions held now: no end, or one still to come. */
@@ -79,10 +104,10 @@ export function mapRegisterFacts(
 ): RegisterFacts {
   const inForce = latestNotification(answers.notifications)
   return stripPersonalNumbersDeep<RegisterFacts>({
-    name: pickCompanyName(doc.names),
+    name: pickCompanyName(doc),
     org_number: lensRegistrationToOrgNumber(doc.registrationNumber) ?? orgNumber,
     active: !isLensDocumentInactive(doc),
-    business: doc.mostRecentPurpose?.trim() || null,
+    business: purposeInForce(doc),
     signatories: doc.mostRecentSignatory?.signatureDescription?.trim() || null,
     remarks: answers.statuses ? remarksOf(answers.statuses) : null,
     people: answers.people ? peopleOf(answers.people, nowIso) : null,
@@ -114,7 +139,7 @@ export async function fetchRegisterFactsOutcome(
     if (!doc) return { status: 'not_found' }
     // First and alone: when it fails, the other two calls are not spent.
     const owners = await getBeneficialOwners(doc.companyId, ctx)
-    const [people, statuses] = await Promise.allSettled([getRepresentatives(doc.companyId, ctx), getCompanyStatus(doc.companyId, ctx)])
+    const [people, statuses] = await Promise.allSettled([representativesInForce(doc, ctx), getCompanyStatus(doc.companyId, ctx)])
     return {
       status: 'found',
       facts: mapRegisterFacts(

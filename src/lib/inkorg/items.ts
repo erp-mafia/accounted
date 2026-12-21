@@ -13,7 +13,7 @@ import { isInboxItemUnbooked, itemStage } from '@/lib/documents/inbox-item-state
 import { resolveInboxKind, type InboxDocumentKind } from '@/lib/documents/inbox-kind'
 import { linkedBySorter, sortedOutOfInbox, type SortedItemFields } from '@/lib/intake/sorted-place'
 import type { BankMatch } from '@/lib/documents/inbox-bank-match'
-import { readableName } from './names'
+import { readableName, subjectName } from './names'
 import type { InboxPairing } from './pairs'
 import type { SameInvoice } from './same-invoice'
 import type { BookedPayment } from './booked-payment'
@@ -185,6 +185,16 @@ export function mailSenderOf(item: InkorgItem): string | null {
   if (!MAIL_SOURCES.has(doorOf(item))) return null
   const { name, address } = parseMailbox(item.channel_context?.mail_from?.trim() || item.email_from)
   return address ?? name
+}
+
+/**
+ * A sender's address as the opened item's facts line shows it: without the
+ * plus tag a mail system adds per message or per account
+ * ("invoice+statements+acct_1Ab…@stripe.com" -> "invoice@stripe.com"), which
+ * names the same mailbox and ran over two lines. A name is left as it is.
+ */
+export function shownMailbox(sender: string): string {
+  return sender.replace(/^([^@\s+]+)\+[^@\s]*@/, '$1@')
 }
 
 // ---------------------------------------------------------------------------
@@ -393,7 +403,8 @@ export function itemHeadline(item: InkorgItem): ItemHeadline {
   const subject = item.email_subject?.trim() || null
   return {
     // A supplier that prints its name in capitals is set as a person reads it (lib/inkorg/names).
-    name: readableName(supplier ?? subject),
+    // A subject names the row without the mail's reply and forward markers (Fwd:, VB:).
+    name: readableName(supplier ?? subjectName(subject)),
     kind: resolveInboxKind({ kind_hint: item.kind_hint ?? null, extracted_data: data }),
     amount: headlineAmount(data),
     currency: data?.invoice?.currency || 'SEK',

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { cardEvidence, cardTokensIn, normaliseCardLast4 } from '../card-token'
+import { cardEvidence, cardTokensIn, normaliseCardLast4, withoutCardToken } from '../card-token'
 
 describe('cardTokensIn', () => {
   it('reads the bank\'s K-token and masked card numbers', () => {
@@ -50,5 +50,20 @@ describe('cardEvidence', () => {
     expect(cardEvidence('3667', ['X CORP.'])).toBe('none')
     expect(cardEvidence(null, ['X CORP. K3667'])).toBe('none')
     expect(cardEvidence('3667', ['K1234', 'K3667'])).toBe('agrees')
+  })
+})
+
+describe('withoutCardToken', () => {
+  it("drops the bank's K token and a masked number from a row's title", () => {
+    expect(withoutCardToken('KONTORSBUTIKEN K4821')).toBe('KONTORSBUTIKEN')
+    expect(withoutCardToken('Klarna*Resa K4821')).toBe('Klarna*Resa')
+    expect(withoutCardToken('Kategorisera: Kontorsbutiken K4821')).toBe('Kategorisera: Kontorsbutiken')
+    expect(withoutCardToken('X CORP ****4821')).toBe('X CORP')
+  })
+
+  it('keeps four digits that are no card, and a text that is the token alone', () => {
+    expect(withoutCardToken('OKQ8 1234 STOCKHOLM')).toBe('OKQ8 1234 STOCKHOLM')
+    expect(withoutCardToken('KAFFE K36')).toBe('KAFFE K36')
+    expect(withoutCardToken('K4821')).toBe('K4821')
   })
 })

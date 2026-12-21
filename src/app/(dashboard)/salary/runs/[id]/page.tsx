@@ -85,6 +85,7 @@ import {
 } from '@/lib/salary/payslips/channel-options'
 import { payslipsComeFirst } from '@/lib/salary/payslips/send-first'
 import { payslipSendSummary } from '@/lib/salary/payslips/send-summary'
+import { SALARY_BANK_PAYMENT_LIVE_STATUSES } from '@/lib/salary/payment/in-bank-payment'
 import type { SalaryRunEmployee } from '@/types'
 
 /** Anchor of the AGI section, the target of a booked run's header action. */
@@ -161,6 +162,11 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
   // is live, keep the payment file away (it would pay the month twice).
   const bankPayments = useSalaryBankPayments(id, !!run && ['approved', 'paid', 'booked'].includes(run.status))
   const inBankPayment = bankPayments.live.length > 0
+  // A payment the server counts as paying the run (a draft does not): Ångra
+  // betald is not offered while one exists, as the server refuses it then.
+  const paidThroughBank = (bankPayments.orders ?? []).some((order) =>
+    (SALARY_BANK_PAYMENT_LIVE_STATUSES as readonly string[]).includes(order.status),
+  )
   const [payDialogOpen, setPayDialogOpen] = useState(false)
   // Skicka lönebesked's channel dialog, opened from the ⋯ menu or the step bar.
   const [payslipDialogOpen, setPayslipDialogOpen] = useState(false)
@@ -506,6 +512,20 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
     })
     if (!ok) return
     handleAction('unapprove')
+  }
+
+  // Take back Markera som betald (paid → approved). Marking paid posts and pays
+  // nothing, so only the person knows whether the money left: the confirm asks
+  // for that. The API refuses a run with a verifikat or a bank payment.
+  async function handleUnmarkPaid() {
+    const ok = await confirmAction({
+      title: t('confirm_unmark_paid_title'),
+      description: t('confirm_unmark_paid'),
+      confirmLabel: t('action_unmark_paid'),
+      variant: 'warning',
+    })
+    if (!ok) return
+    handleAction('unmark-paid')
   }
 
   async function handleDelete() {
@@ -1424,6 +1444,17 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
         onPreview={handlePreview}
         onRevert={() => handleAction('revert')}
         onUnapprove={handleUnapprove}
+        onUnmarkPaid={
+          run.status === 'paid' &&
+          !run.agi_submitted_at &&
+          !run.salary_entry_id &&
+          !run.avgifter_entry_id &&
+          !run.vacation_entry_id &&
+          bankPayments.orders !== null &&
+          !paidThroughBank
+            ? handleUnmarkPaid
+            : null
+        }
         payslipChannels={payslipChannels}
         onSendPayslips={(channel) => void handleSendPayslips(channel)}
         onStartPayslipSend={startPayslipSend}

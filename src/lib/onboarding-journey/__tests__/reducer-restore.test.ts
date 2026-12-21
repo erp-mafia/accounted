@@ -1,0 +1,277 @@
+import { describe, it, expect } from 'vitest'
+import { initJourney, journeyReducer, withAnswersOf, type JourneyAction, type JourneyInit, type JourneyState } from '../reducer'
+import {
+  previousStepIndex,
+  readNavigationDraft,
+  recordNavigation,
+  resumeDraft,
+  type NavigationDraft,
+} from '@/lib/onboarding/navigation'
+
+/**
+ * The journey in one browser tab, recorded and restored the way
+ * useOnboardingNavigation does it: an entry per question, and Back, a jump in
+ * the browser's history and a refresh all through RESTORE.
+ */
+function openTab(init: JourneyInit = {}) {
+  let state = initJourney(init)
+  let draft: NavigationDraft<JourneyState> = recordNavigation<JourneyState>(null, state.step, state, 0)
+  const record = () => {
+    draft = recordNavigation(draft, state.step, state, 0, withAnswersOf)
+  }
+  const restore = (index: number) => {
+    draft = { ...draft, index }
+    state = journeyReducer(state, { type: 'RESTORE', state: draft.entries[index].state })
+    record()
+  }
+  const tab = {
+    get step() {
+      return state.step
+    },
+    get name() {
+      return state.settings.company_name
+    },
+    get nameConfirmed() {
+      return state.nameConfirmedForEf
+    },
+    do(...actions: JourneyAction[]) {
+      for (const action of actions) {
+        state = journeyReducer(state, action)
+        record()
+      }
+      return tab
+    },
+    back() {
+      restore(previousStepIndex(draft))
+      return tab
+    },
+    jumpToFirst(step: string) {
+      restore(draft.entries.findIndex((entry) => entry.step === step))
+      return tab
+    },
+    refresh() {
+      const saved = readNavigationDraft<JourneyState>(JSON.stringify(draft), 0)
+      const resumed = resumeDraft(saved, { index: draft.index, depth: draft.index })
+      if (!resumed.draft) throw new Error('the draft did not survive')
+      draft = resumed.draft
+      state = initJourney(init)
+      restore(draft.index)
+      return tab
+    },
+  }
+  return tab
+}
+
+const NUMBER = '19850420-1234'
+const submit = (orgNumber = NUMBER): JourneyAction => ({ type: 'ORG_SUBMITTED', orgNumber })
+/** A sole trader found by number; '' is one whose firm name Bolagsverket struck off. */
+const found = (companyName: string): JourneyAction => ({
+  type: 'LOOKUP_RESULT',
+  outcome: {
+    status: 'found',
+    result: {
+      companyName,
+      isCeased: false,
+      address: { street: 'Storgatan 1', postalCode: '211 34', city: 'Malmö' },
+      registration: { fTax: true, vat: false },
+      bankAccounts: [],
+      email: null,
+      phone: null,
+      sniCodes: [],
+      legalEntityType: 'Enskild näringsidkare',
+    },
+  },
+})
+/** A firm picked from the BankID list, under the name its role has. */
+const bankId: JourneyInit = { initialOrgNumber: NUMBER, initialEntityType: 'enskild_firma', initialLegalName: 'Gamla Firman' }
+const noAnswer: JourneyAction = { type: 'LOOKUP_RESULT', outcome: { status: 'error' } }
+const pickForm: JourneyAction = { type: 'ENTITY_PICKED', entityType: 'enskild_firma' }
+/** The lookup misses and SCB answers for the number. */
+const fromScb = (companyName: string): JourneyAction => ({
+  type: 'LOOKUP_RESULT',
+  outcome: {
+    status: 'not_found',
+    registry: {
+      source: 'scb',
+      companyName,
+      legalEntityType: 'Enskild näringsidkare',
+      address: null,
+      registration: { fTax: null, vat: null },
+    },
+  },
+})
+const typeName = (name: string): JourneyAction => ({ type: 'NAME_SUBMITTED', name })
+const OTHER_NUMBER = '19850421-1234'
+
+describe('a name the owner typed, through Back and a refresh', () => {
+  it('stands when the owner goes back and sends the same number again', () => {
+    const tab = openTab().do(submit(), found(''), typeName('Nya Firman'))
+    expect(tab.step).toBe('fy')
+    tab.back().back()
+    expect([tab.step, tab.name, tab.nameConfirmed]).toEqual(['orgnr', 'Nya Firman', true])
+    tab.do(submit(), found(''))
+    expect([tab.step, tab.name]).toEqual(['fy', 'Nya Firman'])
+  })
+
+  it('stands when the browser jumps back to its question from another number', () => {
+    const tab = openTab().do(
+      submit(),
+      found(''),
+      typeName('Nya Firman'),
+      { type: 'FY_CALENDAR_CONFIRMED' },
+      { type: 'VAT_ANSWERED', registered: false },
+      { type: 'METHOD_PICKED', method: 'cash' },
+      { type: 'SUBMIT_FAILED', code: 'org_number_invalid' },
+      submit(OTHER_NUMBER),
+      found('Annan Firma'),
+    )
+    expect([tab.step, tab.name, tab.nameConfirmed]).toEqual(['fy', 'Annan Firma', false])
+    tab.jumpToFirst('name')
+    expect([tab.name, tab.nameConfirmed]).toEqual(['Nya Firman', true])
+    tab.back().do(submit(), found(''))
+    expect([tab.step, tab.name]).toEqual(['fy', 'Nya Firman'])
+  })
+
+  it.each(['orgnr', 'form'])('is there again when the browser jumps to the %s question and forward', (before) => {
+    const tab = openTab().do(
+      submit(),
+      noAnswer,
+      pickForm,
+      typeName('Nya Firman'),
+      { type: 'ADDRESS_SUBMITTED', addressLine1: 'Storgatan 1', postalCode: '211 34', city: 'Malmö' },
+      { type: 'FSKATT_ANSWERED', fskatt: true },
+      { type: 'FY_CALENDAR_CONFIRMED' },
+      { type: 'VAT_ANSWERED', registered: false },
+      { type: 'METHOD_PICKED', method: 'cash' },
+      { type: 'SUBMIT_FAILED', code: 'org_number_invalid' },
+      submit(OTHER_NUMBER),
+      found('Annan Firma'),
+    )
+    tab.jumpToFirst(before)
+    expect(tab.name).toBeUndefined()
+    tab.jumpToFirst('address')
+    expect([tab.name, tab.nameConfirmed]).toEqual(['Nya Firman', true])
+  })
+
+  it.each(['Nya F', ''])('is asked about again when the owner had changed it to "%s" and never pressed Enter', (draft) => {
+    const tab = openTab().do(submit(), noAnswer, pickForm, typeName('Nya Firman'))
+    // By way of the form question, which then holds the answered name.
+    tab.back().back().jumpToFirst('name').do({ type: 'DRAFT_SETTINGS', settings: { company_name: draft } })
+    tab.back().do(pickForm)
+    expect([tab.step, tab.name]).toEqual(['name', draft])
+  })
+
+  it('stands through a refresh, which opens with the BankID name again', () => {
+    const tab = openTab(bankId).do(submit(), found(''), typeName('Nya Firman')).refresh()
+    expect([tab.step, tab.name, tab.nameConfirmed]).toEqual(['fy', 'Nya Firman', true])
+    // Also when the lookup did not answer the last time it was asked.
+    tab.back().back().do(submit(), noAnswer).refresh()
+    expect([tab.step, tab.name, tab.nameConfirmed]).toEqual(['address', 'Nya Firman', true])
+  })
+})
+
+describe('a name the owner typed, when the number changes', () => {
+  /** At the number question again, after naming the firm of the first number. */
+  const named = (init?: JourneyInit) => openTab(init).do(submit(), found(''), typeName('Nya Firman')).back().back()
+
+  it('is asked for again when another number is typed', () => {
+    const tab = named().do(submit(OTHER_NUMBER), found(''))
+    expect([tab.step, tab.name]).toEqual(['name', undefined])
+  })
+
+  it('is asked for again when another firm is found by name', () => {
+    const answer = found('')
+    if (answer.type !== 'LOOKUP_RESULT' || answer.outcome.status !== 'found') throw new Error('not a found answer')
+    const hit = { orgNumber: OTHER_NUMBER, formerName: 'Annan Firma', result: answer.outcome.result }
+    const tab = named().do(
+      { type: 'SEARCH_SUBMITTED', query: 'Annan Firma' },
+      { type: 'SEARCH_RESULT', outcome: { status: 'found', hits: [hit] } },
+      { type: 'SEARCH_HIT_PICKED', hit },
+    )
+    expect([tab.step, tab.name]).toEqual(['name', undefined])
+  })
+
+  it('is asked for again when the number was dropped first', () => {
+    const tab = named(bankId).do(
+      submit(),
+      { type: 'LOOKUP_RESULT', outcome: { status: 'not_found' } },
+      { type: 'NOTFOUND_EDIT' },
+      submit(OTHER_NUMBER),
+      found(''),
+    )
+    expect([tab.step, tab.name]).toEqual(['name', undefined])
+  })
+
+  it('is offered as the answer when nothing is known of the other number', () => {
+    const tab = named().do(submit(OTHER_NUMBER), noAnswer)
+    expect([tab.step, tab.name, tab.nameConfirmed]).toEqual(['name', 'Nya Firman', false])
+  })
+
+  it('stands for the same number written another way', () => {
+    const tab = named().do(submit('8504201234'), found(''))
+    expect([tab.step, tab.name]).toEqual(['fy', 'Nya Firman'])
+  })
+
+  it('stands when the number corrects one the server refused', () => {
+    const tab = openTab().do(
+      submit(),
+      found(''),
+      typeName('Nya Firman'),
+      { type: 'FY_CALENDAR_CONFIRMED' },
+      { type: 'VAT_ANSWERED', registered: false },
+      { type: 'METHOD_PICKED', method: 'cash' },
+      { type: 'SUBMIT_FAILED', code: 'org_number_invalid' },
+      submit(OTHER_NUMBER),
+      found(''),
+    )
+    expect([tab.step, tab.name]).toEqual(['fy', 'Nya Firman'])
+  })
+})
+
+describe("a register's name, through Back and a refresh", () => {
+  it('does not return with a refresh once the lookup dropped it', () => {
+    const tab = openTab(bankId).do(submit(), found('')).refresh()
+    expect([tab.step, tab.name]).toEqual(['name', undefined])
+  })
+
+  it('stays through a refresh that opens with the number alone', () => {
+    const tab = openTab({ initialOrgNumber: NUMBER }).do(submit(), fromScb('Registrerade Firman')).refresh()
+    expect([tab.step, tab.name]).toEqual(['name', 'Registrerade Firman'])
+  })
+
+  it('gives way on a refresh to the BankID name when it came with another number', () => {
+    const tab = openTab(bankId).do(submit(OTHER_NUMBER), found('Annan Firma')).back().do(submit(), noAnswer)
+    tab.refresh()
+    expect(tab.name).toBe('Gamla Firman')
+  })
+
+  it('stays dropped when the browser jumps to a question that still had it', () => {
+    const missed: JourneyAction = { type: 'LOOKUP_RESULT', outcome: { status: 'not_found' } }
+    const tab = openTab().do(submit(), fromScb('Gamla Firman'))
+    tab.back().do(submit(), missed, { type: 'NOTFOUND_EDIT' }, submit(), missed)
+    expect([tab.step, tab.name]).toEqual(['notfound', undefined])
+    tab.jumpToFirst('orgnr')
+    expect(tab.name).toBeUndefined()
+  })
+
+  it('is still nobody\'s answer after Back, so the next lookup can drop it', () => {
+    const tab = openTab().do(
+      {
+        type: 'SUGGESTION_PICKED',
+        suggestion: { orgNumber: NUMBER, name: 'Gamla Firman', legalEntityType: 'Enskild näringsidkare', city: null, active: true },
+      },
+      noAnswer,
+    )
+    expect([tab.step, tab.name]).toEqual(['name', 'Gamla Firman'])
+    tab.back()
+    expect([tab.step, tab.nameConfirmed]).toEqual(['orgnr', false])
+    tab.do(submit(), found(''))
+    expect([tab.step, tab.name]).toEqual(['name', undefined])
+  })
+
+  it('is asked about when SCB answers with it after the owner typed another', () => {
+    const tab = openTab().do(submit(), found(''), typeName('Nya Firman')).back().back()
+    tab.do(submit(), fromScb('Gamla Firman'))
+    expect([tab.step, tab.name, tab.nameConfirmed]).toEqual(['name', 'Gamla Firman', false])
+  })
+})

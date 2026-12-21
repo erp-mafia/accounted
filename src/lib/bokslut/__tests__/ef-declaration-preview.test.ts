@@ -60,29 +60,78 @@ function makeSupabase(
   settingsEntityType: string | null = 'enskild_firma',
   orgNumber = '800374-0118',
   period: typeof PERIOD = PERIOD,
+  /** The register's form on the companies row (companies.tic_snapshot). */
+  registered: { legal_entity_type: string; snapshot_org_number: string | null } | null = null,
 ) {
   const reads: string[] = []
+  /** Each read as `table:columns`. */
+  const selects: string[] = []
   const rows: Record<string, unknown> = {
-    companies: entityType ? { entity_type: entityType } : null,
+    companies: entityType ? { entity_type: entityType, ...registered } : null,
     fiscal_periods: { ...period, is_closed: false },
     company_settings: settingsEntityType ? { entity_type: settingsEntityType, org_number: orgNumber } : null,
   }
   const from = vi.fn((table: string) => {
     reads.push(table)
     const chain: Record<string, unknown> = {}
-    for (const name of ['select', 'eq', 'not', 'order']) chain[name] = () => chain
+    for (const name of ['eq', 'not', 'order']) chain[name] = () => chain
+    chain.select = (columns: string) => {
+      selects.push(`${table}:${columns}`)
+      return chain
+    }
     // The NE engine's paged read of the class 3 momskoder: none here.
     chain.range = async () => ({ data: [], error: null })
     chain.maybeSingle = async () => ({ data: rows[table] ?? null, error: null })
     chain.single = async () => ({ data: rows[table] ?? null, error: null })
     return chain
   })
-  return { supabase: { from } as unknown as SupabaseClient, reads }
+  return { supabase: { from } as unknown as SupabaseClient, reads, selects }
 }
 
 beforeEach(() => {
   vi.clearAllMocks()
   useRows(() => [row('3001', 'credit', 120_000)])
+})
+
+describe('computeEfDeclarationPreview: the register names another legal form', () => {
+  it('puts the text first among the warnings and passes the NE reasons on, so the download waits', async () => {
+    const { supabase } = makeSupabase('enskild_firma', 'enskild_firma', '556000-0000', PERIOD, {
+      legal_entity_type: 'Aktiebolag',
+      snapshot_org_number: '5560000000',
+    })
+
+    const preview = await computeEfDeclarationPreview(supabase, 'co-1', 'fp-1')
+
+    const text =
+      'Registret anger företagsformen aktiebolag för organisationsnumret, men företaget är upplagt som enskild firma i Accounted. ' +
+      'NE-bilagan här följer reglerna för enskild firma, inte för aktiebolag, så SRU-filen kan inte laddas ner. ' +
+      'Kontakta support om företagsformen behöver ändras.'
+    expect(preview.registeredForm).toEqual({ text, stops: true })
+    expect(preview.warnings[0]).toBe(text)
+    expect(preview.warnings).toContain(R29_FROM_BOOKED_RESULT)
+    expect(preview.sruBlockers).toContain(text)
+    // The figures still follow the enskild firma's rules, under the text.
+    expect(preview.bookedSurplus).toBe(120_000)
+  })
+
+  it('names nothing for a firm the register does not contradict', async () => {
+    const { supabase } = makeSupabase('enskild_firma')
+
+    const preview = await computeEfDeclarationPreview(supabase, 'co-1', 'fp-1')
+
+    expect(preview.registeredForm).toBeNull()
+    expect(preview.warnings[0]).toBe(R29_FROM_BOOKED_RESULT)
+    expect(preview.sruBlockers).toEqual([])
+  })
+
+  it("names the firm's number among the reasons when it is no personnummer: the NE file is refused on it", async () => {
+    const { supabase } = makeSupabase('enskild_firma', 'enskild_firma', '556000-0000')
+
+    const preview = await computeEfDeclarationPreview(supabase, 'co-1', 'fp-1')
+
+    expect(preview.registeredForm).toBeNull()
+    expect(preview.sruBlockers).toEqual([getErrorEntry('FILING_IDENTITY_REFUSED')?.message_sv])
+  })
 })
 
 describe('computeEfDeclarationPreview: legal-form gate', () => {
@@ -111,13 +160,16 @@ describe('computeEfDeclarationPreview: legal-form gate', () => {
     expect(preview.items.map((i) => i.kind)).toContain('egenavgifter')
   })
 
-  it('takes the caller-resolved form as a hint and skips the companies read', async () => {
-    const { supabase, reads } = makeSupabase(null)
+  it("takes the caller-resolved form as a hint: the only companies read is the register's form", async () => {
+    const { supabase, selects } = makeSupabase(null)
 
     await expect(
       computeEfDeclarationPreview(supabase, 'co-1', 'fp-1', { entityType: 'enskild_firma' }),
     ).resolves.toMatchObject({ bookedSurplus: 120_000 })
-    expect(reads).not.toContain('companies')
+    // The hint replaces the form read; the NE engine still reads the register's form of the number.
+    expect(selects.filter((s) => s.startsWith('companies:'))).toEqual([
+      expect.stringContaining('tic_snapshot->>legalEntityType'),
+    ])
 
     await expect(
       computeEfDeclarationPreview(supabase, 'co-1', 'fp-1', { entityType: 'aktiebolag' }),

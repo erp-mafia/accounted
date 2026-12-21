@@ -92,6 +92,23 @@ describe('mapRegisterFacts', () => {
     ])
   })
 
+  // A sole trader struck off at Bolagsverket who trades again: Lens keeps the
+  // old firm name and business on the document, and both are former.
+  it('gives no firm name or business for a sole trader struck off at Bolagsverket, also while it trades again', () => {
+    const registered = {
+      ...doc,
+      registrationNumber: '1900010198020001',
+      names: [{ nameOrIdentifier: 'Gamla Firman', companyNamingType: 'legalName' }],
+      legalEntityType: 'Enskild näringsidkare',
+      isCeased: false,
+    } as TICCompanyDocument
+    const factsOf = (d: TICCompanyDocument) => mapRegisterFacts(d, { ...answers, notifications: [] }, '0001019802', NOW)
+    expect(factsOf({ ...registered, isCeased: true })).toMatchObject({ name: '', business: null, active: true })
+    expect(factsOf(registered)).toMatchObject({ name: 'Gamla Firman', business: 'Konsultverksamhet' })
+    // An aktiebolag struck off is the company itself ending: both stay its own.
+    expect(factsOf({ ...doc, isCeased: true })).toMatchObject({ name: 'Exempel AB', business: 'Konsultverksamhet' })
+  })
+
   it('remarks on what the register marks red or yellow, newest first, and on a company no longer active', () => {
     const facts = mapRegisterFacts(
       { ...doc, activityStatus: 'isNoLongerActive' },
@@ -142,6 +159,15 @@ describe('fetchRegisterFactsOutcome', () => {
     await expect(fetchRegisterFactsOutcome('5560360793')).resolves.toEqual({ status: 'unavailable', reason: 'rate_limited' })
     expect(client.getRepresentatives).not.toHaveBeenCalled()
     expect(client.getCompanyStatus).not.toHaveBeenCalled()
+  })
+
+  // Lens keeps the former innehavare open-ended on such a firm.
+  it('does not ask for the board of a sole trader struck off at Bolagsverket: nobody is registered there now', async () => {
+    client.searchCompanyByOrgNumber.mockResolvedValue({ ...doc, legalEntityType: 'Enskild näringsidkare', isCeased: true, activityStatus: 'isActive' })
+    client.getRepresentatives.mockResolvedValue({ representatives: [{ roleByPersonName: 'Tidigare Efternamn, Förnamn', positionType: 'IN', positionDescription: 'INNEHAVARE' }] })
+    const out = await fetchRegisterFactsOutcome('0001019802')
+    expect(out).toMatchObject({ status: 'found', facts: { name: '', people: [] } })
+    expect(client.getRepresentatives).not.toHaveBeenCalled()
   })
 
   it('answers not_found for a number the register does not know', async () => {

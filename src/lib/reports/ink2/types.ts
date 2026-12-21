@@ -357,10 +357,34 @@ export interface INK2Declaration {
    * Why the SRU file is refused: the form does not tie to the books (an
    * account without an SRU field, or a balance sheet more than 2 kr apart, or
    * a closed year's result that far from what its resultatavslut put on
-   * 2090-2099, before the rows drop their öre: ../declaration-tie.ts). Empty
-   * when it can be filed; each text is also in warnings.
+   * 2090-2099, before the rows drop their öre: ../declaration-tie.ts), or the
+   * register names the company as a form that files another return
+   * (lib/company/registered-form.ts). Empty when it can be filed; each text is
+   * also in warnings.
    */
   sruBlockers: string[]
+  /**
+   * The accounts with a balance that no INK2R field takes, each also named in
+   * sruBlockers, with the fields the company may choose between for it
+   * and the proposed one (field-choices.ts). Set by the engine; optional only so that a
+   * declaration built by hand need not carry it.
+   */
+  unmappedAccounts?: Ink2UnmappedAccount[]
+}
+
+/** An account whose balance no INK2R field takes. */
+export interface Ink2UnmappedAccount {
+  accountNumber: string
+  /** Empty when the chart has no name for it. */
+  accountName: string
+  /** The balance, debit positive, with its öre. */
+  balance: number
+  /** The account is in the company's chart, so its SRU code can be saved. */
+  inChart: boolean
+  /** The fields to choose between, in the form's order; none means rebook the balance (field-choices.ts). */
+  choices: INK2RSRUCode[]
+  /** The field of the årsredovisning's post for the account, proposed on the INK2 page; null when there is none. */
+  suggested: INK2RSRUCode | null
 }
 
 // SRU file types: no longer shared with NE-bilaga since the structure

@@ -77,6 +77,12 @@ export interface CompanyLookupResult {
  */
 export interface CompanySearchHit {
   orgNumber: string
+  /**
+   * The struck-off firm name of a sole trader without one today
+   * (registered-firm.ts), so that the hit can be told from the others. Only
+   * shown, labelled as former: `result.companyName` stays empty.
+   */
+  formerName?: string
   result: CompanyLookupResult
 }
 

@@ -74,6 +74,8 @@ interface EfPreviewResponse {
   rutor?: EfNeRutor
   ovrigaUppgifter?: EfOvrigUppgift[]
   warnings?: string[]
+  registeredForm?: { text: string; stops: boolean } | null
+  sruBlockers?: string[]
   egenavgiftCategory?: EfDeclarationFigures['egenavgiftCategory']
   ink1?: EfDeclarationFigures['ink1']
   postedEntryCount: number
@@ -302,7 +304,11 @@ export function EfDeclarationSection({
       </span>
     )
   }
-  const previewWarnings = preview?.warnings ?? []
+  // The register's form is shown on its own above the figures, not again among the notes.
+  const registeredFormText = preview?.registeredForm?.text ?? null
+  const previewWarnings = (preview?.warnings ?? []).filter((w) => w !== registeredFormText)
+  const sruBlockers = (preview?.sruBlockers ?? []).filter((b) => b !== registeredFormText)
+  const sruRefused = (preview?.sruBlockers?.length ?? 0) > 0
   const noPostedEntries = preview ? preview.postedEntryCount === 0 : false
   // Until the owner chooses, the select shows the category the server used:
   // the birth year's row in Skatteverket's table, else full.
@@ -573,6 +579,16 @@ export function EfDeclarationSection({
         </CardContent>
       </Card>
 
+      {/* The register names another form: the figures follow the enskild firma's rules (registered-form.ts). */}
+      {registeredFormText && (
+        <Card>
+          <CardContent className="flex items-start gap-3">
+            <ExclamationTriangleIcon className="h-4 w-4 mt-0.5 text-attn shrink-0" />
+            <p className="text-sm">{registeredFormText}</p>
+          </CardContent>
+        </Card>
+      )}
+
       {/* Top-level input warnings (e.g. missing kapitalunderlag) */}
       {inputWarnings.map((w, i) => (
         <Card key={i}>
@@ -723,16 +739,29 @@ export function EfDeclarationSection({
             Importera filen blanketter.sru i Skatteverkets e-tjänst Inkomstdeklaration 1 under Bilagor, Enskild näringsverksamhet (NE), och fyll där i resten av sidan 2 med beloppen ovan.
           </p>
         </CardHeader>
-        <CardContent>
-          <Button asChild variant="outline">
-            <Link
-              href={`/api/reports/ne-bilaga?period_id=${fiscalPeriodId}&format=sru`}
-              prefetch={false}
-            >
+        <CardContent className="space-y-2">
+          {/* Refused while the NE-bilaga has reasons, as on its own page: the link would answer 422. */}
+          {sruRefused ? (
+            <Button variant="outline" disabled>
               <DocumentArrowDownIcon className="mr-2 h-4 w-4" />
               Ladda ner NE-bilaga (SRU)
-            </Link>
-          </Button>
+            </Button>
+          ) : (
+            <Button asChild variant="outline">
+              <Link
+                href={`/api/reports/ne-bilaga?period_id=${fiscalPeriodId}&format=sru`}
+                prefetch={false}
+              >
+                <DocumentArrowDownIcon className="mr-2 h-4 w-4" />
+                Ladda ner NE-bilaga (SRU)
+              </Link>
+            </Button>
+          )}
+          {sruBlockers.map((b, i) => (
+            <p key={i} className="text-sm text-destructive">
+              {b}
+            </p>
+          ))}
         </CardContent>
       </Card>
     </div>

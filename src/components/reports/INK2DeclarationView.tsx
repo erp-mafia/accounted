@@ -18,6 +18,7 @@ import {
 import { ReportExportMenu } from '@/components/reports/ReportExportMenu'
 import { Ink2ConfirmedFigures } from '@/components/reports/Ink2ConfirmedFigures'
 import { Ink2ShareSales } from '@/components/reports/Ink2ShareSales'
+import { Ink2UnmappedAccounts } from '@/components/reports/Ink2UnmappedAccounts'
 import {
   ink2PensionTaxRows,
   ink2ResultRows,
@@ -171,6 +172,13 @@ export function INK2DeclarationView({
 
       {/* Warnings */}
       <DeclarationWarnings warnings={data.warnings} companyInfo={data.companyInfo} />
+
+      {/* An account no INK2R field takes stops the file; its field is chosen here. */}
+      <Ink2UnmappedAccounts
+        accounts={data.unmappedAccounts ?? []}
+        edition={data.fieldTableEdition}
+        onSaved={() => setRetryKey((key) => key + 1)}
+      />
 
       {/* What Skatteverket has registered for the year (Inkomstdeklaration
           2-4 API): nothing renders while that API is off here. */}

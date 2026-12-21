@@ -369,6 +369,10 @@ export function clearingBankRows(supabase: SupabaseClient, companyId: string): C
  * by transaction id; the first proposer in the list wins a row two answer
  * for. A proposer that throws is logged and skipped. A row that turns out to
  * be a transfer between the company's own accounts is dropped.
+ *
+ * `strict` throws instead, on a failed proposer or own-accounts read: for a
+ * reader that acts on "no clearing knows this row" (proposeOwnTransfers), a
+ * missing answer is not a no.
  */
 export async function proposeClearings(
   supabase: SupabaseClient,
@@ -376,6 +380,7 @@ export async function proposeClearings(
   transactions: readonly Transaction[],
   proposers: readonly ClearingProposer[],
   log?: Pick<Logger, 'warn'>,
+  opts: { strict?: boolean } = {},
 ): Promise<Map<string, BookingProposal>> {
   const out = new Map<string, BookingProposal>()
   const candidates = transactions.filter((tx) => clearingCandidate(tx))
@@ -388,6 +393,7 @@ export async function proposeClearings(
     try {
       answer = await proposer.propose(supabase, companyId, asked, bank)
     } catch (err) {
+      if (opts.strict) throw err
       log?.warn('clearing proposer failed; the other proposals stand', {
         proposer: proposer.id,
         error: err instanceof Error ? err.message : String(err),
@@ -404,6 +410,7 @@ export async function proposeClearings(
       const own = await ownIbanReader(supabase, companyId)()
       for (const tx of named) if (own.has(normalizeIban(tx.counterparty_iban))) out.delete(tx.id)
     } catch (err) {
+      if (opts.strict) throw err
       // Unsure whether they are transfers: offer them nothing.
       for (const tx of named) out.delete(tx.id)
       log?.warn('own accounts read failed; clearing proposals withheld from rows naming an IBAN', {

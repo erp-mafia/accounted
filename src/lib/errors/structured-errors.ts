@@ -6350,13 +6350,13 @@ const TAX_DECL: Record<string, StructuredErrorEntry> = {
   },
   TAX_DECL_NE_SRU_BLOCKED: {
     httpStatus: 422,
-    message_sv: 'SRU-filen kan inte laddas ner förrän bokföringen är rättad. Orsaken står i NE-bilagans varningar.',
-    message_en: 'The NE-bilaga SRU file is refused until the books are corrected. details.reason and the NE-bilaga warnings name the cause.',
+    message_sv: 'SRU-filen kan inte laddas ner förrän orsaken är åtgärdad. Orsaken står först i NE-bilagans varningar.',
+    message_en: 'The NE-bilaga SRU file is refused until the cause is put right. details.reason and the NE-bilaga warnings name the cause.',
   },
   TAX_DECL_INK2_SRU_BLOCKED: {
     httpStatus: 422,
-    message_sv: 'SRU-filen kan inte laddas ner förrän deklarationen stämmer med bokföringen. Orsaken står i INK2-deklarationens varningar.',
-    message_en: 'The INK2 SRU file is refused until the declaration ties to the books. details.reason and the INK2 warnings name the cause.',
+    message_sv: 'SRU-filen kan inte laddas ner förrän orsaken är åtgärdad. Orsaken står först i INK2-deklarationens varningar.',
+    message_en: 'The INK2 SRU file is refused until the cause is put right. details.reason and the INK2 warnings name the cause.',
   },
   // The declaration as XBRL for Skatteverket's API Inkomstdeklaration 2-4 (lib/reports/income-tax-xbrl).
   TAX_DECL_XBRL_REFUSED: {
@@ -10776,9 +10776,9 @@ const SALARY: Record<string, StructuredErrorEntry> = {
   SALARY_RUN_UNAPPROVE_NOT_APPROVED: {
     httpStatus: 400,
     message_sv:
-      'Bara en godkänd lönekörning kan låsas upp. En betald eller bokförd körning korrigeras via korrigeringsflödet.',
+      'Bara en godkänd lönekörning kan låsas upp. En betald körning som inte är bokförd backas först med Ångra betald, en bokförd korrigeras via korrigeringsflödet.',
     message_en:
-      'Only an approved salary run can be unlocked. A paid or booked run is corrected through the correction flow.',
+      'Only an approved salary run can be unlocked. A paid run that is not booked is first taken back with Undo paid, a booked one is corrected through the correction flow.',
   },
   SALARY_RUN_UNAPPROVE_AGI_FILED: {
     httpStatus: 409,
@@ -10791,6 +10791,34 @@ const SALARY: Record<string, StructuredErrorEntry> = {
     httpStatus: 500,
     message_sv: 'Kunde inte återkalla godkännandet.',
     message_en: 'Could not recall the approval.',
+  },
+  // lib/salary/run-status-recall.ts unmarkSalaryRunPaid: Ångra betald on the
+  // run page, paid -> approved while nothing of the run is booked or with the bank.
+  SALARY_RUN_UNMARK_PAID_NOT_PAID: {
+    httpStatus: 400,
+    message_sv: 'Bara en lönekörning som är markerad som betald kan backas till godkänd.',
+    message_en: 'Only a salary run marked paid can be taken back to approved.',
+  },
+  SALARY_RUN_UNMARK_PAID_BOOKED: {
+    httpStatus: 409,
+    message_sv:
+      'Lönekörningen har verifikat i bokföringen eller bokförs just nu, så den kan inte backas till godkänd. Bokför den och korrigera den sedan med Korrigera lönekörning.',
+    message_en:
+      'The salary run has vouchers in the ledger or is being booked right now, so it cannot be taken back to approved. Book it, then correct it with Correct salary run.',
+  },
+  SALARY_RUN_UNMARK_PAID_AGI_FILED: {
+    httpStatus: 409,
+    message_sv:
+      'Arbetsgivardeklarationen för perioden har redan lämnats till Skatteverket, så körningen kan inte backas till godkänd. Bokför den och korrigera den sedan med Korrigera lönekörning.',
+    message_en:
+      'The employer declaration for the period has already been filed with Skatteverket, so the run cannot be taken back to approved. Book it, then correct it with Correct salary run.',
+  },
+  SALARY_RUN_UNMARK_PAID_BANK_PAYMENT: {
+    httpStatus: 409,
+    message_sv:
+      'Lönen betalas eller har betalats via banken, så körningen kan inte backas till godkänd. Se betalningarna under Betalningar.',
+    message_en:
+      'The salaries are being paid, or were paid, through the bank, so the run cannot be taken back to approved. See the payments under Payments.',
   },
   SALARY_RUN_STATUS_CHANGED: {
     httpStatus: 409,
@@ -15411,6 +15439,21 @@ const DB_CONFLICTS = {
     httpStatus: 409,
     message_sv: 'Bokslutsdispositionerna ändrades nyss i en annan körning. Ladda om sidan, så visas det som är kvar att bokföra.',
     message_en: 'The dispositions were just changed by another request. Reload the page to see what is left to post.',
+  },
+  // 20261221200000 (refuse_second_vacation_liability_reconcile): a
+  // semesterlöneskuld reconcile is posted once per set of reconciles it was
+  // computed from. Every door of the reconcile answers it.
+  VACATION_LIABILITY_RECONCILE_ALREADY_POSTED: {
+    httpStatus: 409,
+    message_sv: 'Semesterlöneskulden stämdes nyss av i en annan körning. Ladda om sidan, så visas vad som är kvar att bokföra.',
+    message_en: 'The vacation liability was just reconciled by another request. Reload the page to see what is left to post.',
+  },
+  // 20261221200000 (refuse_vacation_liability_reconcile_draft_rename): a
+  // reconcile draft keeps its text, which the posting guard above reads.
+  VACATION_LIABILITY_RECONCILE_DRAFT_RENAMED: {
+    httpStatus: 409,
+    message_sv: 'Texten på ett utkast till avstämning av semesterlöneskulden kan inte ändras. Ta bort utkastet och stäm av semesterlöneskulden igen.',
+    message_en: 'The text of a vacation liability reconcile draft cannot be changed. Delete the draft and reconcile the vacation liability again.',
   },
   BANK_BOOKING_SOURCE_CHANGED: {
     httpStatus: 409,

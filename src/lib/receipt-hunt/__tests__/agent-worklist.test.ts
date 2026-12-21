@@ -393,6 +393,94 @@ describe('resolveAgentWorklist', () => {
     expect(item('tx-bank-card').next_step).toMatch(/kvittoadressen/)
   })
 
+  describe('an unbooked transfer between own accounts (agent feedback, December 2026)', () => {
+    // An agent was sent to the mail for "Income sorter", money moved from one of
+    // the company's bank accounts to another, which no receipt exists for. The
+    // same 537,73 kr came in on the other account the same day, and the booking
+    // already proposed the pair as a transfer.
+    const sorter = { ...UNBOOKED, id: 'tx-sorter', description: 'Income sorter', currency: 'SEK', amount: -537.73, amount_sek: null }
+    const card = { ...UNBOOKED, id: 'tx-card', description: 'Kortköp Kontorsbolaget', currency: 'SEK', amount: -299, amount_sek: null }
+    const PAIR = { transaction_id: 'tx-sorter-in', date: '2026-03-15', account: '1940', account_name: 'Sparkonto', way: 'to' as const }
+
+    it('tells the agent to book it as a transfer, not to search the mail, and keeps it on the list', async () => {
+      mockFetchPurchases.mockResolvedValue([sorter, card])
+      const ownTransfersOf = vi.fn(async () => new Map([['tx-sorter', PAIR]]))
+      const supabase = mockSupabase(fixture(), { ok: true, total_count: 0, verifikat: [] })
+
+      const { items, total_count } = await resolveAgentWorklist(supabase, 'co-1', { ownTransfersOf })
+      const item = (id: string) => items.find((i) => i.transaction_id === id)!
+
+      expect(item('tx-sorter')).toMatchObject({
+        kind: 'transaction',
+        mail_searchable: false,
+        portal: null,
+        tip_possible: false,
+        next_step: 'Samma belopp kom in på 1940 Sparkonto 2026-03-15: bokför raden som överföring mellan egna konton, kontoutdraget är underlaget.',
+      })
+      expect(item('tx-card')).toMatchObject({ mail_searchable: true })
+      // Still on the list, as on the Underlag page, until it is booked.
+      expect(total_count).toBe(2)
+      expect(ownTransfersOf).toHaveBeenCalledWith(['tx-sorter', 'tx-card'])
+    })
+
+    it("asks only about the page's rows that would go to the mail", async () => {
+      const stripeFee = { ...sorter, id: 'tx-stripe-fee', description: 'Stripe-avgift (Stripe-betalning Anna Exempel)', amount: -400, import_source: 'stripe' }
+      mockFetchPurchases.mockResolvedValue([sorter, card, stripeFee])
+      const ownTransfersOf = vi.fn(async () => new Map([['tx-sorter', PAIR]]))
+      const supabase = mockSupabase(fixture(), { ok: true, total_count: 3, verifikat: VERIFIKAT })
+
+      const { items } = await resolveAgentWorklist(supabase, 'co-1', { ownTransfersOf, limit: 2 })
+
+      // The page holds the two largest rows. The Stripe row on it has its own
+      // errand, and the card purchase and the verifikat are on later pages.
+      expect(items.map((i) => i.transaction_id)).toEqual(['tx-sorter', 'tx-stripe-fee'])
+      expect(ownTransfersOf).toHaveBeenCalledTimes(1)
+      expect(ownTransfersOf).toHaveBeenCalledWith(['tx-sorter'])
+      expect(items[1].next_step).toMatch(/Stripe/)
+    })
+
+    it('keeps the errand of a row whose words name a seller, whatever came in on another account', async () => {
+      // An equal amount the same day can be chance. A vendor portal or a
+      // restaurant in the row's words says it is a purchase.
+      const workspace = { ...sorter, id: 'tx-workspace', description: 'Google Workspace' }
+      const lunch = { ...sorter, id: 'tx-lunch', description: 'Restaurang Exempel', amount: -612 }
+      mockFetchPurchases.mockResolvedValue([sorter, workspace, lunch])
+      const ownTransfersOf = vi.fn(async (ids: readonly string[]) => new Map(ids.map((id) => [id, PAIR])))
+      const supabase = mockSupabase(fixture(), { ok: true, total_count: 0, verifikat: [] })
+
+      const { items } = await resolveAgentWorklist(supabase, 'co-1', { ownTransfersOf })
+      const item = (id: string) => items.find((i) => i.transaction_id === id)!
+
+      expect(ownTransfersOf).toHaveBeenCalledWith(['tx-sorter'])
+      expect(item('tx-sorter')).toMatchObject({ mail_searchable: false })
+      expect(item('tx-workspace')).toMatchObject({ mail_searchable: true, portal: { vendor: 'Google Workspace' } })
+      expect(item('tx-lunch')).toMatchObject({ mail_searchable: true, tip_possible: true })
+    })
+
+    it('keeps the mail errand of a row paired with money a day apart', async () => {
+      // Only two in three such pairs were booked as the transfer: too weak to
+      // stop the search for a receipt.
+      mockFetchPurchases.mockResolvedValue([sorter])
+      const ownTransfersOf = vi.fn(async () => new Map([['tx-sorter', { ...PAIR, date: '2026-03-16' }]]))
+      const supabase = mockSupabase(fixture(), { ok: true, total_count: 0, verifikat: [] })
+      const { items } = await resolveAgentWorklist(supabase, 'co-1', { ownTransfersOf })
+      expect(items[0]).toMatchObject({ transaction_id: 'tx-sorter', mail_searchable: true })
+      expect(items[0].next_step).toMatch(/kvittoadressen/)
+    })
+    it('leaves the page as it was when the transfers cannot be read', async () => {
+      mockFetchPurchases.mockResolvedValue([sorter])
+      const ownTransfersOf = vi.fn(async () => {
+        throw new Error('open rows read failed: boom')
+      })
+      const supabase = mockSupabase(fixture(), { ok: true, total_count: 0, verifikat: [] })
+
+      const { items } = await resolveAgentWorklist(supabase, 'co-1', { ownTransfersOf })
+
+      expect(items[0]).toMatchObject({ transaction_id: 'tx-sorter', mail_searchable: true })
+      expect(items[0].next_step).toMatch(/kvittoadressen/)
+    })
+  })
+
   it('takes an until, inclusive, for both sources', async () => {
     mockFetchPurchases.mockResolvedValue([
       { ...UNBOOKED, id: 'tx-before', date: '2026-02-27' },

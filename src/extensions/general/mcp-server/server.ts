@@ -777,7 +777,7 @@ import { correctionChainDepth, CORRECTION_CHAIN_GUARD_DEPTH } from '@/lib/core/b
 import { voucherOwnerOrNull } from '@/lib/core/bookkeeping/voucher-owner'
 import { negatesOriginal } from '@/lib/core/bookkeeping/correction-shape'
 import { getSuggestedCategories, buildMerchantHistory, merchantHistoryFor, type SuggestedCategory } from '@/lib/transactions/category-suggestions'
-import { proposeForTransactions } from '@/lib/transactions/propose'
+import { proposeForTransactions, proposeOwnTransfers } from '@/lib/transactions/propose'
 import { groupForAccount } from '@/lib/bookkeeping/template-groups'
 import { getDefaultAccountForCategory } from '@/lib/bookkeeping/category-mapping'
 import { isAutoLearnedMappingRule, mappingRulesBesideSwitchedOff, mappingRulesRead } from '@/lib/bookkeeping/mapping-engine'
@@ -10715,7 +10715,14 @@ export const tools: McpTool[] = [
       const limit = Number(args.limit) || undefined
       const offset = Number(args.offset) || undefined
       const { since, until } = sinceUntilArgs(args)
-      return resolveAgentWorklist(supabase, companyId, { limit, offset, since, until })
+      return resolveAgentWorklist(supabase, companyId, {
+        limit,
+        offset,
+        since,
+        until,
+        // An unbooked transfer between own accounts is booked, not searched for.
+        ownTransfersOf: (ids) => proposeOwnTransfers(supabase, companyId, ids),
+      })
     },
   },
 

@@ -4,7 +4,8 @@ import { AttnLine } from '@/components/ui/attn-line'
 import { EmptyState } from '@/components/ui/empty-state'
 import { PageHeader } from '@/components/ui/page-header'
 import { LIST_BLEED_CLASS, TD_CLASS, TH_CLASS } from '@/components/ui/dry-table-classes'
-import { loadByraStripeView } from '@/lib/byra-billing/billing-page'
+import { hasFullAccess } from '@/lib/byra-billing/access-state'
+import { clientsAccessView, loadByraStripeView } from '@/lib/byra-billing/billing-page'
 import { byraBillingConfigured, byraPaymentsPossible } from '@/lib/byra-billing/config'
 import { byraPriceIdFor, loadByraAccess, teamSubscriptionOpen } from '@/lib/byra-billing/load-access'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
@@ -15,18 +16,24 @@ import { getStripe } from '@/lib/stripe/client'
 import { createServiceClient } from '@/lib/supabase/server'
 import { chunk, cn, formatDate, formatDateLong, formatKronor } from '@/lib/utils'
 import { getDashboardAuthContext } from '../../request-context'
-import { ChangeCardButton, StopPayingButton } from './ByraBillingActions'
+import { ChangeCardButton } from './ByraBillingActions'
+import { BillingClients, type BillingClientRow } from './BillingClients'
 
 export const dynamic = 'force-dynamic'
 
 /**
  * Byrå cockpit: what the byrå pays for its client companies (lib/byra-billing):
- * the monthly total, the card it is charged on, the companies it pays for
- * (each can be switched off), who else pays, and the byrå's receipts.
- * Owners and admins only, where byrå billing is on; everyone else is sent
- * back to Klienter.
+ * the monthly total, the card it is charged on, each client with who pays for
+ * its full access and the choice (the companies the byrå pays for can be
+ * switched off), and the byrå's receipts. Owners and admins only, where byrå
+ * billing is on; everyone else is sent back to Klienter. Stripe Checkout
+ * returns here with ?access=paid.
  */
-export default async function ByraBillingPage() {
+export default async function ByraBillingPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>
+}) {
   const { supabase, user } = await getDashboardAuthContext()
   if (!user) redirect('/login')
   const membership = await getByraMembership(supabase, user.id)
@@ -74,6 +81,11 @@ export default async function ByraBillingPage() {
     priceId ? loadByraPrice(getStripe(), priceId) : Promise.resolve(null),
     loadByraStripeView(getStripe(), access.subscriptionRow),
   ])
+  // Where the byrå chooses who pays, every client is listed with the choice;
+  // under an agreement only a subscription of its own is left to see.
+  const chooses = byraBillingConfigured() && access.licence.kind !== 'agreement'
+  const accessView = chooses ? await clientsAccessView(getStripe(), access, { price, priceId }, true) : null
+  const paidReturn = (await searchParams).access === 'paid'
 
   const idsIn = (kind: string) => ids.filter((id) => access.companies.get(id)?.state.kind === kind).sort(byName)
   // What the subscription charges for: every company the byrå chose to pay
@@ -87,6 +99,18 @@ export default async function ByraBillingPage() {
   const requested = idsIn('requested')
   const free = idsIn('free').filter((id) => !paidSet.has(id))
   const names = (list: string[]) => list.map((id) => displayName.get(id) ?? '').join(', ')
+  const clientRow = (id: string): BillingClientRow => ({
+    companyId: id,
+    name: displayName.get(id) ?? '',
+    paid: paidSet.has(id),
+    since: access.companies.get(id)?.chosenAt ?? null,
+    alsoPaysItself: paidSet.has(id) && access.companies.get(id)?.state.kind === 'company',
+  })
+  const clientRows = accessView ? [...ids].sort(byName).map(clientRow) : paid.map(clientRow)
+  const fullCount = ids.filter((id) => {
+    const state = access.companies.get(id)?.state
+    return state ? hasFullAccess(state, access.licence) : false
+  }).length
 
   const row = access.subscriptionRow
   const status = row?.status ?? null
@@ -107,10 +131,11 @@ export default async function ByraBillingPage() {
     <div className="space-y-8">
       <PageHeader title={t('billing_title')} parent={{ label: t('title'), href: '/clients' }} />
 
+      {paidReturn && <AttnLine tone="info">{t('access_paid_return')}</AttnLine>}
       {stripeView.failed && <AttnLine>{t('billing_stripe_failed')}</AttnLine>}
 
       {paid.length === 0 ? (
-        <EmptyState title={t('billing_empty')} />
+        !accessView && <EmptyState title={t('billing_empty')} />
       ) : (
         <section className="space-y-1">
           <p className="text-[13px] text-muted-foreground">{t('billing_pays')}</p>
@@ -147,44 +172,17 @@ export default async function ByraBillingPage() {
         </div>
       )}
 
-      {paid.length > 0 && (
+      {clientRows.length > 0 && (
         <section className="space-y-3">
-          <h2 className="text-[13px] font-medium text-strong">{t('billing_companies')}</h2>
-          <div className={cn(LIST_BLEED_CLASS, 'overflow-x-auto')}>
-            <table className="w-full border-collapse text-[13px]">
-              <thead>
-                <tr>
-                  <th className={TH_CLASS}>{t('billing_col_company')}</th>
-                  <th className={TH_CLASS}>{t('billing_col_since')}</th>
-                  <th className={TH_CLASS}>
-                    <span className="sr-only">{t('col_actions')}</span>
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {paid.map((id) => {
-                  const chosenAt = access.companies.get(id)?.chosenAt ?? null
-                  const alsoPaysItself = access.companies.get(id)?.state.kind === 'company'
-                  return (
-                    <tr key={id}>
-                      <td className={TD_CLASS}>
-                        <span className="font-medium text-foreground">{displayName.get(id)}</span>
-                        {alsoPaysItself && <span className="ml-2 text-attn">{t('billing_also_pays_itself')}</span>}
-                      </td>
-                      <td className={cn(TD_CLASS, 'date-figures text-muted-foreground')}>{chosenAt ? formatDate(chosenAt) : '-'}</td>
-                      <td className={cn(TD_CLASS, 'text-right')}>
-                        <StopPayingButton companyId={id} clientName={displayName.get(id) ?? ''} />
-                      </td>
-                    </tr>
-                  )
-                })}
-              </tbody>
-            </table>
+          <div className="space-y-1">
+            <h2 className="text-[13px] font-medium text-strong">{accessView ? t('title') : t('billing_companies')}</h2>
+            {accessView && <p className="text-[13px] text-muted-foreground">{t('access_summary', { full: fullCount, total: ids.length })}</p>}
           </div>
+          <BillingClients rows={clientRows} access={accessView} />
         </section>
       )}
 
-      {(paying.length > 0 || requested.length > 0 || free.length > 0) && (
+      {!accessView && (paying.length > 0 || requested.length > 0 || free.length > 0) && (
         <div className="space-y-1 text-[13px] text-muted-foreground">
           {paying.length > 0 && <p>{t('billing_others_company', { names: names(paying) })}</p>}
           {requested.length > 0 && <p>{t('billing_others_requested', { names: names(requested) })}</p>}

@@ -64,14 +64,38 @@ describe('findUnresolvableAccounts', () => {
   it('blocks a BAS account that exists but is deactivated (backfill never resurrects)', async () => {
     results = [
       { data: [{ account_number: '1930' }], error: null },
-      // 3740 has a row (it surfaced as missing-active, so it must be inactive)
-      { data: [{ account_number: '3740' }], error: null },
+      // 3740 has a row, deactivated
+      { data: [{ account_number: '3740', is_active: false }], error: null },
     ]
     const unresolvable = await findUnresolvableAccounts(makeClient() as never, 'co-1', [
       '1930',
       '3740',
     ])
     expect(unresolvable).toEqual(['3740'])
+  })
+
+  it('lets a BAS account another booking added between the two reads pass, and names it to nobody', async () => {
+    results = [
+      { data: [{ account_number: '1930' }], error: null },
+      // 3740 came into the chart meanwhile, active; 6580 is still absent and
+      // 2893 is one the company has deactivated
+      {
+        data: [
+          { account_number: '3740', is_active: true },
+          { account_number: '2893', is_active: false },
+        ],
+        error: null,
+      },
+    ]
+    const addable: string[] = []
+    const unresolvable = await findUnresolvableAccounts(
+      makeClient() as never,
+      'co-1',
+      ['1930', '3740', '6580', '2893'],
+      addable,
+    )
+    expect(unresolvable).toEqual(['2893'])
+    expect(addable).toEqual(['6580'])
   })
 
   it('blocks numbers with no BAS reference without an extra existence read', async () => {

@@ -3480,8 +3480,11 @@ export default function TransactionsPage() {
             const rows = inboxItems.flatMap((item) => (item.source === 'bank' && !exitingIds.has(item.data.id) ? [item.data] : []))
             // One set, one kind: a day's fees and payouts are never one samlingsverifikat. The kind is
             // the row's proposal as the chip and Bokför read it (rowProposalFor, the one resolver).
-            const kinds = new Map(rows.map((row) => [row.id, rowProposalFor(row)?.template_id ?? null]))
-            return nextBookingDay(rows, (row) => kinds.get(row.id) ?? null)
+            const proposals = new Map(rows.map((row) => [row.id, rowProposalFor(row) ?? null]))
+            const day = nextBookingDay(rows, (row) => proposals.get(row.id)?.template_id ?? null)
+            // The button names what the set is booked as, as its rows' chips do ("Stripe-avgifter"): a
+            // direction word read as Stripe's payouts where the rows were its fees.
+            return day ? { ...day, kindName: proposals.get(day.ids[0] ?? '')?.name_sv ?? null } : null
           })()
         : null,
     // rowProposalFor follows the review's choices and the suggestions, which it reads.
@@ -4876,10 +4879,12 @@ export default function TransactionsPage() {
           action={
             nextDay && canWrite
               ? {
-                  label: t(nextDay.direction === 'in' ? 'book_per_day_select_in' : 'book_per_day_select_out', {
-                    date: formatDate(nextDay.date),
-                    count: nextDay.ids.length,
-                  }),
+                  label: nextDay.kindName
+                    ? t('book_per_day_select_kind', { date: formatDate(nextDay.date), count: nextDay.ids.length, kind: nextDay.kindName })
+                    : t(nextDay.direction === 'in' ? 'book_per_day_select_in' : 'book_per_day_select_out', {
+                        date: formatDate(nextDay.date),
+                        count: nextDay.ids.length,
+                      }),
                   onClick: () => bankSelection.selectOnly(nextDay.ids),
                 }
               : undefined

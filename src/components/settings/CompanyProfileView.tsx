@@ -2,6 +2,7 @@ import { useTranslations } from 'next-intl'
 import { Badge } from '@/components/ui/badge'
 import { formatDate } from '@/lib/utils'
 import { statusesInForce } from '@/lib/company/snapshot-statuses'
+import { firmInForce } from '@/lib/company-lookup/snapshot-firm'
 import { SettingsRow, SettingsRowNote } from '@/components/settings/SettingsRows'
 
 // Read-only "Bolagsuppgifter" view of the cached TIC company profile
@@ -113,6 +114,10 @@ export function CompanyProfileView({ snapshot }: { snapshot: SnapshotShape | nul
   // data-only and never chrome.
   const datedStatuses = statusesInForce(snapshot)
 
+  // Without the former firm name, business and innehavare of a sole trader struck off
+  // at Bolagsverket, also in a snapshot stored before (lib/company-lookup/snapshot-firm).
+  const firm = firmInForce(snapshot)
+
   // Flatten every signatory row, clean ">" markers, split run-on
   // clauses, and dedupe: the source repeats "Firman tecknas av
   // styrelsen" across rows.
@@ -125,7 +130,11 @@ export function CompanyProfileView({ snapshot }: { snapshot: SnapshotShape | nul
   return (
     <>
       <SettingsRow label="Företag">
-        <span className="text-foreground">{snapshot.companyName ?? 'Okänt företag'}</span>
+        {firm.name ? (
+          <span className="text-foreground">{firm.name}</span>
+        ) : (
+          <span className="text-muted-foreground">{t('profile_no_registered_name')}</span>
+        )}
         {(snapshot.orgNumber || entityLabel) && (
           <SettingsRowNote className="tabular-nums">
             {[snapshot.orgNumber, entityLabel].filter(Boolean).join(' · ')}
@@ -189,9 +198,9 @@ export function CompanyProfileView({ snapshot }: { snapshot: SnapshotShape | nul
         </SettingsRow>
       )}
 
-      {snapshot.purpose && (
+      {firm.purpose && (
         <SettingsRow label="Verksamhet" align="baseline">
-          <p className="text-sm leading-6 text-muted-foreground">{snapshot.purpose}</p>
+          <p className="text-sm leading-6 text-muted-foreground">{firm.purpose}</p>
         </SettingsRow>
       )}
 
@@ -265,7 +274,7 @@ export function CompanyProfileView({ snapshot }: { snapshot: SnapshotShape | nul
         </SettingsRow>
       )}
 
-      {Array.isArray(snapshot.representatives) && snapshot.representatives.length > 0 && (
+      {firm.representatives.length > 0 && (
         <SettingsRow label="Företrädare" align="baseline">
           <div className="w-full">
             {snapshot.board && (
@@ -283,7 +292,7 @@ export function CompanyProfileView({ snapshot }: { snapshot: SnapshotShape | nul
               </p>
             )}
             <ul className="space-y-1">
-              {snapshot.representatives.map((r, i) => (
+              {firm.representatives.map((r, i) => (
                 <li key={`${r.name}-${i}`} className="flex items-center justify-between gap-3 text-sm">
                   <span className="text-foreground">{r.name ?? '-'}</span>
                   <span className="text-right text-xs text-muted-foreground">

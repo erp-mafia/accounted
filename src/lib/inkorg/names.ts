@@ -79,3 +79,15 @@ export function readableName(name: string | null): string | null {
     .map((part) => (/^\s+$/.test(part) ? part : readableWord(part)))
     .join('')
 }
+
+/** A mail's reply and forward markers, as many as were stacked: Re:, Sv:, Fw:, Fwd:, VB:. */
+const REPLY_MARKERS = /^(?:(?:re|sv|fw|fwd|vb)\s*:\s*)+/i
+
+/** A mail subject named for what it is about: "Fwd: Kvitto OpenAI" -> "Kvitto OpenAI"; a subject that is the marker alone stays. */
+export function subjectName(subject: string): string
+export function subjectName(subject: string | null): string | null
+export function subjectName(subject: string | null): string | null {
+  if (!subject) return subject
+  const stripped = subject.replace(REPLY_MARKERS, '').trim()
+  return stripped || subject
+}
