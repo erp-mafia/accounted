@@ -24,7 +24,7 @@ import {
 } from '@/components/ui/select'
 import { useToast } from '@/components/ui/use-toast'
 import { ChevronRightIcon } from '@/components/icons'
-import { cn, formatDate } from '@/lib/utils'
+import { cn, formatCurrency, formatDate } from '@/lib/utils'
 import { CURRENCY_LEDGER_DEFAULTS } from '@/lib/cash-accounts/ledger-slots'
 import { createClient } from '@/lib/supabase/client'
 import { useCompany } from '@/contexts/CompanyContext'
@@ -759,10 +759,7 @@ export function AccountPickerDialog({
           </div>
           {account.balance !== undefined && (
             <p className="text-sm font-medium tabular-nums shrink-0">
-              {new Intl.NumberFormat('sv-SE', {
-                style: 'currency',
-                currency: account.currency,
-              }).format(account.balance)}
+              {formatCurrency(account.balance, account.currency)}
             </p>
           )}
         </label>

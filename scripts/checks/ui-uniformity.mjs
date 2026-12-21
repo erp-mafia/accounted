@@ -42,10 +42,12 @@
  *                           border-border) instead of composing FIELD_CLASS:
  *                           heights drifted to 36px and the focus halo and
  *                           the invalid hairline went missing.
- *   hand-appended-kr        formatAmount(x) followed by " kr" written by
- *                           hand: the plain space lets "kr" wrap away from
- *                           the number, where formatCurrency keeps them
- *                           together with a no-break space.
+ *   hand-appended-kr        formatAmount(x) or formatWholeKr(x) followed by
+ *                           " kr" written by hand: the plain space lets "kr"
+ *                           wrap away from the number, where formatCurrency
+ *                           keeps them together with a no-break space.
+ *   own-currency-format     a screen building its own Intl currency format
+ *                           instead of calling formatCurrency.
  *   hand-rolled-file-size   a file size built with toFixed and a typed unit
  *                           ("1.5 KB"): screens wrote KB and kB and the
  *                           English decimal point; formatFileSize (useFormat)
@@ -445,8 +447,8 @@ function isCancelLabel(el, sf) {
   return ts.isJsxExpression(only) && !!only.expression && isCancelExpression(only.expression, sf)
 }
 
-// A call to the bare-number formatter, formatAmount(x).
-const isFormatAmountCall = (e) => !!e && ts.isCallExpression(e) && ts.isIdentifier(e.expression) && e.expression.text === 'formatAmount'
+// A call to a bare-number formatter: formatAmount(x) or formatWholeKr(x).
+const isBareNumberCall = (e) => !!e && ts.isCallExpression(e) && ts.isIdentifier(e.expression) && ['formatAmount', 'formatWholeKr'].includes(e.expression.text)
 
 // A number fixed with toFixed, followed by a typed file-size unit.
 const isToFixedCall = (e) => !!e && ts.isCallExpression(e) && ts.isPropertyAccessExpression(e.expression) && e.expression.name.text === 'toFixed'
@@ -583,19 +585,27 @@ export function findInSource(file, text) {
     // after the number with a plain space.
     if (ts.isTemplateExpression(node)) {
       for (const span of node.templateSpans) {
-        if (isFormatAmountCall(span.expression) && /^ kr\b/.test(span.literal.text)) push(span, 'hand-appended-kr', 'formatAmount(…) kr')
+        if (isBareNumberCall(span.expression) && /^ kr\b/.test(span.literal.text)) push(span, 'hand-appended-kr', `${span.expression.expression.text}(…) kr`)
         if (isToFixedCall(span.expression) && FILE_UNIT_RE.test(span.literal.text)) push(span, 'hand-rolled-file-size', span.literal.text.trim().split(/\s/)[0])
       }
     }
-    if (ts.isJsxExpression(node) && isFormatAmountCall(node.expression) && node.parent && 'children' in node.parent) {
+    if (ts.isJsxExpression(node) && isBareNumberCall(node.expression) && node.parent && 'children' in node.parent) {
       const siblings = node.parent.children
       const next = siblings[siblings.indexOf(node) + 1]
-      if (next && ts.isJsxText(next) && /^\s+kr\b/.test(next.text)) push(node, 'hand-appended-kr', 'formatAmount(…) kr')
+      if (next && ts.isJsxText(next) && /^\s+kr\b/.test(next.text)) push(node, 'hand-appended-kr', `${node.expression.expression.text}(…) kr`)
     }
     if (ts.isJsxExpression(node) && isToFixedCall(node.expression) && node.parent && 'children' in node.parent) {
       const siblings = node.parent.children
       const next = siblings[siblings.indexOf(node) + 1]
       if (next && ts.isJsxText(next) && FILE_UNIT_RE.test(next.text)) push(node, 'hand-rolled-file-size', next.text.trim().split(/\s/)[0])
+    }
+    if (
+      file.endsWith('.tsx') &&
+      ts.isNewExpression(node) &&
+      node.expression.getText(sf) === 'Intl.NumberFormat' &&
+      node.arguments?.some((a) => ts.isObjectLiteralExpression(a) && a.properties.some((p) => ts.isPropertyAssignment(p) && p.name.getText(sf) === 'style' && /^['"]currency['"]$/.test(p.initializer.getText(sf))))
+    ) {
+      push(node, 'own-currency-format', 'Intl.NumberFormat currency')
     }
 
     if (ts.isJsxElement(node) && tagName(node.openingElement) === 'Button') {
@@ -750,7 +760,8 @@ export const UI_UNIFORMITY_HINTS = {
   'tracked-label': 'labels are 12px/500 without tracking, like TH_CLASS: drop tracking-wide*',
   'underline-offset': 'links underline at underline-offset-[3px], like QUIET_LINK_CLASS and the Button link variant',
   'hand-rolled-field': 'compose FIELD_CLASS (and FIELD_LINE_CLASS for one line) from components/ui/field-classes, or use Input / Textarea / Select',
-  'hand-appended-kr': 'write formatCurrency(x) instead of formatAmount(x) + " kr": same digits, and "kr" stays on the number\'s line',
+  'hand-appended-kr': 'write formatCurrency(x) instead of formatAmount(x) + " kr" (whole kronor: formatCurrency(x, \'SEK\', { maximumFractionDigits: 0 })): same digits, and "kr" stays on the number\'s line',
+  'own-currency-format': 'call formatCurrency(amount, currency) from lib/utils: it guards a missing or invalid currency code',
   'hand-rolled-file-size': 'use formatFileSize from useFormat() (lib/hooks/use-format): B, kB, MB, GB in the UI language',
   'state-icon-size': 'an icon is 16px in a row (h-4 w-4) and 20px in a state block (h-5 w-5); a deliberate larger mark is added to STATE_ICON_EXEMPT',
   'filled-box': 'no cards inside the panel: let the block sit flat, divided by border-t-hairline or border-b-hairline; a single object uses Card variant="object"',

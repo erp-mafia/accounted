@@ -13,7 +13,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { cn, formatDate } from '@/lib/utils'
+import { cn, formatCurrency, formatDate } from '@/lib/utils'
 import { ChevronRightIcon, EllipsisHorizontalIcon, SpinnerIcon } from '@/components/icons'
 import { BANK_FILE_IMPORT_PATH, switchDeepLink } from '@/lib/bank-feed/switch-link'
 import { getConnectionUiState, offersAccountChoice, type SunsetPath, type SyncPauseReason } from '../lib/connection-state'
@@ -519,10 +519,7 @@ export function BankConnectionStatus({
                           </span>
                         )}
                         <span className="text-sm tabular-nums">
-                          {new Intl.NumberFormat('sv-SE', {
-                            style: 'currency',
-                            currency: account.currency,
-                          }).format(account.balance)}
+                          {formatCurrency(account.balance, account.currency)}
                         </span>
                       </span>
                     )}

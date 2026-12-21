@@ -286,19 +286,19 @@ export function PeriodiskSammanstallningView() {
                 <div>
                   <div className="text-xs text-muted-foreground">Tjänster (typ 3)</div>
                   <div className="font-display text-xl tabular-nums">
-                    {formatWholeKr(data.totals.services)} kr
+                    {formatCurrency(data.totals.services, 'SEK', { maximumFractionDigits: 0 })}
                   </div>
                 </div>
                 <div>
                   <div className="text-xs text-muted-foreground">Varor (typ 1)</div>
                   <div className="font-display text-xl tabular-nums">
-                    {formatWholeKr(data.totals.goods)} kr
+                    {formatCurrency(data.totals.goods, 'SEK', { maximumFractionDigits: 0 })}
                   </div>
                 </div>
                 <div>
                   <div className="text-xs text-muted-foreground">Trepart (typ 2)</div>
                   <div className="font-display text-xl tabular-nums">
-                    {formatWholeKr(data.totals.triangulation)} kr
+                    {formatCurrency(data.totals.triangulation, 'SEK', { maximumFractionDigits: 0 })}
                   </div>
                 </div>
               </div>
@@ -311,9 +311,9 @@ export function PeriodiskSammanstallningView() {
                       <CheckCircleIcon className="h-4 w-4 mt-1 shrink-0 text-success" />
                       <span>
                         Stämmer mot momsdeklarationen
-                        {' '}(Ruta 39: {formatWholeKr(data.reconciliation.ruta39 ?? 0)} kr,
-                        {' '}Ruta 35: {formatWholeKr(data.reconciliation.ruta35 ?? 0)} kr,
-                        {' '}Ruta 38: {formatWholeKr(data.reconciliation.ruta38 ?? 0)} kr)
+                        {' '}(Ruta 39: {formatCurrency(data.reconciliation.ruta39 ?? 0, 'SEK', { maximumFractionDigits: 0 })},
+                        {' '}Ruta 35: {formatCurrency(data.reconciliation.ruta35 ?? 0, 'SEK', { maximumFractionDigits: 0 })},
+                        {' '}Ruta 38: {formatCurrency(data.reconciliation.ruta38 ?? 0, 'SEK', { maximumFractionDigits: 0 })})
                       </span>
                     </span>
                   ) : (
@@ -321,9 +321,9 @@ export function PeriodiskSammanstallningView() {
                       <ExclamationTriangleIcon className="h-4 w-4 mt-1 shrink-0" />
                       <span>
                         Avviker från momsdeklarationen: kontrollera bokföringen.
-                        {' '}Ruta 39: {formatWholeKr(data.reconciliation.ruta39 ?? 0)} kr,
-                        {' '}Ruta 35: {formatWholeKr(data.reconciliation.ruta35 ?? 0)} kr,
-                        {' '}Ruta 38: {formatWholeKr(data.reconciliation.ruta38 ?? 0)} kr.
+                        {' '}Ruta 39: {formatCurrency(data.reconciliation.ruta39 ?? 0, 'SEK', { maximumFractionDigits: 0 })},
+                        {' '}Ruta 35: {formatCurrency(data.reconciliation.ruta35 ?? 0, 'SEK', { maximumFractionDigits: 0 })},
+                        {' '}Ruta 38: {formatCurrency(data.reconciliation.ruta38 ?? 0, 'SEK', { maximumFractionDigits: 0 })}.
                       </span>
                     </span>
                   )}

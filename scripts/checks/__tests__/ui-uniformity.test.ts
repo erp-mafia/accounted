@@ -238,6 +238,14 @@ describe('findInSource', () => {
     expect(rules('const p = <p>{formatCurrency(total)}</p>')).toEqual([])
     expect(rules('const td = <td>{formatAmount(row.amount)}</td>')).toEqual([])
     expect(rules('const s = `${formatAmount(sum)} SEK`')).toEqual([])
+    expect(rules('const p = <p>{formatWholeKr(total)} kr,</p>')).toEqual(['hand-appended-kr'])
+    expect(rules('const p = <p>{formatWholeKr(total)}</p>')).toEqual([])
+  })
+
+  it('flags a screen that builds its own currency format', () => {
+    expect(rules("const s = <p>{new Intl.NumberFormat('sv-SE', { style: 'currency', currency: c }).format(n)}</p>")).toEqual(['own-currency-format'])
+    expect(rules("const s = <p>{new Intl.NumberFormat('sv-SE', { maximumFractionDigits: 1 }).format(n)}</p>")).toEqual([])
+    expect(rules("const s = new Intl.NumberFormat('en', { style: 'currency', currency: c })", 'extensions/x/lib/money.ts')).toEqual([])
   })
 
   it('flags a file size built with toFixed and a typed unit, not formatFileSize or other decimals', () => {

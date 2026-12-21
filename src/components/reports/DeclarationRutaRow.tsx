@@ -4,6 +4,7 @@ import { useId, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { ChevronDownIcon, ChevronRightIcon } from '@/components/icons'
 import { AccountNumber } from '@/components/ui/account-number'
+import { formatCurrency } from '@/lib/utils'
 
 export interface DeclarationAccountLine {
   accountNumber: string
@@ -19,7 +20,7 @@ export interface DeclarationAccountLine {
  */
 export function formatWholeKronor(n: number): string {
   // + 0 normalizes -0 (Math.trunc(-0.3) is -0, which sv-SE renders "−0").
-  return `${(Math.trunc(n) + 0).toLocaleString('sv-SE')} kr`
+  return formatCurrency(Math.trunc(n) + 0, 'SEK', { maximumFractionDigits: 0 })
 }
 
 /**
