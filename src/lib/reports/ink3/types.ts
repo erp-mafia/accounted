@@ -140,7 +140,8 @@ export interface Ink3Underlag {
    * What stops the return from being sent. INK3R as it would be filed does not
    * tie to the books: the balance sheet does not balance, or 6.20 is not the
    * booked result (never when INK3R is not filed). Or something is left to
-   * fill in (complete is false). Each text is also in warnings, and the send to
+   * fill in (complete is false). Or the register names the company as a form
+   * that files another return (lib/company/registered-form.ts). Each text is also in warnings, and the send to
    * Skatteverket refuses on them (income-tax-xbrl/ink3-xbrl.ts), as INK2 does
    * on its sruBlockers.
    */

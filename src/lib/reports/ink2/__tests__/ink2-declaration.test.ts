@@ -161,6 +161,8 @@ function makeSupabase(options?: {
   entityType?: string
   /** The year's verifikat on eget kapital: what the resultatavslut moved where. Null in a database that cannot list them. */
   verifikat?: Array<Verifikat | DatedVerifikat> | null
+  /** The register's form and the number its snapshot describes (companies.tic_snapshot). */
+  registered?: { legalEntityType: string; orgNumber: string | null }
 }): SupabaseStub {
   const closingEntryId =
     options?.closingEntryId === undefined ? CLOSING_ENTRY_ID : options.closingEntryId
@@ -202,6 +204,22 @@ function makeSupabase(options?: {
                   city: 'Stockholm',
                   email: 'test@example.com',
                   ...options?.address,
+                },
+                error: null,
+              }),
+            }),
+          }),
+        }
+      }
+      if (table === 'companies') {
+        return {
+          select: () => ({
+            eq: () => ({
+              maybeSingle: async () => ({
+                data: {
+                  org_number: '5560000000',
+                  legal_entity_type: options?.registered?.legalEntityType ?? null,
+                  snapshot_org_number: options?.registered?.orgNumber ?? null,
                 },
                 error: null,
               }),
@@ -459,6 +477,71 @@ describe('generateINK2Declaration: the number it files under', () => {
     } as unknown as SupabaseStub
     const result = await generateINK2Declaration(anySupabase(companyRowOnly), COMPANY_ID, PERIOD_ID)
     expect(result.companyInfo.orgNumber).toBe('556677-8899')
+  })
+})
+
+describe('generateINK2Declaration: the register names another legal form', () => {
+  it('stops the file for an ideell förening set up as an aktiebolag, and says so first', async () => {
+    stubTrialBalances(CLOSED_ROWS, PRE_CLOSING_ROWS)
+
+    const result = await generateINK2Declaration(
+      anySupabase(makeSupabase({ registered: { legalEntityType: 'Ideell förening', orgNumber: '556000-0000' } })),
+      COMPANY_ID,
+      PERIOD_ID,
+    )
+
+    const text =
+      'Registret anger företagsformen ideell förening för organisationsnumret, men företaget är upplagt som aktiebolag i Accounted. ' +
+      'Deklarationen här följer reglerna för aktiebolag, inte för ideell förening, ' +
+      'så SRU-filen skapas inte och deklarationen kan inte skickas till Skatteverket. ' +
+      'Kontakta support om företagsformen behöver ändras.'
+    expect(result.warnings[0]).toBe(text)
+    expect(result.sruBlockers).toEqual([text])
+  })
+
+  it("stops the file on the onboarding's snapshot, which carries no number", async () => {
+    stubTrialBalances(CLOSED_ROWS, PRE_CLOSING_ROWS)
+
+    const result = await generateINK2Declaration(
+      anySupabase(makeSupabase({ registered: { legalEntityType: 'Ideell förening', orgNumber: null } })),
+      COMPANY_ID,
+      PERIOD_ID,
+    )
+
+    expect(result.sruBlockers).toEqual([expect.stringContaining('Registret anger företagsformen ideell förening för organisationsnumret')])
+    expect(result.warnings[0]).toBe(result.sruBlockers[0])
+  })
+
+  it('says first, without stopping the file, that a handelsbolag going on as an aktiebolag gets the aktiebolag INK2', async () => {
+    stubTrialBalances(CLOSED_ROWS, PRE_CLOSING_ROWS)
+
+    const result = await generateINK2Declaration(
+      anySupabase(makeSupabase({ registered: { legalEntityType: 'Handelsbolag', orgNumber: null } })),
+      COMPANY_ID,
+      PERIOD_ID,
+    )
+
+    expect(result.warnings[0]).toBe(
+      'Registret anger företagsformen handelsbolag för organisationsnumret, men företaget är upplagt som aktiebolag i Accounted. ' +
+        'Accounted stöder inte handelsbolag ännu. Deklarationen här följer reglerna för aktiebolag, inte för handelsbolag.',
+    )
+    expect(result.sruBlockers).toEqual([])
+  })
+
+  it.each<[string, { legalEntityType: string; orgNumber: string | null } | undefined]>([
+    ['an aktiebolag', { legalEntityType: 'Aktiebolag', orgNumber: '5560000000' }],
+    ['an ekonomisk förening, which files INK2 too', { legalEntityType: 'Ekonomisk förening', orgNumber: '5560000000' }],
+    ['an aktiebolag in a snapshot without a number', { legalEntityType: 'Aktiebolag', orgNumber: null }],
+    ['an enskild firma, whose number is no organisationsnummer', { legalEntityType: 'Enskild näringsidkare', orgNumber: null }],
+    ['an ideell förening in a snapshot of another number', { legalEntityType: 'Ideell förening', orgNumber: '9696000000' }],
+    ['no snapshot', undefined],
+  ])('names nothing when the register names %s', async (_what, registered) => {
+    stubTrialBalances(CLOSED_ROWS, PRE_CLOSING_ROWS)
+
+    const result = await generateINK2Declaration(anySupabase(makeSupabase({ registered })), COMPANY_ID, PERIOD_ID)
+
+    expect(result.warnings.some((w) => w.startsWith('Registret anger'))).toBe(false)
+    expect(result.sruBlockers).toEqual([])
   })
 })
 

@@ -16,6 +16,7 @@ import { generateNEDeclaration } from '../ne-engine'
 import { generateNESRUSubmission, NESruBlockedError } from '../sru-generator'
 import { generateTrialBalance } from '@/lib/reports/trial-balance'
 import type { TrialBalanceRow } from '@/types'
+import { FilingIdentityError } from '@/lib/invariants/org-number'
 
 const COMPANY_ID = 'company-1'
 const PERIOD_ID = 'period-1'
@@ -44,7 +45,7 @@ const PRE_CLOSING_ROWS: TrialBalanceRow[] = [
   row('6110', 'Kontorsmateriel', 30_000),
 ]
 
-function makeSupabase(address?: { postal_code: string | null; city: string | null }) {
+function makeSupabase(address?: { postal_code?: string | null; city?: string | null; org_number?: string }) {
   return {
     from: (table: string) => {
       if (table === 'fiscal_periods') {
@@ -89,6 +90,21 @@ function makeSupabase(address?: { postal_code: string | null; city: string | nul
           }),
         }
       }
+      if (table === 'companies') {
+        // The register's form of the number (lib/company/registered-form.ts): none unless a test sets it.
+        return {
+          select: () => ({
+            eq: () => ({
+              maybeSingle: async () => ({
+                data: registered
+                  ? { org_number: null, legal_entity_type: registered.legalEntityType, snapshot_org_number: registered.orgNumber }
+                  : null,
+                error: null,
+              }),
+            }),
+          }),
+        }
+      }
       if (table === 'chart_of_accounts') {
         // select().eq().eq().not().order().range(): the class 3 momskoder.
         const chain = {
@@ -123,7 +139,10 @@ let chartTreatments: Array<{ account_number: string; default_vat_treatment: stri
 /** The filters the momskod read was called with, and an error it answers instead of rows. */
 let chartFilters: unknown[][] = []
 let chartReadError: { message: string; code: string } | null = null
+/** The form and number of the company's register snapshot; none unless a test sets them. */
+let registered: { legalEntityType: string; orgNumber: string | null } | null = null
 beforeEach(() => {
+  registered = null
   savedAdjustments = []
   chartTreatments = []
   chartFilters = []
@@ -278,6 +297,62 @@ describe('generateNEDeclaration: the number it files under', () => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const result = await generateNEDeclaration(companyRowOnly as any, COMPANY_ID, PERIOD_ID)
     expect(result.companyInfo.orgNumber).toBe('800374-0118')
+  })
+})
+
+describe('generateNEDeclaration: the register names another legal form', () => {
+  it('refuses the SRU file of an aktiebolag set up as an enskild firma: it files INK2, not an NE', async () => {
+    registered = { legalEntityType: 'Aktiebolag', orgNumber: '5560000000' }
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const result = await generateNEDeclaration(makeSupabase({ org_number: '556000-0000' }) as any, COMPANY_ID, PERIOD_ID)
+
+    const text =
+      'Registret anger företagsformen aktiebolag för organisationsnumret, men företaget är upplagt som enskild firma i Accounted. ' +
+      'NE-bilagan här följer reglerna för enskild firma, inte för aktiebolag, så SRU-filen kan inte laddas ner. ' +
+      'Kontakta support om företagsformen behöver ändras.'
+    expect(result.sruBlockers).toEqual([text])
+    expect(result.warnings[0]).toBe(text)
+    expect(result.registeredForm).toEqual({ text, stops: true })
+    expect(() => generateNESRUSubmission(result)).toThrow(NESruBlockedError)
+  })
+
+  it("refuses it on the onboarding's snapshot, which carries no number, for an ideell förening's organisationsnummer", async () => {
+    registered = { legalEntityType: 'Ideell förening', orgNumber: null }
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const result = await generateNEDeclaration(makeSupabase({ org_number: '802400-0000' }) as any, COMPANY_ID, PERIOD_ID)
+
+    expect(result.sruBlockers).toEqual([expect.stringContaining('Registret anger företagsformen ideell förening för organisationsnumret')])
+  })
+
+  it('says first, without an sruBlocker of its own, that a handelsbolag set up as an enskild firma gets the NE', async () => {
+    registered = { legalEntityType: 'Handelsbolag', orgNumber: null }
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const result = await generateNEDeclaration(makeSupabase({ org_number: '969600-0000' }) as any, COMPANY_ID, PERIOD_ID)
+
+    const text =
+      'Registret anger företagsformen handelsbolag för organisationsnumret, men företaget är upplagt som enskild firma i Accounted. ' +
+      'Accounted stöder inte handelsbolag ännu. NE-bilagan här följer reglerna för enskild firma, inte för handelsbolag.'
+    expect(result.sruBlockers).toEqual([])
+    expect(result.warnings[0]).toBe(text)
+    expect(result.registeredForm).toEqual({ text, stops: false })
+    // The file is refused anyway: an NE is filed on the owner's personnummer.
+    expect(() => generateNESRUSubmission(result)).toThrow(FilingIdentityError)
+  })
+
+  it.each<[string, { legalEntityType: string; orgNumber: string | null } | null, string | undefined]>([
+    // The register writes an enskild firma's number as its 16-digit registration.
+    ['an enskild näringsidkare', { legalEntityType: 'Enskild näringsidkare', orgNumber: '199001012385' + '0001' }, '19900101-2385'],
+    ['an aktiebolag under another organisationsnummer', { legalEntityType: 'Aktiebolag', orgNumber: '5560000001' }, '556000-0000'],
+    ['an ideell förening under another organisationsnummer, in a snapshot that names it', { legalEntityType: 'Ideell förening', orgNumber: '8024000001' }, '802400-0000'],
+    ['nothing', null, undefined],
+  ])('names nothing when the register names %s', async (_what, snapshot, orgNumber) => {
+    registered = snapshot
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const result = await generateNEDeclaration(makeSupabase(orgNumber ? { org_number: orgNumber } : undefined) as any, COMPANY_ID, PERIOD_ID)
+
+    expect(result.sruBlockers).toEqual([])
+    expect(result.warnings.some((w) => w.startsWith('Registret anger'))).toBe(false)
+    expect(result.registeredForm).toBeNull()
   })
 })
 

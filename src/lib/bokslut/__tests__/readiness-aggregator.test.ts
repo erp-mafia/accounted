@@ -302,6 +302,8 @@ describe('buildBokslutReadinessReport', () => {
       warnings: [],
       egenavgiftCategory: { category: 'full', source: 'birth_year', birthYear: 1980 },
       ink1: [],
+      registeredForm: null,
+      sruBlockers: [],
     })
     const supabase = makeSupabase({
       period: { data: PERIOD, error: null },

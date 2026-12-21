@@ -373,7 +373,8 @@ export const reportsInk3 = defineOperation({
       'A field with needsInput true has no final figure yet: a shared or unclassified account feeds it. The treatments and overrides are set in the app, not over v1 or MCP.',
       'allmannyttig null means the company has not stated it; INK3SUF is left out of filing until it says yes.',
       'complete stays false for an allmännyttig förening until INK3SUF names at least one ändamål enligt stadgarna.',
-      'A non-empty blockers list says what to put right before anything is filed: the INK3R does not tie to the books (correct the entries, accounts or overrides), or something is left to fill in (complete is then false). The same sentences come first in warnings.',
+      'A non-empty blockers list says what to put right before anything is filed: the INK3R does not tie to the books (correct the entries, accounts or overrides), something is left to fill in (complete is then false), or the register names the förening as a form that files another return (have support correct the company form). The same sentences come first in warnings.',
+      'When the register names a form Accounted does not book for yet, or one that files no return here, the first warning says so and the declaration still follows the ideell förening rules.',
       'Amounts are whole kronor with öre dropped.',
     ],
     example: {
@@ -446,7 +447,7 @@ export const reportsInk3 = defineOperation({
       complete: z.boolean(),
       blockers: z
         .array(z.string())
-        .describe('What to put right before anything is filed, in Swedish: the INK3R does not tie to the books, or something is left to fill in. Empty when there is nothing. Also first in warnings.'),
+        .describe('What to put right before anything is filed, in Swedish: the INK3R does not tie to the books, something is left to fill in, or the register names a form that files another return. Empty when there is nothing. Also first in warnings.'),
       warnings: z.array(z.string()),
     })
     .loose(),

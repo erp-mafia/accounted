@@ -67,6 +67,7 @@ import { arsredovisningUpplysningarFrom } from './arsredovisning-upplysningar'
 import { confirmedFigureWarnings, gavaOvrigUpplysningWarning, ink2ConfirmedFigures } from './confirmed-figures'
 import { loadInk2Inputs } from './inputs'
 import { companyIdentityFrom } from '@/lib/company/org-number'
+import { readRegisteredFormNotice } from '@/lib/company/registered-form'
 import { sruSubmitterAddressProblem } from '@/lib/reports/sru/submitter-address'
 import { ink2FieldTableWarning, resolveInk2FieldTable } from './field-table'
 import { outsideFileWarnings } from './outside-file'
@@ -330,7 +331,7 @@ export async function generateINK2Declaration(
 
   // The balance sheet reads the closed books, the income statement the
   // pre-closing books. See the module docblock for why the two differ.
-  const [taxAdjustments, closedTrialBalance, preClosingTrialBalance, buildingTax, chartAccounts, inputs, realProperty] =
+  const [taxAdjustments, closedTrialBalance, preClosingTrialBalance, buildingTax, chartAccounts, inputs, realProperty, registeredForm] =
     await Promise.all([
       loadTaxAdjustmentSnapshot(supabase, companyId, fiscalPeriodId, entityType),
       generateTrialBalance(supabase, companyId, fiscalPeriodId, { closingEntry: 'include' }),
@@ -352,6 +353,8 @@ export async function generateINK2Declaration(
       loadInk2Inputs(supabase, companyId, fiscalPeriodId),
       // INK2S 4.17 and 4.18: the deductions on the register's tax plans.
       loadAccumulatedTaxDeductions(supabase, companyId, period as FiscalPeriod),
+      // The register names a form whose return is not INK2 (a handelsbolag set up as an aktiebolag).
+      readRegisteredFormNotice(supabase, companyId, orgNumber, entityType),
     ])
 
   // INK2S 4.7 and 4.8 a/c: each verifikat that books a result on a
@@ -410,6 +413,10 @@ export async function generateINK2Declaration(
   // The warnings that also refuse the SRU file (see INK2Declaration.sruBlockers).
   const sruBlockers: string[] = []
   const unmappedAccounts: Ink2UnmappedAccount[] = []
+  // The register's form stops the file only where both forms' profiles settle
+  // it; otherwise its text leads the warnings that follow the reasons.
+  if (registeredForm?.stops) sruBlockers.push(registeredForm.text)
+  else if (registeredForm) warnings.unshift(registeredForm.text)
 
   // Collect each account's contribution to its SRU code, keeping the raw
   // balance so a reclassified account can be re-oriented under its new code.

@@ -25,6 +25,8 @@ import { calculatePensionssparande } from './pensionssparande-calculator'
 import { ink1Transfers, neResult, R44_R46_NOT_COMPUTED, R48_TO_R24_NEXT_YEAR, type EfInk1Transfer } from './ink1-transfers'
 import type { EfDeclarationItem, EfNeRutor, EfOvrigUppgift } from './types'
 import { requireFiscalPeriod } from '@/lib/bookkeeping/fiscal-period-row'
+import type { RegisteredFormNotice } from '@/lib/company/registered-form'
+import { getErrorEntry } from '@/lib/errors/structured-errors'
 
 export interface EfDeclarationPreviewInput {
   /** The egenavgift category the owner chose. Absent: the owner's birth year gives it, else full. */
@@ -117,6 +119,18 @@ export interface EfDeclarationPreview extends EfDeclarationFigures {
   }
   /** NE R11 (bokfört resultat), whole kronor. */
   bookedSurplus: number
+  /**
+   * The register naming another form than the enskild firma
+   * (lib/company/registered-form.ts): the figures follow the enskild firma's
+   * rules. Its text is also first in warnings.
+   */
+  registeredForm: RegisteredFormNotice | null
+  /**
+   * Why the NE-bilaga's SRU download is refused, for the download to wait on:
+   * the NE's sruBlockers, then the firm's number when it is no personnummer
+   * (sru-generator.ts refuses that file with FILING_IDENTITY_REFUSED).
+   */
+  sruBlockers: string[]
 }
 
 /**
@@ -332,17 +346,22 @@ export async function computeEfDeclarationPreview(
   const ownerPersonnummer =
     orgNumber && swedishNumberKind(orgNumber) === 'person' ? toRedovisare12(orgNumber, entityType) : null
 
+  // R13 and R14 as the NE-bilaga files them (the declaration's sida 2), so
+  // the preview and the SRU file cannot disagree.
+  const figures = buildEfDeclarationFigures(
+    bookedSurplus,
+    period,
+    input,
+    { nonDeductibleExpenses: ne.sida2.R13, nonTaxableIncome: ne.sida2.R14 },
+    ownerPersonnummer,
+  )
+  const registeredForm = ne.registeredForm ?? null
   return {
     fiscalPeriod: period,
     bookedSurplus,
-    // R13 and R14 as the NE-bilaga files them (the declaration's sida 2), so
-    // the preview and the SRU file cannot disagree.
-    ...buildEfDeclarationFigures(
-      bookedSurplus,
-      period,
-      input,
-      { nonDeductibleExpenses: ne.sida2.R13, nonTaxableIncome: ne.sida2.R14 },
-      ownerPersonnummer,
-    ),
+    ...figures,
+    warnings: registeredForm ? [registeredForm.text, ...figures.warnings] : figures.warnings,
+    registeredForm,
+    sruBlockers: ownerPersonnummer ? ne.sruBlockers : [...ne.sruBlockers, getErrorEntry('FILING_IDENTITY_REFUSED')?.message_sv ?? 'FILING_IDENTITY_REFUSED'],
   }
 }

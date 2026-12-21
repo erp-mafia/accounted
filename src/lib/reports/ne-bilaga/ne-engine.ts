@@ -5,6 +5,7 @@ import { isAccountNumber } from '@/lib/invariants/account-number'
 import { formatCurrency } from '@/lib/utils'
 import { roundOre, truncateToWholeKronor } from '@/lib/money'
 import { companyIdentityFrom } from '@/lib/company/org-number'
+import { readRegisteredFormNotice } from '@/lib/company/registered-form'
 import { filesIncomeReturn, isEntityType } from '@/lib/company/entity-type'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { revenueMomskodIsMomsfri } from '@/lib/reports/vat-revenue-accounts'
@@ -467,9 +468,11 @@ export async function generateNEDeclaration(
   // into equity (ours, or one booked in the previous system or by hand):
   // avskrivningar and other bokslut entries also carry source_type 'year_end'
   // and belong on the form.
-  const trialBalance = await generateTrialBalance(supabase, companyId, fiscalPeriodId, {
-    closingEntry: 'exclude-final',
-  })
+  const [trialBalance, registeredForm] = await Promise.all([
+    generateTrialBalance(supabase, companyId, fiscalPeriodId, { closingEntry: 'exclude-final' }),
+    // An aktiebolag or a handelsbolag set up as an enskild firma files INK2 or INK4, not an NE.
+    readRegisteredFormNotice(supabase, companyId, orgNumber, entityType),
+  ])
   const revenueVatTreatments = await fetchRevenueVatTreatments(supabase, companyId)
 
   const accountNameMap = new Map<string, string>()
@@ -579,7 +582,7 @@ export async function generateNEDeclaration(
       (rawRutor.R5 + rawRutor.R6 + rawRutor.R7 + rawRutor.R8 + rawRutor.R9 + rawRutor.R10),
   )
   const unexplained = roundOre(bookedResult - unroundedR11)
-  const sruBlockers: string[] = []
+  const sruBlockers: string[] = registeredForm?.stops ? [registeredForm.text] : []
   if (unmapped.length > 0 || unexplained !== 0) {
     const parts: string[] = []
     if (unmapped.length > 0) {
@@ -603,6 +606,8 @@ export async function generateNEDeclaration(
     if (accounts.length === 0) return
     sruBlockers.push(`${accounts.length === 1 ? 'Konto' : 'Kontona'} ${nameAccounts(accounts)} ${r.explain}`)
   })
+  // A register form that does not stop the file leads the warnings after the reasons.
+  if (registeredForm && !registeredForm.stops) warnings.unshift(registeredForm.text)
   warnings.unshift(...sruBlockers)
   // INFO.SRU names the submitter's postnummer and postort, but the NE is
   // imported in the e-tjänst Inkomstdeklaration 1 from BLANKETTER.SRU alone,
@@ -682,5 +687,6 @@ export async function generateNEDeclaration(
     bookedResult,
     resultWithOre: unroundedR11,
     sruBlockers,
+    registeredForm,
   }
 }

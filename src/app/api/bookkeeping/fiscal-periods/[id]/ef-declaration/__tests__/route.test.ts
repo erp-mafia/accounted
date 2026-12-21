@@ -62,6 +62,8 @@ const PREVIEW: EfDeclarationPreview = {
   warnings: [],
   egenavgiftCategory: { category: 'full', source: 'birth_year', birthYear: 1980 },
   ink1: [{ ruta: 'R47', punkt: '10.1', label: 'Överskott av aktiv näringsverksamhet', amount: 97_500 }],
+  registeredForm: null,
+  sruBlockers: [],
 }
 
 function mkReq(query = '') {
