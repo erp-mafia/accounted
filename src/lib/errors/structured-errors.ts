@@ -690,7 +690,7 @@ const BOOKKEEPING: Record<string, StructuredErrorEntry> = {
     thrown_message_sv: true,
     remediation: {
       description:
-        'details.invoiceId and details.invoiceNumber name the invoice, details.invoiceKind says customer or supplier. Link the voucher to it as its payment (gnubok_link_invoice_to_voucher, or gnubok_link_supplier_invoice_to_voucher for a supplier invoice), then reverse the voucher again: its storno then takes back exactly what the link recorded. Nothing was written.',
+        'details.invoiceId and details.invoiceNumber name the invoice, details.invoiceKind says customer or supplier. Link the voucher to it as its payment (gnubok_link_invoice_to_voucher, or gnubok_link_supplier_invoice_to_voucher for a supplier invoice; state the amount when the voucher is larger than what is left to pay), then reverse the voucher again: its storno then takes back exactly what the link recorded. Nothing was written.',
     },
   },
   SI_REGISTRATION_STORNO_CREDITED: {

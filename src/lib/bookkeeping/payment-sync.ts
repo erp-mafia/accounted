@@ -286,7 +286,13 @@ export async function syncInvoiceStatusFromPaymentEntry(
           await release('supplier_invoice_id')
           return
         }
-        if (unrowed === 'unread' || unrowed === 'unexplained') return
+        if (unrowed === 'unread') return
+        // The invoice keeps what it cannot explain; only the bank row goes
+        // free (the DELETE route reaches this, the storno is refused first).
+        if (unrowed === 'unexplained') {
+          await release('supplier_invoice_id')
+          return
+        }
         paymentAmount = unrowed
       } else {
         const counted = await countedOfRows(supabase, companyId, entry, supplierInvoice.paid_amount, paymentRowIds, paymentAmount)
@@ -410,7 +416,13 @@ export async function syncInvoiceStatusFromPaymentEntry(
           await release('invoice_id')
           return
         }
-        if (unrowed === 'unread' || unrowed === 'unexplained') return
+        if (unrowed === 'unread') return
+        // The invoice keeps what it cannot explain; only the bank row goes
+        // free (the DELETE route reaches this, the storno is refused first).
+        if (unrowed === 'unexplained') {
+          await release('invoice_id')
+          return
+        }
         paymentAmount = unrowed
       } else {
         const counted = await countedOfRows(supabase, companyId, entry, customerInvoice.paid_amount, paymentRowIds, paymentAmount)
@@ -686,15 +698,15 @@ export async function assertPaymentStornoTakesBackItsOwn(
         .maybeSingle()
     : await supabase
         .from('invoices')
-        .select('paid_amount, number:invoice_number, credited_invoice_id')
+        .select('paid_amount, total, number:invoice_number, credited_invoice_id')
         .eq('id', entry.source_id)
         .eq('company_id', companyId)
         .maybeSingle()
   if (error) throw new Error(`payment storno: invoice lookup failed: ${error.message}`)
   if (!data) return
-  const invoice = data as { paid_amount: number | null; number: string | null; credited_invoice_id?: string | null }
+  const invoice = data as { paid_amount: number | null; total?: number | null; number: string | null; credited_invoice_id?: string | null }
   // A credit note's refund without a row undoes nothing on it (the sync above).
-  if (invoice.credited_invoice_id) return
+  if (!supplier && isCreditNoteDocument(invoice)) return
   const share = await paidWithoutRow(supabase, companyId, entry, Number(invoice.paid_amount ?? 0))
   if (share === 'unread') throw new Error('payment storno: the payments of the invoice could not be read')
   if (share === 'unexplained') {

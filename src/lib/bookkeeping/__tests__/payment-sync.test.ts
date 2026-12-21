@@ -1107,17 +1107,17 @@ describe('a verifikat no payment row names, on an invoice that came from another
   it.each([
     ['customer', customer, 'invoices'],
     ['supplier', supplier, 'supplier_invoices'],
-  ])('leaves the %s invoice as it is after a storno: the migrated paid amount stays', async (_side, verifikat, table) => {
+  ])('leaves the %s invoice as it is and frees the bank row: the migrated paid amount stays', async (_side, verifikat, table) => {
     const { supabase, tablesUpdated, calls } = createRecordingSupabase([
       { data: [] }, // no payment row names the entry
-      { data: [] }, // no bank row names it
+      { data: [{ id: 'tx-1' }] }, // the bank row that names it
       { data: { paid_amount: 400, total: 1250, due_date: '2099-12-31', status: 'partially_paid' } },
       { data: [] }, // the invoice has no payment rows
       migrated,
     ])
     await syncInvoiceStatusFromPaymentEntry(supabase, 'co-1', verifikat)
     expect(tablesUpdated(table)).toEqual([])
-    expect(tablesUpdated('transactions')).toEqual([])
+    expect(tablesUpdated('transactions').length).toBeGreaterThan(0)
     const read = calls.find((c) => c.table === 'migration_source_records')
     expect(read?.ops).toEqual(expect.arrayContaining([
       { method: 'eq', args: ['resource', table === 'invoices' ? 'salesInvoices' : 'supplierInvoices'] },
