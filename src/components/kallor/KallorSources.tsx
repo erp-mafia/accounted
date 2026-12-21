@@ -52,6 +52,8 @@ interface KallorSourcesValue {
   pos: ConnectedPlatform[] | undefined
   spend: ConnectedPlatform[] | undefined
   paymentFeeds: ConnectedPlatform[] | undefined
+  /** Whether Stripe, Zettle and the shops have an active connection; undefined while read, or when the read failed. */
+  shops: Partial<Record<ShopTable, boolean>>
   nyehandel: FeedConnectorState
   ai: AiConnection | null
   connectAi: (client: AiClient) => void
@@ -64,6 +66,15 @@ export function useKallorSources(): KallorSourcesValue {
   if (!value) throw new Error('useKallorSources outside KallorSourcesProvider')
   return value
 }
+
+/** The sources that connect on their own page under Importera, by the table their connection is kept in. */
+const SHOP_TABLES = {
+  stripe: 'stripe_connections',
+  zettle: 'zettle_connections',
+  shopify: 'shopify_connections',
+  woocommerce: 'woocommerce_connections',
+} as const
+export type ShopTable = keyof typeof SHOP_TABLES
 
 /** Rows of one platform table, as Kopplingar reads them: the active ones, the provider and what the connection is called. */
 function platforms(rows: Array<Record<string, unknown>> | null, label: (row: Record<string, unknown>) => string | null): ConnectedPlatform[] {
@@ -115,6 +126,7 @@ export function KallorSourcesProvider({ scope = 'all', children }: { scope?: 'al
   const [paymentFeeds, setPaymentFeeds] = useState<ConnectedPlatform[] | undefined>(undefined)
   const [spendOffered, setSpendOffered] = useState<boolean | null>(null)
   const [feedsOffered, setFeedsOffered] = useState<string[] | null>(null)
+  const [shops, setShops] = useState<Partial<Record<ShopTable, boolean>>>({})
 
   useEffect(() => {
     if (!companyId) return
@@ -168,6 +180,19 @@ export function KallorSourcesProvider({ scope = 'all', children }: { scope?: 'al
     void table('payment_feed_connections', 'provider_name, merchant_name, status, health', ['active', 'reconnect_required'])
       .then((rows) => !cancelled && setPaymentFeeds(platforms(rows, (row) => text(row.merchant_name))))
       .catch(() => !cancelled && setPaymentFeeds([]))
+    // Stripe, Zettle and the shops: an active connection is one the tile says is connected. A failed
+    // read says nothing, and the tile keeps its link to the page that does.
+    for (const [shop, name] of Object.entries(SHOP_TABLES) as Array<[ShopTable, (typeof SHOP_TABLES)[ShopTable]]>) {
+      void supabase
+        .from(name)
+        .select('id')
+        .eq('company_id', companyId)
+        .eq('status', 'active')
+        .limit(1)
+        .then(({ data, error }) => {
+          if (!cancelled && !error) setShops((known) => ({ ...known, [shop]: (data ?? []).length > 0 }))
+        })
+    }
     // What Accounted Connect offers this company: a spend platform, payment providers by name.
     fetch('/api/spend/providers')
       .then(async (res) => {
@@ -224,6 +249,7 @@ export function KallorSourcesProvider({ scope = 'all', children }: { scope?: 'al
     pos: all ? pos : [],
     spend: all ? spend : [],
     paymentFeeds: all ? paymentFeeds : [],
+    shops: all ? shops : {},
     nyehandel,
     ai,
     connectAi: aiConnect.connect,

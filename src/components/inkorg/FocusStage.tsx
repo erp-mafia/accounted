@@ -20,7 +20,7 @@ import { formatAccountWithName } from '@/lib/bookkeeping/client-account-names'
 import { shortDate, shortDateTime } from '@/lib/inkorg/dates'
 import { bookedOnAccount, focusDecision, type DecisionQuestion, type InkorgStartable } from '@/lib/inkorg/decision'
 import type { InkorgPaymentAccount } from '@/lib/inkorg/payment-accounts'
-import { doorOf, itemHeadline, mailSenderOf, type InkorgItem } from '@/lib/inkorg/items'
+import { doorOf, itemHeadline, mailSenderOf, shownMailbox, type InkorgItem } from '@/lib/inkorg/items'
 import type { SameFileOnEntry } from '@/lib/inkorg/same-file'
 import { formatCurrency, formatRowAmount } from '@/lib/utils'
 import { useCapability } from '@/contexts/CompanyContext'
@@ -247,7 +247,7 @@ export function FocusStage({
   const metaFacts: { text: string | null; sender?: boolean }[] = [
     { text: kindLabelKey ? tWork(kindLabelKey) : null },
     { text: doorName(doorOf(item)) },
-    { text: mailSender ? t('meta_from', { sender: mailSender }) : null, sender: true },
+    { text: mailSender ? t('meta_from', { sender: shownMailbox(mailSender) }) : null, sender: true },
     { text: shortDateTime(item.created_at, locale) },
   ]
   const metaParts = metaFacts.filter((part): part is { text: string; sender?: boolean } => Boolean(part.text))

@@ -5,7 +5,7 @@ import type { InkorgItem } from '@/lib/inkorg/items'
 import type { AppQuestion } from '@/lib/questions/app-answer'
 import { buildNextStepList, type NextStepList, type NextStepRow, type NextStepSources } from '@/lib/worklist/next-step-list'
 import type { PendingOperation } from '@/types'
-import { questionAbout, rowFace, sharedAsk, type RowFaceSources } from '../row-face'
+import { questionAbout, rowFace, sharedAsk, shownTitle, type RowFaceSources } from '../row-face'
 
 const TODAY = '2026-12-16'
 
@@ -223,5 +223,19 @@ describe('the ask a group says once', () => {
     expect(sharedAsk(['Vem betalade?', 'Vem betalade?', 'A', 'B', 'C'])).toBeNull()
     expect(sharedAsk([null, null])).toBeNull()
     expect(sharedAsk([])).toBeNull()
+  })
+})
+
+describe('shownTitle', () => {
+  it("sets a bank's capitals as a person reads them, without the card token", () => {
+    expect(shownTitle('KONTORSBUTIKEN K4821')).toBe('Kontorsbutiken')
+    expect(shownTitle('MOLNTJANSTEN STOCKHOLM')).toBe('Molntjansten Stockholm')
+    expect(shownTitle('Kategorisera: Kontorsbutiken K4821')).toBe('Kategorisera: Kontorsbutiken')
+  })
+
+  it('is null for a row without a name', () => {
+    expect(shownTitle('')).toBeNull()
+    expect(shownTitle('  ')).toBeNull()
+    expect(shownTitle(null)).toBeNull()
   })
 })

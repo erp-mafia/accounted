@@ -218,23 +218,25 @@ const SHOPS = {
 
 /**
  * Stripe, Zettle and the web shops: each connects on its own page under
- * Importera, as its Kopplingar row led there. Only Nyehandel's status says
- * whether a store is connected; the others open the page that says it.
+ * Importera, as its Kopplingar row led there. The tile says whether one is
+ * connected (Hantera) or not (Koppla); while that is unknown it opens the
+ * page that says it.
  */
 function ShopTile({ kind, compact }: { kind: keyof typeof SHOPS; compact: boolean }) {
   const t = useTranslations('kallor')
   const tConn = useTranslations('settings_connections')
-  const { nyehandel } = useKallorSources()
+  const { nyehandel, shops } = useKallorSources()
   const shop = SHOPS[kind]
-  const connected = kind === 'nyehandel' && nyehandel.connected
+  // Nyehandel's own read says whether a store can be connected here at all; where it cannot, the page says why.
+  const connected = kind === 'nyehandel' ? (nyehandel.connected ? true : nyehandel.configured ? false : undefined) : shops[kind]
   return (
     <SourceTile
       logo={shop.logo}
       name={tConn(kind)}
       line={t(shop.line)}
-      connected={connected}
+      connected={connected === true}
       compact={compact}
-      actions={<LinkAction href={shop.href} label={connected ? t('manage') : t('open')} />}
+      actions={<LinkAction href={shop.href} label={connected === true ? t('manage') : connected === false ? t('connect') : t('open')} />}
     />
   )
 }
@@ -253,7 +255,7 @@ function WhatsAppTile({ compact }: { compact: boolean }) {
   const t = useTranslations('kallor')
   return (
     <TileFrameOptionsProvider value={{ compact, line: t('whatsapp_line') }}>
-      <WhatsAppRow Row={DoorTileFrame} actionVariant="row" />
+      <WhatsAppRow Row={DoorTileFrame} actionVariant="row" connectedLabel={t('manage')} />
     </TileFrameOptionsProvider>
   )
 }

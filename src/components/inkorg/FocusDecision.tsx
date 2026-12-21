@@ -1359,17 +1359,22 @@ function PaymentCandidates({
       <p className="text-[13px] text-muted-foreground">{t('ev_payment_candidates', { last4: evidence.cardLast4, count: evidence.rows.length })}</p>
       <ul aria-label={t('payment_candidates_label')} className="space-y-2">
         {evidence.rows.map((row) => (
+          // The bank's text on a line of its own, the day and whether it is booked under it: on a
+          // phone the text is still read, where one line cut it to its first letter.
           <li key={row.transaction_id} className="flex items-center gap-3 rounded-lg px-4 py-3 text-[13px] bg-control shadow-raised">
-            <span className="shrink-0 tabular-nums">{shortDate(row.date, locale)}</span>
-            <span data-ph-mask="" className="min-w-0 flex-1 truncate font-mono text-xs">
-              {row.counterparty ?? t('ev_bank_match_unknown')}
-            </span>
-            <span className="shrink-0 text-xs text-muted-foreground">
-              {row.journal_entry_id
-                ? row.voucher
-                  ? t('payment_candidate_booked', { voucher: row.voucher })
-                  : t('payment_candidate_booked_no_voucher')
-                : t('payment_candidate_open')}
+            <span className="min-w-0 flex-1">
+              <span data-ph-mask="" className="block truncate font-mono text-xs">
+                {row.counterparty ?? t('ev_bank_match_unknown')}
+              </span>
+              <span className="mt-0.5 block text-xs text-muted-foreground">
+                <span className="tabular-nums">{shortDate(row.date, locale)}</span>
+                {' · '}
+                {row.journal_entry_id
+                  ? row.voucher
+                    ? t('payment_candidate_booked', { voucher: row.voucher })
+                    : t('payment_candidate_booked_no_voucher')
+                  : t('payment_candidate_open')}
+              </span>
             </span>
             <span data-ph-mask="" className="shrink-0 tabular-nums">
               {formatCurrency(row.amount, row.currency)}

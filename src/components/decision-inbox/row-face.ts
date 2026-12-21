@@ -14,8 +14,10 @@
 import type { PendingOperation } from '@/types'
 import type { ToBookSuggestion } from '@/lib/bookkeeping/to-book'
 import { namesSkatteverket } from '@/lib/bookkeeping/skatteverket-payment'
+import { withoutCardToken } from '@/lib/documents/bank-match/card-token'
 import { focusDecision, type DecisionQuestion } from '@/lib/inkorg/decision'
 import type { InkorgItem } from '@/lib/inkorg/items'
+import { readableName } from '@/lib/inkorg/names'
 import type { AppQuestion } from '@/lib/questions/app-answer'
 import type { EvidenceLine } from '@/lib/questions/evidence-lines'
 import { stageOf } from '@/lib/worklist/decision-inbox'
@@ -97,8 +99,19 @@ function party(name: string | null | undefined, item: InkorgItem | null): RowFac
   return { name: trimmed, logoUrl: item?.logo_url ?? null, skatteverket: namesSkatteverket(trimmed) }
 }
 
+/**
+ * A row's name as the list shows it: a bank's capitals set as a person reads
+ * them, without the card token every purchase on the card repeats
+ * ("KONTORSBUTIKEN K4821" -> "Kontorsbutiken"). The opened row quotes the bank's
+ * text as written.
+ */
+export function shownTitle(name: string | null | undefined): string | null {
+  const trimmed = name?.trim()
+  return trimmed ? readableName(withoutCardToken(trimmed)) : null
+}
+
 export function rowFace(row: NextStepRow, sources: RowFaceSources): RowFace {
-  const plain: RowFace = { title: row.name || null, counterpart: party(row.name, null), ask: null, figure: row.figure }
+  const plain: RowFace = { title: shownTitle(row.name), counterpart: party(row.name, null), ask: null, figure: row.figure }
   const subject = row.subject
 
   // Nothing waits for the person: what it waits for instead.
@@ -117,7 +130,7 @@ export function rowFace(row: NextStepRow, sources: RowFaceSources): RowFace {
         ? { kind: record.kind === 'transaction' ? ('bank' as const) : ('document' as const), amount: record.amount, currency: record.currency ?? 'SEK' }
         : row.figure
     // Named for what it is about, as its opened sheet is; the question under it. With nothing to name, the question leads.
-    if (about) return { title: about, counterpart: party(about, null), ask: { kind: 'text', text: question.question }, figure }
+    if (about) return { title: shownTitle(about), counterpart: party(about, null), ask: { kind: 'text', text: question.question }, figure }
     return { title: question.question, counterpart: null, ask: question.why ? { kind: 'text', text: question.why } : null, figure }
   }
 
