@@ -5,9 +5,8 @@ import { EmptyState } from '@/components/ui/empty-state'
 import { LIST_BLEED_CLASS, TD_CLASS, TH_CLASS } from '@/components/ui/dry-table-classes'
 import { hasFullAccess } from '@/lib/byra-billing/access-state'
 import { clientsAccessView, loadByraStripeView } from '@/lib/byra-billing/billing-page'
-import { byraPaymentsPossible } from '@/lib/byra-billing/config'
 import { byraPriceIdFor, loadByraAccess, teamSubscriptionOpen } from '@/lib/byra-billing/load-access'
-import { byraBillingPageHasContent, byraChoosesAccess } from '@/lib/byra-billing/page-open'
+import { byraChoosesAccess, readByraBillingPageOpen } from '@/lib/byra-billing/page-open'
 import { BYRA_SETTINGS_HREF } from '@/lib/navigation/settings-sections'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { ID_READ_CHUNK } from '@/lib/supabase/read-in-slices'
@@ -27,10 +26,10 @@ export const dynamic = 'force-dynamic'
  * (lib/byra-billing): the monthly total, the card it is charged on, each
  * client with who pays for its full access and the choice (the companies the
  * byrå pays for can be switched off), and the byrå's receipts. Owners and
- * admins only, where the page has something to show
- * (byraBillingPageHasContent); every other byrå person is sent to the byrå's
- * first settings page. The settings top bar names the page. Stripe Checkout
- * returns here with ?access=paid (lib/byra-billing/page-open.ts).
+ * admins only (every other byrå person is sent to the byrå's first settings
+ * page); with nothing to pay for yet the page says so in one sentence
+ * (readByraBillingPageOpen). The settings top bar names the page. Stripe
+ * Checkout returns here with ?access=paid (lib/byra-billing/page-open.ts).
  */
 export default async function ByraBillingPage({
   searchParams,
@@ -41,11 +40,19 @@ export default async function ByraBillingPage({
   if (!user) redirect('/login')
   const membership = await getByraMembership(supabase, user.id)
   if (!membership) redirect('/')
-  if (membership.role === 'member' || !byraPaymentsPossible()) redirect(BYRA_SETTINGS_HREF)
+  if (membership.role === 'member') redirect(BYRA_SETTINGS_HREF)
 
   const t = await getTranslations('clients')
-  const locale = await getLocale()
   const service = createServiceClient()
+  // Nothing to pay for here yet: byrå payments are not possible on this
+  // installation, an open-ended agreement covers the byrå (paid outside the
+  // app), or the byrå price is taken away, and the byrå has no subscription
+  // of its own to see and stop (behind on a payment included). The page says
+  // so in place, decided by the small read before anything heavier is read.
+  if (!(await readByraBillingPageOpen(service, membership.teamId))) {
+    return <EmptyState title={t('billing_nothing_yet')} />
+  }
+  const locale = await getLocale()
 
   const companies = await fetchAllRows<{ id: string; name: string }>(({ from, to }) =>
     service
@@ -72,12 +79,7 @@ export default async function ByraBillingPage({
   const byName = (a: string, b: string) => (displayName.get(a) ?? '').localeCompare(displayName.get(b) ?? '', 'sv')
 
   const access = await loadByraAccess(service, membership.teamId, ids)
-  // An open-ended agreement is paid outside the app, and with the byrå price
-  // taken away there is nothing to choose: nothing here to show, unless the
-  // byrå still has a subscription of its own to see and stop, behind on a
-  // payment included.
   const subscriptionOpen = teamSubscriptionOpen(access.subscriptionRow)
-  if (!byraBillingPageHasContent(access.licence, subscriptionOpen)) redirect(BYRA_SETTINGS_HREF)
   const priceId = byraPriceIdFor(access.subscriptionRow)
   const [price, stripeView] = await Promise.all([
     priceId ? loadByraPrice(getStripe(), priceId) : Promise.resolve(null),

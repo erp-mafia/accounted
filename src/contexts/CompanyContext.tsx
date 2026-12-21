@@ -21,13 +21,6 @@ export interface ByraTeamRef {
    * pre-cockpitHref behavior exactly.
    */
   cockpitHref?: string
-  /**
-   * Whether the byrå's Betalning page opens for this person: an owner or
-   * admin, and the page has something to show
-   * (lib/byra-billing/page-open.ts), as the layout read it. Absent reads as
-   * no: the byrå's settings then list no Betalning row.
-   */
-  billingOpen?: boolean
 }
 
 /**

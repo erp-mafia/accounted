@@ -69,7 +69,7 @@ const GROUP_MESSAGE_KEY: Record<SettingsGroupKey, string> = {
 const SECTION_GROUP = new Map(
   [
     ...visibleSettingsSections({ hasCompany: true, byraScope: false, byraRole: 'owner', hasMcpExtension: true }),
-    ...visibleSettingsSections({ hasCompany: true, byraScope: true, byraRole: 'owner', byraBillingOpen: true, hasMcpExtension: true }),
+    ...visibleSettingsSections({ hasCompany: true, byraScope: true, byraRole: 'owner', hasMcpExtension: true }),
   ].map((section) => [section.id, section.group]),
 )
 

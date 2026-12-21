@@ -13473,6 +13473,7 @@
     "billing_pdf_aria": "Kvitto {number} som PDF",
     "billing_no_receipts": "Inga kvitton än.",
     "billing_empty": "Byrån betalar inte för något bolag än.",
+    "billing_nothing_yet": "Byrån har inget att betala för här än.",
     "billing_stripe_failed": "Kortet och kvittona kunde inte läsas från Stripe just nu.",
     "billing_per_company": "{amount} per bolag",
     "billing_also_pays_itself": "Betalar också själv"

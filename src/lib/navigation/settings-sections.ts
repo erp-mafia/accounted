@@ -88,11 +88,6 @@ export interface SettingsSectionScope {
   /** Settings opened from the byrå cockpit (?ctx=byra), honored only for byrå team members. */
   byraScope: boolean
   byraRole: 'owner' | 'admin' | 'member' | null
-  /**
-   * Whether the byrå's Betalning page has something to show for this person
-   * (lib/byra-billing/page-open.ts), as the layout read it. Absent reads as no.
-   */
-  byraBillingOpen?: boolean
   hasMcpExtension: boolean
   /**
    * The person's role in the company, when the caller knows it: the
@@ -168,9 +163,9 @@ export function visibleSettingsSections(scope: SettingsSectionScope): SettingsSe
     // books with. Edited here by anyone of the byrå who may write in the
     // open client (the template routes and RLS decide).
     section('byra-templates', '/settings/byra-templates', 'byra', byraScope),
-    // Betalning: what the byrå pays for its clients, for owners and admins
-    // while the page has something to show.
-    section('byra-billing', '/settings/byra-billing', 'byra', byraScope && byraManager && scope.byraBillingOpen === true),
+    // Betalning: what the byrå pays for its clients, for owners and admins.
+    // The page says so itself when there is nothing to pay for yet.
+    section('byra-billing', '/settings/byra-billing', 'byra', byraScope && byraManager),
     // Företaget: who the company is, what it has switched on, who works in
     // it and what it pays.
     section('company', '/settings/company', 'company', hasCompany),

@@ -85,7 +85,6 @@ export function useSettingsNavItems(): {
     hasCompany,
     byraScope,
     byraRole: byraTeam?.role ?? null,
-    byraBillingOpen: byraTeam?.billingOpen === true,
     hasMcpExtension: ENABLED_EXTENSION_IDS.has('mcp-server'),
     role,
   }).map((section) => ({

@@ -52,27 +52,20 @@ describe('visibleSettingsSections', () => {
   it('in byrå scope: the byrå\'s own sections and the person\'s, brand and billing for owners and admins', () => {
     const member = { hasCompany: true, byraScope: true, byraRole: 'member' as const, hasMcpExtension: true }
     expect(ids(member)).toEqual(['account', 'security', 'team', 'byra-templates', 'api'])
-    expect(ids({ ...member, byraRole: 'owner' })).toEqual(['account', 'security', 'team', 'brand', 'byra-templates', 'api'])
-    // Betalning shows while the page has something to show, as the layout read it, for owners and admins only.
-    expect(ids({ ...member, byraRole: 'admin', byraBillingOpen: true })).toEqual([
-      'account',
-      'security',
-      'team',
-      'brand',
-      'byra-templates',
-      'byra-billing',
-      'api',
-    ])
-    expect(ids({ ...member, byraBillingOpen: true })).not.toContain('byra-billing')
+    // Betalning is listed for every owner and admin: the page says itself when there is nothing to pay for yet.
+    for (const byraRole of ['owner', 'admin'] as const) {
+      expect(ids({ ...member, byraRole })).toEqual(['account', 'security', 'team', 'brand', 'byra-templates', 'byra-billing', 'api'])
+    }
+    expect(ids(member)).not.toContain('byra-billing')
   })
 
   it('lists no byrå section inside a company, whatever the byrå role', () => {
-    const scope = { hasCompany: true, byraScope: false, byraRole: 'owner' as const, byraBillingOpen: true, hasMcpExtension: true }
+    const scope = { hasCompany: true, byraScope: false, byraRole: 'owner' as const, hasMcpExtension: true }
     for (const id of ['team', 'brand', 'byra-templates', 'byra-billing']) expect(ids(scope)).not.toContain(id)
   })
 
   it('files the byrå\'s sections in its group, each at its own page', () => {
-    const owner = { hasCompany: true, byraScope: true, byraRole: 'owner' as const, byraBillingOpen: true, hasMcpExtension: true }
+    const owner = { hasCompany: true, byraScope: true, byraRole: 'owner' as const, hasMcpExtension: true }
     const byra = visibleSettingsSections(owner).filter((s) => s.group === 'byra')
     expect(byra.map((s) => [s.id, s.href])).toEqual([
       ['team', '/settings/team'],
@@ -156,7 +149,7 @@ describe('byraSettingsEntry: the way from inside a company to the byrå\'s own s
   })
 
   it('is never a section of the company, so the assistant\'s map of the company does not list it', () => {
-    const scope = { hasCompany: true, byraScope: false, byraRole: 'owner' as const, byraBillingOpen: true, hasMcpExtension: true }
+    const scope = { hasCompany: true, byraScope: false, byraRole: 'owner' as const, hasMcpExtension: true }
     expect(ids(scope)).not.toContain('byra-settings')
     expect(SETTINGS_GROUP_ORDER.at(-1)).toBe('byra')
   })

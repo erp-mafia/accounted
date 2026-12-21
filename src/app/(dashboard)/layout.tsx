@@ -37,7 +37,6 @@ import { getCompanyEntitlements } from '@/lib/entitlements/has-capability'
 import { CAPABILITY } from '@/lib/entitlements/keys'
 import { readFreeEmailAllowance } from '@/lib/usage/free-email'
 import { createServiceClient } from '@/lib/supabase/server'
-import { readByraBillingPageOpen } from '@/lib/byra-billing/page-open'
 import {
   capabilityInputsFromEntitlements,
   capabilitySurface,
@@ -269,15 +268,6 @@ export default async function DashboardLayout({
             : 'member',
       }
     : null
-  // Whether the byrå's Betalning row shows in its settings: its owners and
-  // admins, while the page has something to show. Started now so it runs
-  // beside the reads below; at most two small reads, none where byrå
-  // payments are not possible. Best-effort: a failed read leaves the row out
-  // (the page itself stays at its address).
-  const byraBillingOpenRead: Promise<boolean> =
-    byraTeam && byraTeam.role !== 'member'
-      ? readByraBillingPageOpen(createServiceClient(), byraTeam.id).catch(() => false)
-      : Promise.resolve(false)
   // Legacy single-team fields: the byrå team when present (the one consumers
   // care about), else the first membership: same value as before for
   // single-team users.
@@ -342,7 +332,7 @@ export default async function DashboardLayout({
           companies: [],
           isTeamMember,
           team,
-          byraTeam: byraTeam ? { ...byraTeam, billingOpen: await byraBillingOpenRead } : null,
+          byraTeam,
           foreignCompanies: [],
           isSandbox: false,
           capabilities: [],
@@ -507,7 +497,6 @@ export default async function DashboardLayout({
   const byraTeamWithHref: ByraTeamRef | null = byraTeam
     ? {
         ...byraTeam,
-        billingOpen: await byraBillingOpenRead,
         cockpitHref: resolveCockpitHref({
           byraTeamId: byraTeam.id,
           brandByTeam,
