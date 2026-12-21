@@ -237,6 +237,27 @@ export function formatWholeKr(amount: number): string {
   }).format(amount)
 }
 
+const FILE_SIZE_UNITS = ['B', 'kB', 'MB', 'GB'] as const
+
+/**
+ * A file size: B, kB, MB or GB on a 1024 step, at most one decimal, in the UI
+ * language's number style, with a no-break space before the unit:
+ * `512` → `512 B`, `1536` → `1,5 kB` (en: `1.5 kB`), `5242880` → `5 MB`.
+ * For client UI use the useFormat() hook, which passes the active locale.
+ */
+export function formatFileSize(bytes: number, locale: string = 'sv'): string {
+  let value = Math.max(0, bytes)
+  let unit = 0
+  while (value >= 1024 && unit < FILE_SIZE_UNITS.length - 1) {
+    value /= 1024
+    unit++
+  }
+  const number = new Intl.NumberFormat(locale === 'en' ? 'en-GB' : 'sv-SE', {
+    maximumFractionDigits: unit === 0 ? 0 : 1,
+  }).format(value)
+  return `${number}\u00a0${FILE_SIZE_UNITS[unit]}`
+}
+
 /**
  * Long-form date for metadata/audit contexts (e.g. "9 maj 2026" / "May 9, 2026").
  * Use formatDate for transaction/voucher/invoice dates that need to align in tables.

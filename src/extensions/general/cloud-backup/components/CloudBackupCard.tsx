@@ -14,6 +14,7 @@ import {
 } from '@/components/settings/SettingsRows'
 import { useToast } from '@/components/ui/use-toast'
 import { cn, formatDateTime } from '@/lib/utils'
+import { useFormat } from '@/lib/hooks/use-format'
 import {
   DestructiveConfirmDialog,
   useDestructiveConfirm,
@@ -321,6 +322,7 @@ interface ProviderRowProps {
  * to the section (see `ReauthAttn`), one ochre sentence for all destinations.
  */
 function ProviderRow({ status, onChanged }: ProviderRowProps) {
+  const { formatFileSize } = useFormat()
   const { toast } = useToast()
   const { canWrite, lockedTitle } = useViewerLock()
   const t = useTranslations('extensions')
@@ -428,7 +430,7 @@ function ProviderRow({ status, onChanged }: ProviderRowProps) {
             title: t('ext_cloud_backup_uploaded', { provider }),
             description: `${t('ext_cloud_backup_files_updated', {
               count: data.uploaded_count ?? 0,
-            })} (${formatMb(data.total_size_bytes ?? data.file_size_bytes ?? 0)})${
+            })} (${formatFileSize(data.total_size_bytes ?? data.file_size_bytes ?? 0)})${
               anyNoDocs ? ` · ${t('ext_cloud_backup_no_documents_note')}` : ''
             }`,
           })
@@ -596,6 +598,7 @@ function LastSyncSummary({
   lastSync: CloudLastSync
   providerId: CloudProviderId
 }) {
+  const { formatFileSize } = useFormat()
   const t = useTranslations('extensions')
   const files = lastSync.files
   const href =
@@ -626,7 +629,7 @@ function LastSyncSummary({
         <ArrowTopRightOnSquareIcon className="h-3 w-3 text-muted-foreground" />
       </a>
       <p className="text-xs text-muted-foreground tabular-nums">
-        {formatMb(sizeBytes)}
+        {formatFileSize(sizeBytes)}
         {archiveCount !== null &&
           ` · ${t('ext_cloud_backup_files_count', { count: archiveCount })}`}
         {verified && ` · ${t('ext_cloud_backup_verified')}`}
@@ -638,11 +641,6 @@ function LastSyncSummary({
       )}
     </div>
   )
-}
-
-function formatMb(bytes: number): string {
-  const mb = bytes / (1024 * 1024)
-  return `${mb.toFixed(1)} MB`
 }
 
 

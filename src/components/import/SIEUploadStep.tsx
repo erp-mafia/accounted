@@ -16,6 +16,7 @@ import {
   XCircleIcon,
 } from '@/components/icons'
 import { hasSIEFileExtension, SIE_FILE_EXTENSIONS_EN, SIE_FILE_EXTENSIONS_SV } from '@/lib/import/sie-file-extensions'
+import { useFormat } from '@/lib/hooks/use-format'
 
 const LOADING_PHASES = [
   { message: 'phase_reading', progress: 10 },
@@ -39,6 +40,7 @@ interface SIEUploadStepProps {
 }
 
 export default function SIEUploadStep({ onFileSelect, onFilesSelect, isLoading, error, errorType, validationErrors, validationWarnings, duplicateImportId, onReplace, isReplacing }: SIEUploadStepProps) {
+  const { formatFileSize } = useFormat()
   const [selectedFiles, setSelectedFiles] = useState<File[]>([])
   const selectedFile = selectedFiles.length === 1 ? selectedFiles[0] : null
   const [loadingPhase, setLoadingPhase] = useState(0)
@@ -98,7 +100,7 @@ export default function SIEUploadStep({ onFileSelect, onFilesSelect, isLoading, 
                 <p className="font-medium text-lg">{t(phase.message)}</p>
                 <p className="text-sm text-muted-foreground">
                   {selectedFile
-                    ? `${selectedFile.name} (${(selectedFile.size / 1024).toFixed(1)} KB)`
+                    ? `${selectedFile.name} (${formatFileSize(selectedFile.size)})`
                     : t('reading_files', { count: selectedFiles.length })}
                 </p>
               </div>
@@ -160,7 +162,7 @@ export default function SIEUploadStep({ onFileSelect, onFilesSelect, isLoading, 
                   <p className="font-medium">{selectedFile ? selectedFile.name : t('files_chosen', { count: selectedFiles.length })}</p>
                   {selectedFile && (
                     <p className="text-sm text-muted-foreground">
-                      {(selectedFile.size / 1024).toFixed(1)} KB
+                      {formatFileSize(selectedFile.size)}
                     </p>
                   )}
                 </div>

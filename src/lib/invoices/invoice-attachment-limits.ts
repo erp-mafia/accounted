@@ -1,4 +1,5 @@
 import { isShrinkableImage } from '@/lib/documents/upload-size'
+import { formatFileSize } from '@/lib/utils'
 import { isAllowedDocumentFile } from '@/lib/documents/upload-types'
 import type { EditorChannel } from '@/lib/invoices/editor/channel'
 
@@ -120,10 +121,8 @@ export function archivedAttachmentRefusal(
   return null
 }
 
-/** A file size as the attachment lists show it: KB under a megabyte, MB above, in the reader's locale. */
+/** A file size as the attachment lists show it (formatFileSize), empty when unknown. */
 export function formatAttachmentSize(bytes: number | null, locale: string): string {
   if (bytes === null) return ''
-  const number = new Intl.NumberFormat(locale === 'en' ? 'en-GB' : 'sv-SE', { maximumFractionDigits: 1 })
-  if (bytes < 1024 * 1024) return `${number.format(Math.max(bytes / 1024, 0.1))} KB`
-  return `${number.format(bytes / (1024 * 1024))} MB`
+  return formatFileSize(bytes, locale)
 }

@@ -1,5 +1,25 @@
 import { describe, it, expect } from 'vitest'
-import { swedishToday, formatCurrency, withTimeout } from '../utils'
+import { swedishToday, formatCurrency, formatFileSize, withTimeout } from '../utils'
+
+describe('formatFileSize', () => {
+  it.each([
+    [0, '0\u00a0B'],
+    [512, '512\u00a0B'],
+    [1024, '1\u00a0kB'],
+    [1536, '1,5\u00a0kB'],
+    [12_400, '12,1\u00a0kB'],
+    [5 * 1024 * 1024, '5\u00a0MB'],
+    [2.25 * 1024 ** 3, '2,3\u00a0GB'],
+    [3 * 1024 ** 4, '3\u00a0072\u00a0GB'],
+  ])('shows %d bytes as %s', (bytes, shown) => {
+    expect(formatFileSize(bytes)).toBe(shown)
+  })
+
+  it('writes English decimals and grouping in the English UI', () => {
+    expect(formatFileSize(1536, 'en')).toBe('1.5\u00a0kB')
+    expect(formatFileSize(3 * 1024 ** 4, 'en')).toBe('3,072\u00a0GB')
+  })
+})
 
 describe('swedishToday', () => {
   it('formats the date as ISO yyyy-MM-dd with a Swedish weekday', () => {

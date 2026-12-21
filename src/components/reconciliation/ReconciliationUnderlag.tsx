@@ -6,6 +6,7 @@ import { PaperClipIcon } from '@/components/icons'
 import { QUIET_LINK_CLASS, HOVER_REVEAL_CLASS } from '@/components/ui/dry-table'
 import { useToast } from '@/components/ui/use-toast'
 import { cn, formatDate } from '@/lib/utils'
+import { useFormat } from '@/lib/hooks/use-format'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 import { exceedsHostedUploadLimit, isShrinkableImage, tooLargeMessage } from '@/lib/documents/upload-size'
 import { shrinkImageForUpload } from '@/lib/documents/shrink-image'
@@ -28,13 +29,8 @@ interface ReconciliationUnderlagProps {
 }
 
 
-function formatSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} kB`
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
-}
-
 export function ReconciliationUnderlag({ accountKey, throughDate, canWrite = true }: ReconciliationUnderlagProps) {
+  const { formatFileSize } = useFormat()
   const t = useTranslations('reconciliation_underlag')
   const { toast } = useToast()
   const [attachments, setAttachments] = useState<ReconciliationAttachment[] | null>(null)
@@ -158,7 +154,7 @@ export function ReconciliationUnderlag({ accountKey, throughDate, canWrite = tru
                 {a.file_name}
               </a>
               <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
-                {formatSize(a.size_bytes)} · {formatDate(a.uploaded_at)}
+                {formatFileSize(a.size_bytes)} · {formatDate(a.uploaded_at)}
               </span>
               {canWrite && (
                 <button

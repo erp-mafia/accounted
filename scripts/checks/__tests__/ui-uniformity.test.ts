@@ -240,6 +240,15 @@ describe('findInSource', () => {
     expect(rules('const s = `${formatAmount(sum)} SEK`')).toEqual([])
   })
 
+  it('flags a file size built with toFixed and a typed unit, not formatFileSize or other decimals', () => {
+    expect(rules('const s = `${(bytes / 1024).toFixed(1)} KB`')).toEqual(['hand-rolled-file-size'])
+    expect(rules('const s = `${mb.toFixed(1)} MB`')).toEqual(['hand-rolled-file-size'])
+    expect(rules('const p = <p>{(file.size / 1024).toFixed(1)} kB</p>')).toEqual(['hand-rolled-file-size'])
+    expect(rules('const p = <p>{formatFileSize(file.size)}</p>')).toEqual([])
+    expect(rules('const s = `${rate.toFixed(4)} SEK`')).toEqual([])
+    expect(rules('const s = `${x.toFixed(2)}px`')).toEqual([])
+  })
+
   it('flags a native checkbox, and a radio without the ink 16px look', () => {
     expect(rules(`const c = <input type="checkbox" checked={x} />`)).toEqual(['native-checkbox'])
     expect(rules(`const r = <input type="radio" className="mt-1" />`)).toEqual(['radio-look'])

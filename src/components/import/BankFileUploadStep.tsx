@@ -22,6 +22,7 @@ import {
   SpinnerIcon,
 } from '@/components/icons'
 import { bankLogoUrl } from '@/lib/cash-accounts/bank-logos'
+import { useFormat } from '@/lib/hooks/use-format'
 import type { BankFileFormatId } from '@/lib/import/bank-file/types'
 
 const FORMAT_NAMES: Record<string, string> = {
@@ -84,6 +85,7 @@ export default function BankFileUploadStep({
   detectedFormatName,
   skattekontoDetected,
 }: BankFileUploadStepProps) {
+  const { formatFileSize } = useFormat()
   const t = useTranslations('import')
   const [selectedFile, setSelectedFile] = useState<File | null>(null)
   const [formatOverride, setFormatOverride] = useState<BankFileFormatId | undefined>(undefined)
@@ -205,7 +207,7 @@ export default function BankFileUploadStep({
                 <div>
                   <p className="font-medium">{selectedFile.name}</p>
                   <p className="text-sm text-muted-foreground">
-                    {(selectedFile.size / 1024).toFixed(1)} KB
+                    {formatFileSize(selectedFile.size)}
                   </p>
                   <Badge variant="secondary" className="mt-2">
                     {detectedLogo ? (

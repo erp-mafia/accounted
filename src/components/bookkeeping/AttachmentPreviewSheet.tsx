@@ -30,6 +30,7 @@ import { documentPreviewKind } from '@/lib/documents/preview-kind'
 import { postDocumentForm } from '@/lib/documents/direct-upload'
 import { prepareDocumentUpload } from '@/lib/documents/shrink-image'
 import { DOCUMENT_UPLOAD_ACCEPT } from '@/lib/documents/upload-types'
+import { useFormat } from '@/lib/hooks/use-format'
 
 interface DocumentRecord {
   id: string
@@ -56,17 +57,12 @@ interface AttachmentPreviewSheetProps {
 type IntegrityState = 'valid' | 'invalid' | 'error'
 const integrityCache = new Map<string, IntegrityState>()
 
-function formatFileSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
-}
-
 export default function AttachmentPreviewSheet({
   entryId,
   open,
   onOpenChange,
 }: AttachmentPreviewSheetProps) {
+  const { formatFileSize } = useFormat()
   const t = useTranslations('attachment_preview_sheet')
   const tj = useTranslations('journal_attachments')
   const errorLocale = useLocale() as ErrorLocale

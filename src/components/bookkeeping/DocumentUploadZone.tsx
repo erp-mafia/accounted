@@ -6,6 +6,7 @@ import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { cn } from '@/lib/utils'
+import { useFormat } from '@/lib/hooks/use-format'
 import {
   ArrowUpTrayIcon,
   DocumentTextIcon,
@@ -107,12 +108,6 @@ function TruncatedFileName({ fileName }: { fileName: string }) {
   )
 }
 
-function formatFileSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
-}
-
 function isImageType(type: string): boolean {
   return type.startsWith('image/')
 }
@@ -152,6 +147,7 @@ export default function DocumentUploadZone({
   fileInputRef,
   actions,
 }: DocumentUploadZoneProps) {
+  const { formatFileSize } = useFormat()
   const t = useTranslations('document_upload')
   const locale = useLocale()
   const [isDragging, setIsDragging] = useState(false)

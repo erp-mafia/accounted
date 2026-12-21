@@ -1,7 +1,7 @@
 'use client'
 
 import { useLocale } from 'next-intl'
-import { formatDateLong as formatDateLongRaw } from '@/lib/utils'
+import { formatDateLong as formatDateLongRaw, formatFileSize as formatFileSizeRaw } from '@/lib/utils'
 
 /**
  * Client-side hook returning locale-aware formatters.
@@ -16,5 +16,6 @@ export function useFormat() {
   return {
     locale,
     formatDateLong: (date: Date | string) => formatDateLongRaw(date, locale),
+    formatFileSize: (bytes: number) => formatFileSizeRaw(bytes, locale),
   }
 }

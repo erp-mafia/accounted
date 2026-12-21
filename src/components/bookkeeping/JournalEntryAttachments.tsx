@@ -19,6 +19,7 @@ import {
 import { useToast } from '@/components/ui/use-toast'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { cn, formatDate } from '@/lib/utils'
+import { useFormat } from '@/lib/hooks/use-format'
 import { openDeferredTab } from '@/lib/browser/deferred-tab'
 import { DocumentPreview } from '@/components/bookkeeping/DocumentPreview'
 import { documentPreviewKind } from '@/lib/documents/preview-kind'
@@ -126,18 +127,13 @@ const PANEL_VIEWER_EMPTY_CLASS = 'hidden @min-[960px]:block @min-[960px]:min-h-6
 /** Beside the verifikat a long list scrolls in what the viewer leaves, never past the panel's height. */
 const PANEL_LIST_CLASS = '@min-[960px]:min-h-0 @min-[960px]:overflow-y-auto'
 
-function formatFileSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
-}
-
 export default function JournalEntryAttachments({
   journalEntryId,
   onCountChange,
   onRead,
   variant = 'default',
 }: JournalEntryAttachmentsProps) {
+  const { formatFileSize } = useFormat()
   const panel = variant === 'panel'
   const embedded = variant === 'section' || panel
   const t = useTranslations('journal_attachments')
