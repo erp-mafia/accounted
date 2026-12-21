@@ -1438,7 +1438,9 @@ export const BOOKING_TEMPLATES: readonly BookingTemplate[] = [
     // current law only. Deliberately admission-specific terms only: bare
     // 'dans' or 'entré' would also match dance courses, artist fees and
     // generic entrance charges, which are not all reduced-rate. (#1483)
-    keywords: ['bok', 'böcker', 'tidning', 'tidskrift', 'e-bok', 'persontransport', 'taxi', 'buss', 'tåg', 'kultur', 'konsert', 'teater', 'museum', 'bio', 'idrott', 'danstillställning', 'dansband', 'danskväll', 'books', 'culture', 'transport'],
+    // No bare 'bok': on money coming in it is the tail of a payout reference
+    // ("1234567890 BOK"), not a book sold (crm#3127).
+    keywords: ['böcker', 'tidning', 'tidskrift', 'e-bok', 'persontransport', 'taxi', 'buss', 'tåg', 'kultur', 'konsert', 'teater', 'museum', 'bio', 'idrott', 'danstillställning', 'dansband', 'danskväll', 'books', 'culture', 'transport'],
     dated_keywords: { keywords: FOOD_SALE_KEYWORDS, on: (date) => foodVatRate(date) === 0.06 },
     // Restaurang- och cateringtjänster are 12 % on every date (ML 9 kap 5 §),
     // also when the text names the food.

@@ -272,6 +272,17 @@ describe('findMatchingTemplates', () => {
     expect(organic.map((m) => m.template.id)).not.toContain('revenue_reduced_12')
   })
 
+  it('does not read a payout reference ending in BOK as books sold at 6 % (crm#3127)', () => {
+    const matches = (description: string) =>
+      findMatchingTemplates(makeTransaction({ date: '2026-08-03', amount: 196.25, description, merchant_name: null, mcc_code: null }))
+        .map((m) => m.template.id)
+    expect(matches('1234567890 BOK')).toEqual([])
+    expect(matches('Böcker julmarknad')).toContain('revenue_reduced_6')
+    expect(matches('Såld e-bok')).toContain('revenue_reduced_6')
+    // The picker still finds the template by the word.
+    expect(searchTemplates('bok').some((t) => t.id === 'revenue_reduced_6')).toBe(true)
+  })
+
   it('matches by MCC code with high confidence', () => {
     const tx = makeTransaction({
       amount: -500,
