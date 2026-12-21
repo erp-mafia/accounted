@@ -86,6 +86,7 @@ const INDEX: Partial<Record<CoreEventType, readonly string[]>> = {
   'salary_run.approved': ['event-log', 'webhooks'],
   'salary_run.booked': ['event-log', 'webhooks'],
   'salary_run.created': ['event-log', 'webhooks'],
+  'salary_run.paid_mark_reverted': ['event-log'],
   'shopify.connected': ['suggestion-detectors'],
   'signing.cancelled': ['event-log'],
   'signing.completed': ['event-log', 'webhooks'],

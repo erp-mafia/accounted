@@ -24,6 +24,9 @@ const INTERNAL_PERSISTED_EVENT_TYPES: CoreEventType[] = [
   'invoice.cancelled',
   // Ångra kreditering: who undid a credit, and on what basis (lib/invoices/uncredit-invoice.ts).
   'invoice.uncredited',
+  // Ångra betald: who took a paid salary run back to approved, and when it had
+  // been marked paid (lib/salary/run-status-recall.ts clears paid_at).
+  'salary_run.paid_mark_reverted',
   'transaction.synced',
   'article.deleted',
   'invoice.match_confirmed',
