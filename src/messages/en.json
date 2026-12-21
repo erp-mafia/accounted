@@ -5169,7 +5169,20 @@
     "previous_year_k3": "K3 (BFNAR 2012:1)",
     "previous_year_k2": "K2 (BFNAR 2016:10) or an older K2 framework",
     "previous_year_none": "None, the company has not prepared an annual report before",
-    "previous_year_help": "Accounted holds no reliable record of it. A switch from K3 to K2 is explained in a note (BFNAR 2012:4 point 3); if the previous annual report was prepared under K2, there is no switch."
+    "previous_year_help": "Accounted holds no reliable record of it. A switch from K3 to K2 is explained in a note (BFNAR 2012:4 point 3); if the previous annual report was prepared under K2, there is no switch.",
+    "framework_label": "Framework",
+    "option_k2": "K2 (BFNAR 2016:10): smaller companies",
+    "option_k3": "K3 (BFNAR 2012:1): larger companies",
+    "saving": "Saving…",
+    "saved_title": "Saved",
+    "saved_company_k3": "The company now reports under K3 (BFNAR 2012:1).",
+    "saved_company_k2": "The company now reports under K2 (BFNAR 2016:10).",
+    "save_failed": "Could not save",
+    "try_again": "Please try again.",
+    "dialog_title_k2": "Switch to K2?",
+    "dialog_title_k3": "Switch to K3?",
+    "confirm_k2": "Switch to K2",
+    "confirm_k3": "Switch to K3"
   },
   "settings_bookkeeping": {
     "group_basics": "Basics",

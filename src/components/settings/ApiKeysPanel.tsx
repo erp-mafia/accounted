@@ -11,14 +11,15 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFailure,
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  useDialogFailure,
 } from '@/components/ui/dialog'
 import { SlideOver, SlideOverBody, SlideOverContent, SlideOverFooter, SlideOverHeader } from '@/components/ui/slide-over'
 import { Checkbox } from '@/components/ui/checkbox'
 import { DestructiveConfirmDialog, useDestructiveConfirm } from '@/components/ui/destructive-confirm-dialog'
-import { useToast } from '@/components/ui/use-toast'
 import { SettingsRow, SettingsRowEnd } from '@/components/settings/SettingsRows'
 import { CopyBlock } from '@/components/settings/CopyBlock'
 import {
@@ -137,12 +138,12 @@ export function ApiKeysPanel({
 }) {
   const t = useTranslations('settings_api_keys')
   const errorLocale = useLocale() as ErrorLocale
-  const { toast } = useToast()
   const { canWrite, lockedTitle } = useViewerLock()
   const { dialogProps: sodDialogProps, confirm: confirmSod } = useDestructiveConfirm()
 
   const [isCreating, setIsCreating] = useState(false)
   const [showCreateDialog, setShowCreateDialog] = useState(false)
+  const [createFailure, setCreateFailure] = useDialogFailure(showCreateDialog)
   const [showKeyDialog, setShowKeyDialog] = useState(false)
   const [newKeyName, setNewKeyName] = useState('')
   // 'live' by default: this is the general MCP-key surface and the dominant case
@@ -196,6 +197,7 @@ export function ApiKeysPanel({
   const PRESETS: ScopePreset[] = ['all', 'read_only', 'none']
 
   async function handleCreate() {
+    setCreateFailure(null)
     // SoD: require an explicit, auditable acknowledgement before minting a key
     // that can both stage and approve postings.
     if (hasSodConflict) {
@@ -237,7 +239,7 @@ export function ApiKeysPanel({
         // envelope: render the message string, never the object (a React child
         // must be a string, not { code, message, ... }).
         const message = getErrorMessage(json, { locale: errorLocale, fallback: t('toast_create_failed') })
-        toast({ title: message, variant: 'destructive' })
+        setCreateFailure(message)
         return
       }
 
@@ -249,7 +251,7 @@ export function ApiKeysPanel({
       setNewKeyScopes(new Set(ALL_SCOPES))
       onCreated()
     } catch {
-      toast({ title: t('toast_create_failed'), variant: 'destructive' })
+      setCreateFailure(t('toast_create_failed'))
     } finally {
       setIsCreating(false)
     }
@@ -400,6 +402,7 @@ export function ApiKeysPanel({
           </div>
           </SlideOverBody>
           <SlideOverFooter>
+            {createFailure && <DialogFailure>{createFailure}</DialogFailure>}
             <Button variant="ghost" onClick={() => setShowCreateDialog(false)}>
               {t('cancel')}
             </Button>

@@ -5169,7 +5169,20 @@
     "previous_year_k3": "K3 (BFNAR 2012:1)",
     "previous_year_k2": "K2 (BFNAR 2016:10) eller äldre K2-regelverk",
     "previous_year_none": "Ingen, bolaget har inte upprättat någon årsredovisning tidigare",
-    "previous_year_help": "Accounted har inget säkert underlag för det. Ett byte från K3 till K2 ska motiveras i not (BFNAR 2012:4 punkt 3); var föregående årsredovisning upprättad enligt K2 är det inget byte."
+    "previous_year_help": "Accounted har inget säkert underlag för det. Ett byte från K3 till K2 ska motiveras i not (BFNAR 2012:4 punkt 3); var föregående årsredovisning upprättad enligt K2 är det inget byte.",
+    "framework_label": "Regelverk",
+    "option_k2": "K2 (BFNAR 2016:10): mindre företag",
+    "option_k3": "K3 (BFNAR 2012:1): större företag",
+    "saving": "Sparar…",
+    "saved_title": "Sparat",
+    "saved_company_k3": "Bolaget redovisar nu enligt K3 (BFNAR 2012:1).",
+    "saved_company_k2": "Bolaget redovisar nu enligt K2 (BFNAR 2016:10).",
+    "save_failed": "Kunde inte spara",
+    "try_again": "Försök igen.",
+    "dialog_title_k2": "Byta till K2?",
+    "dialog_title_k3": "Byta till K3?",
+    "confirm_k2": "Byt till K2",
+    "confirm_k3": "Byt till K3"
   },
   "settings_bookkeeping": {
     "group_basics": "Grunder",

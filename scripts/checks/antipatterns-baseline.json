@@ -681,7 +681,7 @@
     "files": {}
   },
   "swedishUiLiteral": {
-    "count": 1657,
+    "count": 1650,
     "files": {
       "app/(auth)/account/set-password/page.tsx": 0,
       "app/(auth)/auth/email-change/page.tsx": 8,
@@ -812,7 +812,7 @@
       "components/reports/VatChecksCard.tsx": 29,
       "components/salary/EmployeeBenefitsPanel.tsx": 6,
       "components/salary/NewEmployeeDialog.tsx": 28,
-      "components/settings/AccountingFrameworkForm.tsx": 12,
+      "components/settings/AccountingFrameworkForm.tsx": 5,
       "components/settings/AgentMemoryPanel.tsx": 0,
       "components/settings/AgentSkillsPanel.tsx": 0,
       "components/settings/BankNameCombobox.tsx": 1,
@@ -1144,7 +1144,7 @@
     }
   },
   "failureToast": {
-    "count": 1031,
+    "count": 1024,
     "files": {
       "app/(auth)/login/login-client.tsx": 1,
       "app/(auth)/mfa/verify/page.tsx": 1,
@@ -1247,7 +1247,6 @@
       "components/bookkeeping/TemplateApplyButton.tsx": 1,
       "components/bookkeeping/TemplateBookDialog.tsx": 4,
       "components/bookkeeping/use-reverse-journal-entry.ts": 2,
-      "components/bookkeeping/VoucherGapNotice.tsx": 3,
       "components/bookkeeping/year-end/BokslutChecklist.tsx": 1,
       "components/bookkeeping/year-end/UppdragstagareCard.tsx": 2,
       "components/budget/BudgetPage.tsx": 3,
@@ -1352,13 +1351,11 @@
       "components/salary/SalaryOverridePanel.tsx": 3,
       "components/salary/TaxPaymentPanel.tsx": 2,
       "components/sales-orders/SalesOrderForm.tsx": 2,
-      "components/settings/AccountingFrameworkForm.tsx": 2,
       "components/settings/AgentMemoryApprovalRow.tsx": 2,
       "components/settings/AgentMemoryPanel.tsx": 4,
       "components/settings/AgentQuestionsRow.tsx": 2,
       "components/settings/AgentSkillsPanel.tsx": 2,
       "components/settings/AnalyticsConsentRow.tsx": 2,
-      "components/settings/ApiKeysPanel.tsx": 2,
       "components/settings/AutoLogoutToggle.tsx": 1,
       "components/settings/BankIdSettings.tsx": 2,
       "components/settings/BillingActions.tsx": 1,
