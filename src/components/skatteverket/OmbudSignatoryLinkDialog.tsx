@@ -52,11 +52,13 @@ function OmbudSignatoryLinkDialogInner({ onClose }: { onClose: (changed: boolean
 
   async function copy() {
     if (!issued || issued.alreadyAppointed) return
+    setError(null)
     try {
       await navigator.clipboard.writeText(issued.url)
       toast({ title: t('copied') })
     } catch {
-      toast({ title: t('copy_failed'), variant: 'destructive' })
+      // Said on the line under the link, where the copy was asked for.
+      setError(t('copy_failed'))
     }
   }
 
@@ -92,6 +94,7 @@ function OmbudSignatoryLinkDialogInner({ onClose }: { onClose: (changed: boolean
                 {t('copy')}
               </Button>
             </div>
+            {error && <AttnLine>{error}</AttnLine>}
             <p className="text-xs leading-relaxed text-muted-foreground">
               {issued.expiresOn ? t('valid_until', { date: formatDateLong(issued.expiresOn, locale) }) : t('valid_weeks')}{' '}
               {t('after_signing', { appName })}

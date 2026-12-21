@@ -113,11 +113,13 @@ function ClientLinkDialogBody({
   }
 
   async function copy(url: string) {
+    setError(null)
     try {
       await navigator.clipboard.writeText(url)
       toast({ title: t('connect_copied') })
     } catch {
-      toast({ title: t('connect_copy_failed'), variant: 'destructive' })
+      // Said on the line under the link, where the copy was asked for.
+      setError(t('connect_copy_failed'))
     }
   }
 
@@ -136,6 +138,11 @@ function ClientLinkDialogBody({
             {t('connect_copy')}
           </Button>
         </div>
+        {error && (
+          <p className="text-[13px] text-foreground" role="alert">
+            {error}
+          </p>
+        )}
         <DialogFooter>
           <Button onClick={onClose} autoFocus>{t('connect_close')}</Button>
         </DialogFooter>

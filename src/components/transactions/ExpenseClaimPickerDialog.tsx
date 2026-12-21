@@ -8,9 +8,11 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFailure,
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  useDialogFailure,
 } from '@/components/ui/dialog'
 import { Label } from '@/components/ui/label'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
@@ -22,7 +24,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { useToast } from '@/components/ui/use-toast'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { formatCurrency, formatDate } from '@/lib/utils'
 import { roundOre } from '@/lib/money'
@@ -61,7 +62,6 @@ interface Props {
  */
 export default function ExpenseClaimPickerDialog({ open, onOpenChange, transaction, onMatched }: Props) {
   const t = useTranslations('tx_expense_claim_picker')
-  const { toast } = useToast()
   const [claims, setClaims] = useState<ClaimRow[]>([])
   const [loading, setLoading] = useState(false)
   // The claims could not be read: said in place of them (never "no open
@@ -71,6 +71,7 @@ export default function ExpenseClaimPickerDialog({ open, onOpenChange, transacti
   const [personKey, setPersonKey] = useState<string>('')
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [submitting, setSubmitting] = useState(false)
+  const [failure, setFailure] = useDialogFailure(open)
 
   const transferOre = transaction ? Math.round(Math.abs(transaction.amount) * 100) : 0
   const transactionId = transaction?.id ?? null
@@ -155,6 +156,7 @@ export default function ExpenseClaimPickerDialog({ open, onOpenChange, transacti
   }
 
   const handleConfirm = async () => {
+    setFailure(null)
     if (!transaction || !canConfirm) return
     setSubmitting(true)
     try {
@@ -165,20 +167,12 @@ export default function ExpenseClaimPickerDialog({ open, onOpenChange, transacti
       })
       const result = await res.json().catch(() => ({}))
       if (!res.ok) {
-        toast({
-          title: t('failed_title'),
-          description: getErrorMessage(result, { context: 'transaction', statusCode: res.status }),
-          variant: 'destructive',
-        })
+        setFailure(`${t('failed_title')}: ${getErrorMessage(result, { context: 'transaction', statusCode: res.status })}`)
         return
       }
       onMatched(transaction.id, result.journal_entry_id, personKey)
     } catch (error) {
-      toast({
-        title: t('failed_title'),
-        description: getErrorMessage(error, { context: 'transaction' }),
-        variant: 'destructive',
-      })
+      setFailure(`${t('failed_title')}: ${getErrorMessage(error, { context: 'transaction' })}`)
     } finally {
       setSubmitting(false)
     }
@@ -258,6 +252,7 @@ export default function ExpenseClaimPickerDialog({ open, onOpenChange, transacti
         )}
 
         <DialogFooter>
+          {failure && <DialogFailure>{failure}</DialogFailure>}
           <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={submitting}>
             {t('cancel')}
           </Button>
