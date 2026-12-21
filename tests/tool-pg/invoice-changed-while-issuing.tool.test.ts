@@ -1,0 +1,158 @@
+/**
+ * An invoice is issued as it was read, or not at all.
+ *
+ * Every door reads the draft, takes a number, renders the PDF and fetches a
+ * payment link before the issue step marks it sent and posts its verifikat.
+ * A draft can be saved again in that time, from another tab or over the API,
+ * and the issue step asked only whether it was still a draft: the customer
+ * got the PDF of the invoice that was read, the books its verifikat, and the
+ * stored invoice said something else.
+ *
+ * Over a real PostgREST and Postgres.
+ */
+import { randomUUID } from 'node:crypto'
+import { describe, expect, it, vi } from 'vitest'
+
+vi.mock('@/lib/supabase/server', async () => {
+  const { createToolPgClient } = await import('./client')
+  return { createClient: vi.fn(), createServiceClient: () => createToolPgClient() }
+})
+
+import { markInvoiceSentAndBook, type IssuableInvoice } from '@/lib/invoices/issue-and-book-invoice'
+import type { CompanySettings } from '@/types'
+import { insertCashAccount, seedCompany } from '@/tests/pg/fixtures'
+import { getPool } from '@/tests/pg/setup'
+import { createToolPgClient } from './client'
+
+const log = { debug() {}, info() {}, warn() {}, error() {}, child: () => log } as never
+const settings = { accounting_method: 'accrual', entity_type: 'aktiebolag', vat_registered: true } as CompanySettings
+
+async function draft() {
+  const { userId, companyId } = await seedCompany()
+  const pool = getPool()
+  await pool.query(
+    `INSERT INTO public.company_settings (user_id, company_id, company_name, entity_type, accounting_method, vat_registered)
+     VALUES ($1, $2, 'Butik AB', 'aktiebolag', 'accrual', true)`,
+    [userId, companyId],
+  )
+  const customer = async (name: string) => {
+    const id = randomUUID()
+    await pool.query(
+      `INSERT INTO public.customers (id, user_id, company_id, name, customer_type, country) VALUES ($1, $2, $3, $4, 'swedish_business', 'SE')`,
+      [id, userId, companyId, name],
+    )
+    return id
+  }
+  const customerId = await customer('Kund AB')
+  const invoiceId = randomUUID()
+  await pool.query(
+    `INSERT INTO public.invoices
+       (id, user_id, company_id, customer_id, invoice_number, invoice_date, due_date, status, document_type,
+        currency, subtotal, vat_amount, total, paid_amount, remaining_amount, vat_treatment, vat_rate)
+     VALUES ($1, $2, $3, $4, $5, '2026-03-10', '2026-04-09', 'draft', 'invoice', 'SEK', 1000, 250, 1250, 0, 1250, 'standard_25', 25)`,
+    [invoiceId, userId, companyId, customerId, `F-${invoiceId.slice(0, 8)}`],
+  )
+  await pool.query(
+    `INSERT INTO public.invoice_items (invoice_id, sort_order, description, quantity, unit, unit_price, line_total, vat_rate, vat_amount)
+     VALUES ($1, 0, 'Konsulttimme', 1, 'st', 1000, 1000, 25, 250)`,
+    [invoiceId],
+  )
+  const supabase = createToolPgClient()
+  /** The invoice as a door reads it. */
+  const read = async () => {
+    const { data, error } = await supabase
+      .from('invoices')
+      .select('*, customer:customers(*), items:invoice_items(*)')
+      .eq('id', invoiceId)
+      .single()
+    if (error) throw error
+    return data as IssuableInvoice
+  }
+  const issue = (invoice: IssuableInvoice) =>
+    markInvoiceSentAndBook({ supabase, companyId, userId, invoice, settings, log })
+  /** What an edit of the draft does to the row, with its own condition on the status. */
+  const save = async (set: string, values: unknown[] = []) => {
+    const { rowCount } = await pool.query(
+      `UPDATE public.invoices SET ${set}, updated_at = now() WHERE id = $1 AND status = 'draft'`,
+      [invoiceId, ...values],
+    )
+    expect(rowCount).toBe(1)
+  }
+  /** The receivable the books hold for the invoice, and how many verifikat. */
+  const books = async () => {
+    const { rows } = await pool.query<{ entries: string; receivable: string }>(
+      `SELECT count(DISTINCT e.id) AS entries, coalesce(sum(l.debit_amount - l.credit_amount) FILTER (WHERE l.account_number = '1510'), 0) AS receivable
+         FROM public.journal_entries e JOIN public.journal_entry_lines l ON l.journal_entry_id = e.id
+        WHERE e.company_id = $1 AND e.source_id = $2 AND e.status = 'posted'`,
+      [companyId, invoiceId],
+    )
+    return { verifikat: Number(rows[0]!.entries), receivable: Number(rows[0]!.receivable) }
+  }
+  return { companyId, customer, read, issue, save, books }
+}
+
+const NOTHING_BOOKED = { verifikat: 0, receivable: 0 }
+
+describe('a draft saved again while it is being issued', () => {
+  it('is not booked with an amount the invoice no longer has', async () => {
+    const sale = await draft()
+    const asRead = await sale.read()
+    await sale.save('subtotal = 2000, vat_amount = 500, total = 2500, remaining_amount = 2500')
+
+    const issued = await sale.issue(asRead)
+
+    // An issued invoice and its verifikat say the same amount.
+    const stored = await sale.read()
+    if (stored.status === 'sent') expect((await sale.books()).receivable).toBe(Number(stored.total))
+    expect(issued).toMatchObject({ ok: false, errorCode: 'INVOICE_CHANGED_DURING_ISSUE' })
+    expect(stored).toMatchObject({ status: 'draft', total: 2500, journal_entry_id: null })
+    expect(await sale.books()).toEqual(NOTHING_BOOKED)
+  })
+
+  it('is not issued to an account, a customer or a date it no longer has', async () => {
+    const sale = await draft()
+    const first = await insertCashAccount({ companyId: sale.companyId, ledgerAccount: '1930' })
+    const second = await insertCashAccount({ companyId: sale.companyId, ledgerAccount: '1940' })
+    await sale.save('payment_cash_account_id = $2', [first])
+
+    const changes: Array<[string, unknown[]]> = [
+      ['payment_cash_account_id = $2', [second]],
+      ['payment_cash_account_id = NULL', []],
+      ['customer_id = $2', [await sale.customer('Annan kund AB')]],
+      ["invoice_date = '2026-03-11'", []],
+      ["due_date = '2026-05-09'", []],
+    ]
+    for (const [set, values] of changes) {
+      const asRead = await sale.read()
+      await sale.save(set, values)
+      expect(await sale.issue(asRead), set).toMatchObject({ ok: false, errorCode: 'INVOICE_CHANGED_DURING_ISSUE' })
+      expect(await sale.read(), set).toMatchObject({ status: 'draft', journal_entry_id: null })
+    }
+    expect(await sale.books()).toEqual(NOTHING_BOOKED)
+
+    // Read again, it is issued as it now stands.
+    expect(await sale.issue(await sale.read())).toMatchObject({ ok: true })
+    expect(await sale.books()).toEqual({ verifikat: 1, receivable: 1250 })
+  })
+})
+
+describe('an invoice nobody else changed', () => {
+  it('is issued after the door has written its own number, payee and payment link', async () => {
+    const sale = await draft()
+    const asRead = await sale.read()
+    await sale.save(`invoice_number = 'F-9001', payment_details = '{"bankgiro": "123-4567"}'::jsonb, payment_link_url = 'https://pay.example/1'`)
+
+    expect(await sale.issue(asRead)).toMatchObject({ ok: true })
+    expect(await sale.read()).toMatchObject({ status: 'sent' })
+    expect(await sale.books()).toEqual({ verifikat: 1, receivable: 1250 })
+  })
+
+  it('answers a second issue as before: another request got there first', async () => {
+    const sale = await draft()
+    const asRead = await sale.read()
+    await sale.save("status = 'sent'")
+
+    expect(await sale.issue(asRead)).toMatchObject({ ok: false, errorCode: 'INVOICE_MARK_SENT_RACE' })
+    expect(await sale.books()).toEqual(NOTHING_BOOKED)
+  })
+})
