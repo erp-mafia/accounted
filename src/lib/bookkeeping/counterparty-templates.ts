@@ -1463,6 +1463,12 @@ export interface TemplateUpsertParams {
   source: CategorizationTemplateSource
   linePattern?: LinePatternEntry[] | null
   /**
+   * Every account of the booking, in templateAccountSet's terms, when the
+   * caller read them off the verifikat. Where either side is a pattern,
+   * another set is a correction. Left out, only the main pair is compared.
+   */
+  accountSet?: string
+  /**
    * The box the booking's reverse charge reported its basis in, for a single
    * pair (a pattern carries its own). Left out when the booking has no basis
    * pair to read it off: it then says nothing about the box the template holds.
@@ -1717,7 +1723,7 @@ export function learnsOtherMoms(
 }
 
 /** A pattern that is one cost line and its reverse-charge basis pair: what a single pair with a box books. */
-function isOneCostReverseCharge(pattern: readonly LinePatternEntry[] | null | undefined): boolean {
+export function isOneCostReverseCharge(pattern: readonly LinePatternEntry[] | null | undefined): boolean {
   if (!pattern || pattern.length === 0) return false
   const plan = patternReplayPlan(pattern)
   return plan.rcPair !== null && plan.entries.length === 1
@@ -1776,7 +1782,20 @@ export async function insertOrUpdateTemplate(
     const remembersBox = rememberedReverseChargeKind(existing) !== null
     const isPattern = !!params.linePattern && params.linePattern.length > 0
     const keepsPair = remembersBox && isOneCostReverseCharge(params.linePattern)
-    const isCorrection = !samePairButBankLedger(existing, params.debitAccount, params.creditAccount, moneyLedgers) ||
+    // The main pair and the moms say nothing about a pattern's other accounts:
+    // counted as one more approval, a one-off split took over a settled pair's
+    // count and booked from one click, and a plain booking a pattern's.
+    // A pair and a pattern of one reverse-charge purchase are the same booking,
+    // and an averaged pattern holds an account once however many lines booked it.
+    const holdsPattern = !!existing.line_pattern && existing.line_pattern.length > 0
+    const samePurchase = isPattern !== holdsPattern &&
+      isOneCostReverseCharge(isPattern ? params.linePattern : existing.line_pattern)
+    const distinct = (accountSet: string) => [...new Set(accountSet.split('+'))].join('+')
+    const otherAccounts = params.accountSet !== undefined &&
+      (isPattern || holdsPattern) && !samePurchase &&
+      distinct(templateAccountSet(existing)) !== distinct(params.accountSet)
+    const isCorrection = otherAccounts ||
+      !samePairButBankLedger(existing, params.debitAccount, params.creditAccount, moneyLedgers) ||
       learnsOtherMoms(existing, params) ||
       (remembersBox && isPattern && !keepsPair)
 
@@ -2293,7 +2312,7 @@ function isInputVatAccount(account: string): boolean {
  * underlag)"). Read as 25 % by default, 125 kr of moms on a 725 kr
  * payment became a 25 % template, and a 12 % one a 25 % one.
  */
-function detectVatTreatment(lines: readonly MomsReadLine[], absGross: number): TemplateVatTreatment | null {
+export function detectVatTreatment(lines: readonly MomsReadLine[], absGross: number): TemplateVatTreatment | null {
   if (lines.some((l) => l.account_number === '2645')) return 'reverse_charge'
 
   let vat = 0
@@ -2734,8 +2753,13 @@ function templateFieldsFromVoucherPatterns(
   const vatEntries = avgPattern.filter(e => e.type === 'vat')
   const isSimple = isSimpleShape(avgPattern)
 
-  // Determine primary business account and settlement for debit/credit fields
-  const primaryBusiness = businessEntries.sort((a, b) => (b.ratio ?? 0) - (a.ratio ?? 0))[0]
+  // Determine primary business account and settlement for debit/credit fields.
+  // A basis pair carries the cost's own amount, so it is never the primary:
+  // which of them won was the order of the lines.
+  const costEntries = businessEntries.filter(
+    e => e.account !== rcPair?.basis.account && e.account !== rcPair?.offset.account,
+  )
+  const primaryBusiness = (costEntries.length > 0 ? costEntries : businessEntries).sort((a, b) => (b.ratio ?? 0) - (a.ratio ?? 0))[0]
 
   let debitAccount: string
   let creditAccount: string

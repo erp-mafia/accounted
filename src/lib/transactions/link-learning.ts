@@ -18,8 +18,10 @@
  * Who chose the pair decides the evidence:
  *   - explicit: a person or an agent named this verifikat for this row (the
  *     reconciliation page, a named pair, the duplicate dialog, v1 and MCP
- *     link, bulk booking onto an existing verifikat with one row). Taught at
- *     once, like a categorize booking.
+ *     link, bulk booking onto an existing verifikat with one row), or typed
+ *     its lines on the row itself (the booking screen, crm#3127). Taught at
+ *     once, like a categorize booking. On other accounts than a stored
+ *     pattern's it is a correction, so the count starts over.
  *   - automatic: the matcher chose it (runReconciliation, a confirmed
  *     suggestion, the auto-link after an invoice is linked to its voucher,
  *     proposals applied in bulk). Taught only once the same bank text has
@@ -42,11 +44,16 @@
  *   - a samlingsverifikat: a verifikat other rows hold too, or a row anchored
  *     to more than this verifikat (a split, a residual booking);
  *   - a verifikat not posted, or not one a person or an import made (manual,
- *     import): salary runs, invoice flows and the rest have their own door;
+ *     import, or booked from this very row): salary runs, invoice flows and
+ *     the rest have their own door;
  *   - a verifikat whose bank side is not this row: several money ledgers, or
  *     a bank net other than the row's amount.
  *   - a verifikat with fiktiv moms its replay would book on other accounts
- *     (import VAT, domestic or 12 % reverse charge without a basis pair: #997).
+ *     (import VAT, domestic or 12 % reverse charge without a basis pair: #997);
+ *   - lines typed on the row that are more than one account and moms at one
+ *     rate of it: a payout net of its fee, sales at two rates, a loan payment.
+ *     Their shares are that row's own, and a replay would book the next one's
+ *     moms or interest wrong, from one click after three.
  *
  * Learning never fails a link: every read or write error is logged and the
  * link stands. Existing links are not replayed (no backfill).
@@ -54,8 +61,10 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import {
   calculateConfidence,
+  detectVatTreatment,
   findTemplateByKey,
   insertOrUpdateTemplate,
+  isOneCostReverseCharge,
   isRoutineVoucherText,
   learnedMoms,
   learnsOtherMoms,
@@ -68,6 +77,7 @@ import {
   type VerifikatTemplateShape,
 } from '@/lib/bookkeeping/counterparty-templates'
 import { clearsAnInvoice } from '@/lib/bookkeeping/invoice-clearing'
+import { isReverseChargeBasisAccount } from '@/lib/bookkeeping/vat-entries'
 import { readVatRegistration, type VatRegistration } from '@/lib/bookkeeping/vat-registration'
 import { BANK_LEG_PLACEHOLDER, isCashLedger } from '@/lib/bookkeeping/bank-leg'
 import { ledgerLineAmountIn } from '@/lib/bookkeeping/ledger-line-amount'
@@ -102,6 +112,7 @@ export type LinkLearningSkip =
   | 'clearing_account'
   | 'bank_leg_mismatch'
   | 'no_pattern'
+  | 'not_one_account'
 
 export type LinkLearningResult =
   | { outcome: 'learned' | 'reapproved' | 'awaiting_repetition' | 'conflicts_template' | 'write_failed' | 'failed' }
@@ -109,6 +120,16 @@ export type LinkLearningResult =
 
 /** Verifikat a person or an import made: the ones a link may learn from. */
 const LEARNABLE_SOURCES = new Set(['manual', 'import'])
+
+/**
+ * Whether a verifikat's origin lets this row learn from it. One booked from a
+ * bank row speaks for that row only: it is the origin a reversal takes the
+ * lesson back by too (unlearnReversedBankBooking).
+ */
+function learnableOrigin(entry: EntryRow, transactionId: string): boolean {
+  if (entry.source_type === 'bank_transaction') return entry.source_id === transactionId
+  return LEARNABLE_SOURCES.has(entry.source_type ?? '')
+}
 
 /** A ledger money moves on: 19xx, or a company card's ledger. */
 function isMoneyAccount(account: string): boolean {
@@ -151,6 +172,7 @@ interface EntryRow {
   id: string
   status: string
   source_type: string | null
+  source_id: string | null
 }
 
 interface LineRow {
@@ -311,7 +333,7 @@ function upsertParams(
   source: CategorizationTemplateSource,
   vatRegistered: VatRegistration,
 ): TemplateUpsertParams {
-  const { debitAccount, creditAccount, vatTreatment, vatAccount, linePattern } = link.shape
+  const { accountSet, debitAccount, creditAccount, vatTreatment, vatAccount, linePattern } = link.shape
   return {
     counterpartyName: link.key,
     aliases: [link.rawName.toLowerCase()],
@@ -320,6 +342,7 @@ function upsertParams(
     vatTreatment,
     vatAccount,
     linePattern,
+    accountSet,
     category: null,
     occurrenceCount,
     confidence: calculateConfidence(occurrenceCount),
@@ -431,11 +454,11 @@ async function assessLinks(
       continue
     }
     const entry = entries.get(jeId)
-    if (!entry || entry.status !== 'posted' || !LEARNABLE_SOURCES.has(entry.source_type ?? '')) {
+    if (!entry || entry.status !== 'posted' || !learnableOrigin(entry, tx.id)) {
       out.set(link.transactionId, { ok: false, reason: 'entry_not_learnable' })
       continue
     }
-    const verdict = shapeOfLink(tx, lines.get(jeId) ?? [])
+    const verdict = shapeOfLink(tx, lines.get(jeId) ?? [], entry.source_type === 'bank_transaction')
     if (!verdict.ok) {
       out.set(link.transactionId, verdict)
       continue
@@ -452,6 +475,7 @@ async function assessLinks(
 function shapeOfLink(
   tx: LinkTxRow,
   lines: LineRow[],
+  typedOnRow: boolean,
 ): { ok: true; shape: VerifikatTemplateShape } | { ok: false; reason: LinkLearningSkip } {
   if (clearsAnInvoice(lines.map((line) => line.account_number))) return { ok: false, reason: 'clearing_account' }
 
@@ -475,7 +499,34 @@ function shapeOfLink(
       ...(line.dimensions && Object.keys(line.dimensions).length > 0 ? { dimensions: line.dimensions } : {}),
     })),
   )
-  return shape ? { ok: true, shape } : { ok: false, reason: 'no_pattern' }
+  if (!shape) return { ok: false, reason: 'no_pattern' }
+  if (typedOnRow && !booksOneAccount(shape, lines, money)) return { ok: false, reason: 'not_one_account' }
+  return { ok: true, shape }
+}
+
+/**
+ * Whether typed lines are what a categorize booking could have taught: one
+ * account (a reverse-charge purchase's basis pair beside it included), and
+ * moms that is the learned treatment of the payment itself. Moms of no one
+ * rate is learned as unknown, as there: the account is proposed, always for a
+ * review. An utgående moms account names its rate, so the shape alone would
+ * replay 25 % of the whole payment on a verifikat that booked less.
+ */
+function booksOneAccount(shape: VerifikatTemplateShape, lines: LineRow[], money: LineRow[]): boolean {
+  const gross = money.reduce((sum, line) => sum + (Number(line.debit_amount) || 0) - (Number(line.credit_amount) || 0), 0)
+  if (shape.linePattern) {
+    // A replay reports the whole payment as basis, whatever part was typed.
+    const basis = lines
+      .filter((line) => isReverseChargeBasisAccount(line.account_number))
+      .reduce((sum, line) => sum + (Number(line.debit_amount) || 0) - (Number(line.credit_amount) || 0), 0)
+    return isOneCostReverseCharge(shape.linePattern) && Math.abs(Math.abs(basis) - Math.abs(gross)) < 1
+  }
+  const booked = lines.map((line) => ({
+    account_number: line.account_number,
+    debit_amount: line.debit_amount ?? 0,
+    credit_amount: line.credit_amount ?? 0,
+  }))
+  return detectVatTreatment(booked, roundOre(Math.abs(gross))) === shape.vatTreatment
 }
 
 async function readEntries(supabase: SupabaseClient, companyId: string, ids: string[]): Promise<Map<string, EntryRow>> {
@@ -483,7 +534,7 @@ async function readEntries(supabase: SupabaseClient, companyId: string, ids: str
   for (const part of chunk(ids, ID_READ_CHUNK)) {
     const { data, error } = await supabase
       .from('journal_entries')
-      .select('id, status, source_type')
+      .select('id, status, source_type, source_id')
       .eq('company_id', companyId)
       .in('id', part)
     if (error) throw new Error(`journal entries read failed: ${error.message}`)
