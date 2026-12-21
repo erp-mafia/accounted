@@ -2,6 +2,7 @@
 
 import { useLocale, useTranslations } from 'next-intl'
 import { useMemo, useState, useRef } from 'react'
+import Link from 'next/link'
 import { Button } from '@/components/ui/button'
 import { SettingsListSkeleton } from '@/components/settings/SettingsLoadingSkeleton'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
@@ -16,6 +17,9 @@ import {
   DialogTrigger,
 } from '@/components/ui/dialog'
 import { SettingsGroup } from '@/components/settings/SettingsRows'
+import { SettingsTopBarPortal, useSettingsTopBarSlots } from '@/components/settings/SettingsTopBar'
+import { useCompany } from '@/contexts/CompanyContext'
+import { BYRA_TEMPLATES_HREF } from '@/lib/navigation/settings-sections'
 import {
   ArrowDownTrayIcon,
   ArrowUpTrayIcon,
@@ -40,14 +44,10 @@ import { useAccounts, useBookingTemplates } from '@/lib/reference-data/hooks'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { VTD_CLASS, VTH_CLASS } from '@/components/ui/dry-table'
 
-export function BookingTemplatesPanel() {
+/** The legal forms a template applies to, labelled for the editor and the rows. */
+function useEntityLabels(): Record<string, string> {
   const t = useTranslations('settings_booking_templates')
-  const tGroup = useTranslations('tx_template_picker')
-  const locale = useLocale() as ErrorLocale
-  const { toast } = useToast()
-  const { canWrite } = useCanWrite()
-
-  const ENTITY_LABELS: Record<string, string> = {
+  return {
     all: t('entity_all'),
     enskild_firma: t('entity_enskild_firma'),
     aktiebolag: t('entity_aktiebolag'),
@@ -55,31 +55,13 @@ export function BookingTemplatesPanel() {
     ekonomisk_forening: t('entity_ekonomisk_forening'),
     bostadsrattsforening: t('entity_bostadsrattsforening'),
   }
+}
 
-  // The panel renders the same session-cached list the pickers use
-  // (lib/reference-data); every write below invalidates it so registry and
-  // pickers can never disagree.
-  const { templates, isLoading, error: templatesError, refresh: retryTemplates } = useBookingTemplates()
+/** Soft-deletes a company or team template, then refreshes the session-cached list every picker reads. */
+function useDeleteTemplate(): { deletingId: string | null; handleDelete: (id: string) => Promise<void> } {
+  const t = useTranslations('settings_booking_templates')
+  const { toast } = useToast()
   const [deletingId, setDeletingId] = useState<string | null>(null)
-  const [hidingId, setHidingId] = useState<string | null>(null)
-  const [showHidden, setShowHidden] = useState(false)
-  const [expandedId, setExpandedId] = useState<string | null>(null)
-  const [showCreate, setShowCreate] = useState(false)
-  const [isExporting, setIsExporting] = useState(false)
-  // Shared dialog for editing a company/team template or customizing (duplicating)
-  // a read-only system template. Mode is derived from is_system.
-  const [activeTemplate, setActiveTemplate] = useState<BookingTemplateLibrary | null>(null)
-  const importRef = useRef<HTMLInputElement>(null)
-
-  // A read that failed with nothing cached says so in place of the rows
-  // (LoadError below), never "no templates", which is only true after a real
-  // answer. A failed revalidation keeps the cached list on screen.
-  const loadFailed = !!templatesError && templates.length === 0
-
-  const refreshTemplates = () => {
-    void invalidateReferenceData('ref:booking-templates')
-  }
-
   async function handleDelete(id: string) {
     setDeletingId(id)
     try {
@@ -98,6 +80,59 @@ export function BookingTemplatesPanel() {
     } finally {
       setDeletingId(null)
     }
+  }
+  return { deletingId, handleDelete }
+}
+
+/**
+ * Where the open company's team templates come from, for its Bokföringsmallar:
+ * the viewer's byrå (its client: read here, edited in the byrå's settings),
+ * another party's team (read here), or the viewer's own team (edited here).
+ */
+function useTeamTemplateOrigin(): { readOnly: boolean; byraName: string | null; editAtByra: boolean } {
+  const { company, team, byraTeam } = useCompany()
+  const { canWrite } = useCanWrite()
+  const teamId = company?.team_id ?? null
+  const fromOwnByra = !!teamId && byraTeam?.id === teamId
+  const othersTeam = !!teamId && !fromOwnByra && team?.id !== teamId
+  return {
+    readOnly: fromOwnByra || othersTeam,
+    byraName: fromOwnByra ? byraTeam?.name?.trim() || null : null,
+    editAtByra: fromOwnByra && canWrite,
+  }
+}
+
+export function BookingTemplatesPanel() {
+  const t = useTranslations('settings_booking_templates')
+  const tGroup = useTranslations('tx_template_picker')
+  const locale = useLocale() as ErrorLocale
+  const { toast } = useToast()
+  const { canWrite } = useCanWrite()
+  const ENTITY_LABELS = useEntityLabels()
+  const teamOrigin = useTeamTemplateOrigin()
+
+  // The panel renders the same session-cached list the pickers use
+  // (lib/reference-data); every write below invalidates it so registry and
+  // pickers can never disagree.
+  const { templates, isLoading, error: templatesError, refresh: retryTemplates } = useBookingTemplates()
+  const { deletingId, handleDelete } = useDeleteTemplate()
+  const [hidingId, setHidingId] = useState<string | null>(null)
+  const [showHidden, setShowHidden] = useState(false)
+  const [expandedId, setExpandedId] = useState<string | null>(null)
+  const [showCreate, setShowCreate] = useState(false)
+  const [isExporting, setIsExporting] = useState(false)
+  // Shared dialog for editing a company/team template or customizing (duplicating)
+  // a read-only system template. Mode is derived from is_system.
+  const [activeTemplate, setActiveTemplate] = useState<BookingTemplateLibrary | null>(null)
+  const importRef = useRef<HTMLInputElement>(null)
+
+  // A read that failed with nothing cached says so in place of the rows
+  // (LoadError below), never "no templates", which is only true after a real
+  // answer. A failed revalidation keeps the cached list on screen.
+  const loadFailed = !!templatesError && templates.length === 0
+
+  const refreshTemplates = () => {
+    void invalidateReferenceData('ref:booking-templates')
   }
 
   // Hide/unhide a system template for the current company only. Opt-in per
@@ -339,17 +374,36 @@ export function BookingTemplatesPanel() {
           </SettingsGroup>
         )}
 
-        {/* Team templates */}
+        {/* Team templates. A byrå's (or anyone else's) team templates are
+            read here and edited where the team is: for the byrå, its
+            settings (Mallar för klienterna). The viewer's own team's are
+            edited here, as before. */}
         {teamTemplates.length > 0 && (
           <TemplateSection
-            title={t('section_team')}
+            title={
+              teamOrigin.byraName
+                ? t('section_from_byra', { name: teamOrigin.byraName })
+                : teamOrigin.readOnly
+                  ? t('section_from_byra_unnamed')
+                  : t('section_team')
+            }
+            aside={
+              teamOrigin.editAtByra ? (
+                <Link
+                  href={BYRA_TEMPLATES_HREF}
+                  className="text-xs text-muted-foreground underline decoration-foreground/25 underline-offset-[3px] hover:text-foreground"
+                >
+                  {t('edit_at_byra')}
+                </Link>
+              ) : undefined
+            }
             templates={teamTemplates}
             expandedId={expandedId}
             onToggle={setExpandedId}
             deletingId={deletingId}
             onDelete={handleDelete}
-            canDelete={canWrite}
-            canEdit={canWrite}
+            canDelete={canWrite && !teamOrigin.readOnly}
+            canEdit={canWrite && !teamOrigin.readOnly}
             onEdit={setActiveTemplate}
             entityLabels={ENTITY_LABELS}
           />
@@ -403,8 +457,107 @@ export function BookingTemplatesPanel() {
   )
 }
 
+/**
+ * The byrå's settings, Mallar för klienterna: the byrå's team templates,
+ * which every client of the byrå books with, edited with the same rows and
+ * editor as a company's own and the same routes (their scope checks read the
+ * open company's team, and RLS asks for a team member who may write in it).
+ * The caller renders it while the open company is one of the byrå's clients.
+ */
+export function ByraTemplatesPanel({ teamId }: { teamId: string }) {
+  const t = useTranslations('settings_booking_templates')
+  const { canWrite } = useCanWrite()
+  const ENTITY_LABELS = useEntityLabels()
+  const topBar = useSettingsTopBarSlots() !== null
+  const { templates, isLoading, error: templatesError, refresh: retryTemplates } = useBookingTemplates()
+  const { deletingId, handleDelete } = useDeleteTemplate()
+  const [expandedId, setExpandedId] = useState<string | null>(null)
+  const [showCreate, setShowCreate] = useState(false)
+  const [activeTemplate, setActiveTemplate] = useState<BookingTemplateLibrary | null>(null)
+
+  const teamTemplates = templates.filter((tt) => tt.team_id === teamId && !tt.is_system)
+  const loadFailed = !!templatesError && templates.length === 0
+  const refreshTemplates = () => {
+    void invalidateReferenceData('ref:booking-templates')
+  }
+
+  const createButton = canWrite ? (
+    <Button size={topBar ? 'toolbar' : 'default'} onClick={() => setShowCreate(true)}>
+      <PlusIcon className="h-3.5 w-3.5" />
+      {t('new_template')}
+    </Button>
+  ) : null
+
+  return (
+    <>
+      {createButton &&
+        (topBar ? <SettingsTopBarPortal slot="action">{createButton}</SettingsTopBarPortal> : <div className="px-1 pt-3">{createButton}</div>)}
+
+      {isLoading ? (
+        <SettingsListSkeleton rows={4} />
+      ) : loadFailed ? (
+        <LoadError title={t('toast_fetch_failed')} onRetry={() => void retryTemplates()} />
+      ) : teamTemplates.length === 0 ? (
+        <EmptyState title={t('byra_empty')} />
+      ) : (
+        <TemplateSection
+          title={t('section_byra')}
+          templates={teamTemplates}
+          expandedId={expandedId}
+          onToggle={setExpandedId}
+          deletingId={deletingId}
+          onDelete={handleDelete}
+          canDelete={canWrite}
+          canEdit={canWrite}
+          onEdit={setActiveTemplate}
+          entityLabels={ENTITY_LABELS}
+        />
+      )}
+
+      <Dialog open={showCreate} onOpenChange={setShowCreate}>
+        <DialogContent size="form">
+          <DialogHeader>
+            <DialogTitle>{t('create_dialog_title')}</DialogTitle>
+          </DialogHeader>
+          <TemplateForm
+            mode="create"
+            teamId={teamId}
+            entityLabels={ENTITY_LABELS}
+            duplicateNamePool={teamTemplates.map((tt) => tt.name)}
+            onSaved={() => {
+              setShowCreate(false)
+              refreshTemplates()
+            }}
+          />
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={!!activeTemplate} onOpenChange={(open) => { if (!open) setActiveTemplate(null) }}>
+        <DialogContent size="form">
+          <DialogHeader>
+            <DialogTitle>{t('edit_dialog_title')}</DialogTitle>
+          </DialogHeader>
+          {activeTemplate && (
+            <TemplateForm
+              key={activeTemplate.id}
+              mode="edit"
+              initialTemplate={activeTemplate}
+              entityLabels={ENTITY_LABELS}
+              onSaved={() => {
+                setActiveTemplate(null)
+                refreshTemplates()
+              }}
+            />
+          )}
+        </DialogContent>
+      </Dialog>
+    </>
+  )
+}
+
 function TemplateSection({
   title,
+  aside,
   templates,
   expandedId,
   onToggle,
@@ -421,6 +574,8 @@ function TemplateSection({
   entityLabels,
 }: {
   title: string
+  /** A quiet link at the end of the section's eyebrow line. */
+  aside?: React.ReactNode
   templates: BookingTemplateLibrary[]
   expandedId: string | null
   onToggle: (id: string | null) => void
@@ -448,10 +603,13 @@ function TemplateSection({
   return (
     <SettingsGroup>
       {/* Origin eyebrow with count; mirrors SettingsGroup's label line. */}
-      <p className="flex items-center gap-2 px-1 text-xs font-medium text-muted-foreground">
-        <span>{title}</span>
-        <span className="tabular-nums">{templates.length}</span>
-      </p>
+      <div className="flex items-center gap-2 px-1">
+        <p className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
+          <span>{title}</span>
+          <span className="tabular-nums">{templates.length}</span>
+        </p>
+        {aside ? <span className="ml-auto">{aside}</span> : null}
+      </div>
       <div>
         {templates.map((tt) => {
           const isExpanded = expandedId === tt.id

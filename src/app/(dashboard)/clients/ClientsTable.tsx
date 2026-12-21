@@ -120,7 +120,7 @@ type NudgeTarget = { kind: 'one'; row: ClientOverviewRow } | { kind: 'all'; coun
  * own Att göra row (lib/supplier-invoices/attest-queues.ts).
  *
  * Who pays for each client's full access is chosen on Betalning
- * (clients/billing), not in this list.
+ * (the byrå's settings, /settings/byra-billing), not in this list.
  *
  * A Kundkännedom column says when the byrå last assessed each client under
  * the anti-money-laundering act, with a chip where the client has answered on

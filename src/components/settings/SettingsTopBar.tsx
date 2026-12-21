@@ -15,8 +15,8 @@ import {
   type SettingsGroupKey,
 } from '@/lib/navigation/settings-sections'
 import { useCameFrom } from '@/components/dashboard/use-came-from'
-import { useKallorHref } from '@/contexts/CompanyContext'
-import { useByraSettingsScope } from './useSettingsNavItems'
+import { useCompany, useKallorHref } from '@/contexts/CompanyContext'
+import { byraGroupLabel, useByraSettingsScope } from './useSettingsNavItems'
 
 /**
  * The top bar of every settings page (V7 shell, design convention 2): it
@@ -69,7 +69,7 @@ const GROUP_MESSAGE_KEY: Record<SettingsGroupKey, string> = {
 const SECTION_GROUP = new Map(
   [
     ...visibleSettingsSections({ hasCompany: true, byraScope: false, byraRole: 'owner', hasMcpExtension: true }),
-    ...visibleSettingsSections({ hasCompany: true, byraScope: true, byraRole: 'owner', hasMcpExtension: true }),
+    ...visibleSettingsSections({ hasCompany: true, byraScope: true, byraRole: 'owner', byraBillingOpen: true, hasMcpExtension: true }),
   ].map((section) => [section.id, section.group]),
 )
 
@@ -80,6 +80,7 @@ export function SettingsTopBarProvider({ children }: { children: React.ReactNode
   const cameFrom = useCameFrom()
   // Källor, the hub of every connection page, is the Att göra page where the decision inbox is on.
   const kallorHref = useKallorHref()
+  const { byraTeam } = useCompany()
   const t = useTranslations('settings_nav')
   const tNav = useTranslations('nav')
   const [help, setHelp] = useState<HTMLElement | null>(null)
@@ -100,8 +101,11 @@ export function SettingsTopBarProvider({ children }: { children: React.ReactNode
       : t('aria_label')
   const hub = id && !inAgents ? SETTINGS_SECTION_PARENT[id] : undefined
   const sectionGroup = id && !inAgents && !hub ? SECTION_GROUP.get(id) : undefined
+  // The group as the rail names it: the byrå's own group carries its name.
+  const groupLabel = (key: SettingsGroupKey) =>
+    key === 'byra' ? byraGroupLabel(byraTeam?.name, t('group_byra')) : t(GROUP_MESSAGE_KEY[key] as never)
   // A section named as its group (Kopplingar in Kopplingar) is not said twice.
-  const group = sectionGroup && t(GROUP_MESSAGE_KEY[sectionGroup] as never) !== title ? sectionGroup : undefined
+  const group = sectionGroup && groupLabel(sectionGroup) !== title ? sectionGroup : undefined
 
   return (
     <SettingsTopBarContext.Provider value={slots}>
@@ -117,8 +121,9 @@ export function SettingsTopBarProvider({ children }: { children: React.ReactNode
               />
             ) : group ? (
               <span className="hidden shrink-0 items-center gap-1 sm:flex">
-                <span data-ph-unmask="" className="whitespace-nowrap text-[13px] text-muted-foreground">
-                  {t(GROUP_MESSAGE_KEY[group] as never)}
+                {/* The byrå's group is named by the byrå: user data stays masked in session replays. */}
+                <span data-ph-unmask={group === 'byra' ? undefined : ''} className="whitespace-nowrap text-[13px] text-muted-foreground">
+                  {groupLabel(group)}
                 </span>
                 <ChevronRightIcon className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
               </span>

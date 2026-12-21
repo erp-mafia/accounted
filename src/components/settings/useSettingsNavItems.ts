@@ -30,6 +30,11 @@ export function useByraSettingsScope(): boolean {
   return searchParams.get('ctx') === 'byra' && !!byraTeam
 }
 
+/** The label of the byrå's group in the settings: the byrå's name, else the fallback (Byrån). */
+export function byraGroupLabel(name: string | null | undefined, fallback: string): string {
+  return name?.trim() || fallback
+}
+
 export type { SettingsGroupKey } from '@/lib/navigation/settings-sections'
 export { SETTINGS_SECTION_PARENT } from '@/lib/navigation/settings-sections'
 
@@ -79,6 +84,7 @@ export function useSettingsNavItems(): {
     hasCompany,
     byraScope,
     byraRole: byraTeam?.role ?? null,
+    byraBillingOpen: byraTeam?.billingOpen === true,
     hasMcpExtension: ENABLED_EXTENSION_IDS.has('mcp-server'),
     role,
   }).map((section) => ({
@@ -134,7 +140,8 @@ export function useSettingsNavItems(): {
     accounting: t('group_accounting'),
     sales: t('group_sales'),
     tools: t('group_tools'),
-    byra: t('group_byra'),
+    // The byrå's own group carries its name (Byrån when it has none).
+    byra: byraGroupLabel(byraTeam?.name, t('group_byra')),
   }
 
   const grouped = (list: SettingsNavItem[]): SettingsNavGroup[] =>

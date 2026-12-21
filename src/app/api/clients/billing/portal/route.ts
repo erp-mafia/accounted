@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server'
+import { byraBillingHref } from '@/lib/byra-billing/page-open'
 import { requireByraManager } from '@/lib/byra-billing/route-gate'
 import { resolveRequestAppOrigin } from '@/lib/domains/trusted-app-origin'
 import { errorResponse, errorResponseFromCode } from '@/lib/errors/get-structured-error'
@@ -35,7 +36,7 @@ export async function POST(request: Request) {
 
     // Same host the user started on (billing/portal): a registered white-label
     // host stays on its brand. The path is fixed.
-    const returnUrl = `${await resolveRequestAppOrigin(request)}/clients/billing`
+    const returnUrl = `${await resolveRequestAppOrigin(request)}${byraBillingHref()}`
     const portal = await createPortalSession({
       customer: row.stripe_customer_id,
       return_url: returnUrl,

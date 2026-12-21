@@ -120,6 +120,8 @@ exports[`every dashboard route belongs to an area > places each route as the cov
   "/settings/billing": "settings",
   "/settings/bookkeeping": "settings",
   "/settings/brand": "settings",
+  "/settings/byra-billing": "settings",
+  "/settings/byra-templates": "settings",
   "/settings/collections": "settings",
   "/settings/company": "settings",
   "/settings/connections": "settings",

@@ -10,6 +10,7 @@ import { SettingsGroup, SettingsInput, SettingsRow } from '@/components/settings
 import { SettingsLoadingSkeleton } from '@/components/settings/SettingsLoadingSkeleton'
 import { getErrorMessage as getUserErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { LOGO_UPLOAD_MAX_BYTES } from '@/lib/invoices/branding-constants'
+import SignupAccessManager from '@/components/settings/byra/SignupAccessManager'
 
 const ALLOWED_TYPES = ['image/png', 'image/jpeg', 'image/webp']
 
@@ -22,13 +23,16 @@ interface ByraBrand {
 }
 
 /**
- * Byrå settings: Varumärke (WL-17). Byråer edit the logo and the app name
- * themselves; domain and colors render read-only (ops-managed, the
- * white-glove decision). Upload interaction mirrors the company invoice
+ * Byrå settings: Varumärke och inloggning (WL-17). Byråer edit the logo and
+ * the app name themselves; domain and colors render read-only (ops-managed,
+ * the white-glove decision). Upload interaction mirrors the company invoice
  * logo (components/settings/LogoUpload.tsx) against the byrå brand route.
  * The logo saves on upload; the app name has an inline save that appears
  * when the field is dirty (SettingsFormWrapper is wired to /api/settings,
- * so this single team-scoped field saves itself).
+ * so this single team-scoped field saves itself). Under the brand,
+ * Registrering: who may create an account on the byrå's domain
+ * (SignupAccessManager), shown once the byrå has a domain. Each group keeps
+ * its own route's gate: any byrå member may look, owners and admins change.
  */
 export function BrandSettingsContent() {
   const t = useTranslations('settings_brand')
@@ -186,7 +190,8 @@ export function BrandSettingsContent() {
   }
 
   return (
-    <SettingsGroup>
+    <>
+    <SettingsGroup label={t('group_brand')}>
       <SettingsRow label={t('logo_label')} help={t('logo_help')}>
         {brand.logoUrl ? (
           <>
@@ -286,5 +291,9 @@ export function BrandSettingsContent() {
         }}
       />
     </SettingsGroup>
+    <SettingsGroup label={t('group_signup')}>
+      <SignupAccessManager />
+    </SettingsGroup>
+    </>
   )
 }

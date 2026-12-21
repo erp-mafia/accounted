@@ -79,6 +79,8 @@ const SECTION_ICON: Readonly<Record<string, Icon>> = {
   security: ShieldCheckIcon,
   team: UsersIcon,
   brand: TagIcon,
+  'byra-templates': Square2StackIcon,
+  'byra-billing': CreditCardIcon,
   help: QuestionMarkCircleIcon,
 }
 

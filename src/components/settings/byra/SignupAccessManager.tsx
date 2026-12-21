@@ -11,6 +11,7 @@ import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
 import { TD_CLASS, TH_CLASS } from '@/components/ui/dry-table'
 import { useToast } from '@/components/ui/use-toast'
+import { SettingsRow, SettingsRowNote } from '@/components/settings/SettingsRows'
 import { formatDate } from '@/lib/utils'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 
@@ -30,9 +31,12 @@ interface AccessData {
 /**
  * Invite-only signup management (2026-08-27): the mode switch and the email
  * allowlist for the byrå's brand domain. Company invites bypass the list, so
- * this list only governs who can create an account cold on the domain.
+ * this list only governs who can create an account cold on the domain. A
+ * group of the byrå's Varumärke och inloggning settings page. Any byrå team
+ * member may look; owners and admins may change the mode and the list, as
+ * the route answers (`role`) and as the API and RLS enforce.
  */
-export default function SignupAccessManager({ canEdit }: { canEdit: boolean }) {
+export default function SignupAccessManager() {
   const t = useTranslations('clients')
   const locale = useLocale() as ErrorLocale
   const { toast } = useToast()
@@ -199,31 +203,20 @@ export default function SignupAccessManager({ canEdit }: { canEdit: boolean }) {
   }
 
   const inviteOnly = data.brand.signupMode === 'invite_only'
+  const canEdit = data.role === 'owner' || data.role === 'admin'
 
   return (
     <div className="space-y-8">
-      {/* A flat row over a hairline, as every settings toggle: no box inside the panel. */}
-      <div className="space-y-1 border-b-hairline pb-4">
-        <div className="flex items-center justify-between gap-4">
-          <div className="min-w-0">
-            <p className="text-sm font-medium">
-              {t('access_mode_label', { domain: data.brand.domain })}
-            </p>
-            <p className="text-[13px] text-muted-foreground leading-relaxed mt-1">
-              {t('access_mode_hint')}
-            </p>
-          </div>
-          <Switch
-            checked={inviteOnly}
-            disabled={!canEdit || savingMode}
-            onCheckedChange={(checked) => void toggleMode(checked)}
-            aria-label={t('access_mode_label', { domain: data.brand.domain })}
-          />
-        </div>
-        {!canEdit && (
-          <p className="text-xs text-muted-foreground">{t('access_readonly_hint')}</p>
-        )}
-      </div>
+      {/* A settings row like every toggle: the hint behind its "?". */}
+      <SettingsRow label={t('access_mode_label', { domain: data.brand.domain })} help={t('access_mode_hint')}>
+        {!canEdit && <SettingsRowNote fill>{t('access_readonly_hint')}</SettingsRowNote>}
+        <Switch
+          checked={inviteOnly}
+          disabled={!canEdit || savingMode}
+          onCheckedChange={(checked) => void toggleMode(checked)}
+          aria-label={t('access_mode_label', { domain: data.brand.domain })}
+        />
+      </SettingsRow>
 
       <section className="space-y-4">
         <h2 className="text-xs font-medium text-muted-foreground">

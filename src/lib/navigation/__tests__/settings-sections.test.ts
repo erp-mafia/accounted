@@ -1,6 +1,9 @@
 import { describe, it, expect } from 'vitest'
 import {
   BYRA_SETTINGS_GROUP_ORDER,
+  BYRA_SETTINGS_HREF,
+  BYRA_SIGNUP_ACCESS_HREF,
+  BYRA_TEMPLATES_HREF,
   SETTINGS_GROUP_ORDER,
   SETTINGS_SECTION_PARENT,
   SETTINGS_SECTIONS_IN_AGENTS,
@@ -45,10 +48,41 @@ describe('visibleSettingsSections', () => {
     }
   })
 
-  it('in byrå scope: personal sections only, the brand section for owners and admins', () => {
+  it('in byrå scope: the byrå\'s own sections and the person\'s, brand and billing for owners and admins', () => {
     const member = { hasCompany: true, byraScope: true, byraRole: 'member' as const, hasMcpExtension: true }
-    expect(ids(member)).toEqual(['account', 'security', 'team', 'api'])
-    expect(ids({ ...member, byraRole: 'owner' })).toEqual(['account', 'security', 'team', 'brand', 'api'])
+    expect(ids(member)).toEqual(['account', 'security', 'team', 'byra-templates', 'api'])
+    expect(ids({ ...member, byraRole: 'owner' })).toEqual(['account', 'security', 'team', 'brand', 'byra-templates', 'api'])
+    // Betalning shows while the page has something to show, as the layout read it, for owners and admins only.
+    expect(ids({ ...member, byraRole: 'admin', byraBillingOpen: true })).toEqual([
+      'account',
+      'security',
+      'team',
+      'brand',
+      'byra-templates',
+      'byra-billing',
+      'api',
+    ])
+    expect(ids({ ...member, byraBillingOpen: true })).not.toContain('byra-billing')
+  })
+
+  it('lists no byrå section inside a company, whatever the byrå role', () => {
+    const scope = { hasCompany: true, byraScope: false, byraRole: 'owner' as const, byraBillingOpen: true, hasMcpExtension: true }
+    for (const id of ['team', 'brand', 'byra-templates', 'byra-billing']) expect(ids(scope)).not.toContain(id)
+  })
+
+  it('files the byrå\'s sections in its group, each at its own page', () => {
+    const owner = { hasCompany: true, byraScope: true, byraRole: 'owner' as const, byraBillingOpen: true, hasMcpExtension: true }
+    const byra = visibleSettingsSections(owner).filter((s) => s.group === 'byra')
+    expect(byra.map((s) => [s.id, s.href])).toEqual([
+      ['team', '/settings/team'],
+      ['brand', '/settings/brand'],
+      ['byra-templates', '/settings/byra-templates'],
+      ['byra-billing', '/settings/byra-billing'],
+    ])
+    expect(settingsMessageKey('byra-templates')).toBe('byra_templates')
+    expect(BYRA_SETTINGS_HREF).toBe('/settings/team?ctx=byra')
+    expect(BYRA_SIGNUP_ACCESS_HREF).toBe('/settings/brand?ctx=byra')
+    expect(BYRA_TEMPLATES_HREF).toBe('/settings/byra-templates?ctx=byra')
   })
 
   it('files API och MCP under Du: a connection is the person\'s, not the open company\'s', () => {

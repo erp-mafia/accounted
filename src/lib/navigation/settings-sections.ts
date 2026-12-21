@@ -11,6 +11,23 @@ export type SettingsGroupKey = 'company' | 'accounting' | 'sales' | 'tools' | 'a
 export const WAYS_IN_HREF = '/settings/ways-in'
 
 /**
+ * The byrå's own settings (byrå scope, ?ctx=byra), opened at its first
+ * section: from the cockpit's menus, and from inside a client, where the
+ * rail ends with a row that leads here (useSettingsNavItems).
+ */
+export const BYRA_SETTINGS_HREF = '/settings/team?ctx=byra'
+
+/**
+ * Registrering, who may create an account on the byrå's domain, is a group of
+ * the byrå's Varumärke och inloggning page. /clients/access, where it lived,
+ * sends the browser here.
+ */
+export const BYRA_SIGNUP_ACCESS_HREF = '/settings/brand?ctx=byra'
+
+/** The byrå's templates for its clients, edited in the byrå's settings (a client's Bokföringsmallar shows them read-only). */
+export const BYRA_TEMPLATES_HREF = '/settings/byra-templates?ctx=byra'
+
+/**
  * Group order of the Inställningar sidebar inside a company: the round a new
  * company walks once (the company, its books and tax, what it sells and buys,
  * where its data comes from), then the person (Du). The groups say something
@@ -71,6 +88,11 @@ export interface SettingsSectionScope {
   /** Settings opened from the byrå cockpit (?ctx=byra), honored only for byrå team members. */
   byraScope: boolean
   byraRole: 'owner' | 'admin' | 'member' | null
+  /**
+   * Whether the byrå's Betalning page has something to show for this person
+   * (lib/byra-billing/page-open.ts), as the layout read it. Absent reads as no.
+   */
+  byraBillingOpen?: boolean
   hasMcpExtension: boolean
   /**
    * The person's role in the company, when the caller knows it: the
@@ -100,6 +122,7 @@ export function settingsMessageKey(id: string): string {
  */
 export function visibleSettingsSections(scope: SettingsSectionScope): SettingsSection[] {
   const { hasCompany, byraScope, byraRole, hasMcpExtension } = scope
+  const byraManager = byraRole === 'owner' || byraRole === 'admin'
   // `personal`: the section edits something that belongs to the person, not
   // to the active company, so it also shows in byrå scope. Every section in
   // the Du group is personal; a section filed in another group opts in.
@@ -118,12 +141,22 @@ export function visibleSettingsSections(scope: SettingsSectionScope): SettingsSe
   const defs = [
     section('account', '/settings/account', 'account', true),
     section('security', '/settings/security', 'account', true),
-    // Byrå scope: members & roles is the one byrå-level section; billing is
+    // The byrå's own settings (byrå scope only): its people, its brand and
+    // who may sign up on its domain, the templates its clients book with,
+    // and what it pays for its clients. Abonnemang below stays
     // company-scoped (team-billed byråer have no per-company subscription).
     section('team', '/settings/team', 'byra', byraScope),
-    // Varumärke (WL-17): byrå owner/admin edits the brand logo; members see
-    // nothing (the section would be read-only noise for them).
-    section('brand', '/settings/brand', 'byra', byraScope && (byraRole === 'owner' || byraRole === 'admin')),
+    // Varumärke och inloggning (WL-17): byrå owner/admin edits the brand logo
+    // and who may sign up on the domain; members see nothing (the section
+    // would be read-only noise for them).
+    section('brand', '/settings/brand', 'byra', byraScope && byraManager),
+    // Mallar för klienterna: the byrå's team templates, which every client
+    // books with. Edited here by anyone of the byrå who may write in the
+    // open client (the template routes and RLS decide).
+    section('byra-templates', '/settings/byra-templates', 'byra', byraScope),
+    // Betalning: what the byrå pays for its clients, for owners and admins
+    // while the page has something to show.
+    section('byra-billing', '/settings/byra-billing', 'byra', byraScope && byraManager && scope.byraBillingOpen === true),
     // Företaget: who the company is, what it has switched on, who works in
     // it and what it pays.
     section('company', '/settings/company', 'company', hasCompany),
