@@ -27,19 +27,7 @@ export function isDeadlineOverdue(deadline: Deadline): boolean {
   return isPastDue(deadline.due_date, todayIsoStockholm())
 }
 
-// Swedish deadline type labels
-export const DEADLINE_TYPE_LABELS: Record<string, string> = {
-  delivery: 'Leverans',
-  approval: 'Godkännande',
-  invoicing: 'Fakturering',
-  report: 'Rapport',
-  revision: 'Revision',
-  other: 'Övrigt'
-}
-
-// Swedish priority labels
-export const PRIORITY_LABELS: Record<string, string> = {
-  critical: 'Kritisk',
-  important: 'Viktig',
-  normal: 'Normal'
-}
+// The deadline types and priorities a deadline can be given, in the order the
+// form offers them; their names are in the deadlines messages (type_*, priority_*).
+export const DEADLINE_TYPES = ['delivery', 'approval', 'invoicing', 'report', 'revision', 'other'] as const
+export const DEADLINE_PRIORITIES = ['critical', 'important', 'normal'] as const
