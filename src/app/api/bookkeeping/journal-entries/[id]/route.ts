@@ -57,8 +57,21 @@ export const GET = withRouteContext<{ params: Promise<{ id: string }> }>(
 
 export const DELETE = withRouteContext<{ params: Promise<{ id: string }> }>(
   'bookkeeping.journal_entry.delete',
-  async (_request, { supabase, companyId, user, log, requestId }, { params }) => {
+  async (request, { supabase, companyId, user, log, requestId }, { params }) => {
     const { id } = await params
+
+  // The status the person confirmed the delete for (the verifikat page sends
+  // the one it shows). Given, the delete runs only while the verifikat still
+  // has it, checked under a row lock in the same transaction
+  // (delete_voucher_if_status): a draft posted meanwhile is not deleted on a
+  // confirmation that called it a draft. Absent, the delete is as before.
+  const expectedStatus = new URL(request.url).searchParams.get('expected_status')
+  if (expectedStatus !== null && expectedStatus !== 'draft' && expectedStatus !== 'posted') {
+    return errorResponseFromCode('VALIDATION_ERROR', log, {
+      requestId,
+      details: { field: 'expected_status', allowed: ['draft', 'posted'] },
+    })
+  }
 
   // Registers that hang on a verifikat live outside the GL, and their FKs are
   // ON DELETE SET NULL: without a revert they keep asserting a verifikat that
@@ -138,10 +151,16 @@ export const DELETE = withRouteContext<{ params: Promise<{ id: string }> }>(
     .eq('journal_entry_id', id)
   if (linkedDocsError) return errorResponse(dbError(linkedDocsError, 'Linked documents'), log, { requestId })
 
-  const { data, error } = await supabase.rpc('delete_last_voucher', {
-    p_company_id: companyId,
-    p_entry_id: id,
-  })
+  const { data, error } = expectedStatus
+    ? await supabase.rpc('delete_voucher_if_status', {
+        p_company_id: companyId,
+        p_entry_id: id,
+        p_expected_status: expectedStatus,
+      })
+    : await supabase.rpc('delete_last_voucher', {
+        p_company_id: companyId,
+        p_entry_id: id,
+      })
 
   if (error) {
     // The same refusals raised by the triggers themselves (the state changed
@@ -151,6 +170,13 @@ export const DELETE = withRouteContext<{ params: Promise<{ id: string }> }>(
       return errorResponseFromCode(SIE_DELETE_BLOCK_CODE[raisedBlock], log, {
         requestId,
         details: { entry_id: id },
+      })
+    }
+    // No longer in the status the delete was confirmed for: nothing deleted.
+    if (error.code === 'PT409' && conflictCode(error.message) === 'JOURNAL_ENTRY_STATUS_CHANGED') {
+      return errorResponseFromCode('JOURNAL_ENTRY_STATUS_CHANGED', log, {
+        requestId,
+        details: { entry_id: id, expected_status: expectedStatus, status: error.details ?? null },
       })
     }
     // The verifikat a K3 transition was booked with: the RPC refuses it by

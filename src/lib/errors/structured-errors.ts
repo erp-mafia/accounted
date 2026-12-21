@@ -15488,6 +15488,15 @@ const DB_CONFLICTS = {
     message_sv: 'En valutaomvärdering finns redan för denna period.',
     message_en: 'Currency revaluation already exists for this period.',
   },
+  // 20261221163917 (delete_voucher_if_status): the verifikat is no longer in
+  // the status the person confirmed the delete for, typically a draft posted
+  // in another tab or by a colleague while "Radera utkast" was open. Nothing
+  // was deleted; the page reads the verifikat again.
+  JOURNAL_ENTRY_STATUS_CHANGED: {
+    httpStatus: 409,
+    message_sv: 'Verifikatet har ändrats sedan du öppnade det, till exempel bokförts, och raderades inte. Sidan visar nu hur det ser ut.',
+    message_en: 'The voucher changed after you opened it (it may have been posted), so it was not deleted. The page now shows it as it is.',
+  },
   // 20261221150000 (refuse_second_year_closing): a fiscal year's årsbokslut
   // is posted once. The year-end close answers the second of two closes at
   // once with its own sentence; any other door that commits a closing draft
