@@ -7,9 +7,10 @@
  * Over a real PostgREST and Postgres. Nothing in the books is faked.
  */
 import { randomUUID } from 'node:crypto'
-import { beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { tools } from '@/extensions/general/mcp-server/server'
 import { createJournalEntry } from '@/lib/bookkeeping/engine'
+import { eventBus } from '@/lib/events'
 import { whenInitialized } from '@/lib/initialized'
 import { commitPendingOperation } from '@/lib/pending-operations/commit'
 import type { PendingOperation } from '@/types'
@@ -56,23 +57,55 @@ async function entries(c: Company, description: string) {
   return rows
 }
 
+/** The verifikat the engine announces (journal_entry.committed) while `run` runs. */
+async function announcedDuring<T>(run: () => Promise<T>): Promise<{ result: PromiseSettledResult<T>; announced: string[] }> {
+  const emit = vi.spyOn(eventBus, 'emit')
+  try {
+    const [result] = await Promise.allSettled([run()])
+    const announced = emit.mock.calls.flatMap(([event]) =>
+      event.type === 'journal_entry.committed' ? [(event.payload as { entry: { id: string } }).entry.id] : [],
+    )
+    return { result: result!, announced }
+  } finally {
+    emit.mockRestore()
+  }
+}
+
+const input = (c: Company, description: string) => ({
+  fiscal_period_id: c.fiscalPeriodId,
+  entry_date: '2026-03-14',
+  description,
+  source_type: 'manual' as const,
+  lines,
+})
+
 describe('a commit whose answer was lost', () => {
-  it('answers the verifikat the database posted', async () => {
+  it('answers and announces once the verifikat the database posted', async () => {
     const c = await company()
     const description = `Licens ${randomUUID()}`
 
-    const entry = await createJournalEntry(clientLosing(committing), c.companyId, c.userId, {
-      fiscal_period_id: c.fiscalPeriodId,
-      entry_date: '2026-03-14',
-      description,
-      source_type: 'manual',
-      lines,
+    const { result, announced } = await announcedDuring(() => createJournalEntry(clientLosing(committing), c.companyId, c.userId, input(c, description)))
+
+    const posted = await entries(c, description)
+    expect(posted).toEqual([expect.objectContaining({ status: 'posted' })])
+    expect(result).toMatchObject({ status: 'fulfilled', value: { id: posted[0]!.id, status: 'posted', voucher_number: posted[0]!.voucher_number } })
+    expect(announced.filter((id) => id === posted[0]!.id)).toHaveLength(1)
+  })
+
+  it('still throws, and leaves nothing posted, when the commit never reached the database', async () => {
+    const c = await company()
+    const description = `Hyra ${randomUUID()}`
+    const refusing = createToolPgClient({
+      beforeRequest: async (method, url) => {
+        if (committing(method, url)) throw new Error('the connection was refused')
+      },
     })
 
-    const [posted] = await entries(c, description)
-    expect(await entries(c, description)).toHaveLength(1)
-    expect(posted).toMatchObject({ status: 'posted' })
-    expect(entry).toMatchObject({ id: posted!.id, status: 'posted', voucher_number: posted!.voucher_number })
+    const { result, announced } = await announcedDuring(() => createJournalEntry(refusing, c.companyId, c.userId, input(c, description)))
+
+    expect(result.status).toBe('rejected')
+    expect(await entries(c, description)).toEqual([expect.objectContaining({ status: 'cancelled' })])
+    expect(announced).toHaveLength(0)
   })
 
   it("leaves an agent's approved voucher committed, not failed", async () => {
