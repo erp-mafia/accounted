@@ -626,7 +626,7 @@ export function CompanyMembersSection() {
           {byraReach.accessHref && (
             <>
               {' '}
-              <Link href={byraReach.accessHref} className="underline underline-offset-2 hover:text-foreground">
+              <Link href={byraReach.accessHref} className="underline underline-offset-[3px] hover:text-foreground">
                 {t('members_byra_reach_link')}
               </Link>
             </>

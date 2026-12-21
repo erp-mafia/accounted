@@ -483,7 +483,7 @@ export function ByraTemplatesPanel({ teamId }: { teamId: string }) {
 
   const createButton = canWrite ? (
     <Button size={topBar ? 'toolbar' : 'default'} onClick={() => setShowCreate(true)}>
-      <PlusIcon className="h-3.5 w-3.5" />
+      <PlusIcon className="h-4 w-4" />
       {t('new_template')}
     </Button>
   ) : null
