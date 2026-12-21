@@ -208,7 +208,7 @@ async function refuseMoveOntoAnotherBankAccount(
     messageSv:
       `Transaktionen hämtades från bankkontot som slutar på ${ibanLast4(originIban)} och bokförs på dess konto ` +
       `${origin.ledger_account}. Flytta den dit, eller byt bokföringskonto för hela bankkontot under ` +
-      'Inställningar → Kopplingar, så följer dess obokförda transaktioner med.',
+      'Inställningar → Källor, så följer dess obokförda transaktioner med.',
   }
 }
 

@@ -1438,7 +1438,7 @@ describe('POST /api/webshop-orders/bulk-book', () => {
       expect(body.data.failed_count).toBe(1)
       expect(body.data.results[0].error?.code).toBe('WEBSHOP_ORDER_COUNTRY_NOT_ROUTED')
       expect(body.data.results[0].error?.details).toEqual({ customer_country: 'DK', rates: [25] })
-      expect(body.data.results[0].error?.message).toContain('Inställningar > Kopplingar')
+      expect(body.data.results[0].error?.message).toContain('Inställningar > Källor')
       expect(mockCreateDraftEntry).not.toHaveBeenCalled()
     })
 
@@ -1618,8 +1618,8 @@ describe('POST /api/webshop-orders/bulk-book', () => {
       expect(status).toBe(200)
       expect(body.data.failed_count).toBe(1)
       expect(body.data.results[0].error?.code).toBe('WEBSHOP_ORDER_COUNTRY_UNKNOWN')
-      expect(body.data.results[0].error?.message).toContain('Inställningar > Kopplingar > Shopify')
-      expect(body.data.results[0].error?.message_en).toContain('Settings > Connections > Shopify')
+      expect(body.data.results[0].error?.message).toContain('Inställningar > Källor > Shopify')
+      expect(body.data.results[0].error?.message_en).toContain('Settings > Sources > Shopify')
       expect(mockCreateDraftEntry).not.toHaveBeenCalled()
     })
 

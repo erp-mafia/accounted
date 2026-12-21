@@ -1124,9 +1124,9 @@ describe('an invoice date without an open fiscal period', () => {
       errorCode: 'INVOICE_BOOK_NO_FISCAL_PERIOD',
       details: { invoiceDate: '2027-01-07' },
       messageSv:
-        'Det finns inget räkenskapsår som täcker fakturadatumet 2027-01-07. Skapa räkenskapsåret under Inställningar → Bokföring → Räkenskapsår, eller ändra fakturadatumet. Är företagets första räkenskapsår kortare än tolv månader kan du i stället förlänga det där, till högst 18 månader.',
+        'Det finns inget räkenskapsår som täcker fakturadatumet 2027-01-07. Skapa räkenskapsåret under Inställningar → Bokföring och skatt → Räkenskapsår, eller ändra fakturadatumet. Är företagets första räkenskapsår kortare än tolv månader kan du i stället förlänga det där, till högst 18 månader.',
       messageEn:
-        'No fiscal year covers the invoice date 2027-01-07. Create the fiscal year under Settings → Bookkeeping → Fiscal years, or change the invoice date. If the company\'s first fiscal year is shorter than twelve months, you can extend it there instead, to at most 18 months.',
+        'No fiscal year covers the invoice date 2027-01-07. Create the fiscal year under Settings → Bookkeeping and tax → Fiscal years, or change the invoice date. If the company\'s first fiscal year is shorter than twelve months, you can extend it there instead, to at most 18 months.',
     })
     // The flip and its undo: nothing is issued, booked or delivered.
     expect(findCalls('invoices', 'update')).toEqual([[{ status: 'sent' }], [{ status: 'draft' }]])
@@ -1180,15 +1180,15 @@ describe('an invoice date without an open fiscal period', () => {
   it('offers another date only for a draft: an issued invoice keeps its date', () => {
     expect(noFiscalYearMessages('2027-01-07', true)).toEqual({
       messageSv:
-        'Det finns inget räkenskapsår som täcker fakturadatumet 2027-01-07. Skapa räkenskapsåret under Inställningar → Bokföring → Räkenskapsår, eller ändra fakturadatumet. Är företagets första räkenskapsår kortare än tolv månader kan du i stället förlänga det där, till högst 18 månader.',
+        'Det finns inget räkenskapsår som täcker fakturadatumet 2027-01-07. Skapa räkenskapsåret under Inställningar → Bokföring och skatt → Räkenskapsår, eller ändra fakturadatumet. Är företagets första räkenskapsår kortare än tolv månader kan du i stället förlänga det där, till högst 18 månader.',
       messageEn:
-        'No fiscal year covers the invoice date 2027-01-07. Create the fiscal year under Settings → Bookkeeping → Fiscal years, or change the invoice date. If the company\'s first fiscal year is shorter than twelve months, you can extend it there instead, to at most 18 months.',
+        'No fiscal year covers the invoice date 2027-01-07. Create the fiscal year under Settings → Bookkeeping and tax → Fiscal years, or change the invoice date. If the company\'s first fiscal year is shorter than twelve months, you can extend it there instead, to at most 18 months.',
     })
     expect(noFiscalYearMessages('2027-01-07', false)).toEqual({
       messageSv:
-        'Det finns inget räkenskapsår som täcker fakturadatumet 2027-01-07. Skapa räkenskapsåret under Inställningar → Bokföring → Räkenskapsår och försök igen. Är företagets första räkenskapsår kortare än tolv månader kan du i stället förlänga det där, till högst 18 månader.',
+        'Det finns inget räkenskapsår som täcker fakturadatumet 2027-01-07. Skapa räkenskapsåret under Inställningar → Bokföring och skatt → Räkenskapsår och försök igen. Är företagets första räkenskapsår kortare än tolv månader kan du i stället förlänga det där, till högst 18 månader.',
       messageEn:
-        'No fiscal year covers the invoice date 2027-01-07. Create the fiscal year under Settings → Bookkeeping → Fiscal years and try again. If the company\'s first fiscal year is shorter than twelve months, you can extend it there instead, to at most 18 months.',
+        'No fiscal year covers the invoice date 2027-01-07. Create the fiscal year under Settings → Bookkeeping and tax → Fiscal years and try again. If the company\'s first fiscal year is shorter than twelve months, you can extend it there instead, to at most 18 months.',
     })
   })
 

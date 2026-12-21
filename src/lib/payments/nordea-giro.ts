@@ -84,13 +84,13 @@ const RULE_EN = "Through Accounted, Nordea only accepts payments to bankgiro and
 export function plusgiroAccountRequiredSv(accountName: string | null, approved = false): string {
   const instead = accountName
     ? `Betala från ${accountName} i stället.`
-    : 'Koppla plusgirokontot under Inställningar → Kopplingar, eller betala i Nordeas egen app.'
+    : 'Koppla plusgirokontot under Inställningar → Källor, eller betala i Nordeas egen app.'
   return `${RULE_SV} ${approved ? 'Avbryt betalningen först. ' : ''}${instead}`
 }
 
 export function plusgiroAccountRequiredEn(accountName: string | null, approved = false): string {
   const instead = accountName
     ? `Pay from ${accountName} instead.`
-    : "Connect the PlusGiro account under Settings → Connections, or pay in Nordea's own app."
+    : "Connect the PlusGiro account under Settings → Sources, or pay in Nordea's own app."
   return `${RULE_EN} ${approved ? 'Cancel the payment first. ' : ''}${instead}`
 }

@@ -705,7 +705,7 @@ describe('getErrorMessage: INVOICE_SEND_PAYMENT_ACCOUNT_MISSING (#2126)', () => 
   it('SEK invoice: names bankgiro/plusgiro/Swish, not a currency account', () => {
     const msg = getErrorMessage(envelope('SEK'), { statusCode: 400 })
     expect(msg).toContain('bankgiro')
-    expect(msg).toContain('Inställningar → Försäljning → Fakturor')
+    expect(msg).toContain('Inställningar → Försäljning och inköp → Fakturor')
     expect(msg).not.toMatch(/valuta/i)
   })
 
@@ -718,7 +718,7 @@ describe('getErrorMessage: INVOICE_SEND_PAYMENT_ACCOUNT_MISSING (#2126)', () => 
   it('English locale gets the currency-specific English text, not the registry fallback', () => {
     const msg = getErrorMessage(envelope('SEK'), { statusCode: 400, locale: 'en' })
     expect(msg).toContain('bankgiro')
-    expect(msg).toContain('Settings → Sales → Invoices')
+    expect(msg).toContain('Settings → Sales and purchases → Invoices')
     expect(msg).not.toMatch(/currency/i)
   })
 
@@ -1110,7 +1110,7 @@ describe('getErrorMessage: TARGET_PERIOD_CLOSED (crm#1290)', () => {
     const msg = getErrorMessage(await routeBody(), { statusCode: 409, context: 'journal_entry' })
     expect(msg).toBe(getErrorEntry('TARGET_PERIOD_CLOSED')?.message_sv)
     expect(msg).toContain('inte undertecknad, fastställd eller inskickad')
-    expect(msg).toContain('företagets ägare öppna året igen under Inställningar → Bokföring → Räkenskapsår')
+    expect(msg).toContain('företagets ägare öppna året igen under Inställningar → Bokföring och skatt → Räkenskapsår')
     expect(msg).toContain('Rätta rader: stornot och det rättade verifikatet bokförs då i första öppna period')
     expect(msg).not.toMatch(/kan inte (åter)?öppnas/)
   })
@@ -1118,7 +1118,7 @@ describe('getErrorMessage: TARGET_PERIOD_CLOSED (crm#1290)', () => {
   it('the route answer reads as the registry sentence in English', async () => {
     const msg = getErrorMessage(await routeBody(), { statusCode: 409, locale: 'en' })
     expect(msg).toBe(getErrorEntry('TARGET_PERIOD_CLOSED')?.message_en)
-    expect(msg).toContain('Settings → Bookkeeping → Fiscal years')
+    expect(msg).toContain('Settings → Bookkeeping and tax → Fiscal years')
     expect(msg).not.toMatch(/cannot be reopened/i)
   })
 
@@ -1139,9 +1139,9 @@ describe('getErrorMessage: TARGET_PERIOD_CLOSED (crm#1290)', () => {
   it('the unlock and reopen refusals for a closed year name the same way on', () => {
     for (const code of ['PERIOD_UNLOCK_CLOSED', 'PERIOD_REOPEN_NOT_EXTERNAL']) {
       const entry = getErrorEntry(code)
-      expect(entry?.message_sv, code).toContain('Inställningar → Bokföring → Räkenskapsår')
+      expect(entry?.message_sv, code).toContain('Inställningar → Bokföring och skatt → Räkenskapsår')
       expect(entry?.message_sv, code).toContain('nya verifikat i det öppna räkenskapsåret')
-      expect(entry?.message_en, code).toContain('Settings → Bookkeeping → Fiscal years')
+      expect(entry?.message_en, code).toContain('Settings → Bookkeeping and tax → Fiscal years')
       expect(entry?.message_sv, code).not.toContain('supporten')
     }
   })

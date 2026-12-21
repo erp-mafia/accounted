@@ -72,13 +72,13 @@ describe('migrationRestartSentence', () => {
   it('names the step the owner takes first: disconnecting the bank', () => {
     const sentence = migrationRestartSentence({ state: 'after_steps', steps: [bank], windowEndsAt: WINDOW_ENDS })!
     expect(sentence).toContain('Gör om migrering')
-    expect(sentence).toContain('koppla från banken under Inställningar > Kopplingar > Bank först.')
+    expect(sentence).toContain('koppla från banken under Inställningar > Källor > Bank först.')
   })
 
   it('joins several steps', () => {
     const sentence = migrationRestartSentence({ state: 'after_steps', windowEndsAt: WINDOW_ENDS,
       steps: [bank, { code: 'imports_in_progress', count: 1 }] })!
-    expect(sentence).toContain('koppla från banken under Inställningar > Kopplingar > Bank och vänta tills pågående import är klar först.')
+    expect(sentence).toContain('koppla från banken under Inställningar > Källor > Bank och vänta tills pågående import är klar först.')
   })
 
   it('says why it is closed', () => {
@@ -130,7 +130,7 @@ describe('offerMigrationRestart', () => {
     expect(response.status).toBe(409)
     const message = getErrorMessage(await response.json())
     expect(message.startsWith(getErrorEntry('SIE_IMPORT_PERIOD_ALREADY_IMPORTED')!.message_sv)).toBe(true)
-    expect(message).toContain('koppla från banken under Inställningar > Kopplingar > Bank först.')
+    expect(message).toContain('koppla från banken under Inställningar > Källor > Bank först.')
   })
 
   it('keeps the sentence a refusal already had (the named corrections) and adds the restart after it', async () => {

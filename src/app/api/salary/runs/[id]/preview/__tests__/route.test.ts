@@ -231,7 +231,7 @@ describe('GET /api/salary/runs/[id]/preview', () => {
     const { error } = await response.json()
     expect(error.code).toBe('NO_OPEN_PERIOD_FOR_DATE')
     expect(error.message).toBe(
-      'Det finns ingen räkenskapsperiod som täcker det valda datumet. Skapa eller öppna räkenskapsåret först, under Inställningar → Bokföring → Räkenskapsår. Är företagets första räkenskapsår kortare än tolv månader kan du i stället förlänga det där, till högst 18 månader.',
+      'Det finns ingen räkenskapsperiod som täcker det valda datumet. Skapa eller öppna räkenskapsåret först, under Inställningar → Bokföring och skatt → Räkenskapsår. Är företagets första räkenskapsår kortare än tolv månader kan du i stället förlänga det där, till högst 18 månader.',
     )
     expect(error.details).toEqual({ date: '2027-01-25' })
   })

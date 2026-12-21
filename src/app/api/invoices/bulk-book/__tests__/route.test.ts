@@ -369,7 +369,7 @@ describe('POST /api/invoices/bulk-book', () => {
     enqueue({ data: accrualSettings, error: null })
     enqueue({ data: [makeDraft(UUID_1)], error: null })
     const messageSv =
-      'Det finns inget räkenskapsår som täcker fakturadatumet 2027-01-07. Skapa räkenskapsåret under Inställningar → Bokföring → Räkenskapsår, eller ändra fakturadatumet. Är företagets första räkenskapsår kortare än tolv månader kan du i stället förlänga det där, till högst 18 månader.'
+      'Det finns inget räkenskapsår som täcker fakturadatumet 2027-01-07. Skapa räkenskapsåret under Inställningar → Bokföring och skatt → Räkenskapsår, eller ändra fakturadatumet. Är företagets första räkenskapsår kortare än tolv månader kan du i stället förlänga det där, till högst 18 månader.'
     mockIssueAndBook.mockResolvedValueOnce({
       ok: false,
       errorCode: 'INVOICE_BOOK_NO_FISCAL_PERIOD',

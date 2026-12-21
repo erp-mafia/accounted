@@ -1,14 +1,11 @@
 'use client'
 
 import { useCallback, useEffect, useState } from 'react'
-import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import { useCompany } from '@/contexts/CompanyContext'
-import { PlusIcon } from '@/components/icons'
-import { Button } from '@/components/ui/button'
 import { CompanyDangerZone } from '@/components/settings/CompanyDangerZone'
-import { ADD_COMPANY_HREF, type CompanyDeleteDoor } from '@/components/settings/company-deletion'
+import type { CompanyDeleteDoor } from '@/components/settings/company-deletion'
 import { CompanyInfoForm } from '@/components/settings/CompanyInfoForm'
 import { CompanyProfileSection } from '@/components/settings/CompanyProfileSection'
 import { LogoUpload } from '@/components/settings/LogoUpload'
@@ -31,9 +28,8 @@ export function CompanySettingsContent() {
   const router = useRouter()
   const tNav = useTranslations('settings_nav')
   const tIntro = useTranslations('settings_intro')
-  const tSwitcher = useTranslations('company_switcher')
   const { settings, isLoading, updateSettings, refetch } = useSettings()
-  const { role, isSandbox, company, addCompanyHref = ADD_COMPANY_HREF } = useCompany()
+  const { role, isSandbox, company } = useCompany()
   // The delete-company dialog lives in the danger zone at the foot of the
   // page and has two doors: its own row, and the locked org number row at the
   // top, where an owner who set up the wrong company looks for a way out.
@@ -124,20 +120,9 @@ export function CompanySettingsContent() {
 
   return (
     <div>
-      {/* Another company is added here too, where new users look for it
-          (PH 216, PH 202); the user menu holds the same door. */}
-      <SettingsSectionHeader
-        title={tNav('company')}
-        intro={tIntro('company')}
-        action={isSandbox ? undefined : (
-          <Button variant="outline" size="toolbar" asChild>
-            <Link href={addCompanyHref}>
-              <PlusIcon className="h-4 w-4" aria-hidden />
-              {tSwitcher('add_company')}
-            </Link>
-          </Button>
-        )}
-      />
+      {/* Another company is added from the company menu and the user menu;
+          the settings search finds it too (useSettingsNavItems). */}
+      <SettingsSectionHeader title={tNav('company')} intro={tIntro('company')} />
 
       <SettingsFormWrapper onSave={handleSave}>
         <CompanyInfoForm

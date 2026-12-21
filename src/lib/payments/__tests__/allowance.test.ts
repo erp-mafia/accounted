@@ -38,7 +38,7 @@ describe('bankPaymentsAllowanceRefusal', () => {
       ok: false,
       code: 'BANK_PAYMENTS_ALLOWANCE_EXCEEDED',
       details: { period: '2026-10', used: 9, included: 10, cap: 10, extra_offered: false, billed: false, subscription_required: false, subscription_starting: false, unit_price_ore: 200, remaining: 1, requested: 2 },
-      messageSv: 'Ni har använt 9 av 10 betalningar som ingår i oktober. Välj högst 1 betalning, eller begär fler under Inställningar, Kopplingar, Betalningar via banken.',
+      messageSv: 'Ni har använt 9 av 10 betalningar som ingår i oktober. Välj högst 1 betalning, eller begär fler under Inställningar, Källor, Betalningar via banken.',
     })
   })
 
@@ -98,7 +98,7 @@ describe('bankPaymentsAllowanceRefusal while extra payments are billed', () => {
       code: 'BANK_PAYMENTS_ALLOWANCE_EXCEEDED',
       details: { period: '2026-10', used: 10, included: 10, cap: 10, extra_offered: true, billed: false, subscription_required: false, subscription_starting: false, unit_price_ore: 200, remaining: 0, requested: 1 },
       messageSv:
-        'Ni har använt 10 av 10 betalningar som ingår i oktober. Fler kostar 2,00 kr st. Slå på fler under Inställningar, Kopplingar, Betalningar via banken.',
+        'Ni har använt 10 av 10 betalningar som ingår i oktober. Fler kostar 2,00 kr st. Slå på fler under Inställningar, Källor, Betalningar via banken.',
     })
   })
 
@@ -115,7 +115,7 @@ describe('bankPaymentsAllowanceRefusal while extra payments are billed', () => {
     expect(refusal).toMatchObject({
       code: 'BANK_PAYMENTS_ALLOWANCE_EXCEEDED',
       details: { used: 499, included: 10, cap: 500, extra_offered: true, billed: true, remaining: 1, requested: 2 },
-      messageSv: 'Ni har skickat 499 betalningar i oktober, och taket är 500 i månaden. Välj högst 1 betalning, eller begär fler under Inställningar, Kopplingar, Betalningar via banken.',
+      messageSv: 'Ni har skickat 499 betalningar i oktober, och taket är 500 i månaden. Välj högst 1 betalning, eller begär fler under Inställningar, Källor, Betalningar via banken.',
     })
   })
 
@@ -158,7 +158,7 @@ describe('bankPaymentsAllowanceRefusal while extra payments are billed', () => {
     const refusal = await bankPaymentsAllowanceRefusal(closed.supabase as unknown as SupabaseClient, COMPANY, ['n1'], '2026-10')
     expect(refusal?.details).toMatchObject({ extra_offered: true, billed: false, subscription_required: false, subscription_starting: false })
     expect(refusal?.messageSv).toBe(
-      'Ni har använt 10 av 10 betalningar som ingår i oktober. Fler kostar 2,00 kr st. Slå på fler under Inställningar, Kopplingar, Betalningar via banken.',
+      'Ni har använt 10 av 10 betalningar som ingår i oktober. Fler kostar 2,00 kr st. Slå på fler under Inställningar, Källor, Betalningar via banken.',
     )
   })
 
@@ -166,10 +166,10 @@ describe('bankPaymentsAllowanceRefusal while extra payments are billed', () => {
     expect(swedishMonthName('2026-01')).toBe('januari')
     expect(swedishMonthName('2026-12')).toBe('december')
     expect(allowanceExceededMessage({ period: '2026-11', used: 10, included: 10, cap: 10, extra_offered: false, billed: false, subscription_required: false, subscription_starting: false, unit_price_ore: 200, remaining: 0, requested: 3 })).toBe(
-      'Ni har använt 10 av 10 betalningar som ingår i november. Begär fler under Inställningar, Kopplingar, Betalningar via banken.',
+      'Ni har använt 10 av 10 betalningar som ingår i november. Begär fler under Inställningar, Källor, Betalningar via banken.',
     )
     expect(allowanceExceededMessage({ period: '2026-10', used: 6, included: 10, cap: 10, extra_offered: false, billed: false, subscription_required: false, subscription_starting: false, unit_price_ore: 200, remaining: 4, requested: 5 })).toBe(
-      'Ni har använt 6 av 10 betalningar som ingår i oktober. Välj högst 4 betalningar, eller begär fler under Inställningar, Kopplingar, Betalningar via banken.',
+      'Ni har använt 6 av 10 betalningar som ingår i oktober. Välj högst 4 betalningar, eller begär fler under Inställningar, Källor, Betalningar via banken.',
     )
   })
 })

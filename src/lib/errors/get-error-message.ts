@@ -1055,7 +1055,7 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
       }
 
       if (structured.code === 'NO_OPEN_PERIOD_FOR_DATE') {
-        return `Det finns ingen räkenskapsperiod som täcker det valda datumet. Skapa eller öppna räkenskapsåret först, under Inställningar → Bokföring → Räkenskapsår. ${EXTEND_FIRST_FISCAL_YEAR_SV}`
+        return `Det finns ingen räkenskapsperiod som täcker det valda datumet. Skapa eller öppna räkenskapsåret först, under Inställningar → Bokföring och skatt → Räkenskapsår. ${EXTEND_FIRST_FISCAL_YEAR_SV}`
       }
 
       // TARGET_PERIOD_CLOSED has no branch here: the registry's sentence (both

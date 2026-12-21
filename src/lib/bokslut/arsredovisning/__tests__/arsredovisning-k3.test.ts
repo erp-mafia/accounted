@@ -3884,7 +3884,7 @@ describe('buildArsredovisningData: comparison year without bookkeeping', () => {
     expect(warning).toBeDefined()
     expect(warning).toContain('Räkenskapsår 2024/2025')
     expect(warning).toContain('saknar bokföring i Accounted')
-    expect(warning).toContain('Inställningar > Bokföring > Räkenskapsår')
+    expect(warning).toContain('Inställningar > Bokföring och skatt > Räkenskapsår')
     // The comparison year is still there: the column reads 0 kr, not "none".
     expect(data.previous_period?.name).toBe('Räkenskapsår 2024/2025')
   })

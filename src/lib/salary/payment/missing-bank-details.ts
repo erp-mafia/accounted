@@ -16,7 +16,7 @@
  *     the account is added in settings, which the refusal's link leads to.
  *   - Swedbank's and Nordea's file ids (details.fields of the refusal,
  *     lib/payments/initiating-party.ts) are company settings
- *     (PUT /api/settings), as under Inställningar → Fakturor.
+ *     (PUT /api/settings), as under Inställningar → Källor → Betalningar via banken.
  *
  * Type imports only: the browser reads this file.
  */

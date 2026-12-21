@@ -33,6 +33,7 @@ import { parseSalaryPaymentFormat, salaryBankListUrl, type SalaryPaymentFileForm
 import { payingAccountFix } from '@/lib/salary/payment/missing-bank-details'
 import { revalidatePaymentFileAccounts } from '@/lib/hooks/use-payment-file-account'
 import type { PaymentFileAccountView } from '@/lib/salary/payment/payment-account'
+import { BANK_ACCOUNTS_HOME_HREF } from '@/lib/cash-accounts/home'
 import { payingAccountDisplay, payingAccountName } from '@/lib/payments/paying-account-label'
 
 type PaymentFormat = SalaryPaymentFileFormat
@@ -280,7 +281,7 @@ export function PaymentFilePanel({
 
         {/* The account the pain.001 pays from, by the rule the file runs:
             the one the salary verifikat credits (crm#1483). The primary is
-            changed under Bokföring; a booked run's account is the
+            changed under Pengar → Konton och saldo; a booked run's account is the
             verifikat's, so it offers no change. */}
         {format === 'pain001' && fileAccount && (
           <DefRow label={t('pays_from_label')}>
@@ -290,7 +291,7 @@ export function PaymentFilePanel({
             {fileAccount.basis === 'primary' && !readOnly && (
               <>
                 {' '}
-                <Link href="/settings/bookkeeping" className={QUIET_LINK_CLASS}>
+                <Link href={BANK_ACCOUNTS_HOME_HREF} className={QUIET_LINK_CLASS}>
                   {t('pays_from_change')}
                 </Link>
               </>

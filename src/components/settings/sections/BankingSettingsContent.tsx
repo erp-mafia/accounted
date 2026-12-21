@@ -14,7 +14,7 @@ import {
 } from '@/components/icons'
 import { getSettingsPanel } from '@/lib/extensions/settings-panel-registry'
 import { ENABLED_EXTENSION_IDS } from '@/lib/extensions/_generated/enabled-extensions'
-import { SettingsBackLink, SettingsSectionHeader } from '@/components/settings/SettingsRows'
+import { KallorBackLink, SettingsSectionHeader } from '@/components/settings/SettingsRows'
 import { BankConnectDialog } from '@/components/bank-feed/BankConnectDialog'
 import { OpenPaymentsBankSection } from '@/components/bank-feed/OpenPaymentsBankSection'
 import { useBankConnectFlow } from '@/components/bank-feed/use-bank-connect-flow'
@@ -120,7 +120,7 @@ export function BankingSettingsContent() {
 
   return (
     <div>
-      <SettingsBackLink href="/settings/connections" label={tNav('connections')} />
+      <KallorBackLink />
       <SettingsSectionHeader title={tNav('banking')} intro={tIntro('banking', { appName })} />
 
       {/* OAuth bounce-back failure: a live warning, so it stays visible in the

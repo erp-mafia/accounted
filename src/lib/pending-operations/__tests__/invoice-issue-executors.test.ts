@@ -499,14 +499,14 @@ describe.each(['send_invoice', 'mark_invoice_sent'] as const)(
       expect(result.http_status).toBe(400)
       expect(result.code).toBe('INVOICE_BOOK_NO_FISCAL_PERIOD')
       expect(result.error).toBe(
-        'Det finns inget räkenskapsår som täcker fakturadatumet 2027-01-07. Skapa räkenskapsåret under Inställningar → Bokföring → Räkenskapsår, eller ändra fakturadatumet. Är företagets första räkenskapsår kortare än tolv månader kan du i stället förlänga det där, till högst 18 månader.',
+        'Det finns inget räkenskapsår som täcker fakturadatumet 2027-01-07. Skapa räkenskapsåret under Inställningar → Bokföring och skatt → Räkenskapsår, eller ändra fakturadatumet. Är företagets första räkenskapsår kortare än tolv månader kan du i stället förlänga det där, till högst 18 månader.',
       )
       // The date and the English beside it: the app's Godkänn and v1 approve
       // answer both languages from them (commitRefusalAnswer).
       expect(result.data).toEqual({
         invoiceDate: '2027-01-07',
         message_en:
-          'No fiscal year covers the invoice date 2027-01-07. Create the fiscal year under Settings → Bookkeeping → Fiscal years, or change the invoice date. If the company\'s first fiscal year is shorter than twelve months, you can extend it there instead, to at most 18 months.',
+          'No fiscal year covers the invoice date 2027-01-07. Create the fiscal year under Settings → Bookkeeping and tax → Fiscal years, or change the invoice date. If the company\'s first fiscal year is shorter than twelve months, you can extend it there instead, to at most 18 months.',
       })
       expect(commitRefusalAnswer(result)).toEqual({
         messageSv: result.error,

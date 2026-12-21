@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
+import Link from 'next/link'
 import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -10,8 +11,12 @@ import { UpgradeNote } from '@/components/billing/UpgradeNote'
 import { BankMark } from '@/components/banks/BankMark'
 import { useToast } from '@/components/ui/use-toast'
 import { SettingsLoadingSkeleton } from '@/components/settings/SettingsLoadingSkeleton'
+import { SettingsFormWrapper } from '@/components/settings/SettingsFormWrapper'
+import { SwedbankFileIdsSettings, swedbankFileIdUpdates } from '@/components/settings/SwedbankFileIdsSettings'
+import { NordeaSignerIdSettings, nordeaSignerIdUpdates } from '@/components/settings/NordeaSignerIdSettings'
+import { useSettings } from '@/components/settings/useSettings'
 import {
-  SettingsBackLink,
+  KallorBackLink,
   SettingsGroup,
   SettingsRow,
   SettingsRowEnd,
@@ -38,21 +43,28 @@ import { useFormat } from '@/lib/hooks/use-format'
 import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { NEEDS_LINK_STATES } from '@/lib/payments/orders/verification-state'
 import { formatCurrency, formatMonth, formatTime } from '@/lib/utils'
+import { BANK_ACCOUNTS_HOME_HREF } from '@/lib/cash-accounts/home'
+import type { CompanySettings } from '@/types'
 
 /**
- * Kopplingar → Betalningar via banken: whether the payment provider has
+ * Källor → Betalningar via banken: whether the payment provider has
  * verified the company (know your customer, done once with BankID by a
  * signatory), this month's bank payments against the monthly cap (with
  * Begär fler betalningar), and which of the company's accounts a payment can
- * leave from. Shown only for companies where bank payments are switched on.
+ * leave from, for companies where bank payments are switched on. Below them,
+ * for every company, the bank's own ids that payment files (pain.001 for
+ * suppliers, salaries and tax) must carry: the one place they are edited.
  */
 export function BankPaymentsSettingsContent() {
   const t = useTranslations('settings_bank_payments')
+  const tAccounts = useTranslations('accounts_v2')
   const tNav = useTranslations('settings_nav')
   const tIntro = useTranslations('settings_intro')
   const locale = useLocale() as ErrorLocale
   const { toast } = useToast()
   const { canWrite } = useCanWrite()
+  // For the payment-file ids at the foot of the page.
+  const { settings, updateSettings } = useSettings()
 
   const [availability, setAvailability] = useState<PaymentsAvailability | null>(null)
   // The availability read failed. message: the server's sentence for a 4xx
@@ -182,7 +194,7 @@ export function BankPaymentsSettingsContent() {
 
   return (
     <div>
-      <SettingsBackLink href="/settings/connections" label={tNav('connections')} />
+      <KallorBackLink />
       <SettingsSectionHeader title={tNav('bank_payments')} intro={tIntro('bank_payments')} />
 
       {availabilityError ? (
@@ -335,9 +347,46 @@ export function BankPaymentsSettingsContent() {
                 </SettingsRow>
               ))
             )}
+            {/* The accounts are shown here and changed in their one home. */}
+            <div className="flex justify-end px-1 py-3">
+              <Link href={BANK_ACCOUNTS_HOME_HREF} className={QUIET_LINK_CLASS}>
+                {tAccounts('manage_link')}
+              </Link>
+            </div>
           </SettingsGroup>
         </>
       )}
+
+      {/* Outside the availability above: a payment file is uploaded in the
+          internet bank, so its ids are asked for whether or not payments via
+          the bank are switched on. Each group gates itself (owner or admin of
+          a company at that bank, or ids already saved). */}
+      {settings && <PaymentFileIdsForm settings={settings} onSaved={updateSettings} />}
     </div>
+  )
+}
+
+/**
+ * Swedbank's and Nordea's ids for payment files, with the save bar of their
+ * own: the only fields on the page that save to PUT /api/settings.
+ */
+function PaymentFileIdsForm({
+  settings,
+  onSaved,
+}: {
+  settings: CompanySettings
+  onSaved: (updates: Partial<CompanySettings>) => void
+}) {
+  function handleSave(formData: FormData) {
+    return {
+      updates: { ...swedbankFileIdUpdates(formData, settings), ...nordeaSignerIdUpdates(formData, settings) },
+      onSuccess: (data: Record<string, unknown>) => onSaved(data as Partial<CompanySettings>),
+    }
+  }
+  return (
+    <SettingsFormWrapper onSave={handleSave}>
+      <SwedbankFileIdsSettings settings={settings} />
+      <NordeaSignerIdSettings settings={settings} />
+    </SettingsFormWrapper>
   )
 }

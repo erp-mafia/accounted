@@ -165,7 +165,7 @@ export const INCOME_TAX_UPLOAD_FORBIDDEN_SV =
 /** A stored token that Skatteverket granted without the API's scope. */
 export const INCOME_TAX_SCOPE_MISSING_SV =
   'Anslutningen till Skatteverket omfattar inte Inkomstdeklaration 2-4, så inget har skickats. Anslut igen med ' +
-  'BankID under Inställningar → Kopplingar → Skatteverket. Saknas tjänsten även efter det har Skatteverket inte ' +
+  'BankID under Inställningar → Källor → Skatteverket. Saknas tjänsten även efter det har Skatteverket inte ' +
   'öppnat den för Accounted ännu: kontakta support.'
 
 const UPLOAD_INPUT = z.object({

@@ -133,7 +133,7 @@ describe('gnubok_undo_sie_import: stage-time validation', () => {
 
   it.each([
     ['the linked fiscal year is locked',
-      'Räkenskapsåret 2024 (2024-01-01 till 2024-12-31) är låst. Lås upp det under Inställningar > Bokföring > Räkenskapsår först och försök igen.'],
+      'Räkenskapsåret 2024 (2024-01-01 till 2024-12-31) är låst. Lås upp det under Inställningar > Bokföring och skatt > Räkenskapsår först och försök igen.'],
     ['the company lock date covers the imported vouchers',
       'Bokföringen är låst t.o.m. 2025-12-31, och ångringen bokför storno med de importerade verifikationernas datum, 2024-03-04 till 2024-12-31. ' +
       'Lås upp till och med 2024-03-04 först: sätt Bokföring låst t.o.m. till 2024-03-03 eller tidigare, eller töm fältet, under Inställningar > Bokföring och försök igen. ' +

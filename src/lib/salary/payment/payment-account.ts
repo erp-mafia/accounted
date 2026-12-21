@@ -30,7 +30,7 @@ export interface PaymentFileAccountView {
   /**
    * booked: the account a booked run's salary verifikat credits, fixed by the
    * verifikat; primary: the company's primary bank account, changed under
-   * Inställningar → Bokföring.
+   * Pengar → Konton och saldo.
    */
   basis: 'booked' | 'primary'
   /** What a pain.001 cannot be made without on the account, or null when it can pay. */

@@ -87,16 +87,16 @@ describe('namedSelectionRefusal', () => {
   it('tells a ledger another connection syncs the same account onto apart from another physical account', () => {
     const claimed = namedSelectionRefusal('CASH_ACCOUNT_LEDGER_CLAIMED', parsed({}, { ledger_account: '1930' }))
     expect(claimed).toContain('Bokföringskonto 1930 används redan av bankkontot Företagskonto (SEB ••7466), som hämtas via en annan bankkoppling.')
-    expect(claimed).toContain('koppla från den andra under Inställningar > Kopplingar > Bank')
+    expect(claimed).toContain('koppla från den andra under Inställningar > Källor > Bank')
 
     const synced = namedSelectionRefusal('CASH_ACCOUNT_KEEPER_IDENTITY_CONFLICT', parsed({}, { ledger_account: '1930' }))
     expect(synced).toBe(ledgerSyncedElsewhereMessage([{ ledger: '1930', label: 'bankkontot Företagskonto (SEB ••7466)' }]))
-    expect(synced).toContain('Inställningar > Kopplingar > Bank, tre punkter vid den banken, Välj konton')
+    expect(synced).toContain('Inställningar > Källor > Bank, tre punkter vid den banken, Välj konton')
 
     const manual = namedSelectionRefusal('CASH_ACCOUNT_KEEPER_IDENTITY_CONFLICT',
       parsed({}, { ledger_account: '1930', name: 'Sparkonto', bank_name: null, connection_live: false }))
     expect(manual).toContain('Bokföringskonto 1930 tillhör redan bankkontot Sparkonto (••7466), ett annat bankkonto')
-    expect(manual).toContain('ta bort det under Inställningar > Bokföring')
+    expect(manual).toContain('ta bort det under Pengar > Konton och saldo')
   })
 
   it('names the unchecked account that keeps the ledger because of its history', () => {

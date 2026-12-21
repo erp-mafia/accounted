@@ -308,7 +308,7 @@ describe('proposeMailedSIEFile: what it refuses, in Swedish', () => {
 
   it('a year that is closed or locked, also as the year\'s first file', async () => {
     expect(await refusal(books({ closed: true, holds: null }), register())).toMatch(/stängt med ett årsbokslut/)
-    expect(await refusal(books({ locked: true, holds: null }), register())).toContain('är låst. Lås upp det under Inställningar > Bokföring > Räkenskapsår')
+    expect(await refusal(books({ locked: true, holds: null }), register())).toContain('är låst. Lås upp det under Inställningar > Bokföring och skatt > Räkenskapsår')
     expect(await refusal(books({ locked: true }), register())).toContain('är låst')
   })
 

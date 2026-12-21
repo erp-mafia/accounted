@@ -32,6 +32,12 @@ vi.mock('@/lib/company/client-profile', () => ({
   readClientProfileChoice: (...args: unknown[]) => readClientProfileChoiceMock(...args),
 }))
 
+const byraConnectionsReachingMock = vi.hoisted(() => vi.fn())
+vi.mock('@/lib/byra/access', () => ({
+  byraConnectionsReaching: (...args: unknown[]) => byraConnectionsReachingMock(...args),
+  byraAccessHref: (companyId: string) => `/byra/access?client=${companyId}`,
+}))
+
 import { GET } from '../route'
 
 const routeParams = { params: Promise.resolve({}) }
@@ -49,6 +55,7 @@ beforeEach(() => {
   requireAuthMock.mockResolvedValue({ user: { id: 'user-1', email: 'byra@example.com' }, supabase: {}, error: null })
   getMultiUserStateMock.mockResolvedValue({ state: 'entitled', graceEndsAt: null })
   readClientProfileChoiceMock.mockResolvedValue(null)
+  byraConnectionsReachingMock.mockResolvedValue(null)
 })
 
 describe('GET /api/company/members', () => {
@@ -105,5 +112,51 @@ describe('GET /api/company/members', () => {
       ['user-1', 'jonas@example.com', 'Jonas Ek'],
       ['user-2', 'anna@example.com', null],
     ])
+  })
+
+  describe('who of the byrå reaches the company', () => {
+    type Reach = { byraName: string; count: number; accessHref: string | null } | null
+    const reachOf = async () => (await parseJsonResponse<{ data: { byraReach: Reach } }>(await get())).body.data.byraReach
+
+    it("counts the byrå's connections for anyone who may open Användare, with the link for the byrå's managers", async () => {
+      byraConnectionsReachingMock.mockResolvedValue({ teamId: 'team-1', teamName: 'Byrån AB', connections: 3, viewerManagesByra: true })
+      enqueueRoster('member')
+      expect(await reachOf()).toEqual({ byraName: 'Byrån AB', count: 3, accessHref: '/byra/access?client=company-1' })
+      expect(byraConnectionsReachingMock).toHaveBeenCalledWith(serviceSupabase, 'company-1', 'user-1')
+    })
+
+    it("shows no link to Åtkomst to someone who does not manage the byrå", async () => {
+      byraConnectionsReachingMock.mockResolvedValue({ teamId: 'team-1', teamName: 'Byrån AB', connections: 2, viewerManagesByra: false })
+      enqueueRoster('owner')
+      expect(await reachOf()).toEqual({ byraName: 'Byrån AB', count: 2, accessHref: null })
+    })
+
+    it('says nothing without a connection, or for a company that is not a byrå client', async () => {
+      byraConnectionsReachingMock.mockResolvedValue({ teamId: 'team-1', teamName: 'Byrån AB', connections: 0, viewerManagesByra: true })
+      enqueueRoster('owner')
+      expect(await reachOf()).toBeNull()
+      byraConnectionsReachingMock.mockResolvedValue(null)
+      enqueueRoster('owner')
+      expect(await reachOf()).toBeNull()
+    })
+
+    it('still serves the roster when the count cannot be read', async () => {
+      byraConnectionsReachingMock.mockRejectedValue(new Error('api_keys read failed'))
+      enqueueRoster('owner')
+      const { status, body } = await parseJsonResponse<{ data: { members: unknown[]; byraReach: Reach } }>(await get())
+      expect(status).toBe(200)
+      expect(body.data.members).toHaveLength(1)
+      expect(body.data.byraReach).toBeNull()
+    })
+
+    it('reads nothing of the byrå for a caller who is not signed in', async () => {
+      requireAuthMock.mockResolvedValue({
+        user: null,
+        supabase: {},
+        error: NextResponse.json({ error: 'Unauthorized' }, { status: 401 }),
+      })
+      expect((await get()).status).toBe(401)
+      expect(byraConnectionsReachingMock).not.toHaveBeenCalled()
+    })
   })
 })

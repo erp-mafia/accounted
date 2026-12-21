@@ -211,7 +211,7 @@ export const GET = withRouteContext<{ params: Promise<{ period: string }> }>(
               iban: 'Företagets IBAN saknas. Fyll i det under Inställningar → Fakturor för att skapa betalfil (ISO 20022).',
               bic: 'Företagsbankens BIC saknas och kunde inte härledas. Fyll i BIC under Inställningar → Fakturor för att skapa betalfilen.',
               org_number: 'Organisationsnummer saknas för företaget.',
-              swedbank_ids: 'Swedbank kräver ditt SignerID och avtals-id (Corporate Pay) i betalfilen. Fyll i dem under Inställningar → Fakturor.',
+              swedbank_ids: 'Swedbank kräver ditt SignerID och avtals-id (Corporate Pay) i betalfilen. Fyll i dem under Inställningar → Källor → Betalningar via banken.',
               nordea_signer_id: NORDEA_SIGNER_ID_MISSING_SV,
               nordea_agreement_id: NORDEA_AGREEMENT_ID_MISSING_SV,
             }[missing]

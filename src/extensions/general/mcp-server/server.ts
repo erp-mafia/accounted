@@ -4345,7 +4345,7 @@ function lockedPeriodLinkError(total: number, periods: LockedLinkPeriod[], other
       ? 'is locked: unlock it with gnubok_unlock_period'
       : p.reopen_tool === 'gnubok_reopen_fiscal_period_external'
         ? 'is marked closed in the previous system: reopen it with gnubok_reopen_fiscal_period_external'
-        : 'was closed by a year-end run here: only the company owner can reopen it, in the app (Inställningar → Bokföring → Räkenskapsår), while its årsredovisning is not signed, adopted or filed'
+        : 'was closed by a year-end run here: only the company owner can reopen it, in the app (Inställningar → Bokföring och skatt → Räkenskapsår), while its årsredovisning is not signed, adopted or filed'
     return `fiscal_year ${p.fiscal_year} (fiscal_period_id ${p.fiscal_period_id}, ${rows(p.row_count)}) ${state}.`
   })
   const reopenable = periods.filter((p) => p.reopen_tool !== null)
@@ -4361,7 +4361,7 @@ function lockedPeriodLinkError(total: number, periods: LockedLinkPeriod[], other
       description:
         'Reopen the year, stage the links again, then lock or klarmarkera it again: gnubok_reopen_fiscal_period_external ' +
         'for a year marked closed in the previous system, gnubok_unlock_period for a locked year that is not closed. ' +
-        'A year closed by a year-end run here is reopened only by the company owner in the app (Inställningar → Bokföring → ' +
+        'A year closed by a year-end run here is reopened only by the company owner in the app (Inställningar → Bokföring och skatt → ' +
         'Räkenskapsår) while its årsredovisning is not signed, adopted or filed; there is no API or MCP door. A year that ' +
         'stays closed keeps the document archived unlinked.',
       ...(first ? { tool: first.reopen_tool } : {}),
@@ -9402,7 +9402,7 @@ export const tools: McpTool[] = [
         skatteverket_connection: {
           type: 'object',
           description:
-            'Connection status and grant detail, if connected. needs_reconsent requires a person using BankID in Settings → Connections → Skatteverket; warn before SKV work. filing.ready: can THIS user file.',
+            'Connection status and grant detail, if connected. needs_reconsent requires a person using BankID in Settings → Sources → Skatteverket; warn before SKV work. filing.ready: can THIS user file.',
         },
       },
       required: ['company', 'user_name', 'atoms', 'memory', 'recommended_tools'],
@@ -24062,7 +24062,7 @@ export const tools: McpTool[] = [
           `period_type: the company declares moms ${momsPeriod} (its moms_period), so a ${periodType} period is none of its declaration periods. ` +
             "Skatteverket knows a declaration by its last month alone and would take this one as the company's own period ending that month. " +
             `Stage the company's own period, period_type=${momsPeriod}. If Skatteverket has the company on another cadence, the user corrects ` +
-            'the setting first (gnubok_update_company_tax_profile, or Inställningar → Bokföring → Moms och skatt); a period from before a ' +
+            'the setting first (gnubok_update_company_tax_profile, or Inställningar → Bokföring och skatt → Moms och skatt); a period from before a ' +
             'change of cadence is filed by the user on the momsdeklaration page.',
           `Företaget redovisar moms ${MOMS_PERIOD_SV[momsPeriod]}. Skatteverket skulle ta emot deklarationen som företagets egen ` +
             'period som slutar samma månad. Välj företagets momsperiod, eller rätta momsperioden i inställningarna om Skatteverket har en annan.',

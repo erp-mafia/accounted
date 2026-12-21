@@ -19,6 +19,8 @@ export type KallorGroupId = 'money' | 'documents' | 'sales' | 'authorities'
 
 /** The sources with one tile, keyed by their kind. */
 export type KallorSingleKind =
+  /** Betalningar via banken: paying supplier invoices from the company's own account. */
+  | 'bank_payments'
   | 'stripe'
   | 'zettle'
   | 'pos'
@@ -74,6 +76,12 @@ export interface KallorFacts {
   /** The company's live bank connections; null until read. */
   bankConnections: ReadonlyArray<{ id: string }> | null
   /**
+   * Betalningar via banken (lib/payments/orders/connection-row.ts): 'on' where
+   * payments are open to the company, 'subscription' where a paid plan is all
+   * that is missing, 'hidden' or undefined otherwise.
+   */
+  bankPayments?: 'on' | 'subscription' | 'hidden'
+  /**
    * The company's mailboxes (mail-connections.ts); null while they are read,
    * 'failed' when the read failed.
    */
@@ -120,6 +128,8 @@ function moneyTiles(facts: KallorFacts): KallorTile[] {
     // Until the connections are read, Koppla banken waits: it must never be offered to a connected company as its first word.
     if (facts.bankConnections !== null) tiles.push({ kind: 'bank_connect', key: 'bank_connect', more: connections.length > 0 })
   }
+  // Paying from the bank sits beside the banks it pays from, whether or not a bank is read here.
+  if (facts.bankPayments === 'on' || facts.bankPayments === 'subscription') tiles.push(single('bank_payments'))
   if (facts.extensions.has('stripe')) tiles.push(single('stripe'))
   if (facts.extensions.has('zettle')) tiles.push(single('zettle'))
   // Each kassasystem by its own name, as the payment providers are, so Heynow is never behind a word.

@@ -16,6 +16,7 @@ import { clientContactEmails } from './client-contacts'
 import { byraCompanyPriceId } from './config'
 import { deferredFirstCharge } from './defer'
 import { readTeamLicence } from './load-access'
+import { byraBillingHref } from './page-open'
 
 const log = createLogger('byra-billing/actions')
 
@@ -313,8 +314,8 @@ export async function activateByraPays(service: SupabaseClient, stripe: Stripe, 
       ...(trialEnd ? { trial_end: trialEnd } : {}),
     },
     locale: input.locale,
-    success_url: `${input.appOrigin}/clients/billing?access=paid`,
-    cancel_url: `${input.appOrigin}/clients/billing`,
+    success_url: `${input.appOrigin}${byraBillingHref({ access: 'paid' })}`,
+    cancel_url: `${input.appOrigin}${byraBillingHref()}`,
   })
   if (!session.url) throw new Error('Stripe Checkout answered without a URL')
   return { ok: true, kind: 'checkout', url: session.url }

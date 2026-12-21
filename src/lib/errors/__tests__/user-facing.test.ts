@@ -16,7 +16,7 @@ describe('userFacing', () => {
     // state the user can undo themselves in two clicks.
     const refusal =
       'Räkenskapsåret 2021 är markerat som avslutat i ett tidigare program. ' +
-      'Öppna det igen under Inställningar > Bokföring > Räkenskapsår.'
+      'Öppna det igen under Inställningar > Bokföring och skatt > Räkenskapsår.'
     const { status, body } = await envelope(userFacing(new Error(refusal)))
     expect(body.error.message).toBe(refusal)
     expect(status).toBe(400)

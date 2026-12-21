@@ -63,7 +63,7 @@ export const NORDEA_AGREEMENT_ID_PATTERN = /^[A-Z0-9]{1,35}$/
  * file whose Signer ID is not the one in the file agreement.
  */
 export const NORDEA_SIGNER_ID_MISSING_SV =
-  'Nordea kräver företagets Signer ID och avtals-ID i betalfilen. Du får båda av Nordea, och Nordea visar Signer ID när en fil avvisas för fel Signer ID. Fyll i dem under Inställningar → Fakturor.'
+  'Nordea kräver företagets Signer ID och avtals-ID i betalfilen. Du får båda av Nordea, och Nordea visar Signer ID när en fil avvisas för fel Signer ID. Fyll i dem under Inställningar → Källor → Betalningar via banken.'
 
 /**
  * Why a Nordea debtor's pain.001 cannot be made when only the agreement id
@@ -71,7 +71,7 @@ export const NORDEA_SIGNER_ID_MISSING_SV =
  * agreement.
  */
 export const NORDEA_AGREEMENT_ID_MISSING_SV =
-  'Nordea kräver företagets avtals-ID (CCM-avtalet) i betalfilen. Du får det av Nordea; i Nordea Business börjar det med NB, till exempel NB123456. Fyll i det under Inställningar → Fakturor.'
+  'Nordea kräver företagets avtals-ID (CCM-avtalet) i betalfilen. Du får det av Nordea; i Nordea Business börjar det med NB, till exempel NB123456. Fyll i det under Inställningar → Källor → Betalningar via banken.'
 
 export interface NordeaFileIds {
   /** GrpHdr/InitgPty/Id/OrgId/Othr/Id with SchmeNm/Cd CUST. */

@@ -106,7 +106,7 @@ function listJoin(parts: string[]): string {
   return `${parts.slice(0, -1).join(', ')} och ${parts[parts.length - 1]}`
 }
 
-const PICKER_PATH = 'Inställningar > Kopplingar > Bank, tre punkter vid den banken, Välj konton'
+const PICKER_PATH = 'Inställningar > Källor > Bank, tre punkter vid den banken, Välj konton'
 
 /**
  * A ledger another live bank connection syncs one of its accounts onto. Shared
@@ -121,7 +121,7 @@ export function ledgerSyncedElsewhereMessage(holders: Array<{ ledger: string; la
   const named = holders.map(({ ledger, label }) => `${ledger} av ${label}`)
   return `Bokföringskontona används redan av bankkonton som hämtas via andra bankkopplingar: ${listJoin(named)}. `
     + 'Inget sparades. Välj andra bokföringskonton, eller ge först de kontona andra bokföringskonton: '
-    + 'Inställningar > Kopplingar > Bank, tre punkter vid respektive bank, Välj konton.'
+    + 'Inställningar > Källor > Bank, tre punkter vid respektive bank, Välj konton.'
 }
 
 const DEPENDENCY_PHRASES: Record<string, string> = {
@@ -144,13 +144,13 @@ export function namedSelectionRefusal(code: string, detail: SelectionRefusalDeta
   switch (code) {
     case 'CASH_ACCOUNT_LEDGER_CLAIMED':
       return `Bokföringskonto ${ledger} används redan av ${label}, som hämtas via en annan bankkoppling. Inget sparades. `
-        + 'Hämtas samma bankkonto via två kopplingar: koppla från den andra under Inställningar > Kopplingar > Bank och spara sedan här igen. '
+        + 'Hämtas samma bankkonto via två kopplingar: koppla från den andra under Inställningar > Källor > Bank och spara sedan här igen. '
         + 'Annars väljer du ett annat bokföringskonto.'
     case 'CASH_ACCOUNT_KEEPER_IDENTITY_CONFLICT':
       if (account.connection_live) return ledgerSyncedElsewhereMessage([{ ledger, label }])
       return `Bokföringskonto ${ledger} tillhör redan ${label}, ett annat bankkonto (annat IBAN eller annan valuta). Inget sparades. `
-        + 'Välj ett annat bokföringskonto. Används det kontot inte längre kan du ta bort det under Inställningar > Bokföring '
-        + '(Verifikationsserier per bankkonto) och sedan spara här igen.'
+        + 'Välj ett annat bokföringskonto. Används det kontot inte längre kan du ta bort det under Pengar > Konton och saldo '
+        + '(Ta bort konto i kontots meny) och sedan spara här igen.'
     case 'BANK_SELECTION_YIELD_HAS_HISTORY':
       return `Bokföringskonto ${ledger} hör till ${label}, som inte synkas men har transaktioner eller används i fakturor eller avstämningar. `
         + 'Inget sparades. Välj ett annat bokföringskonto, eller markera först det kontot under Välj konton för dess bank, '
@@ -167,7 +167,7 @@ export function namedSelectionRefusal(code: string, detail: SelectionRefusalDeta
         + 'och kan inte slås ihop med det automatiskt. Inget sparades. Välj ett annat bokföringskonto, eller kontakta supporten.'
     case 'CASH_ACCOUNT_RETIREMENT_STILL_LIVE':
       return `${subject(label)} hämtas fortfarande via en annan bankkoppling och kan inte slås ihop automatiskt. Inget sparades. `
-        + 'Koppla från den andra kopplingen under Inställningar > Kopplingar > Bank och spara sedan här igen.'
+        + 'Koppla från den andra kopplingen under Inställningar > Källor > Bank och spara sedan här igen.'
     default:
       return null
   }

@@ -40,6 +40,7 @@ import { menuAddress } from '@/lib/navigation/hem-address'
 import { isInvoicerPagePath, isInvoicerRole } from '@/lib/auth/invoicer-role'
 import { signOutAndNavigate } from '@/lib/auth/session-client'
 import { SettingsRail } from '@/components/settings/SettingsRail'
+import { readLastSettingsPath } from '@/lib/navigation/last-settings'
 import NewClientCompanyDialog from './NewClientCompanyDialog'
 import { AREA_SIDEBAR_ID, AreaSidebar, type AreaRow, type AreaRowGroup, type AreaSubRow } from './AreaSidebar'
 import { ShellRail, type RailEntry } from './ShellRail'
@@ -376,8 +377,16 @@ export default function DashboardNav({ navGate, isSandbox = false, extensionNavI
     visibleAreas[0]
   const isActive = (href: string) => href === activeRowHref
 
-  // The invoicing-only role opens one settings page, its own account.
-  const settingsHref = cockpitMode ? '/settings/account?ctx=byra' : isInvoicerRole(role) ? '/settings/account' : '/settings'
+  // The settings page the person last had open, read after mount (the server
+  // markup cannot know it) and again on each page change, so the gear follows.
+  const [lastSettingsPath, setLastSettingsPath] = useState<string | null>(null)
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- browser storage, readable only after mount
+    setLastSettingsPath(readLastSettingsPath())
+  }, [pathname])
+  // The invoicing-only role opens one settings page, its own account. Everyone
+  // else gets the settings page they last had open (lib/navigation/last-settings.ts).
+  const settingsHref = cockpitMode ? '/settings/account?ctx=byra' : isInvoicerRole(role) ? '/settings/account' : (lastSettingsPath ?? '/settings')
   /** Where an area's rail button lands: its first row that can be opened. */
   const areaLanding = (area: NavV3Area): string | null => {
     if (area.id === 'settings') return settingsHref

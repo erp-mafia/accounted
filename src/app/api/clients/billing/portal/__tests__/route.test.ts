@@ -58,10 +58,10 @@ describe('POST /api/clients/billing/portal', () => {
     expect(mocks.createPortalSession).toHaveBeenCalledWith(
       expect.objectContaining({
         customer: 'cus_team',
-        return_url: 'https://byran.accounted.se/clients/billing',
+        return_url: 'https://byran.accounted.se/settings/byra-billing?ctx=byra',
         flow_data: {
           type: 'payment_method_update',
-          after_completion: { type: 'redirect', redirect: { return_url: 'https://byran.accounted.se/clients/billing' } },
+          after_completion: { type: 'redirect', redirect: { return_url: 'https://byran.accounted.se/settings/byra-billing?ctx=byra' } },
         },
       }),
     )

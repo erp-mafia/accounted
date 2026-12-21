@@ -1975,8 +1975,8 @@ function cashAccountDisabledPayeeRefusal(ledgerAccount: string): ExecutorResult 
   return {
     error:
       `Bankkontot på ${ledgerAccount} är avstängt och markerat att visas på fakturor, så transaktionen sparades inte. ` +
-      'En ägare eller administratör behöver aktivera det under Inställningar → Bokföring (då visas det på fakturor igen) ' +
-      'eller dölja det på fakturor under Inställningar → Försäljning → Fakturor.',
+      'En ägare eller administratör behöver aktivera det under Pengar → Konton och saldo (då visas det på fakturor igen) ' +
+      'eller dölja det på fakturor under Inställningar → Försäljning och inköp → Fakturor.',
     errorCode: code,
     status: getErrorEntry(code)?.httpStatus ?? 409,
     data: { ledger_account: ledgerAccount },

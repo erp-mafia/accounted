@@ -1,6 +1,9 @@
 'use client'
 
+import { useEffect } from 'react'
+import { usePathname, useSearchParams } from 'next/navigation'
 import { useIsNavSideHidden } from '@/components/dashboard/use-nav-side-hidden'
+import { settingsPathToRemember, writeLastSettingsPath } from '@/lib/navigation/last-settings'
 import { SettingsRail } from './SettingsRail'
 import { SettingsProvider } from './useSettings'
 
@@ -14,6 +17,13 @@ import { SettingsProvider } from './useSettings'
  */
 export function SettingsShell({ children }: { children: React.ReactNode }) {
   const sideHidden = useIsNavSideHidden()
+  // The page the gear reopens next time (lib/navigation/last-settings.ts).
+  const pathname = usePathname()
+  const search = useSearchParams().toString()
+  useEffect(() => {
+    const path = settingsPathToRemember(pathname, search)
+    if (path) writeLastSettingsPath(path)
+  }, [pathname, search])
   return (
     <SettingsProvider>
       <div className={sideHidden ? 'space-y-6' : 'space-y-6 md:space-y-0'}>

@@ -155,7 +155,7 @@ export function PaymentBankList({ salaryRunId, format }: PaymentBankListProps) {
           action={
             fix === 'employees'
               ? { label: t('employee_bank_link'), href: '/salary/employees' }
-              : { label: t('missing_account_link'), href: '/settings/invoicing' }
+              : { label: t('missing_ids_link'), href: '/settings/bank-payments' }
           }
         >
           {fix === 'employees' && error.employees.length > 0

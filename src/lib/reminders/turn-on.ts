@@ -31,7 +31,7 @@ export type TurnOnEntry = 'offer' | 'status' | null
  * quiet status control (on), or nothing. Reminders that are on keep their
  * control even beside a collections connection, so they can still be turned
  * off. A company with nothing to offer turns reminders on from Försäljning →
- * Utskick.
+ * Påminnelser och inkasso.
  */
 export function turnOnEntry(
   overview: Pick<ReminderSummary, 'available' | 'enabled' | 'collectionsConnected' | 'offerableCount'> | null,

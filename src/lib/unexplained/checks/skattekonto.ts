@@ -85,9 +85,9 @@ async function run(ctx: CheckContext): Promise<CheckRun<SkattekontoReconciliatio
       cannotCheck(subject, ctx.today, {
         code: 'SKATTEKONTO_NOT_IN_BOOKS',
         message_sv:
-          'Skattekontot förs inte i bokföringen (Inställningar → Kopplingar → Skatteverket), så det finns inget att stämma av mot Skatteverket. Inget behöver göras.',
+          'Skattekontot förs inte i bokföringen (Inställningar → Källor → Skatteverket), så det finns inget att stämma av mot Skatteverket. Inget behöver göras.',
         message_en:
-          'The skattekonto is kept outside the books (Settings → Connections → Skatteverket), so there is nothing to reconcile against Skatteverket. Nothing needs to be done.',
+          'The skattekonto is kept outside the books (Settings → Sources → Skatteverket), so there is nothing to reconcile against Skatteverket. Nothing needs to be done.',
       }),
     ]
   }
@@ -114,9 +114,9 @@ async function run(ctx: CheckContext): Promise<CheckRun<SkattekontoReconciliatio
         {
           code: 'SKATTEKONTO_NOT_CONNECTED',
           message_sv:
-            'Skatteverket är inte anslutet för bolaget, så det finns inget saldo från Skatteverket att jämföra skattekontot i bokföringen med. Anslut Skatteverket under Inställningar → Kopplingar → Skatteverket så hämtas saldot.',
+            'Skatteverket är inte anslutet för bolaget, så det finns inget saldo från Skatteverket att jämföra skattekontot i bokföringen med. Anslut Skatteverket under Inställningar → Källor → Skatteverket så hämtas saldot.',
           message_en:
-            'Skatteverket is not connected for the company, so there is no balance from Skatteverket to compare the skattekonto in the books with. Connect Skatteverket under Settings → Connections → Skatteverket to fetch it.',
+            'Skatteverket is not connected for the company, so there is no balance from Skatteverket to compare the skattekonto in the books with. Connect Skatteverket under Settings → Sources → Skatteverket to fetch it.',
         },
         sidesOf(status),
       ),

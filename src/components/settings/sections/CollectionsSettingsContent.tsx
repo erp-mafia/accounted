@@ -17,28 +17,98 @@ import {
 } from '@/components/collections/collections-client'
 import { SettingsLoadError } from '@/components/settings/SettingsLoadError'
 import { SettingsLoadingSkeleton } from '@/components/settings/SettingsLoadingSkeleton'
-import { SettingsBackLink, SettingsGroup, SettingsRow, SettingsRowNote, SettingsSectionHeader } from '@/components/settings/SettingsRows'
+import { SettingsGroup, SettingsRow, SettingsRowNote, SettingsSectionHeader } from '@/components/settings/SettingsRows'
+import { SettingsFormWrapper } from '@/components/settings/SettingsFormWrapper'
+import { InvoiceReminderSettingsForm } from '@/components/settings/InvoiceSettingsForm'
+import { useSettings } from '@/components/settings/useSettings'
+import { TurnOnRemindersSheet } from '@/components/reminders/TurnOnRemindersSheet'
+import { REMINDERS_SENDING_ENABLED } from '@/lib/invoices/reminders-enabled'
+import type { ReminderOverview } from '@/lib/reminders/overview'
+import type { CompanySettings } from '@/types'
 
 /**
- * Inställningar -> Påminnelser och inkasso (/settings/collections), reached
- * from Kopplingar and from Fakturering. What renders is decided by
- * GET /api/settings/collections alone (build spec 3.1): nothing while the
- * installation keeps collections dark, the paywall note without the paid
- * capability, the activation for an owner or admin, then the connection's
- * status and, once active, its rules. A connection that exists always shows,
- * whatever the start gates say.
+ * Inställningar -> Försäljning och inköp -> Påminnelser och inkasso
+ * (/settings/collections), also reached from Fakturor:
+ * every reminder and collection setting of the company. The collections
+ * part is decided by GET /api/settings/collections alone (build spec 3.1):
+ * nothing while the installation keeps collections dark, the paywall note
+ * without the paid capability, the activation for an owner or admin, then
+ * the connection's status and, once active, its rules. A connection that
+ * exists always shows, whatever the start gates say. Below it, the reminder
+ * schedule (while reminder sending exists), read from the company settings,
+ * so it shows whatever the collections answer is.
  */
 export function CollectionsSettingsContent() {
-  const tNav = useTranslations('settings_nav')
   const { data, failed, loading, reload } = useCollectionsSettings()
 
-  if (loading && !data) return <SettingsLoadingSkeleton />
-  if (failed || !data) return <SettingsLoadError onRetry={reload} />
   return (
     <div>
-      <SettingsBackLink href="/settings/connections" label={tNav('connections')} />
-      <CollectionsSettingsBody data={data} reload={reload} />
+      {loading && !data ? (
+        <SettingsLoadingSkeleton />
+      ) : failed || !data ? (
+        <SettingsLoadError onRetry={reload} />
+      ) : (
+        <CollectionsSettingsBody data={data} reload={reload} />
+      )}
+      {REMINDERS_SENDING_ENABLED && <ReminderScheduleSettings />}
     </div>
+  )
+}
+
+/**
+ * When automatic reminders go out: the status row with the turn-on sheet and
+ * the three reminder days. Only rendered while reminder sending exists
+ * (REMINDERS_SENDING_ENABLED): with it switched off product-wide, a status
+ * row and three day fields that change nothing are noise, and the saved
+ * values stay untouched in company_settings since the form is not mounted.
+ */
+function ReminderScheduleSettings() {
+  const { settings, updateSettings } = useSettings()
+  const [remindersOpen, setRemindersOpen] = useState(false)
+
+  if (!settings) return null
+
+  // Only the days: reminders go on and off in the sheet. The settings API
+  // still takes send_invoice_reminders (API and MCP callers); this form never
+  // sends it, so a tab opened before a turn-on cannot turn reminders off.
+  function handleSave(formData: FormData) {
+    const updates: Record<string, unknown> = {
+      reminder_days_level_1:
+        Number.parseInt(formData.get('reminder_days_level_1') as string) || 15,
+      reminder_days_level_2:
+        Number.parseInt(formData.get('reminder_days_level_2') as string) || 30,
+      reminder_days_level_3:
+        Number.parseInt(formData.get('reminder_days_level_3') as string) || 45,
+    }
+    return {
+      updates,
+      onSuccess: (data: Record<string, unknown>) => {
+        updateSettings(data as Partial<CompanySettings>)
+      },
+    }
+  }
+
+  // After the sheet turned reminders on or off or saved the days: the row and the day fields follow.
+  function handleRemindersChanged(overview: ReminderOverview) {
+    updateSettings({
+      send_invoice_reminders: overview.enabled,
+      reminders_enabled_at: overview.enabledAt,
+      reminder_days_level_1: overview.schedule.days[0],
+      reminder_days_level_2: overview.schedule.days[1],
+      reminder_days_level_3: overview.schedule.days[2],
+    })
+  }
+  const savedDays = [settings.reminder_days_level_1, settings.reminder_days_level_2, settings.reminder_days_level_3].join('-')
+
+  return (
+    <>
+      <SettingsFormWrapper onSave={handleSave}>
+        {/* Keyed by the saved days: the uncontrolled fields take the days the sheet saved. */}
+        <InvoiceReminderSettingsForm key={savedDays} settings={settings} onOpenReminders={() => setRemindersOpen(true)} />
+      </SettingsFormWrapper>
+      {/* Outside the form: React events cross the sheet's portal, and its fields must not mark this form dirty. */}
+      <TurnOnRemindersSheet open={remindersOpen} onOpenChange={setRemindersOpen} onChanged={handleRemindersChanged} />
+    </>
   )
 }
 

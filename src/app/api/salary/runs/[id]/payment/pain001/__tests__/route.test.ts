@@ -164,7 +164,7 @@ describe('GET /api/salary/runs/[id]/payment/pain001', () => {
     expect(response.status).toBe(400)
     const body = await response.json()
     expect(body.error).toContain('SignerID')
-    expect(body.error).toContain('Inställningar → Fakturor')
+    expect(body.error).toContain('Inställningar → Källor → Betalningar via banken')
     expect(generatePain001).not.toHaveBeenCalled()
   })
 
@@ -185,7 +185,7 @@ describe('GET /api/salary/runs/[id]/payment/pain001', () => {
     expect(response.status).toBe(400)
     const body = await response.json()
     expect(body.error).toContain('Signer ID')
-    expect(body.error).toContain('Inställningar → Fakturor')
+    expect(body.error).toContain('Inställningar → Källor → Betalningar via banken')
     expect(generatePain001).not.toHaveBeenCalled()
   })
 
@@ -206,7 +206,7 @@ describe('GET /api/salary/runs/[id]/payment/pain001', () => {
     expect(response.status).toBe(400)
     const body = await response.json()
     expect(body.error).toContain('avtals-ID')
-    expect(body.error).toContain('Inställningar → Fakturor')
+    expect(body.error).toContain('Inställningar → Källor → Betalningar via banken')
     expect(generatePain001).not.toHaveBeenCalled()
   })
 

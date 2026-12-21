@@ -3,6 +3,7 @@ import { NextResponse } from 'next/server'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { getMultiUserState } from '@/lib/entitlements/multi-user'
 import { readClientProfileChoice } from '@/lib/company/client-profile'
+import { byraAccessHref, byraConnectionsReaching } from '@/lib/byra/access'
 import { toError } from '@/lib/errors/to-error'
 
 /**
@@ -10,10 +11,25 @@ import { toError } from '@/lib/errors/to-error'
  * Returns members and pending invitations for the current company.
  * Service client on purpose: profiles/emails of other members aren't readable
  * through the caller's RLS context; every query still scopes by companyId.
+ *
+ * For a byrå's client, `byraReach` says who else reaches the company: how
+ * many of the byrå's own connections (agents, API keys, service accounts)
+ * reach it, by the derivation the byrå's Åtkomst lists them with
+ * (lib/byra/access.ts). For everyone who may open Användare, since it is
+ * about who reaches their own company; only the count and the byrå's name,
+ * never names or keys, and the link to Åtkomst only for the byrå's owners
+ * and admins. Null with no such connection.
  */
 export const GET = withRouteContext('company_members.list', async (_request, ctx) => {
   const { companyId, user } = ctx
   const serviceClient = await createServiceClient()
+
+  // Started now, so it runs beside the roster reads. Best-effort: a failed
+  // read leaves the line out, never the roster.
+  const byraReachRead = byraConnectionsReaching(serviceClient, companyId, user.id).catch((error: unknown) => {
+    ctx.log.warn('byrå reach read failed: the line is left out', { error: error instanceof Error ? error.message : String(error) })
+    return null
+  })
 
   // Fetch members (source column may not exist if migration not yet applied)
   let members: { id: string; user_id: string; role: string; source?: string; joined_at: string }[] | null = null
@@ -78,6 +94,7 @@ export const GET = withRouteContext('company_members.list', async (_request, ctx
         readClientProfileChoice(serviceClient, companyId, user.id),
       ])
     : [null, null]
+  const byraReach = await byraReachRead
 
   return NextResponse.json({
     data: {
@@ -95,6 +112,14 @@ export const GET = withRouteContext('company_members.list', async (_request, ctx
       canInvite,
       inviteRequiresUpgrade: multiUserAccess?.state === 'frozen',
       profileChoice,
+      byraReach:
+        byraReach && byraReach.connections > 0
+          ? {
+              byraName: byraReach.teamName,
+              count: byraReach.connections,
+              accessHref: byraReach.viewerManagesByra ? byraAccessHref(companyId) : null,
+            }
+          : null,
     },
   })
 })

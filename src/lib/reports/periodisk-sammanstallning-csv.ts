@@ -73,8 +73,8 @@ const FILER_VAT_NUMBER_RE = /^(?:SE)?(\d{12})$/
 // Digits and hyphens, with a plus sign only in front of an international number.
 const CONTACT_PHONE_RE = /^\+?(?=[-\d]*\d)[-\d]+$/
 
-const SETTINGS_PLACE_SV = 'Inställningar → Bokföring → Moms och skatt'
-const SETTINGS_PLACE_EN = 'Inställningar → Bokföring → Moms och skatt (Settings → Bookkeeping → VAT and tax)'
+const SETTINGS_PLACE_SV = 'Inställningar → Bokföring och skatt → Moms och skatt'
+const SETTINGS_PLACE_EN = 'Inställningar → Bokföring och skatt → Moms och skatt (Settings → Bookkeeping and tax → VAT and tax)'
 
 /**
  * Encode the period for the file header.

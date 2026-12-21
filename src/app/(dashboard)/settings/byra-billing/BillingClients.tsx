@@ -5,7 +5,7 @@ import { useTranslations } from 'next-intl'
 import { LIST_BLEED_CLASS, TD_CLASS, TH_CLASS } from '@/components/ui/dry-table-classes'
 import type { ClientsAccessView } from '@/lib/byra-billing/view'
 import { cn, formatDate } from '@/lib/utils'
-import { AccessCell, AccessDialog } from '../ClientAccess'
+import { AccessCell, AccessDialog } from '@/app/(dashboard)/clients/ClientAccess'
 import { StopPayingButton } from './ByraBillingActions'
 
 export interface BillingClientRow {

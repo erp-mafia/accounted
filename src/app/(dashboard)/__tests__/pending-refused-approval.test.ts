@@ -151,6 +151,7 @@ describe('/pending, a refused approval', () => {
       'refusal_fix_tax_link',
       'refusal_fix_disabled_payee',
       'refusal_fix_bookkeeping_link',
+      'refusal_fix_bank_accounts_link',
       'refusal_fix_filing_personnummer',
       'refusal_fix_filing_signer',
       'refusal_fix_security_link',

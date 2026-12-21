@@ -10,7 +10,7 @@ import { DestructiveConfirmDialog, useDestructiveConfirm } from '@/components/ui
 import AccountCombobox from '@/components/bookkeeping/AccountCombobox'
 import { SettingsLoadingSkeleton } from '@/components/settings/SettingsLoadingSkeleton'
 import {
-  SettingsBackLink,
+  KallorBackLink,
   SettingsGroup,
   SettingsInput,
   SettingsRow,
@@ -164,7 +164,7 @@ export function PosSalesSettingsContent() {
 
   return (
     <div>
-      <SettingsBackLink href="/settings/connections" label={tNav('connections')} />
+      <KallorBackLink />
       <SettingsSectionHeader title={tNav('pos')} intro={tIntro('pos')} />
 
       {connectionsError && connections !== null && (

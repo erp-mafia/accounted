@@ -26,7 +26,7 @@ describe('fixable refusals', () => {
     // A staged bank row on a turned-off invoice payee: refused before the
     // account or the row is written, and an owner or admin turns it on in the
     // bookkeeping settings.
-    expect(fixableRefusalFor('create_transaction', 'CASH_ACCOUNT_DISABLED_PAYEE')?.fixHref).toBe('/settings/bookkeeping')
+    expect(fixableRefusalFor('create_transaction', 'CASH_ACCOUNT_DISABLED_PAYEE')?.fixHref).toBe('/accounts')
     expect(fixableRefusalFor('categorize_transaction', 'CASH_ACCOUNT_DISABLED_PAYEE')).toBeNull()
     // A salary booking whose payment date no fiscal year covers: refused
     // before the run's status moves, and the year is created under

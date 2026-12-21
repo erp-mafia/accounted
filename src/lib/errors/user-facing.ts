@@ -16,7 +16,7 @@
  *     sent its reader looking for a fault in their own file.
  *
  *   "Räkenskapsåret 2021 ... är markerat som avslutat i ett tidigare program
- *     ... Öppna det igen under Inställningar > Bokföring > Räkenskapsår"
+ *     ... Öppna det igen under Inställningar > Bokföring och skatt > Räkenskapsår"
  *     reached it as "Ett oväntat serverfel uppstod. Försök igen senare." An
  *     expected, self-serve state, reported as a 500.
  *

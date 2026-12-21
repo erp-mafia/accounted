@@ -20,6 +20,18 @@ export interface MembersProfileChoice {
   preselected: ProfileId
 }
 
+/**
+ * Who else reaches a byrå's client (GET /api/company/members, lib/byra/access.ts):
+ * how many of the byrå's own connections reach it, and where the byrå's
+ * managers see them in Åtkomst.
+ */
+export interface MembersByraReach {
+  byraName: string
+  count: number
+  /** Åtkomst filtered to this client, for the byrå's owners and admins only. */
+  accessHref: string | null
+}
+
 export interface CompanyMembersPayload<M, I> {
   members: M[]
   invitations: I[]
@@ -28,6 +40,20 @@ export interface CompanyMembersPayload<M, I> {
   inviteRequiresUpgrade: boolean
   /** Present for the byrå of a client company: the invite form then requires a profile. */
   profileChoice: MembersProfileChoice | null
+  /** Present for a byrå's client that its byrå's connections reach. */
+  byraReach: MembersByraReach | null
+}
+
+/**
+ * Only a well-formed reach adds the line: a count of at least one, the
+ * byrå's name, and a link that stays inside the app's Åtkomst or none.
+ */
+function parseByraReach(value: unknown): MembersByraReach | null {
+  if (typeof value !== 'object' || value === null) return null
+  const r = value as { byraName?: unknown; count?: unknown; accessHref?: unknown }
+  if (typeof r.byraName !== 'string' || typeof r.count !== 'number' || !Number.isInteger(r.count) || r.count < 1) return null
+  const accessHref = typeof r.accessHref === 'string' && r.accessHref.startsWith('/byra/access') ? r.accessHref : null
+  return { byraName: r.byraName, count: r.count, accessHref }
 }
 
 export function parseCompanyMembersPayload<M, I>(body: unknown): CompanyMembersPayload<M, I> | null {
@@ -40,6 +66,7 @@ export function parseCompanyMembersPayload<M, I>(body: unknown): CompanyMembersP
     canInvite?: unknown
     inviteRequiresUpgrade?: unknown
     profileChoice?: unknown
+    byraReach?: unknown
   }
   if (!Array.isArray(d.members) || !Array.isArray(d.invitations)) return null
   const choice = d.profileChoice as { current?: unknown; preselected?: unknown } | null | undefined
@@ -57,6 +84,8 @@ export function parseCompanyMembersPayload<M, I>(body: unknown): CompanyMembersP
       choice && typeof choice === 'object' && isProfileId(choice.preselected)
         ? { current: isProfileId(choice.current) ? choice.current : null, preselected: choice.preselected }
         : null,
+    // An older server, or a company no byrå connection reaches, has no line.
+    byraReach: parseByraReach(d.byraReach),
   }
 }
 

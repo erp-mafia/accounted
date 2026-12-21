@@ -1,14 +1,14 @@
 /**
  * "Avstängda bankkonton" is the way back the archive dialog promises
- * ("Kontot kan slås på igen under Inställningar → Bokföring"). It lists every
- * account no bank connection holds, also one left on a revoked connection.
+ * ("Kontot kan slås på igen under Pengar → Konton och saldo"). It lists every
+ * account no bank connection holds, also one left on a revoked connection,
+ * under the list of Konton och saldo, the bank accounts' one home.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createElement } from 'react'
 import { renderInLocale, visibleText } from '@/tests/i18n-render'
 import sv from '@/messages/sv.json'
 import type { CashAccountWithBank } from '@/lib/cash-accounts/labels'
-import type { CompanySettings } from '@/types'
 
 const state = vi.hoisted(() => ({ accounts: [] as unknown[], role: 'owner' }))
 
@@ -21,7 +21,7 @@ vi.mock('@/lib/reference-data/hooks', () => ({
 }))
 vi.mock('@/contexts/CompanyContext', () => ({ useCompany: () => ({ role: state.role }) }))
 
-import { VoucherSeriesPerCashAccountForm } from '../VoucherSeriesPerCashAccountForm'
+import { SwitchedOffBankAccounts } from '../SwitchedOffBankAccounts'
 
 const HEADING = sv.settings_voucher_series.per_account_disabled_heading
 
@@ -39,7 +39,7 @@ const account = (name: string, enabled: boolean, status: string | null) => ({
 /** The names listed under the heading, in order; null when the group is not there. */
 function switchedOff(...accounts: ReturnType<typeof account>[]): string[] | null {
   state.accounts = accounts
-  const text = visibleText(renderInLocale(createElement(VoucherSeriesPerCashAccountForm, { settings: {} as CompanySettings }), 'sv'))
+  const text = visibleText(renderInLocale(createElement(SwitchedOffBankAccounts, {}), 'sv'))
   const at = text.indexOf(HEADING)
   if (at < 0) return null
   const below = text.slice(at).join(' ')
@@ -57,5 +57,16 @@ describe('Avstängda bankkonton', () => {
 
   it('leaves out an account a bank connection still holds: it is turned on from there', () => {
     expect(switchedOff(account('Skattesparande', false, 'active'), account('Buffert', false, 'expired'))).toBeNull()
+  })
+
+  it('leaves out the accounts that are on', () => {
+    expect(switchedOff(account('Företagskonto', true, null))).toBeNull()
+  })
+
+  it('is shown to an owner or admin only, the same gate as the server', () => {
+    state.role = 'member'
+    expect(switchedOff(account('Handkassa', false, null))).toBeNull()
+    state.role = 'admin'
+    expect(switchedOff(account('Handkassa', false, null))).toEqual(['Handkassa'])
   })
 })

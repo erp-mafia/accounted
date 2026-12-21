@@ -17,8 +17,6 @@ import { SettingsFormWrapper } from '@/components/settings/SettingsFormWrapper'
 import { SettingsLoadError } from '@/components/settings/SettingsLoadError'
 import { SettingsLoadingSkeleton } from '@/components/settings/SettingsLoadingSkeleton'
 import { SettingsGroup, SettingsRow, SettingsRowEnd, SettingsSectionHeader, SettingsViewerScope } from '@/components/settings/SettingsRows'
-import { SwedbankFileIdsSettings, swedbankFileIdUpdates } from '@/components/settings/SwedbankFileIdsSettings'
-import { NordeaSignerIdSettings, nordeaSignerIdUpdates } from '@/components/settings/NordeaSignerIdSettings'
 import { useCompany } from '@/contexts/CompanyContext'
 import { useSettings } from '@/components/settings/useSettings'
 import type { CompanySettings } from '@/types'
@@ -56,8 +54,6 @@ export function InvoicingSettingsContent() {
       invoice_default_days: parseInt(formData.get('invoice_default_days') as string) || 30,
       invoice_default_notes: (formData.get('invoice_default_notes') as string) || null,
       default_our_reference: (formData.get('default_our_reference') as string) || null,
-      ...(settings ? swedbankFileIdUpdates(formData, settings) : {}),
-      ...(settings ? nordeaSignerIdUpdates(formData, settings) : {}),
       ...selfBillingSettingsUpdates(formData),
     }
     return {
@@ -82,12 +78,10 @@ export function InvoicingSettingsContent() {
       {/* Shown once the accounts above have their length: they came later and
           pushed every field of the form down while it was being used. */}
       <div className={awaitingAccounts ? 'invisible' : undefined}>
+        {/* The bank's ids for outgoing payment files are edited under
+            Betalningar via banken (BankPaymentsSettingsContent), where
+            supplier payments are set up. */}
         <SettingsFormWrapper onSave={handleSave}>
-          {/* Swedbank's ids and Nordea's Signer ID for payment files, next to
-              the bank details above: owner/admin of a company at that bank
-              only, saved with this form. */}
-          <SwedbankFileIdsSettings settings={settings} />
-          <NordeaSignerIdSettings settings={settings} />
           <InvoiceSettingsForm
             settings={settings}
             // Invoice kinds on/off, right after Fakturainställningar: each
@@ -117,8 +111,9 @@ export function InvoicingSettingsContent() {
           <PdfPrintSettings settings={settings} onUpdate={updateSettings} />
         </SettingsViewerScope>
 
-        {/* Påminnelser och inkasso lives under Kopplingar; linked here only
-            where the installation offers it or a connection exists. */}
+        {/* Påminnelser och inkasso is a section of its own under Försäljning;
+            linked here only where the installation offers collections or a
+            connection exists. */}
         {collectionsEntryShown(collections) ? (
           <SettingsGroup>
             <SettingsRow label={tCollections('title')} help={tConnections('collections_help')}>

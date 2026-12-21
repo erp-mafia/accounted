@@ -1790,7 +1790,7 @@ export const paymentsUsage = defineOperation({
       'sent it to the provider, not the month it was drafted. included_payments is what the month includes (10 unless raised ' +
       'for the company) and cap_payments the hard stop: the same number, or a higher safety ceiling once billed_above_included ' +
       'is true and payments above what is included cost unit_price_ore each, billed in arrears. extra_offered says that charge ' +
-      'is on offer: a person opens it under Settings → Connections → Bank payments (Fler betalningar), at the price stated there; an agent cannot. byra_name is there when a byrå pays for the company, and then only the byrå\'s own people open it. subscription_required says ' +
+      'is on offer: a person opens it under Settings → Sources → Bank payments (Fler betalningar), at the price stated there; an agent cannot. byra_name is there when a byrå pays for the company, and then only the byrå\'s own people open it. subscription_required says ' +
       'it would be, but the company has no subscription of its own (a trial or a free period) and stops at what is included until a ' +
       'person starts one under Settings → Company → Subscription. subscription_starting says the company has one, started during the trial, and ' +
       'stops at what is included until its first charge at the end of the trial; nothing is to be started. remaining_payments is what the ' +
@@ -1800,7 +1800,7 @@ export const paymentsUsage = defineOperation({
     useWhen: 'Before a batch of bank payments, to see how many the month still takes.',
     doNotUseFor: 'Payment files (pain.001): they are not bank payments and are neither counted nor capped.',
     pitfalls: [
-      'A person opens more under Settings, Connections, Bank payments; no API raises the cap or opens the charge.',
+      'A person opens more under Settings, Sources, Bank payments; no API raises the cap or opens the charge.',
       'extra_payments counts payments above what is included: billed when billed_above_included, otherwise non-zero only when two signings raced past the cap or the cap was lowered mid-month. The counter is read from the orders, never edited.',
     ],
     example: {

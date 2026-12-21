@@ -655,7 +655,7 @@ function vmbNegativeMarginFinding(
     : 'Den negativa marginalen förs inte över till en annan period. Vid vanlig vinstmarginalbeskattning ' +
       'får förlusten på en vara inte räknas av mot vinst på andra varor (ML 20 kap. 13 §). Vid förenklad ' +
       `vinstmarginalbeskattning gäller ${paragraph15} Använder företaget förenklad ` +
-      'vinstmarginalbeskattning, svara ja under Inställningar → Bokföring → Moms och skatt: då lägger ' +
+      'vinstmarginalbeskattning, svara ja under Inställningar → Bokföring och skatt → Moms och skatt: då lägger ' +
       'Accounted beloppet till nästa periods inköp, per momssats.'
   return {
     code: 'VMB_NEGATIVE_MARGIN',
@@ -667,7 +667,7 @@ function vmbNegativeMarginFinding(
       (vmbForenklad === false
         ? ''
         : ' Använder företaget förenklad vinstmarginalbeskattning, ange det under Inställningar → ' +
-          'Bokföring → Moms och skatt, så förs beloppet till nästa period.'),
+          'Bokföring och skatt → Moms och skatt, så förs beloppet till nästa period.'),
     detail: `${falt07} ${notCarried}`,
     rutor: ['ruta07'],
   }

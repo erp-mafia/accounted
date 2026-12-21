@@ -134,7 +134,7 @@ De fullständiga behandlingsreglerna finns i den genererade systemdokumentatione
 
 ### 4.5 Dimensioner
 
-[OM DIMENSIONER ANVÄNDS: konteringsrader kan märkas med dimensionsvärden för uppföljning per kostnadsställe, projekt eller egen dimension. Dimensionerna påverkar inte huvudbokföringens saldon. Visas under **Bokföring > Dimensioner** när dimensioner har slagits på under **Inställningar > Bokföring > Allmänt**. STRYK DETTA AVSNITT OM DIMENSIONER INTE ANVÄNDS.]
+[OM DIMENSIONER ANVÄNDS: konteringsrader kan märkas med dimensionsvärden för uppföljning per kostnadsställe, projekt eller egen dimension. Dimensionerna påverkar inte huvudbokföringens saldon. Visas under **Bokföring > Dimensioner** när dimensioner har slagits på under **Inställningar > Bokföring och skatt > Bokföring**. STRYK DETTA AVSNITT OM DIMENSIONER INTE ANVÄNDS.]
 
 ### 4.6 Avstämningsordning
 
@@ -148,7 +148,7 @@ Verifikationsnummer tilldelas i löpande följd av systemet vid bokföring. Numr
 
 Systemet stödjer flera verifikationsserier. Företag som skapats från och med den 6 september 2026 får standarduppsättningen: A manuella verifikationer, banktransaktioner och övrigt, B kundfakturor, C inbetalningar från kunder, D leverantörsfakturor, E utbetalningar till leverantörer, H periodiseringar, I bokslut, K lön, L kontantfakturor och webbutiksorder samt M momsredovisning. Äldre företag har alla verifikationer i serie A om inget annat valts.
 
-Standardserie per verifikattyp ställs in under **Inställningar > Bokföring > Allmänt**, där standarduppsättningen också kan väljas i efterhand. Ett bankkonto kan ha en egen serie för verifikationer som skapas från dess transaktioner, och serien kan ändras för ett enskilt verifikat när det bokförs. Ett byte gäller nya verifikationer, görs lämpligen vid ett räkenskapsårs början och registreras i behandlingshistoriken.
+Standardserie per verifikattyp ställs in under **Inställningar > Bokföring och skatt > Bokföring**, där standarduppsättningen också kan väljas i efterhand. Ett bankkonto kan ha en egen serie för verifikationer som skapas från dess transaktioner, och serien kan ändras för ett enskilt verifikat när det bokförs. Ett byte gäller nya verifikationer, görs lämpligen vid ett räkenskapsårs början och registreras i behandlingshistoriken.
 
 Verifikationsserier som används i detta företag och från vilket datum de gäller: [ANGE, t.ex. "Serie A för all bokföring från 2025-01-01" eller "Standarduppsättningen från 2027-01-01, dessförinnan endast serie A"]
 
@@ -198,7 +198,7 @@ Dokument som är kopplade till bokförda eller omförda verifikationer kan inte 
 
 7.1. Räkenskapsår kan stängas och låsas. I ett låst räkenskapsår kan inga nya bokföringsposter göras. Låsningen upprätthålls av databastriggrar, inte enbart av gränssnittet.
 
-7.2. Utöver låsning av hela räkenskapsår kan ett låsdatum sättas för företaget, t.ex. efter varje momsperiod. Ingen bokföring kan ske på datum till och med låsdatumet. Ställs in under **Inställningar > Bokföring > Allmänt** (Periodlåsning).
+7.2. Utöver låsning av hela räkenskapsår kan ett låsdatum sättas för företaget, t.ex. efter varje momsperiod. Ingen bokföring kan ske på datum till och med låsdatumet. Ställs in under **Inställningar > Bokföring och skatt > Bokföring** (Periodlåsning).
 
 7.3. Årsbokslut registreras som bokföringsposter i systemet.
 
@@ -291,7 +291,7 @@ Varje verifikation registreras i behandlingshistoriken med tidpunkt, sätt och u
 
 ## 12. API-nycklar och maskinell åtkomst
 
-12.1. Externa system och AI-assistenter kan ges åtkomst till bokföringen via API-nycklar. Nycklarna skapas och återkallas under **Inställningar > Kopplingar > API och MCP**.
+12.1. Externa system och AI-assistenter kan ges åtkomst till bokföringen via API-nycklar. Nycklarna skapas och återkallas under **Agenter > Koppla en agent**.
 
 12.2. Varje nyckel har avgränsade behörigheter (scopes), t.ex. enbart läsning av rapporter eller skrivning av transaktioner. En nyckel kan aldrig göra mer än sina tilldelade behörigheter.
 

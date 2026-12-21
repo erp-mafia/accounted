@@ -91,6 +91,7 @@ import dynamic from 'next/dynamic'
 import { ImportDropZone, type ImportDropTarget } from '@/components/import/ImportDropZone'
 import { ImportRow, LogoChip } from '@/components/import/ImportRow'
 import { MIGRATION_PROVIDERS } from '@/lib/providers/catalog'
+import { WAYS_IN_HREF } from '@/lib/navigation/settings-sections'
 import { useViewerLock } from '@/components/ui/viewer-lock'
 import BankSyncStatusChip from '@/components/transactions/BankSyncStatusChip'
 import { useCameFrom } from '@/components/dashboard/use-came-from'
@@ -2354,11 +2355,11 @@ export default function ImportPage() {
               />
             )}
             {/* What arrives on its own (bank, Stripe, a webshop) is set up
-                under Kopplingar: one line where five rows used to be. */}
+                under Källor: one line where five rows used to be. */}
             <p className="pt-3 text-xs leading-5 text-muted-foreground">
               {t.rich('connections_pointer', {
                 link: (chunks) => (
-                  <Link href="/settings/connections" className="text-foreground underline underline-offset-[3px]">
+                  <Link href={WAYS_IN_HREF} className="text-foreground underline underline-offset-[3px]">
                     {chunks}
                   </Link>
                 ),

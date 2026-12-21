@@ -97,12 +97,12 @@ describe('a document on a verifikat in a locked or closed year', () => {
   it('says why and the way forward the product offers', () => {
     expect(answer.httpStatus).toBe(400)
     expect(answer.message_sv).toContain('låst eller stängt räkenskapsår')
-    expect(answer.message_sv).toContain('Inställningar → Bokföring → Räkenskapsår')
+    expect(answer.message_sv).toContain('Inställningar → Bokföring och skatt → Räkenskapsår')
     // True for a file refused at upload and for one already stored (a link, an attach).
     expect(answer.message_sv).toContain('kan filen ändå sparas, utan koppling till verifikationen')
     // The Dokument section is not shown to every company (lib/arkiv/flag.ts).
     expect(answer.message_sv).not.toContain('Dokument')
-    expect(answer.message_en).toContain('Settings → Bookkeeping → Fiscal years')
+    expect(answer.message_en).toContain('Settings → Bookkeeping and tax → Fiscal years')
     expect(answer.remediation?.description).toMatch(/gnubok_unlock_period[\s\S]*gnubok_reopen_fiscal_period_external/)
     // v1 caches a 4xx under its Idempotency-Key: the retry after unlocking needs a new one.
     expect(answer.remediation?.description).toContain('with a new Idempotency-Key')

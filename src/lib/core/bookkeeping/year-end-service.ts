@@ -206,7 +206,7 @@ async function nextYearBlocker(
     code: 'NEXT_PERIOD_OVERLAPS',
     message:
       `Nästa räkenskapsår kan inte skapas: tolv månader från ${next.start} går in i räkenskapsåret som börjar ${later.period_start}. ` +
-      'Lägg till året mellan dem under Inställningar → Bokföring → Räkenskapsår, så att det slutar dagen före.',
+      'Lägg till året mellan dem under Inställningar → Bokföring och skatt → Räkenskapsår, så att det slutar dagen före.',
   }
 }
 

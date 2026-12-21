@@ -230,7 +230,7 @@ function RemoveCashAccountBody({
               </Button>
               {state.toBank && (
                 <Button asChild>
-                  <Link href="/settings/connections" onClick={onClose}>
+                  <Link href="/settings/banking" onClick={onClose}>
                     {t('remove_refused_to_bank')}
                   </Link>
                 </Button>

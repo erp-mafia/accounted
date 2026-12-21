@@ -168,7 +168,7 @@ export async function resolveSettlementAccount(
  *
  * The company's primary cash account is the answer the product already gives
  * for "which bank account, when nothing else says" (lib/cash-accounts/primary.ts):
- * the user picks it under Inställningar → Bokföring, audit_cash_accounts_routing
+ * the user picks it under Pengar → Konton och saldo, audit_cash_accounts_routing
  * logs every change, and reconciliation files unbound rows under it. A primary
  * counts only when it is one the user could pick today (primaryIneligibleReason:
  * enabled, SEK, a giro or bank account), so a payment never lands on a

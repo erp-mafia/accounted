@@ -89,7 +89,7 @@ const missingComparatives = (code: string, statement: string, input: IxbrlArsred
     `Jämförelsesiffror saknas i ${statement}. De krävs eftersom det här inte är företagets första räkenskapsår, ` +
       `och räkenskapsåret som slutar ${addDaysIso(input.period.start, -1)} finns inte i bokföringen eller gick inte att läsa. ` +
       'Lägg in året genom att importera en SIE-fil för det eller bokföra en bankrad daterad i det. ' +
-      'Saknas högst 18 månader kan du också lägga till det under Inställningar → Bokföring → Räkenskapsår.',
+      'Saknas högst 18 månader kan du också lägga till det under Inställningar → Bokföring och skatt → Räkenskapsår.',
   )
 
 const RULES: Rule[] = [

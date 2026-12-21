@@ -546,7 +546,7 @@ describe('GET /api/skatteverket/tax-payments/[period]/payment-file', () => {
     expect(response.status).toBe(400)
     const body = await response.json()
     expect(body.error).toContain('Nordea kräver företagets Signer ID')
-    expect(body.error).toContain('Inställningar → Fakturor')
+    expect(body.error).toContain('Inställningar → Källor → Betalningar via banken')
     expect(mockGeneratePain001).not.toHaveBeenCalled()
   })
 
@@ -567,7 +567,7 @@ describe('GET /api/skatteverket/tax-payments/[period]/payment-file', () => {
     expect(response.status).toBe(400)
     const body = await response.json()
     expect(body.error).toContain('Nordea kräver företagets avtals-ID')
-    expect(body.error).toContain('Inställningar → Fakturor')
+    expect(body.error).toContain('Inställningar → Källor → Betalningar via banken')
     expect(mockGeneratePain001).not.toHaveBeenCalled()
   })
 

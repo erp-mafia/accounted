@@ -332,7 +332,7 @@ function fail(
  * file without them at upload ("Aktivt id för fullmaktshavare saknas").
  */
 export const SWEDBANK_IDS_MISSING_SV =
-  'Swedbank kräver företagets SignerID och avtals-id (Corporate Pay) i betalfilen. Du får dem av Swedbank. Fyll i dem under Inställningar → Fakturor.'
+  'Swedbank kräver företagets SignerID och avtals-id (Corporate Pay) i betalfilen. Du får dem av Swedbank. Fyll i dem under Inställningar → Källor → Betalningar via banken.'
 
 /** A builder refusal in the structured-errors catalogue (lib/errors/structured-errors.ts). */
 export interface SalaryPaymentFileRefusal {

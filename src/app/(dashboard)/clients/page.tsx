@@ -8,6 +8,7 @@ import { switchCampaign, switchDaysLeft } from '@/lib/bank-feed/switch-campaign'
 import type { TeamLicence } from '@/lib/byra-billing/access-state'
 import { byraBillingConfigured, byraPaymentsPossible } from '@/lib/byra-billing/config'
 import { readTeamLicence, teamSubscriptionOpen } from '@/lib/byra-billing/load-access'
+import { byraBillingHref, byraBillingPageHasContent, byraChoosesAccess } from '@/lib/byra-billing/page-open'
 import { readTeamSubscription } from '@/lib/stripe/team-subscription'
 import { readClientSort } from '@/lib/clients/aggregate'
 import { fetchClientOverview } from '@/lib/clients/fetch-client-overview'
@@ -15,6 +16,7 @@ import { hasFormerKycClients, loadLatestAnswerByCompany, loadLatestKycByCompany 
 import { CLIENTS_KYC_PARAM } from '@/lib/clients/kyc-fields'
 import { loadClientConnectCells } from '@/lib/clients/connect-link/overview'
 import { listTakeInCandidates, takeInNotice } from '@/lib/clients/take-in'
+import { BYRA_SIGNUP_ACCESS_HREF } from '@/lib/navigation/settings-sections'
 import { createServiceClient } from '@/lib/supabase/server'
 import { createLogger } from '@/lib/logger'
 import { formatDateLong } from '@/lib/utils'
@@ -146,13 +148,13 @@ export default async function ClientsPage({
       log.warn('licence read failed: the test notice and the billing link are left out', { error: error instanceof Error ? error.message : String(error) })
     }
   }
-  const choosesAccess = licence !== null && byraBillingConfigured() && licence.kind !== 'agreement'
+  const choosesAccess = licence !== null && byraChoosesAccess(licence)
   // Under an agreement too, while the byrå still has a subscription of its
   // own to see and stop, behind on a payment included.
-  const showBillingLink = canCreate && licence !== null && (choosesAccess || subscriptionOpen)
+  const showBillingLink = canCreate && licence !== null && byraBillingPageHasContent(licence, subscriptionOpen)
   const params = await searchParams
   // A card saved in Stripe Checkout before the choice moved to Betalning returns here.
-  if (params.access === 'paid') redirect('/clients/billing?access=paid')
+  if (params.access === 'paid') redirect(byraBillingHref({ access: 'paid' }))
   const takeIn = await takeInRead
   const kyc = await kycRead
   const kycAnswered = await answeredRead
@@ -183,11 +185,11 @@ export default async function ClientsPage({
         action={
           <div className="flex items-center gap-2">
             <Button size="toolbar" variant="ghost" className="text-muted-foreground" asChild>
-              <Link href="/clients/access">{t('access_link')}</Link>
+              <Link href={BYRA_SIGNUP_ACCESS_HREF}>{t('access_link')}</Link>
             </Button>
             {showBillingLink && (
               <Button size="toolbar" variant="ghost" className="text-muted-foreground" asChild>
-                <Link href="/clients/billing">{t('billing_link')}</Link>
+                <Link href={byraBillingHref()}>{t('billing_link')}</Link>
               </Button>
             )}
             {hasFormer && (

@@ -137,8 +137,8 @@ describe('buildAssistantSnapshot', () => {
 
   it('tells the model where the profile values are edited', async () => {
     const snap = await buildAssistantSnapshot(supabaseWith({ vat_registered: true }), 'c1')
-    expect(snap).toContain('Inställningar → Bokföring → Moms och skatt (moms)')
-    expect(snap).toContain('Inställningar → Bokföring → Löner (löner)')
+    expect(snap).toContain('Inställningar → Bokföring och skatt → Moms och skatt (moms)')
+    expect(snap).toContain('Inställningar → Bokföring och skatt → Löner (löner)')
     expect(snap).toContain('Inställningar → Bokföring (bokföringsmetod)')
   })
 
