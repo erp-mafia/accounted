@@ -10613,7 +10613,7 @@
     "unknown_error": "Okänt fel.",
     "ai_suggested_supplier": "Föreslagen leverantör (från fakturan): {name}",
     "ai_org_number": "Org.nr {orgNumber}",
-    "ai_no_org_number": "Ingen organisationsnummer hittades",
+    "ai_no_org_number": "Inget organisationsnummer hittades",
     "ai_supplier_not_in_system": ": leverantören finns inte upplagd ännu.",
     "create_and_select": "Skapa & välj",
     "section_accounting": "Kontering",
