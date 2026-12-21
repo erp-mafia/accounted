@@ -11,7 +11,7 @@ import { seedCompany } from './fixtures'
  * POST bokslutsdispositioner reads the year's ledger, computes a disposition
  * and posts it, in requests of their own, so two requests at once each posted
  * it. The route now gives each disposition a source_id named after the year
- * and its latest disposition when it was read, and
+ * and the dispositions it held when it was read, and
  * refuse_second_year_end_disposition refuses the posting of a year_end
  * verifikat named "Bokslutsdisposition: ..." while another with the same
  * source_id is posted or stornoed in the year (PT409

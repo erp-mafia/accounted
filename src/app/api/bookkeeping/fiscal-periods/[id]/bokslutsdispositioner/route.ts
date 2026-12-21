@@ -15,6 +15,7 @@ import { calculateSarskildLoneskatt } from '@/lib/bokslut/tax-provision/sarskild
 import { proposeOveravskrivningar } from '@/lib/bokslut/reserves/overavskrivningar-service'
 import { calculateOveravskrivningar } from '@/lib/bokslut/reserves/overavskrivningar-calculator'
 import { roundOre } from '@/lib/money'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { ACCOUNT_NUMBER_RE } from '@/lib/invariants'
 import {
   ateforingDispositions,
@@ -412,17 +413,19 @@ async function dispositionSourceId(
   companyId: string,
   fiscalPeriodId: string,
 ): Promise<string> {
-  const { data, error } = await supabase
-    .from('journal_entries')
-    .select('id')
-    .eq('company_id', companyId)
-    .eq('fiscal_period_id', fiscalPeriodId)
-    .eq('source_type', 'year_end')
-    .in('status', ['posted', 'reversed'])
-    .neq('source_id', fiscalPeriodId)
-    .order('id')
-  if (error) throw new Error(`Failed to read the year's dispositions: ${error.message}`)
-  const held = ((data ?? []) as { id: string }[]).map((row) => row.id).join(',')
+  const rows = await fetchAllRows<{ id: string }>(({ from, to }) =>
+    supabase
+      .from('journal_entries')
+      .select('id')
+      .eq('company_id', companyId)
+      .eq('fiscal_period_id', fiscalPeriodId)
+      .eq('source_type', 'year_end')
+      .in('status', ['posted', 'reversed'])
+      .neq('source_id', fiscalPeriodId)
+      .order('id')
+      .range(from, to),
+  )
+  const held = rows.map((row) => row.id).join(',')
   const bytes = createHash('sha1')
     .update(`accounted:year-end-disposition:${fiscalPeriodId}:${held}`, 'utf8')
     .digest()

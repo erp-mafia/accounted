@@ -13,11 +13,11 @@
 -- (uq_year_end_corporate_tax_per_period).
 --
 -- The route now names what each disposition was computed from: its source_id
--- is a name-based uuid of the fiscal year and the latest disposition so named
--- (a year_end verifikat with a source_id other than the year itself), posted
--- or stornoed, when the request read it, taken before the computation. Every
--- disposition posted becomes the latest, so a request computed after it
--- names another source. Two requests that read the same dispositions name
+-- is a name-based uuid of the fiscal year and the ids of the dispositions so
+-- named (year_end verifikat with a source_id other than the year itself),
+-- posted or stornoed, the year held when the request read it, taken before
+-- the computation. Every disposition posted joins that set, so a request
+-- computed after it names another source. Two requests that read the same dispositions name
 -- the same one, also when another year_end verifikat (an avskrivning, say)
 -- posted between the reads. The route and the lookup below read the
 -- source_id, never the description, which an inline rättelse may change.
