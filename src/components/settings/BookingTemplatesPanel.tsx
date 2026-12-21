@@ -4,7 +4,7 @@ import { useLocale, useTranslations } from 'next-intl'
 import { useMemo, useState, useRef } from 'react'
 import { Button } from '@/components/ui/button'
 import { SettingsListSkeleton } from '@/components/settings/SettingsLoadingSkeleton'
-import { LoadError } from '@/components/ui/empty-state'
+import { EmptyState, LoadError } from '@/components/ui/empty-state'
 import { Badge } from '@/components/ui/badge'
 import { HelpPopover } from '@/components/ui/help-popover'
 import { useToast } from '@/components/ui/use-toast'
@@ -263,9 +263,7 @@ export function BookingTemplatesPanel() {
       ) : loadFailed ? (
         <LoadError title={t('toast_fetch_failed')} onRetry={() => void retryTemplates()} />
       ) : templates.length === 0 ? (
-        <p className="py-12 text-center text-sm text-muted-foreground">
-          {t('empty_state')}
-        </p>
+        <EmptyState title={t('empty_state')} className="pt-4" />
       ) : null}
     </SettingsGroup>
 
