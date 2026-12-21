@@ -75,6 +75,15 @@ describe('POST /api/bank/open-payments/invites', () => {
     expect(db.payloads('bank_connect_invites', 'insert')).toEqual([])
   })
 
+  it('answers 403 SANDBOX_BLOCKED in a sandbox, whose books are made up: no link, no mail', async () => {
+    db.setTable('company_settings', { data: { is_sandbox: true } })
+    const { status, body } = await parseJsonResponse<ErrorBody>(await POST(post({ offer_payments: true, recipient_email: 'anna@example.se' }), none))
+    expect(status).toBe(403)
+    expect(body.error.code).toBe('SANDBOX_BLOCKED')
+    expect(db.payloads('bank_connect_invites', 'insert')).toEqual([])
+    expect(mail.sendEmail).not.toHaveBeenCalled()
+  })
+
   it('answers 400 for a malformed body', async () => {
     expect((await POST(post({ offer_payments: 'yes' }), none)).status).toBe(400)
     expect((await POST(post({ bic: 'swedbank' }), none)).status).toBe(400)

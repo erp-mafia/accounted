@@ -92,7 +92,7 @@ export const clientLinksSend = defineOperation({
     email_sent: z.boolean(),
     steps: z.array(z.enum(CLIENT_LINK_STEPS)),
   }),
-  errorCodes: ['FORBIDDEN', 'VALIDATION_ERROR', 'CLIENT_LINK_NOTHING_TO_ASK', 'RATE_LIMITED'],
+  errorCodes: ['FORBIDDEN', 'VALIDATION_ERROR', 'CLIENT_LINK_NOTHING_TO_ASK', 'RATE_LIMITED', 'SANDBOX_BLOCKED'],
   http: { method: 'POST', path: '/api/v1/companies/:companyId/client-links' },
   run: async (ctx, input, { dryRun }) => {
     const scope = await clearedScope(ctx)

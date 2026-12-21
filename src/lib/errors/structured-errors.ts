@@ -14706,6 +14706,13 @@ const POS_SALES: Record<string, StructuredErrorEntry> = {
     message_sv: 'Valutakursen kan inte hämtas från sandlådan. Skapa ett konto för att använda externa tjänster.',
     message_en: 'The exchange rate cannot be read from the sandbox. Create an account to use external services.',
   },
+  // A sandbox company's books are made up: nothing that reaches a person, a
+  // bank or a paid service starts from it, from any door (the app, v1, MCP).
+  SANDBOX_BLOCKED: {
+    httpStatus: 403,
+    message_sv: 'Det här görs inte i en sandlåda: inget skickas härifrån och inga externa tjänster anropas.',
+    message_en: 'Not done in a sandbox: nothing is sent from here and no outside service is called.',
+  },
   POS_SANDBOX_BLOCKED: {
     httpStatus: 403,
     message_sv: 'Kassasystem kan inte kopplas i sandlådan.',

@@ -1647,6 +1647,34 @@ describe('MFA step-up on /api/mcp-oauth/authorize', () => {
   })
 })
 
+describe('an anonymous sandbox visitor', () => {
+  const authorizeParams = {
+    response_type: 'code',
+    redirect_uri: 'https://claude.ai/api/mcp/auth_callback',
+    code_challenge: 'abc',
+    code_challenge_method: 'S256',
+    scope: 'mcp',
+  }
+
+  it('is refused consent on GET and POST, before any redirect_uri or company is read', async () => {
+    const supabase = buildSupabase({ id: 'anon-1' })
+    ;(supabase.auth.getUser as ReturnType<typeof vi.fn>).mockResolvedValue({
+      data: { user: { id: 'anon-1', is_anonymous: true } },
+      error: null,
+    })
+    mocks.createClient.mockResolvedValue(supabase)
+    mocks.resolveRedirectUri.mockClear()
+
+    const get = await GET(new Request(buildAuthorizeUrl(authorizeParams)))
+    expect(get.status).toBe(403)
+    expect(await get.json()).toMatchObject({ error: 'access_denied' })
+
+    const post = await POST(new Request(buildAuthorizeUrl(authorizeParams), { method: 'POST', body: consentForm('mcp') }))
+    expect(post.status).toBe(403)
+    expect(mocks.resolveRedirectUri).not.toHaveBeenCalled()
+  })
+})
+
 describe('account with no company yet (issue #1814)', () => {
   // Someone who signed up inside the MCP client's OAuth popup has an account
   // but no company. Consent must still complete: the key is minted unbound

@@ -8,6 +8,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { z } from 'zod'
 import type { Logger } from '@/lib/logger'
+import { readSandboxFlag } from '@/lib/sandbox/guard'
 import { createClientLink, describeClientLink, isCompanyAdmin, latestClientLinks, type ClientLinkRow } from './links'
 import { sendClientLinkInviteMail } from './mail'
 import { linkAnswered } from './sitting'
@@ -144,7 +145,7 @@ export async function loadClientLinkDialog(supabase: SupabaseClient, service: Su
 /** What a send came to; a dry run makes no link and answers what it would ask for, with no URL. */
 export type SendClientLinkOutcome =
   | { ok: true; data: { url: string | null; expires_at: string | null; email_sent: boolean; steps: ClientLinkStep[] } }
-  | { ok: false; code: 'CLIENT_LINK_NOTHING_TO_ASK' | 'RATE_LIMITED'; details?: Record<string, unknown> }
+  | { ok: false; code: 'CLIENT_LINK_NOTHING_TO_ASK' | 'RATE_LIMITED' | 'SANDBOX_BLOCKED'; details?: Record<string, unknown> }
 
 /**
  * Links per client company in 24 hours: a link mails the client under the
@@ -178,6 +179,9 @@ export async function sendClientLink(
   log: Logger,
   options: { dryRun?: boolean } = {},
 ): Promise<SendClientLinkOutcome> {
+  // A sandbox's client is made up: no link asks a real person for BankID or
+  // a bank, also as a dry run. A flag that cannot be read refuses.
+  if ((await readSandboxFlag(service, scope.companyId)) !== false) return { ok: false, code: 'SANDBOX_BLOCKED' }
   const [connections, kyc, senderAdmin] = await Promise.all([
     readCompanyConnections(service, scope.companyId),
     hasKycRecord(supabase, scope),

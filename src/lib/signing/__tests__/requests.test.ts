@@ -167,6 +167,16 @@ describe('signingAvailability', () => {
     vi.stubEnv('SIGNING_ENABLED', '00000000-0000-4000-8000-0000000000aa')
     expect(await signingAvailability(db.supabase as never, COMPANY)).toEqual({ offered: false, available: false, arsredovisning: false })
   })
+
+  it('offers nothing in a sandbox, nor when the sandbox flag cannot be read', async () => {
+    const off = { offered: false, available: false, arsredovisning: false }
+    db.setTable('company_settings', { data: { is_sandbox: true } })
+    expect(await signingAvailability(db.supabase as never, COMPANY)).toEqual(off)
+    db.setTable('company_settings', { data: null, error: { message: 'boom' } })
+    expect(await signingAvailability(db.supabase as never, COMPANY)).toEqual(off)
+    db.setTable('company_settings', { data: { is_sandbox: false } })
+    expect(await signingAvailability(db.supabase as never, COMPANY)).toEqual({ offered: true, available: true, arsredovisning: true })
+  })
 })
 
 describe('createSigningRequest refuses', () => {
@@ -198,10 +208,17 @@ describe('createSigningRequest refuses', () => {
     expect(db.tables()).toEqual([])
   })
 
-  it('an annual-report request while the årsredovisning rollout leaves the company out', async () => {
+  it('an annual-report request while the årsredovisning rollout leaves the company out, before reading the document', async () => {
     vi.stubEnv('SIGNING_ARSREDOVISNING_ENABLED', '')
     expect(await createSigningRequest(ctx, input({ annualReportVersionId: VERSION }))).toEqual({ ok: false, code: 'SIGNING_UNAVAILABLE' })
-    expect(db.tables()).toEqual([])
+    expect(db.tables()).toEqual(['company_settings'])
+  })
+
+  it('in a sandbox, whose books are made up: nothing is stored and nobody is mailed', async () => {
+    db.setTable('company_settings', { data: { is_sandbox: true } })
+    expect(await createSigningRequest(ctx, input())).toEqual({ ok: false, code: 'SIGNING_UNAVAILABLE' })
+    expect(insertedRequests()).toEqual([])
+    expect(mail.sendSigningRequestMail).not.toHaveBeenCalled()
   })
 
   it('a blank title', async () => {

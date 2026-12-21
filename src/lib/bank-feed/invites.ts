@@ -21,6 +21,7 @@ import { actingByraName } from '@/lib/attribution/acting-byra'
 import { getBaseUrlForCompany } from '@/lib/email/brand-sender'
 import { sendBankConnectInviteMail } from '@/lib/email/send-bank-connect-invite'
 import { requireCompanyAdmin } from '@/lib/operations/access'
+import { readSandboxFlag } from '@/lib/sandbox/guard'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { createServiceClient } from '@/lib/supabase/server'
 
@@ -195,6 +196,9 @@ export async function issueSignatoryLink(
     const refused = await requireCompanyAdmin(ctx, 'Bara företagets ägare eller en administratör kan skicka en länk till firmatecknaren.')
     if (refused) return refused
   }
+  // A sandbox's books are made up: no signatory is asked to connect a real
+  // bank to them, by mail or by link. A flag that cannot be read refuses.
+  if ((await readSandboxFlag(ctx.supabase, ctx.companyId)) !== false) return { ok: false, code: 'SANDBOX_BLOCKED' }
   const created = await createSignatoryLink({
     companyId: ctx.companyId,
     createdBy: ctx.userId,

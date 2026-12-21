@@ -501,7 +501,7 @@ export const bankFeedInvite = defineOperation({
     bank_name: z.string().max(100).nullish().describe('The bank as the sender names it, for the mail only.'),
   }),
   output: z.object({ invite_id: z.string().uuid(), url: z.string(), expires_at: z.string(), email_sent: z.boolean() }),
-  errorCodes: ['OPEN_BANKING_NOT_AVAILABLE', 'FORBIDDEN', 'NOT_FOUND', 'VALIDATION_ERROR'],
+  errorCodes: ['OPEN_BANKING_NOT_AVAILABLE', 'FORBIDDEN', 'NOT_FOUND', 'VALIDATION_ERROR', 'SANDBOX_BLOCKED'],
   http: { method: 'POST', path: `${V1}/invites` },
   mcp: {
     name: 'gnubok_bank_feed_connect_link',

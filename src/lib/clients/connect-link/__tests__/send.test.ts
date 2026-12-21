@@ -80,6 +80,15 @@ describe('sendClientLink', () => {
     expect(mocks.create).not.toHaveBeenCalled()
   })
 
+  it('makes no link in a sandbox, whose client is made up, nor when the sandbox flag cannot be read', async () => {
+    service.setTable('company_settings', { data: { is_sandbox: true } })
+    expect(await sendClientLink(session.supabase as never, service.supabase as never, SCOPE, { email: 'anna@example.se', note: null }, log)).toEqual({ ok: false, code: 'SANDBOX_BLOCKED' })
+    service.setTable('company_settings', { data: null, error: { message: 'boom' } })
+    expect(await sendClientLink(session.supabase as never, service.supabase as never, SCOPE, { email: 'anna@example.se', note: null }, log, { dryRun: true })).toEqual({ ok: false, code: 'SANDBOX_BLOCKED' })
+    expect(mocks.create).not.toHaveBeenCalled()
+    expect(mocks.mail).not.toHaveBeenCalled()
+  })
+
   it('makes no link when nothing is left to ask', async () => {
     mocks.connections.mockResolvedValue({ bank: 'connected', skatteverket: 'appointed', kivra: 'unavailable' })
     session.setTable('byra_client_kyc', { data: null, count: 1 })
