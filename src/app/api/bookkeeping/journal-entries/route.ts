@@ -19,6 +19,7 @@ import {
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { errorResponse, errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { dbError } from '@/lib/errors/db-error'
+import { ISO_DATE_MESSAGE_SV, SANE_DATE_MESSAGE, isSaneDateString } from '@/lib/invariants/iso-date'
 import { recordVoucherWarningsAcknowledged, runVoucherWarningsGuard } from '@/lib/bookkeeping/voucher-warnings-guard'
 import { linkOpenBankRowsToVoucher } from '@/lib/reconciliation/voucher-bank-link'
 import {
@@ -130,6 +131,18 @@ export const GET = withRouteContext('bookkeeping.journal_entries.list', async (r
       messageSv: 'Filtret på vem som bokförde går inte att kombinera med saknade underlag eller sortering på belopp.',
       messageEn: 'The filter on who posted cannot be combined with missing documents or the amount sort.',
     })
+  }
+  // A date filter that is not a date reached the database and came back as a
+  // 500; it is the caller's mistake, so it is refused here.
+  for (const [field, value] of [['date_from', dateFrom], ['date_to', dateTo]] as const) {
+    if (value && !isSaneDateString(value)) {
+      return errorResponseFromCode('VALIDATION_ERROR', log, {
+        requestId: ctx.requestId,
+        details: { field },
+        messageSv: ISO_DATE_MESSAGE_SV,
+        messageEn: SANE_DATE_MESSAGE,
+      })
+    }
   }
   // What the needle is besides text (lib/bookkeeping/verifikat-search.ts): a
   // voucher label, an account number (crm#1847), an amount or a
