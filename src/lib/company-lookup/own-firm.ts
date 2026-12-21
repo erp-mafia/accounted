@@ -1,9 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { hashPersonalNumber } from '@/lib/auth/bankid'
 import { orgNumberKey, registrationNumberKey } from '@/lib/invariants/org-number'
-import { usesPersonnummerAsOrgNumber } from '@/lib/company/entity-type'
-import { isLegalPersonOrgNumber } from '@/lib/invariants/org-number'
-import { mapEntityType } from './entity-type-map'
+import { isSoleTrader } from './registered-firm'
 
 /**
  * Whose firm is a sole trader's firm?
@@ -21,14 +19,6 @@ import { mapEntityType } from './entity-type-map'
  * Server-only: the comparison runs where the personnummer (or its hash) is
  * known, and the personnummer never travels to the client for it.
  */
-
-/** True for a row that is a sole trader's firm: a person-shaped number or the form says so. */
-function isSoleTrader(orgNumber: string | null | undefined, legalForm: string | null | undefined): boolean {
-  const key = registrationNumberKey(orgNumber)
-  if (key && !isLegalPersonOrgNumber(key)) return true
-  const form = mapEntityType(legalForm)
-  return !!form && usesPersonnummerAsOrgNumber(form)
-}
 
 /**
  * The signed-in user's BankID personnummer hash (bankid_identities, readable

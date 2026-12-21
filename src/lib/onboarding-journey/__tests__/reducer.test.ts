@@ -126,6 +126,89 @@ describe('journeyReducer: EF found via lookup', () => {
     expect(s.settings.company_name).toBe('Alice Nordin')
   })
 
+  // A sole trader whose firm name Bolagsverket struck off: the register has
+  // no name for it today (the TIC lookup answers an empty one), so the owner
+  // names the verksamhet instead of inheriting the former firm name.
+  it('asks the name when the register has none for the firm today', () => {
+    const s = run(
+      initJourney(),
+      { type: 'ORG_SUBMITTED', orgNumber: '19850420-1234' },
+      { type: 'LOOKUP_RESULT', outcome: { status: 'found', result: { ...efLookup, companyName: '' } } },
+    )
+    expect(s.step).toBe('name')
+    expect(s.settings.company_name).toBeFalsy()
+    expect(s.settings.entity_type).toBe('enskild_firma')
+    expect(s.settings.f_skatt).toBe(true)
+  })
+
+  // A name put there before the lookup answered can be the same former one.
+  it('drops a BankID or SCB prefilled name when the register has none for the firm today', () => {
+    const noName = { type: 'LOOKUP_RESULT', outcome: { status: 'found', result: { ...efLookup, companyName: '' } } } as const
+    const viaBankId = run(
+      initJourney({ initialOrgNumber: '19850420-1234', initialEntityType: 'enskild_firma', initialLegalName: 'Gamla Firman' }),
+      { type: 'ORG_SUBMITTED', orgNumber: '19850420-1234' },
+      noName,
+    )
+    const viaSuggestion = run(
+      initJourney(),
+      {
+        type: 'SUGGESTION_PICKED',
+        suggestion: { orgNumber: '19850420-1234', name: 'Gamla Firman', legalEntityType: 'Enskild näringsidkare', city: null, active: true },
+      },
+      noName,
+    )
+    // Neither SCB nor the lookup names the form: the number says it is a person.
+    const formUnknown = run(
+      initJourney(),
+      {
+        type: 'SUGGESTION_PICKED',
+        suggestion: { orgNumber: '19850420-1234', name: 'Gamla Firman', legalEntityType: null, city: null, active: true },
+      },
+      { type: 'LOOKUP_RESULT', outcome: { status: 'found', result: { ...efLookup, companyName: '', legalEntityType: undefined } } },
+    )
+    expect(formUnknown.step).toBe('form')
+    for (const s of [viaBankId, viaSuggestion, run(formUnknown, { type: 'ENTITY_PICKED', entityType: 'enskild_firma' })]) {
+      expect(s.step).toBe('name')
+      expect(s.settings.company_name).toBeUndefined()
+    }
+  })
+
+  it('keeps the name the owner typed when the number comes later and the register has none', () => {
+    const typed = run(
+      initJourney(),
+      { type: 'NO_ORG_CONTINUE' },
+      { type: 'ENTITY_PICKED', entityType: 'enskild_firma' },
+      { type: 'NAME_SUBMITTED', name: 'Nya Firman' },
+    )
+    expect(typed.nameConfirmedForEf).toBe(true)
+    const atOrgnr = { ...typed, step: 'orgnr' as const }
+    const noName = { type: 'LOOKUP_RESULT', outcome: { status: 'found', result: { ...efLookup, companyName: '' } } } as const
+    const kept = run(atOrgnr, { type: 'ORG_SUBMITTED', orgNumber: '19850420-1234' }, noName)
+    expect(kept.settings.company_name).toBe('Nya Firman')
+    expect(kept.step).not.toBe('name')
+
+    // An SCB row picked instead replaces the typed name, so it is no longer the owner's.
+    const replaced = run(
+      atOrgnr,
+      {
+        type: 'SUGGESTION_PICKED',
+        suggestion: { orgNumber: '19850420-1234', name: 'Gamla Firman', legalEntityType: 'Enskild näringsidkare', city: null, active: true },
+      },
+      noName,
+    )
+    expect(replaced.step).toBe('name')
+    expect(replaced.settings.company_name).toBeUndefined()
+  })
+
+  it('keeps the prefilled name of a company whose lookup came without one', () => {
+    const s = run(
+      initJourney({ initialOrgNumber: '556677-8899', initialEntityType: 'aktiebolag', initialLegalName: 'Nordvik AB' }),
+      { type: 'ORG_SUBMITTED', orgNumber: '556677-8899' },
+      { type: 'LOOKUP_RESULT', outcome: { status: 'found', result: lookup({ companyName: '' }) } },
+    )
+    expect(s.settings.company_name).toBe('Nordvik AB')
+  })
+
   it('still names the verksamhet when no lookup answered', () => {
     const s = run(
       initJourney(),

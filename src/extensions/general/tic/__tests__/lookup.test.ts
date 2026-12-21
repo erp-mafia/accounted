@@ -290,6 +290,28 @@ describe('TIC lookup route', () => {
     expect(data.isCeased).toBe(false)
   })
 
+  // The same sole trader's firm name: struck off with that registration at
+  // Bolagsverket ("Firmanamnet avregistrerat"), it is a former name. Writing
+  // it in named a restarted sole trader's new company after the old firm.
+  it('fills in no former firm name for a sole trader struck off at Bolagsverket who trades again', async () => {
+    mockSearch.mockResolvedValue({
+      ...mockDoc,
+      registrationNumber: '1900010198020001',
+      names: [{ nameOrIdentifier: 'Gamla Firman', companyNamingType: 'legalName' }],
+      legalEntityType: 'Enskild näringsidkare',
+      isCeased: true,
+      activityStatus: 'isActive',
+      isRegisteredForFTax: true,
+      isRegisteredForVAT: true,
+    })
+
+    const { data } = await (await lookupHandler(makeRequest('000101-9802'))).json()
+    expect(data.companyName).toBe('')
+    expect(data.isCeased).toBe(false)
+    expect(data.legalEntityType).toBe('Enskild näringsidkare')
+    expect(data.registration).toEqual({ fTax: true, vat: true })
+  })
+
   // SCB's "Är ej längre verksam": no F-skatt, no moms, not an employer. The
   // company is still registered at Bolagsverket and still keeps books.
   it.each(['isNoLongerActive', 'hasNeverBeenActive'])(
