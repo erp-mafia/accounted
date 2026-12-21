@@ -447,7 +447,7 @@ import { isRegisteredFromBooks } from '@/lib/bookkeeping/registered-from-books'
 import { registrationVoucherLabel } from '@/lib/invoices/register-booked-rules'
 import { effectiveQuoteStatus, quoteAwaitsSending } from '@/lib/invoices/quote-status'
 import { effectiveInvoiceStatus, filterInvoicesByReportedStatus, type OverdueInvoiceInput } from '@/lib/invoices/overdue'
-import { emailSendRefusal, type IssueRefusal } from '@/lib/invoices/issue-and-book-invoice'
+import { emailSendRefusal, issueStandingRefusal, type IssueRefusal } from '@/lib/invoices/issue-and-book-invoice'
 import { creditNoteEmailRefusal, readCreditNoteEmailOriginal } from '@/lib/invoices/credit-note-email'
 import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
 import { checkInvoiceMailboxSend } from '@/lib/invoices/digital-mailbox-send'
@@ -821,7 +821,7 @@ import {
   planBookedSupplierInvoiceRegistration,
   toRegisterBookedSupplierInvoiceParams,
 } from '@/lib/supplier-invoices/register-booked'
-import { refuseCustomerBankMatch, type CustomerBankMatchRefusal } from '@/lib/invoices/book-customer-bank-match'
+import { refuseCustomerBankMatch, unlinkedMatchRefusalAtStaging, type CustomerBankMatchRefusal } from '@/lib/invoices/book-customer-bank-match'
 import { bankRowAlreadyBookedMessages } from '@/lib/errors/match-si-tx-already-booked'
 import {
   planTransactionInvoiceMatch,
@@ -1667,6 +1667,35 @@ function duplicateCandidateRefusal(
 function customerMatchRefusal(refusal: CustomerBankMatchRefusal): Error {
   const booked = bankRowAlreadyBookedMessages(refusal.code, refusal.details)
   return booked ? codedRefusal(refusal.code, booked.message_en) : registryError(refusal.code)
+}
+
+/**
+ * A verifikat already posted for the invoice that the invoice does not name,
+ * refused at staging as the approval refuses it. Any other code (the books
+ * could not be read) is the registry's.
+ */
+function standingVerifikatRefusal(
+  tool: string,
+  standing: { code: string; details?: { voucher?: string } },
+): Error {
+  if (standing.code !== 'VOUCHER_POSTED_NOT_LINKED') return registryError(standing.code)
+  return codedRefusal(
+    standing.code,
+    `${tool}: ${standing.code}. ${getErrorEntry(standing.code)?.message_en} Voucher: ${standing.details?.voucher}.`,
+    { description: 'Read the voucher; link it to the invoice, or reverse it with gnubok_reverse_journal_entry. Do not book it again.', tool: 'gnubok_reverse_journal_entry' },
+  )
+}
+
+/** The approval's refusal of a bank match whose payment verifikat already stands, asked at staging. */
+async function refuseStandingMatchVerifikat(
+  supabase: SupabaseClient,
+  companyId: string,
+  invoice: Pick<Invoice, 'id' | 'journal_entry_id' | 'document_type'>,
+  matchPlan: Extract<MatchPaymentPlanResult, { ok: true }> | null,
+  tool: string,
+): Promise<void> {
+  const standing = await unlinkedMatchRefusalAtStaging(supabase, companyId, invoice, matchPlan?.plan.isFullyPaid)
+  if (standing) throw standingVerifikatRefusal(tool, standing)
 }
 
 /**
@@ -14480,6 +14509,16 @@ export const tools: McpTool[] = [
       const simplifiedNote = simplifiedInvoiceNote(parties)
       const partiesNote = simplifiedNote ? { complianceNote: simplifiedNote } : {}
 
+      // A verifikat already posted for it: the approval's issue step refuses it.
+      const issueSettings = await supabase
+        .from('company_settings')
+        .select('accounting_method, defer_invoice_booking')
+        .eq('company_id', companyId)
+        .maybeSingle()
+      if (issueSettings.error) throw dbError(issueSettings.error)
+      const standing = await issueStandingRefusal(supabase, companyId, invoice, issueSettings.data, !!paidAtIssue, log)
+      if (standing) throw standingVerifikatRefusal('gnubok_mark_invoice_as_sent', standing)
+
       // A draft has no number until approval: name it by customer and amount
       // instead of printing "null", and say what approval will number and post.
       const issue = await buildIssuePreview(supabase, companyId, invoice)
@@ -17652,6 +17691,9 @@ export const tools: McpTool[] = [
       )
       if (!salePlan.ok) throwOutcomeFailure(salePlan)
 
+      // A verifikat already posted for this payment: the approval refuses it.
+      await refuseStandingMatchVerifikat(supabase, companyId, invoice, matchPlan, 'gnubok_match_transaction_to_invoice')
+
       // The rows approval posts, a foreign invoice's kursvinst or
       // kursförlust included, as match_batch_allocate previews them
       // (crm#1813). Null when they cannot be built: the staging is the same.
@@ -18703,6 +18745,8 @@ export const tools: McpTool[] = [
             { settlementDate: p.transaction_date },
           )
           if (!salePlan.ok) throwOutcomeFailure(salePlan)
+          // A verifikat already posted for this payment: the approval refuses it.
+          if (source) await refuseStandingMatchVerifikat(supabase, companyId, source.invoice, matchPlan, 'gnubok_auto_match_period')
           // With the invoice's rows, as the approval books them per rate.
           const items = paymentRowsFor.get(p.invoice_id)
           const expected =

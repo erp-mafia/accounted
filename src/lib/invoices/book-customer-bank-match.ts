@@ -57,7 +57,8 @@ import { carriedSekOf } from '@/lib/bookkeeping/ledger-carried-sek'
 import { MATCHABLE_INVOICE_STATUSES, isMatchableInvoiceStatus } from '@/lib/bookkeeping/matchable-statuses'
 import { resolveSettlementAccount } from '@/lib/bookkeeping/settlement-account'
 import { actorUnattendedCeiling, debitTotal, unattendedCeilingRefusal } from '@/lib/bookkeeping/unattended-ceiling'
-import { checkAccountingMethod } from '@/lib/company/accounting-method'
+import type { SupabaseClient } from '@supabase/supabase-js'
+import { checkAccountingMethod, requireAccountingMethod } from '@/lib/company/accounting-method'
 import { resolveCompanyEntityType } from '@/lib/company/entity-type'
 import { releaseDoubtfulReserveAfterChange } from '@/lib/customer-loss/doubtful'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
@@ -77,7 +78,8 @@ import {
   planSaleBeforeSettlement,
   SALE_FIRST_NOT_REQUIRED,
 } from '@/lib/invoices/sale-first'
-import { unlinkedVerifikatRefusal } from '@/lib/invoices/unlinked-verifikat'
+import { unlinkedPaymentRefusal } from '@/lib/invoices/unlinked-payment'
+import type { UnlinkedVerifikatRefusal } from '@/lib/invoices/unlinked-verifikat'
 import { linkBasisColumns, linkBasisColumnsFor, type LinkBasisInput } from '@/lib/links/stamp'
 import { roundOre } from '@/lib/money'
 import { lineBalance } from '@/lib/bookkeeping/line-balance'
@@ -226,6 +228,47 @@ export async function refuseCustomerBankMatch(
     }
   }
   return null
+}
+
+/**
+ * A verifikat that already books this payment, posted while its answer or its
+ * link was lost: the match refuses it (VOUCHER_POSTED_NOT_LINKED). What it
+ * looks for follows the verifikat the match would post: the payment's alone,
+ * or, for a never-booked invoice paid in full under kontantmetoden or custom
+ * lines that book the revenue, the payment with the sale.
+ *
+ * The match asks it, and so do its stagings (the agent's single match and
+ * auto-match), so a staged match is never one the approval refuses. Throws
+ * when the books cannot be read.
+ */
+export async function unlinkedMatchRefusal(
+  supabase: SupabaseClient,
+  companyId: string,
+  invoice: Pick<Invoice, 'id' | 'journal_entry_id' | 'document_type'>,
+  shape: { accountingMethod: string; isFullyPaid: boolean; customLines?: readonly CreateJournalEntryLineInput[] | null },
+): Promise<UnlinkedVerifikatRefusal | null> {
+  const { accountingMethod, isFullyPaid, customLines } = shape
+  const booksSale = (accountingMethod === 'cash' && isFullyPaid) || (!!customLines && !clearsReceivable(customLines))
+  return unlinkedPaymentRefusal(supabase, companyId, invoice, booksSale)
+}
+
+/**
+ * unlinkedMatchRefusal for a staging, which has not read the company's
+ * accounting method: read here, and an unreadable one refuses, as the
+ * approval refuses it (accounted#58). Without a plan (no exchange rate yet)
+ * the match is read as paying in full: a kontantmetod part payment of a
+ * never-booked invoice is refused by the approval for that alone.
+ */
+export async function unlinkedMatchRefusalAtStaging(
+  supabase: SupabaseClient,
+  companyId: string,
+  invoice: Pick<Invoice, 'id' | 'journal_entry_id' | 'document_type'>,
+  isFullyPaid: boolean | undefined,
+): Promise<UnlinkedVerifikatRefusal | null> {
+  const accountingMethod = requireAccountingMethod(
+    await supabase.from('company_settings').select('accounting_method').eq('company_id', companyId).maybeSingle(),
+  )
+  return unlinkedMatchRefusal(supabase, companyId, invoice, { accountingMethod, isFullyPaid: isFullyPaid ?? true })
 }
 
 export async function bookCustomerBankMatch(
@@ -401,9 +444,8 @@ export async function bookCustomerBankMatch(
 
   // A verifikat that already books this payment, posted while its answer or
   // its link was lost: refused, whatever the duplicate guard was told.
-  const booksSale = !invoiceAlreadyBooked && (useCashEntry || (!!customLines && !clearsReceivable(customLines)))
   try {
-    const standing = await unlinkedVerifikatRefusal(supabase, companyId, [invoiceId], booksSale ? 'payment_with_sale' : 'payment')
+    const standing = await unlinkedMatchRefusal(supabase, companyId, invoice, { accountingMethod, isFullyPaid, customLines })
     if (standing) return { ok: false, ...standing }
   } catch (err) {
     log.error('customer bank match stopped: a verifikat already posted could not be ruled out', err as Error)

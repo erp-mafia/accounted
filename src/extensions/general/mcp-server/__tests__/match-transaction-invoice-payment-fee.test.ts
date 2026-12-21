@@ -27,6 +27,8 @@ vi.mock('@/lib/invoices/duplicate-payment-detection', () => ({
 // (match-transaction-invoice-booked-row.test.ts) and take no slot in the queue.
 vi.mock('@/lib/invoices/book-customer-bank-match', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/invoices/book-customer-bank-match')>()),
+  // The approval's check for a payment verifikat already posted: none stands here.
+  unlinkedMatchRefusalAtStaging: vi.fn(async () => null),
   refuseCustomerBankMatch: vi.fn(async () => null),
 }))
 

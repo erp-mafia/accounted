@@ -21,6 +21,8 @@ vi.mock('@/lib/invoices/duplicate-payment-detection', () => ({
 }))
 vi.mock('@/lib/invoices/book-customer-bank-match', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/invoices/book-customer-bank-match')>()),
+  // The approval's check for a payment verifikat already posted: none stands here.
+  unlinkedMatchRefusalAtStaging: vi.fn(async () => null),
   refuseCustomerBankMatch: vi.fn(async () => null),
 }))
 const { mockExpected } = vi.hoisted(() => ({ mockExpected: vi.fn() }))
