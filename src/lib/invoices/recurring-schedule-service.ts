@@ -67,6 +67,7 @@ import {
   generateInvoiceEmailText,
   generateInvoiceEmailSubject,
 } from '@/lib/email/invoice-templates'
+import { resolveInvoiceEmailLogo } from '@/lib/email/invoice-email-logo'
 import { linkToJournalEntry } from '@/lib/core/documents/document-service'
 import {
   reserveInvoiceDelivery,
@@ -1258,7 +1259,13 @@ async function sendInvoiceFromSchedule(
 
   // Cron send: no user to fall back to for Reply-To.
   const replyTo = resolveInvoiceReplyTo(company)
-  const emailData = { invoice: renderableInvoice, customer: invoice.customer, company, replyTo }
+  const emailData = {
+    invoice: renderableInvoice,
+    customer: invoice.customer,
+    company,
+    replyTo,
+    logo: await resolveInvoiceEmailLogo(company),
+  }
   const filename = invoicePdfFilename({
     companyName: company.company_name,
     customerName: invoice.customer.name,

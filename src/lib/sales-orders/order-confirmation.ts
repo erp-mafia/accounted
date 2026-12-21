@@ -14,6 +14,7 @@ import {
   invoiceEmailMessage,
   type InvoiceEmailData,
 } from '@/lib/email/invoice-templates'
+import { resolveInvoiceEmailLogo } from '@/lib/email/invoice-email-logo'
 import {
   EMAIL_PATTERN,
   exceedsInvoiceEmailRecipientLimit,
@@ -297,7 +298,10 @@ export async function sendOrderConfirmation(
     return fail('SALES_ORDER_CONFIRMATION_PDF_FAILED')
   }
 
-  const emailData = confirmationEmailData(confirmation, params.senderEmail, params.overrides)
+  const emailData = {
+    ...confirmationEmailData(confirmation, params.senderEmail, params.overrides),
+    logo: await resolveInvoiceEmailLogo(company),
+  }
   // The invoice mail's sender: the company by name, from its own verified
   // address, else the brand's, else the platform's.
   const brandSender = await getSenderForCompany(companyId)

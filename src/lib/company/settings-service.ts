@@ -269,6 +269,7 @@ function toUpdatePayload(c: CompanySettingsChanges) {
     invoice_send_order: c.invoice_send_order,
     invoice_email_texts: c.invoice_email_texts,
     invoice_email_simple: c.invoice_email_simple,
+    invoice_email_show_logo: c.invoice_email_show_logo,
     invoice_email_cc_addresses: c.invoice_email_cc_addresses,
     invoice_email_bcc_addresses: c.invoice_email_bcc_addresses,
     invoice_email_reply_to: c.invoice_email_reply_to,
@@ -999,8 +1000,9 @@ export async function withEntityTypeFallback<T extends SettingsRow>(
  * (20261204114100), receipt_voucher_series (20261204160000),
  * invoice_show_org_number (20261211005647), ink3_exempt_through
  * (20261209161347), invoice_email_simple (20261213120500),
- * income_return_required (20261214112347), vat_byraanstand (20261214120513)
- * and vat_vmb_forenklad (20261214160131). A column moves in here once its
+ * income_return_required (20261214112347), vat_byraanstand (20261214120513),
+ * vat_vmb_forenklad (20261214160131) and invoice_email_show_logo
+ * (20261221170500). A column moves in here once its
  * migration is applied everywhere: the read without the recent columns must
  * still return every setting that is stored.
  */
@@ -1016,9 +1018,16 @@ const SETTINGS_READ_COLUMNS =
 export async function getCompanySettings(ctx: OperationContext): Promise<OperationOutcome<SettingsRow>> {
   let read = await ctx.supabase
     .from('company_settings')
-    .select(`${SETTINGS_READ_COLUMNS}, vat_small_business_exemption, invoice_layout, invoice_show_project, peppol_gln, receipt_voucher_series, invoice_show_org_number, ink3_exempt_through, invoice_email_simple, income_return_required, vat_byraanstand, vat_vmb_forenklad`)
+    .select(`${SETTINGS_READ_COLUMNS}, vat_small_business_exemption, invoice_layout, invoice_show_project, peppol_gln, receipt_voucher_series, invoice_show_org_number, ink3_exempt_through, invoice_email_simple, income_return_required, vat_byraanstand, vat_vmb_forenklad, invoice_email_show_logo`)
     .eq('company_id', ctx.companyId)
     .maybeSingle()
+  if (isMissingColumnError(read.error)) {
+    read = await ctx.supabase
+      .from('company_settings')
+      .select(`${SETTINGS_READ_COLUMNS}, vat_small_business_exemption, invoice_layout, invoice_show_project, peppol_gln, receipt_voucher_series, invoice_show_org_number, ink3_exempt_through, invoice_email_simple, income_return_required, vat_byraanstand, vat_vmb_forenklad`)
+      .eq('company_id', ctx.companyId)
+      .maybeSingle()
+  }
   if (isMissingColumnError(read.error)) {
     read = await ctx.supabase
       .from('company_settings')

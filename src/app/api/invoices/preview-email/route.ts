@@ -10,6 +10,7 @@ import {
   invoiceEmailEditableTexts,
 } from '@/lib/email/invoice-templates'
 import { resolveInvoiceSender } from '@/lib/email/invoice-sender'
+import { resolveInvoiceEmailLogo } from '@/lib/email/invoice-email-logo'
 import {
   EMAIL_PATTERN,
   resolveInvoiceEmailRecipients,
@@ -73,6 +74,7 @@ export const POST = withRouteContext('invoice.preview_email', async (request, {
     company,
     replyTo,
     overrides: { subject: email_subject, body: email_body },
+    logo: await resolveInvoiceEmailLogo(company),
   }
 
   // The sample customer of a draft without one has no real address.

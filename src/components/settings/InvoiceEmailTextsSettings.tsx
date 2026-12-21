@@ -93,7 +93,7 @@ export function InvoiceEmailTextsSettings({ settings, onUpdate }: InvoiceEmailTe
   const saveSettings = useSaveSettings()
   const { canWrite } = useCanWrite()
   const [lang, setLang] = useState<Lang>('sv')
-  const [savingSimple, setSavingSimple] = useState(false)
+  const [savingSwitch, setSavingSwitch] = useState(false)
   const [texts, setTexts] = useState<DisplayTexts>(() => buildDisplay(settings.invoice_email_texts))
   // Serialized last-persisted overrides: skips no-op PUTs on blur without
   // edits. toOverrides() builds keys in a fixed order, so comparison is stable.
@@ -118,11 +118,11 @@ export function InvoiceEmailTextsSettings({ settings, onUpdate }: InvoiceEmailTe
     onUpdate({ invoice_email_texts: overrides })
   }, [onUpdate, saveSettings, t])
 
-  const saveSimple = async (value: boolean) => {
-    setSavingSimple(true)
-    const saved = await saveSettings({ invoice_email_simple: value }, { failedTitle: t('toast_save_failed') })
-    if (saved) onUpdate({ invoice_email_simple: value })
-    setSavingSimple(false)
+  const saveSwitch = async (field: 'invoice_email_simple' | 'invoice_email_show_logo', value: boolean) => {
+    setSavingSwitch(true)
+    const saved = await saveSettings({ [field]: value }, { failedTitle: t('toast_save_failed') })
+    if (saved) onUpdate({ [field]: value })
+    setSavingSwitch(false)
   }
 
   const handleBlur = () => {
@@ -163,8 +163,19 @@ export function InvoiceEmailTextsSettings({ settings, onUpdate }: InvoiceEmailTe
           <Switch
             id="invoice-email-simple"
             checked={settings.invoice_email_simple ?? false}
-            onCheckedChange={(value) => void saveSimple(value)}
-            disabled={!canWrite || savingSimple}
+            onCheckedChange={(value) => void saveSwitch('invoice_email_simple', value)}
+            disabled={!canWrite || savingSwitch}
+          />
+        </SettingsRowEnd>
+      </SettingsRow>
+
+      <SettingsRow label={t('logo_label')} help={t('logo_help')} htmlFor="invoice-email-show-logo">
+        <SettingsRowEnd>
+          <Switch
+            id="invoice-email-show-logo"
+            checked={settings.invoice_email_show_logo ?? false}
+            onCheckedChange={(value) => void saveSwitch('invoice_email_show_logo', value)}
+            disabled={!canWrite || savingSwitch}
           />
         </SettingsRowEnd>
       </SettingsRow>
