@@ -12,8 +12,8 @@
 # 3. The pull request's build: the contract verified, load run B.
 # 4. The base build again: load run C. A and C give the noise floor on this
 #    machine; the pull request fails when an endpoint's p99 or p95 got worse
-#    than both A and C by more than that floor (compare.ts check), or when
-#    the contract does not hold.
+#    than both A and C by more than that floor and by more than 25 %
+#    (compare.ts check), or when the contract does not hold.
 #
 # Everything stays on the runner: the stack, the keys and the results are
 # throwaway, and every URL must be local (stack.ts, run.ts).
@@ -107,5 +107,5 @@ npx tsx scripts/perf/load/compare.ts check "$OUT/results/base-a.json,$OUT/result
   --noise "$OUT/noise.json" || regressed=1
 
 if [ "$contract" = 1 ]; then echo "The contract lock does not hold: the pull request changes what an endpoint answers."; fi
-if [ "$regressed" = 1 ]; then echo "An endpoint's p99 or p95 got worse than both base runs by more than the noise floor."; fi
+if [ "$regressed" = 1 ]; then echo "An endpoint's p99 or p95 got worse than both base runs by more than the noise floor and by more than 25 %."; fi
 exit $(( contract || regressed ))

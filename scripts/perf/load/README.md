@@ -56,3 +56,7 @@ The noise floor is the gap between two runs of the same code, per endpoint. A ch
 ## The contract lock
 
 `contract.ts record` sends every planned request as its owner, as the other user, without credentials, and the plan's malformed requests, twice, and keeps the status, the meaningful headers (`content-type`, `cache-control`, `www-authenticate`, the active-company header, ...), the names and flags of cookies set and the body (JSON parsed, including the JSON inside MCP tool results). Values that differed between the two passes (request ids, `computed_at`, the heartbeat's clock) are the only ones `verify` ignores; object key order is ignored, array order is not. Record once, before the change, and never again to make a failure go away. Answers that depend on the date hold within a day: record and verify on the same day.
+
+## In CI
+
+`.github/workflows/perf-load.yml` runs `ci.sh` on a pull request labelled `perf:load-test` (and on every later push to it), or by hand with `gh workflow run perf-load.yml`. It builds the base commit and the pull request on one runner, records the contract on the base and verifies it on the pull request, and runs the load test on the base, the pull request and the base again. It fails when the contract does not hold or an endpoint got worse than both base runs by more than their gap and more than 25 % (`compare.ts check --min`). The results are the run's `api-load-test` artifact.

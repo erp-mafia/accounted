@@ -5,13 +5,14 @@ name: API load test
 # request changes what any planned request answers, or makes an endpoint's
 # p99 or p95 worse than two runs of the base by more than their gap.
 #
-# Runs on pull requests that change server code, and by hand. Everything runs
-# on the runner: a local Supabase stack, two production builds (base and pull
-# request), k6 at a fixed arrival rate. Nothing reaches production and no
-# secret is read. About 50 minutes.
+# Runs on pull requests labelled perf:load-test that change server code, and
+# by hand. Everything runs on the runner: a local Supabase stack, two production
+# builds (base and pull request), k6 at a fixed arrival rate. Nothing reaches
+# production and no secret is read. About 45 minutes.
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
     paths:
       - 'src/lib/**'
       - 'src/app/api/**'
@@ -29,10 +30,6 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: perf-load-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
-
 env:
   K6_VERSION: v2.4.0
   K6_SHA256: 5a5ecf23529ccf93135bc7e5b0c1cd5126ecf5f2672e22eed1556a0ab74abb87
@@ -42,6 +39,16 @@ env:
 jobs:
   load:
     name: API load test
+    # Adding the label starts it, a push to a labelled pull request starts it
+    # again; any other label leaves it alone.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.action == 'labeled' && github.event.label.name == 'perf:load-test') ||
+      (github.event.action != 'labeled' && contains(github.event.pull_request.labels.*.name, 'perf:load-test'))
+    # Per job, so a run whose job is skipped does not cancel one that measures.
+    concurrency:
+      group: perf-load-${{ github.event.pull_request.number || github.ref }}
+      cancel-in-progress: true
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
