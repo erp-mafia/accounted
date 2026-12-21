@@ -1,12 +1,12 @@
 'use client'
 
 import { useEffect, useState, useTransition } from 'react'
+import { useLocale, useTranslations } from 'next-intl'
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
 import {
   ArchiveBoxIcon,
   BookmarkIcon,
-  BookmarkSlashIcon,
   ChevronDoubleLeftIcon,
   ChevronDoubleRightIcon,
   MagnifyingGlassIcon,
@@ -17,12 +17,8 @@ import { cn } from '@/lib/utils'
 import { useRenderedNow } from '@/lib/hooks/use-clock-value'
 import { useAgentSheet } from './AgentSheetProvider'
 import AgentAvatar from './AgentAvatar'
-import {
-  type ConversationRow,
-  BUCKET_LABELS,
-  relativeTime,
-  intentLabel,
-} from './conversation-display'
+import { type ConversationRow, relativeTime } from './conversation-display'
+import { BUCKET_LABEL_KEYS, intentLabelKey } from './intent-label-keys'
 import { useConversationList } from './use-conversation-list'
 import { FIELD_CLASS } from '@/components/ui/field-classes'
 
@@ -35,6 +31,9 @@ interface Props {
 export default function ChatSidebar({ initialConversations, renderedAt }: Props) {
   const router = useRouter()
   const pathname = usePathname()
+  const t = useTranslations('agent_chat')
+  const locale = useLocale()
+  const timeWords = { justNow: t('relative_now'), dateLocale: locale === 'en' ? 'en-GB' : 'sv-SE' }
   const { openAgentSheet, identity } = useAgentSheet()
   const agentName = identity.displayName?.trim() || null
   // The server's render instant while hydrating, then the browser's clock:
@@ -90,13 +89,13 @@ export default function ChatSidebar({ initialConversations, renderedAt }: Props)
   const railAside = collapsed ? (
     <aside
       className="hidden md:flex md:w-12 flex-col items-center border-r-hairline bg-card/40 shrink-0 py-3 gap-2"
-      aria-label="Konversationer (hopfälld)"
+      aria-label={t('conversations_collapsed')}
     >
       <button
         type="button"
         onClick={toggleCollapsed}
-        aria-label="Visa konversationer"
-        title="Visa konversationer"
+        aria-label={t('show_conversations')}
+        title={t('show_conversations')}
         className="inline-flex h-9 w-9 items-center justify-center rounded-sm text-muted-foreground hover:text-foreground hover:bg-secondary/60 transition-colors"
       >
         <ChevronDoubleRightIcon className="h-4 w-4" />
@@ -105,8 +104,8 @@ export default function ChatSidebar({ initialConversations, renderedAt }: Props)
       <button
         type="button"
         onClick={() => openAgentSheet({ intentId: 'general.help' })}
-        aria-label="Ny konversation"
-        title="Ny konversation"
+        aria-label={t('new_conversation')}
+        title={t('new_conversation')}
         className="inline-flex h-9 w-9 items-center justify-center rounded-sm text-muted-foreground hover:text-foreground hover:bg-secondary/60 transition-colors text-lg"
       >
         +
@@ -128,17 +127,17 @@ export default function ChatSidebar({ initialConversations, renderedAt }: Props)
     >
       <div className="border-b-hairline px-5 py-4 space-y-3">
         <div className="flex items-center gap-2">
-          <AgentAvatar avatarId={identity.avatarId} size="sm" alt={agentName ?? 'Assistent'} />
+          <AgentAvatar avatarId={identity.avatarId} size="sm" alt={agentName ?? t('assistant_alt')} />
           <div className="flex-1 min-w-0">
             <h2 className="text-base truncate">
-              {agentName ?? 'Din assistent'}
+              {agentName ?? t('your_assistant')}
             </h2>
-            <p className="text-xs text-muted-foreground">Konversationer</p>
+            <p className="text-xs text-muted-foreground">{t('conversations')}</p>
           </div>
           <button
             onClick={toggleCollapsed}
-            aria-label="Dölj konversationer"
-            title="Dölj konversationer"
+            aria-label={t('hide_conversations')}
+            title={t('hide_conversations')}
             className="hidden md:inline-flex h-8 w-8 items-center justify-center rounded-sm text-muted-foreground hover:text-foreground hover:bg-secondary/60 transition-colors"
           >
             <ChevronDoubleLeftIcon className="h-4 w-4" />
@@ -147,7 +146,7 @@ export default function ChatSidebar({ initialConversations, renderedAt }: Props)
             onClick={() => openAgentSheet({ intentId: 'general.help' })}
             className="text-xs text-muted-foreground hover:text-foreground transition-colors"
           >
-            + Ny
+            {t('new_short')}
           </button>
         </div>
         <div className="relative">
@@ -156,14 +155,14 @@ export default function ChatSidebar({ initialConversations, renderedAt }: Props)
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Sök…"
+            placeholder={t('search_conversations')}
             className={cn(FIELD_CLASS, 'h-8 pl-8 pr-7 pointer-coarse:h-10')}
           />
           {query.length > 0 && (
             <button
               type="button"
               onClick={() => setQuery('')}
-              aria-label="Rensa sökning"
+              aria-label={t('clear_search')}
               className="absolute right-1 top-1/2 -translate-y-1/2 inline-flex h-8 w-8 items-center justify-center rounded-sm text-muted-foreground hover:bg-secondary/60 hover:text-foreground"
             >
               <XMarkIcon className="h-3 w-3" />
@@ -175,15 +174,13 @@ export default function ChatSidebar({ initialConversations, renderedAt }: Props)
       <div className="flex-1 overflow-y-auto">
         {grouped.length === 0 ? (
           <div className="p-6 text-sm text-muted-foreground">
-            {conversations.length === 0
-              ? 'Inga konversationer ännu. Klicka på + Ny för att börja.'
-              : 'Inga träffar.'}
+            {conversations.length === 0 ? t('empty_sidebar') : t('no_matches')}
           </div>
         ) : (
           grouped.map(({ bucket, rows }) => (
             <section key={bucket} className="py-2">
               <p className="px-4 pb-1 text-xs text-muted-foreground">
-                {BUCKET_LABELS[bucket]}
+                {t(BUCKET_LABEL_KEYS[bucket])}
               </p>
               <ul className="space-y-1">
                 {rows.map((c) => (
@@ -204,9 +201,9 @@ export default function ChatSidebar({ initialConversations, renderedAt }: Props)
                               cancelEdit()
                             }
                           }}
-                          placeholder="Namnge konversationen…"
+                          placeholder={t('rename_placeholder')}
                           maxLength={200}
-                          aria-label="Nytt namn på konversationen"
+                          aria-label={t('rename_aria')}
                           className={cn(FIELD_CLASS, 'h-7 px-2')}
                         />
                       </div>
@@ -223,14 +220,14 @@ export default function ChatSidebar({ initialConversations, renderedAt }: Props)
                         <div className="flex-1 min-w-0">
                           <div className="flex items-center gap-1.5">
                             <p className="text-sm font-medium truncate flex-1 min-w-0">
-                              {c.title ?? intentLabel(c.intent_id)}
+                              {c.title ?? t(intentLabelKey(c.intent_id))}
                             </p>
                             <p className="text-xs text-muted-foreground tabular-nums shrink-0">
-                              {relativeTime(c.last_message_at ?? c.created_at, now)}
+                              {relativeTime(c.last_message_at ?? c.created_at, now, timeWords)}
                             </p>
                           </div>
                           <p className="text-xs text-muted-foreground line-clamp-1 mt-0.5">
-                            {c.last_message_preview ?? intentLabel(c.intent_id)}
+                            {c.last_message_preview ?? t(intentLabelKey(c.intent_id))}
                           </p>
                         </div>
                         {/* Always-visible action icons. Touch-friendly, no
@@ -244,8 +241,8 @@ export default function ChatSidebar({ initialConversations, renderedAt }: Props)
                               e.stopPropagation()
                               startEdit(c)
                             }}
-                            title="Byt namn"
-                            aria-label="Byt namn på konversation"
+                            title={t('rename')}
+                            aria-label={t('rename_conversation')}
                             className="inline-flex h-8 w-8 items-center justify-center rounded-sm text-muted-foreground hover:text-foreground hover:bg-secondary/60 transition-colors"
                           >
                             <PencilIcon className="h-3 w-3" />
@@ -256,8 +253,9 @@ export default function ChatSidebar({ initialConversations, renderedAt }: Props)
                               e.stopPropagation()
                               void togglePin(c.id, c.pinned)
                             }}
-                            title={c.pinned ? 'Avfäst' : 'Fäst'}
-                            aria-label={c.pinned ? 'Avfäst konversation' : 'Fäst konversation'}
+                            title={c.pinned ? t('unpin') : t('pin')}
+                            aria-label={c.pinned ? t('unpin_conversation') : t('pin_conversation')}
+                            aria-pressed={c.pinned}
                             className={cn(
                               'inline-flex h-8 w-8 items-center justify-center rounded-sm transition-colors',
                               c.pinned
@@ -265,11 +263,7 @@ export default function ChatSidebar({ initialConversations, renderedAt }: Props)
                                 : 'text-muted-foreground hover:text-foreground hover:bg-secondary/60',
                             )}
                           >
-                            {c.pinned ? (
-                              <BookmarkIcon className="h-3 w-3" fill="currentColor" />
-                            ) : (
-                              <BookmarkSlashIcon className="h-3 w-3" />
-                            )}
+                            <BookmarkIcon className={cn('h-3 w-3', c.pinned && 'fill-current')} />
                           </button>
                           <button
                             onClick={(e) => {
@@ -277,8 +271,8 @@ export default function ChatSidebar({ initialConversations, renderedAt }: Props)
                               e.stopPropagation()
                               void archive(c.id)
                             }}
-                            title="Arkivera"
-                            aria-label="Arkivera konversation"
+                            title={t('archive')}
+                            aria-label={t('archive_conversation')}
                             className="inline-flex h-8 w-8 items-center justify-center rounded-sm text-muted-foreground hover:text-foreground hover:bg-secondary/60 transition-colors"
                           >
                             <ArchiveBoxIcon className="h-3 w-3" />

@@ -70,17 +70,21 @@ export function bucketFor(c: ConversationRow, now: number = Date.now()): DateBuc
 
 // Compact relative-time label shown to the right of each row. Locale-tuned
 // to feel native in Swedish without going full date-fns.
-export function relativeTime(iso: string | null | undefined, now: number = Date.now()): string {
+export function relativeTime(
+  iso: string | null | undefined,
+  now: number = Date.now(),
+  words: { justNow: string; dateLocale: string } = { justNow: 'nu', dateLocale: 'sv-SE' },
+): string {
   if (!iso) return ''
   const t = new Date(iso).getTime()
   const diffMin = Math.round((now - t) / 60000)
-  if (diffMin < 1) return 'nu'
+  if (diffMin < 1) return words.justNow
   if (diffMin < 60) return `${diffMin} min`
   const diffHr = Math.round(diffMin / 60)
   if (diffHr < 24) return `${diffHr} h`
   const diffDay = Math.round(diffHr / 24)
   if (diffDay < 7) return `${diffDay} d`
-  return new Intl.DateTimeFormat('sv-SE', { month: 'short', day: 'numeric', timeZone: APP_TIME_ZONE }).format(new Date(iso))
+  return new Intl.DateTimeFormat(words.dateLocale, { month: 'short', day: 'numeric', timeZone: APP_TIME_ZONE }).format(new Date(iso))
 }
 
 /**

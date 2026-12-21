@@ -1,3 +1,5 @@
+import type { DateBucket } from './conversation-display'
+
 /**
  * The agent_chat message key that names a conversation by its intent, for
  * the surfaces that read the user's language (an untitled conversation's
@@ -21,6 +23,15 @@ export const INTENT_LABEL_KEYS: Readonly<Record<string, string>> = Object.assign
 })
 
 /** The key of an intent's name; general help and an unknown intent get the general one, never the id. */
+/** The agent_chat message key of each day group in the conversation lists. */
+export const BUCKET_LABEL_KEYS: Readonly<Record<DateBucket, string>> = {
+  pinned: 'bucket_pinned',
+  today: 'bucket_today',
+  yesterday: 'bucket_yesterday',
+  thisWeek: 'bucket_this_week',
+  older: 'bucket_older',
+}
+
 export function intentLabelKey(intentId: string): string {
   return INTENT_LABEL_KEYS[intentId] ?? 'intent_general'
 }

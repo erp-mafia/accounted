@@ -1,11 +1,10 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { useTranslations } from 'next-intl'
+import { useLocale, useTranslations } from 'next-intl'
 import {
   ArchiveBoxIcon,
   BookmarkIcon,
-  BookmarkSlashIcon,
   ChatBubbleLeftIcon,
   MagnifyingGlassIcon,
   PencilIcon,
@@ -15,12 +14,8 @@ import { Button } from '@/components/ui/button'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 import { cn } from '@/lib/utils'
-import {
-  type ConversationRow,
-  BUCKET_LABELS,
-  relativeTime,
-  intentLabel,
-} from './conversation-display'
+import { type ConversationRow, relativeTime } from './conversation-display'
+import { BUCKET_LABEL_KEYS, intentLabelKey } from './intent-label-keys'
 import { useConversationList } from './use-conversation-list'
 import { FIELD_CLASS } from '@/components/ui/field-classes'
 
@@ -57,6 +52,9 @@ export default function AgentSessionList({ activeConversationId, onSelect }: Pro
     commitEdit,
   } = useConversationList([])
   const tCommon = useTranslations('common')
+  const t = useTranslations('agent_chat')
+  const locale = useLocale()
+  const timeWords = { justNow: t('relative_now'), dateLocale: locale === 'en' ? 'en-GB' : 'sv-SE' }
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   // Bumped by "Försök igen" to fetch the list again.
@@ -73,7 +71,7 @@ export default function AgentSessionList({ activeConversationId, onSelect }: Pro
         const json = (await res.json()) as { data?: ConversationRow[] }
         if (!cancelled) setConversations(json.data ?? [])
       } catch {
-        if (!cancelled) setError('Kunde inte hämta konversationer.')
+        if (!cancelled) setError(t('list_load_failed'))
       } finally {
         if (!cancelled) setLoading(false)
       }
@@ -96,14 +94,14 @@ export default function AgentSessionList({ activeConversationId, onSelect }: Pro
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Sök konversationer…"
+            placeholder={t('search_conversations')}
             className={cn(FIELD_CLASS, 'h-8 pl-8 pr-7 pointer-coarse:h-10')}
           />
           {query.length > 0 && (
             <button
               type="button"
               onClick={() => setQuery('')}
-              aria-label="Rensa sökning"
+              aria-label={t('clear_search')}
               className="absolute right-1 top-1/2 -translate-y-1/2 inline-flex h-8 w-8 items-center justify-center rounded-sm text-muted-foreground hover:bg-secondary/60 hover:text-foreground"
             >
               <XMarkIcon className="h-3 w-3" />
@@ -114,7 +112,7 @@ export default function AgentSessionList({ activeConversationId, onSelect }: Pro
 
       <div className="flex-1 overflow-y-auto">
         {loading ? (
-          <LateReveal aria-label="Hämtar konversationer" className="px-4 py-2">
+          <LateReveal aria-label={t('list_loading')} className="px-4 py-2">
             {[1, 2, 3, 4].map((i) => (
               <div key={i} className="flex h-11 items-center gap-3">
                 <Skeleton className="h-3.5 w-48" />
@@ -129,11 +127,11 @@ export default function AgentSessionList({ activeConversationId, onSelect }: Pro
         ) : grouped.length === 0 ? (
           conversations.length === 0 ? (
             <div className="px-4">
-              <EmptyState icon={ChatBubbleLeftIcon} title="Inga konversationer ännu." />
+              <EmptyState icon={ChatBubbleLeftIcon} title={t('empty_list')} />
             </div>
           ) : (
             <div className="flex flex-wrap items-center gap-x-3 px-4 py-3 text-[13px] text-muted-foreground">
-              <span>Inga träffar.</span>
+              <span>{t('no_matches')}</span>
               <Button variant="link" onClick={() => setQuery('')}>
                 {tCommon('clear_search')}
               </Button>
@@ -143,7 +141,7 @@ export default function AgentSessionList({ activeConversationId, onSelect }: Pro
           grouped.map(({ bucket, rows }) => (
             <section key={bucket} className="py-2">
               <p className="px-4 pb-1 text-xs text-muted-foreground">
-                {BUCKET_LABELS[bucket]}
+                {t(BUCKET_LABEL_KEYS[bucket])}
               </p>
               <ul className="space-y-1">
                 {rows.map((c) => (
@@ -164,9 +162,9 @@ export default function AgentSessionList({ activeConversationId, onSelect }: Pro
                               cancelEdit()
                             }
                           }}
-                          placeholder="Namnge konversationen…"
+                          placeholder={t('rename_placeholder')}
                           maxLength={200}
-                          aria-label="Nytt namn på konversationen"
+                          aria-label={t('rename_aria')}
                           className={cn(FIELD_CLASS, 'h-7 px-2')}
                         />
                       </div>
@@ -187,14 +185,14 @@ export default function AgentSessionList({ activeConversationId, onSelect }: Pro
                           <div className="flex-1 min-w-0">
                             <div className="flex items-center gap-1.5">
                               <p className="text-sm font-medium truncate flex-1 min-w-0">
-                                {c.title ?? intentLabel(c.intent_id)}
+                                {c.title ?? t(intentLabelKey(c.intent_id))}
                               </p>
                               <p className="text-xs text-muted-foreground tabular-nums shrink-0">
-                                {relativeTime(c.last_message_at ?? c.created_at)}
+                                {relativeTime(c.last_message_at ?? c.created_at, undefined, timeWords)}
                               </p>
                             </div>
                             <p className="text-xs text-muted-foreground line-clamp-1 mt-0.5">
-                              {c.last_message_preview ?? intentLabel(c.intent_id)}
+                              {c.last_message_preview ?? t(intentLabelKey(c.intent_id))}
                             </p>
                           </div>
                         </button>
@@ -202,24 +200,18 @@ export default function AgentSessionList({ activeConversationId, onSelect }: Pro
                           <button
                             type="button"
                             onClick={() => void togglePin(c.id, c.pinned)}
-                            title={c.pinned ? 'Lossa' : 'Fäst överst'}
-                            aria-label={
-                              c.pinned ? 'Lossa konversationen' : 'Fäst konversationen överst'
-                            }
+                            title={c.pinned ? t('unpin') : t('pin')}
+                            aria-label={c.pinned ? t('unpin_conversation') : t('pin_conversation')}
                             aria-pressed={c.pinned}
                             className="flex h-8 w-8 items-center justify-center text-muted-foreground hover:text-foreground transition-colors"
                           >
-                            {c.pinned ? (
-                              <BookmarkSlashIcon className="h-3.5 w-3.5" />
-                            ) : (
-                              <BookmarkIcon className="h-3.5 w-3.5" />
-                            )}
+                            <BookmarkIcon className={cn('h-3.5 w-3.5', c.pinned && 'fill-current')} />
                           </button>
                           <button
                             type="button"
                             onClick={() => startEdit(c)}
-                            title="Byt namn"
-                            aria-label="Byt namn på konversation"
+                            title={t('rename')}
+                            aria-label={t('rename_conversation')}
                             className="flex h-8 w-8 items-center justify-center text-muted-foreground hover:text-foreground transition-colors"
                           >
                             <PencilIcon className="h-3.5 w-3.5" />
@@ -227,8 +219,8 @@ export default function AgentSessionList({ activeConversationId, onSelect }: Pro
                           <button
                             type="button"
                             onClick={() => void archive(c.id)}
-                            title="Arkivera"
-                            aria-label="Arkivera konversationen"
+                            title={t('archive')}
+                            aria-label={t('archive_conversation')}
                             className="flex h-8 w-8 items-center justify-center text-muted-foreground hover:text-foreground transition-colors"
                           >
                             <ArchiveBoxIcon className="h-3.5 w-3.5" />
