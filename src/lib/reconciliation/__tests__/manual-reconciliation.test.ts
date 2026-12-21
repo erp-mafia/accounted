@@ -16,7 +16,7 @@ vi.mock('@/lib/reports/supplier-ledger', () => ({
   generateSupplierLedger: (...args: unknown[]) => apMock(...args),
 }))
 vi.mock('@/lib/reports/vacation-liability', () => ({
-  generateVacationLiability: (...args: unknown[]) => vacationMock(...args),
+  generateBookedVacationSpec: (...args: unknown[]) => vacationMock(...args),
 }))
 
 import {
