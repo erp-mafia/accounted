@@ -4655,6 +4655,14 @@ export const UpdateSettingsSchema = z.object({
     .describe(
       'true: the invoice email is only the greeting, message and sign-off (invoice_email_texts) and the company details line, with the invoice as a PDF: no heading, summary table or payment details, which the PDF states. An invoice with a payment link keeps its pay-online button. Applies to ordinary invoices, not credit notes, quotes, proformas or delivery notes. Default false.',
     ),
+  // The company logo under the invoice email's sign-off
+  // (lib/email/invoice-email-logo.ts). Default off.
+  invoice_email_show_logo: z
+    .boolean()
+    .optional()
+    .describe(
+      'true: the email that sends an invoice, credit note, quote, proforma, delivery note or order confirmation shows the company logo (logo_url) under the sign-off. Only a PNG, JPEG or GIF logo is shown: common mail clients drop WebP and SVG. Default false.',
+    ),
   invoice_email_cc_addresses: invoiceEmailAddressList.nullable().optional(),
   invoice_email_bcc_addresses: invoiceEmailAddressList.nullable().optional(),
   // Reply-To for invoice mail; null falls back to the company email, then the

@@ -72,6 +72,7 @@ import {
   generateInvoiceEmailSubject,
   generateInvoiceEmailText,
 } from '@/lib/email/invoice-templates'
+import { resolveInvoiceEmailLogo } from '@/lib/email/invoice-email-logo'
 import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
 import { isBookkeepingError } from '@/lib/bookkeeping/errors'
 import {
@@ -772,6 +773,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
       replyTo,
       // This send's own subject and message; not stored on the invoice.
       overrides: { subject: bodyResult.data.email_subject, body: bodyResult.data.email_body },
+      logo: await resolveInvoiceEmailLogo(settings),
     }
     const subject = generateInvoiceEmailSubject(emailData)
     const html = generateInvoiceEmailHtml(emailData)

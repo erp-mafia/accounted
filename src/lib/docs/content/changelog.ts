@@ -35,6 +35,11 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
+### Settings: the logo in the invoice email (2026-12)
+
+- **New: \`invoice_email_show_logo\` in the company settings** (2026-12-21). \`GET /settings\` returns it and \`PATCH /settings\` takes it. With \`true\`, the email that sends an invoice, credit note, quote, proforma, delivery note or order confirmation shows the company logo (\`logo_url\`) under the sign-off. Only a PNG, JPEG or GIF logo is shown, since common mail clients drop WebP and SVG. Default \`false\`. Additive; the API version date is unchanged.
+- **Changed** (2026-12-21): when the invoice email's own sign-off (\`invoice_email_texts\`) already names the company, typed or as \`{företag}\`, the email no longer adds the company name under it a second time.
+
 ### Employees: the tax column follows the age when it is left out (2026-12)
 
 - **Changed** (2026-12-20): \`POST /employees\` without \`tax_column\` gives a person who had turned the tax tables' age limit when the year began (66 for 2026, 67 from 2027) column 3, the one for salary. It gave everyone column 1, which withholds too much from that person. \`meta.warnings\` carries \`EMPLOYEE_TAX_COLUMN_SENIOR\` and says what to do for a pension (column 2). A personnummer that gives no possible birth year keeps column 1, with \`EMPLOYEE_TAX_COLUMN_UNKNOWN_AGE\`. A dry run says the same. A \`tax_column\` you send is kept, no field is required that was not, and stored employees are not changed. The API version date is unchanged. \`gnubok_create_employee\` does the same and shows the column in its preview.

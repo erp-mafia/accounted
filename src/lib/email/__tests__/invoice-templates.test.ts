@@ -1285,3 +1285,100 @@ describe('plain invoice email (invoice_email_simple)', () => {
     }
   })
 })
+
+describe('logo under the sign-off (invoice_email_show_logo)', () => {
+  const customer = makeCustomer({ name: 'Erik Andersson', customer_type: 'individual', email: 'erik@example.se', language: 'sv' })
+  const shown = makeCompanySettings({ ...company, invoice_email_show_logo: true })
+  const logo = { src: 'https://storage.example.com/logos/c1/logo-1.png', width: 160, height: 40 }
+  const data = { invoice, customer, company: shown, replyTo: 'faktura@example.se', logo }
+  const img = '<img src="https://storage.example.com/logos/c1/logo-1.png" width="160" height="40" alt="Acme AB"'
+
+  it('draws the logo after the sign-off and the company name, before the company details', () => {
+    for (const html of [
+      generateInvoiceEmailHtml(data),
+      generateInvoiceEmailHtml({ ...data, company: makeCompanySettings({ ...shown, invoice_email_simple: true }) }),
+    ]) {
+      expect(html).toContain(img)
+      expect(html.indexOf('Med vänliga hälsningar,')).toBeLessThan(html.indexOf(img))
+      expect(html.lastIndexOf('Acme AB<')).toBeLessThan(html.indexOf(img))
+      expect(html.indexOf(img)).toBeLessThan(html.indexOf('Org.nr:'))
+    }
+  })
+
+  it('draws it on every document the email sends', () => {
+    const others: PrintedInvoice[] = [
+      makeInvoice({ ...invoice, credited_invoice_id: 'inv-orig' }),
+      ...(['quote', 'proforma', 'delivery_note'] as const).map((document_type) => makeInvoice({ ...invoice, document_type })),
+      { ...invoice, document_type: 'order_confirmation' },
+    ]
+    for (const other of others) expect(generateInvoiceEmailHtml({ ...data, invoice: other })).toContain(img)
+  })
+
+  it('draws nothing while the setting is off or not read yet, or without a logo to show', () => {
+    const without = generateInvoiceEmailHtml({ ...data, logo: undefined })
+    expect(without).not.toContain('<img')
+    expect(generateInvoiceEmailHtml({ ...data, logo: null })).toBe(without)
+    for (const value of [false, undefined]) {
+      const off = makeCompanySettings({ ...company, invoice_email_show_logo: value })
+      expect(generateInvoiceEmailHtml({ ...data, company: off })).toBe(generateInvoiceEmailHtml({ ...data, company: off, logo: null }))
+      expect(generateInvoiceEmailHtml({ ...data, company: off })).not.toContain('<img')
+    }
+  })
+
+  it('escapes the address and leaves the text part as it is', () => {
+    const odd = { ...data, logo: { ...logo, src: 'https://storage.example.com/logos/a"b&c.png' } }
+    expect(generateInvoiceEmailHtml(odd)).toContain('src="https://storage.example.com/logos/a&quot;b&amp;c.png"')
+    expect(generateInvoiceEmailText(data)).toBe(generateInvoiceEmailText({ ...data, logo: null }))
+  })
+})
+
+describe('company name under a sign-off that already names it', () => {
+  const customer = makeCustomer({ name: 'Erik Andersson', customer_type: 'individual', email: 'erik@example.se', language: 'sv' })
+  const withSignoff = (signoff: string, extra: Partial<Parameters<typeof makeCompanySettings>[0]> = {}) => ({
+    invoice,
+    customer,
+    company: makeCompanySettings({ ...company, invoice_email_texts: { sv: { signoff } }, ...extra }),
+    replyTo: 'faktura@example.se',
+  })
+  const read = (html: string) =>
+    html.replace(/<head>[\s\S]*<\/head>/, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
+  const footer = (html: string) => read(html.slice(html.indexOf('<!-- Footer -->')))
+
+  it('says the name once when the sign-off has it, typed or as {företag}', () => {
+    for (const signoff of ['Hälsningar\nAnna Svensson\nAcme AB', 'Hälsningar\nAnna Svensson\n{företag}', 'Hälsningar, acme  ab']) {
+      const data = withSignoff(signoff)
+      expect(footer(generateInvoiceEmailHtml(data)).match(/acme\s+ab/gi)).toHaveLength(1)
+      expect(generateInvoiceEmailHtml(data)).not.toContain('<strong')
+      expect(generateInvoiceEmailText(data).match(/acme\s+ab/gi)).toHaveLength(2) // the heading line and the sign-off
+      const simple = withSignoff(signoff, { invoice_email_simple: true })
+      expect(read(generateInvoiceEmailHtml(simple)).match(/acme\s+ab/gi)).toHaveLength(1)
+      expect(generateInvoiceEmailText(simple).match(/acme\s+ab/gi)).toHaveLength(1)
+    }
+  })
+
+  it('still adds the name under a sign-off without it, or with it only inside a longer word', () => {
+    for (const signoff of ['Hälsningar\nAnna Svensson', 'Hälsningar från Acme ABC Konsult']) {
+      const data = withSignoff(signoff)
+      expect(generateInvoiceEmailHtml(data)).toMatch(/<strong style="color: #[0-9a-f]{6};">Acme AB<\/strong>/)
+      expect(generateInvoiceEmailText(data)).toContain(`${signoff}\nAcme AB\n`)
+      const simple = withSignoff(signoff, { invoice_email_simple: true })
+      expect(generateInvoiceEmailText(simple)).toContain(`${signoff}\nAcme AB\n`)
+    }
+  })
+
+  it('does not count the name inside a mail or web address', () => {
+    const single = { company_name: 'Acme' }
+    for (const signoff of ['Hälsningar\nanna@acme.se', 'Hälsningar\nwww.acme.se']) {
+      expect(generateInvoiceEmailText(withSignoff(signoff, single))).toContain(`${signoff}\nAcme\n`)
+    }
+    expect(generateInvoiceEmailText(withSignoff('Hälsningar från Acme.', single))).not.toContain('Acme.\nAcme\n')
+  })
+
+  it('matches a name with characters a pattern would read, and escapes it in the name line', () => {
+    const named = { company_name: 'A&B (Sverige) C++ AB' }
+    expect(generateInvoiceEmailText(withSignoff('Hälsningar\na&b (sverige) c++ ab', named))).not.toContain('\nA&B (Sverige) C++ AB\n')
+    expect(generateInvoiceEmailText(withSignoff('Hälsningar\nA B Sverige', named))).toContain('\nA&B (Sverige) C++ AB\n')
+    const html = generateInvoiceEmailHtml(withSignoff('Hälsningar', { company_name: '<b>A&B</b> AB' }))
+    expect(html).toContain('&lt;b&gt;A&amp;B&lt;/b&gt; AB</strong>')
+  })
+})

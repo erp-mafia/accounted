@@ -232,6 +232,7 @@ import {
   generateInvoiceEmailText,
   generateInvoiceEmailSubject,
 } from '@/lib/email/invoice-templates'
+import { resolveInvoiceEmailLogo } from '@/lib/email/invoice-email-logo'
 import { linkToJournalEntry } from '@/lib/core/documents/document-service'
 import { renderInvoicePdfBuffer } from '@/lib/invoices/render-invoice-pdf'
 import { resolveInvoicePayeeChoice, resolveInvoicePaymentAccount, snapshotInvoicePayee } from '@/lib/invoices/invoice-payee'
@@ -3061,7 +3062,13 @@ async function emailCustomerDocument(
   },
 ) {
   const replyTo = resolveInvoiceReplyTo(mail.company, mail.userEmail)
-  const emailData = { invoice: mail.invoice, customer: mail.customer, company: mail.company, replyTo }
+  const emailData = {
+    invoice: mail.invoice,
+    customer: mail.customer,
+    company: mail.company,
+    replyTo,
+    logo: await resolveInvoiceEmailLogo(mail.company),
+  }
   return sendTrackedInvoiceEmail({
     supabase,
     emailService: mail.emailService,

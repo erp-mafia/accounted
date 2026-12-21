@@ -11,6 +11,7 @@ import {
   INVOICE_AUTOGIRO_TEXT,
   invoiceAutogiroPayerNumber,
 } from '@/lib/invoices/payment-rows'
+import type { MailLogo } from '@/lib/signing/logo'
 import { applyPlaceholders, escapeHtml, sanitizeSubjectLine, userTextToHtml } from './user-text'
 
 export type EmailLang = 'sv' | 'en'
@@ -282,6 +283,12 @@ export interface InvoiceEmailData {
    * `sentAt` is the original delivery's timestamp.
    */
   copyOf?: { sentAt: string | null }
+  /**
+   * The company logo under the sign-off, from resolveInvoiceEmailLogo
+   * (./invoice-email-logo.ts), which the send resolves before rendering.
+   * Drawn only while company.invoice_email_show_logo is on.
+   */
+  logo?: MailLogo | null
 }
 
 // The copy notice of a resend, or null for an ordinary send.
@@ -427,6 +434,28 @@ function payOnlineButtonHtml(url: string, color: string, label: string): string 
       </a>`
 }
 
+/**
+ * Whether the company's own sign-off already names the company (typed, or
+ * through {företag}), as a whole word or phrase in any case: then the name
+ * line the template adds under the sign-off would say it twice, so it is
+ * left out. The name inside an address (info@name.se, www.name.se) does not
+ * count. The stock sign-off never names it.
+ */
+function signoffNamesCompany(signoff: string | undefined, company: CompanySettings): boolean {
+  const name = getCompanyDisplayName(company).replace(/\s+/g, ' ')
+  if (signoff === undefined || !name) return false
+  const phrase = name.normalize('NFC').replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '\\s+')
+  return new RegExp(`(?<![\\p{L}\\p{N}@.])${phrase}(?![\\p{L}\\p{N}@]|\\.[\\p{L}\\p{N}])`, 'iu').test(signoff.normalize('NFC'))
+}
+
+// The logo under the sign-off (InvoiceEmailData.logo), at the size it was
+// fitted to, or null when the company has it off or has none to show.
+function signoffLogoHtml(data: InvoiceEmailData): string | null {
+  const logo = data.company.invoice_email_show_logo === true ? data.logo : null
+  if (!logo) return null
+  return `<img src="${escapeHtml(logo.src)}" width="${logo.width}" height="${logo.height}" alt="${escapeHtml(getCompanyDisplayName(data.company))}" style="display: block; width: ${logo.width}px; height: ${logo.height}px; border: 0; outline: none; text-decoration: none;">`
+}
+
 // The seller's identity line at the foot of the invoice email.
 // showVat is false on an order confirmation, whose PDF leaves the seller's VAT
 // number out too (pdf-template.tsx).
@@ -450,6 +479,7 @@ function simpleInvoiceEmailHtml(data: InvoiceEmailData): string {
   const custom = resolveCustomTexts(data, lang)
   const copyNotice = copyNoticeFor(data, lang)
   const payLink = autogiroNotice(invoice, lang, false) ? null : invoice.payment_link_url
+  const logo = signoffLogoHtml(data)
   const paragraphs = [
     userTextToHtml(custom.greeting ?? L.greeting(customerGreetingName(customer))),
     ...(copyNotice ? [escapeHtml(copyNotice)] : []),
@@ -457,7 +487,10 @@ function simpleInvoiceEmailHtml(data: InvoiceEmailData): string {
     ...(payLink
       ? [payOnlineButtonHtml(payLink, safeBrandingColor(company.invoice_primary_color, '#111111'), L.payOnline)]
       : []),
-    `${userTextToHtml(custom.signoff ?? L.sincerely)}<br>${escapeHtml(getCompanyDisplayName(company))}`,
+    `${userTextToHtml(custom.signoff ?? L.sincerely)}${
+      signoffNamesCompany(custom.signoff, company) ? '' : `<br>${escapeHtml(getCompanyDisplayName(company))}`
+    }`,
+    ...(logo ? [logo] : []),
     ...(orgNumber ? [sellerIdentityHtml(company, orgNumber, L)] : []),
   ]
 
@@ -505,6 +538,7 @@ export function generateInvoiceEmailHtml(data: InvoiceEmailData): string {
   const copyNotice = copyNoticeFor(data, lang)
   const stockBody = stockBodyFor(invoice, lang)
   const summary = summaryRowsFor(invoice, lang)
+  const logo = signoffLogoHtml(data)
 
   // Primary color drives the heading accent and the highlighted total. The
   // accent is sanitized to a strict hex pattern: anything else falls back
@@ -608,9 +642,10 @@ export function generateInvoiceEmailHtml(data: InvoiceEmailData): string {
       </p>
       ` : ''}
       <p style="margin: 0; color: #666; font-size: 14px;">
-        ${custom.signoff !== undefined ? userTextToHtml(custom.signoff) : L.sincerely}<br>
-        <strong style="color: ${primaryColor};">${getCompanyDisplayName(company)}</strong>
-      </p>
+        ${custom.signoff !== undefined ? userTextToHtml(custom.signoff) : L.sincerely}${signoffNamesCompany(custom.signoff, company) ? '' : `<br>
+        <strong style="color: ${primaryColor};">${escapeHtml(getCompanyDisplayName(company))}</strong>`}
+      </p>${logo ? `
+      <div style="margin: 12px 0 0 0;">${logo}</div>` : ''}
       ${orgNumber ? `
       <p style="margin: 10px 0 0 0; color: #999; font-size: 12px;">
         ${sellerIdentityHtml(company, orgNumber, L, !isOrderConfirmation)}
@@ -647,7 +682,9 @@ function simpleInvoiceEmailText(data: InvoiceEmailData): string {
     ...(copyNotice ? [copyNotice] : []),
     custom.body ?? L.bodyInvoice,
     ...(payLink ? [`${L.payOnline}: ${payLink}`] : []),
-    `${custom.signoff ?? L.sincerely}\n${getCompanyDisplayName(company)}`,
+    signoffNamesCompany(custom.signoff, company)
+      ? (custom.signoff ?? L.sincerely)
+      : `${custom.signoff ?? L.sincerely}\n${getCompanyDisplayName(company)}`,
     ...(orgNumber ? [sellerIdentityText(company, orgNumber, L)] : []),
   ].join('\n\n') + '\n'
 }
@@ -709,7 +746,7 @@ export function generateInvoiceEmailText(data: InvoiceEmailData): string {
     text += `${isQuote ? L.questionsQuote : isOrderConfirmation ? L.questionsOrderConfirmation : L.questions}\n\n`
   }
   text += `${custom.signoff ?? L.sincerely}\n`
-  text += `${getCompanyDisplayName(company)}\n`
+  if (!signoffNamesCompany(custom.signoff, company)) text += `${getCompanyDisplayName(company)}\n`
 
   if (orgNumber) {
     text += `\n${sellerIdentityText(company, orgNumber, L, !isOrderConfirmation)}\n`

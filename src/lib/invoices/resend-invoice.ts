@@ -9,6 +9,7 @@ import {
   generateInvoiceEmailSubject,
   generateInvoiceEmailText,
 } from '@/lib/email/invoice-templates'
+import { resolveInvoiceEmailLogo } from '@/lib/email/invoice-email-logo'
 import {
   EMAIL_PATTERN,
   exceedsInvoiceEmailRecipientLimit,
@@ -190,6 +191,7 @@ export async function resendInvoiceEmail(args: {
     replyTo,
     // A fresh render names no send date: Accounted never saw the original go out.
     copyOf: { sentAt: pdf.archived?.sentAt ?? null },
+    logo: await resolveInvoiceEmailLogo(company as CompanySettings),
   }
 
   let result
