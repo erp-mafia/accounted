@@ -79,18 +79,18 @@ interface EditAssetDialogProps {
   onDelete?: () => void
 }
 
-// Same category labels as CreateAssetDialog.
-const CATEGORY_OPTIONS: { value: AssetCategory; label: string }[] = [
-  { value: 'computer', label: 'Dator / IT-utrustning' },
-  { value: 'equipment', label: 'Inventarier' },
-  { value: 'machinery', label: 'Maskiner' },
-  { value: 'vehicle', label: 'Fordon' },
-  { value: 'building', label: 'Byggnad' },
-  { value: 'leasehold_improvement', label: '' },
-  { value: 'land', label: '' },
-  { value: 'land_improvement', label: 'Markanläggning' },
-  { value: 'immaterial', label: 'Immateriell tillgång' },
-  { value: 'other_tangible', label: 'Övrig materiell tillgång' },
+// The same categories as CreateAssetDialog, named as the asset register names them.
+const CATEGORY_OPTIONS: { value: AssetCategory }[] = [
+  { value: 'computer' },
+  { value: 'equipment' },
+  { value: 'machinery' },
+  { value: 'vehicle' },
+  { value: 'building' },
+  { value: 'leasehold_improvement' },
+  { value: 'land' },
+  { value: 'land_improvement' },
+  { value: 'immaterial' },
+  { value: 'other_tangible' },
 ]
 
 export function EditAssetDialog({
@@ -156,12 +156,8 @@ export function EditAssetDialog({
   const [ownDevelopment, setOwnDevelopment] = useState(asset.own_development === true)
   const isLand = category === 'land'
   const writtenDown = netWrittenDown(asset)
-  const optionLabel = (option: { value: AssetCategory; label: string }) =>
-    option.value === 'land'
-      ? t('category_land')
-      : option.value === 'leasehold_improvement'
-        ? t('category_leasehold_improvement')
-        : option.label
+  // The asset register's name for each category (assets.category_*).
+  const optionLabel = (option: { value: AssetCategory }) => t(`category_${option.value}`)
   // The accounts are not part of the depreciation basis, but moving them once
   // the register has booked on them (avskrivning, a replaced component's
   // voucher, disposal) would leave those vouchers on the old accounts and the
@@ -226,7 +222,7 @@ export function EditAssetDialog({
     setError(null)
     const trimmedName = name.trim()
     if (!trimmedName) {
-      setError('Namnet får inte vara tomt.')
+      setError(t('dialog_name_empty'))
       return
     }
 
@@ -267,7 +263,7 @@ export function EditAssetDialog({
         if (acquisitionDate !== asset.acquisition_date) patch.acquisition_date = acquisitionDate
         const cost = parseFloat(acquisitionCost)
         if (!Number.isFinite(cost) || cost <= 0) {
-          setError('Anskaffningsvärdet måste vara större än 0.')
+          setError(t('dialog_cost_positive'))
           return
         }
         if (cost !== Number(asset.acquisition_cost)) patch.acquisition_cost = cost
@@ -307,7 +303,7 @@ export function EditAssetDialog({
       if (!isLand && (lifeTouched || (takenOver && !storedTakenOver))) {
         const months = takenOver ? Number(remainingLifeMonths) : parseInt(usefulLifeYears, 10) * 12
         if (!Number.isInteger(months) || months <= 0 || (takenOver && months > 600)) {
-          setError(takenOver ? t('remaining_life.error') : 'Ange en avskrivningstid (minst 1 år).')
+          setError(takenOver ? t('remaining_life.error') : t('dialog_life_required'))
           return
         }
         if (months !== asset.useful_life_months) patch.useful_life_months = months
@@ -357,7 +353,7 @@ export function EditAssetDialog({
     }
 
     if (Object.keys(patch).length === 0 && !identificationChanges) {
-      toast({ title: 'Inga ändringar', description: 'Inget att spara.' })
+      toast({ title: t('dialog_no_changes_title'), description: t('dialog_no_changes_description') })
       onOpenChange(false)
       return
     }
@@ -372,7 +368,7 @@ export function EditAssetDialog({
         })
         const body = await res.json()
         if (!res.ok) {
-          setError(getErrorMessage(body?.error ?? body) || 'Kunde inte spara ändringen.')
+          setError(getErrorMessage(body?.error ?? body) || t('dialog_update_failed'))
           return
         }
       }
@@ -383,7 +379,7 @@ export function EditAssetDialog({
           return
         }
       }
-      toast({ title: 'Tillgång uppdaterad', description: trimmedName })
+      toast({ title: t('dialog_updated_title'), description: trimmedName })
       onSaved()
     } catch (err) {
       setError(getErrorMessage(err))
@@ -396,11 +392,11 @@ export function EditAssetDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent size={isK3 || hasComponents ? 'wide' : 'form'}>
         <DialogHeader>
-          <DialogTitle>Ändra anläggningstillgång</DialogTitle>
+          <DialogTitle>{t('dialog_edit_title')}</DialogTitle>
         </DialogHeader>
         <div className="space-y-4">
           <div className="space-y-1.5">
-            <Label htmlFor="edit-asset-name">Namn</Label>
+            <Label htmlFor="edit-asset-name">{t('dialog_name')}</Label>
             <Input
               id="edit-asset-name"
               value={name}
@@ -410,7 +406,7 @@ export function EditAssetDialog({
           </div>
 
           <div className="space-y-1.5">
-            <Label htmlFor="edit-asset-category">Kategori</Label>
+            <Label htmlFor="edit-asset-category">{t('dialog_category')}</Label>
             <Select
               value={category}
               onValueChange={(v) => changeCategory(v as AssetCategory)}
@@ -434,7 +430,7 @@ export function EditAssetDialog({
 
           <div className="grid grid-cols-2 gap-4">
             <div className="space-y-1.5">
-              <Label htmlFor="edit-asset-date">Anskaffat</Label>
+              <Label htmlFor="edit-asset-date">{t('dialog_acquired')}</Label>
               <Input
                 id="edit-asset-date"
                 type="date"
@@ -445,7 +441,7 @@ export function EditAssetDialog({
               />
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="edit-asset-cost">Anskaffningsvärde (kr)</Label>
+              <Label htmlFor="edit-asset-cost">{t('components.cost')}</Label>
               <Input
                 id="edit-asset-cost"
                 type="number"
@@ -480,9 +476,7 @@ export function EditAssetDialog({
             <div className="flex items-start gap-2 rounded-lg p-3 text-xs text-muted-foreground bg-control shadow-raised">
               <LockClosedIcon className="mt-0.5 h-3.5 w-3.5 shrink-0" />
               <span>
-                Anskaffningsdatum, anskaffningsvärde och kategori är låsta eftersom avskrivningar
-                redan har bokförts. Återför avskrivningen (storno) eller använd avyttring för att
-                ändra grunduppgifterna. Namn och avskrivningstid kan fortfarande justeras.
+                {t('dialog_locked_basics')}
               </span>
             </div>
           )}
@@ -617,7 +611,7 @@ export function EditAssetDialog({
           </div>
           ) : (
           <div className="space-y-1.5">
-            <Label htmlFor="edit-asset-life">Avskrivningstid (år)</Label>
+            <Label htmlFor="edit-asset-life">{t('dialog_useful_life')}</Label>
             <Input
               id="edit-asset-life"
               type="number"
@@ -715,21 +709,21 @@ export function EditAssetDialog({
           )}
           <div className="flex flex-col-reverse gap-2 sm:flex-row">
             <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={submitting}>
-              Avbryt
+              {t('dialog_cancel')}
             </Button>
             <Button
               onClick={handleSubmit}
               disabled={!canWrite}
               loading={submitting}
               title={
-                !canWrite ? 'Endast användare med skrivrättigheter kan ändra tillgångar.' : undefined
+                !canWrite ? t('dialog_write_access_required') : undefined
               }
             >
               {!canWrite && <LockClosedIcon className="h-4 w-4" />}
               {submitting ? (
-                'Sparar…'
+                t('dialog_saving')
               ) : (
-                'Spara'
+                t('dialog_save')
               )}
             </Button>
           </div>
