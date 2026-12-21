@@ -7,7 +7,7 @@ import type { BalanceTxnLike } from '../lib/transaction-sync'
 const CREATED = 1_796_727_600
 const ARRIVAL = 1_796_860_800
 
-const PAYOUT = { id: 'po_1', amount: 68_600, currency: 'sek', created: CREATED, arrival_date: ARRIVAL }
+const PAYOUT = { id: 'po_1', amount: 68_600, currency: 'sek', created: CREATED, arrival_date: ARRIVAL, balance_transaction: 'txn_po' }
 
 function txn(overrides: Partial<BalanceTxnLike> & Pick<BalanceTxnLike, 'id' | 'type' | 'amount'>): BalanceTxnLike {
   return { fee: 0, currency: 'sek', created: CREATED - 86_400, ...overrides }
@@ -51,6 +51,22 @@ describe('buildPayoutReport', () => {
       ['2026-12-08', 'Stripe-betalning', 295],
       ['2026-12-08', 'Stripe-återbetalning', -100],
     ])
+  })
+
+  it('states a payout the account made by hand in between as a deduction, as Stripe lists it among the payout\'s', () => {
+    // A payout made by hand takes money off the balance, and the next automatic
+    // payout is what is left: Stripe lists the one made by hand among its
+    // transactions.
+    const byHand = txn({ id: 'txn_po_0', type: 'payout', amount: -20_000, created: CREATED - 1_800, source: 'po_0' })
+    const report = buildPayoutReport({ ...PAYOUT, amount: 48_600 }, [OWN, byHand, REFUND, SECOND_CHARGE, CHARGE], 'Butiken')!
+
+    expect(report).toMatchObject({ count: 4, net: 486 })
+    expect(report.kinds.map((kind) => [kind.label, kind.count, kind.net])).toEqual([
+      ['Betalningar', 2, 786],
+      ['Återbetalningar', 1, -100],
+      ['Andra utbetalningar', 1, -200],
+    ])
+    expect(report.rows.map((row) => [row.text, row.net])).toContainEqual(['Stripe-utbetalning po_0', -200])
   })
 
   it('is no report when the transactions do not add up to the payout', () => {
