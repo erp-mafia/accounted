@@ -142,6 +142,8 @@ describe('what stands on the page', () => {
   it('has sending as the next step until an underlag waits or Skatteverket has a return', () => {
     expect(view()).toEqual({
       received: null,
+      notFiled: false,
+      filingMayNotShow: true,
       saved: null,
       stale: null,
       refused: null,
@@ -159,6 +161,35 @@ describe('what stands on the page', () => {
     // Seen as filed before: still so when the status says something else.
     expect(view({}, null, stored('Deklaration utskickad', true))).toMatchObject({ received: 'filed', sendIsNext: false })
     expect(view({}, null, null).received).toBeNull()
+  })
+
+  it('says not filed only where Skatteverket says the form was sent out and no signed return has been seen', () => {
+    expect(view({}, null, stored('Deklaration utskickad')).notFiled).toBe(true)
+    // An underlag that waits is not filed either.
+    expect(view({ latest: saved, latestSaved: saved, stale: false }, null, stored('Deklaration utskickad')).notFiled).toBe(true)
+    expect(view({}, null, stored('Deklaration utskickad', true)).notFiled).toBe(false)
+    for (const status of ['Deklaration inlämnad', 'Slutlig skatt fastställd', 'Ett nytt läge']) {
+      expect(view({}, null, stored(status)).notFiled).toBe(false)
+    }
+    expect(view({}, null, null).notFiled).toBe(false)
+  })
+
+  // Skatteverket loads the status once a night and names no hour (TB 4.4).
+  it('knows where the status may lack a return just signed, whenever it was read', () => {
+    const waiting = { latest: saved, latestSaved: saved, stale: false }
+    for (const checkedAt of ['2026-05-04T09:00:00.000Z', '2026-05-04T22:40:00.000Z', '2026-05-05T00:40:00.000Z']) {
+      const mayNotShow = (upload: Partial<Upload>, status: string | null) => view(upload, null, { ...stored(status)!, checkedAt }).filingMayNotShow
+      for (const status of ['Deklaration utskickad', null]) {
+        expect(mayNotShow({}, status)).toBe(true)
+        expect(mayNotShow(waiting, status)).toBe(true)
+      }
+      // A correction may just have been signed, beside the return that is in.
+      expect(mayNotShow(waiting, 'Deklaration inlämnad')).toBe(true)
+      expect(mayNotShow({}, 'Deklaration inlämnad')).toBe(false)
+      expect(mayNotShow(waiting, 'Slutlig skatt fastställd')).toBe(false)
+    }
+    // No status has been read.
+    expect(view(waiting, null, null).filingMayNotShow).toBe(false)
   })
 
   it('says that the newest attempt was not saved, or may not have been, until a return has come in after it', () => {
@@ -190,6 +221,8 @@ describe('what stands on the page', () => {
   it('shows what was just saved although the server does not list it, and not the failed attempt before it', () => {
     expect(view({ latest: refused }, justSaved(refused))).toEqual({
       received: null,
+      notFiled: false,
+      filingMayNotShow: true,
       saved: { ...attempt('saved', T0900) },
       stale: false,
       refused: null,
