@@ -45,9 +45,22 @@ describe('resolveInvoiceEmailLogo', () => {
     expect(embeddableLogoUrl).not.toHaveBeenCalled()
   })
 
-  it('gives no logo for a format mail clients drop, or an address that is not https', async () => {
-    for (const logo_url of [PNG.replace('.png', '.webp'), PNG.replace('https:', 'http:')]) {
+  it('gives no logo, and reads nothing, for a format mail clients drop or an address that is not https', async () => {
+    for (const logo_url of [PNG.replace('.png', '.webp'), PNG.replace('https:', 'http:'), 'not a url']) {
       await expect(resolveInvoiceEmailLogo({ logo_url, invoice_email_show_logo: true })).resolves.toBeNull()
+    }
+    expect(embeddableLogoUrl).not.toHaveBeenCalled()
+  })
+
+  it('gives up on a read that outlasts its budget, so the send goes out without the logo', async () => {
+    vi.useFakeTimers()
+    try {
+      embeddableLogoUrl.mockReturnValue(new Promise(() => {}))
+      const pending = resolveInvoiceEmailLogo({ logo_url: PNG, invoice_email_show_logo: true })
+      await vi.advanceTimersByTimeAsync(6_000)
+      await expect(pending).resolves.toBeNull()
+    } finally {
+      vi.useRealTimers()
     }
   })
 

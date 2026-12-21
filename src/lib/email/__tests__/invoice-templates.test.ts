@@ -1365,4 +1365,20 @@ describe('company name under a sign-off that already names it', () => {
       expect(generateInvoiceEmailText(simple)).toContain(`${signoff}\nAcme AB\n`)
     }
   })
+
+  it('does not count the name inside a mail or web address', () => {
+    const single = { company_name: 'Acme' }
+    for (const signoff of ['Hälsningar\nanna@acme.se', 'Hälsningar\nwww.acme.se']) {
+      expect(generateInvoiceEmailText(withSignoff(signoff, single))).toContain(`${signoff}\nAcme\n`)
+    }
+    expect(generateInvoiceEmailText(withSignoff('Hälsningar från Acme.', single))).not.toContain('Acme.\nAcme\n')
+  })
+
+  it('matches a name with characters a pattern would read, and escapes it in the name line', () => {
+    const named = { company_name: 'A&B (Sverige) C++ AB' }
+    expect(generateInvoiceEmailText(withSignoff('Hälsningar\na&b (sverige) c++ ab', named))).not.toContain('\nA&B (Sverige) C++ AB\n')
+    expect(generateInvoiceEmailText(withSignoff('Hälsningar\nA B Sverige', named))).toContain('\nA&B (Sverige) C++ AB\n')
+    const html = generateInvoiceEmailHtml(withSignoff('Hälsningar', { company_name: '<b>A&B</b> AB' }))
+    expect(html).toContain('&lt;b&gt;A&amp;B&lt;/b&gt; AB</strong>')
+  })
 })

@@ -60,9 +60,9 @@ export function fitLogo(size: { width: number; height: number }, box: { width: n
 
 const MAIL_SAFE_LOGO = /\.(png|jpe?g|gif)$/i
 
-/** The logo for a mail: the stored https URL at its display size, or null to draw initials instead. */
-export function mailLogo(logoUrl: string | null, logo: SigningLogo | null, box = { width: 160, height: 48 }): MailLogo | null {
-  if (!logoUrl || !logo) return null
+/** The stored logo URL when a mail can link it (https, and a format every mail client shows), else null. */
+export function mailSafeLogoUrl(logoUrl: string | null): URL | null {
+  if (!logoUrl) return null
   let url: URL
   try {
     url = new URL(logoUrl)
@@ -70,7 +70,13 @@ export function mailLogo(logoUrl: string | null, logo: SigningLogo | null, box =
     // Not a URL at all: a mail cannot link it, so the initials stand in.
     return null
   }
-  if (url.protocol !== 'https:' || !MAIL_SAFE_LOGO.test(url.pathname)) return null
+  return url.protocol === 'https:' && MAIL_SAFE_LOGO.test(url.pathname) ? url : null
+}
+
+/** The logo for a mail: the stored https URL at its display size, or null to draw initials instead. */
+export function mailLogo(logoUrl: string | null, logo: SigningLogo | null, box = { width: 160, height: 48 }): MailLogo | null {
+  const url = logo ? mailSafeLogoUrl(logoUrl) : null
+  if (!url || !logo) return null
   return { src: url.toString(), ...fitLogo(logo, box) }
 }
 

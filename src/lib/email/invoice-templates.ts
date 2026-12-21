@@ -438,13 +438,14 @@ function payOnlineButtonHtml(url: string, color: string, label: string): string 
  * Whether the company's own sign-off already names the company (typed, or
  * through {företag}), as a whole word or phrase in any case: then the name
  * line the template adds under the sign-off would say it twice, so it is
- * left out. The stock sign-off never names it.
+ * left out. The name inside an address (info@name.se, www.name.se) does not
+ * count. The stock sign-off never names it.
  */
 function signoffNamesCompany(signoff: string | undefined, company: CompanySettings): boolean {
   const name = getCompanyDisplayName(company).replace(/\s+/g, ' ')
   if (signoff === undefined || !name) return false
   const phrase = name.normalize('NFC').replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '\\s+')
-  return new RegExp(`(?<![\\p{L}\\p{N}])${phrase}(?![\\p{L}\\p{N}])`, 'iu').test(signoff.normalize('NFC'))
+  return new RegExp(`(?<![\\p{L}\\p{N}@.])${phrase}(?![\\p{L}\\p{N}@]|\\.[\\p{L}\\p{N}])`, 'iu').test(signoff.normalize('NFC'))
 }
 
 // The logo under the sign-off (InvoiceEmailData.logo), at the size it was
@@ -642,7 +643,7 @@ export function generateInvoiceEmailHtml(data: InvoiceEmailData): string {
       ` : ''}
       <p style="margin: 0; color: #666; font-size: 14px;">
         ${custom.signoff !== undefined ? userTextToHtml(custom.signoff) : L.sincerely}${signoffNamesCompany(custom.signoff, company) ? '' : `<br>
-        <strong style="color: ${primaryColor};">${getCompanyDisplayName(company)}</strong>`}
+        <strong style="color: ${primaryColor};">${escapeHtml(getCompanyDisplayName(company))}</strong>`}
       </p>${logo ? `
       <div style="margin: 12px 0 0 0;">${logo}</div>` : ''}
       ${orgNumber ? `

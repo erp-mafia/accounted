@@ -5978,7 +5978,7 @@
     "simple_label": "Simple email",
     "simple_help": "The email is only the greeting, body text and sign-off below, with the invoice as a PDF. The heading, the table and the payment details are left out, since the invoice already states them. If the invoice has a payment link, its button stays. Your company name and details come last. Does not apply to credit notes, quotes, proforma invoices or delivery notes.",
     "logo_label": "Logo in the email",
-    "logo_help": "The logo from Company details is shown under the sign-off in the email with invoices and other documents. It is shown only as PNG or JPG, since several email programs do not show WebP.",
+    "logo_help": "The logo from Company details is shown under the sign-off in the email with invoices and other documents. It is shown only as PNG, JPG or GIF, since several email programs do not show WebP.",
     "reset_label": "Reset to standard",
     "tab_sv": "Swedish",
     "tab_en": "English",
