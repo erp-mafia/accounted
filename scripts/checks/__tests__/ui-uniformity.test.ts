@@ -368,6 +368,14 @@ describe('findInMessages', () => {
     expect(found('{\n  "a": "Förfaller idag",\n  "b": "Förfaller i dag",\n  "c": "Inaktivera det istället",\n  "d": "Idaho"\n}')).toEqual(['messages/sv.json:2 sv-split-adverb', 'messages/sv.json:4 sv-split-adverb'])
   })
 
+  it('flags straight quotes in Swedish text, not in a prompt handed to an AI', () => {
+    expect(
+      found(
+        '{\n  "a": "Använd \\"Glömt lösenord?\\" för en länk",\n  "b": "Använd ”Glömt lösenord?” för en länk",\n  "c": "anropa get_task med kind \\"bookkeep\\""\n}',
+      ),
+    ).toEqual(['messages/sv.json:2 sv-straight-quote'])
+  })
+
   it('leaves an API key placeholder alone', () => {
     expect(found('{\n  "a": "byt gnubok_sk_... mot din nyckel"\n}')).toEqual([])
   })

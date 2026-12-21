@@ -51,6 +51,10 @@
  *   sv-split-adverb         "idag", "igår", "imorgon", "istället" in Swedish
  *                           text: the app writes "i dag", "i går", "i morgon",
  *                           "i stället", the form Språkrådet recommends.
+ *   sv-straight-quote       straight double quotes in Swedish text: Swedish
+ *                           quotes with ” on both sides. A prompt handed to an
+ *                           AI (get_task, company_id, a skill's name) keeps its
+ *                           straight quotes: they are code there.
  *   own-amount-format       toLocaleString with minimumFractionDigits: 2 and no
  *                           maximum: a third decimal shows ("123,457") where
  *                           formatAmount always writes two.
@@ -733,6 +737,8 @@ const MESSAGE_LINE_RE = /^\s*"[^"]+":\s*"(.*)",?\s*$/
 // A key placeholder written in a message ("byt gnubok_sk_... mot din nyckel")
 // is code the reader copies, not an ellipsis.
 const CODE_DOTS_RE = /\w_\.\.\./
+// A Swedish string that is a prompt for an AI: its quoted values are code.
+const SV_QUOTE_CODE_RE = /get_task|company_id|unattended|create-skill|company-facts-import/
 
 /** Findings in one message catalogue's text. `file` is the path relative to the source root. */
 export function findInMessages(file, text) {
@@ -752,6 +758,7 @@ export function findInMessages(file, text) {
     }
     if ((file.endsWith('sv.json') ? /[\d}]%/ : /[\d}] %/).test(value)) findings.push({ file, where, rule: 'percent-spacing', detail: value })
     if (file.endsWith('sv.json') && /\b[Ii](?:dag|går|morgon|stället)\b/.test(value)) findings.push({ file, where, rule: 'sv-split-adverb', detail: value })
+    if (file.endsWith('sv.json') && value.includes('\\"') && !SV_QUOTE_CODE_RE.test(value)) findings.push({ file, where, rule: 'sv-straight-quote', detail: value })
   })
   return findings
 }
@@ -783,6 +790,7 @@ export const UI_UNIFORMITY_HINTS = {
   'hand-appended-kr': 'write formatCurrency(x) instead of formatAmount(x) + " kr" (whole kronor: formatCurrency(x, \'SEK\', { maximumFractionDigits: 0 })): same digits, and "kr" stays on the number\'s line',
   'own-currency-format': 'call formatCurrency(amount, currency) from lib/utils: it guards a missing or invalid currency code',
   'sv-split-adverb': 'write "i dag", "i går", "i morgon", "i stället" as two words',
+  'sv-straight-quote': 'quote with ” on both sides in Swedish text (”Glömt lösenord?”), not straight quotes',
   'own-amount-format': 'call formatAmount(x) from lib/utils: exactly two decimals, the same as every other amount',
   'hand-rolled-file-size': 'use formatFileSize from useFormat() (lib/hooks/use-format): B, kB, MB, GB in the UI language',
   'state-icon-size': 'an icon is 16px in a row (h-4 w-4) and 20px in a state block (h-5 w-5); a deliberate larger mark is added to STATE_ICON_EXEMPT',
