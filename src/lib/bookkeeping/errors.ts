@@ -418,9 +418,9 @@ export class UnexplainedPaidStornoError extends Error {
     const nameSv = invoiceNumber ? `${sv} ${invoiceNumber}` : `en ${sv}`
     const nameEn = invoiceNumber ? `${en} ${invoiceNumber}` : `an ${en}`
     super(
-      `Verifikationen betalar ${nameSv}, men ingen betalningsrad på fakturan visar det, och en del av det som är betalt på fakturan kom från det tidigare bokföringssystemet. En återföring kunde ta tillbaka den delen också, så verifikationen återförs inte. Koppla verifikationen till fakturan som dess betalning först och återför den sedan.`,
+      `Verifikationen betalar ${nameSv}, men ingen betalningsrad på fakturan visar det, och en del av det som är betalt på fakturan kom från det tidigare bokföringssystemet. En återföring kunde ta tillbaka den delen också, så verifikationen återförs inte. Koppla verifikationen till fakturan som dess betalning först och återför den sedan. Går den inte att koppla, till exempel för att fakturan redan är betald, kontakta supporten.`,
     )
-    this.messageEn = `The voucher pays ${nameEn}, but no payment row on the invoice records it, and part of what the invoice has paid came from the previous accounting system. A reversal could take that part back too, so the voucher is not reversed. Link the voucher to the invoice as its payment first, then reverse it.`
+    this.messageEn = `The voucher pays ${nameEn}, but no payment row on the invoice records it, and part of what the invoice has paid came from the previous accounting system. A reversal could take that part back too, so the voucher is not reversed. Link the voucher to the invoice as its payment first, then reverse it. If it cannot be linked, for example because the invoice is already paid, contact support.`
     this.name = 'UnexplainedPaidStornoError'
   }
 }

@@ -683,14 +683,14 @@ const BOOKKEEPING: Record<string, StructuredErrorEntry> = {
   PAYMENT_STORNO_UNEXPLAINED_PAID: {
     httpStatus: 409,
     message_sv:
-      'Verifikationen betalar en faktura som ingen betalningsrad visar att den betalade, och en del av det som är betalt på fakturan kom från det tidigare bokföringssystemet. En återföring kunde ta tillbaka den delen också, så verifikationen återförs inte. Koppla verifikationen till fakturan som dess betalning först och återför den sedan.',
+      'Verifikationen betalar en faktura som ingen betalningsrad visar att den betalade, och en del av det som är betalt på fakturan kom från det tidigare bokföringssystemet. En återföring kunde ta tillbaka den delen också, så verifikationen återförs inte. Koppla verifikationen till fakturan som dess betalning först och återför den sedan. Går den inte att koppla, till exempel för att fakturan redan är betald, kontakta supporten.',
     message_en:
-      'The voucher pays an invoice on which no payment row records it, and part of what the invoice has paid came from the previous accounting system. A reversal could take that part back too, so the voucher is not reversed. Link the voucher to the invoice as its payment first, then reverse it.',
+      'The voucher pays an invoice on which no payment row records it, and part of what the invoice has paid came from the previous accounting system. A reversal could take that part back too, so the voucher is not reversed. Link the voucher to the invoice as its payment first, then reverse it. If it cannot be linked, for example because the invoice is already paid, contact support.',
     // The thrown sentences name the invoice (UnexplainedPaidStornoError).
     thrown_message_sv: true,
     remediation: {
       description:
-        'details.invoiceId and details.invoiceNumber name the invoice, details.invoiceKind says customer or supplier. Link the voucher to it as its payment (gnubok_link_invoice_to_voucher, or gnubok_link_supplier_invoice_to_voucher for a supplier invoice; state the amount when the voucher is larger than what is left to pay), then reverse the voucher again: its storno then takes back exactly what the link recorded. Nothing was written.',
+        'details.invoiceId and details.invoiceNumber name the invoice, details.invoiceKind says customer or supplier. Link the voucher to it as its payment (gnubok_link_invoice_to_voucher, or gnubok_link_supplier_invoice_to_voucher for a supplier invoice; state the amount when the voucher is larger than what is left to pay), then reverse the voucher again: its storno then takes back exactly what the link recorded. The link refuses an invoice that is no longer open (paid, credited); then no step in the app reverses the voucher, and support settles it. Nothing was written.',
     },
   },
   SI_REGISTRATION_STORNO_CREDITED: {
