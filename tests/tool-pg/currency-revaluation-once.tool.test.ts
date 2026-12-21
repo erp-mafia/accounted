@@ -79,9 +79,7 @@ async function companyWithEuroInvoice(): Promise<Company> {
     [seed.userId, seed.companyId],
   )
   // The accounts the valuation posts to are in the chart, as for a company
-  // that has invoiced in euro and been valued before. Missing, both requests
-  // would add them to the chart at once (backfillStandardBASAccounts), and
-  // one could be refused there before it reached the posting judged here.
+  // that has invoiced in euro and been valued before.
   await pool.query(
     `INSERT INTO public.chart_of_accounts
        (user_id, company_id, account_number, account_name, account_class, account_type, normal_balance)

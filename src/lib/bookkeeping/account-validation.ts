@@ -51,8 +51,10 @@ export async function findMissingActiveAccounts(
  *
  * An account that is simply absent from the chart but exists in BAS is NOT
  * returned: createDraftEntry seeds it automatically, so pre-validation in a
- * route must not 400 on it. Read-only on purpose: dry-run/preview paths use
- * the same check without side effects. Preserves first-seen order.
+ * route must not 400 on it. Nor is one another booking added between the two
+ * reads here: it is active, and the engine books on it. Read-only on purpose:
+ * dry-run/preview paths use the same check without side effects. Preserves
+ * first-seen order.
  *
  * `addable` collects those absent BAS accounts for a caller that names them:
  * a staged booking, whose approval adds them (accounts-on-approval.ts). The
@@ -70,19 +72,22 @@ export async function findUnresolvableAccounts(
   const basSeedable = missing.filter((num) => Boolean(getBASReference(num)))
   if (basSeedable.length === 0) return missing
 
-  // A row that exists (but is inactive) blocks the backfill; a BAS number
-  // with no row at all will be seeded by the engine.
+  // An inactive row blocks the backfill; a BAS number with no row at all will
+  // be seeded by the engine. An active row came into the chart after the read
+  // above, added by another booking.
   const { data, error } = await supabase
     .from('chart_of_accounts')
-    .select('account_number')
+    .select('account_number, is_active')
     .eq('company_id', companyId)
     .in('account_number', basSeedable)
 
   if (error) throw error
 
-  const existsInactive = new Set<string>((data ?? []).map((r) => r.account_number as string))
-  addable?.push(...basSeedable.filter((num) => !existsInactive.has(num)))
-  return missing.filter((num) => !getBASReference(num) || existsInactive.has(num))
+  const rows = (data ?? []) as Array<{ account_number: string; is_active: boolean | null }>
+  const inChart = new Set(rows.map((r) => r.account_number))
+  const deactivated = new Set(rows.filter((r) => !r.is_active).map((r) => r.account_number))
+  addable?.push(...basSeedable.filter((num) => !inChart.has(num)))
+  return missing.filter((num) => !getBASReference(num) || deactivated.has(num))
 }
 
 /**

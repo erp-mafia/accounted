@@ -7,7 +7,7 @@ const log = createLogger('account-backfill')
 
 /** What seedStandardBASAccounts did with the numbers it was given. */
 export interface SeededBASAccounts {
-  /** Were missing and are there now, added here or by a concurrent request. */
+  /** In the chart and active now, added here or by a concurrent request. */
   present: string[]
   /** The ones of them this call added. */
   added: string[]
@@ -31,7 +31,9 @@ export interface SeededBASAccounts {
  *    a deliberate user choice, and silently reactivating would override it.
  *  - An account a concurrent request adds first is left as that request made
  *    it, and the others are added all the same: one shared account must not
- *    cost the rest.
+ *    cost the rest. It is present to the caller, whether it came before the
+ *    read here or after it: two bookings at once on the same new account are
+ *    both booked.
  */
 export async function seedStandardBASAccounts(
   supabase: SupabaseClient,
@@ -50,20 +52,28 @@ export async function seedStandardBASAccounts(
     )
   if (candidates.length === 0) return nothing
 
-  // Never resurrect rows that already exist (active or inactive): the caller
-  // saw them as missing because they are inactive, and that stays their state.
+  // Never touch a row that already exists. An inactive one is what the caller
+  // saw as missing, and that stays its state. An active one was added by
+  // another request since the caller read the chart: it is there to book on.
   const { data: existing, error: existingError } = await supabase
     .from('chart_of_accounts')
-    .select('account_number')
+    .select('account_number, is_active')
     .eq('company_id', companyId)
     .in('account_number', candidates.map((c) => c.num))
   if (existingError) {
     log.error('failed to check existing accounts before backfill', existingError, { companyId })
     return { ...nothing, failed: candidates.map((c) => c.num) }
   }
-  const existingNumbers = new Set((existing ?? []).map((r) => r.account_number))
-  const toInsert = candidates.filter((c) => !existingNumbers.has(c.num))
-  if (toInsert.length === 0) return nothing
+  const existingRows = (existing ?? []) as Array<{ account_number: string; is_active: boolean | null }>
+  const existingNumbers = new Set(existingRows.map((r) => r.account_number))
+  const addedMeanwhile = existingRows.filter((r) => r.is_active).map((r) => r.account_number)
+  // In account order whatever order the lines name them in: two bookings that
+  // add the same accounts the other way round would each wait for the other,
+  // and Postgres refuses one of them (40P01).
+  const toInsert = candidates
+    .filter((c) => !existingNumbers.has(c.num))
+    .sort((a, b) => (a.num < b.num ? -1 : 1))
+  if (toInsert.length === 0) return { ...nothing, present: addedMeanwhile }
 
   const numbers = toInsert.map((c) => c.num)
   const rows = toInsert.map(({ num, basRef }) => ({
@@ -90,12 +100,12 @@ export async function seedStandardBASAccounts(
     .select('account_number')
   if (insertError) {
     log.error('failed to backfill standard BAS accounts', insertError, { companyId, accountNumbers: numbers })
-    return { ...nothing, failed: numbers }
+    return { ...nothing, present: addedMeanwhile, failed: numbers }
   }
   // The rows a conflict skipped are not answered: somebody else's accounts.
   const added = ((inserted ?? []) as Array<{ account_number: string }>).map((r) => r.account_number)
   log.info('seeded standard BAS accounts on demand', { companyId, accountNumbers: added })
-  return { ...nothing, present: numbers, added }
+  return { ...nothing, present: [...addedMeanwhile, ...numbers], added }
 }
 
 /** seedStandardBASAccounts for the engine: the account numbers that are now present and active. */
