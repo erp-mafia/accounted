@@ -6,9 +6,7 @@ import {
   ArchiveBoxIcon,
   BookmarkIcon,
   ChatBubbleLeftIcon,
-  MagnifyingGlassIcon,
   PencilIcon,
-  XMarkIcon,
 } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
@@ -16,8 +14,8 @@ import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 import { cn } from '@/lib/utils'
 import { type ConversationRow, relativeTime } from './conversation-display'
 import { BUCKET_LABEL_KEYS, intentLabelKey } from './intent-label-keys'
+import { ConversationRenameInput, ConversationSearch } from './ConversationListFields'
 import { useConversationList } from './use-conversation-list'
-import { FIELD_CLASS } from '@/components/ui/field-classes'
 
 interface Props {
   // Highlight the row for the conversation currently open in the sheet.
@@ -88,26 +86,7 @@ export default function AgentSessionList({ activeConversationId, onSelect }: Pro
   return (
     <div className="flex flex-1 flex-col min-h-0">
       <div className="border-b-hairline px-5 py-3">
-        <div className="relative">
-          <MagnifyingGlassIcon className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
-          <input
-            type="text"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder={t('search_conversations')}
-            className={cn(FIELD_CLASS, 'h-8 pl-8 pr-7 pointer-coarse:h-10')}
-          />
-          {query.length > 0 && (
-            <button
-              type="button"
-              onClick={() => setQuery('')}
-              aria-label={t('clear_search')}
-              className="absolute right-1 top-1/2 -translate-y-1/2 inline-flex h-8 w-8 items-center justify-center rounded-sm text-muted-foreground hover:bg-secondary/60 hover:text-foreground"
-            >
-              <XMarkIcon className="h-3 w-3" />
-            </button>
-          )}
-        </div>
+        <ConversationSearch query={query} onQueryChange={setQuery} />
       </div>
 
       <div className="flex-1 overflow-y-auto">
@@ -147,27 +126,12 @@ export default function AgentSessionList({ activeConversationId, onSelect }: Pro
                 {rows.map((c) => (
                   <li key={c.id}>
                     {editingId === c.id ? (
-                      <div className="px-4 py-2">
-                        <input
-                          autoFocus
-                          value={editValue}
-                          onChange={(e) => setEditValue(e.target.value)}
-                          onBlur={() => void commitEdit(c.id)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') {
-                              e.preventDefault()
-                              ;(e.target as HTMLInputElement).blur()
-                            } else if (e.key === 'Escape') {
-                              e.preventDefault()
-                              cancelEdit()
-                            }
-                          }}
-                          placeholder={t('rename_placeholder')}
-                          maxLength={200}
-                          aria-label={t('rename_aria')}
-                          className={cn(FIELD_CLASS, 'h-7 px-2')}
-                        />
-                      </div>
+                      <ConversationRenameInput
+                        value={editValue}
+                        onValueChange={setEditValue}
+                        onCommit={() => void commitEdit(c.id)}
+                        onCancel={cancelEdit}
+                      />
                     ) : (
                       <div
                         className={cn(
