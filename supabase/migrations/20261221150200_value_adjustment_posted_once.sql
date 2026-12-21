@@ -1,0 +1,93 @@
+-- A nedskrivning or its reversal is posted once, also for two requests at once.
+--
+-- postValueAdjustment (lib/bokslut/assets/value-adjustment-service.ts) plans
+-- the write-down from the asset's carrying amount as it reads it (the
+-- carrying amount down to the återvinningsvärde the user states, K3 27.2),
+-- inserts the draft and then posts it through commit_asset_value_adjustment,
+-- in requests of their own. Two requests at once (a double click, two tabs,
+-- the app beside the API) both planned from the carrying amount before
+-- either posted, and each posted the full write-down: an asset carried at
+-- 1 000 000 kr and written down to a recoverable amount of 700 000 kr ended
+-- at 400 000 kr. The function holds the asset row lock, but it only checks
+-- that an amount does not exceed the carrying amount or the write-down
+-- outstanding, which the second still met.
+--
+-- refuse_second_value_adjustment refuses a value adjustment row (PT409
+-- VALUE_ADJUSTMENT_ALREADY_POSTED) when its plan cannot have seen an
+-- adjustment of the asset that is posted:
+--   1. one was posted after this voucher's draft was inserted. The plan is
+--      made before the draft, so it did not see that one: two requests at
+--      once whose drafts both exist before either posts, whatever
+--      recoverable amounts they state.
+--   2. the latest posted adjustment of the same asset and component on the
+--      same balansdag is of the same kind and recoverable amount. Once it is
+--      posted the carrying amount on that balansdag is that recoverable
+--      amount, so the same assessment never gives a second one: the same
+--      request sent twice, also when the second drafts after the first has
+--      posted.
+-- A revised assessment planned after the first posted, an adjustment after a
+-- reversal of it on the same balansdag, and a stornoed adjustment are not
+-- refused. The second request waits on the asset row lock
+-- commit_asset_value_adjustment takes and reads the first once it has
+-- committed; the refusal rolls back its whole transaction, the voucher
+-- number it drew included, and the engine cancels its draft.
+-- commit_asset_value_adjustment itself is not changed. No existing row is
+-- read or changed by this migration.
+--
+-- pg-test: tests/pg/value-adjustment-posted-once.pg.test.ts
+
+CREATE FUNCTION public.refuse_second_value_adjustment()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_drafted timestamptz;
+  v_latest_kind text;
+  v_latest_recoverable numeric;
+BEGIN
+  SELECT d.created_at INTO v_drafted
+    FROM public.journal_entries d
+   WHERE d.id = NEW.journal_entry_id;
+
+  IF EXISTS (
+    SELECT 1
+      FROM public.asset_value_adjustments v
+      JOIN public.journal_entries je ON je.id = v.journal_entry_id AND je.status = 'posted'
+     WHERE v.asset_id = NEW.asset_id
+       AND v.journal_entry_id <> NEW.journal_entry_id
+       AND v.created_at > v_drafted
+  ) THEN
+    RAISE EXCEPTION 'VALUE_ADJUSTMENT_ALREADY_POSTED' USING ERRCODE = 'PT409';
+  END IF;
+
+  SELECT v.kind, v.recoverable_amount
+    INTO v_latest_kind, v_latest_recoverable
+    FROM public.asset_value_adjustments v
+    JOIN public.journal_entries je ON je.id = v.journal_entry_id AND je.status = 'posted'
+   WHERE v.asset_id = NEW.asset_id
+     AND v.component_id IS NOT DISTINCT FROM NEW.component_id
+     AND v.adjustment_date = NEW.adjustment_date
+     AND v.journal_entry_id <> NEW.journal_entry_id
+   ORDER BY v.created_at DESC, je.voucher_number DESC
+   LIMIT 1;
+
+  IF v_latest_kind = NEW.kind AND v_latest_recoverable = NEW.recoverable_amount THEN
+    RAISE EXCEPTION 'VALUE_ADJUSTMENT_ALREADY_POSTED' USING ERRCODE = 'PT409';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+COMMENT ON FUNCTION public.refuse_second_value_adjustment() IS
+  'BEFORE INSERT trigger on asset_value_adjustments: refuses a row whose plan cannot have seen a posted adjustment of the asset (one posted after its draft was inserted, or the latest on the balansdag being the same assessment), PT409 VALUE_ADJUSTMENT_ALREADY_POSTED, so two requests planned from the same carrying amount post one write-down.';
+
+REVOKE ALL ON FUNCTION public.refuse_second_value_adjustment() FROM PUBLIC, anon, authenticated;
+
+CREATE TRIGGER refuse_second_value_adjustment
+  BEFORE INSERT ON public.asset_value_adjustments
+  FOR EACH ROW EXECUTE FUNCTION public.refuse_second_value_adjustment();
+
+COMMENT ON TRIGGER refuse_second_value_adjustment ON public.asset_value_adjustments IS
+  'A nedskrivning or reversal is posted once per plan: see refuse_second_value_adjustment().';

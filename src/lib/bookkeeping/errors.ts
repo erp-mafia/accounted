@@ -568,6 +568,7 @@ export type AssetValueAdjustmentBlock =
   | 'components_changed'
   | 'exceeds_carrying_amount'
   | 'exceeds_write_down'
+  | 'already_posted'
 
 const VALUE_ADJUSTMENT_BLOCK_SV: Record<AssetValueAdjustmentBlock, string> = {
   disposed: 'Tillgången är avyttrad och kan inte skrivas ned.',
@@ -586,6 +587,7 @@ const VALUE_ADJUSTMENT_BLOCK_SV: Record<AssetValueAdjustmentBlock, string> = {
   components_changed: 'Komponenterna har ändrats sedan beräkningen. Räkna om och försök igen.',
   exceeds_carrying_amount: 'Nedskrivningen är större än det redovisade värdet. Räkna om och försök igen.',
   exceeds_write_down: 'Återföringen är större än nedskrivningen som återstår. Räkna om och försök igen.',
+  already_posted: 'En nedskrivning eller återföring av tillgången bokfördes nyss i en annan körning. Ladda om sidan och räkna om.',
 }
 
 /** The refusals commit_asset_value_adjustment raises (PT409 message) by reason. */
@@ -598,6 +600,8 @@ const VALUE_ADJUSTMENT_RPC_REFUSALS: Record<string, AssetValueAdjustmentBlock> =
   EXCEEDS_WRITE_DOWN: 'exceeds_write_down',
   GOODWILL_REVERSAL_FORBIDDEN: 'goodwill_reversal',
   ASSET_COMPONENTS_CHANGED: 'components_changed',
+  // refuse_second_value_adjustment (migration 20261221150200): two requests at once.
+  VALUE_ADJUSTMENT_ALREADY_POSTED: 'already_posted',
 }
 
 export function valueAdjustmentBlockFromRpc(message: string): AssetValueAdjustmentBlock | null {

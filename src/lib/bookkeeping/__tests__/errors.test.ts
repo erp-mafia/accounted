@@ -16,10 +16,12 @@ import {
   JournalLineNegativeAmountError,
   MandatoryDimensionMissingError,
   TransactionMissingSekValueError,
+  AssetValueAdjustmentBlockedError,
   accountsNotInChartResponse,
   bookkeepingErrorResponse,
   isAccountsNotInChartError,
   isBookkeepingError,
+  valueAdjustmentBlockFromRpc,
 } from '../errors'
 import { formatDimensionValidationIssues } from '../dimension-errors'
 import { errorResponse, getStructuredError } from '@/lib/errors/get-structured-error'
@@ -460,5 +462,14 @@ describe('TransactionMissingSekValueError', () => {
     const body = await response.json()
     expect(body.error.code).toBe('TX_MISSING_SEK_VALUE')
     expect(body.error.details).toMatchObject({ currency: 'CAD' })
+  })
+})
+
+describe('valueAdjustmentBlockFromRpc', () => {
+  it('reads the second of two write-downs at once (refuse_second_value_adjustment) as already posted', () => {
+    expect(valueAdjustmentBlockFromRpc('VALUE_ADJUSTMENT_ALREADY_POSTED')).toBe('already_posted')
+    expect(new AssetValueAdjustmentBlockedError('already_posted').message).toBe(
+      'En nedskrivning eller återföring av tillgången bokfördes nyss i en annan körning. Ladda om sidan och räkna om.',
+    )
   })
 })
