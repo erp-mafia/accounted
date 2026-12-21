@@ -140,35 +140,40 @@ export async function withPaymentReference<T extends PaymentReferenceRow>(
   const ids = rows.filter(asksForPayment).map((row) => row.id)
   if (ids.length === 0) return rows.map((row) => ({ ...row, ...NO_PAYMENT_REFERENCE }))
 
-  let company: CompanySettings | null
-  if (known) {
-    company = known.company
-  } else {
+  // The company and the invoices' facts are independent reads: side by side.
+  const readCompany = async (): Promise<CompanySettings | null> => {
+    if (known) return known.company
     const { data, error } = await supabase
       .from('company_settings')
       .select('*')
       .eq('company_id', companyId)
       .maybeSingle()
     if (error) throw new Error(`company_settings read failed: ${error.message}`)
-    company = (data as CompanySettings | null) ?? null
+    return (data as CompanySettings | null) ?? null
   }
+  const readFacts = async (): Promise<FactsRow[]> => {
+    const out: FactsRow[] = []
+    for (const idChunk of chunk(ids, FACTS_READ_CHUNK)) {
+      const { data, error } = await supabase
+        .from('invoices')
+        .select('id, payment_details, autogiro_payer_number, customer:customers(language)')
+        .eq('company_id', companyId)
+        .in('id', idChunk)
+      if (error) throw new Error(`invoice payment reference read failed: ${error.message}`)
+      out.push(...((data ?? []) as unknown as FactsRow[]))
+    }
+    return out
+  }
+  const [company, factRows] = await Promise.all([readCompany(), readFacts()])
 
   const factsById = new Map<string, PaymentReferenceFacts>()
-  for (const idChunk of chunk(ids, FACTS_READ_CHUNK)) {
-    const { data, error } = await supabase
-      .from('invoices')
-      .select('id, payment_details, autogiro_payer_number, customer:customers(language)')
-      .eq('company_id', companyId)
-      .in('id', idChunk)
-    if (error) throw new Error(`invoice payment reference read failed: ${error.message}`)
-    for (const fact of (data ?? []) as unknown as FactsRow[]) {
-      const customer = Array.isArray(fact.customer) ? (fact.customer[0] ?? null) : fact.customer
-      factsById.set(fact.id, {
-        payment_details: fact.payment_details,
-        autogiro_payer_number: fact.autogiro_payer_number,
-        language: customer?.language ?? null,
-      })
-    }
+  for (const fact of factRows) {
+    const customer = Array.isArray(fact.customer) ? (fact.customer[0] ?? null) : fact.customer
+    factsById.set(fact.id, {
+      payment_details: fact.payment_details,
+      autogiro_payer_number: fact.autogiro_payer_number,
+      language: customer?.language ?? null,
+    })
   }
 
   return rows.map((row) => {

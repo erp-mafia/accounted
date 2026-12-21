@@ -184,21 +184,18 @@ export const GET = withApiV1<{ params: Promise<{ companyId: string; id: string }
     // Additive: read after the entry, so an unknown id never costs the lookup.
     // A failed lookup must not take the verifikation read down with it, and
     // must not pass for "no decision" either: it answers null (unknown).
-    let receipts: Awaited<ReturnType<typeof getDecisionReceipts>> | null
-    try {
-      receipts = await getDecisionReceipts(ctx.supabase, ctx.companyId!, { journalEntryId: idParse.data })
-    } catch (err) {
-      ctx.log.error('journal-entries.get decision receipts failed', err as Error)
-      receipts = null
-    }
-    // Same contract for the links: a failed read answers null (unknown).
-    let links: Awaited<ReturnType<typeof getVoucherLinks>> | null
-    try {
-      links = await getVoucherLinks(ctx.supabase, ctx.companyId!, idParse.data)
-    } catch (err) {
-      ctx.log.error('journal-entries.get links failed', err as Error)
-      links = null
-    }
+    // Same contract for the links: a failed read answers null (unknown). The
+    // two reads need only the id: side by side.
+    const [receipts, links] = await Promise.all([
+      getDecisionReceipts(ctx.supabase, ctx.companyId!, { journalEntryId: idParse.data }).catch((err: unknown) => {
+        ctx.log.error('journal-entries.get decision receipts failed', err as Error)
+        return null
+      }),
+      getVoucherLinks(ctx.supabase, ctx.companyId!, idParse.data).catch((err: unknown) => {
+        ctx.log.error('journal-entries.get links failed', err as Error)
+        return null
+      }),
+    ])
     return ok({ ...entry, decision_receipts: receipts, links }, { requestId: ctx.requestId })
   },
 )

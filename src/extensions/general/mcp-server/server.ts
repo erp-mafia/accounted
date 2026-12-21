@@ -454,6 +454,7 @@ import { checkInvoiceMailboxSend } from '@/lib/invoices/digital-mailbox-send'
 import { withAmountToPay, type AmountToPayRow } from '@/lib/invoices/amount-to-pay-fields'
 import { withPaymentReference, type PaymentReferenceRow } from '@/lib/invoices/payment-reference-fields'
 import { withInvoiceReminders } from '@/lib/invoices/reminder-fields'
+import { withInvoiceReadFields } from '@/lib/invoices/read-fields'
 import {
   ensureCompanyDimensions,
   fetchDimensionRegistry,
@@ -11805,16 +11806,14 @@ export const tools: McpTool[] = [
       // figure the books carry, amount_to_pay the "Att betala" its PDF prints
       // (öresavrundning, then any ROT/RUT deduction), from the helper the v1
       // invoice responses use, so the two surfaces cannot disagree.
-      const priced = await withAmountToPay(
+      // crm#1886: the reference each invoice's PDF asks the payer to quote,
+      // and the reminders sent for each invoice, from the projection the v1
+      // responses use.
+      const reminded = await withInvoiceReadFields(
         supabase,
         companyId,
-        rows.slice(0, limit) as unknown as Array<AmountToPayRow & PaymentReferenceRow & Record<string, unknown>>,
+        rows.slice(0, limit) as unknown as Array<AmountToPayRow & PaymentReferenceRow & { id: string } & Record<string, unknown>>,
       )
-      // crm#1886: the reference each invoice's PDF asks the payer to quote,
-      // from the projection the v1 responses use.
-      const referenced = await withPaymentReference(supabase, companyId, priced)
-      // The reminders sent for each invoice, as the v1 responses report them.
-      const reminded = await withInvoiceReminders(supabase, companyId, referenced)
       const invoices = reminded.map((inv) => ({
         id: inv.id,
         invoice_number: inv.invoice_number,
@@ -12161,17 +12160,18 @@ export const tools: McpTool[] = [
       }
 
       // crm#1568: what the invoice asks the customer for, from the helper the
-      // v1 invoice responses use (gnubok_list_invoices reports the same).
-      const [{ amount_to_pay, ore_rounding_amount }] = await withAmountToPay(supabase, companyId, [
-        invoice as unknown as AmountToPayRow,
-      ])
+      // v1 invoice responses use (gnubok_list_invoices reports the same);
       // crm#1886: the reference the PDF prints, as gnubok_list_invoices and
-      // the v1 responses report it.
-      const [{ payment_reference, payment_reference_type }] = await withPaymentReference(supabase, companyId, [
-        invoice as unknown as PaymentReferenceRow,
-      ])
-      const [{ reminder_level, reminder_sent_at, reminder_count }] = await withInvoiceReminders(supabase, companyId, [
-        { id: invoice.id, status: invoice.status },
+      // the v1 responses report it; and the reminders sent. Independent
+      // reads, side by side.
+      const [
+        [{ amount_to_pay, ore_rounding_amount }],
+        [{ payment_reference, payment_reference_type }],
+        [{ reminder_level, reminder_sent_at, reminder_count }],
+      ] = await Promise.all([
+        withAmountToPay(supabase, companyId, [invoice as unknown as AmountToPayRow]),
+        withPaymentReference(supabase, companyId, [invoice as unknown as PaymentReferenceRow]),
+        withInvoiceReminders(supabase, companyId, [{ id: invoice.id, status: invoice.status }]),
       ])
 
       return {
