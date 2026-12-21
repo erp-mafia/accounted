@@ -1,6 +1,7 @@
 'use client'
 
 import Link from 'next/link'
+import { usePathname } from 'next/navigation'
 import { useState, type ReactNode } from 'react'
 import { useTranslations } from 'next-intl'
 import { BankTiles } from '@/components/bank-feed/BankTiles'
@@ -22,9 +23,9 @@ import { persistUiState } from '@/lib/ui-state/client'
 import { KallorSourcesProvider, useKallorSources } from './KallorSources'
 import { KallorTileFor } from './source-tiles'
 import { SOURCE_GRID_COMPACT_CLASS } from './SourceTile'
+import { KALLOR_HREF, cameFromForPage, withCameFrom } from '@/lib/navigation/came-from'
 
 /** Where the card's "Visa alla källor" leads: the gallery inside Att göra, where the card is. */
-const KALLOR_HREF = '/att-gora/kallor'
 
 /**
  * The first visit in the Inkorg: a block over the list, never a dialog, that
@@ -213,6 +214,7 @@ function BankWordmark({ name }: { name: string | null }) {
  */
 function FirstRunBankTiles() {
   const t = useTranslations('kallor')
+  const pathname = usePathname()
   const { bank, canWrite } = useKallorSources()
   const inPlace = bank.openPayments.status === 'available' && canWrite
   return (
@@ -221,7 +223,7 @@ function FirstRunBankTiles() {
       bankLabel={(choice) => t('first_run_bank_connect', { bank: choice.name })}
       otherLabel={t('first_run_bank_other')}
       onPick={inPlace ? (choice) => (choice ? bank.flow.open('new', chosenBankOptions(choice, bank.openPayments.banks)) : bank.flow.open('new')) : undefined}
-      href="/settings/banking"
+      href={withCameFrom('/settings/banking', cameFromForPage(pathname))}
       className="max-w-[520px] grid-cols-2 sm:grid-cols-3"
     />
   )

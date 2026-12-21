@@ -26,15 +26,17 @@ export type SourceLogoSpec =
 /** The logo slot is 40px high: marks fill it, a wordmark keeps its own height (POPULAR_BANKS) in it. */
 export function SourceLogo({ logo, size = 40 }: { logo: SourceLogoSpec; size?: 28 | 40 }) {
   if ('door' in logo) return <DoorMark door={logo.door} size={size} />
-  if ('brand' in logo) return <BrandMark name={logo.brand} vendor={logo.vendor ?? null} variant="mark" size={size} logoUrl={logo.src ?? null} />
-  if ('mark' in logo) {
+  // A logo file of our own (Svea, Qliro, Zettle) is a whole square mark: drawn inside the white chip with room
+  // around it, as a crest is. Filling the chip it was cropped by the circle and read as zoomed in.
+  if ('mark' in logo || ('brand' in logo && logo.src)) {
     return (
       <span className="inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full border border-border bg-white" style={{ width: size, height: size }}>
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={logo.mark} alt="" className="h-3/4 w-3/4 object-contain" />
+        <img src={'mark' in logo ? logo.mark : logo.src} alt="" className="h-3/4 w-3/4 object-contain" />
       </span>
     )
   }
+  if ('brand' in logo) return <BrandMark name={logo.brand} vendor={logo.vendor ?? null} variant="mark" size={size} logoUrl={null} />
   if ('wordmark' in logo) {
     return (
       // Wordmarks are drawn for white: in dark mode they sit on a white plate of their own.
@@ -110,7 +112,9 @@ export function SourceTile({ logo, name, line, connected = false, attention = fa
     <div
       onClick={pressFirst}
       className={cn(
-        'group relative flex min-w-0 cursor-pointer flex-col rounded-lg bg-control shadow-raised transition-[box-shadow] duration-150 hover:shadow-raised-hover',
+        // A named group: the whole tile is the press, so its row buttons never raise a box of their own on
+        // hover (Button's row variant answers the unnamed group of a list row); the action's words darken instead.
+        'group/tile relative flex min-w-0 cursor-pointer flex-col rounded-lg bg-control shadow-raised transition-[box-shadow] duration-150 hover:shadow-raised-hover',
         compact ? 'items-center gap-1.5 p-3 text-center' : 'min-h-36 gap-2 p-4',
         wide && 'sm:col-span-2',
         below ? 'col-span-full' : null,
@@ -142,7 +146,7 @@ export function SourceTile({ logo, name, line, connected = false, attention = fa
         {notes ? <div className="mt-1 space-y-1 text-xs text-muted-foreground" data-tile-own="">{notes}</div> : null}
       </div>
       {actions ? (
-        <div ref={actionsRef} className={cn('mt-auto flex flex-wrap items-center gap-1.5 pt-1', compact ? 'justify-center' : '-ml-2.5')}>
+        <div ref={actionsRef} className={cn('mt-auto flex flex-wrap items-center gap-1.5 pt-1 group-hover/tile:*:text-strong *:decoration-foreground/40 *:underline-offset-[3px] *:hover:underline', compact ? 'justify-center' : '-ml-2.5')}>
           {actions}
         </div>
       ) : null}

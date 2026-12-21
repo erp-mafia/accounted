@@ -42,15 +42,16 @@ import {
   SettingsRowNote,
   SettingsSectionHeader,
 } from '@/components/settings/SettingsRows'
-import { useCompany } from '@/contexts/CompanyContext'
+import { useCompany, useKallorHref } from '@/contexts/CompanyContext'
 import { ENABLED_EXTENSION_IDS } from '@/lib/extensions/_generated/enabled-extensions'
 import { createClient } from '@/lib/supabase/client'
 import { fetchPaymentsAvailability } from '@/components/payments/payments-client'
 import { paymentsConnectionRow, type PaymentsConnectionRow } from '@/lib/payments/orders/connection-row'
 import { isSelfHosted } from '@/lib/env/public-flags'
 import { skvConnectionState, type SkvStatusLike } from '@/lib/notices/predicates'
-import { WAYS_IN_HREF } from '@/lib/navigation/settings-sections'
+import { KALLOR_HREF } from '@/lib/navigation/came-from'
 import { firstSentence } from '@/lib/settings/first-sentence'
+import { paymentFeedLabel } from '@/lib/webshop-orders/payment-feeds/provider-label'
 
 /**
  * A provider's square mark filling the tile: the collections provider's from
@@ -119,6 +120,10 @@ export function ConnectionsSettingsContent() {
   const tNav = useTranslations('settings_nav')
   const tIntro = useTranslations('settings_intro')
   const { company, isSandbox, role, entitlementState } = useCompany()
+  // The one Källor. Where it is the page under Att göra (the decision inbox) it holds every source, the
+  // payment providers and shops included: those are named there once, and here only as its row.
+  const kallorHref = useKallorHref()
+  const kallorHoldsAll = kallorHref === KALLOR_HREF
   const companyId = company?.id ?? null
   // A switch starts on the account type the Enable Banking row read under (a sole trader's private one).
   const soleTrader = company ? usesPersonnummerAsOrgNumber(company.entity_type) : false
@@ -631,20 +636,21 @@ export function ConnectionsSettingsContent() {
       ) : null}
 
       {/* Every way underlag comes in is a tile on Källor (components/kallor/KallorGallery): named once, here as one row. */}
-      <SettingsGroup label={t('group_documents')}>
+      <SettingsGroup label={t(kallorHoldsAll ? 'group_sources' : 'group_documents')}>
         {row({
           logo: <InboxArrowDownIcon className="h-4 w-4 text-foreground" aria-hidden="true" />,
           name: t('sources'),
-          help: t('sources_help'),
-          href: WAYS_IN_HREF,
+          help: t(kallorHoldsAll ? 'sources_help_all' : 'sources_help'),
+          href: kallorHref,
           connected: null,
         })}
       </SettingsGroup>
 
-      {!isSandbox || hasStripe || hasShopify || hasWooCommerce || nyehandel.configured || hasZettle || showCollections ? (
-        <SettingsGroup label={t('group_payments_shop')}>
+      {(kallorHoldsAll ? showCollections : !isSandbox || hasStripe || hasShopify || hasWooCommerce || nyehandel.configured || hasZettle || showCollections) ? (
+        <SettingsGroup label={t(kallorHoldsAll ? 'group_payments' : 'group_payments_shop')}>
           {/* Kassasystem: core, not an extension (provider code runs in the Connect service). */}
           {!isSandbox &&
+            !kallorHoldsAll &&
             row({
               logo: <BuildingStorefrontIcon className="h-4 w-4 text-muted-foreground" aria-hidden="true" />,
               name: t('pos'),
@@ -656,6 +662,7 @@ export function ConnectionsSettingsContent() {
             })}
           {/* Kortköp: core, not an extension (provider code lives in Accounted Connect). */}
           {!isSandbox &&
+            !kallorHoldsAll &&
             (spendOffered || (status?.spend && status.spend !== 'unknown')) &&
             row({
               logo: <CreditCardIcon className="h-4 w-4 text-muted-foreground" aria-hidden="true" />,
@@ -674,13 +681,14 @@ export function ConnectionsSettingsContent() {
             })}
           {/* Betaltjänster: core, not an extension (provider code lives in Accounted Connect). */}
           {!isSandbox &&
+            !kallorHoldsAll &&
             (paymentFeedsOffered.length > 0 || (status?.paymentFeeds && status.paymentFeeds !== 'unknown')) &&
             row({
               logo: <PaymentProviderMark name={paymentFeedsMarkName} />,
               name: t('payment_feeds'),
               help:
                 paymentFeedsOffered.length > 0
-                  ? t('payment_feeds_help_named', { providers: new Intl.ListFormat(locale, { type: 'conjunction' }).format(paymentFeedsOffered) })
+                  ? t('payment_feeds_help_named', { providers: new Intl.ListFormat(locale, { type: 'conjunction' }).format(paymentFeedsOffered.map(paymentFeedLabel)) })
                   : t('payment_feeds_help'),
               state:
                 status?.paymentFeeds && status.paymentFeeds !== 'unknown'
@@ -718,6 +726,7 @@ export function ConnectionsSettingsContent() {
                 collections?.connection?.health === 'action_required',
             })}
           {hasStripe &&
+            !kallorHoldsAll &&
             row({
               logo: <ImgLogo src="/logos/banks/stripe.png" />,
               name: t('stripe'),
@@ -726,6 +735,7 @@ export function ConnectionsSettingsContent() {
               connected: null,
             })}
           {hasShopify &&
+            !kallorHoldsAll &&
             row({
               logo: <ImgLogo src="/logos/shopify.svg" />,
               name: t('shopify'),
@@ -734,6 +744,7 @@ export function ConnectionsSettingsContent() {
               connected: null,
             })}
           {hasWooCommerce &&
+            !kallorHoldsAll &&
             row({
               logo: <ImgLogo src="/logos/woocommerce.svg" />,
               name: t('woocommerce'),
@@ -742,6 +753,7 @@ export function ConnectionsSettingsContent() {
               connected: null,
             })}
           {nyehandel.configured &&
+            !kallorHoldsAll &&
             row({
               logo: <ImgLogo src="/logos/nyehandel.png" />,
               name: t('nyehandel'),
@@ -750,6 +762,7 @@ export function ConnectionsSettingsContent() {
               connected: nyehandel.connected,
             })}
           {hasZettle &&
+            !kallorHoldsAll &&
             row({
               logo: <ImgLogo src="/logos/zettle.svg" />,
               name: t('zettle'),

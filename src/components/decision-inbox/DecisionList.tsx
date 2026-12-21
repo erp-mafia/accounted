@@ -38,6 +38,7 @@ import { cn, formatCurrency, formatDate } from '@/lib/utils'
 import { useMatchWhat } from './match-words'
 import { rowFace, sharedAsk, type RowAsk, type RowFaceSources } from './row-face'
 import { SkatteverketMark } from './SkatteverketMark'
+import { HelpPopover } from '@/components/ui/help-popover'
 
 /** Each group's verb has its icon: beside the heading, and in the mark of a row that names nobody. */
 const GROUP_ICON: Record<NextStepPlace, AppIcon> = {
@@ -59,6 +60,13 @@ const GROUP_ICON: Record<NextStepPlace, AppIcon> = {
  */
 /** The source picker's first choice: every row, whatever way it came in. */
 const ALL_SOURCES = '__all__'
+
+/**
+ * The groups whose line over the rows says what the rows do not: press Klar
+ * (Hantera), nothing to do yet (På väg). The others named the group again or
+ * said what every row already says; they are behind the "?".
+ */
+const LEAD_KEPT: ReadonlySet<NextStepPlace> = new Set<NextStepPlace>(['hantera', 'pa_vag'])
 
 /** No fold unfolded. */
 const NONE_UNFOLDED: ReadonlySet<string> = new Set()
@@ -184,7 +192,6 @@ export function DecisionList({
   mailProvider = null,
   selection,
   selectable,
-  help,
   notices,
   stepLine,
   stepLeads = false,
@@ -218,8 +225,6 @@ export function DecisionList({
   selection?: BulkSelection
   /** The inbox items that may be picked for removing several at once. */
   selectable?: ReadonlySet<string>
-  /** The page's help, beside its heading. */
-  help?: ReactNode
   /** The page's news, under its heading and over the list. */
   notices?: ReactNode
   /** The next step the shown group offers (InkorgStepLine), under its lead line. */
@@ -431,7 +436,14 @@ export function DecisionList({
             </span>
           </>
         }
-        help={help}
+        help={
+          // What the group is, behind the "?" beside its name, before what the Inkorg is: the line
+          // under the heading that only said the group's name again left the page.
+          <HelpPopover>
+            <p>{tGroups(`lead_${shown}`)}</p>
+            <p className="mt-2">{t('help')}</p>
+          </HelpPopover>
+        }
         action={
           <>
             {/* Inkommande's door views, a filter over every group: the rows that came in one way. */}
@@ -463,10 +475,14 @@ export function DecisionList({
       {notices}
       <div className={cn(LIST_BLEED_CLASS, 'min-w-0')}>
         {placePicker('mx-2 mb-3 md:hidden')}
-        <p className="px-2 pb-3 text-[13px] text-muted-foreground">
-          {shared && <span className="font-medium text-strong">{`${shared} `}</span>}
-          {tGroups(`lead_${shown}`)}
-        </p>
+        {/* One line over the rows, only where it says something they do not: the question every row
+            asks, said once, and what to do in Hantera and På väg. */}
+        {(shared || LEAD_KEPT.has(shown)) && (
+          <p className="px-2 pb-3 text-[13px] text-muted-foreground">
+            {shared && <span className="font-medium text-strong">{LEAD_KEPT.has(shown) ? `${shared} ` : shared}</span>}
+            {LEAD_KEPT.has(shown) && tGroups(`lead_${shown}`)}
+          </p>
+        )}
         {stepLine}
         {/* A container: a row lays itself out by the list's width, which beside the menu on a tablet is a phone's. */}
         <ul className="stagger-enter @container border-t-hairline">{faces.map((entry) => renderRow(entry))}</ul>

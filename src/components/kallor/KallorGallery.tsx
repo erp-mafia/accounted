@@ -1,6 +1,7 @@
 'use client'
 
 import Link from 'next/link'
+import { usePathname } from 'next/navigation'
 import { useState } from 'react'
 import { useTranslations } from 'next-intl'
 import type { MailCallbackCode } from '@/components/extensions/general/mail-connections'
@@ -9,6 +10,7 @@ import { Button } from '@/components/ui/button'
 import { useCompany } from '@/contexts/CompanyContext'
 import { ENABLED_EXTENSION_IDS } from '@/lib/extensions/_generated/enabled-extensions'
 import { kallorSuggestion, type KallorGroupId } from '@/lib/kallor/sources'
+import { cameFromForPage, withCameFrom } from '@/lib/navigation/came-from'
 import { persistUiState } from '@/lib/ui-state/client'
 import { KallorSourcesProvider, useKallorSources } from './KallorSources'
 import { MailboxesHelp, MailCallbackLine } from './MailboxTiles'
@@ -85,6 +87,7 @@ function KallorGalleryBody({ hintClosed, mailCallback }: { hintClosed: boolean; 
  * person and company.
  */
 function KallorSuggestionBand({ hintClosed }: { hintClosed: boolean }) {
+  const pathname = usePathname()
   const t = useTranslations('kallor')
   const { company } = useCompany()
   const { peppol } = useKallorSources()
@@ -106,7 +109,7 @@ function KallorSuggestionBand({ hintClosed }: { hintClosed: boolean }) {
       </div>
       <div className="flex items-center gap-2">
         <Button asChild variant="outline">
-          <Link href="/settings/peppol">{t('peppol_receive_action')}</Link>
+          <Link href={withCameFrom('/settings/peppol', cameFromForPage(pathname))}>{t('peppol_receive_action')}</Link>
         </Button>
         <Button type="button" variant="ghost" onClick={close}>
           {t('not_now')}

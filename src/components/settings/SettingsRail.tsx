@@ -44,6 +44,7 @@ import {
 } from '@/components/ui/select'
 import { settingsMessageKey } from '@/lib/navigation/settings-sections'
 import { SETTINGS_SECTION_PARENT, useSettingsNavItems, type SettingsNavItem } from './useSettingsNavItems'
+import { CAME_FROM_PARAM, cameFromOf } from '@/lib/navigation/came-from'
 
 interface SettingsRailProps {
   /**
@@ -93,6 +94,9 @@ function fold(value: string): string {
  */
 function useActiveSettingsSection(items: SettingsNavItem[]): string | undefined {
   const pathname = usePathname()
+  const searchParams = useSearchParams()
+  // A source's page opened from Inställningar › Källor keeps Källor lit, not the hub it is filed under.
+  if (cameFromOf(searchParams.get(CAME_FROM_PARAM)) === 'installningar-kallor') return items.find((i) => i.id === 'ways-in')?.id
   const [, root, segment] = pathname.split('/')
   // Tillägg and an extension's own page are reached from Kopplingar.
   if (root === 'extensions' || root === 'e') return items.find((i) => i.id === 'connections')?.id
