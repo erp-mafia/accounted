@@ -93,18 +93,20 @@ describe('mapRegisterFacts', () => {
   })
 
   // A sole trader struck off at Bolagsverket who trades again: Lens keeps the
-  // old firm name on the document, and it is former.
-  it('names no firm for a sole trader struck off at Bolagsverket, also while it trades again', () => {
-    const struckOff = {
+  // old firm name and business on the document, and both are former.
+  it('gives no firm name or business for a sole trader struck off at Bolagsverket, also while it trades again', () => {
+    const registered = {
       ...doc,
       registrationNumber: '1900010198020001',
       names: [{ nameOrIdentifier: 'Gamla Firman', companyNamingType: 'legalName' }],
       legalEntityType: 'Enskild näringsidkare',
-      isCeased: true,
-      activityStatus: 'isActive',
+      isCeased: false,
     } as TICCompanyDocument
-    const facts = mapRegisterFacts(struckOff, { ...answers, notifications: [] }, '0001019802', NOW)
-    expect(facts).toMatchObject({ name: '', active: true })
+    const factsOf = (d: TICCompanyDocument) => mapRegisterFacts(d, { ...answers, notifications: [] }, '0001019802', NOW)
+    expect(factsOf({ ...registered, isCeased: true })).toMatchObject({ name: '', business: null, active: true })
+    expect(factsOf(registered)).toMatchObject({ name: 'Gamla Firman', business: 'Konsultverksamhet' })
+    // An aktiebolag struck off is the company itself ending: both stay its own.
+    expect(factsOf({ ...doc, isCeased: true })).toMatchObject({ name: 'Exempel AB', business: 'Konsultverksamhet' })
   })
 
   it('remarks on what the register marks red or yellow, newest first, and on a company no longer active', () => {

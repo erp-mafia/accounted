@@ -114,8 +114,8 @@ export function CompanyProfileView({ snapshot }: { snapshot: SnapshotShape | nul
   // data-only and never chrome.
   const datedStatuses = statusesInForce(snapshot)
 
-  // Without the former firm name and innehavare of a sole trader struck off at
-  // Bolagsverket, also in a snapshot stored before (lib/company-lookup/snapshot-firm).
+  // Without the former firm name, business and innehavare of a sole trader struck off
+  // at Bolagsverket, also in a snapshot stored before (lib/company-lookup/snapshot-firm).
   const firm = firmInForce(snapshot)
 
   // Flatten every signatory row, clean ">" markers, split run-on
@@ -198,9 +198,9 @@ export function CompanyProfileView({ snapshot }: { snapshot: SnapshotShape | nul
         </SettingsRow>
       )}
 
-      {snapshot.purpose && (
+      {firm.purpose && (
         <SettingsRow label="Verksamhet" align="baseline">
-          <p className="text-sm leading-6 text-muted-foreground">{snapshot.purpose}</p>
+          <p className="text-sm leading-6 text-muted-foreground">{firm.purpose}</p>
         </SettingsRow>
       )}
 

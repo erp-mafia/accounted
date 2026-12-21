@@ -9,7 +9,7 @@ import {
 import type { TICCompanyProfile, TICFinancialReportSummary } from './tic-types'
 import { pickCompanyName, registrationDateToMs } from './lookup'
 import { isLensDocumentCeased } from './lens-status'
-import { beneficialOwnerName, currentPositions, latestNotification, representativesInForce } from './register-facts'
+import { beneficialOwnerName, currentPositions, latestNotification, purposeInForce, representativesInForce } from './register-facts'
 import { currentSniCodes } from './sni-codes'
 import type { TicCallContext } from '@/lib/tic-budget/budget'
 
@@ -126,11 +126,10 @@ export async function buildCompanyProfile(
           .map(toFinancialReportSummary)
       : []
 
-  // Purpose: take `doc.mostRecentPurpose` directly. Dropped the
-  // /purposes call (which sorted history descending and picked
-  // the latest non-empty entry): the search doc's
-  // mostRecentPurpose is the same most-recently-registered string.
-  const purpose = doc.mostRecentPurpose ?? null
+  // Purpose: from the search doc. Dropped the /purposes call (which
+  // sorted history descending and picked the latest non-empty entry):
+  // the doc holds the same most-recently-registered string.
+  const purpose = purposeInForce(doc)
 
   // ── New v2 sections ─────────────────────────────────────────
   // Fiscal years: pick most-recently-updated row with both

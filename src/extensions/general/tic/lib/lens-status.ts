@@ -28,7 +28,7 @@ export function isLensDocumentCeased(doc: LensState): boolean {
   return doc.isCeased === true && doc.activityStatus !== 'isActive'
 }
 
-/** The document's firm name and innehavare are former: a sole trader struck off at Bolagsverket (isRegisteredFirmLapsed). */
+/** The document's firm name, business and innehavare are former: a sole trader struck off at Bolagsverket (isRegisteredFirmLapsed). */
 export function isLensFirmRegistrationLapsed(
   doc: Pick<TICCompanyDocument, 'isCeased' | 'legalEntityType' | 'registrationNumber'>,
 ): boolean {

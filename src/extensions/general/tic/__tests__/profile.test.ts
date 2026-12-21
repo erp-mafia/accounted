@@ -264,29 +264,37 @@ describe('TIC company profile (fetchCompanyProfile service)', () => {
 
   // A sole trader whose firm name Bolagsverket struck off years ago and who
   // trades again (SCB "Är verksam", F-skatt and moms). Lens keeps the old
-  // firm name and the innehavare registered with it, under the owner's name
-  // at the time and with no end date: both belong to the registration that
-  // ended, and the Bolagsuppgifter panel showed them as the firm's today.
-  it('gives a sole trader struck off at Bolagsverket neither the former firm name nor the former innehavare', async () => {
-    mockSearch.mockResolvedValue({
-      ...mockDoc,
-      registrationNumber: '1900010198020001',
-      names: [{ nameOrIdentifier: 'Gamla Firman', companyNamingType: 'legalName' }],
-      legalEntityType: 'Enskild näringsidkare',
-      isCeased: true,
-      activityStatus: 'isActive',
-    })
+  // firm name and business and the innehavare registered with them, under the
+  // owner's name at the time and with no end date: all belong to the
+  // registration that ended, and the Bolagsuppgifter panel showed them as the
+  // firm's today.
+  const soleTraderDoc = {
+    ...mockDoc,
+    registrationNumber: '1900010198020001',
+    names: [{ nameOrIdentifier: 'Gamla Firman', companyNamingType: 'legalName' }],
+    legalEntityType: 'Enskild näringsidkare',
+    mostRecentPurpose: 'Handel med begagnade cyklar',
+    activityStatus: 'isActive',
+  }
+  const soleTraderBoard = {
+    representatives: [
+      { positionType: 'IN', positionDescription: 'INNEHAVARE', positionStart: '2016-04-05T00:00:00', positionEnd: null, roleByPersonName: 'Tidigare Efternamn, Förnamn' },
+    ],
+  }
+
+  it('gives a sole trader struck off at Bolagsverket neither the former firm name, business nor innehavare', async () => {
+    mockSearch.mockResolvedValue({ ...soleTraderDoc, isCeased: true })
     mockKeptSupplementary()
-    mockRepresentatives.mockResolvedValue({
-      representatives: [
-        { positionType: 'IN', positionDescription: 'INNEHAVARE', positionStart: '2016-04-05T00:00:00', positionEnd: null, roleByPersonName: 'Tidigare Efternamn, Förnamn' },
-      ],
-    })
+    mockRepresentatives.mockResolvedValue(soleTraderBoard)
 
     const data = await fetchProfile('000101-9802')
 
     expect(data.companyName).toBe('')
+    expect(data.purpose).toBeNull()
     expect(data.representatives).toEqual([])
+    // What is the firm's own today stays: its SNI codes and its registrations.
+    expect(data.sniCodes).toHaveLength(1)
+    expect(data.registration).toEqual({ fTax: true, vat: true, payroll: false })
     expect(data.activityStatus).toBe('isActive')
     // Known without asking: not paid for, and not a section to fill in later
     // from an older snapshot that still holds the former innehavare.
@@ -294,12 +302,24 @@ describe('TIC company profile (fetchCompanyProfile service)', () => {
     expect(data.incompleteSections).toEqual([])
   })
 
-  it('keeps the name and the people of an aktiebolag that is struck off: the company itself ended', async () => {
+  it('keeps the name, the business and the people of a sole trader whose registration stands', async () => {
+    mockSearch.mockResolvedValue({ ...soleTraderDoc, isCeased: false })
+    mockKeptSupplementary()
+    mockRepresentatives.mockResolvedValue(soleTraderBoard)
+
+    const data = await fetchProfile('000101-9802')
+    expect(data.companyName).toBe('Gamla Firman')
+    expect(data.purpose).toBe('Handel med begagnade cyklar')
+    expect(data.representatives).toHaveLength(1)
+  })
+
+  it('keeps the name, the business and the people of an aktiebolag that is struck off: the company itself ended', async () => {
     mockSearch.mockResolvedValue({ ...mockDoc, isCeased: true, activityStatus: 'isNoLongerActive' })
     mockKeptSupplementary()
 
     const data = await fetchProfile('556036-0793')
     expect(data.companyName).toBe('Test AB')
+    expect(data.purpose).toBe('Software development')
     expect(data.representatives.map((r: { name: string | null }) => r.name)).toEqual(['Anna Andersson'])
   })
 

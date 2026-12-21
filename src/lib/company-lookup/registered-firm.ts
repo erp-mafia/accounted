@@ -11,20 +11,21 @@ export function isSoleTrader(orgNumber: string | null | undefined, legalForm: st
 }
 
 /**
- * Whether the name and the representatives the register holds for a firm
- * belong to a Bolagsverket registration that has ended, so that neither is
- * the firm's name or owner today.
+ * Whether the name, the business description and the representatives the
+ * register holds for a firm belong to a Bolagsverket registration that has
+ * ended, so that none of them is the firm's today.
  *
  * A sole trader is its owner, identified by the owner's personnummer, not a
  * legal person Bolagsverket creates. What Bolagsverket registers for one
- * (handelsregisterlagen) is its firm name, with the owner as innehavare, and
- * the business goes on without it. When that registration ends
- * ("Avregistrerad p g a verksamheten upphört", "Avregistrerad p.g.a. ny
- * innehavare", "Avförd enligt 17 § handelsregisterlagen"), the register keeps
- * the firm name as the firm's name and the innehavare with no end date, under
- * the name the owner had then, also while SCB says the owner trades again
- * today. Both are former: the firm has no registered name until the owner
- * registers one, and its name is the owner's to choose.
+ * (handelsregisterlagen) is its firm name and what the business does, with
+ * the owner as innehavare, and the business goes on without it. When that
+ * registration ends ("Avregistrerad p g a verksamheten upphört",
+ * "Avregistrerad p.g.a. ny innehavare", "Avförd enligt 17 §
+ * handelsregisterlagen"), the register keeps the firm name as the firm's
+ * name, the description, and the innehavare with no end date, under the name
+ * the owner had then, also while SCB says the owner trades again today. All
+ * are former: the firm has no registered name until the owner registers one,
+ * and its name is the owner's to choose.
  *
  * Any other form struck off is the legal person itself ending, and its name
  * stays its name.
