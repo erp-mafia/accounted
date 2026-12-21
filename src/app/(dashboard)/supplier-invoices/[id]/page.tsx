@@ -1912,6 +1912,7 @@ export default function SupplierInvoiceDetailPage() {
         defaultPaymentAccount={companySettings?.last_supplier_payment_account}
         bankAppQr={bankAppQr}
         linkTo={linkTo}
+        linkOnly={waitsForRefund}
         onPaid={async () => {
           await fetchInvoice()
         }}
