@@ -113,16 +113,18 @@ export function SkatteverketConnectPanel({
   const { appName } = useBranding()
   const [system, setSystem] = useState<SystemConnectionState | null>(null)
 
+  // A reload that fails (offline, a 500) keeps what is shown, so the ombud
+  // card stays for a retry; only a first load that fails hides it.
   const loadSystem = useCallback(async () => {
     try {
       const res = await fetch('/api/extensions/ext/skatteverket/system-connection')
       if (!res.ok) {
-        setSystem({ available: false })
+        setSystem((shown) => shown ?? { available: false })
         return
       }
       setSystem((await res.json()) as SystemConnectionState)
     } catch {
-      setSystem({ available: false })
+      setSystem((shown) => shown ?? { available: false })
     }
   }, [])
 

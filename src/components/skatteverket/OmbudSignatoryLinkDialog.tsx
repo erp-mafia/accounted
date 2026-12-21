@@ -63,7 +63,11 @@ function OmbudSignatoryLinkDialogInner({ onClose }: { onClose: (changed: boolean
     }
   }
 
-  const close = () => onClose(asked)
+  // Not while a link is being asked for: closing then would unmount the
+  // dialog before the answer, and the page would not reload its status.
+  const close = () => {
+    if (!busy) onClose(asked)
+  }
 
   return (
     <Dialog open onOpenChange={(next) => !next && close()}>
@@ -108,7 +112,7 @@ function OmbudSignatoryLinkDialogInner({ onClose }: { onClose: (changed: boolean
             <p className="text-xs leading-relaxed text-muted-foreground">{t('valid_weeks')}</p>
             {error && <AttnLine>{error}</AttnLine>}
             <DialogFooter>
-              <Button variant="outline" onClick={close}>
+              <Button variant="outline" onClick={close} disabled={busy}>
                 {t('cancel')}
               </Button>
               <Button onClick={() => void create()} loading={busy}>
