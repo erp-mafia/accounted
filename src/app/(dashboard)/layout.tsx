@@ -754,7 +754,7 @@ export default async function DashboardLayout({
     bookingScreen: isBookingScreenEnabled(companyId),
     // Which page the inbox is, as the menu reads it: links to the inbox lead there (useInboxHref).
     inkorgV2: navGate.inkorgV2Enabled,
-    // Where Källor lives, as the menu reads it: under Att göra with the decision inbox (useKallorHref).
+    // The decision inbox, as the menu reads it: Kopplingar then leaves the sources to Källor (useDecisionInboxEnabled).
     decisionInbox: navGate.decisionInboxEnabled,
     // The employees page, by the menu's own gate: the members page names the employee's login there.
     showsEmployees: passesNavGates({ href: '/salary/employees', module: 'payroll' }, {
