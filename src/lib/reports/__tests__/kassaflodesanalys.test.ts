@@ -6,6 +6,10 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 vi.mock('../trial-balance', () => ({
   generateTrialBalance: vi.fn(),
 }))
+// Asked for the same IB verifikat as the trial balance above.
+vi.mock('../opening-balances', () => ({
+  openingBalanceEntryId: vi.fn().mockResolvedValue(null),
+}))
 
 import { generateKassaflodesanalys } from '../kassaflodesanalys'
 import { generateTrialBalance } from '../trial-balance'
