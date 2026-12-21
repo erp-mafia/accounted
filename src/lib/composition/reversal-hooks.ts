@@ -16,7 +16,11 @@
  * cycle guard in ./__tests__/reversal-hooks.test.ts).
  */
 import type { ReversalHook } from '@/lib/bookkeeping/reversal-hooks'
-import { PAYMENT_SOURCE_TYPES, syncInvoiceStatusFromPaymentEntry } from '@/lib/bookkeeping/payment-sync'
+import {
+  PAYMENT_SOURCE_TYPES,
+  assertPaymentStornoTakesBackItsOwn,
+  syncInvoiceStatusFromPaymentEntry,
+} from '@/lib/bookkeeping/payment-sync'
 import { syncRotRutReclaimAfterReversal } from '@/lib/invoices/rot-rut-reclaim-reversal'
 import {
   assertMigratedDeductionReversible,
@@ -60,6 +64,15 @@ export const REVERSAL_HOOKS: readonly ReversalHook[] = Object.freeze<ReversalHoo
     // (relinkPaymentRowsToEntry): they are read by the correction's id, for
     // the invoice its original paid, and without one nothing is reverted.
     followsCorrection: true,
+    // A verifikat no payment row names, on an invoice that came from another
+    // system with a paid amount no row records: refused before a voucher
+    // number is spent, since the storno cannot tell its own share from the
+    // migrated one. A correction's storno reverts only through rows
+    // (requirePaymentRow below), so it is never refused here.
+    beforeReversal: async ({ supabase, companyId, entry, correctedOriginal }) => {
+      if (correctedOriginal) return
+      await assertPaymentStornoTakesBackItsOwn(supabase, companyId, entry)
+    },
     // The collections rebook's storno leaves the collected payment rows
     // for the rebook to remove (ReversalHookContext.leaveCollectedPaymentRows).
     afterReversal: ({ supabase, companyId, entry, leaveCollectedPaymentRows, correctedOriginal }) =>

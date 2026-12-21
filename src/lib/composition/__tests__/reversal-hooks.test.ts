@@ -16,6 +16,7 @@ import type { JournalEntry, JournalEntrySourceType } from '@/types'
 
 const leaves = vi.hoisted(() => ({
   syncInvoiceStatusFromPaymentEntry: vi.fn(async () => {}),
+  assertPaymentStornoTakesBackItsOwn: vi.fn(async () => {}),
   syncRotRutReclaimAfterReversal: vi.fn(async () => {}),
   assertMigratedDeductionReversible: vi.fn(async () => {}),
   syncMigratedDeductionAfterReversal: vi.fn(async () => {}),
@@ -38,6 +39,7 @@ const leaves = vi.hoisted(() => ({
 vi.mock('@/lib/bookkeeping/payment-sync', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/bookkeeping/payment-sync')>()),
   syncInvoiceStatusFromPaymentEntry: leaves.syncInvoiceStatusFromPaymentEntry,
+  assertPaymentStornoTakesBackItsOwn: leaves.assertPaymentStornoTakesBackItsOwn,
 }))
 vi.mock('@/lib/invoices/rot-rut-reclaim-reversal', () => ({
   syncRotRutReclaimAfterReversal: leaves.syncRotRutReclaimAfterReversal,
@@ -210,10 +212,18 @@ describe('reversal hook list: each hook wraps its function unchanged', () => {
   const ctx = { supabase, companyId: 'company-1', userId: 'user-1', entry, storno } as unknown as ReversalHookAfterContext
   const hook = (id: string) => REVERSAL_HOOKS.find((h) => h.id === id)!
 
-  it('invoice-payment-status: after only, syncInvoiceStatusFromPaymentEntry(supabase, companyId, entry)', async () => {
-    expect(hook('invoice-payment-status').beforeReversal).toBeUndefined()
+  it('invoice-payment-status: assertPaymentStornoTakesBackItsOwn before, syncInvoiceStatusFromPaymentEntry(supabase, companyId, entry) after', async () => {
+    await hook('invoice-payment-status').beforeReversal!(ctx)
+    expect(leaves.assertPaymentStornoTakesBackItsOwn).toHaveBeenCalledExactlyOnceWith(supabase, 'company-1', entry)
+    expect(leaves.syncInvoiceStatusFromPaymentEntry).not.toHaveBeenCalled()
     await hook('invoice-payment-status').afterReversal!(ctx)
     expect(leaves.syncInvoiceStatusFromPaymentEntry).toHaveBeenCalledExactlyOnceWith(supabase, 'company-1', entry)
+  })
+
+  it('invoice-payment-status: the storno of a correction is not checked, it reverts only through payment rows', async () => {
+    const correctedOriginal = { id: 'entry-0', source_type: 'invoice_paid', source_id: 'invoice-1' } as const
+    await hook('invoice-payment-status').beforeReversal!({ ...ctx, correctedOriginal })
+    expect(leaves.assertPaymentStornoTakesBackItsOwn).not.toHaveBeenCalled()
   })
 
   it('invoice-payment-status: the collections rebook storno leaves the collected payment rows to the rebook', async () => {

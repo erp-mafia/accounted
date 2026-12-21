@@ -39,6 +39,7 @@ export const SI_REGISTRATION_STORNO_HAS_PAYMENTS = 'SI_REGISTRATION_STORNO_HAS_P
 export const INVOICE_STORNO_ISSUED = 'INVOICE_STORNO_ISSUED' as const
 export const SALARY_RUN_STORNO_BOOKED = 'SALARY_RUN_STORNO_BOOKED' as const
 export const INVOICE_STORNO_WITHDRAWN = 'INVOICE_STORNO_WITHDRAWN' as const
+export const PAYMENT_STORNO_UNEXPLAINED_PAID = 'PAYMENT_STORNO_UNEXPLAINED_PAID' as const
 export const SI_REGISTRATION_STORNO_CREDITED = 'SI_REGISTRATION_STORNO_CREDITED' as const
 export const EXPENSE_CLAIM_STORNO_REGISTERED = 'EXPENSE_CLAIM_STORNO_REGISTERED' as const
 export const EXPENSE_CLAIM_STORNO_PAID = 'EXPENSE_CLAIM_STORNO_PAID' as const
@@ -394,6 +395,39 @@ export class WithdrawnInvoiceStornoError extends Error {
     super('The voucher books a customer invoice that is already credited or written off. Its voucher is not reversed again.')
     this.name = 'WithdrawnInvoiceStornoError'
   }
+}
+
+/**
+ * Raised before anything is written when a payment verifikat that no payment
+ * row names would be reversed on an invoice that came from another system with
+ * a paid amount no payment row records: the storno cannot tell its own share
+ * from the migrated one (assertPaymentStornoTakesBackItsOwn in
+ * lib/bookkeeping/payment-sync.ts). messageSv and the English message name
+ * the invoice.
+ */
+export class UnexplainedPaidStornoError extends Error {
+  readonly code = PAYMENT_STORNO_UNEXPLAINED_PAID
+  readonly messageSv: string
+  constructor(
+    public readonly invoiceId: string,
+    public readonly invoiceNumber: string | null,
+    public readonly invoiceKind: 'customer' | 'supplier',
+  ) {
+    const sv = invoiceKind === 'supplier' ? 'leverantörsfaktura' : 'faktura'
+    const en = invoiceKind === 'supplier' ? 'supplier invoice' : 'invoice'
+    const nameSv = invoiceNumber ? `${sv} ${invoiceNumber}` : `en ${sv}`
+    const nameEn = invoiceNumber ? `${en} ${invoiceNumber}` : `an ${en}`
+    super(
+      `The voucher pays ${nameEn}, but no payment row on the invoice records it, and part of what the invoice has paid came from the previous accounting system. A reversal could take that part back too, so the voucher is not reversed. Link the voucher to the invoice as its payment first, then reverse it.`,
+    )
+    this.messageSv = `Verifikationen betalar ${nameSv}, men ingen betalningsrad på fakturan visar det, och en del av det som är betalt på fakturan kom från det tidigare bokföringssystemet. En återföring kunde ta tillbaka den delen också, så verifikationen återförs inte. Koppla verifikationen till fakturan som dess betalning först och återför den sedan.`
+    this.name = 'UnexplainedPaidStornoError'
+  }
+}
+
+/** The invoice the refused storno is about, as every door answers it. */
+export function unexplainedPaidStornoDetails(err: UnexplainedPaidStornoError) {
+  return { invoiceId: err.invoiceId, invoiceNumber: err.invoiceNumber, invoiceKind: err.invoiceKind }
 }
 
 /**
@@ -1635,6 +1669,7 @@ export function isBookkeepingError(err: unknown): boolean {
     err instanceof IssuedInvoiceStornoError ||
     err instanceof BookedSalaryRunStornoError ||
     err instanceof WithdrawnInvoiceStornoError ||
+    err instanceof UnexplainedPaidStornoError ||
     err instanceof SupplierInvoiceRegistrationCreditedError ||
     err instanceof RegisteredExpenseClaimStornoError ||
     err instanceof PaidExpenseClaimStornoError ||
@@ -1911,6 +1946,13 @@ export function bookkeepingErrorResponse(err: unknown): NextResponse | null {
   if (err instanceof WithdrawnInvoiceStornoError) {
     return NextResponse.json(
       { error: { code: err.code, message: err.message, details: { invoiceId: err.invoiceId, invoiceStatus: err.invoiceStatus } } },
+      { status: 409 }
+    )
+  }
+
+  if (err instanceof UnexplainedPaidStornoError) {
+    return NextResponse.json(
+      { error: { code: err.code, message: err.messageSv, message_en: err.message, details: unexplainedPaidStornoDetails(err) } },
       { status: 409 }
     )
   }
