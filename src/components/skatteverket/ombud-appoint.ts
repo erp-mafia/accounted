@@ -21,6 +21,14 @@ import { namedRetryAfterSeconds, ombudVerifyRetryDecision } from '@/lib/skatteve
 
 const BASE = '/api/extensions/ext/skatteverket/system-connection'
 
+/**
+ * How long a link request may take before it counts as failed. Above what the
+ * server's own calls to Skatteverket may take together; past it the request
+ * has stalled, and the signatory link dialog, which cannot be closed while it
+ * asks, would otherwise stay open until the browser gives up.
+ */
+export const OMBUD_LINK_TIMEOUT_MS = 60_000
+
 export type OmbudLinkResult =
   | { ok: true; alreadyAppointed: boolean }
   | { ok: false; error: string | null }
@@ -41,7 +49,7 @@ export type OmbudLinkRequest =
  */
 export async function requestOmbudDeepLink(locale: ErrorLocale = 'sv', fallback?: string): Promise<OmbudLinkRequest> {
   try {
-    const res = await fetch(`${BASE}/deeplink`, { method: 'POST' })
+    const res = await fetch(`${BASE}/deeplink`, { method: 'POST', signal: AbortSignal.timeout(OMBUD_LINK_TIMEOUT_MS) })
     const body = (await res.json().catch(() => ({}))) as {
       data?: { djuplank?: unknown; already_appointed?: unknown; expires_on?: unknown }
       error?: unknown

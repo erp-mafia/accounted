@@ -114,17 +114,21 @@ export function SkatteverketConnectPanel({
   const [system, setSystem] = useState<SystemConnectionState | null>(null)
 
   // A reload that fails (offline, a 500) keeps what is shown, so the ombud
-  // card stays for a retry; only a first load that fails hides it.
-  const loadSystem = useCallback(async () => {
+  // card stays for a retry; only a first load that fails hides it. After a
+  // disconnect what is shown is the removed connection, so `keepShown` is
+  // false there and a failed reload hides it instead.
+  const loadSystem = useCallback(async (keepShown = true) => {
+    const onFailure = (shown: SystemConnectionState | null): SystemConnectionState =>
+      keepShown && shown ? shown : { available: false }
     try {
       const res = await fetch('/api/extensions/ext/skatteverket/system-connection')
       if (!res.ok) {
-        setSystem((shown) => shown ?? { available: false })
+        setSystem(onFailure)
         return
       }
       setSystem((await res.json()) as SystemConnectionState)
     } catch {
-      setSystem((shown) => shown ?? { available: false })
+      setSystem(onFailure)
     }
   }, [])
 
@@ -188,7 +192,7 @@ function hasLiveConnection(state: SystemConnectionState): boolean {
 }
 
 /** Koppla från: marks the company's ombud row revoked, then reloads the card. */
-function useOmbudDisconnect(reload: () => Promise<void>) {
+function useOmbudDisconnect(reload: (keepShown?: boolean) => Promise<void>) {
   const t = useTranslations('settings_skatteverket_connect')
   const { appName } = useBranding()
   const { toast } = useToast()
@@ -208,7 +212,7 @@ function useOmbudDisconnect(reload: () => Promise<void>) {
         return
       }
       toast({ title: t('ombud_disconnected'), description: t('ombud_disconnected_hint', { appName }) })
-      await reload()
+      await reload(false)
     } catch {
       toast({ title: t('ombud_disconnect_failed'), variant: 'destructive' })
     } finally {
@@ -224,7 +228,7 @@ function useOmbudDisconnect(reload: () => Promise<void>) {
  * Skatteverket feature ended with its trial): the row it opted into still
  * counts as live, so Koppla från is offered and nothing else.
  */
-function LeftoverOmbudStep({ reload }: { reload: () => Promise<void> }) {
+function LeftoverOmbudStep({ reload }: { reload: (keepShown?: boolean) => Promise<void> }) {
   const { canWrite, lockedTitle } = useViewerLock()
   const t = useTranslations('settings_skatteverket_connect')
   const { disconnect, disconnecting } = useOmbudDisconnect(reload)
@@ -259,7 +263,7 @@ function LeftoverOmbudStep({ reload }: { reload: () => Promise<void> }) {
  * waiting on Skatteverket. Red is kept for a grant that counted and no longer
  * does.
  */
-function OmbudStep({ state, reload }: { state: SystemConnectionState; reload: () => Promise<void> }) {
+function OmbudStep({ state, reload }: { state: SystemConnectionState; reload: (keepShown?: boolean) => Promise<void> }) {
   // Appointing the ombud is a company write; the personal session below is the user's own.
   const { canWrite, lockedTitle } = useViewerLock()
   const t = useTranslations('settings_skatteverket_connect')
