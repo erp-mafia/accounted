@@ -17455,7 +17455,19 @@
         "no_rows": "No employees found. Check that the file has columns for name and personal identity number.",
         "parsed": "{count, plural, one {# employee found} other {# employees found}}{matched, plural, =0 {} other { (# already exist)}}",
         "imported_title": "Employees imported"
-      }
+      },
+      "result_fail_title": "The import failed",
+      "result_list_customers": "Show all customers",
+      "result_list_suppliers": "Show all suppliers",
+      "result_list_articles": "Show all articles",
+      "stat_created": "Created",
+      "stat_updated": "Updated",
+      "stat_skipped": "Skipped",
+      "stat_failed": "Failed",
+      "no_rows_processed": "No rows were processed.",
+      "rows_failed_title": "Rows that could not be imported",
+      "row_error": "Row {row}: {name}",
+      "new_import": "New import"
     },
     "register_edit": {
       "status_new": "New",
@@ -17830,7 +17842,24 @@
     "ob_mapping_account_name": "Account name",
     "ob_mapping_balance": "Balance/Amount",
     "ob_mapping_debit": "Debit",
-    "ob_mapping_credit": "Credit"
+    "ob_mapping_credit": "Credit",
+    "ob_period_title": "Choose a fiscal period",
+    "ob_period_description": "Choose which fiscal period the opening balances are booked to.",
+    "ob_period_label": "Fiscal period",
+    "ob_period_loading": "Fetching periods",
+    "ob_period_placeholder": "Choose a period",
+    "ob_period_option": "{name} ({start} to {end})",
+    "ob_period_has_ib_suffix": ", already has opening balances",
+    "ob_period_closed_suffix": ", closed",
+    "ob_period_locked_suffix": ", locked",
+    "ob_period_summary": "Summary",
+    "ob_period_account_count": "Number of accounts",
+    "ob_period_total_debit": "Total debit",
+    "ob_period_total_credit": "Total credit",
+    "ob_period_balanced": "Balances",
+    "ob_period_not_balanced": "Does not balance (difference <num>{difference}</num>)",
+    "ob_period_replace": "Replace opening balances",
+    "ob_period_book": "Book opening balances"
   },
   "k3Disclosures": {
     "title": "K3 disclosures",

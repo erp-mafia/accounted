@@ -17455,7 +17455,19 @@
         "no_rows": "Inga anställda hittades. Kontrollera att filen har kolumner för namn och personnummer.",
         "parsed": "{count, plural, one {# anställd hittades} other {# anställda hittades}}{matched, plural, =0 {} other { (# finns redan)}}",
         "imported_title": "Anställda importerade"
-      }
+      },
+      "result_fail_title": "Importen misslyckades",
+      "result_list_customers": "Visa alla kunder",
+      "result_list_suppliers": "Visa alla leverantörer",
+      "result_list_articles": "Visa alla artiklar",
+      "stat_created": "Skapade",
+      "stat_updated": "Uppdaterade",
+      "stat_skipped": "Hoppades över",
+      "stat_failed": "Misslyckades",
+      "no_rows_processed": "Inga rader bearbetades.",
+      "rows_failed_title": "Rader som inte kunde importeras",
+      "row_error": "Rad {row}: {name}",
+      "new_import": "Ny import"
     },
     "register_edit": {
       "status_new": "Ny",
@@ -17830,7 +17842,24 @@
     "ob_mapping_account_name": "Kontonamn",
     "ob_mapping_balance": "Saldo/Belopp",
     "ob_mapping_debit": "Debet",
-    "ob_mapping_credit": "Kredit"
+    "ob_mapping_credit": "Kredit",
+    "ob_period_title": "Välj räkenskapsperiod",
+    "ob_period_description": "Välj vilken räkenskapsperiod de ingående balanserna ska bokföras på.",
+    "ob_period_label": "Räkenskapsperiod",
+    "ob_period_loading": "Hämtar perioder",
+    "ob_period_placeholder": "Välj period",
+    "ob_period_option": "{name} ({start} till {end})",
+    "ob_period_has_ib_suffix": ", har redan IB",
+    "ob_period_closed_suffix": ", stängd",
+    "ob_period_locked_suffix": ", låst",
+    "ob_period_summary": "Sammanfattning",
+    "ob_period_account_count": "Antal konton",
+    "ob_period_total_debit": "Total debet",
+    "ob_period_total_credit": "Total kredit",
+    "ob_period_balanced": "Balanserar",
+    "ob_period_not_balanced": "Balanserar inte (differens <num>{difference}</num>)",
+    "ob_period_replace": "Ersätt ingående balanser",
+    "ob_period_book": "Bokför ingående balanser"
   },
   "k3Disclosures": {
     "title": "K3-upplysningar",
