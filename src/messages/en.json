@@ -3634,7 +3634,7 @@
     "created_description": "{name} has been added",
     "no_search_results_description": "No suppliers match \"{term}\".",
     "empty_title": "No suppliers",
-    "empty_description": "Add your first supplier to start recording purchase invoices.",
+    "empty_description": "Add your first supplier to start recording supplier invoices.",
     "type_swedish_business": "Swedish company or organisation",
     "type_eu_business": "EU business",
     "type_non_eu_business": "Outside EU",

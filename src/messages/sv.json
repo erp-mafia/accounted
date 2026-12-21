@@ -3634,7 +3634,7 @@
     "created_description": "{name} har lagts till",
     "no_search_results_description": "Inga leverantörer matchar \"{term}\".",
     "empty_title": "Inga leverantörer",
-    "empty_description": "Lägg till din första leverantör för att börja registrera inköpsfakturor.",
+    "empty_description": "Lägg till din första leverantör för att börja registrera leverantörsfakturor.",
     "type_swedish_business": "Svenskt företag eller organisation",
     "type_eu_business": "EU-företag",
     "type_non_eu_business": "Utanför EU",
