@@ -123,29 +123,57 @@ async function readSupplierInvoices(
 }
 
 /**
- * Whether a credit note is worth registering on its own: a kontantmetod
- * company books it only when the money moves, and the set-off is in kronor,
- * so there its verifikat is still made by hand.
+ * How a credit note is registered on its own, if at all:
+ *   books             booked at registration (or in the separate step), then
+ *                     set off against the supplier's open invoices;
+ *   waits_for_refund  kontantmetoden: registered without a verifikat, and
+ *                     booked when the supplier pays the money back, as a
+ *                     kontantmetod invoice waits for its payment (the refund
+ *                     settles it on the 19xx debit, bank_debit,
+ *                     20261221120000);
+ *   none              a credit note in another currency: the set-off and the
+ *                     refund are in kronor.
  */
-export function takesOwnCredit(currency: string | null, settings: Parameters<typeof invoiceBookingMoment>[0]): boolean {
-  return isLedgerCurrency(currency) && invoiceBookingMoment(settings) !== 'payment'
+export type OwnCreditRegistration = 'books' | 'waits_for_refund' | 'none'
+
+export function ownCreditMoment(currency: string | null, settings: Parameters<typeof invoiceBookingMoment>[0]): OwnCreditRegistration {
+  if (!isLedgerCurrency(currency)) return 'none'
+  return invoiceBookingMoment(settings) === 'payment' ? 'waits_for_refund' : 'books'
 }
 
-/** takesOwnCredit for a credit note in the inbox. Unreadable settings offer nothing. */
-export async function canRegisterOwnCredit(
+/**
+ * Whether a credit note is booked and set off on its own. An agent's proposal
+ * asks this: under kontantmetoden it is registered by a person in the inbox,
+ * where the card says that it waits for the refund.
+ */
+export function takesOwnCredit(currency: string | null, settings: Parameters<typeof invoiceBookingMoment>[0]): boolean {
+  return ownCreditMoment(currency, settings) === 'books'
+}
+
+/** ownCreditMoment for a credit note in the inbox. Unreadable settings offer nothing. */
+export async function ownCreditRegistration(
   supabase: SupabaseClient,
   companyId: string,
   reading: Record<string, unknown> | null,
-): Promise<boolean> {
+): Promise<OwnCreditRegistration> {
   const read = (reading?.invoice as { currency?: unknown } | null | undefined)?.currency
   const currency = typeof read === 'string' ? read : null
-  if (!isLedgerCurrency(currency)) return false
+  if (!isLedgerCurrency(currency)) return 'none'
   const { data: settings, error } = await supabase
     .from('company_settings')
     .select('accounting_method, defer_invoice_booking')
     .eq('company_id', companyId)
     .maybeSingle()
-  return !error && takesOwnCredit(currency, settings)
+  return error ? 'none' : ownCreditMoment(currency, settings)
+}
+
+/** Whether an agent registers a credit note in the inbox on its own (takesOwnCredit). */
+export async function canRegisterOwnCredit(
+  supabase: SupabaseClient,
+  companyId: string,
+  reading: Record<string, unknown> | null,
+): Promise<boolean> {
+  return (await ownCreditRegistration(supabase, companyId, reading)) === 'books'
 }
 
 interface Registration {

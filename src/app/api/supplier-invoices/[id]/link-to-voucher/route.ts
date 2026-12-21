@@ -17,7 +17,7 @@ import { linkSupplierInvoiceToVoucher } from '@/lib/invoices/supplier-voucher-ma
  * row + invoice status advance.
  *
  * Rejects with LINK_SI_VOUCHER_NO_AP_DEBIT / LINK_SI_VOUCHER_NO_AP_CREDIT /
- * LINK_SI_VOUCHER_NO_BANK_CREDIT for a voucher without that side. A deferring company's unbooked invoice
+ * LINK_SI_VOUCHER_NO_BANK_CREDIT / LINK_SI_VOUCHER_NO_BANK_DEBIT for a voucher without that side. A deferring company's unbooked invoice
  * (defer_invoice_booking) is booked first by the Bokför step, which posts
  * its registration verifikat (lib/supplier-invoices/registration-first.ts).
  *

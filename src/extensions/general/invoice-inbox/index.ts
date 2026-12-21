@@ -136,7 +136,7 @@ import { resolveInboxKind, type InboxKindSource } from '@/lib/documents/inbox-ki
 import { mayStandOnItsOwn } from '@/lib/supplier-invoices/credit-reading'
 import { resolveInboxCreditTarget } from '@/lib/supplier-invoices/credit-target'
 import { findRegisteredCredits } from '@/lib/supplier-invoices/registered-credits'
-import { canRegisterOwnCredit } from '@/lib/invoices/supplier-credit-setoff/book'
+import { ownCreditRegistration } from '@/lib/invoices/supplier-credit-setoff/book'
 import { releasedEntries } from '@/lib/supplier-invoices/released-underlag'
 import { resolvePortal } from '@/lib/receipt-hunt/company-portals'
 import { readCompanyPortals } from '@/lib/receipt-hunt/company-portals-read'
@@ -893,7 +893,8 @@ export const invoiceInboxExtension: Extension = {
           return NextResponse.json({ data: { is_credit_note: false, credit_target: null } })
         }
         const creditTarget = await resolveInboxCreditTarget(ctx.supabase, ctx.companyId, row)
-        const registersOwn = await canRegisterOwnCredit(ctx.supabase, ctx.companyId, row.extracted_data)
+        const own = await ownCreditRegistration(ctx.supabase, ctx.companyId, row.extracted_data)
+        const registersOwn = own !== 'none'
         // It may be this credit note, registered from another copy or by Kreditera on the invoice's page.
         const supplierId = creditTarget.supplier_id
         const registered = registersOwn && mayStandOnItsOwn(creditTarget) && supplierId
@@ -904,6 +905,7 @@ export const invoiceInboxExtension: Extension = {
             is_credit_note: true,
             credit_target: creditTarget,
             registers_own: registersOwn,
+            own_waits_for_refund: own === 'waits_for_refund',
             registered_credit: registered ? { id: registered.id, invoice_date: registered.invoice_date } : null,
           },
         })
