@@ -94,6 +94,8 @@ function readable(id: string, over: Partial<ReadableMailbox> = {}): ReadableMail
     newestFiledAt: null,
     pageFiled: [],
     watchExpiresAt: null,
+    backfillFrom: '2026-01-01',
+    backfillCompletedAt: '2026-12-01T00:00:00Z',
     ...over,
   }
 }
