@@ -2,7 +2,7 @@
  * A private purchase read out of a person's own mailbox leaves the Inkorg
  * instead of asking the company who paid for it.
  *
- * A company may connect the owner's personal mailbox (lib/documents/
+ * A company may connect the owner's personal mailbox (lib/inkorg/
  * private-purchase.ts isPersonalMailbox): its receipts come in beside the
  * owner's commute and gym. Once an item from such a mailbox is read:
  *   1. evidence that it is the company's keeps it (addressed to the company,
@@ -28,7 +28,7 @@ import { deleteInboxItem } from '@/lib/documents/inbox-item-actions'
 import { isOwnIssuedInvoice } from '@/lib/documents/inbox-kind'
 import { fetchOwnCompanyIdentity } from '@/lib/documents/inbox-extraction/extract-invoice-fields'
 import { INBOX_ITEM_DOCUMENT_HOLD, itemStage, withDocumentHold, type DocumentHoldRow } from '@/lib/documents/inbox-item-state'
-import { companyEvidenceOf, isPersonalMailbox, type CompanyEvidence } from '@/lib/documents/private-purchase'
+import { companyEvidenceOf, isPersonalMailbox, type CompanyEvidence } from '@/lib/inkorg/private-purchase'
 import { normaliseSupplierName } from '@/lib/documents/same-invoice-reading'
 import { createLogger, type Logger } from '@/lib/logger'
 

@@ -8,7 +8,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createTableMockSupabase } from '@/tests/helpers'
-import { addressedToCompany, companyEvidenceOf, isPersonalMailbox } from '@/lib/documents/private-purchase'
+import { addressedToCompany, companyEvidenceOf, isPersonalMailbox } from '@/lib/inkorg/private-purchase'
 
 const generateStructured = vi.fn()
 vi.mock('@/lib/ai', () => ({ getAiService: () => ({ generateStructured }) }))

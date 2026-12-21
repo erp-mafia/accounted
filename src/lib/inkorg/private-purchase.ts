@@ -21,7 +21,7 @@
  */
 import { sameOrgNumber } from '@/lib/invariants/org-number'
 import { deriveSwedishVatNumber } from '@/lib/vat/vat-number'
-import { normaliseSupplierName } from './same-invoice-reading'
+import { normaliseSupplierName } from '@/lib/documents/same-invoice-reading'
 
 /**
  * The mail services whose addresses are people's own, not a company's: a
