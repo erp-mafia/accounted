@@ -1,5 +1,6 @@
 import { describe, expect, it, beforeEach, vi } from 'vitest'
 import {
+  assertPaymentStornoTakesBackItsOwn,
   isCustomerPaymentSourceType,
   isPaymentSourceType,
   loadPaymentEntryLinks,
@@ -1093,6 +1094,109 @@ describe('syncInvoiceStatusFromPaymentEntry for a verifikat no payment row names
     await syncInvoiceStatusFromPaymentEntry(supabase, 'co-1', verifikat)
     expect(tablesUpdated(table)).toEqual([])
     expect(tablesUpdated('transactions')).toEqual([])
+  })
+})
+
+// An invoice that came from another system brought its paid amount without
+// payment rows: a verifikat no row names cannot tell its own share from it.
+describe('a verifikat no payment row names, on an invoice that came from another system', () => {
+  const customer = { id: 'entry-1', source_type: 'invoice_paid' as const, source_id: 'invoice-1' }
+  const supplier = { id: 'entry-1', source_type: 'supplier_invoice_paid' as const, source_id: 'supplier-invoice-1' }
+  const migrated = { data: [{ id: 'record-1' }] }
+
+  it.each([
+    ['customer', customer, 'invoices'],
+    ['supplier', supplier, 'supplier_invoices'],
+  ])('leaves the %s invoice as it is and frees the bank row: the migrated paid amount stays', async (_side, verifikat, table) => {
+    const { supabase, tablesUpdated, calls } = createRecordingSupabase([
+      { data: [] }, // no payment row names the entry
+      { data: [{ id: 'tx-1' }] }, // the bank row that names it
+      { data: { paid_amount: 400, total: 1250, due_date: '2099-12-31', status: 'partially_paid' } },
+      { data: [] }, // the invoice has no payment rows
+      migrated,
+    ])
+    await syncInvoiceStatusFromPaymentEntry(supabase, 'co-1', verifikat)
+    expect(tablesUpdated(table)).toEqual([])
+    expect(tablesUpdated('transactions').length).toBeGreaterThan(0)
+    const read = calls.find((c) => c.table === 'migration_source_records')
+    expect(read?.ops).toEqual(expect.arrayContaining([
+      { method: 'eq', args: ['resource', table === 'invoices' ? 'salesInvoices' : 'supplierInvoices'] },
+      { method: 'eq', args: ['target_id', verifikat.source_id] },
+    ]))
+  })
+
+  it('takes nothing back when the rows explain what is paid, without asking where the invoice came from', async () => {
+    const { supabase, tablesUpdated, calls } = createRecordingSupabase([
+      { data: [] },
+      { data: [] },
+      { data: { paid_amount: 500, total: 1250, due_date: '2099-12-31' } },
+      { data: [{ amount: 500 }] },
+    ])
+    await syncInvoiceStatusFromPaymentEntry(supabase, 'co-1', customer)
+    expect(tablesUpdated('invoices')).toEqual([])
+    expect(calls.some((c) => c.table === 'migration_source_records')).toBe(false)
+  })
+
+  it.each([
+    ['customer', customer, 'faktura F-1001', 'invoice F-1001'],
+    ['supplier', supplier, 'leverantörsfaktura F-1001', 'supplier invoice F-1001'],
+  ])('refuses the storno before it is posted and names the %s invoice', async (_side, verifikat, sv, en) => {
+    const { supabase, tablesUpdated } = createRecordingSupabase([
+      { data: [] }, // no payment row names the entry
+      { data: [] }, // no bank row names it
+      { data: { paid_amount: 400, number: 'F-1001' } },
+      { data: [] }, // the invoice has no payment rows
+      migrated,
+    ])
+    await expect(assertPaymentStornoTakesBackItsOwn(supabase, 'co-1', verifikat)).rejects.toMatchObject({
+      code: 'PAYMENT_STORNO_UNEXPLAINED_PAID',
+      invoiceId: verifikat.source_id,
+      message: expect.stringContaining(sv),
+      messageEn: expect.stringContaining(en),
+    })
+    expect(tablesUpdated('invoices')).toEqual([])
+    expect(tablesUpdated('supplier_invoices')).toEqual([])
+  })
+
+  it('lets the storno through on an invoice made here: its unexplained paid amount is the payment that booked no row', async () => {
+    const { supabase } = createRecordingSupabase([
+      { data: [] },
+      { data: [] },
+      { data: { paid_amount: 400, number: 'F-1001' } },
+      { data: [] },
+      { data: [] }, // not from another system
+    ])
+    await expect(assertPaymentStornoTakesBackItsOwn(supabase, 'co-1', customer)).resolves.toBeUndefined()
+  })
+
+  it('lets the storno through when a payment row names the verifikat: it takes back that row', async () => {
+    const { supabase, calls } = createRecordingSupabase([
+      { data: [{ id: 'row-1', amount: 300, transaction_id: null }] },
+      { data: [] },
+    ])
+    await expect(assertPaymentStornoTakesBackItsOwn(supabase, 'co-1', customer)).resolves.toBeUndefined()
+    expect(calls.some((c) => c.table === 'invoices')).toBe(false)
+  })
+
+  it("lets a credit note's refund without a row through: its storno undoes nothing on it", async () => {
+    const { supabase, calls } = createRecordingSupabase([
+      { data: [] },
+      { data: [] },
+      { data: { paid_amount: -400, number: 'K-1', credited_invoice_id: 'invoice-0' } },
+    ])
+    await expect(assertPaymentStornoTakesBackItsOwn(supabase, 'co-1', customer)).resolves.toBeUndefined()
+    expect(calls.some((c) => c.table === 'migration_source_records')).toBe(false)
+  })
+
+  it('refuses when where the invoice came from cannot be read', async () => {
+    const { supabase } = createRecordingSupabase([
+      { data: [] },
+      { data: [] },
+      { data: { paid_amount: 400, number: 'F-1001' } },
+      { data: [] },
+      { data: null, error: { message: 'timeout' } },
+    ])
+    await expect(assertPaymentStornoTakesBackItsOwn(supabase, 'co-1', customer)).rejects.toThrow('could not be read')
   })
 })
 

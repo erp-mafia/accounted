@@ -66,6 +66,7 @@ import {
   TransactionMissingSekValueError,
   UnattendedCommitLimitExceededError,
   WithdrawnInvoiceStornoError,
+  UnexplainedPaidStornoError,
 } from '../errors'
 
 export interface RefusalSample {
@@ -113,6 +114,10 @@ export const REFUSAL_SAMPLES: RefusalSample[] = [
   {
     error: new WithdrawnInvoiceStornoError('invoice-1', 'credited'),
     details: { invoiceId: 'invoice-1', invoiceStatus: 'credited' },
+  },
+  {
+    error: new UnexplainedPaidStornoError('invoice-1', 'F-1001', 'customer'),
+    details: { invoiceId: 'invoice-1', invoiceNumber: 'F-1001', invoiceKind: 'customer' },
   },
   {
     error: new SupplierInvoiceRegistrationCreditedError('supplier-invoice-1'),

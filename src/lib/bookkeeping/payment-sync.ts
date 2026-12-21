@@ -8,6 +8,7 @@ import type { JournalEntry } from '@/types'
 import { scheduleCollectionForwardDrain } from '@/lib/collections/forward-hook'
 import { isPastDue, todayIsoStockholm } from '@/lib/dates/iso'
 import { resolveUnsettledStatus } from '@/lib/bookkeeping/supplier-invoice-rest-status'
+import { UnexplainedPaidStornoError } from '@/lib/bookkeeping/errors'
 
 const log = createLogger('payment-sync')
 
@@ -286,6 +287,12 @@ export async function syncInvoiceStatusFromPaymentEntry(
           return
         }
         if (unrowed === 'unread') return
+        // The invoice keeps what it cannot explain; only the bank row goes
+        // free (the DELETE route reaches this, the storno is refused first).
+        if (unrowed === 'unexplained') {
+          await release('supplier_invoice_id')
+          return
+        }
         paymentAmount = unrowed
       } else {
         const counted = await countedOfRows(supabase, companyId, entry, supplierInvoice.paid_amount, paymentRowIds, paymentAmount)
@@ -410,6 +417,12 @@ export async function syncInvoiceStatusFromPaymentEntry(
           return
         }
         if (unrowed === 'unread') return
+        // The invoice keeps what it cannot explain; only the bank row goes
+        // free (the DELETE route reaches this, the storno is refused first).
+        if (unrowed === 'unexplained') {
+          await release('invoice_id')
+          return
+        }
         paymentAmount = unrowed
       } else {
         const counted = await countedOfRows(supabase, companyId, entry, customerInvoice.paid_amount, paymentRowIds, paymentAmount)
@@ -587,14 +600,20 @@ async function releaseRowsLeftNamingInvoice(
  * keeps them. The whole of it when the invoice has no rows: a payment that
  * booked none cannot be told from one the invoice never counted. 'unread'
  * changes nothing, as an unreadable invoice.
+ *
+ * 'unexplained' when the invoice came from another system: the paid amount
+ * the migration brought has no rows either, so what is unexplained may be
+ * that payment and not this verifikat's. Nothing is taken back then;
+ * assertPaymentStornoTakesBackItsOwn refuses the storno before it is posted.
  */
 async function paidWithoutRow(
   supabase: SupabaseClient,
   companyId: string,
   entry: Pick<JournalEntry, 'id' | 'source_type' | 'source_id'>,
   paidAmount: number,
-): Promise<number | 'nothing_to_revert' | 'unread'> {
-  const { data, error } = entry.source_type.startsWith('supplier_invoice')
+): Promise<number | 'nothing_to_revert' | 'unread' | 'unexplained'> {
+  const supplier = entry.source_type.startsWith('supplier_invoice')
+  const { data, error } = supplier
     ? await supabase
         .from('supplier_invoice_payments')
         .select('amount')
@@ -614,10 +633,85 @@ async function paidWithoutRow(
     return 'unread'
   }
   const rows = (data ?? []) as Array<{ amount: number }>
-  if (rows.length === 0) return paidAmount
-  const unrowed = roundOre(Number(paidAmount) - sumOre(rows.map((row) => Number(row.amount))))
+  const unrowed = rows.length === 0
+    ? Number(paidAmount)
+    : roundOre(Number(paidAmount) - sumOre(rows.map((row) => Number(row.amount))))
   // Toward the invoice's own sign: a supplier's credit is settled below zero.
-  return (Number(paidAmount) < 0 ? unrowed < 0 : unrowed > 0) ? unrowed : 'nothing_to_revert'
+  const onOwnSide = Number(paidAmount) < 0 ? unrowed < 0 : unrowed > 0
+  if (onOwnSide) {
+    const migrated = await supabase
+      .from('migration_source_records')
+      .select('id')
+      .eq('company_id', companyId)
+      .eq('resource', supplier ? 'supplierInvoices' : 'salesInvoices')
+      .eq('target_id', entry.source_id)
+      .limit(1)
+    if (migrated.error) {
+      log.error('Failed to read where the invoice came from for payment reversal: aborting status sync', migrated.error, {
+        companyId,
+        journalEntryId: entry.id,
+        invoiceId: entry.source_id,
+      })
+      return 'unread'
+    }
+    if (((migrated.data ?? []) as unknown[]).length > 0) {
+      log.warn('Payment reversal cannot tell its own share from a migrated paid amount: invoice left as it is', {
+        companyId,
+        journalEntryId: entry.id,
+        invoiceId: entry.source_id,
+      })
+      return 'unexplained'
+    }
+  }
+  if (rows.length === 0) return paidAmount
+  return onOwnSide ? unrowed : 'nothing_to_revert'
+}
+
+/**
+ * Refuses, before anything is written, the storno of a payment verifikat that
+ * no payment row names when it cannot tell what that verifikat put on its
+ * invoice (paidWithoutRow answers 'unexplained'): the invoice came from
+ * another system with a paid amount no payment row records, and a storno
+ * that took it back would show the invoice as less paid than it is. Linked to
+ * the invoice as its payment first, the verifikat has a row, and its storno
+ * takes back exactly that row's amount.
+ *
+ * A verifikat a payment row names, a samlingsverifikat, a credit note's
+ * refund and any other source type pass, as does an invoice that is gone. Throws on a read error: a
+ * storno whose effect on the invoice cannot be read is not posted.
+ */
+export async function assertPaymentStornoTakesBackItsOwn(
+  supabase: SupabaseClient,
+  companyId: string,
+  entry: Pick<JournalEntry, 'id' | 'source_type' | 'source_id'>,
+): Promise<void> {
+  if (!isPaymentSourceType(entry.source_type) || !entry.source_id) return
+  const links = await loadPaymentEntryLinks(supabase, companyId, entry)
+  if (!links || links.paymentRows.length > 0) return
+  const supplier = entry.source_type.startsWith('supplier_invoice')
+  const { data, error } = supplier
+    ? await supabase
+        .from('supplier_invoices')
+        .select('paid_amount, number:supplier_invoice_number')
+        .eq('id', entry.source_id)
+        .eq('company_id', companyId)
+        .maybeSingle()
+    : await supabase
+        .from('invoices')
+        .select('paid_amount, total, number:invoice_number, credited_invoice_id')
+        .eq('id', entry.source_id)
+        .eq('company_id', companyId)
+        .maybeSingle()
+  if (error) throw new Error(`payment storno: invoice lookup failed: ${error.message}`)
+  if (!data) return
+  const invoice = data as { paid_amount: number | null; total?: number | null; number: string | null; credited_invoice_id?: string | null }
+  // A credit note's refund without a row undoes nothing on it (the sync above).
+  if (!supplier && isCreditNoteDocument(invoice)) return
+  const share = await paidWithoutRow(supabase, companyId, entry, Number(invoice.paid_amount ?? 0))
+  if (share === 'unread') throw new Error('payment storno: the payments of the invoice could not be read')
+  if (share === 'unexplained') {
+    throw new UnexplainedPaidStornoError(entry.source_id, invoice.number, supplier ? 'supplier' : 'customer')
+  }
 }
 
 /**
