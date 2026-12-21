@@ -1,11 +1,18 @@
 import { describe, it, expect } from 'vitest'
 import {
   INITIAL_AGENT_STATUS,
-  collapsedStatusLabel,
+  collapsedStatusLabel as collapsedStatusLabelIn,
   reduceAgentStatus,
   type AgentStatus,
   type AgentStatusEvent,
 } from '../agent-status'
+import { createTranslator } from 'next-intl'
+import sv from '@/messages/sv.json'
+
+// The pill's sentences as the Swedish catalogue words them.
+const svChat = createTranslator({ locale: 'sv', messages: sv, namespace: 'agent_chat' }) as unknown as Parameters<typeof collapsedStatusLabelIn>[2]
+const collapsedStatusLabel = (status: Parameters<typeof collapsedStatusLabelIn>[0], name: string) =>
+  collapsedStatusLabelIn(status, name, svChat)
 
 /**
  * What this protects: a user who minimizes the panel mid-answer used to lose

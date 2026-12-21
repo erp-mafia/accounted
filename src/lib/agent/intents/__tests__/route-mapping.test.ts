@@ -18,7 +18,7 @@ describe('routeToIntent without the tool-loop runtime', () => {
       expect(out.intentId).toBe('general.help')
       expect(out.intentArgs).toEqual({ route })
       expect(out.contextRef).toBeUndefined()
-      expect(out.labelSuffix).toBeNull()
+      expect(out.labelKey).toBeNull()
     }
   })
 
@@ -33,7 +33,7 @@ describe('routeToIntent', () => {
     for (const input of [null, undefined, '']) {
       const out = routeToIntent(input as string | null | undefined)
       expect(out.intentId).toBe('general.help')
-      expect(out.labelSuffix).toBeNull()
+      expect(out.labelKey).toBeNull()
     }
   })
 
@@ -42,7 +42,7 @@ describe('routeToIntent', () => {
       const out = routeToIntent(route)
       expect(out.intentId).toBe('general.help')
       expect(out.intentArgs.route).toBe(route)
-      expect(out.labelSuffix).toBeNull()
+      expect(out.labelKey).toBeNull()
       expect(out.contextRef).toBeUndefined()
     }
   })
@@ -52,7 +52,7 @@ describe('routeToIntent', () => {
     expect(out.intentId).toBe('invoice.draft')
     expect(out.intentArgs).toEqual({})
     expect(out.contextRef).toBeUndefined()
-    expect(out.labelSuffix).toBe('om denna faktura')
+    expect(out.labelKey).toBe('pill_ask_about_invoice')
   })
 
   it('routes /invoices/[id] to invoice.draft with the id', () => {
@@ -60,7 +60,7 @@ describe('routeToIntent', () => {
     expect(out.intentId).toBe('invoice.draft')
     expect(out.intentArgs).toEqual({ invoice_id: 'abc-123' })
     expect(out.contextRef).toBe('invoice:abc-123')
-    expect(out.labelSuffix).toBe('om denna faktura')
+    expect(out.labelKey).toBe('pill_ask_about_invoice')
   })
 
   it('routes /invoices/[id]/credit to invoice.draft with the parent id', () => {
@@ -77,7 +77,7 @@ describe('routeToIntent', () => {
     expect(out.intentId).toBe('supplier_invoice.review')
     expect(out.intentArgs).toEqual({ supplier_invoice_id: 'sup-1' })
     expect(out.contextRef).toBe('supplier_invoice:sup-1')
-    expect(out.labelSuffix).toBe('om denna leverantörsfaktura')
+    expect(out.labelKey).toBe('pill_ask_about_supplier_invoice')
   })
 
   it('does NOT route /supplier-invoices/new to supplier_invoice.review (no entity yet)', () => {
@@ -94,7 +94,7 @@ describe('routeToIntent', () => {
     const out = routeToIntent('/bookkeeping/je-7')
     expect(out.intentId).toBe('general.help')
     expect(out.intentArgs).toEqual({ route: '/bookkeeping/je-7' })
-    expect(out.labelSuffix).toBeNull()
+    expect(out.labelKey).toBeNull()
     expect(out.contextRef).toBeUndefined()
   })
 
@@ -103,7 +103,7 @@ describe('routeToIntent', () => {
     expect(out.intentId).toBe('bokslut.step')
     expect(out.intentArgs).toEqual({ step_id: null })
     expect(out.contextRef).toBe('bokslut:overview')
-    expect(out.labelSuffix).toBe('om bokslutet')
+    expect(out.labelKey).toBe('pill_ask_about_year_end')
   })
 
   it('routes /kpi to kpi.explain (matches the page button)', () => {
@@ -111,7 +111,7 @@ describe('routeToIntent', () => {
     expect(out.intentId).toBe('kpi.explain')
     expect(out.intentArgs).toEqual({ kpi_key: 'översikt' })
     expect(out.contextRef).toBe('kpi:översikt')
-    expect(out.labelSuffix).toBe('om nyckeltalen')
+    expect(out.labelKey).toBe('pill_ask_about_kpis')
   })
 
   it('does NOT route bare /bookkeeping list page to verifikation.draft', () => {
@@ -123,7 +123,7 @@ describe('routeToIntent', () => {
     const out = routeToIntent('/settings/invoicing')
     expect(out.intentId).toBe('settings.help')
     expect(out.intentArgs).toEqual({ panel: 'invoicing' })
-    expect(out.labelSuffix).toBeNull()
+    expect(out.labelKey).toBeNull()
   })
 
   it('takes the first segment after /settings as the panel slug (ignores deeper paths)', () => {

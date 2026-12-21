@@ -341,7 +341,15 @@
     "sandbox_create_account": "Create an account to use {name}",
     "plan_title": "Included in the subscription",
     "plan_body": "The AI assistant uses a paid cloud service. Upgrade to let {name} categorise transactions, review supplier invoices and answer questions about your bookkeeping.",
-    "plan_upgrade": "Upgrade to use {name}"
+    "plan_upgrade": "Upgrade to use {name}",
+    "pill_continue": "Continue with {name}",
+    "pill_ask_about_invoice": "Ask {name} about this invoice",
+    "pill_ask_about_supplier_invoice": "Ask {name} about this supplier invoice",
+    "pill_ask_about_year_end": "Ask {name} about the year-end closing",
+    "pill_ask_about_kpis": "Ask {name} about the key figures",
+    "pill_working": "{name} is working",
+    "pill_done": "{name} is done",
+    "pill_hide_until_next_visit": "Hide until the next visit"
   },
   "wiki": {
     "title": "Wiki",

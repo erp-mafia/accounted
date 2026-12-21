@@ -341,7 +341,15 @@
     "sandbox_create_account": "Skapa konto för att använda {name}",
     "plan_title": "Ingår i abonnemanget",
     "plan_body": "AI-assistenten använder en betald molntjänst. Uppgradera för att låta {name} kategorisera transaktioner, granska leverantörsfakturor och svara på frågor om din bokföring.",
-    "plan_upgrade": "Uppgradera för att använda {name}"
+    "plan_upgrade": "Uppgradera för att använda {name}",
+    "pill_continue": "Fortsätt med {name}",
+    "pill_ask_about_invoice": "Fråga {name} om denna faktura",
+    "pill_ask_about_supplier_invoice": "Fråga {name} om denna leverantörsfaktura",
+    "pill_ask_about_year_end": "Fråga {name} om bokslutet",
+    "pill_ask_about_kpis": "Fråga {name} om nyckeltalen",
+    "pill_working": "{name} arbetar",
+    "pill_done": "{name} är klar",
+    "pill_hide_until_next_visit": "Dölj tills nästa besök"
   },
   "wiki": {
     "title": "Wiki",

@@ -96,6 +96,7 @@ export default function AgentTrigger({ hidden = false }: { hidden?: boolean }) {
   }, [isOpen, hasAi])
 
   const t = useTranslations('settings_assistant')
+  const tChat = useTranslations('agent_chat')
   // The pill's own X writes the same user_preferences opt-out as the settings
   // switch (use-fab-hidden.tsx).
   const { effectiveHidden, hideFab } = useFabHidden(hidden, {
@@ -160,7 +161,8 @@ export default function AgentTrigger({ hidden = false }: { hidden?: boolean }) {
   // agent is already in use, so this only gates fresh opens in practice.)
   if (!identity.isVerified) return null
 
-  const name = identity.displayName?.trim() || 'min assistent'
+  // "din assistent" where the agent has no name, as the panel and /chat say.
+  const name = identity.displayName?.trim() || tChat('assistant_name_fallback')
   // Without the tool-loop runtime (OpenAI-compatible or unconfigured AI, #2204)
   // every route dispatches to general.help: the single-call console runs on
   // any provider, so the pill stays but never opens a chat that would 503.
@@ -171,19 +173,19 @@ export default function AgentTrigger({ hidden = false }: { hidden?: boolean }) {
   // A minimized session used to be silent: the agent could be three tool calls
   // into a booking, or finished ten minutes ago, and the pill said "Fortsätt
   // med Anna" either way. While hidden, the status channel does the talking.
-  const statusText = collapsed ? collapsedStatusLabel(status, name) : null
+  const statusText = collapsed ? collapsedStatusLabel(status, name, tChat) : null
   const working = status.activity === 'working' || status.activity === 'detached'
   const finished = collapsed && status.activity === 'done'
 
   const labelText =
     statusText ??
     (collapsed
-      ? `Fortsätt med ${name}`
+      ? tChat('pill_continue', { name })
       : !hasAi
-        ? `Uppgradera för att använda ${name}`
-        : dispatch.labelSuffix
-          ? `Fråga ${name} ${dispatch.labelSuffix}`
-          : `Fråga ${name}`)
+        ? tChat('plan_upgrade', { name })
+        : dispatch.labelKey
+          ? tChat(dispatch.labelKey, { name })
+          : tChat('intent_general_named', { name }))
 
   const handleClick = () => {
     // Collapsed → bring the existing session back, don't start a new one.
@@ -289,7 +291,7 @@ export default function AgentTrigger({ hidden = false }: { hidden?: boolean }) {
       {dismissible && (
         <button
           onClick={hasAi ? () => void hideFab() : dismissUpsellForSession}
-          aria-label={hasAi ? t('fab_hide') : 'Dölj tills nästa besök'}
+          aria-label={hasAi ? t('fab_hide') : tChat('pill_hide_until_next_visit')}
           title={hasAi ? t('fab_hide') : undefined}
           className="flex items-center rounded-r-pop pl-1 pr-3 text-background/70 hover:text-background hover:bg-background/10 transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
         >

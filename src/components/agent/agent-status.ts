@@ -99,13 +99,17 @@ export function reduceAgentStatus(state: AgentStatus, event: AgentStatusEvent): 
  * ordinary "Fråga X" / "Fortsätt med X" wording instead of this function
  * inventing a second copy of it.
  */
-export function collapsedStatusLabel(status: AgentStatus, name: string): string | null {
+export function collapsedStatusLabel(
+  status: AgentStatus,
+  name: string,
+  t: (key: 'pill_working' | 'pill_done', values: { name: string }) => string,
+): string | null {
   switch (status.activity) {
     case 'working':
     case 'detached':
-      return status.step ? stripEllipsis(status.step) : `${name} arbetar`
+      return status.step ? stripEllipsis(status.step) : t('pill_working', { name })
     case 'done':
-      return `${name} är klar`
+      return t('pill_done', { name })
     default:
       return null
   }
