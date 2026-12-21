@@ -175,3 +175,40 @@ export function withClientPause(set: ConnectionLimitSet, companyId: string, paus
   const onlyPaused = own?.paused === true && Object.keys(own.levels).length === 0
   return { paused, levels: own && !onlyPaused ? own.levels : set.levels }
 }
+
+/** What a line on the Åtkomst list says about a connection beside its name. */
+export interface AlikeConnection {
+  actorType: string
+  reach: ConnectionReach
+  companyIds: readonly string[]
+  paused: boolean
+  test: boolean
+  personName: string | null
+}
+
+/**
+ * The Åtkomst list's connections, the ones that read alike as one entry: the
+ * same name, kind, reach and clients, and the same exception (paused, test,
+ * whose key) if any. A person who signs in to the same AI app several times
+ * leaves one connection per sign-in, and the list would say the same line
+ * again for each. Groups keep the order of their first connection; a group
+ * of one is the connection itself.
+ */
+export function groupAlikeConnections<T extends AlikeConnection>(connections: readonly T[], nameOf: (connection: T) => string): T[][] {
+  const groups = new Map<string, T[]>()
+  for (const connection of connections) {
+    const key = [
+      nameOf(connection),
+      connection.actorType,
+      connection.reach,
+      [...connection.companyIds].sort().join(','),
+      connection.paused,
+      connection.test,
+      connection.personName ?? '',
+    ].join('\u0000')
+    const group = groups.get(key)
+    if (group) group.push(connection)
+    else groups.set(key, [connection])
+  }
+  return [...groups.values()]
+}

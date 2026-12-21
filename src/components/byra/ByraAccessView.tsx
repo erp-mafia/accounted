@@ -13,10 +13,10 @@ import { ToolbarSearch, TOOLBAR_SEARCH_END_CLASS } from '@/components/ui/toolbar
 import { LIST_BLEED_CLASS, TD_CLASS, TH_CLASS } from '@/components/ui/dry-table'
 import { SlideOver, SlideOverBody, SlideOverContent, SlideOverFooter, SlideOverHeader } from '@/components/ui/slide-over'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
-import { CpuChipIcon, KeyIcon, ShieldCheckIcon } from '@/components/icons'
+import { ChevronRightIcon, CpuChipIcon, KeyIcon, ShieldCheckIcon } from '@/components/icons'
 import { useListViewAddress } from '@/lib/hooks/use-list-view-address'
 import { readListSearch } from '@/lib/navigation/list-view-query'
-import { CONNECTION_PERMISSIONS, connectionReach, limitedStates, type PermissionState } from '@/lib/byra/access-model'
+import { CONNECTION_PERMISSIONS, connectionReach, groupAlikeConnections, limitedStates, type PermissionState } from '@/lib/byra/access-model'
 import { permissionMessageKey } from '@/lib/permissions/catalog'
 import { cn, formatDateLong } from '@/lib/utils'
 import type { AccessConnection, AccessPerson, AccessSide, ByraAccess } from '@/lib/byra/access'
@@ -99,6 +99,14 @@ function AccessList({ data, header }: { data: Allowed; header: ReactNode }) {
   const [client, setClient] = useState(() => data.clients.find((c) => c.id === address.get('client'))?.id ?? 'all')
   const [query, setQuery] = useState(() => readListSearch(address))
   const [opened, setOpened] = useState<Opened | null>(null)
+  // The folded lines opened to their connections, by the first one's id.
+  const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(() => new Set())
+  const toggleFold = (id: string) =>
+    setUnfolded((prev) => {
+      const next = new Set(prev)
+      if (!next.delete(id)) next.add(id)
+      return next
+    })
   useListViewAddress(ACCESS_PATH, { q: query, client: client === 'all' ? null : client })
 
   const total = data.clients.length
@@ -174,15 +182,27 @@ function AccessList({ data, header }: { data: Allowed; header: ReactNode }) {
                 {group.people.map((person) => (
                   <PersonLine key={person.userId} person={person} reach={reachText(person.companyIds)} onOpen={() => setOpened({ kind: 'person', id: person.userId })} />
                 ))}
-                {group.connections.map((connection) => (
-                  <ConnectionLine
-                    key={connection.id}
-                    connection={connection}
-                    name={connectionName(connection)}
-                    reach={reachText(connection.companyIds)}
-                    onOpen={() => setOpened({ kind: 'connection', id: connection.id })}
-                  />
-                ))}
+                {groupAlikeConnections(group.connections, connectionName).map((alike) =>
+                  alike.length === 1 ? (
+                    <ConnectionLine
+                      key={alike[0]!.id}
+                      connection={alike[0]!}
+                      name={connectionName(alike[0]!)}
+                      reach={reachText(alike[0]!.companyIds)}
+                      onOpen={() => setOpened({ kind: 'connection', id: alike[0]!.id })}
+                    />
+                  ) : (
+                    <AlikeConnectionLines
+                      key={alike[0]!.id}
+                      connections={alike}
+                      name={connectionName(alike[0]!)}
+                      reach={reachText(alike[0]!.companyIds)}
+                      unfolded={unfolded.has(alike[0]!.id)}
+                      onToggle={() => toggleFold(alike[0]!.id)}
+                      onOpen={(id) => setOpened({ kind: 'connection', id })}
+                    />
+                  ),
+                )}
               </tbody>
             ))}
           </table>
@@ -239,6 +259,78 @@ function ConnectionLine({ connection, name, reach, onOpen }: { connection: Acces
       reach={reach}
       onOpen={onOpen}
     />
+  )
+}
+
+/**
+ * Connections that read alike (groupAlikeConnections) as one line with how
+ * many they are; the line unfolds to one line each, told apart by when it was
+ * last used, and each of those opens its drawer.
+ */
+function AlikeConnectionLines({
+  connections,
+  name,
+  reach,
+  unfolded,
+  onToggle,
+  onOpen,
+}: {
+  connections: AccessConnection[]
+  name: string
+  reach: string
+  unfolded: boolean
+  onToggle: () => void
+  onOpen: (id: string) => void
+}) {
+  const t = useTranslations('byra_access')
+  const first = connections[0]!
+  return (
+    <>
+      <tr className="group cursor-pointer hover:bg-secondary/35" onClick={onToggle}>
+        <td className={TD_CLASS}>
+          <button
+            type="button"
+            aria-expanded={unfolded}
+            onClick={(event) => {
+              event.stopPropagation()
+              onToggle()
+            }}
+            className="flex w-full min-w-0 items-center gap-1.5 rounded-md text-left text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/70"
+          >
+            <ConnectionIcon connection={first} />
+            <span className="truncate">{name}</span>
+            <span className="shrink-0 tabular-nums text-muted-foreground">{t('alike_count', { count: connections.length })}</span>
+            <ChevronRightIcon
+              className={cn('h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform duration-150', unfolded && 'rotate-90')}
+              aria-hidden="true"
+            />
+            <ConnectionChip connection={first} />
+          </button>
+        </td>
+        <td className={cn(TD_CLASS, 'hidden truncate text-muted-foreground md:table-cell')}>{t(`kind_${first.actorType}`)}</td>
+        <td className={cn(TD_CLASS, 'truncate text-foreground')}>{t(`may_${first.reach}`)}</td>
+        <td className={cn(TD_CLASS, 'truncate tabular-nums text-foreground')}>{reach}</td>
+      </tr>
+      {unfolded &&
+        connections.map((connection) => (
+          <tr key={connection.id} className="group cursor-pointer hover:bg-secondary/35" onClick={() => onOpen(connection.id)}>
+            <FullWidthCell span={COLUMNS} className={TD_CLASS}>
+              <button
+                type="button"
+                onClick={(event) => {
+                  event.stopPropagation()
+                  onOpen(connection.id)
+                }}
+                className="flex w-full min-w-0 items-center gap-1.5 rounded-md pl-6 text-left text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/70"
+              >
+                <span className="truncate">
+                  {connection.lastUsedAt ? t('alike_last_used', { date: formatDateLong(connection.lastUsedAt) }) : t('alike_never_used')}
+                </span>
+              </button>
+            </FullWidthCell>
+          </tr>
+        ))}
+    </>
   )
 }
 

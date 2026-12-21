@@ -69,7 +69,9 @@ export default async function ByraHomePage() {
           href="/clients"
           className="font-medium text-strong underline decoration-foreground/25 underline-offset-4 transition-colors duration-150 hover:decoration-foreground/60"
         >
-          {t('home_summary_attention', { count: needsAction, total: clients.length })}
+          {needsAction === clients.length && clients.length > 1
+            ? t('home_summary_attention_all', { total: clients.length })
+            : t('home_summary_attention', { count: needsAction, total: clients.length })}
         </Link>
         {' · '}
         {t('home_summary_deadlines', { count: urgentDeadlines })}

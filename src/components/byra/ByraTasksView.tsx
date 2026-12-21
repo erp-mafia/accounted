@@ -181,16 +181,20 @@ export default function ByraTasksView({ data }: { data: ByraTasksPageData }) {
   ]
   const ownerLabel = ownerItems.find((item) => item.id === owner)?.label ?? t('owner_all')
   const canCreate = data.available && writable.size > 0
+  const noRulesAtAll = data.available && data.rules.length === 0 && data.week.late.length === 0 && data.week.days.every((d) => d.tasks.length === 0)
 
+  // With no task yet the empty page holds the one Ny uppgift; the header's comes with the first.
   const header = (
     <PageHeader
       title={t('title')}
       help={<HelpPopover>{t('help')}</HelpPopover>}
       action={
-        <Button size="toolbar" onClick={() => openDialog()} disabled={!canCreate}>
-          <PlusIcon className="h-4 w-4" aria-hidden="true" />
-          {t('new_task')}
-        </Button>
+        noRulesAtAll ? undefined : (
+          <Button size="toolbar" onClick={() => openDialog()} disabled={!canCreate}>
+            <PlusIcon className="h-4 w-4" aria-hidden="true" />
+            {t('new_task')}
+          </Button>
+        )
       }
     />
   )
@@ -219,8 +223,6 @@ export default function ByraTasksView({ data }: { data: ByraTasksPageData }) {
       onRemove: rule ? () => remove(rule) : null,
     }
   }
-
-  const noRulesAtAll = data.available && data.rules.length === 0 && data.week.late.length === 0 && data.week.days.every((d) => d.tasks.length === 0)
 
   return (
     <div className="space-y-8">

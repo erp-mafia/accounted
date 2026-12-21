@@ -1,6 +1,10 @@
 import type Stripe from 'stripe'
 import { createLogger } from '@/lib/logger'
 import type { TeamSubscriptionRow } from '@/lib/stripe/team-subscription'
+import { byraCompanyPriceId } from './config'
+import type { ByraAccessOverview } from './load-access'
+import { loadByraPrice, type ByraPrice } from './price'
+import { byraPriceView, companyOwnPriceView, type ClientsAccessView } from './view'
 
 const log = createLogger('byra-billing/billing-page')
 
@@ -77,5 +81,34 @@ export async function loadByraStripeView(stripe: Stripe, row: TeamSubscriptionRo
       error: err instanceof Error ? err.message : String(err),
     })
     return { card: null, receipts: [], failed: true }
+  }
+}
+
+/**
+ * Who pays for each client's full access, as the page's client list opens
+ * the choice: the states, and the two prices the choice sells. The byrå's
+ * price is the one the page already read for its subscription; a company that
+ * pays itself is sold today's byrå price, which a byrå on an older price of
+ * its own does not pay (client-price.ts), so that one is read on its own
+ * when it differs. Under an open-ended agreement nothing is sold and Stripe
+ * is not asked.
+ */
+export async function clientsAccessView(
+  stripe: Stripe,
+  access: ByraAccessOverview,
+  byra: { price: ByraPrice | null; priceId: string | undefined },
+  canManage: boolean,
+): Promise<ClientsAccessView> {
+  const agreement = access.licence.kind === 'agreement'
+  const ownPriceId = byraCompanyPriceId()
+  const ownPrice = agreement || !ownPriceId ? null : ownPriceId === byra.priceId ? byra.price : await loadByraPrice(stripe, ownPriceId)
+  return {
+    licence: access.licence,
+    companies: Object.fromEntries(access.companies),
+    paidCount: access.paidCount,
+    subscriptionLive: access.subscription?.row.status === 'active' || access.subscription?.row.status === 'trialing',
+    price: byraPriceView(agreement ? null : byra.price, access.paidCount),
+    companyPrice: companyOwnPriceView(ownPrice),
+    canManage,
   }
 }
