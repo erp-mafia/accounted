@@ -89,6 +89,15 @@ async function companyWithEndedYear(): Promise<Company> {
      VALUES ($1, $2, 'Bokslut AB', 'aktiebolag')`,
     [seed.userId, seed.companyId],
   )
+  // The closing verifikat's accounts are in the chart already: two closes at
+  // once would otherwise both add them, and the second fails on that before
+  // it reaches what is tested here.
+  await getPool().query(
+    `INSERT INTO public.chart_of_accounts (user_id, company_id, account_number, account_name, account_class, account_type, normal_balance)
+     VALUES ($1, $2, '2099', 'Årets resultat', 2, 'equity', 'credit'),
+            ($1, $2, '8999', 'Årets resultat', 8, 'expense', 'debit')`,
+    [seed.userId, seed.companyId],
+  )
   const company = { userId: seed.userId, companyId: seed.companyId, year }
   // Numbered from 1 in each company's year, without a gap.
   voucherNumber = 0
