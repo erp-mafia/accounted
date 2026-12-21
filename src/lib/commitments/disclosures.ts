@@ -4,35 +4,38 @@ import { getNarrative } from '@/lib/bokslut/arsredovisning/narrative-service'
 import { commitmentsEnabledFor } from '@/lib/env/commitments-switch'
 import { createLogger } from '@/lib/logger'
 import { loadGroupLinkRows } from './group-links'
-import { registerNoteTexts, type RegisterNoteTexts } from './note-text'
+import { registerNoteTexts, securityNoteSums, type RegisterNoteTexts, type SecurityNoteSums } from './note-text'
 import { loadSecurityRows } from './securities'
+
+export interface RegisterNotes {
+  texts: RegisterNoteTexts
+  /** The amounts behind the säkerheter and eventualförpliktelser texts, which K3 specifies per type. */
+  sums: SecurityNoteSums
+}
 
 /**
  * What the registers say in the årsredovisning on a balance date: the
- * ställda säkerheter and eventualförpliktelser note texts and the parent of
- * the koncernförhållanden note. Null for a company outside the Bolaget
+ * ställda säkerheter and eventualförpliktelser note texts with the amounts
+ * behind them, and the parent of the koncernförhållanden note. Null for a company outside the Bolaget
  * rollout, when nothing is registered, or when the registers cannot be read
  * (a table not yet migrated): the årsredovisning then reads the narrative
  * alone, as before.
  */
-export async function loadRegisterNoteTexts(
+export async function loadRegisterNotes(
   supabase: SupabaseClient,
   companyId: string,
   balanceDate: string,
-): Promise<RegisterNoteTexts | null> {
+): Promise<RegisterNotes | null> {
   if (!commitmentsEnabledFor(companyId)) return null
   try {
     const [securities, groupLinks] = await Promise.all([
       loadSecurityRows({ supabase, companyId }),
       loadGroupLinkRows({ supabase, companyId }),
     ])
-    const texts = registerNoteTexts(
-      securities.map((s) => ({ ...s, amount: Number(s.amount) })),
-      groupLinks,
-      balanceDate,
-    )
+    const rows = securities.map((s) => ({ ...s, amount: Number(s.amount) }))
+    const texts = registerNoteTexts(rows, groupLinks, balanceDate)
     if (!texts.securities_pledged && !texts.contingent_liabilities && !texts.parent_company) return null
-    return texts
+    return { texts, sums: securityNoteSums(rows, balanceDate) }
   } catch (err) {
     // The årsredovisning must still build from the narrative alone (a table
     // not yet migrated, a read that failed): logged, never thrown.

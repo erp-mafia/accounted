@@ -219,7 +219,7 @@ const BLOCK_TAGS = new Set(['h1', 'h2', 'h3', 'h4', 'p', 'table', 'div'])
 const holdsBlock = (node: Node): boolean =>
   isElement(node) && (BLOCK_TAGS.has(node.tag) || node.children.some(holdsBlock))
 
-const hasClass = (element: Element, name: string): boolean =>
+export const hasClass = (element: Element, name: string): boolean =>
   new RegExp(`\\sclass="(?:[^"]*\\s)?${name}(?:\\s[^"]*)?"`).test(element.attrs)
 
 const unescaped = (text: string): string =>

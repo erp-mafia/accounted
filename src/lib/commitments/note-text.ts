@@ -23,6 +23,8 @@ export interface SecurityNoteRow {
   kind: SecurityKind
   amount: number | string
   for_group_company: boolean
+  /** The company's own agreement the security is for, when registered. */
+  agreement_id?: string | null
   valid_from: string | null
   valid_to: string | null
 }
@@ -61,6 +63,31 @@ export function formatNoteKr(amount: number): string {
   return Math.round(amount).toLocaleString('sv-SE')
 }
 
+/**
+ * What the register holds of one type on the balance date: the amounts the
+ * K3 årsredovisning specifies per type (bokslut/arsredovisning/
+ * k3-specified-notes.ts), what was given for group companies apart (ÅRL
+ * 5 kap. 16 §).
+ */
+export interface SecurityKindSum {
+  kind: SecurityKind
+  /** The type as the note text names it. */
+  label: string
+  for_group_company: boolean
+  /**
+   * The register links it to one of the company's own agreements. Neither
+   * this nor for_group_company: the register does not say whose debt it is
+   * for (an intresseföretag's or an owner's as well as the company's own).
+   */
+  for_own_agreement: boolean
+  amount: number
+}
+
+export interface SecurityNoteSums {
+  securities_pledged: SecurityKindSum[]
+  contingent_liabilities: SecurityKindSum[]
+}
+
 function categoryText(
   rows: SecurityNoteRow[],
   labels: ReadonlyArray<[SecurityKind, string]>,
@@ -88,6 +115,33 @@ export function securityNoteTexts(rows: SecurityNoteRow[], balanceDate: string):
     securities_pledged: categoryText(active, PLEDGED_LABELS, 'Summa ställda säkerheter'),
     contingent_liabilities: categoryText(active, CONTINGENCY_LABELS, 'Summa eventualförpliktelser'),
   }
+}
+
+/** For whom the register says a row was given: not said, the company's own agreement, a group company. */
+const GIVEN_FOR = [
+  { for_group_company: false, for_own_agreement: false },
+  { for_group_company: false, for_own_agreement: true },
+  { for_group_company: true, for_own_agreement: false },
+] as const
+
+/** The amounts behind securityNoteTexts, per type and for whom, in the order the text names the types. */
+export function securityNoteSums(rows: SecurityNoteRow[], balanceDate: string): SecurityNoteSums {
+  const active = rows.filter((r) => activeOn(r, balanceDate))
+  const sumsOf = (labels: ReadonlyArray<[SecurityKind, string]>): SecurityKindSum[] =>
+    labels.flatMap(([kind, label]) =>
+      GIVEN_FOR.flatMap((given) => {
+        const held = active.filter(
+          (r) =>
+            r.kind === kind
+            && r.for_group_company === given.for_group_company
+            && (r.for_group_company || Boolean(r.agreement_id) === given.for_own_agreement),
+        )
+        if (held.length === 0) return []
+        const amount = roundOre(held.reduce((acc, r) => acc + Number(r.amount), 0))
+        return [{ kind, label, ...given, amount }]
+      }),
+    )
+  return { securities_pledged: sumsOf(PLEDGED_LABELS), contingent_liabilities: sumsOf(CONTINGENCY_LABELS) }
 }
 
 /** The parent that holds on the balance date; with two, the larger holding, then the later start. */

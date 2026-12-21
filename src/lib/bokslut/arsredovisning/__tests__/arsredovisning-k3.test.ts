@@ -35,9 +35,9 @@ vi.mock('@/lib/supabase/fetch-all', () => ({
 }))
 // The registers in Avtal och åtaganden (lib/commitments): nothing registered
 // unless a test plants it, so every other test reads the narrative alone.
-const mockRegisterNoteTexts = vi.hoisted(() => vi.fn())
+const mockRegisterNotes = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/commitments/disclosures', () => ({
-  loadRegisterNoteTexts: mockRegisterNoteTexts,
+  loadRegisterNotes: mockRegisterNotes,
 }))
 
 import {
@@ -554,7 +554,7 @@ function plantStandardReports() {
 beforeEach(() => {
   vi.clearAllMocks()
   mockFetchAllRows.mockResolvedValue([])
-  mockRegisterNoteTexts.mockResolvedValue(null)
+  mockRegisterNotes.mockResolvedValue(null)
   plantStandardReports()
 })
 
@@ -565,14 +565,30 @@ describe('buildArsredovisningData: the registers in Avtal och åtaganden', () =>
     parent_company: { name: 'Ägarbolaget AB', org_number: '559000-0000', city: 'Stockholm' },
   }
 
+  /** The same register as amounts per type (commitments/note-text.ts, securityNoteSums). */
+  const sums = {
+    securities_pledged: [{ kind: 'foretagsinteckning', label: 'Företagsinteckningar', for_group_company: false, for_own_agreement: true, amount: 500_000 }],
+    contingent_liabilities: [{ kind: 'borgen', label: 'Borgensförbindelser', for_group_company: false, for_own_agreement: false, amount: 300_000 }],
+  }
+  const plain = (text: string | undefined) => text?.replace(/\u00a0/g, ' ')
+
   it.each(['k2', 'k3'] as const)('%s: writes the säkerheter, eventualförpliktelser and parent notes from the registers', async (framework) => {
-    mockRegisterNoteTexts.mockResolvedValue(registers)
+    mockRegisterNotes.mockResolvedValue({ texts: registers, sums })
     const supabase = makeSupabase({ accountingFramework: framework })
     // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
     const data = await buildArsredovisningData(supabase, 'co1', 'fp1')
-    expect(mockRegisterNoteTexts).toHaveBeenCalledWith(supabase, 'co1', '2025-12-31')
-    expect(data.noter.find((n) => n.title === 'Ställda säkerheter')?.body).toBe('Företagsinteckningar 500 000 kr.')
-    expect(data.noter.find((n) => n.title === 'Eventualförpliktelser')?.body).toBe('Borgensförbindelser 300 000 kr.')
+    expect(mockRegisterNotes).toHaveBeenCalledWith(supabase, 'co1', '2025-12-31')
+    // K2 gives the register's sentence; K3 the same amounts per type with their sum.
+    expect(plain(data.noter.find((n) => n.title === 'Ställda säkerheter')?.body)).toBe(
+      framework === 'k2'
+        ? 'Företagsinteckningar 500 000 kr.'
+        : 'För egna skulder och avsättningar\n  Företagsinteckningar: 500 000 kr\nSumma ställda säkerheter: 500 000 kr',
+    )
+    expect(plain(data.noter.find((n) => n.title === 'Eventualförpliktelser')?.body)).toBe(
+      framework === 'k2'
+        ? 'Borgensförbindelser 300 000 kr.'
+        : 'Borgensförbindelser: 300 000 kr\nSumma eventualförpliktelser: 300 000 kr',
+    )
     expect(data.noter.find((n) => n.title === 'Koncernförhållanden')?.body).toBe(
       'Moderföretag: Ägarbolaget AB. Organisationsnummer: 559000-0000. Säte: Stockholm.',
     )
@@ -581,11 +597,26 @@ describe('buildArsredovisningData: the registers in Avtal och åtaganden', () =>
     expect(data.disclosures.securities_pledged).toBeNull()
   })
 
-  it('leaves the document as before when nothing is registered', async () => {
-    const supabase = makeSupabase({ accountingFramework: 'k2' })
+  it('k3: a text of the company\'s own prints as written, with no amounts read out of it', async () => {
+    mockRegisterNotes.mockResolvedValue({ texts: registers, sums })
+    const supabase = makeSupabase({
+      accountingFramework: 'k3',
+      narrativeFields: { securities_pledged: 'Företagsinteckning om 700 000 kr till banken.' },
+    })
+    // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
+    const data = await buildArsredovisningData(supabase, 'co1', 'fp1')
+    const pledged = data.noter.find((n) => n.title === 'Ställda säkerheter')
+    expect(pledged?.body).toBe('Företagsinteckning om 700 000 kr till banken.')
+    expect(pledged).not.toHaveProperty('figures')
+    expect(data.noter.find((n) => n.title === 'Eventualförpliktelser')).toHaveProperty('figures')
+  })
+
+  it.each(['k2', 'k3'] as const)('%s: leaves the notes and the stored disclosures as before when nothing is registered', async (framework) => {
+    const supabase = makeSupabase({ accountingFramework: framework })
     // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
     const data = await buildArsredovisningData(supabase, 'co1', 'fp1')
     expect(data.noter.find((n) => n.title === 'Ställda säkerheter')?.body).toBe('Inga.')
+    expect(data.noter.find((n) => n.title === 'Ställda säkerheter')).not.toHaveProperty('figures')
     expect(data.noter.find((n) => n.title === 'Koncernförhållanden')).toBeUndefined()
     expect(data.disclosures).not.toHaveProperty('from_registers')
   })
@@ -1361,10 +1392,13 @@ describe('buildArsredovisningData: K3', () => {
   })
 
   it('puts the notes in K3\'s order, numbered from 1 (ÅRL 5 kap. 3 §, K3 8.2)', async () => {
-    mockRegisterNoteTexts.mockResolvedValue({
-      securities_pledged: 'Företagsinteckningar 500 000 kr.',
-      contingent_liabilities: 'Borgensförbindelser 300 000 kr.',
-      parent_company: { name: 'Moderbolaget AB', org_number: '559000-0000', city: 'Sundsvall' },
+    mockRegisterNotes.mockResolvedValue({
+      texts: {
+        securities_pledged: 'Företagsinteckningar 500 000 kr.',
+        contingent_liabilities: 'Borgensförbindelser 300 000 kr.',
+        parent_company: { name: 'Moderbolaget AB', org_number: '559000-0000', city: 'Sundsvall' },
+      },
+      sums: { securities_pledged: [], contingent_liabilities: [] },
     })
     // A stated amount due after five years: the long-term debt note prints.
     const supabase = makeSupabase({

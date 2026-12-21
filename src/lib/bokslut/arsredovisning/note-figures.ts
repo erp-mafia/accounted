@@ -8,8 +8,9 @@ import { formatNoteKronor } from './pdf-format'
  * the same rows and comment as text (noteFiguresBody), so the two documents
  * hold the same note.
  *
- * Built by the notes on pågående arbeten (k3-contract-revenue-notes.ts) and
- * by the disclosure matrix's notes on leasing (disclosures/k3-leasing.ts).
+ * Built by the notes on pågående arbeten (k3-contract-revenue-notes.ts), by
+ * the disclosure matrix's notes on leasing (disclosures/k3-leasing.ts) and by
+ * the notes specified per type or year (k3-specified-notes.ts).
  */
 
 export type NoteFigureRow =
@@ -26,7 +27,27 @@ export type NoteFigureRow =
       deducted?: boolean
       /** The row sums the rows above it. */
       sum?: boolean
+      /** The sum is of the whole note, not of the rows under the last heading: the text does not indent it. */
+      ofNote?: boolean
+      /** The row is one of a table of the taxonomy that the company fills in itself. */
+      tuple?: NoteFigureTuple
     }
+
+/**
+ * A row the taxonomy holds as a tuple (a table row whose concepts repeat):
+ * what the row is about, and its amount, are members of one tuple. The rows
+ * around it, the sum among them, keep concepts of their own.
+ */
+export interface NoteFigureTuple {
+  /** The tuple, e.g. 'EventualForpliktelserTuple'. */
+  name: string
+  /**
+   * The member that says what the row is about: a text of the row's label,
+   * or a value of a vallista that the label names in words. Null when the
+   * company's data does not say which value of the vallista it is.
+   */
+  type: { concept: string; text: string } | { concept: string; member: string } | null
+}
 
 export interface NoteFigures {
   rows: NoteFigureRow[]
@@ -51,7 +72,7 @@ export function noteFiguresBody(figures: NoteFigures): string {
       lines.push(row.label)
       indent = '  '
     } else {
-      lines.push(`${indent}${row.label}: ${figureText(row)}`)
+      lines.push(`${row.ofNote ? '' : indent}${row.label}: ${figureText(row)}`)
     }
   }
   const comment = figures.comment?.trim()
