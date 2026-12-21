@@ -334,7 +334,14 @@
     "clear": "Clear",
     "minimize": "Minimize",
     "minimize_title": "Minimize: keep the session",
-    "opening": "Opening the conversation"
+    "opening": "Opening the conversation",
+    "assistant_name_fallback": "your assistant",
+    "sandbox_off_title": "Off in the sandbox",
+    "sandbox_off_body": "The AI assistant uses a paid cloud service and is therefore off here. In the full product {name} can categorise transactions, review supplier invoices and answer questions about your bookkeeping.",
+    "sandbox_create_account": "Create an account to use {name}",
+    "plan_title": "Included in the subscription",
+    "plan_body": "The AI assistant uses a paid cloud service. Upgrade to let {name} categorise transactions, review supplier invoices and answer questions about your bookkeeping.",
+    "plan_upgrade": "Upgrade to use {name}"
   },
   "wiki": {
     "title": "Wiki",

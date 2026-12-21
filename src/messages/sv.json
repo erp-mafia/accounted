@@ -334,7 +334,14 @@
     "clear": "Rensa",
     "minimize": "Minimera",
     "minimize_title": "Minimera: behåll sessionen",
-    "opening": "Öppnar konversation"
+    "opening": "Öppnar konversation",
+    "assistant_name_fallback": "din assistent",
+    "sandbox_off_title": "Avstängd i sandlådan",
+    "sandbox_off_body": "AI-assistenten använder en betald molntjänst och är därför inaktiverad här. I den fullständiga produkten kan {name} kategorisera transaktioner, granska leverantörsfakturor och svara på frågor om din bokföring.",
+    "sandbox_create_account": "Skapa konto för att använda {name}",
+    "plan_title": "Ingår i abonnemanget",
+    "plan_body": "AI-assistenten använder en betald molntjänst. Uppgradera för att låta {name} kategorisera transaktioner, granska leverantörsfakturor och svara på frågor om din bokföring.",
+    "plan_upgrade": "Uppgradera för att använda {name}"
   },
   "wiki": {
     "title": "Wiki",

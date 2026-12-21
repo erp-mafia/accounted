@@ -1,5 +1,6 @@
 'use client'
 
+import { useTranslations } from 'next-intl'
 import { SparklesIcon } from '@/components/icons'
 import Link from 'next/link'
 import { Button } from '@/components/ui/button'
@@ -22,7 +23,12 @@ export default function ChatEmptyState() {
   const companyCtx = useCompanyOptional()
   const isSandbox = companyCtx?.isSandbox ?? false
   const hasAi = useCapability(CAPABILITY.ai)
-  const name = identity.displayName?.trim() || 'din assistent'
+  const t = useTranslations('agent_chat')
+  const agentName = identity.displayName?.trim() || null
+  // The agent's own name where it has one; otherwise "din assistent", which
+  // reads in the sentences below as well as on its own.
+  const name = agentName ?? t('assistant_name_fallback')
+  const title = agentName ? t('intent_general_named', { name: agentName }) : t('intent_general')
 
   if (isSandbox) {
     const handleCreateAccount = async () => {
@@ -33,21 +39,18 @@ export default function ChatEmptyState() {
     return (
       <div className="hidden md:flex flex-1 flex-col items-center justify-center px-6 py-12 text-center">
         <AgentAvatar avatarId={identity.avatarId} size="lg" alt={name} className="mb-5" />
-        <h1 className="text-2xl mb-2">Fråga {name}</h1>
+        <h1 className="text-2xl mb-2">{title}</h1>
         <div className="rounded-lg bg-secondary/40 px-5 py-4 max-w-md mb-6 text-left bg-control shadow-raised">
           <div className="flex items-center gap-2 text-sm font-medium">
             <SparklesIcon className="h-4 w-4" />
-            Avstängd i sandlådan
+            {t('sandbox_off_title')}
           </div>
           <p className="text-sm text-muted-foreground mt-2 leading-relaxed">
-            AI-assistenten använder en betald molntjänst och är därför
-            inaktiverad här. I den fullständiga produkten kan {name} kategorisera
-            transaktioner, granska leverantörsfakturor och svara på frågor om
-            din bokföring.
+            {t('sandbox_off_body', { name })}
           </p>
         </div>
         <Button size="lg" onClick={handleCreateAccount}>
-          Skapa konto för att använda {name}
+          {t('sandbox_create_account', { name })}
         </Button>
       </div>
     )
@@ -57,20 +60,18 @@ export default function ChatEmptyState() {
     return (
       <div className="hidden md:flex flex-1 flex-col items-center justify-center px-6 py-12 text-center">
         <AgentAvatar avatarId={identity.avatarId} size="lg" alt={name} className="mb-5" />
-        <h1 className="text-2xl mb-2">Fråga {name}</h1>
+        <h1 className="text-2xl mb-2">{title}</h1>
         <div className="rounded-lg bg-secondary/40 px-5 py-4 max-w-md mb-6 text-left bg-control shadow-raised">
           <div className="flex items-center gap-2 text-sm font-medium">
             <SparklesIcon className="h-4 w-4" />
-            Ingår i abonnemanget
+            {t('plan_title')}
           </div>
           <p className="text-sm text-muted-foreground mt-2 leading-relaxed">
-            AI-assistenten använder en betald molntjänst. Uppgradera för att låta
-            {' '}{name} kategorisera transaktioner, granska leverantörsfakturor
-            och svara på frågor om din bokföring.
+            {t('plan_body', { name })}
           </p>
         </div>
         <Button size="lg" asChild>
-          <Link href="/settings/billing">Uppgradera för att använda {name}</Link>
+          <Link href="/settings/billing">{t('plan_upgrade', { name })}</Link>
         </Button>
       </div>
     )
