@@ -1,6 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { useTranslations } from 'next-intl'
 import {
   ArrowsPointingInIcon,
   ArrowsPointingOutIcon,
@@ -38,7 +39,7 @@ import {
 } from '@/lib/agent-panel/geometry'
 import type { AgentStatusEvent } from './agent-status'
 import ContextChip from './ContextChip'
-import { intentLabel } from './conversation-display'
+import { intentLabelKey } from './intent-label-keys'
 import AgentAvatar from './AgentAvatar'
 import AgentSessionList from './AgentSessionList'
 import SandboxAgentPreview from './SandboxAgentPreview'
@@ -257,7 +258,8 @@ export default function AgentSheet({
   // chat on the intent: a fresh tool-loop chat fires its first turn on mount
   // and would create a stray conversation before the restore replaced it.
   const [loadingConversation, setLoadingConversation] = useState(!!resumeConversationId)
-  const [loadError, setLoadError] = useState<string | null>(null)
+  // Set when a thread does not open; the panel says so in the reader's language.
+  const [loadError, setLoadError] = useState<boolean>(false)
   // The conversation whose open failed, for "Försök igen".
   const [failedConversationId, setFailedConversationId] = useState<string | null>(null)
   // Enlarge the panel IN PLACE (no navigation): the user stays on the current
@@ -324,8 +326,15 @@ export default function AgentSheet({
   const companyCtx = useCompanyOptional()
   const isSandbox = companyCtx?.isSandbox ?? false
   const agentName = identity.displayName?.trim() || null
-  const sheetTitle = intentLabel(intentId, agentName)
-  const displayTitle = loaded ? (loaded.title ?? intentLabel(loaded.intentId, agentName)) : sheetTitle
+  const tChat = useTranslations('agent_chat')
+  // A general question is named after the agent when it has a name ("Fråga
+  // Anna"), as intentLabel does; every other intent by what it helps with.
+  const intentTitle = (id: string) => {
+    const key = intentLabelKey(id)
+    return key === 'intent_general' && agentName ? tChat('intent_general_named', { name: agentName }) : tChat(key)
+  }
+  const sheetTitle = intentTitle(intentId)
+  const displayTitle = loaded ? (loaded.title ?? intentTitle(loaded.intentId)) : sheetTitle
   const activeConversationId = loaded?.id ?? conversationId
   // A resumed thread's stored ref wins: it says what THAT conversation was
   // about, which is the whole reason to show this. Falls back to the ref the
@@ -504,7 +513,7 @@ export default function AgentSheet({
   const loadConversation = useCallback(async (id: string) => {
     setLoaded(null)
     setLoadingConversation(true)
-    setLoadError(null)
+    setLoadError(false)
     // Sequence token: picking A (slow) then B (fast) used to end with A's
     // response overwriting B, leaving the user typing into a conversation they
     // did not choose. Only the newest selection may write state.
@@ -540,7 +549,7 @@ export default function AgentSheet({
       setConversationId(data.conversation.id)
     } catch {
       if (seq === selectSeqRef.current) {
-        setLoadError('Kunde inte öppna konversationen.')
+        setLoadError(true)
         setFailedConversationId(id)
         // A thread that no longer opens must not be retried on every reload.
         clearAgentSheetSession()
@@ -627,7 +636,7 @@ export default function AgentSheet({
         <div
           role="separator"
           aria-orientation="vertical"
-          aria-label="Ändra panelens bredd"
+          aria-label={tChat('resize_panel')}
           aria-valuenow={expanded ? expandedW : dockW}
           aria-valuemin={DOCK_WIDTH_MIN}
           aria-valuemax={clampDockWidth(DOCK_WIDTH_MAX, viewport.w, navW)}
@@ -682,17 +691,17 @@ export default function AgentSheet({
           <button
             onClick={() => setView('chat')}
             className="h-9 w-9 -ml-1 inline-flex items-center justify-center rounded-sm text-muted-foreground hover:bg-secondary/60 hover:text-foreground transition-colors"
-            aria-label="Tillbaka"
-            title="Tillbaka"
+            aria-label={tChat('back')}
+            title={tChat('back')}
           >
             <ChevronLeftIcon className="h-4 w-4" />
           </button>
-          <h2 className="text-lg truncate">Konversationer</h2>
+          <h2 className="text-lg truncate">{tChat('conversations')}</h2>
           <button
             onClick={onClose}
             className="ml-auto h-9 w-9 inline-flex items-center justify-center rounded-sm text-muted-foreground hover:bg-secondary/60 hover:text-foreground transition-colors"
-            aria-label="Stäng"
-            title="Avsluta sessionen"
+            aria-label={tChat('close')}
+            title={tChat('end_session')}
           >
             <XMarkIcon className="h-4 w-4" />
           </button>
@@ -711,8 +720,8 @@ export default function AgentSheet({
             <button
               onClick={() => setView('list')}
               className="h-9 w-9 inline-flex items-center justify-center rounded-sm text-muted-foreground hover:bg-secondary/60 hover:text-foreground transition-colors"
-              aria-label="Tidigare konversationer"
-              title="Tidigare konversationer"
+              aria-label={tChat('earlier_conversations')}
+              title={tChat('earlier_conversations')}
             >
               <ClockIcon className="h-4 w-4" />
             </button>
@@ -736,12 +745,8 @@ export default function AgentSheet({
               <button
                 onClick={toggleFloating}
                 className="hidden md:inline-flex h-9 w-9 items-center justify-center rounded-sm text-muted-foreground hover:bg-secondary/60 hover:text-foreground transition-colors"
-                aria-label={floating ? 'Docka mot högerkanten' : 'Frigör panelen'}
-                title={
-                  floating
-                    ? 'Docka mot högerkanten'
-                    : 'Frigör panelen: flytta och ändra storlek fritt'
-                }
+                aria-label={floating ? tChat('dock_right') : tChat('undock')}
+                title={floating ? tChat('dock_right') : tChat('undock_title')}
               >
                 {floating ? (
                   <ViewColumnsIcon className="h-4 w-4" />
@@ -758,8 +763,8 @@ export default function AgentSheet({
               <button
                 onClick={() => setExpanded((v) => !v)}
                 className="hidden md:inline-flex h-9 w-9 items-center justify-center rounded-sm text-muted-foreground hover:bg-secondary/60 hover:text-foreground transition-colors"
-                aria-label={expanded ? 'Förminska' : 'Förstora'}
-                title={expanded ? 'Förminska' : 'Förstora'}
+                aria-label={expanded ? tChat('shrink') : tChat('enlarge')}
+                title={expanded ? tChat('shrink') : tChat('enlarge')}
               >
                 {expanded ? <ArrowsPointingInIcon className="h-4 w-4" /> : <ArrowsPointingOutIcon className="h-4 w-4" />}
               </button>
@@ -771,26 +776,26 @@ export default function AgentSheet({
               <button
                 onClick={onRestart}
                 className="h-9 inline-flex items-center gap-2 rounded-sm px-2 text-xs font-medium text-muted-foreground hover:bg-secondary/60 hover:text-foreground transition-colors"
-                aria-label="Rensa: börja en ny konversation"
-                title="Rensa: börja en ny konversation"
+                aria-label={tChat('clear_title')}
+                title={tChat('clear_title')}
               >
                 <BackspaceIcon className="h-4 w-4" />
-                Rensa
+                {tChat('clear')}
               </button>
             )}
             <button
               onClick={handleCollapse}
               className="h-9 w-9 inline-flex items-center justify-center rounded-sm text-muted-foreground hover:bg-secondary/60 hover:text-foreground transition-colors"
-              aria-label="Minimera"
-              title="Minimera: behåll sessionen"
+              aria-label={tChat('minimize')}
+              title={tChat('minimize_title')}
             >
               <ChevronDoubleRightIcon className="h-4 w-4" />
             </button>
             <button
               onClick={onClose}
               className="h-9 w-9 inline-flex items-center justify-center rounded-sm text-muted-foreground hover:bg-secondary/60 hover:text-foreground transition-colors"
-              aria-label="Stäng"
-              title="Avsluta sessionen"
+              aria-label={tChat('close')}
+              title={tChat('end_session')}
             >
               <XMarkIcon className="h-4 w-4" />
             </button>
@@ -807,7 +812,7 @@ export default function AgentSheet({
         />
       ) : loadingConversation ? (
         // The thread's shape while it opens: a few message bubbles.
-        <LateReveal aria-label="Öppnar konversation" className="flex flex-1 flex-col gap-4 p-5">
+        <LateReveal aria-label={tChat('opening')} className="flex flex-1 flex-col gap-4 p-5">
           <Skeleton className="h-10 w-2/3 rounded-lg" />
           <Skeleton className="ml-auto h-10 w-1/2 rounded-lg" />
           <Skeleton className="h-16 w-3/4 rounded-lg" />
@@ -815,7 +820,7 @@ export default function AgentSheet({
       ) : loadError ? (
         <div className="flex-1 px-5">
           <LoadError
-            title={loadError}
+            title={tChat('open_failed')}
             onRetry={() => {
               if (failedConversationId) void loadConversation(failedConversationId)
             }}

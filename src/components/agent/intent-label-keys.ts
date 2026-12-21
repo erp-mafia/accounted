@@ -1,12 +1,11 @@
 import type { DateBucket } from './conversation-display'
 
 /**
- * The agent_chat message key that names a conversation by its intent, for
- * the surfaces that read the user's language (an untitled conversation's
- * title on /chat/[id]). The same intents as INTENT_LABELS in
- * conversation-display.ts, whose Swedish intentLabel the sidebar and the
- * sheet still read without a translator; intent-label-keys.test.ts keeps the
- * two saying the same thing until those surfaces pass one.
+ * The agent_chat message key that names a conversation by its intent, on
+ * every surface that names one (the /chat/[id] title, the sidebar, the
+ * panel and its list). The same intents as INTENT_LABELS in
+ * conversation-display.ts; intent-label-keys.test.ts keeps the Swedish
+ * catalogue and that map saying the same thing.
  */
 // Null-prototype for the same reason as INTENT_LABELS: intent_id comes from
 // the database, and 'toString' must not resolve to a function.
