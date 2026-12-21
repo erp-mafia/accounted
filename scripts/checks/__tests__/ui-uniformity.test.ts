@@ -305,6 +305,15 @@ describe('findInSource', () => {
 describe('findInMessages', () => {
   const found = (json: string) => findInMessages('messages/sv.json', json).map((f: { where: string; rule: string }) => `${f.where} ${f.rule}`)
 
+  it('flags American spelling in the English catalogue, not a placeholder or the header name', () => {
+    const en = (value: string) =>
+      findInMessages('messages/en.json', ['{', '  "a": {', `    "b": ${JSON.stringify(value)}`, '  }', '}'].join('\n')).map((f: { rule: string }) => f.rule)
+    expect(en('Swedish company or organization')).toEqual(['en-spelling'])
+    expect(en('Confirm your e-mail address')).toEqual(['en-spelling'])
+    expect(en('Extracted from {analyzed} of {total} pages')).toEqual([])
+    expect(en('Send it as Authorization: Bearer')).toEqual([])
+  })
+
   it('flags three dots and em dashes in message text', () => {
     const json = ['{', '  "common": {', '    "saving": "Sparar...",', '    "note": "Kan inte tas bort — bara inaktiveras.",', '    "range": "Dag 1–28",', '    "ok": "Sparar…"', '  }', '}'].join('\n')
     expect(found(json)).toEqual(['messages/sv.json:3 three-dot-ellipsis', 'messages/sv.json:4 em-dash-in-text'])

@@ -60,6 +60,10 @@
  *                           set once in components/ui/dialog.tsx; some were
  *                           20px and one 13px. The public BankID signing
  *                           dialogs keep the public pages' 20px heading.
+ *   en-spelling             American spelling in en.json (organization,
+ *                           color, authorize, analyze) or "e-mail": the
+ *                           English catalogue is British (cancelled,
+ *                           organisation) and writes "email".
  *   native-checkbox         an <input type="checkbox"> outside components/ui:
  *                           the browser's box beside the Checkbox primitive
  *                           (a 16px ink box) on the next form.
@@ -678,6 +682,11 @@ export function findInMessages(file, text) {
     if (value.includes('...') && !CODE_DOTS_RE.test(value)) findings.push({ file, where, rule: 'three-dot-ellipsis', detail: value })
     if (value.includes('—')) findings.push({ file, where, rule: 'em-dash-in-text', detail: value })
     if (file.endsWith('sv.json') && /\b[Mm]ail(?:et|en|a|ar|ade|at|as)?\b/.test(value)) findings.push({ file, where, rule: 'mail-spelling', detail: value })
+    if (file.endsWith('en.json')) {
+      // ICU placeholders ({analyzed}) and the HTTP header name are code, not prose.
+      const prose = value.replace(/\{[^{}]*\}/g, '').replace(/Authorization(?=: Bearer| as the name)/g, '')
+      if (/\b(?:[Oo]rganiz|[Cc]olors?\b|[Aa]uthoriz|[Aa]nalyz|[Ee]-mail)/.test(prose)) findings.push({ file, where, rule: 'en-spelling', detail: value })
+    }
     if ((file.endsWith('sv.json') ? /[\d}]%/ : /[\d}] %/).test(value)) findings.push({ file, where, rule: 'percent-spacing', detail: value })
   })
   return findings
@@ -711,6 +720,7 @@ export const UI_UNIFORMITY_HINTS = {
   'filled-box': 'no cards inside the panel: let the block sit flat, divided by border-t-hairline or border-b-hairline; a single object uses Card variant="object"',
   'eleven-px-off-tile': 'labels and meta are text-xs (12px); text-[11px] belongs to a count or key tile (a fixed h-4 to h-6 box)',
   'dialog-title-size': 'drop the text size: DialogTitle is 15px/500 by itself (components/ui/dialog.tsx)',
+  'en-spelling': 'write British English in en.json: organisation, colour, authorise, analyse, and "email"',
   'native-checkbox': 'use <Checkbox> from components/ui/checkbox (checked may be \'indeterminate\'; onCheckedChange gives the value)',
   'radio-look': 'give a native radio h-4 w-4 shrink-0 accent-foreground, or sr-only when a card draws the choice',
   'button-icon-size': 'a button icon is h-4 w-4 (16px); only a chevron caret may be smaller',
