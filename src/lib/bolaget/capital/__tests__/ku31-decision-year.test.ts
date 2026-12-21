@@ -7,9 +7,12 @@
  * opened again by a dividend booked after it was closed, never by the payout
  * of one it already knew.
  *
- * The two reads are answered from the rows as their SQL reads them
- * (companies_with_dividend_payouts, companies_with_dividend_decisions), at
- * most 1,000 rows an answer, as PostgREST answers.
+ * The three reads are answered from the rows as their SQL reads them
+ * (companies_with_dividend_payouts, companies_with_dividend_decisions,
+ * companies_with_equity_payouts), at most 1,000 rows an answer, as PostgREST
+ * answers. A dividend paid with no line on 2898 (straight from eget kapital)
+ * gets the reminder of the year it was paid, an owner's withdrawal that is no
+ * dividend does not.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createRowsMockSupabase } from '@/tests/helpers'
@@ -156,6 +159,17 @@ beforeEach(() => {
     )
     return answered(deciding, chain)
   })
+  // companies_with_equity_payouts: a posted verifikat of an event debiting one of the accounts paid from and crediting one outside fritt eget kapital and 2898.
+  mock.setTable('rpc:companies_with_equity_payouts', (chain) => {
+    const { p_from, p_to, p_paid_from, p_decided_from, p_not_events } = chain[0]!.args[0] as { p_from: string; p_to: string; p_paid_from: string[]; p_decided_from: string[]; p_not_events: string[] }
+    const paying = companyIds().filter((id) =>
+      postedBetween(id, p_from, p_to, p_not_events).some((e) => {
+        const lines = linesOf(e.id)
+        return lines.some((l) => p_paid_from.includes(String(l.account_number)) && Number(l.debit_amount) > 0) && lines.some((l) => Number(l.credit_amount) > 0 && l.account_number !== '2898' && !p_decided_from.includes(String(l.account_number)))
+      }),
+    )
+    return answered(paying, chain)
+  })
   vi.mocked(createServiceClient).mockReturnValue(mock.supabase as never)
 })
 
@@ -196,6 +210,63 @@ describe('a dividend decided in a year and not paid out in it', () => {
 
   it('none for a credit on 2898 that is no decision: a transfer that came back', async () => {
     verifikat('back', '2026-06-01', [['1930', 5_000, 0], ['2898', 0, 5_000]])
+    expect(await dailyJob()).toMatchObject({ raised: 0 })
+  })
+})
+
+describe('a dividend paid with no line on 2898', () => {
+  it('paid straight from eget kapital to the bank (D 2091 / K 1930): the year it was paid is reminded of', async () => {
+    verifikat('equity', '2026-06-01', [['2091', 50_000, 0], ['1930', 0, 50_000]])
+    expect(await dailyJob()).toMatchObject({ year: 2026, raised: 1 })
+    expect(openYears()).toEqual([2026])
+  })
+
+  it("set against the owner's loan account (D 2098 / K 2893): the year is reminded of", async () => {
+    verifikat('equity', '2026-06-01', [['2098', 50_000, 0], ['2893', 0, 50_000]])
+    expect(await dailyJob()).toMatchObject({ raised: 1 })
+  })
+
+  it('a reminder somebody closed opens again for one booked after it was closed', async () => {
+    reminder(2026, { is_completed: true, completed_at: '2026-04-01T10:00:00Z' })
+    verifikat('equity', '2026-11-05', [['2091', 30_000, 0], ['1930', 0, 30_000]])
+    expect(await dailyJob()).toMatchObject({ reopened: 1 })
+    expect(openYears()).toEqual([2026])
+  })
+
+  it('a reminder closed after one was booked stays closed', async () => {
+    verifikat('equity', '2026-03-01', [['2091', 30_000, 0], ['1930', 0, 30_000]])
+    reminder(2026, { is_completed: true, completed_at: '2026-04-01T10:00:00Z' })
+    expect(await dailyJob()).toMatchObject({ reopened: 0 })
+    expect(closedYears()).toEqual([2026])
+  })
+
+  it('none for a resultatdisposition (D 2098 / K 2091) or a fondemission (D 2091 / K 2081)', async () => {
+    verifikat('disposition', '2026-05-20', [['2098', 120_000, 0], ['2091', 0, 120_000]])
+    verifikat('bonus-issue', '2026-06-01', [['2091', 25_000, 0], ['2081', 0, 25_000]])
+    expect(await dailyJob()).toMatchObject({ raised: 0 })
+    expect(openYears()).toEqual([])
+  })
+
+  it("none for an owner's withdrawal in an aktiebolag that is no dividend (D 2893 / K 1930)", async () => {
+    verifikat('loan', '2026-06-01', [['2893', 20_000, 0], ['1930', 0, 20_000]])
+    expect(await dailyJob()).toMatchObject({ raised: 0 })
+  })
+
+  it("none for an enskild firma's eget uttag (D 2013 / K 1930)", async () => {
+    tables.companies = [{ id: COMPANY, entity_type: 'enskild_firma', archived_at: null }]
+    verifikat('uttag', '2026-06-01', [['2013', 20_000, 0], ['1930', 0, 20_000]])
+    expect(await dailyJob()).toMatchObject({ raised: 0 })
+  })
+
+  it('none for one reversed by storno', async () => {
+    verifikat('equity', '2026-06-01', [['2091', 50_000, 0], ['1930', 0, 50_000]], { status: 'reversed' })
+    verifikat('storno', '2026-06-02', [['1930', 50_000, 0], ['2091', 0, 50_000]], { source_type: 'storno' })
+    expect(await dailyJob()).toMatchObject({ raised: 0 })
+  })
+
+  it("none when the register names it as the payout of an earlier year's dividend", async () => {
+    verifikat('equity', '2026-01-15', [['2091', 50_000, 0], ['1930', 0, 50_000]])
+    dividend('2025-12-15', 50_000, { origin: 'ledger', status: 'paid', payout_entry_id: 'equity' })
     expect(await dailyJob()).toMatchObject({ raised: 0 })
   })
 })

@@ -18,7 +18,7 @@ vi.mock('../../system-deadlines', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../system-deadlines')>()),
   writeSystemDeadline: vi.fn(),
 }))
-vi.mock('../dividends', () => ({ ku31YearHasDividend: vi.fn(), DECIDED_FROM_ACCOUNTS: ['2098', '2091'] }))
+vi.mock('../dividends', () => ({ ku31YearHasDividend: vi.fn(), DECIDED_FROM_ACCOUNTS: ['2098', '2091'], EQUITY_PAYOUT_ACCOUNTS: ['2098', '2091'] }))
 vi.mock('@/lib/dates/iso', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/dates/iso')>()),
   todayIsoStockholm: () => '2026-12-19',
@@ -119,7 +119,27 @@ describe('raiseLedgerKu31Deadlines', () => {
     expect(mock.findCall('rpc:companies_with_dividend_decisions', 'rpc')).toEqual([
       { p_from: '2026-01-01', p_to: '2026-12-31', p_decided_from: ['2098', '2091'], p_not_events: ['storno', 'opening_balance', 'year_end', 'system'] },
     ])
+    // And the payouts straight from eget kapital, from the same homes.
+    expect(mock.findCall('rpc:companies_with_equity_payouts', 'rpc')).toEqual([
+      { p_from: '2026-01-01', p_to: '2026-12-31', p_paid_from: ['2098', '2091'], p_decided_from: ['2098', '2091'], p_not_events: ['storno', 'opening_balance', 'year_end', 'system'] },
+    ])
     expect(mock.findCalls('deadlines', 'eq')).toContainEqual(['source_key', 'bolaget:ku31:2026'])
+  })
+
+  it('throws when the payouts from eget kapital cannot be read, so the run reports it', async () => {
+    mock.setTable('rpc:companies_with_equity_payouts', { error: { message: 'statement timeout' } })
+    await expect(raiseLedgerKu31Deadlines(mock.supabase as never, '2026-12-02')).rejects.toThrow(/companies_with_equity_payouts failed: statement timeout/)
+  })
+
+  it('raises the reminder for a company named only by a payout from eget kapital when the year check finds a dividend there, never without it', async () => {
+    mock.setTable('rpc:companies_with_dividend_payouts', { data: [] })
+    mock.setTable('rpc:companies_with_equity_payouts', { data: [{ company_id: PAID }] })
+    mock.setTable('deadlines', { data: [] })
+    mock.setTable('dividends', { data: [] })
+    expect(await raiseLedgerKu31Deadlines(mock.supabase as never, '2026-12-02')).toMatchObject({ raised: 1 })
+    expect(vi.mocked(ku31YearHasDividend).mock.calls.map((c) => [c[1], c[2]])).toEqual([[PAID, 2026]])
+    vi.mocked(ku31YearHasDividend).mockResolvedValue(false)
+    expect(await raiseLedgerKu31Deadlines(mock.supabase as never, '2026-12-02')).toMatchObject({ raised: 0 })
   })
 
   it('throws when the decisions cannot be read, so the run reports it', async () => {

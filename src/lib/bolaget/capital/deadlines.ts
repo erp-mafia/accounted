@@ -37,7 +37,7 @@ import type { OperationContext } from '@/lib/operations/types'
 import { readInSlices } from '@/lib/supabase/read-in-slices'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { DATED_DEADLINE_STATUSES, initialDeadlineStatus, writeSystemDeadline, type SystemDeadlineDraft, type SystemDeadlineRow } from '../system-deadlines'
-import { DECIDED_FROM_ACCOUNTS, ku31YearHasDividend } from './dividends'
+import { DECIDED_FROM_ACCOUNTS, EQUITY_PAYOUT_ACCOUNTS, ku31YearHasDividend } from './dividends'
 import { NOT_AN_EVENT_SOURCES } from './steps'
 import { incomeYearToFile, ku31IncomeYear } from './filing-year'
 import { KU31_INCOME_YEAR } from './ku31-xml'
@@ -289,10 +289,10 @@ async function companiesWithOtherYearDividends(service: SupabaseClient, companyI
 }
 
 /**
- * The companies one of the two reads names for the days, every page of its
+ * The companies one of the three reads names for the days, every page of its
  * answer: a company's verifikat can be past the first 1,000 rows.
  */
-async function companiesNamedBy(service: SupabaseClient, fn: 'companies_with_dividend_payouts' | 'companies_with_dividend_decisions', args: Record<string, unknown>): Promise<string[]> {
+async function companiesNamedBy(service: SupabaseClient, fn: 'companies_with_dividend_payouts' | 'companies_with_dividend_decisions' | 'companies_with_equity_payouts', args: Record<string, unknown>): Promise<string[]> {
   try {
     const rows = await fetchAllRows<{ company_id: string }>(({ from, to }) => service.rpc(fn, args).order('company_id').range(from, to))
     return rows.map((r) => r.company_id)
@@ -304,9 +304,17 @@ async function companiesNamedBy(service: SupabaseClient, fn: 'companies_with_div
 /**
  * The KU31 reminder for every company whose ledger pays or decides a dividend
  * in the inkomstår to file (incomeYearToFile): a posted verifikat debiting
- * 2898 that is not a storno (companies_with_dividend_payouts), or one of an
+ * 2898 that is not a storno (companies_with_dividend_payouts), one of an
  * event that moves fritt eget kapital to 2898
- * (companies_with_dividend_decisions), in the register or not yet. A
+ * (companies_with_dividend_decisions), or one of an event that pays from
+ * 2091 or 2098 to an account outside fritt eget kapital and 2898, such as the
+ * bank or the owner's loan account (companies_with_equity_payouts), in the
+ * register or not yet. The last read also names what only moves eget kapital
+ * to something other than fritt eget kapital (a fondemission, say), so a
+ * company it alone names gets the reminder only when the year check
+ * (ku31YearHasDividend) finds a payout there. Whether a payout from eget kapital is a vinstutdelning only the
+ * person knows (KU31_EQUITY_PAYOUT warns of it on the KU31 page), so it is
+ * reminded of: a reminder too many is ticked off, a KU31 left out is not. A
  * dividend is income the year it can be drawn (IL 42 kap. 12 §), normally
  * the day of the stämma, so a December decision paid out in January, or
  * never, belongs to its own year. The daily deadline run calls it, so a
@@ -361,11 +369,13 @@ export async function raiseLedgerKu31Deadlines(
   }
 
   const days = { p_from: `${year}-01-01`, p_to: `${year}-12-31` }
-  const [paying, deciding] = await Promise.all([
+  const [paying, deciding, fromEquity] = await Promise.all([
     companiesNamedBy(service, 'companies_with_dividend_payouts', days),
     companiesNamedBy(service, 'companies_with_dividend_decisions', { ...days, p_decided_from: DECIDED_FROM_ACCOUNTS, p_not_events: NOT_AN_EVENT_SOURCES }),
+    companiesNamedBy(service, 'companies_with_equity_payouts', { ...days, p_paid_from: EQUITY_PAYOUT_ACCOUNTS, p_decided_from: DECIDED_FROM_ACCOUNTS, p_not_events: NOT_AN_EVENT_SOURCES }),
   ])
-  const named = [...new Set([...paying, ...deciding])].filter((id) => isBolagetEnabled(id))
+  const onLiability = new Set([...paying, ...deciding])
+  const named = [...new Set([...paying, ...deciding, ...fromEquity])].filter((id) => isBolagetEnabled(id))
   if (named.length === 0) return { year, raised: 0, reopened: 0, moved, failed }
 
   const [companies, settings, existing, otherYears] = await Promise.all([
@@ -392,7 +402,8 @@ export async function raiseLedgerKu31Deadlines(
         if (await reopenDeadline(service, companyId, reminder.id, draft, today, now, reminder)) reopened += 1
         continue
       }
-      if (otherYears.has(companyId) && !(await ku31YearHasDividend(service, companyId, year))) continue
+      // Named only from eget kapital: the read names a fondemission too, the year check tells.
+      if ((otherYears.has(companyId) || !onLiability.has(companyId)) && !(await ku31YearHasDividend(service, companyId, year))) continue
       await writeSystemDeadline(service, companyId, draft, null, today, now)
       raised += 1
     } catch {
