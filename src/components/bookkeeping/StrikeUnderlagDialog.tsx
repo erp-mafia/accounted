@@ -6,9 +6,11 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFailure,
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  useDialogFailure,
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -61,6 +63,7 @@ export default function StrikeUnderlagDialog({ open, onClose, document, journalE
   const [target, setTarget] = useState<Candidate | null>(null)
   const [reason, setReason] = useState('')
   const [submitting, setSubmitting] = useState(false)
+  const [failure, setFailure] = useDialogFailure(open)
 
   useEffect(() => {
     if (!open) return
@@ -122,6 +125,7 @@ export default function StrikeUnderlagDialog({ open, onClose, document, journalE
   const canSubmit = Boolean(document && target && reason.trim()) && !submitting
 
   async function handleSubmit() {
+    setFailure(null)
     if (!document || !target || !reason.trim()) return
     setSubmitting(true)
     try {
@@ -132,18 +136,14 @@ export default function StrikeUnderlagDialog({ open, onClose, document, journalE
       })
       if (!res.ok) {
         const json = await res.json().catch(() => null)
-        toast({
-          title: t('strike_failed'),
-          description: getErrorMessage(json, { statusCode: res.status, locale: errorLocale }),
-          variant: 'destructive',
-        })
+        setFailure(`${t('strike_failed')}: ${getErrorMessage(json, { statusCode: res.status, locale: errorLocale })}`)
         return
       }
       toast({ title: t('strike_done', { voucher: formatVoucher(target) }) })
       onStruck()
       onClose()
     } catch {
-      toast({ title: t('strike_failed'), variant: 'destructive' })
+      setFailure(t('strike_failed'))
     } finally {
       setSubmitting(false)
     }
@@ -221,6 +221,7 @@ export default function StrikeUnderlagDialog({ open, onClose, document, journalE
         </div>
 
         <DialogFooter>
+          {failure && <DialogFailure>{failure}</DialogFailure>}
           <Button variant="outline" onClick={onClose} disabled={submitting}>
             {t('picker_close')}
           </Button>

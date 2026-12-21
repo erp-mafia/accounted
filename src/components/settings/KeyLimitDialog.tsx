@@ -13,6 +13,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  useDialogFailure,
 } from '@/components/ui/dialog'
 import { useToast } from '@/components/ui/use-toast'
 import type { ApiKeyRow } from '@/components/settings/useApiKeys'
@@ -78,8 +79,7 @@ export function KeyLimitDialog({
   const fieldId = useId()
   const [text, setText] = useState(() => limitInputText(keyLimitOf(keyRow)))
   const [isSaving, setIsSaving] = useState(false)
-  // Why the last action failed, said in the footer where it was asked for (never a toast).
-  const [failure, setFailure] = useState<string | null>(null)
+  const [failure, setFailure] = useDialogFailure()
   // Cancel stays open while saving. A save that finishes after this dialog
   // was closed must not close the one opened after it.
   const mounted = useRef(true)

@@ -11,9 +11,11 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFailure,
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  useDialogFailure,
 } from '@/components/ui/dialog'
 import { DestructiveConfirmDialog, useDestructiveConfirm } from '@/components/ui/destructive-confirm-dialog'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
@@ -45,6 +47,7 @@ export function OAuthClientsPanel({ className }: { className?: string } = {}) {
   const [loadFailed, setLoadFailed] = useState(false)
   const [isCreating, setIsCreating] = useState(false)
   const [showCreateDialog, setShowCreateDialog] = useState(false)
+  const [createFailure, setCreateFailure] = useDialogFailure(showCreateDialog)
   const [clientName, setClientName] = useState('')
   const [redirectUri, setRedirectUri] = useState('')
 
@@ -70,6 +73,7 @@ export function OAuthClientsPanel({ className }: { className?: string } = {}) {
   }, [fetchClients])
 
   async function handleCreate() {
+    setCreateFailure(null)
     setIsCreating(true)
     try {
       const res = await fetch('/api/settings/oauth-clients', {
@@ -83,7 +87,7 @@ export function OAuthClientsPanel({ className }: { className?: string } = {}) {
       const json = await res.json()
 
       if (!res.ok) {
-        toast({ title: getErrorMessage(json, { locale: locale as ErrorLocale, fallback: t('toast_register_failed') }), variant: 'destructive' })
+        setCreateFailure(getErrorMessage(json, { locale: locale as ErrorLocale, fallback: t('toast_register_failed') }))
         return
       }
 
@@ -92,7 +96,7 @@ export function OAuthClientsPanel({ className }: { className?: string } = {}) {
       setRedirectUri('')
       fetchClients()
     } catch {
-      toast({ title: t('toast_register_failed'), variant: 'destructive' })
+      setCreateFailure(t('toast_register_failed'))
     } finally {
       setIsCreating(false)
     }
@@ -221,6 +225,7 @@ export function OAuthClientsPanel({ className }: { className?: string } = {}) {
             </div>
           </div>
           <DialogFooter>
+            {createFailure && <DialogFailure>{createFailure}</DialogFailure>}
             <Button variant="ghost" onClick={() => setShowCreateDialog(false)}>
               {t('cancel')}
             </Button>

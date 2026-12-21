@@ -3,7 +3,7 @@
 import { useMemo, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogFailure, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogFailure, DialogFooter, DialogHeader, DialogTitle, useDialogFailure } from '@/components/ui/dialog'
 import { Label } from '@/components/ui/label'
 import { useToast } from '@/components/ui/use-toast'
 import CustomerCombobox from '@/components/customers/CustomerCombobox'
@@ -39,8 +39,7 @@ export function ChangeSupplierDialog({
   const { suppliers, isLoading } = useSuppliers()
   const [supplierId, setSupplierId] = useState('')
   const [saving, setSaving] = useState(false)
-  // Why the change failed, said in the footer where it was asked for.
-  const [failure, setFailure] = useState<string | null>(null)
+  const [failure, setFailure] = useDialogFailure()
   // The invoice's own supplier is no choice (the list holds no archived one).
   const choices = useMemo(() => suppliers.filter((s) => s.id !== currentSupplierId), [suppliers, currentSupplierId])
 

@@ -8,11 +8,12 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFailure,
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  useDialogFailure,
 } from '@/components/ui/dialog'
-import { useToast } from '@/components/ui/use-toast'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import {
   isPurchaseCategoryCode,
@@ -82,12 +83,12 @@ export function PurchaseCategoryChip({
   const t = useTranslations('purchase_category_picker')
   const tc = useTranslations('purchaseCategories')
   const locale = useLocale() as ErrorLocale
-  const { toast } = useToast()
   const [current, setCurrent] = useState<InboxPurchaseCategory | null>(value ?? null)
   const [open, setOpen] = useState(false)
   const [draft, setDraft] = useState<PurchaseCategoryCode | ''>('')
   const [everyTime, setEveryTime] = useState(false)
   const [saving, setSaving] = useState<'save' | 'clear' | null>(null)
+  const [failure, setFailure] = useDialogFailure(open)
   const everyTimeId = useId()
   const hintId = useId()
   const searchRef = useRef<HTMLInputElement>(null)
@@ -104,6 +105,7 @@ export function PurchaseCategoryChip({
   }
 
   async function save(code: PurchaseCategoryCode | null, mode: 'save' | 'clear') {
+    setFailure(null)
     setSaving(mode)
     try {
       const res = await fetch(`/api/extensions/ext/invoice-inbox/items/${itemId}/purchase-category`, {
@@ -114,7 +116,7 @@ export function PurchaseCategoryChip({
       })
       const json = (await res.json().catch(() => null)) as { data?: { purchase_category?: InboxPurchaseCategory | null } } | null
       if (!res.ok) {
-        toast({ title: getErrorMessage(json, { statusCode: res.status, locale, fallback: t('save_failed') }), variant: 'destructive' })
+        setFailure(getErrorMessage(json, { statusCode: res.status, locale, fallback: t('save_failed') }))
         return
       }
       const next = json?.data?.purchase_category ?? null
@@ -122,7 +124,7 @@ export function PurchaseCategoryChip({
       setOpen(false)
       onChange?.(next)
     } catch {
-      toast({ title: t('save_failed'), variant: 'destructive' })
+      setFailure(t('save_failed'))
     } finally {
       setSaving(null)
     }
@@ -228,6 +230,7 @@ export function PurchaseCategoryChip({
             )}
           </div>
           <DialogFooter>
+            {failure && <DialogFailure>{failure}</DialogFailure>}
             {clearable && (
               <Button
                 type="button"

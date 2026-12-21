@@ -12,6 +12,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  useDialogFailure,
 } from '@/components/ui/dialog'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
@@ -89,8 +90,7 @@ export function ForaReportDialog({ open, onOpenChange, year, month }: ForaReport
   const { toast } = useToast()
   const [state, setState] = useState<LoadState>({ kind: 'loading' })
   const [downloading, setDownloading] = useState(false)
-  // Why the last action failed, said in the footer where it was asked for (never a toast).
-  const [failure, setFailure] = useState<string | null>(null)
+  const [failure, setFailure] = useDialogFailure(open)
   const period = `${year}-${String(month).padStart(2, '0')}`
 
   useEffect(() => {

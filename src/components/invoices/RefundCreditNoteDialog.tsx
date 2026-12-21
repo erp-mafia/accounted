@@ -10,6 +10,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  useDialogFailure,
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -70,8 +71,7 @@ export default function RefundCreditNoteDialog({
   const [cashAccountId, setCashAccountId] = useState<string>('')
   const [booked, setBooked] = useState<BookedCandidate[] | null>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
-  // Why the last action failed, said in the footer where it was asked for (never a toast).
-  const [failure, setFailure] = useState<string | null>(null)
+  const [failure, setFailure] = useDialogFailure(open)
 
   // The account the customer paid to first (the credit note keeps the
   // original's payee), then the primary account.

@@ -9,9 +9,11 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFailure,
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  useDialogFailure,
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -53,6 +55,7 @@ export function FiscalYearReopenDialog({
   const [loadError, setLoadError] = useState<string | null>(null)
   const [isLoading, setIsLoading] = useState(false)
   const [isReopening, setIsReopening] = useState(false)
+  const [failure, setFailure] = useDialogFailure(open)
   const [confirmName, setConfirmName] = useState('')
   const [confirmedStatement, setConfirmedStatement] = useState(false)
 
@@ -139,6 +142,7 @@ export function FiscalYearReopenDialog({
     !isReopening
 
   async function handleReopen() {
+    setFailure(null)
     if (!canReopen) return
     setIsReopening(true)
     try {
@@ -152,11 +156,7 @@ export function FiscalYearReopenDialog({
       })
       const body = await response.json().catch(() => ({}))
       if (!response.ok) {
-        toast({
-          title: t('fy_reopen_closed_failed_title'),
-          description: getUserErrorMessage(body, { locale: errorLocale, fallback: t('fy_reopen_closed_failed_default') }),
-          variant: 'destructive',
-        })
+        setFailure(`${t('fy_reopen_closed_failed_title')}: ${getUserErrorMessage(body, { locale: errorLocale, fallback: t('fy_reopen_closed_failed_default') })}`)
         setIsReopening(false)
         // A run that stopped midway is resumable: the year is open now, so
         // the parent's list must show it as it is.
@@ -173,11 +173,7 @@ export function FiscalYearReopenDialog({
       resetForm()
       onReopened()
     } catch (error) {
-      toast({
-        title: t('fy_reopen_closed_failed_title'),
-        description: getUserErrorMessage(error, { locale: errorLocale, fallback: t('fy_reopen_closed_failed_default') }),
-        variant: 'destructive',
-      })
+      setFailure(`${t('fy_reopen_closed_failed_title')}: ${getUserErrorMessage(error, { locale: errorLocale, fallback: t('fy_reopen_closed_failed_default') })}`)
       setIsReopening(false)
     }
   }
@@ -288,6 +284,7 @@ export function FiscalYearReopenDialog({
         ) : null}
 
         <DialogFooter>
+          {failure && <DialogFailure>{failure}</DialogFailure>}
           <Button variant="ghost" onClick={() => handleOpenChange(false)} disabled={isReopening}>
             {t('fy_confirm_cancel')}
           </Button>

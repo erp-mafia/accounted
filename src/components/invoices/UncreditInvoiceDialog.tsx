@@ -13,6 +13,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  useDialogFailure,
 } from '@/components/ui/dialog'
 import { useToast } from '@/components/ui/use-toast'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
@@ -74,8 +75,7 @@ export default function UncreditInvoiceDialog({
   const [view, setView] = useState<View>({ kind: 'loading' })
   const [attested, setAttested] = useState(false)
   const [submitting, setSubmitting] = useState(false)
-  // Why the last action failed, said in the footer where it was asked for (never a toast).
-  const [failure, setFailure] = useState<string | null>(null)
+  const [failure, setFailure] = useDialogFailure(open)
 
   useEffect(() => {
     if (!open) return

@@ -10,9 +10,11 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFailure,
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  useDialogFailure,
 } from '@/components/ui/dialog'
 import { DetailSection } from '@/components/ui/detail-section'
 import { HelpPopover } from '@/components/ui/help-popover'
@@ -63,6 +65,7 @@ export function EmployeeBenefitsPanel({ employeeId, canWrite }: { employeeId: st
   const [loadFailed, setLoadFailed] = useState(false)
   const [adding, setAdding] = useState(false)
   const [submitting, setSubmitting] = useState(false)
+  const [addFailure, setAddFailure] = useDialogFailure(adding)
 
   const [type, setType] = useState<BenefitType>('bike')
   const [description, setDescription] = useState('')
@@ -99,6 +102,7 @@ export function EmployeeBenefitsPanel({ employeeId, canWrite }: { employeeId: st
 
   async function handleAdd() {
     setSubmitting(true)
+    setAddFailure(null)
     const body: Record<string, unknown> = {
       benefit_type: type,
       description: description || BENEFIT_LABELS[type],
@@ -123,11 +127,7 @@ export function EmployeeBenefitsPanel({ employeeId, canWrite }: { employeeId: st
       await load()
     } else {
       const result = await res.json()
-      toast({
-        title: t('benefits_save_failed'),
-        description: getErrorMessage(result, { statusCode: res.status }),
-        variant: 'destructive',
-      })
+      setAddFailure(`${t('benefits_save_failed')}: ${getErrorMessage(result, { statusCode: res.status })}`)
     }
     setSubmitting(false)
   }
@@ -304,6 +304,7 @@ export function EmployeeBenefitsPanel({ employeeId, canWrite }: { employeeId: st
           </div>
 
           <DialogFooter>
+            {addFailure && <DialogFailure>{addFailure}</DialogFailure>}
             <Button type="button" variant="ghost" onClick={reset} disabled={submitting}>{t('form_cancel')}</Button>
             <Button type="button" onClick={handleAdd} loading={submitting}>
               {t('form_save')}

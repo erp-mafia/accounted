@@ -12,6 +12,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  useDialogFailure,
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -47,8 +48,7 @@ export default function QuotePartDialog({ quote, conversions, open, onOpenChange
   const [mode, setMode] = useState<Mode>('percent')
   const [value, setValue] = useState('')
   const [creating, setCreating] = useState(false)
-  // Why the last action failed, said in the footer where it was asked for (never a toast).
-  const [failure, setFailure] = useState<string | null>(null)
+  const [failure, setFailure] = useDialogFailure(open)
 
   const parsed = mode === 'percent' ? parseDecimalInput(value) : parseAmountInput(value)
   const part: QuoteInvoicePart | null =

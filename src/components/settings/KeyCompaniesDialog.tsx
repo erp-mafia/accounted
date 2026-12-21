@@ -12,6 +12,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  useDialogFailure,
 } from '@/components/ui/dialog'
 import { useToast } from '@/components/ui/use-toast'
 import {
@@ -63,8 +64,7 @@ export function KeyCompaniesDialog({
   })
   const [readOnly, setReadOnly] = useState<Set<string>>(() => new Set(keyRow.read_only_company_ids ?? []))
   const [isSaving, setIsSaving] = useState(false)
-  // Why the last action failed, said in the footer where it was asked for (never a toast).
-  const [failure, setFailure] = useState<string | null>(null)
+  const [failure, setFailure] = useDialogFailure()
 
   async function handleSave() {
     setFailure(null)

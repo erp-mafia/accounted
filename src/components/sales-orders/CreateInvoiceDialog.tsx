@@ -14,6 +14,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  useDialogFailure,
 } from '@/components/ui/dialog'
 import { TH_CLASS, TD_CLASS } from '@/components/ui/dry-table'
 import { ToastAction } from '@/components/ui/toast'
@@ -71,8 +72,7 @@ export default function CreateInvoiceDialog({
   const [invoiceDate, setInvoiceDate] = useState('')
   const [dueDate, setDueDate] = useState('')
   const [isSubmitting, setIsSubmitting] = useState(false)
-  // Why the last action failed, said in the footer where it was asked for (never a toast).
-  const [failure, setFailure] = useState<string | null>(null)
+  const [failure, setFailure] = useDialogFailure(open)
 
   const lines = productLines(order)
 

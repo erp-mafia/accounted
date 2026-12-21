@@ -12,6 +12,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  useDialogFailure,
 } from '@/components/ui/dialog'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 import { LoadError } from '@/components/ui/empty-state'
@@ -47,8 +48,7 @@ export default function RotRutLinkVoucherDialog({
   const [candidates, setCandidates] = useState<RotRutPayoutVoucherCandidate[] | null>(null)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [linking, setLinking] = useState(false)
-  // Why the last action failed, said in the footer where it was asked for (never a toast).
-  const [failure, setFailure] = useState<string | null>(null)
+  const [failure, setFailure] = useDialogFailure()
   // Why the candidates could not be read: said in place of the list, with
   // "Försök igen" (bumps reloadKey).
   const [loadError, setLoadError] = useState<string | null>(null)

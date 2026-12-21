@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogFailure, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogFailure, DialogFooter, DialogHeader, DialogTitle, useDialogFailure } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
@@ -53,8 +53,7 @@ export function SetoffDialog({ partyId, counterpartyName, receivables, payables,
   const [note, setNote] = useState('')
   const [preview, setPreview] = useState<{ key: string; result: SetoffPreview | null; message: string | null } | null>(null)
   const [sending, setSending] = useState(false)
-  // Why the last action failed, said in the footer where it was asked for (never a toast).
-  const [failure, setFailure] = useState<string | null>(null)
+  const [failure, setFailure] = useDialogFailure(open)
 
   const invoice = eligibleReceivables.find((r) => r.invoice_id === invoiceId) ?? null
   const payable = eligiblePayables.find((p) => p.supplier_invoice_id === supplierInvoiceId) ?? null

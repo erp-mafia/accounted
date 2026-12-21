@@ -13,6 +13,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  useDialogFailure,
 } from '@/components/ui/dialog'
 import { TH_CLASS, TD_CLASS } from '@/components/ui/dry-table'
 import { useToast } from '@/components/ui/use-toast'
@@ -54,8 +55,7 @@ export default function RegisterDeliveryDialog({
   const [deliveryDate, setDeliveryDate] = useState<string>(todayIsoStockholm())
   const [quantities, setQuantities] = useState<Record<string, string>>({})
   const [isSubmitting, setIsSubmitting] = useState(false)
-  // Why the last action failed, said in the footer where it was asked for (never a toast).
-  const [failure, setFailure] = useState<string | null>(null)
+  const [failure, setFailure] = useDialogFailure(open)
 
   // Re-seed from the order every time the dialog opens: the order may have
   // changed since the last registration.

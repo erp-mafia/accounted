@@ -10,9 +10,11 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFailure,
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  useDialogFailure,
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -54,6 +56,7 @@ export function FiscalYearResetDialog({
   const [loadError, setLoadError] = useState<string | null>(null)
   const [isLoading, setIsLoading] = useState(false)
   const [isResetting, setIsResetting] = useState(false)
+  const [failure, setFailure] = useDialogFailure(open)
   const [confirmName, setConfirmName] = useState('')
 
   useEffect(() => {
@@ -145,6 +148,7 @@ export function FiscalYearResetDialog({
     !isResetting
 
   async function handleReset() {
+    setFailure(null)
     if (!canReset) return
     setIsResetting(true)
     try {
@@ -158,11 +162,7 @@ export function FiscalYearResetDialog({
       )
       const body = await response.json().catch(() => ({}))
       if (!response.ok) {
-        toast({
-          title: t('fy_reset_failed_title'),
-          description: getUserErrorMessage(body, { locale: errorLocale, fallback: t('fy_reset_failed_default') }),
-          variant: 'destructive',
-        })
+        setFailure(`${t('fy_reset_failed_title')}: ${getUserErrorMessage(body, { locale: errorLocale, fallback: t('fy_reset_failed_default') })}`)
         setIsResetting(false)
         return
       }
@@ -177,11 +177,7 @@ export function FiscalYearResetDialog({
       resetForm()
       onReset()
     } catch (error) {
-      toast({
-        title: t('fy_reset_failed_title'),
-        description: getUserErrorMessage(error, { locale: errorLocale, fallback: t('fy_reset_failed_default') }),
-        variant: 'destructive',
-      })
+      setFailure(`${t('fy_reset_failed_title')}: ${getUserErrorMessage(error, { locale: errorLocale, fallback: t('fy_reset_failed_default') })}`)
       setIsResetting(false)
     }
   }
@@ -274,6 +270,7 @@ export function FiscalYearResetDialog({
         ) : null}
 
         <DialogFooter>
+          {failure && <DialogFailure>{failure}</DialogFailure>}
           {retainedHistory && role === 'owner' && (
             <Button asChild variant="outline">
               <Link href="/settings/company#archive-start-fresh" onClick={() => handleOpenChange(false)}>

@@ -2,7 +2,7 @@
 
 import { useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
-import { Dialog, DialogContent, DialogDescription, DialogFailure, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogFailure, DialogFooter, DialogHeader, DialogTitle, useDialogFailure } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -39,8 +39,7 @@ export function ForecastRowDialog({ today, onOpenChange, onAdded }: ForecastRowD
   const [confidence, setConfidence] = useState<(typeof FORECAST_ROW_CONFIDENCES)[number]>('likely')
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
-  // Why the last action failed, said in the footer where it was asked for (never a toast).
-  const [failure, setFailure] = useState<string | null>(null)
+  const [failure, setFailure] = useDialogFailure()
 
   const amount = parseAmountInput(amountText)
   const amountValid = amount !== null && amount > 0

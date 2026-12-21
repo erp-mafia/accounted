@@ -8,6 +8,7 @@ import {
   DialogHeader,
   DialogTitle,
   DialogDescription,
+  useDialogFailure,
 } from '@/components/ui/dialog'
 import { Badge } from '@/components/ui/badge'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
@@ -74,9 +75,9 @@ export default function TransactionMatchPicker({
   const tInbox = useTranslations('inbox_workspace')
   const [search, setSearch] = useState('')
   const [matchingId, setMatchingId] = useState<string | null>(null)
-  // A pick that failed says so above the list it was made in (Stil v3:
-  // a failed action says so where the action is, never a toast).
-  const [pickError, setPickError] = useState<string | null>(null)
+  // A pick that failed says so above the list it was made in (a failed
+  // action says so where the action is, never a toast).
+  const [pickError, setPickError] = useDialogFailure(open)
 
   // Rows, FX rate and ranking: the one hook both inbox surfaces use.
   const {

@@ -374,6 +374,23 @@ const DialogFailure = ({
 DialogFailure.displayName = "DialogFailure"
 
 /**
+ * The state DialogFailure shows: why the primary failed, or null. The
+ * dialog sets it where the action fails and clears it when the primary is
+ * pressed again. A dialog that stays mounted between openings passes its
+ * `open`, so a reason from the last opening is gone when it opens again; a
+ * dialog mounted per opening passes nothing.
+ */
+function useDialogFailure(open?: boolean) {
+  const [failure, setFailure] = React.useState<string | null>(null)
+  const [openedFor, setOpenedFor] = React.useState(open)
+  if (open !== openedFor) {
+    setOpenedFor(open)
+    setFailure(null)
+  }
+  return [failure, setFailure] as const
+}
+
+/**
  * The look of a dialog's title and of the context line under it, for a
  * surface that carries the same header without being a Radix dialog (the
  * docked support panel, components/ui/support-link.tsx).
@@ -425,6 +442,7 @@ export {
   DialogFooter,
   DialogConsequence,
   DialogFailure,
+  useDialogFailure,
   DialogTitle,
   DialogDescription,
   DIALOG_TITLE_CLASS,

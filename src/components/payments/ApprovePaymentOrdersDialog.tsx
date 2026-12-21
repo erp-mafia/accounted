@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
-import { Dialog, DialogContent, DialogDescription, DialogFailure, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogFailure, DialogFooter, DialogHeader, DialogTitle, useDialogFailure } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
@@ -37,8 +37,7 @@ export function ApprovePaymentOrdersDialog({ orders, onOpenChange, onApproved, o
   const locale = useLocale() as ErrorLocale
   const [confirmed, setConfirmed] = useState<Set<string>>(new Set())
   const [busy, setBusy] = useState(false)
-  // Why the last action failed, said in the footer where it was asked for (never a toast).
-  const [failure, setFailure] = useState<string | null>(null)
+  const [failure, setFailure] = useDialogFailure()
   const [then, setThen] = useState<'close' | 'request'>('close')
   const [documentKey, setDocumentKey] = useState<string | null>(null)
   const payments = useMemo(() => orders.map(paymentFromOrder), [orders])

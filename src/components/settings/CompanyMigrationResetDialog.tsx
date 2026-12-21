@@ -10,9 +10,11 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFailure,
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  useDialogFailure,
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -84,6 +86,7 @@ export function CompanyMigrationResetDialog({
   const [loadError, setLoadError] = useState<string | null>(null)
   const [isLoading, setIsLoading] = useState(false)
   const [isResetting, setIsResetting] = useState(false)
+  const [failure, setFailure] = useDialogFailure(open)
   const [reason, setReason] = useState('')
   const [confirmName, setConfirmName] = useState('')
   const [confirmedNoFilings, setConfirmedNoFilings] = useState(false)
@@ -172,6 +175,7 @@ export function CompanyMigrationResetDialog({
     && !isResetting
 
   async function handleReset() {
+    setFailure(null)
     if (!canReset) return
     setIsResetting(true)
     try {
@@ -187,11 +191,7 @@ export function CompanyMigrationResetDialog({
       })
       const body = await response.json().catch(() => ({}))
       if (!response.ok) {
-        toast({
-          title: t('reset_failed_title'),
-          description: getUserErrorMessage(body, { locale: errorLocale, fallback: t('reset_failed_default') }),
-          variant: 'destructive',
-        })
+        setFailure(`${t('reset_failed_title')}: ${getUserErrorMessage(body, { locale: errorLocale, fallback: t('reset_failed_default') })}`)
         setIsResetting(false)
         return
       }
@@ -206,11 +206,7 @@ export function CompanyMigrationResetDialog({
       router.push('/import')
       router.refresh()
     } catch (error) {
-      toast({
-        title: t('reset_failed_title'),
-        description: getUserErrorMessage(error, { locale: errorLocale, fallback: t('reset_failed_default') }),
-        variant: 'destructive',
-      })
+      setFailure(`${t('reset_failed_title')}: ${getUserErrorMessage(error, { locale: errorLocale, fallback: t('reset_failed_default') })}`)
       setIsResetting(false)
     }
   }
@@ -332,6 +328,7 @@ export function CompanyMigrationResetDialog({
         ) : null}
 
         <DialogFooter>
+          {failure && <DialogFailure>{failure}</DialogFailure>}
           <Button variant="ghost" onClick={() => handleOpenChange(false)} disabled={isResetting}>
             {t('danger_cancel')}
           </Button>

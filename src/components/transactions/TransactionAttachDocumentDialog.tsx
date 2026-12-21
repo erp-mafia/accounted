@@ -10,6 +10,7 @@ import {
   DialogDescription,
   DialogFailure,
   DialogFooter,
+  useDialogFailure,
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { useToast } from '@/components/ui/use-toast'
@@ -62,8 +63,7 @@ export default function TransactionAttachDocumentDialog({
   const [pickedDoc, setPickedDoc] = useState<AvailableInboxDoc | null>(null)
   const [inboxPickerOpen, setInboxPickerOpen] = useState(false)
   const [isAttaching, setIsAttaching] = useState(false)
-  // Why the last action failed, said in the footer where it was asked for (never a toast).
-  const [failure, setFailure] = useState<string | null>(null)
+  const [failure, setFailure] = useDialogFailure()
 
   if (!transaction) return null
 
