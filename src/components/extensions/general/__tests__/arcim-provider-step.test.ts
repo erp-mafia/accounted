@@ -80,7 +80,7 @@ describe('ProviderStep, a company without a completed ledger import (crm#1118)',
     expect(html).toContain(sv.extensions.ext_arcim_continue_import)
     expect(html).not.toContain(sv.extensions.ext_arcim_resync)
     // The provider list points at the same button.
-    expect(html).toContain(`Använd &quot;${sv.extensions.ext_arcim_continue_import}&quot; ovan`)
+    expect(html).toContain(`Använd ”${sv.extensions.ext_arcim_continue_import}” ovan`)
   })
 
   it('is headed as the move to finish, not as connecting another system', () => {

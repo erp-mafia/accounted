@@ -1624,7 +1624,7 @@
       "add_payslip_line": "Lägg till lönebeskedsrad: {0}",
       "add_payslip_line_amount": "{0} ({1} kr)",
       "add_payslip_line_variable_vacation_pay": "Lägg till lönebeskedsrad: {0}, semesterlön rörliga lönedelar enligt centralt kollektivavtal",
-      "add_payslip_text_row": "Lägg till lönebeskedsrad: Textrad ”{0}”",
+      "add_payslip_text_row": "Lägg till lönebeskedsrad: Textrad \"{0}\"",
       "add_salary_run_employee": "Lägg till anställd i lönekörningen",
       "agreement_unnamed": "avtal",
       "all_absence_types": "alla typer",

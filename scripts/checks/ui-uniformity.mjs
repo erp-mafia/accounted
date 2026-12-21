@@ -739,6 +739,9 @@ const MESSAGE_LINE_RE = /^\s*"[^"]+":\s*"(.*)",?\s*$/
 const CODE_DOTS_RE = /\w_\.\.\./
 // A Swedish string that is a prompt for an AI: its quoted values are code.
 const SV_QUOTE_CODE_RE = /get_task|company_id|unattended|create-skill|company-facts-import/
+// A staged title the code stores word for word (lib/operations/salary-run-structure.ts):
+// sv.json must say exactly what is stored, straight quotes included.
+const SV_QUOTE_STORED_KEYS = new Set(['add_payslip_text_row'])
 
 /** Findings in one message catalogue's text. `file` is the path relative to the source root. */
 export function findInMessages(file, text) {
@@ -758,7 +761,7 @@ export function findInMessages(file, text) {
     }
     if ((file.endsWith('sv.json') ? /[\d}]%/ : /[\d}] %/).test(value)) findings.push({ file, where, rule: 'percent-spacing', detail: value })
     if (file.endsWith('sv.json') && /\b[Ii](?:dag|går|morgon|stället)\b/.test(value)) findings.push({ file, where, rule: 'sv-split-adverb', detail: value })
-    if (file.endsWith('sv.json') && value.includes('\\"') && !SV_QUOTE_CODE_RE.test(value)) findings.push({ file, where, rule: 'sv-straight-quote', detail: value })
+    if (file.endsWith('sv.json') && value.includes('\\"') && !SV_QUOTE_CODE_RE.test(value) && !SV_QUOTE_STORED_KEYS.has(/^\s*"([^"]+)"/.exec(line)?.[1] ?? '')) findings.push({ file, where, rule: 'sv-straight-quote', detail: value })
   })
   return findings
 }
