@@ -284,6 +284,7 @@ function AlikeConnectionLines({
   onOpen: (id: string) => void
 }) {
   const t = useTranslations('byra_access')
+  const { formatDateLong } = useFormat()
   const first = connections[0]!
   return (
     <>

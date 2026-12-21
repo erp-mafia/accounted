@@ -165,6 +165,7 @@ export function SpendSettingsContent() {
           res = await fetch(`/api/spend/connections/${connection.id}/disconnect`, { method: 'POST' })
           json = await res.json()
         } catch {
+          // Not swallowed: the confirm stays open and says it in its footer.
           return t('disconnect_failed')
         }
         if (!res.ok || json.error) {

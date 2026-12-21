@@ -681,7 +681,7 @@
     "files": {}
   },
   "swedishUiLiteral": {
-    "count": 1650,
+    "count": 1649,
     "files": {
       "app/(auth)/account/set-password/page.tsx": 0,
       "app/(auth)/auth/email-change/page.tsx": 8,
@@ -817,7 +817,7 @@
       "components/settings/AgentSkillsPanel.tsx": 0,
       "components/settings/BankNameCombobox.tsx": 1,
       "components/settings/CompanyProfileSection.tsx": 0,
-      "components/settings/CompanyProfileView.tsx": 10,
+      "components/settings/CompanyProfileView.tsx": 9,
       "components/settings/SkatteverketConnectPanel.tsx": 3,
       "components/settings/VoucherSeriesPerSourceTypeForm.tsx": 11,
       "components/suppliers/SupplierInvoiceReviewContent.tsx": 1,

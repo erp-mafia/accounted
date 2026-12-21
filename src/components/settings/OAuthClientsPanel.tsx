@@ -118,6 +118,7 @@ export function OAuthClientsPanel({ className }: { className?: string } = {}) {
             return getErrorMessage(body, { locale: locale as ErrorLocale, fallback: t('toast_revoke_failed') })
           }
         } catch {
+          // Not swallowed: the confirm stays open and says it in its footer.
           return t('toast_revoke_failed')
         }
         setClients((prev) => prev.filter((c) => c.id !== id))
