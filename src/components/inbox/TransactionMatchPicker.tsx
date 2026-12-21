@@ -13,7 +13,6 @@ import { Badge } from '@/components/ui/badge'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 import { LoadError } from '@/components/ui/empty-state'
 import { Button } from '@/components/ui/button'
-import { useToast } from '@/components/ui/use-toast'
 import { cn, formatCurrency, formatDate } from '@/lib/utils'
 import { MagnifyingGlassIcon, SpinnerIcon } from '@/components/icons'
 import { Input } from '@/components/ui/input'
@@ -71,11 +70,13 @@ export default function TransactionMatchPicker({
   extractedData,
   onMatched,
 }: Props) {
-  const { toast } = useToast()
   const tCommon = useTranslations('common')
   const tInbox = useTranslations('inbox_workspace')
   const [search, setSearch] = useState('')
   const [matchingId, setMatchingId] = useState<string | null>(null)
+  // A pick that failed says so above the list it was made in (Stil v3:
+  // a failed action says so where the action is, never a toast).
+  const [pickError, setPickError] = useState<string | null>(null)
 
   // Rows, FX rate and ranking: the one hook both inbox surfaces use.
   const {
@@ -129,6 +130,7 @@ export default function TransactionMatchPicker({
 
   async function handlePick(transactionId: string) {
     setMatchingId(transactionId)
+    setPickError(null)
     try {
       const res = await fetch(
         `/api/extensions/ext/invoice-inbox/items/${inboxItemId}/match-transaction`,
@@ -140,15 +142,13 @@ export default function TransactionMatchPicker({
       )
       const json = (await res.json().catch(() => ({}))) as { error?: string }
       if (!res.ok) {
-        toast({
-          title: tInbox('match_picker_failed'),
-          description: getErrorMessage(json, { statusCode: res.status }),
-          variant: 'destructive',
-        })
+        setPickError(getErrorMessage(json, { statusCode: res.status }))
         return
       }
       onMatched(transactionId)
       onClose()
+    } catch (err) {
+      setPickError(getErrorMessage(err))
     } finally {
       setMatchingId(null)
     }
@@ -209,6 +209,12 @@ export default function TransactionMatchPicker({
             className="pl-9"
           />
         </div>
+
+        {pickError && (
+          <p role="alert" className="px-1 text-[13px] text-destructive">
+            {tInbox('match_picker_failed')}: {pickError}
+          </p>
+        )}
 
         <div className="flex items-center justify-between px-1 text-xs text-muted-foreground">
           <span>{hasSearchText ? tInbox('match_picker_results') : tInbox('match_picker_suggested')}</span>
