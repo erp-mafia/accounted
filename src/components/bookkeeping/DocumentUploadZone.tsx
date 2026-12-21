@@ -415,11 +415,11 @@ export default function DocumentUploadZone({
       ) : (
         <div
           ref={zoneRef}
-          className={`
-            relative border-2 border-dashed rounded-lg text-center transition-colors p-6
-            ${isDragging ? 'border-primary bg-primary/5' : 'border-muted-foreground/25'}
-            ${disabled ? 'pointer-events-none opacity-50' : 'cursor-pointer hover:border-primary/50'}
-          `}
+          className={cn(
+            'relative rounded-lg border border-dashed p-6 text-center transition-colors duration-150',
+            isDragging ? 'border-foreground/40 bg-secondary/60' : 'border-foreground/20',
+            disabled ? 'pointer-events-none opacity-60' : 'cursor-pointer hover:border-foreground/35 hover:bg-secondary/35',
+          )}
           onDragOver={handleDragOver}
           onDragLeave={handleDragLeave}
           onDrop={handleDrop}
