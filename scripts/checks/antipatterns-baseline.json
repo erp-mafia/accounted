@@ -1144,7 +1144,7 @@
     }
   },
   "failureToast": {
-    "count": 924,
+    "count": 922,
     "files": {
       "app/(auth)/login/login-client.tsx": 1,
       "app/(auth)/mfa/verify/page.tsx": 1,
@@ -1172,7 +1172,7 @@
       "app/(dashboard)/invoices/page.tsx": 2,
       "app/(dashboard)/invoices/recurring/page.tsx": 4,
       "app/(dashboard)/invoices/rot-rut/page.tsx": 6,
-      "app/(dashboard)/invoices/settlements/page.tsx": 4,
+      "app/(dashboard)/invoices/settlements/page.tsx": 2,
       "app/(dashboard)/kassa/page.tsx": 3,
       "app/(dashboard)/kortkop/page.tsx": 4,
       "app/(dashboard)/kpi/page.tsx": 1,

@@ -96,9 +96,9 @@ export default function SettlementsPage() {
   const bookPayment = async (payment: CollectedPaymentListItem) => {
     const result = await settlementsCall<PaymentAnswer>(`/api/collections/payments/${payment.id}/book`, 'POST')
     await load()
-    if (!result.ok) {
-      toast({ title: t('toast_failed'), description: getErrorMessage(result.body, { locale }), variant: 'destructive' })
-    } else if (result.data.outcome === 'booked') {
+    // A refusal stays in the confirm, said in its footer.
+    if (!result.ok) return `${t('toast_failed')}: ${getErrorMessage(result.body, { locale })}`
+    if (result.data.outcome === 'booked') {
       toast({ title: t('toast_payment_booked'), action: showVoucherAction(result.data.journal_entry_id) })
     } else {
       toast({ title: t('toast_payment_needs_review'), description: reviewText(result.data.reason), variant: 'destructive' })
@@ -124,9 +124,9 @@ export default function SettlementsPage() {
   const rebookPayment = async (payment: CollectedPaymentListItem) => {
     const result = await settlementsCall<PaymentAnswer>(`/api/collections/payments/${payment.id}/rebook`, 'POST')
     await load()
-    if (!result.ok) {
-      toast({ title: t('toast_failed'), description: getErrorMessage(result.body, { locale }), variant: 'destructive' })
-    } else if (result.data.outcome === 'booked') {
+    // A refusal stays in the confirm, said in its footer.
+    if (!result.ok) return `${t('toast_failed')}: ${getErrorMessage(result.body, { locale })}`
+    if (result.data.outcome === 'booked') {
       toast({ title: t('toast_rebooked'), action: showVoucherAction(result.data.journal_entry_id) })
     } else {
       toast({ title: t('toast_payment_needs_review'), description: reviewText(result.data.reason), variant: 'destructive' })
