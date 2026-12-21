@@ -82,7 +82,7 @@ describe('GET /api/bookkeeping/journal-entries', () => {
     ['date_to', '2026-02-31'],
   ])('answers %s=%s as 400 VALIDATION_ERROR without reading', async (field, value) => {
     const request = createMockRequest('/api/bookkeeping/journal-entries', { searchParams: { [field]: value } })
-    const { status, body } = await parseJsonResponse<{ error: { code: string; details?: { field?: string } } }>(await GET(request))
+    const { status, body } = await parseJsonResponse<{ error: { code: string; details?: { field?: string } } }>(await GET(request, { params: Promise.resolve({}) }))
 
     expect(status).toBe(400)
     expect(body.error.code).toBe('VALIDATION_ERROR')
@@ -95,7 +95,7 @@ describe('GET /api/bookkeeping/journal-entries', () => {
     enqueue({ data: [], error: null, count: 0 })
 
     const request = createMockRequest('/api/bookkeeping/journal-entries', { searchParams: { date_from: '2026-01-01', date_to: '2026-01-31' } })
-    const { status } = await parseJsonResponse(await GET(request))
+    const { status } = await parseJsonResponse(await GET(request, { params: Promise.resolve({}) }))
 
     expect(status).toBe(200)
   })
