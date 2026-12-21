@@ -120,7 +120,7 @@ describe('the spend settings', () => {
   it('says so when a disconnect never answers', () => {
     const disconnect = slice(settings, 'async function disconnect(connection: SpendConnectionJson) {', '\n  }\n')
     // The confirm stays open and says it in its footer (the action answers the reason).
-    expect(disconnect).toContain("} catch {\n          return t('disconnect_failed')")
+    expect(disconnect).toContain("} catch {\n          // Not swallowed: the confirm stays open and says it in its footer.\n          return t('disconnect_failed')")
   })
 
   it('never offers Koppla for Kortköp when the connections could not be read', () => {
