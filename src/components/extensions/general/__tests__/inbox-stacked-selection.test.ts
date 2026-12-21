@@ -43,7 +43,7 @@ describe('inbox workspace, stacked below xl', () => {
   })
 
   it('leads back from the preview to the row it was opened from, and focuses it', () => {
-    expect(WORKSPACE).toContain('<div className="xl:hidden border-b px-2 py-1.5">')
+    expect(WORKSPACE).toContain('<div className="xl:hidden border-b-hairline px-2 py-1.5">')
     expect(WORKSPACE).toContain("{t('back_to_list')}")
     expect(WORKSPACE).toContain('listRef.current?.querySelector<HTMLElement>(\'[aria-current="true"]\')')
     expect(WORKSPACE).toContain('row?.focus({ preventScroll: true })')

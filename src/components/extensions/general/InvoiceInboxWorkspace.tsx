@@ -1933,9 +1933,9 @@ export default function InvoiceInboxWorkspace(_props: WorkspaceComponentProps) {
           {(selected || selectedPurchase) && (
             // Stacked below xl, the list is above this pane: the way back to
             // it, to the row this document was opened from.
-            <div className="xl:hidden border-b px-2 py-1.5">
+            <div className="xl:hidden border-b-hairline px-2 py-1.5">
               <Button variant="ghost" size="default" onClick={backToList}>
-                <ArrowUpIcon className="h-3.5 w-3.5 mr-1.5" />
+                <ArrowUpIcon className="h-4 w-4 mr-1.5" />
                 {t('back_to_list')}
               </Button>
             </div>
