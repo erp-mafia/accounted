@@ -112,7 +112,9 @@ export function SourceTile({ logo, name, line, connected = false, attention = fa
     <div
       onClick={pressFirst}
       className={cn(
-        'group relative flex min-w-0 cursor-pointer flex-col rounded-lg bg-control shadow-raised transition-[box-shadow] duration-150 hover:shadow-raised-hover',
+        // A named group: the whole tile is the press, so its row buttons never raise a box of their own on
+        // hover (Button's row variant answers the unnamed group of a list row); the action's words darken instead.
+        'group/tile relative flex min-w-0 cursor-pointer flex-col rounded-lg bg-control shadow-raised transition-[box-shadow] duration-150 hover:shadow-raised-hover',
         compact ? 'items-center gap-1.5 p-3 text-center' : 'min-h-36 gap-2 p-4',
         wide && 'sm:col-span-2',
         below ? 'col-span-full' : null,
@@ -144,7 +146,7 @@ export function SourceTile({ logo, name, line, connected = false, attention = fa
         {notes ? <div className="mt-1 space-y-1 text-xs text-muted-foreground" data-tile-own="">{notes}</div> : null}
       </div>
       {actions ? (
-        <div ref={actionsRef} className={cn('mt-auto flex flex-wrap items-center gap-1.5 pt-1', compact ? 'justify-center' : '-ml-2.5')}>
+        <div ref={actionsRef} className={cn('mt-auto flex flex-wrap items-center gap-1.5 pt-1 group-hover/tile:*:text-strong *:decoration-foreground/40 *:underline-offset-[3px] *:hover:underline', compact ? 'justify-center' : '-ml-2.5')}>
           {actions}
         </div>
       ) : null}
