@@ -4082,7 +4082,22 @@
     "security_key_failed_title": "The security key was not accepted",
     "security_key_failed_description": "Try again.",
     "security_key_cancelled": "No key was used. Try again with the key connected.",
-    "copy_secret": "Copy the key"
+    "copy_secret": "Copy the key",
+    "enroll_failed": "Could not turn on 2FA. Something unexpected went wrong.",
+    "enroll_wrong_code": "Wrong code. Check that the code is right and try again.",
+    "enroll_done_title": "Two-factor authentication turned on",
+    "enroll_done_description": "Your account is now protected with 2FA.",
+    "enroll_verify_failed": "Verification failed. Something unexpected went wrong. Try again.",
+    "enroll_title": "Turn on two-factor authentication",
+    "enroll_subtitle": "Protect your account with an authenticator app such as Google Authenticator or Authy",
+    "enroll_intro": "You need an authenticator app on your phone. The app generates a time-limited code that you enter at every sign-in.",
+    "enroll_continue": "Continue",
+    "enroll_back": "Back",
+    "enroll_scan_title": "Scan the QR code",
+    "enroll_scan_subtitle": "Open your authenticator app and scan the code below",
+    "enroll_manual_key": "Can't scan? Enter this key by hand:",
+    "enroll_code_label": "Enter the code from the app",
+    "enroll_activate": "Turn on 2FA"
   },
   "reset_password": {
     "title": "Choose a new password",
@@ -4112,7 +4127,12 @@
     "code_verifying": "Verifying…",
     "code_hint": "The code is in the password reset email. If no email arrived, request a new reset from the login page.",
     "link_invalid_description": "The link is invalid or has already been used. Enter the one-time code from the email instead, or request a new reset.",
-    "code_invalid_description": "The code is invalid or has expired. Check the code or request a new reset from the login page."
+    "code_invalid_description": "The code is invalid or has expired. Check the code or request a new reset from the login page.",
+    "set_password_title": "Set a password",
+    "set_password_subtitle": "You signed in with BankID. To turn on two-factor authentication or sign in with email, you first need to set a password.",
+    "set_password_saved_description": "You can now turn on two-factor authentication.",
+    "set_password_save_failed": "Could not save the password. Try again later.",
+    "set_password_unexpected": "Something went wrong. Try again later."
   },
   "auth_confirm": {
     "recovery_title": "Choose a new password",

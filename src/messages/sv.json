@@ -4082,7 +4082,22 @@
     "security_key_failed_title": "Säkerhetsnyckeln godkändes inte",
     "security_key_failed_description": "Försök igen.",
     "security_key_cancelled": "Ingen nyckel användes. Försök igen när nyckeln är ansluten.",
-    "copy_secret": "Kopiera nyckeln"
+    "copy_secret": "Kopiera nyckeln",
+    "enroll_failed": "Kunde inte aktivera 2FA. Ett oväntat fel uppstod.",
+    "enroll_wrong_code": "Fel kod. Kontrollera att koden stämmer och försök igen.",
+    "enroll_done_title": "Tvåfaktorsautentisering aktiverad",
+    "enroll_done_description": "Ditt konto är nu skyddat med 2FA.",
+    "enroll_verify_failed": "Verifiering misslyckades. Ett oväntat fel uppstod. Försök igen.",
+    "enroll_title": "Aktivera tvåfaktorsautentisering",
+    "enroll_subtitle": "Skydda ditt konto med en autentiseringsapp som Google Authenticator eller Authy",
+    "enroll_intro": "Du behöver en autentiseringsapp på din telefon. Appen genererar en tidsbegränsad kod som du anger vid varje inloggning.",
+    "enroll_continue": "Fortsätt",
+    "enroll_back": "Tillbaka",
+    "enroll_scan_title": "Skanna QR-koden",
+    "enroll_scan_subtitle": "Öppna din autentiseringsapp och skanna koden nedan",
+    "enroll_manual_key": "Kan du inte skanna? Ange denna nyckel manuellt:",
+    "enroll_code_label": "Ange koden från appen",
+    "enroll_activate": "Aktivera 2FA"
   },
   "reset_password": {
     "title": "Välj nytt lösenord",
@@ -4112,7 +4127,12 @@
     "code_verifying": "Verifierar…",
     "code_hint": "Koden finns i mejlet om lösenordsåterställning. Hittar du inget mejl kan du begära en ny återställning från inloggningssidan.",
     "link_invalid_description": "Länken är ogiltig eller har redan använts. Ange engångskoden från mejlet i stället, eller begär en ny återställning.",
-    "code_invalid_description": "Koden är ogiltig eller har gått ut. Kontrollera koden eller begär en ny återställning från inloggningssidan."
+    "code_invalid_description": "Koden är ogiltig eller har gått ut. Kontrollera koden eller begär en ny återställning från inloggningssidan.",
+    "set_password_title": "Sätt ett lösenord",
+    "set_password_subtitle": "Du loggade in med BankID. För att aktivera tvåfaktorsautentisering eller logga in med e-post behöver du först sätta ett lösenord.",
+    "set_password_saved_description": "Du kan nu aktivera tvåfaktorsautentisering.",
+    "set_password_save_failed": "Kunde inte spara lösenord. Försök igen senare.",
+    "set_password_unexpected": "Något gick fel. Försök igen senare."
   },
   "auth_confirm": {
     "recovery_title": "Välj nytt lösenord",
