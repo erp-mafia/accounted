@@ -415,14 +415,58 @@ describe('what a register said about one number, when another is given', () => {
       { type: 'FSKATT_ANSWERED', fskatt: true },
     )
     tab.jumpToFirst('orgnr').do(submit(OTHER_AB), noAnswer)
+    // The name is offered, not taken: the other number can be another company.
     expect(facts(tab)).toEqual({
-      step: 'address',
+      step: 'name',
       name: 'Mitt Bolag AB',
       form: 'aktiebolag',
       fskatt: true,
       fromRegister: false,
       street: 'Nygatan 2',
     })
+    tab.do(typeName('Mitt Bolag AB'))
+    expect(tab.step).toBe('address')
+  })
+
+  it.each(['Registrets Firma', 'Min Firma'])("asks an aktiebolag for its name when a sole trader's was given before it (%s)", (given) => {
+    const pickAb: JourneyAction = { type: 'ENTITY_PICKED', entityType: 'aktiebolag' }
+    const tab = openTab().do(submit(), fromScb('Registrets Firma'), typeName(given)).jumpToFirst('orgnr')
+    tab.do(submit(AB), noAnswer)
+    expect(tab.step).toBe('form')
+    tab.do(pickAb)
+    expect([tab.step, tab.name]).toEqual(['name', given])
+    // Not skipped by going back and answering the same again.
+    tab.back().do(pickAb)
+    expect(tab.step).toBe('name')
+    tab.jumpToFirst('orgnr').do(submit(AB), noAnswer)
+    expect(tab.step).toBe('name')
+    tab.do(typeName('Bolaget AB'))
+    expect([tab.step, tab.name]).toEqual(['address', 'Bolaget AB'])
+  })
+
+  it('asks for the form when a personnummer settled it and an aktiebolag number follows', () => {
+    const tab = openTab().do(submit('19900101-2385'), noAnswer, typeName('Min Firma')).jumpToFirst('orgnr')
+    tab.do(submit(AB), noAnswer)
+    expect([tab.step, tab.state.settings.entity_type]).toEqual(['form', undefined])
+    tab.do({ type: 'ENTITY_PICKED', entityType: 'aktiebolag' })
+    expect([tab.step, tab.name]).toEqual(['name', 'Min Firma'])
+  })
+
+  it('asks for the name when the register finds the second number without one', () => {
+    if (foundAb.type !== 'LOOKUP_RESULT' || foundAb.outcome.status !== 'found') throw new Error('not a found result')
+    const nameless: JourneyAction = {
+      type: 'LOOKUP_RESULT',
+      outcome: { status: 'found', result: { ...foundAb.outcome.result, companyName: '' } },
+    }
+    const tab = openTab().do(submit(AB), noAnswer, { type: 'ENTITY_PICKED', entityType: 'aktiebolag' }, typeName('Mitt Bolag AB'))
+    tab.jumpToFirst('orgnr').do(submit(OTHER_AB), nameless)
+    expect([tab.step, tab.name]).toEqual(['name', 'Mitt Bolag AB'])
+  })
+
+  it('asks a BankID sole trader for the name again when the number is changed', () => {
+    const tab = openTab(bankId).do(submit('19900101-2385'), noAnswer, typeName('Min Firma')).jumpToFirst('orgnr')
+    tab.do(submit('19900209-2386'), noAnswer)
+    expect([tab.step, tab.name]).toEqual(['name', 'Min Firma'])
   })
 
   it("keeps a register's name the owner confirmed, offered again for the other number", () => {
