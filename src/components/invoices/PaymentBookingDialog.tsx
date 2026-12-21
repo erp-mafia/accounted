@@ -9,9 +9,11 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFailure,
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  useDialogFailure,
 } from '@/components/ui/dialog'
 import { submitOnEnter } from '@/components/ui/dialog-keyboard'
 import { Button } from '@/components/ui/button'
@@ -114,6 +116,7 @@ export default function PaymentBookingDialog({
   }, [accounts, catalog])
   const [paymentDate, setPaymentDate] = useState(() => todayIsoStockholm())
   const [isSubmitting, setIsSubmitting] = useState(false)
+  const [failure, setFailure] = useDialogFailure(open)
   const [isInitialized, setIsInitialized] = useState(false)
   const [duplicateCandidates, setDuplicateCandidates] = useState<DuplicateCandidate[] | null>(null)
   const [tab, setTab] = useState<'new' | 'existing'>('new')
@@ -307,6 +310,7 @@ export default function PaymentBookingDialog({
   }
 
   const submit = async (force: boolean) => {
+    setFailure(null)
     if (!isBalanced) return
 
     setIsSubmitting(true)
@@ -357,11 +361,7 @@ export default function PaymentBookingDialog({
       onSuccess()
     } catch (error) {
       const anyErr = error as { body?: unknown; status?: number }
-      toast({
-        title: t('booking_failed_title'),
-        description: getErrorMessage(anyErr.body ?? error, { context: 'invoice', statusCode: anyErr.status }),
-        variant: 'destructive',
-      })
+      setFailure(`${t('booking_failed_title')}: ${getErrorMessage(anyErr.body ?? error, { context: 'invoice', statusCode: anyErr.status })}`)
     }
 
     setIsSubmitting(false)
@@ -572,6 +572,7 @@ export default function PaymentBookingDialog({
 
         {(duplicateCandidates && duplicateCandidates.length > 0) || tab === 'new' ? (
           <DialogFooter>
+            {failure && <DialogFailure>{failure}</DialogFailure>}
             <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={isSubmitting}>
               {t('cancel')}
             </Button>

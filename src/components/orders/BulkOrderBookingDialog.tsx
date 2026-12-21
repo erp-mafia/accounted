@@ -6,9 +6,11 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFailure,
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  useDialogFailure,
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -77,6 +79,7 @@ export default function BulkOrderBookingDialog({
   const [revenueEnabled, setRevenueEnabled] = useState(false)
   const [revenueAccounts, setRevenueAccounts] = useState<Record<number, string>>({})
   const [submitting, setSubmitting] = useState(false)
+  const [failure, setFailure] = useDialogFailure(open)
   const [results, setResults] = useState<BulkBookOrderResult[] | null>(null)
 
   // Client-side mirror of the server's review guards, so the confirmation
@@ -282,6 +285,7 @@ export default function BulkOrderBookingDialog({
   }, [revenueEnabled, ratesPresent, revenueAccounts])
 
   async function handleConfirm() {
+    setFailure(null)
     if (!canConfirm) return
     setSubmitting(true)
     try {
@@ -298,11 +302,7 @@ export default function BulkOrderBookingDialog({
       })
       if (!response.ok) {
         const body = await response.json().catch(() => null)
-        toast({
-          title: t('bulk_error_title'),
-          description: getErrorMessage(body, { statusCode: response.status }),
-          variant: 'destructive',
-        })
+        setFailure(`${t('bulk_error_title')}: ${getErrorMessage(body, { statusCode: response.status })}`)
         return
       }
       const body = (await response.json()) as {
@@ -331,11 +331,7 @@ export default function BulkOrderBookingDialog({
       setResults(body.data.results)
       onBooked()
     } catch (err) {
-      toast({
-        title: t('bulk_error_title'),
-        description: getErrorMessage(err),
-        variant: 'destructive',
-      })
+      setFailure(`${t('bulk_error_title')}: ${getErrorMessage(err)}`)
     } finally {
       setSubmitting(false)
     }
@@ -607,6 +603,7 @@ export default function BulkOrderBookingDialog({
         )}
 
         <DialogFooter>
+          {failure && <DialogFailure>{failure}</DialogFailure>}
           {results ? (
             <Button variant="outline" onClick={() => onOpenChange(false)}>
               {t('bulk_close')}
