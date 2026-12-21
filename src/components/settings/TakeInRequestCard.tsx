@@ -29,6 +29,7 @@ export function TakeInRequestCard() {
   const [request, setRequest] = useState<TakeInRequest | null>(null)
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [declining, setDeclining] = useState(false)
+  const [declineFailure, setDeclineFailure] = useState<string | null>(null)
 
   useEffect(() => {
     let cancelled = false
@@ -47,22 +48,22 @@ export function TakeInRequestCard() {
 
   if (!request) return null
 
-  async function decide(decision: 'accept' | 'decline'): Promise<boolean> {
-    if (!request) return false
+  /** Null when it went through, or why it failed as one sentence. */
+  async function decide(decision: 'accept' | 'decline'): Promise<string | null> {
+    if (!request) return t('take_in_request_failed')
     const res = await fetch(`/api/company/team-transfer/${request.id}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ decision }),
     }).catch(() => {
-      // A network failure is shown as the failed toast below; the ask stays open.
+      // A network failure is answered as the failure below; the ask stays open.
       return null
     })
     if (!res?.ok) {
       const body = res ? await res.json().catch(() => ({})) : {}
-      toast({ title: t('take_in_request_failed'), description: getErrorMessage(body, { locale, statusCode: res?.status }), variant: 'destructive' })
-      return false
+      return `${t('take_in_request_failed')}: ${getErrorMessage(body, { locale, statusCode: res?.status })}`
     }
-    return true
+    return null
   }
 
   return (
@@ -84,17 +85,23 @@ export function TakeInRequestCard() {
           disabled={declining}
           onClick={async () => {
             setDeclining(true)
-            const ok = await decide('decline')
+            setDeclineFailure(null)
+            const failure = await decide('decline')
             setDeclining(false)
-            if (ok) {
-              setRequest(null)
-              toast({ title: t('take_in_request_declined') })
-            }
+            // A refusal is said in the card, under the buttons it came from.
+            if (failure) return setDeclineFailure(failure)
+            setRequest(null)
+            toast({ title: t('take_in_request_declined') })
           }}
         >
           {t('take_in_request_decline')}
         </Button>
       </div>
+      {declineFailure && (
+        <p role="alert" className="mt-2 text-[13px] text-destructive">
+          {declineFailure}
+        </p>
+      )}
       <ConfirmDialog
         open={confirmOpen}
         onOpenChange={setConfirmOpen}
@@ -103,11 +110,12 @@ export function TakeInRequestCard() {
         confirmLabel={t('take_in_request_accept')}
         cancelLabel={t('take_in_request_cancel')}
         onConfirm={async () => {
-          if (await decide('accept')) {
-            toast({ title: t('take_in_request_accepted', { byra: request.byra_name }) })
-            // The company may now open on the byrå's own domain: reload once the toast has been read.
-            window.setTimeout(() => window.location.reload(), 1500)
-          }
+          // A refusal stays in the confirm, said in its footer.
+          const failure = await decide('accept')
+          if (failure) return failure
+          toast({ title: t('take_in_request_accepted', { byra: request.byra_name }) })
+          // The company may now open on the byrå's own domain: reload once the toast has been read.
+          window.setTimeout(() => window.location.reload(), 1500)
         }}
       />
     </section>

@@ -157,11 +157,8 @@ export function AccrualReplanDialog({ schedule, onOpenChange, onReplanned }: Acc
       })
       onReplanned()
     } catch (error) {
-      toast({
-        title: t('replan_failed_title'),
-        description: getErrorMessage(error, { locale, context: 'journal_entry' }),
-        variant: 'destructive',
-      })
+      // Not swallowed: the confirm stays open and says it in its footer.
+      return `${t('replan_failed_title')}: ${getErrorMessage(error, { locale, context: 'journal_entry' })}`
     }
   }
 
