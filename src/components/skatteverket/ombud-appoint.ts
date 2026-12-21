@@ -23,11 +23,14 @@ const BASE = '/api/extensions/ext/skatteverket/system-connection'
 
 /**
  * How long a link request may take before it counts as failed. Above what the
- * server's own calls to Skatteverket may take together; past it the request
- * has stalled, and the signatory link dialog, which cannot be closed while it
+ * server's own calls to Skatteverket may take in a row when each waits out its
+ * limit: the system token (15 s), the ombudsregister (15 s), on its fallback
+ * the skattekonto read (15 s) and the moms read (35 s), then the link itself
+ * (15 s), 95 s with short throttle waits on top. Past it the request has
+ * stalled, and the signatory link dialog, which cannot be closed while it
  * asks, would otherwise stay open until the browser gives up.
  */
-export const OMBUD_LINK_TIMEOUT_MS = 60_000
+export const OMBUD_LINK_TIMEOUT_MS = 120_000
 
 export type OmbudLinkResult =
   | { ok: true; alreadyAppointed: boolean }
