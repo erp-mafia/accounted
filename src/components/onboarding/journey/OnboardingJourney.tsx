@@ -35,6 +35,7 @@ import {
   journeyBack,
   journeyReducer,
   stationOfStep,
+  withAnswersOf,
   type JourneyState,
 } from '@/lib/onboarding-journey/reducer'
 import {
@@ -858,10 +859,12 @@ export default function OnboardingJourney({
                       orgNumber: h.orgNumber,
                       city: h.result.address?.city,
                     })
+                    const name =
+                      h.result.companyName || (h.formerName ? t('journey_search_former_name', { name: h.formerName }) : '')
                     return {
                       key: h.orgNumber,
-                      label: h.result.companyName || line || t('journey_station_company'),
-                      rec: h.result.companyName && line ? line : undefined,
+                      label: name || line || t('journey_station_company'),
+                      rec: name && line ? line : undefined,
                     }
                   })}
                   onPick={(k) => {
@@ -1455,8 +1458,7 @@ export default function OnboardingJourney({
 
 /** Keep the answer just entered when returning to its question. */
 function preserveQuestionAnswers(previous: { journey: JourneyState; orgInput: string }, current: { journey: JourneyState; orgInput: string }) {
-  const { settings, fSkattFromRegister } = current.journey
-  return { ...previous, journey: { ...previous.journey, settings, fSkattFromRegister, submitting: false } }
+  return { ...previous, journey: withAnswersOf(previous.journey, current.journey) }
 }
 
 /* ── small step components ─────────────────────────────────────── */

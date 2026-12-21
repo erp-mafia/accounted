@@ -111,6 +111,19 @@ describe('searchCompaniesForLookup', () => {
     ])
   })
 
+  it('carries the struck-off firm name of a sole trader as former only, and nothing on any other hit', async () => {
+    const names = [{ nameOrIdentifier: 'Gamla Firman', companyNamingType: 'legalName' }]
+    mockSearch.mockResolvedValue([
+      doc({ registrationNumber: '2002010112360001', legalEntityType: 'Enskild näringsidkare', isCeased: true, names }),
+      doc({ isCeased: true, names }),
+    ])
+    const hits = await searchCompaniesForLookup('Gamla Firman')
+    expect(hits.map((h) => [h.result.companyName, h.formerName])).toEqual([
+      ['', 'Gamla Firman'],
+      ['Gamla Firman', undefined],
+    ])
+  })
+
   it("reduces a sole trader's 16-digit Lens number to the 10-digit personnummer form", async () => {
     mockSearch.mockResolvedValue([
       doc({

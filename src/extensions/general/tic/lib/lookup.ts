@@ -1,6 +1,11 @@
 import { searchCompaniesByName, searchCompanyByOrgNumber } from './tic-client'
 import { toTicCallPurpose, type TicCallContext } from '@/lib/tic-budget/budget'
-import { isLensDocumentCeased, isLensDocumentInactive, lacksTaxRegistrations } from './lens-status'
+import {
+  isLensDocumentCeased,
+  isLensDocumentInactive,
+  isLensFirmRegistrationLapsed,
+  lacksTaxRegistrations,
+} from './lens-status'
 import { currentSniCodes } from './sni-codes'
 import { TICAPIError, type TICCompanyDocument } from './tic-types'
 import type {
@@ -52,7 +57,7 @@ export function registrationDateToMs(unixSeconds: number | null | undefined): nu
 
 /**
  * The registered legal name (firma) of a company, from the search doc's
- * `names` array.
+ * `names` array; empty when it has none today.
  *
  * Lens v2 types each entry as `legalName` or `particularName` (a särskilt
  * företagsnamn, registered alongside the firma for a branch or brand) and
@@ -61,8 +66,17 @@ export function registrationDateToMs(unixSeconds: number | null | undefined): nu
  * "first entry" is wrong exactly when it matters. The v1 index typed the
  * firma as `name`; kept as a fallback so an old cached shape still resolves.
  * (Support case PH#80: an AB was created under its särskilt företagsnamn.)
+ * None for a sole trader struck off at Bolagsverket: Lens keeps the former
+ * firm name in `names` (isLensFirmRegistrationLapsed).
  */
-export function pickCompanyName(names: TICCompanyDocument['names']): string {
+export function pickCompanyName(
+  doc: Pick<TICCompanyDocument, 'names' | 'isCeased' | 'legalEntityType' | 'registrationNumber'>,
+): string {
+  return isLensFirmRegistrationLapsed(doc) ? '' : nameOnDocument(doc.names)
+}
+
+/** The firma among the names, whether or not it is still in force. */
+function nameOnDocument(names: TICCompanyDocument['names']): string {
   const entry =
     names.find((n) => n.companyNamingType === 'legalName')
     ?? names.find((n) => n.companyNamingType === 'name')
@@ -72,7 +86,7 @@ export function pickCompanyName(names: TICCompanyDocument['names']): string {
 }
 
 export function mapDocumentToLookupResult(doc: TICCompanyDocument): CompanyLookupResult {
-  const companyName = pickCompanyName(doc.names)
+  const companyName = pickCompanyName(doc)
 
   const isCeased = isLensDocumentCeased(doc)
 
@@ -185,7 +199,8 @@ export async function searchCompaniesForLookup(
   for (const doc of docs) {
     const orgNumber = lensRegistrationToOrgNumber(doc.registrationNumber)
     if (!orgNumber) continue
-    hits.push({ orgNumber, result: mapDocumentToLookupResult(doc) })
+    const formerName = isLensFirmRegistrationLapsed(doc) ? nameOnDocument(doc.names) : ''
+    hits.push({ orgNumber, ...(formerName ? { formerName } : {}), result: mapDocumentToLookupResult(doc) })
   }
   return hits
 }

@@ -262,6 +262,47 @@ describe('TIC company profile (fetchCompanyProfile service)', () => {
     expect(data.activityStatus).toBe('isActive')
   })
 
+  // A sole trader whose firm name Bolagsverket struck off years ago and who
+  // trades again (SCB "Är verksam", F-skatt and moms). Lens keeps the old
+  // firm name and the innehavare registered with it, under the owner's name
+  // at the time and with no end date: both belong to the registration that
+  // ended, and the Bolagsuppgifter panel showed them as the firm's today.
+  it('gives a sole trader struck off at Bolagsverket neither the former firm name nor the former innehavare', async () => {
+    mockSearch.mockResolvedValue({
+      ...mockDoc,
+      registrationNumber: '1900010198020001',
+      names: [{ nameOrIdentifier: 'Gamla Firman', companyNamingType: 'legalName' }],
+      legalEntityType: 'Enskild näringsidkare',
+      isCeased: true,
+      activityStatus: 'isActive',
+    })
+    mockKeptSupplementary()
+    mockRepresentatives.mockResolvedValue({
+      representatives: [
+        { positionType: 'IN', positionDescription: 'INNEHAVARE', positionStart: '2016-04-05T00:00:00', positionEnd: null, roleByPersonName: 'Tidigare Efternamn, Förnamn' },
+      ],
+    })
+
+    const data = await fetchProfile('000101-9802')
+
+    expect(data.companyName).toBe('')
+    expect(data.representatives).toEqual([])
+    expect(data.activityStatus).toBe('isActive')
+    // Known without asking: not paid for, and not a section to fill in later
+    // from an older snapshot that still holds the former innehavare.
+    expect(mockRepresentatives).not.toHaveBeenCalled()
+    expect(data.incompleteSections).toEqual([])
+  })
+
+  it('keeps the name and the people of an aktiebolag that is struck off: the company itself ended', async () => {
+    mockSearch.mockResolvedValue({ ...mockDoc, isCeased: true, activityStatus: 'isNoLongerActive' })
+    mockKeptSupplementary()
+
+    const data = await fetchProfile('556036-0793')
+    expect(data.companyName).toBe('Test AB')
+    expect(data.representatives.map((r: { name: string | null }) => r.name)).toEqual(['Anna Andersson'])
+  })
+
   it('includes financial summary from company document', async () => {
     mockSearch.mockResolvedValue(mockDoc)
     mockKeptSupplementary()
