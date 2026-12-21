@@ -36,6 +36,7 @@ import type {
 } from '../types'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { backupIsStale } from '../lib/schedule'
+import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 
 const API_BASE = '/api/extensions/ext/cloud-backup'
 
@@ -135,9 +136,10 @@ export default function CloudBackupCard() {
 
   if (isLoading) {
     return (
-      <p className="px-1 py-3 text-xs text-muted-foreground">
-        {t('ext_cloud_backup_loading')}
-      </p>
+      <LateReveal className="space-y-2 px-1 py-3" role="status" aria-label={t('ext_cloud_backup_loading')}>
+        <Skeleton className="h-4 w-1/2" />
+        <Skeleton className="h-4 w-1/3" />
+      </LateReveal>
     )
   }
 

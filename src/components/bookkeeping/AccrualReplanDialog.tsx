@@ -17,6 +17,7 @@ import { cn, formatCurrency, formatDate } from '@/lib/utils'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { isAccruedBalanceAccount } from '@/lib/bookkeeping/accruals/account-suggestions'
 import { VTD_CLASS, VTH_CLASS } from '@/components/ui/dry-table'
+import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 import type {
   AccrualReplanMonth,
   AccrualReplanResult,
@@ -241,7 +242,11 @@ export function AccrualReplanDialog({ schedule, onOpenChange, onReplanned }: Acc
           ) : previewError ? (
             <p className="text-xs text-destructive">{previewError}</p>
           ) : loading && !preview ? (
-            <p className="text-xs text-muted-foreground">{t('replan_loading')}</p>
+            <LateReveal className="space-y-2" role="status" aria-label={t('replan_loading')}>
+              <Skeleton className="h-9 w-full" />
+              <Skeleton className="h-9 w-full" />
+              <Skeleton className="h-9 w-full" />
+            </LateReveal>
           ) : preview ? (
             <div className={cn('max-h-64 overflow-y-auto', loading && 'opacity-60')}>
               <table className="w-full text-sm">

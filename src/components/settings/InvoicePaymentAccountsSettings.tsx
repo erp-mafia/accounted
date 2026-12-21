@@ -3,7 +3,7 @@
 import { ACCOUNT_NUMBER_RE } from '@/lib/invariants'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslations } from 'next-intl'
-import { PlusIcon, SpinnerIcon } from '@/components/icons'
+import { PlusIcon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { BankNameCombobox } from '@/components/settings/BankNameCombobox'
 import {
@@ -48,6 +48,7 @@ import {
 } from '@/lib/cash-accounts/invoice-payee-rules'
 import { ENABLED_EXTENSION_IDS } from '@/lib/extensions/_generated/enabled-extensions'
 import { foreignInvoicePayeeCandidates } from '@/lib/cash-accounts/invoice-payee-rules'
+import { SettingsListSkeleton } from '@/components/settings/SettingsLoadingSkeleton'
 import type {
   CashAccount,
   CashAccountPayeeFields,
@@ -760,9 +761,8 @@ export function InvoicePaymentAccountsSettings({
   return (
     <SettingsGroup label={t('heading')} help={t('description')}>
       {isLoading ? (
-        <div className="flex items-center gap-2 px-1 py-3 text-sm text-muted-foreground">
-          <SpinnerIcon className="h-4 w-4 animate-spin" aria-hidden="true" />
-          {t('loading')}
+        <div role="status" aria-label={t('loading')}>
+          <SettingsListSkeleton lineClassName="h-7" />
         </div>
       ) : loadError !== null ? (
         <LoadError title={t('load_failed')} description={loadError} onRetry={() => setLoadAttempt((n) => n + 1)} />

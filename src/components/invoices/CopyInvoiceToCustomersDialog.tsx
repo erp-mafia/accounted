@@ -16,6 +16,7 @@ import {
 } from '@/lib/invoices/copy-to-customers-rules'
 import { useCustomers } from '@/lib/reference-data/hooks'
 import type { Customer } from '@/types'
+import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 
 /** How many customers a toast sentence names; the rest are counted. */
 const NAMED_CUSTOMERS = 3
@@ -206,7 +207,11 @@ export function CopyInvoiceToCustomersDialog({
           aria-label={t('search_placeholder')}
         />
         {isLoading ? (
-          <p className="py-2 text-[13px] text-muted-foreground">{t('loading')}</p>
+          <LateReveal className="space-y-2 py-2" role="status" aria-label={t('loading')}>
+            <Skeleton className="h-9 w-full" />
+            <Skeleton className="h-9 w-full" />
+            <Skeleton className="h-9 w-full" />
+          </LateReveal>
         ) : loadError ? (
           <p className="py-2 text-[13px] text-destructive">{t('load_failed')}</p>
         ) : candidates.length === 0 ? (

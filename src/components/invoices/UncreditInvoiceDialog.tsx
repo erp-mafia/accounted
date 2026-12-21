@@ -16,6 +16,7 @@ import {
 import { useToast } from '@/components/ui/use-toast'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { formatDate } from '@/lib/utils'
+import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 
 /** What the dry run of POST /api/invoices/[id]/uncredit answers. */
 interface UncreditPreview {
@@ -151,7 +152,12 @@ export default function UncreditInvoiceDialog({
   let body: ReactNode
   let footer: ReactNode
   if (view.kind === 'loading') {
-    body = <p className="text-sm text-muted-foreground">{t('uncredit_loading')}</p>
+    body = (
+      <LateReveal className="space-y-2" role="status" aria-label={t('uncredit_loading')}>
+        <Skeleton className="h-4 w-3/4" />
+        <Skeleton className="h-4 w-1/2" />
+      </LateReveal>
+    )
     footer = (
       <Button variant="ghost" onClick={() => onOpenChange(false)}>
         {tCommon('cancel')}

@@ -2,7 +2,6 @@
 
 import { useMemo, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
-import { SpinnerIcon } from '@/components/icons'
 import { Switch } from '@/components/ui/switch'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
@@ -16,6 +15,7 @@ import { buildVoucherSeriesOptions } from '@/lib/bookkeeping/voucher-series-reso
 import { isHeldByBank } from '@/lib/cash-accounts/held-by-bank'
 import { primaryIneligibleReason } from '@/lib/cash-accounts/primary'
 import type { CashAccount, CompanySettings } from '@/types'
+import { SettingsListSkeleton } from '@/components/settings/SettingsLoadingSkeleton'
 
 // Sentinel for "no override" in the <select>: an empty option value renders
 // as the placeholder in some browsers, so use an explicit token instead.
@@ -198,9 +198,8 @@ export function VoucherSeriesPerCashAccountForm({ settings }: Props) {
     <>
       <SettingsGroup label={t('per_account_heading')} help={t('per_account_help')}>
         {isLoading ? (
-          <div className="flex items-center gap-2 px-1 py-3 text-sm text-muted-foreground">
-            <SpinnerIcon className="h-4 w-4 animate-spin" aria-hidden="true" />
-            {t('per_account_loading')}
+          <div role="status" aria-label={t('per_account_loading')}>
+            <SettingsListSkeleton lineClassName="h-8" />
           </div>
         ) : cashAccounts.length === 0 ? (
           <p className="px-1 py-3 text-sm text-muted-foreground">{t('per_account_empty')}</p>
