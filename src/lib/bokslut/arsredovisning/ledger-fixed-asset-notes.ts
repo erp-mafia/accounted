@@ -439,6 +439,26 @@ export function grossMovementsByPost(
   return movements
 }
 
+/**
+ * What each post's accounts of anskaffningsvärden were debited in the year,
+ * an account that holds its uppskrivningar included: the evidence a stated
+ * uppskrivning needs (statedRevaluationIssues in k2-fixed-asset-note.ts).
+ */
+export function costDebitsByPost(
+  rows: readonly Row[],
+  postOfAccount: (account: string) => string | null,
+  registerAccounts: RegisterAccounts,
+): Map<string, number> {
+  const debits = new Map<string, number>()
+  for (const row of rows) {
+    if (row.account_number < '1000' || row.account_number >= '1300') continue
+    const post = postOfAccount(row.account_number)
+    if (!post || accountKindOf(row, registerAccounts) !== 'cost') continue
+    debits.set(post, roundOre((debits.get(post) ?? 0) + (row.period_debit || 0)))
+  }
+  return debits
+}
+
 /** What the accounts of one balance sheet post held at the start of the year, gross. */
 export interface PostGrossOpening {
   /** Net debit on the post's anskaffningskonton. */

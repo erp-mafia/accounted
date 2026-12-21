@@ -93,6 +93,7 @@ function evaluate(answers: DisclosureAnswers = {}): DisclosureEvaluation[] {
       ownShares: true,
       fixedAssetsInLedger: true,
       revaluationReserveChanged: true,
+      revaluedInYear: true,
       equityBelowHalfShareCapital: true,
       publicCompany: true,
       equityUnclassified: [UNCLASSIFIED],

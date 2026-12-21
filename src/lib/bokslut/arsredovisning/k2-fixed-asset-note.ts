@@ -45,11 +45,11 @@
  * every post, and the K3 element list (2021-10-31 rev 2026-08-31, Noter)
  * defines each post's note with these rows, the same se-gen-base concepts,
  * beside uppskrivningar and offentliga bidrag, which the register does not
- * hold.
+ * hold. The uppskrivningar are a block of a K3 note that the user states row
+ * by row (FIXED_ASSET_REVALUATION_ROWS).
  *
- * Not here: uppskrivningar (K2 allows them on byggnader och mark only, and
- * they need the uppskrivningsfond disclosures of ÅRL 5 kap. 8 § första
- * stycket 6 and 11 § beside them), and the posts whose note has other rows
+ * Not here: offentliga bidrag, uppskrivningar in a K2 note (K2 allows them
+ * on byggnader och mark only), and the posts whose note has other rows
  * (pågående nyanläggningar and förskott). A register asset booked on an
  * account of such a post still gets a table, under the post's name and
  * untagged: its rows are not that post's rows in the taxonomy.
@@ -65,7 +65,7 @@ import {
 } from './anlaggningstillgangar-note'
 import { formatNoteKronor, formatPdfKronor } from './pdf-format'
 
-export type FixedAssetBlockKey = 'cost' | 'depreciation' | 'impairment'
+export type FixedAssetBlockKey = 'cost' | 'depreciation' | 'revaluation' | 'impairment'
 
 /**
  * The balance sheet posts whose note the K2 taxonomy defines with these
@@ -106,6 +106,9 @@ export type FixedAssetNotePost = (typeof K3_FIXED_ASSET_NOTE_POSTS)[number]
  */
 const NO_PURCHASE_ROW_POST: K2FixedAssetNotePost = 'Goodwill'
 
+/** The post whose note has no uppskrivningar in the K3 taxonomy (element list 2021-10-31 rev 2026-08-31, Noter). */
+const NO_REVALUATION_POST: K2FixedAssetNotePost = 'Goodwill'
+
 /**
  * The rows the user states, as `block.row`. Amounts are whole kronor and
  * follow the row's standard label: an omräkningsdifferens of
@@ -124,7 +127,42 @@ export const FIXED_ASSET_STATED_ROWS = [
   'impairment.omrakningsdifferenser',
 ] as const
 
-export type FixedAssetStatedRow = (typeof FIXED_ASSET_STATED_ROWS)[number]
+/**
+ * K3 only: the uppskrivningar of a post (ÅRL 4 kap. 6 §, 5 kap. 8 § första
+ * stycket 6), which the register does not hold. Positive as the row's
+ * standard label names it: fusion, omklassificeringar, the year's
+ * uppskrivningar and omräkningsdifferenser raise the accumulated
+ * uppskrivningar; what left with an asset sold or scrapped, and the year's
+ * nedskrivningar and avskrivningar of the uppskrivet belopp, lower them.
+ * `revaluation.ingaende` is no movement: it is what the post's
+ * uppskrivningar were at the start of the year beyond what earlier years
+ * state here, for an asset written up before the company came to Accounted
+ * or while its note did not hold the row.
+ *
+ * The rows are booked on the post's own accounts, the anskaffningskonto or
+ * an account beside it, and never on its write-down accounts, which the note
+ * reads on their own. Like an omräkningsdifferens they stay in the post's
+ * balances: a year opens with what the years before it stated
+ * (carriedFromEarlierYears).
+ */
+export const FIXED_ASSET_REVALUATION_ROWS = [
+  'revaluation.ingaende',
+  'revaluation.fusion',
+  'revaluation.forsaljningar',
+  'revaluation.omklassificeringar',
+  'revaluation.arets',
+  'revaluation.nedskrivningar',
+  'revaluation.avskrivningar',
+  'revaluation.omrakningsdifferenser',
+] as const
+
+export type FixedAssetRevaluationRow = (typeof FIXED_ASSET_REVALUATION_ROWS)[number]
+
+export type FixedAssetStatedRow = (typeof FIXED_ASSET_STATED_ROWS)[number] | FixedAssetRevaluationRow
+
+export function isFixedAssetRevaluationRow(value: string): value is FixedAssetRevaluationRow {
+  return (FIXED_ASSET_REVALUATION_ROWS as readonly string[]).includes(value)
+}
 
 /**
  * K2's koncessioner holds BAS 1010-1019 (k2BrPostForAccount): K2 has no post
@@ -174,6 +212,19 @@ const NEVER_NEGATIVE_ROWS: Partial<Record<FixedAssetStatedRow, string>> = {
     'Nedskrivningar som övertagits genom fusion kan bara öka de ackumulerade nedskrivningarna: ange ett positivt belopp.',
   'impairment.forsaljningar':
     'Nedskrivningar som lämnat posten genom försäljning eller utrangering anges som ett positivt belopp.',
+  'revaluation.ingaende': 'Ingående uppskrivningar kan inte vara negativa: ange ett positivt belopp.',
+  'revaluation.forsaljningar':
+    'Uppskrivningar som lämnat posten genom försäljning eller utrangering anges som ett positivt belopp.',
+  'revaluation.arets': 'Årets uppskrivningar anges som ett positivt belopp.',
+  'revaluation.nedskrivningar': 'Årets nedskrivningar på uppskrivet belopp anges som ett positivt belopp.',
+  'revaluation.avskrivningar': 'Årets avskrivningar på uppskrivet belopp anges som ett positivt belopp.',
+}
+
+/** Why a stated row cannot stand on the post, or null when it can. */
+export function statedRowPostIssue(post: string, row: string): string | null {
+  return post === NO_REVALUATION_POST && isFixedAssetRevaluationRow(row)
+    ? 'Noten för goodwill har inga rader för uppskrivningar.'
+    : null
 }
 
 /** Why a stated amount cannot stand on its row, or null when it can. */
@@ -217,7 +268,7 @@ export interface FixedAssetNoteTable {
   post: string | null
   label: string
   blocks: FixedAssetNoteBlock[]
-  /** Utgående redovisat värde: anskaffningsvärden less avskrivningar and nedskrivningar. */
+  /** Utgående redovisat värde: anskaffningsvärden and uppskrivningar less avskrivningar and nedskrivningar. */
   carrying: number
 }
 
@@ -267,6 +318,21 @@ const BLOCKS: ReadonlyArray<{
     ],
   },
   {
+    key: 'revaluation',
+    contra: false,
+    opening: 'Ingående uppskrivningar',
+    closing: 'Utgående uppskrivningar',
+    rows: [
+      { row: 'fusion', label: 'Fusion', effect: 1 },
+      { row: 'forsaljningar', label: 'Försäljningar/utrangeringar', effect: -1 },
+      { row: 'omklassificeringar', label: 'Omklassificeringar', effect: 1 },
+      { row: 'arets', label: 'Årets uppskrivningar', effect: 1 },
+      { row: 'nedskrivningar', label: 'Årets nedskrivningar på uppskrivet belopp', effect: -1 },
+      { row: 'avskrivningar', label: 'Årets avskrivningar på uppskrivet belopp', effect: -1 },
+      { row: 'omrakningsdifferenser', label: 'Omräkningsdifferenser', effect: 1 },
+    ],
+  },
+  {
     key: 'impairment',
     contra: true,
     opening: 'Ingående nedskrivningar',
@@ -287,9 +353,12 @@ const BLOCKS: ReadonlyArray<{
  * utvecklingsarbeten has no Inköp row: what comes onto the post is
  * "Aktiverade utgifter" (K3 element list 2021-10-31 rev 2026-08-31, Noter:
  * BalanseradeUtgifterUtvecklingsarbetenLiknadeArbetenForandringAnskaffningsvardenAktiveradeUtgifter).
+ * Byggnader och mark writes "av uppskrivet belopp" on one row where the
+ * other posts write "på".
  */
 const ROW_LABELS_OF_POST: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   BalanseradeUtgifterUtvecklingsarbetenLiknandeArbeten: { 'cost.inkop': 'Aktiverade utgifter' },
+  ByggnaderMark: { 'revaluation.nedskrivningar': 'Årets nedskrivningar av uppskrivet belopp' },
 }
 
 export const FIXED_ASSET_CARRYING_LABEL = 'Redovisat värde'
@@ -300,7 +369,39 @@ function isNotePost(value: string, posts: readonly string[] = K2_FIXED_ASSET_NOT
 }
 
 function isStatedRow(value: string): value is FixedAssetStatedRow {
-  return (FIXED_ASSET_STATED_ROWS as readonly string[]).includes(value)
+  return (FIXED_ASSET_STATED_ROWS as readonly string[]).includes(value) || isFixedAssetRevaluationRow(value)
+}
+
+/**
+ * What the stated uppskrivning rows of a post do to its accumulated
+ * uppskrivningar over the year: `opening` is what the year states it opened
+ * with, `raised` and `lowered` the year's movements, both positive.
+ */
+function statedRevaluation(stated: Partial<Record<FixedAssetStatedRow, number>>): {
+  opening: number
+  raised: number
+  lowered: number
+} {
+  let raised = 0
+  let lowered = 0
+  for (const row of FIXED_ASSET_REVALUATION_ROWS) {
+    if (row === 'revaluation.ingaende') continue
+    const effect = effectOf(row) * (stated[row] ?? 0)
+    if (effect > 0) raised = roundOre(raised + effect)
+    else lowered = roundOre(lowered - effect)
+  }
+  return { opening: stated['revaluation.ingaende'] ?? 0, raised, lowered }
+}
+
+/**
+ * Uppskrivningar that came or left with an asset in the year. The rows state
+ * them net of the avskrivningar on them, while the post's accounts moved
+ * gross, by amounts no row states.
+ */
+function revaluationMovedWithAssets(stated: Partial<Record<FixedAssetStatedRow, number>>): boolean {
+  return (['revaluation.fusion', 'revaluation.forsaljningar', 'revaluation.omklassificeringar'] as const).some(
+    (row) => (stated[row] ?? 0) !== 0,
+  )
 }
 
 /** What a positive amount on the row does to its block's balance. */
@@ -318,13 +419,16 @@ function effectOf(row: FixedAssetStatedRow): 1 | -1 {
  * rows are read for (K2_FIXED_ASSET_NOTE_POSTS, K3_FIXED_ASSET_NOTE_POSTS).
  * The split rows are kept on the post they are stated on, which only K3 has,
  * 0 included: a split row stated as 0 overrides what an earlier year stated
- * (k2KoncessionerSplit).
+ * (k2KoncessionerSplit). Uppskrivningar are kept for K3's posts only, and not
+ * on goodwill: a row stored while the year was reported under K3 never
+ * reaches a K2 note.
  */
 export function normalizeFixedAssetNoteRows(
   value: unknown,
   posts: readonly string[] = K2_FIXED_ASSET_NOTE_POSTS,
 ): FixedAssetNoteRows {
   const result: FixedAssetNoteRows = {}
+  const underK3 = posts.includes(K2_KONCESSIONER_SPLIT_POST)
   if (!value || typeof value !== 'object' || Array.isArray(value)) return result
   for (const [post, rows] of Object.entries(value as Record<string, unknown>)) {
     if (!isNotePost(post, posts) || !rows || typeof rows !== 'object' || Array.isArray(rows)) continue
@@ -332,6 +436,7 @@ export function normalizeFixedAssetNoteRows(
     for (const [row, amount] of Object.entries(rows as Record<string, unknown>)) {
       const split = post === K2_KONCESSIONER_SPLIT_POST && isK2KoncessionerSplitRow(row)
       if (!isStatedRow(row) && !split) continue
+      if (isFixedAssetRevaluationRow(row) && (!underK3 || statedRowPostIssue(post, row) !== null)) continue
       if (typeof amount !== 'number' || !Number.isFinite(amount)) continue
       const rounded = roundWhole(amount)
       if (split || (rounded !== 0 && statedRowIssue(row as FixedAssetStatedRow, rounded) === null)) kept[row] = rounded
@@ -390,6 +495,8 @@ export interface CarriedOpening {
   cost: number
   /** In the ingående avskrivningar beyond the register's. */
   depreciation: number
+  /** The ingående uppskrivningar (K3): absent when there are none. */
+  revaluation?: number
 }
 
 const NOTHING_CARRIED: CarriedOpening = { cost: 0, depreciation: 0 }
@@ -400,7 +507,9 @@ const NOTHING_CARRIED: CarriedOpening = { cost: 0, depreciation: 0 }
  * anskaffningsvärden or avskrivningar without the register knowing, and it
  * stays on the post's accounts: every later year opens with it, until a
  * stated row takes it out again (when the asset is sold, the opposite
- * amount). The nedskrivning rows need no carrying: they describe movements
+ * amount). The uppskrivningar of a K3 note, which only the rows hold, carry
+ * the same way: a year opens with what all rows of the years before leave.
+ * The nedskrivning rows need no carrying: they describe movements
  * on the write-down accounts, whose balance the ledger holds.
  */
 export function carriedFromEarlierYears(
@@ -413,16 +522,19 @@ export function carriedFromEarlierYears(
       const stated = year[post]
       if (!stated) continue
       const before = carried.get(post) ?? NOTHING_CARRIED
+      const written = statedRevaluation(stated)
+      const revaluation = roundOre((before.revaluation ?? 0) + written.opening + written.raised - written.lowered)
       carried.set(post, {
         cost: roundOre(before.cost + effectOf('cost.omrakningsdifferenser') * (stated['cost.omrakningsdifferenser'] ?? 0)),
         depreciation: roundOre(
           before.depreciation + effectOf('depreciation.omrakningsdifferenser') * (stated['depreciation.omrakningsdifferenser'] ?? 0),
         ),
+        ...(revaluation !== 0 ? { revaluation } : {}),
       })
     }
   }
   for (const [post, amounts] of carried) {
-    if (amounts.cost === 0 && amounts.depreciation === 0) carried.delete(post)
+    if (amounts.cost === 0 && amounts.depreciation === 0 && !amounts.revaluation) carried.delete(post)
   }
   return carried
 }
@@ -432,8 +544,9 @@ export interface EarlierYearRows {
   rows: FixedAssetNoteRows
   /**
    * Set when the year is reported under K2 and its rows reach a post K3
-   * reads otherwise (koncessioner's omräkningsdifferenser, or rows on the
-   * K3-only post stored while the year was K3): the K3 posts of the
+   * reads otherwise (koncessioner's omräkningsdifferenser, or rows stored while
+   * the year was K3 that only a K3 note holds: rows on the K3-only post and
+   * uppskrivningar): the K3 posts of the
    * register's assets on the accounts of K2's koncessioner that year
    * (balanserade utgifter, koncessioner, both or none).
    */
@@ -498,9 +611,9 @@ export function k2KoncessionerSplit(
  * that part of all K2 years' rows on koncessioner lands on balanserade
  * utgifter, the rest on koncessioner. `fromK2` gives the total, what the
  * register placed of it, which a split row must account for too, and how
- * many K2 years stated such a row. A K2 year's rows on the K3-only post,
- * stored while the year was K3, were never in its report and are not
- * carried.
+ * many K2 years stated such a row. A K2 year's rows on the K3-only post and
+ * its uppskrivningar, stored while the year was K3, were never in its report
+ * and are not carried.
  */
 export function carriedIntoK3Year(
   earlierYears: readonly EarlierYearRows[],
@@ -529,8 +642,14 @@ export function carriedIntoK3Year(
       continue
     }
     // K2 has no post for 1010-1019 (BFNAR 2016:10 punkt 4.7).
-    const rows: FixedAssetNoteRows = { ...year.rows }
-    delete rows[K2_KONCESSIONER_SPLIT_POST]
+    const rows: FixedAssetNoteRows = Object.fromEntries(
+      Object.entries(year.rows)
+        .filter(([post]) => post !== K2_KONCESSIONER_SPLIT_POST)
+        .map(([post, stated]) => [
+          post,
+          Object.fromEntries(Object.entries(stated ?? {}).filter(([row]) => !isFixedAssetRevaluationRow(row))),
+        ]),
+    )
     const koncessioner = rows[K2_KONCESSIONER]
     if (!koncessioner) {
       years.push(rows)
@@ -678,6 +797,11 @@ export interface GrossMovement {
  * block of the same amount, neither of them booked, leaves the redovisat
  * värde where it was. Meant for the posts that tie: on one that does not,
  * the tie-out has already named the difference, and this would name it again.
+ * The year's uppskrivning rows may be booked on the same accounts, and which
+ * of them holds which part cannot be told: the difference may then be off by
+ * what those rows raised and lowered, and no more. Only a post whose
+ * uppskrivningar came or left with an asset (revaluationMovedWithAssets) is
+ * not checked: its rows are net of avskrivningar the accounts hold gross.
  */
 export function statedTranslationIssues(
   tables: readonly FixedAssetNoteTable[],
@@ -689,6 +813,8 @@ export function statedTranslationIssues(
   for (const table of tables) {
     if (table.post === null || !isNotePost(table.post, posts)) continue
     const rows = stated[table.post] ?? {}
+    const revaluation = statedRevaluation(rows)
+    if (revaluationMovedWithAssets(rows)) continue
     const gross = grossMovements.get(table.post) ?? { cost: 0, depreciation: 0 }
     // What the register's rows of a block did to its balance in the year.
     const registerMoved = (key: FixedAssetBlockKey, statedRow: FixedAssetStatedRow): number =>
@@ -701,7 +827,8 @@ export function statedTranslationIssues(
     const cost = rows['cost.omrakningsdifferenser'] ?? 0
     if (cost !== 0) {
       const beyond = roundOre(gross.cost - registerMoved('cost', 'cost.omrakningsdifferenser'))
-      if (Math.abs(beyond - effectOf('cost.omrakningsdifferenser') * cost) > 1) {
+      const off = roundOre(beyond - effectOf('cost.omrakningsdifferenser') * cost)
+      if (off > revaluation.raised + 1 || off < -revaluation.lowered - 1) {
         issues.push(
           `Anläggningsnoten för ${table.label}: omräkningsdifferensen i anskaffningsvärdena är angiven till ${signedKronor(cost)} kr, men postens anskaffningskonton har under året ändrats med ${signedKronor(beyond)} kr utöver anläggningsregistret. En angiven omräkningsdifferens måste vara bokförd på postens konton.`,
         )
@@ -711,7 +838,9 @@ export function statedTranslationIssues(
     const depreciation = rows['depreciation.omrakningsdifferenser'] ?? 0
     if (depreciation !== 0 && gross.depreciation !== null) {
       const beyond = roundOre(gross.depreciation - registerMoved('depreciation', 'depreciation.omrakningsdifferenser'))
-      if (Math.abs(beyond - effectOf('depreciation.omrakningsdifferenser') * depreciation) > 1) {
+      // The accounts of avskrivningar are contra accounts: what lowers the uppskrivningar raises them.
+      const off = roundOre(beyond - effectOf('depreciation.omrakningsdifferenser') * depreciation)
+      if (off > revaluation.lowered + 1 || off < -revaluation.raised - 1) {
         issues.push(
           `Anläggningsnoten för ${table.label}: omräkningsdifferensen i avskrivningarna är angiven till ${signedKronor(depreciation)} kr (ett positivt belopp minskar de ackumulerade avskrivningarna), men postens konton för ackumulerade avskrivningar har under året ändrats med ${signedKronor(beyond)} kr utöver anläggningsregistret (ett positivt belopp ökar dem). En angiven omräkningsdifferens måste vara bokförd på postens konton.`,
         )
@@ -719,6 +848,78 @@ export function statedTranslationIssues(
     }
   }
   return issues
+}
+
+/**
+ * Stated uppskrivningar must be on the post's accounts. The rows that raise
+ * them cannot exceed what the accounts that hold the post's
+ * anskaffningsvärden and uppskrivningar were debited beyond what the register
+ * and a stated omräkningsdifferens put there: the tie of the post's value
+ * cannot see an uppskrivning and an avskrivning of the uppskrivet belopp that
+ * cancel when neither is booked. An asset taken over with avskrivningar may be
+ * booked net of them, so they are not counted as debits of the register's.
+ * Nor can the accumulated uppskrivningar close below zero. Meant for the posts that tie (statedTranslationIssues).
+ */
+export function statedRevaluationIssues(
+  tables: readonly FixedAssetNoteTable[],
+  stated: FixedAssetNoteRows,
+  /** What each post's accounts of anskaffningsvärden and uppskrivningar were debited in the year (costDebitsByPost). */
+  costDebits: ReadonlyMap<string, number>,
+): string[] {
+  const issues: string[] = []
+  for (const table of tables) {
+    const block = table.blocks.find((candidate) => candidate.key === 'revaluation')
+    if (table.post === null || !block) continue
+    const closing = block.rows.find((row) => row.kind === 'closing')?.amount ?? 0
+    if (closing < 0) {
+      issues.push(
+        `Anläggningsnoten för ${table.label}: raderna för uppskrivningar ger utgående uppskrivningar på ${signedKronor(closing)} kr, och de kan inte vara negativa. Finns det uppskrivningar från tidigare år som inte är angivna i Accounted anges de på raden revaluation.ingaende.`,
+      )
+    }
+    const { raised } = statedRevaluation(stated[table.post as FixedAssetNotePost] ?? {})
+    if (raised === 0) continue
+    const raisedOn = (key: FixedAssetBlockKey, names?: readonly string[]) =>
+      (table.blocks.find((candidate) => candidate.key === key)?.rows ?? [])
+        .filter((row) => row.kind === 'movement' && row.effect * row.amount > 0 && (!names || names.includes(row.key)))
+        .reduce((sum, row) => sum + row.effect * row.amount, 0)
+    const others = roundOre(raisedOn('cost') - raisedOn('depreciation', ['depreciation.fusion', 'depreciation.omklassificeringar']))
+    const debited = Math.max(0, roundOre((costDebits.get(table.post) ?? 0) - others))
+    if (raised - debited <= 1) continue
+    issues.push(
+      `Anläggningsnoten för ${table.label}: de angivna raderna ökar uppskrivningarna med ${formatPdfKronor(raised)} kr, men postens konton för anskaffningsvärden och uppskrivningar har debiterats ${formatPdfKronor(debited)} kr under året utöver notens övriga rader. En angiven uppskrivning måste vara bokförd på postens konton.`,
+    )
+  }
+  return issues
+}
+
+/**
+ * A post with a stated uppskrivning whose anskaffningskonton rose by more
+ * than its rows say. The value ties, so the rest was taken back on another of
+ * its accounts: typically an avskrivning on the uppskrivet belopp left out,
+ * and the uppskrivning stated that much too low. A notice and not a refusal,
+ * as the same is true of a purchase booked straight on the account.
+ */
+export function understatedRevaluationNotices(
+  tables: readonly FixedAssetNoteTable[],
+  stated: FixedAssetNoteRows,
+  grossMovements: ReadonlyMap<string, GrossMovement>,
+): string[] {
+  const notices: string[] = []
+  for (const table of tables) {
+    if (table.post === null) continue
+    const rows = stated[table.post as FixedAssetNotePost] ?? {}
+    const { raised } = statedRevaluation(rows)
+    if (raised === 0 || revaluationMovedWithAssets(rows)) continue
+    const onRows = (table.blocks.find((block) => block.key === 'cost')?.rows ?? [])
+      .filter((row) => row.kind === 'movement')
+      .reduce((sum, row) => sum + row.effect * row.amount, 0)
+    const beyond = roundOre((grossMovements.get(table.post)?.cost ?? 0) - onRows)
+    if (beyond - raised <= 1) continue
+    notices.push(
+      `Uppskrivningar, ${table.label}: postens konton för anskaffningsvärden och uppskrivningar har under året ökat med ${formatPdfKronor(beyond)} kr utöver notens rader för anskaffningsvärden, men de angivna raderna ökar uppskrivningarna med ${formatPdfKronor(raised)} kr. Kontrollera att hela uppskrivningen är angiven och att årets avskrivning på det uppskrivna beloppet har en egen rad.`,
+    )
+  }
+  return notices
 }
 
 /**
@@ -795,6 +996,7 @@ function buildTable(
     // "Minskning (ökning)": what came in with the asset raises the accumulated amount.
     'depreciation.omklassificeringar': -cameWith.reclassification,
     'depreciation.arets': register.aretsAvskrivning + cameWith.purchase + cameWith.business_acquisition,
+    'revaluation.opening': (carried.revaluation ?? 0) + s('revaluation.ingaende'),
     'impairment.opening': register.ibNed + outside.opening,
     // The register's disposals, and what left the write-down accounts beyond it the same way.
     'impairment.forsaljningar': register.avgaendeNed + s('impairment.forsaljningar'),
@@ -803,7 +1005,7 @@ function buildTable(
   }
   const value = (key: string): number => roundOre(known[key] ?? (isStatedRow(key) ? s(key) : 0))
 
-  const closing: Record<FixedAssetBlockKey, number> = { cost: 0, depreciation: 0, impairment: 0 }
+  const closing: Record<FixedAssetBlockKey, number> = { cost: 0, depreciation: 0, revaluation: 0, impairment: 0 }
   const blocks: FixedAssetNoteBlock[] = []
   for (const def of BLOCKS) {
     const opening = value(`${def.key}.opening`)
@@ -833,7 +1035,7 @@ function buildTable(
     post,
     label,
     blocks,
-    carrying: roundOre(closing.cost - closing.depreciation - closing.impairment),
+    carrying: roundOre(closing.cost - closing.depreciation + closing.revaluation - closing.impairment),
   }
 }
 
@@ -957,7 +1159,7 @@ export interface GrossOpening {
 /** A part of a table's opening balance that differs from the books (fixedAssetGrossOpeningDifferences). */
 export interface FixedAssetGrossOpeningDifference {
   /** 'contra': avskrivningar and nedskrivningar together, when the books cannot tell them apart. */
-  part: FixedAssetBlockKey | 'contra'
+  part: Exclude<FixedAssetBlockKey, 'revaluation'> | 'contra'
   note: number
   books: number
 }
@@ -971,7 +1173,9 @@ export interface FixedAssetGrossOpeningDifference {
  * value cannot tell apart: the note puts an amount in the wrong part (split
  * rows that move anskaffningsvärden and avskrivningar between two posts by
  * amounts that cancel in each), or the books hold it in another part than
- * the note does (avskrivningar booked on the anskaffningskonto).
+ * the note does (avskrivningar booked on the anskaffningskonto). A table that
+ * opens with uppskrivningar is not compared: the books hold them on the same
+ * accounts as the anskaffningsvärden or the avskrivningar.
  */
 export function fixedAssetGrossOpeningDifferences(
   table: FixedAssetNoteTable,
@@ -980,6 +1184,7 @@ export function fixedAssetGrossOpeningDifferences(
   const openingOf = (key: FixedAssetBlockKey) =>
     table.blocks.find((block) => block.key === key)?.rows.find((row) => row.kind === 'opening')?.amount ?? 0
   const differences: FixedAssetGrossOpeningDifference[] = []
+  if (openingOf('revaluation') !== 0) return differences
   const compare = (part: FixedAssetGrossOpeningDifference['part'], note: number, onBooks: number) => {
     if (Math.abs(note - onBooks) > 1) differences.push({ part, note: roundOre(note), books: roundOre(onBooks) })
   }
@@ -1051,8 +1256,9 @@ export function fixedAssetPostTieOut(
       const message = `Anläggningsnoten för ${table.label}: redovisat värde (${formatPdfKronor(table.carrying)} kr) stämmer inte med balansräkningens bokförda värde för posten (${formatPdfKronor(closingOnBooks)} kr).`
       if (stated) {
         result.closingBlocked = true
+        const revaluation = table.blocks.some((block) => block.key === 'revaluation')
         result.errors.push(
-          `${message} Noten har rader som angetts för året eller tidigare år (omräkningsdifferenser eller nedskrivningar som kommit genom fusion, försäljning, omklassificering eller omräkning): den måste stämma mot balansräkningen innan årsredovisningen kan låsas. Kontrollera att raderna motsvarar det som är bokfört på postens konton.`,
+          `${message} Noten har rader som angetts för året eller tidigare år (${revaluation ? 'uppskrivningar, ' : ''}omräkningsdifferenser eller nedskrivningar som kommit genom fusion, försäljning, omklassificering eller omräkning): den måste stämma mot balansräkningen innan årsredovisningen kan låsas. Kontrollera att raderna motsvarar det som är bokfört på postens konton.${revaluation ? ' Nedskrivningar som är bokförda på postens nedskrivningskonton visar noten redan som nedskrivningar: de anges inte på raderna för uppskrivningar.' : ''}`,
         )
       } else {
         result.closingWarnings.push(

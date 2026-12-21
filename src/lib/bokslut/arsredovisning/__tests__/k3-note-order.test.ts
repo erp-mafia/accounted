@@ -58,6 +58,7 @@ describe('orderK3Notes', () => {
         'Exceptionella intäkter och kostnader',
         // c) the balansräkning, in the order of its posts
         'Anläggningstillgångar',
+        'Uppskrivningar',
         'Nedskrivningar av anläggningstillgångar',
         'Finansiella leasingavtal',
         'Finansiella anläggningstillgångar',

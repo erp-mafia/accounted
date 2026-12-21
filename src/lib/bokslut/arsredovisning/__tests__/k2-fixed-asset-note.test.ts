@@ -24,7 +24,9 @@ import {
   mergeFixedAssetNoteRows,
   normalizeFixedAssetNoteRows,
   postsWithStatedRows,
+  statedRevaluationIssues,
   statedRowIssue,
+  statedRowPostIssue,
   statedTranslationIssues,
   statedWriteDownIssues,
   unstatedWriteDownReleases,
@@ -1178,5 +1180,139 @@ describe('a K3 year reads what K2 years stated by their accounts', () => {
     expect(postsWithStatedRows(normalizeFixedAssetNoteRows(stated, K3_FIXED_ASSET_NOTE_POSTS))).toEqual([DEVELOPMENT])
     // Not an omräkningsdifferens of the year: nothing of it carries as one.
     expect(carriedFromEarlierYears([{ [DEVELOPMENT]: { 'k2.cost.omrakningsdifferenser': 7_000 } }], K3_FIXED_ASSET_NOTE_POSTS).size).toBe(0)
+  })
+})
+
+describe('uppskrivningar (a K3 note)', () => {
+  const BUILDINGS = 'ByggnaderMark'
+  const building = makeAsset({
+    category: 'building',
+    bas_asset_account: '1110',
+    acquisition_cost: 1_000_000,
+    figures: { ibAck: 100_000, aretsAvskrivning: 20_000, avgaendeAck: 0 },
+  })
+  const buildK3 = (stated: FixedAssetNoteRows, carried?: ReadonlyMap<string, CarriedOpening>) =>
+    buildK2FixedAssetTables({
+      assets: [building],
+      periodStart: PERIOD_START,
+      periodEnd: PERIOD_END,
+      stated,
+      postOfAccount: (account) => k3BrPostForAccount(account, 'aktiebolag'),
+      labelOfPost: (post) => k3AssetPostLabel(post) ?? post,
+      postOrder: statementConcepts(K3_BALANSRAKNING_TILLGANGAR),
+      notePosts: K3_FIXED_ASSET_NOTE_POSTS,
+      carried,
+    })
+  const ALL_ROWS = {
+    'revaluation.ingaende': 300_000,
+    'revaluation.fusion': 10_000,
+    'revaluation.forsaljningar': 40_000,
+    'revaluation.omklassificeringar': -5_000,
+    'revaluation.arets': 200_000,
+    'revaluation.nedskrivningar': 15_000,
+    'revaluation.avskrivningar': 25_000,
+    'revaluation.omrakningsdifferenser': 2_000,
+  }
+
+  it('rolls the uppskrivningar forward between avskrivningar and nedskrivningar and adds them to the redovisat värde', () => {
+    const [table] = buildK3({ [BUILDINGS]: ALL_ROWS })
+    expect(table.blocks.map((block) => block.key)).toEqual(['cost', 'depreciation', 'revaluation'])
+    // 300 000 + 10 000 - 40 000 - 5 000 + 200 000 - 15 000 - 25 000 + 2 000
+    expect(amounts(table)).toMatchObject({ 'revaluation.opening': 300_000, 'revaluation.closing': 427_000 })
+    // 1 000 000 - 120 000 + 427 000
+    expect(table.carrying).toBe(1_307_000)
+    const body = plainSpaces(fixedAssetNoteBody([table]))
+    expect(body).toContain('Ingående uppskrivningar: 300 000 kr')
+    expect(body).toContain('Årets uppskrivningar: 200 000 kr')
+    expect(body).toMatch(/Årets avskrivningar på uppskrivet belopp: .25 000 kr/)
+    expect(body).toMatch(/Årets nedskrivningar av uppskrivet belopp: .15 000 kr/)
+  })
+
+  it('has no block when nothing is stated', () => {
+    expect(buildK3({})[0].blocks.map((block) => block.key)).toEqual(['cost', 'depreciation'])
+  })
+
+  it('opens the next year with what the years before leave', () => {
+    const carried = carriedFromEarlierYears(
+      [{ [BUILDINGS]: { 'revaluation.arets': 200_000 } }, { [BUILDINGS]: { 'revaluation.avskrivningar': 20_000 } }],
+      K3_FIXED_ASSET_NOTE_POSTS,
+    )
+    expect([...carried.entries()]).toEqual([[BUILDINGS, { cost: 0, depreciation: 0, revaluation: 180_000 }]])
+    const [table] = buildK3({ [BUILDINGS]: { 'revaluation.avskrivningar': 20_000 } }, carried)
+    expect(amounts(table)).toMatchObject({ 'revaluation.opening': 180_000, 'revaluation.closing': 160_000 })
+  })
+
+  it('carries what the opening row states once, and forgets the post when a sale takes it all out', () => {
+    const years = [{ [BUILDINGS]: { 'revaluation.ingaende': 80_000 } }, { [BUILDINGS]: { 'revaluation.forsaljningar': 80_000 } }]
+    expect(carriedFromEarlierYears(years.slice(0, 1), K3_FIXED_ASSET_NOTE_POSTS).get(BUILDINGS)?.revaluation).toBe(80_000)
+    expect(carriedFromEarlierYears(years, K3_FIXED_ASSET_NOTE_POSTS).size).toBe(0)
+  })
+
+  it('keeps the rows out of a K2 note, and off goodwill, whose K3 note has none', () => {
+    const rows = { [BUILDINGS]: { 'revaluation.arets': 1_000 }, Goodwill: { 'revaluation.arets': 1_000 } }
+    expect(normalizeFixedAssetNoteRows(rows)).toEqual({})
+    expect(normalizeFixedAssetNoteRows(rows, K3_FIXED_ASSET_NOTE_POSTS)).toEqual({ [BUILDINGS]: { 'revaluation.arets': 1_000 } })
+    expect(statedRowPostIssue('Goodwill', 'revaluation.arets')).toContain('goodwill')
+    expect(statedRowPostIssue('Goodwill', 'cost.omrakningsdifferenser')).toBeNull()
+    expect(statedRowPostIssue(BUILDINGS, 'revaluation.arets')).toBeNull()
+  })
+
+  it('does not carry the uppskrivningar of a year reported under K2 into a K3 year', () => {
+    const rows = { [BUILDINGS]: { 'revaluation.arets': 1_000, 'cost.omrakningsdifferenser': 500 } }
+    const { carried } = carriedIntoK3Year([{ rows, k2: { koncessionerAssetPosts: new Set() } }], {})
+    expect(carried.get(BUILDINGS)).toEqual({ cost: 500, depreciation: 0 })
+    expect(carriedIntoK3Year([{ rows }], {}).carried.get(BUILDINGS)).toEqual({ cost: 500, depreciation: 0, revaluation: 1_000 })
+  })
+
+  it('refuses a negative amount on the rows whose standard label names one direction', () => {
+    for (const row of ['ingaende', 'forsaljningar', 'arets', 'nedskrivningar', 'avskrivningar'] as const) {
+      expect(statedRowIssue(`revaluation.${row}`, -1), row).toContain('positivt belopp')
+    }
+    for (const row of ['fusion', 'omklassificeringar', 'omrakningsdifferenser'] as const) {
+      expect(statedRowIssue(`revaluation.${row}`, -1), row).toBeNull()
+    }
+  })
+
+  describe('statedRevaluationIssues', () => {
+    const issues = (rows: Record<string, number>, debited: number) => {
+      const stated: FixedAssetNoteRows = { [BUILDINGS]: rows }
+      return statedRevaluationIssues(buildK3(stated), stated, new Map([[BUILDINGS, debited]])).map(plainSpaces)
+    }
+
+    it('says nothing when the uppskrivning is booked', () => {
+      expect(issues({ 'revaluation.arets': 200_000, 'revaluation.avskrivningar': 5_000 }, 200_000)).toEqual([])
+    })
+
+    it('refuses an uppskrivning and an avskrivning that cancel when neither is booked', () => {
+      expect(issues({ 'revaluation.arets': 50_000, 'revaluation.avskrivningar': 50_000 }, 0)).toEqual([
+        expect.stringMatching(/ökar uppskrivningarna med 50 000 kr, men .* har debiterats 0 kr/),
+      ])
+    })
+
+    it('does not count what another row of the note already explains', () => {
+      expect(issues({ 'cost.omrakningsdifferenser': 30_000, 'revaluation.arets': 30_000 }, 30_000)).toHaveLength(1)
+      expect(issues({ 'cost.omrakningsdifferenser': 30_000, 'revaluation.arets': 30_000 }, 60_000)).toEqual([])
+    })
+
+    it('does not refuse an uppskrivning beside an asset taken over and booked net of its avskrivningar', () => {
+      const stated: FixedAssetNoteRows = { [BUILDINGS]: { 'revaluation.arets': 300_000 } }
+      const row = (key: string, amount: number) => ({ key, label: key, amount, effect: 1 as const, kind: 'movement' as const })
+      const table: FixedAssetNoteTable = {
+        post: BUILDINGS,
+        label: 'Byggnader och mark',
+        carrying: 1_100_000,
+        blocks: [
+          { key: 'cost', contra: false, rows: [row('cost.fusion', 1_000_000)] },
+          { key: 'depreciation', contra: true, rows: [row('depreciation.fusion', 200_000)] },
+          { key: 'revaluation', contra: false, rows: [row('revaluation.arets', 300_000)] },
+        ],
+      }
+      expect(statedRevaluationIssues([table], stated, new Map([[BUILDINGS, 1_100_000]]))).toEqual([])
+      expect(statedRevaluationIssues([table], stated, new Map([[BUILDINGS, 1_000_000]]))).toHaveLength(1)
+    })
+
+    it('refuses accumulated uppskrivningar below zero and names the opening row', () => {
+      expect(issues({ 'revaluation.avskrivningar': 10_000 }, 0)).toEqual([expect.stringContaining('revaluation.ingaende')])
+    })
   })
 })

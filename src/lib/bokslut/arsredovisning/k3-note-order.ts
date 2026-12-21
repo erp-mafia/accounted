@@ -64,6 +64,7 @@ const K3_NOTE_ORDER: readonly K3NoteSlot[] = [
   // c) Upplysningar till balansräkningen. A note on more than one post
   // stands at its first.
   { note: 'Anläggningstillgångar' }, // the immateriella and materiella posts
+  { requirement: 'not.uppskrivningar' }, // the same posts
   { note: 'Nedskrivningar av anläggningstillgångar' }, // the same posts
   { requirement: 'not.finansiella_leasingavtal' }, // NotFinansiellaLeasingavtalLeasetagare
   { note: 'Finansiella anläggningstillgångar' }, // from NotAndelarKoncernforetag

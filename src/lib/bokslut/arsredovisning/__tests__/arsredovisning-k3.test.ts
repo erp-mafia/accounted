@@ -1702,6 +1702,97 @@ describe('buildArsredovisningData: write-downs in the anläggningar note (ÅRL 5
     expect(data.warnings.find((w) => w.startsWith('Anläggningsnoten'))).toBeUndefined()
   })
 
+  // K3 only: an uppskrivning, which the register does not hold (ÅRL 4 kap. 6 §).
+  const written = (accountingFramework: 'k2' | 'k3', rows: Record<string, number>, earlier?: Record<string, number>) =>
+    buildArsredovisningData(
+      // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
+      makeSupabase({
+        accountingFramework,
+        fixedAssetNoteRows: { ByggnaderMark: rows },
+        ...(earlier ? { fixedAssetNoteRowsByPeriod: { fp0: { ByggnaderMark: earlier } } } : {}),
+      }),
+      'co1',
+      'fp1',
+    )
+
+  it('K3: prints an uppskrivning booked on the post\'s account, tied to the balance sheet', async () => {
+    plantLedger([ledgerRow('1130', 900_000, 300_000)], [landWithoutWriteDowns])
+    const data = await written('k3', { 'revaluation.arets': 300_000 })
+    const note = data.noter.find((n) => n.title === 'Anläggningstillgångar')
+    expect(note?.body).toMatch(/Utgående anskaffningsvärden: 900\s000 kr/)
+    expect(note?.body).toMatch(/Årets uppskrivningar: 300\s000 kr/)
+    expect(note?.body).toMatch(/Utgående uppskrivningar: 300\s000 kr/)
+    expect(note?.fixedAssets?.map((table) => [table.post, table.carrying])).toEqual([['ByggnaderMark', 1_200_000]])
+    expect((data.errors ?? []).filter((e) => e.startsWith('Anläggningsnot'))).toEqual([])
+  })
+
+  it('K3: opens the year with the uppskrivning an earlier year stated', async () => {
+    plantLedger([ledgerRow('1130', 1_200_000)], [landWithoutWriteDowns], [
+      { id: 'fp0', name: '2024', period_start: '2024-01-01', period_end: '2024-12-31' },
+      { id: 'fp1', name: '2025', period_start: '2025-01-01', period_end: '2025-12-31' },
+    ])
+    const data = await written('k3', {}, { 'revaluation.arets': 300_000 })
+    const note = data.noter.find((n) => n.title === 'Anläggningstillgångar')
+    expect(note?.body).toMatch(/Ingående uppskrivningar: 300\s000 kr/)
+    expect((data.errors ?? []).filter((e) => e.startsWith('Anläggningsnot'))).toEqual([])
+  })
+
+  it('K3: blocks an uppskrivning that was never booked, also when an avskrivning on it cancels the amount', async () => {
+    plantLedger([ledgerRow('1130', 900_000)], [landWithoutWriteDowns])
+    const unbooked = await written('k3', { 'revaluation.arets': 300_000 })
+    expect(unbooked.errors).toEqual([expect.stringMatching(/^Anläggningsnoten för Byggnader och mark: redovisat värde .*\(uppskrivningar, /)])
+    const cancelling = await written('k3', { 'revaluation.arets': 50_000, 'revaluation.avskrivningar': 50_000 })
+    expect(cancelling.errors).toEqual([expect.stringMatching(/de angivna raderna ökar uppskrivningarna med 50\s000 kr/)])
+  })
+
+  it('K3: blocks omräkningsdifferenser that were never booked, also in a year with an avskrivning on uppskrivet belopp', async () => {
+    plantLedger([ledgerRow('1130', 1_200_000), { ...ledgerRow('1119', 0, 0, 20_000), account_name: 'Ackumulerade avskrivningar på byggnader' }], [landWithoutWriteDowns], [
+      { id: 'fp0', name: '2024', period_start: '2024-01-01', period_end: '2024-12-31' },
+      { id: 'fp1', name: '2025', period_start: '2025-01-01', period_end: '2025-12-31' },
+    ])
+    const earlier = { 'revaluation.arets': 300_000 }
+    const booked = await written('k3', { 'revaluation.avskrivningar': 20_000 }, earlier)
+    expect((booked.errors ?? []).filter((e) => e.startsWith('Anläggningsnot'))).toEqual([])
+    const invented = { 'cost.omrakningsdifferenser': 50_000, 'depreciation.omrakningsdifferenser': -50_000 }
+    const data = await written('k3', { 'revaluation.avskrivningar': 20_000, ...invented }, earlier)
+    expect(data.errors).toEqual([
+      expect.stringMatching(/omräkningsdifferensen i anskaffningsvärdena är angiven till/),
+      expect.stringMatching(/omräkningsdifferensen i avskrivningarna är angiven till/),
+    ])
+  })
+
+  it('K3: says when an uppskrivning is stated net of the avskrivning on it', async () => {
+    plantLedger([ledgerRow('1130', 900_000, 300_000), { ...ledgerRow('1119', 0, 0, 30_000), account_name: 'Ackumulerade avskrivningar på byggnader' }], [landWithoutWriteDowns])
+    const notices = (data: Awaited<ReturnType<typeof written>>) => data.warnings.filter((w) => w.startsWith('Uppskrivningar, '))
+    expect(notices(await written('k3', { 'revaluation.arets': 270_000 }))).toEqual([
+      expect.stringMatching(/ökat med 300\s000 kr .* ökar uppskrivningarna med 270\s000 kr/),
+    ])
+    expect(notices(await written('k3', { 'revaluation.arets': 300_000, 'revaluation.avskrivningar': 30_000 }))).toEqual([])
+  })
+
+  it('K3: asks what the uppskrivning of the year was used for, and only that year', async () => {
+    plantLedger([ledgerRow('1130', 900_000, 300_000)], [landWithoutWriteDowns])
+    const factsOf = async (rows: Record<string, number>) => {
+      const supabase = makeSupabase({ accountingFramework: 'k3', fixedAssetNoteRows: { ByggnaderMark: rows } })
+      // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
+      return (await buildArsredovisningReport(supabase, 'co1', 'fp1')).k3?.facts
+    }
+    expect((await factsOf({ 'revaluation.arets': 300_000 }))?.revaluedInYear).toBe(true)
+    plantLedger([ledgerRow('1130', 900_000)], [landWithoutWriteDowns])
+    const without = await factsOf({})
+    expect(without).toBeDefined()
+    expect(without?.revaluedInYear).toBeUndefined()
+  })
+
+  it('K2: never prints uppskrivningar stored while the year was reported under K3', async () => {
+    plantLedger([ledgerRow('1130', 900_000)], [landWithoutWriteDowns])
+    const data = await written('k2', { 'revaluation.arets': 300_000 })
+    const note = data.noter.find((n) => n.title === 'Anläggningstillgångar')
+    expect(note?.body).not.toContain('ppskrivningar')
+    expect(note?.fixedAssets?.map((table) => [table.post, table.carrying])).toEqual([['ByggnaderMark', 900_000]])
+    expect(data.errors).toBeUndefined()
+  })
+
   // K2 over two years: what an earlier year stated is still on the post's
   // accounts, so the next year opens with it.
   const TWO_YEARS = [
