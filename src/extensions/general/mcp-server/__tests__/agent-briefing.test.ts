@@ -919,6 +919,27 @@ describe('gnubok_get_agent_briefing tool', () => {
     expect('dimensions' in result).toBe(false)
     expect(result.company).toBeDefined()
   })
+
+  it('says the ledger patterns are missing, not empty, and still briefs, when the ledger stats time out', async () => {
+    const tool = tools.find((t) => t.name === 'gnubok_get_agent_briefing')!
+    const supabase = mockSupabase({ profile: null }) as Record<string, unknown>
+    supabase.rpc = vi.fn(async (fn: string) =>
+      fn === 'get_ledger_usage_stats'
+        ? { data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } }
+        : { data: null, error: { message: `no ${fn} in this mock` } },
+    )
+
+    const result = (await tool.execute({}, 'company-1', 'user-1', supabase as never, { type: 'api_key' })) as Record<string, unknown>
+
+    expect(supabase.rpc).toHaveBeenCalledWith('get_ledger_usage_stats', expect.objectContaining({ p_company_id: 'company-1' }))
+    expect(result.ledger_context).toEqual({
+      resource_uri: 'Accounted://ledger/context',
+      unavailable: true,
+      message: expect.stringContaining('unknown on this answer, not empty'),
+    })
+    expect(result.ledger_context).not.toHaveProperty('top_counterparty_patterns')
+    expect(result.company).toBeDefined()
+  })
 })
 
 // Defined measures (lib/measures): the briefing says they exist and how to
