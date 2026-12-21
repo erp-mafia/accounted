@@ -1144,7 +1144,7 @@
     }
   },
   "failureToast": {
-    "count": 922,
+    "count": 918,
     "files": {
       "app/(auth)/login/login-client.tsx": 1,
       "app/(auth)/mfa/verify/page.tsx": 1,
@@ -1358,7 +1358,7 @@
       "components/settings/PdfPrintSettings.tsx": 2,
       "components/settings/PeppolReceiveSettings.tsx": 2,
       "components/settings/sections/AccountSettingsContent.tsx": 4,
-      "components/settings/sections/AnpassaSettingsContent.tsx": 3,
+      "components/settings/sections/AnpassaSettingsContent.tsx": 1,
       "components/settings/sections/AttestSettingsContent.tsx": 6,
       "components/settings/sections/BankingSettingsContent.tsx": 1,
       "components/settings/sections/BankPaymentsSettingsContent.tsx": 1,
@@ -1376,7 +1376,7 @@
       "components/settings/TemplateForm.tsx": 2,
       "components/settings/use-save-settings.ts": 1,
       "components/settings/useApiKeys.ts": 1,
-      "components/settings/VoucherSeriesPerCashAccountForm.tsx": 6,
+      "components/settings/VoucherSeriesPerCashAccountForm.tsx": 4,
       "components/signing/CopyLink.tsx": 1,
       "components/signing/SigningRequestCard.tsx": 2,
       "components/skattekonto/SkattekontoBookDialog.tsx": 9,

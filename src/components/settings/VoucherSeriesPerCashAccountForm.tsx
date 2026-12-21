@@ -171,12 +171,7 @@ export function VoucherSeriesPerCashAccountForm({ settings }: Props) {
       const res = await fetch(`/api/cash-accounts/${account.id}/primary`, { method: 'POST' })
       const json = await res.json().catch(() => null)
       if (!res.ok) {
-        toast({
-          title: t('per_account_save_failed'),
-          description: getErrorMessage(json, { context: 'settings', statusCode: res.status, locale: errorLocale }),
-          variant: 'destructive',
-        })
-        return
+        return `${t('per_account_save_failed')}: ${getErrorMessage(json, { context: 'settings', statusCode: res.status, locale: errorLocale })}`
       }
       await refresh()
       toast({
@@ -184,11 +179,8 @@ export function VoucherSeriesPerCashAccountForm({ settings }: Props) {
         description: t('per_account_primary_changed_body', { account: accountLabel(account) }),
       })
     } catch (err) {
-      toast({
-        title: t('per_account_save_failed'),
-        description: getErrorMessage(err, { context: 'settings', locale: errorLocale }),
-        variant: 'destructive',
-      })
+      // Not swallowed: the confirm stays open and says it in its footer.
+      return `${t('per_account_save_failed')}: ${getErrorMessage(err, { context: 'settings', locale: errorLocale })}`
     } finally {
       setSavingId(null)
     }
@@ -329,9 +321,7 @@ export function VoucherSeriesPerCashAccountForm({ settings }: Props) {
           primaryTarget ? t('per_account_make_primary_confirm_body', { account: accountLabel(primaryTarget) }) : undefined
         }
         confirmLabel={t('per_account_make_primary')}
-        onConfirm={async () => {
-          if (primaryTarget) await handleMakePrimary(primaryTarget)
-        }}
+        onConfirm={async () => (primaryTarget ? await handleMakePrimary(primaryTarget) : undefined)}
       />
       <RemoveCashAccountDialog
         account={removeTarget ? { id: removeTarget.id, label: accountLabel(removeTarget) } : null}
