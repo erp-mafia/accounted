@@ -292,4 +292,18 @@ describe('refuse_second_value_adjustment: a nedskrivning, posted once per assess
     await adjust(getPool(), seed, assetId, again, 300_000, 600_000)
     expect(await entryState(again)).toMatchObject({ status: 'posted' })
   })
+
+  it('posts a write-down equal to the latest after an earlier one is stornoed: the carrying amount moved back', async () => {
+    const seed = await seedCompany()
+    const assetId = await insertAsset(seed)
+    const first = await writeDownDraft(seed, 150_000)
+    await adjust(getPool(), seed, assetId, first, 150_000, 850_000)
+    await adjust(getPool(), seed, assetId, await writeDownDraft(seed, 150_000), 150_000, 700_000)
+    await storno(seed, first)
+
+    // Carried at 850 000 kr now: down to 700 000 kr is 150 000 kr, the same plan as the latest.
+    const again = await writeDownDraft(seed, 150_000)
+    await adjust(getPool(), seed, assetId, again, 150_000, 700_000)
+    expect(await entryState(again)).toMatchObject({ status: 'posted' })
+  })
 })

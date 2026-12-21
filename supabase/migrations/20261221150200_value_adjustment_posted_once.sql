@@ -21,11 +21,13 @@
 --      recoverable amounts they state. A posting that started before the
 --      other draft was inserted and commits after it is not caught here
 --      (its row carries its transaction's start time).
---   2. the latest posted adjustment voucher of the asset is the same plan:
---      the same kind, balansdag, recoverable amount and amount. A plan made
---      after it posted starts from the carrying amount it left, so the same
---      assessment gives another amount or none: the same request sent
---      twice, also when the second drafts after the first has posted.
+--   2. the latest posted adjustment voucher of the asset is the same plan
+--      (the same kind, balansdag, recoverable amount and amount) and the
+--      company has booked nothing since. A plan made after it posted starts
+--      from the carrying amount it left, so the same assessment gives another
+--      amount or none: the same request sent twice, also when the second
+--      drafts after the first has posted. A storno or a depreciation booked
+--      since moves the carrying amount, and the rule then stands aside.
 -- A revised assessment planned after the first posted, an adjustment after a
 -- reversal of it, a write-down after an earlier one was stornoed, and a
 -- stornoed adjustment are not refused. The second request waits on the asset row lock
@@ -51,6 +53,7 @@ DECLARE
   v_latest_date date;
   v_latest_recoverable numeric;
   v_latest_amount numeric;
+  v_latest_at timestamptz;
 BEGIN
   SELECT d.created_at INTO v_drafted
     FROM public.journal_entries d
@@ -73,8 +76,8 @@ BEGIN
     RAISE EXCEPTION 'VALUE_ADJUSTMENT_ALREADY_POSTED' USING ERRCODE = 'PT409';
   END IF;
 
-  SELECT v.journal_entry_id, v.kind, v.adjustment_date, v.recoverable_amount
-    INTO v_latest_entry, v_latest_kind, v_latest_date, v_latest_recoverable
+  SELECT v.journal_entry_id, v.kind, v.adjustment_date, v.recoverable_amount, v.created_at
+    INTO v_latest_entry, v_latest_kind, v_latest_date, v_latest_recoverable, v_latest_at
     FROM public.asset_value_adjustments v
     JOIN public.journal_entries je ON je.id = v.journal_entry_id AND je.status = 'posted'
    WHERE v.asset_id = NEW.asset_id
@@ -90,7 +93,17 @@ BEGIN
      AND v_latest_kind = NEW.kind
      AND v_latest_date = NEW.adjustment_date
      AND v_latest_recoverable = NEW.recoverable_amount
-     AND abs(v_latest_amount - v_amount) < 0.005 THEN
+     AND abs(v_latest_amount - v_amount) < 0.005
+     -- Nothing else of the company booked since: a storno or a depreciation
+     -- after it moves the carrying amount, and the same plan is then right.
+     AND NOT EXISTS (
+       SELECT 1
+         FROM public.journal_entries o
+        WHERE o.company_id = NEW.company_id
+          AND o.id NOT IN (v_latest_entry, NEW.journal_entry_id)
+          AND o.status IN ('posted', 'reversed')
+          AND o.created_at > v_latest_at
+     ) THEN
     RAISE EXCEPTION 'VALUE_ADJUSTMENT_ALREADY_POSTED' USING ERRCODE = 'PT409';
   END IF;
   RETURN NEW;
