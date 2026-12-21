@@ -13,11 +13,12 @@ import { seedCompany } from './fixtures'
  * of their own, so two requests at once each posted the full write-down.
  * refuse_second_value_adjustment refuses a row whose plan cannot have seen a
  * posted adjustment of the asset (PT409 VALUE_ADJUSTMENT_ALREADY_POSTED): one
- * posted after its draft was inserted, or the latest on the balansdag being
- * the same assessment. The refusal rolls back the whole commit, the voucher
- * number included. A revised assessment planned after the first, a
- * write-down after its reversal on the same balansdag and a stornoed
- * adjustment are not refused.
+ * posted after its draft was inserted, or the latest posted adjustment voucher
+ * being the same plan (kind, balansdag, recoverable amount and amount). The
+ * refusal rolls back the whole commit, the voucher number included. A revised
+ * assessment planned after the first, a write-down after its reversal, one
+ * after an earlier write-down was stornoed, and a stornoed adjustment are not
+ * refused.
  */
 
 type Seed = Awaited<ReturnType<typeof seedCompany>>
@@ -275,6 +276,20 @@ describe('refuse_second_value_adjustment: a nedskrivning, posted once per assess
 
     const again = await writeDownDraft(seed, 300_000)
     await adjust(getPool(), seed, assetId, again, 300_000, 700_000)
+    expect(await entryState(again)).toMatchObject({ status: 'posted' })
+  })
+
+  it('posts the same assessment again once an earlier write-down of the day is stornoed: the carrying amount moved', async () => {
+    const seed = await seedCompany()
+    const assetId = await insertAsset(seed)
+    const first = await writeDownDraft(seed, 300_000)
+    await adjust(getPool(), seed, assetId, first, 300_000, 700_000)
+    await adjust(getPool(), seed, assetId, await writeDownDraft(seed, 100_000), 100_000, 600_000)
+    await storno(seed, first)
+
+    // Carried at 900 000 kr now: down to 600 000 kr again is 300 000 kr.
+    const again = await writeDownDraft(seed, 300_000)
+    await adjust(getPool(), seed, assetId, again, 300_000, 600_000)
     expect(await entryState(again)).toMatchObject({ status: 'posted' })
   })
 })

@@ -113,17 +113,35 @@ describe('a nedskrivning, posted once for two requests at once', () => {
     const assetId = await land(seed)
     const recoverable = [firstRecoverable, secondRecoverable]
 
-    // Each held at its first write until both have planned the write-down.
-    const held = [0, 1].map(() => {
+    // Each held at its first write until both have planned the write-down,
+    // and at its commit until both drafts exist: the two at once.
+    const drafted = [0, 1].map(() => {
+      let fire!: () => void
+      const fired = new Promise<void>((resolve) => {
+        fire = resolve
+      })
+      return { fired, fire }
+    })
+    const held = [0, 1].map((i) => {
       const write = stop()
       const client = createToolPgClient({
         beforeRequest: async (method, url) => {
-          if (method === 'POST' && new URL(url).pathname === '/journal_entries') await write.wait()
+          const { pathname } = new URL(url)
+          if (method === 'POST' && pathname === '/journal_entries') await write.wait()
+          if (pathname === '/rpc/commit_asset_value_adjustment') await Promise.all(drafted.map((d) => d.fired))
+        },
+        afterResponse: async (method, url) => {
+          if (method === 'POST' && new URL(url).pathname === '/journal_entries') drafted[i]!.fire()
         },
       }) as SupabaseClient
       return { client, write }
     })
-    const runs = held.map(({ client }, i) => settle(writeDown(client, seed, assetId, recoverable[i]!)))
+    const runs = held.map(({ client }, i) =>
+      settle(writeDown(client, seed, assetId, recoverable[i]!)).then((outcome) => {
+        drafted[i]!.fire()
+        return outcome
+      }),
+    )
     await Promise.all(
       held.map(({ write }, i) =>
         Promise.race([
