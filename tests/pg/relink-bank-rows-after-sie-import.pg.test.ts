@@ -671,7 +671,7 @@ describe('a replacement SIE import and the post-import bank sweep receipt (issue
     expect(await reopenSweep(first.importId, randomUUID())).toBe(false) // another company's import
     expect(await reopenSweep(first.importId)).toBe(true)
     expect(await bankSweep(first.importId)).toMatchObject({ state: 'running', attempt: 1 })
-    expect(await reopenSweep(first.importId)).toBe(false) // a receipt still running is left to its claim
+    expect(await reopenSweep(first.importId)).toBe(false) // a live claim is left to itself
     expect(await claimSweep(first.importId)).toBe(false) // not before ten minutes
 
     const elapse = () =>
@@ -693,6 +693,17 @@ describe('a replacement SIE import and the post-import bank sweep receipt (issue
     await elapse()
     expect(await claimSweep(first.importId)).toBe(true)
     expect(await bankSweep(first.importId)).toMatchObject({ state: 'running', attempt: 3 })
+
+    // A dead claim the cron no longer nominates (a day old) is reopened as it stands.
+    await asOwner(() =>
+      client.query(`UPDATE sie_imports SET bank_sweep = $2::jsonb WHERE id = $1`, [
+        first.importId,
+        JSON.stringify({ state: 'running', started_at: new Date(Date.now() - 25 * 3_600_000).toISOString(), attempt: 3 }),
+      ]),
+    )
+    expect(await reopenSweep(first.importId)).toBe(true)
+    expect(await bankSweep(first.importId)).toMatchObject({ state: 'running', attempt: 3 })
+    expect(await claimSweep(first.importId)).toBe(false) // a fresh ten minutes
 
     // The import's five attempts are the limit of both.
     await asOwner(() =>

@@ -91,13 +91,15 @@ export async function sweepAfterOverlappingSync(
       })
     }
     if (sweep.errors > 0 || stopped) {
-      errorLog.error('Post-sync reconciliation sweep did not finish', {
+      const retried = await reopenSIEBankSweep(companyId, input.sieImportId)
+      // Retried, it is in hand; not, the rows stay beside their verifikat: an error.
+      errorLog[retried ? 'warn' : 'error']('Post-sync reconciliation sweep did not finish', {
         connectionId,
         companyId,
         errors: sweep.errors,
         failedAccounts: sweep.failedAccounts,
         ledgerMoveStopped: stopped,
-        retried: await reopenSIEBankSweep(companyId, input.sieImportId),
+        retried,
       })
     }
     return sweep.applied

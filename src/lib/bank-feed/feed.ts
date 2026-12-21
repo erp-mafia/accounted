@@ -615,6 +615,8 @@ export async function runOpenPaymentsSync(supabase: SupabaseClient, input: RunOp
       .eq('company_id', companyId),
   )
     .gte('fiscal_year_end', window.fromDate)
+    // The newest first: its sweep retries a bank sweep that did not finish.
+    .order('imported_at', { ascending: false })
     .limit(1)
     .maybeSingle()
   // An unanswered check counts as an overlap: auto-categorizing rows an

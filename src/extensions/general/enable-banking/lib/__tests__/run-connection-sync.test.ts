@@ -18,6 +18,8 @@ vi.mock('@/lib/reconciliation/unattended-sweep', () => ({
 vi.mock('@/lib/events/bus', () => ({ eventBus: { emit: vi.fn() } }))
 const errorLog = vi.hoisted(() => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }))
 vi.mock('@/lib/logger', () => ({ createLogger: () => errorLog }))
+const serviceRpc = vi.hoisted(() => vi.fn())
+vi.mock('@/lib/auth/api-keys', () => ({ createServiceClientNoCookies: () => ({ rpc: serviceRpc }) }))
 
 import { syncAccountTransactions } from '../sync'
 import { persistBankSyncResult } from '@/lib/bank-sync/persist-sync-result'
@@ -239,6 +241,18 @@ describe('runConnectionSync', () => {
     })
     expect(payloads('bank_connections', 'update')).toEqual([{ last_sie_sweep: { summary: true } }])
     expect(outcome).toMatchObject({ sieOverlap: true, autoMatched: 3 })
+  })
+
+  it('hands a sweep that did not finish to the retry of the import that covers the window', async () => {
+    const { supabase } = createTableMockSupabase({ sie_imports: { data: { id: 'sie-1' } }, bank_connections: { data: null } })
+    mockSync.mockResolvedValue(result({ returnedMinBookingDate: '2026-06-20' }) as never)
+    mockSweep.mockResolvedValue({ accounts: [], applied: 0, errors: 1, skippedBelowThreshold: 0, suggested: 0, unmatched: 0, matchedTransactionIds: [], failedAccounts: 1 })
+    serviceRpc.mockResolvedValue({ data: true, error: null })
+
+    const outcome = await runConnectionSync(input(supabase))
+
+    expect(serviceRpc).toHaveBeenCalledWith('reopen_sie_import_bank_sweep', { p_company_id: 'company-1', p_import_id: 'sie-1' })
+    expect(outcome).toMatchObject({ sieOverlap: true })
   })
 
   describe('a register that mails its days as SIE files (no migration: lib/import/sie-mail-proposal.ts)', () => {

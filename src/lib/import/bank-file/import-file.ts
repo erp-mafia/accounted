@@ -483,6 +483,8 @@ export async function importBankFile(
           .eq('company_id', companyId),
       )
         .gte('fiscal_year_end', dateFrom)
+        // The newest first: its sweep retries a bank sweep that did not finish.
+        .order('imported_at', { ascending: false })
         .limit(1)
         .maybeSingle()
       // The import record is written by now, so a failed read does not stop

@@ -166,6 +166,21 @@ describe('POST /api/import/bank-file/execute (SIE overlap)', () => {
     expect(serviceRpc).toHaveBeenCalledWith('reopen_sie_import_bank_sweep', { p_company_id: 'company-1', p_import_id: 'sie-1' })
   })
 
+  it('hands a sweep that finished with errors to the same retry', async () => {
+    enqueue({ data: { id: 'import-1' } }) // bank_file_imports upsert
+    enqueue({ data: { id: 'sie-1' } }) // sie_imports overlap: found
+    enqueue({ data: null }) // bank_file_imports status update
+    enqueue({ data: null }) // sie_sweep stamp update
+    enqueue({ data: [{ id: 't-1' }, { id: 't-2' }] }) // imported tx for event
+    sweepMock.mockResolvedValue(emptySweepResult({ errors: 1 }))
+    serviceRpc.mockResolvedValue({ data: true, error: null })
+
+    const response = await POST(createMockRequest('/api/import/bank-file/execute', { method: 'POST', body: makeBody() }), emptyParams)
+
+    expect((await parseJsonResponse(response)).status).toBe(200)
+    expect(serviceRpc).toHaveBeenCalledWith('reopen_sie_import_bank_sweep', { p_company_id: 'company-1', p_import_id: 'sie-1' })
+  })
+
   it('runs no sweep and keeps categorization when there is no SIE overlap', async () => {
     enqueue({ data: { id: 'import-1' } }) // upsert
     enqueue({ data: null }) // sie_imports overlap: none

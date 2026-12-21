@@ -370,7 +370,7 @@ describe('runOpenPaymentsSync', () => {
     const result = await run(supabase, { trigger: 'cron', unattended: true })
     expect(result).toMatchObject({ ok: true })
     expect(mocks.sweep).toHaveBeenCalledWith(supabase, expect.objectContaining({
-      companyId: 'co-1', userId: 'user-1', connectionId: 'conn-1', ledgerAccounts: ['1930'], returnedMin: '2024-09-23',
+      companyId: 'co-1', userId: 'user-1', connectionId: 'conn-1', ledgerAccounts: ['1930'], returnedMin: '2024-09-23', sieImportId: 'sie',
     }))
   })
 

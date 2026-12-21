@@ -6,8 +6,9 @@
 -- its attempts kept, and the worker cron claims it after ten minutes, as it
 -- does a dead claim, within the same five attempts. A retry sweeps the whole
 -- history, so it covers the rows the bank sweep left. Nothing else changes:
--- a receipt still running is left to its claim, and one with no attempt left
--- stays as it is.
+-- a receipt still running is left to its claim, unless that claim is dead
+-- (older than ten minutes, as the claim reads it), and one with no attempt
+-- left stays as it is.
 -- pg-test: covered-by tests/pg/relink-bank-rows-after-sie-import.pg.test.ts
 
 CREATE FUNCTION public.reopen_sie_import_bank_sweep(p_company_id uuid, p_import_id uuid)
@@ -22,7 +23,9 @@ BEGIN
       'attempt', greatest(coalesce((bank_sweep->>'attempt')::integer, 0), 1))
     WHERE id = p_import_id AND company_id = p_company_id
       AND job_state = 'completed' AND job_kind = 'import'
-      AND (bank_sweep IS NULL OR bank_sweep->>'state' = 'done')
+      AND (bank_sweep IS NULL OR bank_sweep->>'state' = 'done' OR (
+        bank_sweep->>'state' = 'running'
+        AND (bank_sweep->>'started_at')::timestamptz < clock_timestamp() - interval '10 minutes'))
       AND coalesce((bank_sweep->>'attempt')::integer, 0) < 5;
   RETURN FOUND;
 END;
