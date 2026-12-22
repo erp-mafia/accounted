@@ -3912,7 +3912,11 @@ export interface InboxChannelContext {
   /** Set by lib/stripe/billing-invoice-inbox.ts: Accounted's own paid subscription invoice, by Stripe's id and number. */
   stripe_invoice_id?: string | null
   stripe_invoice_number?: string | null
-  /** Set by lib/receipt-hunt/ingest.ts: which mailbox the receipt came out of. */
+  /**
+   * Which connected mailbox the document came out of, by its address: set by
+   * lib/receipt-hunt/ingest.ts and by the mailbox reader's door
+   * (lib/intake/received-mail.ts ReceivedMailDoor.mailbox).
+   */
   mail_mailbox?: string | null
   mail_provider?: 'gmail' | 'microsoft' | null
   mail_subject?: string | null

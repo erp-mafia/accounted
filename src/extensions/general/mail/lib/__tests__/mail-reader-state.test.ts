@@ -266,12 +266,17 @@ describe('recordReadFailure', () => {
 describe('readerStatusOf', () => {
   it('reads the reader\'s state of the company\'s mailboxes by id', async () => {
     const { supabase, calls } = client(() => ({
-      data: [{ id: 'm1', reader_consented_at: '2026-12-01T10:00:00Z', reader_last_read_at: '2026-12-16T11:45:00Z', reader_last_error_code: null, reader_next_read_at: null }],
+      data: [
+        { id: 'm1', reader_consented_at: '2026-12-01T10:00:00Z', reader_last_read_at: '2026-12-16T11:45:00Z', reader_last_error_code: null, reader_next_read_at: null, backfill_from: '2025-07-17', backfill_completed_at: '2026-12-02T00:00:00Z' },
+        { id: 'm2', reader_consented_at: '2026-12-21T21:19:00Z', reader_last_read_at: null, reader_last_error_code: 'CONNECTOR_RATE_LIMITED', reader_next_read_at: null, backfill_from: '2025-07-17', backfill_completed_at: null },
+      ],
       error: null,
     }))
-    const status = await readerStatusOf(supabase, COMPANY, ['m1'])
-    expect(status.get('m1')).toEqual({ consentedAt: '2026-12-01T10:00:00Z', lastReadAt: '2026-12-16T11:45:00Z', lastErrorCode: null, nextReadAt: null })
-    expect(calls[0].ops).toEqual(expect.arrayContaining([['eq', 'company_id', COMPANY], ['in', 'id', ['m1']]]))
+    const status = await readerStatusOf(supabase, COMPANY, ['m1', 'm2'])
+    expect(status.get('m1')).toEqual({ consentedAt: '2026-12-01T10:00:00Z', lastReadAt: '2026-12-16T11:45:00Z', lastErrorCode: null, nextReadAt: null, catchUpFrom: null })
+    // A catch-up still under way names the day it reads from.
+    expect(status.get('m2')).toMatchObject({ lastErrorCode: 'CONNECTOR_RATE_LIMITED', catchUpFrom: '2025-07-17' })
+    expect(calls[0].ops).toEqual(expect.arrayContaining([['eq', 'company_id', COMPANY], ['in', 'id', ['m1', 'm2']]]))
   })
 })
 

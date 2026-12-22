@@ -133,7 +133,12 @@ function RemovedItemsList({ onRestored }: { onRestored: () => void | Promise<voi
           item.removed_by.user_id || item.removed_by.actor_type !== 'user'
             ? attribute({ actorType: item.removed_by.actor_type, userId: item.removed_by.user_id }, { inline: true })
             : null
-        const when = who ? t('removed_when_by', { date, who }) : t('removed_when', { date })
+        // The system says why it took one out: a copy of what is booked, or a private purchase from a personal mailbox.
+        const when = item.removed_because
+          ? t(item.removed_because === 'copy_of_booked' ? 'removed_when_copy' : 'removed_when_private', { date })
+          : who
+            ? t('removed_when_by', { date, who })
+            : t('removed_when', { date })
         const refusal = refusals.get(item.inbox_item_id)
         return (
           <li key={item.inbox_item_id} className="flex items-center gap-3 py-2.5">

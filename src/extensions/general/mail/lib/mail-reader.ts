@@ -1139,7 +1139,8 @@ async function fileMessage(read: MailboxRead, message: MailMessage, copy: MailCo
       // The mailbox's own record of the message: Gmail's id and when Gmail received it.
       mail: { ...received.mail, provider: 'gmail', providerRef: message.id, receivedAt: message.receivedAt },
       dedupeKey: message.id,
-      door: MAILBOX_READER_DOOR,
+      // The mailbox it came out of goes with each item: a company with several sees which one.
+      door: { ...MAILBOX_READER_DOOR, mailbox: read.mailbox.connection.email_address },
       targets: [{ companyId, userId: ownerId, inboxId: null, tags: [], unknownTagCount: 0, kindHint: null, tagConflict: false }],
       // The cursor is not moved past a mail handed back, so it is read again.
       mayHandBack: () => true,

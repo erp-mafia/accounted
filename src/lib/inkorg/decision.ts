@@ -121,6 +121,8 @@ import { roundOre } from '@/lib/money'
 import { isUnderlagDivergent, itemStage, removalCanBePutBack } from '@/lib/documents/inbox-item-state'
 import { itemHeadline, type InkorgItem, type ReadingRetry, type UnderlagStatus } from './items'
 import type { SameFileOnEntry } from './same-file'
+import type { SamePurchaseBasis } from '@/lib/documents/same-purchase-reading'
+import { nothingToBook } from '@/lib/intake/nothing-to-book'
 import { skatteverketLetter, type SkattekontoPayment } from './skatteverket-letter'
 import { namedPaymentAccount, paymentAccountOfCard, type InkorgPaymentAccount } from './payment-accounts'
 import type { CardPayment, CardPaymentCandidate } from './card-payment'
@@ -173,6 +175,9 @@ export type DecisionQuestion =
   | 'already_booked_with'
   | 'same_file_booked'
   | 'same_invoice_handled'
+  | 'same_purchase_booked'
+  | 'same_purchase_open'
+  | 'nothing_to_book'
   | 'payment_booked'
   | 'final_tax'
   | 'skatteverket_letter'
@@ -199,6 +204,19 @@ export type DecisionEvidence =
     }
   | { kind: 'amount'; amount: number; currency: string; date: string | null }
   | { kind: 'linked_purchase' }
+  | {
+      /** A copy of a purchase booked already, or of an older one still open (./same-purchase.ts), and what made them one. */
+      kind: 'same_purchase'
+      basis: SamePurchaseBasis
+      booked: boolean
+    }
+  | {
+      /** Read, and nothing on it to book: no amount anywhere (none, or 0), no due date, no OCR and no account to pay to. */
+      kind: 'nothing_to_book'
+      zeroTotal: boolean
+      /** The mail only links to its receipt or invoice ("download your receipt here"): the document is behind the link. */
+      behindLink: boolean
+    }
   | { kind: 'underlag_status'; status: Exclude<UnderlagStatus, 'anchored'> }
   | { kind: 'credit_note' }
   /** bookSale: faktureringsmetoden, where the evidence says the sale can be booked against kundfordringar. */
@@ -534,6 +552,39 @@ export function nothingRead(data: InkorgItem['extracted_data']): boolean {
   )
 }
 
+/**
+ * Read, and nothing on it to book (lib/intake/nothing-to-book.ts): no
+ * amount anywhere, or only a total of 0, no due date, no OCR or payment
+ * reference and no giro or account. Never a supplier invoice or a credit
+ * note (a bill whose amount the reading missed is registered by hand), the
+ * company's own invoice, a half of a pair or a document nothing was read off
+ * (that one is read again first: not_read).
+ */
+export function readNothingToBook(item: Pick<InkorgItem, 'extracted_data' | 'kind_hint' | 'pairing'>): boolean {
+  const data = item.extracted_data
+  if (!data || nothingRead(data) || item.pairing) return false
+  if (isOwnIssuedInvoice(data)) return false
+  // An invoice is a bill whatever was read off it: one whose amount the reading missed is registered by hand.
+  const kind = resolveInboxKind({ kind_hint: item.kind_hint ?? null, extracted_data: data })
+  if (kind === 'credit_note' || kind === 'supplier_invoice') return false
+  return nothingToBook(data)
+}
+
+/**
+ * The mail links to its receipt or invoice instead of carrying it: a Stripe
+ * invoice page, or a link beside words that say the document is behind it
+ * ("download your receipt", "ladda ner kvittot"). The mail's text was read and
+ * held nothing, because the document is on the other side of the link.
+ */
+const DOCUMENT_HOST_LINK = /https?:\/\/(?:invoice|pay)\.stripe\.com\//i
+const LINKED_DOCUMENT_WORDS =
+  /(?<!\p{L})(?:download|view|ladda ner|hämta|visa|öppna)(?!\p{L})[^.\n]{0,60}(?<!\p{L})(?:receipt|invoice|kvitto|kvittot|faktura|fakturan)(?!\p{L})|(?<!\p{L})(?:receipt|invoice|kvitto|faktura)(?!\p{L})[^.\n]{0,40}(?<!\p{L})(?:here|här)(?!\p{L})/iu
+
+export function linksToItsDocument(body: string | null | undefined): boolean {
+  if (!body || !/https?:\/\//i.test(body)) return false
+  return DOCUMENT_HOST_LINK.test(body) || LINKED_DOCUMENT_WORDS.test(body)
+}
+
 /** An invoice its receipt from the same arrival says is paid (./pairs.ts). */
 export function paidByReceipt(item: Pick<InkorgItem, 'pairing' | 'kind_hint' | 'extracted_data'>): boolean {
   return item.pairing?.role === 'invoice' && resolveInboxKind({ kind_hint: item.kind_hint ?? null, extracted_data: item.extracted_data }) === 'supplier_invoice'
@@ -768,6 +819,43 @@ function focusDecisionOf(
   // payment is that invoice's payment, not this copy's.
   if (item.same_invoice?.handled_item_id) {
     return { question: 'same_invoice_handled', evidence: null, actions: ['not_underlag'], quietActions: [], editorEscape: true }
+  }
+
+  // The same receipt or invoice came in twice (./same-purchase.ts): a copy of
+  // one booked already is never paid, booked or matched to a payment again,
+  // and a copy of an older one still open waits for nothing, the older one is
+  // the purchase. Taking the copy out is the one answer; the editor stays
+  // reachable for the rare second purchase at the same price on the same day.
+  if (item.same_purchase) {
+    const { basis, booked } = item.same_purchase
+    return {
+      question: booked ? 'same_purchase_booked' : 'same_purchase_open',
+      evidence: { kind: 'same_purchase', basis, booked },
+      actions: ['not_underlag'],
+      quietActions: [],
+      editorEscape: true,
+    }
+  }
+
+  // Read, and nothing on it a booking or a payment could use: no amount (or a
+  // total of 0), no due date, no OCR and no account to pay to. Nobody paid for
+  // it, so nobody is asked who did: a mail that only talks about a receipt, an
+  // order confirmed at no cost, a page with the amount on another. Taking it
+  // out comes first, a new reading second; the editor stays for a person who
+  // knows what it is the underlag of.
+  if (readNothingToBook(item)) {
+    const total = item.extracted_data?.totals?.total
+    return {
+      question: 'nothing_to_book',
+      evidence: {
+        kind: 'nothing_to_book',
+        zeroTotal: typeof total === 'number' && total === 0,
+        behindLink: linksToItsDocument(item.email_body_text),
+      },
+      actions: context.canRead && item.document_id ? ['not_underlag', 'retry_reading'] : ['not_underlag'],
+      quietActions: [],
+      editorEscape: true,
+    }
   }
 
   // Paid and booked already: the bank row that paid it is on a posted verifikat

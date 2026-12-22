@@ -417,7 +417,8 @@ describe('a read', () => {
 
     expect(fileMail).toHaveBeenCalledTimes(1)
     const [, input] = fileMail.mock.calls[0]
-    expect(input.door).toEqual(MAILBOX_READER_DOOR)
+    // The mailbox door, naming the mailbox it read the mail out of: a company with several sees which one.
+    expect(input.door).toEqual({ ...MAILBOX_READER_DOOR, mailbox: ADDRESS })
     expect(input.door.arrivalSource).toBe('mailbox')
     expect(input.dedupeKey).toBe('m1')
     expect(input.mail).toMatchObject({ provider: 'gmail', providerRef: 'm1', receivedAt: invoice.receivedAt, text: 'eml of m1' })

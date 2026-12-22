@@ -50,9 +50,10 @@ export function parsePlace(raw: string | readonly string[] | null | undefined): 
 /** The address parameter that names the way in the list shows rows from (a door: Gmail, Kivra, an upload). */
 export const DECISION_INBOX_SOURCE_PARAM = 'kalla'
 
-/** A way in from an address, or null for anything that is not one. */
-export function parseSource(raw: string | readonly string[] | null | undefined): IntakeSourceId | null {
+/** A way in from an address (a door, or one mailbox as "mailbox:<address>"), or null for anything that is not one. */
+export function parseSource(raw: string | readonly string[] | null | undefined): IntakeSourceId | `mailbox:${string}` | null {
   const value = (typeof raw === 'string' ? raw : raw?.[0])?.trim()
+  if (value && /^mailbox:[^\s@:]+@[^\s@:]+\.[^\s@:]+$/.test(value)) return value.toLowerCase() as `mailbox:${string}`
   return (INTAKE_SOURCE_IDS as readonly string[]).includes(value ?? '') ? (value as IntakeSourceId) : null
 }
 
