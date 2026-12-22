@@ -22,7 +22,9 @@
 --     the verifikat must credit one of the credit note's own cost accounts
 --     (a customer payment or a deposit is never a refund); a kronor-only
 --     credit on a foreign one is refused as on ap_credit; the posted
---     kontantmetod cut-off guard applies as on bank_credit.
+--     kontantmetod cut-off guard applies as on bank_credit; on ap_credit the
+--     capacity leaves out other credit notes' bank_debit refund rows, so a
+--     voucher refunding both kinds does not depend on the order of links.
 --   unlink_supplier_invoice_from_voucher and delete_last_voucher already
 --     read the sign from the payment row (20261210002000, 20261220200500),
 --     so a bank_debit row is given back like an ap_credit row. Unchanged.
@@ -484,7 +486,15 @@ BEGIN
   FROM public.supplier_invoice_payments p
   WHERE p.company_id = p_company_id
     AND p.journal_entry_id = p_journal_entry_id
-    AND p.supplier_invoice_id <> p_supplier_invoice_id;
+    AND p.supplier_invoice_id <> p_supplier_invoice_id
+    -- On ap_credit another credit note's 19xx refund (bank_debit) uses the
+    -- bank debit, not the 244x credit: both rows are negative, so without this
+    -- a combined refund would depend on the order of the links. On bank_debit
+    -- every refund row counts against the 19xx debit (20261222120000).
+    AND (v_settlement_side <> 'ap_credit' OR NOT EXISTS (
+      SELECT 1 FROM public.supplier_invoice_settlement_side(p.supplier_invoice_id, p_company_id) o
+       WHERE o.settlement_side = 'bank_debit'
+    ));
 
   IF v_fx_fallback AND v_used_rows > 0 THEN
     -- The kronor voucher was read as settling THIS invoice's full remaining;

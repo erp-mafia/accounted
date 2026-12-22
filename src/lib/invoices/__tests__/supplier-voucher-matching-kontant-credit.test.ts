@@ -13,6 +13,18 @@
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 
+// The cut-off and refund-row reads: stubbed so they take no slot in the
+// queued Supabase mock; the link guards' own behaviour is pinned below and in
+// tests/pg/link-supplier-invoice-kontant-credit.pg.test.ts.
+const { mockCutoffEnd, mockBankRefunds } = vi.hoisted(() => ({
+  mockCutoffEnd: vi.fn(async (): Promise<string | null> => null),
+  mockBankRefunds: vi.fn(async (): Promise<Set<string>> => new Set()),
+}))
+vi.mock('@/lib/invoices/supplier-link-guards', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/invoices/supplier-link-guards')>()),
+  latestPayableCutoffEnd: mockCutoffEnd,
+  bankRefundInvoiceIds: mockBankRefunds,
+}))
 vi.mock('@/lib/payments/orders/signed-payment', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/payments/orders/signed-payment')>()),
   findSignedBankPayment: vi.fn(async () => null),
@@ -157,6 +169,25 @@ describe('validateVoucherForSupplierInvoiceLink: bank_debit side', () => {
       code: 'LINK_SI_VOUCHER_NO_BANK_DEBIT',
       details: { reason: 'no_refund_of_the_purchase' },
     })
+  })
+
+  it('refuses a refund a posted payable cut-off covers, as the RPC does, before any approval is staged', async () => {
+    mockCutoffEnd.mockResolvedValueOnce('2026-12-31')
+    const result = await validate([{ data: voucher() }])
+    expect(result).toMatchObject({
+      ok: false,
+      code: 'LINK_SI_VOUCHER_CUTOFF_ALREADY_POSTED',
+      details: { voucher_date: '2026-11-30' },
+    })
+    // A cut-off that ended before the refund does not cover it.
+    mockCutoffEnd.mockResolvedValueOnce('2025-12-31')
+    expect(await validate([
+      { data: voucher() },
+      { data: refundLines(2234) },
+      { data: items },
+      { data: [] },
+      { data: [] },
+    ])).toMatchObject({ ok: true })
   })
 
   it('fails closed when the credit note\'s rows cannot be read', async () => {

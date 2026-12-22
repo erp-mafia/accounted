@@ -23,6 +23,8 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { checkPeriodLock } from '@/lib/api/v1/check-period-lock'
 import { PINNED_JURISDICTION, resolveAccountRole } from '@/lib/bookkeeping/account-roles'
 import { invoiceBookingMoment } from '@/lib/bookkeeping/booking-mode'
+import { invoiceBookingMoment, supplierInvoiceBookingMoment } from '@/lib/bookkeeping/booking-mode'
+import { reverseOrphanedJournalEntry } from '@/lib/bookkeeping/cancel-orphaned-entry'
 import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
 import { coerceDimensionsBag } from '@/lib/bookkeeping/dimension-resolver'
 import { assertEntryLinesPostable, type SupplierCreditSetoffCommit } from '@/lib/bookkeeping/engine'
@@ -34,6 +36,7 @@ import { paymentInFlightSupplierInvoiceIds } from '@/lib/invoices/counterparty-s
 import { afterSupplierInvoiceLinked } from '@/lib/invoices/supplier-voucher-matching'
 import { unlinkedVerifikatRefusal } from '@/lib/invoices/unlinked-verifikat'
 import { linkBasisColumns } from '@/lib/links/stamp'
+import { resolveSupplierInvoiceReverseCharge } from '@/lib/supplier-invoices/create'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { postingPort } from '@/lib/posting/port'
 import { ORE_TOLERANCE, roundOre } from '@/lib/money'
@@ -133,6 +136,10 @@ async function readSupplierInvoices(
  *                     20261222120000);
  *   none              a credit note in another currency: the set-off and the
  *                     refund are in kronor.
+ * Under kontantmetoden an EU goods acquisition still books at registration
+ * (supplierInvoiceBookingMoment): so does its credit, by the matched
+ * supplier's type and the reading's reverse charge, as the conversion
+ * decides it.
  */
 export type OwnCreditRegistration = 'books' | 'waits_for_refund' | 'none'
 
@@ -141,33 +148,46 @@ export function ownCreditMoment(currency: string | null, settings: Parameters<ty
   return invoiceBookingMoment(settings) === 'payment' ? 'waits_for_refund' : 'books'
 }
 
-/**
- * Whether a credit note is booked and set off on its own. An agent's proposal
- * asks this: under kontantmetoden it is registered by a person in the inbox,
- * where the card says that it waits for the refund.
- */
-export function takesOwnCredit(currency: string | null, settings: Parameters<typeof invoiceBookingMoment>[0]): boolean {
-  return ownCreditMoment(currency, settings) === 'books'
-}
-
 /** ownCreditMoment for a credit note in the inbox. Unreadable settings offer nothing. */
 export async function ownCreditRegistration(
   supabase: SupabaseClient,
   companyId: string,
   reading: Record<string, unknown> | null,
+  supplierId: string | null = null,
 ): Promise<OwnCreditRegistration> {
-  const read = (reading?.invoice as { currency?: unknown } | null | undefined)?.currency
-  const currency = typeof read === 'string' ? read : null
+  const invoice = (reading?.invoice ?? null) as { currency?: unknown; reverse_charge?: unknown; reverse_charge_kind?: unknown } | null
+  const currency = typeof invoice?.currency === 'string' ? invoice.currency : null
   if (!isLedgerCurrency(currency)) return 'none'
   const { data: settings, error } = await supabase
     .from('company_settings')
     .select('accounting_method, defer_invoice_booking')
     .eq('company_id', companyId)
     .maybeSingle()
-  return error ? 'none' : ownCreditMoment(currency, settings)
+  if (error) return 'none'
+  const companyMoment = invoiceBookingMoment(settings)
+  if (companyMoment !== 'payment' || !supplierId) return ownCreditMoment(currency, settings)
+  const { data: supplier, error: supplierError } = await supabase
+    .from('suppliers')
+    .select('supplier_type')
+    .eq('id', supplierId)
+    .eq('company_id', companyId)
+    .maybeSingle()
+  if (supplierError) return 'none'
+  const supplierType = (supplier as { supplier_type?: string | null } | null)?.supplier_type ?? null
+  const { reverseCharge } = resolveSupplierInvoiceReverseCharge(supplierType, {
+    reverse_charge: typeof invoice?.reverse_charge === 'boolean' ? invoice.reverse_charge : undefined,
+  })
+  const kind = typeof invoice?.reverse_charge_kind === 'string' ? invoice.reverse_charge_kind : null
+  return supplierInvoiceBookingMoment(companyMoment, { reverse_charge: reverseCharge, reverse_charge_kind: kind }, supplierType) === 'issue'
+    ? 'books'
+    : 'waits_for_refund'
 }
 
-/** Whether an agent registers a credit note in the inbox on its own (takesOwnCredit). */
+/**
+ * Whether an agent registers a credit note in the inbox on its own. Only one
+ * that books: under kontantmetoden a person registers it in the inbox, where
+ * the card says that it waits for the refund.
+ */
 export async function canRegisterOwnCredit(
   supabase: SupabaseClient,
   companyId: string,

@@ -893,7 +893,7 @@ export const invoiceInboxExtension: Extension = {
           return NextResponse.json({ data: { is_credit_note: false, credit_target: null } })
         }
         const creditTarget = await resolveInboxCreditTarget(ctx.supabase, ctx.companyId, row)
-        const own = await ownCreditRegistration(ctx.supabase, ctx.companyId, row.extracted_data)
+        const own = await ownCreditRegistration(ctx.supabase, ctx.companyId, row.extracted_data, row.matched_supplier_id)
         const registersOwn = own !== 'none'
         // It may be this credit note, registered from another copy or by Kreditera on the invoice's page.
         const supplierId = creditTarget.supplier_id

@@ -99,7 +99,7 @@ import { SupplierInvoiceNoteDialog } from '@/components/supplier-invoices/Suppli
 import { ChangeSupplierDialog } from '@/components/supplier-invoices/ChangeSupplierDialog'
 import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
 import { LinkBookedVoucherDialog } from '@/components/invoices/LinkBookedVoucherDialog'
-import { isStandaloneSupplierCredit } from '@/lib/invoices/supplier-credit-setoff/plan'
+import { creditWaitsForRefund, isStandaloneSupplierCredit } from '@/lib/invoices/supplier-credit-setoff/plan'
 import { supplierChangeRowRefusal } from '@/lib/supplier-invoices/change-supplier-rules'
 import { DueDateDialog } from '@/components/supplier-invoices/DueDateDialog'
 import { SupplierInvoiceAttestPanel } from '@/components/supplier-invoices/SupplierInvoiceAttestPanel'
@@ -794,11 +794,18 @@ export default function SupplierInvoiceDetailPage() {
       setoffOnArrivalHandled.current = false
       return
     }
-    if (setoffOnArrivalHandled.current || !invoice || invoice.id !== params.id) return
+    // The accounting method decides whether the credit waits for its refund
+    // instead: wait for the settings before deciding.
+    if (setoffOnArrivalHandled.current || !invoice || invoice.id !== params.id || !companySettings) return
     setoffOnArrivalHandled.current = true
     router.replace(`/supplier-invoices/${invoice.id}`, { scroll: false })
-    if (canWrite && isStandaloneSupplierCredit(invoice) && isMatchableSupplierInvoiceStatus(invoice.status)) setIsSetoffOpen(true)
-  }, [setoffOnArrival, invoice, params.id, canWrite, router])
+    if (
+      canWrite &&
+      isStandaloneSupplierCredit(invoice) &&
+      !creditWaitsForRefund(invoice, companySettings.accounting_method) &&
+      isMatchableSupplierInvoiceStatus(invoice.status)
+    ) setIsSetoffOpen(true)
+  }, [setoffOnArrival, invoice, params.id, canWrite, router, companySettings])
 
   if (isLoading) {
     return <DetailPageSkeleton layout="document" />
@@ -885,12 +892,7 @@ export default function SupplierInvoiceDetailPage() {
   // Under kontantmetoden such a credit books nothing until the supplier pays
   // it back (ownCreditRegistration 'waits_for_refund'): it waits for the
   // refund, which is linked as its payment. It is not set off here.
-  const waitsForRefund =
-    standaloneCredit &&
-    companySettings?.accounting_method === 'cash' &&
-    !invoice.registration_journal_entry_id &&
-    isUnsettledSupplierInvoiceStatus(invoice.status) &&
-    Number(invoice.remaining_amount ?? 0) < 0
+  const waitsForRefund = creditWaitsForRefund(invoice, companySettings?.accounting_method)
   // A självfaktura (crm#1367) is titled as one: the number is the company's.
   const title = !docNumber
     ? t('arrival_header', { number: invoice.arrival_number })

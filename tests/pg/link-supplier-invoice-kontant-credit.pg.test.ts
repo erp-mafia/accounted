@@ -251,3 +251,48 @@ describe('link_supplier_invoice_to_voucher: a kontantmetod credit note', () => {
     expect(await invoiceRow(invoiceId)).toMatchObject({ paid: 0, remaining: -2234 })
   })
 })
+
+describe('a voucher that refunds a booked and an unbooked credit note at once', () => {
+  // Dr 1930 2 000 / Cr 2440 1 000 (the booked credit) / Cr 6212 800 + Cr 2641 200 (the unbooked one's purchase).
+  const combined: PostedJournalEntryLine[] = [
+    { accountNumber: '1930', debitAmount: 2000, creditAmount: 0 },
+    { accountNumber: '2440', debitAmount: 0, creditAmount: 1000 },
+    { accountNumber: '6212', debitAmount: 0, creditAmount: 800 },
+    { accountNumber: '2641', debitAmount: 0, creditAmount: 200 },
+  ]
+
+  async function seedPair() {
+    const company = await seedCompanyWithMethod('cash')
+    const unbooked = await seedUnbookedInvoice(company, -1000)
+    const booked = await seedUnbookedInvoice(company, -1000)
+    const registration = await seedVoucher(company, [
+      { accountNumber: '2440', debitAmount: 1000, creditAmount: 0 },
+      { accountNumber: '6212', debitAmount: 0, creditAmount: 800 },
+      { accountNumber: '2641', debitAmount: 0, creditAmount: 200 },
+    ], 'Registrering kreditfaktura')
+    await getPool().query('UPDATE public.supplier_invoices SET registration_journal_entry_id = $1 WHERE id = $2', [registration, booked])
+    const voucher = await seedVoucher(company, combined, 'Återbetalning')
+    expect((await settlementSide(company, unbooked)).settlement_side).toBe('bank_debit')
+    expect((await settlementSide(company, booked)).settlement_side).toBe('ap_credit')
+    return { company, unbooked, booked, voucher }
+  }
+
+  it('links both in either order: the 19xx refund does not use the 244x credit', async () => {
+    for (const order of ['unbooked first', 'booked first'] as const) {
+      const { company, unbooked, booked, voucher } = await seedPair()
+      const [first, second] = order === 'unbooked first' ? [unbooked, booked] : [booked, unbooked]
+      expect(await link(company, first, voucher, 1000), order).toMatchObject({ ok: true })
+      expect(await link(company, second, voucher, 1000), order).toMatchObject({ ok: true })
+      expect((await invoiceRow(unbooked)).remaining, order).toBe(0)
+      expect((await invoiceRow(booked)).remaining, order).toBe(0)
+    }
+  })
+
+  it('still holds the combined refund to the 19xx debit', async () => {
+    const { company, unbooked, booked, voucher } = await seedPair()
+    expect(await link(company, booked, voucher, 1000)).toMatchObject({ ok: true })
+    expect(await link(company, unbooked, voucher, 1000)).toMatchObject({ ok: true })
+    const third = await seedUnbookedInvoice(company, -500)
+    expect(await link(company, third, voucher, 500)).toMatchObject({ ok: false, code: 'LINK_SI_VOUCHER_FULLY_ALLOCATED' })
+  })
+})
