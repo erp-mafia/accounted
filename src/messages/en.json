@@ -16654,6 +16654,16 @@
     "no_entries": "No entries on this day."
   },
   "salary_employee": {
+    "new_email_placeholder": "Required for payslips",
+    "new_personnummer_placeholder": "YYYYMMDDNNNN",
+    "new_bank_check": "Check the bank details",
+    "new_create_failed": "Could not create the employee",
+    "new_submit": "Create employee",
+    "new_created": "Employee created",
+    "new_vacation_none_hint": "No accrual to 2920 is booked. Common for an owner who is the only employee.",
+    "new_section_dimensions": "Cost centre / Project",
+    "new_section_vacation": "Vacation",
+    "new_section_tax": "Tax",
     "detail_edit": "Edit",
     "detail_edit_dialog_title": "Edit employee",
     "detail_bank_missing": "Bank details missing: required before a payroll run can be approved.",

@@ -16654,6 +16654,16 @@
     "no_entries": "Inga registreringar på den här dagen."
   },
   "salary_employee": {
+    "new_email_placeholder": "Krävs för lönebesked",
+    "new_personnummer_placeholder": "ÅÅÅÅMMDDNNNN",
+    "new_bank_check": "Kontrollera bankuppgifterna",
+    "new_create_failed": "Kunde inte skapa anställd",
+    "new_submit": "Skapa anställd",
+    "new_created": "Anställd skapad",
+    "new_vacation_none_hint": "Ingen avsättning till 2920 bokas. Vanligt för ägare som är enda anställd.",
+    "new_section_dimensions": "Kostnadsställe / Projekt",
+    "new_section_vacation": "Semester",
+    "new_section_tax": "Skatt",
     "detail_edit": "Redigera",
     "detail_edit_dialog_title": "Redigera anställd",
     "detail_bank_missing": "Bankuppgifter saknas: krävs innan en lönekörning kan godkännas.",
