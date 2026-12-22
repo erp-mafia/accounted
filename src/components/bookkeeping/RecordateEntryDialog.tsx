@@ -9,6 +9,8 @@ import {
   DialogHeader,
   DialogTitle,
   DialogFooter,
+  DialogFailure,
+  useDialogFailure,
 } from '@/components/ui/dialog'
 import { submitOnEnter } from '@/components/ui/dialog-keyboard'
 import { Button } from '@/components/ui/button'
@@ -57,6 +59,8 @@ export default function RecordateEntryDialog({ entry, open, onOpenChange, onMove
   const [previewLoading, setPreviewLoading] = useState(false)
   const [previewError, setPreviewError] = useState<string | null>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
+  // A refused rättelse says so in the footer (DialogFailure), never in a toast.
+  const [dialogFailure, setDialogFailure] = useDialogFailure(open)
   // Non-null when the server refused with CORRECTION_CHAIN_TOO_DEEP: holds the
   // reported chain depth and opens the bypass confirm ("Flytta ändå").
   const [deepChainDepth, setDeepChainDepth] = useState<number | null>(null)
@@ -129,6 +133,7 @@ export default function RecordateEntryDialog({ entry, open, onOpenChange, onMove
   async function handleSubmit(flags: RecordateFlags = {}) {
     if (!canSubmit) return
     lastFlags.current = flags
+    setDialogFailure(null)
     setIsSubmitting(true)
     try {
       const res = await fetch(`/api/bookkeeping/journal-entries/${entry.id}/recordate`, {
@@ -178,11 +183,7 @@ export default function RecordateEntryDialog({ entry, open, onOpenChange, onMove
       onMoved()
     } catch (err) {
       const anyErr = err as { body?: unknown; status?: number }
-      toast({
-        title: 'Kunde inte flytta verifikatet',
-        description: getErrorMessage(anyErr.body ?? err, { context: 'journal_entry', statusCode: anyErr.status }),
-        variant: 'destructive',
-      })
+      setDialogFailure(`${'Kunde inte flytta verifikatet'}: ${getErrorMessage(anyErr.body ?? err, { context: 'journal_entry', statusCode: anyErr.status })}`)
     } finally {
       setIsSubmitting(false)
     }
@@ -307,6 +308,7 @@ export default function RecordateEntryDialog({ entry, open, onOpenChange, onMove
         </div>
 
         <DialogFooter>
+          {dialogFailure && <DialogFailure>{dialogFailure}</DialogFailure>}
           <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={isSubmitting}>
             Avbryt
           </Button>
