@@ -3,6 +3,7 @@
 import { useCallback, useMemo, useRef, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { Card, CardContent } from '@/components/ui/card'
+import { RowFailure } from '@/components/ui/row-failure'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Input } from '@/components/ui/input'
@@ -87,6 +88,8 @@ interface ReviewRow extends UnderlagPlanRow {
   /** Free-text reference the user typed for a row the filename could not resolve. */
   manualRef: string
   resolving: boolean
+  /** Why the typed reference found nothing, said under its field (RowFailure). */
+  refFailure: string | null
 }
 
 interface AttachOutcome {
@@ -320,6 +323,7 @@ export default function UnderlagImportWizard({ onBack }: { onBack?: () => void }
             manual: false,
             manualRef: '',
             resolving: false,
+            refFailure: null,
           })),
         )
         setStep('review')
@@ -370,7 +374,7 @@ export default function UnderlagImportWizard({ onBack }: { onBack?: () => void }
       const ref = row.manualRef.trim()
       if (!ref || !plan) return
 
-      updateRow(row.id, { resolving: true })
+      updateRow(row.id, { resolving: true, refFailure: null })
       try {
         // Resolve inside the year THIS PLAN was built against, straight from
         // the server's own echo. Reading live state here would let a row join
@@ -380,12 +384,10 @@ export default function UnderlagImportWizard({ onBack }: { onBack?: () => void }
         const candidates = resolved?.candidates ?? []
 
         if (candidates.length === 0) {
-          toast({
-            title: t('underlag_manual_not_found_title'),
-            description: t('underlag_manual_not_found_body', { ref }),
-            variant: 'destructive',
+          updateRow(row.id, {
+            resolving: false,
+            refFailure: `${t('underlag_manual_not_found_title')}: ${t('underlag_manual_not_found_body', { ref })}`,
           })
-          updateRow(row.id, { resolving: false })
           return
         }
 
@@ -407,11 +409,10 @@ export default function UnderlagImportWizard({ onBack }: { onBack?: () => void }
             : 'ambiguous',
         })
       } catch (err) {
-        updateRow(row.id, { resolving: false })
-        toast({ title: t('underlag_manual_not_found_title'), description: getErrorMessage(err) })
+        updateRow(row.id, { resolving: false, refFailure: `${t('underlag_manual_not_found_title')}: ${getErrorMessage(err)}` })
       }
     },
-    [fetchPlan, plan, t, toast, updateRow],
+    [fetchPlan, plan, t, updateRow],
   )
 
   const runAttach = useCallback(async () => {
@@ -674,7 +675,7 @@ export default function UnderlagImportWizard({ onBack }: { onBack?: () => void }
                           })
                         }
                         onManualRefChange={(value) =>
-                          updateRow(row.id, { manualRef: value })
+                          updateRow(row.id, { manualRef: value, refFailure: null })
                         }
                         onManualRefSubmit={() => resolveManualRef(row)}
                         t={t}
@@ -820,6 +821,7 @@ function TargetCell({
   }
 
   return (
+    <div className="space-y-1">
     <div className="flex items-center gap-2">
       <Input
         value={row.manualRef}
@@ -843,6 +845,8 @@ function TargetCell({
           {t(STATUS_KEY[row.status])}
         </Badge>
       )}
+    </div>
+    <RowFailure>{row.refFailure}</RowFailure>
     </div>
   )
 }
