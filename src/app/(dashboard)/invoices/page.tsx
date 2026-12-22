@@ -75,7 +75,7 @@ import {
   useCollectionsAvailability,
 } from '@/components/collections/collections-client'
 import { RemindersOfferRow, useInvoiceListReminders } from '@/components/reminders/InvoiceListReminders'
-import { TurnOnRemindersSheet } from '@/components/reminders/TurnOnRemindersSheet'
+const TurnOnRemindersSheet = dynamic(() => import('@/components/reminders/TurnOnRemindersSheet').then((m) => m.TurnOnRemindersSheet))
 import { bulkSendable } from '@/lib/collections/bulk-handover'
 import { SegmentedControl } from '@/components/ui/segmented-control'
 import { useInvoiceListVariant } from '@/lib/invoices/list-variant'
@@ -2006,7 +2006,7 @@ export default function InvoicesPage() {
         />
       )}
 
-      <TurnOnRemindersSheet {...reminders.sheet} />
+      {reminders.sheet.open && <TurnOnRemindersSheet {...reminders.sheet} />}
     </div>
   )
 }

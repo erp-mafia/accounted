@@ -52,6 +52,8 @@ import {
 import { makePrimary, primaryIneligibleReason } from '@/lib/cash-accounts/primary'
 import { isCardLedgerAccount, suggestCardLedger, type CardLedgerUsage } from '@/lib/cash-accounts/card-ledger'
 import { requireCompanyAdmin } from '@/lib/operations/access'
+import { cashAccountFetchBank, type FetchBank } from '@/lib/cash-accounts/labels'
+import { FETCH_BANKS } from '@/lib/cash-accounts/fetch-banks'
 
 const BANK_ADMIN_MESSAGE = 'Bara företagets ägare eller en administratör kan ändra bankkonton och betaluppgifter.'
 const CARD_ADMIN_MESSAGE = 'Bara företagets ägare eller en administratör kan lägga till företagskort.'
@@ -128,6 +130,7 @@ export async function createCashAccount(
     ledger_account: input.ledger_account ?? null,
     invoice_payee: input.invoice_payee,
     payee,
+    external_reference: input.external_reference ?? null,
   }
 
   let planned: Awaited<ReturnType<typeof planManualBankAccount>>
@@ -584,6 +587,7 @@ export type CashAccountRemovalRefusal =
   | 'ignored'
   | 'match_history'
   | 'in_use'
+  /** Refused by remove_cash_account before 20261204100000; kept for its error code. */
   | 'ledger_history'
 
 /** One registered error per refusal: its message carries the way out. */
@@ -617,6 +621,9 @@ type RemovalResult =
       ledger_account: string
       transactions: number
       underlag: number
+      ledger_entries?: number
+      primary?: boolean
+      invoice_payee?: boolean
     }
   | ({ ok: true; dry_run: false } & RemovedCashAccount)
 
@@ -682,6 +689,10 @@ export async function removeCashAccount(
         ledger_account: result.ledger_account,
         transactions: result.transactions,
         underlag: result.underlag,
+        // What the books keep and what changes, for the confirmation.
+        ledger_entries: result.ledger_entries ?? 0,
+        primary: result.primary === true,
+        invoice_payee: result.invoice_payee === true,
       },
     }
   }
@@ -700,6 +711,129 @@ export async function removeCashAccount(
       released_obligations: result.released_obligations,
     },
   }
+}
+
+// ---------------------------------------------------------------------------
+// Disconnect from a BankID fetch (Avanza, Northmill)
+// ---------------------------------------------------------------------------
+
+export interface FetchDisconnectPreview {
+  /** The fetch the account is tied to; null when it is not a fetch account (nothing to do). */
+  fetch_bank: FetchBank | null
+  /** Bank rows on the account: with any, "Ta bort" only disconnects; without, it removes. */
+  transactions: number
+}
+
+/**
+ * "Ta bort" on an Avanza/Northmill account that holds bank rows: only its tie to the fetch
+ * goes. The bank name (what makes it a fetch account), the bank's reference (a savings
+ * account's OCR) and the balance the bank reported are cleared; the account, its ledger
+ * account, every row and its payee details stay, as for a bank account whose rows came from
+ * a bank file. The company can then connect the same ledger to another bank. Booked rows and
+ * their verifikat are untouched (they could not leave the account anyway). Owner/admin.
+ */
+export async function disconnectFetchAccount(
+  ctx: OperationContext,
+  cashAccountId: string,
+  options: { dryRun?: boolean } = {},
+): Promise<OperationOutcome<FetchDisconnectPreview & { disconnected: boolean }>> {
+  const { supabase, companyId, log } = ctx
+  if (!UUID_RE.test(cashAccountId)) return NOT_FOUND
+  const denied = await requireCompanyAdmin(ctx, BANK_ADMIN_MESSAGE)
+  if (denied) return denied
+
+  const { data: account, error } = await supabase.from('cash_accounts')
+    .select('id, name, bank_name, kind, bank_connection_id')
+    .eq('company_id', companyId).eq('id', cashAccountId).maybeSingle()
+  if (error) return failed(error)
+  if (!account) return NOT_FOUND
+  const fetchBank = cashAccountFetchBank(account as Parameters<typeof cashAccountFetchBank>[0])
+  const { count, error: countError } = await supabase.from('transactions')
+    .select('id', { count: 'exact', head: true })
+    .eq('company_id', companyId).eq('cash_account_id', cashAccountId)
+  if (countError) return failed(countError)
+  const preview = { fetch_bank: fetchBank, transactions: count ?? 0 }
+  if (options.dryRun) return { ok: true, dryRun: true, preview }
+  if (!fetchBank) return { ok: true, data: { ...preview, disconnected: false } }
+
+  const { error: updateError } = await supabase.from('cash_accounts')
+    .update({ bank_name: null, external_uid: null, balance: null, available_balance: null, balance_updated_at: null, balance_reference: null })
+    .eq('company_id', companyId).eq('id', cashAccountId).is('bank_connection_id', null)
+  if (updateError) {
+    log.error('cash account fetch disconnect failed', updateError)
+    return failed(updateError)
+  }
+  log.info('cash account disconnected from its fetch', { companyId, cashAccountId, bank: fetchBank, transactions: preview.transactions })
+  return { ok: true, data: { ...preview, disconnected: true } }
+}
+
+// ---------------------------------------------------------------------------
+// Connect an existing bank account to a BankID fetch (Avanza, Northmill)
+// ---------------------------------------------------------------------------
+
+export interface FetchConnectInput {
+  bank: FetchBank
+  /** The bank's account number (digits; Avanza's depå, Northmill's business account). */
+  account_number?: string
+  clearing_number?: string
+  /** A savings account without an account number: its OCR, and its Bankgiro. */
+  external_reference?: string
+  bankgiro?: string
+}
+
+/**
+ * "Koppla": an existing bank account (a plain one, or one disconnected from a fetch) gets its
+ * tie to Avanza/Northmill back: the bank name and the account's number at the bank (or a
+ * savings account's OCR). New accounts are added through the add dialog instead. An account
+ * that already carries another account number refuses: it is another account at the bank.
+ * Owner/admin.
+ */
+export async function connectFetchAccount(
+  ctx: OperationContext,
+  cashAccountId: string,
+  input: FetchConnectInput,
+): Promise<OperationOutcome<{ cash_account_id: string; bank: FetchBank }>> {
+  const { supabase, companyId, log } = ctx
+  if (!UUID_RE.test(cashAccountId)) return NOT_FOUND
+  const denied = await requireCompanyAdmin(ctx, BANK_ADMIN_MESSAGE)
+  if (denied) return denied
+  const info = FETCH_BANKS[input.bank]
+  const { data: account, error } = await supabase.from('cash_accounts')
+    .select('id, name, bank_name, kind, bank_connection_id, account_number, clearing_number, bankgiro, external_uid')
+    .eq('company_id', companyId).eq('id', cashAccountId).maybeSingle()
+  if (error) return failed(error)
+  if (!account) return NOT_FOUND
+  const row = account as { bank_name: string | null; kind: string | null; bank_connection_id: string | null; account_number: string | null; bankgiro: string | null; external_uid: string | null }
+  if (row.kind === 'card' || row.bank_connection_id || cashAccountFetchBank(account as Parameters<typeof cashAccountFetchBank>[0])) {
+    return { ok: false, code: 'CASH_ACCOUNT_NOT_FOUND', messageSv: 'Kontot är redan kopplat till en bank.', messageEn: 'The account is already connected to a bank.' }
+  }
+  const digits = (value: string | null | undefined) => String(value ?? '').replace(/\D/g, '')
+  const number = digits(input.account_number)
+  const ocr = digits(input.external_reference)
+  if (!number && !ocr) return { ok: false, code: 'VALIDATION_ERROR', messageSv: 'Kontonumret hos banken saknas.', messageEn: 'The account number at the bank is missing.' }
+  if (number && digits(row.account_number) && !digits(row.account_number).endsWith(number) && !number.endsWith(digits(row.account_number))) {
+    return {
+      ok: false, code: 'VALIDATION_ERROR',
+      messageSv: `Kontot har kontonummer ${row.account_number}, men kontot hos ${info.name} har ${number}. Lägg till det som ett nytt konto i stället.`,
+      messageEn: `The account has account number ${row.account_number}, but the account at ${info.name} has ${number}. Add it as a new account instead.`,
+    }
+  }
+  // Undefined fields are left out of the request, so only what the bank named is written.
+  const clearing = number && input.clearing_number ? digits(input.clearing_number) || undefined : undefined
+  const { error: updateError } = await supabase.from('cash_accounts').update({
+    bank_name: info.bankName,
+    account_number: number || undefined,
+    clearing_number: clearing,
+    external_uid: ocr ? `ocr:${ocr}` : undefined,
+    bankgiro: ocr && input.bankgiro && !row.bankgiro ? input.bankgiro : undefined,
+  })
+    .eq('company_id', companyId).eq('id', cashAccountId).is('bank_connection_id', null)
+  if (updateError) {
+    log.error('cash account fetch connect failed', updateError)
+    return failed(updateError)
+  }
+  log.info('cash account connected to a fetch', { companyId, cashAccountId, bank: input.bank })
+  return { ok: true, data: { cash_account_id: cashAccountId, bank: input.bank } }
 }
 
 // ---------------------------------------------------------------------------

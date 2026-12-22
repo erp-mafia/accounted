@@ -42,7 +42,12 @@
     "test:sim:k3": "SIM_K3_TESTS=1 vitest run --project sim-k3",
     "local:up": "bash scripts/local/up.sh",
     "local:check": "tsx scripts/local/check.ts",
-    "local:down": "tsx scripts/local/down.ts"
+    "local:down": "tsx scripts/local/down.ts",
+    "test:e2e": "node scripts/e2e/run.mjs test",
+    "test:e2e:prepare": "node scripts/e2e/run.mjs prepare",
+    "test:e2e:check": "node scripts/e2e/run.mjs check",
+    "test:e2e:reset": "node scripts/e2e/run.mjs reset",
+    "test:e2e:down": "node scripts/e2e/run.mjs down"
   },
   "dependencies": {
     "@ai-sdk/openai-compatible": "2.0.69",
@@ -73,6 +78,7 @@
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "date-fns": "^4.4.0",
+    "fast-xml-parser": "^5.12.1",
     "fuse.js": "^7.4.2",
     "heic-convert": "^2.1.0",
     "ics": "^3.12.0",
@@ -105,6 +111,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@playwright/test": "1.65.0",
     "@react-pdf/layout": "^4.6.1",
     "@tailwindcss/postcss": "^4",
     "@tailwindcss/typography": "^0.5.20",
@@ -121,7 +128,6 @@
     "dotenv": "^17.4.2",
     "eslint": "^9",
     "eslint-config-next": "16.3.8",
-    "fast-xml-parser": "^5.12.1",
     "pg": "^8.22.0",
     "puppeteer-core": "25.16.0",
     "tailwindcss": "^4",

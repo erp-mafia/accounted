@@ -181,6 +181,7 @@ export const INVOICER_ROUTES: Readonly<Record<string, InvoicerRouteAccess>> = {
   'POST /api/sales-orders/[id]/create-invoice': 'scoped',
   'GET /api/settings': 'session',
   'POST /api/vat/validate': 'session',
+  'POST /api/customers/peppol-lookup': 'session',
   'GET /api/currency/rate': 'session',
 }
 

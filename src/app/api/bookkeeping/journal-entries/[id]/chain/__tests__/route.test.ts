@@ -72,7 +72,7 @@ function buildMockSupabase({
 
     // First call: single entry fetch (the main entry)
     if (callIndex === 1) {
-      builder.single = vi.fn().mockResolvedValue({
+      builder.maybeSingle = vi.fn().mockResolvedValue({
         data: singleResult,
         error: singleError,
       })
@@ -129,34 +129,54 @@ describe('GET /api/bookkeeping/journal-entries/[id]/chain', () => {
     })
 
     const request = createMockRequest('/api/bookkeeping/journal-entries/entry-1/chain')
-    const response = await GET(request, createMockRouteParams({ id: 'entry-1' }))
+    const response = await GET(request, createMockRouteParams({ id: '11111111-1111-4111-8111-111111111111' }))
     const { status, body } = await parseJsonResponse(response)
 
     expect(status).toBe(401)
     expect(body).toEqual({ error: 'Unauthorized' })
   })
 
+  it('answers a malformed id as not found before any query', async () => {
+    const supabase = buildMockSupabase()
+    mockCreateClient.mockResolvedValue(supabase)
+    const request = createMockRequest('/api/bookkeeping/journal-entries/not-an-id/chain')
+    const response = await GET(request, createMockRouteParams({ id: 'not-an-id' }))
+    expect(response.status).toBe(404)
+    expect((await response.json()).error).toMatchObject({ code: 'JOURNAL_ENTRY_NOT_FOUND' })
+    // Auth and company reads may run first; the voucher itself is never read.
+    expect(supabase.from).not.toHaveBeenCalledWith('journal_entries')
+  })
+
   it('returns 404 when entry not found', async () => {
-    mockCreateClient.mockResolvedValue(
-      buildMockSupabase({ singleError: { message: 'not found' } })
-    )
+    mockCreateClient.mockResolvedValue(buildMockSupabase())
 
     const request = createMockRequest('/api/bookkeeping/journal-entries/entry-1/chain')
-    const response = await GET(request, createMockRouteParams({ id: 'entry-1' }))
+    const response = await GET(request, createMockRouteParams({ id: '11111111-1111-4111-8111-111111111111' }))
     const { status, body } = await parseJsonResponse(response)
 
     expect(status).toBe(404)
     expect(body).toEqual({ error: 'Entry not found' })
   })
 
+  it('answers a failed entry read as a server error, not as a missing entry', async () => {
+    mockCreateClient.mockResolvedValue(
+      buildMockSupabase({ singleError: { message: 'connection reset' } })
+    )
+
+    const request = createMockRequest('/api/bookkeeping/journal-entries/entry-1/chain')
+    const response = await GET(request, createMockRouteParams({ id: '11111111-1111-4111-8111-111111111111' }))
+
+    expect(response.status).toBe(500)
+  })
+
   it('returns entry with empty chain for standalone entry', async () => {
-    const entry = makeJournalEntry({ id: 'entry-1', status: 'posted' })
+    const entry = makeJournalEntry({ id: '11111111-1111-4111-8111-111111111111', status: 'posted' })
     mockCreateClient.mockResolvedValue(
       buildMockSupabase({ singleResult: entry, referencingIds: [] })
     )
 
     const request = createMockRequest('/api/bookkeeping/journal-entries/entry-1/chain')
-    const response = await GET(request, createMockRouteParams({ id: 'entry-1' }))
+    const response = await GET(request, createMockRouteParams({ id: '11111111-1111-4111-8111-111111111111' }))
     const { status, body } = await parseJsonResponse<{ data: { entry: unknown; chain: unknown[] } }>(response)
 
     expect(status).toBe(200)
@@ -166,31 +186,31 @@ describe('GET /api/bookkeeping/journal-entries/[id]/chain', () => {
 
   it('returns entry with chain for corrected entry', async () => {
     const original = makeJournalEntry({
-      id: 'entry-1',
+      id: '11111111-1111-4111-8111-111111111111',
       status: 'reversed',
-      reversed_by_id: 'storno-1',
+      reversed_by_id: '22222222-2222-4222-8222-222222222222',
     })
     const storno = makeJournalEntry({
-      id: 'storno-1',
+      id: '22222222-2222-4222-8222-222222222222',
       source_type: 'storno',
-      reverses_id: 'entry-1',
+      reverses_id: '11111111-1111-4111-8111-111111111111',
     })
     const correction = makeJournalEntry({
-      id: 'correction-1',
+      id: '33333333-3333-4333-8333-333333333333',
       source_type: 'correction',
-      correction_of_id: 'entry-1',
+      correction_of_id: '11111111-1111-4111-8111-111111111111',
     })
 
     mockCreateClient.mockResolvedValue(
       buildMockSupabase({
         singleResult: original,
-        referencingIds: [{ id: 'storno-1' }, { id: 'correction-1' }],
+        referencingIds: [{ id: '22222222-2222-4222-8222-222222222222' }, { id: '33333333-3333-4333-8333-333333333333' }],
         chainEntries: [storno, correction],
       })
     )
 
     const request = createMockRequest('/api/bookkeeping/journal-entries/entry-1/chain')
-    const response = await GET(request, createMockRouteParams({ id: 'entry-1' }))
+    const response = await GET(request, createMockRouteParams({ id: '11111111-1111-4111-8111-111111111111' }))
     const { status, body } = await parseJsonResponse<{ data: { entry: unknown; chain: unknown[] } }>(response)
 
     expect(status).toBe(200)
@@ -201,11 +221,11 @@ describe('GET /api/bookkeeping/journal-entries/[id]/chain', () => {
   // series, but the database never deletes an SIE-imported one. The page
   // reads delete_block and offers no delete then.
   it('flags an SIE-imported verifikat that is last in its series', async () => {
-    const entry = Object.assign(makeJournalEntry({ id: 'entry-1', status: 'posted' }), { import_batch_id: 'imp-1' })
+    const entry = Object.assign(makeJournalEntry({ id: '11111111-1111-4111-8111-111111111111', status: 'posted' }), { import_batch_id: 'imp-1' })
     mockCreateClient.mockResolvedValue(buildMockSupabase({ singleResult: entry }))
 
     const request = createMockRequest('/api/bookkeeping/journal-entries/entry-1/chain')
-    const response = await GET(request, createMockRouteParams({ id: 'entry-1' }))
+    const response = await GET(request, createMockRouteParams({ id: '11111111-1111-4111-8111-111111111111' }))
     const { status, body } = await parseJsonResponse<{
       data: { is_last_in_series: boolean; delete_block: string | null }
     }>(response)
@@ -216,11 +236,11 @@ describe('GET /api/bookkeeping/journal-entries/[id]/chain', () => {
   })
 
   it('leaves delete_block empty for an ordinary last verifikat', async () => {
-    const entry = makeJournalEntry({ id: 'entry-1', status: 'posted' })
+    const entry = makeJournalEntry({ id: '11111111-1111-4111-8111-111111111111', status: 'posted' })
     mockCreateClient.mockResolvedValue(buildMockSupabase({ singleResult: entry }))
 
     const request = createMockRequest('/api/bookkeeping/journal-entries/entry-1/chain')
-    const response = await GET(request, createMockRouteParams({ id: 'entry-1' }))
+    const response = await GET(request, createMockRouteParams({ id: '11111111-1111-4111-8111-111111111111' }))
     const { body } = await parseJsonResponse<{
       data: { is_last_in_series: boolean; delete_block: string | null }
     }>(response)
@@ -236,11 +256,11 @@ describe('GET /api/bookkeeping/journal-entries/[id]/chain', () => {
   type K3Body = { data: { k3_transition_voucher: boolean; delete_block: string | null; is_last_in_series: boolean } }
   const getChain = async () =>
     parseJsonResponse<K3Body>(
-      await GET(createMockRequest('/api/bookkeeping/journal-entries/entry-1/chain'), createMockRouteParams({ id: 'entry-1' })),
+      await GET(createMockRequest('/api/bookkeeping/journal-entries/11111111-1111-4111-8111-111111111111/chain'), createMockRouteParams({ id: '11111111-1111-4111-8111-111111111111' })),
     )
 
   it('flags the verifikat the K3 transition names, read by company and verifikat', async () => {
-    const entry = makeJournalEntry({ id: 'entry-1', status: 'posted', source_type: 'system' })
+    const entry = makeJournalEntry({ id: '11111111-1111-4111-8111-111111111111', status: 'posted', source_type: 'system' })
     const client = buildMockSupabase({ singleResult: entry, k3Transition: { data: { id: 'k3t-1' }, error: null } })
     mockCreateClient.mockResolvedValue(client)
 
@@ -250,7 +270,7 @@ describe('GET /api/bookkeeping/journal-entries/[id]/chain', () => {
     expect(body.data.k3_transition_voucher).toBe(true)
     expect(client.k3Filters).toEqual([
       ['company_id', 'company-1'],
-      ['journal_entry_id', 'entry-1'],
+      ['journal_entry_id', '11111111-1111-4111-8111-111111111111'],
     ])
     // The delete is not one of the SIE blocks: the page reads the flag.
     expect(body.data.is_last_in_series).toBe(true)
@@ -258,7 +278,7 @@ describe('GET /api/bookkeeping/journal-entries/[id]/chain', () => {
   })
 
   it('leaves the flag off for a system verifikat no transition names', async () => {
-    const entry = makeJournalEntry({ id: 'entry-1', status: 'posted', source_type: 'system' })
+    const entry = makeJournalEntry({ id: '11111111-1111-4111-8111-111111111111', status: 'posted', source_type: 'system' })
     mockCreateClient.mockResolvedValue(buildMockSupabase({ singleResult: entry }))
 
     const { body } = await getChain()
@@ -267,7 +287,7 @@ describe('GET /api/bookkeeping/journal-entries/[id]/chain', () => {
   })
 
   it('leaves the flag off for any other verifikat without reading the transition', async () => {
-    const entry = makeJournalEntry({ id: 'entry-1', status: 'posted' })
+    const entry = makeJournalEntry({ id: '11111111-1111-4111-8111-111111111111', status: 'posted' })
     const client = buildMockSupabase({ singleResult: entry, k3Transition: { data: { id: 'k3t-1' }, error: null } })
     mockCreateClient.mockResolvedValue(client)
 
@@ -278,7 +298,7 @@ describe('GET /api/bookkeeping/journal-entries/[id]/chain', () => {
   })
 
   it('answers the page as before when the transition cannot be read, logged as a warning', async () => {
-    const entry = makeJournalEntry({ id: 'entry-1', status: 'posted', source_type: 'system' })
+    const entry = makeJournalEntry({ id: '11111111-1111-4111-8111-111111111111', status: 'posted', source_type: 'system' })
     mockCreateClient.mockResolvedValue(
       buildMockSupabase({ singleResult: entry, k3Transition: { data: null, error: { code: '08006', message: 'connection reset' } } }),
     )
@@ -298,11 +318,11 @@ describe('GET /api/bookkeeping/journal-entries/[id]/chain', () => {
   type SpendBody = { data: { spend_item_delete_block: string | null; delete_block: string | null; is_last_in_series: boolean } }
   const getSpendChain = async () =>
     parseJsonResponse<SpendBody>(
-      await GET(createMockRequest('/api/bookkeeping/journal-entries/entry-1/chain'), createMockRouteParams({ id: 'entry-1' })),
+      await GET(createMockRequest('/api/bookkeeping/journal-entries/entry-1/chain'), createMockRouteParams({ id: '11111111-1111-4111-8111-111111111111' })),
     )
 
   it('flags the verifikat a card expense is linked to, read by the rule the delete raises by', async () => {
-    const entry = makeJournalEntry({ id: 'entry-1', status: 'posted' })
+    const entry = makeJournalEntry({ id: '11111111-1111-4111-8111-111111111111', status: 'posted' })
     const client = buildMockSupabase({ singleResult: entry, spendRefusal: { data: 'JOURNAL_ENTRY_DELETE_SPEND_ITEM_LINK', error: null } })
     mockCreateClient.mockResolvedValue(client)
 
@@ -310,13 +330,13 @@ describe('GET /api/bookkeeping/journal-entries/[id]/chain', () => {
 
     expect(status).toBe(200)
     expect(body.data.spend_item_delete_block).toBe('spend_item_link')
-    expect(client.rpc).toHaveBeenCalledWith('spend_item_entry_delete_refusal', { p_company_id: 'company-1', p_entry_id: 'entry-1' })
+    expect(client.rpc).toHaveBeenCalledWith('spend_item_entry_delete_refusal', { p_company_id: 'company-1', p_entry_id: '11111111-1111-4111-8111-111111111111' })
     expect(body.data.is_last_in_series).toBe(true)
     expect(body.data.delete_block).toBeNull()
   })
 
   it('flags a storno that released a card expense', async () => {
-    const entry = makeJournalEntry({ id: 'entry-1', status: 'posted' })
+    const entry = makeJournalEntry({ id: '11111111-1111-4111-8111-111111111111', status: 'posted' })
     mockCreateClient.mockResolvedValue(
       buildMockSupabase({ singleResult: entry, spendRefusal: { data: 'JOURNAL_ENTRY_DELETE_SPEND_ITEM_STORNO', error: null } }),
     )
@@ -327,7 +347,7 @@ describe('GET /api/bookkeeping/journal-entries/[id]/chain', () => {
   })
 
   it('leaves the card expense flag off for a verifikat the rule does not refuse', async () => {
-    const entry = makeJournalEntry({ id: 'entry-1', status: 'posted' })
+    const entry = makeJournalEntry({ id: '11111111-1111-4111-8111-111111111111', status: 'posted' })
     mockCreateClient.mockResolvedValue(buildMockSupabase({ singleResult: entry }))
 
     const { body } = await getSpendChain()
@@ -337,7 +357,7 @@ describe('GET /api/bookkeeping/journal-entries/[id]/chain', () => {
   })
 
   it('reads no card expense rule for a draft, which is deleted whatever links it', async () => {
-    const entry = makeJournalEntry({ id: 'entry-1', status: 'draft' })
+    const entry = makeJournalEntry({ id: '11111111-1111-4111-8111-111111111111', status: 'draft' })
     const client = buildMockSupabase({ singleResult: entry, spendRefusal: { data: 'JOURNAL_ENTRY_DELETE_SPEND_ITEM_LINK', error: null } })
     mockCreateClient.mockResolvedValue(client)
 
@@ -348,7 +368,7 @@ describe('GET /api/bookkeeping/journal-entries/[id]/chain', () => {
   })
 
   it('answers the page as before when the card expense rule cannot be read, logged as a warning', async () => {
-    const entry = makeJournalEntry({ id: 'entry-1', status: 'posted' })
+    const entry = makeJournalEntry({ id: '11111111-1111-4111-8111-111111111111', status: 'posted' })
     mockCreateClient.mockResolvedValue(
       buildMockSupabase({ singleResult: entry, spendRefusal: { data: null, error: { code: '08006', message: 'connection reset' } } }),
     )
@@ -366,7 +386,7 @@ describe('GET /api/bookkeeping/journal-entries/[id]/chain', () => {
   describe('the accounts an opening balance leaves out', () => {
     const getLeftOut = async () =>
       parseJsonResponse<{ data: { opening_balance_leaves_out: string[] } }>(
-        await GET(createMockRequest('/api/bookkeeping/journal-entries/entry-1/chain'), createMockRouteParams({ id: 'entry-1' })),
+        await GET(createMockRequest('/api/bookkeeping/journal-entries/11111111-1111-4111-8111-111111111111/chain'), createMockRouteParams({ id: '11111111-1111-4111-8111-111111111111' })),
       )
     const withRpc = (entry: ReturnType<typeof makeJournalEntry>, answer: unknown) => {
       const client = buildMockSupabase({ singleResult: entry })
@@ -376,22 +396,22 @@ describe('GET /api/bookkeeping/journal-entries/[id]/chain', () => {
     }
 
     it('are answered for a posted opening balance', async () => {
-      const entry = makeJournalEntry({ id: 'entry-1', status: 'posted', source_type: 'opening_balance' })
+      const entry = makeJournalEntry({ id: '11111111-1111-4111-8111-111111111111', status: 'posted', source_type: 'opening_balance' })
       const client = withRpc(entry, { data: [{ account_number: '2081' }, { account_number: '1510' }], error: null })
 
       expect((await getLeftOut()).body.data.opening_balance_leaves_out).toEqual(['1510', '2081'])
-      expect(client.rpc).toHaveBeenCalledWith('marked_opening_balance_left_out', { p_company_id: 'company-1', p_entry_id: 'entry-1' })
+      expect(client.rpc).toHaveBeenCalledWith('marked_opening_balance_left_out', { p_company_id: 'company-1', p_entry_id: '11111111-1111-4111-8111-111111111111' })
     })
 
     it('are not asked for on an ordinary verifikat', async () => {
-      const client = withRpc(makeJournalEntry({ id: 'entry-1', status: 'posted' }), { data: [{ account_number: '1510' }], error: null })
+      const client = withRpc(makeJournalEntry({ id: '11111111-1111-4111-8111-111111111111', status: 'posted' }), { data: [{ account_number: '1510' }], error: null })
 
       expect((await getLeftOut()).body.data.opening_balance_leaves_out).toEqual([])
       expect(client.rpc.mock.calls.map(([fn]) => fn)).not.toContain('marked_opening_balance_left_out')
     })
 
     it('are none when they cannot be read, and the page still answers', async () => {
-      const entry = makeJournalEntry({ id: 'entry-1', status: 'posted', source_type: 'opening_balance' })
+      const entry = makeJournalEntry({ id: '11111111-1111-4111-8111-111111111111', status: 'posted', source_type: 'opening_balance' })
       withRpc(entry, { data: null, error: { message: 'connection reset' } })
 
       const { status, body } = await getLeftOut()

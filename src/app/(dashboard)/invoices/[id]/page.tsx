@@ -172,6 +172,7 @@ import { isInvoiceOverdue, isInvoiceOwed } from '@/lib/invoices/overdue'
 import { newEditorHref } from '@/lib/invoices/editor/new-editor-params'
 import { CHANNEL_BLOCK_KEYS, isMailboxChannel, type EditorChannel } from '@/lib/invoices/editor/channel'
 import { DRAFT_SEND_SURFACE, draftChannelContext, resolveDraftSendFace } from '@/lib/invoices/draft-send-mode'
+import { checkedPeppolRefusal, peppolRefusalForInvoice, type PeppolRefusalState } from '@/components/invoices/peppol-refusal-state'
 import { preIssueRefusalText, savedDraftPreIssueRefusal } from '@/lib/invoices/editor/pre-issue-refusal'
 import { SplitButton, type SplitButtonOption } from '@/components/ui/split-button'
 import { useUiState } from '@/lib/hooks/use-ui-state'
@@ -231,6 +232,19 @@ type ReminderHistoryRow = Pick<
 // before giving up and closing the placeholder tab. Generous: a cold
 // serverless start plus the invoice and settings reads, not the render itself.
 const PDF_PROBE_TIMEOUT_MS = 20_000
+
+// How long the Peppol send dialog's dry run may take before Send stops
+// waiting for it: an unreachable check never holds Send.
+const PEPPOL_CHECK_TIMEOUT_MS = 15_000
+
+// Whether a Peppol send's answer refuses the invoice as it stands (a BIS rule,
+// a gate), so Send stays off. A usage cap, a sign-in, a rate limit or a server
+// error do not: the send itself answers those.
+function peppolSendRefused(status: number, code: string | undefined): boolean {
+  return status >= 400 && status < 500
+    && status !== 401 && status !== 429
+    && code !== 'USAGE_LIMIT_REACHED'
+}
 
 // Why the downloaded file is not the invoice the customer received. One key
 // per reason: "no archived copy exists" and "the archive could not be reached"
@@ -523,7 +537,8 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
   // until the next press, as in the email dialog: a send the Peppol rules stop
   // leaves no delivery on the page to say it. A dialog opened again starts
   // clean, and one closed meanwhile, or left with the page, gets the toast.
-  const [peppolRefusal, setPeppolRefusal] = useState<string | null>(null)
+  const [peppolRefusalState, setPeppolRefusal] = useState<PeppolRefusalState | null>(null)
+  const peppolRefusal = peppolRefusalForInvoice(peppolRefusalState, invoice?.id)
   const peppolDialogOpenRef = useRef(false)
   useEffect(() => {
     peppolDialogOpenRef.current = showPeppolSendDialog
@@ -534,6 +549,77 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
   }, [showPeppolSendDialog])
   // A file uploading into the Peppol dialog's Bilagor: the send waits (crm#1545).
   const [peppolAttachmentsBusy, setPeppolAttachmentsBusy] = useState(false)
+  // The send dialog's own check (a dry run of the send: every gate and BIS
+  // rule, nothing written, no network): Send waits for it and stays off while
+  // the invoice would be refused. The reason stays visible on the page too.
+  const [peppolCheck, setPeppolCheck] = useState<'idle' | 'checking' | 'clear' | 'refused'>('idle')
+  // Bumped as a real send starts: a check begun before it answers for an
+  // older state and is dropped, so it never overwrites the send's answer.
+  const peppolSendGeneration = useRef(0)
+  // A real send running: the check does not start meanwhile (the send after a
+  // usage charge opens the dialog and sends at once).
+  const peppolSendInFlight = useRef(false)
+  // As the send dialog opens, and again once a Bilaga has finished uploading
+  // into it, the send runs as a dry run, so a refusal (a BIS rule such as no
+  // Märkning or Er referens, a gate) is said before Send is pressed. A usage
+  // cap, a server error or a check that does not answer do not hold Send: the
+  // send itself answers those. A clean check clears a dry-run refusal: the
+  // invoice has changed enough for the preview gates to pass.
+  const peppolCheckInvoiceId = invoice?.id ?? null
+  useEffect(() => {
+    if (!showPeppolSendDialog || peppolAttachmentsBusy || !peppolCheckInvoiceId) return
+    if (peppolSendInFlight.current) return
+    const generation = peppolSendGeneration.current
+    let cancelled = false
+    // Dropped once the dialog closed or a real send started since: its answer is the newer one.
+    const stale = () => cancelled || peppolSendInFlight.current || generation !== peppolSendGeneration.current
+    void (async () => {
+      setPeppolCheck('checking')
+      try {
+        const response = await fetch(`/api/invoices/${peppolCheckInvoiceId}/peppol/send`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ dry_run: true }),
+          // A stalled check lands in the catch below and lets Send go.
+          signal: AbortSignal.timeout(PEPPOL_CHECK_TIMEOUT_MS),
+        })
+        let body: { error?: { code?: string } } | null = null
+        try {
+          body = await response.json() as { error?: { code?: string } } | null
+        } catch {
+          // Best effort: if the refusal envelope stalls past the timeout, the
+          // check must not hold Send on status alone.
+          if (!stale()) {
+            setPeppolRefusal(current => checkedPeppolRefusal(current, peppolCheckInvoiceId, null))
+            setPeppolCheck('clear')
+          }
+          return
+        }
+        if (stale()) return
+        if (response.ok || !peppolSendRefused(response.status, body?.error?.code)) {
+          setPeppolRefusal(current => checkedPeppolRefusal(current, peppolCheckInvoiceId, null))
+          setPeppolCheck('clear')
+          return
+        }
+        const reason = getUserErrorMessage(body, {
+          context: 'invoice',
+          locale: locale.startsWith('sv') ? 'sv' : 'en',
+          fallback: t('peppol_send_failed_description'),
+        })
+        setPeppolRefusal(current => checkedPeppolRefusal(current, peppolCheckInvoiceId, reason))
+        setPeppolCheck('refused')
+      } catch {
+        // Best effort: an unreachable or stalled check never holds Send.
+        if (!stale()) {
+          setPeppolRefusal(current => checkedPeppolRefusal(current, peppolCheckInvoiceId, null))
+          setPeppolCheck('clear')
+        }
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [showPeppolSendDialog, peppolAttachmentsBusy, peppolCheckInvoiceId, locale, t])
   // Whether this deployment has a contracted Access Point switched on; the
   // menu item stays a truthful "provider required" note otherwise.
   const [peppolTransportAvailable, setPeppolTransportAvailable] = useState(false)
@@ -1710,7 +1796,10 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
 
   async function sendViaPeppol() {
     if (!invoice) return
+    peppolSendGeneration.current += 1
+    peppolSendInFlight.current = true
     setIsSendingPeppol(true)
+    setPeppolCheck('idle')
     setPeppolRefusal(null)
 
     try {
@@ -1731,6 +1820,9 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
         return
       }
       if (!response.ok) {
+        // The check does not run again as the send ends: Send stays off
+        // here as the check would hold it.
+        if (peppolSendRefused(response.status, body?.error?.code)) setPeppolCheck('refused')
         throw body?.error ?? new Error(t('peppol_send_failed_description'))
       }
 
@@ -1754,13 +1846,14 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
             context: 'invoice',
             locale: locale.startsWith('sv') ? 'sv' : 'en',
           })
-      if (peppolDialogOpenRef.current) setPeppolRefusal(reason)
+      if (peppolDialogOpenRef.current) setPeppolRefusal({ invoiceId: invoice.id, text: reason, source: 'send' })
       else toast({ title: t('peppol_send_failed_title'), description: reason, variant: 'destructive' })
       // A failed send can still have issued the draft and recorded a failed
       // delivery: show where the invoice stands.
       await fetchInvoice()
       await loadPeppolDeliveries()
     } finally {
+      peppolSendInFlight.current = false
       setIsSendingPeppol(false)
     }
   }
@@ -3095,6 +3188,17 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
         </AttnLine>
       )}
 
+      {peppolRefusal && !showPeppolSendDialog && (
+        <AttnLine
+          action={isEditableDraft && canWrite
+            ? { label: t('edit_draft'), href: `/invoices/${invoice.id}/edit` }
+            : undefined}
+        >
+          <span className="font-medium">{t('peppol_send_failed_title')}.</span>{' '}
+          <span data-ph-mask="">{peppolRefusal}</span>
+        </AttnLine>
+      )}
+
       {/* Inkasso lives on the invoice: an open case as a compact card under
           the header, else, on an owed invoice past its due date, the overdue
           banner with its one send button. Neither renders while collections
@@ -4111,8 +4215,8 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
             </Button>
             <Button
               onClick={() => void sendViaPeppol()}
-              loading={isSendingPeppol}
-              disabled={peppolAttachmentsBusy}
+              loading={isSendingPeppol || peppolCheck === 'checking'}
+              disabled={peppolAttachmentsBusy || peppolCheck === 'checking' || peppolCheck === 'refused'}
             >
               {isSendingPeppol ? t('peppol_sending') : t('peppol_send_confirm_action')}
             </Button>

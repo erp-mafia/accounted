@@ -5,7 +5,7 @@ import { useTranslations } from 'next-intl'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { BankIdSigningFlow, type SigningFlowStage } from './BankIdSigningFlow'
-import type { PaymentOrder } from './payments-client'
+import { northmillReconnectAvailable, type PaymentOrder } from './payments-client'
 import { SkattekontoDuplicateLines } from './SkattekontoDuplicateLines'
 import type { PaymentSigningReturn } from '@/lib/payments/orders/return-url'
 
@@ -50,6 +50,8 @@ export function SignPaymentOrdersDialog({
   onDone,
 }: SignPaymentOrdersDialogProps) {
   const t = useTranslations('bank_payments')
+  const tNative = useTranslations('northmill_signing')
+  const reconnect = !pendingBatchId && orders.every(northmillReconnectAvailable)
   const [stage, setStage] = useState<SigningFlowStage>(resume ? 'signing' : 'method')
   // A resumed signing was sent to the bank before the page reloaded: the list reloads on close.
   const sent = useRef(resume !== null)
@@ -66,8 +68,8 @@ export function SignPaymentOrdersDialog({
     <Dialog open onOpenChange={close}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>{stage === 'done' ? t('title_done') : t('title_sign')}</DialogTitle>
-          <DialogDescription className="sr-only">{t('title_sign')}</DialogDescription>
+          <DialogTitle>{reconnect ? tNative('reconnect') : stage === 'done' ? t('title_done') : t('title_sign')}</DialogTitle>
+          <DialogDescription className="sr-only">{reconnect ? tNative('reconnect') : t('title_sign')}</DialogDescription>
         </DialogHeader>
         {/* Already on Betalningar: the line needs no way there. */}
         {stage !== 'done' && duplicates.length > 0 && (
@@ -76,7 +78,7 @@ export function SignPaymentOrdersDialog({
           </div>
         )}
         <BankIdSigningFlow
-          orders={orders.map((o) => ({ id: o.id, payee_name: o.payee_name, amount: Number(o.amount), currency: o.currency }))}
+          orders={orders.map((o) => ({ id: o.id, provider: o.provider, status: o.status, execution_date: o.requested_execution_date, transfer_snapshot: o.transfer_snapshot, payee_name: o.payee_name, amount: Number(o.amount), currency: o.currency }))}
           signerKnown={signerKnown}
           signerRemembered={signerRemembered}
           ownerMustSign={ownerMustSign}

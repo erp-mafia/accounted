@@ -212,7 +212,8 @@ export type MarkPreviousSystemRowsOutcome =
  * in the plainest sense, and is linked to it (0.9 and up) or proposed for
  * review. Those leave the selection; only the rest are marked. Without
  * it a row the sweep after its import missed (a transfer whose other bank
- * row was already linked) went to Ignorerade with its verifikat right there.
+ * row was already linked) went to Ignorerade with its verifikat right there
+ * (2026-12-04, Bokio 1933 "northmill", V355).
  *
  * A verifikat a person has turned down for a row is not proposed for it
  * again: made anew at every press, that proposal kept the row from ever being

@@ -126,7 +126,7 @@ describe('snapshotInvoicePayee', () => {
 
   it('refreshes and persists the payee from the account as it is at issue', async () => {
     enqueue({ data: account({ plusgiro: '123456-7' }) })
-    enqueue({ data: null }) // update
+    enqueue({ data: [{ id: 'inv-1' }] }) // update
     const result = await snapshotInvoicePayee(supabase as never, 'company-1', {
       id: 'inv-1', currency: 'SEK', payment_cash_account_id: CA_1,
       payment_details: { bankgiro: '5050-1055' } as never,
@@ -137,6 +137,16 @@ describe('snapshotInvoicePayee', () => {
     const [update] = findCalls('invoices', 'update')
     expect((update[0] as { payment_details: { plusgiro: string } }).payment_details.plusgiro).toBe('123456-7')
     expect(findCalls('invoices', 'eq')).toContainEqual(['id', 'inv-1'])
+  })
+
+  it('refuses a snapshot if removal already cleared the account selection', async () => {
+    enqueue({ data: account() })
+    enqueue({ data: [] })
+    const result = await snapshotInvoicePayee(supabase as never, 'company-1', {
+      id: 'inv-1', currency: 'SEK', payment_cash_account_id: CA_1, payment_details: null,
+    })
+    expect(result).toMatchObject({ ok: false, code: 'INVOICE_SEND_PAYMENT_ACCOUNT_INVALID' })
+    expect(findCalls('invoices', 'eq')).toContainEqual(['payment_cash_account_id', CA_1])
   })
 
   it('does not rewrite an unchanged snapshot', async () => {

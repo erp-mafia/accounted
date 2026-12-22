@@ -26,15 +26,22 @@
  *     with code PAYMENT_NOT_FOUND, never as any other failure.
  */
 
+import type { NorthmillTransferPlan } from '@/lib/payments/northmill/transfer-plan'
 import type { PaymentOrderStatus } from '@/lib/payments/orders/status'
 import { whenInitialized } from '@/lib/initialized'
 import { globalSingleton } from '@/lib/global-singleton'
 import { brandError, isBrandedInstance } from '@/lib/errors/brand'
 
-export type PaymentProviderId = 'open_payments'
+export type PaymentProviderId = 'open_payments' | 'northmill'
 
 /** Who is paying, from where, and the person who will sign. */
 export interface PaymentPartyContext {
+  northmillSessionId?: string
+  northmillDigest?: string
+  /** The reviewed digest per order, when one BankID signs several. */
+  northmillDigests?: Record<string, string>
+  northmillOrderId?: string
+
   companyId: string
   /** The company's organisationsnummer (10 digits). */
   companyOrgNumber: string
@@ -56,6 +63,7 @@ export interface PaymentPartyContext {
 }
 
 export type PayeeInstruction =
+  | { type: 'own_account'; cashAccountId: string; name: string }
   | { type: 'bankgiro'; bankgiro: string; name: string }
   | { type: 'plusgiro'; plusgiro: string; name: string }
   | { type: 'bank_account'; clearing: string; account: string; name: string }
@@ -79,6 +87,11 @@ export interface PayeeAddress {
 }
 
 export interface PaymentInstruction {
+  orderId?: string
+
+  /** Native Northmill routing and reviewed mappings, present only for account transfers. */
+  northmillTransfer?: NorthmillTransferPlan | null
+
   /** Our id for the payment at the bank; the debit on the statement carries it. */
   endToEndId: string
   /**
@@ -367,15 +380,20 @@ export function registerPaymentInitiationProviderIfAbsent(
 }
 
 /**
- * The provider for a company, or null when paying through the bank is
- * unavailable. Like every getter here it waits for lib/init, which registers
+ * The default provider, or an explicitly selected provider, for new payments.
+ * Northmill requires an explicit selection. Like every getter here this waits
+ * for lib/init, which registers
  * the providers (lib/initialized.ts).
  */
-export async function getPaymentInitiationProvider(companyId: string): Promise<PaymentInitiationProvider | null> {
+export async function getPaymentInitiationProvider(companyId: string, preferred?: PaymentProviderId | null): Promise<PaymentInitiationProvider | null> {
   await whenInitialized()
-  for (const provider of providers.values()) {
-    if (provider.isAvailableFor(companyId)) return provider
+  if (preferred) {
+    const provider = providers.get(preferred)
+    return provider?.isAvailableFor(companyId) ? provider : null
   }
+  // Northmill is an explicit account choice, never the default for another bank.
+  const provider = providers.get('open_payments')
+  if (provider?.isAvailableFor(companyId)) return provider
   return null
 }
 
@@ -388,6 +406,13 @@ export async function getPaymentInitiationProviderById(id: PaymentProviderId): P
 export async function hasPaymentInitiationProviders(): Promise<boolean> {
   await whenInitialized()
   return providers.size > 0
+}
+
+/** Existing bank instructions always keep their original provider. Never fall back to another adapter. */
+export async function getRecordedPaymentProvider(record: { provider: PaymentProviderId | null; company_id: string }): Promise<PaymentInitiationProvider | null> {
+  if (!record.provider) return null
+  const provider = await getPaymentInitiationProviderById(record.provider)
+  return provider?.isAvailableFor(record.company_id) ? provider : null
 }
 
 /** Tests only. */

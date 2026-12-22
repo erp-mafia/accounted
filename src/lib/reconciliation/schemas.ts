@@ -182,6 +182,14 @@ export const ReconciliationAccountSchema = z.object({
   balance: z.number().nullable().optional(),
   /** ISO timestamp of that balance; null when unknown. */
   balance_at: z.string().nullable().optional(),
+  /** The account's balance in the books through today (debit positive); absent when the books could not be read. */
+  booked_balance: z.number().nullable().optional(),
+  /**
+   * "Saldo inklusive ej bokförda transaktioner": booked_balance plus the open bank rows on the
+   * account (and, on the skattekonto, its open rows and the open bank payments to Skatteverket).
+   * Only when asked for (include_unbooked) and readable.
+   */
+  balance_with_unbooked: z.number().nullable().optional(),
 })
 export type ReconciliationAccount = z.infer<typeof ReconciliationAccountSchema>
 

@@ -1,1 +1,13 @@
-{"extensions": ["email", "invoice-inbox", "document-extraction", "calendar", "mcp-server", "enable-banking", "skatteverket", "zettle"]}
+{
+  "extensions": [
+    "email",
+    "invoice-inbox",
+    "document-extraction",
+    "calendar",
+    "mcp-server",
+    "enable-banking",
+    "skatteverket",
+    "zettle",
+    "arcim-migration"
+  ]
+}

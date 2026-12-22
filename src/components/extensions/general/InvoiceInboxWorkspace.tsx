@@ -30,6 +30,7 @@ import { DestructiveConfirmDialog, useDestructiveConfirm } from '@/components/ui
 import {
   ArrowRightIcon,
   ArrowTopRightOnSquareIcon,
+  ArrowDownTrayIcon,
   ArrowUpIcon,
   ArrowUpTrayIcon,
   ArrowUturnLeftIcon,
@@ -52,6 +53,7 @@ import {
   TrashIcon,
 } from '@/components/icons'
 import Link from 'next/link'
+import Tele2InvoiceFetch from '@/components/inkorg/Tele2InvoiceFetch'
 import { cn, formatCurrency, formatDate, formatDateLong, formatDateTime } from '@/lib/utils'
 import { QUIET_LINK_CLASS, CHECKBOX_REVEAL_CLASS, ROW_CHECKBOX_HIT_AREA_CLASS } from '@/components/ui/dry-table'
 import { useBulkSelection } from '@/lib/hooks/use-bulk-selection'
@@ -71,7 +73,7 @@ import { subscribeAsUser } from '@/lib/supabase/realtime-subscribe'
 import { fetchWithTimeout } from '@/lib/http/fetch-with-timeout'
 import { copyInboxAddress, type AddressCopyState } from '@/components/extensions/general/inbox-address-copy'
 import { useAssistantAvailable, useAssistantChatEnabled, useCapability, useCompanyOptional } from '@/contexts/CompanyContext'
-import { EInvoicePreview } from '@/components/inkorg/EInvoicePreview'
+import { EInvoicePreview, EInvoiceXmlOnly } from '@/components/inkorg/EInvoicePreview'
 import { RemovedItemsLink } from '@/components/inkorg/RemovedItems'
 import { UnsavedArrivalsLine } from '@/components/inkorg/UnsavedArrivalsLine'
 import { useUndoRemoval } from '@/components/inkorg/use-undo-removal'
@@ -478,11 +480,24 @@ export default function InvoiceInboxWorkspace(_props: WorkspaceComponentProps) {
   const tNav = useTranslations('nav')
   const tStart = useTranslations('start_cards')
   const tCommon = useTranslations('common')
+  const tImport = useTranslations('import')
   const locale = useLocale()
   const companyContext = useCompanyOptional()
   const companyId = companyContext?.company?.id ?? null
   // Senast borttagna is offered to whoever may remove: useCanWrite's rule, which the routes enforce.
   const canRestore = !companyContext || (companyContext.role !== null && companyContext.role !== 'viewer')
+  // Tele2 sends no file: its invoices are fetched from Mitt Tele2 (BankID) through the browser
+  // worker. The header button shows only when the worker is configured and the person may write.
+  const [tele2Available, setTele2Available] = useState(false)
+  const [tele2Open, setTele2Open] = useState(false)
+  useEffect(() => {
+    if (!canRestore) return
+    let live = true
+    fetch('/api/import/tele2', { cache: 'no-store' })
+      .then(async (response) => { if (live && response.ok) setTele2Available((await response.json())?.enabled === true) })
+      .catch(() => { /* No worker: the button stays hidden. */ })
+    return () => { live = false }
+  }, [canRestore])
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   // Its own input: sharing the header's would upload without the purchase.
   const purchaseFileInputRef = useRef<HTMLInputElement | null>(null)
@@ -1599,6 +1614,12 @@ export default function InvoiceInboxWorkspace(_props: WorkspaceComponentProps) {
           {agentHandoff && (agentHandoff.count > 0 || purchases.length > 0) && (
             <KvittojaktenButton clients={agentHandoff.clients} />
           )}
+          {tele2Available && (
+            <Button variant="outline" aria-expanded={tele2Open} onClick={() => setTele2Open((open) => !open)}>
+              <ArrowDownTrayIcon className="h-4 w-4" />
+              {tImport('tele2_open_button')}
+            </Button>
+          )}
           <Button
             variant="outline"
             onClick={() => fileInputRef.current?.click()}
@@ -1615,6 +1636,12 @@ export default function InvoiceInboxWorkspace(_props: WorkspaceComponentProps) {
           </Button>
         </div>
       </header>
+
+      {tele2Open && (
+        <div className="mx-4 mt-3 rounded-lg border p-4">
+          <Tele2InvoiceFetch onFiled={() => void fetchItems()} onOpenItem={(id) => void handleSelect(id)} />
+        </div>
+      )}
 
       {/* Mailed files that were not saved, and why (the Inkorg page shows the same line). */}
       <UnsavedArrivalsLine className="mx-4 mt-3" onOpenItem={(id) => { void handleSelect(id); revealDetails() }} />
@@ -1887,6 +1914,11 @@ export default function InvoiceInboxWorkspace(_props: WorkspaceComponentProps) {
             )
           ) : (
             <ul>
+              {/* The list is bank rows, not documents: without this line it
+                  was not clear what the amounts were or why they were here. */}
+              {filter === 'missing' && (
+                <li className="px-3 py-2 border-b-hairline text-xs text-muted-foreground">{t('purchase_list_intro')}</li>
+              )}
               {filter === 'missing' || filter === 'portal'
                 ? filteredPurchases.map((p) => (
                     <PurchaseRow
@@ -1926,7 +1958,8 @@ export default function InvoiceInboxWorkspace(_props: WorkspaceComponentProps) {
         <main
           ref={previewRef}
           className={cn(
-            'xl:overflow-hidden bg-muted/10 relative xl:block min-h-[55vh] xl:min-h-0 scroll-mt-2',
+            'xl:overflow-hidden bg-muted/10 relative xl:block xl:min-h-0 scroll-mt-2',
+            !selected && !selectedPurchase && 'min-h-[55vh]',
             !hasAnyItem && 'hidden xl:block'
           )}
         >
@@ -1947,12 +1980,33 @@ export default function InvoiceInboxWorkspace(_props: WorkspaceComponentProps) {
             <div className="h-full flex items-center justify-center p-8">
               <div className="text-center max-w-sm w-full">
                 <DocumentMagnifyingGlassIcon className="h-5 w-5 mx-auto mb-3 text-muted-foreground opacity-60" />
-                <p className="text-sm">{t('purchase_no_document')}</p>
+                {/* Which bank row this is comes first: the pane used to say only
+                    "Inget underlag hittat", and on a phone the rail that names
+                    the row is not shown. */}
+                <p className="text-sm">
+                  {selectedPurchase.merchant_name || selectedPurchase.description || t('purchase_unknown')}
+                </p>
+                <p className="text-xs text-muted-foreground tabular-nums mt-0.5">
+                  {formatCurrency(selectedPurchase.amount, selectedPurchase.currency ?? undefined)}
+                  {' · '}
+                  {formatDate(selectedPurchase.date)}
+                  {selectedPurchase.account ? ` · ${selectedPurchase.account}` : ''}
+                </p>
+                <p className="text-sm mt-3">{t('purchase_no_document')}</p>
                 <p className="text-xs text-muted-foreground mt-1.5">
                   {selectedPurchase.portal
                     ? `${selectedPurchase.portal.vendor} skickar ingen fil. Hämta fakturan och släpp den här.`
                     : t('purchase_drop_hint')}
                 </p>
+                {/* A transfer to the owner or another own account, or the bank's
+                    own fee or interest, has no receipt to find: the statement is
+                    its underlag. Booking it is what takes it off this list. */}
+                <p className="text-xs text-muted-foreground mt-3">{t('purchase_no_receipt_needed')}</p>
+                <Button variant="outline" className="mt-2" asChild>
+                  <Link href={`/transactions?highlight=${encodeURIComponent(selectedPurchase.id)}`}>
+                    {t('purchase_open_transaction')}
+                  </Link>
+                </Button>
 
                 {selectedPurchase.portal && (
                   <Button variant="outline" className="mt-4" asChild>
@@ -2660,14 +2714,15 @@ export function DocumentPreview({
       }
     />
   )
-  // PDF and mail HTML: the frame needs an explicit height and fills the pane.
+  // A bounded frame lets long PDFs scroll without pushing the fields down
+  // by every page. At xl it fills the workspace pane.
   const file = (
-    <div className="h-full w-full max-w-3xl overflow-hidden">
+    <div className="h-[min(65vh,48rem)] w-full max-w-3xl overflow-hidden xl:h-full">
       {preview('w-full h-full border-0')}
     </div>
   )
   return (
-    <div className="h-full w-full p-4 flex items-start justify-center overflow-hidden">
+    <div className="w-full p-4 flex items-start justify-center overflow-hidden xl:h-full">
       {kind === 'image' ? (
         // Image: frame hugs the image, capped at the parent's visible box.
         <div className="max-h-full max-w-3xl overflow-hidden flex">
@@ -2675,8 +2730,14 @@ export function DocumentPreview({
         </div>
       ) : documentId && (docMime === 'application/xml' || docMime === 'text/xml') ? (
         // A received e-invoice with no PDF: its XML drawn as the invoice, as in
-        // the newer Inkorg (FocusDocumentPreview).
-        <EInvoicePreview documentId={documentId} fileUrl={docUrl} fallback={file} className="h-full max-w-3xl rounded-lg border-hairline" />
+        // the newer Inkorg (FocusDocumentPreview), the raw XML folded away
+        // beneath it (and below a line saying so when no invoice is drawn).
+        <EInvoicePreview
+          documentId={documentId}
+          fileUrl={docUrl}
+          fallback={<EInvoiceXmlOnly fileUrl={docUrl} className="h-full max-w-3xl overflow-y-auto rounded-lg border-hairline bg-card" />}
+          className="h-full max-w-3xl rounded-lg border-hairline"
+        />
       ) : (
         file
       )}
@@ -2742,6 +2803,8 @@ export interface PurchaseWithoutUnderlag {
   currency: string | null
   amount_sek: number | null
   portal: { vendor: string; url: string; note: string | null } | null
+  /** The company account the money left, by name ("Bankkonto 1930"). */
+  account?: string | null
 }
 
 function PurchaseRow({
@@ -2769,12 +2832,17 @@ function PurchaseRow({
           <span className="text-[13px] truncate">
             {purchase.merchant_name || purchase.description || t('purchase_unknown')}
           </span>
+          {/* Signed: every row is money out, and a bare "7 000 kr" did not
+              say which way it went. */}
           <span className="text-xs tabular-nums shrink-0">
-            {formatCurrency(Math.abs(purchase.amount), purchase.currency ?? undefined)}
+            {formatCurrency(purchase.amount, purchase.currency ?? undefined)}
           </span>
         </div>
         <div className="flex items-baseline justify-between gap-2 mt-0.5">
-          <span className="text-xs text-muted-foreground tabular-nums">{formatDate(purchase.date)}</span>
+          <span className="text-xs text-muted-foreground tabular-nums truncate">
+            {formatDate(purchase.date)}
+            {purchase.account ? ` · ${purchase.account}` : ''}
+          </span>
           {/* A chip only when the row deviates: here, when we can actually
               tell the user where to go. */}
           {purchase.portal && (
@@ -2807,9 +2875,15 @@ function PurchaseRail({ purchase }: { purchase: PurchaseWithoutUnderlag }) {
         <div className="flex justify-between gap-3">
           <dt className="text-muted-foreground">Belopp</dt>
           <dd className="tabular-nums">
-            {formatCurrency(Math.abs(purchase.amount), purchase.currency ?? undefined)}
+            {formatCurrency(purchase.amount, purchase.currency ?? undefined)}
           </dd>
         </div>
+        {purchase.account && (
+          <div className="flex justify-between gap-3">
+            <dt className="text-muted-foreground">{t('purchase_account')}</dt>
+            <dd className="text-right">{purchase.account}</dd>
+          </div>
+        )}
         {purchase.description && (
           <div className="flex justify-between gap-3">
             <dt className="text-muted-foreground shrink-0">{t('purchase_bank_text')}</dt>

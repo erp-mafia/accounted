@@ -769,6 +769,24 @@ export default function AttGoraSection({
       href: '/expenses',
       amount: { value: p.total_sek },
       facts: [...fact('person', p.claimant_name), ...fact('oldest', formatDate(p.oldest_expense_date))],
+      // The claims themselves, each opening its verifikat (the receipt is its underlag).
+      stepBody: p.claims && p.claims.length > 0 ? (
+        <ul className="border-t-hairline text-[13px]">
+          {p.claims.map((claim) => (
+            <li key={claim.id} className="border-b-hairline">
+              <Link
+                href={claim.journal_entry_id ? `/bookkeeping/${claim.journal_entry_id}` : '/expenses'}
+                className="flex min-h-11 items-center gap-3 py-2 hover:bg-secondary/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
+              >
+                <span className="min-w-0 flex-1" data-ph-mask="">
+                  <span className="date-figures">{formatDate(claim.expense_date)}</span> · {claim.description}
+                </span>
+                <span className="shrink-0 tabular-nums">{formatCurrency(claim.amount_sek)}</span>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      ) : undefined,
     })
   }
 

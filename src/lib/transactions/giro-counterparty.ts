@@ -274,6 +274,25 @@ export function giroCounterpartyForWire(
     : { kind: reading.kind, scheme: reading.scheme, giro: reading.giro, on_file: reading.onFile }
 }
 
+/**
+ * The supplier whose card carries the giro an outgoing row's bank NAMED and paid: a bank sync's
+ * recipient (merchant_name "SKATTEVERKET", counterparty_account a bankgiro). readGiroCounterparty
+ * adds nothing to a named row; this only answers whether the paid giro is on exactly one supplier
+ * card, from the bank's counterparty account alone (never a number in the text). Null otherwise.
+ */
+export function readAccountSupplier(row: GiroRow, register: GiroRegister | null): GiroCounterparty | null {
+  if (!register || !(row.amount < 0) || ownPhrase(row)) return null
+  const account = (row.counterparty_account ?? '').trim()
+  const found: Candidate[] = []
+  if (/^0*\d{3,4}-\d{4}$/.test(account) && isValid(giroKey(account), 'bankgiro')) found.push({ digits: giroKey(account), scheme: 'bankgiro', bare: false })
+  else if (/^0*\d{1,7}-\d$/.test(account) && isValid(giroKey(account), 'plusgiro')) found.push({ digits: giroKey(account), scheme: 'plusgiro', bare: false })
+  if (found.length === 0 || register.own.has(found[0]!.digits)) return null
+  const entry = register.suppliers.get(found[0]!.digits)
+  if (!entry || new Set(entry.names.map((n) => n.toLowerCase())).size !== 1) return null
+  const scheme = found[0]!.scheme ?? entry.scheme
+  return { kind: 'supplier', scheme, giro: formatGiro(found[0]!.digits, scheme), name: entry.names[0]! }
+}
+
 export function readGiroCounterparty(row: GiroRow, register: GiroRegister | null): GiroCounterparty | null {
   if (!namesNobody(row)) return null
   const own = register?.own ?? new Map<string, GiroScheme>()

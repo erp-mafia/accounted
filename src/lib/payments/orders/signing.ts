@@ -1,3 +1,4 @@
+import { createAttempts } from './create-attempts'
 /**
  * Signing approved payment orders with BankID.
  *
@@ -54,7 +55,8 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import {
-  getPaymentInitiationProvider,
+  getRecordedPaymentProvider,
+  hasPaymentInitiationProviders,
   PaymentProviderError,
   providerWriteOutcome,
   type CreatedPayment,
@@ -70,6 +72,9 @@ import {
 import { bankPaymentsAllowanceRefusal } from '@/lib/payments/allowance'
 import { ordersTooFarAhead } from '@/lib/payments/bank-days'
 import { resolveDomesticBankAccount } from '@/lib/payments/bank-account'
+import { nativeInvoiceSourceCurrent } from '@/lib/payments/northmill/debtor'
+import { northmillTransferRefusals } from '@/lib/payments/northmill/transfer-errors'
+import { revalidateNorthmillOrder } from '@/lib/payments/northmill/revalidate-order'
 import { openPaymentsDoor } from './switched-on'
 import { crossBorderPaymentsAdmitted } from './pilot'
 import { abroadQuoteLapsed, isAbroadOrder, loadAbroadPayees, quoteAbroadOrder } from './cross-border'
@@ -241,6 +246,8 @@ interface AbroadSend {
 function instructionFor(order: PaymentOrderRow, attempt: number, abroad: AbroadSend | null = null): PaymentInstruction {
   const payee = (() => {
     switch (order.payee_type) {
+      case 'own_account':
+        return { type: 'own_account' as const, cashAccountId: order.transfer_snapshot?.to?.cash_account_id ?? '', name: order.payee_name }
       case 'bankgiro':
         return { type: 'bankgiro' as const, bankgiro: order.payee_bankgiro ?? '', name: order.payee_name }
       case 'plusgiro':
@@ -269,6 +276,8 @@ function instructionFor(order: PaymentOrderRow, attempt: number, abroad: AbroadS
     }
   })()
   return {
+    orderId: order.id,
+    northmillTransfer: order.transfer_snapshot,
     endToEndId: order.end_to_end_id,
     attempt,
     amount: Number(order.amount),
@@ -279,29 +288,6 @@ function instructionFor(order: PaymentOrderRow, attempt: number, abroad: AbroadS
     reference: { type: order.reference_type, value: order.reference },
     ...(abroad ? { fxQuoteId: abroad.fxQuoteId } : {}),
   }
-}
-
-/**
- * Which create of each order this is: one more than the payments the bank
- * confirmed cancelled for it (every confirmed cancel is a provider_cancelled
- * event naming the payment). The number goes into the create's idempotency
- * key, so a replay of the first key never answers a cancelled payment. A
- * read that fails throws: the claim then waits for the stale-claim sweep,
- * which releases a claim whose create never started.
- */
-async function createAttempts(writer: SupabaseClient, companyId: string, orders: PaymentOrderRow[]): Promise<Map<string, number>> {
-  const { data, error } = await writer
-    .from('payment_order_events')
-    .select('payment_order_id')
-    .eq('company_id', companyId)
-    .eq('event_type', 'provider_cancelled')
-    .in('payment_order_id', orders.map((o) => o.id))
-  if (error) throw error
-  const cancelled = new Map<string, number>()
-  for (const row of (data ?? []) as Array<{ payment_order_id: string | null }>) {
-    if (row.payment_order_id) cancelled.set(row.payment_order_id, (cancelled.get(row.payment_order_id) ?? 0) + 1)
-  }
-  return new Map(orders.map((o) => [o.id, (cancelled.get(o.id) ?? 0) + 1]))
 }
 
 function errorCodeOf(error: unknown): string {
@@ -907,6 +893,7 @@ async function reattestWithBankDay(ctx: OperationContext, orders: PaymentOrderRo
   const writer = createServiceClient()
   const moves: Array<{ order: PaymentOrderRow; to: string }> = []
   for (const order of orders) {
+    if (order.provider === 'northmill') continue
     const to = bankDayFor(order.requested_execution_date, today)
     if (to && to !== order.requested_execution_date) moves.push({ order, to })
   }
@@ -1104,10 +1091,7 @@ export async function startPaymentSigning(
 ): Promise<OperationOutcome<SigningView>> {
   const ids = [...new Set(input.orderIds)]
   if (ids.length === 0) return { ok: false, code: 'PAYMENT_ORDERS_EMPTY_SELECTION' }
-  const door = await openPaymentsDoor(ctx)
-  if (!door.ok) return { ok: false, code: 'PAYMENTS_UNAVAILABLE', details: { reason: door.reason } }
-  const provider = door.provider
-
+  if (!(await hasPaymentInitiationProviders())) return { ok: false, code: 'PAYMENTS_UNAVAILABLE', details: { reason: 'no_provider' } }
   const { data: preview, error: previewError } = await ctx.supabase
     .from('payment_orders')
     .select('*')
@@ -1119,6 +1103,26 @@ export async function startPaymentSigning(
   if (previewOrders.some((o) => o.status !== 'approved')) return { ok: false, code: 'PAYMENT_ORDERS_WRONG_STATUS' }
   if (new Set(previewOrders.map((o) => o.cash_account_id)).size > 1) return { ok: false, code: 'PAYMENT_ORDERS_MIXED_ACCOUNTS' }
   if (new Set(previewOrders.map((o) => o.currency)).size > 1) return { ok: false, code: 'PAYMENT_ORDERS_MIXED_CURRENCY' }
+  const pinned = new Set(previewOrders.map(o => o.provider).filter(p => p !== null))
+  if (pinned.size > 1) return { ok: false, code: 'PAYMENT_ORDERS_MIXED_ACCOUNTS' }
+  const selectedDoor = await openPaymentsDoor(ctx, [...pinned][0])
+  if (!selectedDoor.ok) return { ok: false, code: 'PAYMENTS_UNAVAILABLE', details: { reason: selectedDoor.reason } }
+  const provider = selectedDoor.provider
+  if (previewOrders.some(o => o.provider && o.provider !== provider.id)) return { ok: false, code: 'PAYMENT_ORDERS_MIXED_ACCOUNTS' }
+  for (const order of previewOrders.filter(o => o.provider === 'northmill' && (o.purpose === 'supplier_invoice' || o.purpose === 'skattekonto' || o.purpose === 'manual'))) {
+    if (!(await nativeInvoiceSourceCurrent(ctx.supabase, ctx.companyId, order))) return { ok: false, code: 'PAYMENT_TRANSFER_REVIEW_REQUIRED' }
+  }
+  for (const order of previewOrders.filter(o => o.purpose === 'account_transfer')) {
+    const reviewed = await revalidateNorthmillOrder(ctx.supabase, ctx.companyId, order, input.today)
+    if (!reviewed.ok) {
+      const [messageSv, messageEn] = northmillTransferRefusals[reviewed.reason]
+      return { ok: false, code: 'VALIDATION_ERROR', messageSv, messageEn, details: { reason: reviewed.reason, payment_order_id: order.id } }
+    }
+  }
+  // A savings withdrawal is submitted at the bank at once, without a BankID of its own to share.
+  if (ids.length > 1 && previewOrders.some((o) => o.transfer_snapshot?.from.native_ocr)) {
+    return { ok: false, code: 'PAYMENT_SIGNING_BASKET_UNSUPPORTED', details: { max: 1 } }
+  }
   // A payment abroad: only for a company the cross-border pilot names, one
   // per BankID (each is created under its own quote, and a bank's basket
   // rules for the product are not known), and with the supplier card whole.
@@ -1286,11 +1290,12 @@ export async function restartPaymentSigning(
   ctx: OperationContext,
   input: { batchId: string; method: SigningMethod; signer: SignerInput; returnOrigin?: string | null; returnPath?: string | null },
 ): Promise<OperationOutcome<SigningView>> {
-  const provider = await getPaymentInitiationProvider(ctx.companyId)
-  if (!provider) return { ok: false, code: 'PAYMENTS_UNAVAILABLE' }
+  if (!(await hasPaymentInitiationProviders())) return { ok: false, code: 'PAYMENTS_UNAVAILABLE' }
   const writer = createServiceClient()
   const loaded = await loadBatch(writer, ctx.companyId, input.batchId)
   if (!loaded) return { ok: false, code: 'PAYMENT_ORDER_NOT_FOUND' }
+  const provider = await getRecordedPaymentProvider(loaded.batch)
+  if (!provider) return { ok: false, code: 'PAYMENTS_UNAVAILABLE' }
   const { batch, orders } = loaded
   if (batch.status !== 'created' && batch.status !== 'failed') return { ok: false, code: 'PAYMENT_SIGNING_NOT_ACTIVE' }
   // A create of this signing has not ended: nothing is signed until it has.
@@ -1554,11 +1559,12 @@ export async function startSecondSignature(
   ctx: OperationContext,
   input: { batchId: string; method: SigningMethod; signer: SignerInput; returnOrigin?: string | null; returnPath?: string | null },
 ): Promise<OperationOutcome<SigningView>> {
-  const provider = await getPaymentInitiationProvider(ctx.companyId)
-  if (!provider) return { ok: false, code: 'PAYMENTS_UNAVAILABLE' }
+  if (!(await hasPaymentInitiationProviders())) return { ok: false, code: 'PAYMENTS_UNAVAILABLE' }
   const writer = createServiceClient()
   const loaded = await loadBatch(writer, ctx.companyId, input.batchId)
   if (!loaded) return { ok: false, code: 'PAYMENT_ORDER_NOT_FOUND' }
+  const provider = await getRecordedPaymentProvider(loaded.batch)
+  if (!provider) return { ok: false, code: 'PAYMENTS_UNAVAILABLE' }
   const { batch } = loaded
   if (batch.status !== 'awaiting_second_signer') return { ok: false, code: 'PAYMENT_SIGNING_NOT_ACTIVE' }
   const waiting = loaded.orders.filter(awaitsSecondSigner)
@@ -1664,11 +1670,12 @@ async function pollSigningAsItStands(
   ctx: OperationContext,
   input: { batchId: string; signer: SignerInput },
 ): Promise<OperationOutcome<SigningView>> {
-  const provider = await getPaymentInitiationProvider(ctx.companyId)
-  if (!provider) return { ok: false, code: 'PAYMENTS_UNAVAILABLE' }
+  if (!(await hasPaymentInitiationProviders())) return { ok: false, code: 'PAYMENTS_UNAVAILABLE' }
   const writer = createServiceClient()
   const loaded = await loadBatch(writer, ctx.companyId, input.batchId)
   if (!loaded) return { ok: false, code: 'PAYMENT_ORDER_NOT_FOUND' }
+  const provider = await getRecordedPaymentProvider(loaded.batch)
+  if (!provider) return { ok: false, code: 'PAYMENTS_UNAVAILABLE' }
   const { batch, orders } = loaded
   // The QR code and the autostart token belong to the person signing; anyone
   // else sees where the signing stands, and does not drive it.

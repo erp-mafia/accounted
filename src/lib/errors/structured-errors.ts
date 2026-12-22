@@ -520,6 +520,12 @@ const BOOKKEEPING: Record<string, StructuredErrorEntry> = {
       resource: 'Accounted://period/active',
     },
   },
+  INVOICE_PAYEE_CHANGED: {
+    httpStatus: 409,
+    message_sv: 'Fakturans betalkonto ändrades eller togs bort medan fakturan skickades. Inget skickades och fakturan är kvar som utkast. Skicka igen så används det konto som gäller nu.',
+    message_en: "The invoice's payment account changed or was removed while it was being sent. Nothing was sent and the invoice is still a draft. Send it again to use the account that applies now.",
+    retryable: true,
+  },
   JOURNAL_ENTRY_NOT_FOUND: {
     httpStatus: 404,
     message_sv: 'Verifikationen kunde inte hittas.',
@@ -6721,6 +6727,13 @@ const BANK_FILE: Record<string, StructuredErrorEntry> = {
       'Filen ser ut som ett skattekontoutdrag från Skatteverket. Använd Skattekonto-importen i stället.',
     message_en:
       'This file looks like a Skatteverket tax account statement. Use the skattekonto import instead.',
+  },
+  BANK_FILE_PDF_UNSUPPORTED: {
+    httpStatus: 400,
+    message_sv:
+      'PDF-filen är inget kontoutdrag som kan läsas. Som PDF läses bara Bokio Företagskontos kontoutdrag; exportera annars kontoutdraget som CSV, Excel eller camt.053 från banken.',
+    message_en:
+      'This PDF is not a statement that can be read. Only Bokio Företagskonto statements are read as PDF; otherwise export the statement as CSV, Excel or camt.053 from the bank.',
   },
   BANK_FILE_DEPOSIT_SPEC_DETECTED: {
     httpStatus: 400,
@@ -16207,6 +16220,11 @@ const PAYMENT_ORDERS: Record<string, StructuredErrorEntry> = {
     message_sv: 'Välj minst en faktura eller betalning.',
     message_en: 'Select at least one invoice or payment.',
   },
+  PAYMENT_ORDER_NOT_ARCHIVABLE: {
+    httpStatus: 409,
+    message_sv: 'Bara avbrutna betalningar kan tas bort från listan. Uppdatera sidan och försök igen.',
+    message_en: 'Only cancelled payments can be removed from the list. Refresh and try again.',
+  },
   PAYMENT_ORDER_NOT_FOUND: {
     httpStatus: 404,
     message_sv: 'Betalningen hittades inte.',
@@ -16277,6 +16295,11 @@ const PAYMENT_ORDERS: Record<string, StructuredErrorEntry> = {
       description:
         'Nothing was created, moved or sent. details.latest_execution_date is the last day the bank takes today. Accounted never moves a payment to another day by itself: ask the person whether to pay earlier, or prepare the payment again when its day is at most twelve months away. An approved payment (details.payment_order_ids) stays approved and can be signed then.',
     },
+  },
+  PAYMENT_TRANSFER_REVIEW_REQUIRED: {
+    httpStatus: 409,
+    message_sv: 'Betalningens uppgifter och kontokopplingar behöver granskas och bekräftas igen innan du godkänner.',
+    message_en: 'Review and confirm the payment details and account mappings again before approving.',
   },
   PAYMENT_ORDERS_PAYEE_CONFIRMATION_REQUIRED: {
     httpStatus: 409,

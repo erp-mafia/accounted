@@ -12,5 +12,6 @@ export default {
   allowed: {
     'lib/tax/deadline-generator.ts': 'keeps rows due from today on inside a window: a window, not the past-due test',
     'lib/forecast/adapters/tax.ts': 'moves a late tax payment onto today: where a cash flow lands, not whether it is late',
+    'lib/reconciliation/unbooked-balance.ts': 'Skatteverket draws a charge on its due day: whether it has left the balance, not whether it is late',
   },
 }

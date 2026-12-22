@@ -79,7 +79,8 @@ import { unlinkedVerifikatRefusal } from '../unlinked-verifikat'
 import { noFiscalYearMessages } from '../no-fiscal-year-messages'
 import { AccountsNotInChartError } from '@/lib/bookkeeping/errors'
 import { InvoicePDF } from '@/lib/invoices/pdf-template'
-import type { CompanySettings, VatTreatment } from '@/types'
+import type { CompanySettings, InvoicePaymentAccount, VatTreatment } from '@/types'
+import type { PrintedDefaultPayee } from '@/lib/invoices/invoice-payee'
 
 const log: Logger = {
   info: vi.fn(),
@@ -463,6 +464,23 @@ describe('issueAndBookInvoice', () => {
     expect(result).toEqual({ ok: false, errorCode: 'INVOICE_MARK_SENT_RACE' })
     expect(mockCreateInvoiceJournalEntry).not.toHaveBeenCalled()
     expect(mockUploadDocument).not.toHaveBeenCalled()
+  })
+
+  it('reports the removed payee when the invoice is still a draft', async () => {
+    enqueue({ data: [], error: null }) // CAS update matches no row
+    enqueue({ data: { status: 'draft', payment_cash_account_id: null }, error: null })
+
+    const result = await markInvoiceSentAndBook({
+      supabase: mockSupabase as never,
+      companyId: 'company-1',
+      userId: 'user-1',
+      invoice: makeDraft({ payment_cash_account_id: 'removed-account' }) as never,
+      settings,
+      log,
+    })
+
+    expect(result).toEqual({ ok: false, errorCode: 'INVOICE_PAYEE_CHANGED' })
+    expect(mockCreateInvoiceJournalEntry).not.toHaveBeenCalled()
   })
 
   it('restores the draft and fails closed when the journal entry cannot be created', async () => {
@@ -1190,6 +1208,59 @@ describe('an invoice date without an open fiscal period', () => {
       messageEn:
         'No fiscal year covers the invoice date 2027-01-07. Create the fiscal year under Settings → Bookkeeping and tax → Fiscal years and try again. If the company\'s first fiscal year is shorter than twelve months, you can extend it there instead, to at most 18 months.',
     })
+  })
+
+  const pinned: PrintedDefaultPayee = { cashAccountId: 'acct-default', payee: { bankgiro: '123-4567' } as InvoicePaymentAccount }
+  const issuePinned = (invoice = makeDraft()) => markInvoiceSentAndBook({
+    supabase: mockSupabase as never,
+    companyId: 'company-1',
+    userId: 'user-1',
+    invoice: invoice as never,
+    settings,
+    log,
+    printedDefaultPayee: pinned,
+  })
+
+  it('issues with the printed default pinned (account and details in the status flip)', async () => {
+    enqueue({ data: [{ id: 'inv-1' }], error: null }) // CAS flip
+    mockCreateInvoiceJournalEntry.mockResolvedValue({ id: 'je-1' })
+    enqueue({ data: null, error: null }) // journal link
+
+    const invoice = makeDraft()
+    await issuePinned(invoice)
+
+    expect(invoice).toMatchObject({ payment_cash_account_id: pinned.cashAccountId, payment_details: pinned.payee })
+
+    expect(findCalls('invoices', 'update')[0]).toEqual([
+      { status: 'sent', payment_cash_account_id: 'acct-default', payment_details: { bankgiro: '123-4567' } },
+    ])
+  })
+
+  it('answers INVOICE_PAYEE_CHANGED when the default changed after the render, and books nothing', async () => {
+    enqueue({ data: null, error: { message: 'INVOICE_PAYEE_CHANGED', code: 'P0001' } }) // trigger refusal
+
+    const result = await issuePinned()
+
+    expect(result).toEqual({ ok: false, errorCode: 'INVOICE_PAYEE_CHANGED' })
+    expect(mockCreateInvoiceJournalEntry).not.toHaveBeenCalled()
+  })
+
+  it('unpins the printed default when the issue is undone back to a draft', async () => {
+    enqueue({ data: [{ id: 'inv-1' }], error: null }) // CAS flip
+    mockCreateInvoiceJournalEntry.mockRejectedValue(new Error('Period locked'))
+    enqueue({ data: [], error: null }) // no standing sale
+    enqueue({ data: [{ id: 'inv-1' }], error: null }) // restore to draft
+
+    service.reset()
+    service.enqueue({ data: [], error: null }) // verify there is no posted journal entry
+
+    await issuePinned()
+
+    expect(service.findCalls('invoices', 'update')).toEqual([])
+
+    expect(findCalls('invoices', 'update')[1]).toEqual([
+      { status: 'draft', payment_cash_account_id: null, payment_details: null },
+    ])
   })
 
   it('gives every door of the issue step the same refusal (markInvoiceSentAndBook)', async () => {

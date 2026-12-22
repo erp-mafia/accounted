@@ -437,14 +437,17 @@ describe('repair_fortnox_supplier_invoice_numbers', () => {
     expect(seqOf(mover)).toBeLessThan(seqOf(waiter))
 
     // After the repair: one invoice edited by hand, and the old number of
-    // another taken by a new invoice of the same supplier.
+    // another given to a new invoice of the same supplier. Supplier numbers
+    // are not unique per supplier
+    // (20261107192606_allow_repeated_supplier_invoice_references), so that
+    // one is reverted too.
     await getPool().query(`UPDATE public.supplier_invoices SET supplier_invoice_number = 'EDITED' WHERE id = $1`, [edited])
     await invoice({ companyId, userId, supplierId: sQ, number: '121', invoiceDate: '2026-07-01' })
     const repairedState = await Promise.all(ids.map(numbersAndReference))
 
     const dry = await runAsServiceRole((c) => revert(c, { companyId, correlationId: repairId, actor: null }))
     expect(dry).toMatchObject({ dry_run: true, correlation_id: null, reverted_correlation_id: repairId })
-    expect(dry.counts).toEqual({ reverted: 4, changed_since: 1, number_taken: 1 })
+    expect(dry.counts).toEqual({ reverted: 5, changed_since: 1 })
     expect(await Promise.all(ids.map(numbersAndReference))).toEqual(repairedState)
     const { rows: noReverts } = await getPool().query(
       `SELECT 1 FROM public.processing_history WHERE company_id = $1 AND event_type = 'SupplierInvoiceNumberCorrectionReverted'`,
@@ -455,15 +458,14 @@ describe('repair_fortnox_supplier_invoice_numbers', () => {
     const reverted = await runAsServiceRole((c) => revert(c, { companyId, correlationId: repairId, dryRun: false }))
     expect(reverted.counts).toEqual(dry.counts)
     const byInvoice = (id: string) => reverted.rows.find((r) => r.invoice_id === id)?.outcome
-    expect([reused, mover, waiter, withOcr].map(byInvoice)).toEqual(['reverted', 'reverted', 'reverted', 'reverted'])
+    expect([reused, mover, waiter, withOcr, retaken].map(byInvoice)).toEqual(['reverted', 'reverted', 'reverted', 'reverted', 'reverted'])
     expect(byInvoice(edited)).toBe('changed_since')
-    expect(byInvoice(retaken)).toBe('number_taken')
 
     // Number and payment reference exactly as before the repair; the
     // löpnummer stays stamped.
     const after = await Promise.all(ids.map(numbersAndReference))
     for (const [i, id] of ids.entries()) {
-      if (id === edited || id === retaken) continue
+      if (id === edited) continue
       expect({ number: after[i].supplier_invoice_number, reference: after[i].payment_reference })
         .toEqual({ number: before[i].supplier_invoice_number, reference: before[i].payment_reference })
     }
@@ -472,7 +474,7 @@ describe('repair_fortnox_supplier_invoice_numbers', () => {
     expect(await numbers(mover)).toEqual({ supplier_invoice_number: '801', fortnox_number: '801' })
     expect(await numbers(waiter)).toEqual({ supplier_invoice_number: '802', fortnox_number: '802' })
     expect(await numbers(edited)).toEqual({ supplier_invoice_number: 'EDITED', fortnox_number: '111' })
-    expect(await numbersAndReference(retaken)).toEqual({ supplier_invoice_number: 'INV-121', payment_reference: null, fortnox_number: '121' })
+    expect(await numbersAndReference(retaken)).toEqual({ supplier_invoice_number: '121', payment_reference: null, fortnox_number: '121' })
 
     const { rows: revertEvents } = await getPool().query<{
       aggregate_id: string
@@ -485,7 +487,7 @@ describe('repair_fortnox_supplier_invoice_numbers', () => {
         WHERE company_id = $1 AND event_type = 'SupplierInvoiceNumberCorrectionReverted'`,
       [companyId],
     )
-    expect(revertEvents.map((e) => e.aggregate_id).sort()).toEqual([reused, mover, waiter, withOcr].sort())
+    expect(revertEvents.map((e) => e.aggregate_id).sort()).toEqual([reused, mover, waiter, withOcr, retaken].sort())
     for (const e of revertEvents) {
       expect(e.correlation_id).toBe(reverted.correlation_id)
       expect(e.actor).toMatchObject({ type: 'user', id: ACTOR.id })
@@ -501,11 +503,11 @@ describe('repair_fortnox_supplier_invoice_numbers', () => {
     // Reverting again changes nothing.
     const again = await runAsServiceRole((c) => revert(c, { companyId, correlationId: repairId, dryRun: false }))
     expect(again.counts.reverted).toBeUndefined()
-    const { rows: stillFour } = await getPool().query(
+    const { rows: stillFive } = await getPool().query(
       `SELECT 1 FROM public.processing_history WHERE company_id = $1 AND event_type = 'SupplierInvoiceNumberCorrectionReverted'`,
       [companyId],
     )
-    expect(stillFour).toHaveLength(4)
+    expect(stillFive).toHaveLength(5)
   })
 
   it('needs a company, a correlation id and, for a write, an actor to revert, and only service_role may', async () => {

@@ -30,6 +30,8 @@ import { roundOre } from '@/lib/money'
 import { isSandboxCompany } from '@/lib/sandbox/guard'
 import { createServiceClient } from '@/lib/supabase/server'
 import { PAYMENT_ATTEST_GATE } from '@/lib/composition/payment-attest-gate'
+import { northmillPaymentsEnabled } from '@/lib/payments/northmill/provider'
+import { loadNorthmillDebtor } from '@/lib/payments/northmill/debtor'
 import { loadDebtor } from './debtor'
 import { resolveOrderPayee } from './payee'
 import { plusgiroAccountRequired } from './payment-accounts'
@@ -143,8 +145,8 @@ export async function preparePaymentOrders(
   const { supabase, companyId, userId, log } = ctx
   const ids = [...new Set(input.supplierInvoiceIds)]
   if (ids.length === 0) return { ok: false, code: 'PAYMENT_ORDERS_EMPTY_SELECTION' }
-  const door = await openPaymentsDoor(ctx)
-  if (!door.ok) return { ok: false, code: 'PAYMENTS_UNAVAILABLE', details: { reason: door.reason } }
+  let door = await openPaymentsDoor(ctx)
+  if (!door.ok && !northmillPaymentsEnabled(companyId)) return { ok: false, code: 'PAYMENTS_UNAVAILABLE', details: { reason: door.reason } }
   // Never from the sandbox: a demo visitor must not reach a real bank, and the
   // sandbox teardown relies on no payment order ever existing there.
   if (await isSandboxCompany(supabase, companyId)) {
@@ -157,7 +159,10 @@ export async function preparePaymentOrders(
   const tooFarAhead = input.executionDate ? executionDateTooFarAhead(executionDateFor(input.executionDate, input.today), input.today) : null
   if (tooFarAhead) return tooFarAhead
 
-  const debtor = await loadDebtor(supabase, companyId, input.cashAccountId)
+  const native = northmillPaymentsEnabled(companyId) ? await loadNorthmillDebtor(supabase, companyId, input.cashAccountId) : null
+  const debtor = native ?? await loadDebtor(supabase, companyId, input.cashAccountId)
+  if (native?.ok) door = await openPaymentsDoor(ctx, 'northmill')
+  if (!door.ok) return { ok: false, code: 'PAYMENTS_UNAVAILABLE', details: { reason: door.reason } }
   if (!debtor.ok) return { ok: false, code: 'PAYMENT_ORDERS_ACCOUNT_NOT_PAYABLE', details: { reason: debtor.reason } }
 
   const { data: invoiceData, error: invoiceError } = await supabase
@@ -332,9 +337,10 @@ export async function preparePaymentOrders(
     }
     // The provider takes a banking day from tomorrow on: a weekend, a Swedish
     // holiday or today itself is refused, so the date moves to the first day
-    // it will take. One too far ahead is never moved: the invoice waits.
+    // it will take (Northmill's own bank also pays today, so its date stays).
+    // One too far ahead is never moved: the invoice waits.
     const wantedDate = input.executionDate ?? evaluation.defaults.payment_date
-    const executionDate = executionDateFor(wantedDate, input.today)
+    const executionDate = debtor.debtor.northmill ? wantedDate : executionDateFor(wantedDate, input.today)
     if (executionDateTooFarAhead(executionDate, input.today)) {
       skipped.push({ supplier_invoice_id: id, reason: 'payment_date_too_far_ahead' })
       continue

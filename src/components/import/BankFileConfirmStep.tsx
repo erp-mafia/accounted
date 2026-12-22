@@ -89,10 +89,16 @@ export default function BankFileConfirmStep({
   // the account select is populated on the first paint. A file whose bank
   // account is already a cash account offers only that account's ledger(s).
   const { accounts } = useAccounts()
-  const chartBankAccounts = useMemo<BankAccount[]>(() => accounts
-    .filter((a) => a.account_number >= '1900' && a.account_number <= '1999')
-    .sort((a, b) => a.account_number.localeCompare(b.account_number))
-    .map((a) => ({ account_number: a.account_number, account_name: a.account_name })), [accounts])
+  // The bank account's own name ("Avanza depå") before the chart's ("Övriga bankkonton").
+  const { cashAccounts } = useCashAccounts({ enabledOnly: true })
+  const chartBankAccounts = useMemo<BankAccount[]>(() => {
+    const cashName = (ledger: string) =>
+      cashAccounts.find((c) => c.ledger_account === ledger && c.kind !== 'card' && c.name)?.name ?? null
+    return accounts
+      .filter((a) => a.account_number >= '1900' && a.account_number <= '1999')
+      .sort((a, b) => a.account_number.localeCompare(b.account_number))
+      .map((a) => ({ account_number: a.account_number, account_name: cashName(a.account_number) ?? a.account_name }))
+  }, [accounts, cashAccounts])
   const bankAccounts = useMemo<BankAccount[]>(() => {
     if (!accountMatch) return chartBankAccounts
     return accountMatch.ledger_accounts.map((ledger) => ({
@@ -108,7 +114,6 @@ export default function BankFileConfirmStep({
   // them, never the primary or the first: that is usually the bank account,
   // and one click would book the service's movements there. Rows that state
   // no currency go to the bank account below.
-  const { cashAccounts } = useCashAccounts({ enabledOnly: true })
   const statedCurrencies = useMemo(
     () => [...new Set(transactions.map((tx) => tx.currency?.toUpperCase()).filter((c): c is string => !!c))].sort(),
     [transactions],

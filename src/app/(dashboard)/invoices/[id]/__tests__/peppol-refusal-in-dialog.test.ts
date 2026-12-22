@@ -17,8 +17,9 @@ function between(start: string, end: string): string {
  * A Peppol send refused before it goes out leaves no delivery row, so nothing
  * on the page says why: the reason was a toast that left after six seconds,
  * over a dialog that then looked as if Skicka had never been pressed. It stays
- * in the dialog's footer, where the email dialog says the same. The sentences
- * themselves are pinned in src/lib/errors/__tests__/validation-details.test.ts.
+ * in the dialog's footer while it is open and on the page once it closes.
+ * The sentences themselves are pinned in
+ * src/lib/errors/__tests__/validation-details.test.ts.
  */
 describe('a refused Peppol send says why for as long as its dialog is open', () => {
   const send = between('async function sendViaPeppol() {', 'async function runInvoicePreview(')
@@ -28,7 +29,7 @@ describe('a refused Peppol send says why for as long as its dialog is open', () 
   it('keeps the reason in the footer, and uses the toast only when the dialog was closed meanwhile', () => {
     const refused = send.slice(send.indexOf('} catch (error) {'))
     expect(refused).toContain(
-      "if (peppolDialogOpenRef.current) setPeppolRefusal(reason)\n      else toast({ title: t('peppol_send_failed_title'), description: reason, variant: 'destructive' })",
+      "if (peppolDialogOpenRef.current) setPeppolRefusal({ invoiceId: invoice.id, text: reason, source: 'send' })\n      else toast({ title: t('peppol_send_failed_title'), description: reason, variant: 'destructive' })",
     )
     expect(count(refused, 'toast(')).toBe(1)
     // The dialog closes at the month's limit and once the send went through, never on a refusal.
@@ -50,11 +51,21 @@ describe('a refused Peppol send says why for as long as its dialog is open', () 
 
   const opening = between('const peppolDialogOpenRef = useRef(false)', '}, [showPeppolSendDialog])')
 
-  it('clears it at the next press and at the next opening, and at no other time', () => {
+  it('clears it at the next press and at the next opening; a clean dry-run clears its own refusal', () => {
     expect(send.slice(0, send.indexOf('try {'))).toContain('setPeppolRefusal(null)')
     expect(opening).toContain('peppolDialogOpenRef.current = showPeppolSendDialog')
     expect(opening).toContain('if (showPeppolSendDialog) setPeppolRefusal(null)')
-    expect(count(PAGE, 'setPeppolRefusal(null)')).toBe(2)
+    const check = between('const peppolCheckInvoiceId', '}, [showPeppolSendDialog, peppolAttachmentsBusy')
+    expect(check).toContain('checkedPeppolRefusal(current, peppolCheckInvoiceId, null)')
+  })
+
+  it('keeps a refused send visible on the page after the dialog closes', () => {
+    const pageAlert = between('{peppolRefusal && !showPeppolSendDialog && (', '{/* Inkasso lives on the invoice')
+    expect(pageAlert).toContain('<AttnLine')
+    expect(pageAlert).toContain('action={isEditableDraft && canWrite')
+    expect(pageAlert).toContain("{ label: t('edit_draft'), href: `/invoices/${invoice.id}/edit` }")
+    expect(pageAlert).toContain("{t('peppol_send_failed_title')}.")
+    expect(pageAlert).toContain('<span data-ph-mask="">{peppolRefusal}</span>')
   })
 
   it('leaves it to the toast when the page is left with the dialog open and the send running', () => {

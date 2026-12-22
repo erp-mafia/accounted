@@ -673,8 +673,9 @@ export function GuidedSteps({
           <span className="whitespace-nowrap text-xs tabular-nums text-muted-foreground" aria-live="polite">
             {t('borja_progress', { index: index + 1, count: rows.length })}
           </span>
-          <Button variant="ghost" onClick={() => onStep(next)}>
-            {t('borja_skip')}
+          {/* The step stays in the queue: this only moves on, so it is an arrow, not "Hoppa över". */}
+          <Button variant="ghost" size="icon" aria-label={t('borja_next')} title={t('borja_next')} onClick={() => onStep(next)}>
+            <ChevronRightIcon className="h-4 w-4" />
           </Button>
           <span className="ml-auto flex flex-wrap items-center justify-end gap-2">
             {row.extra}

@@ -27,6 +27,11 @@ export interface CompanyFeature {
 }
 
 export const COMPANY_FEATURES = {
+  northmill_payments: {
+    env: 'NORTHMILL_PAYMENT_COMPANY_IDS',
+    allTokens: [],
+    gates: 'Native Northmill payment signing on a configured self-hosted installation',
+  },
   bolaget: {
     env: 'BOLAGET_COMPANY_IDS',
     gates: 'Bolaget: meetings, capital, owner tax, Avtal och åtaganden, the stock count, the loss register (and the registers)',

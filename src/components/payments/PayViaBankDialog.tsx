@@ -281,7 +281,7 @@ export default function PayViaBankDialog({ open, onOpenChange, invoiceIds, invoi
   const closeButton = (
     <Button variant="outline" onClick={() => close(false)}>
       {/* Done, or stopped with nothing left to cancel from here: the button only closes, and says so. */}
-      {phase === 'sign' && (signingStage === 'done' || signingStage === 'stopped') ? t('close') : t('cancel')}
+      {phase === 'sign' && (signingStage === 'done' || signingStage === 'stopped' || (signingStage === 'signing' && orders.every(order => order.provider === 'northmill'))) ? t('close') : t('cancel')}
     </Button>
   )
 
@@ -571,7 +571,7 @@ export default function PayViaBankDialog({ open, onOpenChange, invoiceIds, invoi
 
         {phase === 'request' && (
           <RequestSigningLinkPanel
-            orders={orders.map((o) => ({ id: o.id, payee_name: o.payee_name, amount: Number(o.amount), currency: o.currency }))}
+            orders={orders.map((o) => ({ id: o.id, provider: o.provider, status: o.status, execution_date: o.requested_execution_date, transfer_snapshot: o.transfer_snapshot, payee_name: o.payee_name, amount: Number(o.amount), currency: o.currency }))}
             onClose={() => close(false)}
             withHeader
           />
@@ -579,7 +579,7 @@ export default function PayViaBankDialog({ open, onOpenChange, invoiceIds, invoi
 
         {phase === 'sign' && availability && (
           <BankIdSigningFlow
-            orders={orders.map((o) => ({ id: o.id, payee_name: o.payee_name, amount: Number(o.amount), currency: o.currency }))}
+            orders={orders.map((o) => ({ id: o.id, provider: o.provider, status: o.status, execution_date: o.requested_execution_date, transfer_snapshot: o.transfer_snapshot, payee_name: o.payee_name, amount: Number(o.amount), currency: o.currency }))}
             signerKnown={signerKnownFor(availability, accountId)}
             signerRemembered={availability.signer_remembered}
             ownerMustSign={ownerMustSignFor(availability, accountId)}

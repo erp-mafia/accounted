@@ -72,7 +72,7 @@ const post = (url: string, body: unknown) => createMockRequest(url, { method: 'P
 type ErrorBody = { error: { code: string } }
 
 function draftOrder(overrides: Record<string, unknown> = {}) {
-  return { id: ORDER, company_id: 'company-1', status: 'draft', payee_check: 'known', provider_payment_id: null, ...overrides }
+  return { id: ORDER, company_id: 'company-1', provider: 'open_payments', status: 'draft', payee_check: 'known', provider_payment_id: null, ...overrides }
 }
 
 beforeEach(() => {
@@ -980,7 +980,7 @@ describe('payments routes with a provider registered', () => {
     })
 
     it('answers where a finished signing stands', async () => {
-      enqueue({ data: { id: BATCH, company_id: 'company-1', status: 'signed', provider_authorisation_id: 'auth-1', signer_user_id: 'user-1', order_count: 0 } })
+      enqueue({ data: { id: BATCH, company_id: 'company-1', provider: 'open_payments', status: 'signed', provider_authorisation_id: 'auth-1', signer_user_id: 'user-1', order_count: 0 } })
       enqueue({ data: [] })
       const { status, body } = await pollOnce()
       expect(status).toBe(200)

@@ -79,7 +79,7 @@ const STATUS = z
   )
 
 const Payee = z.object({
-  type: z.enum(['bankgiro', 'plusgiro', 'bank_account', 'iban']),
+  type: z.enum(['bankgiro', 'plusgiro', 'bank_account', 'iban', 'own_account']),
   label: z
     .string()
     .describe('Display form, e.g. "BG 5050-1055", "3300 1234567" or the IBAN; an employee\'s account shows its last four digits ("8327-****7890").'),
@@ -87,7 +87,7 @@ const Payee = z.object({
     .string()
     .describe('The payee name as the order carries it (the supplier name, Skatteverket for a skattekonto payment, or the employee for a salary payment).'),
   source: z
-    .enum(['invoice', 'supplier', 'skatteverket', 'employee', 'manual'])
+    .enum(['invoice', 'supplier', 'skatteverket', 'employee', 'manual', 'transfer', 'bank'])
     .describe(
       'Where the account came from: the invoice (as the document states it), the supplier card, skatteverket ' +
         '(a payment in to the skattekonto: bankgiro 5050-1055 with the company\'s OCR number, no supplier invoice), employee ' +
@@ -220,6 +220,8 @@ const ORDER_COLUMNS = `id, supplier_invoice_id, batch_id, status, amount, curren
 
 function payeeLabel(row: OrderSelectRow): string {
   switch (row.payee_type) {
+    case 'own_account':
+      return row.payee_name
     case 'bankgiro':
       return row.payee_bankgiro ? formatPayeeLabel({ type: 'bankgiro', bankgiro: row.payee_bankgiro }) : ''
     case 'plusgiro':
