@@ -15177,7 +15177,7 @@
     "add_currency_account": "PayPal eller valutakonto",
     "add_currency_account_desc": "Ett konto i en valuta, utan bankuppgifter. Transaktionerna kommer med tjänstens fil.",
       "title": "Konton och saldo",
-      "help": "Alla konton med en sanning utanför bokföringen: bankkonton, skattekontot och övriga balanskonton. Raden visar när kontot senast lästes, till vilket datum det är avstämt, hur många rader som väntar och vad som är oförklarat från 1 januari till i dag. Klicka på ett konto för att stämma av det, månad för månad. Här finns bankkontona själva: i radens meny byter du namn och bokföringskonto, gör kontot primärt, stänger av det eller tar bort det, och avstängda konton slår du på igen under listan. Vad ett konto skriver på fakturor ändras under Inställningar → Försäljning och inköp → Fakturor och dess verifikationsserie under Inställningar → Bokföring.",
+      "help": "Alla konton med en sanning utanför bokföringen: bankkonton, skattekontot och övriga balanskonton. Raden visar när kontot senast lästes, till vilket datum det är avstämt, hur många rader som väntar och vad som är oförklarat från 1 januari till i dag. Klicka på ett konto för att stämma av det, månad för månad. Här finns bankkontona själva: i radens meny byter du namn och bokföringskonto, gör kontot primärt, stänger av det eller tar bort det, och avstängda konton slår du på igen under listan. Vad ett konto skriver på fakturor ändras under Inställningar → Försäljning och inköp → Fakturor och dess verifikatserie under Inställningar → Bokföring.",
         "load_failed": "Kontona kunde inte hämtas.",
       "empty": "Inga konton kopplade än.",
       "connect_bank": "Koppla bank",
