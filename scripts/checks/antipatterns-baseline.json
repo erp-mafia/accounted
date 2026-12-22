@@ -1023,7 +1023,7 @@
     "files": {}
   },
   "failureToast": {
-    "count": 666,
+    "count": 655,
     "files": {
       "app/(auth)/login/login-client.tsx": 1,
       "app/(auth)/mfa/verify/page.tsx": 1,
@@ -1241,7 +1241,7 @@
       "components/supplier-invoices/SupplierPaymentDialog.tsx": 2,
       "components/supplier-invoices/use-header-field-save.ts": 2,
       "components/supplier-invoices/use-inbox-prefill.ts": 2,
-      "components/supplier-invoices/use-supplier-invoice-submit.ts": 19,
+      "components/supplier-invoices/use-supplier-invoice-submit.ts": 8,
       "components/transactions/BankSyncNowButton.tsx": 4,
       "components/transactions/BulkBookDialog.tsx": 2,
       "components/transactions/DuplicateBookingDialog.tsx": 4,

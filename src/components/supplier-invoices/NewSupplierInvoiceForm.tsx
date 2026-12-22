@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import { useForm, Controller, useFieldArray } from 'react-hook-form'
 import { Button } from '@/components/ui/button'
+import { RowFailure } from '@/components/ui/row-failure'
 import { Card, CardContent } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -2023,6 +2024,7 @@ export default function NewSupplierInvoiceForm({
     handleUncreditAndRetry,
     handlePickNewNumber,
     handlePickTransaction,
+    submitFailure,
   } = useSupplierInvoiceSubmit({
     t,
     ta,
@@ -3267,6 +3269,7 @@ export default function NewSupplierInvoiceForm({
               )}
             </Button>
           </div>
+          <RowFailure className="pb-3 text-right">{submitFailure}</RowFailure>
         </div>
       </form>
 
