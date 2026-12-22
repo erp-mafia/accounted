@@ -334,7 +334,8 @@ export async function buildVerifikatPdf(
     }
   }
 
-  const references = await getJournalEntryUnderlagReferences(supabase, companyId, entryId)
+  // A failed salary-run read prints without that reference, as before the detail page's retry.
+  const references = await getJournalEntryUnderlagReferences(supabase, companyId, entryId, { salaryRunBestEffort: true })
 
   const linkIds = [entry.reverses_id, entry.correction_of_id, entry.reversed_by_id].filter((v): v is string => !!v)
   const linkVouchers = new Map<string, string>()
