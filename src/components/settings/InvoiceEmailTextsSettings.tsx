@@ -3,6 +3,7 @@
 import { useCallback, useRef, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { Switch } from '@/components/ui/switch'
+import { RowFailure, useRowFailure } from '@/components/ui/row-failure'
 import { useSaveSettings } from '@/components/settings/use-save-settings'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
 import {
@@ -88,12 +89,17 @@ function toOverrides(display: DisplayTexts): InvoiceEmailTexts | null {
   return Object.keys(result).length > 0 ? result : null
 }
 
+/** RowFailure key of the texts, which save together when a field is left. */
+const TEXTS_ROW = 'texts'
+
 export function InvoiceEmailTextsSettings({ settings, onUpdate }: InvoiceEmailTextsSettingsProps) {
   const t = useTranslations('settings_email_texts')
   const saveSettings = useSaveSettings()
   const { canWrite } = useCanWrite()
   const [lang, setLang] = useState<Lang>('sv')
   const [savingSwitch, setSavingSwitch] = useState(false)
+  // A failed save says so where it was made (RowFailure), never in a toast.
+  const { failureFor, fail: failRow, clear: clearRowFailure } = useRowFailure()
   const [texts, setTexts] = useState<DisplayTexts>(() => buildDisplay(settings.invoice_email_texts))
   // Serialized last-persisted overrides: skips no-op PUTs on blur without
   // edits. toOverrides() builds keys in a fixed order, so comparison is stable.
@@ -112,15 +118,23 @@ export function InvoiceEmailTextsSettings({ settings, onUpdate }: InvoiceEmailTe
     const overrides = toOverrides(display)
     const serialized = JSON.stringify(overrides)
     if (serialized === lastSavedRef.current) return
-    const saved = await saveSettings({ invoice_email_texts: overrides }, { failedTitle: t('toast_save_failed') })
+    clearRowFailure()
+    const saved = await saveSettings(
+      { invoice_email_texts: overrides },
+      { failedTitle: t('toast_save_failed'), onFailure: (line) => failRow(TEXTS_ROW, line) },
+    )
     if (!saved) return
     lastSavedRef.current = serialized
     onUpdate({ invoice_email_texts: overrides })
-  }, [onUpdate, saveSettings, t])
+  }, [onUpdate, saveSettings, t, clearRowFailure, failRow])
 
   const saveSwitch = async (field: 'invoice_email_simple' | 'invoice_email_show_logo', value: boolean) => {
+    clearRowFailure()
     setSavingSwitch(true)
-    const saved = await saveSettings({ [field]: value }, { failedTitle: t('toast_save_failed') })
+    const saved = await saveSettings(
+      { [field]: value },
+      { failedTitle: t('toast_save_failed'), onFailure: (line) => failRow(field, line) },
+    )
     if (saved) onUpdate({ [field]: value })
     setSavingSwitch(false)
   }
@@ -167,6 +181,7 @@ export function InvoiceEmailTextsSettings({ settings, onUpdate }: InvoiceEmailTe
             disabled={!canWrite || savingSwitch}
           />
         </SettingsRowEnd>
+        <RowFailure className="basis-full">{failureFor('invoice_email_simple')}</RowFailure>
       </SettingsRow>
 
       <SettingsRow label={t('logo_label')} help={t('logo_help')} htmlFor="invoice-email-show-logo">
@@ -178,6 +193,7 @@ export function InvoiceEmailTextsSettings({ settings, onUpdate }: InvoiceEmailTe
             disabled={!canWrite || savingSwitch}
           />
         </SettingsRowEnd>
+        <RowFailure className="basis-full">{failureFor('invoice_email_show_logo')}</RowFailure>
       </SettingsRow>
 
       <div className="flex flex-wrap items-center gap-3 border-b-hairline px-1 py-3">
@@ -231,6 +247,8 @@ export function InvoiceEmailTextsSettings({ settings, onUpdate }: InvoiceEmailTe
           </SettingsRow>
         )
       })}
+      {/* The texts save when a field is left: a failure says so under them. */}
+      <RowFailure className="px-1 pt-2">{failureFor(TEXTS_ROW)}</RowFailure>
     </SettingsGroup>
   )
 }
