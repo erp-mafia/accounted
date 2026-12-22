@@ -7,6 +7,7 @@ import {
   contentIdsReferencedByHtml,
   normaliseContentId,
   emailBodyToText,
+  tidyBodyText,
   isSubstantiveBody,
   pdfSafeText,
   buildEmailBodyUnderlagModel,
@@ -102,10 +103,38 @@ describe('emailBodyToText', () => {
     expect(text).not.toContain('<')
   })
 
-  it("prefers the sender's text part when it is a complete rendering", () => {
-    const text = emailBodyToText(RECEIPT_HTML, 'Spotify Premium\t119,00 kr\r\nMoms 25%\t23,80 kr\r\nTotalt\t119,00 kr\r\nOrdernummer: 4711-2026')
-    expect(text.startsWith('Spotify Premium')).toBe(true)
+  it('prefers the HTML part over a complete text part: a row keeps its amount beside its name', () => {
+    const text = emailBodyToText(RECEIPT_HTML, 'Spotify Premium\r\n119,00 kr\r\nMoms 25%\r\n23,80 kr\r\nTotalt\r\n119,00 kr\r\nOrdernummer: 4711-2026')
+    expect(text).toContain('Spotify Premium 119,00 kr')
     expect(text).not.toContain('\r')
+  })
+
+  it("reads the sender's text part when the mail has no HTML, or its HTML is a stub", () => {
+    expect(emailBodyToText(null, 'Kvitto\r\nTotalt 119,00 kr')).toBe('Kvitto\nTotalt 119,00 kr')
+    const full = 'Spotify Premium 119,00 kr\nMoms 25% 23,80 kr\nTotalt 119,00 kr\nOrdernummer: 4711-2026\nTack för ditt köp hos oss i Stockholm!'
+    expect(emailBodyToText('<p>Visa i webbläsaren</p>', full)).toBe(full)
+  })
+
+  it('counts no tracking link as text: a text part that spells them out does not win over the HTML', () => {
+    const tracked = Array.from({ length: 12 }, (_, i) => `[https://click.example.se/c/${'x'.repeat(300)}${i}]`).join('\n')
+    const text = emailBodyToText(RECEIPT_HTML, `Spotify Premium\n119,00 kr\n${tracked}`)
+    expect(text).toContain('Spotify Premium 119,00 kr')
+    expect(text).not.toContain('click.example.se')
+  })
+
+  it('decodes the Swedish letters and drops the invisible joiners of a preheader', () => {
+    const text = emailBodyToText('<p>Tack f&ouml;r din best&auml;llning!</p><p>&zwnj; &zwnj; &zwnj;</p><p>&Aring;terk&ouml;p &euro;12</p>', null)
+    expect(text).toBe('Tack för din beställning!\nÅterköp €12')
+  })
+
+  it('keeps the address of a link that leads to the document, and only the words of any other', () => {
+    const html =
+      '<p>Kvittot finns i appen. <a href="https://kvitto.example.se/k/123?a=1&amp;b=2">Ladda ned kvittot</a></p>' +
+      '<p><a href="https://example.se/konto">Mitt konto</a> <a href="https://example.se/x">Inte ditt kvitto?</a></p>'
+    const text = emailBodyToText(html, null)
+    expect(text).toContain('Ladda ned kvittot https://kvitto.example.se/k/123?a=1&b=2')
+    expect(text).toContain('Mitt konto Inte ditt kvitto?')
+    expect(text).not.toContain('https://example.se')
   })
 
   it('falls back to the HTML part when the text part is a stub', () => {
@@ -117,6 +146,38 @@ describe('emailBodyToText', () => {
     expect(emailBodyToText(null, null)).toBe('')
     expect(emailBodyToText('  ', ' \n ')).toBe('')
     expect(emailBodyToText('<div><br></div>', null)).toBe('')
+  })
+})
+
+describe('tidyBodyText', () => {
+  it('drops the frames and rules a text part draws around headings', () => {
+    // A rule becomes the paragraph break it drew.
+    expect(tidyBodyText('== Kunduppgifter ==\nAnna Exempel\n=====\n= Tack för din beställning!\nHär är ditt kvitto. =')).toBe(
+      'Kunduppgifter\nAnna Exempel\n\nTack för din beställning!\nHär är ditt kvitto.',
+    )
+  })
+
+  it('keeps once a block the mail prints twice in a row, and never changes a word or an amount', () => {
+    const block = '14:59 Avhämtning\nExempelgatan 1, Stockholm\n15:20 Leverans\nProvvägen 2, Stockholm'
+    expect(tidyBodyText(`Totalt 183,60 kr\n${block}\n${block}\nTack!`)).toBe(`Totalt 183,60 kr\n${block}\nTack!`)
+    // Two rows that only look alike are different rows.
+    expect(tidyBodyText('Kaffe 35,00 kr\nKaffe 35,00 kr\nTotalt 70,00 kr')).toBe('Kaffe 35,00 kr\nTotalt 70,00 kr')
+  })
+
+  it('reads a hostile line in time that grows with its length, not faster', () => {
+    const hostile = `${'='.repeat(50_000)}x\n${' '.repeat(50_000)}=x\n${'= '.repeat(25_000)}y`
+    const started = performance.now()
+    tidyBodyText(hostile)
+    emailBodyToText(`${'<a '.repeat(20_000)}href="https://x.example/${'a'.repeat(5_000)}`, hostile)
+    expect(performance.now() - started).toBeLessThan(2_000)
+  })
+
+  it('leaves equals signs that frame nothing, and a sum written with one', () => {
+    expect(tidyBodyText('a=b\n==x\nTotalt = 10 kr')).toBe('a=b\n==x\nTotalt = 10 kr')
+  })
+
+  it('collapses runs of blank lines and invisible characters', () => {
+    expect(tidyBodyText('\u200c \u200c\n\n\nKvitto\n\n\n\nTotalt 10 kr\n')).toBe('Kvitto\n\nTotalt 10 kr')
   })
 })
 

@@ -54,9 +54,8 @@ import {
 } from './upload-and-extract'
 import {
   contentIdsReferencedByHtml,
-  emailBodyToText,
   isSignatureImage,
-  isSubstantiveBody,
+  isSubstantiveMail,
   normaliseContentId,
   renderEmailBodyUnderlag,
   type InboundAttachmentShape,
@@ -1079,7 +1078,7 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
     // receipt and its error row asks for it again. Filing the body next
     // to attachments that WERE filed is a separate design call.
     const onlyRefused = attachmentOutcomes.every((o) => o.outcome === 'rejected' || o.outcome === 'ignored')
-    if (onlyRefused && isSubstantiveBody(emailBodyToText(mail.html, mail.text))) {
+    if (onlyRefused && isSubstantiveMail(mail.html, mail.text)) {
       const body = await fileEmailBody()
       if (body) {
         return withTruncation({
