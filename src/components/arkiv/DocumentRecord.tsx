@@ -131,11 +131,11 @@ export function DocumentRecord({ documentId, initialPage = null }: { documentId:
         cancelLabel: tCommon('cancel'),
       },
       async () => {
-        const res = await fetch(`/api/documents/${documentId}`, { method: 'DELETE' }).catch(() => null) // null: the toast below says the delete failed
+        const res = await fetch(`/api/documents/${documentId}`, { method: 'DELETE' }).catch(() => null) // null: the line below says the delete failed
         if (!res?.ok) {
+          // The confirm stays open and says why (DialogFailure); Avbryt still leaves.
           const body = res ? await res.json().catch(() => null) : null
-          toast({ title: t('record_delete_failed'), description: body ? getErrorMessage(body, { locale: locale as ErrorLocale }) : undefined, variant: 'destructive' })
-          throw new Error(String(res?.status ?? 'network'))
+          return body ? `${t('record_delete_failed')}: ${getErrorMessage(body, { locale: locale as ErrorLocale })}` : t('record_delete_failed')
         }
       },
     )
