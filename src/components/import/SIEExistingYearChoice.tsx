@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { RowFailure } from '@/components/ui/row-failure'
 import { Switch } from '@/components/ui/switch'
 import { Label } from '@/components/ui/label'
 import { Badge } from '@/components/ui/badge'
@@ -124,7 +125,7 @@ export function SIEExistingYearChoice({
         </LateReveal>
       )}
 
-      {mode === 'append' && error && <p className="text-[13px] text-destructive">{error}</p>}
+      {mode === 'append' && <RowFailure>{error}</RowFailure>}
 
       {mode === 'append' && plan && (
         <div className="space-y-4 animate-fade-in">
