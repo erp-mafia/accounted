@@ -1023,7 +1023,7 @@
     "files": {}
   },
   "failureToast": {
-    "count": 674,
+    "count": 670,
     "files": {
       "app/(auth)/login/login-client.tsx": 1,
       "app/(auth)/mfa/verify/page.tsx": 1,
@@ -1082,7 +1082,6 @@
       "components/bokslut/flow/notes-report-save.ts": 1,
       "components/bokslut/flow/paper-signing.tsx": 1,
       "components/bokslut/flow/steps/FilingStep.tsx": 2,
-      "components/bokslut/flow/steps/SignaturesStep.tsx": 4,
       "components/bokslut/flow/use-flow-save.ts": 3,
       "components/bokslut/ForenklatArsbokslutView.tsx": 1,
       "components/bokslut/K3DisclosureEditor.tsx": 1,
