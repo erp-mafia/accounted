@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { ArrowPathIcon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
+import { RowFailure } from '@/components/ui/row-failure'
 import { useToast } from '@/components/ui/use-toast'
 import { useViewerLock } from '@/components/ui/viewer-lock'
 import {
@@ -123,6 +124,8 @@ export function CountryAccountRulesForm({ platform, storeScope }: CountryAccount
   const [loadState, setLoadState] = useState<LoadState>('loading')
   const [loadAttempt, setLoadAttempt] = useState(0)
   const [saving, setSaving] = useState(false)
+  // A save that failed says so beside its button (RowFailure), never in a toast.
+  const [failure, setFailure] = useState<string | null>(null)
   const [problems, setProblems] = useState<CountryRuleProblem[]>([])
   const [newCountry, setNewCountry] = useState(COUNTRY_SCOPE_EU)
   const [newRateChoice, setNewRateChoice] = useState<RateChoice>('any')
@@ -264,6 +267,7 @@ export function CountryAccountRulesForm({ platform, storeScope }: CountryAccount
   )
 
   async function save() {
+    setFailure(null)
     setSaving(true)
     try {
       const res = await fetch('/api/webshop-orders/settings', {
@@ -277,7 +281,7 @@ export function CountryAccountRulesForm({ platform, storeScope }: CountryAccount
         } | null
         if (body?.error?.code === 'WEBSHOP_COUNTRY_RULES_INVALID' && body.error.details?.problems) {
           setProblems(body.error.details.problems)
-          toast({ title: t('country_rules_save_invalid'), variant: 'destructive' })
+          setFailure(t('country_rules_save_invalid'))
           return
         }
         throw new Error(`save failed: ${res.status}`)
@@ -289,7 +293,8 @@ export function CountryAccountRulesForm({ platform, storeScope }: CountryAccount
       setProblems([])
       toast({ title: t('country_rules_saved') })
     } catch {
-      toast({ title: t('country_rules_save_failed'), variant: 'destructive' })
+      // Any refusal but the rules' own problems: said beside the save button.
+      setFailure(t('country_rules_save_failed'))
     } finally {
       setSaving(false)
     }
@@ -489,6 +494,7 @@ export function CountryAccountRulesForm({ platform, storeScope }: CountryAccount
           </Button>
         )}
       </div>
+      <RowFailure className="px-1 pt-1 text-right">{failure}</RowFailure>
     </SettingsGroup>
   )
 }
