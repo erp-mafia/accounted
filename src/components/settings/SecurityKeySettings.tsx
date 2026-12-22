@@ -24,6 +24,9 @@ import { SettingsRow, SettingsRowEnd, SettingsRowNote } from '@/components/setti
 const webauthnEnabled = isWebauthnMfaEnabled()
 const mfaRequired = isMfaRequired()
 
+/** RowFailure key of the add button (a key's own row is keyed by its factor id). */
+const ADD_ROW = 'add'
+
 /**
  * Security keys (WebAuthn) as a second factor next to TOTP (crm#1448).
  * Renders nothing unless NEXT_PUBLIC_WEBAUTHN_MFA_ENABLED is on, so the
@@ -64,6 +67,7 @@ function SecurityKeyRow() {
   }, [load])
 
   const handleAdd = async () => {
+    clearRowFailure()
     setAdding(true)
     try {
       const started = await enrollWebauthn()
@@ -72,16 +76,12 @@ function SecurityKeyRow() {
           router.push(secondStepUrl())
           return
         }
-        toast({
-          title: t('toast_security_key_failed_title'),
-          description: getUserErrorMessage(started.error),
-          variant: 'destructive',
-        })
+        failRow(ADD_ROW, `${t('toast_security_key_failed_title')}: ${getUserErrorMessage(started.error)}`)
         return
       }
       const credential = await createWebauthnCredential(started.data.publicKey)
       if (!credential) {
-        toast({ title: t('toast_security_key_failed_title'), description: t('toast_security_key_cancelled') })
+        failRow(ADD_ROW, `${t('toast_security_key_failed_title')}: ${t('toast_security_key_cancelled')}`)
         return
       }
       const { error } = await verifyWebauthn({
@@ -91,17 +91,13 @@ function SecurityKeyRow() {
         credential,
       })
       if (error) {
-        toast({
-          title: t('toast_security_key_failed_title'),
-          description: getUserErrorMessage(error),
-          variant: 'destructive',
-        })
+        failRow(ADD_ROW, `${t('toast_security_key_failed_title')}: ${getUserErrorMessage(error)}`)
         return
       }
       toast({ title: t('toast_security_key_added_title'), description: t('toast_security_key_added_description') })
       await load()
     } catch {
-      toast({ title: t('toast_security_key_failed_title'), description: t('toast_try_again'), variant: 'destructive' })
+      failRow(ADD_ROW, `${t('toast_security_key_failed_title')}: ${t('toast_try_again')}`)
     } finally {
       setAdding(false)
     }
@@ -166,6 +162,7 @@ function SecurityKeyRow() {
           <SettingsRowNote>{t('security_key_unsupported')}</SettingsRowNote>
         )}
       </SettingsRowEnd>
+      <RowFailure className="basis-full text-right">{failureFor(ADD_ROW)}</RowFailure>
     </SettingsRow>
   )
 }

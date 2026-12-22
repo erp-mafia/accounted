@@ -39,7 +39,7 @@ export function DimensionsToggle() {
   const { toast } = useToast()
   const saveSettings = useSaveSettings()
   const [isSaving, setIsSaving] = useState(false)
-  // A failed save says so under the switch's row (RowFailure), never in a toast.
+  // A failed save or code import says so under the switch's row (RowFailure), never in a toast.
   const [failure, setFailure] = useState<string | null>(null)
 
   const enabled = settings?.dimensions_enabled ?? false
@@ -86,28 +86,16 @@ export function DimensionsToggle() {
               })
             }
           } else {
-            toast({
-              title: t('settings_import_failed_title'),
-              description: getErrorMessage(importJson, { locale: errorLocale }),
-              variant: 'destructive',
-            })
+            setFailure(`${t('settings_import_failed_title')}: ${getErrorMessage(importJson, { locale: errorLocale })}`)
           }
         } catch {
-          toast({
-            title: t('settings_import_failed_title'),
-            variant: 'destructive',
-          })
+          setFailure(t('settings_import_failed_title'))
         }
       }
     } catch (err) {
-      // The save itself reports its own failures (useSaveSettings); this is
-      // for anything else that throws on the way. One toast per failed
-      // click, never two: TOAST_LIMIT is 1 (components/ui/use-toast.tsx).
-      toast({
-        title: t('settings_save_failed_title'),
-        description: getErrorMessage(err, { locale: errorLocale }),
-        variant: 'destructive',
-      })
+      // The save itself reports its own failures (useSaveSettings, onFailure);
+      // this is for anything else that throws on the way, said in the same line.
+      setFailure(`${t('settings_save_failed_title')}: ${getErrorMessage(err, { locale: errorLocale })}`)
     } finally {
       setIsSaving(false)
     }
