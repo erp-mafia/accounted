@@ -1023,7 +1023,7 @@
     "files": {}
   },
   "failureToast": {
-    "count": 490,
+    "count": 488,
     "files": {
       "app/(auth)/login/login-client.tsx": 1,
       "app/(auth)/mfa/verify/page.tsx": 1,
@@ -1080,7 +1080,6 @@
       "components/bokslut/flow/paper-signing.tsx": 1,
       "components/bokslut/flow/use-flow-save.ts": 3,
       "components/bokslut/ForenklatArsbokslutView.tsx": 1,
-      "components/bokslut/K3DisclosureEditor.tsx": 1,
       "components/bokslut/SignatureEvidence.tsx": 4,
       "components/bokslut/StockCountRegister.tsx": 3,
       "components/bolaget/CapitalEvents.tsx": 1,
@@ -1093,7 +1092,6 @@
       "components/bookkeeping/DocumentViewButton.tsx": 2,
       "components/bookkeeping/JournalEntryForm.tsx": 6,
       "components/bookkeeping/JournalEntryList.tsx": 7,
-      "components/bookkeeping/ManualAccrualDialog.tsx": 1,
       "components/bookkeeping/TemplateApplyButton.tsx": 1,
       "components/bookkeeping/TemplateBookDialog.tsx": 1,
       "components/bookkeeping/use-reverse-journal-entry.ts": 2,
