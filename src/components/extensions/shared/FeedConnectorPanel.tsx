@@ -18,6 +18,7 @@ import { useRouter, useSearchParams } from 'next/navigation'
 import { ArrowPathIcon, ClockIcon, LinkSlashIcon, type Icon as AppIcon } from '@/components/icons'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
+import { RowFailure, useRowFailure } from '@/components/ui/row-failure'
 import { Input } from '@/components/ui/input'
 import { Badge } from '@/components/ui/badge'
 import { HelpPopover } from '@/components/ui/help-popover'
@@ -135,6 +136,8 @@ export function FeedConnectorPanel<C extends FeedPanelConnection, P extends Feed
   // One request at a time across every card: busyId names the card whose
   // spinner shows, and every control disables meanwhile.
   const [busyId, setBusyId] = useState<string | null>(null)
+  // A connection's action that failed says so under that connection (RowFailure), never in a toast.
+  const { failureFor, fail: failRow, clear: clearRowFailure } = useRowFailure()
   const [backfillingId, setBackfillingId] = useState<string | null>(null)
   const [confirmDisconnectId, setConfirmDisconnectId] = useState<string | null>(null)
   const [backfillFrom, setBackfillFrom] = useState<Record<string, string>>({})
@@ -220,7 +223,7 @@ export function FeedConnectorPanel<C extends FeedPanelConnection, P extends Feed
     const withBooked = (text?: string) => (booked ? (text ? `${text} ${booked.note}` : booked.note) : text)
     const action = booked?.action
     if (outcome.reason === 'revoked') {
-      toast({ title: failedTitle, description: t('sync_revoked'), variant: 'destructive' })
+      failRow(connectionId, `${failedTitle}: ${t('sync_revoked')}`)
     } else if (outcome.reason === 'partial') {
       toast({ title: t('sync_partial_title'), description: withBooked(withNote(t('sync_partial', outcome.values))), action })
     } else if (outcome.reason === 'empty') {
@@ -237,6 +240,7 @@ export function FeedConnectorPanel<C extends FeedPanelConnection, P extends Feed
 
   async function handleSyncNow(connectionId: string) {
     if (busyId) return
+    clearRowFailure()
     setBusyId(connectionId)
     try {
       const result = await request<P>({
@@ -246,11 +250,7 @@ export function FeedConnectorPanel<C extends FeedPanelConnection, P extends Feed
         timeoutMs: props.syncTimeoutMs,
       })
       if (!result.ok) {
-        toast({
-          title: tf('sync_failed_title'),
-          description: failureDescription(result, failureCopy),
-          variant: 'destructive',
-        })
+        failRow(connectionId, `${tf('sync_failed_title')}: ${failureDescription(result, failureCopy)}`)
         return
       }
       showSyncOutcome(connectionId, result.data, tf('sync_done_title'), tf('sync_failed_title'))
@@ -267,13 +267,10 @@ export function FeedConnectorPanel<C extends FeedPanelConnection, P extends Feed
    */
   async function handleBackfill(connectionId: string, includeBooked = false) {
     if (busyId) return
+    clearRowFailure()
     const from = backfillFrom[connectionId] ?? ''
     if (!from) {
-      toast({
-        title: tf('backfill_failed_title'),
-        description: tf('backfill_missing_date'),
-        variant: 'destructive',
-      })
+      failRow(connectionId, `${tf('backfill_failed_title')}: ${tf('backfill_missing_date')}`)
       return
     }
     setBusyId(connectionId)
@@ -286,11 +283,7 @@ export function FeedConnectorPanel<C extends FeedPanelConnection, P extends Feed
         timeoutMs: props.syncTimeoutMs,
       })
       if (!result.ok) {
-        toast({
-          title: tf('backfill_failed_title'),
-          description: failureDescription(result, failureCopy),
-          variant: 'destructive',
-        })
+        failRow(connectionId, `${tf('backfill_failed_title')}: ${failureDescription(result, failureCopy)}`)
         return
       }
       const bookedThrough = result.data?.booked_through
@@ -323,6 +316,7 @@ export function FeedConnectorPanel<C extends FeedPanelConnection, P extends Feed
 
   async function handleToggleTransactionSync(connectionId: string, enabled: boolean) {
     if (busyId) return
+    clearRowFailure()
     setBusyId(connectionId)
     try {
       const result = await request({
@@ -331,11 +325,7 @@ export function FeedConnectorPanel<C extends FeedPanelConnection, P extends Feed
         locale,
       })
       if (!result.ok) {
-        toast({
-          title: t('transaction_sync_toggle_failed'),
-          description: failureDescription(result, failureCopy),
-          variant: 'destructive',
-        })
+        failRow(connectionId, `${t('transaction_sync_toggle_failed')}: ${failureDescription(result, failureCopy)}`)
         return
       }
       toast({ title: enabled ? t('transaction_sync_enabled_toast') : t('transaction_sync_disabled_toast') })
@@ -347,6 +337,7 @@ export function FeedConnectorPanel<C extends FeedPanelConnection, P extends Feed
 
   async function handleDisconnect(connectionId: string) {
     if (busyId) return
+    clearRowFailure()
     setBusyId(connectionId)
     try {
       const result = await request({
@@ -356,11 +347,7 @@ export function FeedConnectorPanel<C extends FeedPanelConnection, P extends Feed
         locale,
       })
       if (!result.ok) {
-        toast({
-          title: tf('disconnect_failed_title'),
-          description: failureDescription(result, failureCopy),
-          variant: 'destructive',
-        })
+        failRow(connectionId, `${tf('disconnect_failed_title')}: ${failureDescription(result, failureCopy)}`)
         return
       }
       // A connector whose app or key lives on in the merchant's own admin
@@ -585,6 +572,7 @@ export function FeedConnectorPanel<C extends FeedPanelConnection, P extends Feed
               )}
 
               {props.renderExtras?.(connection, { reload: loadStatus, connections })}
+              <RowFailure className="mt-2">{failureFor(connection.id)}</RowFailure>
             </div>
           )
         })}
