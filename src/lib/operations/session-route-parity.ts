@@ -1179,6 +1179,11 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'POST /api/extensions/ext/arcim-migration/import-documents': gap('P3'),
   'POST /api/extensions/ext/arcim-migration/accept': gap('P3'),
   'DELETE /api/extensions/ext/arcim-migration/disconnect': gap('P3'),
+  'POST /api/extensions/ext/arcim-migration/migration-jobs/preflight': gap('P3', 'validates the selected registers before a migration run starts in the browser'),
+  'POST /api/extensions/ext/arcim-migration/migration-jobs/decision': gap('P3', 'a per-record source or ignore decision in the migration review'),
+  'POST /api/extensions/ext/arcim-migration/migration-jobs/vat': gap('P3', 'confirms the moms of a migrated invoice the source left without it'),
+  'POST /api/extensions/ext/arcim-migration/migration-jobs/finish-with-review': gap('P3', 'finishes a migration and leaves its open records for review'),
+  'POST /api/extensions/ext/arcim-migration/migration-jobs/historical-findings/approve': gap('P3', 'approves historical receivables found in the source as payment-only records'),
 
   // tic (BankID identity)
   'POST /api/extensions/ext/tic/bankid/start': uiOnly('BankID flow'),
@@ -1531,5 +1536,8 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
  * 194 -> 195: a byrå marking its client as a year-end client, the app first.
  * 195 -> 196: linking paid customer invoices a move brought in to their
  * payment verifikat, one press after the move; the import does it by itself.
+ *
+ * 196 -> 201: the Bokio migration review (preflight, per-record decision,
+ * moms confirmation, finish with review, historical receivables approve).
  */
-export const GAP_CEILING = 196
+export const GAP_CEILING = 201

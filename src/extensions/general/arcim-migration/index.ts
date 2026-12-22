@@ -1,5 +1,10 @@
+import { refreshSkattekontoAfterImport } from './lib/skattekonto-after-import'
 import { checkExecutionBudget, ExecutionBudgetExceeded, ResponseByteLimitExceeded, withExecutionDeadline, withResponseByteQuota } from '@/lib/http/execution-budget'
 import { SIE_CHART_LIMITS, SIE_REQUEST_LIMITS, SieRequestLimitError } from './lib/sie-request-limits'
+import { streamDocumentImport } from './lib/document-import-progress'
+import { documentReviewRoutes } from './lib/document-review-routes'
+import { planSIEResync, type SIEResyncPlan } from '@/lib/import/sie-resync'
+import { historicalReceivableRoutes } from './lib/historical-receivable-routes'
 import { BokioApiError } from '@/lib/providers/bokio/client'
 import { migrationJobRoutes } from './lib/migration-job-routes'
 import { invoiceCompletionRoutes } from './lib/invoice-completion-routes'
@@ -11,7 +16,7 @@ import { companyMismatchMessages } from './lib/company-mismatch-message'
 import { renderPopupOutcomePage } from '@/lib/branding/popup-outcome-page'
 import { archiveSIEIntakeText, readSIEIntakeFile, SIEArchiveUnavailableError } from '@/lib/import/sie-intake'
 import { theaterModelFromTally } from '@/lib/import/theater-model'
-import { submitSIEJob } from '@/lib/import/sie-jobs'
+import { resolveSIEFiscalYear, submitSIEJob } from '@/lib/import/sie-jobs'
 import { runSIEWorker } from '@/lib/import/sie-job-worker'
 import type { Extension, ExtensionContext } from '@/lib/extensions/types'
 import { after, NextResponse } from 'next/server'
@@ -95,6 +100,7 @@ import { applySourceVatCodes } from '@/lib/import/account-vat-treatment'
 import { fortnoxVatCodeToTreatment } from '@/lib/providers/fortnox/vat-codes'
 import { loadMappings, generateImportPreview, findOverlappingPeriodImports } from '@/lib/import/sie-import'
 import { buildMappingTargets } from './lib/mapping-targets'
+import { rememberCompletedVatReviews } from './lib/remembered-vat-reviews'
 import type { ProviderName } from '@/lib/providers/types'
 import { missingTokenCredential, takesNewConnections } from '@/lib/providers/catalog'
 import { PROVIDER_SIE_FILE_PREFIX } from '@/lib/providers/migration-contract'
@@ -436,6 +442,8 @@ export const arcimMigrationExtension: Extension = {
 
   apiRoutes: [
     ...migrationJobRoutes,
+    ...documentReviewRoutes,
+    ...historicalReceivableRoutes,
     ...invoiceCompletionRoutes,
     ...deductionBackfillRoutes,
     ...customerPaymentLinkRoutes,
@@ -1534,16 +1542,9 @@ export const arcimMigrationExtension: Extension = {
             })
           }
           requestedYears = [...new Set(parsed)].sort((a, b) => a - b)
-          // The resource bound: each selected year is one provider export
-          // fetched and parsed in this invocation (derivation on the
-          // constant). Rejected before any provider call.
-          if (requestedYears.length > MAX_SELECTED_FISCAL_YEARS) {
-            return errorResponseFromCode('VALIDATION_ERROR', moduleLog, {
-              messageSv: `Högst ${MAX_SELECTED_FISCAL_YEARS} räkenskapsår kan hämtas per körning. Välj färre år; resten kan hämtas i en ny körning, äldst först.`,
-              messageEn: `At most ${MAX_SELECTED_FISCAL_YEARS} fiscal years can be fetched per run. Select fewer years; fetch the rest in a second run, oldest first.`,
-              details: { field: 'years', reason: 'too_many', max: MAX_SELECTED_FISCAL_YEARS, requested: requestedYears.length },
-            })
-          }
+          if(requestedYears.length > MAX_SELECTED_FISCAL_YEARS)return sieRequestLimitResponse(new SieRequestLimitError('years',MAX_SELECTED_FISCAL_YEARS))
+
+
         }
 
         try {
@@ -1727,6 +1728,8 @@ export const arcimMigrationExtension: Extension = {
             log.warn(`Account mapping: ${provider} chart fetch failed, VAT codes fall back to label suggestions`, err as Error)
           }
 
+          mappings = await rememberCompletedVatReviews(supabase, companyId, mappings)
+
           checkExecutionBudget()
           const mappingStats = getMappingStats(mappings)
 
@@ -1760,13 +1763,16 @@ export const arcimMigrationExtension: Extension = {
           // Detect prior imports by *fiscal period overlap*, not file hash.
           // Providers embed the export-time #GEN date in every SIE export so
           // the hash always changes between syncs; only the period stays
-          // stable. A re-sync replaces the prior import for the same period.
+          // stable. A re-sync compares source references within the same period.
           const fileStatuses: {
             fiscalYear: number
             storagePath: string
             filename: string
             bytes: number
             voucherCount: number
+            fiscalYearStart: string | null
+            fiscalYearEnd: string | null
+            delta: SIEResyncPlan | null
             previousImport: {
               id: string
               importedAt: string | null
@@ -1791,8 +1797,8 @@ export const arcimMigrationExtension: Extension = {
               // partially deleted data). The unordered .limit(1) this
               // replaces picked an arbitrary row, so the wizard could show
               // a stale "ersätter tidigare import från <date>" (issue #1667).
-              // Import-time replace resolves ALL rows regardless of which
-              // one is displayed here.
+              // Incremental comparison resolves the active source references
+              // independently of which import is displayed here.
               const overlapping = await findOverlappingPeriodImports(
                 supabase, companyId, fyStart, fyEnd
               )
@@ -1806,6 +1812,11 @@ export const arcimMigrationExtension: Extension = {
               filename: `${PROVIDER_SIE_FILE_PREFIX}${file.fiscalYear}.se`,
               bytes: archived[index].bytes,
               voucherCount,
+              fiscalYearStart: fyStart,
+              fiscalYearEnd: fyEnd,
+              // The year parsed again, alone, now that the mappings exist:
+              // the dataset above let each parse go once tallied (#4550).
+              delta: priorImport ? await planSIEResync(supabase, companyId, ctx.userId, parseProviderSIE(file.rawContent), mappings) : null,
               previousImport: priorImport
                 ? {
                     id: priorImport.id,
@@ -1839,13 +1850,17 @@ export const arcimMigrationExtension: Extension = {
               filename: f.filename,
               bytes: f.bytes,
               voucherCount: f.voucherCount,
+              fiscalYearStart: f.fiscalYearStart,
+              fiscalYearEnd: f.fiscalYearEnd,
               previousImport: f.previousImport,
+              delta: f.delta ? {added:f.delta.added,unchanged:f.delta.unchanged,reviewCount:f.delta.reviewCount,
+                reviews:f.delta.reviews,metadataChanged:f.delta.metadataChanged} : null,
               // Back-compat for older wizard builds: an `alreadyImported`
               // boolean. The new wizard reads `previousImport` directly.
               alreadyImported: !!f.previousImport,
               importedAt: f.previousImport?.importedAt ?? null,
             })),
-            allImported: false,
+            allImported: fileStatuses.length > 0 && fileStatuses.every(f => f.delta && f.delta.added === 0 && f.delta.reviewCount === 0 && !f.delta.metadataChanged),
             newFileCount: fileStatuses.length - replacedFileCount,
             replacedFileCount,
             // Allowed years whose provider export failed: the wizard warns
@@ -1906,6 +1921,7 @@ export const arcimMigrationExtension: Extension = {
             updateAccountNames?: boolean
             supersedesImportId?: string
             onlyUsedAccounts?: boolean
+            incremental?: boolean
           }
         } | null
         const { storagePath, filename = 'migration.se', mappings, options } = body ?? {}
@@ -1978,12 +1994,26 @@ export const arcimMigrationExtension: Extension = {
             })
           }
 
+          await resolveSIEFiscalYear(supabase, companyId, parsed)
+          const delta = await planSIEResync(supabase,companyId,ctx.userId,parsed,mappings,options.voucherSeries)
+          // A comparison with no new vouchers never needs a write or an open
+          // period. Return current reviews even for an identical archived file.
+          if (delta && delta.added === 0) {
+            return NextResponse.json({result:{success:true,importId:null,fiscalPeriodId:delta.periodId,
+              openingBalanceEntryId:null,journalEntriesCreated:0,journalEntryIds:[],errors:[],
+              warnings:artifactScan.flagged ? [formatSieArtifactWarning(artifactScan)] : [],
+              resync:{added:delta.added,unchanged:delta.unchanged,reviewCount:delta.reviewCount,
+                reviews:delta.reviews,metadataChanged:delta.metadataChanged},
+              details:{fiscalYear:{start:parsed.stats.fiscalYearStart!,end:parsed.stats.fiscalYearEnd!},retriedBatches:0,failedBatches:0}}})
+          }
           const job = await submitSIEJob(supabase,companyId,ctx.userId,rawContent,mappings,{
             filename: `${PROVIDER_SIE_FILE_PREFIX}${parsed.stats.fiscalYearStart}.se`,
             ...options,updateAccountNames:options.updateAccountNames ?? true,
-            onExistingPeriod:options.supersedesImportId ? 'replace' : 'block',
-          },originalFile,'provider_migration',{source:'migration',via:'provider_migration',
-            fetchedBy:{type:'user',user_id:ctx.userId,label:'provider-migration'}})
+            ...(delta ? {importOpeningBalances:false,importTransactions:true} : {}),
+            supersedesImportId:undefined,
+            onExistingPeriod:delta ? 'incremental' : 'block',
+          },originalFile,'provider_migration',{source:'migration',via:'provider_migration',fetchedBy:{type:'user',user_id:ctx.userId,label:'provider-migration'}})
+
           after(async () => { await runSIEWorker({importId:job.id}) })
           return NextResponse.json({importId:job.id,state:job.job_state,
             warnings:artifactScan.flagged ? [formatSieArtifactWarning(artifactScan)] : [],
@@ -2450,17 +2480,20 @@ export const arcimMigrationExtension: Extension = {
 
         let consentId: string | undefined
         let dryRun = false
+        let progress = false
         let cursor: string | null = null
         let run: string | null = null
         try {
           const body = (await request.json()) as {
             consentId?: string
             dryRun?: boolean
+            progress?: boolean
             cursor?: string
             run?: string
           }
           consentId = body?.consentId
           dryRun = body?.dryRun === true
+          progress = body?.progress === true
           // Resume point from a previous partial call (the last handled
           // provider attachment id, see import-documents.ts); anything else
           // restarts from the top, which is always safe: already-archived
@@ -2623,8 +2656,10 @@ export const arcimMigrationExtension: Extension = {
           if (!dryRun) await ctx.settings?.set(UNDERLAG_SLICE_STARTED_KEY, { provider })
         }
 
+        const execute = async (onProgress?: Parameters<typeof importProviderDocuments>[0]['onProgress']) => {
         try {
           const result = await importProviderDocuments({
+            onProgress,
             supabase,
             companyId,
             userId: ctx.userId,
@@ -2793,6 +2828,18 @@ export const arcimMigrationExtension: Extension = {
             )
           }
         }
+
+        }
+        if (progress && !dryRun) return streamDocumentImport(async onProgress => {
+          const response = await execute(onProgress)
+          if (!response.ok) throw Object.assign(new Error('Document import failed'),{response})
+          const body = await response.json()
+          return body.result
+        }, error => error && typeof error === 'object' && 'response' in error
+          ? (error as {response:Response}).response
+          : errorResponseFromCode('PROVIDER_IMPORT_DOCUMENTS_FAILED',moduleLog))
+        return execute()
+
       },
     },
 
@@ -2812,7 +2859,7 @@ export const arcimMigrationExtension: Extension = {
         // Verify consent belongs to this company before mutating
         const { data: consent, error: consentError } = await supabase
           .from('provider_consents')
-          .select('id')
+          .select('id,provider')
           .eq('id', consentId)
           .eq('company_id', companyId)
           .maybeSingle()
@@ -2828,7 +2875,11 @@ export const arcimMigrationExtension: Extension = {
 
         try {
           await acceptConsent(consentId)
-          return NextResponse.json({ success: true })
+          // Also covers SIE-only runs, which have no register worker.
+          const skattekonto = consent.provider === 'bokio'
+            ? await refreshSkattekontoAfterImport(supabase, companyId)
+            : undefined
+          return NextResponse.json({ success: true, ...(skattekonto ? { skattekonto } : {}) })
         } catch (error) {
           moduleLog.error('arcim accept failed', error as Error, { consentId })
           return errorResponseFromCode('PROVIDER_ACCEPT_FAILED', moduleLog, {

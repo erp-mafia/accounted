@@ -509,6 +509,14 @@ export function enrichAccountMappingsWithVat(
     if (ruledOutByRcBasisPair(row, row.providerVatTreatment, finding)) {
       return withoutRcMomskod(row, rate)
     }
+    // A completed import remembers an explicit BAS-standard answer even
+    // though the chart stores it as null. A current chart override still wins.
+    if (row.vatTreatmentReviewed && row.requiresVatTreatmentReview
+      && row.defaultVatTreatment === null && !row.providerVatTreatment) {
+      // Its remembered rate too: an explicit 0 is an answer.
+      return { ...row, defaultVatRate: mapping.defaultVatRate ?? rate }
+    }
+
     // The sats the account was created with does not stand: 3001 has 25 %, and
     // an account that the source sells at 12 % on was booked at 25.
     if (row.providerVatTreatment) {

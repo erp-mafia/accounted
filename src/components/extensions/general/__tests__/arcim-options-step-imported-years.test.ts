@@ -58,6 +58,7 @@ const BASE_OPTIONS: Options = {
   voucherSeries: 'B',
   replaceImportedYears: [],
   onlyUsedAccounts: false,
+  markImportedNoDocRequired: false,
 }
 
 /** The shape of the second run in PH 185: two older years added, three already imported. */
@@ -144,6 +145,19 @@ describe('optionsAfterSieData', () => {
     const options = optionsAfterSieData({ ...BASE_OPTIONS, replaceImportedYears: [2025] }, SECOND_RUN)
     expect(options.replaceImportedYears).toEqual([])
   })
+
+  it('ticks the ledger for a held year whose resync delta has work, and still drops a replacement', () => {
+    const delta = { added: 2, unchanged: 0, reviewCount: 0, reviews: [], metadataChanged: false }
+    const options = optionsAfterSieData({ ...BASE_OPTIONS, importSIEData: false, replaceImportedYears: [2025] },
+      AFTER_SIE_UPLOAD.map((f, i) => ({ ...f, delta: i === 0 ? delta : { ...delta, added: 0 } })))
+    expect(options.importSIEData).toBe(true)
+    expect(options.replaceImportedYears).toEqual([])
+  })
+
+  it('leaves the ledger unticked when every held year resyncs with nothing to do', () => {
+    const delta = { added: 0, unchanged: 0, reviewCount: 0, reviews: [], metadataChanged: false }
+    expect(optionsAfterSieData(BASE_OPTIONS, AFTER_SIE_UPLOAD.map((f) => ({ ...f, delta }))).importSIEData).toBe(false)
+  })
 })
 
 describe('sieFilesToImport', () => {
@@ -185,36 +199,31 @@ describe('OptionsStep, a re-run over already imported years', () => {
       expect(html).toContain(tSv('ext_arcim_option_sie_year_kept', { year }))
       expect(html).not.toContain(tSv('ext_arcim_option_sie_year_replacing', { year }))
     }
-    expect(html).toContain(tSv('ext_arcim_option_sie_year_new', { year: 2022 }))
-    expect(html).toContain(tSv('ext_arcim_option_sie_desc_new_and_kept', { newCount: 2, keptCount: 3 }))
+    expect(html).toContain(tSv('ext_arcim_resync_new_year', { year: 2022 }))
+    expect(html).toContain(tSv('ext_arcim_resync_description'))
     expect(html).toContain(tSv('ext_arcim_option_sie_replace_help'))
     // The wording that used to promise a replacement is gone.
     expect(html).not.toContain('ersätter tidigare import')
     expect(html).not.toContain('tidigare import ersätts')
   })
 
-  it('says every year is already imported when nothing is new (PH 180)', () => {
+  it('offers a re-sync when every year is already imported (PH 180)', () => {
     const html = render(AFTER_SIE_UPLOAD, optionsAfterSieData(BASE_OPTIONS, AFTER_SIE_UPLOAD))
-    expect(html).toContain(tSv('ext_arcim_option_sie_desc_all_kept'))
+    expect(html).toContain(tSv('ext_arcim_resync_description'))
     // Nothing new to import: no voucher series to choose.
     expect(html).not.toContain('Verifikationsserie')
   })
 
-  // Rage clicks on the replace box (I07): with every year already imported,
-  // the ledger row above it stayed off with "every year is already imported"
-  // after a year was ticked, so the tick read as not taken.
-  it('turns the ledger row on and says a year is imported again once one is ticked', () => {
+  // Rage clicks on the replace box (I07): the ledger row must stay usable
+  // when every year is already imported, and a ticked year must read as taken.
+  it('keeps the ledger row usable and names a ticked year as imported again', () => {
     const kept = render(AFTER_SIE_UPLOAD, optionsAfterSieData(BASE_OPTIONS, AFTER_SIE_UPLOAD))
     expect(sieSwitchChecked(kept)).toBe(false)
+    expect(kept).not.toContain(tSv('ext_arcim_option_sie_desc_all_kept'))
 
-    const html = render(AFTER_SIE_UPLOAD, { ...optionsAfterSieData(BASE_OPTIONS, AFTER_SIE_UPLOAD), replaceImportedYears: [2026] })
+    const html = render(AFTER_SIE_UPLOAD, { ...optionsAfterSieData(BASE_OPTIONS, AFTER_SIE_UPLOAD), importSIEData: true, replaceImportedYears: [2026] })
     expect(sieSwitchChecked(html)).toBe(true)
-    expect(html).toContain(tSv('ext_arcim_option_sie_desc_replacing', { count: 1 }))
-    expect(html).not.toContain(tSv('ext_arcim_option_sie_desc_all_kept'))
     expect(html).toContain(tSv('ext_arcim_option_sie_year_replacing', { year: 2026 }))
-
-    const en = render(AFTER_SIE_UPLOAD, { ...optionsAfterSieData(BASE_OPTIONS, AFTER_SIE_UPLOAD), replaceImportedYears: [2025, 2026] }, 'en')
-    expect(en).toContain(tEn('ext_arcim_option_sie_desc_replacing', { count: 2 }))
   })
 
   it('names a year ticked for replacement as replacing the earlier import', () => {
@@ -226,7 +235,7 @@ describe('OptionsStep, a re-run over already imported years', () => {
   it('renders the same step in English', () => {
     const html = render(SECOND_RUN, optionsAfterSieData(BASE_OPTIONS, SECOND_RUN), 'en')
     expect(html).toContain(tEn('ext_arcim_option_sie_year_kept', { year: 2024 }))
-    expect(html).toContain(tEn('ext_arcim_option_sie_desc_new_and_kept', { newCount: 2, keptCount: 3 }))
+    expect(html).toContain(tEn('ext_arcim_resync_description'))
   })
 })
 
