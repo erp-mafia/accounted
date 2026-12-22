@@ -1023,7 +1023,7 @@
     "files": {}
   },
   "failureToast": {
-    "count": 769,
+    "count": 766,
     "files": {
       "app/(auth)/login/login-client.tsx": 1,
       "app/(auth)/mfa/verify/page.tsx": 1,
@@ -1231,7 +1231,7 @@
       "components/settings/sections/PosSalesSettingsContent.tsx": 3,
       "components/settings/sections/SpendSettingsContent.tsx": 1,
       "components/settings/SecurityKeySettings.tsx": 3,
-      "components/settings/SkatteverketConnectPanel.tsx": 4,
+      "components/settings/SkatteverketConnectPanel.tsx": 1,
       "components/settings/StartPageRow.tsx": 2,
       "components/settings/TeamPanel.tsx": 3,
       "components/settings/TemplateForm.tsx": 2,
