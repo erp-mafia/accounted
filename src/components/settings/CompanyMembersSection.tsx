@@ -66,6 +66,9 @@ interface ShareableInvite {
   provisioned: boolean
 }
 
+/** RowFailure key of the invite share line (a member or invite row is keyed by its id). */
+const SHARE_ROW = 'share'
+
 export function CompanyMembersSection() {
   const t = useTranslations('settings_company')
   const locale = useLocale()
@@ -250,11 +253,13 @@ export function CompanyMembersSection() {
   }
 
   const handleCopyInviteLink = async (url: string) => {
+    clearRowFailure()
     try {
       await navigator.clipboard.writeText(url)
       toast({ title: t('members_invite_link_copied_toast') })
     } catch {
-      toast({ title: t('members_invite_link_copy_failed'), variant: 'destructive' })
+      // The browser refused the clipboard: said under the share line, where the copy was pressed.
+      failRow(SHARE_ROW, t('members_invite_link_copy_failed'))
     }
   }
 
@@ -646,6 +651,7 @@ export function CompanyMembersSection() {
                 {t('members_invite_link_not_sent', { email: shareInvite.email })}
               </AttnLine>
             ))}
+          {shareInvite && <RowFailure className="mt-1">{failureFor(SHARE_ROW)}</RowFailure>}
         </div>
       )}
 

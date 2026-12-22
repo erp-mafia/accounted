@@ -1,8 +1,9 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState, Fragment } from 'react'
 import { useTranslations } from 'next-intl'
 import { Badge } from '@/components/ui/badge'
+import { RowFailure } from '@/components/ui/row-failure'
 import { DestructiveConfirmDialog, useDestructiveConfirm } from '@/components/ui/destructive-confirm-dialog'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -220,14 +221,14 @@ export function InvoiceSenderDomainSettings({ companyName }: { companyName: stri
     )
   }, [applyRow, confirm, domain, errorLocale, t, toast])
 
+  // A value the browser would not copy says so under its record row (the value stays there to copy by hand).
+  const [copyFailure, setCopyFailure] = useState<{ key: string; text: string } | null>(null)
   const handleCopy = useCallback(
-    async (value: string) => {
+    async (key: string, value: string) => {
+      setCopyFailure(null)
       const result = await copyToClipboard(value)
-      toast(
-        result === 'copied'
-          ? { title: t('copied') }
-          : { title: t('copy_failed_title'), description: t('copy_failed_description'), variant: 'destructive' },
-      )
+      if (result === 'copied') toast({ title: t('copied') })
+      else setCopyFailure({ key, text: `${t('copy_failed_title')}: ${t('copy_failed_description')}` })
     },
     [t, toast],
   )
@@ -374,25 +375,37 @@ export function InvoiceSenderDomainSettings({ companyName }: { companyName: stri
                       </tr>
                     </thead>
                     <tbody>
-                      {records.map((r, i) => (
-                        <tr key={`${r.type}-${r.name}-${i}`}>
-                          <td className={cn(VTD_CLASS, 'font-mono text-xs')}>{r.type}</td>
-                          <td className={cn(VTD_CLASS, 'font-mono text-xs break-all')}>{r.name}</td>
-                          <td className={cn(VTD_CLASS, 'font-mono text-xs break-all')}>{r.value}</td>
-                          <td className={cn(VTD_CLASS, 'font-mono text-xs')}>{r.status}</td>
-                          <td className={cn(VTD_CLASS, 'pr-0 text-right')}>
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="icon"
-                              onClick={() => void handleCopy(r.value)}
-                              aria-label={t('copy_record_aria', { type: r.type })}
-                            >
-                              <Square2StackIcon className="h-4 w-4" />
-                            </Button>
-                          </td>
-                        </tr>
-                      ))}
+                      {records.map((r, i) => {
+                        const key = `${r.type}-${r.name}-${i}`
+                        return (
+                          <Fragment key={key}>
+                            <tr>
+                              <td className={cn(VTD_CLASS, 'font-mono text-xs')}>{r.type}</td>
+                              <td className={cn(VTD_CLASS, 'font-mono text-xs break-all')}>{r.name}</td>
+                              <td className={cn(VTD_CLASS, 'font-mono text-xs break-all')}>{r.value}</td>
+                              <td className={cn(VTD_CLASS, 'font-mono text-xs')}>{r.status}</td>
+                              <td className={cn(VTD_CLASS, 'pr-0 text-right')}>
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="icon"
+                                  onClick={() => void handleCopy(key, r.value)}
+                                  aria-label={t('copy_record_aria', { type: r.type })}
+                                >
+                                  <Square2StackIcon className="h-4 w-4" />
+                                </Button>
+                              </td>
+                            </tr>
+                            {copyFailure?.key === key && (
+                              <tr>
+                                <td colSpan={5} className="pb-2">
+                                  <RowFailure>{copyFailure.text}</RowFailure>
+                                </td>
+                              </tr>
+                            )}
+                          </Fragment>
+                        )
+                      })}
                     </tbody>
                   </table>
                 </div>

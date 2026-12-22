@@ -1023,7 +1023,7 @@
     "files": {}
   },
   "failureToast": {
-    "count": 495,
+    "count": 493,
     "files": {
       "app/(auth)/login/login-client.tsx": 1,
       "app/(auth)/mfa/verify/page.tsx": 1,
@@ -1153,8 +1153,7 @@
       "components/salary/TaxPaymentPanel.tsx": 2,
       "components/sales-orders/SalesOrderForm.tsx": 2,
       "components/settings/BillingActions.tsx": 1,
-      "components/settings/CompanyMembersSection.tsx": 1,
-      "components/settings/InvoiceSenderDomainSettings.tsx": 2,
+      "components/settings/InvoiceSenderDomainSettings.tsx": 1,
       "components/settings/sections/AnpassaSettingsContent.tsx": 1,
       "components/settings/sections/BankingSettingsContent.tsx": 1,
       "components/settings/sections/BankPaymentsSettingsContent.tsx": 1,
