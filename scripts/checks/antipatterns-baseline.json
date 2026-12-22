@@ -1023,7 +1023,7 @@
     "files": {}
   },
   "failureToast": {
-    "count": 910,
+    "count": 897,
     "files": {
       "app/(auth)/login/login-client.tsx": 1,
       "app/(auth)/mfa/verify/page.tsx": 1,
@@ -1053,7 +1053,6 @@
       "app/(dashboard)/kassa/page.tsx": 3,
       "app/(dashboard)/kortkop/page.tsx": 4,
       "app/(dashboard)/kpi/page.tsx": 1,
-      "app/(dashboard)/mileage/page.tsx": 2,
       "app/(dashboard)/orders/page.tsx": 8,
       "app/(dashboard)/parties/page.tsx": 4,
       "app/(dashboard)/pending/page.tsx": 3,
@@ -1200,8 +1199,6 @@
       "components/rules/RuleDetail.tsx": 2,
       "components/rules/RulesList.tsx": 2,
       "components/salary/AddPayslipLineDialog.tsx": 2,
-      "components/salary/EmployeeBenefitsPanel.tsx": 1,
-      "components/salary/EmployeeRecurringLinesPanel.tsx": 2,
       "components/salary/NewEmployeeDialog.tsx": 2,
       "components/salary/OpeningBalancesPanel.tsx": 2,
       "components/salary/pay-import/PayCodeMapsPanel.tsx": 1,
@@ -1250,7 +1247,7 @@
       "components/settings/SkattekontoAccountSetting.tsx": 6,
       "components/settings/SkatteverketConnectPanel.tsx": 4,
       "components/settings/StartPageRow.tsx": 2,
-      "components/settings/TeamPanel.tsx": 11,
+      "components/settings/TeamPanel.tsx": 3,
       "components/settings/TemplateForm.tsx": 2,
       "components/settings/use-save-settings.ts": 1,
       "components/settings/useApiKeys.ts": 1,

@@ -34,6 +34,7 @@ import { TEXT_ROW_MAX_LENGTH, isTextRow, normalizeTextRow } from '@/lib/salary/t
 import { isAllowedOverrideAccount, lineAccountOverride } from '@/lib/salary/line-account-override'
 import { LineAccountField } from '@/components/salary/LineAccountField'
 import { BENEFIT_PAYMENT_ITEM_TYPE, PAYMENT_BENEFIT_TYPES } from '@/lib/salary/benefit-payments'
+import { RowFailure, useRowFailure } from '@/components/ui/row-failure'
 
 /** The benefit picker's "not named" choice: the payslip's only benefit type. */
 const NO_BENEFIT = 'none'
@@ -77,6 +78,8 @@ export function EmployeeRecurringLinesPanel({
   const [loadFailed, setLoadFailed] = useState(false)
   const [adding, setAdding] = useState(false)
   const [submitting, setSubmitting] = useState(false)
+  // A row action that failed says so under its row (RowFailure), never in a toast.
+  const { failureFor, fail: failRow, clear: clearRowFailure } = useRowFailure()
   const [addFailure, setAddFailure] = useDialogFailure(adding)
   // Monotonic request id: a reload issued after a create/delete must not be
   // overwritten by an earlier, slower in-flight load resolving late.
@@ -186,16 +189,17 @@ export function EmployeeRecurringLinesPanel({
   }
 
   async function handleDelete(id: string) {
+    clearRowFailure()
     try {
       const res = await fetch(`/api/salary/employees/${employeeId}/recurring-lines/${id}`, { method: 'DELETE' })
       if (res.ok) {
         toast({ title: t('recurring_removed') })
         await load()
       } else {
-        toast({ title: t('recurring_remove_failed'), variant: 'destructive' })
+        failRow(id, t('recurring_remove_failed'))
       }
     } catch {
-      toast({ title: t('recurring_remove_failed'), variant: 'destructive' })
+      failRow(id, t('recurring_remove_failed'))
     }
   }
 
@@ -264,6 +268,7 @@ export function EmployeeRecurringLinesPanel({
                     {t('recurring_remove')}
                   </button>
                 )}
+                <RowFailure className="basis-full">{failureFor(l.id)}</RowFailure>
               </li>
             )
           })}

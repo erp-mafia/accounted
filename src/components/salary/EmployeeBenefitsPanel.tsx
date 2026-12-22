@@ -24,6 +24,7 @@ import { useToast } from '@/components/ui/use-toast'
 import { formatCurrency, formatDate } from '@/lib/utils'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { todayIsoStockholm } from '@/lib/dates/iso'
+import { RowFailure, useRowFailure } from '@/components/ui/row-failure'
 
 type BenefitType = 'bike' | 'car' | 'meals' | 'housing' | 'wellness' | 'other'
 
@@ -65,6 +66,8 @@ export function EmployeeBenefitsPanel({ employeeId, canWrite }: { employeeId: st
   const [loadFailed, setLoadFailed] = useState(false)
   const [adding, setAdding] = useState(false)
   const [submitting, setSubmitting] = useState(false)
+  // A row action that failed says so under its row (RowFailure), never in a toast.
+  const { failureFor, fail: failRow, clear: clearRowFailure } = useRowFailure()
   const [addFailure, setAddFailure] = useDialogFailure(adding)
 
   const [type, setType] = useState<BenefitType>('bike')
@@ -133,6 +136,7 @@ export function EmployeeBenefitsPanel({ employeeId, canWrite }: { employeeId: st
   }
 
   async function handleDelete(id: string) {
+    clearRowFailure()
     const res = await fetch(`/api/salary/employees/${employeeId}/benefits/${id}`, { method: 'DELETE' })
     if (res.ok) {
       // A benefit that a payslip line already derives from is kept and
@@ -147,7 +151,7 @@ export function EmployeeBenefitsPanel({ employeeId, canWrite }: { employeeId: st
       }
       await load()
     } else {
-      toast({ title: t('benefits_remove_failed'), variant: 'destructive' })
+      failRow(id, t('benefits_remove_failed'))
     }
   }
 
@@ -207,6 +211,7 @@ export function EmployeeBenefitsPanel({ employeeId, canWrite }: { employeeId: st
                     {t('benefits_remove')}
                   </button>
                 )}
+                <RowFailure className="basis-full">{failureFor(b.id)}</RowFailure>
               </li>
             )
           })}
