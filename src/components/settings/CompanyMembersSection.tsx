@@ -388,6 +388,8 @@ export function CompanyMembersSection() {
       router.refresh()
       return null
     } catch {
+      // fetch itself rejected (network): the confirm dialog stays open and
+      // says the hand-over failed, so nothing is hidden from the user.
       return t('members_owner_transfer_failed')
     } finally {
       void fetchMembers()
