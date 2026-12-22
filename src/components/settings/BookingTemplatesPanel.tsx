@@ -132,6 +132,8 @@ export function BookingTemplatesPanel() {
   const [expandedId, setExpandedId] = useState<string | null>(null)
   const [showCreate, setShowCreate] = useState(false)
   const [isExporting, setIsExporting] = useState(false)
+  // A failed export or import says so under the panel's buttons (RowFailure), never in a toast.
+  const [transferFailure, setTransferFailure] = useState<string | null>(null)
   // Shared dialog for editing a company/team template or customizing (duplicating)
   // a read-only system template. Mode is derived from is_system.
   const [activeTemplate, setActiveTemplate] = useState<BookingTemplateLibrary | null>(null)
@@ -174,6 +176,7 @@ export function BookingTemplatesPanel() {
     // The button is disabled while a run is in flight; this also covers the
     // keyboard/double-click race before React has re-rendered it.
     if (isExporting) return
+    setTransferFailure(null)
     setIsExporting(true)
     try {
       const result = await downloadFile({
@@ -182,16 +185,9 @@ export function BookingTemplatesPanel() {
         locale,
       })
       // Success is silent on purpose: the saved file is the feedback. On
-      // failure nothing was written to disk, so exactly one toast tells the
-      // user why. Never two: TOAST_LIMIT is 1, so a second toast in the same
-      // tick evicts the first and only the last one is ever rendered.
+      // failure nothing was written to disk: the line under the buttons says why.
       if (!result.ok) {
-        toast({
-          title: t('toast_export_failed'),
-          description:
-            result.reason === 'timeout' ? t('toast_export_timeout') : result.message,
-          variant: 'destructive',
-        })
+        setTransferFailure(`${t('toast_export_failed')}: ${result.reason === 'timeout' ? t('toast_export_timeout') : result.message}`)
       }
     } finally {
       setIsExporting(false)
@@ -201,6 +197,7 @@ export function BookingTemplatesPanel() {
   async function handleImport(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0]
     if (!file) return
+    setTransferFailure(null)
     try {
       const text = await file.text()
       const payload = JSON.parse(text)
@@ -211,13 +208,14 @@ export function BookingTemplatesPanel() {
       })
       const json = await res.json()
       if (!res.ok) {
-        toast({ title: t('toast_import_error'), description: getErrorMessage(json, { locale: locale, fallback: t('toast_import_generic') }), variant: 'destructive' })
+        setTransferFailure(`${t('toast_import_error')}: ${getErrorMessage(json, { locale: locale, fallback: t('toast_import_generic') })}`)
         return
       }
       toast({ title: t('toast_import_done'), description: t('toast_import_count', { count: json.imported }) })
       refreshTemplates()
     } catch {
-      toast({ title: t('toast_import_error'), description: t('toast_invalid_file'), variant: 'destructive' })
+      // Not JSON, or a request that never answered: the file is the likely cause, said under the buttons.
+      setTransferFailure(`${t('toast_import_error')}: ${t('toast_invalid_file')}`)
     } finally {
       // Reset input so same file can be imported again
       if (importRef.current) importRef.current.value = ''
@@ -297,6 +295,7 @@ export function BookingTemplatesPanel() {
             </Dialog>
           </div>
         )}
+        <RowFailure className="basis-full text-right">{transferFailure}</RowFailure>
       </div>
 
       {isLoading ? (
