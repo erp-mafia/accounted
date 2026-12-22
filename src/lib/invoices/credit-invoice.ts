@@ -66,6 +66,7 @@ import { noFiscalYearRefusal } from './invoice-date-period-refusal'
 import { archiveIssuedInvoicePdf, restoreUnbookedDraft, type IssuePartialFailure } from './issue-and-book-invoice'
 import { recordManualInvoiceDelivery } from './invoice-deliveries'
 import { readCreditDeductionNotice, type CreditDeductionNotice } from './credit-deduction-notice'
+import { hasUnsplitVatOnHeader, type VatSplitOnHeaderRow } from './vat-split-on-header'
 import { isCreditableInvoiceStatus } from '@/lib/bookkeeping/creditable-statuses'
 import {
   creditsCoverInvoice,
@@ -128,7 +129,7 @@ export type CreditableOriginal = Pick<Invoice, 'status' | 'total'> &
     credit_notes?: CreditNoteAgainstInvoice[] | null
     /** The lines, when the read embeds them. A read without them sees none. */
     items?: ReadonlyArray<{ vat_rate?: number | null; line_type?: string | null }> | null
-  }
+  } & Omit<VatSplitOnHeaderRow, 'items'>
 
 /**
  * Why an invoice cannot be credited, or null when it can. The one guard
@@ -179,6 +180,11 @@ export function creditNoteRefusal(
       code: 'INVOICE_CREDIT_ROT_RUT_RECLAIMED',
       details: { deduction_reclaimed_total: original.deduction_reclaimed_total },
     }
+  }
+  // Registered from the books with an untaxed part next to the VAT: there are
+  // no lines to mirror, and the header would reverse it all at one rate.
+  if (hasUnsplitVatOnHeader(original)) {
+    return { code: 'INVOICE_CREDIT_VAT_SPLIT_UNKNOWN' }
   }
   // Self-billed originals carry their number in external_invoice_number
   // (issue #1820); an issued invoice without either cannot be referred to.

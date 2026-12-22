@@ -28448,7 +28448,7 @@ export const tools: McpTool[] = [
       const [{ data: inv, error: invError }, settingsRead] = await Promise.all([
         supabase
           .from('invoices')
-          .select('id, invoice_number, external_invoice_number, document_type, status, invoice_date, total, currency, credited_invoice_id, deduction_total, deduction_reclaimed_total, journal_entry_id, paid_at, paid_amount, customer:customers(name), credit_notes:invoices!credited_invoice_id(id, status, creation_complete, total, deduction_total)')
+          .select('id, invoice_number, external_invoice_number, document_type, status, invoice_date, total, currency, credited_invoice_id, deduction_total, deduction_reclaimed_total, journal_entry_id, paid_at, paid_amount, subtotal, vat_amount, vat_rate, items:invoice_items(vat_rate, line_type), customer:customers(name), credit_notes:invoices!credited_invoice_id(id, status, creation_complete, total, deduction_total)')
           .eq('id', id).eq('company_id', companyId).maybeSingle(),
         supabase
           .from('company_settings')

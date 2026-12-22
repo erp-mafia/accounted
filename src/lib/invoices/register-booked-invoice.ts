@@ -25,10 +25,17 @@
  *    account of its treatment, the VAT on that rate's 26xx account. These
  *    shapes, which that reversal cannot return to the momsdeklaration boxes
  *    the sale was declared in, are refused: VAT at several rates; VAT more
- *    than 1 kr off its rate of the rest of the sale (an untaxed part);
+ *    than 1 kr off its rate of the rest of the sale (an untaxed part), unless
+ *    the revenue accounts tell the two parts apart, see below;
  *    momsfri revenue (ruta 42) or zero-rated revenue next to VAT, or momsfri
  *    next to zero-rated; goods sold abroad; VAT on the margin (VMB); vilande
  *    moms; a ROT/RUT share on 1513;
+ *  - one such shape is registered and only its kreditfaktura refused: VAT at
+ *    one rate next to an untaxed part on revenue accounts of its own (a
+ *    landlord's momsfri hyra with metered el at 25 %, #5735). The header
+ *    states the totals the verifikat books, so the kundreskontra and the
+ *    payments are right; the reversal is what it cannot carry, and
+ *    creditNoteRefusal stops that at every door (vat-split-on-header.ts);
  *  - a partly paid invoice carries paid_amount = total - remaining, and the
  *    part already paid is one invoice_payments row dated the reskontra's
  *    date (balance_as_of), without a verifikat: the as-of reskontra reads
@@ -80,6 +87,7 @@ import { ORE_TOLERANCE, roundOre } from '@/lib/money'
 import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
 import { NON_ISSUED_INVOICE_STATUSES } from '@/lib/bookkeeping/matchable-statuses'
 import { statedVatFitsRate } from '@/lib/bookkeeping/gross-split'
+import { isBasRevenueAccount } from '@/lib/bookkeeping/result-account-ranges'
 import { ledgerLineAmountIn } from '@/lib/bookkeeping/ledger-line-amount'
 import { ACCOUNT_RUTA } from '@/lib/reports/vat-declaration'
 import { FOREIGN_CURRENCIES, type InvoiceStatus, type VatTreatment } from '@/types'
@@ -315,6 +323,8 @@ export interface DerivedInvoiceVat {
   momsRuta: string | null
   /** The statutory notice a native invoice of this treatment carries, and its kreditfaktura repeats. */
   reverseChargeText: string | null
+  /** The part of the subtotal sold without VAT next to the taxed part; absent when there is none. */
+  untaxedPart?: number
 }
 
 /** A sale the header-only registration cannot hold (see the module header). */
@@ -328,6 +338,48 @@ export type UnsupportedVoucherShape =
   | 'margin_scheme_vat'
   | 'vilande_vat'
 
+/** More revenue accounts than an invoice verifikat has: past it no split is looked for. */
+const MAX_SPLIT_ACCOUNTS = 10
+
+/**
+ * The untaxed part of a sale whose VAT is `rate` of only some of its revenue
+ * accounts, or null when the verifikat does not show one. Every krona of the
+ * sale must be on a class 3 account, and some group of those accounts must be
+ * what the VAT is `rate` of. Of several such groups (they differ by a few
+ * kronor at most, as öresavrundning on 3740 does) the nearest is taken: only
+ * the amount is used, in the warning, never which accounts it was.
+ */
+function untaxedPartOf(
+  lines: readonly BookedInvoiceVoucherLine[],
+  subtotal: number,
+  vatAmount: number,
+  rate: number,
+): number | null {
+  const byAccount = new Map<string, number>()
+  for (const line of lines) {
+    const account = String(line.account_number)
+    if (!isBasRevenueAccount(account)) continue
+    byAccount.set(account, roundOre((byAccount.get(account) ?? 0) + netCredit(line)))
+  }
+  const amounts = [...byAccount.values()].filter((amount) => Math.abs(amount) > ORE_TOLERANCE)
+  if (amounts.length < 2 || amounts.length > MAX_SPLIT_ACCOUNTS) return null
+  const revenue = roundOre(amounts.reduce((sum, amount) => sum + amount, 0))
+  if (Math.abs(revenue - subtotal) > ORE_TOLERANCE) return null
+
+  let found: number | null = null
+  let nearest = Infinity
+  for (let mask = 1; mask < (1 << amounts.length) - 1; mask++) {
+    const taxed = roundOre(amounts.reduce((sum, amount, i) => (mask & (1 << i) ? sum + amount : sum), 0))
+    const untaxed = roundOre(subtotal - taxed)
+    if (taxed <= 0 || untaxed <= 1 || !statedVatFitsRate(vatAmount, taxed, rate)) continue
+    const off = Math.abs(vatAmount - taxed * rate)
+    if (off >= nearest) continue
+    nearest = off
+    found = untaxed
+  }
+  return found
+}
+
 export type DerivedVoucherVat =
   | { ok: true; vat: DerivedInvoiceVat }
   | { ok: false; reason: 'implausible_vat' | UnsupportedVoucherShape }
@@ -340,8 +392,9 @@ export type DerivedVoucherVat =
  * momsfri. Refused when the VAT is not plausible for a sale of `total`
  * (negative, or not below the total) or the sale has a shape the header
  * alone cannot carry into a kreditfaktura: a taxed sale must be all taxed at
- * its one rate (the VAT within 1 kr of that rate of the rest), and momsfri
- * revenue (ruta 42) must stand alone.
+ * its one rate (the VAT within 1 kr of that rate of the rest), or be so on
+ * revenue accounts of its own (untaxedPart), and momsfri revenue (ruta 42)
+ * must stand alone.
  */
 export function deriveInvoiceVatFromVoucher(
   lines: readonly BookedInvoiceVoucherLine[],
@@ -384,9 +437,12 @@ export function deriveInvoiceVatFromVoucher(
     // The kreditfaktura reverses the whole subtotal as sold at this rate, so
     // the VAT must be that rate of it. Further off, part of the sale carried
     // no VAT, and the reversal would take it out of ruta 05 although it was
-    // never declared there.
+    // never declared there. An untaxed part the accounts tell apart is
+    // registered, and creditNoteRefusal refuses that reversal instead.
+    let untaxedPart: number | null = null
     if (!statedVatFitsRate(vatAmount, subtotal, rate / 100)) {
-      return { ok: false, reason: 'vat_not_rate_of_subtotal' }
+      untaxedPart = untaxedPartOf(lines, subtotal, vatAmount, rate / 100)
+      if (untaxedPart === null) return { ok: false, reason: 'vat_not_rate_of_subtotal' }
     }
     return {
       ok: true,
@@ -397,6 +453,7 @@ export function deriveInvoiceVatFromVoucher(
         vatTreatment: TREATMENT_BY_RATE[rate],
         momsRuta: '05',
         reverseChargeText: null,
+        ...(untaxedPart === null ? {} : { untaxedPart }),
       },
     }
   }
@@ -436,7 +493,7 @@ const UNSUPPORTED_SHAPE_TEXT: Record<UnsupportedVoucherShape | 'rot_rut', string
 }
 
 export interface BookedInvoiceWarning {
-  code: 'REGISTER_VOUCHER_TEXT' | 'REGISTER_VOUCHER_DATE' | 'REGISTER_OVERDUE_NOT_REMINDED'
+  code: 'REGISTER_VOUCHER_TEXT' | 'REGISTER_VOUCHER_DATE' | 'REGISTER_OVERDUE_NOT_REMINDED' | 'REGISTER_NOT_CREDITABLE'
   message_sv: string
   message_en: string
 }
@@ -788,6 +845,9 @@ export async function planBookedInvoiceRegistration(
     return implausibleVat()
   }
   const vat = derived.vat
+  // creditNoteRefusal compares the header's own kronor: a split sale in
+  // another currency stays refused.
+  if (fx && vat.untaxedPart !== undefined) return unsupported('vat_not_rate_of_subtotal')
   // The invoice's VAT in its own currency: what the VAT lines carry in it
   // when they carry it, else the booked kronor at the invoice's rate. The
   // kronor VAT (ML 17 kap. 29 §) is the verifikat's either way.
@@ -800,6 +860,13 @@ export async function planBookedInvoiceRegistration(
   const status = remaining < input.total - ORE_TOLERANCE ? 'partially_paid' : 'sent'
   const paidAmount = roundOre(input.total - remaining)
   const warnings = warningsFor(input.invoice_date)
+  if (vat.untaxedPart !== undefined) {
+    warnings.push({
+      code: 'REGISTER_NOT_CREDITABLE',
+      message_sv: `En del av försäljningen (${vat.untaxedPart} SEK) är bokförd utan moms. Fakturan kan registreras och betalas, men inte krediteras härifrån: en kreditfaktura bokförs då som en egen verifikation.`,
+      message_en: `Part of the sale (${vat.untaxedPart} SEK) is booked without VAT. The invoice can be registered and paid, but not credited from here: a credit is then booked as its own verifikat.`,
+    })
+  }
   // The daily reminder ladder follows only invoices sent from here
   // (lib/reminders/policy.ts): a registered one has no delivery history, so
   // with reminders on it is still never reminded by itself. Said where a

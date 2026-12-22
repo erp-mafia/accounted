@@ -3218,6 +3218,13 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
     message_sv: 'Endast skickade, betalda eller förfallna fakturor kan krediteras.',
     message_en: 'Only sent, paid, or overdue invoices can be credited.',
   },
+  INVOICE_CREDIT_VAT_SPLIT_UNKNOWN: {
+    httpStatus: 400,
+    message_sv:
+      'Fakturan är registrerad från bokföringen utan rader, och en del av försäljningen är utan moms. En kreditfaktura härifrån skulle vända hela beloppet med moms. Bokför krediteringen som en egen verifikation som vänder fakturans verifikation konto för konto.',
+    message_en:
+      'The invoice was registered from the books without lines, and part of the sale carries no VAT. A credit note from here would reverse the whole amount as taxed. Book the credit as its own voucher that reverses the invoice\'s voucher account by account.',
+  },
   INVOICE_CREDIT_NO_NUMBER: {
     httpStatus: 400,
     message_sv: 'Ursprungsfakturan saknar fakturanummer och kan inte krediteras.',

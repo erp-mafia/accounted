@@ -24,6 +24,7 @@ import { buildInvoicePaymentRows, printsPayableRow } from '@/lib/invoices/paymen
 import { computeLineDeductions } from '@/lib/bookkeeping/rot-rut-rules'
 import { computeLineNet, computeLineVat } from '@/lib/bookkeeping/invoice-line-amounts'
 import { buildCreditNoteItem } from '@/lib/invoices/build-credit-note-item'
+import { hasUnsplitVatOnHeader } from '@/lib/invoices/vat-split-on-header'
 import { amountOnlyLineIssue } from '@/lib/invoices/amount-only-line'
 import {
   buildCreditNoteFields,
@@ -324,6 +325,7 @@ async function buildCreditNotePreview(params: {
   }
   const originalReference = creditNoteOriginalReference(original)
   if (!originalReference) return { ok: false, code: 'INVOICE_CREDIT_NO_NUMBER' }
+  if (hasUnsplitVatOnHeader(original)) return { ok: false, code: 'INVOICE_CREDIT_VAT_SPLIT_UNKNOWN' }
 
   const customerResult = await loadPreviewCustomer(supabase, companyId, original.customer_id ?? null)
   if (!customerResult.ok) return customerResult
