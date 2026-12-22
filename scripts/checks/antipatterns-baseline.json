@@ -1023,7 +1023,7 @@
     "files": {}
   },
   "failureToast": {
-    "count": 798,
+    "count": 789,
     "files": {
       "app/(auth)/login/login-client.tsx": 1,
       "app/(auth)/mfa/verify/page.tsx": 1,
@@ -1226,14 +1226,14 @@
       "components/settings/PeppolReceiveSettings.tsx": 2,
       "components/settings/sections/AccountSettingsContent.tsx": 4,
       "components/settings/sections/AnpassaSettingsContent.tsx": 1,
-      "components/settings/sections/AttestSettingsContent.tsx": 6,
+      "components/settings/sections/AttestSettingsContent.tsx": 4,
       "components/settings/sections/BankingSettingsContent.tsx": 1,
       "components/settings/sections/BankPaymentsSettingsContent.tsx": 1,
       "components/settings/sections/BrandSettingsContent.tsx": 5,
       "components/settings/sections/DataSharingSettingsContent.tsx": 2,
-      "components/settings/sections/PaymentFeedsSettingsContent.tsx": 5,
+      "components/settings/sections/PaymentFeedsSettingsContent.tsx": 3,
       "components/settings/sections/PosSalesSettingsContent.tsx": 3,
-      "components/settings/sections/SpendSettingsContent.tsx": 6,
+      "components/settings/sections/SpendSettingsContent.tsx": 1,
       "components/settings/SecurityKeySettings.tsx": 3,
       "components/settings/SkatteverketConnectPanel.tsx": 4,
       "components/settings/StartPageRow.tsx": 2,

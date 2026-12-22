@@ -240,6 +240,8 @@ export function AttestSettingsContent() {
   const [loadFailed, setLoadFailed] = useState(false)
   const [draft, setDraft] = useState<Draft | null>(null)
   const [saving, setSaving] = useState(false)
+  // A failed save says so in the save bar, where Spara was pressed (never a toast).
+  const [saveFailure, setSaveFailure] = useState<string | null>(null)
   const [saved, setSaved] = useState(false)
   const [mailSaving, setMailSaving] = useState(false)
   const [substitute, setSubstitute] = useState<{ user_id: string; substitute_user_id: string; starts_on: string; ends_on: string }>({
@@ -307,6 +309,7 @@ export function AttestSettingsContent() {
 
   async function save() {
     if (!draft || thresholdInvalid || twoStepInvalid || limitsInvalid || projectsIncomplete) return
+    setSaveFailure(null)
     setSaving(true)
     setSaved(false)
     try {
@@ -329,7 +332,7 @@ export function AttestSettingsContent() {
       })
       const body = await res.json().catch(() => null)
       if (!res.ok || !body?.data) {
-        toast({ title: t('save_failed_title'), description: getErrorMessage(body, { statusCode: res.status, locale }), variant: 'destructive' })
+        setSaveFailure(`${t('save_failed_title')}: ${getErrorMessage(body, { statusCode: res.status, locale })}`)
         return
       }
       setData(body.data as AttestSettingsData)
@@ -337,7 +340,7 @@ export function AttestSettingsContent() {
       setSaved(true)
       setTimeout(() => setSaved(false), 2000)
     } catch (error) {
-      toast({ title: t('save_failed_title'), description: getErrorMessage(error, { locale }), variant: 'destructive' })
+      setSaveFailure(`${t('save_failed_title')}: ${getErrorMessage(error, { locale })}`)
     } finally {
       setSaving(false)
     }
@@ -797,6 +800,7 @@ export function AttestSettingsContent() {
         visible={barVisible}
         saving={saving}
         saved={saved}
+        failure={saveFailure}
         onSave={() => void save()}
         disabled={
           !editable ||
