@@ -111,12 +111,14 @@ export const OWNER_ONLY: readonly string[] = [
  * Managing one's own agent keys: requireWrite today and outside the invoicer
  * allowlist, though viewer and invoicer both connect agents on the consent
  * page (capScopesForRole caps the scopes). agents.connect lets them pause,
- * narrow or revoke what they connected; a colleague's key still needs an
+ * narrow, rotate or revoke what they connected; a colleague's key still needs an
  * owner or admin in the handler.
  */
 export const OWN_AGENT_KEYS: readonly string[] = [
   'DELETE /api/settings/api-keys/:id',
   'PATCH /api/settings/api-keys/:id',
+  // Rotating one's own key: the same gate as revoking it (findManageableKey).
+  'POST /api/settings/api-keys/:id/rotate',
 ]
 
 /**
