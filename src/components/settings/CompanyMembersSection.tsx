@@ -7,6 +7,7 @@ import { useLocale, useTranslations } from 'next-intl'
 import { AttnLine } from '@/components/ui/attn-line'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
+import { RowFailure, useRowFailure } from '@/components/ui/row-failure'
 import { SettingsListSkeleton } from '@/components/settings/SettingsLoadingSkeleton'
 import { useToast } from '@/components/ui/use-toast'
 import { useCompany } from '@/contexts/CompanyContext'
@@ -114,6 +115,8 @@ export function CompanyMembersSection() {
   const [removingId, setRemovingId] = useState<string | null>(null)
   const [revokingId, setRevokingId] = useState<string | null>(null)
   const [resendingId, setResendingId] = useState<string | null>(null)
+  // A row action that failed says so under its row (RowFailure), never in a toast.
+  const { failureFor, fail: failRow, clear: clearRowFailure } = useRowFailure()
   // The member or invitation whose role change is on its way.
   // Every row whose role change is in flight: one shared id would re-enable a
   // row's picker when another row's request ends first.
@@ -255,46 +258,42 @@ export function CompanyMembersSection() {
     }
   }
 
+  /** The failed action, with the server's reason after it when it gave one. */
+  const failureLine = (title: string, data: unknown, statusCode: number): string => {
+    const reason = getErrorMessage(data, { statusCode, locale: errorLocale, fallback: title })
+    return reason === title ? title : `${title}: ${reason}`
+  }
+
   const handleRemoveMember = async (memberId: string) => {
+    clearRowFailure()
     setRemovingId(memberId)
     try {
       const res = await fetch(`/api/company/members/${memberId}`, { method: 'DELETE' })
       const data = await res.json().catch(() => null)
 
       if (!res.ok) {
-        toast({
-          title: t('members_remove_failed'),
-          description: getErrorMessage(data, { statusCode: res.status, locale: errorLocale, fallback: t('members_remove_failed') }),
-          variant: 'destructive',
-        })
+        failRow(memberId, failureLine(t('members_remove_failed'), data, res.status))
         return
       }
 
       toast({ title: t('members_removed') })
       fetchMembers()
     } catch {
-      toast({ title: t('members_remove_failed'), variant: 'destructive' })
+      failRow(memberId, t('members_remove_failed'))
     } finally {
       setRemovingId(null)
     }
   }
 
   const handleRevokeInvite = async (invite: CompanyInvitation) => {
+    clearRowFailure()
     setRevokingId(invite.id)
     try {
       const res = await fetch(`/api/company/members/invite/${invite.id}`, { method: 'DELETE' })
       const data = await res.json().catch(() => null)
 
       if (!res.ok) {
-        toast({
-          title: t('members_invite_revoke_failed'),
-          description: getErrorMessage(data, {
-            statusCode: res.status,
-            locale: errorLocale,
-            fallback: t('members_invite_revoke_failed'),
-          }),
-          variant: 'destructive',
-        })
+        failRow(invite.id, failureLine(t('members_invite_revoke_failed'), data, res.status))
         return
       }
 
@@ -303,7 +302,7 @@ export function CompanyMembersSection() {
       toast({ title: t('members_invite_revoked') })
       fetchMembers()
     } catch {
-      toast({ title: t('members_invite_revoke_failed'), variant: 'destructive' })
+      failRow(invite.id, t('members_invite_revoke_failed'))
     } finally {
       setRevokingId(null)
     }
@@ -312,21 +311,14 @@ export function CompanyMembersSection() {
   // Re-send issues a fresh token and expiry (reviving an expired invitation)
   // and mails it again; the previous link stops working.
   const handleResendInvite = async (invite: CompanyInvitation) => {
+    clearRowFailure()
     setResendingId(invite.id)
     try {
       const res = await fetch(`/api/company/members/invite/${invite.id}`, { method: 'POST' })
       const data = await res.json().catch(() => null)
 
       if (!res.ok) {
-        toast({
-          title: t('members_invite_resend_failed'),
-          description: getErrorMessage(data, {
-            statusCode: res.status,
-            locale: errorLocale,
-            fallback: t('members_invite_resend_failed'),
-          }),
-          variant: 'destructive',
-        })
+        failRow(invite.id, failureLine(t('members_invite_resend_failed'), data, res.status))
         return
       }
 
@@ -346,7 +338,7 @@ export function CompanyMembersSection() {
       })
       fetchMembers()
     } catch {
-      toast({ title: t('members_invite_resend_failed'), variant: 'destructive' })
+      failRow(invite.id, t('members_invite_resend_failed'))
     } finally {
       setResendingId(null)
     }
@@ -355,6 +347,7 @@ export function CompanyMembersSection() {
   // A role change applies at once, like the team panel's: the row's select
   // shows the server's answer again after the refetch, also when refused.
   const handleRoleChange = async (target: { id: string; isInvite: boolean }, role: string) => {
+    clearRowFailure()
     setChangingRoleIds((ids) => new Set(ids).add(target.id))
     try {
       const path = target.isInvite ? `/api/company/members/invite/${target.id}` : `/api/company/members/${target.id}`
@@ -365,20 +358,12 @@ export function CompanyMembersSection() {
       })
       const data = await res.json().catch(() => null)
       if (!res.ok) {
-        toast({
-          title: t('members_role_change_failed'),
-          description: getErrorMessage(data, {
-            statusCode: res.status,
-            locale: errorLocale,
-            fallback: t('members_role_change_failed'),
-          }),
-          variant: 'destructive',
-        })
+        failRow(target.id, failureLine(t('members_role_change_failed'), data, res.status))
         return
       }
       toast({ title: t('members_role_changed') })
     } catch {
-      toast({ title: t('members_role_change_failed'), variant: 'destructive' })
+      failRow(target.id, t('members_role_change_failed'))
     } finally {
       setChangingRoleIds((ids) => {
         const next = new Set(ids)
@@ -392,26 +377,18 @@ export function CompanyMembersSection() {
   // The owner hands the company to an admin: the admin becomes the owner and
   // the caller an admin, in one step on the server. The layout's role is read
   // again so the rest of the app stops offering the owner's actions.
-  const handleMakeOwner = async (member: CompanyMemberItem) => {
+  const handleMakeOwner = async (member: CompanyMemberItem): Promise<string | null> => {
     try {
       const res = await fetch(`/api/company/members/${member.id}/owner`, { method: 'POST' })
       const data = await res.json().catch(() => null)
       if (!res.ok) {
-        toast({
-          title: t('members_owner_transfer_failed'),
-          description: getErrorMessage(data, {
-            statusCode: res.status,
-            locale: errorLocale,
-            fallback: t('members_owner_transfer_failed'),
-          }),
-          variant: 'destructive',
-        })
-        return
+        return failureLine(t('members_owner_transfer_failed'), data, res.status)
       }
       toast({ title: t('members_owner_transfer_done', { email: member.email }) })
       router.refresh()
+      return null
     } catch {
-      toast({ title: t('members_owner_transfer_failed'), variant: 'destructive' })
+      return t('members_owner_transfer_failed')
     } finally {
       void fetchMembers()
     }
@@ -524,7 +501,7 @@ export function CompanyMembersSection() {
       {members.map((member) => (
         <div
           key={member.id}
-          className="flex items-center gap-3 border-b-hairline px-1 py-3"
+          className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b-hairline px-1 py-3"
         >
           <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-muted/60">
             <span className="text-xs font-medium text-muted-foreground">
@@ -558,6 +535,7 @@ export function CompanyMembersSection() {
               {removingId !== member.id && <TrashIcon className="h-3.5 w-3.5" />}
             </Button>
           )}
+          <RowFailure className="basis-full pl-11">{failureFor(member.id)}</RowFailure>
         </div>
       ))}
 
@@ -568,7 +546,7 @@ export function CompanyMembersSection() {
       {invitations.map((inv) => (
         <div
           key={inv.id}
-          className="flex items-center gap-3 border-b-hairline px-1 py-3"
+          className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b-hairline px-1 py-3"
         >
           <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-dashed border-border">
             <EnvelopeIcon className="h-3.5 w-3.5 text-muted-foreground" />
@@ -614,6 +592,7 @@ export function CompanyMembersSection() {
               {revokingId !== inv.id && <TrashIcon className="h-3.5 w-3.5" />}
             </Button>
           )}
+          <RowFailure className="basis-full pl-11">{failureFor(inv.id)}</RowFailure>
         </div>
       ))}
 
@@ -804,9 +783,7 @@ export function CompanyMembersSection() {
           ) : undefined
         }
         confirmLabel={t('members_owner_transfer_confirm')}
-        onConfirm={async () => {
-          if (ownerTarget) await handleMakeOwner(ownerTarget)
-        }}
+        onConfirm={() => (ownerTarget ? handleMakeOwner(ownerTarget) : null)}
       />
     </SettingsGroup>
   )
