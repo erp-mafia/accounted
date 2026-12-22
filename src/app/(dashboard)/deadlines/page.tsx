@@ -6,6 +6,7 @@ import { useTranslations } from 'next-intl'
 import { createClient } from '@/lib/supabase/client'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { useToast } from '@/components/ui/use-toast'
+import { RowFailure } from '@/components/ui/row-failure'
 import { ToastAction } from '@/components/ui/toast'
 import { DeadlineList } from '@/components/deadlines/DeadlineList'
 import { DeadlineForm, type DeadlineFormValues } from '@/components/deadlines/DeadlineForm'
@@ -70,6 +71,7 @@ export default function DeadlinesPage() {
   // The last load failed: said in the page, never a toast (Stil v3 states).
   const [loadFailed, setLoadFailed] = useState(false)
   const [isGenerating, setIsGenerating] = useState(false)
+  const [generateFailure, setGenerateFailure] = useState<string | null>(null)
   // Generera nu created nothing: the tax settings are incomplete, and the
   // attn line says so with the way there instead of a toast that vanishes.
   const [generatedNone, setGeneratedNone] = useState(false)
@@ -177,6 +179,7 @@ export default function DeadlinesPage() {
   }, [fetchData])
 
   const handleGenerateSystemDeadlines = async () => {
+    setGenerateFailure(null)
     setIsGenerating(true)
     try {
       const response = await fetch('/api/tax-deadlines/generate', {
@@ -186,20 +189,12 @@ export default function DeadlinesPage() {
       // The request never reached the route (offline, connection reset), so
       // point at the connection rather than the data.
       if (!response) {
-        toast({
-          title: t('generate_failed_title'),
-          description: t('load_failed_description'),
-          variant: 'destructive',
-        })
+        setGenerateFailure(`${t('generate_failed_title')}: ${t('load_failed_description')}`)
         return
       }
 
       if (!response.ok) {
-        toast({
-          title: t('generate_failed_title'),
-          description: await describeFailure(response),
-          variant: 'destructive',
-        })
+        setGenerateFailure(`${t('generate_failed_title')}: ${await describeFailure(response)}`)
         return
       }
 
@@ -220,11 +215,7 @@ export default function DeadlinesPage() {
       })
       fetchData()
     } catch (error) {
-      toast({
-        title: t('generate_failed_title'),
-        description: error instanceof Error ? getUserErrorMessage(error) : t('retry'),
-        variant: 'destructive',
-      })
+      setGenerateFailure(`${t('generate_failed_title')}: ${error instanceof Error ? getUserErrorMessage(error) : t('retry')}`)
     } finally {
       setIsGenerating(false)
     }
@@ -495,16 +486,20 @@ export default function DeadlinesPage() {
           {t('generate_none_line')}
         </AttnLine>
       ) : !hasSystemDeadlines ? (
-        <AttnLine
-          action={canWrite ? {
-            label: isGenerating ? t('generating') : t('generate_action'),
-            onClick: () => {
-              if (!isGenerating) void handleGenerateSystemDeadlines()
-            },
-          } : undefined}
-        >
-          {t('no_system_deadlines')}
-        </AttnLine>
+        // A generate that failed says so under the line that offered it (RowFailure).
+        <div>
+          <AttnLine
+            action={canWrite ? {
+              label: isGenerating ? t('generating') : t('generate_action'),
+              onClick: () => {
+                if (!isGenerating) void handleGenerateSystemDeadlines()
+              },
+            } : undefined}
+          >
+            {t('no_system_deadlines')}
+          </AttnLine>
+          <RowFailure className="mt-1">{generateFailure}</RowFailure>
+        </div>
       ) : euTradeCheckApplies && euTradeOff ? (
         <AttnLine action={{ label: t('eu_trade_off_action'), href: '/settings/tax' }}>
           {t('eu_trade_off')}

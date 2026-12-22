@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
+import { RowFailure } from '@/components/ui/row-failure'
 import { LoadError } from '@/components/ui/empty-state'
 import { useToast } from '@/components/ui/use-toast'
 import { DestructiveConfirmDialog, useDestructiveConfirm } from '@/components/ui/destructive-confirm-dialog'
@@ -110,7 +111,8 @@ export function PaymentFeedsSettingsContent() {
   const offered = providers ?? []
 
   /** Ends the connection; says so where it fails, and throws so the confirm dialog stays open. */
-  async function requestDisconnect(connection: PaymentFeedConnectionJson): Promise<void> {
+  /** Ends the connection; answers why it failed (the confirm says it in its footer), null when it went through. */
+  async function requestDisconnect(connection: PaymentFeedConnectionJson): Promise<string | null> {
     let description: string | undefined
     try {
       const res = await fetch(`${API}/connections/${connection.id}/disconnect`, { method: 'POST' })
@@ -121,14 +123,14 @@ export function PaymentFeedsSettingsContent() {
           const message = errorLocale === 'en' ? warning.message_en : warning.message_sv
           if (message) toast({ title: message })
         }
-        return void load()
+        void load()
+        return null
       }
       description = getErrorMessage(json, { statusCode: res.status, locale: errorLocale })
     } catch {
       // A request that never answers, or answers unreadably: reported below like a refusal, without a reason.
     }
-    toast({ title: t('disconnect_failed'), ...(description ? { description } : {}), variant: 'destructive' })
-    throw new Error('disconnect failed')
+    return description ? `${t('disconnect_failed')}: ${description}` : t('disconnect_failed')
   }
 
   const disconnect = (connection: PaymentFeedConnectionJson) =>
@@ -315,6 +317,8 @@ function ConnectionSettings({
   // A failed save says so in the save bar, where Spara was pressed (never a toast).
   const [saveFailure, setSaveFailure] = useState<string | null>(null)
   const [fetching, setFetching] = useState(false)
+  // A fetch that failed says so under the connection's row (RowFailure), never in a toast.
+  const [fetchFailure, setFetchFailure] = useState<string | null>(null)
   const today = todayIsoStockholm()
 
   // The saved settings the form started from. A refresh (Hämta nu, another
@@ -343,6 +347,7 @@ function ConnectionSettings({
     setDraft((current) => ({ ...current, accounts: current.accounts.map((entry) => (entry.ref === ref ? { ...entry, ...change } : entry)) }))
 
   async function fetchNow() {
+    setFetchFailure(null)
     setFetching(true)
     try {
       const res = await fetch(`${API}/fetch`, {
@@ -352,13 +357,13 @@ function ConnectionSettings({
       })
       const json = await res.json()
       if (!res.ok || json.error) {
-        toast({ title: t('fetch_failed'), description: getErrorMessage(json, { statusCode: res.status, locale: errorLocale }), variant: 'destructive' })
+        setFetchFailure(`${t('fetch_failed')}: ${getErrorMessage(json, { statusCode: res.status, locale: errorLocale })}`)
         return
       }
       fetchToast((json.data?.results ?? []) as PaymentFeedFetchResultJson[])
       onChanged()
     } catch {
-      toast({ title: t('fetch_failed'), variant: 'destructive' })
+      setFetchFailure(t('fetch_failed'))
     } finally {
       setFetching(false)
     }
@@ -423,6 +428,7 @@ function ConnectionSettings({
               {t('disconnect_button')}
             </Button>
           </SettingsRowEnd>
+          <RowFailure className="basis-full">{fetchFailure}</RowFailure>
         </SettingsRow>
       </SettingsGroup>
 
