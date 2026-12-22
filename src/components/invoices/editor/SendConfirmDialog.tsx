@@ -11,6 +11,7 @@ import {
   DialogConsequence,
   DialogContent,
   DialogDescription,
+  DialogFailure,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -46,6 +47,12 @@ interface SendConfirmDialogProps {
   confirmDisabled: boolean
   busy: boolean
   onConfirm: () => void
+  /**
+   * Why the create or send failed while the document stays unsaved: said in
+   * the footer in the consequence's place (DialogFailure), so the person can
+   * try again or cancel.
+   */
+  failure?: string | null
 }
 
 /**
@@ -71,6 +78,7 @@ export function SendConfirmDialog({
   confirmDisabled,
   busy,
   onConfirm,
+  failure = null,
 }: SendConfirmDialogProps) {
   const t = useTranslations('invoice_editor_shell')
   const tCommon = useTranslations('common')
@@ -146,7 +154,11 @@ export function SendConfirmDialog({
         {extra}
 
         <DialogFooter>
-          {voucher?.kind === 'note' && <DialogConsequence>{voucher.text}</DialogConsequence>}
+          {failure ? (
+            <DialogFailure>{failure}</DialogFailure>
+          ) : (
+            voucher?.kind === 'note' && <DialogConsequence>{voucher.text}</DialogConsequence>
+          )}
           <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={busy}>
             {tCommon('cancel')}
           </Button>

@@ -71,7 +71,7 @@ import { articleLinePrice } from '@/lib/articles/line-price'
 import ArticleCombobox from '@/components/invoices/ArticleCombobox'
 import { getAmountToPay } from '@/lib/bookkeeping/invoice-rounding'
 import { computeLineNet, computeLineVat, hasLineDiscount } from '@/lib/bookkeeping/invoice-line-amounts'
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogHeader, DialogTitle, useDialogFailure } from '@/components/ui/dialog'
 import {
   BuildingLibraryIcon,
   CalendarDaysIcon,
@@ -852,6 +852,8 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
   // The confirm dialog's intent (a send on a channel, or create without
   // sending), opened from the top bar, its caret menu or Cmd/Ctrl+Enter.
   const [confirmIntent, setConfirmIntent] = useState<ConfirmIntent | null>(null)
+  // A create or send that failed with nothing saved says so in the confirm's footer (DialogFailure).
+  const [confirmFailure, setConfirmFailure] = useDialogFailure(confirmIntent !== null)
   // An intent waiting behind the bank-details setup or the first-invoice logo
   // prompt; it resumes into the confirm once they close.
   const [queuedIntent, setQueuedIntent] = useState<ConfirmIntent | null>(null)
@@ -3243,6 +3245,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
   // "Granska & skapa" did). The detail page sends it later.
   async function createWithoutSending() {
     if (!pendingData) return
+    setConfirmFailure(null)
     setIsSubmitting(true)
 
     // Shared body builder (lib/invoices/editor-payload.ts): dimension pruning,
@@ -3276,11 +3279,8 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
       setConfirmIntent(null)
       router.replace(`/invoices/${result.data.id}`)
     } catch (error) {
-      toast({
-        title: t('create_invoice_failed_title'),
-        description: getErrorMessage(error, { context: 'invoice' }),
-        variant: 'destructive',
-      })
+      // Nothing was saved: the confirm stays open and says why.
+      setConfirmFailure(`${t('create_invoice_failed_title')}: ${getErrorMessage(error, { context: 'invoice' })}`)
     } finally {
       setIsSubmitting(false)
     }
@@ -3293,6 +3293,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
   // the customer is to get.
   async function sendFromEditor(channel: EditorChannel, paidAtIssue: { account_number: string } | null = null) {
     if (!pendingData) return
+    setConfirmFailure(null)
     setIsSubmitting(true)
     try {
       const result = await persistAndSend({
@@ -3344,11 +3345,8 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
           router.replace(`/invoices/${result.invoiceId}`)
           return
         }
-        toast({
-          title: isEditMode ? t('update_failed_title') : t('create_invoice_failed_title'),
-          description,
-          variant: 'destructive',
-        })
+        // Nothing was saved: the confirm stays open and says why.
+        setConfirmFailure(`${isEditMode ? t('update_failed_title') : t('create_invoice_failed_title')}: ${description}`)
         setIsSubmitting(false)
         return
       }
@@ -3409,11 +3407,9 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
       // persistAndSend reports every failed request in its result; this is
       // for anything else (building the body), so the confirm never stays
       // busy with Avbryt disabled.
-      toast({
-        title: isEditMode ? t('update_failed_title') : t('create_invoice_failed_title'),
-        description: getErrorMessage(error, { locale, context: 'invoice' }),
-        variant: 'destructive',
-      })
+      setConfirmFailure(
+        `${isEditMode ? t('update_failed_title') : t('create_invoice_failed_title')}: ${getErrorMessage(error, { locale, context: 'invoice' })}`,
+      )
       setIsSubmitting(false)
     }
   }
@@ -6521,20 +6517,18 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
         confirmLabel={confirmLabel}
         confirmDisabled={confirmDisabled}
         busy={isSubmitting || isContinuingSeries}
+        failure={confirmFailure}
         onConfirm={() => {
           void (async () => {
             // The confirm said where the series continues: save it first, so
             // the document gets the number the dialog showed.
+            setConfirmFailure(null)
             if (confirmContinuation) {
               setIsContinuingSeries(true)
               const continued = await continueInvoiceSeries(confirmContinuation)
               setIsContinuingSeries(false)
               if (!continued.ok) {
-                toast({
-                  title: tShell('series_continue_failed_title'),
-                  description: getErrorMessage(continued.error, { locale }),
-                  variant: 'destructive',
-                })
+                setConfirmFailure(`${tShell('series_continue_failed_title')}: ${getErrorMessage(continued.error, { locale })}`)
                 return
               }
             }
