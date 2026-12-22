@@ -77,6 +77,9 @@ vi.mock('@/lib/invoices/issue-and-book-invoice', () => ({
   markInvoiceSentAndBook: (...args: unknown[]) => markSentMock(...args),
   restoreUnbookedDraft: (...args: unknown[]) => restoreDraftMock(...args),
   finishIssuedInvoice: (...args: unknown[]) => finishIssuedMock(...args),
+  // The dry run asks whether issuing would be refused (a verifikat already
+  // posted for the draft); none here.
+  issueStandingRefusal: async () => null,
 }))
 
 import { POST } from '../route'
