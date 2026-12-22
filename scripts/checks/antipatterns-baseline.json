@@ -1023,7 +1023,7 @@
     "files": {}
   },
   "failureToast": {
-    "count": 651,
+    "count": 642,
     "files": {
       "app/(auth)/login/login-client.tsx": 1,
       "app/(auth)/mfa/verify/page.tsx": 1,
@@ -1205,13 +1205,11 @@
       "components/settings/FabVisibilityRow.tsx": 2,
       "components/settings/InvoicePaymentAccountsSettings.tsx": 2,
       "components/settings/InvoiceSenderDomainSettings.tsx": 2,
-      "components/settings/LogoUpload.tsx": 4,
       "components/settings/PeppolReceiveSettings.tsx": 2,
       "components/settings/sections/AnpassaSettingsContent.tsx": 1,
       "components/settings/sections/AttestSettingsContent.tsx": 4,
       "components/settings/sections/BankingSettingsContent.tsx": 1,
       "components/settings/sections/BankPaymentsSettingsContent.tsx": 1,
-      "components/settings/sections/BrandSettingsContent.tsx": 5,
       "components/settings/sections/DataSharingSettingsContent.tsx": 2,
       "components/settings/sections/PaymentFeedsSettingsContent.tsx": 3,
       "components/settings/sections/SpendSettingsContent.tsx": 1,
