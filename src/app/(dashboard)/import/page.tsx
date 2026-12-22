@@ -1803,7 +1803,7 @@ function OpeningBalanceFlow({ onBack, entityPicker, onResumeSieImport, initialFi
       const ok = await confirm({
         title: 'Ersätt ingående balanser?',
         description:
-          'Den befintliga IB-verifikationen makuleras (stornas) och en ny bokförs med beloppen du angett. Detta går inte att ångra automatiskt.',
+          'Det befintliga IB-verifikatet makuleras (stornas) och ett nytt bokförs med beloppen du angett. Detta går inte att ångra automatiskt.',
         confirmLabel: 'Ersätt',
         variant: 'warning',
       })

@@ -136,7 +136,7 @@ describe('gnubok_bulk_book_transactions: staged from the operation', () => {
     )
     const inserted = findCall('pending_operations', 'insert')?.[0] as Record<string, unknown>
     expect(inserted.operation_type).toBe('bulk_book_transactions')
-    expect(inserted.title).toMatch(/^Samlingsverifikation \+250,00 SEK 2026-05-12: Swish 0701 \(\+1 till\)$/)
+    expect(inserted.title).toMatch(/^Samlingsverifikat \+250,00 SEK 2026-05-12: Swish 0701 \(\+1 till\)$/)
     expect(inserted.params).toEqual({
       tx_ids: [TX_1, TX_2],
       template_id: TEMPLATE,

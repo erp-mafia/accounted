@@ -109,7 +109,7 @@ export default function CorrectMetadataDialog({ entry, open, onOpenChange, onCor
         throw error
       }
       toast({
-        title: 'Verifikationen rättad',
+        title: 'Verifikatet rättat',
         description: 'Ändringen har loggats i verifikatets rättelsehistorik.',
       })
       onOpenChange(false)
@@ -117,7 +117,7 @@ export default function CorrectMetadataDialog({ entry, open, onOpenChange, onCor
     } catch (err) {
       const anyErr = err as { body?: unknown; status?: number }
       toast({
-        title: 'Kunde inte rätta verifikationen',
+        title: 'Kunde inte rätta verifikatet',
         description: getErrorMessage(anyErr.body ?? err, { context: 'journal_entry', statusCode: anyErr.status }),
         variant: 'destructive',
       })
@@ -136,8 +136,8 @@ export default function CorrectMetadataDialog({ entry, open, onOpenChange, onCor
             <DialogTitle>Ändra text eller datum</DialogTitle>
             <RattelseExplainer>
               <p>
-                Verifikationstexten och datumet kan rättas här utan
-                ändringsverifikation.
+                Verifikattexten och datumet kan rättas här utan
+                ändringsverifikat.
               </p>
               <p>
                 Varje rättelse loggas med vem och när, och det ursprungliga
@@ -157,7 +157,7 @@ export default function CorrectMetadataDialog({ entry, open, onOpenChange, onCor
 
         <div className="space-y-4">
           <div className="space-y-1">
-            <Label htmlFor="rattelse-description">Verifikationstext</Label>
+            <Label htmlFor="rattelse-description">Verifikattext</Label>
             <Input
               id="rattelse-description"
               value={description}
@@ -176,7 +176,7 @@ export default function CorrectMetadataDialog({ entry, open, onOpenChange, onCor
             />
             {['storno', 'opening_balance', 'year_end'].includes(entry.source_type) && (
               <p className="text-xs text-muted-foreground">
-                Datumet på den här verifikationstypen kan inte ändras.
+                Datumet på den här verifikattypen kan inte ändras.
               </p>
             )}
             {k3TransitionVoucher && (

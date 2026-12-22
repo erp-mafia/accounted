@@ -86,7 +86,7 @@ describe('a finished import whose noted records all came in', () => {
   it('still names a verifikat with another amount as that, with both amounts', () => {
     const text = words(result(noted, everyRecordIn))
     expect(text).toContain('Verifikatet från Fortnox har ett annat belopp än fakturan')
-    expect(text).toContain('Verifikation K 5: 11 240 kr på kundfordringar, fakturan 11 200 kr')
+    expect(text).toContain('Verifikat K 5: 11 240 kr på kundfordringar, fakturan 11 200 kr')
   })
 
   it('says when a verifikat may belong to another invoice too, instead of that none was found', () => {

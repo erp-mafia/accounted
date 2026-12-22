@@ -147,7 +147,7 @@ export const journalEntriesCorrectMetadata = defineOperation({
     keywords: ['rättelse', 'rätta verifikationstext', 'ändra datum verifikat', 'ändra beskrivning', 'verifikationstext'],
     stage: {
       pendingType: 'correct_entry_metadata',
-      title: () => stagedTitle('correct_entry_metadata')`Rättelse av verifikationstext/datum`,
+      title: () => stagedTitle('correct_entry_metadata')`Rättelse av verifikattext/datum`,
       // A date moved after today: the approver reads the warning the dashboard asks.
       extras: (_input, p) => datedAheadNote(p.new_entry_date, p.old_entry_date),
     },

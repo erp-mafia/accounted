@@ -314,7 +314,7 @@ export default function CorrectionEntryDialog({ entry, open, onOpenChange, onCor
       const correctedId = result.data?.corrected?.id
 
       toast({
-        title: 'Ändringsverifikation skapad',
+        title: 'Ändringsverifikat skapat',
         description: 'Storno och rättelse har bokförts.',
         action: correctedId ? (
           <Button variant="outline" asChild>
@@ -327,7 +327,7 @@ export default function CorrectionEntryDialog({ entry, open, onOpenChange, onCor
     } catch (err) {
       const anyErr = err as { body?: unknown; status?: number }
       toast({
-        title: 'Kunde inte spara ändringsverifikation',
+        title: 'Kunde inte spara ändringsverifikat',
         description: getErrorMessage(anyErr.body ?? err, { context: 'journal_entry', statusCode: anyErr.status }),
         variant: 'destructive',
       })
@@ -343,17 +343,17 @@ export default function CorrectionEntryDialog({ entry, open, onOpenChange, onCor
           {/* Convention 7: the how-it-works copy lives behind the "?", not in
               the dialog flow. */}
           <div className="flex items-center gap-2">
-            <DialogTitle>Skapa ändringsverifikation</DialogTitle>
+            <DialogTitle>Skapa ändringsverifikat</DialogTitle>
             <RattelseExplainer>
               <p>
-                Här skapas automatiskt en stornoverifikation som nollställer
-                originalet och en ny verifikation med dina rättade uppgifter.
+                Här skapas automatiskt ett stornoverifikat som nollställer
+                originalet och ett nytt verifikat med dina rättade uppgifter.
                 Stornon bokförs på originalets datum, rättelsen på det datum du
                 anger: samma som originalets om du inte ändrar det.
               </p>
               <p>
                 Spårbarheten ligger i stornokedjan: originalet,
-                stornoverifikationen och ändringsverifikationen förblir synliga
+                stornoverifikatet och ändringsverifikatet förblir synliga
                 i bokföringen och länkade till varandra.
               </p>
               <p>
@@ -382,7 +382,7 @@ export default function CorrectionEntryDialog({ entry, open, onOpenChange, onCor
             the auto text; editable so a header named after the wrong account
             is not echoed on the correction (issue #1031). */}
         <div className="space-y-1">
-          <Label htmlFor="correction-description">Verifikationstext</Label>
+          <Label htmlFor="correction-description">Verifikattext</Label>
           <Input
             id="correction-description"
             value={description}
@@ -393,7 +393,7 @@ export default function CorrectionEntryDialog({ entry, open, onOpenChange, onCor
             className="ph-no-capture"
           />
           <p className="text-xs text-muted-foreground">
-            Texten på den nya verifikationen. Ändra den om originalets beskrivning inte längre
+            Texten på det nya verifikatet. Ändra den om originalets beskrivning inte längre
             stämmer, till exempel när rättelsen byter konto.
           </p>
         </div>
@@ -513,7 +513,7 @@ export default function CorrectionEntryDialog({ entry, open, onOpenChange, onCor
             onClick={() => handleSubmit()}
             disabled={!isBalanced || !hasValidLines || (entryDate.length === 0 && !originalLocked) || isSubmitting}
           >
-            {isSubmitting ? 'Skapar…' : 'Skapa ändringsverifikation'}
+            {isSubmitting ? 'Skapar…' : 'Skapa ändringsverifikat'}
           </Button>
         </DialogFooter>
 

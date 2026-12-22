@@ -249,7 +249,7 @@ describe('the tree', () => {
   it('gives Bokföring a create button that opens the new-voucher dialog on the list', () => {
     const ledger = NAV_V3_AREAS.find((a) => a.id === 'ledger')!
     expect(ledger.create).toMatchObject([{ href: '/bookkeeping?new', module: 'ledger' }])
-    expect((sv.nav as Record<string, string>)[ledger.create![0].labelKey]).toBe('Ny verifikation')
+    expect((sv.nav as Record<string, string>)[ledger.create![0].labelKey]).toBe('Nytt verifikat')
     const gated = gateAreas(NAV_V3_AREAS, (item) => item.module !== 'ledger')
     expect(areaCreate(gated.find((a) => a.id === 'ledger')!)).toBeUndefined()
   })
@@ -273,7 +273,7 @@ describe('the tree', () => {
     expect(label('sales')).toBe('Ny faktura /invoices/new')
     expect(label('purchases')).toBe('Registrera faktura /supplier-invoices?new=1')
     expect(label('documents')).toBe('Ladda upp upload-inbox')
-    expect(label('ledger')).toBe('Ny verifikation /bookkeeping?new')
+    expect(label('ledger')).toBe('Nytt verifikat /bookkeeping?new')
     expect(label('payroll')).toBe('Ny anställd /salary/employees?new')
     expect(label('company')).toBe('Nytt avtal /bolaget/avtal?new')
     expect(label('agents')).toBe('Koppla en agent /settings/api')

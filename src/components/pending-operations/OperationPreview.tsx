@@ -840,14 +840,14 @@ function CorrectEntryPreview({ data }: { data: Record<string, unknown> }) {
     <div className="space-y-4 text-sm">
       <div>
         <p className="text-xs text-muted-foreground mb-1">
-          Originalverifikation V{original.voucher ?? ''}, {original.entry_date ?? ''}
+          Originalverifikat V{original.voucher ?? ''}, {original.entry_date ?? ''}
         </p>
         <p className="text-xs text-muted-foreground mb-2">{original.description ?? ''}</p>
         {original.lines && original.lines.length > 0 && <StagedLinesTable lines={original.lines} />}
       </div>
       <div>
         <p className="text-xs text-muted-foreground mb-1">
-          Korrigerad verifikation ({correction.line_count ?? correction.lines?.length ?? 0} rader)
+          Korrigerat verifikat ({correction.line_count ?? correction.lines?.length ?? 0} rader)
         </p>
         {correction.lines && correction.lines.length > 0 && (
           <StagedLinesTable lines={correction.lines} showTotals={correction.total_debit != null} />

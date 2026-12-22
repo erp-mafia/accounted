@@ -104,7 +104,7 @@ export function AttachDocumentPreview({ data, params, detail = false }: AttachDo
             <p className="mt-1 text-xs">
               Befintligt dokument{existingDocName ? ` (${existingDocName})` : ''} är markerat som
               räkenskapsinformation enligt BFL 7 kap. Att ersätta det här gör det tidigare
-              verifikationsunderlaget otillgängligt: bekräfta att du har originalet sparat innan
+              verifikatunderlaget otillgängligt: bekräfta att du har originalet sparat innan
               du godkänner.
             </p>
           </div>

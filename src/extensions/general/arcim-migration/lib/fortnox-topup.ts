@@ -166,7 +166,7 @@ const OWN_REASONS = {
   },
   importFailed: {
     code: 'FORTNOX_TOPUP_IMPORT_FAILED',
-    message: 'Importen av de nya verifikationerna misslyckades. Den finns i importhistoriken.',
+    message: 'Importen av de nya verifikaten misslyckades. Den finns i importhistoriken.',
     message_en: 'The import of the new vouchers failed. It is in the import history.',
   },
   unexpected: {
@@ -447,7 +447,7 @@ function fileForYear(year: SIEAppendYear, files: { parsed: ReturnType<typeof par
     // name every voucher of the year would read as new.
     throw new TopupStop({
       code: 'FORTNOX_TOPUP_PROGRAM_CHANGED',
-      message: `SIE-filen för ${year.name} anger programmet ${file.parsed.header.program ?? 'inget'}, inte Fortnox som importen av året. Verifikationerna kan inte jämföras säkert.`,
+      message: `SIE-filen för ${year.name} anger programmet ${file.parsed.header.program ?? 'inget'}, inte Fortnox som importen av året. Verifikaten kan inte jämföras säkert.`,
       message_en: `The SIE file for ${year.name} names the program ${file.parsed.header.program ?? 'none'}, not Fortnox as the import of the year did. Its vouchers cannot be compared safely.`,
     })
   }
@@ -561,7 +561,7 @@ export function withoutSourceVouchers(raw: string, parsed: ParsedSIEFile, drop: 
     const refs = dropped.map((v) => `${v.series}${v.number}`).join(', ')
     throw new TopupStop({
       code: 'FORTNOX_TOPUP_REVERSED_NOT_SKIPPED',
-      message: `Verifikationerna ${refs} i ${yearName} hämtades från Fortnox förut och är makulerade här, men kunde inte lämnas utanför Fortnox fil. Hämtningen stoppades så att de inte bokförs igen.`,
+      message: `Verifikaten ${refs} i ${yearName} hämtades från Fortnox förut och är makulerade här, men kunde inte lämnas utanför Fortnox fil. Hämtningen stoppades så att de inte bokförs igen.`,
       message_en: `Vouchers ${refs} in ${yearName} were fetched from Fortnox before and are reversed here, but could not be left out of the Fortnox file. The fetch was stopped so that they are not booked again.`,
     })
   }

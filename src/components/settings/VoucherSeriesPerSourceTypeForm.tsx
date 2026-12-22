@@ -238,7 +238,7 @@ export function VoucherSeriesPerSourceTypeForm({ settings, onSettingsUpdated }: 
 
   return (
     <SettingsGroup
-      label="Verifikationsserier per typ"
+      label="Verifikatserier per typ"
       help="Tilldela en standardserie per typ av verifikat. Namnen i listan följer Fortnox-konventionen: kundfakturor på serie B, leverantörsfakturor på serie D, löner på serie K, övrigt på serie A. Andra program använder andra bokstäver; bokstaven är ett fritt val. Kan alltid ändras per verifikat när du bokför."
     >
       {alwaysVisible.flatMap((entry, i) => {

@@ -203,7 +203,7 @@ const SV = {
   m6BytPin: () => 'Okej, jag frågar vilket företag nästa gång du skickar ett kvitto.',
 
   m7Representation: ({ ref }: { ref?: string | null } = {}) =>
-    `${ref ?? 'Det ser ut som representation.'} För att avdraget ska hålla behöver verifikationen *vilka som deltog* (namn + företag) och *syftet*.\n\n` +
+    `${ref ?? 'Det ser ut som representation.'} För att avdraget ska hålla behöver verifikatet *vilka som deltog* (namn + företag) och *syftet*.\n\n` +
     'Svara i ett meddelande, t.ex: _Lunch med Anna Berg (Volvo) och mig, uppföljning av avtal_. Svara *nej* om det inte är representation.',
 
   m8RepConfirmed: ({ participants, purpose }: { participants: string; purpose?: string | null }) =>
@@ -455,7 +455,7 @@ const EN: typeof SV = {
   m6BytPin: () => 'Okay, I will ask which company the next time you send a receipt.',
 
   m7Representation: ({ ref }: { ref?: string | null } = {}) =>
-    `${ref ?? 'This looks like representation.'} For the deduction to hold, the verifikation needs *who attended* (name + company) and *the purpose*.\n\n` +
+    `${ref ?? 'This looks like representation.'} For the deduction to hold, the verifikat needs *who attended* (name + company) and *the purpose*.\n\n` +
     'Reply in one message, e.g: _Lunch with Anna Berg (Volvo) and me, contract follow-up_. Reply *nej* if it is not representation.',
 
   m8RepConfirmed: ({ participants, purpose }: { participants: string; purpose?: string | null }) =>

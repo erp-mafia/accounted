@@ -376,6 +376,12 @@ describe('findInMessages', () => {
     ).toEqual(['messages/sv.json:2 sv-straight-quote'])
   })
 
+  it('flags verifikation in Swedish UI text, the app\'s word is verifikat', () => {
+    expect(found('{\n  "a": "Ny verifikation",\n  "b": "Nytt verifikat"\n}')).toEqual(['messages/sv.json:2 term-verifikat'])
+    expect(rules(`const p = <p>{n} verifikationer</p>`)).toEqual(['term-verifikat'])
+    expect(rules(`const k = { keywords: 'verifikat verifikation' }`)).toEqual([])
+  })
+
   it('leaves an API key placeholder alone', () => {
     expect(found('{\n  "a": "byt gnubok_sk_... mot din nyckel"\n}')).toEqual([])
   })

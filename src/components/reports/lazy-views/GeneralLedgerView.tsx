@@ -175,8 +175,8 @@ export default function GeneralLedgerView({ periodId, initialAccountFilter, dime
   if (!data || (data.accounts.length === 0 && !rangeApplied)) {
     return (
       <ReportEmptyState
-        title="Inga verifikationer i perioden"
-        description="Det finns inga bokförda verifikationer i den valda perioden."
+        title="Inga verifikat i perioden"
+        description="Det finns inga bokförda verifikat i den valda perioden."
       />
     )
   }
