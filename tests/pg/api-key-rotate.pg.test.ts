@@ -89,6 +89,34 @@ describe('rotate_api_key', () => {
     expect(audit).toEqual([{ actor_id: userId, old_state: { id: keyId }, new_state: { id: result.id } }])
   })
 
+  it('hands the old key\'s unexpired MCP tasks to the replacement, and leaves expired ones and other keys\' as they are', async () => {
+    const { userId, companyId, keyId } = await seedKey()
+    const pool = getPool()
+    const other = await seedKey()
+    const { rows: tasks } = await pool.query<{ id: string }>(
+      `INSERT INTO public.mcp_tasks (company_id, user_id, api_key_id, tool_name, status, expires_at)
+       VALUES ($1, $2, $3, 'gnubok_report', 'working', now() + interval '1 hour'),
+              ($1, $2, $3, 'gnubok_report', 'completed', now() + interval '1 hour'),
+              ($1, $2, $3, 'gnubok_report', 'completed', now() - interval '1 minute'),
+              ($4, $5, $6, 'gnubok_report', 'working', now() + interval '1 hour')
+       RETURNING id`,
+      [companyId, userId, keyId, other.companyId, other.userId, other.keyId],
+    )
+    const result = await rotate(keyId, userId, generateApiKey('test'))
+    const { rows } = await pool.query<{ id: string; api_key_id: string }>(
+      'SELECT id, api_key_id FROM public.mcp_tasks WHERE id = ANY($1::uuid[])',
+      [tasks.map((t) => t.id)],
+    )
+    const owner = new Map(rows.map((r) => [r.id, r.api_key_id]))
+    // A running task and a completed one still to collect move to the replacement.
+    expect(owner.get(tasks[0].id)).toBe(result.id)
+    expect(owner.get(tasks[1].id)).toBe(result.id)
+    // An expired task stays as history under the key that started it.
+    expect(owner.get(tasks[2].id)).toBe(keyId)
+    // Another key's task is untouched.
+    expect(owner.get(tasks[3].id)).toBe(other.keyId)
+  })
+
   it('preserves service-account identity when another home-company admin rotates', async () => {
     const { userId, companyId } = await seedCompany()
     const pool = getPool()
