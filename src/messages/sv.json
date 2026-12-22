@@ -17821,7 +17821,7 @@
     "bank_export_skandia": "Logga in → Konton → Transaktioner → Exportera (CSV)",
     "bank_export_lunar": "Logga in → Konto → Transaktioner → Exportera (CSV)",
     "avanza_description": "Logga in med BankID och hämta transaktionerna för företagets depå. Bara depåns rader följer med, andra konton i inloggningen lämnas kvar hos Avanza. Banksessionen stängs efter tio minuter.",
-    "avanza_account_required": "Lägg först till depån som bankkonto: bank Avanza Bank och depåns kontonummer, under Inställningar → Bokföring → Verifikationsserier per bankkonto.",
+    "avanza_account_required": "Lägg först till depån som bankkonto: bank Avanza Bank och depåns kontonummer, under Inställningar → Bokföring → Verifikatserier per bankkonto.",
     "avanza_state_starting": "Öppnar Avanza…",
     "avanza_state_login": "Skanna QR-koden med BankID. Gå sedan till depåns transaktioner.",
     "avanza_state_accounts": "Inloggad. Hämtar depåns transaktioner automatiskt… Om det stannar kan du öppna Transaktioner och trycka på Hämta transaktioner (CSV).",
