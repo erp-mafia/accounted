@@ -89,7 +89,8 @@ export function DocumentDecision({
   doc: DecisionDocument | null
   onClose: () => void
   onSaved: (message: string) => void
-  onFailed: () => void
+  /** Optional: the footer already says why (failure), so a caller adds nothing by default. */
+  onFailed?: () => void
 }) {
   const t = useTranslations('arkiv')
   // useCanWrite's rule; outside a provider (the sandbox) the server decides.
@@ -182,7 +183,7 @@ export function DocumentDecision({
       onSaved(doc.question === 'held' ? t('admitted') : doc.question === 'type' ? t('type_saved') : t('fields_saved'))
     } catch (err) {
       setFailure(failureOf(err))
-      onFailed()
+      onFailed?.()
     } finally {
       setBusy(false)
     }
@@ -195,7 +196,7 @@ export function DocumentDecision({
       onSaved(t('discarded'))
     } catch (err) {
       setFailure(failureOf(err))
-      onFailed()
+      onFailed?.()
     } finally {
       setBusy(false)
     }

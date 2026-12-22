@@ -1020,7 +1020,7 @@
     "files": {}
   },
   "failureToast": {
-    "count": 474,
+    "count": 472,
     "files": {
       "app/(auth)/login/login-client.tsx": 1,
       "app/(auth)/mfa/verify/page.tsx": 1,
@@ -1066,8 +1066,7 @@
       "components/accounts/use-bank-account-actions.ts": 1,
       "components/agent/use-conversation-list.ts": 3,
       "components/agent/use-fab-hidden.tsx": 2,
-      "components/arkiv/ArkivReview.tsx": 1,
-      "components/arkiv/DocumentRecord.tsx": 3,
+      "components/arkiv/DocumentRecord.tsx": 2,
       "components/bank-feed/BankConnectDialog.tsx": 2,
       "components/bank-feed/use-bank-connect-controller.ts": 2,
       "components/bokslut/ContractRevenueRegister.tsx": 1,

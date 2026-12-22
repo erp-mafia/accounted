@@ -274,7 +274,6 @@ export function DocumentRecord({ documentId, initialPage = null }: { documentId:
             .then(setView)
             .catch((error: unknown) => setFailure(failureOf(error)))
         }}
-        onFailed={() => toast({ title: t('action_failed'), variant: 'destructive' })}
       />
       {view.classification?.summary && (
         // Written by a model, so it says so behind the "?": the document itself, beside it, is the source (raw first).
