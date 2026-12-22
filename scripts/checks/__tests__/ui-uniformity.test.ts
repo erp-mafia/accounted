@@ -38,6 +38,7 @@ describe('failure-above-footer', () => {
     // The last thing in the block right before the footer.
     '<div><div className="space-y-4"><Input />{submitError && <p className="text-[13px] text-destructive">{submitError}</p>}</div><DialogFooter /></div>',
     '<div><div>{(error ?? blocked) && <p className="text-sm text-destructive">{error ?? blocked}</p>}</div><DialogFooter /></div>',
+    '<div><div>{error && <div className="rounded-lg bg-destructive/10 p-2 text-xs text-destructive">{error}</div>}</div><DialogFooter /></div>',
   ])('flags %s', (src) => {
     expect(rules(`const x = ${src}`)).toContain('failure-above-footer')
   })

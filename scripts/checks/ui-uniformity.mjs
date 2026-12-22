@@ -153,7 +153,7 @@
  *                           ({t('cancel')}, {tCommon('cancel')}, "Avbryt"): the
  *                           dismiss is the quiet ghost button, the primary is
  *                           the one raised choice (convention 13).
- *   failure-above-footer    a red <p className="... text-destructive">{error}</p>
+ *   failure-above-footer    a red <p> or <div className="... text-destructive">{error}
  *                           drawn right before a <DialogFooter> (or as the
  *                           last thing in the block before it): a dialog says why
  *                           its action failed with DialogFailure inside the
@@ -520,7 +520,7 @@ export function findInSource(file, text) {
         if (c.expression.operatorToken.kind !== ts.SyntaxKind.AmpersandAmpersandToken) return
         let right = c.expression.right
         while (ts.isParenthesizedExpression(right)) right = right.expression
-        if (!ts.isJsxElement(right) || jsxTag(right) !== 'p') return
+        if (!ts.isJsxElement(right) || !['p', 'div'].includes(jsxTag(right))) return
         // Only a failure held in state ({error}): a fixed validation sentence stays in the body.
         const body = right.children.filter((k) => !(ts.isJsxText(k) && k.containsOnlyTriviaWhiteSpaces))
         if (body.length !== 1 || !ts.isJsxExpression(body[0]) || !body[0].expression) return

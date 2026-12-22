@@ -8,6 +8,7 @@ import {
   DialogContent,
   DialogDescription,
   DialogFooter,
+  DialogFailure,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
@@ -174,9 +175,9 @@ export default function AddCurrencyAccountDialog({
           </div>
         </div>
 
-        {error && <div className="text-[13px] text-destructive" role="alert">{error}</div>}
 
         <DialogFooter>
+          {error && <DialogFailure>{error}</DialogFailure>}
           <Button variant="ghost" onClick={() => { reset(); onOpenChange(false) }} disabled={submitting}>
             {tCommon('cancel')}
           </Button>
