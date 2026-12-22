@@ -1023,7 +1023,7 @@
     "files": {}
   },
   "failureToast": {
-    "count": 546,
+    "count": 540,
     "files": {
       "app/(auth)/login/login-client.tsx": 1,
       "app/(auth)/mfa/verify/page.tsx": 1,
@@ -1134,9 +1134,7 @@
       "components/extensions/general/use-gmail-connect.tsx": 1,
       "components/extensions/general/WhatsAppCompanyLinkPanel.tsx": 2,
       "components/extensions/shared/FeedConnectorPanel.tsx": 1,
-      "components/import/BankFileImportHistory.tsx": 2,
       "components/import/CloseImportedYearsOffer.tsx": 1,
-      "components/import/RegisterImportHistory.tsx": 2,
       "components/import/SIEImportHistory.tsx": 2,
       "components/import/UnderlagImportWizard.tsx": 1,
       "components/inkorg/AddMailboxDialog.tsx": 7,
@@ -1191,7 +1189,6 @@
       "components/settings/use-save-settings.ts": 1,
       "components/settings/useApiKeys.ts": 1,
       "components/signing/CopyLink.tsx": 1,
-      "components/signing/SigningRequestCard.tsx": 2,
       "components/skattekonto/SkattekontoBookDialog.tsx": 1,
       "components/skattekonto/SkattekontoLinkProposalsDialog.tsx": 1,
       "components/skattekonto/SkattekontoMatchDialog.tsx": 2,
