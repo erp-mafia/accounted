@@ -70,7 +70,7 @@ export interface RemovedInboxItem {
   /** Who deleted it, as the decision row names them: the door and the person it acted for. */
   removed_by: { actor_type: string; user_id: string | null }
   /** Why the system took it out, when it said: a copy of a purchase booked already, or a private purchase. */
-  removed_because: 'copy_of_booked' | 'private_purchase' | null
+  removed_because: 'copy_of_booked' | 'private_purchase' | 'not_a_document' | null
 }
 
 /** A deleted item and the document it carried. */
@@ -170,7 +170,7 @@ function removedBecause(checks: unknown): RemovedInboxItem['removed_because'] {
   if (!Array.isArray(checks)) return null
   for (const check of checks) {
     const id = (check as { id?: unknown } | null)?.id
-    if (id === 'copy_of_booked' || id === 'private_purchase') return id
+    if (id === 'copy_of_booked' || id === 'private_purchase' || id === 'not_a_document') return id
   }
   return null
 }

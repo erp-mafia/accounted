@@ -177,7 +177,7 @@ export function linkedRecently(item: InkorgItem, now: number = Date.now()): bool
 }
 
 /** The door the item came through, by the one vocabulary (lib/intake/sources.ts). */
-export function doorOf(item: InkorgItem): IntakeSourceId {
+export function doorOf(item: Pick<InkorgItem, 'source' | 'channel_context'>): IntakeSourceId {
   return (
     intakeSourceForInboxItem({
       source: item.source,

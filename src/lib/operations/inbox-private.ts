@@ -88,8 +88,10 @@ The mailbox is the company owner's personal one, so it holds the owner's private
 
 Answer:
 - "business" when it is plausibly a cost of the company's business: software, services, equipment, work travel, things like what the company already buys.
-- "private" only when it is plainly personal consumption with no business reading: commuting tickets, a gym or sports membership, groceries, clothing, entertainment, a personal subscription, a purchase of nothing (0).
+- "private" only when it is plainly personal consumption with no business reading: a local commuting ticket or travel card, a gym or sports membership, groceries, clothing, entertainment, a personal subscription, a purchase of nothing (0).
 - "unsure" when it could be either. When in doubt, "unsure": the company's own people decide then.
+
+Never "private" for travel away from home: a flight, a hotel, an airport train or taxi, a long-distance train or a rental car is work travel as often as not, so "business" or "unsure".
 
 Judge what was bought, never the amount alone. The reason is at most twelve words.`
 

@@ -119,10 +119,10 @@ import { prepaidDeduction } from '@/lib/documents/reading/assemble'
 import { normalizeDate } from '@/lib/documents/extract/fields'
 import { roundOre } from '@/lib/money'
 import { isUnderlagDivergent, itemStage, removalCanBePutBack } from '@/lib/documents/inbox-item-state'
-import { itemHeadline, type InkorgItem, type ReadingRetry, type UnderlagStatus } from './items'
+import { doorOf, itemHeadline, type InkorgItem, type ReadingRetry, type UnderlagStatus } from './items'
 import type { SameFileOnEntry } from './same-file'
 import type { SamePurchaseBasis } from '@/lib/documents/same-purchase-reading'
-import { nothingToBook } from '@/lib/intake/nothing-to-book'
+import { linksToItsDocument, nothingToBook, readsAsNoBusinessDocument } from '@/lib/intake/nothing-to-book'
 import { skatteverketLetter, type SkattekontoPayment } from './skatteverket-letter'
 import { namedPaymentAccount, paymentAccountOfCard, type InkorgPaymentAccount } from './payment-accounts'
 import type { CardPayment, CardPaymentCandidate } from './card-payment'
@@ -216,6 +216,8 @@ export type DecisionEvidence =
       zeroTotal: boolean
       /** The mail only links to its receipt or invoice ("download your receipt here"): the document is behind the link. */
       behindLink: boolean
+      /** It reads as no business document at all, whatever sums its text names (lib/intake/nothing-to-book.ts readsAsNoBusinessDocument). */
+      noDocument: boolean
     }
   | { kind: 'underlag_status'; status: Exclude<UnderlagStatus, 'anchored'> }
   | { kind: 'credit_note' }
@@ -555,34 +557,32 @@ export function nothingRead(data: InkorgItem['extracted_data']): boolean {
 /**
  * Read, and nothing on it to book (lib/intake/nothing-to-book.ts): no
  * amount anywhere, or only a total of 0, no due date, no OCR or payment
- * reference and no giro or account. Never a supplier invoice or a credit
+ * reference and no giro or account; or a mail the connected mailbox filed
+ * reads as no business document at all (a conversation, a notification, a
+ * ticket), whatever sums it names (mailReadsAsNoDocument). Never a supplier invoice or a credit
  * note (a bill whose amount the reading missed is registered by hand), the
  * company's own invoice, a half of a pair or a document nothing was read off
  * (that one is read again first: not_read).
  */
-export function readNothingToBook(item: Pick<InkorgItem, 'extracted_data' | 'kind_hint' | 'pairing'>): boolean {
+export function readNothingToBook(item: Pick<InkorgItem, 'extracted_data' | 'kind_hint' | 'pairing' | 'source' | 'channel_context'>): boolean {
   const data = item.extracted_data
   if (!data || nothingRead(data) || item.pairing) return false
   if (isOwnIssuedInvoice(data)) return false
   // An invoice is a bill whatever was read off it: one whose amount the reading missed is registered by hand.
   const kind = resolveInboxKind({ kind_hint: item.kind_hint ?? null, extracted_data: data })
   if (kind === 'credit_note' || kind === 'supplier_invoice') return false
-  return nothingToBook(data)
+  return mailReadsAsNoDocument(item) || nothingToBook(data)
 }
 
 /**
- * The mail links to its receipt or invoice instead of carrying it: a Stripe
- * invoice page, or a link beside words that say the document is behind it
- * ("download your receipt", "ladda ner kvittot"). The mail's text was read and
- * held nothing, because the document is on the other side of the link.
+ * A mail the connected mailbox filed (picked by the reader, not by a person)
+ * that reads as no business document: asked nothing about a payment, whatever
+ * sums its text names. What a person uploaded or forwarded keeps its
+ * question: an agency's invoice read as "other" is still registered (crm#1799).
  */
-const DOCUMENT_HOST_LINK = /https?:\/\/(?:invoice|pay)\.stripe\.com\//i
-const LINKED_DOCUMENT_WORDS =
-  /(?<!\p{L})(?:download|view|ladda ner|hämta|visa|öppna)(?!\p{L})[^.\n]{0,60}(?<!\p{L})(?:receipt|invoice|kvitto|kvittot|faktura|fakturan)(?!\p{L})|(?<!\p{L})(?:receipt|invoice|kvitto|faktura)(?!\p{L})[^.\n]{0,40}(?<!\p{L})(?:here|här)(?!\p{L})/iu
-
-export function linksToItsDocument(body: string | null | undefined): boolean {
-  if (!body || !/https?:\/\//i.test(body)) return false
-  return DOCUMENT_HOST_LINK.test(body) || LINKED_DOCUMENT_WORDS.test(body)
+function mailReadsAsNoDocument(item: Pick<InkorgItem, 'extracted_data' | 'kind_hint' | 'source' | 'channel_context'>): boolean {
+  if (!item.extracted_data || item.kind_hint) return false
+  return doorOf(item) === 'mailbox' && readsAsNoBusinessDocument(item.extracted_data)
 }
 
 /** An invoice its receipt from the same arrival says is paid (./pairs.ts). */
@@ -851,6 +851,7 @@ function focusDecisionOf(
         kind: 'nothing_to_book',
         zeroTotal: typeof total === 'number' && total === 0,
         behindLink: linksToItsDocument(item.email_body_text),
+        noDocument: mailReadsAsNoDocument(item),
       },
       actions: context.canRead && item.document_id ? ['not_underlag', 'retry_reading'] : ['not_underlag'],
       quietActions: [],
