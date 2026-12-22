@@ -61,6 +61,8 @@ import {
   type InboundAttachmentShape,
   type RenderedEmailBodyUnderlag,
 } from './email-body-underlag'
+import { fetchLinkedDocument, type LinkedDocument } from './fetch-linked-document'
+import { isLinkedDocumentsEnabled } from '@/lib/env/linked-documents-switch'
 import { baseContentType, isMailMachineryPart, isPlainTextPart } from './resend-inbound'
 import { recordReceivedMailArrivals } from './inbound-arrival'
 
@@ -237,6 +239,11 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
       // not a receipt; a body with nothing else is archived as before.
       { requireSubstantive: signatureImages.length > 0 },
     ))
+
+  // The invoice a mail with no file links to (fetch-linked-document.ts),
+  // fetched once per mail, for the companies switched on.
+  let linkedDocument: Promise<LinkedDocument | null> | undefined
+  const fetchLinked = () => (linkedDocument ??= fetchLinkedDocument(mail.html, mail.text))
 
   type TargetOutcome = Omit<ReceivedMailFiling, 'companyId'>
 
@@ -423,12 +430,18 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
       }
     }
 
-    const fileEmailBody = async (): Promise<{ inbox_item_id: string; duplicate: boolean } | null> => {
-      let bodyDoc: RenderedEmailBodyUnderlag | null = null
-      try {
-        bodyDoc = await renderBodyUnderlag()
-      } catch (err) {
-        console.error('[invoice-inbox/inbound] Email-body rendering failed:', err)
+    // The mail's own document when it carries no file: the invoice it links
+    // to when one was fetched (linked), else the rendering of its body. Either
+    // is filed under the mail's key with no attachment id, so a redelivery
+    // finds it as the body it stands for.
+    const fileEmailBody = async (linked: LinkedDocument | null = null): Promise<{ inbox_item_id: string; duplicate: boolean } | null> => {
+      let bodyDoc: { name: string; buffer: ArrayBuffer; type: string } | null = linked
+      if (!bodyDoc) {
+        try {
+          bodyDoc = await renderBodyUnderlag()
+        } catch (err) {
+          console.error('[invoice-inbox/inbound] Email-body rendering failed:', err)
+        }
       }
       if (!bodyDoc || bodyDoc.buffer.byteLength > MAX_FILE_SIZE) return null
       // Resend retries the webhook on failure: a retry after success
@@ -482,8 +495,11 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
       // IS the receipt, and often the only underlag the user has. Filed
       // instead of dead-ending in an error row. An empty body, or a
       // mail-client note next to signature images, keeps the error row:
-      // there is nothing to archive.
-      const body = await fileEmailBody()
+      // there is nothing to archive. A mail that links to its invoice
+      // (Stripe, Billogram, fakturan.nu) is filed by that invoice where the
+      // company is switched on, and by its body when the fetch gives none.
+      const linked = isLinkedDocumentsEnabled(companyId) ? await fetchLinked() : null
+      const body = (linked ? await fileEmailBody(linked) : null) ?? (await fileEmailBody())
       if (body?.duplicate) {
         return withTruncation({ processed: 0, reason: 'email_body_duplicate', inbox_item_id: body.inbox_item_id, attachments: [] })
       }
