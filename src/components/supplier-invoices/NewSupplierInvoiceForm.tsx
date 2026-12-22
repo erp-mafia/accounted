@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import { useForm, Controller, useFieldArray } from 'react-hook-form'
 import { Button } from '@/components/ui/button'
+import { AttnLine } from '@/components/ui/attn-line'
 import { RowFailure } from '@/components/ui/row-failure'
 import { Card, CardContent } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
@@ -587,6 +588,7 @@ export default function NewSupplierInvoiceForm({
     hasMatchedSupplier,
     setHasMatchedSupplier,
     isLoadingInbox,
+    inboxLoadFailure,
     applyCount: prefillApplyCount,
     applyInboxItem,
     readingRowsChoice,
@@ -599,7 +601,6 @@ export default function NewSupplierInvoiceForm({
     replace: replaceRowsFromReading,
     reset,
     getValues,
-    toast,
     t,
     onFieldPrefilled: handleFieldPrefilled,
     onInvoiceTotal: handleInvoiceTotalPrefilled,
@@ -2225,6 +2226,7 @@ export default function NewSupplierInvoiceForm({
         </div>
       )}
 
+      {inboxLoadFailure && !isLoadingInbox && <AttnLine className="mb-6">{inboxLoadFailure}</AttnLine>}
       {isLoadingInbox && (
         <Card className="mb-6">
           <CardContent className="flex items-center gap-3 text-sm text-muted-foreground">

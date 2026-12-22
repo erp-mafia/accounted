@@ -5,6 +5,7 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useLocale, useTranslations } from 'next-intl'
 import { Badge } from '@/components/ui/badge'
+import { RowFailure } from '@/components/ui/row-failure'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { EllipsisHorizontalIcon, TrashIcon } from '@/components/icons'
@@ -75,8 +76,10 @@ export function DocumentRecord({ documentId, initialPage = null }: { documentId:
     return data
   }, [documentId])
   const [reading, setReading] = useState(false)
+  const [textFailure, setTextFailure] = useState<string | null>(null)
 
   const loadText = () => {
+    setTextFailure(null)
     setReading(true)
     return fetch(`/api/documents/${documentId}/text`)
       .then(async (res) => (res.ok ? ((await res.json()) as { data: DocumentTextView }).data : null))
@@ -85,10 +88,11 @@ export function DocumentRecord({ documentId, initialPage = null }: { documentId:
           setText(data)
           setTextOpen(true)
         } else {
-          toast({ title: tCommon('load_error'), variant: 'destructive' })
+          setTextFailure(tCommon('load_error'))
         }
       })
-      .catch(() => toast({ title: tCommon('load_error'), variant: 'destructive' }))
+      // Said under the button that asked for the text (RowFailure), never in a toast.
+      .catch(() => setTextFailure(tCommon('load_error')))
       .finally(() => setReading(false))
   }
 
@@ -402,6 +406,7 @@ export function DocumentRecord({ documentId, initialPage = null }: { documentId:
                 <Button variant="outline" loading={reading} onClick={() => void loadText()}>
                   {reading ? t('record_text_reading') : view.read.state === 'read' ? t('record_text_show') : t('record_text_read_now')}
                 </Button>
+                <RowFailure>{textFailure}</RowFailure>
                 {/* A read the model does takes seconds: say what is happening, and show where the text will land. */}
                 {reading && view.read.state !== 'read' ? (
                   <>
