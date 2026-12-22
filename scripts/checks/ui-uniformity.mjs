@@ -153,6 +153,12 @@
  *                           ({t('cancel')}, {tCommon('cancel')}, "Avbryt"): the
  *                           dismiss is the quiet ghost button, the primary is
  *                           the one raised choice (convention 13).
+ *   failure-above-footer    a red <p className="... text-destructive">{error}</p>
+ *                           drawn right before a <DialogFooter>: a dialog says why
+ *                           its action failed with DialogFailure inside the
+ *                           footer (12px, the consequence's place), as
+ *                           ConfirmDialog and the destructive confirm do
+ *                           (convention 17).
  *
  * The message catalogues (messages/sv.json, messages/en.json) are read too:
  *   three-dot-ellipsis      a message written with "..." instead of "…".
@@ -497,6 +503,22 @@ export function findInSource(file, text) {
 
   const visit = (node) => {
     if (ts.isJsxElement(node)) {
+      // A {cond && <p className="... text-destructive">} right before a <DialogFooter>.
+      const raw = node.children.filter((c) => !(ts.isJsxText(c) && c.containsOnlyTriviaWhiteSpaces))
+      raw.forEach((c, i) => {
+        const next = raw[i + 1]
+        if (!next || !(ts.isJsxElement(next) || ts.isJsxSelfClosingElement(next)) || jsxTag(next) !== 'DialogFooter') return
+        if (!ts.isJsxExpression(c) || !c.expression || !ts.isBinaryExpression(c.expression)) return
+        if (c.expression.operatorToken.kind !== ts.SyntaxKind.AmpersandAmpersandToken) return
+        let right = c.expression.right
+        while (ts.isParenthesizedExpression(right)) right = right.expression
+        if (!ts.isJsxElement(right) || jsxTag(right) !== 'p') return
+        // Only a failure held in state ({error}): a fixed validation sentence stays in the body.
+        const body = right.children.filter((k) => !(ts.isJsxText(k) && k.containsOnlyTriviaWhiteSpaces))
+        if (body.length !== 1 || !ts.isJsxExpression(body[0])) return
+        const cls = right.openingElement.attributes.properties.find((a) => ts.isJsxAttribute(a) && a.name.getText(sf) === 'className')
+        if (cls && /\btext-destructive\b/.test(cls.getText(sf))) push(c, 'failure-above-footer', 'p.text-destructive')
+      })
       const kids = jsxChildren(node)
       if (kids.some((k) => TOOLBAR_CONTROLS.has(jsxTag(k)))) {
         for (const k of kids) {
@@ -837,5 +859,6 @@ export const UI_UNIFORMITY_HINTS = {
   'long-date-without-locale': "take formatDateLong from useFormat() (lib/hooks/use-format), or pass the locale: formatDateLong(date, locale)",
   'cancel-not-ghost': 'a dismiss is variant="ghost"; the dialog\'s one primary carries the weight',
   'full-divider': 'divide with the hairline: border-t-hairline / border-b-hairline / border-y-hairline, border-t-total on a Summa row, divide-y-hairline on a list',
+  'failure-above-footer': 'say the failure inside the footer: {error && <DialogFailure>{error}</DialogFailure>} as DialogFooter\'s first child (components/ui/dialog.tsx)',
   'see-through-sticky': 'give it an opaque background and lay the tint over it: POPOVER_STICKY_FILL_CLASS (components/ui/popover-surface.ts) in a popover, bg-background bg-linear-to-b from-muted to-muted on the page',
 }

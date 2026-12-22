@@ -7,6 +7,7 @@ import {
   DialogContent,
   DialogDescription,
   DialogFooter,
+  DialogFailure,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
@@ -318,13 +319,8 @@ export function InvoiceArchivePicker({
             )}
           </div>
 
-          {error && (
-            <p className="text-sm text-destructive" role="alert">
-              {error}
-            </p>
-          )}
-
           <DialogFooter>
+            {error && <DialogFailure>{error}</DialogFailure>}
             <Button type="button" variant="ghost" onClick={close}>
               {t('picker_cancel')}
             </Button>

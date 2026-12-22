@@ -31,6 +31,26 @@ describe('see-through-sticky', () => {
   })
 })
 
+describe('failure-above-footer', () => {
+  it.each([
+    '<div>{error && <p className="text-sm text-destructive">{error}</p>}<DialogFooter><Button /></DialogFooter></div>',
+    '<div>\n  {error && (\n    <p role="alert" className="text-xs text-destructive">\n      {error}\n    </p>\n  )}\n  <DialogFooter />\n</div>',
+  ])('flags %s', (src) => {
+    expect(rules(`const x = ${src}`)).toContain('failure-above-footer')
+  })
+
+  it.each([
+    // In the footer, as DialogFailure: the house way.
+    '<div><DialogFooter>{error && <DialogFailure>{error}</DialogFailure>}<Button /></DialogFooter></div>',
+    // A fixed validation sentence in the body says why the primary is not offered.
+    '<div>{bad && <p className="text-sm text-destructive">Minst två rader.</p>}<DialogFooter /></div>',
+    // Not right before a footer.
+    '<div>{error && <p className="text-sm text-destructive">{error}</p>}<Input /><DialogFooter /></div>',
+  ])('leaves %s alone', (src) => {
+    expect(rules(`const x = ${src}`)).not.toContain('failure-above-footer')
+  })
+})
+
 describe('classifyToken', () => {
   it.each([
     ['duration-200', 'off-token-duration'],
