@@ -86,11 +86,11 @@ export function candidateOf(raw: string): LinkedDocumentCandidate | null {
   }
   if (host === 'pay.stripe.com') return STRIPE_INVOICE_PDF.test(path) ? { url: url.toString(), kind: 'pdf' } : null
   if (host === 'files.stripe.com') return /^\/files\/[A-Za-z0-9_-]+/.test(path) ? { url: url.toString(), kind: 'pdf' } : null
-  if (host.endsWith('billogram.com')) {
+  if (host === 'billogram.com' || host === 'www.billogram.com') {
     if (path.startsWith('/recipient/latest-pdf/') && BILLOGRAM_PDF.test(path)) return { url: url.toString(), kind: 'pdf' }
     return BILLOGRAM_PAGE.test(path) ? { url: url.toString(), kind: 'page' } : null
   }
-  if (host.endsWith('fakturan.nu')) return FAKTURAN_PAGE.test(path) ? { url: url.toString(), kind: 'page' } : null
+  if (host === 'fakturan.nu' || host === 'www.fakturan.nu') return FAKTURAN_PAGE.test(path) ? { url: url.toString(), kind: 'page' } : null
   return null
 }
 

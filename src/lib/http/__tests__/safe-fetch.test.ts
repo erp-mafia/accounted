@@ -144,7 +144,7 @@ describe('safeFetch', () => {
   it('refuses a redirect the caller does not allow: another host, plain http, or past the most hops', async () => {
     const hop = (location: string) =>
       ({ status: 302, type: 'basic', headers: new Headers({ location }), body: { cancel: vi.fn(async () => undefined) } }) as unknown as Response
-    const allowExample = { followRedirect: (target: URL) => target.hostname.endsWith('example.com') }
+    const allowExample = { followRedirect: (target: URL) => ['pay.example.com', 'files.example.com'].includes(target.hostname) }
     for (const location of ['https://evil.example.org/x', 'http://files.example.com/x', 'http://169.254.169.254/']) {
       const error = await safeFetch('https://pay.example.com/a', {}, allowExample, { validateUrl: okValidator(), fetchImpl: vi.fn(async () => hop(location)) }).catch((e) => e)
       expect((error as UnsafeUrlError).reason).toBe('redirect_blocked')
