@@ -32,7 +32,8 @@ describe('settings, salary and year-end layout', () => {
     'components/settings/sections/PaymentFeedsSettingsContent.tsx',
   ])('%s saves through the shared Fönster save bar, not one of its own', (rel) => {
     const src = read(rel)
-    expect(src).toContain('<SettingsSaveBar')
+    // DraftSaveBar is the shared bar with a discard action (SettingsFormWrapper).
+    expect(src).toMatch(/<(SettingsSaveBar|DraftSaveBar)\b/)
     expect(src).not.toContain('sticky bottom-0')
   })
 
