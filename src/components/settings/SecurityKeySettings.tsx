@@ -17,6 +17,7 @@ import { isMfaRequired } from '@/lib/auth/mfa'
 import { needsSecondStep, secondStepUrl } from '@/lib/auth/second-step'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 import { Button } from '@/components/ui/button'
+import { RowFailure, useRowFailure } from '@/components/ui/row-failure'
 import { useToast } from '@/components/ui/use-toast'
 import { SettingsRow, SettingsRowEnd, SettingsRowNote } from '@/components/settings/SettingsRows'
 
@@ -46,6 +47,8 @@ function SecurityKeyRow() {
   const [verifiedCount, setVerifiedCount] = useState(0)
   const [adding, setAdding] = useState(false)
   const [removingId, setRemovingId] = useState<string | null>(null)
+  // A remove that failed says so under that key (RowFailure), never in a toast.
+  const { failureFor, fail: failRow, clear: clearRowFailure } = useRowFailure()
   const [supported, setSupported] = useState(true)
 
   const load = useCallback(async () => {
@@ -105,6 +108,7 @@ function SecurityKeyRow() {
   }
 
   const handleRemove = async (factorId: string) => {
+    clearRowFailure()
     setRemovingId(factorId)
     try {
       const { error } = await unenrollFactor(factorId)
@@ -113,17 +117,13 @@ function SecurityKeyRow() {
           router.push(secondStepUrl())
           return
         }
-        toast({
-          title: t('toast_security_key_remove_failed_title'),
-          description: getUserErrorMessage(error),
-          variant: 'destructive',
-        })
+        failRow(factorId, `${t('toast_security_key_remove_failed_title')}: ${getUserErrorMessage(error)}`)
         return
       }
       toast({ title: t('toast_security_key_removed_title') })
       await load()
     } catch {
-      toast({ title: t('toast_security_key_remove_failed_title'), description: t('toast_try_again'), variant: 'destructive' })
+      failRow(factorId, `${t('toast_security_key_remove_failed_title')}: ${t('toast_try_again')}`)
     } finally {
       setRemovingId(null)
     }
@@ -139,7 +139,7 @@ function SecurityKeyRow() {
       ) : (
         <ul className="basis-full space-y-1">
           {keys.map((key) => (
-            <li key={key.id} className="flex items-center justify-between gap-3">
+            <li key={key.id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
               <span className="truncate">{key.friendly_name ?? t('security_keys_title')}</span>
               {canRemove && (
                 <Button
@@ -152,6 +152,7 @@ function SecurityKeyRow() {
                   {t('remove_security_key')}
                 </Button>
               )}
+              <RowFailure className="basis-full">{failureFor(key.id)}</RowFailure>
             </li>
           ))}
         </ul>

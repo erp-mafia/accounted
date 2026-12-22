@@ -1023,7 +1023,7 @@
     "files": {}
   },
   "failureToast": {
-    "count": 848,
+    "count": 845,
     "files": {
       "app/(auth)/login/login-client.tsx": 1,
       "app/(auth)/mfa/verify/page.tsx": 1,
@@ -1220,7 +1220,6 @@
       "components/settings/DevelopmentModelForm.tsx": 2,
       "components/settings/DimensionsToggle.tsx": 3,
       "components/settings/FabVisibilityRow.tsx": 2,
-      "components/settings/FiscalYearsManager.tsx": 1,
       "components/settings/InvoiceEmailRecipientsSettings.tsx": 2,
       "components/settings/InvoicePaymentAccountsSettings.tsx": 13,
       "components/settings/InvoiceSenderDomainSettings.tsx": 2,
@@ -1237,7 +1236,7 @@
       "components/settings/sections/PaymentFeedsSettingsContent.tsx": 5,
       "components/settings/sections/PosSalesSettingsContent.tsx": 3,
       "components/settings/sections/SpendSettingsContent.tsx": 6,
-      "components/settings/SecurityKeySettings.tsx": 5,
+      "components/settings/SecurityKeySettings.tsx": 3,
       "components/settings/SecuritySettings.tsx": 7,
       "components/settings/SkattekontoAccountSetting.tsx": 6,
       "components/settings/SkatteverketConnectPanel.tsx": 4,
