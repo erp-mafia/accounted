@@ -1868,6 +1868,13 @@ export default function TransactionsPage() {
       : sourceFilter !== 'all' && sourceFilter !== 'skatteverket'
     if (hiddenByFilter) setSourceFilter('all')
 
+    // The same for the räkenskapsår: a row dated outside the app-wide year
+    // (Saknas looks back over a rolling window, not a year) widens this visit
+    // to every year, as the footer's "Visa alla" does, without moving the
+    // year chosen beside the company name.
+    const rowDate = tx ? tx.date : skvRow?.transaktionsdatum
+    if (rowDate && !isWithinBounds(rowDate, periodBounds)) setShowAllYears(true)
+
     // Defer the scroll until React has committed the list to the DOM.
     // Without rAF the data-tx-id node may not exist yet when this fires
     // immediately after fetchTransactions resolves.
@@ -1889,7 +1896,7 @@ export default function TransactionsPage() {
       else if (dialog === 'expense_payout') setExpensePayoutDialogOpen(true)
       else setMatchDialogOpen(true)
     }
-  }, [highlightId, mode, openMatchOnHighlight, skvRows, sourceFilter, transactions])
+  }, [highlightId, mode, openMatchOnHighlight, periodBounds, skvRows, sourceFilter, transactions])
 
   // Suggestions for the unbooked bank rows the list shows, in the order it
   // shows them (lib/transactions/suggestion-batches.ts): one batch of the
