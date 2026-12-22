@@ -28,10 +28,8 @@
     ]
   },
   "dialogOverflowRisk": {
-    "count": 1,
-    "files": [
-      "components/salary/NewEmployeeDialog.tsx"
-    ]
+    "count": 0,
+    "files": []
   },
   "rawReferenceFetch": {
     "count": 0,
@@ -665,7 +663,7 @@
     "files": {}
   },
   "swedishUiLiteral": {
-    "count": 1649,
+    "count": 1625,
     "files": {
       "app/(auth)/auth/email-change/page.tsx": 8,
       "app/(dashboard)/bookkeeping/year-end/arsredovisning/classic-page.tsx": 81,
@@ -701,8 +699,8 @@
       "components/bookkeeping/CorrectionEntryDialog.tsx": 15,
       "components/bookkeeping/CorrectionPreview.tsx": 7,
       "components/bookkeeping/CorrectMetadataDialog.tsx": 11,
-      "components/bookkeeping/CorrectOpeningBalanceDialog.tsx": 20,
-      "components/bookkeeping/EditAccountDialog.tsx": 31,
+      "components/bookkeeping/CorrectOpeningBalanceDialog.tsx": 18,
+      "components/bookkeeping/EditAccountDialog.tsx": 30,
       "components/bookkeeping/JournalEntryList.tsx": 1,
       "components/bookkeeping/RattelseExplainer.tsx": 1,
       "components/bookkeeping/RecordateEntryDialog.tsx": 13,
@@ -725,7 +723,7 @@
       "components/dimensions/RetagLineDialog.tsx": 10,
       "components/extensions/general/ArcimMigrationTheater.tsx": 2,
       "components/extensions/general/ArcimMigrationWorkspace.tsx": 151,
-      "components/extensions/general/BookDirectlyDialog.tsx": 30,
+      "components/extensions/general/BookDirectlyDialog.tsx": 29,
       "components/extensions/general/InvoiceInboxWorkspace.tsx": 69,
       "components/import/BankFileColumnMappingStep.tsx": 1,
       "components/import/BankFileUploadStep.tsx": 4,
@@ -741,7 +739,6 @@
       "components/pending-operations/vocabulary.ts": 6,
       "components/reconciliation/MatchVerifikationPicker.tsx": 7,
       "components/reports/DimensionFilter.tsx": 1,
-      "components/reports/INK2DeclarationView.tsx": 18,
       "components/reports/lazy-views/GeneralLedgerView.tsx": 3,
       "components/reports/lazy-views/JournalRegisterView.tsx": 3,
       "components/reports/lazy-views/TrialBalanceView.tsx": 11,
@@ -756,7 +753,7 @@
       "components/settings/BankNameCombobox.tsx": 1,
       "components/settings/CompanyProfileView.tsx": 9,
       "components/settings/SkatteverketConnectPanel.tsx": 3,
-      "components/settings/VoucherSeriesPerSourceTypeForm.tsx": 11,
+      "components/settings/VoucherSeriesPerSourceTypeForm.tsx": 9,
       "components/suppliers/SupplierInvoiceReviewContent.tsx": 1,
       "components/transactions/MatchVoucherDialog.tsx": 19,
       "components/transactions/TransactionInboxCard.tsx": 5,

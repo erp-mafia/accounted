@@ -385,7 +385,7 @@ function NewEmployeeForm({ onCreated, onCancel }: { onCreated: () => void; onCan
         {/* Adress */}
         <section className="space-y-3 py-4">
           <h3 className={SECTION_HEADER}>Adress</h3>
-          <div className="grid grid-cols-1 sm:grid-cols-[1fr_160px_1fr] gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_160px_minmax(0,1fr)] gap-3">
             <Field label="Gatuadress" htmlFor="address_line1">
               <Input id="address_line1" name="address_line1" />
             </Field>
