@@ -5204,6 +5204,9 @@
     "confirm_k3": "Byt till K3"
   },
   "settings_bookkeeping": {
+    "series_saved_description": "Nya verifikat använder de uppdaterade serierna.",
+    "series_saved_title": "Verifikatserier sparade",
+    "series_save_button": "Spara serier",
     "group_basics": "Grunder",
     "group_automation": "Automatik",
     "method_label": "Metod",

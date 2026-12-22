@@ -5204,6 +5204,9 @@
     "confirm_k3": "Switch to K3"
   },
   "settings_bookkeeping": {
+    "series_saved_description": "New vouchers use the updated series.",
+    "series_saved_title": "Voucher series saved",
+    "series_save_button": "Save series",
     "group_basics": "Basics",
     "group_automation": "Automation",
     "method_label": "Method",
