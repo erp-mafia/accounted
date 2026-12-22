@@ -452,3 +452,20 @@ describe('findUiUniformityFindings', () => {
     ])
   })
 })
+
+describe('busy-label-without-loading', () => {
+  it.each([
+    "<Button onClick={save} disabled={saving}>{saving ? t('saving') : t('save')}</Button>",
+    "<Button onClick={() => void send()}>\n  {busy ? tCommon('sending') : tCommon('send')}\n</Button>",
+  ])('flags %s', (src) => {
+    expect(rules(`const x = ${src}`)).toContain('busy-label-without-loading')
+  })
+
+  it.each([
+    "<Button onClick={save} loading={saving}>{saving ? t('saving') : t('save')}</Button>",
+    "<Button onClick={toggle}>{open ? t('hide') : t('show')}</Button>",
+    "<Button>{t('save')}</Button>",
+  ])('leaves %s alone', (src) => {
+    expect(rules(`const x = ${src}`)).not.toContain('busy-label-without-loading')
+  })
+})

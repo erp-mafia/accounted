@@ -433,6 +433,7 @@ export function PeppolReceiveSettings() {
               {canRetry && (
                 <div className="pt-1">
                   <Button
+                    loading={isSaving}
                     type="button"
                     variant="outline"
                     onClick={() => void toggleReceiving(!retryRepeatsWithdrawal)}

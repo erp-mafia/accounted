@@ -286,7 +286,7 @@ export default function CreateInvoiceFromOrderDialog({
           <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={submitting}>
             {t('cancel')}
           </Button>
-          <Button onClick={handleCreate} disabled={submitting || blocked}>
+          <Button loading={submitting} onClick={handleCreate} disabled={submitting || blocked}>
             {submitting ? t('invoice_creating') : t(paidAtIssue ? 'cash_invoice_confirm' : 'invoice_confirm')}
           </Button>
         </DialogFooter>

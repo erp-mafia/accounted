@@ -482,7 +482,7 @@ export function CountryAccountRulesForm({ platform, storeScope }: CountryAccount
       <div className="flex items-center justify-between gap-4 px-1 pt-3">
         <SettingsRowNote>{t('country_rules_note')}</SettingsRowNote>
         {dirty && (
-          <Button onClick={save} disabled={!canWrite || saving || invalid} title={lockedTitle}>
+          <Button loading={saving} onClick={save} disabled={!canWrite || saving || invalid} title={lockedTitle}>
             {saving ? t('country_rules_saving') : t('country_rules_save')}
           </Button>
         )}

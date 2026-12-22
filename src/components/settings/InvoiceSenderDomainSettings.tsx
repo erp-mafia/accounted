@@ -364,7 +364,7 @@ export function InvoiceSenderDomainSettings({ companyName }: { companyName: stri
                 </div>
               </div>
               <div className="flex justify-end px-1 pt-4">
-                <Button type="button" onClick={handleSaveSender} disabled={isSaving}>
+                <Button loading={isSaving} type="button" onClick={handleSaveSender} disabled={isSaving}>
                   {isSaving ? t('saving') : t('save')}
                 </Button>
               </div>

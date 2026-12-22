@@ -418,6 +418,7 @@ export function SupplierPaymentDialog({
                   <Button
                     onClick={() => handleMarkPaid(false)}
                     disabled={isProcessing || !editor.validation.isValid}
+                    loading={isProcessing}
                   >
                     {isProcessing ? t('processing') : t('register_payment')}
                   </Button>
@@ -504,7 +505,7 @@ export function SupplierPaymentDialog({
               <Button variant="ghost" onClick={() => setDuplicateCandidates(null)}>
                 {t('cancel')}
               </Button>
-              <Button variant="outline" onClick={() => handleMarkPaid(true)} disabled={isProcessing}>
+              <Button variant="outline" onClick={() => handleMarkPaid(true)} disabled={isProcessing} loading={isProcessing}>
                 {isProcessing ? t('processing') : t('create_voucher_anyway')}
               </Button>
             </DialogFooter>

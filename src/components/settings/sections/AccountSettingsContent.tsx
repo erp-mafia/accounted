@@ -205,6 +205,7 @@ export function AccountSettingsContent() {
           />
           <SettingsRowEnd>
             <Button
+              loading={savingName}
               variant="outline"
               onClick={handleSaveName}
               disabled={nameLoading || savingName || nameUnchanged}
@@ -235,6 +236,7 @@ export function AccountSettingsContent() {
           />
           <SettingsRowEnd>
             <Button
+              loading={savingEmail}
               variant="outline"
               onClick={handleSaveEmail}
               disabled={

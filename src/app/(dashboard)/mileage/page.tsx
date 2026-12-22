@@ -1001,7 +1001,7 @@ export default function MileagePage() {
               <Button variant="ghost" onClick={() => setFormOpen(false)}>
                 {t('cancel')}
               </Button>
-              <Button onClick={submitForm} disabled={saving}>
+              <Button loading={saving} onClick={submitForm} disabled={saving}>
                 {saving ? t('saving') : t('save_trip')}
               </Button>
             </DialogFooter>
@@ -1070,7 +1070,7 @@ export default function MileagePage() {
               <Button variant="ghost" onClick={() => setBookOpen(false)}>
                 {t('cancel')}
               </Button>
-              <Button onClick={submitBook} disabled={booking}>
+              <Button loading={booking} onClick={submitBook} disabled={booking}>
                 {booking ? t('booking') : t('confirm_book')}
               </Button>
             </DialogFooter>

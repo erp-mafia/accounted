@@ -169,7 +169,7 @@ export function SIEOpeningBalanceReview({ period, canManage }: { period: FiscalP
         <DialogFooter>
           {error && <DialogFailure>{error}</DialogFailure>}
           <Button variant="ghost" disabled={busy} onClick={() => setOpen(false)}>{t('fy_confirm_cancel')}</Button>
-          {canManage && <Button variant={canBook ? 'outline' : 'default'} disabled={busy} onClick={acknowledge}>
+          {canManage && <Button loading={saving} variant={canBook ? 'outline' : 'default'} disabled={busy} onClick={acknowledge}>
             {saving ? t('ib_review_saving') : t('ib_review_confirm')}
           </Button>}
           {canBook && <Button loading={booking} disabled={saving} onClick={book}>{t('ib_review_book')}</Button>}

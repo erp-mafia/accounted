@@ -141,7 +141,7 @@ export function InvoiceEmailRecipientsSettings({
       </SettingsRow>
 
       <div className="flex flex-wrap justify-end gap-y-1 px-1 pt-4">
-        <Button type="button" onClick={save} disabled={isSaving}>
+        <Button loading={isSaving} type="button" onClick={save} disabled={isSaving}>
           {isSaving ? t('saving') : t('save')}
         </Button>
         <RowFailure className="basis-full text-right">{failure}</RowFailure>

@@ -360,7 +360,7 @@ export function OpeningBalancesPanel({ employeeId, canWrite }: { employeeId: str
   const saveButton = canWrite && (
     <div className="mt-4 flex flex-wrap items-center justify-end gap-x-3 gap-y-1">
       <RowFailure className="min-w-0 flex-1">{failure}</RowFailure>
-      <Button type="submit" disabled={saving || !dirty}>
+      <Button loading={saving} type="submit" disabled={saving || !dirty}>
         {saving
           ? t('opening_balances_saving')
           : hasRow

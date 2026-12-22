@@ -877,7 +877,7 @@ export function InvoicePaymentAccountsSettings({
                           <Button type="button" variant="ghost" onClick={cancelEdit} disabled={isSaving}>
                             {t('cancel')}
                           </Button>
-                          <Button type="button" onClick={saveEdit} disabled={isSaving}>
+                          <Button loading={isSaving} type="button" onClick={saveEdit} disabled={isSaving}>
                             {isSaving ? t('saving') : t('save_account')}
                           </Button>
                         </div>
@@ -941,7 +941,7 @@ export function InvoicePaymentAccountsSettings({
                 <Button type="button" variant="ghost" onClick={cancelEdit} disabled={isSaving}>
                   {t('cancel')}
                 </Button>
-                <Button type="button" onClick={saveNew} disabled={isSaving}>
+                <Button loading={isSaving} type="button" onClick={saveNew} disabled={isSaving}>
                   {isSaving ? t('saving') : t('create_account')}
                 </Button>
               </div>

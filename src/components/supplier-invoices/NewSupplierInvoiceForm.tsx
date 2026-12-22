@@ -3476,7 +3476,7 @@ export default function NewSupplierInvoiceForm({
               </Button>
             )}
             {conflict?.existing?.status === 'credited' && (
-              <Button onClick={handleUncreditAndRetry} disabled={isResolvingConflict}>
+              <Button loading={isResolvingConflict} onClick={handleUncreditAndRetry} disabled={isResolvingConflict}>
                 {isResolvingConflict ? t('processing') : t('uncredit_and_retry')}
               </Button>
             )}

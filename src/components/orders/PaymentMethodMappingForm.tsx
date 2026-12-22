@@ -262,7 +262,7 @@ export function PaymentMethodMappingForm({
       <div className="flex items-center justify-between px-1 pt-3">
         <SettingsRowNote>{t('mapping_note')}</SettingsRowNote>
         {dirty && (
-          <Button onClick={save} disabled={!canWrite || saving || invalid} title={lockedTitle}>
+          <Button loading={saving} onClick={save} disabled={!canWrite || saving || invalid} title={lockedTitle}>
             {saving ? t('mapping_saving') : t('mapping_save')}
           </Button>
         )}

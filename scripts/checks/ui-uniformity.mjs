@@ -95,6 +95,10 @@
  *                           a chevron caret may be smaller.
  *   button-spinner          a SpinnerIcon rendered inside a <Button>. Pass
  *                           loading={...}; the button owns the spinner.
+ *   busy-label-without-loading  a <Button> whose label turns into a running
+ *                           one ({saving ? t('saving') : ...}) but that passes
+ *                           no loading={...}: it shows no busy state. Pass the
+ *                           same flag as loading.
  *   off-token-duration      a duration other than 100 (the press), 150 (state
  *                           changes) or 300 (layout changes), or an arbitrary
  *                           duration-[..].
@@ -212,6 +216,9 @@ function declaredNames(sf) {
   walk(sf)
   return names
 }
+
+/** A label key that says an action is running ("saving", "sending", ...): its button passes loading. */
+const BUSY_LABEL_RE = /(saving|sending|creating|loading|deleting|working|processing|booking|registering|removing|connecting|importing|checking|verifying)/i
 
 const DIALOG_TITLE_EXEMPT = new Set(['components/signing/SigningPage.tsx', 'components/pending-operations/BankIdLinkPage.tsx'])
 
@@ -721,6 +728,17 @@ export function findInSource(file, text) {
       push(node, 'button-spinner', 'SpinnerIcon inside <Button>')
     }
 
+    // {busy ? t('saving') : t('save')} as the label, and no loading={...}.
+    if (ts.isJsxElement(node) && tagName(node.openingElement) === 'Button') {
+      const hasLoading = node.openingElement.attributes.properties.some((a) => ts.isJsxAttribute(a) && a.name.getText(sf) === 'loading')
+      if (!hasLoading) {
+        const first = node.children.find((c) => !(ts.isJsxText(c) && c.text.trim() === ''))
+        const cond = first && ts.isJsxExpression(first) && first.expression && ts.isConditionalExpression(first.expression) ? first.expression : null
+        const running = cond && ts.isCallExpression(cond.whenTrue) && cond.whenTrue.arguments[0] && ts.isStringLiteral(cond.whenTrue.arguments[0]) ? cond.whenTrue.arguments[0].text : null
+        if (running && BUSY_LABEL_RE.test(running)) push(node, 'busy-label-without-loading', running)
+      }
+    }
+
     if (ts.isJsxElement(node) && tagName(node.openingElement) === 'p' && containsTag(node, sf, (t) => ICON_TAG_RE.test(t))) {
       push(node, 'icon-in-paragraph', '<p> holding an icon')
     }
@@ -892,6 +910,7 @@ export const UI_UNIFORMITY_HINTS = {
   'radio-look': 'give a native radio h-4 w-4 shrink-0 accent-foreground, or sr-only when a card draws the choice',
   'button-icon-size': 'a button icon is h-4 w-4 (16px); only a chevron caret may be smaller',
   'button-spinner': 'pass loading={busy} to <Button>; it renders and spaces the spinner itself',
+  'busy-label-without-loading': 'the label says the action is running: pass the same flag as loading={...} so the button shows its busy state',
   'off-token-duration': 'use duration-100 for the press, duration-150 for state changes, duration-300 for layout changes',
   'literal-easing': 'use ease-out, ease-emphasized or ease-drawer',
   'transition-all': 'name the animated properties: transition-colors, transition-opacity, transition-transform, ...',
