@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { useTranslations, useLocale } from 'next-intl'
 import { ChevronRightIcon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
-import { useToast } from '@/components/ui/use-toast'
+import { RowFailure } from '@/components/ui/row-failure'
 import type { BillingPlan } from '@/lib/stripe/client'
 import { getErrorMessage as getUserErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { cn, formatCurrency } from '@/lib/utils'
@@ -39,10 +39,12 @@ export function BillingActions({
 }) {
   const t = useTranslations('settings_billing')
   const errorLocale = useLocale() as ErrorLocale
-  const { toast } = useToast()
   const [loading, setLoading] = useState(false)
+  // A checkout or portal that could not open says so under its button (RowFailure), never in a toast.
+  const [failure, setFailure] = useState<string | null>(null)
 
   async function go(endpoint: string, payload?: Record<string, unknown>) {
+    setFailure(null)
     setLoading(true)
     try {
       const res = await fetch(endpoint, {
@@ -57,20 +59,19 @@ export function BillingActions({
       if (!res.ok || !data.url) throw new Error(getUserErrorMessage(data, { locale: errorLocale, fallback: t('checkout_failed') }))
       window.location.href = data.url
     } catch (e) {
-      toast({
-        title: t('checkout_failed'),
-        description: e instanceof Error ? getUserErrorMessage(e) : undefined,
-        variant: 'destructive',
-      })
+      setFailure(e instanceof Error ? `${t('checkout_failed')}: ${getUserErrorMessage(e)}` : t('checkout_failed'))
       setLoading(false)
     }
   }
 
   if (isPaying) {
     return (
-      <Button variant="outline" onClick={() => go('/api/billing/portal')} disabled={loading}>
-        {t('manage_cta')}
-      </Button>
+      <div className="space-y-1">
+        <Button variant="outline" onClick={() => go('/api/billing/portal')} disabled={loading}>
+          {t('manage_cta')}
+        </Button>
+        <RowFailure>{failure}</RowFailure>
+      </div>
     )
   }
 
@@ -89,14 +90,17 @@ export function BillingActions({
       : t('cta_start_now', { price: formatCurrency(priceExVat ?? PLAN_PRICES[plan].exVat), period: t(`period_${plan}`) })
 
   return (
-    <Button
-      size="lg"
-      onClick={() => go('/api/billing/checkout', { plan })}
-      disabled={loading}
-      className={cn('w-full sm:w-auto', className)}
-    >
-      {label}
-      {!loading && <ChevronRightIcon className="h-4 w-4" />}
-    </Button>
+    <div className="space-y-1">
+      <Button
+        size="lg"
+        onClick={() => go('/api/billing/checkout', { plan })}
+        disabled={loading}
+        className={cn('w-full sm:w-auto', className)}
+      >
+        {label}
+        {!loading && <ChevronRightIcon className="h-4 w-4" />}
+      </Button>
+      <RowFailure>{failure}</RowFailure>
+    </div>
   )
 }
