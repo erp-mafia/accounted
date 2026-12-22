@@ -112,7 +112,8 @@ export function CopyInvoiceToCustomersDialog({
     return [t('failed_count', { count: failed.length }), ...groups].join(' ')
   }
 
-  async function create() {
+  /** Makes the copies; answers why none was made (the confirm says it and stays open), null otherwise. */
+  async function create(): Promise<string | null> {
     const ids = pickedIds
     const created: CopiedInvoiceDraft[] = []
     const failed: FailedInvoiceCopy[] = []
@@ -164,12 +165,13 @@ export function CopyInvoiceToCustomersDialog({
         ...warnedNote,
         t('stopped_check'),
       ]
+      // Some may exist now: the toast carries the way to them.
       toast({ title: t('stopped_title'), description: notes.join(' '), variant: 'destructive', action: viewDrafts })
-      return
+      return null
     }
     if (created.length === 0) {
-      toast({ title: t('none_created_title'), description: failureSentence(failed), variant: 'destructive' })
-      return
+      // Nothing was made: the confirm stays open with the reason.
+      return `${t('none_created_title')}: ${failureSentence(failed)}`
     }
     setPicked(new Set())
     setQuery('')
@@ -180,6 +182,7 @@ export function CopyInvoiceToCustomersDialog({
       variant: failed.length > 0 ? 'destructive' : undefined,
       action: viewDrafts,
     })
+    return null
   }
 
   const confirmLabel = progress
