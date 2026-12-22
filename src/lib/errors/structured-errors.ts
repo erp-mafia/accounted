@@ -12138,7 +12138,7 @@ const LINK_SI_VOUCHER: Record<string, StructuredErrorEntry> = {
       'The invoice is a credit, and the journal entry does not credit any accounts-payable account in the 244x range. Pick the entry where the supplier paid the money back (Dr bank / Cr 2440) or where the credit was set off against another payment.',
   },
   // A kontantmetod invoice below zero (a credit note registered without a
-  // verifikat) settles on the 19xx debit (bank_debit, 20261221120000): the
+  // verifikat) settles on the 19xx debit (bank_debit, 20261222120000): the
   // money the supplier pays back, booked Dr 19xx / Cr cost, Cr 2641.
   LINK_SI_VOUCHER_NO_BANK_DEBIT: {
     httpStatus: 400,

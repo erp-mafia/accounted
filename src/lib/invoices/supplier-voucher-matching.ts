@@ -296,7 +296,7 @@ export async function findMatchingVouchersForSupplierInvoice(
 
   // On bank_debit (a kontantmetod credit note) money in on 19xx is a refund
   // only on a verifikat that credits one of the credit note's own cost
-  // accounts, as the RPC judges it (20261221120000): never a customer
+  // accounts, as the RPC judges it (20261222120000): never a customer
   // payment or an owner's deposit that happens to fit the amount. A failed
   // read offers none.
   if (settlement.side === 'bank_debit') {

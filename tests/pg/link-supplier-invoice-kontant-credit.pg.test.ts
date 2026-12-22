@@ -1,6 +1,6 @@
 /**
  * pg-real tests for
- * 20261221120000_kontantmetod_supplier_credit_settles_on_bank_debit.sql.
+ * 20261222120000_kontantmetod_supplier_credit_settles_on_bank_debit.sql.
  *
  * Under kontantmetoden a leverantörskreditfaktura registered on its own has
  * no registration verifikat: it is booked when the supplier pays the money

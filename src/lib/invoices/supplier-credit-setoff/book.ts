@@ -128,7 +128,7 @@ async function readSupplierInvoices(
  *                     booked when the supplier pays the money back, as a
  *                     kontantmetod invoice waits for its payment (the refund
  *                     settles it on the 19xx debit, bank_debit,
- *                     20261221120000);
+ *                     20261222120000);
  *   none              a credit note in another currency (the set-off and the
  *                     refund are in kronor), or settings that cannot be read.
  */

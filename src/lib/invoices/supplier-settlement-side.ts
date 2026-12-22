@@ -25,7 +25,7 @@
  *                (Dr 19xx / Cr cost, Cr 2641). Its remainder is read above
  *                zero like ap_credit's, and only a verifikat that credits one
  *                of its own cost accounts settles it (voucherRefundsPurchase,
- *                20261221120000).
+ *                20261222120000).
  *   bank_credit  the 19xx credit. A kontantmetod company's invoice with no
  *                registration verifikat: the voucher that moved the money,
  *                Dr cost, Dr 2641 / Cr 19xx, IS the whole booking. The owner
@@ -282,7 +282,7 @@ export async function vouchersBookingPurchase(
  * (`invoiceLineAccounts`, supplier_invoice_items.account_number). Money in on
  * 19xx is a refund only then; a customer payment or an owner's deposit also
  * debits 19xx. The TypeScript twin of the guard in
- * link_supplier_invoice_to_voucher (20261221120000).
+ * link_supplier_invoice_to_voucher (20261222120000).
  */
 export function voucherRefundsPurchase(
   lines: readonly PurchaseCheckLine[],
