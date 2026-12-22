@@ -1023,7 +1023,7 @@
     "files": {}
   },
   "failureToast": {
-    "count": 874,
+    "count": 872,
     "files": {
       "app/(auth)/login/login-client.tsx": 1,
       "app/(auth)/mfa/verify/page.tsx": 1,
@@ -1247,7 +1247,6 @@
       "components/settings/TemplateForm.tsx": 2,
       "components/settings/use-save-settings.ts": 1,
       "components/settings/useApiKeys.ts": 1,
-      "components/settings/VoucherSeriesPerCashAccountForm.tsx": 2,
       "components/signing/CopyLink.tsx": 1,
       "components/signing/SigningRequestCard.tsx": 2,
       "components/skattekonto/SkattekontoBookDialog.tsx": 9,
