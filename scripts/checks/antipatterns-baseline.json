@@ -1023,7 +1023,7 @@
     "files": {}
   },
   "failureToast": {
-    "count": 739,
+    "count": 733,
     "files": {
       "app/(auth)/login/login-client.tsx": 1,
       "app/(auth)/mfa/verify/page.tsx": 1,
@@ -1103,7 +1103,6 @@
       "components/bookkeeping/CorrectMetadataDialog.tsx": 1,
       "components/bookkeeping/CorrectOpeningBalanceDialog.tsx": 1,
       "components/bookkeeping/DocumentViewButton.tsx": 2,
-      "components/bookkeeping/EditAccountDialog.tsx": 6,
       "components/bookkeeping/InboxDocumentPicker.tsx": 2,
       "components/bookkeeping/JournalEntryForm.tsx": 6,
       "components/bookkeeping/JournalEntryList.tsx": 7,
