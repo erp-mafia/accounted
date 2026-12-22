@@ -665,7 +665,7 @@
     "files": {}
   },
   "swedishUiLiteral": {
-    "count": 1634,
+    "count": 1603,
     "files": {
       "app/(auth)/auth/email-change/page.tsx": 8,
       "app/(dashboard)/bookkeeping/year-end/arsredovisning/classic-page.tsx": 81,
@@ -718,7 +718,6 @@
       "components/common/CommandPalette.tsx": 35,
       "components/dashboard/CompanyTabSync.tsx": 2,
       "components/dashboard/SuggestionCards.tsx": 1,
-      "components/dimensions/BulkTagWorkbench.tsx": 31,
       "components/dimensions/LineDimensionFields.tsx": 1,
       "components/dimensions/RetagLineDialog.tsx": 10,
       "components/extensions/general/ArcimMigrationTheater.tsx": 2,
