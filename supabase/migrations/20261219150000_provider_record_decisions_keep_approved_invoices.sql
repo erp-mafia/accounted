@@ -1,6 +1,12 @@
+-- pg-test: tests/pg/provider-migration-record-decision.pg.test.ts
 -- decide_provider_migration_record keeps approved, attested, accrued and payment-batched supplier
 -- invoices as confirm_migration_invoice_vat does. Databases that already ran
 -- 20261120233000 get the guard from here.
+-- It also keeps what is settled or issued: a supplier invoice whose status is no longer open
+-- (paid, partially paid, credited, reversed, disputed) or that a kontantmetod cut-off carries, and
+-- a sales invoice that is no longer a draft or that was delivered (e-mail, Peppol), drawn by
+-- autogiro, sent to collection, written off or carried by a cut-off. Such a row takes only notes,
+-- payment reference and due date from the source; anything else needs a credit note here.
 CREATE OR REPLACE FUNCTION public.decide_provider_migration_record(
   p_job_id uuid,p_record_id uuid,p_company_id uuid,p_user_id uuid,p_action text,
   p_values jsonb DEFAULT '{}'::jsonb,p_items jsonb DEFAULT NULL,p_expected_updated_at timestamptz DEFAULT NULL)
@@ -50,9 +56,20 @@ BEGIN
           OR EXISTS(SELECT 1 FROM supplier_invoice_payments WHERE supplier_invoice_id=c.target_id)
           OR EXISTS(SELECT 1 FROM supplier_invoice_attestations WHERE supplier_invoice_id=c.target_id)
           OR EXISTS(SELECT 1 FROM accrual_schedules WHERE supplier_invoice_id=c.target_id)
-          OR EXISTS(SELECT 1 FROM supplier_payment_batch_items WHERE supplier_invoice_id=c.target_id);
+          OR EXISTS(SELECT 1 FROM supplier_payment_batch_items WHERE supplier_invoice_id=c.target_id)
+          -- Settled, credited or disputed: only an open invoice follows the source.
+          OR COALESCE(old_row->>'status','') NOT IN ('registered','approved','overdue')
+          OR EXISTS(SELECT 1 FROM kontantmetod_cutoff_entries WHERE supplier_invoice_id=c.target_id);
       ELSE
-        protected:=protected OR EXISTS(SELECT 1 FROM invoice_payments WHERE invoice_id=c.target_id);
+        -- An issued invoice is a document the customer has: only a draft follows the source.
+        protected:=protected OR COALESCE(old_row->>'status','draft')<>'draft'
+          OR EXISTS(SELECT 1 FROM invoice_payments WHERE invoice_id=c.target_id)
+          OR EXISTS(SELECT 1 FROM invoice_deliveries WHERE invoice_id=c.target_id)
+          OR EXISTS(SELECT 1 FROM peppol_deliveries WHERE invoice_id=c.target_id)
+          OR EXISTS(SELECT 1 FROM autogiro_debits WHERE invoice_id=c.target_id)
+          OR EXISTS(SELECT 1 FROM collection_cases WHERE invoice_id=c.target_id)
+          OR EXISTS(SELECT 1 FROM invoice_write_offs WHERE invoice_id=c.target_id)
+          OR EXISTS(SELECT 1 FROM kontantmetod_cutoff_entries WHERE invoice_id=c.target_id);
       END IF;
       IF protected AND (p_items IS NOT NULL OR EXISTS(SELECT 1 FROM jsonb_object_keys(p_values) k
         WHERE k NOT IN ('notes','payment_reference','due_date'))) THEN
