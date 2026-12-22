@@ -3,8 +3,8 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { RowFailure } from '@/components/ui/row-failure'
 import { Button } from '@/components/ui/button'
-import { useToast } from '@/components/ui/use-toast'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { INK2_UPPLYSNING_PAIRS, upplysningAnswer, type Ink2Upplysning } from '@/lib/reports/ink2/inputs'
@@ -36,12 +36,13 @@ function answerPatch(question: Question, value: boolean): Record<string, true | 
 export function UppdragstagareCard({ periodId }: { periodId: string }) {
   const t = useTranslations('dispositions_tax_basis')
   const locale = useLocale() as ErrorLocale
-  const { toast } = useToast()
   const { canWrite } = useCanWrite()
   // null until the saved answers are read; a failed read keeps the
   // questions closed (loadFailed) rather than showing them as unanswered.
   const [saved, setSaved] = useState<Record<string, unknown> | null>(null)
   const [loadFailed, setLoadFailed] = useState(false)
+  // A save that failed says so under the control (RowFailure), never in a toast.
+  const [failure, setFailure] = useState<string | null>(null)
   const [revisionSuggestion, setRevisionSuggestion] = useState<boolean | null>(null)
   const [saving, setSaving] = useState(false)
   const answers = saved ? answersFrom(saved) : null
@@ -69,6 +70,7 @@ export function UppdragstagareCard({ periodId }: { periodId: string }) {
   }, [load])
 
   async function save(question: Question, value: boolean) {
+    setFailure(null)
     if (!answers) return
     setSaving(true)
     try {
@@ -79,16 +81,12 @@ export function UppdragstagareCard({ periodId }: { periodId: string }) {
       })
       const json = await res.json().catch(() => null)
       if (!res.ok || !json?.data) {
-        toast({
-          title: t('uppdragstagare_save_failed'),
-          description: json?.error ? getErrorMessage(json.error, { locale }) : undefined,
-          variant: 'destructive',
-        })
+        setFailure(`${t('uppdragstagare_save_failed')}: ${json?.error ? getErrorMessage(json.error, { locale }) : undefined}`)
         return
       }
       setSaved(json.data.fieldValues)
     } catch {
-      toast({ title: t('uppdragstagare_save_failed'), variant: 'destructive' })
+      setFailure(t('uppdragstagare_save_failed'))
     } finally {
       setSaving(false)
     }
@@ -146,6 +144,7 @@ export function UppdragstagareCard({ periodId }: { periodId: string }) {
             </p>
           )}
         </div>
+        <RowFailure className="mt-2">{failure}</RowFailure>
       </CardContent>
     </Card>
   )
