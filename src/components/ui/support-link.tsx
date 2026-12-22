@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import dynamic from 'next/dynamic'
 import { useLocale, useTranslations } from 'next-intl'
-import { cn } from '@/lib/utils'
+import { cn, intlDateLocale } from '@/lib/utils'
 import {
   ChevronLeftIcon,
   ChevronRightIcon,
@@ -511,14 +511,14 @@ export function SupportLink({
   }
 
   const fmt = (iso: string) =>
-    new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(iso))
+    new Intl.DateTimeFormat(intlDateLocale(locale), { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(iso))
 
   // A ticket's name is the day it was opened: PostHog's ticket list carries no
   // subject, and the last message alone does not tell two tickets apart.
   const fmtDay = (iso: string) => {
     const d = new Date(iso)
     const sameYear = stockholmYearMonth(d).year === stockholmYearMonth().year
-    return new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short', ...(sameYear ? {} : { year: 'numeric' }) }).format(d)
+    return new Intl.DateTimeFormat(intlDateLocale(locale), { day: 'numeric', month: 'short', ...(sameYear ? {} : { year: 'numeric' }) }).format(d)
   }
 
   const statusLabel = (s: TicketStatus) => t(`status_${s}`)

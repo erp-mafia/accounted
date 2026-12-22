@@ -4,7 +4,7 @@ import React, { useMemo, useRef, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { AccountNumber } from '@/components/ui/account-number'
 import { TH_CLASS } from '@/components/ui/dry-table'
-import { cn, formatWholeKr } from '@/lib/utils'
+import { cn, formatWholeKr, intlDateLocale } from '@/lib/utils'
 import { formatAmountInput, parseAmountInput } from '@/lib/money'
 import { groupGrid, rowTotal, type GridRow } from '@/lib/budgets/grid'
 import { RESULT_CLASS_LABELS } from '@/lib/reports/result-class-labels'
@@ -30,7 +30,7 @@ export function BudgetGrid({ months, rows, editable, onCellChange }: Props) {
   const locale = useLocale()
   const model = useMemo(() => groupGrid(rows, months.length), [rows, months.length])
   const monthLabel = useMemo(() => {
-    const fmt = new Intl.DateTimeFormat(locale === 'en' ? 'en-GB' : 'sv-SE', { month: 'short' })
+    const fmt = new Intl.DateTimeFormat(intlDateLocale(locale), { month: 'short' })
     return (month: string) => fmt.format(new Date(`${month}-01T12:00:00`))
   }, [locale])
   const colCount = months.length + 2

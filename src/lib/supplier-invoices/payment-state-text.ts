@@ -9,7 +9,7 @@
  * agent's list through createTranslator.
  */
 import { todayIsoStockholm } from '@/lib/dates/iso'
-import { formatRowAmount } from '@/lib/utils'
+import { formatRowAmount, intlDateLocale } from '@/lib/utils'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import {
   supplierInvoicePaymentTone,
@@ -37,10 +37,10 @@ export interface SupplierInvoicePaymentStateTextOptions {
   today?: string
 }
 
-/** "20 dec", "20 dec 2025" in another year; "Dec 20" in English. No abbreviation dot, so a "·" or a comma can follow. */
+/** "20 dec", "20 dec 2025" in another year; "20 Dec" in English. No abbreviation dot, so a "·" or a comma can follow. */
 export function stateDay(iso: string, locale: string, today: string): string {
   const [year, month, day] = iso.split('-').map(Number) as [number, number, number]
-  return new Intl.DateTimeFormat(locale === 'en' ? 'en-US' : 'sv-SE', {
+  return new Intl.DateTimeFormat(intlDateLocale(locale), {
     day: 'numeric',
     month: 'short',
     ...(iso.slice(0, 4) === today.slice(0, 4) ? {} : { year: 'numeric' as const }),

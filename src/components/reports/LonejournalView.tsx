@@ -17,7 +17,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { ReportExportMenu } from '@/components/reports/ReportExportMenu'
-import { cn, formatCurrency, formatRowAmount } from '@/lib/utils'
+import { cn, formatCurrency, formatRowAmount, intlDateLocale } from '@/lib/utils'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import type { SalaryJournalReport, SalaryJournalRow } from '@/lib/reports/salary-journal'
 import { stockholmYearMonth } from '@/lib/dates/iso'
@@ -73,7 +73,7 @@ export function LonejournalView() {
   }, [query, requestKey, t])
 
   const monthName = (month: number) =>
-    new Intl.DateTimeFormat(locale, { month: 'long' }).format(new Date(2026, month - 1, 1))
+    new Intl.DateTimeFormat(intlDateLocale(locale), { month: 'long' }).format(new Date(2026, month - 1, 1))
 
   const yearOptions = Array.from({ length: 5 }, (_, i) => currentYear - i)
   const upToDate = result !== null && result.key === requestKey

@@ -32,7 +32,7 @@ describe('TaxSettingsForm: the register against the saved switch', () => {
     expect(text).toContain('Enligt bolagsuppgifterna från 14 dec. 2026 är företaget momsregistrerat.')
     expect(
       renderForm({ vat_registered: false }, { fTax: true, vat: true, readAt: READ_AT }, 'en').join(' '),
-    ).toContain('Per the company details from Dec 14, 2026, the company is VAT-registered.')
+    ).toContain('Per the company details from 14 Dec 2026, the company is VAT-registered.')
   })
 
   it('says it without a date when the snapshot has none', () => {

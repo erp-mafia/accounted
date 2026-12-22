@@ -27,7 +27,7 @@ import { isOutsideSupportCode } from '@/lib/bokslut/arsredovisning/flow/issues'
 import { k3TransitionHref } from '@/lib/bokslut/k3-transition/transition'
 import { AUDITOR_OPINIONS } from '@/lib/bokslut/arsredovisning/workflow-schemas'
 import { parseDecimalInput } from '@/lib/money'
-import { cn } from '@/lib/utils'
+import { cn, intlDateLocale } from '@/lib/utils'
 import { useAnnualReportFlow } from '../flow-context'
 import { FlowSaveNote, FlowUnitInput, useFieldDraft } from '../fields'
 import { SIE_EXPORT_HREF, SIE_IMPORT_HREF } from '../links'
@@ -42,7 +42,7 @@ const ASSET_REGISTER = '/assets'
 
 /** An ISO date written out ("1 januari 2026"), read as the calendar date it names. */
 function longDate(iso: string, locale: string): string {
-  return new Intl.DateTimeFormat(locale === 'en' ? 'en-GB' : 'sv-SE', {
+  return new Intl.DateTimeFormat(intlDateLocale(locale), {
     day: 'numeric',
     month: 'long',
     year: 'numeric',

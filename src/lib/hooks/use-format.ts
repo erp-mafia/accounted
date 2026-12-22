@@ -1,7 +1,7 @@
 'use client'
 
 import { useLocale } from 'next-intl'
-import { formatDateLong as formatDateLongRaw, formatFileSize as formatFileSizeRaw } from '@/lib/utils'
+import { formatDateLong as formatDateLongRaw, formatFileSize as formatFileSizeRaw, intlDateLocale } from '@/lib/utils'
 
 /**
  * Client-side hook returning locale-aware formatters.
@@ -17,5 +17,7 @@ export function useFormat() {
     locale,
     formatDateLong: (date: Date | string) => formatDateLongRaw(date, locale),
     formatFileSize: (bytes: number) => formatFileSizeRaw(bytes, locale),
+    /** A date (and time) in the UI language with the given parts, day first in both (intlDateLocale). */
+    dateTime: (date: Date, options: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat(intlDateLocale(locale), options).format(date),
   }
 }
