@@ -1023,7 +1023,7 @@
     "files": {}
   },
   "failureToast": {
-    "count": 819,
+    "count": 811,
     "files": {
       "app/(auth)/login/login-client.tsx": 1,
       "app/(auth)/mfa/verify/page.tsx": 1,
@@ -1245,7 +1245,7 @@
       "components/settings/useApiKeys.ts": 1,
       "components/signing/CopyLink.tsx": 1,
       "components/signing/SigningRequestCard.tsx": 2,
-      "components/skattekonto/SkattekontoBookDialog.tsx": 9,
+      "components/skattekonto/SkattekontoBookDialog.tsx": 1,
       "components/skattekonto/SkattekontoLinkProposalsDialog.tsx": 1,
       "components/skattekonto/SkattekontoMatchDialog.tsx": 2,
       "components/skattekonto/use-skattekonto-bulk-outcome.ts": 1,
