@@ -48,7 +48,8 @@ export const MAX_LINKED_CANDIDATES = 3
  * the target. Any other link as it is.
  */
 export function unwrapTrackedLink(raw: string): string {
-  const match = /^https?:\/\/[^/]+\/CL0\/(https?(?::|%3A)[^/]+(?:\/[^/]+)*?)\/\d+\/[0-9a-f-]{20,}/i.exec(raw)
+  // The target is one path segment (its slashes encoded), so every part is a run of one kind: no backtracking.
+  const match = /^https?:\/\/[^/]{1,253}\/CL0\/(https?(?::|%3A)[^/]{1,4000})\/\d{1,4}\/[0-9a-f-]{20,200}/i.exec(raw)
   if (!match) return raw
   try {
     return decodeURIComponent(match[1])
@@ -96,8 +97,8 @@ export function candidateOf(raw: string): LinkedDocumentCandidate | null {
 /** Every http(s) address in the mail: its HTML links, then its text. */
 function addressesIn(html: string | null | undefined, text: string | null | undefined): string[] {
   const found: string[] = []
-  for (const m of (html ?? '').matchAll(/\bhref\s*=\s*(["'])(https?:\/\/[^"']+)\1/gi)) found.push(m[2])
-  for (const m of (text ?? '').matchAll(/https?:\/\/[^\s<>"'\])]+/gi)) found.push(m[0])
+  for (const m of (html ?? '').matchAll(/\bhref\s{0,20}=\s{0,20}(["'])(https?:\/\/[^"'<>]{1,4000})\1/gi)) found.push(m[2])
+  for (const m of (text ?? '').matchAll(/https?:\/\/[^\s<>"'\])]{1,4000}/gi)) found.push(m[0])
   return found
 }
 
@@ -125,7 +126,7 @@ export function linkedDocumentCandidates(html: string | null | undefined, text: 
  * that draws its link with script).
  */
 export function pdfLinkOnPage(html: string, pageUrl: string): string | null {
-  for (const m of html.matchAll(/\bhref\s*=\s*(["'])([^"']+)\1/gi)) {
+  for (const m of html.matchAll(/\bhref\s{0,20}=\s{0,20}(["'])([^"'<>]{1,4000})\1/gi)) {
     let url: URL
     try {
       url = new URL(m[2].replace(/&amp;/gi, '&'), pageUrl)

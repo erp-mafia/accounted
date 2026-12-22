@@ -58,6 +58,16 @@ describe('linkedDocumentCandidates', () => {
   })
 })
 
+describe('reading a hostile mail', () => {
+  it('reads links in time that grows with the mail, not faster', () => {
+    const started = performance.now()
+    unwrapTrackedLink(`https://t.example/CL0/https:${'%2F'.repeat(20_000)}`)
+    linkedDocumentCandidates(`${'<a href="'.repeat(20_000)}`, `https://${'a/'.repeat(50_000)}`)
+    pdfLinkOnPage(`${'href="x'.repeat(30_000)}`, 'https://billogram.com/l/A')
+    expect(performance.now() - started).toBeLessThan(2_000)
+  })
+})
+
 describe('pdfLinkOnPage', () => {
   it("finds the service's own PDF link on its page, resolved against the page", () => {
     const page = '<a href="/recipient/latest-pdf/abc/X/Y/1.pdf?uid=q">Ladda ner PDF</a><a href="https://example.com/x.pdf">annat</a>'
