@@ -335,9 +335,11 @@ const RemovedInboxItemOut = z.object({
     })
     .describe('Who deleted it.'),
   removed_because: z
-    .enum(['copy_of_booked', 'private_purchase'])
+    .enum(['copy_of_booked', 'private_purchase', 'not_a_document'])
     .nullable()
-    .describe('Why the system took it out: a copy of a purchase already booked, or a private purchase from a personal mailbox. Null for any other removal.'),
+    .describe(
+      'Why the system took it out: a copy of a purchase already booked, a private purchase from a personal mailbox, or a mail that reads as no business document (a conversation, a notification). Null for any other removal.',
+    ),
 })
 
 export const inboxItemsListRemoved = defineOperation({

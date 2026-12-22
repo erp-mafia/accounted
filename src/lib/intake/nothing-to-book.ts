@@ -2,7 +2,8 @@
  * Whether a reading carries nothing a booking or a payment could use: the
  * inflow sorter's test for a letter to handle (./sorter.ts rule 7), and the
  * Inkorg's for a document nobody is asked who paid (lib/inkorg/decision.ts
- * nothing_to_book). Its own module, with no import that runs, because the
+ * nothing_to_book), and whether the reading says it is no business document
+ * at all (readsAsNoBusinessDocument). Its own module, with no import that runs, because the
  * Inkorg's first view reads it and must not bring the sorter's lookups along.
  *
  * Pure: no client, no I/O.
@@ -50,4 +51,25 @@ export function nothingToBook(reading: AmountReading): boolean {
   if (present(invoice?.dueDate) || present(invoice?.paymentReference)) return false
   const supplier = reading.supplier
   return !present(supplier?.bankgiro) && !present(supplier?.plusgiro) && !present(supplier?.iban)
+}
+
+/** The reading fields readsAsNoBusinessDocument reads. */
+export interface KindReading {
+  documentKind?: string | null
+  sellerIsOwnCompany?: boolean | null
+  supplier?: { name?: string | null } | null
+}
+
+/**
+ * The reading says the document is no business document of the company's: it
+ * reads as "other" (not a receipt, an invoice, a credit note or a letter from
+ * an authority) and names no seller. A mail that is itself a conversation, an
+ * issue tracker's notification, a colleague's ticket or a customer's question
+ * reads so; a contract, a statement or an order confirmation names the company
+ * it is from. Never the company's own sale, which reads as "other" without a
+ * seller too (sellerIsOwnCompany): that one is linked to its payment.
+ */
+export function readsAsNoBusinessDocument(reading: KindReading): boolean {
+  if (reading.documentKind !== 'other' || reading.sellerIsOwnCompany === true) return false
+  return !present(reading.supplier?.name)
 }

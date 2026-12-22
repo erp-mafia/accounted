@@ -119,10 +119,10 @@ import { prepaidDeduction } from '@/lib/documents/reading/assemble'
 import { normalizeDate } from '@/lib/documents/extract/fields'
 import { roundOre } from '@/lib/money'
 import { isUnderlagDivergent, itemStage, removalCanBePutBack } from '@/lib/documents/inbox-item-state'
-import { itemHeadline, type InkorgItem, type ReadingRetry, type UnderlagStatus } from './items'
+import { doorOf, itemHeadline, type InkorgItem, type ReadingRetry, type UnderlagStatus } from './items'
 import type { SameFileOnEntry } from './same-file'
 import type { SamePurchaseBasis } from '@/lib/documents/same-purchase-reading'
-import { nothingToBook } from '@/lib/intake/nothing-to-book'
+import { nothingToBook, readsAsNoBusinessDocument } from '@/lib/intake/nothing-to-book'
 import { skatteverketLetter, type SkattekontoPayment } from './skatteverket-letter'
 import { namedPaymentAccount, paymentAccountOfCard, type InkorgPaymentAccount } from './payment-accounts'
 import type { CardPayment, CardPaymentCandidate } from './card-payment'
@@ -216,6 +216,8 @@ export type DecisionEvidence =
       zeroTotal: boolean
       /** The mail only links to its receipt or invoice ("download your receipt here"): the document is behind the link. */
       behindLink: boolean
+      /** It reads as no business document at all, whatever sums its text names (lib/intake/nothing-to-book.ts readsAsNoBusinessDocument). */
+      noDocument: boolean
     }
   | { kind: 'underlag_status'; status: Exclude<UnderlagStatus, 'anchored'> }
   | { kind: 'credit_note' }
@@ -555,19 +557,32 @@ export function nothingRead(data: InkorgItem['extracted_data']): boolean {
 /**
  * Read, and nothing on it to book (lib/intake/nothing-to-book.ts): no
  * amount anywhere, or only a total of 0, no due date, no OCR or payment
- * reference and no giro or account. Never a supplier invoice or a credit
+ * reference and no giro or account; or a mail the connected mailbox filed
+ * reads as no business document at all (a conversation, a notification, a
+ * ticket), whatever sums it names (mailReadsAsNoDocument). Never a supplier invoice or a credit
  * note (a bill whose amount the reading missed is registered by hand), the
  * company's own invoice, a half of a pair or a document nothing was read off
  * (that one is read again first: not_read).
  */
-export function readNothingToBook(item: Pick<InkorgItem, 'extracted_data' | 'kind_hint' | 'pairing'>): boolean {
+export function readNothingToBook(item: Pick<InkorgItem, 'extracted_data' | 'kind_hint' | 'pairing' | 'source' | 'channel_context'>): boolean {
   const data = item.extracted_data
   if (!data || nothingRead(data) || item.pairing) return false
   if (isOwnIssuedInvoice(data)) return false
   // An invoice is a bill whatever was read off it: one whose amount the reading missed is registered by hand.
   const kind = resolveInboxKind({ kind_hint: item.kind_hint ?? null, extracted_data: data })
   if (kind === 'credit_note' || kind === 'supplier_invoice') return false
-  return nothingToBook(data)
+  return mailReadsAsNoDocument(item) || nothingToBook(data)
+}
+
+/**
+ * A mail the connected mailbox filed (picked by the reader, not by a person)
+ * that reads as no business document: asked nothing about a payment, whatever
+ * sums its text names. What a person uploaded or forwarded keeps its
+ * question: an agency's invoice read as "other" is still registered (crm#1799).
+ */
+function mailReadsAsNoDocument(item: Pick<InkorgItem, 'extracted_data' | 'kind_hint' | 'source' | 'channel_context'>): boolean {
+  if (!item.extracted_data || item.kind_hint) return false
+  return doorOf(item) === 'mailbox' && readsAsNoBusinessDocument(item.extracted_data)
 }
 
 /**
@@ -851,6 +866,7 @@ function focusDecisionOf(
         kind: 'nothing_to_book',
         zeroTotal: typeof total === 'number' && total === 0,
         behindLink: linksToItsDocument(item.email_body_text),
+        noDocument: mailReadsAsNoDocument(item),
       },
       actions: context.canRead && item.document_id ? ['not_underlag', 'retry_reading'] : ['not_underlag'],
       quietActions: [],

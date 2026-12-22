@@ -14,6 +14,13 @@ import type { RemovedInboxItem } from '@/lib/operations/inbox-restore'
 import { cn, formatCurrency, formatDateLong } from '@/lib/utils'
 import { fetchRemovedItems, restoreRemovedItem } from './removed-items-client'
 
+/** The line Senast borttagna shows for an item the system took out, by its reason. */
+const REMOVED_BECAUSE_TEXT = {
+  copy_of_booked: 'removed_when_copy',
+  private_purchase: 'removed_when_private',
+  not_a_document: 'removed_when_not_document',
+} as const satisfies Record<NonNullable<RemovedInboxItem['removed_because']>, string>
+
 /**
  * Senast borttagna: the quiet way back for a document taken out of the
  * inbox by mistake. A link that opens the last deleted items (GET
@@ -133,9 +140,10 @@ function RemovedItemsList({ onRestored }: { onRestored: () => void | Promise<voi
           item.removed_by.user_id || item.removed_by.actor_type !== 'user'
             ? attribute({ actorType: item.removed_by.actor_type, userId: item.removed_by.user_id }, { inline: true })
             : null
-        // The system says why it took one out: a copy of what is booked, or a private purchase from a personal mailbox.
+        // The system says why it took one out: a copy of what is booked, a private purchase from a personal mailbox,
+        // or a mail with no business document in it.
         const when = item.removed_because
-          ? t(item.removed_because === 'copy_of_booked' ? 'removed_when_copy' : 'removed_when_private', { date })
+          ? t(REMOVED_BECAUSE_TEXT[item.removed_because], { date })
           : who
             ? t('removed_when_by', { date, who })
             : t('removed_when', { date })
