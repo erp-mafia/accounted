@@ -11,6 +11,7 @@ import {
   DialogContent,
   DialogDescription,
   DialogFooter,
+  DialogFailure,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
@@ -104,14 +105,13 @@ export function PauseRuleDialog({
               autoFocus
               data-ph-mask
             />
-            {error && (
-              <p role="alert" className="text-xs text-destructive">
-                {error}
-              </p>
-            )}
           </div>
           <DialogFooter>
-            <DialogConsequence>{t('pause_consequence')}</DialogConsequence>
+            {error ? (
+              <DialogFailure>{error}</DialogFailure>
+            ) : (
+              <DialogConsequence>{t('pause_consequence')}</DialogConsequence>
+            )}
             <Button type="button" variant="ghost" onClick={close} disabled={busy}>
               {tCommon('cancel')}
             </Button>

@@ -35,6 +35,9 @@ describe('failure-above-footer', () => {
   it.each([
     '<div>{error && <p className="text-sm text-destructive">{error}</p>}<DialogFooter><Button /></DialogFooter></div>',
     '<div>\n  {error && (\n    <p role="alert" className="text-xs text-destructive">\n      {error}\n    </p>\n  )}\n  <DialogFooter />\n</div>',
+    // The last thing in the block right before the footer.
+    '<div><div className="space-y-4"><Input />{submitError && <p className="text-[13px] text-destructive">{submitError}</p>}</div><DialogFooter /></div>',
+    '<div><div>{(error ?? blocked) && <p className="text-sm text-destructive">{error ?? blocked}</p>}</div><DialogFooter /></div>',
   ])('flags %s', (src) => {
     expect(rules(`const x = ${src}`)).toContain('failure-above-footer')
   })
@@ -46,6 +49,8 @@ describe('failure-above-footer', () => {
     '<div>{bad && <p className="text-sm text-destructive">Minst två rader.</p>}<DialogFooter /></div>',
     // Not right before a footer.
     '<div>{error && <p className="text-sm text-destructive">{error}</p>}<Input /><DialogFooter /></div>',
+    // A field's own validation sentence, from the catalogue.
+    '<div><div><Input />{late && <p className="text-xs text-destructive">{t(\'date_after_today\')}</p>}</div><DialogFooter /></div>',
   ])('leaves %s alone', (src) => {
     expect(rules(`const x = ${src}`)).not.toContain('failure-above-footer')
   })

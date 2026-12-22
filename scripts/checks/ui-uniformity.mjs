@@ -154,7 +154,8 @@
  *                           dismiss is the quiet ghost button, the primary is
  *                           the one raised choice (convention 13).
  *   failure-above-footer    a red <p className="... text-destructive">{error}</p>
- *                           drawn right before a <DialogFooter>: a dialog says why
+ *                           drawn right before a <DialogFooter> (or as the
+ *                           last thing in the block before it): a dialog says why
  *                           its action failed with DialogFailure inside the
  *                           footer (12px, the consequence's place), as
  *                           ConfirmDialog and the destructive confirm do
@@ -505,17 +506,34 @@ export function findInSource(file, text) {
     if (ts.isJsxElement(node)) {
       // A {cond && <p className="... text-destructive">} right before a <DialogFooter>.
       const raw = node.children.filter((c) => !(ts.isJsxText(c) && c.containsOnlyTriviaWhiteSpaces))
-      raw.forEach((c, i) => {
+      const lastOf = (el) => {
+        if (!ts.isJsxElement(el)) return null
+        const inner = el.children.filter((k) => !(ts.isJsxText(k) && k.containsOnlyTriviaWhiteSpaces))
+        return inner[inner.length - 1] ?? null
+      }
+      raw.forEach((sibling, i) => {
         const next = raw[i + 1]
         if (!next || !(ts.isJsxElement(next) || ts.isJsxSelfClosingElement(next)) || jsxTag(next) !== 'DialogFooter') return
-        if (!ts.isJsxExpression(c) || !c.expression || !ts.isBinaryExpression(c.expression)) return
+        // Right before the footer, or the last thing in the block right before it.
+        const c = ts.isJsxExpression(sibling) ? sibling : lastOf(sibling)
+        if (!c || !ts.isJsxExpression(c) || !c.expression || !ts.isBinaryExpression(c.expression)) return
         if (c.expression.operatorToken.kind !== ts.SyntaxKind.AmpersandAmpersandToken) return
         let right = c.expression.right
         while (ts.isParenthesizedExpression(right)) right = right.expression
         if (!ts.isJsxElement(right) || jsxTag(right) !== 'p') return
         // Only a failure held in state ({error}): a fixed validation sentence stays in the body.
         const body = right.children.filter((k) => !(ts.isJsxText(k) && k.containsOnlyTriviaWhiteSpaces))
-        if (body.length !== 1 || !ts.isJsxExpression(body[0])) return
+        if (body.length !== 1 || !ts.isJsxExpression(body[0]) || !body[0].expression) return
+        // A value from state (error, state.error, error ?? blocked), not a translated sentence.
+        const isStateValue = (e) =>
+          ts.isIdentifier(e) ||
+          ts.isPropertyAccessExpression(e) ||
+          (ts.isParenthesizedExpression(e) && isStateValue(e.expression)) ||
+          (ts.isBinaryExpression(e) &&
+            [ts.SyntaxKind.QuestionQuestionToken, ts.SyntaxKind.BarBarToken].includes(e.operatorToken.kind) &&
+            isStateValue(e.left) &&
+            isStateValue(e.right))
+        if (!isStateValue(body[0].expression)) return
         const cls = right.openingElement.attributes.properties.find((a) => ts.isJsxAttribute(a) && a.name.getText(sf) === 'className')
         if (cls && /\btext-destructive\b/.test(cls.getText(sf))) push(c, 'failure-above-footer', 'p.text-destructive')
       })
