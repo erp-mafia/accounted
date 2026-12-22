@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { knownUnderlagCount, readReferencedDocuments } from '../referenced-underlag'
+import { knownUnderlagCount, readDocumentsOfReferences, readReferencedDocuments } from '../referenced-underlag'
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
 const references = (...ids: (string | undefined)[]) =>
@@ -66,5 +66,23 @@ describe('the documents a verifikat holds through its invoices', () => {
   it('leave out a document that is gone, which is no failed read', async () => {
     answerDocuments({ a: 404 })
     expect(await readReferencedDocuments(references('a'), new Set())).toEqual({ documents: [], complete: true })
+  })
+})
+
+// The voucher's detail read hands its references over: only the documents are read here.
+describe('the documents of references already read', () => {
+  it('are read once each, without the verifikat own ones, and the references are not asked for again', async () => {
+    const fetchMock = answerDocuments({ a: 200 })
+    const read = await readDocumentsOfReferences([{ document_id: 'a' }, { document_id: 'a' }, { document_id: 'own' }, {}], new Set(['own']))
+    expect(read).toEqual({ documents: [{ id: 'a', file_name: 'a.pdf', referenced: true }], complete: true })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(fetchMock).toHaveBeenCalledWith('/api/documents/a')
+  })
+
+  it('are a short list after a failed read of one, and leave out one that is gone', async () => {
+    answerDocuments({ a: 200, b: 500, c: 404 })
+    const read = await readDocumentsOfReferences<{ id: string }>([{ document_id: 'a' }, { document_id: 'b' }, { document_id: 'c' }], new Set())
+    expect(read.documents.map((document) => document.id)).toEqual(['a'])
+    expect(read.complete).toBe(false)
   })
 })
