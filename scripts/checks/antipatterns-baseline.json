@@ -1023,7 +1023,7 @@
     "files": {}
   },
   "failureToast": {
-    "count": 503,
+    "count": 501,
     "files": {
       "app/(auth)/login/login-client.tsx": 1,
       "app/(auth)/mfa/verify/page.tsx": 1,
@@ -1130,12 +1130,10 @@
       "components/inkorg/AddMailboxDialog.tsx": 7,
       "components/inkorg/FocusDecision.tsx": 4,
       "components/inkorg/InkorgPage.tsx": 4,
-      "components/inkorg/PortalLinkForm.tsx": 1,
       "components/inkorg/UploadButton.tsx": 2,
       "components/inkorg/use-attach-underlag.tsx": 5,
       "components/inkorg/use-focus-actions.tsx": 5,
       "components/inkorg/use-undo-removal.tsx": 2,
-      "components/invoices/autogiro/AutogiroAgreementSection.tsx": 1,
       "components/invoices/autogiro/AutogiroDebitsSection.tsx": 1,
       "components/invoices/autogiro/AutogiroFilesSection.tsx": 1,
       "components/invoices/autogiro/CustomerAutogiroSection.tsx": 1,

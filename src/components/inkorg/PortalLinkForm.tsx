@@ -3,9 +3,9 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
+import { RowFailure } from '@/components/ui/row-failure'
 import { Input } from '@/components/ui/input'
 import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
-import { useToast } from '@/components/ui/use-toast'
 import { normalizePortalUrl } from '@/lib/receipt-hunt/company-portals'
 import { cn } from '@/lib/utils'
 
@@ -31,7 +31,6 @@ export function PortalLinkForm({
   className?: string
 }) {
   const t = useTranslations('inkorg')
-  const { toast } = useToast()
   const inputRef = useRef<HTMLInputElement | null>(null)
   const [value, setValue] = useState(initialUrl)
   const [invalid, setInvalid] = useState(false)
@@ -47,8 +46,8 @@ export function PortalLinkForm({
     if (busy) return
     const link = normalizePortalUrl(value)
     if (!link.ok) {
+      // Said under the field (RowFailure), which also marks itself invalid.
       setInvalid(true)
-      toast({ title: t('portal_url_invalid'), variant: 'destructive' })
       inputRef.current?.focus()
       return
     }
@@ -110,6 +109,7 @@ export function PortalLinkForm({
           {t('portal_remove')}
         </button>
       )}
+      <RowFailure className="basis-full">{invalid ? t('portal_url_invalid') : null}</RowFailure>
     </form>
   )
 }
