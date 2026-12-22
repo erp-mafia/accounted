@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState, Fragment } from 'react'
 import { useTranslations } from 'next-intl'
 import { Badge } from '@/components/ui/badge'
-import { RowFailure } from '@/components/ui/row-failure'
+import { RowFailure, useRowFailure } from '@/components/ui/row-failure'
 import { DestructiveConfirmDialog, useDestructiveConfirm } from '@/components/ui/destructive-confirm-dialog'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -31,6 +31,12 @@ const STATUS_VARIANT: Record<Exclude<CompanySendingDomain['status'], 'verified'>
   pending: 'secondary',
   failed: 'destructive',
 }
+
+/** RowFailure keys: the rows whose actions can fail. */
+const CLAIM_ROW = 'claim'
+const DOMAIN_ROW = 'domain'
+const ENABLED_ROW = 'enabled'
+const SENDER_ROW = 'sender'
 
 /**
  * Opt-in "send invoice email from our own domain" section. Rendered only
@@ -108,18 +114,17 @@ export function InvoiceSenderDomainSettings({ companyName }: { companyName: stri
     void fetchDomain()
   }, [canManage, fetchDomain])
 
+  // A failed action says so under the row it was pressed in (RowFailure), never in a toast.
+  const { failureFor, fail: failRow, clear: clearRowFailure } = useRowFailure()
   const fail = useCallback(
-    (title: string, err: unknown) => {
-      toast({
-        title,
-        description: err instanceof Error ? getUserErrorMessage(err, { locale: errorLocale }) : t('try_again'),
-        variant: 'destructive',
-      })
+    (row: string, title: string, err: unknown) => {
+      failRow(row, `${title}: ${err instanceof Error ? getUserErrorMessage(err, { locale: errorLocale }) : t('try_again')}`)
     },
-    [errorLocale, t, toast],
+    [errorLocale, failRow, t],
   )
 
   const handleClaim = useCallback(async () => {
+    clearRowFailure()
     if (!domainInput.trim()) return
     setIsClaiming(true)
     try {
@@ -140,13 +145,14 @@ export function InvoiceSenderDomainSettings({ companyName }: { companyName: stri
       setDomainInput('')
       toast({ title: t('claim_success_title'), description: t('claim_success_description') })
     } catch (err) {
-      fail(t('claim_error_title'), err)
+      fail(CLAIM_ROW, t('claim_error_title'), err)
     } finally {
       setIsClaiming(false)
     }
-  }, [applyRow, domainInput, fail, t, toast])
+  }, [applyRow, clearRowFailure, domainInput, fail, t, toast])
 
   const handleVerify = useCallback(async () => {
+    clearRowFailure()
     setIsChecking(true)
     try {
       const res = await fetch(`${BASE}/verify`, { method: 'POST' })
@@ -159,14 +165,15 @@ export function InvoiceSenderDomainSettings({ companyName }: { companyName: stri
           : { title: t('verify_pending_title'), description: t('verify_pending_description') },
       )
     } catch (err) {
-      fail(t('verify_error_title'), err)
+      fail(DOMAIN_ROW, t('verify_error_title'), err)
     } finally {
       setIsChecking(false)
     }
-  }, [applyRow, fail, t, toast])
+  }, [applyRow, clearRowFailure, fail, t, toast])
 
   const patch = useCallback(
-    async (body: { sender_local_part?: string; sender_name?: string | null; enabled?: boolean }) => {
+    async (body: { sender_local_part?: string; sender_name?: string | null; enabled?: boolean }, row: string) => {
+      clearRowFailure()
       setIsSaving(true)
       try {
         const res = await fetch(BASE, {
@@ -179,17 +186,17 @@ export function InvoiceSenderDomainSettings({ companyName }: { companyName: stri
         applyRow(json.data)
         toast({ title: t('saved_title') })
       } catch (err) {
-        fail(t('save_error_title'), err)
+        fail(row, t('save_error_title'), err)
       } finally {
         setIsSaving(false)
       }
     },
-    [applyRow, fail, t, toast],
+    [applyRow, clearRowFailure, fail, t, toast],
   )
 
   const handleSaveSender = useCallback(() => {
     const name = senderName.trim()
-    void patch({ sender_local_part: localPart.trim(), sender_name: name ? name : null })
+    void patch({ sender_local_part: localPart.trim(), sender_name: name ? name : null }, SENDER_ROW)
   }, [localPart, patch, senderName])
 
   // The app's own confirm, not the browser's: a failed removal stays in it with the reason.
@@ -279,6 +286,7 @@ export function InvoiceSenderDomainSettings({ companyName }: { companyName: stri
               <PlusIcon className="h-4 w-4" />
               {t('add_button')}
             </Button>
+            <RowFailure className="basis-full">{failureFor(CLAIM_ROW)}</RowFailure>
           </SettingsRow>
           <SettingsRowNote className="block px-1 pt-2">{t('fallback_note')}</SettingsRowNote>
         </>
@@ -306,6 +314,7 @@ export function InvoiceSenderDomainSettings({ companyName }: { companyName: stri
                 {!isRemoving && <TrashIcon className="h-3.5 w-3.5" />}
               </Button>
             </div>
+            <RowFailure className="basis-full">{failureFor(DOMAIN_ROW)}</RowFailure>
           </SettingsRow>
 
           {domain.status === 'verified' ? (
@@ -314,10 +323,11 @@ export function InvoiceSenderDomainSettings({ companyName }: { companyName: stri
                 <Switch
                   checked={domain.enabled}
                   disabled={isSaving}
-                  onCheckedChange={(checked) => void patch({ enabled: checked })}
+                  onCheckedChange={(checked) => void patch({ enabled: checked }, ENABLED_ROW)}
                   aria-label={t('enabled_label')}
                 />
                 <SettingsRowNote>{domain.enabled ? t('enabled_on') : t('enabled_off')}</SettingsRowNote>
+                <RowFailure className="basis-full">{failureFor(ENABLED_ROW)}</RowFailure>
               </SettingsRow>
               <SettingsRow label={t('address_label')} htmlFor="invoice-sender-local-part" help={t('address_hint')}>
                 <Input
@@ -358,6 +368,7 @@ export function InvoiceSenderDomainSettings({ companyName }: { companyName: stri
                   {isSaving ? t('saving') : t('save')}
                 </Button>
               </div>
+              <RowFailure className="px-1 pt-1 text-right">{failureFor(SENDER_ROW)}</RowFailure>
             </>
           ) : (
             <div className="space-y-3 px-1 py-3">

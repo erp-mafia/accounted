@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
+import { RowFailure } from '@/components/ui/row-failure'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { useToast } from '@/components/ui/use-toast'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
@@ -15,11 +16,13 @@ import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-messag
 export function ChangeCardButton() {
   const t = useTranslations('clients')
   const locale = useLocale() as ErrorLocale
-  const { toast } = useToast()
   const [pending, setPending] = useState(false)
+  // A portal that could not open says so under the button (RowFailure), never in a toast.
+  const [failure, setFailure] = useState<string | null>(null)
 
   async function open() {
     if (pending) return
+    setFailure(null)
     setPending(true)
     try {
       const res = await fetch('/api/clients/billing/portal', { method: 'POST' })
@@ -28,17 +31,20 @@ export function ChangeCardButton() {
         window.location.assign(body.url)
         return
       }
-      toast({ title: t('billing_portal_failed'), description: getErrorMessage(body, { locale, statusCode: res.status }), variant: 'destructive' })
+      setFailure(`${t('billing_portal_failed')}: ${getErrorMessage(body, { locale, statusCode: res.status })}`)
     } catch (error) {
-      toast({ title: t('billing_portal_failed'), description: getErrorMessage(error, { locale }), variant: 'destructive' })
+      setFailure(`${t('billing_portal_failed')}: ${getErrorMessage(error, { locale })}`)
     }
     setPending(false)
   }
 
   return (
-    <Button variant="outline" loading={pending} onClick={() => void open()}>
-      {t('billing_change_card')}
-    </Button>
+    <div className="space-y-1">
+      <Button variant="outline" loading={pending} onClick={() => void open()}>
+        {t('billing_change_card')}
+      </Button>
+      <RowFailure>{failure}</RowFailure>
+    </div>
   )
 }
 
