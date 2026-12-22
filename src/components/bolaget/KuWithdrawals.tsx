@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { Badge } from '@/components/ui/badge'
+import { RowFailure } from '@/components/ui/row-failure'
 import { Button } from '@/components/ui/button'
 import { LIST_BLEED_CLASS, TD_CLASS, TH_CLASS } from '@/components/ui/dry-table'
 import { useToast } from '@/components/ui/use-toast'
@@ -22,9 +23,12 @@ export function KuWithdrawals({ withdrawals, canAdmin, onChanged }: { withdrawal
   const locale = useLocale() as ErrorLocale
   const { toast } = useToast()
   const [busy, setBusy] = useState<string | null>(null)
+  // A save that failed says so under the control (RowFailure), never in a toast.
+  const [failure, setFailure] = useState<string | null>(null)
   if (withdrawals.length === 0) return null
 
   async function setNeverFiled(w: KuWithdrawal, neverFiled: boolean) {
+    setFailure(null)
     setBusy(w.id)
     try {
       const res = await fetch(`/api/bolaget/capital/ku-withdrawals/${w.id}`, {
@@ -34,7 +38,7 @@ export function KuWithdrawals({ withdrawals, canAdmin, onChanged }: { withdrawal
       })
       const body = await res.json().catch(() => null)
       if (!res.ok) {
-        toast({ title: t('failed'), description: getErrorMessage(body, { locale, fallback: t('failed') }), variant: 'destructive' })
+        setFailure(`${t('failed')}: ${getErrorMessage(body, { locale, fallback: t('failed') })}`)
         return
       }
       toast({ title: neverFiled ? t('saved_never_filed') : t('saved_withdraw') })
@@ -81,6 +85,7 @@ export function KuWithdrawals({ withdrawals, canAdmin, onChanged }: { withdrawal
         </table>
       </div>
       {canAdmin && <p className="max-w-[760px] text-xs text-muted-foreground">{t('never_filed_hint')}</p>}
+      <RowFailure>{failure}</RowFailure>
     </div>
   )
 }

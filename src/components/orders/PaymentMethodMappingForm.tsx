@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
+import { RowFailure } from '@/components/ui/row-failure'
 import { useToast } from '@/components/ui/use-toast'
 import { useViewerLock } from '@/components/ui/viewer-lock'
 import {
@@ -70,6 +71,8 @@ export function PaymentMethodMappingForm({
   // no save until a read succeeds, so a save never overwrites what is stored.
   const [loadFailed, setLoadFailed] = useState(false)
   const [saving, setSaving] = useState(false)
+  // A save that failed says so under the control (RowFailure), never in a toast.
+  const [failure, setFailure] = useState<string | null>(null)
   // Every payment method the store's orders carry, hidden orders included.
   const [methods, setMethods] = useState<StorePaymentMethod[]>([])
 
@@ -149,6 +152,7 @@ export function PaymentMethodMappingForm({
   )
 
   async function save() {
+    setFailure(null)
     setSaving(true)
     try {
       const stored = await savePaymentMethodMap({ platform, store_scope: storeScope }, (map) =>
@@ -160,7 +164,7 @@ export function PaymentMethodMappingForm({
       }
       toast({ title: t('mapping_saved') })
     } catch {
-      toast({ title: t('mapping_save_failed'), variant: 'destructive' })
+      setFailure(t('mapping_save_failed'))
     } finally {
       setSaving(false)
     }
@@ -253,6 +257,7 @@ export function PaymentMethodMappingForm({
           </Button>
         )}
       </div>
+      <RowFailure className="px-1 pt-1 text-right">{failure}</RowFailure>
     </SettingsGroup>
   )
 }
