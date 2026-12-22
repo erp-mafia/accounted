@@ -14,6 +14,7 @@ import {
 import { AttnLine } from '@/components/ui/attn-line'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { RowFailure, useRowFailure } from '@/components/ui/row-failure'
 import { useViewerLock } from '@/components/ui/viewer-lock'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -158,6 +159,13 @@ function BooleanQuestion({
   )
 }
 
+/** RowFailure keys: one per action row of the studio. */
+const SCOPE_ROW = 'scope'
+const CONTENT_ROW = 'content'
+const ROSTER_ROW = 'roster'
+const SNAPSHOT_ROW = 'snapshot'
+const LOCK_ROW = 'lock'
+
 export function AnnualReportStudio({
   periodId,
   periodStart,
@@ -193,6 +201,8 @@ export function AnnualReportStudio({
   const [versions, setVersions] = useState<AnnualReportVersionSummary[]>([])
   const [saving, setSaving] = useState(false)
   const [creatingVersion, setCreatingVersion] = useState<'snapshot' | 'finalize' | null>(null)
+  // A failed save, confirm, draft or lock says so under the button that was pressed (RowFailure).
+  const { failureFor, fail: failRow, clear: clearRowFailure } = useRowFailure()
 
   const complianceUrl = `/api/bookkeeping/fiscal-periods/${periodId}/arsredovisning/compliance`
   const versionsUrl = `/api/bookkeeping/fiscal-periods/${periodId}/arsredovisning/versions`
@@ -263,6 +273,7 @@ export function AnnualReportStudio({
   }
 
   const saveProfile = async () => {
+    clearRowFailure()
     if (!profile) return
     setSaving(true)
     try {
@@ -307,19 +318,16 @@ export function AnnualReportStudio({
       setProfile(next.profile)
       toast({ title: t('scope_saved') })
     } catch (err) {
-      toast({
-        title: t('save_error'),
-        description: err instanceof Error ? getUserErrorMessage(err) : undefined,
-        variant: 'destructive',
-      })
+      failRow(SCOPE_ROW, err instanceof Error ? `${t('save_error')}: ${getUserErrorMessage(err)}` : t('save_error'))
     } finally {
       setSaving(false)
     }
   }
 
   const confirmNarrative = async () => {
+    clearRowFailure()
     if (hasUnsavedNarrative) {
-      toast({ title: t('save_content_first'), variant: 'destructive' })
+      failRow(CONTENT_ROW, t('save_content_first'))
       return
     }
     setSaving(true)
@@ -336,17 +344,14 @@ export function AnnualReportStudio({
       setProfile(next.profile)
       toast({ title: t('content_confirmed') })
     } catch (err) {
-      toast({
-        title: t('save_error'),
-        description: err instanceof Error ? getUserErrorMessage(err) : undefined,
-        variant: 'destructive',
-      })
+      failRow(CONTENT_ROW, err instanceof Error ? `${t('save_error')}: ${getUserErrorMessage(err)}` : t('save_error'))
     } finally {
       setSaving(false)
     }
   }
 
   const confirmSignerRoster = async () => {
+    clearRowFailure()
     setSaving(true)
     try {
       const response = await fetch(complianceUrl, {
@@ -361,19 +366,16 @@ export function AnnualReportStudio({
       setProfile(next.profile)
       toast({ title: t('signer_roster_confirmed') })
     } catch (err) {
-      toast({
-        title: t('save_error'),
-        description: err instanceof Error ? getUserErrorMessage(err) : undefined,
-        variant: 'destructive',
-      })
+      failRow(ROSTER_ROW, err instanceof Error ? `${t('save_error')}: ${getUserErrorMessage(err)}` : t('save_error'))
     } finally {
       setSaving(false)
     }
   }
 
   const createVersion = async (action: 'snapshot' | 'finalize') => {
+    clearRowFailure()
     if (hasUnsavedNarrative) {
-      toast({ title: t('save_content_first'), variant: 'destructive' })
+      failRow(action === 'finalize' ? LOCK_ROW : SNAPSHOT_ROW, t('save_content_first'))
       return
     }
     setCreatingVersion(action)
@@ -398,11 +400,8 @@ export function AnnualReportStudio({
       await load()
       if (action === 'finalize') onLocked?.()
     } catch (err) {
-      toast({
-        title: action === 'finalize' ? t('lock_error') : t('snapshot_error'),
-        description: err instanceof Error ? getUserErrorMessage(err) : undefined,
-        variant: 'destructive',
-      })
+      const title = action === 'finalize' ? t('lock_error') : t('snapshot_error')
+      failRow(action === 'finalize' ? LOCK_ROW : SNAPSHOT_ROW, err instanceof Error ? `${title}: ${getUserErrorMessage(err)}` : title)
     } finally {
       setCreatingVersion(null)
     }
@@ -688,6 +687,7 @@ export function AnnualReportStudio({
                   {t('save_scope')}
                 </Button>
               </div>
+              <RowFailure className="text-right">{failureFor(SCOPE_ROW)}</RowFailure>
             </div>
           </>
         )}
@@ -713,6 +713,7 @@ export function AnnualReportStudio({
               {canWrite && hasUnsavedNarrative && !profile.narrative_confirmed_at && (
                 <p className="text-xs leading-5 text-muted-foreground">{t('save_content_first')}</p>
               )}
+              <RowFailure>{failureFor(CONTENT_ROW)}</RowFailure>
             </div>
           </div>
         )}
@@ -737,6 +738,7 @@ export function AnnualReportStudio({
                   : t('confirm_signer_roster')}
               </Button>
             </div>
+            <RowFailure className="text-right">{failureFor(ROSTER_ROW)}</RowFailure>
           </div>
         )}
       </section>
@@ -773,6 +775,7 @@ export function AnnualReportStudio({
                 <div className="max-w-2xl">
                   <p className="text-sm font-medium">{tSteps('draft_title')}</p>
                   <p className="mt-1 text-xs leading-5 text-muted-foreground">{tSteps('draft_body')}</p>
+                  <RowFailure className="mt-1">{failureFor(SNAPSHOT_ROW)}</RowFailure>
                 </div>
                 <Button
                   variant="outline"
@@ -799,6 +802,7 @@ export function AnnualReportStudio({
                           : t('lock_hint_blocked', { count: blockingIssues.length })}
                     </p>
                   )}
+                  <RowFailure className="mt-1">{failureFor(LOCK_ROW)}</RowFailure>
                 </div>
                 <Button
                   variant={variantFor('lock_version')}
