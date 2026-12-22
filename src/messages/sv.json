@@ -6320,6 +6320,9 @@
     "save": "Spara"
   },
   "settings_invoice_sender_domain": {
+    "remove_confirm_label": "Ta bort",
+    "remove_confirm_description": "Fakturor och signeringar skickas då från vår adress igen.",
+    "remove_confirm_title": "Ta bort {domain}?",
     "heading": "Avsändare för fakturor och signeringar",
     "description": "Som standard skickas fakturamejl och mejlen till dem som ska signera ett dokument från vår adress med ditt företagsnamn som avsändare. Vill du att de i stället går från din egen domän, till exempel faktura@dittbolag.se, lägger du till domänen här och publicerar DNS-posterna hos din domänleverantör. Då är det din domän som mottagaren och skräppostfiltret ser, inte vår.",
     "domain_label": "Egen domän",
@@ -6368,7 +6371,6 @@
     "save_error_title": "Kunde inte spara avsändaren",
     "saving": "Sparar…",
     "save": "Spara avsändare",
-    "remove_confirm": "Ta bort {domain}? Fakturor och signeringar skickas då från vår adress igen.",
     "remove_success_title": "Domänen borttagen",
     "remove_error_title": "Borttagningen misslyckades",
     "try_again": "Försök igen."
@@ -7216,6 +7218,7 @@
     "env_prod": "Produktion"
   },
   "settings_bankid": {
+    "unlink_confirm_description": "Du kan koppla BankID igen när du vill.",
     "cancel_linking": "Avbryt",
     "title": "BankID",
     "toast_already_linked": "Detta BankID är redan kopplat till ett annat konto.",

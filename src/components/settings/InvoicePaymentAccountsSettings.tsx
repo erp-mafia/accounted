@@ -417,7 +417,7 @@ export function InvoicePaymentAccountsSettings({
         try {
           await setDefault(currency, saved.id, { silent: true })
         } catch (err) {
-          toast({ title: t('save_failed_title'), description: getUserErrorMessage(err), variant: 'destructive' })
+          failRow(defaultKey(currency), `${t('save_failed_title')}: ${getUserErrorMessage(err)}`)
         }
       }
       cancelEdit()
@@ -470,8 +470,9 @@ export function InvoicePaymentAccountsSettings({
           await setDefault(newCurrency, created.id, { silent: true })
         } catch (err) {
           // The account exists; only the default failed. Report that alone
-          // so the list still refreshes and the user does not create a twin.
-          toast({ title: t('save_failed_title'), description: getUserErrorMessage(err), variant: 'destructive' })
+          // so the list still refreshes and the user does not create a twin,
+          // under that currency's default row like any failed default.
+          failRow(defaultKey(newCurrency), `${t('save_failed_title')}: ${getUserErrorMessage(err)}`)
         }
       }
       cancelEdit()

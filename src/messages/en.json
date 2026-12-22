@@ -6320,6 +6320,9 @@
     "save": "Save"
   },
   "settings_invoice_sender_domain": {
+    "remove_confirm_label": "Remove",
+    "remove_confirm_description": "Invoices and signing requests will go from our address again.",
+    "remove_confirm_title": "Remove {domain}?",
     "heading": "Sender for invoices and signing requests",
     "description": "By default invoice emails and the emails to the people signing a document are sent from our address with your company name as the sender. To send them from your own domain instead, for example faktura@yourcompany.se, add the domain here and publish the DNS records with your domain provider. Recipients and their spam filters then see your domain, not ours.",
     "domain_label": "Own domain",
@@ -6368,7 +6371,6 @@
     "save_error_title": "Could not save the sender",
     "saving": "Saving…",
     "save": "Save sender",
-    "remove_confirm": "Remove {domain}? Invoices and signing requests will go from our address again.",
     "remove_success_title": "Domain removed",
     "remove_error_title": "Removal failed",
     "try_again": "Try again."
@@ -7216,6 +7218,7 @@
     "env_prod": "Production"
   },
   "settings_bankid": {
+    "unlink_confirm_description": "You can link BankID again whenever you like.",
     "cancel_linking": "Cancel",
     "title": "BankID",
     "toast_already_linked": "This BankID is already linked to another account.",

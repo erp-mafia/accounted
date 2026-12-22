@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { Badge } from '@/components/ui/badge'
+import { DestructiveConfirmDialog, useDestructiveConfirm } from '@/components/ui/destructive-confirm-dialog'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
@@ -59,6 +60,7 @@ export function InvoiceSenderDomainSettings({ companyName }: { companyName: stri
   const [isChecking, setIsChecking] = useState(false)
   const [isSaving, setIsSaving] = useState(false)
   const [isRemoving, setIsRemoving] = useState(false)
+  const { dialogProps, confirm } = useDestructiveConfirm()
 
   const applyRow = useCallback((row: CompanySendingDomain | null) => {
     setDomain(row)
@@ -189,22 +191,34 @@ export function InvoiceSenderDomainSettings({ companyName }: { companyName: stri
     void patch({ sender_local_part: localPart.trim(), sender_name: name ? name : null })
   }, [localPart, patch, senderName])
 
-  const handleRemove = useCallback(async () => {
+  // The app's own confirm, not the browser's: a failed removal stays in it with the reason.
+  const handleRemove = useCallback(() => {
     if (!domain) return
-    if (!confirm(t('remove_confirm', { domain: domain.domain }))) return
-    setIsRemoving(true)
-    try {
-      const res = await fetch(BASE, { method: 'DELETE' })
-      const json = await res.json()
-      if (!res.ok) throw new Error(getUserErrorMessage(json, { locale: errorLocale, fallback: t('remove_error_title') }))
-      applyRow(null)
-      toast({ title: t('remove_success_title') })
-    } catch (err) {
-      fail(t('remove_error_title'), err)
-    } finally {
-      setIsRemoving(false)
-    }
-  }, [applyRow, domain, fail, t, toast])
+    void confirm(
+      {
+        title: t('remove_confirm_title', { domain: domain.domain }),
+        description: t('remove_confirm_description'),
+        confirmLabel: t('remove_confirm_label'),
+        // The domain can be added and verified again: not an irreversible delete.
+        variant: 'warning',
+      },
+      async () => {
+        setIsRemoving(true)
+        try {
+          const res = await fetch(BASE, { method: 'DELETE' })
+          const json = await res.json()
+          if (!res.ok) return `${t('remove_error_title')}: ${getUserErrorMessage(json, { locale: errorLocale, fallback: t('try_again') })}`
+          applyRow(null)
+          toast({ title: t('remove_success_title') })
+          return null
+        } catch (err) {
+          return `${t('remove_error_title')}: ${err instanceof Error ? getUserErrorMessage(err, { locale: errorLocale }) : t('try_again')}`
+        } finally {
+          setIsRemoving(false)
+        }
+      },
+    )
+  }, [applyRow, confirm, domain, errorLocale, t, toast])
 
   const handleCopy = useCallback(
     async (value: string) => {
@@ -390,6 +404,7 @@ export function InvoiceSenderDomainSettings({ companyName }: { companyName: stri
           )}
         </>
       )}
+      <DestructiveConfirmDialog {...dialogProps} />
     </SettingsGroup>
   )
 }
