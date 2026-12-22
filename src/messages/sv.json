@@ -7703,6 +7703,10 @@
     "lead_koppla": "Två delar av samma affär som hittat varandra.",
     "lead_bokfor": "Har allt som behövs för att bokföras.",
     "lead_hitta": "Köp i banken där underlaget saknas.",
+    "hitta_mail_line": "Kvittona som saknas ligger ofta i mejlen. Koppla Gmail så hämtar vi dem därifrån och föreslår vilket köp de hör till.",
+    "hitta_mail_connect": "Koppla Gmail",
+    "hitta_mail_other": "Andra sätt",
+    "hitta_mail_not_now": "Inte nu",
     "lead_godkann": "Förslag som väntar på ditt ja.",
     "lead_pa_vag": "Läses eller väntas in. Inget att göra än."
   },

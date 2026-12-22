@@ -138,6 +138,11 @@ const BodySchema = z
     kallor_hint_closed: z
       .record(z.string().uuid(), z.string().datetime())
       .optional(),
+    // Hitta's line offering to connect the mail, put off by this person, per
+    // company: companyId -> ISO timestamp. Merged per key like first_thing_closed.
+    hitta_mail_hint_closed: z
+      .record(z.string().uuid(), z.string().datetime())
+      .optional(),
     // The Inkorg's line about the pages it took in, closed (lib/worklist/
     // inkorg-moved.ts). Plain top-level value, replaced by the spread.
     inkorg_moved_seen: z.string().datetime().optional(),
@@ -261,6 +266,9 @@ function merged(current: UserUiState, { look, ...patch }: UiStatePatch): UserUiS
       : {}),
     ...(patch.kallor_hint_closed
       ? { kallor_hint_closed: { ...current.kallor_hint_closed, ...patch.kallor_hint_closed } }
+      : {}),
+    ...(patch.hitta_mail_hint_closed
+      ? { hitta_mail_hint_closed: { ...current.hitta_mail_hint_closed, ...patch.hitta_mail_hint_closed } }
       : {}),
     ...(patch.setup_skipped
       ? { setup_skipped: { ...current.setup_skipped, ...patch.setup_skipped } }

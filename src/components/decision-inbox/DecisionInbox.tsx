@@ -72,6 +72,7 @@ import type { RowOpenedVia } from '@/lib/worklist/inkorg-events'
 import { pickHemStep, type HemNextStepFacts } from '@/lib/worklist/hem-step'
 import { persistUiState } from '@/lib/ui-state/client'
 import { DecisionList, rowElementId } from './DecisionList'
+import { HittaMailLine } from './HittaMailLine'
 import { InkorgMovedLine } from './InkorgMovedLine'
 import { InkorgStepLine, InkorgWeeklyLine } from './InkorgNextStep'
 import { StartStepOrList, booksStartStepKey, readBooksStartStep } from './StartStep'
@@ -120,6 +121,8 @@ interface DecisionInboxProps {
   movedHereLine?: boolean
   /** This person closed the first-visit card about the sources (ui_state.kallor_intro_closed); it shows only where the page says it is not. */
   kallorIntroClosed?: boolean
+  /** This person put off Hitta's line about the mail for this company (ui_state.hitta_mail_hint_closed). */
+  hittaMailHintClosed?: boolean
 }
 
 /**
@@ -156,6 +159,7 @@ function DecisionInboxInner({
   agentConnected = false,
   movedHereLine = false,
   kallorIntroClosed = true,
+  hittaMailHintClosed = true,
 }: DecisionInboxProps) {
   const t = useTranslations('decision_inbox')
   const tGroups = useTranslations('att_gora_list')
@@ -585,6 +589,7 @@ function DecisionInboxInner({
   const notices = (
     <>
       <KallorFirstRun closed={kallorIntroClosed} />
+      {shown === 'hitta' && <HittaMailLine closed={hittaMailHintClosed} />}
       {movedOpen && <InkorgMovedLine questions={questionsEnabled} onClose={closeMoved} />}
       {previousSystemNotice}
       <UnsavedArrivalsLine
