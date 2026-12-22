@@ -134,6 +134,14 @@ BEGIN
   -- Unbooked imported payment facts can be refreshed without creating a voucher or duplicate payment.
   INSERT INTO supplier_invoices(id,company_id,user_id,supplier_id,arrival_number,supplier_invoice_number,invoice_date,due_date,total,remaining_amount,status)
     VALUES(gen_random_uuid(),company,u,target,2,'Open','2026-11-12','2026-11-20',50,50,'overdue') RETURNING id INTO invoice;
+  -- Invoice line replacement uses the existing typed insert helper within the same transaction.
+  -- Lines follow the source only while the invoice is open: once it is paid below, they are protected.
+  INSERT INTO migration_job_chunks(job_id,company_id,resource,resource_order,source_id,payload,payload_hash,source_hash,state,error_code,error_phase,target_id)
+    VALUES(j.id,company,'supplierInvoices',1,'rows-source','encrypted','integrity',b,'needs_attention','MIGRATION_SOURCE_CHANGED','import',invoice) RETURNING id INTO first_record;
+  SELECT updated_at INTO revision FROM supplier_invoices WHERE id=invoice;
+  PERFORM decide_provider_migration_record(j.id,first_record,company,u,'source','{}',
+    '[{"description":"Supplier line","quantity":1,"unit_price":50,"line_total":50,"vat_rate":0,"vat_amount":0,"sort_order":0,"account_number":"6540"}]',revision);
+  ASSERT (SELECT count(*)=1 AND max(description)='Supplier line' FROM supplier_invoice_items WHERE supplier_invoice_id=invoice);
   INSERT INTO migration_job_chunks(job_id,company_id,resource,resource_order,source_id,payload,payload_hash,source_hash,state,error_code,error_phase,target_id)
     VALUES(j.id,company,'supplierInvoices',1,'open-source','encrypted','integrity',a,'needs_attention','MIGRATION_SOURCE_CHANGED','import',invoice) RETURNING id INTO first_record;
   SELECT updated_at INTO revision FROM supplier_invoices WHERE id=invoice;
@@ -143,13 +151,6 @@ BEGIN
   ASSERT (SELECT count(*)=original_payments FROM supplier_invoice_payments),'source created a payment';
   ASSERT NOT EXISTS(SELECT 1 FROM journal_entries WHERE company_id=company),'review wrote bookkeeping';
 
-  -- Invoice line replacement uses the existing typed insert helper within the same transaction.
-  INSERT INTO migration_job_chunks(job_id,company_id,resource,resource_order,source_id,payload,payload_hash,source_hash,state,error_code,error_phase,target_id)
-    VALUES(j.id,company,'supplierInvoices',1,'rows-source','encrypted','integrity',b,'needs_attention','MIGRATION_SOURCE_CHANGED','import',invoice) RETURNING id INTO first_record;
-  SELECT updated_at INTO revision FROM supplier_invoices WHERE id=invoice;
-  PERFORM decide_provider_migration_record(j.id,first_record,company,u,'source','{}',
-    '[{"description":"Supplier line","quantity":1,"unit_price":50,"line_total":50,"vat_rate":0,"vat_amount":0,"sort_order":0,"account_number":"6540"}]',revision);
-  ASSERT (SELECT count(*)=1 AND max(description)='Supplier line' FROM supplier_invoice_items WHERE supplier_invoice_id=invoice);
   INSERT INTO customers(user_id,company_id,name) VALUES(u,company,'Customer') RETURNING id INTO customer;
   INSERT INTO invoices(user_id,company_id,customer_id,invoice_date,due_date,status,total)
     VALUES(u,company,customer,'2026-11-12','2026-11-20','draft',50) RETURNING id INTO sales;
