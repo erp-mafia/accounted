@@ -20,9 +20,16 @@ const paramsSchema = z.object({ id: z.uuid() })
  * no booking, so a draft's booking a booking review rule matches is refused,
  * not stamped as reviewed (as POST /api/invoices/[id]/send). draft_only true:
  * the list planned to issue a draft, so one issued meanwhile elsewhere answers
- * INVOICE_ALREADY_SENT instead of going out a second time.
+ * INVOICE_ALREADY_SENT instead of going out a second time. dry_run true: the
+ * send dialog's check as it opens, every gate up to the built BIS document
+ * (the same refusals a send answers) as reads only: nothing numbered, staged,
+ * issued or sent, no network call.
  */
-const bodySchema = z.object({ review_shown: z.boolean().optional(), draft_only: z.boolean().optional() })
+const bodySchema = z.object({
+  review_shown: z.boolean().optional(),
+  draft_only: z.boolean().optional(),
+  dry_run: z.boolean().optional(),
+})
 
 function summaryPayload(delivery: PeppolDeliverySummary) {
   return {
@@ -76,7 +83,12 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
       sendInvoiceViaPeppol(
         { supabase, companyId, userId: user.id, log },
         parsedParams.data.id,
-        { service: createServiceClient(), stageAsSession: true, draftOnly: parsedBody.data.draft_only === true },
+        {
+          service: createServiceClient(),
+          stageAsSession: true,
+          draftOnly: parsedBody.data.draft_only === true,
+          dryRun: parsedBody.data.dry_run === true,
+        },
       )
     const actor = getActor()
     const outcome =
