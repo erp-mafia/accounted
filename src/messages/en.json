@@ -13,6 +13,7 @@
     "pending_heading": "Warnings confirmed when the proposal was made"
   },
   "common": {
+    "skip_to_content": "Skip to content",
     "viewer_disabled_tooltip": "You only have viewer access in this company",
     "page_not_found": "This page does not exist",
     "back_home": "Back to To do",
@@ -11439,6 +11440,7 @@
     "remove_attachment": "Remove attachment"
   },
   "journal_list": {
+    "filter_all_series": "All series",
     "rattelse_flags_failed": "Could not read which vouchers have been corrected",
     "import_attn": "This list contains vouchers from an SIE import. If something went wrong, the whole import can be undone.",
     "import_attn_action": "Show import history",
@@ -12423,6 +12425,7 @@
     "settings_open": "Open the lease register"
   },
   "dimensions": {
+    "filtered_report": "Filtered: <mask>{filter}</mask>, not a complete report",
     "new_value": "New value",
     "combobox_search": "Search value…",
     "combobox_loading": "Loading…",
@@ -19994,6 +19997,9 @@
     "unsigned": "Not signed off"
   },
   "general_ledger": {
+    "empty_description": "There are no posted vouchers in the selected period.",
+    "empty_title": "No vouchers in the period",
+    "load_failed": "Could not load the general ledger",
     "ledger_summary": "{accounts, plural, one {# account} other {# accounts}} · {lines, plural, one {# line} other {# lines}}",
     "account_from": "From account",
     "account_to": "To account",
@@ -20022,6 +20028,9 @@
     "lines_failed": "Could not load the lines"
   },
   "journal_register": {
+    "empty_description": "There are no posted vouchers in the selected period.",
+    "empty_title": "No vouchers in the period",
+    "load_failed": "Could not load the journal",
     "load_more": "Show more ({shown, number} of {total, number})",
     "loading_more": "Loading entries…",
     "page_failed": "Could not load more entries"

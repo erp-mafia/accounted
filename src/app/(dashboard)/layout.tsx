@@ -2,6 +2,7 @@ import { Suspense } from 'react'
 import type { Metadata } from 'next'
 import { redirect } from 'next/navigation'
 import { cookies, headers } from 'next/headers'
+import { getTranslations } from 'next-intl/server'
 import DashboardNav from '@/components/dashboard/DashboardNav'
 import DashboardLoading from './loading'
 import { passesNavGates } from '@/lib/navigation/nav-gates'
@@ -139,6 +140,7 @@ export default async function DashboardLayout({
   if (!user) {
     redirect('/login')
   }
+  const tCommon = await getTranslations('common')
 
   // Deployment-level: can the in-app assistant (the tool-loop runtime behind
   // /api/agent/invoke) run here at all? Env reads only. Handed to every
@@ -846,7 +848,7 @@ export default async function DashboardLayout({
             href="#main-content"
             className="sr-only focus:not-sr-only focus:fixed focus:top-4 focus:left-4 focus:z-[100] focus:px-4 focus:py-2 focus:bg-primary focus:text-primary-foreground focus:rounded-lg focus:text-sm focus:font-medium"
           >
-            Hoppa till innehåll
+            {tCommon('skip_to_content')}
           </a>
           {isSandbox && <SandboxBanner />}
           {systemNoticeBanner}

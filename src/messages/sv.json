@@ -13,6 +13,7 @@
     "pending_heading": "Varningar som bekräftades när förslaget lades"
   },
   "common": {
+    "skip_to_content": "Hoppa till innehåll",
     "viewer_disabled_tooltip": "Du har endast läsbehörighet i detta företag",
     "page_not_found": "Sidan finns inte",
     "back_home": "Till Att göra",
@@ -11439,6 +11440,7 @@
     "remove_attachment": "Ta bort bilaga"
   },
   "journal_list": {
+    "filter_all_series": "Alla serier",
     "rattelse_flags_failed": "Kunde inte läsa vilka verifikat som är rättade",
     "import_attn": "Listan innehåller verifikat från en SIE-import. Blev något fel kan hela importen ångras.",
     "import_attn_action": "Visa importhistorik",
@@ -12423,6 +12425,7 @@
     "settings_open": "Öppna leasingregistret"
   },
   "dimensions": {
+    "filtered_report": "Filtrerad: <mask>{filter}</mask>, ej fullständig rapport",
     "new_value": "Nytt värde",
     "combobox_search": "Sök värde…",
     "combobox_loading": "Laddar…",
@@ -19994,6 +19997,9 @@
     "unsigned": "Ej signerad"
   },
   "general_ledger": {
+    "empty_description": "Det finns inga bokförda verifikat i den valda perioden.",
+    "empty_title": "Inga verifikat i perioden",
+    "load_failed": "Kunde inte hämta huvudbok",
     "ledger_summary": "{accounts, plural, one {# konto} other {# konton}} · {lines, plural, one {# rad} other {# rader}}",
     "account_from": "Från konto",
     "account_to": "Till konto",
@@ -20022,6 +20028,9 @@
     "lines_failed": "Kunde inte hämta raderna"
   },
   "journal_register": {
+    "empty_description": "Det finns inga bokförda verifikat i den valda perioden.",
+    "empty_title": "Inga verifikat i perioden",
+    "load_failed": "Kunde inte hämta grundbok",
     "load_more": "Visa fler ({shown, number} av {total, number})",
     "loading_more": "Hämtar verifikat…",
     "page_failed": "Kunde inte hämta fler verifikat"

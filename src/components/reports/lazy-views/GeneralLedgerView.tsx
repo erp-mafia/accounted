@@ -145,11 +145,11 @@ export default function GeneralLedgerView({ periodId, initialAccountFilter, dime
     // The huvudbok takes one value (FocusedReport picks one).
     params.set('dim_code', dimensionFilter.codes[0])
   }
+  const t = useTranslations('general_ledger')
   const { data, loading, error, refetch } = useReportData<GeneralLedgerData>(
     `/api/reports/general-ledger/accounts?${params}`,
-    'Kunde inte hämta huvudbok',
+    t('load_failed'),
   )
-  const t = useTranslations('general_ledger')
   const filterSlot = useReportFilterSlot()
   // One account in range (a drill-down) opens with its lines.
   const singleAccount = applied.from !== '' && applied.from === applied.to
@@ -175,8 +175,8 @@ export default function GeneralLedgerView({ periodId, initialAccountFilter, dime
   if (!data || (data.accounts.length === 0 && !rangeApplied)) {
     return (
       <ReportEmptyState
-        title="Inga verifikat i perioden"
-        description="Det finns inga bokförda verifikat i den valda perioden."
+        title={t('empty_title')}
+        description={t('empty_description')}
       />
     )
   }
