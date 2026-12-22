@@ -5,6 +5,7 @@ import { useParams, useRouter } from 'next/navigation'
 import { useLocale, useTranslations } from 'next-intl'
 import Link from 'next/link'
 import { Button } from '@/components/ui/button'
+import { RowFailure } from '@/components/ui/row-failure'
 import { StandaloneHeading, StandalonePage, StandaloneStack } from '@/components/standalone/StandalonePage'
 import { Skeleton } from '@/components/ui/skeleton'
 import { fetchSessionUser, reloadTo, signOut } from '@/lib/auth/session-client'
@@ -117,6 +118,8 @@ export default function InvitePage() {
   // the login redirect for users who are already authenticated.
   const [currentUserEmail, setCurrentUserEmail] = useState<string | null>(null)
   const [isJoining, setIsJoining] = useState(false)
+  // A join that failed says so under the join button (RowFailure), never in a toast.
+  const [joinFailure, setJoinFailure] = useState<string | null>(null)
   // The request for a new link to an expired invitation.
   const [newLink, setNewLink] = useState<'idle' | 'asking' | 'asked' | 'failed'>('idle')
 
@@ -193,6 +196,7 @@ export default function InvitePage() {
   // company; we then full-reload to '/' so middleware picks up the new
   // company context and the switcher shows it.
   const handleJoinNow = async () => {
+    setJoinFailure(null)
     setIsJoining(true)
     try {
       const res = await fetch('/api/team/accept', {
@@ -203,11 +207,7 @@ export default function InvitePage() {
       const body = await res.json().catch(() => ({}))
 
       if (!res.ok) {
-        toast({
-          title: t('join_failed_title'),
-          description: getErrorMessage(body, { locale: locale as ErrorLocale, fallback: t('unexpected_error') }),
-          variant: 'destructive',
-        })
+        setJoinFailure(`${t('join_failed_title')}: ${getErrorMessage(body, { locale: locale as ErrorLocale, fallback: t('unexpected_error') })}`)
         setIsJoining(false)
         return
       }
@@ -223,11 +223,7 @@ export default function InvitePage() {
       window.location.href = '/'
     } catch (err) {
       console.error('[invite] join failed:', err)
-      toast({
-        title: t('join_failed_title'),
-        description: t('unexpected_error'),
-        variant: 'destructive',
-      })
+      setJoinFailure(`${t('join_failed_title')}: ${t('unexpected_error')}`)
       setIsJoining(false)
     }
   }
@@ -390,6 +386,7 @@ export default function InvitePage() {
             <Button size="lg" className="w-full" onClick={handleJoinNow} loading={isJoining}>
               {isJoining ? t('joining') : t('join_named', { companyName: invite.companyName ?? '' })}
             </Button>
+            <RowFailure className="text-center">{joinFailure}</RowFailure>
           </>
         ) : isLoggedInAsOther ? (
           // Signed in as a different user: ask them to sign out first.
