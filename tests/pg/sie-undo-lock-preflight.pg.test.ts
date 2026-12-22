@@ -1,5 +1,6 @@
 /**
- * pg-real tests for migration 20261005193558_sie_undo_lock_preflight (crm#1022).
+ * pg-real tests for migration 20261005193558_sie_undo_lock_preflight (crm#1022),
+ * with the refusal sentences of 20261222075450_sie_lock_refusal_settings_path.
  *
  * An SIE undo writes each storno on the date of the voucher it reverses, and
  * enforce_company_lock_date refuses every insert on or before the company lock
@@ -185,7 +186,7 @@ describe('SIE undo refuses a locked range before it starts', () => {
     const err = await refusal('SELECT public.request_sie_import_undo($1,$2,$3)', [company, job, actor])
     expect(err.code).toBe('55000')
     expect(err.message).toBe(LOCK_REFUSAL + 'Räkenskapsåret 2024 (2024-01-01 till 2024-12-31) är låst. ' +
-      'Lås upp det under Inställningar > Bokföring > Räkenskapsår först och försök igen.')
+      'Lås upp det under Inställningar > Bokföring och skatt > Räkenskapsår först och försök igen.')
     expect(await readJob()).toMatchObject({ job_state: 'completed', import_hold: null })
   })
 
