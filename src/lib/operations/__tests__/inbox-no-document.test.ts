@@ -34,6 +34,7 @@ function row(overrides: Row = {}, reading: Row = {}): Row {
     channel_context: { intake_source: 'mailbox', mail_mailbox: 'anna@example.se' },
     kind_hint: null,
     extracted_data: { documentKind: 'other', supplier: { name: null }, totals: { total: 2388 }, ...reading },
+    email_body_text: 'Kan du kika på kreditfakturan till kunden? /Anna',
     routed_to_arkiv_at: null,
     matched_transaction_id: null,
     created_supplier_invoice_id: null,
@@ -83,6 +84,12 @@ describe('takeOutNoDocument', () => {
       const { supabase } = supabaseWith(row({}, reading))
       expect(await takeOutNoDocument(supabase, COMPANY, ITEM, log)).toBe(false)
     }
+    expect(deleteInboxItem).not.toHaveBeenCalled()
+  })
+
+  it('leaves a mail that only links to its receipt: the document is behind the link', async () => {
+    const { supabase } = supabaseWith(row({ email_body_text: 'https://invoice.stripe.com/i/acct_1/live_abc?s=ap' }))
+    expect(await takeOutNoDocument(supabase, COMPANY, ITEM, log)).toBe(false)
     expect(deleteInboxItem).not.toHaveBeenCalled()
   })
 

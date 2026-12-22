@@ -122,7 +122,7 @@ import { isUnderlagDivergent, itemStage, removalCanBePutBack } from '@/lib/docum
 import { doorOf, itemHeadline, type InkorgItem, type ReadingRetry, type UnderlagStatus } from './items'
 import type { SameFileOnEntry } from './same-file'
 import type { SamePurchaseBasis } from '@/lib/documents/same-purchase-reading'
-import { nothingToBook, readsAsNoBusinessDocument } from '@/lib/intake/nothing-to-book'
+import { linksToItsDocument, nothingToBook, readsAsNoBusinessDocument } from '@/lib/intake/nothing-to-book'
 import { skatteverketLetter, type SkattekontoPayment } from './skatteverket-letter'
 import { namedPaymentAccount, paymentAccountOfCard, type InkorgPaymentAccount } from './payment-accounts'
 import type { CardPayment, CardPaymentCandidate } from './card-payment'
@@ -583,21 +583,6 @@ export function readNothingToBook(item: Pick<InkorgItem, 'extracted_data' | 'kin
 function mailReadsAsNoDocument(item: Pick<InkorgItem, 'extracted_data' | 'kind_hint' | 'source' | 'channel_context'>): boolean {
   if (!item.extracted_data || item.kind_hint) return false
   return doorOf(item) === 'mailbox' && readsAsNoBusinessDocument(item.extracted_data)
-}
-
-/**
- * The mail links to its receipt or invoice instead of carrying it: a Stripe
- * invoice page, or a link beside words that say the document is behind it
- * ("download your receipt", "ladda ner kvittot"). The mail's text was read and
- * held nothing, because the document is on the other side of the link.
- */
-const DOCUMENT_HOST_LINK = /https?:\/\/(?:invoice|pay)\.stripe\.com\//i
-const LINKED_DOCUMENT_WORDS =
-  /(?<!\p{L})(?:download|view|ladda ner|hämta|visa|öppna)(?!\p{L})[^.\n]{0,60}(?<!\p{L})(?:receipt|invoice|kvitto|kvittot|faktura|fakturan)(?!\p{L})|(?<!\p{L})(?:receipt|invoice|kvitto|faktura)(?!\p{L})[^.\n]{0,40}(?<!\p{L})(?:here|här)(?!\p{L})/iu
-
-export function linksToItsDocument(body: string | null | undefined): boolean {
-  if (!body || !/https?:\/\//i.test(body)) return false
-  return DOCUMENT_HOST_LINK.test(body) || LINKED_DOCUMENT_WORDS.test(body)
 }
 
 /** An invoice its receipt from the same arrival says is paid (./pairs.ts). */

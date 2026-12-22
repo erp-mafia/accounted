@@ -11,6 +11,8 @@
  * with no seller named (lib/intake/nothing-to-book.ts
  * readsAsNoBusinessDocument). Only for the mailbox door: what a person
  * uploaded or forwarded to the inbox address on purpose stays, and asks.
+ * Never a mail that links to its receipt (linksToItsDocument): its text holds
+ * nothing because the document is behind the link, and the Inkorg says so.
  *
  * Taking it out is the Inkorg's own "Ta bort ur Inkorgen" (deleteInboxItem):
  * the document stays in the archive and the item can be put back from
@@ -24,14 +26,14 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { runWithActor } from '@/lib/bookkeeping/actor-context-node'
 import { deleteInboxItem } from '@/lib/documents/inbox-item-actions'
 import { INBOX_ITEM_DOCUMENT_HOLD, itemStage, withDocumentHold, type DocumentHoldRow } from '@/lib/documents/inbox-item-state'
-import { readsAsNoBusinessDocument } from '@/lib/intake/nothing-to-book'
+import { linksToItsDocument, readsAsNoBusinessDocument } from '@/lib/intake/nothing-to-book'
 import { intakeSourceForInboxItem } from '@/lib/intake/sources'
 import { createLogger, type Logger } from '@/lib/logger'
 import { INBOX_COPY_ACTOR_LABEL } from './inbox-copy'
 
 const defaultLog = createLogger('inbox.no-document')
 
-const ITEM_COLUMNS = `id, user_id, status, source, channel_context, kind_hint, extracted_data, routed_to_arkiv_at, matched_transaction_id, created_supplier_invoice_id, created_journal_entry_id, ${INBOX_ITEM_DOCUMENT_HOLD}`
+const ITEM_COLUMNS = `id, user_id, status, source, channel_context, kind_hint, extracted_data, email_body_text, routed_to_arkiv_at, matched_transaction_id, created_supplier_invoice_id, created_journal_entry_id, ${INBOX_ITEM_DOCUMENT_HOLD}`
 
 interface ItemRow {
   id: string
@@ -41,6 +43,7 @@ interface ItemRow {
   channel_context: Record<string, unknown> | null
   kind_hint: string | null
   extracted_data: Record<string, unknown> | null
+  email_body_text: string | null
   routed_to_arkiv_at: string | null
   matched_transaction_id: string | null
   created_supplier_invoice_id: string | null
@@ -71,6 +74,8 @@ export async function takeOutNoDocument(
     // A kind a person or the door set wins over the reading's "other".
     if (item.kind_hint) return false
     if (!readsAsNoBusinessDocument(item.extracted_data)) return false
+    // A mail that only links to its receipt is a purchase whose document is behind the link: it stays, and says so.
+    if (linksToItsDocument(item.email_body_text)) return false
 
     const ctx = { supabase, companyId, userId: item.user_id, log: defaultLog }
     const because = { id: 'not_a_document' as const, result: 'pass' as const, detail: null }
