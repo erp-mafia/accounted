@@ -184,6 +184,8 @@ const amount = (value: number | string | null | undefined): number => {
 function referenceLabel(ref: UnderlagReference): string {
   if (ref.type === 'invoice') return `Kundfaktura ${ref.number ?? ''}`.trim()
   if (ref.type === 'supplier_invoice') return `Leverantörsfaktura ${ref.number ?? ''}`.trim()
+  // number is the count of booked trips behind the verifikat.
+  if (ref.type === 'mileage') return ref.number === '1' ? 'Körjournal, 1 resa' : `Körjournal, ${ref.number ?? ''} resor`
   return `Lönekörning ${ref.number ?? ''}`.trim()
 }
 

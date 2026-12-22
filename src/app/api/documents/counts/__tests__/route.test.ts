@@ -36,7 +36,8 @@ beforeEach(() => {
 // Queue order mirrors the route: the Promise.all (direct docs, supplier_invoices
 // references, supplier_invoice_payments references, "Inget underlag krävs"
 // marks, then the customer-invoice resolver: invoices by journal_entry_id,
-// invoice_payments by journal_entry_id).
+// the booked körjournal trips, invoice_payments by journal_entry_id: the
+// resolver's second read is awaited after the trips read is).
 // The `document` embed carries the anchor state (journal_entry_id) of the SI's
 // retained doc.
 function enqueueAll(opts: {
@@ -57,12 +58,14 @@ function enqueueAll(opts: {
   invoices?: Array<{ id: string; journal_entry_id: string | null }>
   payments?: Array<{ id: string; invoice_id: string | null; journal_entry_id: string | null }>
   exempt?: Array<{ journal_entry_id: string; reason: string | null }>
+  trips?: Array<{ journal_entry_id: string | null }>
 }) {
   enqueue({ data: opts.direct ?? [], error: null })
   enqueue({ data: opts.si ?? [], error: null })
   enqueue({ data: opts.sip ?? [], error: null })
   enqueue({ data: opts.exempt ?? [], error: null })
   enqueue({ data: opts.invoices ?? [], error: null })
+  enqueue({ data: opts.trips ?? [], error: null })
   enqueue({ data: opts.payments ?? [], error: null })
 }
 
@@ -221,6 +224,22 @@ describe('GET /api/documents/counts', () => {
     expect(status).toBe(200)
     expect(body.data).toEqual({})
     expect(body.invoice_references).toEqual({ [JE_A]: 2, [JE_B]: 1 })
+  })
+
+  it('reports the booked körjournal trips behind a milersättning verifikat apart from document counts', async () => {
+    // JE_A was booked from two trips; JE_B, which nobody asked about, must
+    // not leak. The read itself asks for booked trips of the company only.
+    enqueueAll({
+      trips: [{ journal_entry_id: JE_A }, { journal_entry_id: JE_A }, { journal_entry_id: JE_B }],
+    })
+    const res = await GET(makeReq([JE_A, JE_C]), { params: Promise.resolve({}) })
+    const { status, body } = await parseJsonResponse<{
+      data: Record<string, number>
+      mileage_references: Record<string, number>
+    }>(res)
+    expect(status).toBe(200)
+    expect(body.data).toEqual({})
+    expect(body.mileage_references).toEqual({ [JE_A]: 2 })
   })
 
   it('returns the asked rows "Inget underlag krävs" marks with their reason', async () => {

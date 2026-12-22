@@ -22,6 +22,7 @@ import {
   DocumentTextIcon,
   EllipsisHorizontalIcon,
   LockClosedIcon,
+  MapIcon,
   PencilIcon,
   PencilSquareIcon,
   ScissorsIcon,
@@ -1189,12 +1190,16 @@ export default function JournalEntryDetailPage({ params }: { params: Promise<{ i
                 <DefRow label={t('references_title')} className="items-baseline">
                   <ul className="divide-y-hairline">
                     {references.map((ref) => {
+                      // The körjournal reference carries the verifikat's own
+                      // id and its trip count: it opens the körjournal.
                       const href =
                         ref.type === 'invoice'
                           ? `/invoices/${ref.id}`
                           : ref.type === 'supplier_invoice'
                             ? `/supplier-invoices/${ref.id}`
-                            : `/salary/runs/${ref.id}`
+                            : ref.type === 'mileage'
+                              ? '/mileage'
+                              : `/salary/runs/${ref.id}`
                       // A supplier invoice without the supplier's number (NULL)
                       // reads as plain "Leverantörsfaktura" and still links to it.
                       const number = ref.number ?? ''
@@ -1203,8 +1208,11 @@ export default function JournalEntryDetailPage({ params }: { params: Promise<{ i
                           ? t('reference_invoice', { number })
                           : ref.type === 'supplier_invoice'
                             ? t('reference_supplier_invoice', { number })
-                            : t('reference_salary_run', { number })
-                      const Icon = ref.type === 'salary_run' ? UsersIcon : DocumentTextIcon
+                            : ref.type === 'mileage'
+                              ? t('reference_mileage', { count: Number(number) || 0 })
+                              : t('reference_salary_run', { number })
+                      const Icon =
+                        ref.type === 'salary_run' ? UsersIcon : ref.type === 'mileage' ? MapIcon : DocumentTextIcon
                       return (
                         <li key={`${ref.type}-${ref.id}`} className="py-1 first:pt-0 last:pb-0">
                           <Link href={href} className="inline-flex items-center gap-2 hover:underline">

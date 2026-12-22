@@ -190,9 +190,10 @@ export const GET = withRouteContext('bookkeeping.journal_entries.list', async (r
     if (!includeCounts) return {}
     try {
       const ids = (rows as { id: string }[]).map((entry) => entry.id)
-      const { counts, invoice_references, no_doc_required, first_document } = await countUnderlagForJournalEntries(supabase, companyId, ids)
+      const { counts, invoice_references, mileage_references, no_doc_required, first_document } =
+        await countUnderlagForJournalEntries(supabase, companyId, ids)
       // first_document: what each row's paperclip previews on hover.
-      return { attachment_counts: counts, invoice_references, no_doc_required, first_document }
+      return { attachment_counts: counts, invoice_references, mileage_references, no_doc_required, first_document }
     } catch (err) {
       log.warn('underlag counts for the verifikat list failed', err)
       return {}

@@ -11,7 +11,8 @@ import { MAX_CHAIN_WALK } from './correction-chain'
 /**
  * A followable reference from a verifikation back to its underlag: the customer
  * or supplier invoice that identifies what the affärshändelse avser and who the
- * motpart is, or the lönekörning that computed it.
+ * motpart is, the lönekörning that computed it, or the körjournal trips a
+ * milersättning verifikat was booked from.
  *
  * Surfacing these makes the verifieringskedja traceable from the verifikat side,
  * not only from the invoice side (BFL 5 kap 7§: hänvisning till underlag;
@@ -21,15 +22,17 @@ import { MAX_CHAIN_WALK } from './correction-chain'
  * affärshändelse, not its underlag. Counting it as underlag would wrongly silence
  * the "saknar underlag" warning for expenses that still genuinely need a kvitto.
  */
-export type UnderlagReferenceType = 'invoice' | 'supplier_invoice' | 'salary_run'
+export type UnderlagReferenceType = 'invoice' | 'supplier_invoice' | 'salary_run' | 'mileage'
 
 export interface UnderlagReference {
   type: UnderlagReferenceType
   id: string
   /**
-   * invoice_number / supplier_invoice_number, or the salary run's period as
-   * `YYYY-MM`: the UI builds the label from this. NULL for a supplier invoice
-   * without the supplier's number.
+   * invoice_number / supplier_invoice_number, the salary run's period as
+   * `YYYY-MM`, or for 'mileage' the number of booked körjournal trips behind
+   * the verifikat (its id is then the verifikat's own): the UI builds the
+   * label from this. NULL for a supplier invoice without the supplier's
+   * number.
    */
   number: string | null
   /**
@@ -104,6 +107,12 @@ function anchoredDocumentId(row: SupplierInvoiceRow): string | undefined {
  * source_type / source_id (SALARY_RUN_ENTRY_TYPE): the payslip basis lives in
  * the salary module, so without this arm a salary verifikat offered a reader no
  * route to its underlag at all.
+ *
+ * Plus the körjournal: a milersättning verifikat booked from the körjournal
+ * (bookMileagePeriod) has the BOOKED trips linked to it as its underlag, frozen
+ * while it stands (enforce_booked_mileage_trip_immutability). One 'mileage'
+ * reference per verifikat, carrying the trip count; a draft trip backs
+ * nothing (the same verdict as the missing-underlag surfaces).
  *
  * Every query is company-scoped (defense in depth alongside RLS). Results are
  * deduplicated by id, so an invoice reachable via several paths appears once.
@@ -282,6 +291,19 @@ export async function getJournalEntryUnderlagReferences(
     }
   }
 
+  // --- Körjournal -----------------------------------------------------------
+  // Runs after the salary arm, so the `.from()` order above stays stable for
+  // the queued test mocks. Company-scoped; booked trips only.
+  // A count, not the rows: a year's körjournal booked at once can pass the
+  // 1,000 rows one read returns.
+  const { count: tripCount, error: tripError } = await supabase
+    .from('mileage_trips')
+    .select('id', { count: 'exact', head: true })
+    .eq('company_id', companyId)
+    .eq('journal_entry_id', journalEntryId)
+    .eq('status', 'booked')
+  if (tripError) throw dbError(tripError, 'underlag references: körjournal')
+
   // --- Assemble ------------------------------------------------------------
   const references: UnderlagReference[] = []
   for (const [id, number] of invoices) references.push({ type: 'invoice', id, number })
@@ -294,6 +316,7 @@ export async function getJournalEntryUnderlagReferences(
     })
   }
   if (salaryRun) references.push(salaryRun)
+  if (tripCount) references.push({ type: 'mileage', id: journalEntryId, number: String(tripCount) })
   return references
 }
 
