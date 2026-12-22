@@ -21,7 +21,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { checkPeriodLock } from '@/lib/api/v1/check-period-lock'
 import { PINNED_JURISDICTION, resolveAccountRole } from '@/lib/bookkeeping/account-roles'
-import { invoiceBookingMoment } from '@/lib/bookkeeping/booking-mode'
+import { invoiceBookingMoment, supplierInvoiceBookingMoment } from '@/lib/bookkeeping/booking-mode'
 import { reverseOrphanedJournalEntry } from '@/lib/bookkeeping/cancel-orphaned-entry'
 import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
 import { coerceDimensionsBag } from '@/lib/bookkeeping/dimension-resolver'
@@ -33,6 +33,7 @@ import { paymentInFlightSupplierInvoiceIds } from '@/lib/invoices/counterparty-s
 import { linkSupplierInvoiceToVoucher } from '@/lib/invoices/supplier-voucher-matching'
 import { unlinkedVerifikatRefusal } from '@/lib/invoices/unlinked-verifikat'
 import { linkBasisColumns } from '@/lib/links/stamp'
+import { resolveSupplierInvoiceReverseCharge } from '@/lib/supplier-invoices/create'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { postingPort } from '@/lib/posting/port'
 import type { CreateJournalEntryInput, CreateJournalEntryLineInput, JournalEntry, SupplierInvoice } from '@/types'
@@ -130,7 +131,12 @@ async function readSupplierInvoices(
  *                     settles it on the 19xx debit, bank_debit,
  *                     20261222120000);
  *   none              a credit note in another currency (the set-off and the
- *                     refund are in kronor), or settings that cannot be read.
+ *                     refund are in kronor), or settings or the supplier that
+ *                     cannot be read.
+ * Under kontantmetoden an EU goods acquisition still books at registration
+ * (supplierInvoiceBookingMoment): so does its credit, by the matched
+ * supplier's type and the reading's reverse charge, as the conversion
+ * decides it.
  */
 export type OwnCreditRegistration = 'books' | 'waits_for_refund' | 'none'
 
@@ -138,16 +144,33 @@ export async function ownCreditRegistration(
   supabase: SupabaseClient,
   companyId: string,
   reading: Record<string, unknown> | null,
+  supplierId: string | null = null,
 ): Promise<OwnCreditRegistration> {
-  const currency = (reading?.invoice as { currency?: unknown } | null | undefined)?.currency
-  if (!isLedgerCurrency(typeof currency === 'string' ? currency : null)) return 'none'
+  const invoice = (reading?.invoice ?? null) as { currency?: unknown; reverse_charge?: unknown; reverse_charge_kind?: unknown } | null
+  if (!isLedgerCurrency(typeof invoice?.currency === 'string' ? invoice.currency : null)) return 'none'
   const { data: settings, error } = await supabase
     .from('company_settings')
     .select('accounting_method, defer_invoice_booking')
     .eq('company_id', companyId)
     .maybeSingle()
   if (error) return 'none'
-  return invoiceBookingMoment(settings) === 'payment' ? 'waits_for_refund' : 'books'
+  const companyMoment = invoiceBookingMoment(settings)
+  if (companyMoment !== 'payment' || !supplierId) return companyMoment === 'payment' ? 'waits_for_refund' : 'books'
+  const { data: supplier, error: supplierError } = await supabase
+    .from('suppliers')
+    .select('supplier_type')
+    .eq('id', supplierId)
+    .eq('company_id', companyId)
+    .maybeSingle()
+  if (supplierError) return 'none'
+  const supplierType = (supplier as { supplier_type?: string | null } | null)?.supplier_type ?? null
+  const { reverseCharge } = resolveSupplierInvoiceReverseCharge(supplierType, {
+    reverse_charge: typeof invoice?.reverse_charge === 'boolean' ? invoice.reverse_charge : undefined,
+  })
+  const kind = typeof invoice?.reverse_charge_kind === 'string' ? invoice.reverse_charge_kind : null
+  return supplierInvoiceBookingMoment(companyMoment, { reverse_charge: reverseCharge, reverse_charge_kind: kind }, supplierType) === 'issue'
+    ? 'books'
+    : 'waits_for_refund'
 }
 
 /** Whether a credit note in the inbox can be registered on its own (ownCreditRegistration). */

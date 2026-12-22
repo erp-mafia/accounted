@@ -48,6 +48,31 @@ export function isStandaloneSupplierCredit(invoice: { total: number; is_credit_n
   return isCreditNoteDocument(invoice) && !invoice.is_credit_note
 }
 
+/**
+ * A standalone credit that under kontantmetoden waits for the supplier's refund
+ * (ownCreditRegistration 'waits_for_refund'): registered without a verifikat,
+ * still open (a partial refund leaves it partially_paid, still waiting for the
+ * rest) and below zero. It is settled by linking the refund, never set off.
+ */
+export function creditWaitsForRefund(
+  invoice: {
+    total: number
+    is_credit_note?: boolean | null
+    registration_journal_entry_id?: string | null
+    status: string | null
+    remaining_amount?: number | null
+  },
+  accountingMethod: string | null | undefined,
+): boolean {
+  return (
+    isStandaloneSupplierCredit(invoice) &&
+    accountingMethod === 'cash' &&
+    !invoice.registration_journal_entry_id &&
+    isMatchableSupplierInvoiceStatus(invoice.status) &&
+    Number(invoice.remaining_amount ?? 0) < -FULLY_PAID_EPSILON
+  )
+}
+
 /** Why this credit or invoice cannot take part, or null when it can. */
 export function creditSetoffIneligibility(invoice: CreditSetoffFacts): CreditSetoffReason | null {
   const left = isCreditNoteDocument(invoice) ? -invoice.remaining : invoice.remaining

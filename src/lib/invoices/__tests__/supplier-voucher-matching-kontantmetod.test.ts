@@ -14,6 +14,18 @@ import { describe, it, expect, beforeEach, vi } from 'vitest'
 
 // The signed bank payment read: mocked so it takes no slot in the queued
 // Supabase mock; pinned by lib/payments/orders/__tests__/signed-payment.test.ts.
+// The cut-off and refund-row reads: stubbed so they take no slot in the
+// queued Supabase mock; the link guards' own behaviour is pinned below and in
+// tests/pg/link-supplier-invoice-kontant-credit.pg.test.ts.
+const { mockCutoffEnd, mockBankRefunds } = vi.hoisted(() => ({
+  mockCutoffEnd: vi.fn(async (): Promise<string | null> => null),
+  mockBankRefunds: vi.fn(async (): Promise<Set<string>> => new Set()),
+}))
+vi.mock('@/lib/invoices/supplier-link-guards', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/invoices/supplier-link-guards')>()),
+  latestPayableCutoffEnd: mockCutoffEnd,
+  bankRefundInvoiceIds: mockBankRefunds,
+}))
 vi.mock('@/lib/payments/orders/signed-payment', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/payments/orders/signed-payment')>()),
   findSignedBankPayment: vi.fn(async () => null),

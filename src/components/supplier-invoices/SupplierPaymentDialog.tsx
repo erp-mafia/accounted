@@ -440,7 +440,9 @@ export function SupplierPaymentDialog({
                   setPayTab('new')
                   void onPaid()
                 }}
-                onCancel={() => setPayTab('new')}
+                // Link-only (a credit waiting for its refund) has no new-payment
+                // tab to fall back to: Cancel closes the dialog.
+                onCancel={() => (linkOnly ? onOpenChange(false) : setPayTab('new'))}
               />
             </TabsContent>
           </Tabs>
