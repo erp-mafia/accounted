@@ -3,7 +3,7 @@
 import { useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogFailure, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { useHeaderFieldSave, type HeaderFieldDialogProps } from './use-header-field-save'
@@ -25,7 +25,7 @@ export function SupplierInvoiceNoteDialog(props: HeaderFieldDialogProps) {
   const t = useTranslations('supplier_invoice_detail')
   const tCommon = useTranslations('common')
   const [value, setValue] = useState(current ?? '')
-  const { saving, save } = useHeaderFieldSave(props, t('notes_save_failed'))
+  const { saving, failure, save } = useHeaderFieldSave(props, t('notes_save_failed'))
   const note = value.trim()
   const unchanged = note === (current ?? '').trim()
 
@@ -49,6 +49,7 @@ export function SupplierInvoiceNoteDialog(props: HeaderFieldDialogProps) {
           />
         </div>
         <DialogFooter>
+          {failure && <DialogFailure>{failure}</DialogFailure>}
           <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={saving}>
             {tCommon('cancel')}
           </Button>
