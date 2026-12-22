@@ -111,7 +111,9 @@
  *                           and list rows) or secondary/60 (everything else).
  *   raw-palette             Tailwind's rainbow/gray palettes or an arbitrary
  *                           hex colour. Use the theme tokens.
- *   native-dialog           window.confirm / window.alert / alert(). Use
+ *   native-dialog           window.confirm / window.alert / alert(), and a bare
+ *                           confirm(message) or prompt(message) where nothing in
+ *                           the file declares that name (the browser's own). Use
  *                           useDestructiveConfirm() from destructive-confirm-dialog.
  *   focus-not-visible       focus:ring-*. Rings are keyboard-only:
  *                           focus-visible:ring-*.
@@ -186,6 +188,31 @@ const IGNORE_DIRS = new Set(['node_modules', '.next', '__tests__'])
 const HOVER_TINT_EXEMPT = new Set(['components/ui/button.tsx'])
 
 /** Public signing pages, whose headings are 20px like the rest of the public pages. */
+// The old inbox still asks with the browser's confirm() three times; four open
+// pull requests touch the file, so it is converted when they have landed.
+const NATIVE_DIALOG_PENDING = new Set(['components/extensions/general/InvoiceInboxWorkspace.tsx'])
+
+/** Every name a file declares itself: a bare confirm() there is the file's own, not the browser's. */
+function declaredNames(sf) {
+  const names = new Set()
+  const bind = (name) => {
+    if (!name) return
+    if (ts.isIdentifier(name)) names.add(name.text)
+    else if (ts.isObjectBindingPattern(name) || ts.isArrayBindingPattern(name)) {
+      for (const el of name.elements) if (ts.isBindingElement(el)) bind(el.name)
+    }
+  }
+  const walk = (node) => {
+    if (ts.isVariableDeclaration(node) || ts.isParameter(node) || ts.isBindingElement(node)) bind(node.name)
+    if ((ts.isFunctionDeclaration(node) || ts.isFunctionExpression(node)) && node.name) names.add(node.name.text)
+    if (ts.isImportSpecifier(node) || ts.isNamespaceImport(node)) names.add(node.name.text)
+    if (ts.isImportClause(node) && node.name) names.add(node.name.text)
+    ts.forEachChild(node, walk)
+  }
+  walk(sf)
+  return names
+}
+
 const DIALOG_TITLE_EXEMPT = new Set(['components/signing/SigningPage.tsx', 'components/pending-operations/BankIdLinkPage.tsx'])
 
 /** Larger marks on purpose: a photo placeholder, the public signing receipt, the year-end badge, the phone prompt in BankID. */
@@ -501,6 +528,7 @@ export function findInSource(file, text) {
 
   const toolbarButtons = new Map()
   const markToolbar = (opening) => toolbarButtons.set(opening.pos, opening)
+  let ownNames = null
 
   const visit = (node) => {
     if (ts.isJsxElement(node)) {
@@ -750,7 +778,16 @@ export function findInSource(file, text) {
         ts.isIdentifier(callee.expression) &&
         callee.expression.text === 'window' &&
         ['confirm', 'alert', 'prompt'].includes(callee.name.text)
-      if (isBareAlert || isWindowDialog) push(node, 'native-dialog', callee.getText(sf))
+      // confirm('...') / prompt('...') with no confirm of the file's own: the browser's.
+      // A confirm({ ... }) takes an object, so it is a hook's, never the browser's.
+      const isBareConfirm =
+        ts.isIdentifier(callee) &&
+        (callee.text === 'confirm' || callee.text === 'prompt') &&
+        node.arguments.length > 0 &&
+        !ts.isObjectLiteralExpression(node.arguments[0]) &&
+        !NATIVE_DIALOG_PENDING.has(file) &&
+        !(ownNames ??= declaredNames(sf)).has(callee.text)
+      if (isBareAlert || isWindowDialog || isBareConfirm) push(node, 'native-dialog', callee.getText(sf))
     }
 
     ts.forEachChild(node, visit)

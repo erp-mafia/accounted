@@ -191,6 +191,23 @@ describe('findInSource', () => {
     expect(rules(`const ok = await confirm({ title: 'x' })`)).toEqual([])
   })
 
+  it("flags the browser's confirm() and prompt() called bare", () => {
+    expect(rules(`if (!confirm('Ta bort?')) return`)).toEqual(['native-dialog'])
+    expect(rules(`if (!confirm(t('remove_confirm'))) return`)).toEqual(['native-dialog'])
+    expect(rules('const name = prompt(`Namn?`)')).toEqual(['native-dialog'])
+  })
+
+  it("leaves a confirm the file declares itself alone", () => {
+    expect(rules(`const { confirm } = useDestructiveConfirm()\nreturn confirm(warning)`)).toEqual([])
+    expect(rules(`function confirm(text: string) { return text }\nconfirm('x')`)).toEqual([])
+    expect(rules(`import { confirm } from './ask'\nconfirm('x')`)).toEqual([])
+    expect(rules(`const run = (confirm: (m: string) => boolean) => confirm('x')`)).toEqual([])
+  })
+
+  it('leaves the old inbox until its open pull requests have landed', () => {
+    expect(rules(`if (!confirm('Ta bort?')) return`, 'components/extensions/general/InvoiceInboxWorkspace.tsx')).toEqual([])
+  })
+
   it('flags a divider drawn at 1px, not the hairlines or a line with its own colour', () => {
     expect(rules(`const r = <tr className="border-b font-medium" />`)).toEqual(['full-divider'])
     expect(rules(`const f = <div className="sticky bottom-0 border-t border-border" />`)).toEqual(['full-divider'])
