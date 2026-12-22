@@ -67,6 +67,10 @@ interface TeamInvitation {
   company_ids?: string[] | null
 }
 
+/** RowFailure keys of the invite form and the share line (a member or invite row is keyed by its id). */
+const INVITE_ROW = 'invite'
+const SHARE_ROW = 'share'
+
 /** What the company access dialog is open for: the invite form or one member. */
 type AccessTarget = { kind: 'invite' } | { kind: 'member'; member: TeamMember }
 
@@ -297,11 +301,12 @@ export function TeamPanel() {
   }
 
   const handleCopyInviteLink = async (url: string) => {
+    clearRowFailure()
     try {
       await navigator.clipboard.writeText(url)
       toast({ title: t('invite_link_copied_toast') })
     } catch {
-      toast({ title: t('invite_link_copy_failed'), variant: 'destructive' })
+      failRow(SHARE_ROW, t('invite_link_copy_failed'))
     }
   }
 
@@ -310,6 +315,7 @@ export function TeamPanel() {
     const email = inviteEmail.trim().toLowerCase()
     if (!email) return
 
+    clearRowFailure()
     setIsSending(true)
     try {
       const res = await fetch('/api/team/invite', {
@@ -324,7 +330,7 @@ export function TeamPanel() {
       })
       const data = await res.json().catch(() => null)
       if (!res.ok) {
-        toast({ title: errorTitle(data, t('invite_failed')), variant: 'destructive' })
+        failRow(INVITE_ROW, errorTitle(data, t('invite_failed')))
         return
       }
       const payload = (data as { data?: { email_sent?: boolean; inviteUrl?: string } } | null)?.data
@@ -344,7 +350,7 @@ export function TeamPanel() {
       setInviteCompanyIds(null)
       void fetchMembers()
     } catch {
-      toast({ title: t('invite_failed'), variant: 'destructive' })
+      failRow(INVITE_ROW, t('invite_failed'))
     } finally {
       setIsSending(false)
     }
@@ -570,6 +576,7 @@ export function TeamPanel() {
               {t('invite_link_not_sent', { email: shareInvite.email })}
             </AttnLine>
           )}
+          <RowFailure className="mt-1">{failureFor(SHARE_ROW)}</RowFailure>
         </div>
       )}
 
@@ -626,6 +633,7 @@ export function TeamPanel() {
           </Button>
         </form>
       )}
+      {canManage && <RowFailure className="px-1 pt-1">{failureFor(INVITE_ROW)}</RowFailure>}
 
       {/* Confirm up front: the dialog describes the outcome (loses access to
           every client company via the team) before anything is deleted. */}
