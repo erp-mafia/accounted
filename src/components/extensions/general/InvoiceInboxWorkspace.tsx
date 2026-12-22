@@ -1926,7 +1926,8 @@ export default function InvoiceInboxWorkspace(_props: WorkspaceComponentProps) {
         <main
           ref={previewRef}
           className={cn(
-            'xl:overflow-hidden bg-muted/10 relative xl:block min-h-[55vh] xl:min-h-0 scroll-mt-2',
+            'xl:overflow-hidden bg-muted/10 relative xl:block xl:min-h-0 scroll-mt-2',
+            !selected && !selectedPurchase && 'min-h-[55vh]',
             !hasAnyItem && 'hidden xl:block'
           )}
         >
@@ -2660,14 +2661,15 @@ export function DocumentPreview({
       }
     />
   )
-  // PDF and mail HTML: the frame needs an explicit height and fills the pane.
+  // A bounded frame lets long PDFs scroll without pushing the fields down
+  // by every page. At xl it fills the workspace pane.
   const file = (
-    <div className="h-full w-full max-w-3xl overflow-hidden">
+    <div className="h-[min(65vh,48rem)] w-full max-w-3xl overflow-hidden xl:h-full">
       {preview('w-full h-full border-0')}
     </div>
   )
   return (
-    <div className="h-full w-full p-4 flex items-start justify-center overflow-hidden">
+    <div className="w-full p-4 flex items-start justify-center overflow-hidden xl:h-full">
       {kind === 'image' ? (
         // Image: frame hugs the image, capped at the parent's visible box.
         <div className="max-h-full max-w-3xl overflow-hidden flex">
