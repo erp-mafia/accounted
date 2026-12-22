@@ -391,7 +391,10 @@ export function arcimDocumentImportReducer(
       if (!supportsUnderlagImport(action.result.provider)) {
         return INITIAL_ARCIM_DOCUMENT_IMPORT_STATE
       }
-      if (action.result.scanned <= 0) {
+      if (action.result.scanned <= 0 || (
+        action.result.linked === 0 && action.result.unmatched === 0 &&
+        action.result.locked === 0 && action.result.failed === 0
+      )) {
         return {
           phase: 'empty',
           provider: action.result.provider,
@@ -403,7 +406,8 @@ export function arcimDocumentImportReducer(
       return {
         phase: 'offered',
         provider: action.result.provider,
-        found: action.result.scanned,
+        // After a finished run the offer counts every file again; otherwise only those still to link.
+        found: action.finished ? action.result.scanned : action.result.linked,
         result: action.result,
         problem: null,
         finished: action.finished ?? null,
@@ -425,9 +429,10 @@ export function arcimDocumentImportReducer(
       return {
         ...state,
         phase: 'importing',
-        result: resumableDocumentImport(action.resumeFrom ?? null),
+        result: resumableDocumentImport(action.resumeFrom ?? null) ?? (state.result ? { ...state.result, dryRun:false, scanned:0, linked:0, skipped:0, failed:0, unmatched:0, locked:0, partial:false, nextCursor:null } : null),
         problem: null,
       }
+
     case 'import-progress':
       // Running totals after each server slice; the phase stays 'importing'
       // so the UI keeps its spinner and shows "x av y".
@@ -832,6 +837,7 @@ export async function requestArcimDocumentImport(
   fetcher: typeof fetch = fetch,
   cursor?: string,
   run?: string,
+  onProgress?: (result:ArcimDocumentImportResult)=>void,
 ): Promise<ArcimDocumentImportResult> {
   const response = await fetcher(ARCIM_DOCUMENT_IMPORT_ENDPOINT, {
     method: 'POST',
@@ -841,8 +847,12 @@ export async function requestArcimDocumentImport(
       dryRun,
       ...(cursor === undefined ? {} : { cursor }),
       ...(run === undefined ? {} : { run }),
+      ...(!dryRun && onProgress ? { progress: true } : {}),
     }),
   })
+  if (response.ok && response.headers.get('Content-Type')?.includes('text/event-stream')) {
+    return readDocumentImportProgress(response, onProgress)
+  }
   const payload = await response.json().catch(() => null)
 
   if (!response.ok) {
@@ -877,14 +887,65 @@ export async function discoverArcimDocuments(
   fetcher: typeof fetch = fetch,
 ): Promise<Extract<ArcimDocumentImportAction, { type: 'discovery-succeeded' }>> {
   const [result, kept] = await Promise.all([
-    requestArcimDocumentImport(consentId, true, fetcher),
+    runArcimDocumentDiscoveryToCompletion(consentId, fetcher),
     fetchKeptDocumentImport(consentId, fetcher),
   ])
   return { type: 'discovery-succeeded', result, finished: finishedDocumentImport(kept, consentId) }
 }
 
+/** Read incrementally, including UTF-8 text and events split across chunks. */
+async function readDocumentImportProgress(response:Response,onProgress?: (result:ArcimDocumentImportResult)=>void):Promise<ArcimDocumentImportResult> {
+  if(!response.body)throw new ArcimDocumentImportRequestError({code:null,requestId:null,reconnectRequired:false})
+  const reader=response.body.getReader(), decoder=new TextDecoder()
+  let buffer=''
+  try {
+    while(true){
+      const {done,value}=await reader.read()
+      buffer+=decoder.decode(value,{stream:!done})
+      let separator:RegExpExecArray|null
+      while((separator=/\r?\n\r?\n/.exec(buffer))){
+        const frame=buffer.slice(0,separator.index);buffer=buffer.slice(separator.index+separator[0].length)
+        const data=frame.split(/\r?\n/).filter(line=>line.startsWith('data:')).map(line=>line.slice(5).trimStart()).join('\n')
+        if(!data)continue
+        const event=JSON.parse(data) as {type:string;result?:unknown;payload?:unknown}
+        if(event.type==='error')throw new ArcimDocumentImportRequestError(problemFromPayload(event.payload))
+        if(!isDocumentImportResult(event.result))throw new Error('Invalid document progress')
+        const result=normalizeDocumentImportResult(event.result)
+        if(event.type==='complete')return result
+        if(event.type!=='progress')throw new Error('Unknown document progress event')
+        onProgress?.(result)
+      }
+      if(buffer.length>1_000_000 || done)throw new Error('Document progress ended without a result')
+    }
+  } catch(error) {
+    if(error instanceof ArcimDocumentImportRequestError)throw error
+    throw new ArcimDocumentImportRequestError({code:null,requestId:null,reconnectRequired:false})
+  } finally {await reader.cancel().catch(()=>{ /* Cancellation is cleanup after the result or failure was already delivered. */ });reader.releaseLock()}
+}
+
 /** Far above any real list: a guard against a server that never completes. */
 const MAX_IMPORT_ROUNDS = 500
+
+/**
+ * The dry run over every slice: a first slice that finds nothing new does not
+ * mean the rest of the source holds nothing (the offer counts what would be
+ * linked, not what was scanned).
+ */
+export async function runArcimDocumentDiscoveryToCompletion(
+  consentId: string,
+  fetcher: typeof fetch = fetch,
+): Promise<ArcimDocumentImportResult> {
+  let accumulated: ArcimDocumentImportResult | null = null
+  let cursor: string | undefined
+  for (let round = 0; round < MAX_IMPORT_ROUNDS; round++) {
+    const slice = await requestArcimDocumentImport(consentId, true, fetcher, cursor)
+    accumulated = mergeArcimDocumentImportResults(accumulated, slice)
+    if (!slice.partial) return { ...accumulated, partial: false, nextCursor: null }
+    if (slice.nextCursor === null || (cursor !== undefined && slice.nextCursor <= cursor)) break
+    cursor = slice.nextCursor
+  }
+  throw new ArcimDocumentImportRequestError({ code: ARCIM_DOCUMENT_IMPORT_STALLED, requestId: null, reconnectRequired: false })
+}
 
 export const ARCIM_DOCUMENT_IMPORT_STALLED = 'ARCIM_DOCUMENT_IMPORT_STALLED'
 
@@ -946,7 +1007,7 @@ export async function runArcimDocumentImportToCompletion(
     let failures = 0
     for (;;) {
       try {
-        return { slice: await requestArcimDocumentImport(consentId, false, fetcher, cursor, run) }
+        return { slice: await requestArcimDocumentImport(consentId, false, fetcher, cursor, run, options.onProgress ? (slice) => options.onProgress?.(mergeArcimDocumentImportResults(accumulated, slice)) : undefined) }
       } catch (error) {
         if (failures >= retryDelaysMs.length || !isTransientImportFailure(error)) throw error
         await wait(retryDelaysMs[failures])
