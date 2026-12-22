@@ -177,6 +177,11 @@ const DEFINITIONS: readonly ModuleDefinition[] = [
     uses: [],
     libFolders: [
       'bookkeeping',
+      // Ägarskuld: the company's debt to its owner on 2893 and the kontoförd
+      // ränta booked on it. Payroll's AGI reads it (FK492/FK496), so it sits
+      // below payroll; it reads the SLR table (year-end) and the owner loan
+      // balances (capital), recorded in the boundary baseline.
+      'owner-debt',
       // The purchase-category list (what was bought) and its proposal: the
       // jurisdiction-neutral category key every booking carries, read by the
       // inbox, the ledger's analysis and later the posting port.

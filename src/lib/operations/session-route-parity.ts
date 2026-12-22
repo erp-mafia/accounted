@@ -434,6 +434,9 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'POST /api/bolaget/capital/changes': covered([`POST ${V}/capital-changes`, 'gnubok_create_capital_change']),
   'POST /api/bolaget/capital/changes/:id/book': covered([`POST ${V}/capital-changes/:id/book`, 'gnubok_book_capital_change']),
   // Bolaget owner tax: K10 underlag, owner loans, KU20 (lib/operations/bolaget-owner-tax.ts).
+  // Ägarskuld: kontoförd ränta on the owner's debt (lib/owner-debt).
+  'PUT /api/owner-debt/settings': gap('P2', 'Ägarskuld settings (start, accounts, margin, ledger adjustments); no v1 door yet'),
+  'POST /api/owner-debt/vouchers': gap('P2', 'books kontoförd ränta or its correction with the computation as underlag; no v1 door yet'),
   'PUT /api/bolaget/owner-tax/k10/:year/owners/:partyId': covered([`PUT ${V}/k10/:year/owners/:partyId`, 'gnubok_set_k10_owner_inputs']),
   'POST /api/bolaget/owner-tax/loans': covered([`POST ${V}/owner-loans`, 'gnubok_create_owner_loan']),
   'PATCH /api/bolaget/owner-tax/loans/:id': covered([`PATCH ${V}/owner-loans/:id`, 'gnubok_update_owner_loan']),
@@ -1531,5 +1534,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
  * 194 -> 195: a byrå marking its client as a year-end client, the app first.
  * 195 -> 196: linking paid customer invoices a move brought in to their
  * payment verifikat, one press after the move; the import does it by itself.
+ *
+ * 196 -> 198: Ägarskuld settings and its kontoförd ränta vouchers (no v1 door yet).
  */
-export const GAP_CEILING = 196
+export const GAP_CEILING = 198

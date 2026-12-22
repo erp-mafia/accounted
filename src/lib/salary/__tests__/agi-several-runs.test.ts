@@ -14,6 +14,9 @@ import type { Logger } from '@/lib/logger'
 /** The rollout as the environment had it, restored after each test that sets it. */
 const rolloutBefore = process.env.SALARY_EXTRA_RUNS_COMPANY_IDS
 
+// The month's kontoförd ränta (lib/owner-debt) reads the ledger; these runs have none.
+vi.mock('@/lib/owner-debt/withholding', () => ({ capitalWithholdingForPeriod: vi.fn().mockResolvedValue(null) }))
+vi.mock('@/lib/owner-debt/agi-step', () => ({ ownerInterestForAgiPeriod: vi.fn().mockResolvedValue({ enabled: false, booked: [], pending: null }) }))
 vi.mock('../personnummer', () => ({
   decryptPersonnummer: (encrypted: string) => {
     if (encrypted === 'emp1_encrypted') return '199001011234'

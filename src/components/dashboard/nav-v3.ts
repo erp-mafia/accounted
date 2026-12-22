@@ -320,6 +320,7 @@ export const NAV_V3_AREAS: NavV3Area[] = [
           { href: '/chart-of-accounts', module: 'ledger', labelKey: 'chart_of_accounts', icon: QueueListIcon },
           { href: '/dimensions', module: 'ledger', labelKey: 'dimensions', icon: HashtagIcon, requiresDimensions: true },
           { href: '/bookkeeping/periodiseringar', module: 'ledger', labelKey: 'periodiseringar', icon: CalendarDateRangeIcon },
+          { href: '/bookkeeping/agarskuld', module: 'ledger', labelKey: 'v3_owner_debt', icon: PercentBadgeIcon },
           { href: '/assets', module: 'assets', labelKey: 'v3_assets', icon: CubeIcon },
           {
             href: '/bookkeeping/year-end',
