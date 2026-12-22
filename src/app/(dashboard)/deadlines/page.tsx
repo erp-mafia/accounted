@@ -310,7 +310,8 @@ export default function DeadlinesPage() {
 
   // `doneOn`: the day Skatteverket booked the declaration, for a deadline
   // marked as filed from that fact. A tick without it is dated now.
-  const handleDeadlineToggle = async (deadline: Deadline, doneOn?: string) => {
+  // Answers why it failed, or null: the list says it in the confirm or under the row.
+  const handleDeadlineToggle = async (deadline: Deadline, doneOn?: string): Promise<string | null> => {
     const wasCompleted = deadline.is_completed
     const newCompleted = !wasCompleted
 
@@ -318,24 +319,14 @@ export default function DeadlinesPage() {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ is_completed: newCompleted, ...(doneOn ? { done_on: doneOn } : {}) }),
-    }).catch(() => null) // null: the request never completed; the toast below says so
+    }).catch(() => null) // null: the request never completed; the line below says so
 
     if (!response) {
-      toast({
-        title: t('toggle_failed_title'),
-        description: t('load_failed_description'),
-        variant: 'destructive',
-      })
-      return
+      return `${t('toggle_failed_title')}: ${t('load_failed_description')}`
     }
 
     if (!response.ok) {
-      toast({
-        title: t('toggle_failed_title'),
-        description: await describeFailure(response),
-        variant: 'destructive',
-      })
-      return
+      return `${t('toggle_failed_title')}: ${await describeFailure(response)}`
     }
 
     fetchData()
@@ -357,6 +348,7 @@ export default function DeadlinesPage() {
     } else {
       toast({ title: t('marked_not_done', { title: deadline.title }) })
     }
+    return null
   }
 
   // Sends ONLY the form-managed fields: the PUT route whitelists to the same
