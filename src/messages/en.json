@@ -13,6 +13,7 @@
     "pending_heading": "Warnings confirmed when the proposal was made"
   },
   "common": {
+    "unknown_error": "Unknown error",
     "skip_to_content": "Skip to content",
     "viewer_disabled_tooltip": "You only have viewer access in this company",
     "page_not_found": "This page does not exist",
@@ -1625,6 +1626,9 @@
     "read_more_skv": "Read more at Skatteverket"
   },
   "pending": {
+    "bulk_reject_done_with_errors": "Done, with errors",
+    "bulk_reject_done_title": "Rejected",
+    "reject_failed": "Could not reject",
     "titles": {
       "account_number": "Account {0}",
       "acknowledge_opening_balance_review": "Confirm the review of opening balances for {0}",

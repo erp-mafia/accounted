@@ -13,6 +13,7 @@
     "pending_heading": "Varningar som bekräftades när förslaget lades"
   },
   "common": {
+    "unknown_error": "Okänt fel",
     "skip_to_content": "Hoppa till innehåll",
     "viewer_disabled_tooltip": "Du har endast läsbehörighet i detta företag",
     "page_not_found": "Sidan finns inte",
@@ -1625,6 +1626,9 @@
     "read_more_skv": "Läs mer på Skatteverket"
   },
   "pending": {
+    "bulk_reject_done_with_errors": "Klart med fel",
+    "bulk_reject_done_title": "Avvisade",
+    "reject_failed": "Kunde inte avvisa",
     "titles": {
       "account_number": "Konto {0}",
       "acknowledge_opening_balance_review": "Bekräfta granskningen av ingående balanser för {0}",

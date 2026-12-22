@@ -665,14 +665,14 @@
     "files": {}
   },
   "swedishUiLiteral": {
-    "count": 1638,
+    "count": 1634,
     "files": {
       "app/(auth)/auth/email-change/page.tsx": 8,
       "app/(dashboard)/bookkeeping/year-end/arsredovisning/classic-page.tsx": 81,
       "app/(dashboard)/bookkeeping/year-end/periodisering/page.tsx": 41,
       "app/(dashboard)/help/page.tsx": 51,
       "app/(dashboard)/import/page.tsx": 21,
-      "app/(dashboard)/pending/page.tsx": 8,
+      "app/(dashboard)/pending/page.tsx": 4,
       "app/(dashboard)/skattekonto/page.tsx": 12,
       "app/(dashboard)/transactions/page.tsx": 61,
       "app/attest/[token]/page.tsx": 3,
