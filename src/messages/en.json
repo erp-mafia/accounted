@@ -25994,7 +25994,6 @@
     "uppdragstagare_no": "No",
     "uppdragstagare_unanswered": "Not answered: the SRU file then states neither yes nor no.",
     "uppdragstagare_load_failed": "The answers could not be loaded.",
-    "uppdragstagare_retry": "Try again",
     "uppdragstagare_save_failed": "The answer could not be saved",
     "booked_result": "Result before tax in the books",
     "zeroed_by": "The tax is 0 kr if these proposed dispositions are booked: {list}.",

@@ -2,8 +2,8 @@
 
 import { useEffect, useMemo, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
-import { ArrowPathIcon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
+import { LoadError } from '@/components/ui/empty-state'
 import { RowFailure } from '@/components/ui/row-failure'
 import { useToast } from '@/components/ui/use-toast'
 import { useViewerLock } from '@/components/ui/viewer-lock'
@@ -116,7 +116,6 @@ type LoadState = 'loading' | 'failed' | 'ready'
 export function CountryAccountRulesForm({ platform, storeScope }: CountryAccountRulesFormProps) {
   const t = useTranslations('webshop_orders')
   const { canWrite, lockedTitle } = useViewerLock()
-  const tCommon = useTranslations('common')
   const locale = useLocale() === 'en' ? 'en' : 'sv'
   const { toast } = useToast()
   const [saved, setSaved] = useState<WebshopCountryAccountRule[]>([])
@@ -322,13 +321,7 @@ export function CountryAccountRulesForm({ platform, storeScope }: CountryAccount
   if (loadState === 'failed') {
     return (
       <SettingsGroup label={t('country_rules_title')}>
-        <div className="flex items-center justify-between gap-4 px-1 py-3" role="alert">
-          <p className="text-sm text-destructive">{t('country_rules_load_failed')}</p>
-          <Button variant="outline" onClick={retryLoad}>
-            <ArrowPathIcon className="h-4 w-4" />
-            {tCommon('retry')}
-          </Button>
-        </div>
+        <LoadError title={t('country_rules_load_failed')} onRetry={retryLoad} />
       </SettingsGroup>
     )
   }

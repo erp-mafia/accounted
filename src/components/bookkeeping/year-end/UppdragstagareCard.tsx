@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { LoadError } from '@/components/ui/empty-state'
 import { RowFailure } from '@/components/ui/row-failure'
 import { Button } from '@/components/ui/button'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
@@ -118,14 +119,7 @@ export function UppdragstagareCard({ periodId }: { periodId: string }) {
         <CardTitle className="text-base">{t('uppdragstagare_title')}</CardTitle>
       </CardHeader>
       <CardContent className="space-y-5 text-sm">
-        {loadFailed && (
-          <div className="flex items-center gap-3">
-            <p className="text-destructive">{t('uppdragstagare_load_failed')}</p>
-            <Button type="button" size="toolbar" variant="outline" onClick={() => void load()}>
-              {t('uppdragstagare_retry')}
-            </Button>
-          </div>
-        )}
+        {loadFailed && <LoadError title={t('uppdragstagare_load_failed')} onRetry={() => void load()} />}
         <div className="space-y-2">
           <p>{t('uppdragstagare_question')}</p>
           <p className="text-muted-foreground">{t('uppdragstagare_definition')}</p>

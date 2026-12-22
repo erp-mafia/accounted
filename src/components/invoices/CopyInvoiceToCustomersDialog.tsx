@@ -4,6 +4,7 @@ import { useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { useLocale, useTranslations } from 'next-intl'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
+import { LoadError } from '@/components/ui/empty-state'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { ToastAction } from '@/components/ui/toast'
@@ -57,7 +58,7 @@ export function CopyInvoiceToCustomersDialog({
   const locale = useLocale() === 'en' ? 'en' : 'sv'
   const router = useRouter()
   const { toast } = useToast()
-  const { customers, isLoading, error: loadError } = useCustomers()
+  const { customers, isLoading, error: loadError, refresh: reloadCustomers } = useCustomers()
   const [query, setQuery] = useState('')
   const [picked, setPicked] = useState<Set<string>>(new Set())
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null)
@@ -216,7 +217,7 @@ export function CopyInvoiceToCustomersDialog({
             <Skeleton className="h-9 w-full" />
           </LateReveal>
         ) : loadError ? (
-          <p className="py-2 text-[13px] text-destructive">{t('load_failed')}</p>
+          <LoadError title={t('load_failed')} onRetry={() => void reloadCustomers()} />
         ) : candidates.length === 0 ? (
           <p className="py-2 text-[13px] text-muted-foreground">{t('no_customers')}</p>
         ) : (

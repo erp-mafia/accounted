@@ -25994,7 +25994,6 @@
     "uppdragstagare_no": "Nej",
     "uppdragstagare_unanswered": "Inte besvarad: SRU-filen anger då varken ja eller nej.",
     "uppdragstagare_load_failed": "Svaren kunde inte läsas in.",
-    "uppdragstagare_retry": "Försök igen",
     "uppdragstagare_save_failed": "Svaret kunde inte sparas",
     "booked_result": "Resultat före skatt i bokföringen",
     "zeroed_by": "Skatten blir 0 kr om de här föreslagna dispositionerna bokförs: {list}.",

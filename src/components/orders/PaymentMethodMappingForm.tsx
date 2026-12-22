@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
+import { LoadError } from '@/components/ui/empty-state'
 import { RowFailure } from '@/components/ui/row-failure'
 import { useToast } from '@/components/ui/use-toast'
 import { useViewerLock } from '@/components/ui/viewer-lock'
@@ -70,6 +71,8 @@ export function PaymentMethodMappingForm({
   // A failed read of the stored mapping is not "nothing mapped": no rows and
   // no save until a read succeeds, so a save never overwrites what is stored.
   const [loadFailed, setLoadFailed] = useState(false)
+  // Bumped by Försök igen: the read runs again.
+  const [loadAttempt, setLoadAttempt] = useState(0)
   const [saving, setSaving] = useState(false)
   // A save that failed says so under the control (RowFailure), never in a toast.
   const [failure, setFailure] = useState<string | null>(null)
@@ -98,7 +101,7 @@ export function PaymentMethodMappingForm({
     return () => {
       cancelled = true
     }
-  }, [platform, storeScope])
+  }, [platform, storeScope, loadAttempt])
 
   // Methods seen on orders plus any mapped-but-no-longer-seen leftovers.
   const rows = useMemo(() => {
@@ -175,7 +178,14 @@ export function PaymentMethodMappingForm({
   if (loadFailed) {
     return (
       <SettingsGroup label={t('mapping_title')}>
-        <p className="px-1 py-3 text-sm text-destructive" role="alert">{t('mapping_load_failed')}</p>
+        <LoadError
+          title={t('mapping_load_failed')}
+          onRetry={() => {
+            setLoadFailed(false)
+            setLoading(true)
+            setLoadAttempt((n) => n + 1)
+          }}
+        />
       </SettingsGroup>
     )
   }
