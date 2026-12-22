@@ -1,9 +1,10 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { Fragment, useCallback, useEffect, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { PlusIcon, XMarkIcon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
+import { RowFailure, useRowFailure } from '@/components/ui/row-failure'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
@@ -45,6 +46,8 @@ export default function SignupAccessManager() {
   const [savingMode, setSavingMode] = useState(false)
   const [adding, setAdding] = useState(false)
   const [removingId, setRemovingId] = useState<string | null>(null)
+  // A row action that failed says so under its row (RowFailure), never in a toast.
+  const { failureFor, fail: failRow, clear: clearRowFailure } = useRowFailure()
   const [email, setEmail] = useState('')
   const [note, setNote] = useState('')
 
@@ -147,6 +150,7 @@ export default function SignupAccessManager() {
 
   const removeEntry = async (id: string) => {
     if (!data) return
+    clearRowFailure()
     setRemovingId(id)
     try {
       const res = await fetch('/api/clients/signup-access', {
@@ -156,10 +160,7 @@ export default function SignupAccessManager() {
       })
       if (!res.ok) {
         const body = await res.json().catch(() => ({}))
-        toast({
-          title: getErrorMessage(body, { locale, statusCode: res.status, fallback: t('access_save_failed') }),
-          variant: 'destructive',
-        })
+        failRow(id, getErrorMessage(body, { locale, statusCode: res.status, fallback: t('access_save_failed') }))
         return
       }
       // Functional update: see addEntry. Avoids clobbering a concurrent
@@ -170,7 +171,7 @@ export default function SignupAccessManager() {
           : current,
       )
     } catch {
-      toast({ title: t('access_save_failed'), variant: 'destructive' })
+      failRow(id, t('access_save_failed'))
     } finally {
       setRemovingId(null)
     }
@@ -270,7 +271,8 @@ export default function SignupAccessManager() {
             </thead>
             <tbody>
               {data.entries.map((entry) => (
-                <tr key={entry.id} className="hover:bg-secondary/35">
+                <Fragment key={entry.id}>
+                <tr className="hover:bg-secondary/35">
                   <td className={TD_CLASS}>{entry.email}</td>
                   <td className={`${TD_CLASS} text-muted-foreground`}>
                     {entry.note || ''}
@@ -293,6 +295,14 @@ export default function SignupAccessManager() {
                     </td>
                   )}
                 </tr>
+                {failureFor(entry.id) && (
+                  <tr>
+                    <td colSpan={canEdit ? 4 : 3} className="px-2 pb-2">
+                      <RowFailure>{failureFor(entry.id)}</RowFailure>
+                    </td>
+                  </tr>
+                )}
+                </Fragment>
               ))}
             </tbody>
           </table>
