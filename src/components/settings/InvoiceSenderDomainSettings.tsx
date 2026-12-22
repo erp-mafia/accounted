@@ -282,7 +282,7 @@ export function InvoiceSenderDomainSettings({ companyName }: { companyName: stri
                 {t('check_again')}
               </Button>
               <Button
-                variant="outline"
+                variant="ghost"
                 size="icon"
                 onClick={() => void handleRemove()}
                 loading={isRemoving}

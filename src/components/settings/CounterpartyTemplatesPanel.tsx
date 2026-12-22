@@ -320,7 +320,7 @@ export function CounterpartyTemplatesPanel() {
                       {t('rename_button')}
                     </Button>
                     <Button
-                      variant="outline"
+                      variant="destructive"
                       onClick={() => handleDelete(tt.id)}
                       loading={deletingId === tt.id}
                       disabled={!canWrite}

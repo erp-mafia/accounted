@@ -535,7 +535,7 @@ export function SalaryCalendar({
               {t('clear_selection')}
             </Button>
             <Button
-              variant="outline"
+              variant="ghost"
               onClick={handleBulkDelete}
               loading={deleting}
             >
@@ -757,7 +757,7 @@ function BulkWorkedDialog({
           {conflicts.length > 0 ? (
             <Button onClick={() => onSaved(conflicts)}>{t('ok')}</Button>
           ) : (
-            <Button onClick={handleSave} loading={submitting}>
+            <Button variant={isClear ? 'destructive' : 'default'} onClick={handleSave} loading={submitting}>
               {isClear ? t('delete') : t('save')}
             </Button>
           )}

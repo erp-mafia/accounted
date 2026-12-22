@@ -697,7 +697,7 @@ export function AttestSettingsContent() {
                 {mayRemoveSubstitute(row) ? (
                   <Button
                     type="button"
-                    variant="outline"
+                    variant="ghost"
                     onClick={() => void changeSubstitute({ remove: row.id })}
                     loading={substituteBusy === row.id}
                     disabled={substituteBusy !== null}

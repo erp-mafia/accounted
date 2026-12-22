@@ -645,7 +645,7 @@ export function DeleteOwn({ canWrite, onDelete, kind = 'workflow' }: { canWrite:
   const [failed, setFailed] = useState(false)
   return (
     <ActionRow title={t(`delete_title_${kind}`)} desc={t(`delete_desc_${kind}`)} alert={failed ? t('save_failed') : undefined}>
-      <Button variant="outline" className={styles.dangerBtn} disabled={!canWrite} onClick={() => setConfirm(true)}><TrashIcon className="h-4 w-4" />{t('delete')}</Button>
+      <Button variant="ghost" className={styles.dangerBtn} disabled={!canWrite} onClick={() => setConfirm(true)}><TrashIcon className="h-4 w-4" />{t('delete')}</Button>
       <DestructiveConfirmDialog
         open={confirm}
         onOpenChange={setConfirm}

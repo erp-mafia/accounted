@@ -214,7 +214,7 @@ export function BrandSettingsContent() {
                   {t('logo_change')}
                 </Button>
                 <Button
-                  variant="outline"
+                  variant="ghost"
                   onClick={handleDelete}
                   loading={isDeleting}
                   className="text-muted-foreground hover:text-destructive"
