@@ -46,7 +46,7 @@ export const fortnoxTopupRoutes: ApiRouteDefinition[] = [
           if (row.provider !== 'fortnox') {
             return errorResponseFromCode('VALIDATION_ERROR', log, {
               requestId: ctx.requestId,
-              messageSv: 'Nattlig hämtning av nya verifikationer finns bara för en Fortnox-anslutning.',
+              messageSv: 'Nattlig hämtning av nya verifikat finns bara för en Fortnox-anslutning.',
               messageEn: 'The nightly fetch of new vouchers is only available for a Fortnox connection.',
               details: { field: 'consentId', reason: 'not_fortnox' },
             })

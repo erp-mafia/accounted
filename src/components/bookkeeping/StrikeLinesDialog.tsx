@@ -221,7 +221,7 @@ export default function StrikeLinesDialog({ entry, open, onOpenChange, onCorrect
         throw error
       }
       toast({
-        title: 'Verifikationen rättad',
+        title: 'Verifikatet rättat',
         description: 'De strukna raderna visas överstrukna i verifikatet.',
       })
       onOpenChange(false)
@@ -248,7 +248,7 @@ export default function StrikeLinesDialog({ entry, open, onOpenChange, onCorrect
             <RattelseExplainer>
               <p>
                 Här stryks felaktiga rader och ersätts direkt i samma verifikat,
-                utan ändringsverifikation. Det fungerar bara i öppna, olåsta
+                utan ändringsverifikat. Det fungerar bara i öppna, olåsta
                 perioder.
               </p>
               <p>
@@ -316,7 +316,7 @@ export default function StrikeLinesDialog({ entry, open, onOpenChange, onCorrect
           <div className="space-y-1">
             <p className="text-sm font-medium">Ersättningsrader</p>
             <p className="text-xs text-muted-foreground">
-              Lägg till de rader som ska gälla i stället. Verifikationen måste balansera efter rättelsen.
+              Lägg till de rader som ska gälla i stället. Verifikatet måste balansera efter rättelsen.
             </p>
           </div>
 
@@ -384,7 +384,7 @@ export default function StrikeLinesDialog({ entry, open, onOpenChange, onCorrect
         )}
         {hasChange && isBalanced && effectiveCount < 2 && (
           <p className="text-sm text-destructive">
-            Verifikationen måste ha minst två rader efter rättelsen. Använd Återför (storno) för att
+            Verifikatet måste ha minst två rader efter rättelsen. Använd Återför (storno) för att
             makulera hela verifikatet.
           </p>
         )}

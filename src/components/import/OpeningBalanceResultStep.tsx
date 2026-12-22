@@ -73,9 +73,9 @@ export default function OpeningBalanceResultStep({
               <div className="space-y-2">
                 <h4 className="text-sm font-medium">Nästa steg</h4>
                 <ol className="text-sm text-muted-foreground space-y-1.5 list-decimal list-inside">
-                  <li>Granska verifikationen i bokföringen</li>
+                  <li>Granska verifikatet i bokföringen</li>
                   <li>Kontrollera balansrapporten att beloppen stämmer</li>
-                  <li>Börja importera banktransaktioner eller skapa verifikationer</li>
+                  <li>Börja importera banktransaktioner eller skapa verifikat</li>
                 </ol>
               </div>
             )}
@@ -91,7 +91,7 @@ export default function OpeningBalanceResultStep({
               {result.journal_entry_id && (
                 <Button asChild variant={onResumeSieImport ? 'outline' : 'default'}>
                   <Link href={`/bookkeeping/${result.journal_entry_id}`}>
-                    Visa verifikation
+                    Visa verifikat
                     <ArrowRightIcon className="h-4 w-4 ml-2" />
                   </Link>
                 </Button>

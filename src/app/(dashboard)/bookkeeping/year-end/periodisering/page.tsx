@@ -268,7 +268,7 @@ export default function PeriodiseringWizardPage() {
       const skipped = body.data?.skipped?.length ?? 0
       setPostSummary({ created, skipped })
       toast({
-        title: `${created} verifikation${created === 1 ? '' : 'er'} bokförd${created === 1 ? '' : 'a'}`,
+        title: `${created} verifikat bokför${created === 1 ? 't' : 'da'}`,
         description: skipped > 0 ? `${skipped} hoppades över (redan postade).` : undefined,
       })
     } catch (err) {
@@ -747,7 +747,7 @@ function ReviewStep({
           <p className="text-sm text-muted-foreground">
             {totalCount === 0
               ? 'Inga periodiseringar valda. Gå tillbaka och välj minst en.'
-              : `${totalCount} periodisering${totalCount === 1 ? '' : 'ar'} kommer att bokföras som separata verifikationer.`}
+              : `${totalCount} periodisering${totalCount === 1 ? '' : 'ar'} kommer att bokföras som separata verifikat.`}
           </p>
         </CardHeader>
         <CardContent className="space-y-3">
@@ -802,8 +802,7 @@ function ReviewStep({
       {postSummary && (
         <Card>
           <CardContent className="text-sm">
-            {postSummary.created} verifikation{postSummary.created === 1 ? '' : 'er'} bokförd
-            {postSummary.created === 1 ? '' : 'a'}.
+            {postSummary.created} verifikat bokför{postSummary.created === 1 ? 't' : 'da'}.
             {postSummary.skipped > 0 && ` ${postSummary.skipped} hoppades över (redan postade).`}
           </CardContent>
         </Card>

@@ -248,9 +248,7 @@ export function DispositionsStep({
       }
       const created = body.data?.created ?? []
       toast({
-        title: `${created.length} verifikation${created.length === 1 ? '' : 'er'} bokförd${
-          created.length === 1 ? '' : 'a'
-        }`,
+        title: `${created.length} verifikat bokför${created.length === 1 ? 't' : 'da'}`,
         description: 'Dispositionerna ligger nu i bokföringen.',
       })
       onContinue()

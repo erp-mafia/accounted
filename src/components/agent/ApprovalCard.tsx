@@ -291,7 +291,7 @@ export default function ApprovalCard({
     if (commitResult?.journal_entry_id) {
       deepLink = {
         href: `/bookkeeping/${commitResult.journal_entry_id}`,
-        label: 'Öppna verifikation',
+        label: 'Öppna verifikat',
       }
     } else if (commitResult?.invoice_id) {
       deepLink = {
@@ -323,7 +323,7 @@ export default function ApprovalCard({
       const soleEntryId =
         bulkSummary.booked === 1 ? commitResult?.booked?.[0]?.journal_entry_id : null
       deepLink = soleEntryId
-        ? { href: `/bookkeeping/${soleEntryId}`, label: 'Öppna verifikation' }
+        ? { href: `/bookkeeping/${soleEntryId}`, label: 'Öppna verifikat' }
         : { href: '/bookkeeping', label: 'Öppna bokföringen' }
     }
     // The server's `message` field (e.g. "Operation staged for review …

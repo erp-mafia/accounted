@@ -67,7 +67,7 @@ const supplierInvoice: Op = {
 describe('the card beside Godkänn', () => {
   it('a categorised bank row: what the click does, the date, and the rows with names, debit, credit and a Summa that balances', () => {
     expect(read(categorised, 'sv')).toBe(
-      'Genom att klicka godkänn så kategoriseras transaktionen och en verifikation skapas. Datum 2026-11-18 Det här bokförs ' +
+      'Genom att klicka godkänn så kategoriseras transaktionen och ett verifikat skapas. Datum 2026-11-18 Det här bokförs ' +
         'Konto Debet Kredit 6110 Kontorsmateriel 196 kr 2641 Debiterad ingående moms 49 kr 1930 Företagskonto 245 kr ' +
         'Summa 245 kr 245 kr',
     )

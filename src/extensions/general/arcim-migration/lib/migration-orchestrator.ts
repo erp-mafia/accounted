@@ -255,7 +255,7 @@ export async function executeMigration(options: MigrationOptions): Promise<Migra
     // as overdue. Auto-link the unambiguous matches. Best-effort: a failure here
     // must never fail the migration: the imported data is already persisted.
     if (options.reconcileVouchers !== false) {
-      emitProgress(options, { status: 'importing', currentStep: 'Stämmer av betalningar mot verifikationer…', progress: 95 })
+      emitProgress(options, { status: 'importing', currentStep: 'Stämmer av betalningar mot verifikat…', progress: 95 })
       try {
         const recon = await reconcileSupplierInvoiceVouchers({ supabase, companyId, userId })
         results.reconciliation = {

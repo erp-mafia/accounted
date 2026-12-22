@@ -158,7 +158,7 @@ export function MatchVerifikationPicker({
           className="ml-auto shrink-0"
           onClick={onRemove}
           disabled={disabled}
-          aria-label="Avmarkera verifikation"
+          aria-label="Avmarkera verifikat"
         >
           <XMarkIcon className="h-4 w-4" />
         </Button>
@@ -175,7 +175,7 @@ export function MatchVerifikationPicker({
   const listContent =
     filtered.length === 0 ? (
       <div className="px-3 py-4 text-sm text-muted-foreground text-center">
-        Inga verifikationer matchar &quot;{search}&quot;
+        Inga verifikat matchar &quot;{search}&quot;
       </div>
     ) : (
       <div className="max-h-72 overflow-y-auto">

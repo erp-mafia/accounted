@@ -360,7 +360,7 @@ describe('gnubok_tag_journal_lines: staging', () => {
 
     const insert = findCall('pending_operations', 'insert')?.[0] as { title: string; params: Record<string, unknown> }
     expect(insert.params).toMatchObject({ mode: 'merge', dimensions: { '6': 'P01' } })
-    expect(insert.title).toBe('Tagga om 3 verifikationsrader: 6=P01')
+    expect(insert.title).toBe('Tagga om 3 verifikatrader: 6=P01')
   })
 
   it('replace is explicit: stages mode replace and previews the bag as exactly the pairs', async () => {
@@ -382,7 +382,7 @@ describe('gnubok_tag_journal_lines: staging', () => {
     expect(result.preview.will).toMatch(/^replace the dimensions bag/)
     const insert = findCall('pending_operations', 'insert')?.[0] as { title: string; params: Record<string, unknown> }
     expect(insert.params).toMatchObject({ mode: 'replace' })
-    expect(insert.title).toBe('Ersätt dimensionerna på 1 verifikationsrader: 6=P01')
+    expect(insert.title).toBe('Ersätt dimensionerna på 1 verifikatrader: 6=P01')
   })
 
   // crm#1313: the agent could not take a project tag off its bank lines:
@@ -409,7 +409,7 @@ describe('gnubok_tag_journal_lines: staging', () => {
     expect(result.preview.resulting_dimensions).toEqual({ '1=KS01': 1, 'inga dimensioner': 1 })
     const insert = findCall('pending_operations', 'insert')?.[0] as { title: string; params: Record<string, unknown> }
     expect(insert.params).toMatchObject({ mode: 'merge', dimensions: { '6': '' } })
-    expect(insert.title).toBe('Tagga om 2 verifikationsrader: 6 tas bort')
+    expect(insert.title).toBe('Tagga om 2 verifikatrader: 6 tas bort')
   })
 
   it('refuses before staging to take off a dimension the account requires', async () => {
@@ -741,7 +741,7 @@ describe('gnubok_tag_journal_lines: lines behind a period lock', () => {
       params: { line_ids: string[] }
       preview_data: LockPreview
     }
-    expect(insert.title).toBe('Tagga om 1 av 3 verifikationsrader: 6=P01')
+    expect(insert.title).toBe('Tagga om 1 av 3 verifikatrader: 6=P01')
     expect(insert.preview_data.compliance_warning).toBe(warning)
     // Every matched line is staged: the approval asks the lock check again.
     expect(insert.params.line_ids).toHaveLength(3)
@@ -826,7 +826,7 @@ describe('gnubok_tag_journal_lines: lines behind a period lock', () => {
     expect(result.message).not.toMatch(/WARNING/)
     expect(result.preview.will).toMatch(/on every matched POSTED line/)
     const insert = findCall('pending_operations', 'insert')?.[0] as { title: string }
-    expect(insert.title).toBe('Tagga om 2 verifikationsrader: 6=P01')
+    expect(insert.title).toBe('Tagga om 2 verifikatrader: 6=P01')
   })
 
   it('refuses to stage when no matched line can be tagged, with the reason', async () => {

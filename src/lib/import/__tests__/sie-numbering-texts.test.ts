@@ -75,7 +75,7 @@ describe('the texts that describe SIE voucher numbering (crm#1599)', () => {
     const result = prepareSIEVouchers(parsed, ACCOUNTS, 'B', 'import-1', { startOrdinal: 0, accountIds: new Map() })
 
     expect(result.preparedEntries.map((entry) => entry.series)).toEqual(['A', 'A', 'B'])
-    expect(tSv('sie_review.voucher_series_hint')).toContain('bara för verifikationer som saknar serie i filen')
+    expect(tSv('sie_review.voucher_series_hint')).toContain('bara för verifikat som saknar serie i filen')
     expect(tSv('sie_review.voucher_series_hint')).toContain('behåller den')
     expect(tEn('sie_review.voucher_series_hint')).toContain('only to vouchers without a series in the file')
     expect(tEn('sie_review.voucher_series_hint')).toContain('keep it')

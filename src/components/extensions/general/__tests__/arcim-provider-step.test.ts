@@ -452,7 +452,7 @@ describe('ProviderStep, underlag no run fetched', () => {
   it('names the count, the fetch and the files under the connection', () => {
     const html = render({ ...status(true), underlagNotFetched: { provider: 'fortnox', vouchers: 1240 } })
     expect(html).toContain('Underlag från Fortnox har inte hämtats: de 1')
-    expect(html).toContain('240 importerade verifikationerna finns i bokföringen men saknar underlag')
+    expect(html).toContain('240 importerade verifikaten finns i bokföringen men saknar underlag')
     expect(html).toContain(sv.extensions.ext_arcim_documents_not_fetched_files.replace('{provider}', 'Fortnox'))
     expect(html).toContain('href="/import?mode=underlag"')
     expect(html).toContain(fetchDocuments)

@@ -528,7 +528,7 @@ function StepHelp({ step, entityType }: { step: Step; entityType: ReportEntityTy
           <p>
             Periodiseringar (förutbetalda kostnader 17xx, upplupna kostnader 29xx) bokas
             manuellt. Posteringarna ska vändas på första dagen av nästa räkenskapsår: datumet
-            visas per verifikation. Automatisk omvändning är planerad till en kommande version.
+            visas per verifikat. Automatisk omvändning är planerad till en kommande version.
           </p>
           {k1 && (
             <p>
@@ -545,7 +545,7 @@ function StepHelp({ step, entityType }: { step: Step; entityType: ReportEntityTy
               <p>Justera beloppen och bocka av de dispositioner du vill boka.</p>
               <p>
                 Skattemässiga justeringar (återläggningar) påverkar skatten och INK2, men skapar
-                ingen egen verifikation och ändrar inte en redan bokförd periodiseringsfond.
+                inget eget verifikat och ändrar inte en redan bokförd periodiseringsfond.
               </p>
             </>
           )}

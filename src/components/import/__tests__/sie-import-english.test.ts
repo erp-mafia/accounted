@@ -292,7 +292,7 @@ describe('SIE import wizard under the English locale (crm#1356)', () => {
     expect(english).toContain('Last year\'s result')
     expect(english).toContainEqual(expect.stringMatching(/^11\s850,00\skr transferred to 2091, voucher A2$/))
     expect(english).toContainEqual(expect.stringContaining('has it on 2091'))
-    expect(visibleText(render(done, 'sv'))).toContainEqual(expect.stringMatching(/^11\s850,00\skr omfört till 2091, verifikation A2$/))
+    expect(visibleText(render(done, 'sv'))).toContainEqual(expect.stringMatching(/^11\s850,00\skr omfört till 2091, verifikat A2$/))
   })
 
   it('says the asset register and running accruals stay behind, with the pages that take them, in both languages', () => {

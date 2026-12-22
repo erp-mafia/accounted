@@ -162,7 +162,7 @@ export function PreviewStep({ preview, isLoading, error, onRetry, onBack, onCont
       <section>
         <div className="mb-1 flex items-center gap-2 px-1">
           <h3 className="font-sans text-xs font-medium text-muted-foreground">
-            Bokslutsverifikation: förhandsgranskning
+            Bokslutsverifikat: förhandsgranskning
           </h3>
           <div className="h-px flex-1 bg-border/60" />
         </div>

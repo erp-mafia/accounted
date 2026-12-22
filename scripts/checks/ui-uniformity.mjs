@@ -159,6 +159,10 @@
  *   em-dash-in-text         a message with an em dash; the house punctuation
  *                           is a colon, comma or semicolon (a range keeps its
  *                           en dash: "1–28").
+ *   term-verifikat          "verifikation" in Swedish UI text: the menu, the
+ *                           list and the app call it a verifikat (ett
+ *                           verifikat, verifikatet, verifikaten). Search
+ *                           aliases in code keep the old word on purpose.
  *   mail-spelling           "mail", "mailet" in Swedish text: the app writes
  *                           "mejl", "mejlet" (the address field is "E-post").
  *   percent-spacing         a percent written the other language's way:
@@ -436,6 +440,10 @@ function isUiText(node) {
   return !!n && (ts.isJsxAttribute(n) || ts.isJsxExpression(n))
 }
 
+// The published legal texts (terms, DPA, privacy) keep their wording until a
+// legal review changes it.
+const LEGAL_TEXT_RE = /^app\/\(public\)\/(?:terms|dpa|privacy|subprocessors)\//
+
 // An icon set at 12 or 14px.
 const SMALL_ICON_RE = /(?<![\w:-])(?:h-3(?:\.5)? w-3(?:\.5)?|w-3(?:\.5)? h-3(?:\.5)?|size-3(?:\.5)?)(?![\w.-])/
 
@@ -687,6 +695,7 @@ export function findInSource(file, text) {
     }
 
     if (ts.isJsxText(node) && THREE_DOTS_RE.test(node.text)) push(node, 'three-dot-ellipsis', node.text.trim())
+    if (ts.isJsxText(node) && /[Vv]erifikation/.test(node.text) && !LEGAL_TEXT_RE.test(file)) push(node, 'term-verifikat', node.text.trim())
     if ((ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) && isUiText(node)) {
       if (THREE_DOTS_RE.test(node.text)) push(node, 'three-dot-ellipsis', node.text)
       if (DASH_PLACEHOLDERS.has(node.text)) push(node, 'dash-placeholder', node.text)
@@ -753,6 +762,7 @@ export function findInMessages(file, text) {
     const where = `${file}:${i + 1}`
     if (value.includes('...') && !CODE_DOTS_RE.test(value)) findings.push({ file, where, rule: 'three-dot-ellipsis', detail: value })
     if (value.includes('—')) findings.push({ file, where, rule: 'em-dash-in-text', detail: value })
+    if (file.endsWith('sv.json') && /[Vv]erifikation/.test(value)) findings.push({ file, where, rule: 'term-verifikat', detail: value })
     if (file.endsWith('sv.json') && /\b[Mm]ail(?:et|en|a|ar|ade|at|as)?\b/.test(value)) findings.push({ file, where, rule: 'mail-spelling', detail: value })
     if (file.endsWith('en.json')) {
       // ICU placeholders ({analyzed}) and the HTTP header name are code, not prose.
@@ -820,6 +830,7 @@ export const UI_UNIFORMITY_HINTS = {
   'raw-date-format': 'use the lib/utils helpers: formatDate (2026-05-11), formatDateLong (11 maj 2026), formatDateTime (2026-05-11 14:30), formatTime (14:30), formatMonth (december 2026)',
   'three-dot-ellipsis': 'write the ellipsis as one character: "Sparar…", not "Sparar..."',
   'dash-placeholder': "an empty value is '-', as in every list and DefEmpty",
+  'term-verifikat': 'the UI says verifikat (ett verifikat, verifikatet, verifikaten): Nytt verifikat, Verifikatserier',
   'mail-spelling': 'Swedish writes "mejl" / "mejlet"; the address field is "E-post"',
   'percent-spacing': 'Swedish writes a space before the percent sign ("25 %"), English does not ("25%")',
   'em-dash-in-text': 'use a colon, comma or semicolon instead of an em dash; a range keeps its en dash (1–28)',

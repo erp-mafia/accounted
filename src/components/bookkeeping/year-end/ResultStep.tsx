@@ -96,7 +96,7 @@ export function ResultStep({ result }: ResultStepProps) {
         </div>
         <div className="space-y-3 px-1 pt-2 text-sm">
           <ResultRow
-            label="Bokslutsverifikation"
+            label="Bokslutsverifikat"
             value={formatVoucher(result.closingEntry)}
             href={`/bookkeeping/${result.closingEntry.id}`}
           />

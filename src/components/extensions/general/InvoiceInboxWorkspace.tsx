@@ -3554,7 +3554,7 @@ function FieldsRail({
             <Link href={`/bookkeeping/${bookedEntryId}`} className="block">
               <Button variant="default" className="w-full">
                 <ArrowRightIcon className="h-4 w-4" />
-                Öppna verifikation
+                Öppna verifikat
               </Button>
             </Link>
             {/* Who booked it, how and when: the verifikat's "Därför bokades den så" line. */}
