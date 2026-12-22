@@ -4,8 +4,8 @@
  * text: a Stripe "Download invoice", a Billogram or fakturan.nu invoice.
  *
  * Every request goes through safeFetch: https only, a public address only,
- * and a redirect followed only to the same services (Stripe sends its PDF
- * from files.stripe.com). A page is read one level deep for its PDF link and
+ * and a redirect followed only to the same services or the storage they send
+ * their PDFs from (Stripe's: a signed URL in its upload bucket on S3). A page is read one level deep for its PDF link and
  * no further. The answer must be a PDF by its bytes, not only by its header,
  * and no larger than an upload may be. Anything else, a timeout or a refusal
  * included, gives null: the mail is filed by its text as before.
@@ -14,7 +14,7 @@
  * logged: only the service's host and why it gave nothing.
  */
 import { safeFetch, readBodyWithCap, type SafeFetchDeps } from '@/lib/http/safe-fetch'
-import { isLinkedDocumentHost, linkedDocumentCandidates, pdfLinkOnPage, type LinkedDocumentCandidate } from '@/lib/intake/linked-document'
+import { isLinkedDocumentRedirect, linkedDocumentCandidates, pdfLinkOnPage, type LinkedDocumentCandidate } from '@/lib/intake/linked-document'
 import { createLogger, type Logger } from '@/lib/logger'
 import { MAX_FILE_SIZE, sanitiseFilename } from './upload-and-extract'
 
@@ -56,7 +56,7 @@ async function get(url: string, accept: string, deps: FetchLinkedDeps): Promise<
   return safeFetch(
     url,
     { headers: { Accept: accept }, signal: AbortSignal.timeout(LINKED_FETCH_TIMEOUT_MS) },
-    { followRedirect: isLinkedDocumentHost, maxRedirects: 3 },
+    { followRedirect: isLinkedDocumentRedirect, maxRedirects: 3 },
     { fetchImpl: deps.fetchImpl, validateUrl: deps.validateUrl },
   )
 }

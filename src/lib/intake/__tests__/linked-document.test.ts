@@ -4,7 +4,7 @@
  * link as its target, and a service's page read for its PDF link.
  */
 import { describe, expect, it } from 'vitest'
-import { candidateOf, isLinkedDocumentHost, linkedDocumentCandidates, MAX_LINKED_CANDIDATES, pdfLinkOnPage, unwrapTrackedLink } from '../linked-document'
+import { candidateOf, isLinkedDocumentHost, isLinkedDocumentRedirect, linkedDocumentCandidates, MAX_LINKED_CANDIDATES, pdfLinkOnPage, unwrapTrackedLink } from '../linked-document'
 
 describe('candidateOf', () => {
   it('reads a Stripe invoice page as its PDF, keeping the s parameter', () => {
@@ -85,5 +85,14 @@ describe('isLinkedDocumentHost', () => {
     expect(isLinkedDocumentHost(new URL('https://files.stripe.com/files/abc'))).toBe(true)
     expect(isLinkedDocumentHost(new URL('http://files.stripe.com/files/abc'))).toBe(false)
     expect(isLinkedDocumentHost(new URL('https://stripe.com.example.org/'))).toBe(false)
+  })
+
+  it("follows Stripe's redirect to its upload bucket, which is never a link read out of a mail", () => {
+    const bucket = new URL('https://stripe-upload-api.s3.us-west-1.amazonaws.com/uploads/abc')
+    expect(isLinkedDocumentRedirect(bucket)).toBe(true)
+    expect(isLinkedDocumentHost(bucket)).toBe(false)
+    expect(candidateOf(bucket.toString())).toBeNull()
+    expect(isLinkedDocumentRedirect(new URL('https://another-bucket.s3.us-west-1.amazonaws.com/x'))).toBe(false)
+    expect(isLinkedDocumentRedirect(new URL('http://stripe-upload-api.s3.us-west-1.amazonaws.com/x'))).toBe(false)
   })
 })
