@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 import { useLocale, useTranslations } from 'next-intl'
 import { HashtagIcon, PlusIcon, TrashIcon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
+import { RowFailure } from '@/components/ui/row-failure'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
@@ -472,7 +473,7 @@ export default function SalesOrderForm({ mode, initial, formId, onSubmittingChan
             loadingLabel={t('loading_customers')}
             emptyLabel={t('no_customers_yet')}
           />
-          {errors.customer && <p className="mt-2 text-sm text-destructive">{errors.customer}</p>}
+          <RowFailure className="mt-2">{errors.customer}</RowFailure>
           {initial && customerId && orderVat.kind !== 'customer_bound' && sellsGoodsAbroad(initial) && (
             <div className="mt-4 space-y-2">
               <GoodsDestinationField
@@ -482,7 +483,7 @@ export default function SalesOrderForm({ mode, initial, formId, onSubmittingChan
                 // The lines follow the answer by the customer's card, so it waits for the list.
                 disabled={!selectedCustomer || customersLoading}
               />
-              {errors.goodsDestination && <p className="text-sm text-destructive">{errors.goodsDestination}</p>}
+              <RowFailure>{errors.goodsDestination}</RowFailure>
             </div>
           )}
         </div>
@@ -777,7 +778,7 @@ export default function SalesOrderForm({ mode, initial, formId, onSubmittingChan
             </tbody>
           </table>
         </div>
-        {errors.lines && <p className="mt-2 text-sm text-destructive">{errors.lines}</p>}
+        <RowFailure className="mt-2">{errors.lines}</RowFailure>
 
         <div className="mt-4 flex flex-wrap items-center gap-2">
           <Button

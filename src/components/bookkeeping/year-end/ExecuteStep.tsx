@@ -2,6 +2,7 @@
 
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
+import { RowFailure } from '@/components/ui/row-failure'
 import { useViewerLock } from '@/components/ui/viewer-lock'
 import { StepBar } from '@/components/ui/step-bar'
 import { DestructiveConfirmDialog } from '@/components/ui/destructive-confirm-dialog'
@@ -60,7 +61,7 @@ export function ExecuteStep({ periodName, isRunning, error, bolagsskattMissing, 
               hindrar inte att du verkställer.
             </p>
           )}
-          {error && <p className="text-sm text-destructive">{error}</p>}
+          <RowFailure>{error}</RowFailure>
         </div>
       </section>
 

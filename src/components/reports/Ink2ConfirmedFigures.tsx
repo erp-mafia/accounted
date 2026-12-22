@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
+import { RowFailure } from '@/components/ui/row-failure'
 import { Input } from '@/components/ui/input'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
@@ -153,7 +154,7 @@ export function Ink2ConfirmedFigures({
           </p>
         </div>
       ))}
-      {error && <p className="text-destructive">{error}</p>}
+      <RowFailure>{error}</RowFailure>
     </div>
   )
 }

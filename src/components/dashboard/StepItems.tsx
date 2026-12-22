@@ -4,6 +4,7 @@ import { useContext, useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
+import { RowFailure } from '@/components/ui/row-failure'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 import { LIST_BLEED_CLASS, QUIET_LINK_CLASS, TD_CLASS, TH_CLASS } from '@/components/ui/dry-table'
 import { pressRowLink } from '@/components/ui/row-press'
@@ -831,7 +832,7 @@ export function StepItems({
           ))}
         </tbody>
       </table>
-      {markError && <p className="px-2 pt-3 text-[13px] text-destructive">{markError}</p>}
+      <RowFailure className="px-2 pt-3">{markError}</RowFailure>
       {(total > shown.length || ready.length > shown.length) && (
         <p className="px-2 pt-3">
           <Link href={href} className={QUIET_LINK_CLASS}>
