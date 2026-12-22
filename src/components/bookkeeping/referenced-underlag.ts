@@ -25,7 +25,18 @@ export async function readReferencedDocuments<T extends object>(
 ): Promise<{ documents: (T & { referenced: true })[]; complete: boolean }> {
   if (!referencesRes.ok) return { documents: [], complete: false }
   const { data } = (await referencesRes.json()) as { data?: { references?: Reference[] } | null }
-  const ids = new Set((data?.references ?? []).flatMap(({ document_id: id }) => (id && !directIds.has(id) ? [id] : [])))
+  return readDocumentsOfReferences<T>(data?.references ?? [], directIds)
+}
+
+/**
+ * readReferencedDocuments for references already read (the voucher's detail
+ * read hands them over): `complete` then speaks for the documents only.
+ */
+export async function readDocumentsOfReferences<T extends object>(
+  references: readonly Reference[],
+  directIds: ReadonlySet<string>,
+): Promise<{ documents: (T & { referenced: true })[]; complete: boolean }> {
+  const ids = new Set(references.flatMap(({ document_id: id }) => (id && !directIds.has(id) ? [id] : [])))
 
   let complete = true
   const documents = await Promise.all(
