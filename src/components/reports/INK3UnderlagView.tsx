@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import {
   ArrowDownTrayIcon,
@@ -38,6 +38,7 @@ import { useExportDownload } from '@/lib/hooks/use-export-download'
 import { ink3CheckItems } from '@/lib/reports/income-tax-steps'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { formatOrgNumberDisplay } from '@/lib/invariants/org-number'
+import { ink3DraftAfterRead, ink3DraftFromInputs, ink3DraftUnsaved, type Ink3Draft } from '@/lib/reports/ink3/draft'
 import { ink3FieldsAwaitingInput, ink3IsPercent, ink3Sections, ink3SignMark } from '@/lib/reports/ink3/presentation'
 import type {
   Ink3Field,
@@ -63,15 +64,6 @@ import type {
 
 const FORENING_GUIDE_URL =
   'https://skatteverket.se/foreningar/deklarera/deklareraforideellforeningellerstiftelse.4.1927c51b15e7ee438721ff8.html'
-
-/** What the screen edits: amounts as typed text until saved. */
-interface Draft {
-  allmannyttig: boolean | null
-  treatments: Record<string, Ink3Treatment>
-  values: Record<string, string | boolean>
-  /** First-page rutor (1.3, 1.4, 1.7-1.15) as typed text. */
-  firstPage: Record<string, string>
-}
 
 /** What a value cell reads: an INK3 field, or a first-page ruta shaped like one. */
 type CellField = Pick<
@@ -105,16 +97,6 @@ function firstPageCell(field: Ink3FirstPageField): CellField {
 
 type Statement = 'yes' | 'no' | 'unset'
 
-function draftFromInputs(inputs: Ink3Inputs): Draft {
-  const values: Record<string, string | boolean> = {}
-  for (const [code, value] of Object.entries(inputs.fieldOverrides)) {
-    values[code] = typeof value === 'number' ? String(value) : value
-  }
-  const firstPage: Record<string, string> = {}
-  for (const [ruta, value] of Object.entries(inputs.firstPage ?? {})) firstPage[ruta] = String(value)
-  return { allmannyttig: inputs.allmannyttig, treatments: { ...inputs.accountTreatments }, values, firstPage }
-}
-
 /** Whole kronor typed by a person: spaces allowed, no öre. */
 function parseWholeKronor(text: string): number | null {
   const compact = text.replace(/[\s ]/g, '').replace(/^−/, '-')
@@ -122,7 +104,7 @@ function parseWholeKronor(text: string): number | null {
 }
 
 /** The draft as the API body; null with the codes that do not parse. */
-function toBody(draft: Draft, fieldsByCode: ReadonlyMap<string, Ink3Field>) {
+function toBody(draft: Ink3Draft, fieldsByCode: ReadonlyMap<string, Ink3Field>) {
   const overrides: Record<string, Ink3FieldValue> = {}
   const invalid: string[] = []
   for (const [code, value] of Object.entries(draft.values)) {
@@ -179,11 +161,15 @@ export function INK3UnderlagView({
   const errorLocale = useLocale() as ErrorLocale
   const [result, setResult] = useState<{ key: string; data?: Ink3Underlag; error?: string } | null>(null)
   const [saved, setSaved] = useState<Ink3Inputs | null>(null)
-  const [draft, setDraft] = useState<Draft | null>(null)
+  const [draft, setDraft] = useState<Ink3Draft | null>(null)
   const [retryKey, setRetryKey] = useState(0)
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
   const [invalidCodes, setInvalidCodes] = useState<string[]>([])
+  // What the draft was last read as, or what the last save sent, and for
+  // which period: a read keeps what was changed since (typed while Spara
+  // saved or the page reloaded) and takes the rest as stored.
+  const base = useRef<{ periodId: string; draft: Ink3Draft } | null>(null)
 
   const fetchKey = `${periodId}:${retryKey}`
 
@@ -200,8 +186,12 @@ export function INK3UnderlagView({
           setResult({ key: fetchKey, error: getErrorMessage(failed, { locale: errorLocale, fallback: t('load_failed') }) })
           return
         }
+        const since = base.current?.periodId === periodId ? base.current.draft : null
+        base.current = { periodId, draft: ink3DraftFromInputs(inputs.data) }
         setSaved(inputs.data)
-        setDraft(draftFromInputs(inputs.data))
+        setDraft((current) =>
+          current && since ? ink3DraftAfterRead(inputs.data, current, since) : ink3DraftFromInputs(inputs.data),
+        )
         setResult({ key: fetchKey, data: underlag.data })
       })
       .catch(() => {
@@ -219,10 +209,7 @@ export function INK3UnderlagView({
 
   const fieldsByCode = useMemo(() => new Map((data?.fields ?? []).map((f) => [f.code, f])), [data])
   const sections = useMemo(() => (data ? ink3Sections(data.fields) : null), [data])
-  const dirty = useMemo(
-    () => draft !== null && saved !== null && JSON.stringify(draft) !== JSON.stringify(draftFromInputs(saved)),
-    [draft, saved],
-  )
+  const dirty = useMemo(() => draft !== null && saved !== null && ink3DraftUnsaved(draft, saved), [draft, saved])
   const year = useYearAtSkatteverket({
     periodId,
     refreshKey: retryKey,
@@ -265,7 +252,8 @@ export function INK3UnderlagView({
 
   const save = async () => {
     if (!draft) return
-    const { invalid, body } = toBody(draft, fieldsByCode)
+    const sent = draft
+    const { invalid, body } = toBody(sent, fieldsByCode)
     setInvalidCodes(invalid)
     if (invalid.length > 0) {
       setSaveError(t('invalid_amount'))
@@ -285,7 +273,8 @@ export function INK3UnderlagView({
         return
       }
       setSaved(json.data)
-      setDraft(draftFromInputs(json.data))
+      base.current = { periodId, draft: ink3DraftFromInputs(json.data) }
+      setDraft((current) => (current ? ink3DraftAfterRead(json.data, current, sent) : current))
       setRetryKey((k) => k + 1)
     } catch {
       setSaveError(t('save_failed'))
@@ -643,7 +632,7 @@ export function INK3UnderlagView({
           downloaded is what is saved. Then the way on. */}
       {dirty ? (
         <StepBar className="print:hidden" note={tSteps('unsaved_changes')}>
-          <Button variant="ghost" onClick={() => saved && setDraft(draftFromInputs(saved))} disabled={saving}>
+          <Button variant="ghost" onClick={() => saved && setDraft(ink3DraftFromInputs(saved))} disabled={saving}>
             {t('discard')}
           </Button>
           <Button onClick={save} loading={saving} disabled={!canWrite} title={lockedTitle}>
