@@ -16220,6 +16220,11 @@ const PAYMENT_ORDERS: Record<string, StructuredErrorEntry> = {
     message_sv: 'Välj minst en faktura eller betalning.',
     message_en: 'Select at least one invoice or payment.',
   },
+  PAYMENT_ORDER_NOT_ARCHIVABLE: {
+    httpStatus: 409,
+    message_sv: 'Bara avbrutna betalningar kan tas bort från listan. Uppdatera sidan och försök igen.',
+    message_en: 'Only cancelled payments can be removed from the list. Refresh and try again.',
+  },
   PAYMENT_ORDER_NOT_FOUND: {
     httpStatus: 404,
     message_sv: 'Betalningen hittades inte.',

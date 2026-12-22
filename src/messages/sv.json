@@ -23080,6 +23080,11 @@
   },
   "payments_page": {
     "new_manual_payment": "Ny betalning",
+    "archive_title": "Ta bort avbrutna betalningar?",
+    "archive_description": "{count, plural, one {Betalningen tas} other {Betalningarna tas}} bort från listan. Betalningshistoriken sparas.",
+    "archive_confirm": "Ta bort från listan",
+    "archive_one": "Ta bort",
+    "archive_all": "Rensa avbrutna",
     "title": "Betalningar",
     "new_skattekonto_payment": "Ny betalning till Skatteverket",
     "help_body": "Betalningar via banken förbereds från Leverantörsfakturor med Betala via banken. Här godkänner du dem, signerar med BankID (flera betalningar i en signering), följer vad banken svarar och avbryter det som inte ska betalas. En betalning bokförs när dragningen syns på kontot och matchas mot fakturan. Betalfiler för uppladdning i internetbanken finns under länken längst ner.",

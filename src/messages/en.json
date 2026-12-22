@@ -23080,6 +23080,11 @@
   },
   "payments_page": {
     "new_manual_payment": "New payment",
+    "archive_title": "Remove cancelled payments?",
+    "archive_description": "{count, plural, one {The payment is} other {The payments are}} removed from the list. Payment history is retained.",
+    "archive_confirm": "Remove from list",
+    "archive_one": "Remove",
+    "archive_all": "Clear cancelled",
     "title": "Payments",
     "new_skattekonto_payment": "New payment to Skatteverket",
     "help_body": "Bank payments are prepared from Supplier invoices with Pay through the bank. Here you approve them, sign with BankID (several payments in one signature), follow what the bank answers and cancel what should not be paid. A payment is booked when the debit shows on the account and is matched to the invoice. Payment files for upload in the online bank are behind the link at the bottom.",

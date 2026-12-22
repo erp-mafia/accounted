@@ -981,3 +981,8 @@ export function orderInvoiceLabel(order: PaymentOrder): string {
 // Shared with the bank reading consents (components/bankid); re-exported so
 // the signing flow's import keeps working.
 export { bankIdAutostartHref } from '@/components/bankid/autostart'
+
+/** Hide cancelled entries; the original instruction and events remain stored. */
+export function archivePaymentOrders(orderIds: string[]): Promise<{ archived: string[] }> {
+  return send('/api/payments/orders/archive', { method: 'POST', body: JSON.stringify({ order_ids: orderIds }) })
+}
