@@ -1023,7 +1023,7 @@
     "files": {}
   },
   "failureToast": {
-    "count": 498,
+    "count": 495,
     "files": {
       "app/(auth)/login/login-client.tsx": 1,
       "app/(auth)/mfa/verify/page.tsx": 1,
@@ -1107,7 +1107,6 @@
       "components/dashboard/CompanySwitcher.tsx": 1,
       "components/dashboard/GrantPostings.tsx": 1,
       "components/dashboard/HemGjort.tsx": 1,
-      "components/dashboard/HomeDomainSignpost.tsx": 1,
       "components/dashboard/StepItems.tsx": 2,
       "components/dashboard/use-nav-favorites.ts": 1,
       "components/dashboard/UserMenu.tsx": 1,
@@ -1122,7 +1121,6 @@
       "components/extensions/general/InvoiceInboxWorkspace.tsx": 14,
       "components/extensions/general/RegisterExpenseDialog.tsx": 1,
       "components/extensions/general/use-gmail-connect.tsx": 1,
-      "components/extensions/general/WhatsAppCompanyLinkPanel.tsx": 2,
       "components/extensions/shared/FeedConnectorPanel.tsx": 1,
       "components/import/CloseImportedYearsOffer.tsx": 1,
       "components/import/UnderlagImportWizard.tsx": 1,
