@@ -223,13 +223,30 @@ export function ink2ConfirmedFigures(input: {
 }
 
 /**
- * A warning for each figure the books give an amount for, or leave an
- * asset out of, that the user has not confirmed.
+ * Whether a figure waits for the user: the books give an amount for it, or
+ * leave an asset out of it, and it is not confirmed. An entered figure (no
+ * proposal) asks nothing: the books cannot tell whether there is one.
  */
+export function awaitsConfirmation({ confirmed, proposal, withoutPlan }: Pick<Ink2ConfirmedFigure, 'confirmed' | 'proposal' | 'withoutPlan'>): boolean {
+  return confirmed === null && proposal !== null && (proposal !== 0 || withoutPlan.length > 0)
+}
+
+/**
+ * Whether a figure is in the SRU file: confirmed and not 0, on the first page
+ * (INK2) only above 0. The Granska step lists the same ones; the API instance
+ * also carries a confirmed 0, as it carries every 0 (ink2-xbrl.ts).
+ */
+export function confirmedFigureFiled<F extends Pick<Ink2ConfirmedFigure, 'blankett' | 'confirmed'>>(
+  figure: F,
+): figure is F & { confirmed: number } {
+  if (figure.confirmed === null) return false
+  return figure.blankett === 'INK2' ? figure.confirmed > 0 : figure.confirmed !== 0
+}
+
+/** A warning for each figure that waits for the user (awaitsConfirmation). */
 export function confirmedFigureWarnings(figures: readonly Ink2ConfirmedFigure[]): string[] {
   return figures
-    // An entered figure (no proposal) asks nothing: the books cannot tell whether there is one.
-    .filter((figure) => figure.confirmed === null && figure.proposal !== null && (figure.proposal !== 0 || figure.withoutPlan.length > 0))
+    .filter(awaitsConfirmation)
     .map((figure) => {
       const source = confirmedFigureSource(figure)
       return [

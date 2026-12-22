@@ -48,7 +48,7 @@ import { generateINK2Declaration } from '../ink2-engine'
 import { buildSIEAccountRows } from '@/lib/import/account-sync'
 import { parseSIEFile } from '@/lib/import/sie-parser'
 import { priorYearDeficit } from '../prior-year-deficit'
-import { loadBookedShareSales, loadShareLossBroughtForward } from '../share-sales'
+import { loadBookedShareSales, loadShareLossBroughtForward, NO_BOOKED_SHARE_SALES } from '../share-sales'
 import { generateSRUSubmission } from '../sru-generator'
 import { validateInk2BlanketterSru } from '@/tests/sru-validators'
 import { generateTrialBalance } from '@/lib/reports/trial-balance'
@@ -2487,3 +2487,58 @@ describe('generateINK2Declaration: sales of shares (INK2S 4.7)', () => {
   })
 })
 
+
+// The INK2 page's Kontrollera step lists these as passed: each only where
+// the engine checked it and found nothing, never in a year it could not check.
+describe('generateINK2Declaration: the checks that passed', () => {
+  // A describe above plants a share sale; these books have none.
+  beforeEach(() => {
+    vi.mocked(loadBookedShareSales).mockResolvedValue(NO_BOOKED_SHARE_SALES)
+    vi.mocked(loadShareLossBroughtForward).mockResolvedValue(0)
+  })
+
+  it('says all three passed for a closed year that ties and maps', async () => {
+    const result = await generateINK2Declaration(anySupabase(makeSupabase()), COMPANY_ID, PERIOD_ID)
+
+    expect(result.sruBlockers).toEqual([])
+    expect(result.passedChecks).toEqual(['balance', 'result', 'accounts'])
+  })
+
+  it('claims neither the balance sheet nor the result of a year not closed, whose result is not yet in equity', async () => {
+    stubTrialBalances(PRE_CLOSING_ROWS, PRE_CLOSING_ROWS)
+
+    const result = await generateINK2Declaration(anySupabase(makeSupabase({ closingEntryId: null, isClosed: false })), COMPANY_ID, PERIOD_ID)
+
+    expect(result.passedChecks).toEqual(['accounts'])
+  })
+
+  it('does not say every account has a field while one has none', async () => {
+    const extraRows = [row('1601', 'Fordran kortutgivare', 50_000), row('2899', 'Övriga skulder', -50_000)]
+    stubTrialBalances([...CLOSED_ROWS, ...extraRows], [...PRE_CLOSING_ROWS, ...extraRows])
+
+    const result = await generateINK2Declaration(anySupabase(makeSupabase({ accountSruCodes: { '1601': null } })), COMPANY_ID, PERIOD_ID)
+
+    expect(result.passedChecks).not.toContain('accounts')
+  })
+
+  it('says neither ties nor maps while a class 9 account holds what the balance sheet lacks', async () => {
+    const observation = [row('9999', 'Observationskonto', 500), row('2890', 'Övriga kortfristiga skulder', -500)]
+    stubTrialBalances([...CLOSED_ROWS, ...observation], [...PRE_CLOSING_ROWS, ...observation])
+
+    const result = await generateINK2Declaration(anySupabase(makeSupabase()), COMPANY_ID, PERIOD_ID)
+
+    expect(result.passedChecks).toEqual(['result'])
+  })
+
+  it('does not say the balance sheet ties when both sides are at or under zero and still differ', async () => {
+    // The balance warning keeps quiet when neither side is above zero; the passed check compares the totals itself.
+    const rows = [row('2890', 'Övriga kortfristiga skulder', 500), row('9999', 'Observationskonto', -500)]
+    stubTrialBalances(rows, rows)
+
+    const result = await generateINK2Declaration(anySupabase(makeSupabase()), COMPANY_ID, PERIOD_ID)
+
+    expect(result.totals.totalAssets).toBe(0)
+    expect(result.totals.totalEquityLiabilities).toBe(-500)
+    expect(result.passedChecks).not.toContain('balance')
+  })
+})

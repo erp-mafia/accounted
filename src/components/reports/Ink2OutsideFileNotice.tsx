@@ -1,6 +1,11 @@
 import { useTranslations } from 'next-intl'
 import { INK2_OUTSIDE_FILE_ITEMS } from '@/lib/reports/ink2/outside-file'
 
+/** The notice's heading: what the file lacks, and what is sent from here lacks too. */
+export function ink2OutsideTitle(t: ReturnType<typeof useTranslations<'reports'>>, sendsReturn: boolean): string {
+  return sendsReturn ? t('ink2_outside_title_send') : t('ink2_outside_title')
+}
+
 /**
  * What an INK2 can need that the SRU file does not contain, each with
  * Skatteverket's sentence for when it is needed ("Så här lämnar du in och
@@ -9,11 +14,11 @@ import { INK2_OUTSIDE_FILE_ITEMS } from '@/lib/reports/ink2/outside-file'
  * underlag the page sends (sendsReturn) holds what the file does, so it lacks
  * the same.
  */
-export function Ink2OutsideFileNotice({ sendsReturn = false }: { sendsReturn?: boolean }) {
+export function Ink2OutsideFileNotice({ sendsReturn = false, titled = true }: { sendsReturn?: boolean; titled?: boolean }) {
   const t = useTranslations('reports')
   return (
     <div className="space-y-1">
-      <p className="font-medium text-foreground">{sendsReturn ? t('ink2_outside_title_send') : t('ink2_outside_title')}</p>
+      {titled && <p className="font-medium text-foreground">{ink2OutsideTitle(t, sendsReturn)}</p>}
       <p>{t('ink2_outside_intro')}</p>
       <ul className="list-disc space-y-1 pl-4">
         {INK2_OUTSIDE_FILE_ITEMS.map((item) => (

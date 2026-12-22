@@ -69,6 +69,7 @@ function panel({ upload = {}, status = null, filedSeen = status === FILED, never
       lockedTitle: undefined,
       onSend: () => {},
       onCheck: () => {},
+      onLogIn: () => {},
       ...props,
     }),
     locale,
@@ -357,6 +358,7 @@ describe('an attempt that was not saved', () => {
 describe('what can be done', () => {
   const SEND = 'Skicka för underskrift'
   const CHECK = 'Hämta status'
+  const LOG_IN = 'Logga in med BankID'
 
   it('sends and asks, unless the person may only look or something is running', () => {
     const both = (props: Shown['props']) => {
@@ -380,14 +382,56 @@ describe('what can be done', () => {
     expect(panel().text).not.toContain('Spara dina ändringar')
   })
 
-  it('says what went wrong with the send and with the check, each for itself, and how to connect again', () => {
+  it('says what went wrong with the send and with the check, each for itself', () => {
     const refusal = { error: 'Skatteverkets kontroll hittade fel, så inget är sparat.', errors: ['Fält 7011 saknas.'] }
-    const expired = { error: 'Anslut igen med BankID.', code: 'SESSION_EXPIRED' }
-    const { text, links } = panel({ props: { sent: { outcome: { kind: 'refused', refusal }, before: null }, checkFailed: expired } })
+    const { text, nextStep } = panel({ props: { sent: { outcome: { kind: 'refused', refusal }, before: null }, checkFailed: {} } })
     expect(text).toContain('Skatteverkets kontroll hittade fel, så inget är sparat. Fält 7011 saknas.')
+    expect(text).toContain('Statusen kunde inte hämtas.')
+    // Nothing a login would fix: no way to BankID is offered.
+    expect(text).not.toContain(LOG_IN)
+    expect(nextStep).toEqual(['Skicka för underskrift'])
+  })
+
+  // The connection lasts about ten hours: once it has ended, logging in with
+  // BankID is the one thing to do, on the page, and nothing sends past it.
+  it('asks for BankID here when the connection has ended, and makes it the one filled button', () => {
+    const expired = { error: 'Anslut igen med BankID.', code: 'SESSION_EXPIRED' }
+    const { text, links, button, nextStep } = panel({ props: { checkFailed: expired } })
     expect(text).toContain('Anslut igen med BankID.')
-    expect(links).toEqual(['/settings/skatteverket'])
-    expect(panel({ props: { checkFailed: {} } }).text).toContain('Statusen kunde inte hämtas.')
+    expect(links).toEqual([])
+    expect(button(LOG_IN)?.disabled).toBe(false)
+    expect(nextStep).toEqual([LOG_IN])
+    expect(button(SEND)?.disabled).toBe(false)
+    for (const code of ['NOT_CONNECTED', 'REFRESH_EXHAUSTED', 'TOKEN_REVOKED', 'MISSING_SCOPE']) {
+      expect(panel({ props: { checkFailed: { error: 'x', code } } }).nextStep).toEqual([LOG_IN])
+    }
+    expect(panel({ props: { checkFailed: { error: 'x', code: 'SCOPE_NOT_GRANTED', connect: true } } }).nextStep).toEqual([LOG_IN])
+    expect(panel({ props: { checkFailed: expired }, locale: 'en' }).button('Log in with BankID')).toBeDefined()
+  })
+
+  it('says why a login it came back from did not work, and offers it again', () => {
+    const { text, nextStep } = panel({ props: { loginFailed: 'Inloggningen avbröts.' } })
+    expect(text).toContain('Inloggningen avbröts.')
+    expect(nextStep).toEqual([LOG_IN])
+  })
+
+  it('logs in only when it may act and nothing waits to be saved', () => {
+    const expired = { error: 'Anslut igen med BankID.', code: 'SESSION_EXPIRED' }
+    expect(panel({ props: { checkFailed: expired, unsaved: true } }).button(LOG_IN)?.disabled).toBe(true)
+    expect(panel({ props: { checkFailed: expired, locked: true, lockedTitle: 'Du har läsbehörighet.' } }).button(LOG_IN)?.disabled).toBe(true)
+    expect(panel({ props: { checkFailed: expired, busy: 'sending' } }).button(LOG_IN)?.disabled).toBe(true)
+  })
+
+  it('shows the other way to file beside the send, and where the unsaved figures are', () => {
+    const { text, button } = panel({
+      props: {
+        unsaved: true,
+        otherWay: createElement('button', { type: 'button' }, 'Ladda ner SRU-filer'),
+        unsavedHint: createElement('button', { type: 'button' }, 'Visa'),
+      },
+    })
+    expect(button('Ladda ner SRU-filer')).toBeDefined()
+    expect(text).toContain('Spara dina ändringar innan du skickar. Visa')
   })
 
   it('says it is unclear when no answer came to the send', () => {

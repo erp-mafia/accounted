@@ -41,6 +41,7 @@ import type {
   INK2SRutor,
   INK2AccountMapping,
   INK2RSRUCode,
+  Ink2Check,
   Ink2UnmappedAccount,
 } from './types'
 import {
@@ -822,6 +823,20 @@ export async function generateINK2Declaration(
     }
   }
 
+  // The balance sheet as it is filed: the result added above, to follow an
+  // open year by, is not in it.
+  // No warning is not enough: it keeps quiet when neither side is above zero.
+  const tiesAsFiled =
+    partTransferred === null &&
+    !balanceWarning &&
+    agreesInBooks(withOre.totalAssets, withOre.totalEquityLiabilities) &&
+    agreesInBooks(resultNotInEquity, 0)
+  const passedChecks: Ink2Check[] = [
+    ...(tiesAsFiled ? (['balance'] as const) : []),
+    ...(resultClosedIntoEquity && !mismatch && !emptiedWarning ? (['result'] as const) : []),
+    ...(unmappedAccounts.length === 0 && !class9 ? (['accounts'] as const) : []),
+  ]
+
   // INFO.SRU names the submitter's postnummer and postort (both mandatory).
   const addressProblem = sruSubmitterAddressProblem({ postalCode: settings?.postal_code, city: settings?.city })
   if (addressProblem) {
@@ -875,5 +890,6 @@ export async function generateINK2Declaration(
     warnings: [...sruBlockers, ...warnings.filter((warning) => !sruBlockers.includes(warning))],
     sruBlockers,
     unmappedAccounts,
+    passedChecks,
   }
 }
