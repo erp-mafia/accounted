@@ -10,12 +10,26 @@ import { ISO_DATE_RE } from '@/lib/invariants'
 
 export const BOKIO_STATEMENT_MARKER = '#BOKIO-KONTOUTDRAG'
 
+/** Where pdf.js looks for the header: anywhere in the first 1024 bytes, so a few junk bytes before it still read. */
+const PDF_HEADER_WINDOW = 1024
+
+/**
+ * A PDF by its header. At byte zero it is one; further in (pdf.js reads a header anywhere in the
+ * first 1024 bytes) it also needs a version ("%PDF-1." / "%PDF-2.") and the end-of-file marker in
+ * its last 1024 bytes, so a CSV or text file that only mentions "%PDF-" stays text.
+ */
 export function isPdf(buffer: ArrayBuffer): boolean {
-  const head = new Uint8Array(buffer.slice(0, 5))
-  return String.fromCharCode(...head) === '%PDF-'
+  const latin1 = (bytes: ArrayBuffer) => String.fromCharCode(...new Uint8Array(bytes))
+  const head = latin1(buffer.slice(0, PDF_HEADER_WINDOW))
+  if (head.startsWith('%PDF-')) return true
+  if (!/%PDF-[12]\./.test(head)) return false
+  return latin1(buffer.slice(Math.max(0, buffer.byteLength - PDF_HEADER_WINDOW))).includes('%%EOF')
 }
 
 type Cell = { x: number; text: string }
+
+/** A cell shaped as a date (four digits, a dash, then more), valid on the calendar or not. */
+const DATE_SHAPED_RE = /^\d{4}-\S{1,2}-\S{1,2}$/
 
 /** "−12 345,67" (Unicode or ASCII minus, spaced thousands) → -12345.67, or null. */
 export function statementAmount(text: string): number | null {
@@ -64,7 +78,9 @@ export function bokioStatementFromLines(lines: Cell[][]): { account: string | nu
     columns = headerColumns(cells) ?? columns
     if (cells.length < 2) continue
     const [first, second] = cells
-    if (!ISO_DATE_RE.test(first.text.trim()) || !ISO_DATE_RE.test(second.text.trim())) continue
+    // The booking date only has to look like one ("2026-11-XX", "2026-02-31"): the parser checks
+    // it and reports the row, which a stricter test here would drop unseen.
+    if (!ISO_DATE_RE.test(first.text.trim()) || !DATE_SHAPED_RE.test(second.text.trim())) continue
     // Without columns nothing can be placed: the row stays unread rather than guessed.
     const placed: Record<'text' | 'amount' | 'balance', string[]> = { text: [], amount: [], balance: [] }
     for (const c of columns ? cells.slice(2) : []) {
@@ -88,7 +104,25 @@ export const MAX_STATEMENT_TEXT_ITEMS = 100_000
 /** The part of a pdf.js document this reads (a seam for tests). */
 export interface StatementPdf {
   numPages: number
-  getPage(page: number): Promise<{ getTextContent(): Promise<{ items: unknown[] }> }>
+  getPage(page: number): Promise<{ streamTextContent(): ReadableStream<{ items: unknown[] }> }>
+}
+
+/**
+ * A page's text items read chunk by chunk, or null as soon as the count passes `budget`: the
+ * stream is cancelled then, so a page packed with text is never read to its end first.
+ */
+async function pageItems(page: Awaited<ReturnType<StatementPdf['getPage']>>, budget: number): Promise<unknown[] | null> {
+  const reader = page.streamTextContent().getReader()
+  const items: unknown[] = []
+  for (;;) {
+    const { value, done } = await reader.read()
+    if (done) return items
+    for (const item of value.items) items.push(item)
+    if (items.length > budget) {
+      await reader.cancel()
+      return null
+    }
+  }
 }
 
 /** One page's text items grouped by baseline, top to bottom, each line's cells by x. */
@@ -113,9 +147,9 @@ export async function statementLines(pdf: StatementPdf): Promise<Cell[][] | null
   const lines: Cell[][] = []
   let itemCount = 0
   for (let p = 1; p <= pdf.numPages; p++) {
-    const { items } = await (await pdf.getPage(p)).getTextContent()
+    const items = await pageItems(await pdf.getPage(p), MAX_STATEMENT_TEXT_ITEMS - itemCount)
+    if (!items) return null
     itemCount += items.length
-    if (itemCount > MAX_STATEMENT_TEXT_ITEMS) return null
     lines.push(...pageLines(items))
     if (p === 1 && !bokioStatementFromLines(lines)) return null
   }
@@ -148,10 +182,12 @@ async function pdfLines(buffer: ArrayBuffer): Promise<Cell[][] | null> {
 
 /**
  * An amount cell of the statement text: the number as read, or the cell's text behind a `?` when it
- * was no amount, so no later Number() can read "12.000" as 12: the row is reported as unread.
+ * was no amount, so no later Number() can read "12.000" as 12: the row is reported as unread. An
+ * empty cell stays empty: the parser reports a blank amount and keeps a blank saldo as none.
  */
 export const UNREAD_AMOUNT_PREFIX = '?'
 function statementCell(value: StatementAmount): string {
+  if (value === '') return ''
   return typeof value === 'number' ? String(value) : `${UNREAD_AMOUNT_PREFIX}${value}`
 }
 
