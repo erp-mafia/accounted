@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'next/navigation'
 import { useTranslations, useLocale } from 'next-intl'
 import { Button } from '@/components/ui/button'
+import { RowFailure } from '@/components/ui/row-failure'
 import { useViewerLock } from '@/components/ui/viewer-lock'
 import { Switch } from '@/components/ui/switch'
 import { AttnLine } from '@/components/ui/attn-line'
@@ -332,6 +333,8 @@ function ProviderRow({ status, onChanged }: ProviderRowProps) {
 
   const [isSyncing, setIsSyncing] = useState(false)
   const [isDisconnecting, setIsDisconnecting] = useState(false)
+  // A failed sync or disconnect says so under the provider's row (RowFailure), never in a toast.
+  const [rowFailure, setRowFailure] = useState<string | null>(null)
 
   const providerId = status.provider
   const meta = PROVIDER_META[providerId]
@@ -342,6 +345,7 @@ function ProviderRow({ status, onChanged }: ProviderRowProps) {
   const { isConnecting, connect: handleConnect } = useConnectProvider(providerId, provider)
 
   const handleDisconnect = useCallback(async () => {
+    setRowFailure(null)
     setIsDisconnecting(true)
     try {
       const res = await fetch(`${API_BASE}/disconnect${qs}`, { method: 'POST' })
@@ -352,11 +356,7 @@ function ProviderRow({ status, onChanged }: ProviderRowProps) {
       toast({ title: t('ext_cloud_backup_disconnected', { provider }) })
       await onChanged()
     } catch (err) {
-      toast({
-        title: t('ext_cloud_backup_disconnect_failed'),
-        description: err instanceof Error ? err.message : t('ext_cloud_backup_try_again'),
-        variant: 'destructive',
-      })
+      setRowFailure(`${t('ext_cloud_backup_disconnect_failed')}: ${err instanceof Error ? err.message : t('ext_cloud_backup_try_again')}`)
     } finally {
       setIsDisconnecting(false)
     }
@@ -368,6 +368,7 @@ function ProviderRow({ status, onChanged }: ProviderRowProps) {
 
   const syncOnce = useCallback(
     async (allowDocumentFallback: boolean): Promise<SyncOutcome> => {
+      setRowFailure(null)
       setIsSyncing(true)
       try {
         const res = await fetch(`${API_BASE}/sync${qs}`, {
@@ -438,11 +439,7 @@ function ProviderRow({ status, onChanged }: ProviderRowProps) {
         await onChanged()
         return { result: 'ok' }
       } catch (err) {
-        toast({
-          title: t('ext_cloud_backup_sync_failed'),
-          description: err instanceof Error ? err.message : t('ext_cloud_backup_try_again'),
-          variant: 'destructive',
-        })
+        setRowFailure(`${t('ext_cloud_backup_sync_failed')}: ${err instanceof Error ? err.message : t('ext_cloud_backup_try_again')}`)
         return { result: 'error' }
       } finally {
         setIsSyncing(false)
@@ -549,6 +546,7 @@ function ProviderRow({ status, onChanged }: ProviderRowProps) {
             )}
           </div>
         )}
+        <RowFailure className="basis-full">{rowFailure}</RowFailure>
       </div>
 
       {/*
