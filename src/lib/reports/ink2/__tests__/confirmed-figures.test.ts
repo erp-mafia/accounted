@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { TrialBalanceRow } from '@/types'
 import {
   aktieagarlanProposal,
+  confirmedFigureFiled,
   confirmedFigureSource,
   confirmedFigureWarnings,
   gavaOvrigUpplysningWarning,
@@ -165,5 +166,17 @@ describe('1.16 Underlag för skattereduktion gåva (1581)', () => {
     for (const end of ['2026-04-30', '2026-09-30', '2026-12-31', '2025-12-31']) {
       expect(gavaOvrigUpplysningWarning(end), end).toBeNull()
     }
+  })
+})
+
+describe('confirmedFigureFiled (what the SRU file carries)', () => {
+  it('files a confirmed figure that is not 0, and one on the first page only above 0', () => {
+    expect(confirmedFigureFiled({ blankett: 'INK2S', confirmed: 12_000 })).toBe(true)
+    expect(confirmedFigureFiled({ blankett: 'INK2S', confirmed: -3_000 })).toBe(true)
+    expect(confirmedFigureFiled({ blankett: 'INK2S', confirmed: 0 })).toBe(false)
+    expect(confirmedFigureFiled({ blankett: 'INK2S', confirmed: null })).toBe(false)
+    expect(confirmedFigureFiled({ blankett: 'INK2', confirmed: 5_000 })).toBe(true)
+    expect(confirmedFigureFiled({ blankett: 'INK2', confirmed: -5_000 })).toBe(false)
+    expect(confirmedFigureFiled({ blankett: 'INK2', confirmed: null })).toBe(false)
   })
 })

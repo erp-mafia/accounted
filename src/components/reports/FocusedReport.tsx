@@ -7,7 +7,7 @@ import { useTranslations } from 'next-intl'
 import { PageHeader } from '@/components/ui/page-header'
 import { HelpPopover } from '@/components/ui/help-popover'
 import { EmptyNoFiscalYear, EmptyState } from '@/components/ui/empty-state'
-import { ReportBodyLoading, ReportPageLoading } from '@/components/reports/ReportLoading'
+import { ReportBodyLoading, ReportPageLoading, ReportStepsLoading } from '@/components/reports/ReportLoading'
 import { StepBarSkeleton } from '@/components/ui/step-bar'
 import { REPORT_FILTER_SLOT_ID, REPORT_TOOLBAR_SLOT_ID } from '@/components/reports/ReportExportMenu'
 import { useCompany } from '@/contexts/CompanyContext'
@@ -68,11 +68,11 @@ const OssUnderlagView = dynamic(() =>
 )
 const INK2DeclarationView = dynamic(() =>
   import('./INK2DeclarationView').then((module) => ({ default: module.INK2DeclarationView })),
-  { loading: ReportBodyLoading },
+  { loading: ReportStepsLoading },
 )
 const INK3UnderlagView = dynamic(() =>
   import('./INK3UnderlagView').then((module) => ({ default: module.INK3UnderlagView })),
-  { loading: ReportBodyLoading },
+  { loading: ReportStepsLoading },
 )
 const BehandlingshistorikView = dynamic(() =>
   import('./BehandlingshistorikView').then((module) => ({ default: module.BehandlingshistorikView })),

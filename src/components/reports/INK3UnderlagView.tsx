@@ -3,12 +3,11 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import {
+  ArrowDownTrayIcon,
   ArrowUturnLeftIcon,
   ChevronDownIcon,
   ChevronRightIcon,
   ExclamationCircleIcon,
-  ExclamationTriangleIcon,
-  InformationCircleIcon,
   PencilIcon,
 } from '@/components/icons'
 import { Button } from '@/components/ui/button'
@@ -16,19 +15,30 @@ import { useViewerLock } from '@/components/ui/viewer-lock'
 import { Badge } from '@/components/ui/badge'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
-import { Skeleton, LateReveal } from '@/components/ui/skeleton'
 import { LoadError } from '@/components/ui/empty-state'
 import { HelpPopover } from '@/components/ui/help-popover'
 import { SegmentedControl } from '@/components/ui/segmented-control'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { AccountNumber } from '@/components/ui/account-number'
-import { IncomeTaxSkatteverketStatus } from '@/components/reports/IncomeTaxSkatteverketStatus'
-import { ReportExportMenu } from '@/components/reports/ReportExportMenu'
+import { StepBar } from '@/components/ui/step-bar'
+import { IncomeTaxSkatteverketStatus, useYearAtSkatteverket } from '@/components/reports/IncomeTaxSkatteverketStatus'
+import {
+  IncomeTaxStepBar,
+  IncomeTaxStepper,
+  PassedChecks,
+  StepPanel,
+  useIncomeTaxStep,
+} from '@/components/reports/IncomeTaxSteps'
+import { DeclarationFold, DeclarationSection } from '@/components/reports/declaration-parts'
+import { DeclarationWarnings } from '@/components/reports/DeclarationWarnings'
 import { formatWholeKronor } from '@/components/reports/DeclarationRutaRow'
+import { ReportStepsLoading } from '@/components/reports/ReportLoading'
+import { useExportDownload } from '@/lib/hooks/use-export-download'
+import { ink3CheckItems } from '@/lib/reports/income-tax-steps'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { formatOrgNumberDisplay } from '@/lib/invariants/org-number'
-import { ink3IsPercent, ink3Sections, ink3SignMark } from '@/lib/reports/ink3/presentation'
+import { ink3FieldsAwaitingInput, ink3IsPercent, ink3Sections, ink3SignMark } from '@/lib/reports/ink3/presentation'
 import type {
   Ink3Field,
   Ink3FieldValue,
@@ -42,11 +52,13 @@ import type {
 /**
  * The INK3 underlag for an ideell förening (#47): what goes in each ruta of
  * INK3R, INK3S and INK3SUF, the per-account treatment that builds the taxable
- * column, the allmännyttig statement, and an override per ruta. The user
- * types the figures into Skatteverket's e-tjänst and signs the first page
- * there, or sends the return to Skatteverket from here where the company can
- * (IncomeTaxSkatteverketStatus). Ruta labels are Skatteverket's and stay
- * Swedish in both locales.
+ * column, the allmännyttig statement, and an override per ruta. Three steps,
+ * like the moms page: Kontrollera (what stops the return, the questions and
+ * the amounts only the förening can give), Granska (the blanketter) and
+ * Lämna in. The user types the figures into Skatteverket's e-tjänst and signs
+ * the first page there, or sends the return to Skatteverket from here where
+ * the company can (IncomeTaxSkatteverketStatus). Ruta labels are
+ * Skatteverket's and stay Swedish in both locales.
  */
 
 const FORENING_GUIDE_URL =
@@ -158,10 +170,11 @@ export function INK3UnderlagView({
   sendsReturn = false,
 }: {
   periodId: string
-  /** The page can send the return to Skatteverket (incomeTaxApiAvailable). */
+  /** The company can send the return to Skatteverket from here (incomeTaxApiAvailable). */
   sendsReturn?: boolean
 }) {
   const t = useTranslations('ink3_underlag')
+  const tSteps = useTranslations('income_tax_steps')
   const { canWrite, lockedTitle } = useViewerLock()
   const errorLocale = useLocale() as ErrorLocale
   const [result, setResult] = useState<{ key: string; data?: Ink3Underlag; error?: string } | null>(null)
@@ -210,6 +223,15 @@ export function INK3UnderlagView({
     () => draft !== null && saved !== null && JSON.stringify(draft) !== JSON.stringify(draftFromInputs(saved)),
     [draft, saved],
   )
+  const year = useYearAtSkatteverket({
+    periodId,
+    refreshKey: retryKey,
+    unsaved: dirty,
+    sendsReturn,
+    ready: data !== null && draft !== null,
+  })
+  const check = data ? ink3CheckItems(data) : null
+  const { step, goTo, next, reviewed, stepperRef } = useIncomeTaxStep(check, year)
 
   const setValue = (code: string, value: string | boolean | undefined) => {
     setDraft((current) => {
@@ -276,14 +298,7 @@ export function INK3UnderlagView({
     return <LoadError title={error} onRetry={() => setRetryKey((k) => k + 1)} />
   }
 
-  if (!data || !sections || !draft) {
-    return (
-      <LateReveal className="space-y-4">
-        <Skeleton className="h-5 w-48" />
-        <Skeleton className="h-64" />
-      </LateReveal>
-    )
-  }
+  if (!data || !sections || !draft || !check || step === null) return <ReportStepsLoading />
 
   const valueCell = (field: Ink3Field | null) =>
     field ? (
@@ -298,308 +313,376 @@ export function INK3UnderlagView({
   // A bilaga the förening does not file keeps its figures on screen, marked.
   const sectionTitle = (title: string, blankett: 'INK3R' | 'INK3S') =>
     data.blanketter.includes(blankett) ? title : `${title} (${t('not_filed')})`
+  const waiting = ink3FieldsAwaitingInput(data.fields, data.blanketter)
+  const sending = year.overview !== null
+  const guideLink = (
+    <a href={FORENING_GUIDE_URL} target="_blank" rel="noopener noreferrer" className="text-foreground underline underline-offset-[3px]">
+      {t('how_to_file')}
+    </a>
+  )
+  const purposes = sections.sufPurposes.flatMap((field) => {
+    const value = draft.values[field.code]
+    if (field.datatyp === 'Str_X') return value === true ? [field.label] : []
+    return typeof value === 'string' ? [`${field.label}: ${value}`] : []
+  })
 
   return (
     <div className={`space-y-8 transition-opacity duration-150 ${loading ? 'opacity-60' : ''}`}>
-      <ReportExportMenu
-        items={[{ format: 'pdf', href: `/api/reports/ink3?period_id=${encodeURIComponent(periodId)}&format=pdf` }]}
-      >
-        {dirty && (
-          <>
-            <Button variant="outline" onClick={() => saved && setDraft(draftFromInputs(saved))} disabled={saving}>
-              {t('discard')}
-            </Button>
-            <Button onClick={save} loading={saving} disabled={!canWrite} title={lockedTitle}>
-              {t('save')}
-            </Button>
-          </>
-        )}
-      </ReportExportMenu>
+      <IncomeTaxStepper
+        step={step}
+        onSelect={goTo}
+        check={check}
+        taxableResult={data.totals.taxableSurplus}
+        reviewed={reviewed}
+        year={year}
+        stepperRef={stepperRef}
+      />
 
-      <div className="space-y-3 px-1">
-        <div className="flex items-center gap-2">
-          <p className="text-sm text-muted-foreground">
-            {t('period_line', {
-              company: data.companyInfo.companyName,
-              year: data.fiscalYear.name,
-              period: data.beskattningsperiod,
-            })}
-            {data.companyInfo.orgNumber && ` · ${t('org_number', { orgNumber: formatOrgNumberDisplay(data.companyInfo.orgNumber) })}`}
-          </p>
-          <HelpPopover>{t('help')}</HelpPopover>
-        </div>
-        <div className="flex items-start gap-2">
-          <InformationCircleIcon className="mt-1 h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-          <p className="text-[13px] leading-6 text-muted-foreground">
-            {sendsReturn && `${t('filing_note_send')} `}
-            {t('filing_note')}{' '}
-            {!sendsReturn && `${t('filing_note_nothing_sent')} `}
-            <a
-              href={FORENING_GUIDE_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="underline underline-offset-[3px] text-foreground"
-            >
-              {t('how_to_file')}
-            </a>
-          </p>
-        </div>
-        {!data.blanketter.includes('INK3R') && (
-          <p className="text-[13px] leading-6 text-foreground">{t('exempt_only_note')}</p>
-        )}
-        {saveError && (
-          <div role="alert" className="flex items-start gap-2 text-sm text-destructive">
-            <ExclamationCircleIcon className="mt-1 h-4 w-4 shrink-0" />
-            {saveError}
-          </div>
-        )}
-      </div>
-
-      {/* What Skatteverket has registered for the year (Inkomstdeklaration
-          2-4 API): nothing renders while that API is off here. */}
-      <IncomeTaxSkatteverketStatus periodId={periodId} refreshKey={retryKey} unsaved={dirty} />
-
-      <section className="space-y-2 px-1">
-        <div className="flex flex-wrap items-center gap-3">
-          <span className="text-[13px]">{t('allmannyttig_label')}</span>
-          <SegmentedControl<Statement>
-            aria-label={t('allmannyttig_label')}
-            value={statementOf(draft.allmannyttig)}
-            onChange={(value) =>
-              setDraft({ ...draft, allmannyttig: value === 'unset' ? null : value === 'yes' })
-            }
-            options={[
-              { value: 'yes', label: t('allmannyttig_yes') },
-              { value: 'no', label: t('allmannyttig_no') },
-              { value: 'unset', label: t('allmannyttig_unset') },
-            ]}
-          />
-        </div>
-        <p className="text-xs leading-5 text-muted-foreground">{t('allmannyttig_note')}</p>
-      </section>
-
-      {data.warnings.length > 0 && (
-        <div className="flex items-start gap-2 px-1">
-          <ExclamationTriangleIcon className="mt-0.5 h-4 w-4 shrink-0 text-attn" aria-hidden="true" />
-          <div className="space-y-1">
-            <p className="text-xs font-medium leading-5 text-attn">
-              {t('warnings_count', { count: data.warnings.length })}
-            </p>
-            {data.warnings.map((warning, i) => (
-              <p key={i} className="text-xs leading-5 text-muted-foreground">
-                {warning}
-              </p>
-            ))}
-          </div>
+      {saveError && (
+        <div role="alert" className="flex items-start gap-2 px-1 text-sm text-destructive">
+          <ExclamationCircleIcon className="mt-1 h-4 w-4 shrink-0" />
+          {saveError}
         </div>
       )}
 
-      <Section title={t('accounts_heading')}>
-        <p className="mb-3 text-xs leading-5 text-muted-foreground">{t('accounts_note')}</p>
-        {data.accounts.length === 0 ? (
-          <p className="text-[13px] text-muted-foreground">{t('accounts_empty')}</p>
-        ) : (
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead className="px-0">{t('col_account')}</TableHead>
-                <TableHead className="px-0">{t('col_ruta')}</TableHead>
-                <TableHead className="px-0 text-right">{t('col_amount')}</TableHead>
-                <TableHead className="px-0 text-right">{t('col_treatment')}</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {data.accounts.map((account) => (
-                <TableRow key={account.accountNumber}>
-                  <TableCell className="px-0 py-2">
-                    <AccountNumber number={account.accountNumber} name={account.accountName} size="sm" />
-                    <span className="ml-2">{account.accountName}</span>
-                  </TableCell>
-                  <TableCell className="px-0 py-2 font-mono text-xs text-muted-foreground">{account.ruta}</TableCell>
-                  <TableCell className="px-0 py-2 text-right tabular-nums">{formatWholeKronor(account.amount)}</TableCell>
-                  <TableCell className="px-0 py-2 text-right">
-                    <Select
-                      value={draft.treatments[account.accountNumber] ?? 'unset'}
-                      onValueChange={(value) =>
-                        setTreatment(account.accountNumber, value === 'unset' ? null : (value as Ink3Treatment))
-                      }
-                    >
-                      <SelectTrigger className="ml-auto h-8 w-40" aria-label={`${t('col_treatment')} ${account.accountNumber}`}>
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="taxable">{t('treatment_taxable')}</SelectItem>
-                        <SelectItem value="exempt">{t('treatment_exempt')}</SelectItem>
-                        <SelectItem value="shared">{t('treatment_shared')}</SelectItem>
-                        <SelectItem value="unset">{t('treatment_unset')}</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+      <StepPanel step={1} active={step}>
+        {check.toFix.length > 0 && (
+          <DeclarationWarnings title={tSteps('to_fix_title', { count: check.toFix.length })} warnings={check.toFix} />
         )}
-      </Section>
 
-      <Section title={t('section_first_page')}>
-        <p className="mb-3 text-xs leading-5 text-muted-foreground">{t('first_page_note')}</p>
-        <Table>
-          <TableBody>
-            {FIRST_PAGE_GROUPS.flatMap((group) => {
-              const rows = (data.firstPage ?? []).filter((f) => f.group === group)
-              if (rows.length === 0) return []
-              return [
-                <TableRow key={group} className="hover:bg-transparent">
-                  <TableCell colSpan={3} className="px-0 pb-1 pt-3 text-xs font-medium text-muted-foreground">
-                    {t(`first_page_group_${group}`)}
-                  </TableCell>
-                </TableRow>,
-                ...rows.map((field) => {
-                  const cell = firstPageCell(field)
-                  return (
-                    <TableRow key={field.ruta}>
-                      <TableCell className="w-14 px-0 py-2 font-mono text-xs text-muted-foreground">{field.ruta}</TableCell>
-                      <TableCell className="px-0 py-2">{field.label}</TableCell>
-                      <TableCell className="px-0 py-2 text-right">
-                        <ValueCell
-                          field={cell}
-                          draftValue={draft.firstPage[field.ruta]}
-                          invalid={invalidCodes.includes(field.ruta)}
-                          onChange={(value) => setFirstPage(field.ruta, value)}
-                        />
+        <section className="px-1">
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="text-[13px]">{t('allmannyttig_label')}</span>
+            <SegmentedControl<Statement>
+              aria-label={t('allmannyttig_label')}
+              value={statementOf(draft.allmannyttig)}
+              onChange={(value) => setDraft({ ...draft, allmannyttig: value === 'unset' ? null : value === 'yes' })}
+              options={[
+                { value: 'yes', label: t('allmannyttig_yes') },
+                { value: 'no', label: t('allmannyttig_no') },
+                { value: 'unset', label: t('allmannyttig_unset') },
+              ]}
+            />
+            <HelpPopover>{t('allmannyttig_note')}</HelpPopover>
+          </div>
+        </section>
+
+        {draft.allmannyttig === true && (
+          <DeclarationSection title={t('suf_purposes')}>
+            <div className="grid gap-2 sm:grid-cols-2">
+              {sections.sufPurposes.map((field) =>
+                field.datatyp === 'Str_X' ? (
+                  <label key={field.code} className="flex items-center gap-2 text-[13px]">
+                    <Checkbox
+                      checked={draft.values[field.code] === true}
+                      onCheckedChange={(checked) => setValue(field.code, checked === true ? true : undefined)}
+                    />
+                    {field.label}
+                  </label>
+                ) : (
+                  <label key={field.code} className="flex items-center gap-2 text-[13px] sm:col-span-2">
+                    <span className="shrink-0">{field.label}</span>
+                    <Input
+                      value={typeof draft.values[field.code] === 'string' ? (draft.values[field.code] as string) : ''}
+                      maxLength={36}
+                      onChange={(e) => setValue(field.code, e.target.value === '' ? undefined : e.target.value)}
+                    />
+                  </label>
+                ),
+              )}
+            </div>
+          </DeclarationSection>
+        )}
+
+        {waiting.length > 0 && (
+          <DeclarationSection title={tSteps('ink3_amounts_title')}>
+            <Table>
+              <TableBody>
+                {waiting.map((field) => (
+                  <TableRow key={field.code}>
+                    <TableCell className="w-14 px-0 py-2 font-mono text-xs text-muted-foreground">{field.ruta ?? ''}</TableCell>
+                    <TableCell className="px-0 py-2">{field.label}</TableCell>
+                    <TableCell className="px-0 py-2 text-right">{valueCell(field)}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </DeclarationSection>
+        )}
+
+        <DeclarationSection title={t('accounts_heading')} help={t('accounts_note')}>
+          {data.accounts.length === 0 ? (
+            <p className="text-[13px] text-muted-foreground">{t('accounts_empty')}</p>
+          ) : (
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead className="px-0">{t('col_account')}</TableHead>
+                  <TableHead className="px-0">{t('col_ruta')}</TableHead>
+                  <TableHead className="px-0 text-right">{t('col_amount')}</TableHead>
+                  <TableHead className="px-0 text-right">{t('col_treatment')}</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {data.accounts.map((account) => (
+                  <TableRow key={account.accountNumber}>
+                    <TableCell className="px-0 py-2">
+                      <AccountNumber number={account.accountNumber} name={account.accountName} size="sm" />
+                      <span className="ml-2">{account.accountName}</span>
+                    </TableCell>
+                    <TableCell className="px-0 py-2 font-mono text-xs text-muted-foreground">{account.ruta}</TableCell>
+                    <TableCell className="px-0 py-2 text-right tabular-nums">{formatWholeKronor(account.amount)}</TableCell>
+                    <TableCell className="px-0 py-2 text-right">
+                      <Select
+                        value={draft.treatments[account.accountNumber] ?? 'unset'}
+                        onValueChange={(value) =>
+                          setTreatment(account.accountNumber, value === 'unset' ? null : (value as Ink3Treatment))
+                        }
+                      >
+                        <SelectTrigger className="ml-auto h-8 w-40" aria-label={`${t('col_treatment')} ${account.accountNumber}`}>
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="taxable">{t('treatment_taxable')}</SelectItem>
+                          <SelectItem value="exempt">{t('treatment_exempt')}</SelectItem>
+                          <SelectItem value="shared">{t('treatment_shared')}</SelectItem>
+                          <SelectItem value="unset">{t('treatment_unset')}</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          )}
+        </DeclarationSection>
+
+        {check.warnings.length > 0 && (
+          <DeclarationWarnings title={tSteps('warnings_title', { count: check.warnings.length })} warnings={check.warnings} />
+        )}
+        <PassedChecks passed={check.passed} />
+      </StepPanel>
+
+      <StepPanel step={2} active={step} printed>
+        <div className="space-y-3 px-1">
+          <div className="flex items-center gap-2">
+            <p className="text-sm text-muted-foreground">
+              {t('period_line', {
+                company: data.companyInfo.companyName,
+                year: data.fiscalYear.name,
+                period: data.beskattningsperiod,
+              })}
+              {data.companyInfo.orgNumber && ` · ${t('org_number', { orgNumber: formatOrgNumberDisplay(data.companyInfo.orgNumber) })}`}
+            </p>
+            <HelpPopover>{t('help')}</HelpPopover>
+          </div>
+          {!data.blanketter.includes('INK3R') && (
+            <p className="text-[13px] leading-6 text-foreground">{t('exempt_only_note')}</p>
+          )}
+        </div>
+
+        {/* There while INK3S is not filed too: an amount typed in it is what makes it filed. */}
+        <DeclarationSection title={sectionTitle(t('section_ink3s'), 'INK3S')}>
+          <FieldTable fields={sections.ink3s} valueCell={valueCell} />
+        </DeclarationSection>
+
+        <DeclarationSection title={tSteps('whole_return')}>
+          <DeclarationFold title={t('section_first_page')}>
+            <p className="mb-3 text-xs leading-5 text-muted-foreground">{t('first_page_note')}</p>
+            <Table>
+              <TableBody>
+                {FIRST_PAGE_GROUPS.flatMap((group) => {
+                  const rows = (data.firstPage ?? []).filter((f) => f.group === group)
+                  if (rows.length === 0) return []
+                  return [
+                    <TableRow key={group} className="hover:bg-transparent">
+                      <TableCell colSpan={3} className="px-0 pb-1 pt-3 text-xs font-medium text-muted-foreground">
+                        {t(`first_page_group_${group}`)}
                       </TableCell>
-                    </TableRow>
-                  )
-                }),
-              ]
-            })}
-          </TableBody>
-        </Table>
-      </Section>
+                    </TableRow>,
+                    ...rows.map((field) => (
+                      <TableRow key={field.ruta}>
+                        <TableCell className="w-14 px-0 py-2 font-mono text-xs text-muted-foreground">{field.ruta}</TableCell>
+                        <TableCell className="px-0 py-2">{field.label}</TableCell>
+                        <TableCell className="px-0 py-2 text-right">
+                          <ValueCell
+                            field={firstPageCell(field)}
+                            draftValue={draft.firstPage[field.ruta]}
+                            invalid={invalidCodes.includes(field.ruta)}
+                            onChange={(value) => setFirstPage(field.ruta, value)}
+                          />
+                        </TableCell>
+                      </TableRow>
+                    )),
+                  ]
+                })}
+              </TableBody>
+            </Table>
+          </DeclarationFold>
 
-      <Section title={sectionTitle(t('section_assets'), 'INK3R')}>
-        <FieldTable fields={sections.assets} valueCell={valueCell} total={{ label: t('total_assets'), amount: data.totals.totalAssets }} />
-      </Section>
+          <DeclarationFold
+            title={sectionTitle(t('section_income'), 'INK3R')}
+            amount={formatWholeKronor(data.totals.bookkeepingResult)}
+          >
+            <p className="mb-3 text-xs leading-5 text-muted-foreground">{t('income_rows_note')}</p>
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead className="w-14 px-0">{t('col_ruta')}</TableHead>
+                  <TableHead className="px-0">{t('col_post')}</TableHead>
+                  <TableHead className="px-0 text-right">{t('col_bokforing')}</TableHead>
+                  <TableHead className="px-0 text-right">{t('col_skattepliktig')}</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {sections.incomeStatement.map((row) => (
+                  <TableRow key={row.key}>
+                    <TableCell className="px-0 py-2 font-mono text-xs text-muted-foreground">{row.ruta}</TableCell>
+                    <TableCell className="px-0 py-2">
+                      <span className="mr-1 font-mono text-xs text-muted-foreground">{row.sign}</span>
+                      {row.label}
+                      <AccountsToggle ruta={row.ruta} field={row.bokforing} />
+                    </TableCell>
+                    <TableCell className="px-0 py-2 text-right">{valueCell(row.bokforing)}</TableCell>
+                    <TableCell className="px-0 py-2 text-right">{valueCell(row.skattepliktig)}</TableCell>
+                  </TableRow>
+                ))}
+                {sections.results.map((field) => (
+                  <TableRow key={field.code} className="font-medium">
+                    <TableCell className="px-0 py-2 font-mono text-xs text-muted-foreground">{field.ruta}</TableCell>
+                    <TableCell className="px-0 py-2">{field.label}</TableCell>
+                    <TableCell className="px-0 py-2 text-right tabular-nums">
+                      {field.column === 'bokforing' ? amountText(field.value) : ''}
+                    </TableCell>
+                    <TableCell className="px-0 py-2 text-right tabular-nums">
+                      {field.column === 'skattepliktig' ? amountText(field.value) : ''}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </DeclarationFold>
 
-      <Section title={sectionTitle(t('section_equity'), 'INK3R')}>
-        <FieldTable
-          fields={sections.equityLiabilities}
-          valueCell={valueCell}
-          total={{ label: t('total_equity'), amount: data.totals.totalEquityLiabilities }}
-        />
-      </Section>
+          <DeclarationFold title={sectionTitle(t('section_assets'), 'INK3R')} amount={formatWholeKronor(data.totals.totalAssets)}>
+            <FieldTable fields={sections.assets} valueCell={valueCell} total={{ label: t('total_assets'), amount: data.totals.totalAssets }} />
+          </DeclarationFold>
 
-      <Section title={sectionTitle(t('section_income'), 'INK3R')}>
-        <p className="mb-3 text-xs leading-5 text-muted-foreground">{t('income_rows_note')}</p>
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead className="w-14 px-0">{t('col_ruta')}</TableHead>
-              <TableHead className="px-0">{t('col_post')}</TableHead>
-              <TableHead className="px-0 text-right">{t('col_bokforing')}</TableHead>
-              <TableHead className="px-0 text-right">{t('col_skattepliktig')}</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {sections.incomeStatement.map((row) => (
-              <TableRow key={row.key}>
-                <TableCell className="px-0 py-2 font-mono text-xs text-muted-foreground">{row.ruta}</TableCell>
-                <TableCell className="px-0 py-2">
-                  <span className="mr-1 font-mono text-xs text-muted-foreground">{row.sign}</span>
-                  {row.label}
-                  <AccountsToggle ruta={row.ruta} field={row.bokforing} />
-                </TableCell>
-                <TableCell className="px-0 py-2 text-right">{valueCell(row.bokforing)}</TableCell>
-                <TableCell className="px-0 py-2 text-right">{valueCell(row.skattepliktig)}</TableCell>
-              </TableRow>
-            ))}
-            {sections.results.map((field) => (
-              <TableRow key={field.code} className="font-medium">
-                <TableCell className="px-0 py-2 font-mono text-xs text-muted-foreground">{field.ruta}</TableCell>
-                <TableCell className="px-0 py-2">{field.label}</TableCell>
-                <TableCell className="px-0 py-2 text-right tabular-nums">
-                  {field.column === 'bokforing' ? amountText(field.value) : ''}
-                </TableCell>
-                <TableCell className="px-0 py-2 text-right tabular-nums">
-                  {field.column === 'skattepliktig' ? amountText(field.value) : ''}
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      </Section>
+          <DeclarationFold
+            title={sectionTitle(t('section_equity'), 'INK3R')}
+            amount={formatWholeKronor(data.totals.totalEquityLiabilities)}
+          >
+            <FieldTable
+              fields={sections.equityLiabilities}
+              valueCell={valueCell}
+              total={{ label: t('total_equity'), amount: data.totals.totalEquityLiabilities }}
+            />
+          </DeclarationFold>
 
-      <Section title={sectionTitle(t('section_ink3s'), 'INK3S')}>
-        <FieldTable fields={sections.ink3s} valueCell={valueCell} />
-      </Section>
+          <DeclarationFold title={t('section_suf')}>
+            {draft.allmannyttig !== true ? (
+              <p className="text-[13px] text-muted-foreground">{t('suf_not_applicable')}</p>
+            ) : (
+              <div className="space-y-6">
+                <div>
+                  <h4 className="mb-2 text-[13px] font-medium">{t('suf_purposes')}</h4>
+                  <p className="text-[13px]">{purposes.join(', ')}</p>
+                </div>
+                <div>
+                  <h4 className="mb-2 text-[13px] font-medium">{t('suf_property')}</h4>
+                  <Table>
+                    <TableBody>
+                      {sections.sufProperty.map((field) => (
+                        <TableRow key={field.code}>
+                          <TableCell className="px-0 py-2">
+                            {ink3IsPercent(field) ? t('suf_area_percent') : t('suf_area_sqm')}
+                          </TableCell>
+                          <TableCell className="w-24 px-0 py-2 text-right font-mono text-xs text-muted-foreground">{field.code}</TableCell>
+                          <TableCell className="px-0 py-2 text-right">{valueCell(field)}</TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+                <div>
+                  <h4 className="mb-2 text-[13px] font-medium">{t('suf_amounts')}</h4>
+                  <FieldTable fields={sections.sufAmounts} valueCell={valueCell} />
+                </div>
+              </div>
+            )}
+          </DeclarationFold>
+        </DeclarationSection>
+      </StepPanel>
 
-      <Section title={t('section_suf')}>
-        {draft.allmannyttig !== true ? (
-          <p className="text-[13px] text-muted-foreground">{t('suf_not_applicable')}</p>
+      <StepPanel step={3} active={step}>
+        {sending ? (
+          <>
+            <IncomeTaxSkatteverketStatus year={year} otherWay={<Ink3PdfButton periodId={periodId} variant="outline" blocked={dirty} />} />
+            <div className="px-1 text-sm text-muted-foreground">
+              <DeclarationFold title={tSteps('ink3_file_yourself')}>
+                <p className="text-[13px] leading-6">
+                  {t('filing_note')} {guideLink}
+                </p>
+              </DeclarationFold>
+            </div>
+          </>
         ) : (
-          <div className="space-y-6">
-            <div>
-              <h4 className="mb-2 text-[13px] font-medium">{t('suf_purposes')}</h4>
-              <div className="grid gap-2 sm:grid-cols-2">
-                {sections.sufPurposes.map((field) =>
-                  field.datatyp === 'Str_X' ? (
-                    <label key={field.code} className="flex items-center gap-2 text-[13px]">
-                      <Checkbox
-                        checked={draft.values[field.code] === true}
-                        onCheckedChange={(checked) => setValue(field.code, checked === true ? true : undefined)}
-                      />
-                      {field.label}
-                    </label>
-                  ) : (
-                    <label key={field.code} className="flex items-center gap-2 text-[13px] sm:col-span-2">
-                      <span className="shrink-0">{field.label}</span>
-                      <Input
-                        value={typeof draft.values[field.code] === 'string' ? (draft.values[field.code] as string) : ''}
-                        maxLength={36}
-                        onChange={(e) => setValue(field.code, e.target.value === '' ? undefined : e.target.value)}
-                      />
-                    </label>
-                  ),
-                )}
+          <DeclarationSection title={tSteps('ink3_file_title')} help={t('filing_note')}>
+            <div className="space-y-4 text-sm">
+              <p className="max-w-2xl">
+                {tSteps('ink3_file_how')} {t('filing_note_nothing_sent')} {guideLink}
+              </p>
+              <div>
+                <Ink3PdfButton periodId={periodId} variant="default" blocked={dirty} />
               </div>
             </div>
-            <div>
-              <h4 className="mb-2 text-[13px] font-medium">{t('suf_property')}</h4>
-              <Table>
-                <TableBody>
-                  {sections.sufProperty.map((field) => (
-                    <TableRow key={field.code}>
-                      <TableCell className="px-0 py-2">
-                        {ink3IsPercent(field) ? t('suf_area_percent') : t('suf_area_sqm')}
-                      </TableCell>
-                      <TableCell className="w-24 px-0 py-2 text-right font-mono text-xs text-muted-foreground">{field.code}</TableCell>
-                      <TableCell className="px-0 py-2 text-right">{valueCell(field)}</TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </div>
-            <div>
-              <h4 className="mb-2 text-[13px] font-medium">{t('suf_amounts')}</h4>
-              <FieldTable fields={sections.sufAmounts} valueCell={valueCell} />
-            </div>
-          </div>
+          </DeclarationSection>
         )}
-      </Section>
+      </StepPanel>
+
+      {/* While something is not saved, the bar saves it: what is sent and
+          downloaded is what is saved. Then the way on. */}
+      {dirty ? (
+        <StepBar className="print:hidden" note={tSteps('unsaved_changes')}>
+          <Button variant="ghost" onClick={() => saved && setDraft(draftFromInputs(saved))} disabled={saving}>
+            {t('discard')}
+          </Button>
+          <Button onClick={save} loading={saving} disabled={!canWrite} title={lockedTitle}>
+            {t('save')}
+          </Button>
+        </StepBar>
+      ) : (
+        <IncomeTaxStepBar step={step} check={check} onNext={next} />
+      )}
     </div>
   )
 }
 
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
+/**
+ * The return as a PDF, to file from. Its own component: the download's toast
+ * hook re-renders the button, not the page. `blocked` while figures are not
+ * saved: the PDF is made from what is saved.
+ */
+function Ink3PdfButton({
+  periodId,
+  variant,
+  blocked,
+}: {
+  periodId: string
+  variant: 'default' | 'outline'
+  blocked: boolean
+}) {
+  const tSteps = useTranslations('income_tax_steps')
+  const { pending, download } = useExportDownload()
   return (
-    <section>
-      <div className="mb-1 flex items-center gap-2 px-1">
-        <h3 className="font-sans text-xs font-medium text-muted-foreground">{title}</h3>
-        <div className="h-px flex-1 bg-border" />
-      </div>
-      <div className="px-1 pt-2">{children}</div>
-    </section>
+    <Button
+      variant={variant}
+      loading={pending}
+      disabled={blocked}
+      onClick={() => void download(`/api/reports/ink3?period_id=${encodeURIComponent(periodId)}&format=pdf`, 'INK3.pdf')}
+    >
+      {!pending && <ArrowDownTrayIcon className="h-4 w-4" />}
+      {tSteps('ink3_pdf')}
+    </Button>
   )
 }
 
