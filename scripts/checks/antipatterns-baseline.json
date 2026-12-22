@@ -1023,7 +1023,7 @@
     "files": {}
   },
   "failureToast": {
-    "count": 515,
+    "count": 514,
     "files": {
       "app/(auth)/login/login-client.tsx": 1,
       "app/(auth)/mfa/verify/page.tsx": 1,
@@ -1114,7 +1114,7 @@
       "components/dashboard/StepItems.tsx": 2,
       "components/dashboard/use-nav-favorites.ts": 1,
       "components/dashboard/UserMenu.tsx": 1,
-      "components/decision-inbox/stages/ProposalStage.tsx": 2,
+      "components/decision-inbox/stages/ProposalStage.tsx": 1,
       "components/decision-inbox/use-row-actions.tsx": 4,
       "components/dimensions/BulkTagWorkbench.tsx": 1,
       "components/expenses/EmployeeExpenseReportsPanel.tsx": 1,
