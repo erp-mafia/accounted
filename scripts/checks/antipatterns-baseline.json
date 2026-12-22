@@ -1023,7 +1023,7 @@
     "files": {}
   },
   "failureToast": {
-    "count": 484,
+    "count": 483,
     "files": {
       "app/(auth)/login/login-client.tsx": 1,
       "app/(auth)/mfa/verify/page.tsx": 1,
@@ -1127,7 +1127,7 @@
       "components/inkorg/use-focus-actions.tsx": 5,
       "components/inkorg/use-undo-removal.tsx": 2,
       "components/invoices/autogiro/AutogiroFilesSection.tsx": 1,
-      "components/invoices/autogiro/use-cancel-mandate.ts": 2,
+      "components/invoices/autogiro/use-cancel-mandate.ts": 1,
       "components/invoices/CopyInvoiceToCustomersDialog.tsx": 1,
       "components/invoices/editor/CreditNoteEditor.tsx": 3,
       "components/invoices/InvoiceEditor.tsx": 18,
