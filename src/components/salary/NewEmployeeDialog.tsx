@@ -12,6 +12,7 @@ import {
   DialogTitle,
   holdEscapeWhileUnsaved,
   useEditedSinceOpen,
+  DialogFailure,
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -249,11 +250,8 @@ function NewEmployeeForm({ onCreated, onCancel }: { onCreated: () => void; onCan
     // Block on structurally invalid bank details before hitting the server.
     const bankIssues = validateEmployeeBankAccount(clearing, account)
     if (bankIssues.length > 0) {
-      toast({
-        title: 'Kontrollera bankuppgifterna',
-        description: bankIssues.map((i) => i.message).join('. '),
-        variant: 'destructive',
-      })
+      // Said in the footer beside Skapa, like a refusal from the server.
+      setSubmitError({ message: `Kontrollera bankuppgifterna: ${bankIssues.map((i) => i.message).join('. ')}`, requestId: null })
       return
     }
 
@@ -330,14 +328,8 @@ function NewEmployeeForm({ onCreated, onCancel }: { onCreated: () => void; onCan
       return
     }
 
-    // One toast per attempt (TOAST_LIMIT is 1, a second would evict it) plus
-    // the inline line that the modal's aria-hiding cannot swallow.
-    setSubmitError(failure)
-    toast({
-      title: 'Kunde inte skapa anställd',
-      description: failure.message,
-      variant: 'destructive',
-    })
+    // Said in the footer beside Skapa (the modal's aria-hiding cannot swallow it), never in a toast.
+    setSubmitError({ ...failure, message: `Kunde inte skapa anställd: ${failure.message}` })
   }
 
   const bankName = lookupBankByClearing(clearing)
@@ -623,7 +615,7 @@ function NewEmployeeForm({ onCreated, onCancel }: { onCreated: () => void; onCan
           content (the body above scrolls independently). */}
       <div className="flex items-center gap-3 border-t-hairline bg-background px-6 py-4">
         {submitError && (
-          <p role="alert" className="min-w-0 flex-1 text-sm text-destructive">
+          <DialogFailure className="flex-1">
             {submitError.message}
             {submitError.requestId && (
               <>
@@ -633,7 +625,7 @@ function NewEmployeeForm({ onCreated, onCancel }: { onCreated: () => void; onCan
                 </span>
               </>
             )}
-          </p>
+          </DialogFailure>
         )}
         <Button type="button" variant="ghost" className="ml-auto" onClick={onCancel}>
           Avbryt
