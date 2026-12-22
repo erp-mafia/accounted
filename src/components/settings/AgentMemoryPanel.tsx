@@ -5,6 +5,7 @@ import { useLocale, useTranslations } from 'next-intl'
 import { BookmarkIcon, LightBulbIcon, PlusIcon } from '@/components/icons'
 import { AttnLine } from '@/components/ui/attn-line'
 import { Button } from '@/components/ui/button'
+import { RowFailure, useRowFailure } from '@/components/ui/row-failure'
 import { HelpPopover } from '@/components/ui/help-popover'
 import { HOVER_REVEAL_CLASS, QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { EmptyState } from '@/components/ui/empty-state'
@@ -103,6 +104,8 @@ function useAgentMemory(given: boolean) {
   const [includeDismissed, setIncludeDismissed] = useState(false)
   const [kindFilter, setKindFilter] = useState<KindFilter>('all')
   const [busyId, setBusyId] = useState<string | null>(null)
+  // A row action that failed says so under its row (RowFailure), never in a toast.
+  const { failureFor, fail: failRow, clear: clearRowFailure } = useRowFailure()
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editDraft, setEditDraft] = useState('')
   const [showAdd, setShowAdd] = useState(false)
@@ -161,6 +164,7 @@ function useAgentMemory(given: boolean) {
   }, [given, includeDismissed, kindFilter, errorLocale, reloadKey])
 
   async function patch(id: string, body: Partial<Pick<AgentMemoryRow, 'content' | 'is_pinned' | 'is_active'>>) {
+    clearRowFailure()
     setBusyId(id)
     try {
       const res = await fetch(`/api/agent/memory/${id}`, {
@@ -172,11 +176,7 @@ function useAgentMemory(given: boolean) {
         // Not-JSON bodies (an HTML error page, an empty 502) leave null, and
         // getErrorMessage falls back to the status map.
         const json = await res.json().catch(() => null)
-        toast({
-          title: t('memory_update_failed'),
-          description: getErrorMessage(json, { statusCode: res.status, locale: errorLocale }),
-          variant: 'destructive',
-        })
+        failRow(id, `${t('memory_update_failed')}: ${getErrorMessage(json, { statusCode: res.status, locale: errorLocale })}`)
         return
       }
       const json = await res.json()
@@ -184,15 +184,9 @@ function useAgentMemory(given: boolean) {
       setRows((prev) => prev?.map((r) => (r.id === id ? { ...r, ...(json.data as Partial<AgentMemoryRow>) } : r)) ?? null)
     } catch (err) {
       // A rejected fetch (offline, DNS failure) or a 200 whose body will not
-      // parse never reaches the !res.ok arm above: without this toast the
+      // parse never reaches the !res.ok arm above: without this line the
       // click looks like a dead control rather than a save that did not land.
-      // One toast per failed click, never two: TOAST_LIMIT is 1
-      // (components/ui/use-toast.tsx) and a second would evict the first.
-      toast({
-        title: t('memory_update_failed'),
-        description: getErrorMessage(err, { locale: errorLocale }),
-        variant: 'destructive',
-      })
+      failRow(id, `${t('memory_update_failed')}: ${getErrorMessage(err, { locale: errorLocale })}`)
     } finally {
       setBusyId(null)
     }
@@ -277,6 +271,7 @@ function useAgentMemory(given: boolean) {
     setNewKind,
     adding,
     patch,
+    failureFor,
     addMemory,
     startEdit,
     saveEdit,
@@ -311,6 +306,7 @@ export function AgentMemoryView({ plain = false, memory }: { plain?: boolean; me
     setNewKind,
     adding,
     patch,
+    failureFor,
     addMemory,
     startEdit,
     saveEdit,
@@ -514,6 +510,7 @@ export function AgentMemoryView({ plain = false, memory }: { plain?: boolean; me
                     </>
                   )}
                   <p className="mt-1 text-xs tabular-nums text-muted-foreground">{memoryRowLine(row, lineWords, errorLocale)}</p>
+                  <RowFailure className="mt-1">{failureFor(row.id)}</RowFailure>
                 </div>
                 {canWrite && !isEditing && (
                   <div className={cn('flex shrink-0 items-center gap-3 pt-0.5', HOVER_REVEAL_CLASS)}>
