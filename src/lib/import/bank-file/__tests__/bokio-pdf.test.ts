@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { MAX_STATEMENT_PAGES, MAX_STATEMENT_TEXT_ITEMS, bokioStatementFromLines, bokioStatementText, statementAmount, statementLines } from '../pdf-statement'
+import { MAX_STATEMENT_PAGES, MAX_STATEMENT_TEXT_ITEMS, bokioStatementFromLines, bokioStatementText, isPdf, statementAmount, statementLines } from '../pdf-statement'
 import type { StatementAmount } from '../pdf-statement'
 import { bokioFormat } from '../formats/bokio'
 import { detectFileFormat } from '../parser'
@@ -84,15 +84,30 @@ describe('PDF statement bounds', () => {
   const item = (x: number, y: number, str: string) => ({ str, transform: [1, 0, 0, 1, x, y] })
   const header = [item(40, 800, 'Bokio Företagskonto - Kontoutdrag'), item(300, 780, 'Kontonummer : 9660-1234567'),
     item(40, 760, 'Transaktionsdatum Bokföringsdatum'), item(230, 760, 'Text/Mottagare'), item(422, 760, 'Belopp'), item(528, 760, 'Saldo')]
-  function fakePdf(numPages: number, pageItems: (p: number) => unknown[]) {
+  /** pdf.js streams a page's text in chunks; `pulled` counts the chunks the reader took. */
+  function fakePdf(numPages: number, pageItems: (p: number) => unknown[], chunkSize = 1_000) {
     const read: number[] = []
+    const pulled = { chunks: 0, cancelled: false }
     return {
       read,
+      pulled,
       pdf: {
         numPages,
         async getPage(p: number) {
           read.push(p)
-          return { async getTextContent() { return { items: pageItems(p) } } }
+          const items = pageItems(p)
+          let at = 0
+          return {
+            streamTextContent: () => new ReadableStream<{ items: unknown[] }>({
+              pull(controller) {
+                if (at >= items.length) return controller.close()
+                pulled.chunks++
+                controller.enqueue({ items: items.slice(at, at + chunkSize) })
+                at += chunkSize
+              },
+              cancel() { pulled.cancelled = true },
+            }, { highWaterMark: 0 }),
+          }
         },
       },
     }
@@ -117,6 +132,15 @@ describe('PDF statement bounds', () => {
     expect(read).toEqual([1, 2])
   })
 
+  it('stops reading a page as soon as its text passes the bound', async () => {
+    const huge = Array.from({ length: MAX_STATEMENT_TEXT_ITEMS * 2 }, (_, i) => item(40, i, 'x'))
+    const { pdf, pulled } = fakePdf(1, () => [...header, ...huge], 10_000)
+    expect(await statementLines(pdf)).toBeNull()
+    expect(pulled.cancelled).toBe(true)
+    // The bound is passed in the 11th chunk of 10 000: the other ten are never read.
+    expect(pulled.chunks).toBe(11)
+  })
+
   it('reads every page of a statement within the bounds', async () => {
     const { pdf } = fakePdf(2, (p) => (p === 1 ? header : [item(40, 700, '2026-11-23'), item(140, 700, '2026-11-23'), item(230, 700, 'tele2'), item(424, 700, '−99,00'), item(536, 700, '0,00')]))
     const lines = await statementLines(pdf)
@@ -138,7 +162,23 @@ describe('statement cells placed by column', () => {
   it('keeps a dated row with a missing cell, so the parser reports it', () => {
     const read = bokioStatementFromLines([lines[0], lines[1], lines[2], dated(cell(424, '−99,00'))])
     expect(read?.rows).toEqual([['2026-11-24', '2026-11-24', '', -99, '']])
-    expect(bokioFormat.parse(statementText(read?.rows ?? [])).issues).toHaveLength(1)
+    // A blank saldo is no saldo: the row imports without one. A blank amount is reported.
+    const parsed = bokioFormat.parse(statementText(read?.rows ?? []))
+    expect(parsed.issues).toEqual([])
+    expect(parsed.transactions.map((t) => [t.amount, t.balance])).toEqual([[-99, null]])
+    const noAmount = bokioStatementFromLines([lines[0], lines[1], lines[2], dated(cell(536, '500,00'))])
+    expect(bokioFormat.parse(statementText(noAmount?.rows ?? [])).issues).toHaveLength(1)
+  })
+
+  it('keeps a row whose booking date is malformed, so the parser reports it', () => {
+    const read = bokioStatementFromLines([lines[0], lines[1], lines[2],
+      [cell(40, '2026-11-24'), cell(140, '2026-11-XX'), cell(230, 'Okänd'), cell(424, '−99,00'), cell(536, '0,00')], lines[3]])
+    expect(read?.rows[0]).toEqual(['2026-11-24', '2026-11-XX', 'Okänd', -99, 0])
+    const parsed = bokioFormat.parse(statementText(read?.rows ?? []))
+    expect(parsed.issues).toEqual([expect.objectContaining({ row: 4, severity: 'warning' })])
+    expect(parsed.transactions.map((t) => t.date)).toEqual(['2026-11-23'])
+    // A dated line whose second cell is no date at all (a footer) is still no row.
+    expect(bokioStatementFromLines([lines[0], lines[2], [cell(40, '2026-11-24'), cell(140, 'Sida 2')]])?.rows).toEqual([])
   })
 
   it('places nothing before the column header: the row stays unread', () => {
@@ -171,5 +211,38 @@ describe('the bokio text format', () => {
 
   it('still reads an explicit zero amount', () => {
     expect(bokioFormat.parse(text('2026-11-24;2026-11-24;Test;0;100')).transactions.map((t) => t.amount)).toEqual([0])
+  })
+})
+
+describe('isPdf', () => {
+  const bytes = (text: string) => new TextEncoder().encode(text).buffer as ArrayBuffer
+
+  it('reads a PDF by its header at the start or after leading bytes', () => {
+    expect(isPdf(bytes('%PDF-1.4\n...\n%%EOF\n'))).toBe(true)
+    expect(isPdf(bytes('\r\n\x00junk%PDF-1.7\n...\n%%EOF\n'))).toBe(true)
+  })
+
+  it('keeps a text file that only mentions %PDF- as text', () => {
+    expect(isPdf(bytes('Datum;Text;Belopp\n2026-11-24;%PDF-1.4 faktura;100\n'))).toBe(false)
+    expect(isPdf(bytes('a'.repeat(1100) + '%PDF-1.4\n%%EOF'))).toBe(false)
+  })
+})
+
+describe('a real PDF through pdf.js', () => {
+  it('reads a Bokio statement page streamed by pdf.js', async () => {
+    const { PDFDocument, StandardFonts } = await import('pdf-lib')
+    const doc = await PDFDocument.create()
+    const page = doc.addPage([595, 842])
+    const font = await doc.embedFont(StandardFonts.Helvetica)
+    const at = (x: number, y: number, text: string) => page.drawText(text, { x, y, size: 9, font })
+    at(40, 800, 'Bokio Företagskonto - Kontoutdrag')
+    at(300, 780, 'Kontonummer : 9660-1234567')
+    at(40, 760, 'Transaktionsdatum Bokföringsdatum'); at(230, 760, 'Text/Mottagare'); at(422, 760, 'Belopp'); at(528, 760, 'Saldo')
+    at(40, 740, '2026-11-23'); at(140, 740, '2026-11-23'); at(230, 740, 'tele2'); at(424, 740, '-99,00'); at(536, 740, '0,00')
+    const bytes = await doc.save()
+    const { pdfStatementToText } = await import('../pdf-statement')
+    const text = await pdfStatementToText(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer)
+    expect(bokioFormat.parse(text ?? '').transactions.map((t) => [t.date, t.description, t.amount, t.balance]))
+      .toEqual([['2026-11-23', 'tele2', -99, 0]])
   })
 })
