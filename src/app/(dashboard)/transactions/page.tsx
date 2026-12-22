@@ -1043,6 +1043,7 @@ export default function TransactionsPage() {
   // Filtered to Skatteverket, the list asks for the same payment as the
   // Skattekonto page (components/skattekonto/SkattekontoPayment.tsx).
   const skvPayment = useSkattekontoPaymentDue(sourceFilter === 'skatteverket')
+  const reloadSkvPayment = skvPayment.reload
   const skvPaymentDialogs = useSkattekontoPaymentDialogs({ enabled: sourceFilter === 'skatteverket' })
 
   // What the page actually filters by. A narrowed filter whose source is not
@@ -1807,6 +1808,9 @@ export default function TransactionsPage() {
       // The nav badge has no channel of its own any more: this one, live
       // while the user looks at the inbox, moves it.
       refreshWorklistBadges()
+      // A synced payment to the skattekonto bankgiro lowers what a negative
+      // saldo still lacks: read the due again with the rows.
+      reloadSkvPayment()
       await refreshTransactions()
     }
 
@@ -1831,7 +1835,7 @@ export default function TransactionsPage() {
       stopJoin()
       void supabase.removeChannel(channel)
     }
-  }, [companyId, refreshTransactions, supabase])
+  }, [companyId, refreshTransactions, reloadSkvPayment, supabase])
 
   // Scroll the targeted row into view when arriving via
   // /transactions?highlight=<id>. Callers are inbox "Öppna transaktionen",

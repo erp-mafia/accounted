@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import dynamic from 'next/dynamic'
 import { useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
@@ -107,10 +107,12 @@ export function useSkattekontoPaymentDue(enabled: boolean) {
     }
   }, [enabled, reloadKey])
   const ocr = saldo?.data?.ocrNummer ?? null
+  // Stable, so a realtime subscription can list it without resubscribing.
+  const reload = useCallback(() => setReloadKey((k) => k + 1), [])
   return {
     due: enabled && ocr ? (saldo?.payment_due ?? null) : null,
     ocr: enabled ? ocr : null,
-    reload: () => setReloadKey((k) => k + 1),
+    reload,
   }
 }
 
