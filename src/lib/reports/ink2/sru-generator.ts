@@ -2,6 +2,7 @@ import { sruAmount as formatAmount, sruDate as formatDate, sruTime as formatTime
 import { buildInfoSru, sruBlankettType, sruFile, sruText } from '@/lib/reports/sru/envelope'
 import { toRedovisare12 } from '@/lib/invariants/org-number'
 import { truncateToWholeKronor } from '@/lib/money'
+import { upplysningarTicked } from './arsredovisning-upplysningar'
 import { confirmedFigureFiled } from './confirmed-figures'
 import { ink2NonNegativeCodes, resolveInk2FieldTable, type Ink2Blankett, type Ink2FieldTable } from './field-table'
 import type {
@@ -268,11 +269,7 @@ export function getZipFilename(declaration: INK2Declaration): string {
   return `INK2_SRU_${orgNumber}_${year}.zip`
 }
 
-/** The ticked boxes of the upplysningar om årsredovisningen: 8040 or 8041, 8044 or 8045. */
+/** The ticked boxes of the upplysningar om årsredovisningen: 8040 or 8041, 8044 or 8045 (upplysningarTicked). */
 export function upplysningarBoxes(declaration: INK2Declaration): string[] {
-  const { uppdragstagare, revision } = declaration.arsredovisningUpplysningar
-  const boxes: string[] = []
-  if (uppdragstagare !== null) boxes.push(uppdragstagare ? '8040' : '8041')
-  if (revision !== null) boxes.push(revision ? '8044' : '8045')
-  return boxes
+  return upplysningarTicked(declaration.arsredovisningUpplysningar).map((box) => box.code)
 }
