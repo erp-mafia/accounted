@@ -224,8 +224,11 @@ export const GET = withRouteContext(
         ...key,
         client_label: partnerNames.get(partnerSlugOf(key.client) ?? '') ?? null,
         is_own: ownerId === user.id,
+        // The OAuth sign-in's own key is renewed by its sign-in, never here; a
+        // service-account key is never one, whatever it is named (the mint
+        // route takes any name), so the RPC rotates it and the list says so.
         can_rotate:
-          !key.revoked_at && !key.client && key.name !== OAUTH_MCP_KEY_NAME &&
+          !key.revoked_at && !key.client && (key.name !== OAUTH_MCP_KEY_NAME || Boolean(serviceAccountId)) &&
           administered.has(keyCompanyId) && (ownerId === user.id || Boolean(serviceAccountId)),
         owner_name: ownerId === user.id ? null : ownerNames.get(ownerId) ?? null,
         service_account:

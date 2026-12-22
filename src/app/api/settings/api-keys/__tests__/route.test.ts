@@ -782,6 +782,10 @@ describe('GET /api/settings/api-keys', () => {
           { id: 'ak-anna', key_prefix: 'gnubok_sk_a', name: 'MCP-klient (OAuth)', scopes: ['reports:read'], revoked_at: null, created_at: '2026-10-19T15:00:24Z', user_id: 'user-2', client: 'claude' },
           { id: 'ak-bo', key_prefix: 'gnubok_sk_b', name: 'MCP-klient (OAuth)', scopes: ['reports:read'], revoked_at: null, created_at: '2026-10-18T09:00:00Z', user_id: 'user-3', client: 'chatgpt' },
           { id: 'ak-sa', key_prefix: 'gnubok_sk_s', name: 'Nyckel', scopes: ['reports:read'], revoked_at: null, created_at: '2026-10-17T09:00:00Z', company_id: ACTIVE, user_id: 'user-4', service_account_id: ACCOUNT },
+          // A service-account key named like the sign-in's key: the mint route takes any name, and the RPC rotates it.
+          { id: 'ak-sa-named', key_prefix: 'gnubok_sk_t', name: 'MCP-klient (OAuth)', scopes: ['reports:read'], revoked_at: null, created_at: '2026-10-16T09:00:00Z', company_id: ACTIVE, user_id: 'user-4', service_account_id: ACCOUNT },
+          // The caller's own sign-in key without a client: renewed by its sign-in, not here.
+          { id: 'ak-own-signin', key_prefix: 'gnubok_sk_u', name: 'MCP-klient (OAuth)', scopes: ['reports:read'], revoked_at: null, created_at: '2026-10-15T09:00:00Z', company_id: ACTIVE, user_id: 'user-1' },
         ],
       },
     })
@@ -804,6 +808,8 @@ describe('GET /api/settings/api-keys', () => {
       expect.objectContaining({ id: 'ak-anna', is_own: false, owner_name: 'Anna Andersson' }),
       expect.objectContaining({ id: 'ak-bo', is_own: false, owner_name: 'bo@example.se' }),
       expect.objectContaining({ id: 'ak-sa', is_own: false, owner_name: null, can_rotate: true }),
+      expect.objectContaining({ id: 'ak-sa-named', can_rotate: true }),
+      expect.objectContaining({ id: 'ak-own-signin', is_own: true, can_rotate: false }),
     ])
     // Only colleagues' person keys are looked up: not the caller, not a service account's sponsor.
     expect(service.find('profiles', 'select')).toEqual(['id, full_name, email'])

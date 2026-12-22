@@ -409,13 +409,22 @@ export function McpConnectionsPanel({
         try {
           const response = await fetch(`/api/settings/api-keys/${key.id}/rotate`, { method: 'POST' })
           const body = await response.json().catch(() => null)
-          if (!response.ok || typeof body?.data?.key !== 'string') {
+          if (!response.ok) {
             return getErrorMessage(body, { statusCode: response.status, locale: locale === 'en' ? 'en' : 'sv', fallback: t('toast_rotate_failed') })
+          }
+          if (typeof body?.data?.key !== 'string') {
+            // Rotated, but the answer was unreadable: the old key is revoked and
+            // the new secret lost. Re-read the list so the replacement shows.
+            onKeysChanged?.()
+            return t('toast_rotate_unconfirmed')
           }
           rotated.secret = body.data.key
         } catch {
-          // The request never reached an answer (offline, aborted): the footer says so and the key is unchanged.
-          return t('toast_rotate_failed')
+          // No answer came back (offline, aborted, a lost response): the
+          // rotation may have committed. Re-read the list and say so; the old
+          // key is not assumed unchanged.
+          onKeysChanged?.()
+          return t('toast_rotate_unconfirmed')
         } finally {
           setRotatingId(null)
         }
@@ -689,7 +698,8 @@ export function McpConnectionsPanel({
                     {key.last_used_at ? formatDateLong(key.last_used_at, locale) : t('never_used')}
                   </span>
                   <div className="col-start-8 ml-3 flex max-w-24 flex-wrap justify-end @min-[760px]:max-w-none">
-                    {key.can_rotate && !key.revoked_at && !key.client && key.source !== 'signin' && canWrite && onKeyRotated && (
+                    {/* can_rotate says which keys rotate (the route): a service-account key named like the sign-in's key does. */}
+                    {key.can_rotate && !key.revoked_at && !key.client && canWrite && onKeyRotated && (
                       <Button
                         variant="ghost"
                         className="ph-no-capture text-muted-foreground"
