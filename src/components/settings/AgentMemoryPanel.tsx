@@ -41,6 +41,9 @@ export interface AgentMemoryRow {
   answered_question?: AnsweredQuestionOfFact | null
 }
 
+/** RowFailure key of the add form (a memory row is keyed by its id). */
+const NEW_MEMORY = 'new'
+
 /** The kinds a memory can have, in the order the add form offers them. */
 const KINDS: readonly Kind[] = ['fact', 'preference', 'pattern', 'correction']
 
@@ -194,6 +197,7 @@ function useAgentMemory(given: boolean) {
 
   async function addMemory() {
     if (newContent.trim().length < 2) return
+    clearRowFailure()
     setAdding(true)
     try {
       const res = await fetch('/api/agent/memory', {
@@ -205,11 +209,7 @@ function useAgentMemory(given: boolean) {
         // Not-JSON bodies (an HTML error page, an empty 502) leave null, and
         // getErrorMessage falls back to the status map.
         const json = await res.json().catch(() => null)
-        toast({
-          title: t('memory_save_failed'),
-          description: getErrorMessage(json, { statusCode: res.status, locale: errorLocale }),
-          variant: 'destructive',
-        })
+        failRow(NEW_MEMORY, `${t('memory_save_failed')}: ${getErrorMessage(json, { statusCode: res.status, locale: errorLocale })}`)
         return
       }
       const json = await res.json()
@@ -220,14 +220,9 @@ function useAgentMemory(given: boolean) {
       toast({ title: t('memory_saved') })
     } catch (err) {
       // A rejected fetch or a 200 whose body will not parse never reaches the
-      // !res.ok arm above: the draft stays in the form and one toast says the
-      // save did not land. One toast per outcome, never two: TOAST_LIMIT is 1
-      // (components/ui/use-toast.tsx) and a second would evict the first.
-      toast({
-        title: t('memory_save_failed'),
-        description: getErrorMessage(err, { locale: errorLocale }),
-        variant: 'destructive',
-      })
+      // !res.ok arm above: the draft stays in the form and the line under its
+      // buttons says the save did not land.
+      failRow(NEW_MEMORY, `${t('memory_save_failed')}: ${getErrorMessage(err, { locale: errorLocale })}`)
     } finally {
       setAdding(false)
     }
@@ -412,6 +407,7 @@ export function AgentMemoryView({ plain = false, memory }: { plain?: boolean; me
               </Button>
             </div>
           </div>
+          <RowFailure className="text-right">{failureFor(NEW_MEMORY)}</RowFailure>
         </div>
       )}
 
