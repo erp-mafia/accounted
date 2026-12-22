@@ -5,6 +5,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { inboxServices } from '@/lib/digital-mailboxes/receive'
 import { recordDocumentArrival } from '@/lib/intake/arrivals'
 import type { Logger } from '@/lib/logger'
+import { roundOre } from '@/lib/money'
 import { emptyResult } from '@/lib/documents/inbox-extraction/extract-invoice-fields'
 import { matchSupplierId } from '@/lib/suppliers/match-supplier'
 import type { InvoiceExtractionResult } from '@/types'
@@ -58,7 +59,7 @@ export const TELE2_LEGAL_NAME = 'Tele2 Sverige AB'
  */
 export function tele2Extraction(invoice: Tele2Invoice): InvoiceExtractionResult {
   const reading = emptyResult()
-  const subtotal = invoice.total !== null && invoice.vat !== null ? Math.round((invoice.total - invoice.vat) * 100) / 100 : null
+  const subtotal = invoice.total !== null && invoice.vat !== null ? roundOre(invoice.total - invoice.vat) : null
   return {
     ...reading,
     documentKind: 'supplier_invoice',
