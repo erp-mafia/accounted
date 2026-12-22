@@ -4,7 +4,7 @@ import { useState } from 'react'
 import Link from 'next/link'
 import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogFailure, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useToast } from '@/components/ui/use-toast'
@@ -166,8 +166,8 @@ export function SIEOpeningBalanceReview({ period, canManage }: { period: FiscalP
           </Button>
         </div>
         <p className="text-sm text-muted-foreground">{derived || previousYearBooked ? t('ib_review_confirm_help_derived') : t('ib_review_confirm_help')}</p>
-        {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         <DialogFooter>
+          {error && <DialogFailure>{error}</DialogFailure>}
           <Button variant="ghost" disabled={busy} onClick={() => setOpen(false)}>{t('fy_confirm_cancel')}</Button>
           {canManage && <Button variant={canBook ? 'outline' : 'default'} disabled={busy} onClick={acknowledge}>
             {saving ? t('ib_review_saving') : t('ib_review_confirm')}

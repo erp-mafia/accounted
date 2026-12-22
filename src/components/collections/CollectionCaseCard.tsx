@@ -8,7 +8,7 @@ import { Badge } from '@/components/ui/badge'
 import { BrandMark } from '@/components/parties/BrandMark'
 import { Button } from '@/components/ui/button'
 import { DetailSection } from '@/components/ui/detail-section'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogFailure, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { useToast } from '@/components/ui/use-toast'
@@ -466,8 +466,8 @@ export function CollectionCaseCard({
                 {untilProblem && <span className="text-xs text-muted-foreground">{tp(untilProblem)}</span>}
               </label>
             )}
-            {error && <p className="text-[13px] text-destructive">{error}</p>}
             <DialogFooter>
+              {error && <DialogFailure>{error}</DialogFailure>}
               <Button variant="ghost" onClick={() => setDialog(null)} disabled={busy}>
                 {tp('send_cancel')}
               </Button>

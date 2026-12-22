@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { useViewerLock } from '@/components/ui/viewer-lock'
 import { Checkbox } from '@/components/ui/checkbox'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogFailure, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { BATCH_CONFIRMATION_WORD, type BatchCommitResult, type BatchItem } from '@/lib/collections/batch'
@@ -326,9 +326,9 @@ export function HandoverBatchDialog({ operationId, open, onOpenChange, onCommitt
           </div>
         )}
 
-        {error && <p className="text-[13px] text-destructive">{error}</p>}
 
         <DialogFooter>
+          {error && <DialogFailure>{error}</DialogFailure>}
           {result ? (
             <Button onClick={() => onOpenChange(false)}>{tp('batch_close')}</Button>
           ) : (
