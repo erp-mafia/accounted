@@ -665,7 +665,7 @@
     "files": {}
   },
   "swedishUiLiteral": {
-    "count": 1603,
+    "count": 1592,
     "files": {
       "app/(auth)/auth/email-change/page.tsx": 8,
       "app/(dashboard)/bookkeeping/year-end/arsredovisning/classic-page.tsx": 81,
@@ -738,7 +738,6 @@
       "components/pending-operations/vocabulary.ts": 6,
       "components/reconciliation/MatchVerifikationPicker.tsx": 7,
       "components/reports/INK2DeclarationView.tsx": 18,
-      "components/reports/lazy-views/TrialBalanceView.tsx": 11,
       "components/reports/lazy-views/VatDeclarationView.tsx": 94,
       "components/reports/NEDeclarationView.tsx": 16,
       "components/reports/PeriodiskSammanstallningView.tsx": 19,
