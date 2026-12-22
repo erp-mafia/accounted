@@ -1023,7 +1023,7 @@
     "files": {}
   },
   "failureToast": {
-    "count": 480,
+    "count": 476,
     "files": {
       "app/(auth)/login/login-client.tsx": 1,
       "app/(auth)/mfa/verify/page.tsx": 1,
@@ -1138,7 +1138,6 @@
       "components/payments/PaymentOrdersPage.tsx": 3,
       "components/reconciliation/AccountOverview.tsx": 3,
       "components/reports/EuSaleBuyerPicker.tsx": 1,
-      "components/reports/lazy-views/VatDeclarationView.tsx": 4,
       "components/rules/RuleDetail.tsx": 2,
       "components/salary/PaymentFilePanel.tsx": 1,
       "components/salary/TaxPaymentPanel.tsx": 2,
