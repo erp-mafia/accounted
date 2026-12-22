@@ -53,6 +53,20 @@ export function needsSeveralRuns(
 }
 
 /**
+ * True when the year picker is shown. A single source year needs no picker,
+ * except after a preview that stopped at a request limit (sieTooLarge): the
+ * preview reserves time for its own answer, so a year it could not read may
+ * still fit /sie-data, and the person must be able to tick it and let that
+ * request decide.
+ */
+export function showsYearPicker(
+  sourceYears: readonly SelectableFiscalYear[],
+  limited = false,
+): boolean {
+  return sourceYears.length > 1 || (limited && sourceYears.length > 0)
+}
+
+/**
  * The years ticked when the picker opens, oldest first. A source that fits in
  * one run keeps the preview's default window (the newest three). A longer
  * history starts from the oldest years the books do not hold yet, at most
@@ -65,8 +79,21 @@ export function defaultFiscalYearSelection(
   sourceYears: readonly SelectableFiscalYear[],
   max: number | null | undefined,
   importedYears: readonly number[] = [],
+  /**
+   * The preview stopped at a request limit (sieTooLarge): only the years it
+   * read fit one run, and those are the ones marked inDefaultSelection. The
+   * selection is the ones the books do not hold; fitted years the books hold
+   * are ticked only when the books hold every source year.
+   */
+  limited = false,
 ): number[] {
   const defaultWindow = [...new Set(sourceYears.filter((y) => y.inDefaultSelection).map((y) => y.year))].sort((a, b) => a - b)
+  if (limited) {
+    const held = new Set(importedYears)
+    const missing = defaultWindow.filter((year) => !held.has(year))
+    if (missing.length > 0) return missing
+    return sourceYears.every((y) => held.has(y.year)) ? defaultWindow : []
+  }
   if (max == null || !needsSeveralRuns(sourceYears, max)) return defaultWindow
   const imported = new Set(importedYears)
   const missing = [...new Set(sourceYears.map((y) => y.year))]
