@@ -13191,7 +13191,7 @@
     "ext_arcim_decision_source": "Hämta in från källan",
     "ext_arcim_decision_ignore": "Ignorera avvikelsen",
     "ext_arcim_decision_failed": "Beslutet kunde inte sparas. Försök igen.",
-    "ext_arcim_decision_booked": "Ändringen berör en bokförd, attesterad eller betald faktura, eller en som ingår i en betalningsfil eller periodisering. Öppna fakturan för att rätta den, eller ignorera avvikelsen och behåll Accounteds värden.",
+    "ext_arcim_decision_booked": "Ändringen berör en skickad, bokförd, attesterad eller reglerad faktura, eller en som ingår i en betalningsfil, inkasso eller periodisering. Öppna fakturan för att rätta den med en kreditfaktura, eller ignorera avvikelsen och behåll Accounteds värden.",
     "ext_arcim_decision_stale": "Posten har ändrats sedan jämförelsen visades. Uppdatera granskningen och välj igen.",
     "ext_arcim_decision_busy": "En vald post behandlas redan. Vänta tills den är klar.",
     "ext_arcim_decision_processing": "Den valda posten behandlas fortfarande. Ditt val är sparat.",

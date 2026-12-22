@@ -13191,7 +13191,7 @@
     "ext_arcim_decision_source": "Import from source",
     "ext_arcim_decision_ignore": "Ignore difference",
     "ext_arcim_decision_failed": "The decision could not be saved. Try again.",
-    "ext_arcim_decision_booked": "This change affects a posted, approved or paid invoice, or one scheduled for payment or accrual. Open the invoice to correct it, or ignore the difference and retain the values in Accounted.",
+    "ext_arcim_decision_booked": "This change affects an invoice that is sent, posted, approved or settled, or one scheduled for payment, collection or accrual. Open the invoice to correct it with a credit note, or ignore the difference and retain the values in Accounted.",
     "ext_arcim_decision_stale": "The record has changed since this comparison was shown. Refresh the review and choose again.",
     "ext_arcim_decision_busy": "A selected record is already being processed. Wait for it to finish.",
     "ext_arcim_decision_processing": "The selected record is still being processed. Your choice is saved.",

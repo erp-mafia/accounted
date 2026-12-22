@@ -21,7 +21,7 @@ function render(result: ImportResult, locale='sv') {
 }
 it('distinguishes new vouchers from unchanged source records',()=>{
   const html=render(base)
-  expect(html).toContain('0 nya verifikationer')
+  expect(html).toContain('0 nya verifikat')
   expect(html).toContain('189 oförändrade källposter')
   expect(html).toContain('Oförändrat')
   expect(html).not.toContain('Behöver granskas')
