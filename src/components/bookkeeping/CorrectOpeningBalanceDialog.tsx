@@ -238,7 +238,7 @@ export default function CorrectOpeningBalanceDialog({
       }
 
       const cascadeSummary = (result?.data?.cascade ?? null) as CascadeSummary | null
-      let description = 'Beloppen uppdaterades direkt i verifikationen. Ingen ny verifikation skapades.'
+      let description = 'Beloppen uppdaterades direkt i verifikatet. Inget nytt verifikat skapades.'
       if (cascadeSummary) {
         const done = cascadeSummary.corrected.length
         // Blocked (locked/closed/bokslut) and failed skips are different
@@ -298,16 +298,15 @@ export default function CorrectOpeningBalanceDialog({
         <DialogHeader>
           <DialogTitle>Korrigera ingående balanser</DialogTitle>
           <DialogDescription>
-            Ändra beloppen nedan och spara. Verifikationen (
-            <span data-ph-mask="">{formatVoucher(entry)}</span>) uppdateras direkt: ingen ny
-            verifikation skapas.
+            Ändra beloppen nedan och spara. Verifikatet (
+            <span data-ph-mask="">{formatVoucher(entry)}</span>) uppdateras direkt: inget nytt verifikat skapas.
           </DialogDescription>
         </DialogHeader>
 
         {/* Inline rättelse (BFL 5 kap 5 §): edited in place, original logged */}
         <div className="flex items-start gap-3 rounded-lg px-4 py-3 bg-control shadow-raised">
           <p className="text-sm text-muted-foreground">
-            Ändringen sparas som en spårbar rättelse i samma verifikation (Bokföringslagen 5 kap
+            Ändringen sparas som en spårbar rättelse i samma verifikat (Bokföringslagen 5 kap
             5 §): de ursprungliga raderna bevaras i rättelseloggen.
           </p>
         </div>

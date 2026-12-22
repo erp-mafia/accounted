@@ -1039,7 +1039,7 @@ export function ProviderStep({
       {showSieRequiredBanner && (
         <AttnLine action={{ label: 'Ladda upp SIE-fil', href: '/import?mode=sie' }}>
           Bokio och Visma hämtar endast kunder, leverantörer och fakturor via API:et: importera
-          bokföringsdatan (kontoplan, verifikationer och balanser) via SIE-fil först. Gäller inte
+          bokföringsdatan (kontoplan, verifikat och balanser) via SIE-fil först. Gäller inte
           Fortnox, Briox, Björn Lundén och WINT, där hämtas bokföringen direkt via API:et.
         </AttnLine>
       )}
@@ -1117,7 +1117,7 @@ export function ProviderStep({
                         <>
                           Senaste import {formatDateLong(lastImport.imported_at ?? lastImport.created_at, 'sv')}
                           {lastImport.transactions_count != null && (
-                            <span className="tabular-nums">, {lastImport.transactions_count} verifikationer</span>
+                            <span className="tabular-nums">, {lastImport.transactions_count} verifikat</span>
                           )}
                         </>
                       ) : (
@@ -1873,7 +1873,7 @@ export function PreviewStep({
           <div className="space-y-1">
             <p className="text-sm font-medium text-destructive">SIE-import krävs</p>
             <p className="text-sm text-muted-foreground">
-              Bokföringsdata (kontoplan, verifikationer och balanser) måste importeras via SIE-fil innan kunder, leverantörer och fakturor kan hämtas. Exportera en SIE-fil från {ARCIM_PROVIDERS.find(p => p.id === preview.consent.provider)?.name ?? 'ditt bokföringssystem'} och ladda upp den i {branding.appName.toLowerCase()}.
+              Bokföringsdata (kontoplan, verifikat och balanser) måste importeras via SIE-fil innan kunder, leverantörer och fakturor kan hämtas. Exportera en SIE-fil från {ARCIM_PROVIDERS.find(p => p.id === preview.consent.provider)?.name ?? 'ditt bokföringssystem'} och ladda upp den i {branding.appName.toLowerCase()}.
             </p>
           </div>
           <SieFallbackLine message="När filen är exporterad:" label="Gå till SIE-importen" />
@@ -2091,7 +2091,7 @@ export function OptionsStep({
               label="Bokföringsdata (SIE)"
               description={
                 fileStatuses.length === 0
-                  ? 'Kontoplan, ingående balanser och verifikationer'
+                  ? 'Kontoplan, ingående balanser och verifikat'
                   : newFileCount === 0
                     ? yearsToReplace.length > 0
                       ? t('ext_arcim_option_sie_desc_replacing', { count: yearsToReplace.length })
@@ -2143,12 +2143,12 @@ export function OptionsStep({
             {importsLedger && (
               <div className="flex items-center gap-3 border-t-hairline py-3">
                 <div className="min-w-0 flex-1">
-                  <p className="text-sm font-medium">Verifikationsserie</p>
+                  <p className="text-sm font-medium">Verifikatserie</p>
                   <p className="mt-0.5 text-xs text-muted-foreground">{t('ext_arcim_option_series_help')}</p>
                 </div>
                 <Input
                   className="w-16 text-center"
-                  aria-label="Verifikationsserie"
+                  aria-label="Verifikatserie"
                   value={options.voucherSeries}
                   onChange={(e) => onChange({ ...options, voucherSeries: e.target.value.toUpperCase() || 'B' })}
                   maxLength={2}
@@ -2406,13 +2406,13 @@ function fiscalYearInfoLines(result: ImportResult): string[] {
   }
   if (d?.openingBalanceSkipped === 'prior_activity') {
     lines.push(
-      'Ingående balanser härleddes från föregående års utgående balans, eftersom bolaget redan hade bokförda verifikationer.'
+      'Ingående balanser härleddes från föregående års utgående balans, eftersom bolaget redan hade bokförda verifikat.'
     )
   }
   if (d?.openingBalance) lines.push(openingBalanceSentence(d.openingBalance))
   if (d?.migrationAdjustment?.created) {
     lines.push(
-      `Omföringsverifikation skapad: ${d.migrationAdjustment.accountsAdjusted} konton justerade så att balansräkning och resultaträkning matchar källsystemet.`
+      `Omföringsverifikat skapat: ${d.migrationAdjustment.accountsAdjusted} konton justerade så att balansräkning och resultaträkning matchar källsystemet.`
     )
   }
   if (d && d.retriedBatches > 0 && d.failedBatches === 0) {
@@ -2483,7 +2483,7 @@ function FiscalYearLine({ result, index }: { result: ImportResult; index: number
       <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
         <span className="text-sm font-medium tabular-nums">{fyLabel}</span>
         <span className="text-sm text-muted-foreground tabular-nums">
-          {result.journalEntriesCreated.toLocaleString('sv-SE')} verifikationer
+          {result.journalEntriesCreated.toLocaleString('sv-SE')} verifikat
           {result.replacedPriorImport && result.replacedPriorImport.deletedEntries > 0 && (
             <> · ersatte {result.replacedPriorImport.deletedEntries.toLocaleString('sv-SE')} tidigare importerade</>
           )}
@@ -3200,7 +3200,7 @@ export function DocumentImportFollowUp({
 }
 
 const NEXT_STEPS: { title: string; sub: string }[] = [
-  { title: 'Granska importerade verifikationer', sub: 'Kontrollera att bokföringen ser korrekt ut i huvudboken' },
+  { title: 'Granska importerade verifikat', sub: 'Kontrollera att bokföringen ser korrekt ut i huvudboken' },
   { title: 'Stäm av balansräkningen', sub: 'Jämför ingående balanser och saldon mot ditt tidigare system' },
   { title: 'Kontrollera kunder och leverantörer', sub: 'Verifiera kontaktuppgifter, organisationsnummer och bankinfo' },
 ]
@@ -3429,8 +3429,8 @@ export function ResultStep({
       ? 'Migreringen är delvis genomförd.'
       : totalJournalEntries > 0
         ? fyCount === 1
-          ? `${totalJournalEntries.toLocaleString('sv-SE')} verifikationer är på plats.`
-          : `${totalJournalEntries.toLocaleString('sv-SE')} verifikationer över ${fyCount} räkenskapsår är på plats.`
+          ? `${totalJournalEntries.toLocaleString('sv-SE')} verifikat är på plats.`
+          : `${totalJournalEntries.toLocaleString('sv-SE')} verifikat över ${fyCount} räkenskapsår är på plats.`
         : inPlaceVerdict ?? (sieRemarks || (review?.missing ?? 0) > 0
           ? 'Migreringen är klar, med anmärkningar.'
           : 'Migreringen är klar.')
@@ -3791,7 +3791,7 @@ const STEP_ERROR_LABELS: Record<MigrationStepError['step'], string> = {
   salesInvoices: 'Kundfakturor',
   supplierInvoices: 'Leverantörsfakturor',
   assets: 'Anläggningstillgångar',
-  registrationLinks: 'Koppling till verifikationer',
+  registrationLinks: 'Koppling till verifikat',
   reconciliation: 'Avstämning av betalningar',
 }
 

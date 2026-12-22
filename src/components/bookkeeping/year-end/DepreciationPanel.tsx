@@ -241,7 +241,7 @@ export function DepreciationPanel({ periodId, onPosted, onTaxDirtyChange }: Depr
             <CardTitle className="text-base">Planenliga avskrivningar</CardTitle>
             <p className="text-sm text-muted-foreground mt-1">
               {proposal.items.length} tillgång{proposal.items.length === 1 ? '' : 'ar'}.
-              {allPosted ? ' Allt redan bokfört.' : ' Bokförs som separata verifikationer.'}
+              {allPosted ? ' Allt redan bokfört.' : ' Bokförs som separata verifikat.'}
             </p>
           </div>
           <p className="font-display text-2xl tabular-nums shrink-0">

@@ -381,11 +381,11 @@ describe('what a line says, with the real messages', () => {
 
   it('names every other operation by its type, as the review list names it', () => {
     const voucher = (status: string, overrides: Partial<AppOperation> = {}) => lineOf(operation(1, status, { operation_type: 'create_voucher', ...overrides }))
-    expect(say('sv', voucher('committed', { journal_entry_id: ENTRY }))).toBe('Bokfört: Ny verifikation')
+    expect(say('sv', voucher('committed', { journal_entry_id: ENTRY }))).toBe('Bokfört: Nytt verifikat')
     expect(say('en', voucher('committed', { journal_entry_id: ENTRY }))).toBe('Booked: New journal entry')
-    expect(say('sv', voucher('pending'))).toBe('Förberett: Ny verifikation')
+    expect(say('sv', voucher('pending'))).toBe('Förberett: Nytt verifikat')
     expect(say('en', voucher('pending'))).toBe('Prepared: New journal entry')
-    expect(say('sv', voucher('rejected'))).toBe('Avvisat: Ny verifikation')
+    expect(say('sv', voucher('rejected'))).toBe('Avvisat: Nytt verifikat')
     expect(say('en', voucher('rejected'))).toBe('Rejected: New journal entry')
   })
 

@@ -203,6 +203,6 @@ describe('the lines of the operations an answer led to, on the page', () => {
 
   it('names an operation of another kind as the review list names its type', () => {
     const html = render('sv', withOperations([operation(1, { operation_type: 'create_voucher', bank_row: null })]))
-    expect(lines(html)).toEqual([{ text: 'Bokfört: Ny verifikation', href: `/bookkeeping/${ENTRY}`, link: 'Visa verifikat' }])
+    expect(lines(html)).toEqual([{ text: 'Bokfört: Nytt verifikat', href: `/bookkeeping/${ENTRY}`, link: 'Visa verifikat' }])
   })
 })

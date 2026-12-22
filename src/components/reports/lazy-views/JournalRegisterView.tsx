@@ -98,8 +98,8 @@ export default function JournalRegisterView({ periodId }: { periodId: string }) 
   if (!totals || entries.length === 0) {
     return (
       <ReportEmptyState
-        title="Inga verifikationer i perioden"
-        description="Det finns inga bokförda verifikationer i den valda perioden."
+        title="Inga verifikat i perioden"
+        description="Det finns inga bokförda verifikat i den valda perioden."
       />
     )
   }
@@ -109,7 +109,7 @@ export default function JournalRegisterView({ periodId }: { periodId: string }) 
       <ReportExportMenu items={[{ format: 'xlsx', href: `/api/reports/journal-register/xlsx?period_id=${periodId}` }]} />
       {totals.period.start && (
         <p className="text-sm text-muted-foreground tabular-nums">
-          Period {totals.period.start} till {totals.period.end} · {totals.total_entries} verifikationer
+          Period {totals.period.start} till {totals.period.end} · {totals.total_entries} verifikat
         </p>
       )}
 

@@ -2113,7 +2113,7 @@ export default function TransactionsPage() {
         ),
       })
     } else if (journalEntryError) {
-      toast({ title: 'Delvis bokförd', description: `Verifikation kunde inte skapas: ${journalEntryError}`, variant: 'destructive' })
+      toast({ title: 'Delvis bokförd', description: `Verifikat kunde inte skapas: ${journalEntryError}`, variant: 'destructive' })
     } else {
       toast({ title: t('partially_booked_title'), description: t('partially_booked_description') })
     }
@@ -3028,7 +3028,7 @@ export default function TransactionsPage() {
       const result = await response.json()
       if (!response.ok) {
         toast({
-          title: 'Kunde inte koppla till befintlig verifikation',
+          title: 'Kunde inte koppla till befintligt verifikat',
           description: getErrorMessage(result, { context: 'transaction' }),
           variant: 'destructive',
         })
@@ -3040,7 +3040,7 @@ export default function TransactionsPage() {
       toast({
         title: 'Bankhändelsen kopplad',
         description: voucherLabel
-          ? `Kopplad till verifikation ${voucherLabel}. Ingen ny bokföring skapad.`
+          ? `Kopplad till verifikat ${voucherLabel}. Ingen ny bokföring skapad.`
           : 'Ingen ny bokföring skapad.',
       })
       setMatchDialogOpen(false)
@@ -3091,7 +3091,7 @@ export default function TransactionsPage() {
     toast({
       title: 'Bankhändelsen kopplad',
       description: voucherLabel
-        ? `Kopplad till verifikation ${voucherLabel}. Ingen ny bokföring skapad.`
+        ? `Kopplad till verifikat ${voucherLabel}. Ingen ny bokföring skapad.`
         : 'Ingen ny bokföring skapad.',
     })
     setMatchVoucherTx(null)
@@ -5716,8 +5716,7 @@ export default function TransactionsPage() {
           <div className="space-y-4">
             <p className="text-sm text-muted-foreground">
               Det finns en obetald kundfaktura med samma belopp från samma kund. Matcha mot fakturan
-              i stället för att bokföra direkt mot kundfordringskontot, annars skapas en dubblerad
-              verifikation som måste stornas (BFL 5 kap 5 §).
+              i stället för att bokföra direkt mot kundfordringskontot, annars skapas ett dubblerat verifikat som måste stornas (BFL 5 kap 5 §).
             </p>
             <div className="space-y-2 rounded-lg p-3 bg-control shadow-raised">
               {ciMatchSuggestion?.candidates.map((c) => (

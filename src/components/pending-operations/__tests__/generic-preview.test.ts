@@ -283,14 +283,14 @@ describe('the approval card of an inline rättelse of text or date', () => {
     expect(html).toContain('A1')
     expect(html).toContain('Verifikatdatum')
     expect(html).toContain(struck('2026-02-06', '2026-02-09'))
-    expect(html).toContain('Verifikationstext')
+    expect(html).toContain('Verifikattext')
     expect(html).toContain(struck('Hyra februari', 'Lokalhyra februari'))
   })
 
   it('lists only what changes', () => {
     const html = review(staged({ entry_date: '2026-02-09' }))
     expect(html).toContain(struck('2026-02-06', '2026-02-09'))
-    expect(html).not.toContain('Verifikationstext')
+    expect(html).not.toContain('Verifikattext')
   })
 
   it('shows the change on the compact card too, never a staging field name', () => {
@@ -302,7 +302,7 @@ describe('the approval card of an inline rättelse of text or date', () => {
   it('shows a new text shaped like a uuid: it is the text, not a handle', () => {
     const text = '77777777-7777-4777-8777-777777777777'
     const html = review(staged({ description: text }))
-    expect(html).toContain('Verifikationstext')
+    expect(html).toContain('Verifikattext')
     expect(html).toContain(struck('Hyra februari', text))
   })
 })

@@ -1235,9 +1235,9 @@ describe('gnubok_bulk_book_transactions: approval-queue title', () => {
     const staged = inserts.find((i) => i.table === 'pending_operations')
     expect(staged).toBeDefined()
     const title = staged!.payload.title as string
-    expect(title).toContain('Samlingsverifikation')
+    expect(title).toContain('Samlingsverifikat')
     expect(title).toMatch(/1\s000,00 SEK/)
-    expect(title).toMatch(/^Samlingsverifikation -/)
+    expect(title).toMatch(/^Samlingsverifikat -/)
     expect(title).toContain('2026-05-12')
     expect(title).toContain('NORDNET UTTAG')
     expect(title).toContain('(+1 till)')

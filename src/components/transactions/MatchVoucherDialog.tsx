@@ -280,22 +280,22 @@ export function MatchVoucherDialog({
           {/* Convention 7: the how-it-works copy lives behind the "?", not in
               the dialog flow. */}
           <div className="flex items-center gap-2">
-            <DialogTitle>Matcha mot befintlig verifikation</DialogTitle>
+            <DialogTitle>Matcha mot befintligt verifikat</DialogTitle>
             <HelpPopover>
               <p>
-                Kopplar bankhändelsen till en verifikation som redan är bokförd,
+                Kopplar bankhändelsen till ett verifikat som redan är bokfört,
                 t.ex. en lön eller en post importerad från Fortnox. Ingen ny
                 bokföring skapas.
               </p>
               <p className="mt-2">
-                Täcker bankhändelsen flera verifikationer, t.ex. en bankgirorad
+                Täcker bankhändelsen flera verifikat, t.ex. en bankgirorad
                 som klumpar ihop dagens inbetalningar? Välj alla som ingår.
                 Beloppen måste tillsammans bli bankhändelsens belopp; raden
                 delas inte, den kopplas till flera.
               </p>
               <p className="mt-2">
                 Med &quot;Visa även matchade&quot; kan flera bankhändelser kopplas
-                till samma verifikation, t.ex. en lön utbetald i flera
+                till samma verifikat, t.ex. en lön utbetald i flera
                 överföringar.
               </p>
             </HelpPopover>
@@ -340,12 +340,12 @@ export function MatchVoucherDialog({
               ))}
             </LateReveal>
           ) : loadFailed ? (
-            <LoadError title="Kunde inte hämta verifikationerna" onRetry={() => setAttempt((n) => n + 1)} />
+            <LoadError title="Kunde inte hämta verifikaten" onRetry={() => setAttempt((n) => n + 1)} />
           ) : glLines.length === 0 ? (
             <p className="py-3 text-[13px] text-muted-foreground">
               {includeMatched
-                ? `Inga verifikationer på ${accountNumber} i perioden.`
-                : `Inga omatchade verifikationer på ${accountNumber} i perioden.`}
+                ? `Inga verifikat på ${accountNumber} i perioden.`
+                : `Inga omatchade verifikat på ${accountNumber} i perioden.`}
             </p>
           ) : (
             <>
@@ -368,7 +368,7 @@ export function MatchVoucherDialog({
                 <p className="text-xs text-muted-foreground">
                   Verifikatet skiljer sig{' '}
                   {formatCurrency(Math.abs(split.difference), transaction.currency)} från
-                  bankhändelsen. Täcker raden flera verifikationer, t.ex. dagens
+                  bankhändelsen. Täcker raden flera verifikat, t.ex. dagens
                   bankgiroinbetalningar? Välj dem också i listan.
                 </p>
               )}
@@ -376,7 +376,7 @@ export function MatchVoucherDialog({
                   shows: what the picks sum to and what is left unexplained. */}
               {showingProposal && (
                 <p className="text-xs text-muted-foreground">
-                  Förslag: de här {selected.length} verifikationerna summerar exakt till
+                  Förslag: de här {selected.length} verifikaten summerar exakt till
                   bankhändelsen. Kontrollera och klicka Matcha.
                 </p>
               )}
@@ -386,7 +386,7 @@ export function MatchVoucherDialog({
                   data-ph-mask
                 >
                   <span>
-                    {selected.length} verifikationer valda:{' '}
+                    {selected.length} verifikat valda:{' '}
                     {formatCurrency(split.sum, transaction.currency)}
                   </span>
                   <span className={cn(split.balanced ? 'text-muted-foreground' : 'text-warning')}>
@@ -396,7 +396,7 @@ export function MatchVoucherDialog({
               )}
               {isSplit && !split.balanced && (
                 <p className="text-xs text-muted-foreground">
-                  Verifikationerna måste tillsammans motsvara bankhändelsens belopp.
+                  Verifikaten måste tillsammans motsvara bankhändelsens belopp.
                   Lägg till eller ta bort tills differensen är 0.
                 </p>
               )}
@@ -435,7 +435,7 @@ export function MatchVoucherDialog({
             {submitting ? (
               'Matchar…'
             ) : isSplit ? (
-              `Matcha ${selected.length} verifikationer`
+              `Matcha ${selected.length} verifikat`
             ) : (
               'Matcha'
             )}

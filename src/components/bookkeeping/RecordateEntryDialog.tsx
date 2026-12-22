@@ -166,7 +166,7 @@ export default function RecordateEntryDialog({ entry, open, onOpenChange, onMove
       setDeepChainDepth(null)
       const correctedId = result.data?.corrected?.id
       toast({
-        title: 'Verifikationen flyttad',
+        title: 'Verifikatet flyttat',
         description: 'En storno och en rättelse med rätt datum har bokförts.',
         action: correctedId ? (
           <Button variant="outline" asChild>
@@ -179,7 +179,7 @@ export default function RecordateEntryDialog({ entry, open, onOpenChange, onMove
     } catch (err) {
       const anyErr = err as { body?: unknown; status?: number }
       toast({
-        title: 'Kunde inte flytta verifikationen',
+        title: 'Kunde inte flytta verifikatet',
         description: getErrorMessage(anyErr.body ?? err, { context: 'journal_entry', statusCode: anyErr.status }),
         variant: 'destructive',
       })
@@ -204,13 +204,13 @@ export default function RecordateEntryDialog({ entry, open, onOpenChange, onMove
             <DialogTitle>Rätta datum</DialogTitle>
             <RattelseExplainer>
               <p>
-                Raderna behålls oförändrade: en stornoverifikation nollställer
-                originalet i sin period, och en ny verifikation bokförs med
+                Raderna behålls oförändrade: ett stornoverifikat nollställer
+                originalet i sin period, och ett nytt verifikat bokförs med
                 samma rader på det nya datumet.
               </p>
               <p>
                 Spårbarheten ligger i stornokedjan: originalet,
-                stornoverifikationen och den nya verifikationen förblir synliga
+                stornoverifikatet och det nya verifikatet förblir synliga
                 i bokföringen och länkade till varandra.
               </p>
             </RattelseExplainer>
@@ -277,7 +277,7 @@ export default function RecordateEntryDialog({ entry, open, onOpenChange, onMove
               {!previewLoading && preview?.status === 'locked' && (
                 <span className="inline-flex items-center gap-1.5 text-destructive">
                   <LockClosedIcon className="h-4 w-4" />
-                  Perioden är låst{preview?.lock_date ? ` t.o.m. ${formatDate(preview.lock_date)}` : ''}. Lås upp perioden för att flytta verifikationen dit.
+                  Perioden är låst{preview?.lock_date ? ` t.o.m. ${formatDate(preview.lock_date)}` : ''}. Lås upp perioden för att flytta verifikatet dit.
                 </span>
               )}
             </div>
@@ -311,7 +311,7 @@ export default function RecordateEntryDialog({ entry, open, onOpenChange, onMove
             Avbryt
           </Button>
           <Button onClick={() => handleSubmit()} disabled={!canSubmit}>
-            {isSubmitting ? 'Flyttar…' : 'Flytta verifikationen'}
+            {isSubmitting ? 'Flyttar…' : 'Flytta verifikatet'}
           </Button>
         </DialogFooter>
 

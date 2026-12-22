@@ -99,7 +99,7 @@ Samtliga affärshändelser registreras kronologiskt i journalen. Varje post inne
 - Beskrivning
 - Konteringsrader med konto, debet, kredit
 
-Grundbokföringen visas under **Bokföring > Verifikationer** och tas ut under **Rapporter > Huvudböcker > Grundbok** (skärm och Excel).
+Grundbokföringen visas under **Bokföring > Verifikat** och tas ut under **Rapporter > Huvudböcker > Grundbok** (skärm och Excel).
 
 ### 4.3 Huvudbokföring (systematisk ordning)
 

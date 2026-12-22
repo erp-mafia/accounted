@@ -235,7 +235,7 @@ describe('the confirm dialog sentences', () => {
     const one = tSv('ext_arcim_confirm_sie_replace', { count: 1, years: '2026', appName: 'accounted' })
     expect(one).toContain('Räkenskapsår 2026 importeras om')
     expect(one).toContain('makuleras')
-    expect(one).toContain('nya verifikationsnummer')
+    expect(one).toContain('nya verifikatnummer')
     const many = tEn('ext_arcim_confirm_sie_replace', { count: 2, years: '2024, 2026', appName: 'accounted' })
     expect(many).toContain('Fiscal years 2024, 2026 are imported again')
   })

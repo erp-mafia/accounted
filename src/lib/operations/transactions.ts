@@ -894,7 +894,7 @@ export const transactionsBulkBook = defineOperation({
           : String(p?.tx_date ?? '')
         return input.existing_journal_entry_id
           ? stagedTitle('bulk_link_transactions')`Länka ${count} transaktioner ${amount} ${dates} till verifikat: ${lead}${rest}`
-          : stagedTitle('bulk_book_transactions')`Samlingsverifikation ${amount} ${String(p?.tx_date ?? '')}: ${lead}${rest}`
+          : stagedTitle('bulk_book_transactions')`Samlingsverifikat ${amount} ${String(p?.tx_date ?? '')}: ${lead}${rest}`
       },
       // Staged before the operation existed: new_entry {description, lines}
       // for a new verifikat and allow_duplicate for the reviewed override.

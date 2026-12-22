@@ -1338,7 +1338,7 @@ const TOOL_BADGE_LABELS: Record<string, string> = {
   gnubok_match_transaction_to_invoice: 'Matchar mot faktura…',
   gnubok_create_customer: 'Skapar kund…',
   gnubok_create_invoice: 'Förbereder faktura…',
-  gnubok_create_voucher: 'Förbereder verifikation…',
+  gnubok_create_voucher: 'Förbereder verifikat…',
   gnubok_create_transactions: 'Förbereder transaktioner…',
   gnubok_approve_supplier_invoice: 'Stagear attestering…',
   gnubok_credit_supplier_invoice: 'Förbereder kreditfaktura…',

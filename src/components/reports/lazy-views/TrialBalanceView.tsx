@@ -66,7 +66,7 @@ export default function TrialBalanceView({
   if (!data || data.rows.length === 0) {
     return (
       <ReportEmptyState
-        title="Inga verifikationer i perioden"
+        title="Inga verifikat i perioden"
         description="Välj ett annat räkenskapsår eller datumintervall."
       />
     )

@@ -30,7 +30,7 @@ export default function RattelseExplainer({ children, className }: RattelseExpla
   return (
     <HelpPopover className={className}>
       <p>
-        En bokförd verifikation kan inte ändras direkt: enligt bokföringslagen
+        Ett bokfört verifikat kan inte ändras direkt: enligt bokföringslagen
         måste varje rättelse vara spårbar i efterhand.
       </p>
       <div className="mt-2 space-y-2">{children}</div>
