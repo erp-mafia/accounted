@@ -32,6 +32,10 @@ interface ErrorEnvelope {
   error?: { message?: string } | string
 }
 
+/** RowFailure keys for the two rows with an action of their own. */
+const IN_BOOKS_ROW = 'in-books'
+const DRAFT_ROW = 'transfer-draft'
+
 /**
  * Kopplingar → Skatteverket: which account the skattekonto runs on in the
  * books (PH 175). Shown only for a form with a choice (an enskild firma:
@@ -43,10 +47,6 @@ interface ErrorEnvelope {
  * the owner's own): then no row on it is work to book, and the account row
  * is hidden. Switching moves nothing either.
  */
-/** RowFailure keys for the two rows with an action of their own. */
-const IN_BOOKS_ROW = 'in-books'
-const DRAFT_ROW = 'transfer-draft'
-
 export function SkattekontoAccountSetting() {
   const t = useTranslations('settings_skattekonto_account')
   const errorLocale = useLocale() as ErrorLocale

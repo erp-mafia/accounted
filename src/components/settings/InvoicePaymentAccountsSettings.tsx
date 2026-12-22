@@ -141,6 +141,11 @@ function payeeBody(form: PayeeForm): Record<string, string | null> {
   return body
 }
 
+/** RowFailure keys for the places that are not an account's own form. */
+const NEW_FORM = 'new-account'
+const PRINTED_FIX = 'printed-fix'
+const defaultKey = (currency: string) => `default:${currency}`
+
 /**
  * Bank accounts customers pay to. Each of the company's bank accounts can
  * carry its own bankgiro, plusgiro, clearing + account number, IBAN and
@@ -154,11 +159,6 @@ function payeeBody(form: PayeeForm): Record<string, string | null> {
  * and the default per currency, and keeps adding an account for invoices
  * with what it prints.
  */
-/** RowFailure keys for the places that are not an account's own form. */
-const NEW_FORM = 'new-account'
-const PRINTED_FIX = 'printed-fix'
-const defaultKey = (currency: string) => `default:${currency}`
-
 export function InvoicePaymentAccountsSettings({
   settings,
   onUpdate,
