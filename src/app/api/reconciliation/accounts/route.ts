@@ -2,8 +2,15 @@ import { NextResponse } from 'next/server'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { listReconciliationAccounts } from '@/lib/reconciliation/service'
 import { ISO_DATE_RE } from '@/lib/invariants'
+import { checkRateLimit } from '@/lib/auth/rate-limit-http'
 
 const DATE = ISO_DATE_RE
+
+/**
+ * Each listing reads every account's status, statement saldo and booked balance: per
+ * signed-in user and company, ample for the pages' own refreshes, not for a loop.
+ */
+const RATE_LIMIT = { maxRequests: 60, windowMs: 60_000 }
 
 /**
  * GET /api/reconciliation/accounts
@@ -15,7 +22,9 @@ const DATE = ISO_DATE_RE
  */
 export const GET = withRouteContext(
   'reconciliation.accounts.list',
-  async (request, { supabase, companyId }) => {
+  async (request, { supabase, companyId, user }) => {
+    const rl = await checkRateLimit({ prefix: 'reconciliation:accounts', identifier: `${companyId}:${user.id}`, ...RATE_LIMIT })
+    if (!rl.ok) return rl.response!
     const { searchParams } = new URL(request.url)
     const dateFrom = searchParams.get('date_from') || undefined
     const dateTo = searchParams.get('date_to') || undefined
@@ -26,6 +35,7 @@ export const GET = withRouteContext(
       windowFrom: dateFrom,
       windowTo: dateTo,
       withStatus: searchParams.get('with_status') !== 'false',
+      includeManual: searchParams.get('include_manual') !== 'false',
     })
     return NextResponse.json({ data: { accounts } })
   },

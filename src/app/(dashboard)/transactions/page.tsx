@@ -1,5 +1,8 @@
 'use client'
 
+import { cashAccountsForPicker } from '@/lib/cash-accounts/picker-accounts'
+import { fetchListedBalances } from '@/lib/cash-accounts/fetch-listed-balances'
+
 import { UUID_RE } from '@/lib/invariants/uuid'
 import { useState, useEffect, useMemo, useRef, useCallback, useSyncExternalStore, type ComponentProps } from 'react'
 import dynamic from 'next/dynamic'
@@ -45,6 +48,9 @@ import {
 import { isOpenSkattekontoRow, skattekontoRowsInBooks } from '@/lib/skatteverket/skattekonto-open-rows'
 import { bookSkattekontoRows, splitSkattekontoBulk } from '@/lib/skatteverket/skattekonto-bulk-book'
 import { CategoryPopover } from '@/components/transactions/CategoryPopover'
+import { compareBooked } from '@/components/common/BookedBalanceMark'
+import { listedOrCachedSnapshot } from '@/lib/cash-accounts/listed-balance'
+import { onBankSyncUpdated } from '@/lib/transactions/bank-sync-signal'
 import { cashAccountKontoLabel, cashAccountLogoUrl } from '@/lib/cash-accounts/labels'
 import { oldestBalanceRead } from '@/lib/cash-accounts/balance-read-at'
 import { shortDateTime } from '@/lib/inkorg/dates'
@@ -144,7 +150,7 @@ import { cn, formatCurrency, formatDate } from '@/lib/utils'
 import { roundOre } from '@/lib/money'
 import type { TransactionCategory, CreateTransactionInput, Invoice, Customer, SupplierInvoice, Supplier, VatTreatment, EntityType, BookingTemplateLibrary } from '@/types'
 import type { ReverseChargeKind } from '@/lib/bookkeeping/vat-entries'
-import { mutate as globalMutate } from 'swr'
+import useSWR, { mutate as globalMutate } from 'swr'
 import { rowProposal, type SuggestedTemplate } from '@/lib/transactions/category-suggestions'
 import { readIsFresh, type AssistantRead } from '@/lib/agent/categorize/read-shape'
 import { reviewRequired, type DirectBookingSettings } from '@/lib/transactions/direct-booking'
@@ -304,6 +310,12 @@ const TemplatePicker = dynamic(
 function isSkvSelectable(row: SkattekontoTransactionWithSuggestion): boolean {
   return !row.journal_entry_id && !row.is_ignored
 }
+
+/** account_key → its balance and booked balance from the Konton list (no status, no manual accounts). */
+/** The balances Konton lists, and the books beside them: revalidated after any ledger change here. */
+const LISTED_BALANCES_KEY = '/api/reconciliation/accounts?with_status=false&include_manual=false'
+const refreshListedBalances = () => void globalMutate(key => Array.isArray(key) && key[0] === LISTED_BALANCES_KEY)
+
 
 interface QuickReviewState {
   transaction: TransactionWithInvoice
@@ -726,7 +738,13 @@ export default function TransactionsPage() {
   // Registered, enabled cash accounts for the account chooser: session-cached
   // and seeded by the dashboard layout (lib/reference-data), so the chooser
   // renders populated on the first paint. Bank sync invalidates the entry.
-  const { cashAccounts } = useCashAccounts({ enabledOnly: true })
+  const { cashAccounts: everyCashAccount } = useCashAccounts()
+  // Enabled accounts, plus an archived one while it is the chosen source: Konton links an
+  // archived account's rows here (they are never removed).
+  const cashAccounts = useMemo(
+    () => cashAccountsForPicker(everyCashAccount, companyId, sourceFilter),
+    [everyCashAccount, companyId, sourceFilter],
+  )
   // v2 column texts. Konto = the account's bank plus its last digits (or its
   // ledger account), from lib/cash-accounts/labels.ts: the connection's bank,
   // never the payee columns an invoice prints. Kategori = the match hint the
@@ -974,16 +992,31 @@ export default function TransactionsPage() {
   // one figure would be a lie); null hides the annotation entirely. A company
   // card's balance is a debt, not cash: "Alla konton" never nets it against
   // the bank (the card keeps its own figure in the picker).
+  // The balances Konton shows: the bank's own figure, or for an account without a bank connection
+  // the saldo of its newest imported row, and the skattekonto's from Skatteverket.
+  const { data: listedBalances } = useSWR(companyId ? [LISTED_BALANCES_KEY, companyId] as const : null, fetchListedBalances)
+  // A sync can change only the bank's balance, without new rows for realtime to see.
+  useEffect(() => onBankSyncUpdated(refreshListedBalances), [])
+  // Once an account's entry is here its balance is the one shown and compared with its booked
+  // balance: both come from one read, while the cash-account cache can lag behind.
+  const balanceSnapshotOf = useCallback(
+    (account: { id: string; balance?: number | null; balance_updated_at?: string | null }) => listedOrCachedSnapshot(listedBalances?.get(`bank:${account.id}`), account),
+    [listedBalances],
+  )
+  const balanceOf = useCallback((account: { id: string; balance?: number | null }) => balanceSnapshotOf(account).balance, [balanceSnapshotOf])
+  const sekBalances = useMemo(() => cashAccounts.filter(
+    (a) => a.enabled && a.currency === 'SEK' && balanceOf(a) != null && (a.kind ?? 'bank') === 'bank',
+  ), [cashAccounts, balanceOf])
   const totalSourceBalance = useMemo(() => {
-    const sekBalances = cashAccounts.filter(
-      (a) => a.currency === 'SEK' && a.balance != null && (a.kind ?? 'bank') === 'bank',
-    )
     if (sekBalances.length === 0) return null
-    return {
-      amount: sekBalances.reduce((sum, a) => sum + (a.balance ?? 0), 0),
-      readAt: oldestBalanceRead(sekBalances),
-    }
-  }, [cashAccounts])
+    return sekBalances.reduce((sum, a) => sum + (balanceOf(a) ?? 0), 0)
+  }, [sekBalances, balanceOf])
+  // The same accounts in the books: compared only when every one of them has its booked balance.
+  const totalBookedBalance = useMemo(() => {
+    const booked = sekBalances.map((a) => listedBalances?.get(`bank:${a.id}`)?.booked ?? null)
+    if (sekBalances.length === 0 || booked.some((b) => b == null)) return null
+    return booked.reduce<number>((sum, b) => sum + (b ?? 0), 0)
+  }, [sekBalances, listedBalances])
 
   // The picker is shared by both view modes (convention 8), so 'bank:other'
   // must surface when EITHER dataset holds unassigned rows: history can hold
@@ -1009,17 +1042,19 @@ export default function TransactionsPage() {
       {
         id: 'all',
         label: t('source_all_label'),
-        annotation: totalSourceBalance ? formatCurrency(totalSourceBalance.amount) : undefined,
-        annotationDetail: totalSourceBalance ? readAtLine(totalSourceBalance.readAt) : undefined,
+        annotation: totalSourceBalance != null ? formatCurrency(totalSourceBalance) : undefined,
+        booked: compareBooked(totalSourceBalance, totalBookedBalance, (n) => formatCurrency(n)),
+        annotationDetail: totalSourceBalance != null ? readAtLine(oldestBalanceRead(sekBalances.map(account => ({ balance_updated_at: balanceSnapshotOf(account).balanceAt })))) : undefined,
       },
     ]
     for (const account of cashAccounts) {
       items.push({
         id: `acct:${account.id}`,
-        label: `${account.name || t('source_account_fallback')} ${account.ledger_account}`,
-        annotation:
-          account.balance != null ? formatCurrency(account.balance, account.currency) : undefined,
-        annotationDetail: readAtLine(account.balance_updated_at),
+        label: `${account.name || t('source_account_fallback')} ${account.ledger_account}${account.enabled ? '' : ` · ${t('source_archived')}`}`,
+        // An archived account's last bank balance is history, not a balance: none shown.
+        annotation: account.enabled && balanceOf(account) != null ? formatCurrency(balanceOf(account) ?? 0, account.currency) : undefined,
+        booked: account.enabled ? compareBooked(balanceOf(account), listedBalances?.get(`bank:${account.id}`)?.booked, (n) => formatCurrency(n, account.currency)) : undefined,
+        annotationDetail: account.enabled ? readAtLine(balanceSnapshotOf(account).balanceAt) : undefined,
       })
     }
     if (cashAccounts.length === 0 && showSkvSource) {
@@ -1029,10 +1064,16 @@ export default function TransactionsPage() {
       items.push({ id: 'bank:other', label: t('source_bank_other') })
     }
     if (showSkvSource) {
-      items.push({ id: 'skatteverket', label: t('source_skatteverket_label') })
+      const skv = listedBalances?.get('skattekonto')
+      items.push({
+        id: 'skatteverket',
+        label: t('source_skatteverket_label'),
+        annotation: skv?.balance != null ? formatCurrency(skv.balance) : undefined,
+        booked: compareBooked(skv?.balance, skv?.booked, (n) => formatCurrency(n)),
+      })
     }
     return items
-  }, [cashAccounts, errorLocale, hasUnassignedBankRows, skvNeedsReconnect, skvRows.length, t, totalSourceBalance])
+  }, [cashAccounts, errorLocale, sekBalances, hasUnassignedBankRows, skvNeedsReconnect, skvRows.length, t, totalSourceBalance, totalBookedBalance, balanceOf, balanceSnapshotOf, listedBalances])
 
   // What the page actually filters by. A narrowed filter whose source is not
   // (yet) among the items, because cash accounts / skv rows / transactions
@@ -1796,6 +1837,8 @@ export default function TransactionsPage() {
       // The nav badge has no channel of its own any more: this one, live
       // while the user looks at the inbox, moves it.
       refreshWorklistBadges()
+      // A booking or an undo, here or elsewhere, moves the booked balance beside each account.
+      refreshListedBalances()
       await refreshTransactions()
     }
 
@@ -2074,6 +2117,8 @@ export default function TransactionsPage() {
     setExitingIds((prev) => new Set(prev).add(id))
     // A batch row leaves this to the batch, which asks once for all of them.
     if (journalEntryCreated && !silent) askNearSuggestionsAgain()
+    // Only a booking that reached the ledger moves the booked balance.
+    if (journalEntryCreated) refreshListedBalances()
 
     if (silent) {
       // No per-row toast: fall through to the delayed state patch below.
@@ -2088,6 +2133,7 @@ export default function TransactionsPage() {
               if (undoRes.ok) {
                 undone = true
                 undoneIdsRef.current.add(id)
+                refreshListedBalances()
                 setTransactions((prev) =>
                   prev.map((t) =>
                     t.id === id
@@ -3720,6 +3766,9 @@ export default function TransactionsPage() {
    */
   function handleSkvBooked(rowId: string, result: SkattekontoBatchRowResult) {
     setSkvBookTarget(null)
+    // A skattekonto booking moves no public.transactions row: the listed booked balances
+    // would keep the amount from before it.
+    refreshListedBalances()
     skvSelection.deselect([rowId])
     setExitingIds((prev) => new Set(prev).add(rowId))
     setTimeout(() => {
@@ -3884,6 +3933,8 @@ export default function TransactionsPage() {
       if (r.journal_entry_id) patched.set(r.id, r.journal_entry_id)
     }
     if (patched.size > 0) {
+      // Booked on the skattekonto: no public.transactions event refreshes the booked balances.
+      refreshListedBalances()
       setExitingIds((prev) => {
         const next = new Set(prev)
         for (const id of patched.keys()) next.add(id)
@@ -4478,6 +4529,7 @@ export default function TransactionsPage() {
     // the booked shape over the restore below.
     for (const undoneId of undoneIds) undoneIdsRef.current.add(undoneId)
     if (undoneIds.size > 0) {
+      refreshListedBalances()
       setTransactions((prev) =>
         prev.map((tx) =>
           undoneIds.has(tx.id)
