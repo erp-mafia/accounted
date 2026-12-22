@@ -29,7 +29,7 @@ export const salaryCycleGet = defineOperation({
   docs: {
     summary: "The month's payroll as a checklist: what is done, what is next, who acts and by when.",
     description:
-      "Returns the payroll month in progress: the oldest salary run of the last months whose payroll is not finished (booked with its AGI filed), else the next month with no run yet. Seven steps in order: inputs (absence, vacation and hours employees reported through their own login wait for a decision), calculate, approve (by the banking day before payday, so the pay reaches the employees on the day), payslips (sent before the pay, so an employee can point out a missed day while the run can still be unapproved), pay, agi (the arbetsgivardeklaration of the payout month, with the day its tax and avgifter are due; done with Skatteverket's kvittens, or when the month was marked as filed outside Accounted after the pay went out) and book. next_step is the first step not done. waiting counts what waits on the employer from the employees, and how many employees report through a login of their own.",
+      "Returns the payroll month in progress: the oldest salary run of the last months whose payroll is not finished (booked with its AGI filed), else the next month with no run yet. Seven steps in order (eight with Ägarskuld turned on): inputs (absence, vacation and hours employees reported through their own login wait for a decision), calculate, approve (by the banking day before payday, so the pay reaches the employees on the day), payslips (sent before the pay, so an employee can point out a missed day while the run can still be unapproved), pay, owner_interest (only with Ägarskuld on: the month's kontoförd ränta on the owner's loan, credited on the run's payment date and booked from the run page before the AGI so its skatteavdrag is declared; the AGI is refused before), agi (the arbetsgivardeklaration of the payout month, with the day its tax and avgifter are due; done with Skatteverket's kvittens, or when the month was marked as filed outside Accounted after the pay went out) and book. next_step is the first step not done. waiting counts what waits on the employer from the employees, and how many employees report through a login of their own.",
     useWhen: 'Running the month: start here to know what to do next, and come back after each step.',
     doNotUseFor: "A run's figures: gnubok_get_salary_run. The list of runs: gnubok_list_salary_runs.",
     pitfalls: [
@@ -86,6 +86,15 @@ export const salaryCycleGet = defineOperation({
       .string()
       .nullable()
       .describe('The day the month\'s run is created by itself (the company setting salary_auto_run_days_before), while it has none; else null.'),
+    owner_interest: z
+      .object({
+        pending: z
+          .object({ from: z.string(), through: z.string(), gross: z.number(), tax: z.number(), net: z.number() })
+          .nullable()
+          .describe('The kontoförd ränta to book (POST /api/owner-debt/vouchers, kind credit, date through) before the AGI; null when booked.'),
+      })
+      .optional()
+      .describe('Present only with Ägarskuld turned on.'),
   }),
   errorCodes: ['VALIDATION_ERROR'],
   http: { method: 'GET', path: '/api/v1/companies/:companyId/salary/cycle' },

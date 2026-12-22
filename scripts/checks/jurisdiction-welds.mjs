@@ -79,6 +79,9 @@ export const SE_PACK_TERRITORY = [
   // Owner tax: K10 under IL 57 kap., owner loans on the BAS accounts for
   // loans with delägare and närstående (1360, 1685, 2393, 2893), and KU20.
   'lib/bolaget/owner-tax/',
+  // Kontoförd ränta on the owner's debt: BAS 84xx/2710/2893, 30 % skatteavdrag
+  // (SFF 10 kap.) and AGI fields 492/496.
+  'lib/owner-debt/',
   // Income tax returns and their SRU files.
   'lib/reports/ink2/',
   'lib/reports/ink3/',

@@ -721,6 +721,10 @@ export const SESSION_DOOR_RULES: Readonly<Record<string, DoorSpec | StagingSpec 
     // ── Bookkeeping ────────────────────────────────────────────────────
     '/api/bookkeeping': BOOK,
     '/api/bookkeeping/accounts': BOOK_RECORD,
+    // Ägarskuld: its rate and accounts (a bookkeeping setting) and the kontoförd
+    // ränta vouchers it books (lib/owner-debt).
+    'PUT /api/owner-debt/settings': BOOK_RECORD,
+    'POST /api/owner-debt/vouchers': BOOK,
     'POST /api/bookkeeping/proposal-preview': READ,
     // Computes the transition vouchers and writes nothing; commit is BOOK.
     'POST /api/bookkeeping/k3-transition/preview': READ,

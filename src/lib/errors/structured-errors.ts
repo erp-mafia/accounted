@@ -10911,6 +10911,16 @@ const SALARY: Record<string, StructuredErrorEntry> = {
       'The Fora file cannot be created yet. Fix what details.issues lists (organisation number, an address for a samordningsnummer, or a Fora code on the employees) and try again.',
     retryable: false,
   },
+  // lib/owner-debt/agi-step.ts: Ägarskuld is on and the month's kontoförd
+  // ränta is not booked, so its skatteavdrag would be missing from the AGI.
+  OWNER_INTEREST_NOT_BOOKED: {
+    httpStatus: 409,
+    message_sv:
+      'Bokför kontoförd ränta på ägarskulden för månaden innan arbetsgivardeklarationen skapas, så att skatten på räntan kommer med (ruta 492 och 496). Gör det i lönekörningens steg Ränta på ägarskuld.',
+    message_en:
+      "Book the month's credited interest on the owner's loan (Ägarskuld) before the employer declaration is made, so its tax withheld is included (boxes 492 and 496). details.through and details.gross name the credit; POST /api/owner-debt/vouchers with the run's payment date books it.",
+    retryable: false,
+  },
   AGI_INCOMPLETE_DATA: {
     httpStatus: 400,
     message_sv: 'AGI-data ofullständig: kontrollera att företaget har organisationsnummer, kontaktnamn, telefon och e-post.',

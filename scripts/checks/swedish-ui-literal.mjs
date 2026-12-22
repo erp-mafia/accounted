@@ -41,6 +41,8 @@ const ts = require('typescript')
 
 /** Files that stay Swedish in both locales, with the reason. */
 export const SWEDISH_BY_DESIGN = new Map([
+  // Kontoförd ränta, skatteavdrag and the AGI boxes are Swedish tax terms.
+  ['components/owner-debt/OwnerDebt.tsx', 'Ägarskuld: kontoförd ränta and AGI fields 492/496 (Swedish tax terms)'],
   // Statutory bokslut terminology, English would mislead.
   ['app/(dashboard)/bookkeeping/year-end/page.tsx', 'year-end wizard (statutory terms)'],
   // Its preview step: the revaluation table and the bokslutsverifikation (says so in the file).
