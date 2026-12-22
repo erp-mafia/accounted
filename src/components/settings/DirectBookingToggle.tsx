@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { Switch } from '@/components/ui/switch'
+import { RowFailure } from '@/components/ui/row-failure'
 import { SettingsRow } from '@/components/settings/SettingsRows'
 import { useSettings } from '@/components/settings/useSettings'
 import { useSaveSettings } from '@/components/settings/use-save-settings'
@@ -22,13 +23,16 @@ export function DirectBookingToggle() {
   const { canWrite } = useCanWrite()
   const saveSettings = useSaveSettings()
   const [isSaving, setIsSaving] = useState(false)
+  // A failed save says so under the switch's row (RowFailure), never in a toast.
+  const [failure, setFailure] = useState<string | null>(null)
 
   // The column defaults to on; a row read before the migration has no key.
   const enabled = settings?.direct_booking_enabled !== false
 
   async function handleChange(next: boolean) {
+    setFailure(null)
     setIsSaving(true)
-    const saved = await saveSettings({ direct_booking_enabled: next }, { failedTitle: t('direct_booking_save_failed') })
+    const saved = await saveSettings({ direct_booking_enabled: next }, { failedTitle: t('direct_booking_save_failed'), onFailure: setFailure })
     if (saved) updateSettings({ direct_booking_enabled: next })
     setIsSaving(false)
   }
@@ -41,6 +45,7 @@ export function DirectBookingToggle() {
       <label htmlFor="direct-booking-enabled" className={cn('text-sm', locked ? 'text-muted-foreground' : 'cursor-pointer')}>
         {enabled ? t('direct_booking_on') : t('direct_booking_off')}
       </label>
+      <RowFailure className="basis-full">{failure}</RowFailure>
     </SettingsRow>
   )
 }

@@ -5,6 +5,7 @@ import Link from 'next/link'
 import { useLocale, useTranslations } from 'next-intl'
 import { ArrowTopRightOnSquareIcon } from '@/components/icons'
 import { Switch } from '@/components/ui/switch'
+import { RowFailure } from '@/components/ui/row-failure'
 import { useToast } from '@/components/ui/use-toast'
 import {
   SettingsRow,
@@ -38,15 +39,18 @@ export function DimensionsToggle() {
   const { toast } = useToast()
   const saveSettings = useSaveSettings()
   const [isSaving, setIsSaving] = useState(false)
+  // A failed save says so under the switch's row (RowFailure), never in a toast.
+  const [failure, setFailure] = useState<string | null>(null)
 
   const enabled = settings?.dimensions_enabled ?? false
 
   async function handleChange(next: boolean) {
+    setFailure(null)
     setIsSaving(true)
     try {
       const json = await saveSettings(
         { dimensions_enabled: next },
-        { failedTitle: t('settings_save_failed_title'), refreshNav: true },
+        { failedTitle: t('settings_save_failed_title'), onFailure: setFailure, refreshNav: true },
       )
       if (!json) return
       updateSettings({ dimensions_enabled: next })
@@ -136,6 +140,7 @@ export function DimensionsToggle() {
           </Link>
         </SettingsRowEnd>
       )}
+      <RowFailure className="basis-full">{failure}</RowFailure>
     </SettingsRow>
   )
 }
