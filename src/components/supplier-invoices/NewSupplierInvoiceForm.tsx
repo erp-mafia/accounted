@@ -14,7 +14,7 @@ import AiFilledIndicator from '@/components/ui/ai-filled-indicator'
 import { Textarea } from '@/components/ui/textarea'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import CustomerCombobox from '@/components/customers/CustomerCombobox'
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFailure, DialogFooter, useDialogFailure } from '@/components/ui/dialog'
 import { useToast } from '@/components/ui/use-toast'
 import { ConfirmationDialog } from '@/components/ui/confirmation-dialog'
 import { HOVER_REVEAL_CLASS, QUIET_LINK_CLASS } from '@/components/ui/dry-table'
@@ -345,6 +345,8 @@ export default function NewSupplierInvoiceForm({
   // beside the form stays readable while the card is typed from it.
   const formRootRef = useRef<HTMLDivElement>(null)
   const [isCreatingSupplier, setIsCreatingSupplier] = useState(false)
+  // A supplier that could not be made says so in the dialog's footer (DialogFailure), never in a toast.
+  const [newSupplierFailure, setNewSupplierFailure] = useDialogFailure(showNewSupplier)
   const [pendingSupplierSelect, setPendingSupplierSelect] = useState<string | null>(null)
   const [newSupplier, setNewSupplier] = useState<NewSupplierForm>(EMPTY_NEW_SUPPLIER)
   const [documentFiles, setDocumentFiles] = useState<UploadedFile[]>([])
@@ -1678,8 +1680,9 @@ export default function NewSupplierInvoiceForm({
   }
 
   async function handleCreateSupplier() {
+    setNewSupplierFailure(null)
     if (!newSupplier.name.trim()) {
-      toast({ title: t('name_missing_title'), description: t('name_missing_description'), variant: 'destructive' })
+      setNewSupplierFailure(`${t('name_missing_title')}: ${t('name_missing_description')}`)
       return
     }
     setIsCreatingSupplier(true)
@@ -1709,7 +1712,7 @@ export default function NewSupplierInvoiceForm({
     const result = await res.json()
 
     if (!res.ok) {
-      toast({ title: t('create_supplier_failed_title'), description: getErrorMessage(result, { context: 'supplier' }), variant: 'destructive' })
+      setNewSupplierFailure(`${t('create_supplier_failed_title')}: ${getErrorMessage(result, { context: 'supplier' })}`)
     } else {
       const created = result.data as Supplier
       // The shared supplier list feeds every picker: refresh it (awaited, so
@@ -3430,6 +3433,7 @@ export default function NewSupplierInvoiceForm({
             </div>
           </div>
           <DialogFooter>
+            {newSupplierFailure && <DialogFailure>{newSupplierFailure}</DialogFailure>}
             <Button variant="ghost" onClick={() => setShowNewSupplier(false)}>
               {t('cancel')}
             </Button>
