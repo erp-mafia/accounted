@@ -179,6 +179,10 @@ export const COMPANY_FEATURES = {
     env: 'SUPPLIER_PAYMENT_AUTO_BOOK_COMPANY_IDS',
     gates: 'An outgoing bank row naming one open supplier invoice by OCR, for exactly what is left, booked as its payment',
   },
+  linked_documents: {
+    env: 'LINKED_DOCUMENTS_COMPANY_IDS',
+    gates: 'A mail with no file that links to its invoice (Stripe, Billogram, fakturan.nu) filed by the invoice fetched from the link, not by the mail text',
+  },
 } as const satisfies Record<string, CompanyFeature>
 
 export type CompanyFeatureKey = keyof typeof COMPANY_FEATURES
