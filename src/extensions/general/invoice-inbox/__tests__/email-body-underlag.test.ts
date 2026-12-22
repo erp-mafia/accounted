@@ -164,6 +164,18 @@ describe('tidyBodyText', () => {
     expect(tidyBodyText('Kaffe 35,00 kr\nKaffe 35,00 kr\nTotalt 70,00 kr')).toBe('Kaffe 35,00 kr\nTotalt 70,00 kr')
   })
 
+  it('reads a hostile line in time that grows with its length, not faster', () => {
+    const hostile = `${'='.repeat(50_000)}x\n${' '.repeat(50_000)}=x\n${'= '.repeat(25_000)}y`
+    const started = performance.now()
+    tidyBodyText(hostile)
+    emailBodyToText(`${'<a '.repeat(20_000)}href="https://x.example/${'a'.repeat(5_000)}`, hostile)
+    expect(performance.now() - started).toBeLessThan(2_000)
+  })
+
+  it('leaves equals signs that frame nothing, and a sum written with one', () => {
+    expect(tidyBodyText('a=b\n==x\nTotalt = 10 kr')).toBe('a=b\n==x\nTotalt = 10 kr')
+  })
+
   it('collapses runs of blank lines and invisible characters', () => {
     expect(tidyBodyText('\u200c \u200c\n\n\nKvitto\n\n\n\nTotalt 10 kr\n')).toBe('Kvitto\n\nTotalt 10 kr')
   })

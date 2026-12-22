@@ -123,7 +123,8 @@ const DOCUMENT_LINK_WORDS =
   /(?<!\p{L})pdf(?!\p{L})|(?<!\p{L})(?:view|download|get|show|open|visa|se|ladda ned|ladda ner|h\u00e4mta|\u00f6ppna)(?!\p{L})[^.?!]{0,30}(?<!\p{L})(?:receipt|invoice|kvitto|kvittot|faktura|fakturan|underlag)(?!\p{L})/iu
 
 function keepDocumentLinks(html: string): string {
-  return html.replace(/<a\b[^>]*?\bhref\s*=\s*(["'])(https?:\/\/[^"']+)\1[^>]*>([\s\S]{0,400}?)<\/a\s*>/gi, (whole, _q: string, href: string, inner: string) => {
+  // Every part bounded, so a tag the mail never closes costs a bounded scan, not one to the end of the body.
+  return html.replace(/<a\b[^>]{0,2000}?\bhref\s{0,20}=\s{0,20}(["'])(https?:\/\/[^"'<>]{1,4000})\1[^>]{0,2000}>([\s\S]{0,400}?)<\/a\s{0,20}>/gi, (whole, _q: string, href: string, inner: string) => {
     const words = inner.replace(/<[^>]+>/g, ' ')
     return DOCUMENT_LINK_WORDS.test(words) ? `${inner} ${href.replace(/&amp;/gi, '&')} ` : whole
   })
@@ -131,8 +132,26 @@ function keepDocumentLinks(html: string): string {
 
 /** A line that only frames a heading or rules the page: "=====", "-----", "* * *". */
 const RULE_LINE = /^[\s=*_~#-]{3,}$/
-/** A heading the sender's text part frames in equals signs: "== Kunduppgifter ==", "= Tack! =". */
-const FRAMED = /^=+\s*(.*?)\s*=+$/
+
+/**
+ * A line without the equals signs the sender's text part frames a heading
+ * in: "== Kunduppgifter ==" and "= Tack! =" (both ends), "= Tack" and
+ * "kvitto. =" (one end, set off by a space). Read character by character,
+ * so a line of the mail's own making costs its length, never more.
+ */
+function withoutFrame(line: string): string {
+  let start = 0
+  let end = line.length
+  while (start < end && line[start] === '=') start++
+  while (end > start && line[end - 1] === '=') end--
+  const inner = line.slice(start, end)
+  const lead = start > 0
+  const trail = end < line.length
+  if (lead && trail) return inner.trim()
+  if (lead && inner.startsWith(' ')) return inner.trim()
+  if (trail && inner.endsWith(' ')) return inner.trim()
+  return line
+}
 
 /**
  * The text as a person reads a receipt: no frames, rules or invisible
@@ -144,12 +163,7 @@ export function tidyBodyText(text: string): string {
     .replace(/[\u200b-\u200d\u2060\ufeff\u034f\u00ad]/g, '')
     .split('\n')
     .map((line) => line.replace(/[ \t\u00a0]+/g, ' ').trim())
-    .map((line) => {
-      if (RULE_LINE.test(line)) return ''
-      const framed = FRAMED.exec(line)
-      if (framed) return framed[1]
-      return line.replace(/^=+\s+/, '').replace(/\s+=+$/, '')
-    })
+    .map((line) => (RULE_LINE.test(line) ? '' : withoutFrame(line)))
   const out: string[] = []
   for (const line of lines) {
     if (line === '' && (out.length === 0 || out[out.length - 1] === '')) continue
