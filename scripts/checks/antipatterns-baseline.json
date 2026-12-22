@@ -1023,7 +1023,7 @@
     "files": {}
   },
   "failureToast": {
-    "count": 774,
+    "count": 769,
     "files": {
       "app/(auth)/login/login-client.tsx": 1,
       "app/(auth)/mfa/verify/page.tsx": 1,
@@ -1265,7 +1265,6 @@
       "components/transactions/TransactionAttachmentIndicator.tsx": 3,
       "components/transactions/TransactionBookingDialog.tsx": 1,
       "components/transactions/use-transaction-underlag.ts": 2,
-      "components/ui/support-link.tsx": 5,
       "extensions/general/cloud-backup/components/CloudBackupCard.tsx": 3,
       "extensions/general/enable-banking/components/AccountPickerDialog.tsx": 3,
       "extensions/general/enable-banking/components/BankingSettingsPanel.tsx": 3,
