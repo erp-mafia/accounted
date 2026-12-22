@@ -139,8 +139,8 @@ export function BelowRules({ children }: { children: React.ReactNode }) {
 /**
  * Regler (UI v2 PR 5): every counterparty rule as one line, filtered by its
  * step on the trust ladder: a rule starts as a suggestion, proposes once
- * confirmed, and (with the autopilot tier) books on its own after five clean
- * hits. The ladder is the toolbar's segmented control; a row carries a chip
+ * confirmed, and books on its own once it has earned it and an owner or admin
+ * lets it (lib/rules/autopilot-gate.ts). The ladder is the toolbar's segmented control; a row carries a chip
  * only when its rule waits for you or is paused (chips mark exceptions), and
  * where it came from stays on the rule's own page. A correction shows in the
  * Rättad column. Ett klick (accounted#130) says whether a hit books from the
@@ -169,8 +169,8 @@ export default function RulesList() {
   }, [data, search, filter])
 
   const countFor = (m: RuleMode) => (data ?? []).filter((r) => r.mode === m).length
-  // Bokför själv waits for the autopilot tier: the segment shows once a rule
-  // is on that step (or while it is the chosen filter), not as an empty promise.
+  // The Bokför själv segment shows once a rule is on that step (or while it is
+  // the chosen filter), not as an empty promise.
   const steps = LADDER.filter((m) => m !== 'auto' || countFor(m) > 0 || filter === m)
   const hasRules = (data?.length ?? 0) > 0
 

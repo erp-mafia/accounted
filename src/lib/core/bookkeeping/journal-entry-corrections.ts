@@ -44,6 +44,7 @@ import { k3TransitionRecordsVoucher } from '@/lib/core/bookkeeping/k3-transition
 import { standingStornoOf } from '@/lib/core/bookkeeping/storno-target'
 import { resolveUserLabelsFromProfiles } from '@/lib/reports/behandlingshistorik'
 import { rpcWithActor } from '@/lib/bookkeeping/actor-rpc'
+import { stopAutoRuleOnInlineCorrection, type ChainEntry } from '@/lib/bookkeeping/handlers/unlearn-on-reversal'
 import { refuseCorrectedImportVatWithoutBase, type ImportVatShapeLine } from '@/lib/bookkeeping/import-vat-base'
 import { isBankLedgerAccount } from '@/lib/core/bookkeeping/correction-bank-leg'
 import {
@@ -434,7 +435,7 @@ export async function strikeJournalEntryLines(
   // since nothing after it asks the rule.
   const { data: current, error: currentError } = await ctx.supabase
     .from('journal_entries')
-    .select('source_type, lines:journal_entry_lines(id, account_number, debit_amount, credit_amount)')
+    .select('id, source_type, source_id, correction_of_id, lines:journal_entry_lines(id, account_number, debit_amount, credit_amount)')
     .eq('id', entryId)
     .eq('company_id', ctx.companyId)
     .maybeSingle()
@@ -443,10 +444,12 @@ export async function strikeJournalEntryLines(
     return { ok: false, code: 'JOURNAL_RATTELSE_FAILED', returnToPending: true }
   }
   let k3TransitionVoucher = false
+  let correctedLines: { before: ChainEntry; resulting: ImportVatShapeLine[] } | null = null
   if (current) {
-    const row = current as { source_type: string; lines: Array<{ id: string } & ImportVatShapeLine> | null }
+    const row = current as unknown as ChainEntry & { lines: Array<{ id: string } & ImportVatShapeLine> | null }
     const struck = new Set(input.strike_line_ids)
     const resulting = [...(row.lines ?? []).filter((l) => !struck.has(l.id)), ...input.lines]
+    correctedLines = { before: row, resulting }
     const importVat = await importVatRefusal(ctx, row.source_type, resulting)
     if (importVat) return importVat
     // The K3 transition's verifikat: the RPC refuses its line rättelse
@@ -485,6 +488,10 @@ export async function strikeJournalEntryLines(
     p_user_id: ctx.userId,
   })
   if (error) return rattelseRpcFailure(ctx, 'correct_entry_lines_inline', entryId, error)
+  // A rule that books on its own asks again once one of its bookings is corrected.
+  if (correctedLines) {
+    await stopAutoRuleOnInlineCorrection(ctx.supabase, ctx.companyId, correctedLines.before, correctedLines.resulting)
+  }
   return { ok: true, data: (data ?? {}) as Record<string, unknown> }
 }
 

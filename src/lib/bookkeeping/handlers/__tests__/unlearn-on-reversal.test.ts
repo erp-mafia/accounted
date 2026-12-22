@@ -15,7 +15,7 @@ vi.mock('@/lib/bookkeeping/counterparty-templates', () => ({
 
 import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
 import { unlearnCounterpartyTemplate } from '@/lib/bookkeeping/counterparty-templates'
-import { registerUnlearnOnReversalHandler, unlearnOnCorrection, unlearnOnReversal, unlearnReversedBankBooking } from '../unlearn-on-reversal'
+import { registerUnlearnOnReversalHandler, stopAutoRuleOnInlineCorrection, unlearnOnCorrection, unlearnOnReversal, unlearnReversedBankBooking } from '../unlearn-on-reversal'
 
 const mockServiceClient = vi.mocked(createServiceClientNoCookies)
 const mockUnlearn = vi.mocked(unlearnCounterpartyTemplate)
@@ -85,7 +85,7 @@ describe('unlearnReversedBankBooking', () => {
       { table: 'transactions', filters: { id: 'tx-1', company_id: 'company-1' } },
       { table: 'company_settings', filters: { company_id: 'company-1' } },
     ])
-    expect(mockUnlearn).toHaveBeenCalledWith(client, 'company-1', BANK_TEXT, LINES, true)
+    expect(mockUnlearn).toHaveBeenCalledWith(client, 'company-1', BANK_TEXT, LINES, true, {})
   })
 
   it('loads the lines when the event carried none', async () => {
@@ -95,7 +95,7 @@ describe('unlearnReversedBankBooking', () => {
     await unlearnReversedBankBooking(client, 'company-1', entry as never)
 
     expect(reads[1]).toEqual({ table: 'journal_entry_lines', filters: { journal_entry_id: 'je-1' } })
-    expect(mockUnlearn).toHaveBeenCalledWith(client, 'company-1', BANK_TEXT, LINES, true)
+    expect(mockUnlearn).toHaveBeenCalledWith(client, 'company-1', BANK_TEXT, LINES, true, {})
   })
 
   it('passes the company\'s VAT registration, so a booking without moms is read against it', async () => {
@@ -104,7 +104,7 @@ describe('unlearnReversedBankBooking', () => {
 
     await unlearnReversedBankBooking(client, 'company-1', entry as never)
 
-    expect(mockUnlearn).toHaveBeenCalledWith(client, 'company-1', BANK_TEXT, LINES, false)
+    expect(mockUnlearn).toHaveBeenCalledWith(client, 'company-1', BANK_TEXT, LINES, false, {})
   })
 
   it('does nothing when the bank line is not the company\'s', async () => {
@@ -163,7 +163,7 @@ describe('unlearnReversedBankBooking', () => {
       },
     })
 
-    expect(mockUnlearn).toHaveBeenCalledWith(client, 'company-1', BANK_TEXT, LINES, true)
+    expect(mockUnlearn).toHaveBeenCalledWith(client, 'company-1', BANK_TEXT, LINES, true, {})
   })
 })
 
@@ -209,7 +209,7 @@ describe('unlearnOnCorrection', () => {
 
     await unlearnOnCorrection(corrected(REVERSE_CHARGE, DOMESTIC_MOMS))
 
-    expect(mockUnlearn).toHaveBeenCalledWith(client, 'company-1', BANK_ROW, REVERSE_CHARGE, true)
+    expect(mockUnlearn).toHaveBeenCalledWith(client, 'company-1', BANK_ROW, REVERSE_CHARGE, true, {})
   })
 
   it('a correction on the same accounts (a new date or amount) leaves the template alone', async () => {
@@ -249,7 +249,7 @@ describe('unlearnOnCorrection', () => {
     await unlearnOnCorrection(payload)
 
     expect(reads.slice(0, 2)).toEqual(['journal_entry_lines:je-orig', 'journal_entry_lines:je-new'])
-    expect(mockUnlearn).toHaveBeenCalledWith(client, 'company-1', BANK_ROW, REVERSE_CHARGE, true)
+    expect(mockUnlearn).toHaveBeenCalledWith(client, 'company-1', BANK_ROW, REVERSE_CHARGE, true, {})
   })
 
   /** A client that holds verifikat rows by id, so the correction_of_id chain is read as production reads it. */
@@ -298,7 +298,7 @@ describe('unlearnOnCorrection', () => {
     })
 
     expect(mockUnlearn).toHaveBeenCalledTimes(1)
-    expect(mockUnlearn).toHaveBeenCalledWith(client, 'company-1', BANK_ROW, REVERSE_CHARGE, true)
+    expect(mockUnlearn).toHaveBeenCalledWith(client, 'company-1', BANK_ROW, REVERSE_CHARGE, true, {})
   })
 
   it('a second correction after one that already changed the kontering takes nothing back again', async () => {
@@ -353,7 +353,7 @@ describe('unlearnOnCorrection', () => {
 
     await unlearnOnCorrection(corrected(withoutMoms, nonEuReverseCharge))
 
-    expect(mockUnlearn).toHaveBeenCalledWith(client, 'company-1', BANK_ROW, withoutMoms, true)
+    expect(mockUnlearn).toHaveBeenCalledWith(client, 'company-1', BANK_ROW, withoutMoms, true, {})
   })
 
   it('a correction that adds lines but drops a taught account takes the occurrence back', async () => {
@@ -367,7 +367,7 @@ describe('unlearnOnCorrection', () => {
 
     await unlearnOnCorrection(corrected(DOMESTIC_MOMS, otherCostPlusRounding))
 
-    expect(mockUnlearn).toHaveBeenCalledWith(client, 'company-1', BANK_ROW, DOMESTIC_MOMS, true)
+    expect(mockUnlearn).toHaveBeenCalledWith(client, 'company-1', BANK_ROW, DOMESTIC_MOMS, true, {})
   })
 
   it('a correction the system made (kontantmetod cut-off) keeps the template', async () => {
@@ -391,6 +391,47 @@ describe('unlearnOnCorrection', () => {
 
     await eventBus.emit({ type: 'journal_entry.corrected', payload: corrected(REVERSE_CHARGE, DOMESTIC_MOMS) })
 
-    expect(mockUnlearn).toHaveBeenCalledWith(client, 'company-1', BANK_ROW, REVERSE_CHARGE, true)
+    expect(mockUnlearn).toHaveBeenCalledWith(client, 'company-1', BANK_ROW, REVERSE_CHARGE, true, {})
+  })
+})
+
+describe('stopAutoRuleOnInlineCorrection', () => {
+  const entry = (overrides: Record<string, unknown> = {}) =>
+    ({ id: 'je-1', source_type: 'bank_transaction', source_id: 'tx-1', correction_of_id: null, lines: LINES, ...overrides }) as never
+  const otherAccount = LINES.map((l) => (l.account_number === '5890' ? { ...l, account_number: '5810' } : l))
+
+  beforeEach(() => vi.clearAllMocks())
+
+  it('asks for a rule on auto only, with the lines as they were, when the rättelse drops an account', async () => {
+    const { client } = makeClient({ transaction: BANK_TEXT })
+
+    await stopAutoRuleOnInlineCorrection(client, 'company-1', entry(), otherAccount)
+
+    expect(mockUnlearn).toHaveBeenCalledWith(client, 'company-1', BANK_TEXT, LINES, true, { onlyAutoRule: true })
+  })
+
+  it('reads a replacement line that leaves out its other side', async () => {
+    const { client } = makeClient({ transaction: BANK_TEXT })
+
+    await stopAutoRuleOnInlineCorrection(client, 'company-1', entry(), [LINES[1], LINES[2], { account_number: '5810', debit_amount: 9780 }])
+
+    expect(mockUnlearn).toHaveBeenCalledTimes(1)
+  })
+
+  it('leaves the rule alone when the kontering stands, and on a verifikat that booked no bank line', async () => {
+    const { client, from } = makeClient({ transaction: BANK_TEXT })
+
+    await stopAutoRuleOnInlineCorrection(client, 'company-1', entry(), LINES.map((l) => ({ ...l })))
+    await stopAutoRuleOnInlineCorrection(client, 'company-1', entry({ source_type: 'manual' }), otherAccount)
+
+    expect(from).not.toHaveBeenCalled()
+    expect(mockUnlearn).not.toHaveBeenCalled()
+  })
+
+  it('never throws: the rättelse it follows stands', async () => {
+    const { client } = makeClient({ transactionError: { message: 'timeout' } })
+
+    await expect(stopAutoRuleOnInlineCorrection(client, 'company-1', entry(), otherAccount)).resolves.toBeUndefined()
+    expect(logMock.error).toHaveBeenCalledTimes(1)
   })
 })

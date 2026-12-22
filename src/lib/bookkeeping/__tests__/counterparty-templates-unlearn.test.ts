@@ -193,10 +193,27 @@ describe('unlearnCounterpartyTemplate', () => {
     expect(table.updates).toHaveLength(0)
   })
 
-  it('leaves a rule the person set to book on its own alone', async () => {
-    const table = templateTable([learned({ mode: 'auto' })])
+  it('takes a rule the person set to book on its own back to proposing, its count untouched', async () => {
+    const template = learned({ mode: 'auto', occurrence_count: 9 })
+    const table = templateTable([template])
+
+    expect(await unlearnCounterpartyTemplate(table.supabase, 'company-1', bankLine, reversedLines)).toBe('asks_again')
+    expect(table.updates).toEqual([
+      { payload: { mode: 'propose' }, filters: { id: template.id, company_id: 'company-1', mode: 'auto' } },
+    ])
+  })
+
+  it('leaves a rule on auto alone when the reversed booking was not on its accounts', async () => {
+    const table = templateTable([learned({ mode: 'auto', debit_account: '1630' })])
 
     expect(await unlearnCounterpartyTemplate(table.supabase, 'company-1', bankLine, reversedLines)).toBeNull()
+    expect(table.updates).toHaveLength(0)
+  })
+
+  it('asked for rules on auto only, leaves a learned habit its count', async () => {
+    const table = templateTable([learned({ occurrence_count: 4 })])
+
+    expect(await unlearnCounterpartyTemplate(table.supabase, 'company-1', bankLine, reversedLines, undefined, { onlyAutoRule: true })).toBeNull()
     expect(table.updates).toHaveLength(0)
   })
 
