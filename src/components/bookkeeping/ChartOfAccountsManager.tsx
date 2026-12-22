@@ -417,33 +417,37 @@ export default function ChartOfAccountsManager() {
     ]
       .filter(Boolean)
       .join(' ')
-    const confirmed = await confirm({
-      title: t('bulk_deactivate_confirm_title', { count: unused.length }),
-      description: [t('bulk_deactivate_confirm', { count: unused.length }), skippedNote]
-        .filter(Boolean)
-        .join(' '),
-      confirmLabel: t('deactivate_confirm_action'),
-      variant: 'warning',
-    })
-    if (!confirmed) return
-
-    setBulkDeactivating(true)
-    try {
-      const res = await fetch('/api/bookkeeping/accounts/deactivate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ account_numbers: unused }),
-      })
-      if (!res.ok) throw new Error(t('toast_update_failed'))
-      const body = (await res.json().catch(() => ({}))) as { deactivated?: number }
-      toast({ title: t('bulk_deactivate_done', { count: Number(body.deactivated ?? 0) }) })
-      selection.clear()
-      await refreshAll()
-    } catch {
-      toast({ title: t('toast_update_failed'), variant: 'destructive' })
-    } finally {
-      setBulkDeactivating(false)
-    }
+    // The action runs inside the confirm: a refusal stays there, said in its footer.
+    await confirm(
+      {
+        title: t('bulk_deactivate_confirm_title', { count: unused.length }),
+        description: [t('bulk_deactivate_confirm', { count: unused.length }), skippedNote]
+          .filter(Boolean)
+          .join(' '),
+        confirmLabel: t('deactivate_confirm_action'),
+        variant: 'warning',
+      },
+      async () => {
+        setBulkDeactivating(true)
+        try {
+          const res = await fetch('/api/bookkeeping/accounts/deactivate', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ account_numbers: unused }),
+          })
+          if (!res.ok) throw new Error(t('toast_update_failed'))
+          const body = (await res.json().catch(() => ({}))) as { deactivated?: number }
+          toast({ title: t('bulk_deactivate_done', { count: Number(body.deactivated ?? 0) }) })
+          selection.clear()
+          await refreshAll()
+        } catch {
+          // Not swallowed: the confirm stays open and says it in its footer.
+          return t('toast_update_failed')
+        } finally {
+          setBulkDeactivating(false)
+        }
+      },
+    )
   }
 
   async function deleteAccount(account: BASAccount) {
