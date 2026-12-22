@@ -1023,7 +1023,7 @@
     "files": {}
   },
   "failureToast": {
-    "count": 519,
+    "count": 517,
     "files": {
       "app/(auth)/login/login-client.tsx": 1,
       "app/(auth)/mfa/verify/page.tsx": 1,
@@ -1197,7 +1197,7 @@
       "components/transactions/TransactionAttachmentIndicator.tsx": 3,
       "components/transactions/TransactionBookingDialog.tsx": 1,
       "components/transactions/use-transaction-underlag.ts": 2,
-      "extensions/general/cloud-backup/components/CloudBackupCard.tsx": 3,
+      "extensions/general/cloud-backup/components/CloudBackupCard.tsx": 1,
       "extensions/general/enable-banking/components/BankingSettingsPanel.tsx": 3,
       "extensions/general/woocommerce/components/WooCommerceSettingsPanel.tsx": 1,
       "lib/hooks/use-error-toast.ts": 1,
