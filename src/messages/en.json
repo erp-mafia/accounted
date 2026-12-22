@@ -6426,7 +6426,6 @@
     "bank_code": "Bank code",
     "foreign_account_number_label": "Account number (foreign)",
     "non_iban_hint": "{currency} accounts often have no IBAN. Enter the bank code, account number and BIC/SWIFT instead; IBAN can be left empty.",
-    "validation_title": "Check the payment details",
     "validation_name": "Enter a name for the account.",
     "validation_clearing": "The clearing number for {currency} must contain 4 to 5 digits.",
     "validation_account_number": "The account number for {currency} must contain 6 to 12 digits.",

@@ -6426,7 +6426,6 @@
     "bank_code": "Bankkod",
     "foreign_account_number_label": "Kontonummer (utländskt)",
     "non_iban_hint": "Konton i {currency} saknar ofta IBAN. Ange då bankkod, kontonummer och BIC/SWIFT i stället; IBAN kan lämnas tomt.",
-    "validation_title": "Kontrollera betaluppgifterna",
     "validation_name": "Ange ett namn på kontot.",
     "validation_clearing": "Clearingnumret för {currency} måste vara 4 till 5 siffror.",
     "validation_account_number": "Kontonumret för {currency} måste vara 6 till 12 siffror.",
