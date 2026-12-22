@@ -409,6 +409,12 @@ export function McpConnectionsPanel({
         try {
           const response = await fetch(`/api/settings/api-keys/${key.id}/rotate`, { method: 'POST' })
           const body = await response.json().catch(() => null)
+          if (response.status >= 500) {
+            // A gateway (502/504) can answer after the rotation committed: the
+            // outcome is unknown, so re-read the list and never claim failure.
+            onKeysChanged?.()
+            return t('toast_rotate_unconfirmed')
+          }
           if (!response.ok) {
             return getErrorMessage(body, { statusCode: response.status, locale: locale === 'en' ? 'en' : 'sv', fallback: t('toast_rotate_failed') })
           }
@@ -454,7 +460,14 @@ export function McpConnectionsPanel({
     </div>
   )
 
-  if (isLoading) return <SettingsListSkeleton rows={3} />
+  // The confirm dialog renders in every branch: an unconfirmed rotation re-reads
+  // the list, and when that read fails the dialog's explanation must stay up.
+  if (isLoading) return (
+    <>
+      <SettingsListSkeleton rows={3} />
+      <DestructiveConfirmDialog {...dialogProps} />
+    </>
+  )
 
   // Unknown is not "nothing connected": the hero and the tiles would invite a
   // user who is already connected to add a second connection.
@@ -462,6 +475,7 @@ export function McpConnectionsPanel({
     return (
       <SettingsGroup>
         <LoadError title={t('connections_load_failed')} onRetry={() => onRetry?.()} />
+        <DestructiveConfirmDialog {...dialogProps} />
       </SettingsGroup>
     )
   }

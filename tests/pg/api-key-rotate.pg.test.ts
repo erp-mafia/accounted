@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { generateApiKey } from '@/lib/auth/api-keys'
 import { insertAuthUser, insertCompany, insertCompanyMember, seedCompany } from './fixtures'
-import { getPool, runAsServiceRole } from './setup'
+import type { PoolClient } from 'pg'
+import { getClient, getPool, runAsServiceRole } from './setup'
 
 type Credential = ReturnType<typeof generateApiKey>
 
@@ -115,6 +116,55 @@ describe('rotate_api_key', () => {
     expect(owner.get(tasks[2].id)).toBe(keyId)
     // Another key's task is untouched.
     expect(owner.get(tasks[3].id)).toBe(other.keyId)
+  })
+
+  describe('a task created while the key is rotated', () => {
+    const insertTask = (client: { query: PoolClient['query'] }, k: { companyId: string; userId: string; keyId: string }) =>
+      client.query<{ id: string }>(
+        `INSERT INTO public.mcp_tasks (company_id, user_id, api_key_id, tool_name, status, expires_at)
+         VALUES ($1, $2, $3, 'gnubok_report', 'working', now() + interval '1 hour') RETURNING id`,
+        [k.companyId, k.userId, k.keyId],
+      )
+
+    it('is refused once the rotation committed first', async () => {
+      const seeded = await seedKey()
+      const rotating = await getClient()
+      const inserting = await getClient()
+      try {
+        await rotating.query('BEGIN')
+        await rotating.query('SELECT public.rotate_api_key($1, $2, $3, $4)',
+          [seeded.keyId, seeded.userId, generateApiKey('test').hash, generateApiKey('test').prefix])
+        // The insert waits on the rotation's row lock, then sees the key revoked.
+        const insert = insertTask(inserting, seeded)
+        const outcome = Promise.allSettled([insert])
+        await new Promise((resolve) => setTimeout(resolve, 100))
+        await rotating.query('COMMIT')
+        const [result] = await outcome
+        expect(result).toMatchObject({ status: 'rejected', reason: { message: 'api_key_revoked' } })
+      } finally {
+        rotating.release()
+        inserting.release()
+      }
+    })
+
+    it('moves to the replacement when the insert committed first', async () => {
+      const seeded = await seedKey()
+      const inserting = await getClient()
+      try {
+        await inserting.query('BEGIN')
+        const { rows: [task] } = await insertTask(inserting, seeded)
+        // The rotation waits on the insert's key share, then hands the committed task over.
+        const rotation = rotate(seeded.keyId, seeded.userId, generateApiKey('test'))
+        await new Promise((resolve) => setTimeout(resolve, 100))
+        await inserting.query('COMMIT')
+        const result = await rotation
+        const { rows: [row] } = await getPool().query<{ api_key_id: string }>(
+          'SELECT api_key_id FROM public.mcp_tasks WHERE id = $1', [task.id])
+        expect(row.api_key_id).toBe(result.id)
+      } finally {
+        inserting.release()
+      }
+    })
   })
 
   it('preserves service-account identity when another home-company admin rotates', async () => {
