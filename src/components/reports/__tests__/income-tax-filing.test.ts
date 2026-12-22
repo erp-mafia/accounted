@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   checkStatus,
   failureFrom,
+  needsBankId,
   filingView,
   readOverview,
   sendReturn,
@@ -289,5 +290,14 @@ describe('what went wrong with a call', () => {
     expect(failureFrom({ code: 'ACCESS_DENIED' }, options).connect).toBe(false)
     expect(failureFrom({ code: 'BEHORIGHET_SAKNAS' }, options).connect).toBe(false)
     expect(failureFrom({}, options)).toEqual({ message: options.fallback, connect: false, errors: [] })
+  })
+
+  it('asks for BankID only where logging in again helps', () => {
+    for (const code of ['NOT_CONNECTED', 'SESSION_EXPIRED', 'REFRESH_EXHAUSTED', 'TOKEN_REVOKED', 'TOKEN_CORRUPTED', 'MISSING_SCOPE']) {
+      expect(needsBankId({ code })).toBe(true)
+    }
+    expect(needsBankId({ code: 'SCOPE_NOT_GRANTED', connect: true })).toBe(true)
+    expect(needsBankId({ code: 'ACCESS_DENIED' })).toBe(false)
+    expect(needsBankId({ error: 'Skatteverket svarar inte.' })).toBe(false)
   })
 })

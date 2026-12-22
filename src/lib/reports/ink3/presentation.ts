@@ -35,6 +35,18 @@ function rutaMinor(ruta: string): number {
   return Number(ruta.split('.')[1])
 }
 
+/**
+ * The rutor that wait for the förening: an amount the books cannot give, in a
+ * bilaga it files. The blocker that counts them, Kontrollera and the PDF read
+ * the same ones.
+ */
+export function ink3FieldsAwaitingInput(
+  fields: readonly Ink3Field[],
+  blanketter: readonly Ink3Field['blankett'][],
+): Ink3Field[] {
+  return fields.filter((field) => field.needsInput && blanketter.includes(field.blankett))
+}
+
 export function ink3Sections(fields: readonly Ink3Field[]): Ink3Sections {
   const balance = fields.filter((f) => f.blankett === 'INK3R' && f.ruta?.startsWith('5.'))
   const income = fields.filter((f) => f.blankett === 'INK3R' && f.column !== null && !RESULT_RUTOR.has(f.ruta ?? ''))

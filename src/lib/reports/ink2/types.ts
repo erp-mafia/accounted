@@ -1,5 +1,5 @@
 import type { ArsredovisningUpplysningar } from './arsredovisning-upplysningar'
-import type { Ink2ConfirmedFigure } from './confirmed-figures'
+import { confirmedFigureFiled, type Ink2ConfirmedFigure } from './confirmed-figures'
 import type { Ink2ShareSales } from './share-sales'
 import type { EntityType } from '@/types'
 
@@ -145,106 +145,20 @@ export interface INK2SRutor {
 }
 
 /**
- * The INK2S 4.9 rows as the form names them (Skatteverket's label, Swedish
- * in every locale): the book depreciation on fast egendom against the tax
- * plan, filed net.
- */
-export function ink2sBuildingRows(
-  ink2s: Pick<INK2SRutor, '7666' | '7765'>,
-): { field: '7666' | '7765'; label: string; amount: number }[] {
-  return ([
-    ['7666', 'Skattemässig justering för avskrivning på byggnader och annan fast egendom (+)'],
-    ['7765', 'Skattemässig justering för avskrivning på byggnader och annan fast egendom (-)'],
-  ] as const)
-    .filter(([field]) => ink2s[field] > 0)
-    .map(([field, label]) => ({ field, label, amount: ink2s[field] }))
-}
-
-/**
- * The INK2S 4.6a row as the form names it (Skatteverket's label, Swedish in
- * every locale); empty when there is no schablonintäkt to show.
- */
-export function ink2sSchablonintaktRows(
-  ink2s: Pick<INK2SRutor, '7654'>,
-): { field: '7654'; label: string; amount: number }[] {
-  if (!(ink2s['7654'] > 0)) return []
-  return [{
-    field: '7654',
-    label: 'Beräknad schablonintäkt på periodiseringsfonder vid beskattningsårets ingång',
-    amount: ink2s['7654'],
-  }]
-}
-
-/**
- * The INK2S rows filed beside the catch-alls 4.3c and 4.5c, and the 4.6d
- * uppräkning, as the form names them (Skatteverket's labels, Swedish in every
- * locale); only the rows with an amount.
- */
-export function ink2sSplitAdjustmentRows(
-  ink2s: Pick<INK2SRutor, '7652' | '7753' | '7673'>,
-): { field: '7652' | '7753' | '7673'; code: string; label: string; amount: number }[] {
-  return ([
-    ['7652', '4.3b', 'Nedskrivning av finansiella tillgångar'],
-    ['7753', '4.5b', 'Utdelning'],
-    ['7673', '4.6d', 'Uppräknat belopp vid återföring av periodiseringsfond'],
-  ] as const)
-    .filter(([field]) => ink2s[field] > 0)
-    .map(([field, code, label]) => ({ field, code, label, amount: ink2s[field] }))
-}
-
-/**
- * INK2S 4.7 a, b, e and f and 4.8 a and c as the form names them
- * (Skatteverket's labels, Swedish in every locale): the sales of aktier,
- * andra delägarrätter and handelsbolagsandelar (./share-sales); only the rows
- * with an amount.
- */
-export function ink2sShareSaleRows(
-  ink2s: Pick<INK2SRutor, '7755' | '7656' | '7658' | '7757' | '7758' | '7660'>,
-): { field: '7755' | '7656' | '7658' | '7757' | '7758' | '7660'; code: string; label: string; amount: number }[] {
-  return ([
-    ['7755', '4.7a', 'Avyttring av delägarrätter: bokförd vinst'],
-    ['7656', '4.7b', 'Avyttring av delägarrätter: bokförd förlust'],
-    ['7658', '4.7e', 'Kapitalvinst för beskattningsåret'],
-    ['7757', '4.7f', 'Kapitalförlust som ska dras av'],
-    ['7758', '4.8a', 'Andel i handelsbolag: bokförd intäkt/vinst'],
-    ['7660', '4.8c', 'Andel i handelsbolag: bokförd kostnad/förlust'],
-  ] as const)
-    .filter(([field]) => ink2s[field] > 0)
-    .map(([field, code, label]) => ({ field, code, label, amount: ink2s[field] }))
-}
-
-/**
- * INK2S 4.14 a-c as the form names them (Skatteverket's labels, Swedish in
- * every locale): the deficit brought forward and the two reductions, 4.14 c
- * also on 1.2; only the rows with an amount.
- */
-export function ink2sDeficitRows(
-  ink2s: Pick<INK2SRutor, '7763' | '7671' | '7672'>,
-): { field: '7763' | '7671' | '7672'; code: string; label: string; amount: number }[] {
-  return ([
-    ['7763', '4.14a', 'Outnyttjat underskott från föregående beskattningsår'],
-    ['7671', '4.14b', 'Reduktion med hänsyn till beloppsspärr, ackord eller konkurs'],
-    ['7672', '4.14c', 'Reduktion med hänsyn till koncernbidragsspärr m.m. (även i punkt 1.2)'],
-  ] as const)
-    .filter(([field]) => ink2s[field] > 0)
-    .map(([field, code, label]) => ({ field, code, label, amount: ink2s[field] }))
-}
-
-/**
  * INK2 page 1, points 1.1 and 1.2, as the form names them: 1.1 the 4.15
  * överskott, 1.2 the 4.16 underskott plus 4.14 c, so a year with a
  * koncernbidragsspärr can carry both. With neither, 1.2 at zero.
  */
 export function ink2ResultRows(
   ink2: Pick<INK2Rutor, '7104' | '7114'>,
-): { field: '7104' | '7114'; label: string; amount: number }[] {
+): { field: '7104' | '7114'; code: '1.1' | '1.2'; label: string; amount: number }[] {
   const rows = ([
-    ['7104', 'Överskott (punkt 1.1)'],
-    ['7114', 'Underskott (punkt 1.2)'],
+    ['7104', '1.1', 'Överskott av näringsverksamhet'],
+    ['7114', '1.2', 'Underskott av näringsverksamhet'],
   ] as const)
     .filter(([field]) => ink2[field] > 0)
-    .map(([field, label]) => ({ field, label, amount: ink2[field] }))
-  return rows.length > 0 ? rows : [{ field: '7114', label: 'Underskott (punkt 1.2)', amount: 0 }]
+    .map(([field, code, label]) => ({ field, code, label, amount: ink2[field] }))
+  return rows.length > 0 ? rows : [{ field: '7114', code: '1.2', label: 'Underskott av näringsverksamhet', amount: 0 }]
 }
 
 /**
@@ -260,6 +174,22 @@ export function ink2PensionTaxRows(
   ] as const)
     .filter(([field]) => ink2[field] > 0)
     .map(([field, code, label]) => ({ field, code, label, amount: ink2[field] }))
+}
+
+/**
+ * The points of the return beside the tax computation, as they are filed:
+ * 1.4 and 1.5, then the figures confirmed for the file (confirmedFigureFiled).
+ */
+export function ink2OtherRows(declaration: {
+  ink2: Pick<INK2Rutor, '7132' | '7133'>
+  confirmedFigures: readonly Ink2ConfirmedFigure[]
+}): { code: string; label: string; amount: number }[] {
+  return [
+    ...ink2PensionTaxRows(declaration.ink2),
+    ...declaration.confirmedFigures
+      .filter((figure) => confirmedFigureFiled(figure))
+      .map((figure) => ({ code: figure.ruta, label: figure.label, amount: figure.confirmed })),
+  ]
 }
 
 // Account mapping configuration for INK2R
@@ -370,7 +300,17 @@ export interface INK2Declaration {
    * declaration built by hand need not carry it.
    */
   unmappedAccounts?: Ink2UnmappedAccount[]
+  /**
+   * The checks of the form against the books that were made and found nothing,
+   * for the INK2 page to say. One that did not apply is not here: the result
+   * is compared only once the resultatavslut has moved it to equity. Optional
+   * for the same reason as unmappedAccounts.
+   */
+  passedChecks?: Ink2Check[]
 }
+
+/** balance: the two sides of the balance sheet tie; accounts: every account has a field; result: 3.26/3.27 is what the books hold. */
+export type Ink2Check = 'balance' | 'accounts' | 'result'
 
 /** An account whose balance no INK2R field takes. */
 export interface Ink2UnmappedAccount {

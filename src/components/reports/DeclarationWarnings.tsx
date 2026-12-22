@@ -14,14 +14,18 @@ import {
  * The warnings above an income-return declaration that has an SRU file
  * (INK2, NE-bilaga); the reasons the file is refused come first. When the
  * company's postnummer or postort cannot go in INFO.SRU, the way to the
- * company settings follows the warnings.
+ * company settings follows the warnings. A page that lists what stops the
+ * file apart from the rest names each list itself (`title`).
  */
 export function DeclarationWarnings({
   warnings,
   companyInfo,
+  title,
 }: {
   warnings: readonly string[]
-  companyInfo: SruSubmitterAddress
+  /** The company's address, for the way to fix it; left out where the list holds no reason the file is refused. */
+  companyInfo?: SruSubmitterAddress
+  title?: string
 }) {
   const t = useTranslations('reports')
   if (warnings.length === 0) return null
@@ -31,12 +35,12 @@ export function DeclarationWarnings({
       <ExclamationTriangleIcon className="mt-0.5 h-4 w-4 shrink-0 text-attn" aria-hidden="true" />
       <div className="space-y-1">
         <p className="text-xs font-medium leading-5 text-attn">
-          {warnings.length} {warnings.length === 1 ? 'varning' : 'varningar'}
+          {title ?? `${warnings.length} ${warnings.length === 1 ? 'varning' : 'varningar'}`}
         </p>
         {warnings.map((warning, i) => (
           <p key={i} className="text-xs leading-5 text-muted-foreground">{warning}</p>
         ))}
-        {sruSubmitterAddressProblem(companyInfo) && (
+        {companyInfo && sruSubmitterAddressProblem(companyInfo) && (
           <p className="text-xs leading-5">
             <Link href={SRU_SUBMITTER_ADDRESS_SETTINGS_HREF} className={QUIET_LINK_CLASS}>
               {t('sru_address_link')}
