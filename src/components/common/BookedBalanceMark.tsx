@@ -40,3 +40,35 @@ export function BookedBalanceMark({ comparison, className }: { comparison: Booke
     </span>
   )
 }
+
+/**
+ * Under an account's balance on Konton: "Inkl. ej bokförda <belopp>", the booked balance plus
+ * what is open on the account (balance_with_unbooked), when that differs from the booked
+ * balance. Green when it reaches the account's own balance: the gap is only rows not yet booked.
+ */
+export function UnbookedBalanceLine({
+  balance,
+  booked,
+  withUnbooked,
+  format,
+  className,
+}: {
+  balance: number | null | undefined
+  booked: number | null | undefined
+  withUnbooked: number | null | undefined
+  format: (n: number) => string
+  className?: string
+}) {
+  const t = useTranslations('common')
+  if (withUnbooked == null || booked == null || Math.abs(withUnbooked - booked) < 0.005) return null
+  const amount = format(withUnbooked)
+  const reaches = balance != null && Math.abs(balance - withUnbooked) < 0.005
+  return (
+    <span
+      title={t('with_unbooked', { amount })}
+      className={cn('block whitespace-nowrap text-[12px]', reaches ? 'text-success' : 'text-muted-foreground', className)}
+    >
+      {t('with_unbooked_short', { amount })}
+    </span>
+  )
+}
