@@ -114,7 +114,7 @@ export default function ConnectFetchAccountDialog({ account, onClose, onConnecte
           </div>
         )}
         <DialogFooter>
-          <Button variant="outline" onClick={close} disabled={busy}>{synced ? tCommon('close') : tCommon('cancel')}</Button>
+          <Button variant="ghost" onClick={close} disabled={busy}>{synced ? tCommon('close') : tCommon('cancel')}</Button>
           {bank && !info?.pickAccountAtBank && !connected && (
             <Button onClick={() => void connectTyped()} disabled={!/^\d{6,12}$/.test(number.replace(/\D/g, ''))} loading={busy}>
               {t('connect_action', { bank: info?.name ?? '' })}

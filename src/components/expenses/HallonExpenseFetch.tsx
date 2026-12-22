@@ -121,7 +121,7 @@ export default function HallonExpenseFetch({ disabled, onRegistered, ownerName }
               <th className="p-1">{t('hallon_col_period')}</th><th className="p-1 text-right">{t('hallon_col_amount')}</th>
               <th className="p-1 text-right">{t('hallon_col_vat')}</th><th className="p-1">{t('hallon_col_file')}</th>
             </tr></thead>
-            <tbody>{review.map(r => <tr key={r.number} className="border-t">
+            <tbody>{review.map(r => <tr key={r.number} className="border-t-hairline">
               <td className="p-1"><Checkbox checked={chosen.has(r.number)} disabled={r.registered || busy} aria-label={r.number}
                 onCheckedChange={v => toggle(r.number, v === true)} /></td>
               <td className="p-1 tabular-nums">{r.date}</td>

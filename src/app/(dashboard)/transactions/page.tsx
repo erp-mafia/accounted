@@ -124,6 +124,7 @@ import {
   resolveEffectiveSourceFilter,
   writeStoredSourceFilter,
 } from '@/components/transactions/source-filter-storage'
+import { TRANSACTIONS_ACCOUNT_PARAM } from '@/lib/transactions/account-param'
 import {
   readStoredViewMode,
   resolveInitialViewMode,
@@ -708,7 +709,7 @@ export default function TransactionsPage() {
   // the param's value, not the whole query: a sort click rewrites the query
   // and must not reset a source the user picked since.
   const urlSource = searchParams.get('source')
-  const urlKonto = searchParams.get('konto')
+  const urlKonto = searchParams.get(TRANSACTIONS_ACCOUNT_PARAM)
   useEffect(() => {
     if (!companyId) return
     // ?konto=1930 names a bank account by its ledger account; it resolves once the
@@ -726,9 +727,9 @@ export default function TransactionsPage() {
       // The choice is in the address too, so the view can be linked and bookmarked:
       // ?konto=<ledger account> for a bank account, ?source=<source> otherwise, nothing for all.
       const params = new URLSearchParams(window.location.search)
-      params.delete('konto'); params.delete('source')
+      params.delete(TRANSACTIONS_ACCOUNT_PARAM); params.delete('source')
       const ledger = next.startsWith('acct:') ? ledgerByAccountRef.current.get(next.slice(5)) : undefined
-      if (ledger) params.set('konto', ledger)
+      if (ledger) params.set(TRANSACTIONS_ACCOUNT_PARAM, ledger)
       else if (next !== 'all') params.set('source', next)
       const query = params.toString()
       window.history.replaceState(null, '', `${window.location.pathname}${query ? `?${query}` : ''}`)

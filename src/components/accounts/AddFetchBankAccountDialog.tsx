@@ -171,7 +171,7 @@ export default function AddFetchBankAccountDialog({ bank, onOpenChange }: { bank
           {error && <div className="text-[13px] text-destructive" role="alert">{error}</div>}
         </div>}
         <DialogFooter>
-          <Button variant="outline" onClick={close} disabled={submitting}>{synced ? tCommon('close') : tCommon('cancel')}</Button>
+          <Button variant="ghost" onClick={close} disabled={submitting}>{synced ? tCommon('close') : tCommon('cancel')}</Button>
           {!pickAtBank && !created && <Button onClick={() => void submit()} disabled={!canSubmit} loading={submitting}>{t('add_fetch_submit', { bank: info?.name ?? '' })}</Button>}
         </DialogFooter>
       </DialogContent>

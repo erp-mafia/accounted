@@ -10,6 +10,7 @@ import { chooseFetchAccount, listFetchAccounts, storeFetchedBalance } from './fe
 import { readFetchStartBody } from './start-body'
 import { syncFetchedStatement } from './sync-statement'
 import { attachAvanzaNotes } from './avanza-notes'
+import { ISO_DATE_RE } from '@/lib/invariants'
 
 /**
  * The HTTP contract of every site the private browser worker serves, built per bank:
@@ -39,7 +40,7 @@ async function fromDateFor(supabase: SupabaseClient, companyId: string, cashAcco
     .eq('company_id', companyId).eq('cash_account_id', cashAccountId)
     .order('date', { ascending: false }).limit(1).maybeSingle()
   const newest = (data as { date?: string } | null)?.date
-  if (!newest || !/^\d{4}-\d{2}-\d{2}$/.test(newest)) return undefined
+  if (!newest || !ISO_DATE_RE.test(newest)) return undefined
   const day = new Date(`${newest}T00:00:00Z`)
   day.setUTCDate(day.getUTCDate() - 1)
   return day.toISOString().slice(0, 10)

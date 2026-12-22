@@ -206,7 +206,7 @@ export function EInvoiceXmlPanel({ fileUrl, className }: { fileUrl: string; clas
           ) : read.text === null ? (
             <p className="text-muted-foreground">{t('einvoice_xml_failed')}</p>
           ) : (
-            <pre data-ph-mask="" className="max-h-96 overflow-auto whitespace-pre-wrap break-all rounded-md border-hairline bg-muted/40 p-3 font-mono text-[11px] leading-4 text-foreground">
+            <pre data-ph-mask="" className="max-h-96 overflow-auto whitespace-pre-wrap break-all rounded-md border-hairline bg-muted/40 p-3 font-mono text-xs text-foreground">
               {read.text}
             </pre>
           )}

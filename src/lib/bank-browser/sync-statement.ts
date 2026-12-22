@@ -7,6 +7,7 @@ import { chooseBankFileLedgers, importBankFile, type BankFileRefusal } from '@/l
 import { statementClosingBalance } from '@/lib/import/bank-file/closing-balance'
 import { bankBalanceDay } from '@/lib/reconciliation/bank-balance-check'
 import type { FetchBankId } from './fetch-accounts'
+import { ISO_DATE_RE } from '@/lib/invariants'
 
 export interface StatementSync {
   imported: number
@@ -88,7 +89,7 @@ export async function syncFetchedStatement(
       .eq('company_id', companyId).eq('cash_account_id', input.cashAccountId)
       .order('date', { ascending: false }).limit(1).maybeSingle()
     const newestDate = (newest as { date?: string } | null)?.date
-    if (newestDate && /^\d{4}-\d{2}-\d{2}$/.test(newestDate)) {
+    if (newestDate && ISO_DATE_RE.test(newestDate)) {
       const from = new Date(`${newestDate}T00:00:00Z`)
       from.setUTCDate(from.getUTCDate() - 1)
       const fromDate = from.toISOString().slice(0, 10)

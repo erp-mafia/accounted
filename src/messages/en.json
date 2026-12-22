@@ -17479,6 +17479,7 @@
     "recheck": "Check again"
   },
   "import": {
+    "no_new_fetched_rows": "No new transactions since the last fetch. Everything fetched is already under Transactions.",
     "ob_booking": "Posting…",
     "ob_replacing": "Replacing…",
     "result_ib_resync_label": "Opening balances {name}",

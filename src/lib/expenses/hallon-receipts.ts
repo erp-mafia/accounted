@@ -7,6 +7,7 @@ import type { OperationContext } from '@/lib/operations/types'
 import { uploadDocument } from '@/lib/core/documents/document-service'
 import { createExpenseClaim } from '@/lib/expenses/expense-claim-actions'
 import { linkBasisColumns } from '@/lib/links/stamp'
+import { isoDateSchema } from '@/lib/invariants/zod'
 
 /**
  * Hallon (mobile subscriptions paid privately) receipts fetched by the private browser worker,
@@ -17,7 +18,7 @@ import { linkBasisColumns } from '@/lib/links/stamp'
 export const HALLON_EXPENSE_ACCOUNT = '6212'
 export const HALLON_SOURCE = 'hallon'
 
-const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
+const isoDate = isoDateSchema
 const money = z.number().finite().nonnegative().max(1_000_000)
 
 export const HallonBundleSchema = z.object({

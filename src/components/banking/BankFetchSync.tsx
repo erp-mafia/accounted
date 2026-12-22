@@ -1,6 +1,7 @@
 'use client'
 
 import { getErrorMessage } from '@/lib/errors/get-error-message'
+import { formatCurrency } from '@/lib/utils'
 import { useState } from 'react'
 import useSWR from 'swr'
 import { useLocale, useTranslations } from 'next-intl'
@@ -134,7 +135,6 @@ export function FileSyncDialog({ account, onClose, onSynced }: {
   const t = useTranslations('bank_sync_fetch')
   const tCommon = useTranslations('common')
   const errorLocale = useLocale() === 'en' ? 'en' : 'sv'
-  const locale = errorLocale === 'en' ? 'en-SE' : 'sv-SE'
   const [summary, setSummary] = useState<SyncSummary | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -180,7 +180,7 @@ export function FileSyncDialog({ account, onClose, onSynced }: {
             {summary.unread > 0 ? ` ${t('unread', { count: summary.unread })}` : ''}
             {(summary.notes ?? 0) > 0 ? ` ${t('notes_attached', { count: summary.notes ?? 0 })}` : ''}
             {(summary.older_skipped ?? 0) > 0 ? ` ${t('older_skipped', { count: summary.older_skipped ?? 0, date: summary.newest_before ?? '' })}` : ''}
-            {summary.balance ? ` ${t('balance_set', { amount: new Intl.NumberFormat(locale, { style: 'currency', currency: 'SEK' }).format(summary.balance.amount), date: summary.balance.date })}` : ''}
+            {summary.balance ? ` ${t('balance_set', { amount: formatCurrency(summary.balance.amount, 'SEK'), date: summary.balance.date })}` : ''}
           </p>
         ) : (
           <label className="flex cursor-pointer flex-col items-center gap-2 rounded-lg border border-dashed p-6 text-sm text-muted-foreground hover:bg-secondary/60">
@@ -192,7 +192,7 @@ export function FileSyncDialog({ account, onClose, onSynced }: {
         )}
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         <DialogFooter>
-          <Button variant="outline" onClick={close} disabled={busy}>{summary ? tCommon('close') : tCommon('cancel')}</Button>
+          <Button variant="ghost" onClick={close} disabled={busy}>{summary ? tCommon('close') : tCommon('cancel')}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

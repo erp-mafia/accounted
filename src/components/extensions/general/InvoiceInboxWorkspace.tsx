@@ -1616,7 +1616,7 @@ export default function InvoiceInboxWorkspace(_props: WorkspaceComponentProps) {
           )}
           {tele2Available && (
             <Button variant="outline" aria-expanded={tele2Open} onClick={() => setTele2Open((open) => !open)}>
-              <ArrowDownTrayIcon className="h-3.5 w-3.5" />
+              <ArrowDownTrayIcon className="h-4 w-4" />
               {tImport('tele2_open_button')}
             </Button>
           )}

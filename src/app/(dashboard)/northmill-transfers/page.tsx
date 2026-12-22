@@ -166,7 +166,7 @@ export default function NorthmillTransfersPage() {
       </div> : <>
         <div className="flex flex-wrap gap-2">
           <Button loading={busy} disabled={busy} onClick={() => void saveDraft()}>{t('save_draft')}</Button>
-          <Button variant="outline" disabled={busy} onClick={() => { setReview(null); setError('') }}>{t('cancel')}</Button>
+          <Button variant="ghost" disabled={busy} onClick={() => { setReview(null); setError('') }}>{t('cancel')}</Button>
         </div>
         <p className="text-sm text-muted-foreground">{t('draft_only')}</p>
       </>}

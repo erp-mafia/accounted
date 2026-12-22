@@ -17479,6 +17479,7 @@
     "recheck": "Kontrollera igen"
   },
   "import": {
+    "no_new_fetched_rows": "Inga nya transaktioner sedan förra hämtningen. Allt som hämtades finns redan under Transaktioner.",
     "ob_booking": "Bokför…",
     "ob_replacing": "Ersätter…",
     "result_ib_resync_label": "Ingående balanser {name}",

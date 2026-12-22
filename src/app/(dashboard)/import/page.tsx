@@ -339,7 +339,7 @@ function BankFileImportWizard({ onBack, initialFile, onInitialFileTaken }: {
         if (err && typeof err === 'object') {
           if (err.code === 'BANK_FILE_DUPLICATE' && origin?.fetched) {
             // A fetch from the bank that brought back exactly what was imported before: nothing new.
-            setBankInfo(NO_NEW_FETCHED_ROWS)
+            setBankInfo(t('no_new_fetched_rows'))
           } else if (err.code === 'BANK_FILE_DUPLICATE') {
             const importedAt = err.details?.importedAt ? formatDate(err.details.importedAt) : null
             const count = typeof err.details?.importedCount === 'number' ? err.details.importedCount : null
@@ -401,7 +401,7 @@ function BankFileImportWizard({ onBack, initialFile, onInitialFileTaken }: {
             match?.ledger_account,
           )
           if (duplicates !== null && duplicates >= txCount) {
-            setBankInfo(NO_NEW_FETCHED_ROWS)
+            setBankInfo(t('no_new_fetched_rows'))
             return
           }
         } else {
@@ -2105,8 +2105,6 @@ const MOVE_SHORTCUTS = MIGRATION_PROVIDERS.filter((provider) => provider.id in M
 
 // The export rows had these fragments while they lived on this page.
 const EXPORT_FRAGMENTS = ['#sie-export', '#full-archive', '#cloud-backup']
-
-const NO_NEW_FETCHED_ROWS = 'Inga nya transaktioner sedan förra hämtningen. Allt som hämtades finns redan under Transaktioner.'
 
 export default function ImportPage() {
   const { isSandbox, company } = useCompany()

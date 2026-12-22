@@ -142,7 +142,7 @@ export default function BankFileUploadStep({
   return (
     <div className="space-y-6">
       {info && (
-        <p role="status" className="rounded-lg border bg-muted/40 p-4 text-sm">{info}</p>
+        <p role="status" className="text-sm text-muted-foreground">{info}</p>
       )}
       {/* Avanza and Northmill are synced per account (Synka on Transaktioner and Konton), not here. */}
       <Card>

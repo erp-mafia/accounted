@@ -186,6 +186,7 @@ function RemoveCashAccountBody({
   }
 
   const handleDisconnect = async () => {
+    setFailure(null)
     setPending(true)
     try {
       const res = await fetch(`/api/cash-accounts/${account.id}/disconnect`, { method: 'POST' })
@@ -198,7 +199,7 @@ function RemoveCashAccountBody({
       toast({ title: t('disconnect_done_title'), description: t('disconnect_done_body', { account: account.label }) })
       onClose()
     } catch (err) {
-      toast({ title: t('remove_failed'), description: getErrorMessage(err, { context: 'settings', locale }), variant: 'destructive' })
+      setFailure(`${t('remove_failed')}: ${getErrorMessage(err, { context: 'settings', locale })}`)
     } finally {
       setPending(false)
     }
