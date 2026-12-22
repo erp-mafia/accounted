@@ -44,6 +44,7 @@ import {
   useCaseWords,
   type InvoiceCollectionAvailability,
 } from './case-client'
+import { RowFailure, useRowFailure } from '@/components/ui/row-failure'
 
 /**
  * The invoice's collection case (build spec 3.5), in owner words: who has
@@ -99,6 +100,8 @@ export function CollectionCaseCard({
   // The service answered that the free days have passed since the page loaded.
   const [feeForced, setFeeForced] = useState(false)
   const [busy, setBusy] = useState(false)
+  // A row action that failed says so under its row (RowFailure), never in a toast.
+  const { failureFor, fail: failRow, clear: clearRowFailure } = useRowFailure()
   const [error, setError] = useState<string | null>(null)
   const [refreshing, setRefreshing] = useState(false)
   const [showAllEvents, setShowAllEvents] = useState(false)
@@ -118,11 +121,12 @@ export function CollectionCaseCard({
   const errorText = (code: string) => collectionsErrorMessage(code, { provider: availability.displayName, locale })
 
   async function forwardAction(forwardId: string, action: 'retry' | 'resolve') {
+    clearRowFailure()
     setBusy(true)
     const result = await postForwardAction(invoiceId, forwardId, action, locale)
     setBusy(false)
     if (!result.ok) {
-      toast({ title: result.message, variant: 'destructive' })
+      failRow(forwardId, result.message)
       return
     }
     onChanged(result.data.case)
@@ -130,11 +134,12 @@ export function CollectionCaseCard({
   }
 
   async function dismissPossiblePayment(hitId: string) {
+    clearRowFailure()
     setBusy(true)
     const result = await postPossiblePaymentDismiss(invoiceId, hitId, locale)
     setBusy(false)
     if (!result.ok) {
-      toast({ title: result.message, variant: 'destructive' })
+      failRow(hitId, result.message)
       return
     }
     onChanged(result.data.case)
@@ -317,6 +322,7 @@ export function CollectionCaseCard({
                   </Button>
                 </div>
               )}
+              <RowFailure className="pt-1">{failureFor(payment.id)}</RowFailure>
             </div>
           ))}
           {view.forwardIssues.map((issue) => (
@@ -340,6 +346,7 @@ export function CollectionCaseCard({
                   </Button>
                 </div>
               )}
+              <RowFailure className="pt-1">{failureFor(issue.id)}</RowFailure>
             </div>
           ))}
 
