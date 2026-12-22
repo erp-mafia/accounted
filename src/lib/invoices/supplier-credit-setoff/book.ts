@@ -33,7 +33,7 @@ import { paymentInFlightSupplierInvoiceIds } from '@/lib/invoices/counterparty-s
 import { linkSupplierInvoiceToVoucher } from '@/lib/invoices/supplier-voucher-matching'
 import { unlinkedVerifikatRefusal } from '@/lib/invoices/unlinked-verifikat'
 import { linkBasisColumns } from '@/lib/links/stamp'
-import { resolveSupplierInvoiceReverseCharge } from '@/lib/supplier-invoices/create'
+import { resolveSupplierInvoiceReverseCharge } from '@/lib/bookkeeping/supplier-reverse-charge'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { postingPort } from '@/lib/posting/port'
 import type { CreateJournalEntryInput, CreateJournalEntryLineInput, JournalEntry, SupplierInvoice } from '@/types'
