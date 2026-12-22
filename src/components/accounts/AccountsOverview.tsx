@@ -21,7 +21,7 @@ import { RenameCashAccountDialog } from '@/components/accounts/RenameCashAccount
 import { Badge } from '@/components/ui/badge'
 import { SwitchedOffBankAccounts } from '@/components/accounts/SwitchedOffBankAccounts'
 import { cashAccountLabel, useBankAccountActions } from '@/components/accounts/use-bank-account-actions'
-import { BookedBalanceMark, compareBooked } from '@/components/common/BookedBalanceMark'
+import { BookedBalanceMark, compareBooked, UnbookedBalanceLine } from '@/components/common/BookedBalanceMark'
 import { AccountLogo } from '@/components/reconciliation/ReconciliationRail'
 import { cn, formatDate, formatRowAmount } from '@/lib/utils'
 import { isBankCashAccount } from '@/lib/cash-accounts/invoice-payee-rules'
@@ -94,7 +94,7 @@ export default function AccountsOverview({ autorun = false }: { autorun?: boolea
   const tRemove = useTranslations('settings_voucher_series')
   const tLedger = useTranslations('bank_ledger_change')
   const router = useRouter()
-  const { data, isLoading, error, mutate } = useSWR<AccountList>('/api/reconciliation/accounts?with_due=true', fetchAccounts)
+  const { data, isLoading, error, mutate } = useSWR<AccountList>('/api/reconciliation/accounts?with_due=true&include_unbooked=true', fetchAccounts)
   const [manualOpen, setManualOpen] = useState(false)
   const [removing, setRemoving] = useState<{ id: string; label: string } | null>(null)
   const [changing, setChanging] = useState<LedgerChangeAccountRow | null>(null)
@@ -214,6 +214,12 @@ export default function AccountsOverview({ autorun = false }: { autorun?: boolea
             {a.balance != null ? formatRowAmount(a.balance, a.currency) : <DefEmpty />}
             {bookedMark(a)}
           </span>
+          <UnbookedBalanceLine
+            balance={a.balance}
+            booked={a.booked_balance}
+            withUnbooked={a.balance_with_unbooked}
+            format={(n) => formatRowAmount(n, a.currency)}
+          />
         </td>
         <td className={cn(TD_CLASS, 'w-0 !pr-0')} onClick={(e) => e.stopPropagation()}>
           {cashAccountId && canWrite && (
