@@ -1023,7 +1023,7 @@
     "files": {}
   },
   "failureToast": {
-    "count": 825,
+    "count": 819,
     "files": {
       "app/(auth)/login/login-client.tsx": 1,
       "app/(auth)/mfa/verify/page.tsx": 1,
@@ -1040,7 +1040,7 @@
       "app/(dashboard)/clients/ClientsTable.tsx": 3,
       "app/(dashboard)/clients/TakeInCompanyButton.tsx": 1,
       "app/(dashboard)/customers/[id]/page.tsx": 5,
-      "app/(dashboard)/deadlines/page.tsx": 13,
+      "app/(dashboard)/deadlines/page.tsx": 7,
       "app/(dashboard)/expenses/page.tsx": 10,
       "app/(dashboard)/import/page.tsx": 13,
       "app/(dashboard)/invoices/[id]/edit/page.tsx": 1,
