@@ -5,6 +5,7 @@ import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
+import { RowFailure, useRowFailure } from '@/components/ui/row-failure'
 import { Badge } from '@/components/ui/badge'
 import { Skeleton, LateReveal } from '@/components/ui/skeleton'
 import { EmptyNoFiscalYear, LoadError } from '@/components/ui/empty-state'
@@ -114,6 +115,11 @@ function withAddedSigners(roster: SignatureRequest[], added: SignatureRequest[])
 function dispositionDefaultFor(dividendInput: string, distributable: number): string {
   return defaultDispositionText({ proposed_dividend: parseAmountInput(dividendInput) ?? 0, total: distributable })
 }
+
+/** RowFailure keys of the places that save. */
+const COMPARISON_ROW = 'comparison-figures'
+const NARRATIVE_ROW = 'narrative'
+const SIGNERS_ROW = 'signers'
 
 export default function ArsredovisningPage() {
   const router = useRouter()
@@ -247,6 +253,10 @@ export default function ArsredovisningPage() {
   const [overviewTkr, setOverviewTkr] = useState(false)
   const [savedOverviewTkr, setSavedOverviewTkr] = useState(false)
   const [savingNarrative, setSavingNarrative] = useState(false)
+  // A failed save or signer change says so under the button it came from (RowFailure), never in a toast.
+  const { failureFor, fail: failRow, clear: clearRowFailure } = useRowFailure()
+  // The narrative is saved from two buttons: the line shows under the one pressed.
+  const [narrativeFrom, setNarrativeFrom] = useState<'text' | 'agm'>('text')
   const { canWrite, lockedTitle } = useViewerLock()
   const [k3DisclosuresDirty, setK3DisclosuresDirty] = useState(false)
   const [narrativeRevision, setNarrativeRevision] = useState<string | null>(null)
@@ -542,23 +552,24 @@ export default function ArsredovisningPage() {
           })
           const body = await response.json().catch(() => null)
           if (response.ok) return true
-          toast({ title: tComparison('save_failed'), description: getUserErrorMessage(body?.error) ?? '', variant: 'destructive' })
+          failRow(COMPARISON_ROW, `${tComparison('save_failed')}: ${getUserErrorMessage(body?.error)}`)
         } catch (err) {
-          toast({ title: tComparison('save_failed'), description: getUserErrorMessage(err), variant: 'destructive' })
+          failRow(COMPARISON_ROW, `${tComparison('save_failed')}: ${getUserErrorMessage(err)}`)
         }
         return false
       })
       if (stored && activePeriodRef.current === periodId) {
         refreshCompliance()
-        if (!(await refreshReport(periodId))) toast({ title: tCommon('load_error'), variant: 'destructive' })
+        if (!(await refreshReport(periodId))) failRow(COMPARISON_ROW, tCommon('load_error'))
       }
       return stored
     },
-    [periodId, refreshReport, refreshCompliance, tComparison, tCommon, toast],
+    [periodId, refreshReport, refreshCompliance, tComparison, tCommon, failRow],
   )
 
   const handleSaveNarrative = useCallback(async () => {
     if (!periodId) return
+    clearRowFailure()
     // Parse the long-term debt input; empty string and zero both clear the
     // override (the note then falls back to the "Inga." default). Reject
     // non-numeric input with a toast so the API doesn't return a 400.
@@ -566,12 +577,10 @@ export default function ArsredovisningPage() {
     if (longTermDebt.trim()) {
       const parsed = parseAmountInput(longTermDebt)
       if (parsed === null || parsed < 0) {
-        toast({
-          title: 'Ogiltigt belopp',
-          description:
-            'Långfristiga skulder förfallande efter mer än fem år måste vara ett positivt tal (eller lämnas tomt).',
-          variant: 'destructive',
-        })
+        failRow(
+          NARRATIVE_ROW,
+          'Ogiltigt belopp: Långfristiga skulder förfallande efter mer än fem år måste vara ett positivt tal (eller lämnas tomt).',
+        )
         return
       }
       longTermDebtParsed = parsed
@@ -582,11 +591,7 @@ export default function ArsredovisningPage() {
     if (medelantalOverride.trim()) {
       const parsed = Number(medelantalOverride.trim())
       if (!Number.isInteger(parsed) || parsed < 0) {
-        toast({
-          title: 'Ogiltigt antal',
-          description: 'Medelantal anställda måste vara ett heltal, noll eller större (eller lämnas tomt).',
-          variant: 'destructive',
-        })
+        failRow(NARRATIVE_ROW, 'Ogiltigt antal: Medelantal anställda måste vara ett heltal, noll eller större (eller lämnas tomt).')
         return
       }
       medelantalParsed = parsed
@@ -595,11 +600,7 @@ export default function ArsredovisningPage() {
     if (proposedDividend.trim()) {
       const parsed = parseAmountInput(proposedDividend)
       if (parsed === null || parsed < 0) {
-        toast({
-          title: 'Ogiltigt belopp',
-          description: 'Föreslagen utdelning måste vara noll eller ett positivt belopp.',
-          variant: 'destructive',
-        })
+        failRow(NARRATIVE_ROW, 'Ogiltigt belopp: Föreslagen utdelning måste vara noll eller ett positivt belopp.')
         return
       }
       proposedDividendParsed = parsed
@@ -610,11 +611,7 @@ export default function ArsredovisningPage() {
       if (!raw.trim()) return null
       const parsed = parseAmountInput(raw)
       if (parsed === null || parsed < 0) {
-        toast({
-          title: 'Ogiltigt belopp',
-          description: `${label} måste vara noll eller ett positivt belopp (eller lämnas tomt).`,
-          variant: 'destructive',
-        })
+        failRow(NARRATIVE_ROW, `Ogiltigt belopp: ${label} måste vara noll eller ett positivt belopp (eller lämnas tomt).`)
         return false
       }
       return parsed
@@ -693,11 +690,7 @@ export default function ArsredovisningPage() {
       )
       const body = await res.json()
       if (!res.ok) {
-        toast({
-          title: 'Kunde inte spara texten',
-          description: getUserErrorMessage(body?.error) ?? '',
-          variant: 'destructive',
-        })
+        failRow(NARRATIVE_ROW, `Kunde inte spara texten: ${getUserErrorMessage(body?.error)}`)
         return
       }
       // Another year was picked while the save ran: the fields on screen are
@@ -737,11 +730,7 @@ export default function ArsredovisningPage() {
         typeof body.data?.updated_at === 'string' ? body.data.updated_at : null,
       )
     } catch (err) {
-      toast({
-        title: 'Kunde inte spara texten',
-        description: err instanceof Error ? getUserErrorMessage(err) : 'Okänt fel',
-        variant: 'destructive',
-      })
+      failRow(NARRATIVE_ROW, `Kunde inte spara texten: ${err instanceof Error ? getUserErrorMessage(err) : 'Okänt fel'}`)
     } finally {
       setSavingNarrative(false)
     }
@@ -777,7 +766,7 @@ export default function ArsredovisningPage() {
     cashFlowOmissionConfirmed,
     overviewTkr,
     refreshReport,
-    toast,
+    clearRowFailure, failRow,
   ])
 
   const handleMarkSigned = useCallback(
@@ -836,6 +825,7 @@ export default function ArsredovisningPage() {
 
   const handleAddSigner = useCallback(async () => {
     if (!periodId || !signerName.trim()) return
+    clearRowFailure()
     try {
       const res = await fetch(
         `/api/bookkeeping/fiscal-periods/${periodId}/arsredovisning/signatures`,
@@ -847,11 +837,7 @@ export default function ArsredovisningPage() {
       )
       const body = await res.json()
       if (!res.ok) {
-        toast({
-          title: 'Kunde inte lägga till undertecknare',
-          description: getUserErrorMessage(body?.error) ?? '',
-          variant: 'destructive',
-        })
+        failRow(SIGNERS_ROW, `Kunde inte lägga till undertecknare: ${getUserErrorMessage(body?.error)}`)
         return
       }
       // The signer belongs to the year it was added for: another year picked
@@ -863,13 +849,9 @@ export default function ArsredovisningPage() {
       reloadSigning()
       toast({ title: 'Undertecknare tillagd', description: `${signerRole}: ${signerName}` })
     } catch (err) {
-      toast({
-        title: 'Kunde inte lägga till undertecknare',
-        description: err instanceof Error ? getUserErrorMessage(err) : 'Okänt fel',
-        variant: 'destructive',
-      })
+      failRow(SIGNERS_ROW, `Kunde inte lägga till undertecknare: ${err instanceof Error ? getUserErrorMessage(err) : 'Okänt fel'}`)
     }
-  }, [periodId, reloadSigning, signerName, signerRole, toast])
+  }, [periodId, reloadSigning, signerName, signerRole, toast, clearRowFailure, failRow])
 
   // Ask the roles which board members and VD are missing from the roster.
   useEffect(() => {
@@ -888,12 +870,13 @@ export default function ArsredovisningPage() {
 
   const handleAddFromBoard = useCallback(async () => {
     if (!periodId) return
+    clearRowFailure()
     setAddingBoard(true)
     try {
       const res = await fetch(`/api/bookkeeping/fiscal-periods/${periodId}/arsredovisning/signatures/from-roles`, { method: 'POST' })
       const body = await res.json().catch(() => ({}))
       if (!res.ok) {
-        toast({ title: tBoard('roster_failed'), description: getUserErrorMessage(body?.error) ?? '', variant: 'destructive' })
+        failRow(SIGNERS_ROW, `${tBoard('roster_failed')}: ${getUserErrorMessage(body?.error)}`)
         return
       }
       const added = (body?.data?.added ?? []) as SignatureRequest[]
@@ -903,7 +886,7 @@ export default function ArsredovisningPage() {
     } finally {
       setAddingBoard(false)
     }
-  }, [periodId, reloadSigning, tBoard, toast])
+  }, [periodId, reloadSigning, tBoard, toast, clearRowFailure, failRow])
 
   const handleRemoveSigner = useCallback(
     async (signatureId: string) => {
@@ -921,14 +904,10 @@ export default function ArsredovisningPage() {
         reloadSigning()
         toast({ title: tStudio('signer_removed') })
       } catch (err) {
-        toast({
-          title: tStudio('signer_remove_error'),
-          description: err instanceof Error ? getUserErrorMessage(err) : undefined,
-          variant: 'destructive',
-        })
+        failRow(SIGNERS_ROW, err instanceof Error ? `${tStudio('signer_remove_error')}: ${getUserErrorMessage(err)}` : tStudio('signer_remove_error'))
       }
     },
-    [periodId, reloadSigning, tStudio, toast],
+    [periodId, reloadSigning, tStudio, toast, failRow],
   )
 
   // A deep link to a step (#ar-step-agm from the member signing page) lands
@@ -1594,6 +1573,7 @@ export default function ArsredovisningPage() {
                   )}
                 />
               )}
+              <RowFailure>{failureFor(COMPARISON_ROW)}</RowFailure>
 
               {data.accounting_framework === 'k3' && data.kassaflodesanalys_omission && (
                 <div className="pt-4 border-t-hairline space-y-3">
@@ -1688,7 +1668,10 @@ export default function ArsredovisningPage() {
                 </div>
                 <Button
                   variant={primaryAction === 'save_text' ? 'default' : 'outline'}
-                  onClick={handleSaveNarrative}
+                  onClick={() => {
+                    setNarrativeFrom('text')
+                    void handleSaveNarrative()
+                  }}
                   disabled={!canWrite || !hasUnsavedNarrative}
                   title={lockedTitle}
                   loading={savingNarrative}
@@ -1702,6 +1685,7 @@ export default function ArsredovisningPage() {
                   )}
                 </Button>
               </div>
+              {narrativeFrom === 'text' && <RowFailure className="text-right">{failureFor(NARRATIVE_ROW)}</RowFailure>}
             </div>
           </>
         }
@@ -1791,6 +1775,7 @@ export default function ArsredovisningPage() {
                 </Button>
               )}
             </div>
+            <RowFailure>{failureFor(SIGNERS_ROW)}</RowFailure>
           </div>
         }
       />
@@ -2013,7 +1998,10 @@ export default function ArsredovisningPage() {
           <div className="flex justify-end pt-2">
             <Button
               variant={primaryAction === 'save_agm' ? 'default' : 'outline'}
-              onClick={handleSaveNarrative}
+              onClick={() => {
+                setNarrativeFrom('agm')
+                void handleSaveNarrative()
+              }}
               disabled={!canWrite || !hasUnsavedNarrative}
               title={lockedTitle}
               loading={savingNarrative}
@@ -2022,6 +2010,7 @@ export default function ArsredovisningPage() {
               {tSteps('save_agm')}
             </Button>
           </div>
+          {narrativeFrom === 'agm' && <RowFailure className="text-right">{failureFor(NARRATIVE_ROW)}</RowFailure>}
         </div>
       </section>
 
