@@ -91,6 +91,7 @@ interface Props {
  * (no per-section cards) with a sticky Spara bar, to keep scrolling short.
  */
 export default function NewEmployeeDialog({ open, onOpenChange, onCreated }: Props) {
+  const tEmployee = useTranslations('salary_employee')
   const { edited, editProps } = useEditedSinceOpen()
 
   return (
