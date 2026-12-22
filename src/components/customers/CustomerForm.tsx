@@ -102,6 +102,9 @@ export default function CustomerForm({
     reasonCode?: string
     filled: boolean
   } | null>(null)
+  // A lookup that failed, said under the field it was for (not in a toast),
+  // while the form still holds the org number it was asked for.
+  const [peppolLookupFailure, setPeppolLookupFailure] = useState<{ orgNumber: string; message: string } | null>(null)
   // The latest lookup: an answer to an earlier click is dropped.
   const peppolLookupRequest = useRef(0)
 
@@ -349,6 +352,7 @@ export default function CustomerForm({
 
     setIsLookingUpPeppol(true)
     setPeppolLookup(null)
+    setPeppolLookupFailure(null)
 
     try {
       const response = await fetch('/api/customers/peppol-lookup', {
@@ -363,15 +367,14 @@ export default function CustomerForm({
       if (!isCurrent()) return
 
       if (!response.ok || !result?.data) {
-        toast({
-          title: t('peppol_lookup_failed_title'),
+        setPeppolLookupFailure({
+          orgNumber: requestedOrgNumber,
           // The refusal of a number the route will not look up (a personnummer:
           // a sole trader receives on a GLN) keeps the sentence the route wrote.
           // The sandbox refusal carries its English sentence in error_en, a
           // structured error in message_en: both in the language the form reads.
-          description:
+          message:
             peppolLookupRefusalMessage(result, locale) ?? serverErrorMessage(result, response.status, locale),
-          variant: 'destructive',
         })
         return
       }
@@ -393,11 +396,8 @@ export default function CustomerForm({
       })
     } catch (error) {
       if (!isCurrent()) return
-      toast({
-        title: t('peppol_lookup_failed_title'),
-        description: getErrorMessage(error, { locale }),
-        variant: 'destructive',
-      })
+      // The request never reached an answer (offline, aborted): said under the field.
+      setPeppolLookupFailure({ orgNumber: requestedOrgNumber, message: getErrorMessage(error, { locale }) })
     } finally {
       if (requestId === peppolLookupRequest.current) setIsLookingUpPeppol(false)
     }
@@ -941,6 +941,10 @@ export default function CustomerForm({
           </div>
           {errors.peppol_id ? (
             <p className="text-sm text-destructive">{errors.peppol_id.message}</p>
+          ) : peppolLookupFailure && peppolLookupFailure.orgNumber === orgNumber ? (
+            <p role="alert" className="text-xs text-destructive">
+              {t('peppol_lookup_failed_title')}: {peppolLookupFailure.message}
+            </p>
           ) : peppolLookup && peppolLookup.orgNumber === orgNumber && peppolLookup.fieldValue === (peppolId ?? '') ? (
             <p className={peppolLookup.reachable ? 'text-xs text-success' : 'text-xs text-muted-foreground'}>
               {peppolLookup.reachable
