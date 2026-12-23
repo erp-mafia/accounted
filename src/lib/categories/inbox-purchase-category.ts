@@ -216,9 +216,9 @@ async function loadLastChoices(
   const { data, error } = await supabase
     .from('invoice_inbox_items')
     .select(
-      'id, supplier_name:extracted_data->supplier->>name, purchaseCategory:extracted_data->purchaseCategory, ' +
-        'entry:journal_entries!invoice_inbox_items_created_journal_entry_id_fkey(status, created_at, lines:journal_entry_lines(account_number, debit_amount)), ' +
-        'invoice:supplier_invoices!invoice_inbox_items_created_supplier_invoice_id_fkey(created_at)',
+      `id, supplier_name:extracted_data->supplier->>name, purchaseCategory:extracted_data->purchaseCategory,
+       entry:journal_entries!invoice_inbox_items_created_journal_entry_id_fkey(status, created_at, lines:journal_entry_lines(account_number, debit_amount)),
+       invoice:supplier_invoices!invoice_inbox_items_created_supplier_invoice_id_fkey(created_at)`,
     )
     .eq('company_id', companyId)
     .or('created_journal_entry_id.not.is.null,created_supplier_invoice_id.not.is.null')
