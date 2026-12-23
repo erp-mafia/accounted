@@ -35,7 +35,7 @@ describe('validateWebhookUrl: the address behind the hostname', () => {
     ['protocol assignments and benchmarking', 'private_address', ['192.0.0.0', '192.0.0.255', '2001::1', '2001:1ff:ffff::1', '198.18.0.0', '198.19.255.255']],
     ['documentation', 'private_address', ['192.0.2.0', '192.0.2.255', '198.51.100.0', '198.51.100.255', '203.0.113.0', '203.0.113.255', '2001:db8::1', '2001:db8:ffff::1', '3fff::1', '3fff:fff::1']],
     ['multicast, reserved and broadcast', 'private_address', ['224.0.0.0', '239.255.255.255', '240.0.0.0', '255.255.255.255', 'ff02::1', 'fec0::1']],
-    ['6to4, and forms that are no address', 'private_address', ['2002::1', '2002:a00:4::1', '2002:ffff::1', '::a00:4', '64:ff9b:1::a00:4', 'not:an:address', 'nonsense']],
+    ['6to4, and forms that are no address', 'private_address', ['192.88.99.0', '192.88.99.255', '2002::1', '2002:a00:4::1', '2002:ffff::1', '::a00:4', '64:ff9b:1::a00:4', 'not:an:address', 'nonsense']],
   ])('refuses %s', async (_what, reason, addresses) => {
     expect(await answers(addresses)).toEqual(all(addresses, reason))
   })
@@ -44,6 +44,7 @@ describe('validateWebhookUrl: the address behind the hostname', () => {
     const outside = [
       '1.0.0.0', '9.255.255.255', '11.0.0.0', '100.63.255.255', '100.128.0.0', '126.255.255.255', '128.0.0.0',
       '169.253.255.255', '169.255.0.0', '172.15.255.255', '172.32.0.0', '191.255.255.255', '192.0.1.0', '192.0.3.0',
+      '192.88.98.255', '192.88.100.0',
       '192.167.255.255', '192.169.0.0', '198.17.255.255', '198.20.0.0', '198.51.99.255', '198.51.101.0',
       '203.0.112.255', '203.0.114.0', '223.255.255.255',
       '2000::1', '2001:200::1', '2001:db7:ffff::1', '2001:db9::1', '2003::1', '3ffe:ffff::1', '3fff:1000::1',

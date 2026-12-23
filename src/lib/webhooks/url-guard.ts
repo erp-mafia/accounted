@@ -160,8 +160,8 @@ const REFUSED_RANGES: ReadonlyArray<readonly [Exclude<AddressClass, 'public'>, r
   ['loopback_address', ['127.0.0.0/8', '0.0.0.0/8', '::1/128', '::/128']],
   ['cgnat_address', ['100.64.0.0/10']],
   ['private_address', ['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16']],
-  // Protocol assignments (Teredo among them), benchmarking, and 6to4: with Teredo, a tunnel to an IPv4 address.
-  ['private_address', ['192.0.0.0/24', '2001::/23', '198.18.0.0/15', '2002::/16']],
+  // Protocol assignments (Teredo among them), benchmarking, and 6to4 with its relays: with Teredo, a tunnel to an IPv4 address.
+  ['private_address', ['192.0.0.0/24', '2001::/23', '198.18.0.0/15', '2002::/16', '192.88.99.0/24']],
   // Documentation.
   ['private_address', ['192.0.2.0/24', '198.51.100.0/24', '203.0.113.0/24', '2001:db8::/32', '3fff::/20']],
   // Multicast, reserved and broadcast.
