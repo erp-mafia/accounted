@@ -103,6 +103,21 @@ describe('safeFetch', () => {
     expect((v6Error as UnsafeUrlError).detail).toBe('::1|ENODATA')
   })
 
+  it('judges an IP-literal hostname by its address, in whichever form the URL carries it', async () => {
+    const fetchImpl = vi.fn()
+    for (const [url, reason] of [
+      ['https://127.0.0.1/', 'loopback_address'],
+      ['https://[::1]/', 'loopback_address'],
+      // The URL parser writes this one [::ffff:7f00:1].
+      ['https://[::ffff:127.0.0.1]/', 'loopback_address'],
+      ['https://[::ffff:10.0.0.4]:8443/', 'private_address'],
+    ] as const) {
+      const error = await safeFetch(url, {}, {}, { fetchImpl }).catch((e) => e)
+      expect([url, (error as UnsafeUrlError).reason]).toEqual([url, reason])
+    }
+    expect(fetchImpl).not.toHaveBeenCalled()
+  })
+
   it('treats any 3xx as a refusal instead of following it', async () => {
     const cancel = vi.fn(async () => undefined)
     const redirect = {
