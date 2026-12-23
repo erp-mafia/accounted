@@ -46,7 +46,7 @@ import { storedBankMatch, type BankMatchItemRow } from '@/lib/documents/inbox-ba
 import { whereInboxItemOpen } from '@/lib/documents/inbox-item-state'
 import { isInflowSorterEnabled } from '@/lib/env/inflow-sorter-switch'
 import { intakeSourceForInboxItem, type IntakeSourceId } from '@/lib/intake/sources'
-import { LINK_BY_ITSELF_REASONS, placedByAPerson, returnedByAPerson, type SortedItemFields } from '@/lib/intake/sorted-place'
+import { LINK_BY_ITSELF_REASONS, placedByAPerson, type SortedItemFields } from '@/lib/intake/sorted-place'
 import {
   doorContextOf,
   putInUnderlagByAPerson,
@@ -348,7 +348,10 @@ export async function returnToInbox(
   const back = ctx.supabase
     .from('invoice_inbox_items')
     .update({
-      ...returnedByAPerson(),
+      sorted_as: 'inkommande',
+      sort_reason: 'person_returned',
+      sort_confidence: 'exact',
+      sorted_at: new Date().toISOString(),
       concerns_supplier_invoice_id: null,
       handled_at: null,
       handled_by: null,

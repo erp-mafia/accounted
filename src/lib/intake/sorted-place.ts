@@ -28,21 +28,10 @@ export interface SortedItemFields {
 }
 
 /**
- * A person's own place for an item, as it is stored: back in Inkommande by
- * Ångra on a link or Lägg i Inkommande on a task (returnToInbox), or put back
- * from Senast borttagna (restoreInboxItem). The four decision columns are
- * written together, as the table's check asks.
+ * A person decided the item's place: put it back in Inkommande (returnToInbox)
+ * or from Senast borttagna (restoreInboxItem), or marked its task Klar. The
+ * sorter neither takes it out nor sorts it.
  */
-export function returnedByAPerson() {
-  return {
-    sorted_as: 'inkommande',
-    sort_reason: 'person_returned',
-    sort_confidence: 'exact',
-    sorted_at: new Date().toISOString(),
-  } as const
-}
-
-/** A person decided the item's place (put it back, or marked its task Klar): the sorter neither takes it out nor sorts it. */
 export function placedByAPerson(item: SortedItemFields): boolean {
   return !!item.handled_at || item.sort_reason === 'person_returned'
 }
