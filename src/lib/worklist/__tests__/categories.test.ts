@@ -46,6 +46,7 @@ import {
   countFoundPairs,
   countFeedRowsFoldedAway,
   countVerifikatMissingDocument,
+  listReconciliationDue,
   listExpensePayoutsDue,
   listExpensePayoutSuggestions,
   listSkattekontoPaymentDue,
@@ -1197,6 +1198,33 @@ describe('countReconciliationDue', () => {
   it('soft-fails to 0 on a query error', async () => {
     enqueue({ error: { message: 'boom' } })
     await expect(countReconciliationDue(supabase, COMPANY, TODAY)).resolves.toBe(0)
+  })
+
+  it('names the accounts it counts and the date they should be signed off through', async () => {
+    enqueue({
+      data: [
+        { account_key: `bank:${CASH_A}`, through_date: '2026-07-31', reopened_at: null },
+        { account_key: 'skattekonto', through_date: '2026-06-30', reopened_at: null },
+      ],
+    })
+    enqueue({
+      data: [
+        { id: CASH_A, iban: 'SE1', currency: 'SEK', ledger_account: '1930', is_primary: true, created_at: '2026-01-01' },
+        { id: CASH_B, iban: 'SE2', currency: 'SEK', ledger_account: '1940', is_primary: false, created_at: '2026-01-01' },
+      ],
+    })
+    enqueue({ count: 12 })
+    await expect(listReconciliationDue(supabase, COMPANY, TODAY)).resolves.toEqual({
+      through: '2026-07-31',
+      account_keys: [`bank:${CASH_B}`, 'skattekonto'],
+    })
+  })
+
+  it('names no account before the first sign-off, nor when a read fails', async () => {
+    enqueue({ data: [] })
+    await expect(listReconciliationDue(supabase, COMPANY, TODAY)).resolves.toEqual({ through: '2026-07-31', account_keys: [] })
+    enqueue({ error: { message: 'boom' } })
+    await expect(listReconciliationDue(supabase, COMPANY, TODAY)).resolves.toEqual({ through: '2026-07-31', account_keys: [] })
   })
 })
 

@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { listReconciliationAccounts } from '@/lib/reconciliation/service'
+import { listReconciliationDue } from '@/lib/worklist/categories'
 import { ISO_DATE_RE } from '@/lib/invariants'
 
 const DATE = ISO_DATE_RE
@@ -11,7 +12,9 @@ const DATE = ISO_DATE_RE
  * The side list of the Avstämning page: every account with an outside truth
  * and its status. Same service function the v1 API and the MCP resource use.
  * ?date_from / ?date_to scope the bank bridge; ?with_status=false skips the
- * per-account status reads when only the list is needed.
+ * per-account status reads when only the list is needed. ?with_due=true adds
+ * `due`: the accounts Hem's "Konton att stämma av" counts and the date they
+ * should be signed off through, for the list that row opens.
  */
 export const GET = withRouteContext(
   'reconciliation.accounts.list',
@@ -22,11 +25,14 @@ export const GET = withRouteContext(
     if ((dateFrom && !DATE.test(dateFrom)) || (dateTo && !DATE.test(dateTo))) {
       return NextResponse.json({ error: 'Ogiltigt datum' }, { status: 400 })
     }
-    const accounts = await listReconciliationAccounts(supabase, companyId, {
-      windowFrom: dateFrom,
-      windowTo: dateTo,
-      withStatus: searchParams.get('with_status') !== 'false',
-    })
-    return NextResponse.json({ data: { accounts } })
+    const [accounts, due] = await Promise.all([
+      listReconciliationAccounts(supabase, companyId, {
+        windowFrom: dateFrom,
+        windowTo: dateTo,
+        withStatus: searchParams.get('with_status') !== 'false',
+      }),
+      searchParams.get('with_due') === 'true' ? listReconciliationDue(supabase, companyId) : null,
+    ])
+    return NextResponse.json({ data: due ? { accounts, due } : { accounts } })
   },
 )
