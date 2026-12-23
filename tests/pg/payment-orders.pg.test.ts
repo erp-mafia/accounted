@@ -1038,6 +1038,86 @@ describe('release_payment_order', () => {
   })
 })
 
+describe('a payment whose signing has finished', () => {
+  /** At the bank, its BankID finished, and the bank has only said that it received it (RCVD). */
+  async function signedOrder(signing: 'signed' | 'awaiting_second_signer' = 'signed') {
+    const paymentId = `op-pay-${randomUUID().slice(0, 8)}`
+    const ctx = await claimedOrder(paymentId)
+    await setStatus(ctx.orderId, 'awaiting_signature', `, provider_status = 'RCVD', provider_status_at = now()`)
+    await getPool().query(`UPDATE public.payment_order_batches SET status = $2, signed_at = now() WHERE id = $1`, [ctx.batchId, signing])
+    return { ...ctx, paymentId }
+  }
+
+  /** Ended the way a write by hand ends it: a status and a name, and nothing the bank said. */
+  const endByHand = (orderId: string, status: string, extra = '') =>
+    setStatus(orderId, status, `, cancelled_at = now(), cancelled_by = user_id ${extra}`)
+
+  const statusOf = async (orderId: string) =>
+    (await getPool().query(`SELECT status FROM public.payment_orders WHERE id = $1`, [orderId])).rows[0].status as string
+
+  const REFUSED = /signing of this payment has finished.*provider_status CANC or RJCT.*resolve_payment_order/
+
+  it.each(['signed', 'awaiting_second_signer'] as const)('is not ended while the bank may still pay it, and keeps its invoice from a second payment (signing %s)', async (signing) => {
+    const ctx = await signedOrder(signing)
+    for (const status of ['cancelled', 'rejected', 'failed']) {
+      await expect(endByHand(ctx.orderId, status)).rejects.toThrow(REFUSED)
+    }
+    // Nor the way round, over a signing given up.
+    await setStatus(ctx.orderId, 'submitted')
+    await expect(endByHand(ctx.orderId, 'cancelled')).rejects.toThrow(REFUSED)
+
+    expect(await statusOf(ctx.orderId)).toBe('submitted')
+    const again = await createOrders(ctx.companyId, ctx.userId, [
+      orderPayload({ supplierInvoiceId: ctx.invoiceId, cashAccountId: ctx.cashAccountId }),
+    ])
+    expect(again).toMatchObject({ ok: false, code: 'already_in_payment' })
+  })
+
+  it.each([
+    ['awaiting_second_signer', 'PATC'],
+    ['accepted', 'ACSP'],
+  ])('is not ended once the bank has taken it further either (%s)', async (status, code) => {
+    const ctx = await signedOrder()
+    await setStatus(ctx.orderId, status, `, provider_status = '${code}', signed_at = now()`)
+    await expect(endByHand(ctx.orderId, 'cancelled')).rejects.toThrow(REFUSED)
+    expect(await statusOf(ctx.orderId)).toBe(status)
+  })
+
+  it.each([
+    ['cancelled', 'CANC'],
+    ['cancelled', 'canc'],
+    ['rejected', 'RJCT'],
+  ])('ends as %s when the bank answers %s', async (status, code) => {
+    const ctx = await signedOrder()
+    // The answer and the move in one statement, as the status sync and a confirmed cancel write them.
+    await endByHand(ctx.orderId, status, `, provider_status = '${code}', provider_status_at = now()`)
+    expect(await statusOf(ctx.orderId)).toBe(status)
+  })
+
+  it.each(['created', 'awaiting_signature', 'failed'])('is let go unsigned as before when its signing never finished (%s)', async (signing) => {
+    const ctx = await claimedOrder(`op-pay-${signing}`)
+    await getPool().query(`UPDATE public.payment_orders SET provider_status = 'RCVD' WHERE id = $1`, [ctx.orderId])
+    if (signing !== 'created') await getPool().query(`UPDATE public.payment_order_batches SET status = $2 WHERE id = $1`, [ctx.batchId, signing])
+    await endByHand(ctx.orderId, 'cancelled')
+    expect(await statusOf(ctx.orderId)).toBe('cancelled')
+  })
+
+  it('takes no other note for the word of a person who looked in the bank', async () => {
+    const ctx = await signedOrder()
+    const note = (detail: Record<string, unknown>) =>
+      getPool().query(
+        `INSERT INTO public.payment_order_events (company_id, payment_order_id, event_type, detail) VALUES ($1, $2, 'cancelled', $3::jsonb)`,
+        [ctx.companyId, ctx.orderId, JSON.stringify(detail)],
+      )
+    await note({ by: 'support', release: 'unsigned', provider_payment_id: ctx.paymentId })
+    await expect(endByHand(ctx.orderId, 'cancelled')).rejects.toThrow(REFUSED)
+    // resolve_payment_order's, about another payment of the same order.
+    await note({ resolution: 'not_at_bank', by: 'person', bank_answer: 'not_found', provider_payment_id: 'op-pay-earlier' })
+    await expect(endByHand(ctx.orderId, 'cancelled')).rejects.toThrow(REFUSED)
+    expect(await statusOf(ctx.orderId)).toBe('awaiting_signature')
+  })
+})
+
 describe('sweep_stale_payment_order_claims', () => {
   const sweep = async (minutes: number) => {
     const { rows } = await getPool().query(`SELECT public.sweep_stale_payment_order_claims(now() - make_interval(mins => $1)) AS result`, [minutes])
@@ -1126,6 +1206,13 @@ describe('resolve_payment_order', () => {
       [ctx.orderId],
     )
     expect(events).toEqual([{ actor_user_id: ctx.userId, detail: { resolution: 'not_at_bank', by: 'person', bank_answer: 'outcome_unknown' } }])
+  })
+
+  it('lets a person cancel an order the bank never answered about although the rest of its signing was signed', async () => {
+    const ctx = await claimedOrder(null)
+    await getPool().query(`UPDATE public.payment_orders SET outcome_unknown_at = now() WHERE id = $1`, [ctx.orderId])
+    await getPool().query(`UPDATE public.payment_order_batches SET status = 'signed', signed_at = now() WHERE id = $1`, [ctx.batchId])
+    expect(await resolve(ctx, 'not_at_bank')).toEqual({ ok: true, status: 'cancelled' })
   })
 
   /** resolve_payment_order not_at_bank on a connection of its own, whose pid a test can watch wait. */
