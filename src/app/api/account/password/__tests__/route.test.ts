@@ -28,7 +28,7 @@ const mockCreateServiceClient = vi.mocked(createServiceClient)
 const mockSleep = vi.mocked(sleep)
 
 type AuthMetadata = Record<string, unknown>
-type AuthErr = { message: string; status?: number; code?: string }
+type AuthErr = { message: string; status?: number; code?: string; reasons?: string[] }
 
 // The access token in the request's cookie, and the one of the session a
 // first-time set mints: the logout of the other sessions must be asked as
@@ -100,7 +100,7 @@ function mockUserClient(opts: {
 function mockService(opts: {
   priorAppMetadata?: AuthMetadata
   // Returned-error from admin.updateUserById when called with { password }
-  passwordSetError?: { message: string; status?: number; code?: string } | null
+  passwordSetError?: AuthErr | null
   // Thrown error from admin.updateUserById when called with { app_metadata }
   flagFlipError?: Error | null
   // Returned-error from admin.generateLink (the link that restores the session)
@@ -442,6 +442,46 @@ describe('POST /api/account/password', () => {
 
       expect(status).toBe(400)
       expect(body.error).toBe('Något gick fel. Försök igen, och kontakta support om det fortsätter.')
+    })
+  })
+
+  describe('a password the auth server would call weak', () => {
+    it('is refused before the auth server is asked when å, ä or ö is its only special character', async () => {
+      mockUserClient({ user: { id: 'user-1', app_metadata: { has_password: false } } })
+      const { updateUserById } = mockService({ priorAppMetadata: { has_password: false } })
+
+      const { status, body } = await parseJsonResponse(
+        await POST(createMockRequest('/api/account/password', { method: 'POST', body: { password: 'Sommaräng1' } })),
+      )
+
+      expect(status).toBe(400)
+      expect(JSON.stringify(body)).toContain('minst ett specialtecken')
+      expect(updateUserById).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      ['characters', 'AUTH_PASSWORD_WEAK', 'Lösenordet är för svagt'],
+      ['pwned', 'AUTH_PASSWORD_LEAKED', 'känd läcka'],
+    ])('is answered with what is wrong when the server says %s, on a first-time set and on a change', async (reason, code, sentence) => {
+      const refusal: AuthErr = { message: 'Password should contain at least one character of each', status: 422, code: 'weak_password', reasons: [reason] }
+      for (const hasPassword of [false, true]) {
+        mockUserClient({
+          user: { id: 'user-1', app_metadata: { has_password: hasPassword } },
+          updateUserError: hasPassword ? refusal : null,
+        })
+        const { updateUserById } = mockService({ passwordSetError: hasPassword ? null : refusal })
+
+        const { status, body } = await parseJsonResponse<{ error?: { code?: string; message?: string } }>(
+          await POST(createMockRequest('/api/account/password', { method: 'POST', body: { password: STRONG_PASSWORD } })),
+        )
+
+        expect(status).toBe(400)
+        expect(body.error?.code).toBe(code)
+        // What the forms show: never the generic "try again later".
+        expect(getErrorMessage(body, { fallback: 'generic' })).toContain(sentence)
+        expect(JSON.stringify(body)).not.toContain('Password should contain')
+        expect(flagFlipCall(updateUserById)).toBeUndefined()
+      }
     })
   })
 

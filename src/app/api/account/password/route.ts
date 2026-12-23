@@ -5,6 +5,7 @@ import { requireAuth } from '@/lib/auth/require-auth'
 import { validateBody } from '@/lib/api/validate'
 import { createLogger } from '@/lib/logger'
 import { userHasPassword } from '@/lib/auth/has-password'
+import { isStrongPassword } from '@/lib/auth/new-password'
 import {
   PASSWORD_CHANGED_REVOCATION_UNCONFIRMED,
   type PasswordChangedDetails,
@@ -25,12 +26,8 @@ const SetPasswordSchema = z.object({
     .string()
     .min(8, 'Lösenordet måste vara minst 8 tecken')
     .refine(
-      (v) =>
-        /[a-z]/.test(v) &&
-        /[A-Z]/.test(v) &&
-        /[0-9]/.test(v) &&
-        /[^a-zA-Z0-9]/.test(v),
-      'Lösenordet måste innehålla versaler, gemener, siffror och specialtecken',
+      isStrongPassword,
+      'Lösenordet måste innehålla versaler, gemener, siffror och minst ett specialtecken, till exempel ! ? # eller %',
     ),
 })
 
@@ -122,7 +119,7 @@ export async function POST(request: Request) {
   const service = createServiceClient()
 
   let updateError:
-    | { message?: string; status?: number; code?: string }
+    | { message?: string; status?: number; code?: string; reasons?: string[] }
     | null
     | undefined = null
 
@@ -142,9 +139,18 @@ export async function POST(request: Request) {
       isFirstTimeSet,
       code: updateError.code,
       status: updateError.status,
+      reasons: updateError.reasons,
     })
     if (needsSecondStep(updateError)) {
       return errorResponseFromCode(SECOND_STEP_REQUIRED, log.child({ userId: user.id }))
+    }
+    // The auth server's own policy refused it. Say what is wrong with the
+    // password: "try again later" sends the person back with the same one.
+    if (updateError.code === 'weak_password') {
+      return errorResponseFromCode(
+        updateError.reasons?.includes('pwned') ? 'AUTH_PASSWORD_LEAKED' : 'AUTH_PASSWORD_WEAK',
+        log.child({ userId: user.id }),
+      )
     }
     return NextResponse.json(
       { error: userFacingFailure(updateError, getErrorMessage(null)) },

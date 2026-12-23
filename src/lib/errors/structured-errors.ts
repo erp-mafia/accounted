@@ -11422,6 +11422,30 @@ const ACCOUNT_SECURITY: Record<string, StructuredErrorEntry> = {
         'The user confirms the second step on /mfa/verify in this same session, and then sends the same request again.',
     },
   },
+  // The auth server's password policy refused the new password. The forms and
+  // the route check the same requirements first (lib/auth/new-password.ts), so
+  // this is what is left when the server's policy is stricter than theirs.
+  AUTH_PASSWORD_WEAK: {
+    httpStatus: 400,
+    message_sv:
+      'Lösenordet är för svagt. Det måste vara minst 8 tecken och innehålla versaler, gemener, siffror och minst ett specialtecken, till exempel ! ? # eller %. Å, ä och ö räknas inte.',
+    message_en:
+      'The password is too weak. It must be at least 8 characters and include uppercase, lowercase, digits and at least one special character, for example ! ? # or %. Letters such as å, ä and ö do not count.',
+    retryable: false,
+    remediation: {
+      description: 'Choose another password that meets the requirements in the message.',
+    },
+  },
+  // The same refusal when the password is on a list of leaked ones.
+  AUTH_PASSWORD_LEAKED: {
+    httpStatus: 400,
+    message_sv: 'Lösenordet finns i en känd läcka av lösenord. Välj ett annat.',
+    message_en: 'This password is in a known password leak. Choose another one.',
+    retryable: false,
+    remediation: {
+      description: 'Choose a password that is not used anywhere else.',
+    },
+  },
   // The password WAS written, and the auth server did not confirm the logout
   // of the user's other sessions that follows it (CASA 2.2.2). A 500 and
   // never retryable: the same password sent again is refused as unchanged,

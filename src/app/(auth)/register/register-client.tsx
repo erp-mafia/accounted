@@ -52,6 +52,7 @@ import { buildLoginHref, persistLoginMethodHint, type LoginMethod } from '@/lib/
 import { handOffLoginEmail } from '@/lib/auth/login-email-handoff'
 import type { SessionAuthMethod } from '@/lib/auth/session-timeout-shared'
 import { INVITE_TOKEN_HEADER } from '@/lib/auth/invite-token-header'
+import { isStrongPassword, passwordRequirements } from '@/lib/auth/new-password'
 import { safeReturnTo } from '@/lib/auth/safe-return-to'
 import { cn } from '@/lib/utils'
 import type { GoTrueAuthSettings } from '@/lib/auth/gotrue-providers'
@@ -343,22 +344,15 @@ export function RegisterClient({ authSettings }: { authSettings: GoTrueAuthSetti
     }
   }
 
-  // The live checklist under the password field mirrors these rules; the
-  // aggregate check gates submission.
+  // The live checklist under the password field; isStrongPassword, the same
+  // requirements together, gates submission.
+  const requirements = passwordRequirements(password)
   const passwordChecks = [
-    { key: 'password_req_length', met: password.length >= 8 },
-    { key: 'password_req_case', met: /[a-z]/.test(password) && /[A-Z]/.test(password) },
-    { key: 'password_req_number', met: /[0-9]/.test(password) },
-    { key: 'password_req_special', met: /[^a-zA-Z0-9]/.test(password) },
+    { key: 'password_req_length', met: requirements.length },
+    { key: 'password_req_case', met: requirements.letterCase },
+    { key: 'password_req_number', met: requirements.number },
+    { key: 'password_req_special', met: requirements.special },
   ] as const
-
-  function isStrongPassword(pw: string): boolean {
-    return pw.length >= 8
-      && /[a-z]/.test(pw)
-      && /[A-Z]/.test(pw)
-      && /[0-9]/.test(pw)
-      && /[^a-zA-Z0-9]/.test(pw)
-  }
 
   const handleRegister = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault()
