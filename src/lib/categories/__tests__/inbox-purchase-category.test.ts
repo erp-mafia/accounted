@@ -302,28 +302,34 @@ describe('resolveInboxPurchaseCategories: as last time', () => {
       supplier: { name: 'Exempeltrafiken AB' },
       invoice: { invoiceDate: '2026-05-20', currency: 'SEK' },
       lineItems: [{ description: 'Zon 1, 60 min, vuxen', lineTotal: 40 }],
-      totals: { total: 40 },
+      totals: { total: 40, vatAmount: 2.26 },
       ...overrides,
     })
   /** An item booked on a day of May 2026, with the person's choice when it has one. */
   const booked = (
     day: number,
-    { name = 'Exempeltrafiken AB', code = null, via = 'dashboard', status = 'posted', account = '5810' }: {
+    { name = 'Exempeltrafiken AB', code = null, via = 'dashboard', status = 'posted', account = '5810', also = [], invoice = false }: {
       name?: string
       code?: string | null
       via?: string
       status?: string
       account?: string
+      also?: string[]
+      invoice?: boolean
     } = {},
   ) => ({
     id: `${name}-${day}`,
     supplier_name: name,
     purchaseCategory: code ? { code, source: 'person', set_at: '2026-05-01T08:00:00.000Z', set_via: via } : null,
-    entry: {
+    entry: invoice ? null : {
       status,
       created_at: `2026-05-${String(day).padStart(2, '0')}T08:00:00.000Z`,
-      lines: [{ account_number: account }, { account_number: '2641' }, { account_number: '1930' }],
+      lines: [
+        ...[account, ...also, '2641'].map((account_number) => ({ account_number, debit_amount: 10 })),
+        ...['3740', '1930'].map((account_number) => ({ account_number, debit_amount: 0 })),
+      ],
     },
+    invoice: invoice ? { created_at: `2026-05-${String(day).padStart(2, '0')}T08:00:00.000Z` } : null,
   })
   const resolve = async (earlier: unknown[], extracted: Record<string, unknown> = ticket()) => {
     mock.enqueue({ data: [] })
@@ -343,7 +349,7 @@ describe('resolveInboxPurchaseCategories: as last time', () => {
 
     // The company's own booked items, and nothing else.
     expect(mock.findCalls('invoice_inbox_items', 'eq')).toEqual([['company_id', COMPANY]])
-    expect(mock.findCall('invoice_inbox_items', 'not')).toEqual(['created_journal_entry_id', 'is', null])
+    expect(mock.findCall('invoice_inbox_items', 'or')).toEqual(['created_journal_entry_id.not.is.null,created_supplier_invoice_id.not.is.null'])
   })
 
   it('keeps the choice standing through later items booked as proposed', async () => {
@@ -359,14 +365,37 @@ describe('resolveInboxPurchaseCategories: as last time', () => {
     expect(await resolve([])).toBeNull()
   })
 
+  it('asks when a later item leaves doubt: split with something else or private, chosen by an API key, or registered as an invoice', async () => {
+    const chosen = booked(3, { code: train })
+    expect(await resolve([chosen, booked(7, { also: ['6990'] })])).toBeNull()
+    expect(await resolve([booked(3, { code: train, also: ['6110'] })])).toBeNull()
+    expect(await resolve([booked(3, { code: train, also: ['2893'] })])).toBeNull()
+    expect(await resolve([chosen, booked(7, { code: 'expense.travel.flight', via: 'api' })])).toBeNull()
+    expect(await resolve([chosen, booked(7, { invoice: true })])).toBeNull()
+    // By when it was registered, not where it stands in the answer (an old arrival, registered last).
+    expect(await resolve([chosen, booked(1), booked(7, { invoice: true, code: 'expense.travel.flight' })])).toBeNull()
+    expect((await resolve([booked(2, { invoice: true }), chosen]))?.code).toBe(train)
+  })
+
+  it('asks where the one-click plan would settle what a person should (repeatsLastCategory), and offers the choice first', async () => {
+    const refreshments = 'expense.personnel.refreshments'
+    expect(await resolve([booked(3, { code: refreshments, account: '7690' })])).toBeNull()
+    mock.enqueue({ data: [] })
+    mock.enqueue({ data: [] })
+    mock.enqueue({ data: [booked(3, { code: refreshments, account: '7690' })] })
+    const { proposal, alternatives } = await resolveInboxPurchaseCategoryChoices(supabase, COMPANY, { id: 'a', extracted_data: ticket() })
+    expect(proposal).toBeNull()
+    expect(alternatives[0]).toEqual({ code: refreshments, source: 'counterparty' })
+  })
+
   it('asks where the seller is abroad, the amount is the size of an asset, or no total was read', async () => {
     const earlier = [booked(3, { code: train })]
     expect((await resolve(earlier))?.code).toBe(train)
     expect(await resolve(earlier, ticket({ supplier: { name: 'Exempeltrafiken AB', vatNumber: 'DE123456789' } }))).toBeNull()
     expect(await resolve(earlier, ticket({ supplier: { name: 'Exempeltrafiken AB', address: '1 Example Street, Dublin, Ireland' } }))).toBeNull()
     expect(await resolve(earlier, ticket({ invoice: { invoiceDate: '2026-05-20', currency: 'EUR' } }))).toBeNull()
-    expect(await resolve(earlier, ticket({ totals: { total: 64000 } }))).toBeNull()
-    expect(await resolve(earlier, ticket({ totals: { total: null } }))).toBeNull()
+    expect(await resolve(earlier, ticket({ totals: { total: 64000, vatAmount: 12800 } }))).toBeNull()
+    expect(await resolve(earlier, ticket({ totals: { total: null, vatAmount: 2.26 } }))).toBeNull()
   })
 
   it('reads the earlier items once for a page, and only when an item has no category', async () => {

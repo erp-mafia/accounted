@@ -703,12 +703,6 @@ describe('proposePurchaseCategory: as last time, where nothing else decides', ()
     expect(proposePurchaseCategory({ extraction: ticket, ...last(train), personNote: 'Taxi till kunden' })).toBeNull()
   })
 
-  it('never repeats a category whose deduction turns on who was there, but offers it first', () => {
-    const input: PurchaseCategoryInput = { extraction: ticket, ...last('expense.representation.staff') }
-    expect(proposePurchaseCategory(input)).toBeNull()
-    expect(purchaseCategoryAlternatives(input)[0]).toEqual({ code: 'expense.representation.staff', source: 'counterparty' })
-  })
-
   it.each(['restaurant', 'cafe', 'grocery'])('asks at a %s whatever was chosen last time: this one can be representation', (merchantCategory) => {
     const dinner = receipt([{ description: 'Entrecôte 2 st', lineTotal: 1600 }], { merchantCategory })
     for (const code of ['expense.personnel.refreshments', 'expense.consumables.operating_supplies', 'expense.marketing.events']) {
@@ -718,7 +712,7 @@ describe('proposePurchaseCategory: as last time, where nothing else decides', ()
     expect(proposePurchaseCategory({ extraction: byName, ...last('expense.personnel.refreshments') })).toBeNull()
   })
 
-  it('only offers the choice where the purchase is not an everyday one', () => {
+  it('only offers the choice where the purchase needs the person (offerOnly)', () => {
     const input: PurchaseCategoryInput = { extraction: ticket, ...last(train, true) }
     expect(proposePurchaseCategory(input)).toBeNull()
     expect(purchaseCategoryAlternatives(input)[0]).toEqual({ code: train, source: 'counterparty' })

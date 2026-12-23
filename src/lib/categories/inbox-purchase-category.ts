@@ -42,11 +42,9 @@ import {
   patternDirection,
   patternReplayPlan,
 } from '@/lib/bookkeeping/counterparty-templates'
-import { isKronorCurrency } from '@/lib/bookkeeping/currency-utils'
-import { getCapitalizationThreshold } from '@/lib/bookkeeping/mapping-engine'
+import { isGeneratedVatAccount } from '@/lib/bookkeeping/vat-entries'
 import { createLogger } from '@/lib/logger'
-import { swedishToday } from '@/lib/utils'
-import { looksForeign, sellerCountry, swedishVatNumberAbroad } from '@/lib/vat/seller-country'
+import { repeatsLastCategory } from '@/lib/operations/inkorg-one-click'
 import {
   proposePurchaseCategory,
   purchaseCategoryAlternatives,
@@ -191,20 +189,24 @@ function supplierKeyOf(name: string | null): string | null {
   return key && key.length >= 2 ? key : null
 }
 
-/** A booked item as loadLastChoices reads it, with the verifikat that books it. */
+/** A booked item as loadLastChoices reads it, with the verifikat that books it or the supplier invoice it became. */
 interface BookedItemRow {
   supplier_name: string | null
   purchaseCategory: Partial<StoredPurchaseCategory> | null
-  entry: { status: string; created_at: string; lines: Array<{ account_number: string }> | null } | null
+  entry: { status: string; created_at: string; lines: Array<{ account_number: string; debit_amount: number | string }> | null } | null
+  invoice: { created_at: string } | null
 }
 
 /**
  * The category a person chose on each of these suppliers' latest booked item.
  * An item booked as proposed stores no choice, so an earlier one still
  * stands, as long as the books agree: the item it was made on and every later
- * one of the supplier is booked, not reversed, on an account of that category
- * (a correction moves the item to the corrected verifikat). A choice an API
- * key wrote with nobody looking (set_via api) is not a person's to repeat.
+ * one of the supplier is booked, not reversed, with all it debits beside the
+ * moms on accounts of that category, so no part of it was private or something
+ * else (a correction moves the item to the corrected verifikat).
+ * A later one registered as a supplier invoice is not read further, so it
+ * leaves the question to the person, and so does a choice an API key wrote
+ * with nobody looking (set_via api).
  */
 async function loadLastChoices(
   supabase: SupabaseClient,
@@ -215,47 +217,32 @@ async function loadLastChoices(
     .from('invoice_inbox_items')
     .select(
       'id, supplier_name:extracted_data->supplier->>name, purchaseCategory:extracted_data->purchaseCategory, ' +
-        'entry:journal_entries!invoice_inbox_items_created_journal_entry_id_fkey(status, created_at, lines:journal_entry_lines(account_number))',
+        'entry:journal_entries!invoice_inbox_items_created_journal_entry_id_fkey(status, created_at, lines:journal_entry_lines(account_number, debit_amount)), ' +
+        'invoice:supplier_invoices!invoice_inbox_items_created_supplier_invoice_id_fkey(created_at)',
     )
     .eq('company_id', companyId)
-    .not('created_journal_entry_id', 'is', null)
+    .or('created_journal_entry_id.not.is.null,created_supplier_invoice_id.not.is.null')
     .order('created_at', { ascending: false })
     .limit(BOOKED_ITEMS_READ)
   if (error) throw error
 
-  const bookedAt = (row: BookedItemRow) => row.entry?.created_at ?? ''
+  const bookedAt = (row: BookedItemRow) => row.entry?.created_at ?? row.invoice?.created_at ?? ''
   const latestFirst = ((data ?? []) as unknown as BookedItemRow[]).sort((a, b) => bookedAt(b).localeCompare(bookedAt(a)))
-  // Per supplier: what each booking could be, back to the one with a choice, and then the choice (null: the books disagree).
-  const bookedAs = new Map<string, Array<Set<PurchaseCategoryCode>>>()
+  // Per supplier: the accounts each booking debits, back to the one with a choice, and then the choice (null: ask).
+  const bookedOn = new Map<string, string[][]>()
   const choices = new Map<string, PurchaseCategoryCode | null>()
   for (const row of latestFirst) {
     const key = supplierKeyOf(row.supplier_name)
     if (!key || !keys.has(key) || choices.has(key)) continue
-    const accounts = row.entry?.status === 'posted' ? (row.entry.lines ?? []).map((l) => l.account_number) : []
-    const booked = [...(bookedAs.get(key) ?? []), new Set(accounts.flatMap((a) => SE_PURCHASE_CATEGORY_PACK.categoriesFor(a)))]
-    bookedAs.set(key, booked)
-    const code = row.purchaseCategory?.set_via === 'api' ? null : readPurchaseCategoryOverride({ purchaseCategory: row.purchaseCategory })
-    if (code) choices.set(key, booked.every((codes) => codes.has(code)) ? code : null)
+    const debits = row.entry?.status === 'posted' ? (row.entry.lines ?? []).filter((l) => Number(l.debit_amount) > 0) : []
+    const booked = [...(bookedOn.get(key) ?? []), debits.map((l) => l.account_number).filter((a) => !isGeneratedVatAccount(a))]
+    bookedOn.set(key, booked)
+    const code = readPurchaseCategoryOverride({ purchaseCategory: row.purchaseCategory })
+    if (!code) continue
+    const holds = (accounts: string[]) => accounts.length > 0 && accounts.every((a) => SE_PURCHASE_CATEGORY_PACK.categoriesFor(a).includes(code))
+    choices.set(key, row.purchaseCategory?.set_via !== 'api' && booked.every(holds) ? code : null)
   }
   return new Map([...choices].flatMap(([key, code]) => (code ? [[key, code] as const] : [])))
-}
-
-/**
- * Whether the reading is an everyday purchase: from a seller that reads as
- * Swedish (the one-click planner's rule), in kronor, below the limit where
- * equipment is an asset. Anything else, or a total nobody read, is not.
- */
-function isEverydayPurchase(extracted: Record<string, unknown> | null): boolean {
-  const reading = extracted as Partial<InvoiceExtractionResult> | null
-  const currency = reading?.invoice?.currency
-  const total = reading?.totals?.total
-  if (!isKronorCurrency(currency) || typeof total !== 'number') return false
-  const { region } = sellerCountry(reading?.supplier)
-  const swedish =
-    region === 'se' ||
-    (region === null && !swedishVatNumberAbroad(reading?.supplier) && !looksForeign({ currency, address: reading?.supplier?.address }))
-  const year = Number(reading?.invoice?.invoiceDate?.slice(0, 4)) || Number(swedishToday().slice(0, 4))
-  return swedish && total <= getCapitalizationThreshold(year)
 }
 
 // ── Readings ──────────────────────────────────────────────────
@@ -411,7 +398,9 @@ async function readPurchaseCategoryInputs(
       const lastChoices = await loadLastChoices(supabase, companyId, new Set(undecided.map((u) => u.key)))
       for (const { row, key, input } of undecided) {
         const code = lastChoices.get(key)
-        if (code) out.set(row.id, { ...input, lastChoice: { code, offerOnly: !isEverydayPurchase(row.extracted_data) } })
+        if (!code) continue
+        const reading = row.extracted_data as unknown as InvoiceExtractionResult | null
+        out.set(row.id, { ...input, lastChoice: { code, offerOnly: !repeatsLastCategory(reading, code) } })
       }
     } catch (error) {
       unread(error)

@@ -48,7 +48,6 @@
  * by hand: what else it points to besides the proposal, never a guess.
  */
 import { SE_PURCHASE_CATEGORY_PACK } from '@/lib/bookkeeping/bas-data/purchase-category-accounts'
-import { deductionLimited } from '@/lib/vat/purchase-category-vat-nature'
 import {
   isPurchaseCategoryCode,
   PURCHASE_CATEGORY_CODES,
@@ -98,9 +97,10 @@ export interface PurchaseCategoryInput {
   counterparty?: { account: string; cleanHits: number } | null
   /**
    * The code a person chose on the counterparty's latest booked underlag, if
-   * any; unknown codes are ignored. offerOnly: this purchase is not an
-   * everyday one (a seller abroad, the size of an asset), so the choice is
-   * offered in the picker and never proposed.
+   * any; unknown codes are ignored. offerOnly: the one-click plan would book
+   * on it what a person should be asked about (repeatsLastCategory,
+   * lib/operations/inkorg-one-click.ts), so the choice is offered in the
+   * picker and never proposed.
    */
   lastChoice?: { code: string; offerOnly?: boolean } | null
   /** What extraction read off the document. */
@@ -328,13 +328,11 @@ export function proposePurchaseCategory(
  * Whether last time's choice may stand for this purchase too. It decides the
  * account and the VAT of a one-click booking, so anything that speaks against
  * it leaves the question to the person:
- *   - a category whose deduction turns on who was there (deductionLimited),
- *     and a merchant kind that can mean one (a restaurant, a café, a grocer:
- *     every kind of several meanings): last time's coffee says nothing about
- *     this dinner;
- *   - a seller abroad or an amount the size of an asset (offerOnly): the
- *     planner's own questions about goods from abroad and equipment to
- *     capitalise go by the category, so it must be this purchase's;
+ *   - a purchase whose VAT or account the category alone would settle wrongly
+ *     (offerOnly): no receipt, no VAT on it, a seller abroad, an amount the
+ *     size of an asset, or a category near representation, meals and gifts;
+ *   - a merchant kind of several meanings (a restaurant, a café, a grocer):
+ *     last time's coffee says nothing about this dinner;
  *   - a line that names something else, a booked or suggested account outside
  *     the category, or the person's own words on this underlag.
  */
@@ -342,7 +340,6 @@ function repeatsLastTime(last: PurchaseCategoryCode, input: PurchaseCategoryInpu
   const agrees = (account: string | null | undefined) => !account || pack.categoriesFor(account).includes(last)
   return (
     !input.lastChoice?.offerOnly &&
-    !deductionLimited(last) &&
     merchantKindCategories(input.extraction).length === 0 &&
     !input.personNote?.trim() &&
     agrees(input.counterparty?.account) &&
