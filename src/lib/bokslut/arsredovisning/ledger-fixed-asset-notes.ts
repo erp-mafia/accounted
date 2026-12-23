@@ -137,9 +137,9 @@ export function financialAccountsMovedBothWays(rows: readonly Row[], underK3: bo
 }
 
 /** The year's movement on accounts of one kind, without what only went in and out (internalMovement). */
-function yearsMovement(rows: Row[], vouchers: readonly WriteDownVoucher[]): Movement {
+function yearsMovement(rows: Row[], vouchers: readonly WriteDownVoucher[], movedBetween: MovedBetween): Movement {
   const sum = sumMovement(rows)
-  const internal = internalMovement(new Set(rows.map((row) => row.account_number)), vouchers)
+  const internal = internalMovement(new Set(rows.map((row) => row.account_number)), vouchers, movedBetween)
   const taken = Math.max(0, Math.min(internal, sum.increase, -sum.decrease))
   return { ...sum, increase: roundOre(sum.increase - taken), decrease: roundOre(sum.decrease + taken) }
 }
@@ -162,8 +162,8 @@ export function buildFinancialFixedAssetsNote(
   const blocks: string[] = []
   const posts: string[] = []
   for (const { post, label, cost: costRows, impairment: impairmentRows } of financialPosts(rows, opts.underK3)) {
-    const cost = yearsMovement(costRows, opts.vouchers ?? [])
-    const impairment = yearsMovement(impairmentRows, opts.vouchers ?? [])
+    const cost = yearsMovement(costRows, opts.vouchers ?? [], holdingsMovedBetween)
+    const impairment = yearsMovement(impairmentRows, opts.vouchers ?? [], holdingsWriteDownsMovedBetween)
     if (isZero(cost) && isZero(impairment)) continue
     const lines = [
       label,
@@ -371,15 +371,63 @@ export function hasBothWriteDownMovements(sum: Pick<PostWriteDownsOutsideRegiste
   return sum.written >= 0.005 && sum.released >= 0.005
 }
 
+/** How much of a verifikat only moved a balance from one of the accounts to another: the part its own lines prove. */
+type MovedBetween = (accounts: ReadonlySet<string>, voucher: WriteDownVoucher) => number
+
+/**
+ * Write-down accounts: what the verifikat credited them beyond what its
+ * other lines debit (a nedskrivning has its cost, or the asset it came with,
+ * on the debit side). A verifikat that books a nedskrivning on one account
+ * and an återföring on another, each against the result, moves nothing and
+ * keeps both.
+ */
+const writeDownsMovedBetween: MovedBetween = (accounts, voucher) => {
+  let debit = 0
+  let credit = 0
+  let otherDebit = 0
+  for (const line of voucher.lines) {
+    if (accounts.has(line.account_number)) {
+      debit += line.debit || 0
+      credit += line.credit || 0
+    } else {
+      otherDebit += line.debit || 0
+    }
+  }
+  return Math.max(0, Math.min(debit, credit - otherDebit))
+}
+
+/**
+ * Accounts of anskaffningsvärden: a holding sold and another bought in one
+ * verifikat also credits one account and debits another, with the money, the
+ * claim or the gain on its other lines. So a balance only moved when every
+ * line is on a financial fixed asset, from one account to another; anything
+ * else stays as booked.
+ */
+const holdingsMovedBetween: MovedBetween = (accounts, voucher) => {
+  const net = new Map<string, number>()
+  for (const line of voucher.lines) {
+    if (k2BrSectionForAccount(line.account_number, 'aktiebolag') !== 'finansiellaAnlaggningstillgangar') return 0
+    if (!accounts.has(line.account_number)) continue
+    net.set(line.account_number, (net.get(line.account_number) ?? 0) + (line.debit || 0) - (line.credit || 0))
+  }
+  let raised = 0
+  let lowered = 0
+  for (const amount of net.values()) {
+    raised += Math.max(0, amount)
+    lowered += Math.max(0, -amount)
+  }
+  return Math.min(raised, lowered)
+}
+
+/** The holdings' nedskrivningar: as any write-down, and they also move with a holding that does. */
+const holdingsWriteDownsMovedBetween: MovedBetween = (accounts, voucher) =>
+  Math.max(writeDownsMovedBetween(accounts, voucher), holdingsMovedBetween(accounts, voucher))
+
 /**
  * What the year's verifikat put on both sides of the accounts without
  * anything coming in or going out:
- *   - a verifikat that moves a balance from one of the accounts to another.
- *     Only the part its own lines prove: what it credited the accounts
- *     beyond what its other lines debit (a nedskrivning has its cost, or the
- *     asset it came with, on the debit side). A verifikat that books a
- *     nedskrivning on one account and an återföring on another, each against
- *     the result, moves nothing and keeps both;
+ *   - a verifikat that moves a balance from one of the accounts to another
+ *     (movedBetween, by the kind of accounts);
  *   - a verifikat and its storno, both in the year, cancel each other (a
  *     write-down posted through the register and reversed again is in the
  *     ledger twice and in the register not at all).
@@ -387,7 +435,11 @@ export function hasBothWriteDownMovements(sum: Pick<PostWriteDownsOutsideRegiste
  * replaced is: the trial balance leaves out the year's own only, so the
  * replaced one and its storno are in the year's debits and credits.
  */
-function internalMovement(accounts: ReadonlySet<string>, vouchers: readonly WriteDownVoucher[]): number {
+function internalMovement(
+  accounts: ReadonlySet<string>,
+  vouchers: readonly WriteDownVoucher[],
+  movedBetween: MovedBetween,
+): number {
   const byId = new Map(vouchers.map((voucher) => [voucher.id, voucher]))
   const reversed = new Set(vouchers.map((voucher) => voucher.reverses_id))
   // Per verifikat: what it credited and debited on the accounts once a
@@ -398,16 +450,12 @@ function internalMovement(accounts: ReadonlySet<string>, vouchers: readonly Writ
     if (voucher.source_type === 'opening_balance' && !reversed.has(voucher.id)) continue
     let debit = 0
     let credit = 0
-    let otherDebit = 0
     for (const line of voucher.lines) {
-      if (accounts.has(line.account_number)) {
-        debit += line.debit || 0
-        credit += line.credit || 0
-      } else {
-        otherDebit += line.debit || 0
-      }
+      if (!accounts.has(line.account_number)) continue
+      debit += line.debit || 0
+      credit += line.credit || 0
     }
-    const moved = Math.max(0, Math.min(debit, credit - otherDebit))
+    const moved = movedBetween(accounts, voucher)
     internal += moved
     net.set(voucher.id, { credit: credit - moved, debit: debit - moved })
   }
@@ -434,7 +482,8 @@ export function withoutInternalMovements(
 ): Map<string, PostWriteDownsOutsideRegister> {
   const result = new Map<string, PostWriteDownsOutsideRegister>()
   for (const [post, sum] of outside) {
-    const taken = roundOre(Math.min(internalMovement(new Set(sum.accounts), vouchers), sum.written, sum.released))
+    const internal = internalMovement(new Set(sum.accounts), vouchers, writeDownsMovedBetween)
+    const taken = roundOre(Math.min(internal, sum.written, sum.released))
     result.set(post, {
       ...sum,
       written: roundOre(sum.written - taken),

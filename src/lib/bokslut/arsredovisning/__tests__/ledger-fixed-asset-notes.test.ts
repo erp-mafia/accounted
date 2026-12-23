@@ -121,6 +121,45 @@ describe('buildFinancialFixedAssetsNote: what came in and went out', () => {
     )
   })
 
+  it('leaves out the move of an impaired holding with its nedskrivningar', () => {
+    const rows = [
+      row('1380', 'Andra långfristiga fordringar', 500, 0, 500),
+      row('1385', 'Kapitalförsäkring', 0, 500, 0),
+      row('1388', 'Ackumulerade nedskrivningar', -50, 50, 0),
+      row('1389', 'Ackumulerade nedskrivningar', 0, 0, 50),
+    ]
+    const body = bodyOf(rows, [voucher('move', [['1385', 500, 0], ['1380', 0, 500], ['1388', 50, 0], ['1389', 0, 50]])])
+    expect(body).toContain('  Tillkommande: 0 kr\n  Avgående: 0 kr\n  Utgående anskaffningsvärde: 500 kr')
+    expect(body).toContain('  Årets nedskrivningar: 0 kr\n  Återförda och avgående nedskrivningar: 0 kr')
+  })
+
+  it.each<[string, Array<[string, number, number]>, string, string]>([
+    ['at a gain', [['1351', 700, 0], ['1350', 0, 500], ['8220', 0, 200]], '700', '500'],
+    ['at a loss', [['1351', 400, 0], ['8230', 100, 0], ['1350', 0, 500]], '400', '500'],
+    ['on one account, at a gain', [['1350', 700, 0], ['1350', 0, 500], ['8220', 0, 200]], '700', '500'],
+    ['with the rest to the bank', [['1351', 300, 0], ['1930', 200, 0], ['1350', 0, 500]], '300', '500'],
+    ['through the bank at the booked value', [['1930', 500, 0], ['1350', 0, 500], ['1351', 500, 0], ['1930', 0, 500]], '500', '500'],
+  ])('keeps a holding sold and another bought in one verifikat, %s', (_, lines, bought, sold) => {
+    const of = (account: string, side: 1 | 2) =>
+      lines.filter((line) => line[0] === account).reduce((sum, line) => sum + line[side], 0)
+    const rows = [
+      row('1350', 'Andelar i börsnoterade företag', 500, of('1350', 1), of('1350', 2)),
+      row('1351', 'Andelar i fonder', 0, of('1351', 1), of('1351', 2)),
+    ]
+    const switched = voucher('switch', lines)
+    expect(bodyOf(rows, [switched])).toContain(`  Tillkommande: ${bought} kr\n  Avgående: \u2212${sold} kr`)
+    // Reversed in the year, all of it goes.
+    const back = voucher('back', lines.map(([account, debit, credit]) => [account, credit, debit]), {
+      source_type: 'storno',
+      reverses_id: 'switch',
+    })
+    const both = rows.map((r) => {
+      const total = r.period_debit + r.period_credit
+      return row(r.account_number, r.account_name, r.opening_debit, total, total)
+    })
+    expect(bodyOf(both, [switched, back])).toContain('  Tillkommande: 0 kr\n  Avgående: 0 kr\n  Utgående anskaffningsvärde: 500 kr')
+  })
+
   it('has no block for a post that only held a verifikat and its storno', () => {
     const storno = voucher('back', [['1385', 0, 200], ['1930', 200, 0]], { source_type: 'storno', reverses_id: 'deposit' })
     expect(
