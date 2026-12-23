@@ -58,7 +58,7 @@ export function MissingFocusStage({
   finishing: boolean
   onFiles: (files: File[]) => void
   /** Saves the purchase's supplier as a portal at this link; resolves true when it was saved. */
-  onAddPortal?: (url: string) => Promise<boolean>
+  onAddPortal?: (url: string) => Promise<string | null>
   /** False for a read-only member: no file can be chosen or dropped. */
   canWrite?: boolean
 }) {
@@ -160,9 +160,9 @@ export function MissingFocusStage({
           (addingPortal ? (
             <PortalLinkForm
               onSave={async (url) => {
-                const saved = await onAddPortal(url)
-                if (saved) setAddingPortal(false)
-                return saved
+                const failure = await onAddPortal(url)
+                if (!failure) setAddingPortal(false)
+                return failure
               }}
               onCancel={() => setAddingPortal(false)}
             />

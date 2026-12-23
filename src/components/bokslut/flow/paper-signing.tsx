@@ -128,6 +128,8 @@ export function PaperSigning({
   const [dates, setDates] = React.useState<Record<string, string>>({})
   const [confirmed, setConfirmed] = React.useState(false)
   const [saving, setSavingState] = React.useState(false)
+  // A BankID link that could not be cancelled is said beside Spara, where it was pressed.
+  const [cancelFailure, setCancelFailure] = React.useState<string | null>(null)
   const setSaving = (next: boolean) => {
     setSavingState(next)
     onSavingChange?.(next)
@@ -141,6 +143,7 @@ export function PaperSigning({
   const save = async () => {
     if (!ready || held) return
     setSaving(true)
+    setCancelFailure(null)
     let recorded = 0
     try {
       for (const request of expired) {
@@ -151,11 +154,7 @@ export function PaperSigning({
           // an admin may) keeps the version on the BankID track: say so and
           // mark nothing, rather than let the server refuse the first slot
           // with a reason that does not fit.
-          toast({
-            title: t('signatures.paper_cancel_failed'),
-            description: getErrorMessage(signingErrorBody(error) ?? error, { locale }),
-            variant: 'destructive',
-          })
+          setCancelFailure(`${t('signatures.paper_cancel_failed')}: ${getErrorMessage(signingErrorBody(error) ?? error, { locale })}`)
           return
         }
       }
@@ -250,7 +249,9 @@ export function PaperSigning({
             <span>{t('signatures.paper_confirm')}</span>
           </label>
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-end">
-            {!evidence.ready ? (
+            {cancelFailure ? (
+              <p role="alert" className="min-w-0 flex-1 text-[12px] leading-4 text-destructive">{cancelFailure}</p>
+            ) : !evidence.ready ? (
               <p className="min-w-0 flex-1 text-xs leading-[18px] text-muted-foreground">{tSteps('signature_evidence_hint')}</p>
             ) : null}
             <Button

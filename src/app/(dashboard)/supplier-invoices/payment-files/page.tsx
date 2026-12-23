@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { Fragment, useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useLocale, useTranslations } from 'next-intl'
 import { PageHeader } from '@/components/ui/page-header'
@@ -16,6 +16,7 @@ import {
   DialogConsequence,
   DialogContent,
   DialogDescription,
+  DialogFailure,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -29,6 +30,7 @@ import {
 } from '@/components/ui/slide-over'
 import { DocumentTextIcon } from '@/components/icons'
 import { useToast } from '@/components/ui/use-toast'
+import { RowFailure, useRowFailure } from '@/components/ui/row-failure'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { downloadFile } from '@/lib/browser/download-file'
 import { failureDescription } from '@/lib/browser/action-failure'
@@ -74,6 +76,9 @@ export default function PaymentFilesPage() {
   const tCommon = useTranslations('common')
   const locale = useLocale() as ErrorLocale
   const { toast } = useToast()
+  // A file that could not be downloaded is said where Ladda ner igen was
+  // pressed: under its row, or in the open file's footer ('detail').
+  const downloadFailure = useRowFailure()
   const { canWrite } = useCanWrite()
 
   const [batches, setBatches] = useState<BatchListRow[]>([])
@@ -152,9 +157,10 @@ export default function PaymentFilesPage() {
     }
   }, [])
 
-  async function handleDownload(batch: Pick<SupplierPaymentBatch, 'id' | 'created_at' | 'format'>) {
+  async function handleDownload(batch: Pick<SupplierPaymentBatch, 'id' | 'created_at' | 'format'>, from: 'row' | 'detail') {
     if (downloadingId) return
     setDownloadingId(batch.id)
+    downloadFailure.clear()
     try {
       const result = await downloadFile({
         url: `/api/supplier-invoices/payment-batches/${batch.id}/file`,
@@ -163,14 +169,13 @@ export default function PaymentFilesPage() {
         locale,
       })
       if (!result.ok) {
-        toast({
-          title: t('download_failed_title'),
-          description: failureDescription(result, {
+        downloadFailure.fail(
+          from === 'detail' ? 'detail' : batch.id,
+          `${t('download_failed_title')}: ${failureDescription(result, {
             timeout: t('download_timeout'),
             network: t('download_network'),
-          }),
-          variant: 'destructive',
-        })
+          })}`,
+        )
       }
     } finally {
       setDownloadingId(null)
@@ -270,10 +275,10 @@ export default function PaymentFilesPage() {
         failed > 0 ? t('mark_all_result_failed', { count: failed }) : null,
         skippedSettled > 0 ? t('mark_all_result_settled', { count: skippedSettled }) : null,
       ].filter((line): line is string => line !== null)
+      // What was booked first, calmly; the ones that failed are listed in the sheet.
       toast({
         title: t('mark_all_result_title', { booked }),
         description: outcomes.length > 0 ? outcomes.join(' ') : undefined,
-        variant: failed > 0 ? 'destructive' : undefined,
       })
       if (failed > 0) setMarkAllFailures({ batchId: detail.id, items: failures })
       await fetchBatches()
@@ -332,8 +337,8 @@ export default function PaymentFilesPage() {
             </thead>
             <tbody className="stagger-enter">
               {batches.map((batch) => (
+                <Fragment key={batch.id}>
                 <tr
-                  key={batch.id}
                   className="group cursor-pointer transition-colors duration-150 hover:bg-secondary/35"
                   onClick={() => openDetail(batch.id)}
                 >
@@ -369,7 +374,7 @@ export default function PaymentFilesPage() {
                         <button
                           type="button"
                           className={QUIET_LINK_CLASS}
-                          onClick={() => handleDownload(batch)}
+                          onClick={() => handleDownload(batch, 'row')}
                           disabled={downloadingId !== null}
                         >
                           {t('download_again')}
@@ -387,6 +392,14 @@ export default function PaymentFilesPage() {
                     </span>
                   </td>
                 </tr>
+                {downloadFailure.failureFor(batch.id) && (
+                  <tr>
+                    <td colSpan={5} className="px-2 pb-2">
+                      <RowFailure>{downloadFailure.failureFor(batch.id)}</RowFailure>
+                    </td>
+                  </tr>
+                )}
+                </Fragment>
               ))}
             </tbody>
           </table>
@@ -518,10 +531,11 @@ export default function PaymentFilesPage() {
               </SlideOverBody>
               <SlideOverFooter>
                 <div className="flex w-full flex-wrap items-center justify-end gap-3">
+                  {downloadFailure.failureFor('detail') && <DialogFailure>{downloadFailure.failureFor('detail')}</DialogFailure>}
                   {detail.status === 'created' && (
                     <Button
                       variant="outline"
-                      onClick={() => handleDownload(detail)}
+                      onClick={() => handleDownload(detail, 'detail')}
                       disabled={downloadingId !== null}
                     >
                       {t('download_again')}

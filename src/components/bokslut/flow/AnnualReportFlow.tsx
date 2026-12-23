@@ -228,6 +228,7 @@ function AnnualReportFlowYear({ periodId, sendsReturn }: { periodId: string; sen
   // and holds every approval while the newest one failed (read-order.ts).
   const [reads] = useState(() => new ReportReadOrder())
   const [readFailed, setReadFailed] = useState(false)
+  const [approveFailure, setApproveFailure] = useState<{ step: ApprovableStepKey; text: string } | null>(null)
   // What the page set itself after an approval came back: a read that started
   // before and comes back after it does not hold it, so it is laid over that
   // read again until a read started after it is shown (#4705).
@@ -415,11 +416,12 @@ function AnnualReportFlowYear({ periodId, sendsReturn }: { periodId: string; sen
         markTried(target)
         return false
       }
+      // A refused approval is said in the footer's note, where Godkänn was pressed.
+      setApproveFailure(null)
       const refuse = (error: unknown) => {
-        toast({
-          title: t('footer.approve_failed'),
-          description: error ? getUserErrorMessage(error) : undefined,
-          variant: 'destructive',
+        setApproveFailure({
+          step: target,
+          text: error ? `${t('footer.approve_failed')}: ${getUserErrorMessage(error)}` : t('footer.approve_failed'),
         })
         return false
       }
@@ -467,7 +469,7 @@ function AnnualReportFlowYear({ periodId, sendsReturn }: { periodId: string; sen
       if (following) goTo(following)
       return true
     },
-    [periodId, states, fingerprints, issues, reads, ownWrites, markTried, toast, t, goTo],
+    [periodId, states, fingerprints, issues, reads, ownWrites, markTried, t, goTo],
   )
 
   const contextValue = useMemo<AnnualReportFlowContextValue | null>(() => {
@@ -495,11 +497,12 @@ function AnnualReportFlowYear({ periodId, sendsReturn }: { periodId: string; sen
       markTried,
       reload,
       readFailed,
+      approveFailure,
       openPreview: () => setPreviewOpen(true),
       signingMethod,
       setSigningMethod,
     }
-  }, [ready, periodId, states, issues, fingerprints, lockingVersion, step, tried, canWrite, lockedTitle, sendsReturn, goTo, nextStep, previousStep, approveAndContinue, markTried, reload, readFailed, signingMethod])
+  }, [ready, periodId, states, issues, fingerprints, lockingVersion, step, tried, canWrite, lockedTitle, sendsReturn, goTo, nextStep, previousStep, approveAndContinue, markTried, reload, readFailed, approveFailure, signingMethod])
 
   if (load?.status === 'failed') {
     // The one page reads the year without the steps' approvals, so it is a

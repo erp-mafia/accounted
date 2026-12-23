@@ -256,22 +256,17 @@ export default function YearEndPage() {
     report.period.id === selectedPeriodId &&
     report.holdsImportedHistory
 
-  const markClosedExternally = useCallback(async () => {
-    if (!selectedPeriodId) return
+  // Answers why the period could not be marked, said in the confirm's footer, or null.
+  const markClosedExternally = useCallback(async (): Promise<string | null> => {
+    if (!selectedPeriodId) return null
+    const refused = (reason: string) => `Kunde inte klarmarkera perioden: ${reason}`
     try {
       const res = await fetch(
         `/api/bookkeeping/fiscal-periods/${selectedPeriodId}/close-external`,
         { method: 'POST' },
       )
       const body = await res.json()
-      if (!res.ok) {
-        toast({
-          title: 'Kunde inte klarmarkera perioden',
-          description: getErrorMessage(body?.error),
-          variant: 'destructive',
-        })
-        return
-      }
+      if (!res.ok) return refused(getErrorMessage(body?.error))
       toast({
         title: 'Perioden klarmarkerad',
         description: `${selectedOption?.name ?? 'Perioden'} är nu markerad som avslutad i tidigare program.`,
@@ -283,12 +278,9 @@ export default function YearEndPage() {
       setPeriods(null)
       setSelectedPeriodId(null)
       setStep('preflight')
+      return null
     } catch (err) {
-      toast({
-        title: 'Kunde inte klarmarkera perioden',
-        description: getErrorMessage(err),
-        variant: 'destructive',
-      })
+      return refused(getErrorMessage(err))
     }
   }, [selectedPeriodId, selectedOption?.name, toast])
 

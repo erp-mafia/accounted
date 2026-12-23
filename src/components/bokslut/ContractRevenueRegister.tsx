@@ -17,6 +17,7 @@ import { TD_CLASS, TH_CLASS, QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { useFiscalScope } from '@/components/providers/FiscalScopeProvider'
 import { SettingsGroup, SettingsRow, SettingsSelect } from '@/components/settings/SettingsRows'
 import { useToast } from '@/components/ui/use-toast'
+import { RowFailure } from '@/components/ui/row-failure'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { cn, formatCurrency, formatDate, formatRowAmount } from '@/lib/utils'
 import { parseAmountInput, parseDecimalInput } from '@/lib/money'
@@ -131,13 +132,9 @@ export function ContractRevenueRegister() {
   const [confirmBook, setConfirmBook] = useState(false)
   const [confirmRemove, setConfirmRemove] = useState(false)
 
-  const fail = useCallback(
-    (title: string, body: unknown): void => {
-      toast({ title, description: getErrorMessage(body, { locale, fallback: title }), variant: 'destructive' })
-    },
-    [locale, toast],
-  )
-  // The same failure as one sentence, for a dialog or confirm to say in its footer.
+  // A refused settings save is said in the settings row, beside Spara.
+  const [settingsFailure, setSettingsFailure] = useState<string | null>(null)
+  // A failure as one sentence, for a dialog or confirm to say in its footer.
   const failText = (title: string, body: unknown): string => `${title}: ${getErrorMessage(body, { locale, fallback: title })}`
   const [editFailure, setEditFailure] = useDialogFailure(editing !== null)
 
@@ -204,6 +201,7 @@ export function ContractRevenueRegister() {
 
   async function saveSettings() {
     setSavingSettings(true)
+    setSettingsFailure(null)
     try {
       const res = await fetch('/api/bookkeeping/contract-revenue', {
         method: 'PUT',
@@ -211,7 +209,7 @@ export function ContractRevenueRegister() {
         body: JSON.stringify({ method, revenue_account: account.trim() }),
       })
       const body = await res.json().catch(() => ({}))
-      if (!res.ok) return fail(t('settings_failed'), body)
+      if (!res.ok) return setSettingsFailure(failText(t('settings_failed'), body))
       setSettings(body.data)
       toast({ title: t('settings_saved') })
     } finally {
@@ -368,6 +366,7 @@ export function ContractRevenueRegister() {
               {t('settings_remove')}
             </Button>
           )}
+          <RowFailure className="basis-full">{settingsFailure}</RowFailure>
         </SettingsRow>
       </SettingsGroup>
 
