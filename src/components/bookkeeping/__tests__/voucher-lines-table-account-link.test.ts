@@ -16,16 +16,17 @@ const LINES = [
 
 function render(accountHref?: (account: string) => string) {
   return renderToStaticMarkup(
-    createElement(NextIntlClientProvider, {
-      locale: 'sv',
-      messages: sv,
-      timeZone: 'Europe/Stockholm',
-      children: createElement(VoucherLinesTable, {
+    // The provider's props type asks for children, which createElement takes
+    // as its third argument; the cast is the one the other provider tests use.
+    createElement(
+      NextIntlClientProvider,
+      { locale: 'sv', messages: sv, timeZone: 'Europe/Stockholm' } as never,
+      createElement(VoucherLinesTable, {
         lines: LINES,
         accountNames: { '8400': 'Räntekostnader', '2893': 'Skulder till närstående' },
         accountHref,
       }),
-    }),
+    ),
   )
 }
 

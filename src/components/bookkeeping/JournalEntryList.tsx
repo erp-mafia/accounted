@@ -2326,7 +2326,7 @@ export default function JournalEntryList({
                                     showTotals
                                     redundantTexts={[entry.description]}
                                     amountColumnWidths={expandedLineWidths}
-                                    accountHref={(account) => verifikatAccountHref(account, entry.entry_date, fiscalScope.periods)}
+                                    accountHref={entry.status === 'draft' ? undefined : (account) => verifikatAccountHref(account, entry.entry_date, fiscalScope.periods)}
                                     lines={voucherLineViews(
                                       lines.slice().sort((a, b) => a.sort_order - b.sort_order),
                                     )}
