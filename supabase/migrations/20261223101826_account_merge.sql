@@ -79,7 +79,8 @@ CREATE TRIGGER set_updated_at_account_merges
 
 -- ─────────────────────────────────────────────────────────────────
 -- Why the other login cannot be merged into this one, or NULL when it can.
--- The one definition: the request, the preview and the merge all ask it.
+-- The one definition: the preview and the merge ask it, after the link has
+-- proven the mailbox; the request does not, so it tells a stranger nothing.
 -- ─────────────────────────────────────────────────────────────────
 CREATE OR REPLACE FUNCTION public.account_merge_blocker(p_into uuid, p_from uuid)
 RETURNS text
@@ -122,12 +123,17 @@ REVOKE ALL ON FUNCTION public.account_merge_blocker(uuid, uuid) FROM PUBLIC, ano
 GRANT EXECUTE ON FUNCTION public.account_merge_blocker(uuid, uuid) TO service_role;
 
 -- ─────────────────────────────────────────────────────────────────
--- Open a request: find the login with the address, check that it can be
--- merged, and store the hash of the link's token. Answers jsonb:
+-- Open a request: find the login with the address and store the hash of the
+-- link's token. Answers jsonb:
 --   { status: 'created', request_id, from_email }  send the mail
+--   { status: 'no_account' }                       no login has the address: send nothing,
+--                                                  answer as if a link went out
+--   { status: 'same_account' }                     the asker's own address
 --   { status: 'too_soon' }                         a link went out under a minute ago, or five this hour
---   { status: <blocker> }                          account_merge_blocker's answer
--- A new request replaces the login's open one.
+-- Nothing here says anything about the other login: whether it has a second
+-- factor, BankID or a service account is told only on the page the link
+-- opens (account_merge_request_state), to the person holding both the session
+-- and the mailbox. A new request replaces the login's open one.
 -- ─────────────────────────────────────────────────────────────────
 CREATE OR REPLACE FUNCTION public.create_account_merge_request(
   p_into uuid,
@@ -143,7 +149,6 @@ AS $$
 DECLARE
   v_email text := lower(btrim(p_email));
   v_from uuid;
-  v_blocker text;
   v_id uuid;
 BEGIN
   IF p_into IS NULL OR v_email IS NULL OR v_email = '' OR p_token_hash IS NULL THEN
@@ -159,12 +164,13 @@ BEGIN
    WHERE lower(u.email) = v_email
    LIMIT 1;
 
-  v_blocker := public.account_merge_blocker(p_into, v_from);
-  IF v_blocker IS NOT NULL THEN
-    RETURN jsonb_build_object('status', v_blocker);
+  IF v_from = p_into THEN
+    RETURN jsonb_build_object('status', 'same_account');
   END IF;
 
   -- Every request mails another person's mailbox: one a minute, five an hour.
+  -- Counted before the address is looked at any further, so the answer does
+  -- not depend on whose address it is.
   IF EXISTS (
     SELECT 1 FROM public.account_merges m
      WHERE m.into_user_id = p_into AND m.created_at > now() - interval '1 minute'
@@ -173,6 +179,10 @@ BEGIN
      WHERE m.into_user_id = p_into AND m.created_at > now() - interval '1 hour'
   ) >= 5 THEN
     RETURN jsonb_build_object('status', 'too_soon');
+  END IF;
+
+  IF v_from IS NULL THEN
+    RETURN jsonb_build_object('status', 'no_account');
   END IF;
 
   UPDATE public.account_merges

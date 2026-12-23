@@ -319,7 +319,7 @@ describe('account merge (pg)', () => {
     expect(await membership(clientId, other)).toBeNull()
   })
 
-  it('refuses a login with a second factor or BankID, the same login and an unknown address', async () => {
+  it('tells nobody about the other login before the link proves the mailbox, then refuses a second factor or BankID', async () => {
     const main = await insertUser(uniqueEmail('main'))
     const totpEmail = uniqueEmail('totp')
     const totp = await insertUser(totpEmail)
@@ -336,12 +336,29 @@ describe('account merge (pg)', () => {
     )
     const mainEmail = (await getPool().query<{ email: string }>(`SELECT email FROM auth.users WHERE id = $1`, [main])).rows[0]!.email
 
-    expect(await request(main, totpEmail, randomUUID())).toEqual({ status: 'other_has_second_factor' })
-    expect(await request(main, bankidEmail, randomUUID())).toEqual({ status: 'other_has_bankid' })
+    // The request answers the same for a protected login as for any other: the
+    // link goes out, and the reason is told only to whoever opens it here.
     expect(await request(main, mainEmail, randomUUID())).toEqual({ status: 'same_account' })
     expect(await request(main, uniqueEmail('nobody'), randomUUID())).toEqual({ status: 'no_account' })
-    const { rows } = await getPool().query(`SELECT 1 FROM public.account_merges WHERE into_user_id = $1`, [main])
-    expect(rows).toHaveLength(0)
+    const { rows: none } = await getPool().query(`SELECT 1 FROM public.account_merges WHERE into_user_id = $1`, [main])
+    expect(none).toHaveLength(0)
+
+    const totpToken = randomUUID()
+    expect(await request(main, totpEmail, totpToken)).toMatchObject({ status: 'created' })
+    expect(await preview(totpToken, main)).toEqual({ state: 'other_has_second_factor' })
+    expect(await mergeRefusal(totpToken, main)).toEqual({ code: '22023', detail: 'other_has_second_factor' })
+
+    await getPool().query(`UPDATE public.account_merges SET created_at = now() - interval '2 minutes' WHERE into_user_id = $1`, [main])
+    const bankidToken = randomUUID()
+    expect(await request(main, bankidEmail, bankidToken)).toMatchObject({ status: 'created' })
+    expect(await preview(bankidToken, main)).toEqual({ state: 'other_has_bankid' })
+    expect(await mergeRefusal(bankidToken, main)).toEqual({ code: '22023', detail: 'other_has_bankid' })
+    // Nothing moved for either.
+    const { rows: still } = await getPool().query<{ id: string; email: string | null }>(
+      `SELECT id, email FROM auth.users WHERE id IN ($1, $2) ORDER BY email`,
+      [bankid, totp],
+    )
+    expect(still.map((r) => r.email).sort()).toEqual([bankidEmail, totpEmail].sort())
   })
 
   it('answers the link only for the login that asked, before it expires, and once', async () => {

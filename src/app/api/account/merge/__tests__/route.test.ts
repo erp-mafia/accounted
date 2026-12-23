@@ -98,11 +98,19 @@ describe('POST /api/account/merge', () => {
     expect(mail.text).toContain('me@testbrand.example')
   })
 
+  it('answers an address no login has like a sent link, and mails nothing', async () => {
+    signIn({ id: 'user-1', email: 'me@testbrand.example' })
+    rpc.mockResolvedValue({ data: { status: 'no_account' }, error: null })
+    const { status, body } = await parseJsonResponse<{ data: { sent: boolean; email: string } }>(
+      await ask('nobody@testbrand.example'),
+    )
+    expect(status).toBe(200)
+    expect(body.data).toEqual({ sent: true, email: 'nobody@testbrand.example' })
+    expect(sendEmail).not.toHaveBeenCalled()
+  })
+
   it.each([
-    ['no_account', 404, 'ACCOUNT_MERGE_NO_ACCOUNT'],
     ['same_account', 400, 'ACCOUNT_MERGE_SAME_ACCOUNT'],
-    ['other_has_second_factor', 409, 'ACCOUNT_MERGE_OTHER_HAS_SECOND_FACTOR'],
-    ['other_has_bankid', 409, 'ACCOUNT_MERGE_OTHER_HAS_BANKID'],
     ['too_soon', 429, 'ACCOUNT_MERGE_TOO_SOON'],
   ])('answers the refusal %s and mails nothing', async (word, status, code) => {
     signIn({ id: 'user-1', email: 'me@testbrand.example' })

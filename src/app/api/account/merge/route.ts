@@ -29,12 +29,17 @@ const MergeRequestSchema = z.object({
 /**
  * POST /api/account/merge
  *
- * Asks to merge the login that has `email` into the signed-in one: checks
- * that it can be merged (create_account_merge_request, migration
- * *_account_merge.sql) and mails a one-time link to that address. Opening the
- * link in this same session (/account/merge/<token>, then POST
- * /api/account/merge/confirm) is what proves the same person holds both
- * logins. Nothing changes here: the answer is only whether the link went out.
+ * Asks to merge the login that has `email` into the signed-in one: stores a
+ * request (create_account_merge_request, migration *_account_merge.sql) and
+ * mails a one-time link to that address. Opening the link in this same
+ * session (/account/merge/<token>, then POST /api/account/merge/confirm) is
+ * what proves the same person holds both logins. Nothing changes here.
+ *
+ * The answer tells nothing about the other login before that proof: whether
+ * it has a second factor, BankID or a service account is said on the page the
+ * link opens. An address no login has is answered like a sent link, and
+ * nothing is mailed. Only the caller's own address and asking too often are
+ * refused here.
  *
  * Not wrapped in withRouteContext: a login is not a company. requireAuth()
  * enforces the second step (AAL2) where the account has one; its refusal is
@@ -80,6 +85,9 @@ export async function POST(request: Request) {
   }
 
   const answer = (data ?? {}) as { status?: string; request_id?: string; from_email?: string }
+  if (answer.status === 'no_account') {
+    return NextResponse.json({ data: { sent: true, email } })
+  }
   if (answer.status !== 'created' || !answer.request_id || !answer.from_email) {
     return errorResponseFromCode(accountMergeRefusalCode(answer.status) ?? 'ACCOUNT_MERGE_FAILED', log)
   }
