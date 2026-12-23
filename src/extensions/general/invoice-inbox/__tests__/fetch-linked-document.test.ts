@@ -21,8 +21,8 @@ const log = () => ({ info: vi.fn(), warn: vi.fn() })
 const STRIPE_LINK = '<a href="https://pay.stripe.com/invoice/acct_1/live_a/pdf?s=em">Download invoice</a>'
 
 describe('fetchLinkedDocument', () => {
-  it("fetches Stripe's PDF through its redirect to files.stripe.com, named as Stripe names it", async () => {
-    const fetchImpl = vi.fn().mockResolvedValueOnce(redirectTo('https://files.stripe.com/files/MDB8abc')).mockResolvedValueOnce(pdfResponse())
+  it("fetches Stripe's PDF through its redirect to Stripe's upload bucket, named as Stripe names it", async () => {
+    const fetchImpl = vi.fn().mockResolvedValueOnce(redirectTo('https://stripe-upload-api.s3.us-west-1.amazonaws.com/uploads/abc')).mockResolvedValueOnce(pdfResponse())
     const out = await fetchLinkedDocument(STRIPE_LINK, null, { fetchImpl, validateUrl: okValidator }, log())
     expect(out?.name).toBe('Invoice-1234.pdf')
     expect(out?.type).toBe('application/pdf')

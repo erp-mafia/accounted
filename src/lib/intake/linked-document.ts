@@ -25,9 +25,24 @@ export const LINKED_DOCUMENT_HOSTS: ReadonlySet<string> = new Set([
   'www.fakturan.nu',
 ])
 
-/** Where a fetch of a linked document may be redirected: the same services. */
+/** Whether a link names one of the services, over https: the only links read out of a mail or a service's page. */
 export function isLinkedDocumentHost(url: URL): boolean {
   return url.protocol === 'https:' && LINKED_DOCUMENT_HOSTS.has(url.hostname.toLowerCase())
+}
+
+/**
+ * Where a service sends its PDF from when its link redirects: Stripe's
+ * pay.stripe.com answers a PDF link with a 302 to a signed URL in its upload
+ * bucket on S3. A redirect target only, never a link read out of a mail.
+ */
+const LINKED_DOCUMENT_REDIRECT_HOSTS: ReadonlySet<string> = new Set([
+  'stripe-upload-api.s3.us-west-1.amazonaws.com',
+  'stripe-upload-api.s3.amazonaws.com',
+])
+
+/** Where a fetch of a linked document may be redirected: the services, and the storage they send their PDFs from. */
+export function isLinkedDocumentRedirect(url: URL): boolean {
+  return isLinkedDocumentHost(url) || (url.protocol === 'https:' && LINKED_DOCUMENT_REDIRECT_HOSTS.has(url.hostname.toLowerCase()))
 }
 
 /**
