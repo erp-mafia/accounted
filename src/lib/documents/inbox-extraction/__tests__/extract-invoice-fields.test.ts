@@ -343,6 +343,9 @@ describe('extractInvoiceFields', () => {
     expect(system).toContain('is issued by the BUYER in the seller\'s name')
     expect(system).toContain('supplier is the party named as seller')
     expect(system).toContain('Never the issuing buyer. This rule overrides the supplier rule above.')
+    // The issuer is the buyer there: the customer the självfaktura is registered on.
+    expect(system).toContain('Never the issuer, except on a self-billing document (see the self-billing rule).')
+    expect(system).toContain('buyer is then the party that issued it, with the name, org number and VAT number printed for it')
     // A purchase whose terms only mention self-billing keeps its issuer as supplier.
     expect(system).toContain('A mention of self-billing in terms, a payout clause or a footer does not make a document self-billing')
   })

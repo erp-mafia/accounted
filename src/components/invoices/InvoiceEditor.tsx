@@ -132,7 +132,7 @@ import { multiplyOre, ORE_ROUNDING_ACCOUNT, roundOre } from '@/lib/money'
 import { oreRoundingAccountOff } from '@/lib/bookkeeping/ledger-carried-sek'
 import { selfBilledSaleAmounts } from '@/lib/invoices/self-billed-amounts'
 import { selfBilledDocumentVoucherId } from '@/lib/invoices/self-billed-document'
-import type { SelfBilledInboxSource, SelfBilledReadingRow } from '@/components/invoices/editor/self-billed-reading'
+import { customerForReadBuyer, type SelfBilledInboxSource, type SelfBilledReadingRow } from '@/components/invoices/editor/self-billed-reading'
 import { isFiscalYear } from '@/lib/invariants'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import AccrualPeriodControl from '@/components/bookkeeping/AccrualPeriodControl'
@@ -1361,24 +1361,27 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
   }, [customers, setValue])
 
   // The customer the editor was opened for (?customer=, a customer card's Ny
-  // faktura), chosen the same way once the company's own customer list holds
-  // it: into customer_id as a pick by hand puts it, so the customer effect
-  // below applies the card's terms, moms, language and references. A
-  // customer already in the field wins, and an id the list never holds (not
-  // this company's, an archived card) selects nothing.
+  // faktura), or the one who issued the självfaktura it is registered from,
+  // chosen the same way once the company's own customer list holds it: into
+  // customer_id as a pick by hand puts it, so the customer effect below
+  // applies the card's terms, moms, language and references. A customer
+  // already in the field wins, and one the list never holds (not this
+  // company's, an archived card, a buyer without a card) selects nothing.
   const initialCustomerRef = useRef(
     !isEditMode && !isCopyMode && !props.initialSelfBilled ? (props.initialCustomerId ?? null) : null,
   )
+  const readBuyerRef = useRef(fromInbox?.values.buyer ?? null)
   useEffect(() => {
     const wanted = initialCustomerRef.current
-    if (!wanted) return
-    if (getValues('customer_id')) {
-      initialCustomerRef.current = null
-      return
+    const buyer = readBuyerRef.current
+    if (!wanted && !buyer) return
+    if (!getValues('customer_id')) {
+      const chosen = buyer ? customerForReadBuyer(customers, buyer) : customers.find((c) => c.id === wanted)
+      if (!chosen) return
+      setValue('customer_id', chosen.id)
     }
-    if (!customers.some((c) => c.id === wanted)) return
     initialCustomerRef.current = null
-    setValue('customer_id', wanted)
+    readBuyerRef.current = null
   }, [customers, getValues, setValue])
 
   // Apply a chosen article's defaults onto a line. Selecting "none" detaches the
@@ -4977,7 +4980,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
                 check against the document, one click away in a new tab. */}
             {isSelfBilled && fromInbox && (
               <p className="mt-4 text-sm text-muted-foreground">
-                {ts('from_inbox_note')}{' '}
+                {ts(watchCustomerId ? 'from_inbox_note' : 'from_inbox_note_pick_customer')}{' '}
                 <a
                   className={QUIET_LINK_CLASS}
                   href={`/api/documents/${encodeURIComponent(fromInbox.documentId)}/inline`}

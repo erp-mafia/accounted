@@ -14750,7 +14750,8 @@
     "validation_external_number_required": "Fakturanummer krävs",
     "validation_quantity_positive": "Antalet måste vara större än 0",
     "validation_received_date_required": "Ankomstdatum krävs",
-    "from_inbox_note": "Ifylld från underlaget i Inkorgen. Välj kunden som utfärdade självfakturan och kontrollera uppgifterna mot dokumentet.",
+    "from_inbox_note": "Ifylld från underlaget i Inkorgen. Kontrollera kunden och uppgifterna mot dokumentet.",
+    "from_inbox_note_pick_customer": "Ifylld från underlaget i Inkorgen. Välj kunden som utfärdade självfakturan och kontrollera uppgifterna mot dokumentet.",
     "from_inbox_open_document": "Visa underlaget",
     "inbox_link_failed_title": "Underlaget kom inte med",
     "inbox_link_failed_description": "Självfakturan är registrerad, men underlaget kunde inte läggas på verifikatet. Lägg till det från verifikatet med Välj befintligt underlag."
