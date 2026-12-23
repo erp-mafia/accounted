@@ -83,6 +83,7 @@ function matches(
             debit_amount: Math.max(l, 0),
             credit_amount: Math.max(-l, 0),
           })),
+          otherLines: [],
           linked: e.linked ?? [],
         },
       ]),
