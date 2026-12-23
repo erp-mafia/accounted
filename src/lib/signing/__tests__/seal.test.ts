@@ -9,7 +9,7 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import JSZip from 'jszip'
 import { PDF } from '@libpdf/core'
-import { PDFDict,PDFDocument, PDFName, PDFStream, StandardFonts, degrees } from 'pdf-lib'
+import { PDFDict, PDFDocument, PDFName, PDFStream, StandardFonts, degrees } from 'pdf-lib'
 import { createTableMockSupabase, type TableMockResolver } from '@/tests/helpers'
 import { sha256Hex } from '../document'
 import type { SigningRequestRow } from '../types'

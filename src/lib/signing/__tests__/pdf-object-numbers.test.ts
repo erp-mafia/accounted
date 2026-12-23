@@ -43,6 +43,18 @@ describe('giveEachObjectItsOwnNumber', () => {
     expect((stream as PDFStream).dict.lookup(PDFName.of('Older'), PDFNumber).asNumber()).toBe(1)
   })
 
+  it('follows an object that is nothing but a reference', async () => {
+    const pdf = await PDFDocument.create()
+    const { context } = pdf
+    context.assign(PDFRef.of(50, 0), PDFNumber.of(1))
+    context.assign(PDFRef.of(50, 1), PDFNumber.of(2))
+    const alias = context.register(PDFRef.of(50, 1))
+
+    await giveEachObjectItsOwnNumber(pdf)
+
+    expect(context.lookup(context.lookup(alias, PDFRef), PDFNumber).asNumber()).toBe(2)
+  })
+
   it('leaves a PDF without such a pair byte for byte as pdf-lib writes it', async () => {
     const bytes = await onePagePdf()
     const [touched, untouched] = await Promise.all([1, 2].map(() => PDFDocument.load(bytes, { updateMetadata: false })))

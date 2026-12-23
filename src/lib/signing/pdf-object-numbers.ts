@@ -36,7 +36,7 @@ export async function giveEachObjectItsOwnNumber(pdf: PDFDocument): Promise<void
     else if (value instanceof PDFArray) for (let i = 0; i < value.size(); i++) value.set(i, follow(value.get(i)))
     return value
   }
-  for (const [, object] of context.enumerateIndirectObjects()) follow(object)
+  for (const [ref, object] of context.enumerateIndirectObjects()) context.assign(ref, follow(object))
   const trailer = context.trailerInfo
   for (const key of ['Root', 'Info', 'ID', 'Encrypt'] as const) {
     const value = trailer[key]
