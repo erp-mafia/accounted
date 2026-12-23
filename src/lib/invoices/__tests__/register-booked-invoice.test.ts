@@ -813,6 +813,16 @@ describe('an invoice in the register without its verifikat', () => {
     }
   })
 
+  it.each([
+    ['links a row whose öre the verifikat rounds away on 1510', { total: 12499.75, total_sek: 12499.75 }, true],
+    ['not a ROT/RUT row, which is booked at its exact total', { total: 12499.75, total_sek: 12499.75, deduction_total: 3000 }, false],
+    ['nor a gap that is not the rounding to whole kronor', { total: 12499.25, total_sek: 12499.25 }, false],
+  ])('%s', async (_what, overrides, links) => {
+    const { supabase } = books({ numberRows: [unlinked(overrides)] })
+    const result = await planBookedInvoiceRegistration(supabase as never, COMPANY_ID, input({ total: overrides.total }), { today: TODAY })
+    expect(result.ok ? result.plan.linksInvoiceId : result.code).toBe(links ? EXISTING_ID : 'INVOICE_REGISTER_AMOUNT_MISMATCH')
+  })
+
   it('refuses a row whose kronor differ from what the verifikat books', async () => {
     const { supabase } = books({ numberRows: [unlinked({ total_sek: 12000 })] })
     const result = await planBookedInvoiceRegistration(supabase as never, COMPANY_ID, input(), { today: TODAY })

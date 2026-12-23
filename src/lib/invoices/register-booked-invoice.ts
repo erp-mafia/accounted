@@ -78,8 +78,10 @@ import { saneIsoDateSchema } from '@/lib/invariants/zod'
 import { createLogger } from '@/lib/logger'
 import { ORE_TOLERANCE, roundOre } from '@/lib/money'
 import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
+import { NOT_AN_INVOICE_SOURCE_TYPES } from '@/lib/bookkeeping/journal-entry-source-types'
 import { NON_ISSUED_INVOICE_STATUSES } from '@/lib/bookkeeping/matchable-statuses'
 import { statedVatFitsRate } from '@/lib/bookkeeping/gross-split'
+import { isWholeKronaRoundingOf } from '@/lib/bookkeeping/invoice-rounding'
 import { ledgerLineAmountIn } from '@/lib/bookkeeping/ledger-line-amount'
 import { ACCOUNT_RUTA } from '@/lib/reports/vat-declaration'
 import { FOREIGN_CURRENCIES, type InvoiceStatus, type VatTreatment } from '@/types'
@@ -190,9 +192,6 @@ function zeroRatedSaleOn(account: string): ZeroRatedSale | null {
   }
 }
 const GOODS_ABROAD_REVENUE = new Set(['3105', '3107', '3108'])
-
-/** journal_entries.source_type of entries that never book a customer invoice. */
-const NOT_A_SALE_SOURCE_TYPES = new Set(['year_end', 'storno'])
 
 const commonShape = {
   customer_id: z.string().uuid(),
@@ -513,6 +512,7 @@ interface RegisteredRow {
   reverse_charge_text: string | null
   paid_amount: number | string | null
   remaining_amount: number | string | null
+  deduction_total: number | string | null
   journal_entry_id: string | null
 }
 
@@ -554,7 +554,7 @@ export async function planBookedInvoiceRegistration(
       .maybeSingle(),
     supabase
       .from('invoices')
-      .select('id, customer_id, invoice_date, due_date, status, document_type, currency, exchange_rate, total, total_sek, subtotal, subtotal_sek, vat_amount, vat_amount_sek, vat_rate, vat_treatment, moms_ruta, reverse_charge_text, paid_amount, remaining_amount, journal_entry_id')
+      .select('id, customer_id, invoice_date, due_date, status, document_type, currency, exchange_rate, total, total_sek, subtotal, subtotal_sek, vat_amount, vat_amount_sek, vat_rate, vat_treatment, moms_ruta, reverse_charge_text, paid_amount, remaining_amount, deduction_total, journal_entry_id')
       .eq('company_id', companyId)
       .eq('invoice_number', input.invoice_number)
       .limit(1),
@@ -691,7 +691,7 @@ export async function planBookedInvoiceRegistration(
       `Verifikat ${label} is an opening balance (ingående balans), not the verifikat that booked invoice ${input.invoice_number}. Import the SIE file of the year the invoice was booked in (oldest year first), then register the invoice against that year's verifikat.`,
     )
   }
-  if (voucher.source_type && NOT_A_SALE_SOURCE_TYPES.has(voucher.source_type)) {
+  if (voucher.source_type && NOT_AN_INVOICE_SOURCE_TYPES.has(voucher.source_type)) {
     return refuse(
       'INVOICE_REGISTER_VOUCHER_NOT_SALE',
       `Verifikat ${label} is a ${voucher.source_type === 'storno' ? 'storno' : 'year-end'} entry, not the verifikat of a customer invoice.`,
@@ -732,7 +732,8 @@ export async function planBookedInvoiceRegistration(
       `Verifikat ${label} has no net debit on 151x: it is not the verifikat of a customer invoice (a payment, or a sale booked under kontantmetoden).`,
     )
   }
-  if (!fx && Math.abs(booked - input.total) > ORE_TOLERANCE) {
+  // A row already here is compared by linkPlan, on its own total.
+  if (!fx && !existing && Math.abs(booked - input.total) > ORE_TOLERANCE) {
     return refuse(
       'INVOICE_REGISTER_AMOUNT_MISMATCH',
       `Verifikat ${label} debits 151x by ${booked} but the invoice total is ${input.total} SEK.`,
@@ -850,6 +851,19 @@ export async function planBookedInvoiceRegistration(
 }
 
 /**
+ * Whether 151x at `booked` kronor is the receivable of an invoice in the
+ * register: its total, or the whole kronor it asks for with the öre on 3740,
+ * as Bokför books it. A ROT/RUT invoice keeps the exact total.
+ */
+export function isReceivableOf(
+  invoice: { total: number; currency: string | null; deduction_total?: number | string | null },
+  booked: number,
+): boolean {
+  if (Math.abs(booked - invoice.total) <= ORE_TOLERANCE) return true
+  return !Number(invoice.deduction_total ?? 0) && isWholeKronaRoundingOf(invoice.total, booked, invoice.currency ?? 'SEK')
+}
+
+/**
  * The plan for linking a row the register already holds: its kronor must be
  * what the verifikat books on 151x (the migration linker's rule), and every
  * amount the approver sees is the row's own, since none of it is written.
@@ -864,7 +878,7 @@ function linkPlan(
 ): { ok: true; plan: BookedInvoicePlan } | BookedInvoiceRefusal {
   const total = Number(row.total)
   const totalSek = roundOre(Number(row.total_sek ?? row.total))
-  if (Math.abs(booked - totalSek) > ORE_TOLERANCE) {
+  if (!isReceivableOf({ ...row, total: totalSek }, booked)) {
     return refuse(
       'INVOICE_REGISTER_AMOUNT_MISMATCH',
       `Verifikat ${label} debits 151x by ${booked} SEK but invoice_id ${row.id} in the register is ${totalSek} SEK.`,

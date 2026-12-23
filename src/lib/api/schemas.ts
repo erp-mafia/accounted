@@ -3567,6 +3567,14 @@ export const LinkSupplierInvoiceToVoucherSchema = z.object({
 })
 
 /**
+ * Link an unbooked customer or supplier invoice to the verifikat that already
+ * booked it ("Koppla till verifikat"), in place of Bokför.
+ */
+export const LinkRegistrationVoucherSchema = z.object({
+  journal_entry_id: uuid,
+})
+
+/**
  * Undo a link made with LinkSupplierInvoiceToVoucherSchema: `payment_id` is
  * the supplier_invoice_payments row the link wrote. The row is removed and
  * the invoice gets its amount back; the verifikat is not touched.

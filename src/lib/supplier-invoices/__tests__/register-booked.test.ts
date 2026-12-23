@@ -558,6 +558,11 @@ describe('planBookedSupplierInvoiceRegistration', () => {
       'SI_REGISTER_FOREIGN_CURRENCY',
     ],
     [
+      "a refund from the supplier (money in on 1930 against 2440)",
+      { lines: [{ account_number: '1930', debit_amount: 10000, credit_amount: 0 }, { account_number: '2440', debit_amount: 0, credit_amount: 10000 }] },
+      'SI_REGISTER_VOUCHER_NOT_PURCHASE',
+    ],
+    [
       'a payment verifikat (debits 2440)',
       { lines: [{ account_number: '2440', debit_amount: 10000, credit_amount: 0 }, { account_number: '1930', debit_amount: 0, credit_amount: 10000 }] },
       'SI_REGISTER_VOUCHER_NOT_PURCHASE',

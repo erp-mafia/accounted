@@ -67,6 +67,7 @@ import {
   normalizeLineDimensions,
   type LineDimensions,
 } from '@/lib/bookkeeping/dimension-resolver'
+import { NOT_AN_INVOICE_SOURCE_TYPES } from '@/lib/bookkeeping/journal-entry-source-types'
 import { dbError } from '@/lib/errors/db-error'
 import { eventBus } from '@/lib/events'
 import { saneIsoDateSchema } from '@/lib/invariants/zod'
@@ -115,6 +116,7 @@ const INPUT_VAT_PREFIX = '264'
 
 /** BAS 26xx: every VAT account. */
 const VAT_PREFIX = '26'
+const BANK_PREFIX = '19'
 
 /**
  * The momsdeklaration rutor of the buyer's own output VAT on a purchase:
@@ -123,9 +125,6 @@ const VAT_PREFIX = '26'
  * two cannot drift.
  */
 const SELF_ASSESSED_OUTPUT_RUTOR = new Set(['ruta30', 'ruta31', 'ruta32', 'ruta60', 'ruta61', 'ruta62'])
-
-/** journal_entries.source_type of entries that never book a supplier invoice. */
-const NOT_A_PURCHASE_SOURCE_TYPES = new Set(['year_end', 'storno'])
 
 /** supplier_invoices.arrival_number is an int4. */
 const MAX_ARRIVAL_NUMBER = 2147483647
@@ -380,7 +379,7 @@ const refuse = (
   details?: Record<string, unknown>,
 ): BookedSupplierInvoiceRefusal => ({ ok: false, code, message, ...(details ? { details } : {}) })
 
-interface VoucherRow {
+export interface SupplierVoucherRow {
   id: string
   voucher_series: string | null
   voucher_number: number | null
@@ -388,6 +387,173 @@ interface VoucherRow {
   description: string | null
   status: string
   source_type: string | null
+}
+
+/** The invoice a verifikat is judged against. */
+export interface SupplierInvoiceToMatch {
+  total: number
+  invoiceDate: string
+  /** What the verifikat's texts may name it by; the messages name the first. */
+  references: ReadonlyArray<string | number | null | undefined>
+}
+
+/** Another supplier invoice that already names the verifikat as its registration. */
+export interface SupplierVoucherHolder {
+  id: string
+  supplier_invoice_number: string | null
+  arrival_number: number | null
+}
+
+/** A verifikat that books the invoice, and what the invoice takes from it. */
+export interface JudgedSupplierVoucher {
+  voucher: { journalEntryId: string; label: string; entryDate: string; description: string | null }
+  subtotal: number
+  vatAmount: number
+  vatTreatment: VatTreatment
+  /** The invoice's rows, each with the text it is stored under. */
+  rows: Array<BookedSupplierInvoiceRow & { description: string }>
+  /** The skuld's dimensions (payableDimensions); {} when the invoice cannot carry them. */
+  defaultDimensions: LineDimensions
+  warnings: BookedSupplierInvoiceWarning[]
+}
+
+/**
+ * Whether a verifikat is the one that booked the invoice, whoever asks: the
+ * registration below, or an invoice already in the reskontra that is linked
+ * to it (link-booked.ts). Posted, not an opening balance, a storno or a
+ * year-end entry, no other supplier invoice's verifikat, and a net credit on
+ * 244x in kronor equal to the total.
+ */
+export function judgeSupplierVoucher(
+  journalEntryId: string,
+  voucher: SupplierVoucherRow | null,
+  lines: readonly BookedSupplierInvoiceVoucherLine[],
+  holder: SupplierVoucherHolder | undefined,
+  invoice: SupplierInvoiceToMatch,
+): { ok: true; judged: JudgedSupplierVoucher } | BookedSupplierInvoiceRefusal {
+  if (!voucher) {
+    return refuse('SI_REGISTER_VOUCHER_NOT_FOUND', `Journal entry not found: no verifikat with id ${journalEntryId} in this company.`)
+  }
+  const label = registrationVoucherLabel(voucher)
+  if (voucher.status !== 'posted') {
+    return refuse(
+      'SI_REGISTER_VOUCHER_NOT_POSTED',
+      `Verifikat ${label} is ${voucher.status}, not posted: a supplier invoice can only be registered against a posted verifikat.`,
+      { status: voucher.status },
+    )
+  }
+  // SIE carries an invoice from before the first imported year only inside
+  // that year's opening balance: one entry with every skuld summed on 2440.
+  if (voucher.source_type === 'opening_balance') {
+    return refuse(
+      'SI_REGISTER_OPENING_BALANCE',
+      `Verifikat ${label} is an opening balance (ingående balans), not the verifikat that booked supplier invoice ${invoice.references[0]}. Import the SIE file of the year the invoice was booked in (oldest year first), then register the invoice against that year's verifikat.`,
+    )
+  }
+  if (voucher.source_type && NOT_AN_INVOICE_SOURCE_TYPES.has(voucher.source_type)) {
+    return refuse(
+      'SI_REGISTER_VOUCHER_NOT_PURCHASE',
+      `Verifikat ${label} is a ${voucher.source_type === 'storno' ? 'storno' : 'year-end'} entry, not the verifikat of a supplier invoice.`,
+      { source_type: voucher.source_type },
+    )
+  }
+
+  if (holder) {
+    return refuse(
+      'SI_REGISTER_VOUCHER_TAKEN',
+      `Verifikat ${label} already books supplier invoice ${holder.supplier_invoice_number ?? `ankomstnummer ${holder.arrival_number}`} (supplier_invoice_id ${holder.id}).`,
+      { supplier_invoice_id: holder.id },
+    )
+  }
+
+  const currency = payableForeignCurrency(lines)
+  if (currency) {
+    return refuse(
+      'SI_REGISTER_FOREIGN_CURRENCY',
+      `Verifikat ${label} books the skuld in ${currency}: only SEK invoices can be registered this way for now.`,
+      { currency },
+    )
+  }
+  const booked = payableNetCredit(lines)
+  if (booked <= 0) {
+    return refuse(
+      'SI_REGISTER_VOUCHER_NOT_PURCHASE',
+      `Verifikat ${label} has no net credit on 244x: it is not the verifikat of a supplier invoice (a payment, a credit note, or a purchase booked under kontantmetoden).`,
+    )
+  }
+  if (Math.abs(booked - invoice.total) > ORE_TOLERANCE) {
+    return refuse(
+      'SI_REGISTER_AMOUNT_MISMATCH',
+      `Verifikat ${label} credits 244x by ${booked} but the invoice total is ${invoice.total} SEK.`,
+      { booked_sek: booked, expected_sek: invoice.total },
+    )
+  }
+
+  const shape = supplierInvoiceRowsFromVoucher(lines)
+  if (!shape.ok) {
+    return refuse(
+      'SI_REGISTER_VOUCHER_UNSUPPORTED',
+      `Verifikat ${label} ${UNSUPPORTED_SHAPE_TEXT[shape.reason](shape.account)}: such an invoice cannot be registered this way yet. Leave it out of the register and tell the user its amount stays a difference between the leverantörsreskontra and 2440.`,
+      { reason: shape.reason, account: shape.account },
+    )
+  }
+  // Money in against a skuld is a refund from the supplier or a loan.
+  const moneyIn = shape.rows.find((row) => row.account_number.startsWith(BANK_PREFIX) && row.amount > 0)
+  if (moneyIn) {
+    return refuse(
+      'SI_REGISTER_VOUCHER_NOT_PURCHASE',
+      `Verifikat ${label} debits ${moneyIn.account_number} against 244x: it books money received, not a supplier invoice.`,
+    )
+  }
+  // A posted verifikat balances (check_journal_entry_balance), so the rows
+  // sum to the skuld checked above: what a kreditfaktura debits 2440 by.
+
+  const warnings: BookedSupplierInvoiceWarning[] = voucherCorroborationWarnings({
+    label,
+    entryDate: voucher.entry_date,
+    invoiceDate: invoice.invoiceDate,
+    texts: [voucher.description, ...lines.map((line) => line.line_description ?? null)],
+    references: invoice.references,
+  })
+  // Payments and kreditfakturor in Accounted always clear 2440, and the
+  // leverantörsreskontra is reconciled against 2440.
+  const otherPayables = [
+    ...new Set(
+      lines
+        .filter((line) => isPayable(String(line.account_number)) && String(line.account_number) !== PAYABLE_ACCOUNT)
+        .filter((line) => Math.abs(netDebit(line)) > ORE_TOLERANCE)
+        .map((line) => String(line.account_number)),
+    ),
+  ].sort()
+  if (otherPayables.length > 0) {
+    warnings.push({
+      code: 'REGISTER_PAYABLE_ACCOUNT',
+      message_sv: `Verifikation ${label} bokför leverantörsskulden på ${otherPayables.join(', ')}, men betalningar och kreditfakturor i Accounted bokförs mot 2440: saldot står kvar tills det förs över till 2440.`,
+      message_en: `Verifikat ${label} books the skuld on ${otherPayables.join(', ')}, but payments and kreditfakturor in Accounted clear 2440: that balance stays until it is moved to 2440.`,
+    })
+  }
+  const skuldDimensions = payableDimensions(lines, shape.rows)
+  if (skuldDimensions === null) {
+    warnings.push({
+      code: 'REGISTER_PAYABLE_DIMENSIONS',
+      message_sv: `Verifikation ${label} bokför leverantörsskulden på dimensioner som fakturan inte kan föra vidare: betalningar och kreditfakturor i Accounted bokför 2440 utan dem, så saldot på 2440 per dimension står kvar tills det omförs.`,
+      message_en: `Verifikat ${label} books the skuld under dimensions the invoice cannot carry: payments and kreditfakturor in Accounted debit 2440 without them, so the 2440 balance per dimension stays until it is moved.`,
+    })
+  }
+
+  const fallbackDescription = voucher.description?.trim() || `Verifikation ${label}`
+  return {
+    ok: true,
+    judged: {
+      voucher: { journalEntryId: voucher.id, label, entryDate: voucher.entry_date, description: voucher.description },
+      subtotal: shape.subtotal,
+      vatAmount: shape.vatAmount,
+      vatTreatment: treatmentOf(shape.subtotal, shape.vatAmount),
+      rows: shape.rows.map((row) => ({ ...row, description: row.description ?? fallbackDescription })),
+      defaultDimensions: skuldDimensions ?? {},
+      warnings,
+    },
+  }
 }
 
 /**
@@ -543,89 +709,26 @@ export async function planBookedSupplierInvoiceRegistration(
     }
   }
 
-  const voucher = voucherRes.data as VoucherRow | null
-  if (!voucher) {
-    return refuse('SI_REGISTER_VOUCHER_NOT_FOUND', `Journal entry not found: no verifikat with id ${input.journal_entry_id} in this company.`)
-  }
-  const label = registrationVoucherLabel(voucher)
-  if (voucher.status !== 'posted') {
-    return refuse(
-      'SI_REGISTER_VOUCHER_NOT_POSTED',
-      `Verifikat ${label} is ${voucher.status}, not posted: a supplier invoice can only be registered against a posted verifikat.`,
-      { status: voucher.status },
-    )
-  }
-  // SIE carries an invoice from before the first imported year only inside
-  // that year's opening balance: one entry with every skuld summed on 2440.
-  if (voucher.source_type === 'opening_balance') {
-    return refuse(
-      'SI_REGISTER_OPENING_BALANCE',
-      `Verifikat ${label} is an opening balance (ingående balans), not the verifikat that booked supplier invoice ${input.supplier_invoice_number}. Import the SIE file of the year the invoice was booked in (oldest year first), then register the invoice against that year's verifikat.`,
-    )
-  }
-  if (voucher.source_type && NOT_A_PURCHASE_SOURCE_TYPES.has(voucher.source_type)) {
-    return refuse(
-      'SI_REGISTER_VOUCHER_NOT_PURCHASE',
-      `Verifikat ${label} is a ${voucher.source_type === 'storno' ? 'storno' : 'year-end'} entry, not the verifikat of a supplier invoice.`,
-      { source_type: voucher.source_type },
-    )
-  }
-
-  const holder = ((holderRes.data ?? []) as { id: string; supplier_invoice_number: string | null; arrival_number: number | null }[])[0]
-  if (holder) {
-    return refuse(
-      'SI_REGISTER_VOUCHER_TAKEN',
-      `Verifikat ${label} already books supplier invoice ${holder.supplier_invoice_number ?? `ankomstnummer ${holder.arrival_number}`} (supplier_invoice_id ${holder.id}).`,
-      { supplier_invoice_id: holder.id },
-    )
-  }
-
   const lines = (linesRes.data ?? []) as BookedSupplierInvoiceVoucherLine[]
-  const currency = payableForeignCurrency(lines)
-  if (currency) {
-    return refuse(
-      'SI_REGISTER_FOREIGN_CURRENCY',
-      `Verifikat ${label} books the skuld in ${currency}: only SEK invoices can be registered this way for now.`,
-      { currency },
-    )
-  }
-  const booked = payableNetCredit(lines)
-  if (booked <= 0) {
-    return refuse(
-      'SI_REGISTER_VOUCHER_NOT_PURCHASE',
-      `Verifikat ${label} has no net credit on 244x: it is not the verifikat of a supplier invoice (a payment, a credit note, or a purchase booked under kontantmetoden).`,
-    )
-  }
-  if (Math.abs(booked - input.total) > ORE_TOLERANCE) {
-    return refuse(
-      'SI_REGISTER_AMOUNT_MISMATCH',
-      `Verifikat ${label} credits 244x by ${booked} but the invoice total is ${input.total} SEK.`,
-      { booked_sek: booked, expected_sek: input.total },
-    )
-  }
-
-  const shape = supplierInvoiceRowsFromVoucher(lines)
-  if (!shape.ok) {
-    return refuse(
-      'SI_REGISTER_VOUCHER_UNSUPPORTED',
-      `Verifikat ${label} ${UNSUPPORTED_SHAPE_TEXT[shape.reason](shape.account)}: such an invoice cannot be registered this way yet. Leave it out of the register and tell the user its amount stays a difference between the leverantörsreskontra and 2440.`,
-      { reason: shape.reason, account: shape.account },
-    )
-  }
-  // A posted verifikat balances (check_journal_entry_balance), so the rows
-  // sum to the skuld checked above: what a kreditfaktura debits 2440 by.
+  const verdict = judgeSupplierVoucher(
+    input.journal_entry_id,
+    voucherRes.data as SupplierVoucherRow | null,
+    lines,
+    ((holderRes.data ?? []) as SupplierVoucherHolder[])[0],
+    {
+      total: input.total,
+      invoiceDate: input.invoice_date,
+      references: [input.supplier_invoice_number, input.arrival_number],
+    },
+  )
+  if (!verdict.ok) return verdict
+  const { judged } = verdict
 
   const remaining = roundOre(input.remaining_amount)
   const status = remaining < input.total - ORE_TOLERANCE ? 'partially_paid' : 'registered'
   const paidAmount = roundOre(input.total - remaining)
 
-  const warnings: BookedSupplierInvoiceWarning[] = voucherCorroborationWarnings({
-    label,
-    entryDate: voucher.entry_date,
-    invoiceDate: input.invoice_date,
-    texts: [voucher.description, ...lines.map((line) => line.line_description ?? null)],
-    references: [input.supplier_invoice_number, input.arrival_number],
-  })
+  const warnings = [...judged.warnings]
   if (numberHolder) {
     warnings.push({
       code: 'REGISTER_NUMBER_AS_PAYMENT_REFERENCE',
@@ -633,48 +736,22 @@ export async function planBookedSupplierInvoiceRegistration(
       message_en: `The supplier already has an invoice numbered ${input.supplier_invoice_number}, dated ${numberHolder.invoice_date}: a number the supplier reuses, such as a contract or autogiro reference. The invoice is therefore registered without a number, with ${input.supplier_invoice_number} as its payment reference.`,
     })
   }
-  // Payments and kreditfakturor in Accounted always clear 2440, and the
-  // leverantörsreskontra is reconciled against 2440.
-  const otherPayables = [
-    ...new Set(
-      lines
-        .filter((line) => isPayable(String(line.account_number)) && String(line.account_number) !== PAYABLE_ACCOUNT)
-        .filter((line) => Math.abs(netDebit(line)) > ORE_TOLERANCE)
-        .map((line) => String(line.account_number)),
-    ),
-  ].sort()
-  if (otherPayables.length > 0) {
-    warnings.push({
-      code: 'REGISTER_PAYABLE_ACCOUNT',
-      message_sv: `Verifikation ${label} bokför leverantörsskulden på ${otherPayables.join(', ')}, men betalningar och kreditfakturor i Accounted bokförs mot 2440: saldot står kvar tills det förs över till 2440.`,
-      message_en: `Verifikat ${label} books the skuld on ${otherPayables.join(', ')}, but payments and kreditfakturor in Accounted clear 2440: that balance stays until it is moved to 2440.`,
-    })
-  }
-  const skuldDimensions = payableDimensions(lines, shape.rows)
-  if (skuldDimensions === null) {
-    warnings.push({
-      code: 'REGISTER_PAYABLE_DIMENSIONS',
-      message_sv: `Verifikation ${label} bokför leverantörsskulden på dimensioner som fakturan inte kan föra vidare: betalningar och kreditfakturor i Accounted bokför 2440 utan dem, så saldot på 2440 per dimension står kvar tills det omförs.`,
-      message_en: `Verifikat ${label} books the skuld under dimensions the invoice cannot carry: payments and kreditfakturor in Accounted debit 2440 without them, so the 2440 balance per dimension stays until it is moved.`,
-    })
-  }
 
-  const fallbackDescription = voucher.description?.trim() || `Verifikation ${label}`
   return {
     ok: true,
     plan: {
       supplierName: supplier.name ?? '',
       supplierInvoiceNumber: numberHolder ? null : input.supplier_invoice_number,
       paymentReference: numberHolder ? input.supplier_invoice_number : input.payment_reference ?? null,
-      voucher: { journalEntryId: voucher.id, label, entryDate: voucher.entry_date, description: voucher.description },
+      voucher: judged.voucher,
       arrivalNumber: input.arrival_number ?? null,
       status,
       total: input.total,
-      subtotal: shape.subtotal,
-      vatAmount: shape.vatAmount,
-      vatTreatment: treatmentOf(shape.subtotal, shape.vatAmount),
-      rows: shape.rows.map((row) => ({ ...row, description: row.description ?? fallbackDescription })),
-      defaultDimensions: skuldDimensions ?? {},
+      subtotal: judged.subtotal,
+      vatAmount: judged.vatAmount,
+      vatTreatment: judged.vatTreatment,
+      rows: judged.rows,
+      defaultDimensions: judged.defaultDimensions,
       voucherLines: lines.map((line) => ({
         account_number: String(line.account_number),
         debit_amount: roundOre(Number(line.debit_amount) || 0),
