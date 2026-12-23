@@ -14,8 +14,10 @@
  *              missed sick day or travel compensation on the payslip can say
  *              so while the run can still be unapproved and calculated again
  *   pay        the net pay is paid out (paid_at)
- *   agi        the arbetsgivardeklaration for the payout month is filed
- *              (agiPeriodFiled), the tax and avgifter paid by its day
+ *   agi        the arbetsgivardeklaration for the payout month is filed, with
+ *              a kvittens (agiPeriodFiled) or marked as filed outside
+ *              Accounted after the pay went out (agiPeriodMarkedFiled), the
+ *              tax and avgifter paid by its day
  *   book       the run is booked
  *
  * The cycle is the oldest live run of the last months whose payroll is not
@@ -25,7 +27,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { addDaysIso, todayIsoStockholm } from '@/lib/dates/iso'
 import { agiReportingPeriod } from '@/lib/deadlines/agi-reporting-period'
-import { agiPeriodFiled } from '@/lib/deadlines/agi-period-filed'
+import { agiPeriodFiled, agiPeriodMarkedFiled } from '@/lib/deadlines/agi-period-filed'
 import { previousBankDayIso } from '@/lib/payments/bank-days'
 import { getAgiPaymentDueDate } from '@/lib/tax/deadline-config'
 import { runCalculationState, type RunCalculationState } from './calculation-state'
@@ -198,6 +200,8 @@ type RunRow = {
   period_month: number
   payment_date: string
   calculation_params: unknown
+  is_correction: boolean | null
+  paid_at: string | null
 }
 
 async function count(query: PromiseLike<{ count: number | null; error: unknown }>): Promise<number> {
@@ -229,7 +233,7 @@ export async function loadPayrollCycle(
       .maybeSingle(),
     supabase
       .from('salary_runs')
-      .select('id, status, period_year, period_month, payment_date, calculation_params')
+      .select('id, status, period_year, period_month, payment_date, calculation_params, is_correction, paid_at')
       .eq('company_id', companyId)
       .neq('status', 'corrected')
       .gte('payment_date', since)
@@ -318,11 +322,17 @@ export async function loadPayrollCycle(
       }
       const filed = await agiPeriodFiled(supabase, companyId, agiPeriod, declaration.data as { status: string } | null)
       if (!filed.ok) throw filed.error
+      let agiFiled = filed.filed
+      if (!agiFiled && !row.is_correction) {
+        const marked = await agiPeriodMarkedFiled(supabase, companyId, agiPeriod, row.paid_at)
+        if (!marked.ok) throw marked.error
+        agiFiled = marked.marked
+      }
       return {
         ...row,
         uncalculated_rows: uncalculated,
         payslips: { sent, failed },
-        agi_filed: filed.filed,
+        agi_filed: agiFiled,
       }
     }),
   )
