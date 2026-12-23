@@ -736,7 +736,13 @@ export default function SendInvoiceDialog({
           setChangedSince(true)
           if (!numbered) onInvoiceChanged?.()
         }
-        throw new Error(await getResponseErrorMessage(response, 'invoice', locale))
+        // In the reader's language already: thrown, it would be mapped once
+        // more below, where an English sentence becomes the generic one.
+        setSubmitError(await getResponseErrorMessage(response, 'invoice', locale))
+        setIsSubmitting(false)
+        confirmingRef.current = false
+        if (numbered) onInvoiceChanged?.()
+        return
       }
       const data = await response.json()
 
@@ -808,7 +814,7 @@ export default function SendInvoiceDialog({
         })
       }
     } catch (error) {
-      setSubmitError(error instanceof Error ? getUserErrorMessage(error) : t('try_again'))
+      setSubmitError(error instanceof Error ? getUserErrorMessage(error, { locale }) : t('try_again'))
       // Created but not sent: the invoice holds its number and the page shows it so.
       if (numbered) onInvoiceChanged?.()
     }

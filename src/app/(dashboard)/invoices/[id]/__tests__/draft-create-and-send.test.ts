@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import fs from 'node:fs'
 import path from 'node:path'
+import { getErrorMessage } from '@/lib/errors/get-error-message'
 
 const read = (rel: string) => fs.readFileSync(path.resolve(__dirname, rel), 'utf8')
 const PAGE = read('../page.tsx')
@@ -98,12 +99,26 @@ describe('the send dialog creates before it sends', () => {
   it('takes no second press once the invoice was changed under it: the rows shown here are for the old one', () => {
     const at = confirm.indexOf("if (refusal?.error?.code === 'INVOICE_CHANGED_DURING_ISSUE') {")
     expect(at).toBeGreaterThan(-1)
-    const changed = confirm.slice(at, confirm.indexOf('throw new Error(', at))
+    const changed = confirm.slice(at, confirm.indexOf('setSubmitError(', at))
     expect(changed).toContain('setChangedSince(true)')
     expect(changed).toContain('onInvoiceChanged?.()')
     expect(DIALOG.slice(DIALOG.indexOf('onClick={handleConfirm}'))).toMatch(/disabled=\{[^}]*\bchangedSince \|\|/)
     // A new dialog reads everything anew and can send.
     expect(DIALOG.slice(DIALOG.indexOf('if (!open) {'), DIALOG.indexOf('// Reference data still loading'))).toContain('setChangedSince(false)')
+  })
+
+  it('shows a refused send as it was worded for the reader, never mapped a second time', () => {
+    const changed = { error: { code: 'INVOICE_CHANGED_DURING_ISSUE' } }
+    const inEnglish = getErrorMessage(changed, { context: 'invoice', statusCode: 409, locale: 'en' })
+    expect(inEnglish).toContain('Reload, check the invoice and try again.')
+    // Why it is not thrown to the catch below: read once more, the reason is gone.
+    expect(getErrorMessage(new Error(inEnglish), { locale: 'en' })).not.toContain('Reload')
+
+    const refused = confirm.slice(confirm.indexOf('if (!response.ok) {'), confirm.indexOf('const data = await response.json()'))
+    expect(refused).toContain("setSubmitError(await getResponseErrorMessage(response, 'invoice', locale))")
+    expect(refused).not.toContain('throw ')
+    // What does reach the catch (no connection) is told in the reader's language.
+    expect(confirm).toContain('getUserErrorMessage(error, { locale })')
   })
 
   it('reads the editor checks through the shared code and the issue step', () => {
