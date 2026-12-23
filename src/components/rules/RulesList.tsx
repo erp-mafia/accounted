@@ -218,6 +218,8 @@ export default function RulesList() {
           // No answer from the server: said in the footer too, where the same press tries again.
           return t('delete_failed')
         }
+        // Already gone (deleted by someone else, or an answer that was lost): the list drops the row.
+        if (res.status === 404) await mutate()
         if (!res.ok) return getErrorMessage(await res.json().catch(() => ({})), { statusCode: res.status })
         toast({ title: t('toast_deleted') })
         await mutate()

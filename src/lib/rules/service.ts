@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { CategorizationTemplate } from '@/types'
+import { deleteAutoLearnedRowsOfRule } from '@/lib/bookkeeping/mapping-engine'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { aliasPatterns, postgrestFilterValue, type RuleMode, type RuleRow } from './model'
 import { stockholmYearMonth } from '@/lib/dates/iso'
@@ -248,11 +249,26 @@ export async function updateRule(
  * Delete a rule for good; false when the company has no such rule. Nothing
  * booked depends on the row: a verifikat never carries it, the counterparty
  * graph drops its link (ON DELETE SET NULL), and the table's audit trigger
- * keeps the whole rule, when and by whom in the behandlingshistorik. A paused
- * rule also silences what the counterparty's history would propose, so
- * deleting one can bring those proposals back: the confirm says so.
+ * keeps the whole rule, when and by whom in audit_log. A paused rule also
+ * silences what the counterparty's history would propose, so deleting one can
+ * bring those proposals back: the confirm says so.
+ *
+ * The auto-learned mapping rows its bookings wrote go with it, and go first:
+ * if the rule's own delete then fails, the rule still stands with its pause
+ * and its review, and a second press finishes. The other way round the rows
+ * would be left proposing its accounts with nothing to pause.
  */
 export async function deleteRule(supabase: SupabaseClient, companyId: string, id: string): Promise<boolean> {
+  const { data: rule, error: readError } = await supabase
+    .from('categorization_templates')
+    .select('counterparty_name, counterparty_aliases, debit_account, credit_account')
+    .eq('company_id', companyId)
+    .eq('id', id)
+    .maybeSingle()
+  if (readError) throw readError
+  if (!rule) return false
+  await deleteAutoLearnedRowsOfRule(supabase, companyId, rule)
+
   const { data, error } = await supabase
     .from('categorization_templates')
     .delete()

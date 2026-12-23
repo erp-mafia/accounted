@@ -11,6 +11,7 @@ import { findMatchingTemplates, buildMappingResultFromTemplate } from './booking
 import {
   findCounterpartyTemplate,
   buildMappingResultFromCounterpartyTemplate,
+  counterpartyRulesByName,
   mappingPatternNamesCounterparty,
   mappingPatternText,
   namesCounterparty,
@@ -35,6 +36,8 @@ import { vatTreatmentForRegistration, type VatRegistration } from './vat-registr
 import { resolveSkattekontoAccount, templateTouchesSkattekonto } from '@/lib/skatteverket/skattekonto-account'
 import { readSkattekontoInBooksOrDefault } from '@/lib/company/skattekonto-in-books'
 import { isBookingPrecedentEnabled } from '@/lib/env/booking-precedent-switch'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { chunk } from '@/lib/utils'
 
 const log = createLogger('mapping-engine')
 
@@ -158,6 +161,39 @@ function learnedWithSwitchedOffRule(
   return [merchant.trim().toLowerCase(), normalizeCounterpartyName(merchant)].some((name) =>
     (switchedOff.get(name) ?? []).some((off) => pairLearnedOnMoneyIn(off) === moneyIn),
   )
+}
+
+/** Ids in one delete: they travel in the request's address. */
+const LEARNED_ROW_DELETE_CHUNK = 100
+
+/**
+ * Delete the auto-learned rows of one counterparty rule: the rows a pause of
+ * it silences (mappingRulesBesideSwitchedOff). For a rule about to be deleted
+ * for good: without it nothing silences them, no page shows them, and they
+ * would propose the deleted rule's accounts with one click. Also where the
+ * company's auto-learned rows are not read, so none is left to come back.
+ * Throws when a read or a delete fails.
+ */
+export async function deleteAutoLearnedRowsOfRule(
+  supabase: SupabaseClient,
+  companyId: string,
+  rule: Parameters<typeof counterpartyRulesByName>[0][number],
+): Promise<void> {
+  const rows = await fetchAllRows<LearnedRowFields & { id: string }>(({ from, to }) =>
+    supabase
+      .from('mapping_rules')
+      .select('id, company_id, source, merchant_pattern, debit_account, credit_account')
+      .eq('company_id', companyId)
+      .eq('source', AUTO_LEARNED_MAPPING_SOURCE)
+      .order('id')
+      .range(from, to),
+  )
+  const byName = counterpartyRulesByName([rule])
+  const ids = rows.filter((row) => isAutoLearnedMappingRule(row) && learnedWithSwitchedOffRule(row, byName)).map((row) => row.id)
+  for (const batch of chunk(ids, LEARNED_ROW_DELETE_CHUNK)) {
+    const { error } = await supabase.from('mapping_rules').delete().eq('company_id', companyId).in('id', batch)
+    if (error) throw error
+  }
 }
 
 /**

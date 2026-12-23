@@ -315,6 +315,8 @@ describe('DELETE /api/rules/[id]', () => {
   })
 
   it('deletes the one rule, scoped to the company', async () => {
+    enqueue({ data: rule })
+    enqueue({ data: [] }) // no auto-learned rows
     enqueue({ data: { id: RULE_ID } })
     const { status, body } = await parseJsonResponse<{ data: { id: string } }>(await remove())
     expect(status).toBe(200)
@@ -323,10 +325,45 @@ describe('DELETE /api/rules/[id]', () => {
     expect(findCalls('categorization_templates', 'eq')).toEqual([
       ['company_id', 'company-1'],
       ['id', RULE_ID],
+      ['company_id', 'company-1'],
+      ['id', RULE_ID],
+    ])
+    expect(findCalls('mapping_rules', 'delete')).toHaveLength(0)
+  })
+
+  it('takes the auto-learned rows of the rule with it, and no other row', async () => {
+    const row = { id: 'learned-1', company_id: 'company-1', source: 'auto', merchant_pattern: 'Google Cloud EMEA', debit_account: '6540', credit_account: '1930' }
+    enqueue({ data: rule })
+    enqueue({
+      data: [
+        row,
+        { ...row, id: 'refund', debit_account: '1930', credit_account: '3001' },
+        { ...row, id: 'other-merchant', merchant_pattern: 'Clas Ohlson' },
+      ],
+    })
+    enqueue({}) // the learned rows' delete
+    enqueue({ data: { id: RULE_ID } })
+    expect((await remove()).status).toBe(200)
+    expect(findCalls('mapping_rules', 'delete')).toHaveLength(1)
+    expect(findCalls('mapping_rules', 'in')).toEqual([['id', ['learned-1']]])
+    expect(findCalls('mapping_rules', 'eq')).toEqual([
+      ['company_id', 'company-1'],
+      ['source', 'auto'],
+      ['company_id', 'company-1'],
     ])
   })
 
+  it('keeps the rule when its auto-learned rows could not be deleted', async () => {
+    enqueue({ data: rule })
+    enqueue({ data: [{ id: 'learned-1', company_id: 'company-1', source: 'auto', merchant_pattern: 'Google Cloud EMEA', debit_account: '6540', credit_account: '1930' }] })
+    enqueue({ error: { code: '57014', message: 'canceling statement due to statement timeout' } })
+    expect((await remove()).status).toBe(500)
+    expect(findCalls('categorization_templates', 'delete')).toHaveLength(0)
+  })
+
   it('answers a failed delete as an error, never as deleted', async () => {
+    enqueue({ data: rule })
+    enqueue({ data: [] })
     enqueue({ error: { code: '57014', message: 'canceling statement due to statement timeout' } })
     const { status, body } = await parseJsonResponse<{ data?: unknown; error?: string }>(await remove())
     expect(status).toBe(500)

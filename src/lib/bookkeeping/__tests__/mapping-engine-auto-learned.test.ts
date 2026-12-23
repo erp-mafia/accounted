@@ -16,6 +16,7 @@ vi.mock('../counterparty-templates', async (importActual) => ({
 
 import {
   AUTO_LEARNED_MAPPING_SOURCE,
+  deleteAutoLearnedRowsOfRule,
   evaluateMappingRules,
   isAutoLearnedMappingRule,
   mappingRulesBesideSwitchedOff,
@@ -277,6 +278,28 @@ describe('the link, from what the two writers store for one booking', () => {
     const byName = await readSwitchedOffRulesByName(read.supabase as never, COMPANY)
     const row = rule({ ...(learnedRow as Partial<MappingRule>), id: 'rule-learned' })
     expect(mappingRulesBesideSwitchedOff([row], byName)).toEqual([])
+  })
+})
+
+describe('deleteAutoLearnedRowsOfRule: a counterparty rule deleted for good', () => {
+  it('deletes exactly the rows a pause of the rule silences', async () => {
+    const payout = rule({ id: 'rule-payout', debit_account: '1930', credit_account: '3001' })
+    const telia = rule({ id: 'rule-telia', merchant_pattern: 'Telia' })
+    const stored = [learned(), payout, telia, described()]
+    const { supabase, findCalls } = createTableMockSupabase({ mapping_rules: { data: stored, error: null } })
+    await deleteAutoLearnedRowsOfRule(supabase as never, COMPANY, pausedRule())
+    expect(findCalls('mapping_rules', 'in')).toEqual([['id', ['rule-learned']]])
+
+    // With no rule left to pause, a learned row left behind would propose on its own.
+    expect((await evaluate([learned(), telia])).rule?.id).toBe('rule-learned')
+    expect((await evaluate([telia])).rule).toBeNull()
+  })
+
+  it('deletes them too where the company does not read its auto-learned rows', async () => {
+    switchOn()
+    const { supabase, findCalls } = createTableMockSupabase({ mapping_rules: { data: [learned()], error: null } })
+    await deleteAutoLearnedRowsOfRule(supabase as never, COMPANY, pausedRule())
+    expect(findCalls('mapping_rules', 'delete')).toHaveLength(1)
   })
 })
 
