@@ -1079,15 +1079,21 @@ type GroupRow = {
   status: 'booked' | 'upcoming'
 }
 
-/** Does the verifikat hold each of these amounts on a line of its own, outside the skattekonto account? */
+/**
+ * Does the verifikat hold each of these amounts on a line of its own, outside
+ * the skattekonto account? A line that books a row already linked to it is
+ * taken: one line never speaks for two events of the same amount.
+ */
 function booksEachRow(view: EntryView, belopps: number[]): boolean {
   const free = [...view.otherLines]
-  return belopps.every(belopp => {
+  const take = (belopp: number): boolean => {
     const at = free.indexOf(roundOre(belopp))
     if (at === -1) return false
     free.splice(at, 1)
     return true
-  })
+  }
+  for (const belopp of view.linked) take(belopp)
+  return belopps.every(take)
 }
 
 /**
@@ -1104,15 +1110,18 @@ function booksEachRow(view: EntryView, belopps: number[]): boolean {
  * month every row names) to 14 days after the latest, or to the last day of
  * the latest row's month when that is later: a bureau that books the month's
  * skattekonto in one voucher dates it the last, and Skatteverket draws the
- * month's taxes on the 12th, so 14 days never reached it. Two limits past the
- * 14 days, where the date says less about whose verifikat it is:
+ * month's taxes on the 12th, so 14 days never reached it. Past the 14 days
+ * the date says less about whose verifikat it is, and the sum is not enough:
  *
  *   - Rows that all name one AGI month stop at the 14 days. With fixed
  *     salaries the verifikat at the end of the month is the next declaration,
  *     for the same amounts.
- *   - Rows that net to 0 leave the 1630 movement as it was, so every
- *     verifikat its linked rows already explain would take them. It is listed
- *     only when it books each row on a line of its own (booksEachRow).
+ *   - The verifikat must book each row on a line of its own (booksEachRow).
+ *     Rows that net to 0, all of the selection or a part of it, add nothing
+ *     to the sum, so by the sum alone they go with any verifikat.
+ *   - The selection and the rows already linked must explain its WHOLE 1630
+ *     movement, not only one of its lines, so nothing is linked to a
+ *     verifikat that has nothing left.
  *
  * Cancelled verifikat (storno pairs) are never listed. Linking goes through
  * matchSkattekontoToEntry with the other rows as alsoTransactionIds, which
@@ -1190,7 +1199,10 @@ export async function findGroupMatchCandidates(
     const settles = groupSettlesEntry(view.lines, [...view.linked, ...belopps], account)
     if (!settles.ok) continue
     const e = view.entry
-    if (total === 0 && view.linked.length > 0 && e.entry_date > near.to && !booksEachRow(view, belopps)) continue
+    if (e.entry_date > near.to) {
+      const { remainder } = evaluateSkattekontoLink(view.lines, view.linked, belopps, { account })
+      if (remainder !== 0 || !booksEachRow(view, belopps)) continue
+    }
     candidates.push({
       journal_entry_id: e.id,
       voucher_number: e.voucher_number,

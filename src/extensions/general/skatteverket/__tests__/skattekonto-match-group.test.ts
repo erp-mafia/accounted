@@ -165,6 +165,78 @@ describe('findGroupMatchCandidates', () => {
     expect(candidates).toEqual([])
   })
 
+  it('does not offer a month-end voucher whose lines already speak for an earlier group of the same amounts', async () => {
+    const group = (n: number) => [
+      row(`tax-${n}`, '2026-04-13', -4000, { transaktionstext: 'Avdragen skatt mars 2026' }),
+      row(`fee-${n}`, '2026-04-13', -6000, { transaktionstext: 'Arbetsgivaravgift mars 2026' }),
+      row(`payment-${n}`, '2026-04-14', 10000, { transaktionstext: 'Inbetalning bokförd 260413' }),
+    ]
+    const monthEnd: E = {
+      id: 'month-end',
+      voucher: 91,
+      date: '2026-04-30',
+      lines: [['1630', 0, 700], ['1930', 0, 10000], ['2710', 4000, 0], ['2731', 6000, 0], ['8423', 700, 0]],
+    }
+    const linked = [-700, ...group(1).map((r) => r.belopp_skatteverket)]
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueueSearch(supabase, enqueue, group(2), [monthEnd], linked.map((belopp_skatteverket) => ({ journal_entry_id: 'month-end', belopp_skatteverket })))
+
+    const { candidates } = await findGroupMatchCandidates(supabase as never, COMPANY, group(2).map((r) => r.id))
+
+    expect(candidates).toEqual([])
+  })
+
+  it('does not offer a month-end voucher its own row explains in full, when the sum only equals one of its lines', async () => {
+    const rows = [
+      row('tax', '2026-04-13', -8000, { transaktionstext: 'Avdragen skatt mars 2026' }),
+      row('fee', '2026-04-13', -12000, { transaktionstext: 'Arbetsgivaravgift mars 2026' }),
+      row('payment', '2026-04-14', 10000, { transaktionstext: 'Inbetalning bokförd 260413' }),
+    ]
+    // 1630 moves by -10 000, which the linked row is. That row and the
+    // selection are -20 000 together: the credit line, not the movement.
+    // Every event has a line of its own, so only the movement tells.
+    const settled: E = { id: 'settled', voucher: 93, date: '2026-04-30', lines: [['1630', 10000, 0], ['1630', 0, 20000], ['2710', 8000, 0], ['2731', 12000, 0], ['1930', 0, 10000], ['2510', 10000, 0], ['2999', 0, 10000]] }
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueueSearch(supabase, enqueue, rows, [settled], [{ journal_entry_id: 'settled', belopp_skatteverket: -10000 }])
+
+    const { candidates } = await findGroupMatchCandidates(supabase as never, COMPANY, rows.map((r) => r.id))
+
+    expect(candidates).toEqual([])
+  })
+
+  // The payment and the preliminary tax net to 0, so the rest of the selection
+  // is what the voucher's sum is weighed against.
+  it.each([
+    {
+      label: "the next declaration's voucher, for the same salaries",
+      rest: [
+        row('tax', '2026-04-13', -16223, { transaktionstext: 'Avdragen skatt mars 2026' }),
+        row('fee', '2026-04-13', -23414, { transaktionstext: 'Arbetsgivaravgift mars 2026' }),
+      ],
+      lines: [['1630', 0, 39637], ['2710', 16223, 0], ['2731', 23414, 0]],
+      linked: [],
+    },
+    { label: 'a voucher that books only the interest', rest: [row('interest', '2026-04-04', -12, { transaktionstext: 'Kostnadsränta' })], lines: [['1630', 0, 12], ['8423', 12, 0]], linked: [] },
+    {
+      label: 'a voucher with one linked row that books only the interest beside it',
+      rest: [row('interest', '2026-04-04', -12, { transaktionstext: 'Kostnadsränta' })],
+      lines: [['1630', 0, 512], ['8423', 12, 0], ['6992', 500, 0]],
+      linked: [-500],
+    },
+  ] as Array<{ label: string; rest: Row[]; lines: E['lines']; linked: number[] }>)('does not offer a selection with a part that nets to 0 $label', async ({ rest, lines, linked }) => {
+    const rows = [
+      row('payment', '2026-04-13', 10000, { transaktionstext: 'Inbetalning bokförd 260413' }),
+      row('prel', '2026-04-13', -10000, { transaktionstext: 'Debiterad preliminärskatt' }),
+      ...rest,
+    ]
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueueSearch(supabase, enqueue, rows, [{ id: 'other', voucher: 94, date: '2026-04-30', lines }], linked.map((belopp_skatteverket) => ({ journal_entry_id: 'other', belopp_skatteverket })))
+
+    const { candidates } = await findGroupMatchCandidates(supabase as never, COMPANY, rows.map((r) => r.id))
+
+    expect(candidates).toEqual([])
+  })
+
   it("does not offer one declaration's tax and fee the next month's voucher for the same salaries", async () => {
     const rows = [
       row('tax-mar', '2026-04-13', -16223, { transaktionstext: 'Avdragen skatt mars 2026' }),
