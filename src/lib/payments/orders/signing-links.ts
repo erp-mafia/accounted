@@ -417,7 +417,8 @@ export async function markSigningLinkMailed(service: SupabaseClient, linkId: str
  * twice answers the same; a consumed link cannot be cancelled (the signing
  * happened). A BankID signing already running from the link is not stopped
  * at the bank: the orders stay where the bank leaves them, as on Betalningar.
- * A dry run applies the same rules and answers what the link covers.
+ * A dry run applies the same rules and answers what the link covers and its
+ * state: in_signing means a new link for the payments is refused for now.
  */
 export async function cancelPaymentSigningLink(
   ctx: OperationContext,
@@ -440,11 +441,13 @@ export async function cancelPaymentSigningLink(
   }
   if (link.consumed_at) return { ok: false, code: 'PAYMENT_SIGNING_LINK_NOT_OPEN' }
   if (input.dryRun) {
+    const { state } = await loadSigningLinkBasket(ctx.supabase, link)
     return {
       ok: true,
       dryRun: true,
       preview: {
         signing_link_id: link.id,
+        state,
         recipient_email: link.recipient_email,
         payment_order_ids: link.order_ids,
         order_count: link.order_ids.length,

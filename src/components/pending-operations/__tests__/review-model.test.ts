@@ -229,6 +229,12 @@ describe('headlineAmount', () => {
     }
     expect(headlineAmount(op({ operation_type: 'delete_inbox_item', preview_data: preview }))).toBeNull()
   })
+
+  it('is null for cancelling a signing link: the total is of payments that stay as they are', () => {
+    const preview = { order_count: 2, total_amount: 1475, currency: 'SEK' }
+    expect(headlineAmount(op({ operation_type: 'cancel_payment_signing_link', preview_data: preview }))).toBeNull()
+    expect(headlineAmount(op({ operation_type: 'request_payment_signature', preview_data: preview }))).toEqual({ value: 1475, currency: 'SEK' })
+  })
 })
 
 describe('underlagOf', () => {

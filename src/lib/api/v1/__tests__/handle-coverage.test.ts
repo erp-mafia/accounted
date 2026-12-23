@@ -200,6 +200,7 @@ describe('path parameter typing', () => {
       'sie/:id': null,
       'signatures/:signatureId': null,
       'signers/:signerId': null,
+      'signing-links/:id': null,
       'signing-requests/:id': null,
       'versions/:versionId': null,
       'signoff/:signoffId': 'reconciliation_signoff',

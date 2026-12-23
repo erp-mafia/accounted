@@ -33,21 +33,27 @@ async function openLink(companyId: string, userId: string): Promise<string> {
 }
 
 describe('gnubok_cancel_payment_signing_link', () => {
-  it('leaves the link open while the proposal waits, and closes it at the approval', async () => {
+  it('leaves the link open while the proposal waits, and closes it and no other at the approval', async () => {
     const { userId, companyId } = await seedCompany()
     const linkId = await openLink(companyId, userId)
-    const open = async () => (await listOpenPaymentSigningLinks({ supabase: supabase as never, companyId })).map((l) => l.signing_link_id)
+    const otherLinkId = await openLink(companyId, userId)
+    const theirs = await seedCompany()
+    const theirLinkId = await openLink(theirs.companyId, theirs.userId)
+    const openIn = async (id: string) =>
+      (await listOpenPaymentSigningLinks({ supabase: supabase as never, companyId: id })).map((l) => l.signing_link_id).sort()
 
     const staged = (await cancel.execute({ signing_link_id: linkId }, companyId, userId, supabase as never, actor)) as { operation_id: string; preview: unknown }
     expect(staged.preview).toMatchObject({ email: 'anna@example.se', order_count: 2, total_amount: 1475 })
-    expect(await open()).toEqual([linkId])
+    expect(await openIn(companyId)).toEqual([linkId, otherLinkId].sort())
 
     const { data: op, error } = await supabase.from('pending_operations').select('*').eq('id', staged.operation_id).single()
     if (error) throw error
     expect(op).toMatchObject({ operation_type: 'cancel_payment_signing_link', risk_level: 'low', title: 'Avbryt signeringslänk för bankbetalningar (anna@example.se)' })
     const result = await commitPendingOperation(supabase as never, userId, companyId, op as PendingOperation, { commitMethod: 'user_accept' })
     expect(result.status).toBe('committed')
-    expect(await open()).toEqual([])
+    // The update runs as the service role, without RLS: its own filters are all that keep every other link open.
+    expect(await openIn(companyId)).toEqual([otherLinkId])
+    expect(await openIn(theirs.companyId)).toEqual([theirLinkId])
   })
 
   it('does not find a link of another company', async () => {

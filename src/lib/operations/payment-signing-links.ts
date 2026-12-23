@@ -154,13 +154,13 @@ export const paymentSigningLinksCancel = defineOperation({
     description:
       'The link opens nothing any more. The payments are not touched: approved ones stay approved, to be signed in Accounted or put in a ' +
       'new link (POST /payments/signing-links). The person who made the link, an owner or an admin. Cancelling twice answers the same. ' +
-      'Dry-runnable: ?dry_run=true answers what the link covers and cancels nothing.',
+      'Dry-runnable: ?dry_run=true answers what the link covers and its state, and cancels nothing.',
     useWhen: 'The signer lost the mail with the link or it went to the wrong address, and a new link must be made for the same payments.',
     doNotUseFor: 'Stopping a payment (POST /payment-orders/{id}/cancel).',
     pitfalls: [
       'The id is signing_link_id from the answer that made the link, or details.signing_link_ids of PAYMENT_SIGNING_LINK_ALREADY_OPEN.',
       'PAYMENT_SIGNING_LINK_NOT_OPEN: the payments were already signed through the link.',
-      'A BankID signing already started from the link is not stopped at the bank. While it runs its payments are not approved, so a new link for them is refused with PAYMENT_ORDERS_WRONG_STATUS.',
+      'A BankID signing already started from the link is not stopped at the bank (state in_signing on a dry run). A new link for its payments is refused with PAYMENT_ORDERS_WRONG_STATUS until they are approved again. When the bank never says how the signing ended, they are signed again or cancelled in Accounted; the link, if kept, can resume the signing.',
     ],
     example: { response: { data: { signing_link_id: '5d1a…', cancelled: true }, meta: META } },
   },
@@ -177,7 +177,7 @@ export const paymentSigningLinksCancel = defineOperation({
     title: 'Cancel Payment Signing Link',
     description:
       'Stage cancelling an open payment signing link, so gnubok_request_payment_signature can make a new one for the same payments ' +
-      '(the signer lost the mail). The link stops working; no payment is cancelled.',
+      '(the signer lost the mail). The link stops working; no payment is cancelled. Preview state in_signing: a BankID was started; a new link is refused for now.',
     visibility: 'search',
     keywords: ['avbryt signeringslänk', 'avbryt länken', 'ny signeringslänk', 'skicka om signeringslänk', 'tappat bort länken', 'återkalla signeringslänk'],
     stage: {

@@ -1565,7 +1565,7 @@ Example response `200`:
 **Cancel an open payment signing link: it stops working, and its payments can go in a new link.**
 `scope:suppliers:write · risk:low · idempotent · dry-run`
 
-The link opens nothing any more. The payments are not touched: approved ones stay approved, to be signed in Accounted or put in a new link (POST /payments/signing-links). The person who made the link, an owner or an admin. Cancelling twice answers the same. Dry-runnable: ?dry_run=true answers what the link covers and cancels nothing.
+The link opens nothing any more. The payments are not touched: approved ones stay approved, to be signed in Accounted or put in a new link (POST /payments/signing-links). The person who made the link, an owner or an admin. Cancelling twice answers the same. Dry-runnable: ?dry_run=true answers what the link covers and its state, and cancels nothing.
 
 **Use when:** The signer lost the mail with the link or it went to the wrong address, and a new link must be made for the same payments.
 **Do not use for:** Stopping a payment (POST /payment-orders/{id}/cancel).
@@ -1573,7 +1573,7 @@ The link opens nothing any more. The payments are not touched: approved ones sta
 **Pitfalls:**
 - The id is signing_link_id from the answer that made the link, or details.signing_link_ids of PAYMENT_SIGNING_LINK_ALREADY_OPEN.
 - PAYMENT_SIGNING_LINK_NOT_OPEN: the payments were already signed through the link.
-- A BankID signing already started from the link is not stopped at the bank. While it runs its payments are not approved, so a new link for them is refused with PAYMENT_ORDERS_WRONG_STATUS.
+- A BankID signing already started from the link is not stopped at the bank (state in_signing on a dry run). A new link for its payments is refused with PAYMENT_ORDERS_WRONG_STATUS until they are approved again. When the bank never says how the signing ended, they are signed again or cancelled in Accounted; the link, if kept, can resume the signing.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|

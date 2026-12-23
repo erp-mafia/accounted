@@ -400,12 +400,25 @@ describe('cancelPaymentSigningLink', () => {
     expect(await cancelPaymentSigningLink(ctx, { signingLinkId: LINK_ID })).toMatchObject({ ok: false, code: 'PAYMENT_SIGNING_LINK_NOT_OPEN' })
   })
 
+  it('says the link is no longer open when it was signed through between the read and the write', async () => {
+    db.setTable('payment_signing_links', [{ data: linkRow() }, { data: [] }])
+    expect(await cancelPaymentSigningLink(ctx, { signingLinkId: LINK_ID })).toMatchObject({ ok: false, code: 'PAYMENT_SIGNING_LINK_NOT_OPEN' })
+  })
+
+  it('says on a dry run that a BankID was started from the link', async () => {
+    db.setTable('payment_signing_links', { data: linkRow({ batch_id: 'b-link' }) })
+    db.setTable('payment_orders', { data: [order('o1', { status: 'submitted', batch_id: 'b-link' }), order('o2', { status: 'submitted', batch_id: 'b-link' })] })
+    db.setTable('payment_order_batches', { data: { id: 'b-link', status: 'created' } })
+    expect(await cancelPaymentSigningLink(ctx, { signingLinkId: LINK_ID, dryRun: true })).toMatchObject({ ok: true, preview: { state: 'in_signing' } })
+  })
+
   it('answers what the link covers on a dry run, under the same rules, and cancels nothing', async () => {
     db.setTable('payment_signing_links', { data: linkRow() })
+    db.setTable('payment_orders', { data: [order('o1'), order('o2')] })
     expect(await cancelPaymentSigningLink(ctx, { signingLinkId: LINK_ID, dryRun: true })).toMatchObject({
       ok: true,
       dryRun: true,
-      preview: { signing_link_id: LINK_ID, recipient_email: 'anna@example.se', payment_order_ids: ['o1', 'o2'], order_count: 2, total_amount: 1475, currency: 'SEK', already_cancelled: false },
+      preview: { signing_link_id: LINK_ID, state: 'ready', recipient_email: 'anna@example.se', payment_order_ids: ['o1', 'o2'], order_count: 2, total_amount: 1475, currency: 'SEK', already_cancelled: false },
     })
     db.setTable('payment_signing_links', { data: linkRow({ consumed_at: new Date().toISOString() }) })
     expect(await cancelPaymentSigningLink(ctx, { signingLinkId: LINK_ID, dryRun: true })).toMatchObject({ ok: false, code: 'PAYMENT_SIGNING_LINK_NOT_OPEN' })
