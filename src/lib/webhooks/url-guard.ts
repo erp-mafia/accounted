@@ -145,20 +145,27 @@ type AddressClass =
 
 /**
  * The address ranges no request is sent to, by the reason given; the first
- * match names it. They are compared as numbers (BlockList), never as text:
- * one address can be written in several ways, and a way of writing it that
- * the check does not know must not read as public.
+ * match names it. They are the ones IANA's special-purpose registries
+ * (iana-ipv4-special-registry, iana-ipv6-special-registry) do not call
+ * globally reachable, and multicast. They are compared as numbers
+ * (BlockList), never as text: one address can be written in several ways,
+ * and a way of writing it that the check does not know must not read as
+ * public.
  */
 const REFUSED_RANGES: ReadonlyArray<readonly [Exclude<AddressClass, 'public'>, readonly string[]]> = [
   // The cloud metadata endpoint (AWS, GCP, Azure, Hetzner), named before the link-local range it is in.
   ['metadata_address', ['169.254.169.254/32']],
   ['link_local_address', ['169.254.0.0/16', 'fe80::/10']],
-  // 0.0.0.0/8 and :: are "this host": a connection to them stays on the machine.
+  // 0.0.0.0 and :: reach the machine itself; the rest of 0.0.0.0/8 is "this network".
   ['loopback_address', ['127.0.0.0/8', '0.0.0.0/8', '::1/128', '::/128']],
   ['cgnat_address', ['100.64.0.0/10']],
   ['private_address', ['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16']],
-  // Protocol assignments, benchmarking, multicast, reserved and broadcast; Teredo and 6to4, tunnels to an IPv4 address.
-  ['private_address', ['192.0.0.0/24', '198.18.0.0/15', '224.0.0.0/4', '240.0.0.0/4', '2001::/32', '2002::/16']],
+  // Protocol assignments (Teredo among them), benchmarking, and 6to4: with Teredo, a tunnel to an IPv4 address.
+  ['private_address', ['192.0.0.0/24', '2001::/23', '198.18.0.0/15', '2002::/16']],
+  // Documentation.
+  ['private_address', ['192.0.2.0/24', '198.51.100.0/24', '203.0.113.0/24', '2001:db8::/32', '3fff::/20']],
+  // Multicast, reserved and broadcast.
+  ['private_address', ['224.0.0.0/4', '240.0.0.0/4']],
 ]
 
 /**
