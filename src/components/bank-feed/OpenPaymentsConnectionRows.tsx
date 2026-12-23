@@ -55,8 +55,9 @@ interface OpenPaymentsConnectionRowProps {
  * step, often after the BankID app on a phone) reads nothing until they are:
  * it says so and offers Välj konton, which reopens the flow on that
  * connection at the account choice, instead of Förnya. Under an active
- * connection, each account it syncs has a row of its own with the 19xx
- * account it books on, which is where that account is changed (crm#1387).
+ * connection, each of its accounts has a row of its own with the 19xx
+ * account it books on, which is where that account is changed (crm#1387)
+ * and where one of several is switched off and on.
  */
 export function OpenPaymentsConnectionRow({ connection, flow, onChanged, canRenew = true }: OpenPaymentsConnectionRowProps) {
   const t = useTranslations('settings_connections')
@@ -135,7 +136,7 @@ export function OpenPaymentsConnectionRow({ connection, flow, onChanged, canRene
           </SettingsRowEnd>
         )}
       </SettingsRow>
-      {connection.status === 'active' && <BankAccountLedgerRows connectionId={connection.id} />}
+      {connection.status === 'active' && <BankAccountLedgerRows connection={connection} />}
       <ConfirmDialog
         open={confirmOpen}
         onOpenChange={setConfirmOpen}
