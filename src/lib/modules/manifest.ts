@@ -526,7 +526,10 @@ const DEFINITIONS: readonly ModuleDefinition[] = [
     summary: 'Reminders, debt collection and invoice delivery through a provider the company activates itself.',
     dependsOn: ['invoicing', 'transactions'],
     layer: 'process',
-    uses: ['vat'],
+    // bank-feed: whether a sync has read the account an invoice is paid to
+    // (lib/bank-sync/balance-due.ts), asked before a reminder. Code only: a
+    // company without a bank connection confirms by hand.
+    uses: ['bank-feed', 'vat'],
     // reminders: our own email reminders for companies without a provider
     // (accounted#104), on the same owed and bank guards as the handover.
     libFolders: ['collections', 'reminders'],
