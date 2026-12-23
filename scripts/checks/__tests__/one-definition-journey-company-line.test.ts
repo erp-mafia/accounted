@@ -14,6 +14,9 @@ describe('journey-company-line', () => {
     '      : formatOrgNumberDisplay(orgNumber)',
     '  const ident = formatOrgNumberDisplay(s.orgNumber)',
     '<span>{formatOrgNumberDisplay(preview.orgNumber)}</span>',
+    '<span className="jny-rorg">{role.companyRegistrationNumber}</span>',
+    '                {role?.companyRegistrationNumber}',
+    '  {s.org_number}',
   ])('catches %s', (line) => {
     expect(hits(line)).toBe(true)
   })
@@ -22,11 +25,13 @@ describe('journey-company-line', () => {
     'companyLine({ legalEntityType: s.legalEntityType, orgNumber: s.orgNumber, city: s.city })',
     "import { companyLine } from '@/lib/onboarding-journey/company-line'",
     '// formatOrgNumberDisplay(orgNumber) printed the number whatever its shape',
+    '{companyLineNumber({ legalEntityType: role.legalEntityType, orgNumber: role.companyRegistrationNumber })}',
+    '  key={s.orgNumber}',
   ])('leaves %s', (line) => {
     expect(hits(line)).toBe(false)
   })
 
-  it('reads the journey only: the settings page shows a locked number in full', () => {
-    expect(rule.scan).toEqual(['components/onboarding/journey/'])
+  it('reads the journey and its BankID list only: the settings page shows a locked number in full', () => {
+    expect(rule.scan).toEqual(['components/onboarding/journey/', 'components/onboarding/BankIdCompanyPicker.tsx'])
   })
 })

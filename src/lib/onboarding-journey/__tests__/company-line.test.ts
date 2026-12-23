@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { companyLine } from '@/lib/onboarding-journey/company-line'
+import { companyLine, companyLineNumber, orgNumberOnCard } from '@/lib/onboarding-journey/company-line'
 
 // Invented organisations. The association's and the company's numbers are a
 // legal person's (20 or more where a birth date has its month); the person's
@@ -93,5 +93,33 @@ describe('companyLine', () => {
   it('prints nothing for a value that is not a Swedish number', () => {
     expect(companyLine({ name: 'Björkdalen', orgNumber: 'SE802400000001' })).toBe('Björkdalen')
     expect(companyLine({ name: 'Björkdalen', orgNumber: '12345' })).toBe('Björkdalen')
+  })
+})
+
+describe('companyLineNumber', () => {
+  it("prints a legal person's number in the one form", () => {
+    expect(companyLineNumber({ legalEntityType: 'AB', orgNumber: '5560360793' })).toBe('556036-0793')
+    expect(companyLineNumber({ legalEntityType: 'Samfällighetsförening', orgNumber: FORENING })).toBe('802400-0000')
+  })
+
+  it("prints nothing for a sole trader, whose firm the BankID list names by personnummer and serial", () => {
+    for (const form of ['EF', 'Enskild firma', 'Enskild näringsverksamhet', null]) {
+      for (const number of ['1990010123850001', '199001012385', '9001012385', PERSON]) {
+        expect(companyLineNumber({ legalEntityType: form, orgNumber: number })).toBeNull()
+      }
+    }
+  })
+})
+
+describe('orgNumberOnCard', () => {
+  it("shows a person's birth date and never the last four digits", () => {
+    expect(orgNumberOnCard(PERSON)).toEqual({ personal: true, text: '900101-XXXX' })
+    expect(orgNumberOnCard('9001012385')).toEqual({ personal: true, text: '900101-XXXX' })
+    expect(orgNumberOnCard('19900101-2385')).toEqual({ personal: true, text: '19900101-XXXX' })
+  })
+
+  it("shows a legal person's number as it was given", () => {
+    expect(orgNumberOnCard(AB)).toEqual({ personal: false, text: AB })
+    expect(orgNumberOnCard('5560360793')).toEqual({ personal: false, text: '5560360793' })
   })
 })
