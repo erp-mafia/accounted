@@ -171,11 +171,13 @@ export const CONNECT_CARD_HTML = `<!DOCTYPE html>
     el('title').textContent = isSkv
       ? 'Anslut Skatteverket'
       : isMigration
-        ? 'Hämta från ' + sc.provider_name
+        ? (sc.file_only ? 'Importera SIE-fil från ' : 'Hämta från ') + sc.provider_name
         : 'Anslut din bank';
 
     if (isMigration) {
-      el('lede').textContent = sc.api_connected
+      el('lede').textContent = sc.file_only
+        ? sc.provider_name + ' går inte att ansluta direkt just nu. Ta ut bokföringen därifrån som SIE-fil och importera den i stället.'
+        : sc.api_connected
         ? 'Guiden loggar in hos ' + sc.provider_name + ' och hämtar bokföring, fakturor, kunder och underlag. Du behöver vara inloggad i Accounted i webbläsaren.'
         : sc.provider_name + ' saknar API-export: importera SIE-filen här först; guiden kompletterar sedan med fakturor och kunder.';
       if (connectUrl) {

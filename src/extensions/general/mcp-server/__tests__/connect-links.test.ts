@@ -385,6 +385,51 @@ describe('gnubok_connect_migration', () => {
     expect(result.instructions).toContain('gnubok_create_sie_upload')
   })
 
+  it('asks for the SIE file, and promises nothing more, for a system that takes no new connections', async () => {
+    vi.stubEnv('NEXT_PUBLIC_SELF_HOSTED', '')
+    const result = (await migrationTool.execute(
+      { provider: 'bjornlunden' }, COMPANY_ID, 'user-1', {} as never
+    )) as Record<string, unknown>
+    expect(result.api_connected).toBe(false)
+    expect(result.file_only).toBe(true)
+    expect(result.instructions).toContain('gnubok_create_sie_upload')
+    expect(result.instructions).not.toMatch(/login there|complements with/)
+
+    vi.stubEnv('NEXT_PUBLIC_SELF_HOSTED', 'true')
+    const selfHosted = (await migrationTool.execute(
+      { provider: 'bjornlunden' }, COMPANY_ID, 'user-1', {} as never
+    )) as Record<string, unknown>
+    expect(selfHosted.api_connected).toBe(true)
+    expect(selfHosted.file_only).toBeUndefined()
+  })
+
+  it('leads a company that is already connected to the wizard, as before', async () => {
+    vi.stubEnv('NEXT_PUBLIC_SELF_HOSTED', '')
+    const asked: Array<[string, unknown]> = []
+    const connected = (rows: unknown[]) => ({
+      from: (table: string) => {
+        if (table !== 'provider_consents') throw new Error('not read here')
+        const chain = {
+          select: () => chain,
+          eq: (column: string, value: unknown) => { asked.push([column, value]); return chain },
+          limit: async () => ({ data: rows, error: null }),
+        }
+        return chain
+      },
+    })
+    const result = (await migrationTool.execute(
+      { provider: 'bjornlunden' }, COMPANY_ID, 'user-1', connected([{ id: 'consent-1' }]) as never
+    )) as Record<string, unknown>
+    expect(asked).toEqual([['company_id', COMPANY_ID], ['provider', 'bjornlunden'], ['status', 1]])
+    expect(result.api_connected).toBe(true)
+    expect(result.file_only).toBeUndefined()
+
+    const none = (await migrationTool.execute(
+      { provider: 'bjornlunden' }, COMPANY_ID, 'user-1', connected([]) as never
+    )) as Record<string, unknown>
+    expect(none.file_only).toBe(true)
+  })
+
   it('rejects an unknown provider', async () => {
     await expect(
       migrationTool.execute({ provider: 'monopol' }, COMPANY_ID, 'user-1', {} as never)

@@ -42,6 +42,32 @@ function count(value: unknown): number {
   return Number.isFinite(n) ? n : 0
 }
 
+/**
+ * Whether the company has a connection to `provider` that was accepted. One
+ * that could not be read counts as none: the answer then names the SIE file,
+ * which always works.
+ */
+export async function hasProviderConnection(
+  supabase: SupabaseClient,
+  companyId: string,
+  provider: string,
+): Promise<boolean> {
+  try {
+    const { data, error } = await supabase
+      .from('provider_consents')
+      .select('id')
+      .eq('company_id', companyId)
+      .eq('provider', provider)
+      .eq('status', 1)
+      .limit(1)
+    if (error) log.warn('provider connection not read', { companyId, code: error.code })
+    return (data ?? []).length > 0
+  } catch (error) {
+    log.warn('provider connection not read', { companyId, reason: error instanceof Error ? error.message : 'unknown' })
+    return false
+  }
+}
+
 export async function migrationJobStatus(
   supabase: SupabaseClient,
   companyId: string,

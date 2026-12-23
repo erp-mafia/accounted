@@ -2,7 +2,7 @@ import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { CASH_OR_CARD_LEDGER_PATTERN, isCardLedgerAccount } from '@/lib/cash-accounts/card-ledger'
 import { isSelfHosted } from '@/lib/env/public-flags'
 import { isImportId, listRecentSIEImports, readSIEImportStatus, SIE_IMPORT_STATUS_TOOL_SCHEMA, sieAppendSummary } from './sie-import-status'
-import { MIGRATION_PROVIDER_IDS } from '@/lib/providers/catalog'
+import { MIGRATION_PROVIDER_IDS, takesNewConnections } from '@/lib/providers/catalog'
 import { allowedUnattended, isAnyUnattended, markUnattended, unattendedMarks, unattendedScopes } from './unattended'
 import { UUID_RE } from '@/lib/invariants/uuid'
 import { ACCOUNTING_TASK_INPUT_SCHEMA, getAccountingTask } from './accounting-task'
@@ -582,7 +582,7 @@ import type { DocumentReading } from '@/lib/documents/reading/types'
 import { isPeriodLocked } from '@/lib/documents/underlag-import'
 import { supportsUnderlagImport } from '@/lib/providers/underlag-import'
 import { migrationUnderlagStatus } from './migration-underlag-status'
-import { migrationJobStatus } from './migration-job-status'
+import { hasProviderConnection, migrationJobStatus } from './migration-job-status'
 import { documentHeldElsewhereReasonEn } from '@/lib/documents/link-holder'
 import { checkDocumentLink } from '@/lib/documents/link-document'
 import { resolveInboxCreditTarget } from '@/lib/supplier-invoices/credit-target'
@@ -8503,7 +8503,7 @@ export const tools: McpTool[] = [
     keywords: ['migrering', 'byta system', 'flytta bokföring'],
     title: 'Connect Previous System',
     description:
-      'Connect card into the migration wizard for a NAMED previous system. API systems (fortnox/bjornlunden/briox/wint) fetch the three latest fiscal years by default (older years selectable) plus invoices and customers; visma/bokio complement AFTER a SIE import.',
+      'Connect card into the migration wizard for a NAMED previous system. fortnox/briox/wint fetch the three latest fiscal years (older selectable) plus invoices and customers; visma/bokio complement AFTER a SIE import; bjornlunden: the result says how.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -8547,6 +8547,10 @@ export const tools: McpTool[] = [
         )
       }
       const connectUrl = `${connectLinkBaseUrl()}/import?mode=migration&provider=${provider}`
+      // No login to offer, unless the company was connected before: the wizard
+      // link leads on to the SIE upload, and nothing follows the file.
+      // Undeclared like underlag below.
+      const fileOnly = !takesNewConnections(provider) && !(await hasProviderConnection(supabase, companyId, provider))
       // Underlag (the files behind each verifikat) are not part of the
       // migration: they come in a step of their own on the same page, which
       // for Fortnox asks the user to approve file access once. The tool used
@@ -8566,13 +8570,16 @@ export const tools: McpTool[] = [
       return {
         provider,
         provider_name: info.name,
-        api_connected: info.api,
+        api_connected: info.api && !fileOnly,
         connect_url: connectUrl,
-        instructions: (info.api
+        instructions: (fileOnly
+          ? `${info.name} cannot be connected directly right now: import its SIE 4 files instead (gnubok_create_sie_upload drop card), one per fiscal year. The user exports them in BL Administration under Arkiv → Export → SIE (bokföring), in Lundify under Inställningar → Export. Customers, suppliers and invoices do not come with the files.`
+          : info.api
           ? `On claude.ai/Claude Desktop a connect card with an open-in-browser button renders with this result; elsewhere give the user the connect_url. The wizard connects to ${info.name} (login there), fetches the three latest fiscal years by default (older years can be ticked in the wizard; they take longer) and imports bookkeeping PLUS invoices, customers and suppliers. The user comes back here when the wizard reports done.`
           : `${info.name} has no API export: run the SIE-file import FIRST (gnubok_create_sie_upload drop card). This wizard link then complements with invoices and customers. On claude.ai/Desktop a connect card renders; elsewhere give the user the connect_url.`) + underlagStep +
           ' job.status says where the import stands (not_started, queued, running, retry_wait, needs_attention: the user goes on from the import page, because the import stopped or a record did not come in, completed). In a completed job, per resource, total minus imported minus skipped is the number of records that did NOT come in: 0 unless accepted_at is set. The other needs_attention records came in and are listed there for the user to look through when they like.',
         job,
+        ...(fileOnly ? { file_only: true } : {}),
         ...(underlag ? { underlag } : {}),
       }
     },

@@ -82,7 +82,7 @@ import {
   type ArcimUnreachableDocumentSource,
   type FinishedDocumentImportNote,
 } from './arcim-document-import-flow'
-import { MIGRATION_PROVIDERS, missingTokenCredential, tokenCredentials } from '@/lib/providers/catalog'
+import { MIGRATION_PROVIDERS, missingTokenCredential, takesNewConnections, tokenCredentials } from '@/lib/providers/catalog'
 import type { ProviderName } from '@/lib/providers/types'
 import {
   trackMigrationConnectClicked,
@@ -411,12 +411,14 @@ import type { BASAccount } from '@/types'
 
 // ── Types ────────────────────────────────────────────────────────
 
-type WizardStep = 'provider' | 'connect' | 'preview' | 'mapping' | 'options' | 'migrating' | 'result'
+/** 'file' is no part of the run (STEPS): a system that takes no new connections ends at its SIE file. */
+type WizardStep = 'provider' | 'file' | 'connect' | 'preview' | 'mapping' | 'options' | 'migrating' | 'result'
 
 const STEPS: WizardStep[] = ['provider', 'connect', 'preview', 'mapping', 'options', 'migrating', 'result']
 
 const STEP_LABELS: Record<WizardStep, string> = {
   provider: 'Välj system',
+  file: 'SIE-fil',
   connect: 'Anslut',
   preview: 'Förhandsgranskning',
   mapping: 'Kontomappning',
@@ -800,6 +802,14 @@ export function offeredProviders(status: Pick<ConnectionStatus, 'enabledProvider
   return ARCIM_PROVIDERS.filter((provider) => (enabled ? enabled.includes(provider.id) : provider.id !== 'wint'))
 }
 
+/**
+ * Whether choosing `provider` leads to its SIE file and not to a login: it
+ * takes no new connections (takesNewConnections) and the company has none.
+ */
+function comesAsFile(provider: ArcimProvider, status: Pick<ConnectionStatus, 'consents'> | null): boolean {
+  return !takesNewConnections(provider) && !status?.consents.some((c) => c.provider === provider && c.status === 1)
+}
+
 export interface ReplacedCopyUnderlagOffer {
   consentId: string
   provider: ArcimProvider
@@ -998,11 +1008,13 @@ export function ProviderStep({
   const showSieRequiredBanner = !isLoadingStatus && !hasSieImport && !allSieViaApi
   // A returning customer whose last connect stalled gets it back here. The
   // retry follows the same gate as the provider list below: Visma and Bokio
-  // stay behind "SIE krävs först", so only the upload is offered for them.
+  // stay behind "SIE krävs först", and a system that takes no new connections
+  // would only refuse again, so only the upload is offered for them.
   const unfinished = connectionStatus?.unfinishedConnect ?? null
   const unfinishedInfo = unfinished ? ARCIM_PROVIDERS.find(p => p.id === unfinished.provider) : undefined
   const unfinishedCanRetry = !!unfinishedInfo
     && !COMING_SOON_PROVIDERS.has(unfinishedInfo.id)
+    && !comesAsFile(unfinishedInfo.id, connectionStatus)
     && (hasSieImport || unfinishedInfo.sieViaApi)
   // Until the company has a completed ledger import, a connection that
   // fetches the ledger itself does not "sync again": its button opens the
@@ -1021,6 +1033,9 @@ export function ProviderStep({
   const replacedCopyProviderName = replacedCopyOffer
     ? ARCIM_PROVIDERS.find(p => p.id === replacedCopyOffer.provider)?.name ?? replacedCopyOffer.provider
     : ''
+  const fetchesLedger = new Intl.ListFormat('sv', { type: 'conjunction' }).format(
+    offeredProviders(connectionStatus).filter(p => p.sieViaApi && takesNewConnections(p.id)).map(p => p.name),
+  )
 
   return (
     <div className="stagger-enter space-y-8">
@@ -1038,9 +1053,7 @@ export function ProviderStep({
           banner. */}
       {showSieRequiredBanner && (
         <AttnLine action={{ label: 'Ladda upp SIE-fil', href: '/import?mode=sie' }}>
-          Bokio och Visma hämtar endast kunder, leverantörer och fakturor via API:et: importera
-          bokföringsdatan (kontoplan, verifikat och balanser) via SIE-fil först. Gäller inte
-          Fortnox, Briox, Björn Lundén och WINT, där hämtas bokföringen direkt via API:et.
+          {`Bokio och Visma hämtar endast kunder, leverantörer och fakturor via API:et: importera bokföringsdatan (kontoplan, verifikat och balanser) via SIE-fil först. Gäller inte ${fetchesLedger}, där hämtas bokföringen direkt via API:et.`}
         </AttnLine>
       )}
 
@@ -1293,6 +1306,7 @@ export function ProviderStep({
             // gate on a status that has not arrived yet (same guard as the
             // banner above).
             const needsSieFirst = !isLoadingStatus && !hasSieImport && !provider.sieViaApi
+            const fileOnly = comesAsFile(provider.id, connectionStatus)
             const isDisabled = comingSoon || alreadyConnected || needsSieFirst
             return (
               <button
@@ -1329,6 +1343,8 @@ export function ProviderStep({
                       ? continuesImport(provider.id)
                         ? t('ext_arcim_use_action_above', { action: connectionAction(provider.id) })
                         : t('ext_arcim_connected_above')
+                      : fileOnly
+                        ? t('ext_arcim_file_only')
                       : needsSieFirst
                         ? 'Importera SIE-fil först'
                         : provider.authType === 'oauth'
@@ -1349,6 +1365,37 @@ export function ProviderStep({
           })}
         </div>
       )}
+    </div>
+  )
+}
+
+// ── File step (a system that takes no new connections) ──────────
+
+export function FileOnlyStep({ provider, error, onBack }: { provider: ArcimProvider; error: string | null; onBack: () => void }) {
+  const t = useTranslations('extensions')
+  const tUpload = useTranslations('import.sie_upload')
+  const tCommon = useTranslations('common')
+  const name = ARCIM_PROVIDERS.find(p => p.id === provider)?.name ?? provider
+  return (
+    <div className="stagger-enter space-y-8">
+      <StepHeading title={name} lede={tUpload('file_only', { provider: name })} />
+      {/* /connect did not answer: an existing connection may be there all the same. */}
+      {error && <p className="text-sm text-destructive">{error}</p>}
+      {provider === 'bjornlunden' && (
+        <div className="space-y-1 text-sm">
+          <p>{tUpload('help_bl_administration')}</p>
+          <p>{tUpload('help_lundify')}</p>
+        </div>
+      )}
+      <Button asChild>
+        <Link href="/import?mode=sie">{t('ext_arcim_unfinished_connect_sie')}</Link>
+      </Button>
+      <div className="flex border-t-hairline pt-6">
+        <Button variant="outline" onClick={onBack}>
+          <ArrowLeftIcon className="h-4 w-4" />
+          {tCommon('back')}
+        </Button>
+      </div>
     </div>
   )
 }
@@ -4156,9 +4203,15 @@ export default function ArcimMigrationWorkspace({
 
   const handleSelectProvider = useCallback(async (provider: ArcimProvider) => {
     connectRequestRef.current = { provider }
+    const request = connectRequestRef.current
+    // False after Tillbaka or another choice: the answer is then for a step
+    // that is no longer on screen, and changes nothing.
+    const onScreen = () => connectRequestRef.current === request
     setSelectedProvider(provider)
     setDocumentsOnly(false)
-    setStep('connect')
+    // The file step shows at once. /connect is asked all the same: it knows a
+    // connection whose first import never finished, and that one goes on.
+    setStep(comesAsFile(provider, connectionStatus) ? 'file' : 'connect')
     setIsLoading(true)
     setError(null)
     // Drop the previous attempt's consent and one-time URLs before asking for
@@ -4175,13 +4228,17 @@ export default function ArcimMigrationWorkspace({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ provider }),
       })
+      const data = res.ok ? await res.json() : await res.json().catch(() => ({}))
+      if (!onScreen()) return
 
       if (!res.ok) {
-        const data = await res.json().catch(() => ({}))
+        if (apiErrorCode(data) === 'BL_CONNECTION_REFUSED') {
+          setStep('file')
+          return
+        }
         throw new Error(apiErrorMessage(data, `HTTP ${res.status}`))
       }
 
-      const data = await res.json()
       setConsentId(data.consentId)
       setAuthType(data.authType)
       setActivationUrl(typeof data.activationUrl === 'string' ? data.activationUrl : null)
@@ -4197,11 +4254,18 @@ export default function ArcimMigrationWorkspace({
       }
       // Token-based providers stay on connect step for credential input
     } catch (err) {
-      setError(err instanceof Error ? getUserErrorMessage(err) : 'Anslutning misslyckades')
+      if (onScreen()) setError(err instanceof Error ? getUserErrorMessage(err) : 'Anslutning misslyckades')
     } finally {
-      setIsLoading(false)
+      if (onScreen()) setIsLoading(false)
     }
-  }, [loadPreview])
+  }, [connectionStatus, loadPreview])
+
+  const handleBackToProviders = useCallback(() => {
+    connectRequestRef.current = null
+    setStep('provider')
+    setIsLoading(false)
+    setError(null)
+  }, [])
 
   // Re-sync with existing consent: go straight to preview
   const handleResync = useCallback(async (provider: ArcimProvider, existingConsentId: string) => {
@@ -5213,6 +5277,10 @@ export default function ArcimMigrationWorkspace({
         />
       )}
 
+      {step === 'file' && selectedProvider && (
+        <FileOnlyStep provider={selectedProvider} error={error} onBack={handleBackToProviders} />
+      )}
+
       {step === 'connect' && selectedProvider && (
         <ConnectStep
           provider={selectedProvider}
@@ -5224,10 +5292,7 @@ export default function ArcimMigrationWorkspace({
           consentId={consentId}
           onOpenProviderWindow={handleOpenProviderWindow}
           onTokenSubmit={handleTokenSubmit}
-          onBack={() => {
-            setStep('provider')
-            setError(null)
-          }}
+          onBack={handleBackToProviders}
         />
       )}
 

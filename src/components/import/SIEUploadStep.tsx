@@ -138,6 +138,8 @@ export default function SIEUploadStep({ onFileSelect, onFilesSelect, isLoading, 
                   <p>{t('help_fortnox')}</p>
                   <p>{t('help_visma')}</p>
                   <p>{t('help_bokio')}</p>
+                  <p>{t('help_bl_administration')}</p>
+                  <p>{t('help_lundify')}</p>
                 </div>
               </div>
             </HelpPopover>
