@@ -1361,27 +1361,29 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
   }, [customers, setValue])
 
   // The customer the editor was opened for (?customer=, a customer card's Ny
-  // faktura), or the one who issued the självfaktura it is registered from,
-  // chosen the same way once the company's own customer list holds it: into
-  // customer_id as a pick by hand puts it, so the customer effect below
-  // applies the card's terms, moms, language and references. A customer
-  // already in the field wins, and one the list never holds (not this
-  // company's, an archived card, a buyer without a card) selects nothing.
+  // faktura), chosen the same way once the company's own customer list holds
+  // it: into customer_id as a pick by hand puts it, so the customer effect
+  // below applies the card's terms, moms, language and references. A
+  // customer already in the field wins, and an id the list never holds (not
+  // this company's, an archived card) selects nothing. A självfaktura from
+  // the Inkorg opens the same way for the customer its reading names.
   const initialCustomerRef = useRef(
     !isEditMode && !isCopyMode && !props.initialSelfBilled ? (props.initialCustomerId ?? null) : null,
   )
   const readBuyerRef = useRef(fromInbox?.values.buyer ?? null)
   useEffect(() => {
-    const wanted = initialCustomerRef.current
     const buyer = readBuyerRef.current
-    if (!wanted && !buyer) return
-    if (!getValues('customer_id')) {
-      const chosen = buyer ? customerForReadBuyer(customers, buyer) : customers.find((c) => c.id === wanted)
-      if (!chosen) return
-      setValue('customer_id', chosen.id)
+    const wanted = initialCustomerRef.current ?? (buyer ? customerForReadBuyer(customers, buyer)?.id : null)
+    if (!wanted) return
+    if (getValues('customer_id')) {
+      initialCustomerRef.current = null
+      readBuyerRef.current = null
+      return
     }
+    if (!customers.some((c) => c.id === wanted)) return
     initialCustomerRef.current = null
     readBuyerRef.current = null
+    setValue('customer_id', wanted)
   }, [customers, getValues, setValue])
 
   // Apply a chosen article's defaults onto a line. Selecting "none" detaches the
