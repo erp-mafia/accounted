@@ -31,9 +31,12 @@ vi.mock('next/link', () => ({
 // The member may write; the lock itself is not what this test is about.
 vi.mock('@/components/ui/viewer-lock', () => ({ useViewerLock: () => ({ canWrite: true, lockedTitle: undefined }) }))
 
+/** What choosing a menu entry does, by the entry's text. */
+const choose = vi.hoisted(() => new Map<ReactNode, () => void>())
+
 // A closed menu renders only its trigger; inline, every entry it would offer is in the markup.
 vi.mock('@/components/ui/dropdown-menu', () => {
-  type Props = { children?: ReactNode; asChild?: boolean }
+  type Props = { children?: ReactNode; asChild?: boolean; onSelect?: () => void }
   const inline = ({ children }: Props) => createElement(Fragment, null, children)
   return {
     DropdownMenu: inline,
@@ -41,8 +44,10 @@ vi.mock('@/components/ui/dropdown-menu', () => {
     DropdownMenuContent: inline,
     DropdownMenuLabel: inline,
     DropdownMenuSeparator: () => null,
-    DropdownMenuItem: ({ children, asChild }: Props) =>
-      asChild ? createElement(Fragment, null, children) : createElement('span', { role: 'menuitem' }, children),
+    DropdownMenuItem: ({ children, asChild, onSelect }: Props) => {
+      if (onSelect) choose.set(children, onSelect)
+      return asChild ? createElement(Fragment, null, children) : createElement('span', { role: 'menuitem' }, children)
+    },
   }
 })
 
@@ -170,6 +175,14 @@ describe('the signatory link on a connection row', () => {
   it.each([...needsRenewal, ...otherRows])('is in the %s row\'s menu where the panel can send it', (_state, conn) => {
     expect(links(row(conn, 'switch', null, canSend))).toBe(1)
     expect(links(row(conn, 'switch', 'switch', canSend))).toBe(1)
+  })
+
+  it('is for the connection of its row', () => {
+    const conn = connection({ id: 'conn-2' })
+    const onSendSignatoryLink = vi.fn()
+    row(conn, 'switch', null, { onSendSignatoryLink })
+    choose.get('Skicka länk till firmatecknare')?.()
+    expect(onSendSignatoryLink).toHaveBeenCalledExactlyOnceWith(conn)
   })
 
   it('is absent where the panel cannot send it, and on an attempt that is no connection yet', () => {
