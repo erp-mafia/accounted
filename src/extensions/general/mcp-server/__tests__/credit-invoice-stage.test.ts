@@ -65,9 +65,9 @@ describe('gnubok_credit_invoice: registration', () => {
 })
 
 describe('gnubok_credit_invoice: staging preview (#2552)', () => {
-  it('stages nothing for an invoice registered with an untaxed part', async () => {
+  it.each([['linked', 'je-orig'], ['after its SIE import was undone', null]])('stages nothing for an invoice registered with an untaxed part, %s', async (_label, link) => {
     await expect(
-      stage(original({ total: 11250, subtotal: 11000, vat_amount: 250, vat_rate: 25, journal_entry_id: 'je-orig', items: [] }), 'accrual'),
+      stage(original({ total: 11250, subtotal: 11000, vat_amount: 250, vat_rate: 25, journal_entry_id: link, items: [] }), 'accrual'),
     ).rejects.toMatchObject({ code: 'INVOICE_CREDIT_VAT_SPLIT_UNKNOWN' })
   })
 

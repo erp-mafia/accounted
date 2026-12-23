@@ -60,6 +60,7 @@ import {
   type PartialCreditLine,
   type PartialCreditUnsupportedReason,
 } from '@/lib/invoices/partial-credit'
+import { headerCannotReverseVat } from '@/lib/invoices/vat-split-on-header'
 import { creditsCoverInvoice, isActiveCreditNote } from '@/lib/bookkeeping/invoice-open-amount'
 import { RowNumberInput } from '@/components/invoices/RowNumberInput'
 import { rowNumberText } from '@/lib/invoices/editor/row-number'
@@ -332,7 +333,10 @@ export function CreditNoteEditor({ invoiceId }: { invoiceId: string }) {
   }
   const partialProblem = describePartialProblem()
   // Until it is known whether a part can be credited, nothing is previewed or sent.
-  const creditReady = partialBlock !== undefined && partialProblem === null && !nothingMore
+  // Without lines and with VAT on only part of the sale, the header cannot be
+  // reversed: every door refuses it, so nothing is proposed here either.
+  const vatSplitUnknown = !!invoice && books && headerCannotReverseVat(invoice)
+  const creditReady = partialBlock !== undefined && partialProblem === null && !nothingMore && !vatSplitUnknown
   const creditNumber = originalNumber
     ? partial
       ? (unfinished?.invoice_number ?? partialCreditNoteNumber(originalNumber, earlierCreditNotes.length + 1))
@@ -921,7 +925,11 @@ export function CreditNoteEditor({ invoiceId }: { invoiceId: string }) {
               </dl>
 
               {/* Why the rows cannot be lowered here, or what stops this part. */}
-              {unfinished ? (
+              {vatSplitUnknown ? (
+                <p className="mt-4 text-xs text-destructive" role="alert">
+                  {t('vat_split_unknown')}
+                </p>
+              ) : unfinished ? (
                 <p className="mt-4 text-xs text-muted-foreground" role="note">
                   {t('partial_unfinished', { number: unfinished.invoice_number ?? '' })}
                 </p>
@@ -930,7 +938,7 @@ export function CreditNoteEditor({ invoiceId }: { invoiceId: string }) {
                   {t(nothingMore ? 'partial_blocked_after_partial' : 'partial_blocked', { why: t(PARTIAL_BLOCK_KEYS[partialBlock]) })}
                 </p>
               ) : null}
-              {partialProblem && (
+              {partialProblem && !vatSplitUnknown && (
                 <p className="mt-4 text-xs text-destructive" role="alert">
                   {partialProblem}
                 </p>

@@ -980,6 +980,7 @@ import type { Transaction, TransactionCategory, EntityType, VatTreatment, Catego
 import type { ArticleType, InvoiceExtractionResult, JournalEntrySourceType, SupplierInvoiceReverseChargeKind } from '@/types'
 import { isMatchableInvoiceStatus, isMatchableSupplierInvoiceStatus } from '@/lib/bookkeeping/matchable-statuses'
 import { creditNoteRefusal } from '@/lib/invoices/credit-invoice'
+import { headerCannotReverseVat } from '@/lib/invoices/vat-split-on-header'
 import { readCreditDeductionNotice } from '@/lib/invoices/credit-deduction-notice'
 import { noteCompletionLog } from '@/lib/extensions/completion-log'
 import { loadInvoiceTerms } from '@/lib/invoices/due-date'
@@ -28448,7 +28449,7 @@ export const tools: McpTool[] = [
       const [{ data: inv, error: invError }, settingsRead] = await Promise.all([
         supabase
           .from('invoices')
-          .select('id, invoice_number, external_invoice_number, document_type, status, invoice_date, total, currency, credited_invoice_id, deduction_total, deduction_reclaimed_total, journal_entry_id, paid_at, paid_amount, subtotal, vat_amount, vat_rate, items:invoice_items(vat_rate, line_type), customer:customers(name), credit_notes:invoices!credited_invoice_id(id, status, creation_complete, total, deduction_total)')
+          .select('id, invoice_number, external_invoice_number, document_type, status, invoice_date, total, currency, credited_invoice_id, deduction_total, deduction_reclaimed_total, journal_entry_id, paid_at, paid_amount, subtotal, vat_amount, vat_rate, vat_treatment, delivery_country, items:invoice_items(vat_rate, line_type), customer:customers(name), credit_notes:invoices!credited_invoice_id(id, status, creation_complete, total, deduction_total)')
           .eq('id', id).eq('company_id', companyId).maybeSingle(),
         supabase
           .from('company_settings')
@@ -28472,6 +28473,7 @@ export const tools: McpTool[] = [
       // Fail closed (accounted#58): the preview must not promise a reversal
       // (or none) from a guessed faktureringsmetoden.
       const postsJournalEntry = creditNoteNeedsJournalEntry(requireAccountingMethod(settingsRead), inv)
+      if (postsJournalEntry && headerCannotReverseVat(inv)) throw registryError('INVOICE_CREDIT_VAT_SPLIT_UNKNOWN')
       // accounted#45: a deferred original that was never booked is booked
       // first, on its own date; a lock there refuses the credit at commit,
       // so refuse it here already.

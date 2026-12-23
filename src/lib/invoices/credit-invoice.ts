@@ -66,7 +66,7 @@ import { noFiscalYearRefusal } from './invoice-date-period-refusal'
 import { archiveIssuedInvoicePdf, restoreUnbookedDraft, type IssuePartialFailure } from './issue-and-book-invoice'
 import { recordManualInvoiceDelivery } from './invoice-deliveries'
 import { readCreditDeductionNotice, type CreditDeductionNotice } from './credit-deduction-notice'
-import { hasUnsplitVatOnHeader, type VatSplitOnHeaderRow } from './vat-split-on-header'
+import { hasUnsplitVatOnHeader, headerCannotReverseVat, type VatSplitOnHeaderRow } from './vat-split-on-header'
 import { isCreditableInvoiceStatus } from '@/lib/bookkeeping/creditable-statuses'
 import {
   creditsCoverInvoice,
@@ -741,6 +741,11 @@ async function creditInvoiceThen<T>(
   // faktureringsmetoden, under kontantmetoden once the original was paid
   // (issue #2552).
   const journalEntryRequired = creditNoteNeedsJournalEntry(accountingMethod, originalRow)
+  // creditNoteRefusal reads the original's verifikat link, which undoing an
+  // SIE import clears: refused here too, before a draft is made.
+  if (journalEntryRequired && headerCannotReverseVat(originalRow)) {
+    return { ok: false, code: 'INVOICE_CREDIT_VAT_SPLIT_UNKNOWN' }
+  }
   // accounted#45: a deferred original that was never booked is booked first,
   // on its own date, by the Bokför step.
   const booksOriginalFirst = creditBooksOriginalFirst(companySettings, originalRow)

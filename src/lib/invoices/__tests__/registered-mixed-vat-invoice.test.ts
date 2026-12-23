@@ -6,6 +6,8 @@ import { calculateVatDeclaration } from '@/lib/reports/vat-declaration'
 import { closingBalanceOf } from '@/lib/reports/trial-balance'
 import { generateARReconciliation } from '@/lib/reports/ar-reconciliation'
 import { creditInvoice } from '../credit-invoice'
+import { creditIssueFailureCode, issueCreditNote } from '../issue-credit-note'
+import { headerCannotReverseVat } from '../vat-split-on-header'
 import { buildInvoicePreviewDraft } from '../preview-draft'
 import { validateVoucherForInvoiceLink } from '../voucher-matching'
 
@@ -67,12 +69,62 @@ const reskontra = createReskontraClient(() => books)
 
 beforeEach(() => vi.clearAllMocks())
 
+const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }
+
+describe('headerCannotReverseVat', () => {
+  it.each([
+    ['the mixed invoice', {}, true],
+    ['its credit note, below zero', { subtotal: -11000, vat_amount: -250 }, true],
+    ['it without its verifikat link', { journal_entry_id: null }, true],
+    ['one rate of the whole sale', { subtotal: 1000 }, false],
+    ['one rate, known only by its treatment', { subtotal: 1000, vat_rate: null, vat_treatment: 'standard_25' }, false],
+    ['no VAT', { vat_amount: 0, vat_rate: 0 }, false],
+    ['lines to reverse from', { items: [{}] }, false],
+    ['lines that were not read', { items: undefined }, false],
+  ])('%s', (_label, overrides, expected) => {
+    expect(headerCannotReverseVat({ ...invoice, ...overrides })).toBe(expected)
+  })
+})
+
 describe('crediting', () => {
+  const draft = { ...invoice, id: 'cn-1', status: 'draft', journal_entry_id: null, credited_invoice_id: 'inv-1', subtotal: -11000, vat_amount: -250, total: -11250 }
+  const issue = (supabase: unknown, deferInvoiceBooking = false) => issueCreditNote({
+    supabase, companyId: 'company-1', userId: 'user-1', creditNote: draft,
+    originalInvoice: { id: 'inv-1', invoice_number: '1', status: 'sent', journal_entry_id: deferInvoiceBooking ? null : 'je-sale', paid_amount: 0, total: 11250 },
+    entityType: 'aktiebolag', accountingMethod: 'accrual', deferInvoiceBooking, log,
+  } as never)
+
+  it.each([['booked', false], ['deferred and unbooked', true]])('issues no draft made before the refusal existed, original %s', async (_label, defer) => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: null }) // no credit verifikat yet
+    const result = await issue(supabase, defer)
+    expect(result).toMatchObject({ complete: false, journalEntryId: null, repairRequired: false })
+    expect(creditIssueFailureCode(result, { draftRestored: true }).code).toBe('INVOICE_CREDIT_VAT_SPLIT_UNKNOWN')
+    expect(supabase.from).toHaveBeenCalledTimes(1)
+  })
+
+  it('still finishes a credit whose verifikat already stands', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'je-credit' } })
+    enqueue({ data: null, error: { message: 'link failed' } })
+    const result = await issue(supabase)
+    expect(result).toMatchObject({ journalEntryId: 'je-credit', repairRequired: true })
+    expect(result.failures.map((f) => f.code)).not.toContain('INVOICE_CREDIT_VAT_SPLIT_UNKNOWN')
+  })
+
+  it('stays refused after undoing the SIE import cleared the verifikat link', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { ...invoice, journal_entry_id: null } })
+    enqueue({ data: { accounting_method: 'accrual' } })
+    const result = await creditInvoice({ supabase, companyId: 'company-1', userId: 'user-1', log } as never, 'inv-1', {})
+    expect(result).toMatchObject({ ok: false, code: 'INVOICE_CREDIT_VAT_SPLIT_UNKNOWN' })
+    expect(supabase.from).toHaveBeenCalledTimes(2)
+  })
+
   it.each([['in full', undefined, false], ['as a dry run', undefined, true], ['in part', [{ invoice_item_id: 'x', quantity: 1 }], false]])(
     'refuses %s after one read, writing nothing', async (_label, lines, dryRun) => {
       const { supabase, enqueue } = createQueuedMockSupabase()
       enqueue({ data: invoice })
-      const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }
       const result = await creditInvoice(
         { supabase, companyId: 'company-1', userId: 'user-1', log } as never, 'inv-1', { lines: lines as never }, { dryRun },
       )

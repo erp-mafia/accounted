@@ -90,6 +90,7 @@ import { statedVatFitsRate } from '@/lib/bookkeeping/gross-split'
 import { isBasRevenueAccount } from '@/lib/bookkeeping/result-account-ranges'
 import { ledgerLineAmountIn } from '@/lib/bookkeeping/ledger-line-amount'
 import { ACCOUNT_RUTA } from '@/lib/reports/vat-declaration'
+import { NON_TURNOVER_REVENUE_ACCOUNTS } from '@/lib/vat/moms-box-mapping'
 import { FOREIGN_CURRENCIES, type InvoiceStatus, type VatTreatment } from '@/types'
 import { recordInvoicePaymentRow } from './invoice-payment-row'
 import { seriesNumberOf } from '@/lib/company/invoice-number-series'
@@ -345,7 +346,8 @@ const MAX_SPLIT_ACCOUNTS = 10
  * The untaxed part of a sale whose VAT is `rate` of only some of its revenue
  * accounts, or null when the verifikat does not show one. Every krona of the
  * sale must be on a class 3 account, and some group of those accounts must be
- * what the VAT is `rate` of. Of several such groups (they differ by a few
+ * what the VAT is `rate` of: rounding (3740) and exchange differences (3960)
+ * are no sale, so they are never the taxed part. Of several such groups (they differ by a few
  * kronor at most, as öresavrundning on 3740 does) the nearest is taken: only
  * the amount is used, in the warning, never which accounts it was.
  */
@@ -361,10 +363,12 @@ function untaxedPartOf(
     if (!isBasRevenueAccount(account)) continue
     byAccount.set(account, roundOre((byAccount.get(account) ?? 0) + netCredit(line)))
   }
-  const amounts = [...byAccount.values()].filter((amount) => Math.abs(amount) > ORE_TOLERANCE)
-  if (amounts.length < 2 || amounts.length > MAX_SPLIT_ACCOUNTS) return null
-  const revenue = roundOre(amounts.reduce((sum, amount) => sum + amount, 0))
+  const revenue = roundOre([...byAccount.values()].reduce((sum, amount) => sum + amount, 0))
   if (Math.abs(revenue - subtotal) > ORE_TOLERANCE) return null
+  const amounts = [...byAccount.entries()]
+    .filter(([account, amount]) => Math.abs(amount) > ORE_TOLERANCE && !NON_TURNOVER_REVENUE_ACCOUNTS.has(account))
+    .map(([, amount]) => amount)
+  if (amounts.length < 2 || amounts.length > MAX_SPLIT_ACCOUNTS) return null
 
   let found: number | null = null
   let nearest = Infinity
@@ -863,8 +867,8 @@ export async function planBookedInvoiceRegistration(
   if (vat.untaxedPart !== undefined) {
     warnings.push({
       code: 'REGISTER_NOT_CREDITABLE',
-      message_sv: `En del av försäljningen (${vat.untaxedPart} SEK) är bokförd utan moms. Fakturan kan registreras och betalas, men inte krediteras härifrån: en kreditfaktura bokförs då som en egen verifikation.`,
-      message_en: `Part of the sale (${vat.untaxedPart} SEK) is booked without VAT. The invoice can be registered and paid, but not credited from here: a credit is then booked as its own verifikat.`,
+      message_sv: `En del av försäljningen (${vat.untaxedPart} SEK) är bokförd utan moms. Fakturan kan registreras och betalas, men inte krediteras härifrån: en kreditfaktura bokförs då som ett eget verifikat, som sedan kopplas till fakturan.`,
+      message_en: `Part of the sale (${vat.untaxedPart} SEK) is booked without VAT. The invoice can be registered and paid, but not credited from here: a credit is then booked as its own verifikat, which is then linked to the invoice.`,
     })
   }
   // The daily reminder ladder follows only invoices sent from here

@@ -519,6 +519,12 @@ describe('planBookedInvoiceRegistration', () => {
 
     it.each<[string, BookedInvoiceVoucherLine[], number]>([
       ['VAT that is 25 % of no group of accounts', rent(1000, 400), 11400],
+      ['a taxed part that is only öresavrundning', [
+        { account_number: '1510', debit_amount: 1000, credit_amount: 0 },
+        { account_number: '3011', debit_amount: 0, credit_amount: 999.5 },
+        { account_number: '3740', debit_amount: 0, credit_amount: 0.4 },
+        { account_number: '2611', debit_amount: 0, credit_amount: 0.1 },
+      ], 1000],
       ['part of the amount outside class 3', [
         { account_number: '1510', debit_amount: 11250, credit_amount: 0 },
         { account_number: '2990', debit_amount: 0, credit_amount: 10000 },
