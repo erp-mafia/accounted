@@ -30,7 +30,8 @@ export interface AccountSwitchAsk {
  * still printed as a currency's default (the printed details are mirrored
  * from it whether it is on or off) but stops an invoice that names it. On:
  * from which day the bank is read, because an account that was off for
- * longer than that is missing the days in between.
+ * longer than that is missing the days in between, and with them a payment
+ * the check before a reminder then cannot see.
  */
 export function BankAccountSwitchDialog({ ask, onClose }: { ask: AccountSwitchAsk | null; onClose: () => void }) {
   if (!ask) return null
@@ -74,7 +75,10 @@ function BankAccountSwitchBody({ ask, onClose }: { ask: AccountSwitchAsk; onClos
   }
 
   const checking = enabled && fetchedFrom === undefined
-  const onBody = fetchedFrom ? t('on_body', { date: formatDateLong(fetchedFrom) }) : t('on_body_first_import')
+  const onBody = [
+    fetchedFrom ? t('on_body', { date: formatDateLong(fetchedFrom) }) : t('on_body_first_import'),
+    ask.onInvoices ? t('on_invoices') : null,
+  ].filter(Boolean).join('\n\n')
   const offBody = [t('off_body'), ask.onInvoices ? t('off_invoices') : null].filter(Boolean).join('\n\n')
 
   return (

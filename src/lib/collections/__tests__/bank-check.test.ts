@@ -185,6 +185,14 @@ describe('runBankCheck', () => {
     expect(result.payeeAccounts).toMatchObject([{ ledgerAccount: '1940', bankConnectionId: null }])
   })
 
+  // The connection syncs its other accounts, so its own sync time is fresh while nobody reads this one.
+  it('answers no_bank for an account switched off on a connection that syncs', async () => {
+    const db = seed('2026-10-06T02:00:00Z')
+    db.seed('cash_accounts', [{ id: 'off', company_id: COMPANY_ID, name: 'Plusgirokonto', ledger_account: '1920', bank_connection_id: 'bc-1', enabled: false }])
+    const result = await runBankCheck(db.client, { ...input, invoice: { ...input.invoice, payment_cash_account_id: 'off' } })
+    expect(result).toMatchObject({ outcome: 'no_bank', freshness: 'no_bank', lastSyncedAt: null })
+  })
+
   it('reads inbound, unexplained rows from the invoice date, unclassified rows included', async () => {
     const db = seed('2026-10-06T02:00:00Z')
     db.seed('open_bank_rows', [

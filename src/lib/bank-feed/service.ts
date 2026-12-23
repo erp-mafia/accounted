@@ -1882,7 +1882,9 @@ const SWITCH_FIRST_IMPORT: Failure = {
  * cash row, its ledger account and every row fetched so far, so switching it
  * on again goes on where it was. Unbooked rows do not hold it back, as they
  * do for an account kept by hand (lib/cash-accounts/manage.ts): they stay in
- * the list and are booked as before, as when the connection is removed.
+ * the list and are booked as before. The account itself is not reconciled
+ * while it is off, and an invoice paid to it is checked as one paid to an
+ * account without a bank (lib/collections/bank-check.ts).
  *
  * The accounts that will be on, and the one switched, must have their cash
  * row on this connection. The save would bind a row another connection has
