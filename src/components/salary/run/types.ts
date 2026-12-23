@@ -1,3 +1,4 @@
+import type { RunAgiPeriodMark } from '@/lib/salary/agi/period-mark'
 import { formatCurrency } from '@/lib/utils'
 import type { SalaryRun } from '@/types'
 
@@ -25,6 +26,8 @@ export type RunDetail = SalaryRun & {
   previous_run?: PreviousRunDiff | null
   corrected_by_run_id?: string | null
   payslip_deliveries_summary?: PayslipDeliveriesSummary
+  /** The AGI period's deadline, when the run's filing can be marked by hand. */
+  agi_period_mark?: RunAgiPeriodMark | null
 }
 
 export function periodLabelOf(run: Pick<SalaryRun, 'period_year' | 'period_month'>): string {

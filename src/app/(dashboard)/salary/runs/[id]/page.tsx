@@ -37,6 +37,7 @@ import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-messag
 import { downloadFile, saveBlobToDisk } from '@/lib/browser/download-file'
 import { failureDescription } from '@/lib/browser/action-failure'
 import { AGIPanel } from '@/components/salary/AGIPanel'
+import { MarkAgiFiled, MARK_AGI_FILED_ID } from '@/components/salary/run/MarkAgiFiled'
 import { AgiWorkplaceNotice } from '@/components/salary/AgiWorkplaceNotice'
 import { PaymentFilePanel } from '@/components/salary/PaymentFilePanel'
 import {
@@ -112,6 +113,7 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
   const { toast } = useToast()
   const { canWrite } = useCanWrite()
   const t = useTranslations('salary_run')
+  const [markFiledOpen, setMarkFiledOpen] = useState(false)
   const tBank = useTranslations('salary_bank_payment')
   const tCommon = useTranslations('common')
   const tImport = useTranslations('pay_import')
@@ -1188,6 +1190,16 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
 
   // A booked run's next step is the AGI, filed in the section further down:
   // the header button takes the user there instead of the rail describing it.
+  function openMarkFiled() {
+    setMarkFiledOpen(true)
+    requestAnimationFrame(() => {
+      const el = document.getElementById(MARK_AGI_FILED_ID)
+      if (!el) return
+      const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      el.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'center' })
+    })
+  }
+
   function scrollToAgi() {
     const section = document.getElementById(AGI_SECTION_ID)
     if (!section) return
@@ -1295,8 +1307,12 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
           ? sendPayslipsStep ?? payStep
           : run.status === 'paid'
             ? { key: 'book', label: t('action_book'), onClick: handleBook }
-            : run.status === 'booked' && agiState !== 'signed'
-              ? { key: 'agi', label: t('action_submit_agi'), onClick: scrollToAgi }
+            : run.status === 'booked' && agiState !== 'signed' && !run.agi_period_mark?.marked
+              ? // The underlag is at Skatteverket: what is left happens there
+                // (signing), or it was filed some other way.
+                run.agi_period_mark && (agiState === 'awaiting_signing' || agiState === 'underlag_submitted')
+                ? { key: 'agi', label: t('action_mark_agi_filed'), onClick: openMarkFiled }
+                : { key: 'agi', label: t('action_submit_agi'), onClick: scrollToAgi }
               : null
   // Beside Skicka lönebesked, the pay as the bar's second button: it is open
   // from approval and never waits for the payslips.
@@ -1391,6 +1407,11 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
           readOnly={!canWrite}
           onChange={loadRun}
         />
+        {canWrite && run.agi_period_mark && (
+          <div className="mt-3">
+            <MarkAgiFiled mark={run.agi_period_mark} open={markFiledOpen} onOpenChange={setMarkFiledOpen} onDone={loadRun} />
+          </div>
+        )}
       </div>
       {run.agi_generated_at && (
         taxPaymentLoading ? (

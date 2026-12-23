@@ -106,3 +106,26 @@ export async function agiPeriodMarkedFiled(
   )
   return { ok: true, marked }
 }
+
+/**
+ * The period's AGI deadline, the row agiPeriodMarkedFiled's mark is made on;
+ * null when the company has none for the month.
+ */
+export async function agiPeriodDeadline(
+  supabase: SupabaseClient,
+  companyId: string,
+  period: AgiReportingPeriod,
+): Promise<{ ok: true; deadline: { id: string; is_completed: boolean } | null } | { ok: false; error: unknown }> {
+  const { data, error } = await supabase
+    .from('deadlines')
+    .select('id, is_completed')
+    .eq('company_id', companyId)
+    .eq('tax_deadline_type', 'arbetsgivardeklaration')
+    .eq('tax_period', formatAgiPeriodDashed(period))
+    .is('dismissed_at', null)
+    .order('due_date', { ascending: true })
+    .limit(1)
+    .maybeSingle()
+  if (error) return { ok: false, error }
+  return { ok: true, deadline: data as { id: string; is_completed: boolean } | null }
+}

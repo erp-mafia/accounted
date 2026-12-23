@@ -9,6 +9,7 @@ import { dbError } from '@/lib/errors/db-error'
 import { updateDraftSalaryRun, type SalaryRunHeaderPatch } from '@/lib/salary/update-run'
 import { deleteDraftSalaryRun } from '@/lib/salary/delete-run'
 import { isPayslipSentStatus, isUnconfirmedPayslipDelivery } from '@/lib/salary/payslips/delivery-status'
+import { readRunAgiPeriodMark } from '@/lib/salary/agi/period-mark'
 
 export const GET = withRouteContext<{ params: Promise<{ id: string }> }>(
   'salary.runs.get',
@@ -153,9 +154,15 @@ export const GET = withRouteContext<{ params: Promise<{ id: string }> }>(
       }
     }
 
+    // Whether the month's AGI is marked as filed outside Accounted. Unread, the
+    // page offers no mark and keeps asking for the filing.
+    const agiMark = await readRunAgiPeriodMark(supabase, companyId, run)
+    if (!agiMark.ok) log.warn('AGI period mark unavailable', { error: getUserErrorMessage(agiMark.error) })
+
     return NextResponse.json({
       data: {
         ...run,
+        agi_period_mark: agiMark.ok ? agiMark.mark : null,
         arbetsgivare,
         previous_run: previousRun,
         corrected_by_run_id: correctedByRunId,
