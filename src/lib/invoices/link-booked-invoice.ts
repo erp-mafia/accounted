@@ -26,12 +26,14 @@ import { dbError } from '@/lib/errors/db-error'
 import { ORE_ROUNDING_ACCOUNT, ORE_TOLERANCE, roundOre } from '@/lib/money'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { ACCOUNT_TO_BOX } from '@/lib/vat/moms-box-mapping'
+import { formatCurrency } from '@/lib/utils'
 import type { EntityType, Invoice, InvoiceItem } from '@/types'
 import { ROT_RUT_RECEIVABLE_ACCOUNT } from './apply-invoice-payment'
 import { INVOICE_BOOKABLE_STATUSES, standingSaleOf } from './book-invoice-deferred'
 import {
   isReceivableOf,
   planBookedInvoiceRegistration,
+  receivableForeignCurrency,
   registerBookedInvoice,
   type BookedInvoiceVoucherLine,
   type RegisterBookedInvoiceInput,
@@ -97,6 +99,9 @@ async function readLinkableInvoice(
   return { ok: true, invoice: { ...invoice, items: invoice.items ?? [] }, entityType }
 }
 
+/** BAS 26xx: every VAT account. */
+const VAT_PREFIX = '26'
+
 type SaleLine = Pick<BookedInvoiceVoucherLine, 'account_number' | 'debit_amount' | 'credit_amount'>
 
 /**
@@ -145,7 +150,8 @@ function differsFromBokfor(invoice: LinkableInvoice, expected: readonly SaleLine
     return [...new Set([...ours.keys(), ...theirs.keys()])].some((key) => {
       if (key === slackKey) return false
       const gap = roundOre((ours.get(key) ?? 0) - (theirs.get(key) ?? 0))
-      const unstated = slackKey ? ((gap > 0 ? theirs : ours).get(slackKey) ?? 0) : 0
+      // A rabatt on an account that states no kind nets below zero, and explains no gap.
+      const unstated = slackKey ? Math.max(0, (gap > 0 ? theirs : ours).get(slackKey) ?? 0) : 0
       return Math.abs(gap) > unstated + roundingSlack
     })
   }
@@ -168,7 +174,7 @@ export async function invoiceBookedVouchers(
     isAmount: (net) => isReceivableOf({ ...invoice, total: Number(invoice.total) }, net),
     invoiceDate: invoice.invoice_date,
   })
-  const booksInvoice = found.filter(({ lines }) => !differsFromBokfor(invoice, expected, lines))
+  const booksInvoice = found.filter(({ lines }) => !receivableForeignCurrency(lines) && !differsFromBokfor(invoice, expected, lines))
   if (booksInvoice.length === 0) return { ok: true, candidates: [] }
 
   const { data: holders, error } = await supabase
@@ -206,7 +212,7 @@ export async function invoiceBookedVouchers(
 /**
  * What stays behind once the invoice is paid or credited here, said before the
  * link: both clear 1510 whatever 151x account the sale stands on, and a
- * kreditfaktura reverses the invoice's own revenue account.
+ * kreditfaktura reverses the invoice's own revenue account and moms.
  */
 function accountWarnings(
   label: string,
@@ -240,7 +246,41 @@ function accountWarnings(
       message_en: `Verifikat ${label} books the sale on ${theirs}, but the invoice's rows are on ${ours}: a credit note in Accounted reverses ${ours}.`,
     })
   }
+
+  // The öre differsFromBokfor lets through.
+  const vatOf = (lines: readonly SaleLine[]) => netCreditBy(lines, (account) => (account.startsWith(VAT_PREFIX) ? VAT_PREFIX : null)).get(VAT_PREFIX) ?? 0
+  const [ourVat, theirVat] = [vatOf(expected), vatOf(booked)]
+  if (ourVat !== theirVat) {
+    warnings.push({
+      code: 'LINK_VAT_AMOUNT',
+      message_sv: `Verifikation ${label} bokför ${formatCurrency(theirVat)} i moms, men fakturan har ${formatCurrency(ourVat)}: krediterar du fakturan i Accounted vänds ${formatCurrency(ourVat)}.`,
+      message_en: `Verifikat ${label} books ${formatCurrency(theirVat)} of VAT, but the invoice has ${formatCurrency(ourVat)}: a credit note in Accounted reverses ${formatCurrency(ourVat)}.`,
+    })
+  }
   return warnings
+}
+
+/** Why the verifikat, as it stands now, does not book the invoice's sale; null when it does. */
+async function saleRefusal(
+  supabase: SupabaseClient,
+  companyId: string,
+  { invoice, entityType }: { invoice: LinkableInvoice; entityType: EntityType },
+  journalEntryId: string,
+): Promise<Failure | null> {
+  const [entryRes, linesRes] = await Promise.all([
+    supabase.from('journal_entries').select('status').eq('id', journalEntryId).eq('company_id', companyId).maybeSingle(),
+    supabase.from('journal_entry_lines').select('account_number, debit_amount, credit_amount').eq('journal_entry_id', journalEntryId),
+  ])
+  if (entryRes.error) throw dbError(entryRes.error)
+  if (linesRes.error) throw dbError(linesRes.error)
+  if ((entryRes.data as { status: string } | null)?.status !== 'posted') return { ok: false, code: 'INVOICE_REGISTER_VOUCHER_NOT_POSTED' }
+  if (!differsFromBokfor(invoice, bokforLines(invoice, entityType), (linesRes.data ?? []) as SaleLine[])) return null
+  return {
+    ok: false,
+    code: 'INVOICE_REGISTER_VOUCHER_NOT_SALE',
+    messageSv: 'Verifikatet bokför inte samma försäljning som fakturan: momsen, ROT/RUT-delen eller kontona skiljer sig. Välj fakturans eget verifikat.',
+    messageEn: 'The voucher does not book the same sale as the invoice: the VAT, the ROT/RUT share or the accounts differ. Pick the invoice\'s own voucher.',
+  }
 }
 
 export async function linkInvoiceToBookedVoucher(
@@ -251,7 +291,7 @@ export async function linkInvoiceToBookedVoucher(
   const { supabase, companyId, userId, log } = ctx
   const read = await readLinkableInvoice(supabase, companyId, invoiceId)
   if (!read.ok) return read
-  const { invoice, entityType } = read
+  const { invoice } = read
 
   // Its own sale can stand while the invoice names none; Bokför hands it back.
   const standing = await standingSaleOf(supabase, companyId, invoice, log)
@@ -277,22 +317,27 @@ export async function linkInvoiceToBookedVoucher(
   const planned = await planBookedInvoiceRegistration(supabase, companyId, input)
   if (!planned.ok) return { ok: false, code: planned.code, details: planned.details }
 
-  const { data: lines, error } = await supabase
-    .from('journal_entry_lines')
-    .select('account_number, debit_amount, credit_amount')
-    .eq('journal_entry_id', planned.plan.voucher.journalEntryId)
-  if (error) throw dbError(error)
-  if (differsFromBokfor(invoice, bokforLines(invoice, entityType), (lines ?? []) as SaleLine[])) {
-    return {
-      ok: false,
-      code: 'INVOICE_REGISTER_VOUCHER_NOT_SALE',
-      messageSv: 'Verifikatet bokför inte samma försäljning som fakturan: momsen, ROT/RUT-delen eller kontona skiljer sig. Välj fakturans eget verifikat.',
-      messageEn: 'The voucher does not book the same sale as the invoice: the VAT, the ROT/RUT share or the accounts differ. Pick the invoice\'s own voucher.',
-    }
-  }
+  const refusal = await saleRefusal(supabase, companyId, read, journalEntryId)
+  if (refusal) return refusal
 
   const registered = await registerBookedInvoice(supabase, companyId, userId, input)
   if (!registered.ok) return { ok: false, code: registered.code, details: registered.details }
+
+  // Asked once more now that the link is written: its foreign key waits for a
+  // radrättelse or the undo of an SIE import that holds the verifikat (both
+  // lock it FOR UPDATE), so what one of them changed since the check above is
+  // seen here, and the link is taken back.
+  const changed = await saleRefusal(supabase, companyId, read, journalEntryId)
+  if (changed) {
+    const { error } = await supabase
+      .from('invoices')
+      .update({ journal_entry_id: null })
+      .eq('id', invoiceId)
+      .eq('company_id', companyId)
+      .eq('journal_entry_id', journalEntryId)
+    if (error) throw dbError(error)
+    return changed
+  }
 
   // The delivered PDF becomes the verifikat's underlag, as after Bokför.
   await anchorCustomerInvoiceDocument(supabase, companyId, invoiceId, userId)

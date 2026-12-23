@@ -84,7 +84,8 @@ const saleLines = (
     ...line,
   }))
 
-function books(tables: { invoices?: Row[]; entries?: Row[]; lines?: Row[]; method?: string } = {}) {
+/** `onLink` runs when the link is written: what another session changed since the reads before it. */
+function books(tables: { invoices?: Row[]; entries?: Row[]; lines?: Row[]; method?: string; onLink?: (entries: Row[], lines: Row[]) => void } = {}) {
   const writes: Write[] = []
   const answer: TableMockResult = { data: [{ id: INVOICE_ID }] }
   const entries = tables.entries ?? [entry()]
@@ -107,7 +108,12 @@ function books(tables: { invoices?: Row[]; entries?: Row[]; lines?: Row[]; metho
       invoice_payments: [],
     },
     writes,
-    { answerWrite: () => answer },
+    {
+      answerWrite: ({ row }) => {
+        if ((row as Row).journal_entry_id) tables.onLink?.(entries, lines)
+        return answer
+      },
+    },
   )
   mock.setTable('rpc:get_entries_with_account_lines', (chain) => {
     const args = chain[0].args[0] as { p_start: string; p_end: string; p_accounts: string[]; p_statuses: string[] }
@@ -206,6 +212,20 @@ describe('linkInvoiceToBookedVoucher', () => {
   })
 })
 
+describe('a verifikat changed while the link was written', () => {
+  it.each<[string, (entries: Row[], lines: Row[]) => void, string]>([
+    ['reversed, as by the undo of its import', (entries) => { entries[0].status = 'reversed' }, 'INVOICE_REGISTER_VOUCHER_NOT_POSTED'],
+    ['corrected to a momsfri sale', (_entries, lines) => { lines.splice(1, 2, ...saleLines(VOUCHER_ID, [], [['3004', 1250]])) }, 'INVOICE_REGISTER_VOUCHER_NOT_SALE'],
+  ])('takes the link back when it was %s', async (_what, onLink, code) => {
+    const state = books({ onLink })
+    expect(await link(state)).toMatchObject({ ok: false, code })
+    expect(state.writes.map((write) => write.row)).toEqual([{ journal_entry_id: VOUCHER_ID }, { journal_entry_id: null }])
+    // Only the link just written, never one another door has set since.
+    expect(state.findCalls('invoices', 'eq')).toContainEqual(['journal_entry_id', VOUCHER_ID])
+    expect(anchor).not.toHaveBeenCalled()
+  })
+})
+
 describe('invoiceBookedVouchers', () => {
   const find = (state: ReturnType<typeof books>) => invoiceBookedVouchers(state.ctx.supabase, COMPANY_ID, INVOICE_ID)
   const ids = (found: Awaited<ReturnType<typeof find>>) =>
@@ -263,8 +283,27 @@ describe('invoiceBookedVouchers', () => {
       invoices: [invoice({ total: 124.98, subtotal: 99.99, vat_amount: 24.99, items: [row, { ...row, id: 'item-2' }, { ...row, id: 'item-3' }] })],
       lines: saleLines(VOUCHER_ID, [['1510', 125]], [['3001', 99.99], ['2611', 25], ['3740', 0.01]]),
     }
-    expect(ids(await find(books(tables)))).toEqual([VOUCHER_ID])
+    // The öre is said: a kreditfaktura reverses the invoice's own moms.
+    expect(await find(books(tables))).toMatchObject({
+      candidates: [{ journal_entry_id: VOUCHER_ID, warnings: [{ code: 'LINK_VAT_AMOUNT', message_sv: expect.stringMatching(/bokför 25\skr i moms, men fakturan har 24,99\skr/), message_en: expect.any(String) }] }],
+    })
     expect(await link(books(tables))).toMatchObject({ ok: true })
+  })
+
+  it('finds and links a sale with a rabatt on an account of its own', async () => {
+    const rabatt = saleItem({ id: 'item-2', unit_price: -100, line_total: -100, vat_amount: -25, revenue_account: '3731' })
+    const tables = {
+      invoices: [invoice({ total: 1125, subtotal: 900, vat_amount: 225, items: [saleItem(), rabatt] })],
+      lines: saleLines(VOUCHER_ID, [['1510', 1125], ['3731', 100]], [['3001', 1000], ['2611', 225]]),
+    }
+    expect(await find(books(tables))).toMatchObject({ candidates: [{ journal_entry_id: VOUCHER_ID, warnings: [] }] })
+    expect(await link(books(tables))).toMatchObject({ ok: true })
+  })
+
+  it('leaves out a sale whose receivable is booked in another currency, which the link refuses', async () => {
+    const lines = saleLines().map((line) => (line.account_number === '1510' ? { ...line, currency: 'EUR', amount_in_currency: 110 } : line))
+    expect(ids(await find(books({ lines })))).toEqual([])
+    expect(await link(books({ lines }))).toMatchObject({ ok: false, code: 'INVOICE_REGISTER_FOREIGN_CURRENCY' })
   })
 
   it('refuses moms that is off by more than the rounding of the rows', async () => {

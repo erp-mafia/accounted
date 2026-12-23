@@ -4,10 +4,12 @@
  *
  * What only the database can show: the link, the header and the rows change
  * together, nothing is written to the journal, a verifikat is taken once also
- * when two invoices ask for it at the same moment, and a session reaches only
+ * when two invoices ask for it at the same moment, a verifikat reversed or
+ * corrected meanwhile is refused, and a session reaches only
  * its own companies (SECURITY INVOKER: the row policies and the writer-role
  * trigger decide, as for Bokför).
  */
+import type { PoolClient } from 'pg'
 import { describe, expect, it } from 'vitest'
 import { insertAuthUser, insertCompanyMember, insertPostedJournalEntry, seedCompany } from './fixtures'
 import { getPool, withUserContext } from './setup'
@@ -67,15 +69,44 @@ async function unbookedInvoice(s: Seed, number: string, arrivalNumber: number): 
   return rows[0]!.id
 }
 
+/** The verifikat's lines, in no order, as the service reads them before the link. */
+async function lineIdsOf(voucherId: string): Promise<string[]> {
+  const { rows } = await getPool().query<{ id: string }>(
+    `SELECT id::text AS id FROM public.journal_entry_lines WHERE journal_entry_id = $1 ORDER BY sort_order DESC`,
+    [voucherId],
+  )
+  return rows.map((row) => row.id)
+}
+
+/** Two sessions, each in a transaction of its own; both are rolled back if the test did not end them. */
+async function twoSessions(run: (a: PoolClient, b: PoolClient) => Promise<void>): Promise<void> {
+  const [a, b] = [await getPool().connect(), await getPool().connect()]
+  try {
+    await a.query('BEGIN')
+    await b.query('BEGIN')
+    await run(a, b)
+  } finally {
+    await a.query('ROLLBACK').catch(() => {})
+    await b.query('ROLLBACK').catch(() => {})
+    a.release()
+    b.release()
+  }
+}
+
+/** Whether the promise is still open after a moment: its session waits for a lock. */
+const isWaiting = (promise: Promise<unknown>) =>
+  Promise.race([promise.then(() => false), new Promise<boolean>((resolve) => setTimeout(() => resolve(true), 250))])
+
 async function link(
   db: Queryable,
   s: Pick<Seed, 'companyId' | 'voucherId'>,
   invoiceId: string,
-  overrides: { total?: number; statuses?: string[] } = {},
+  overrides: { total?: number; statuses?: string[]; lineIds?: string[] } = {},
 ): Promise<unknown> {
+  const lineIds = overrides.lineIds ?? (await lineIdsOf(s.voucherId))
   const { rows } = await db.query(
-    `SELECT public.link_supplier_invoice_registration_voucher($1, $2, $3, $4, $5, 800, 200, 'standard_25', '{"6":"P1"}'::jsonb, $6::jsonb) AS refusal`,
-    [s.companyId, invoiceId, s.voucherId, overrides.total ?? 1000, overrides.statuses ?? STATUSES, JSON.stringify(ROWS)],
+    `SELECT public.link_supplier_invoice_registration_voucher($1, $2, $3, $4, $5, $6, 800, 200, 'standard_25', '{"6":"P1"}'::jsonb, $7::jsonb) AS refusal`,
+    [s.companyId, invoiceId, s.voucherId, lineIds, overrides.total ?? 1000, overrides.statuses ?? STATUSES, JSON.stringify(ROWS)],
   )
   return rows[0]!.refusal
 }
@@ -154,23 +185,75 @@ describe('link_supplier_invoice_registration_voucher', () => {
   it('gives a verifikat to one of two invoices that ask for it at the same moment', async () => {
     const s = await seed()
     const [first, second] = [await unbookedInvoice(s, '7781', 1), await unbookedInvoice(s, '7782', 2)]
-    const [a, b] = [await getPool().connect(), await getPool().connect()]
-    try {
-      await a.query('BEGIN')
-      await b.query('BEGIN')
+    await twoSessions(async (a, b) => {
       expect(await link(a, s, first)).toBeNull()
       // b waits for the lock on the verifikat until a has committed.
       const waiting = link(b, s, second)
+      expect(await isWaiting(waiting)).toBe(true)
       await a.query('COMMIT')
       expect(await waiting).toBe('SI_REGISTER_VOUCHER_TAKEN')
       await b.query('COMMIT')
-    } finally {
-      await a.query('ROLLBACK').catch(() => {})
-      await b.query('ROLLBACK').catch(() => {})
-      a.release()
-      b.release()
-    }
+    })
     expect(await stateOf(getPool(), second)).toMatchObject({ entry: null, items: [{ account_number: '5410' }] })
+  })
+
+  it('refuses a verifikat whose lines are not the ones that were read, as after a radrättelse', async () => {
+    const s = await seed()
+    const invoiceId = await unbookedInvoice(s, '7781', 1)
+    const read = await lineIdsOf(s.voucherId)
+    await getPool().query(
+      `INSERT INTO public.chart_of_accounts (user_id, company_id, account_number, account_name, account_class, account_group, account_type, normal_balance)
+       VALUES ($1, $2, '2641', 'Debiterad ingående moms', 2, '26', 'liability', 'credit') ON CONFLICT DO NOTHING`,
+      [s.userId, s.companyId],
+    )
+    const { rows } = await getPool().query<{ id: string }>(
+      `SELECT id::text AS id FROM public.journal_entry_lines WHERE journal_entry_id = $1 AND account_number = '6212'`,
+      [s.voucherId],
+    )
+    await getPool().query(`SELECT public.correct_entry_lines_inline($1, $2, $3, $4::jsonb, $5)`, [
+      s.companyId,
+      s.voucherId,
+      [rows[0]!.id],
+      JSON.stringify([{ account_number: '2641', debit_amount: 800, credit_amount: 0 }]),
+      s.userId,
+    ])
+    expect(await link(getPool(), s, invoiceId, { lineIds: read })).toBe('SI_BOOK_CONFLICT')
+    expect(await stateOf(getPool(), invoiceId)).toMatchObject({ entry: null, items: [{ account_number: '5410' }] })
+  })
+
+  it('waits for the undo of an import that holds the verifikat, and refuses what it reversed', async () => {
+    const s = await seed()
+    const invoiceId = await unbookedInvoice(s, '7781', 1)
+    await twoSessions(async (undo, b) => {
+      // undo_sie_import_chunk: the row lock first, the reversal after it.
+      await undo.query(`SELECT 1 FROM public.journal_entries WHERE id = $1 FOR UPDATE`, [s.voucherId])
+      const waiting = link(b, s, invoiceId)
+      expect(await isWaiting(waiting)).toBe(true)
+      await undo.query(`UPDATE public.journal_entries SET status = 'reversed' WHERE id = $1`, [s.voucherId])
+      await undo.query('COMMIT')
+      expect(await waiting).toBe('SI_REGISTER_VOUCHER_NOT_POSTED')
+    })
+    expect(await stateOf(getPool(), invoiceId)).toMatchObject({ entry: null })
+  })
+
+  it('holds an invoice registered with the same verifikat until the link stands, so a look after its insert sees it', async () => {
+    const s = await seed()
+    const invoiceId = await unbookedInvoice(s, '7781', 1)
+    await twoSessions(async (a, b) => {
+      expect(await link(a, s, invoiceId)).toBeNull()
+      const inserting = b.query(
+        `INSERT INTO public.supplier_invoices
+           (user_id, company_id, supplier_id, arrival_number, supplier_invoice_number, invoice_date, due_date, status,
+            currency, subtotal, vat_amount, total, remaining_amount, vat_treatment, reverse_charge, registration_journal_entry_id)
+         VALUES ($1, $2, $3, 2, '7782', '2026-06-01', '2026-07-01', 'registered', 'SEK', 800, 200, 1000, 1000, 'standard_25', false, $4)`,
+        [s.userId, s.companyId, s.supplierId, s.voucherId],
+      )
+      expect(await isWaiting(inserting)).toBe(true)
+      await a.query('COMMIT')
+      await inserting
+      const { rows } = await b.query(`SELECT id::text AS id FROM public.supplier_invoices WHERE registration_journal_entry_id = $1 AND supplier_invoice_number = '7781'`, [s.voucherId])
+      expect(rows).toEqual([{ id: invoiceId }])
+    })
   })
 
   it('lets a member who may write link, and nobody else', async () => {

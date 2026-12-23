@@ -19,6 +19,7 @@ import {
   type BookedSupplierInvoiceVoucherLine,
   type RegisterBookedSupplierInvoiceInput,
 } from '../register-booked'
+import { supplierInvoiceRegistrationLines } from '@/lib/bookkeeping/supplier-invoice-registration-lines'
 import { buildSupplierCreditNoteRow } from '../credit-note'
 
 // The kreditfaktura check below runs the real credit-note generator; only
@@ -801,6 +802,23 @@ describe('registerBookedSupplierInvoice', () => {
     expect(registered).not.toHaveBeenCalled()
   })
 
+  it('steps back when another invoice took the verifikat between the plan and the insert', async () => {
+    const { supabase, calls, findCalls } = books({
+      laterInvoices: [
+        { data: { id: 'new-supplier-invoice', arrival_number: 501 } },
+        { data: [{ id: OTHER_INVOICE_ID, supplier_invoice_number: '7781', arrival_number: 12 }] },
+        { data: null },
+      ],
+    })
+    const registered = vi.fn()
+    eventBus.on('supplier_invoice.registered', registered)
+    const result = await registerBookedSupplierInvoice(supabase as never, COMPANY_ID, USER_ID, input())
+    expect(!result.ok && result).toMatchObject({ code: 'SI_REGISTER_VOUCHER_TAKEN', details: { supplier_invoice_id: OTHER_INVOICE_ID } })
+    expect(findCalls('supplier_invoices', 'neq')).toEqual([['id', 'new-supplier-invoice']])
+    expect(writesOf(calls)).toEqual(['insert supplier_invoices', 'delete supplier_invoices'])
+    expect(registered).not.toHaveBeenCalled()
+  })
+
   it('writes nothing when a rule refuses', async () => {
     const { supabase, calls } = books({ voucher: { ...VOUCHER, status: 'reversed' } })
     const result = await registerBookedSupplierInvoice(supabase as never, COMPANY_ID, USER_ID, input())
@@ -935,6 +953,25 @@ describe('a kreditfaktura of a registered supplier invoice', () => {
     const booked = netByCell(lines)
     expect(credit.size).toBe(booked.size)
     for (const [cell, net] of booked) expect(credit.get(cell), cell).toBe(-net)
+  })
+
+  // The undo of an SIE import reverses the verifikat and releases the invoice,
+  // which keeps the verifikat's rows: Bokför then books them, not a new kontering.
+  it.each<[string, BookedSupplierInvoiceVoucherLine[], number]>([
+    ['a domestic 25 % purchase', PURCHASE_LINES, 10000],
+    ['a purchase on a project throughout', TAGGED_LINES, 10000],
+    ['an EU service under omvänd betalningsskyldighet', EU_SERVICE_LINES, 1000],
+  ])('gives Bokför the rows of %s back once its import is undone', async (_label, lines, total) => {
+    const { supabase, findCall, findCalls } = books({ lines })
+    await registerBookedSupplierInvoice(supabase as never, COMPANY_ID, USER_ID, input({ total, remaining_amount: total }))
+    const rebooked = supplierInvoiceRegistrationLines(
+      findCall('supplier_invoices', 'insert')?.[0] as SupplierInvoice,
+      findCalls('supplier_invoice_items', 'insert').map(([row]) => row as SupplierInvoiceItem),
+      'swedish_business',
+      'Leverantörsfaktura 7781',
+      undefined,
+    )
+    expect(netByCell(rebooked)).toEqual(netByCell(lines))
   })
 
   it('lets a payment in Accounted clear 2440 in the cell the verifikat credited', async () => {

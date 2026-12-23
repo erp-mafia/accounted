@@ -224,7 +224,7 @@ export async function linkSupplierInvoiceToBookedVoucher(
     // Read with the entry, used only once the entry is known to be this company's.
     supabase
       .from('journal_entry_lines')
-      .select('account_number, debit_amount, credit_amount, currency, line_description, dimensions')
+      .select('id, account_number, debit_amount, credit_amount, currency, line_description, dimensions')
       .eq('journal_entry_id', journalEntryId)
       .order('sort_order', { ascending: true }),
     holdersOf(supabase, companyId, [journalEntryId]),
@@ -232,10 +232,11 @@ export async function linkSupplierInvoiceToBookedVoucher(
   if (voucherRes.error) throw dbError(voucherRes.error)
   if (linesRes.error) throw dbError(linesRes.error)
 
+  const lines = (linesRes.data ?? []) as Array<BookedSupplierInvoiceVoucherLine & { id: string }>
   const verdict = judgeSupplierVoucher(
     journalEntryId,
     voucherRes.data as SupplierVoucherRow | null,
-    (linesRes.data ?? []) as BookedSupplierInvoiceVoucherLine[],
+    lines,
     holders.get(journalEntryId),
     toMatch(invoice),
   )
@@ -255,6 +256,8 @@ export async function linkSupplierInvoiceToBookedVoucher(
     p_company_id: companyId,
     p_supplier_invoice_id: supplierInvoiceId,
     p_journal_entry_id: journalEntryId,
+    // The lines judged above: a radrättelse since then is refused.
+    p_line_ids: lines.map((line) => line.id),
     p_total: invoice.total,
     p_statuses: SUPPLIER_INVOICE_BOOKABLE_STATUSES,
     p_subtotal: judged.subtotal,

@@ -67,8 +67,12 @@ export function LinkBookedVoucherDialog({
   )
 
   // The only one there is, with nothing against it, is chosen from the start.
+  // Never in place of one the user chose and a reload no longer offers, and
+  // nothing is chosen while the list gives way to an error.
+  const failed = loadError && !isValidating ? loadError : undefined
   const only = candidates?.length === 1 && candidates[0].warnings.length === 0 ? candidates[0] : undefined
-  const chosen = candidates?.find((candidate) => candidate.journal_entry_id === chosenId) ?? only
+  const picked = chosenId ? candidates?.find((candidate) => candidate.journal_entry_id === chosenId) : only
+  const chosen = failed ? undefined : picked
 
   async function link() {
     if (!chosen) return
@@ -102,8 +106,8 @@ export function LinkBookedVoucherDialog({
           <DialogDescription>{t('description')}</DialogDescription>
         </DialogHeader>
 
-        {loadError && !isValidating ? (
-          <LoadError title={t('load_failed')} description={loadError.message} onRetry={() => void mutate()} />
+        {failed ? (
+          <LoadError title={t('load_failed')} description={failed.message} onRetry={() => void mutate()} />
         ) : !candidates ? (
           <LateReveal className="space-y-2" role="status" aria-label={t('loading')}>
             <Skeleton className="h-12 w-full" />

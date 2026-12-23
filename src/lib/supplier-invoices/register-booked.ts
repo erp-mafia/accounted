@@ -417,6 +417,12 @@ export interface JudgedSupplierVoucher {
   warnings: BookedSupplierInvoiceWarning[]
 }
 
+const voucherTaken = (label: string, holder: SupplierVoucherHolder) => refuse(
+  'SI_REGISTER_VOUCHER_TAKEN',
+  `Verifikat ${label} already books supplier invoice ${holder.supplier_invoice_number ?? `ankomstnummer ${holder.arrival_number}`} (supplier_invoice_id ${holder.id}).`,
+  { supplier_invoice_id: holder.id },
+)
+
 /**
  * Whether a verifikat is the one that booked the invoice, whoever asks: the
  * registration below, or an invoice already in the reskontra that is linked
@@ -458,13 +464,7 @@ export function judgeSupplierVoucher(
     )
   }
 
-  if (holder) {
-    return refuse(
-      'SI_REGISTER_VOUCHER_TAKEN',
-      `Verifikat ${label} already books supplier invoice ${holder.supplier_invoice_number ?? `ankomstnummer ${holder.arrival_number}`} (supplier_invoice_id ${holder.id}).`,
-      { supplier_invoice_id: holder.id },
-    )
-  }
+  if (holder) return voucherTaken(label, holder)
 
   const currency = payableForeignCurrency(lines)
   if (currency) {
@@ -848,6 +848,24 @@ export async function registerBookedSupplierInvoice(
   const registered = data as SupplierInvoice
   const supplierInvoiceId = registered.id
 
+  // No index holds one invoice per verifikat. Another door may have taken it
+  // since the plan's read: "Koppla till verifikat" locks the verifikat, which
+  // this insert's foreign key waits for, so its link is seen here. Two
+  // registrations at the same instant may both step back; neither is wrong.
+  const { data: holders, error: holdersError } = await supabase
+    .from('supplier_invoices')
+    .select('id, supplier_invoice_number, arrival_number')
+    .eq('company_id', companyId)
+    .eq('registration_journal_entry_id', plan.voucher.journalEntryId)
+    .neq('id', supplierInvoiceId)
+    .limit(1)
+  const holder = ((holders ?? []) as SupplierVoucherHolder[])[0]
+  if (holdersError || holder) {
+    await undoRegistration(supabase, companyId, supplierInvoiceId)
+    if (holdersError) throw dbError(holdersError)
+    return voucherTaken(plan.voucher.label, holder)
+  }
+
   // One insert per row, each a literal the schema guard can check
   // (tests/schema/no-phantom-columns): a supplier invoice has a few rows.
   for (const [index, row] of plan.rows.entries()) {
@@ -907,7 +925,8 @@ export async function registerBookedSupplierInvoice(
 }
 
 /**
- * Remove a registration whose rows or payment could not be written. It was
+ * Remove a registration whose rows or payment could not be written, or whose
+ * verifikat another invoice took at the same moment. It was
  * inserted a moment ago and nothing refers to it yet; its rows and payment go
  * with it (ON DELETE CASCADE), so a retry is not refused as a number taken.
  */

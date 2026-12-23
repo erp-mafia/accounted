@@ -615,7 +615,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'POST /api/invoices/:id/mark-sent': covered([`POST ${V}/invoices/:id/mark-sent`, 'gnubok_mark_invoice_as_sent']),
   'POST /api/invoices/:id/mark-paid': covered([`POST ${V}/invoices/:id/mark-paid`, 'gnubok_mark_invoice_as_paid']),
   'POST /api/invoices/:id/link-to-voucher': covered(['gnubok_link_invoice_to_voucher']),
-  'POST /api/invoices/:id/registration-voucher': covered(['gnubok_register_booked_invoice'], 'an agent names the invoice by its number: one in the register without a verifikat is linked, as here'),
+  'POST /api/invoices/:id/registration-voucher': covered(['gnubok_register_booked_invoice'], 'an agent names the invoice by its number: one in the register without a verifikat is linked, as here. The tool compares the receivable only; the route also holds the moms and the kind of sale to what Bokför would book'),
   'POST /api/invoices/:id/quote-status': covered([`POST ${V}/invoices/:id/quote-status`, 'gnubok_set_quote_status']),
   'POST /api/invoices/:id/cancel': covered([`POST ${V}/invoices/:id/cancel`, 'gnubok_cancel_quote_or_proforma']),
   'POST /api/invoices/:id/convert': covered(['gnubok_convert_invoice']),
@@ -730,7 +730,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'POST /api/supplier-invoices/:id/credit': covered([`POST ${V}/supplier-invoices/:id/credit`, 'gnubok_credit_supplier_invoice']),
   'POST /api/supplier-invoices/:id/uncredit': covered([`POST ${V}/supplier-invoices/:id/uncredit`, 'gnubok_uncredit_supplier_invoice']),
   'POST /api/supplier-invoices/:id/link-to-voucher': covered(['gnubok_link_supplier_invoice_to_voucher']),
-  'POST /api/supplier-invoices/:id/registration-voucher': covered(['gnubok_delete_supplier_invoice', 'gnubok_register_booked_supplier_invoice'], 'an agent deletes the unbooked invoice and registers it against the verifikat that booked it; the route links the one in the register in one step, by the same rules'),
+  'POST /api/supplier-invoices/:id/registration-voucher': gap('P3', 'link an unbooked supplier invoice in place to the verifikat that booked it. gnubok_register_booked_supplier_invoice registers a new invoice by the same rules, so an agent has to delete the unbooked one first (gnubok_delete_supplier_invoice), which one with payment history refuses'),
   'POST /api/supplier-invoices/:id/setoff': covered(['gnubok_create_voucher', 'gnubok_link_supplier_invoice_to_voucher'], 'an agent books the 2440 set-off verifikat and links the credit and each invoice to it with its amount, as the route does in one step'),
   'POST /api/supplier-invoices/:id/unlink-voucher': gap('P2', 'the undo of a voucher link is dashboard-only so far: no v1 route and no MCP tool; the rules sit in unlink_supplier_invoice_from_voucher, so a door only has to call unlinkSupplierInvoiceFromVoucher'),
   'POST /api/supplier-invoices/:id/bank-entered': covered([`POST ${V}/supplier-invoices/:id/bank-entered`]),
@@ -1477,5 +1477,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
  * approved), the run menu first; an agent's door needs a pending type of its own.
  * 184 -> 185: Ta bort on a rule under Bokföringsregler, the row menu first; an
  * agent pauses a rule, and deleting one needs a pending type of its own.
+ * 185 -> 186: Koppla till verifikat on an unbooked supplier invoice, the
+ * dialog first; an agent registers a new invoice against the verifikat.
  */
-export const GAP_CEILING = 185
+export const GAP_CEILING = 186

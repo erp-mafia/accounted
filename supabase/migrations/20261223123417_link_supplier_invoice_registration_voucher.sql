@@ -9,14 +9,22 @@
 -- old rows would credit accounts its verifikat never booked.
 --
 -- src/lib/supplier-invoices/link-booked.ts judges the verifikat and passes what
--- it read off it. What can have changed since is asked again here, under a lock
--- on the verifikat: that it is still posted, that no other supplier invoice has
--- taken it (idx_supplier_invoices_registration_je is not unique), and that the
--- invoice is still unbooked, at the same total and in a status Bokför takes.
+-- it read off it. What can have changed since is asked again here, with the
+-- verifikat's row locked: that it is still posted, with the lines that were
+-- read (a radrättelse strikes lines and adds new ones), that no other supplier
+-- invoice has taken it (idx_supplier_invoices_registration_je is not unique),
+-- and that the invoice is still unbooked, at the same total and in a status
+-- Bokför takes.
+--
+-- The lock is FOR UPDATE, which everything that changes the verifikat or takes
+-- it meets: a storno, a radrättelse, the undo of an SIE import (it locks the
+-- same row before it looks for invoices to release) and the foreign key of an
+-- invoice inserted with the verifikat as its registration
+-- (registerBookedSupplierInvoice, which looks once more after its insert).
 --
 -- SECURITY INVOKER: the row policies of supplier_invoices and
--- supplier_invoice_items decide who may write, as for Bokför. No journal table
--- is written.
+-- supplier_invoice_items decide who may write, as for Bokför, and the lock
+-- needs the update policy of journal_entries. No journal table is written.
 --
 -- Returns NULL when linked, else the refusal's code (structured-errors.ts).
 
@@ -24,6 +32,7 @@ CREATE FUNCTION public.link_supplier_invoice_registration_voucher(
   p_company_id uuid,
   p_supplier_invoice_id uuid,
   p_journal_entry_id uuid,
+  p_line_ids uuid[],
   p_total numeric,
   p_statuses text[],
   p_subtotal numeric,
@@ -38,15 +47,16 @@ SECURITY INVOKER
 SET search_path TO ''
 AS $$
 BEGIN
-  PERFORM pg_catalog.pg_advisory_xact_lock(
-    pg_catalog.hashtextextended('si-registration-voucher:' || p_journal_entry_id::text, 0)
-  );
-
-  IF NOT EXISTS (
-    SELECT 1 FROM public.journal_entries
-     WHERE id = p_journal_entry_id AND company_id = p_company_id AND status = 'posted'
-  ) THEN
+  PERFORM 1 FROM public.journal_entries
+    WHERE id = p_journal_entry_id AND company_id = p_company_id AND status = 'posted'
+      FOR UPDATE;
+  IF NOT FOUND THEN
     RETURN 'SI_REGISTER_VOUCHER_NOT_POSTED';
+  END IF;
+
+  IF ARRAY(SELECT l.id FROM public.journal_entry_lines l WHERE l.journal_entry_id = p_journal_entry_id ORDER BY l.id)
+     IS DISTINCT FROM ARRAY(SELECT r.id FROM pg_catalog.unnest(p_line_ids) AS r(id) ORDER BY r.id) THEN
+    RETURN 'SI_BOOK_CONFLICT';
   END IF;
 
   IF EXISTS (
@@ -94,8 +104,8 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.link_supplier_invoice_registration_voucher(uuid, uuid, uuid, numeric, text[], numeric, numeric, text, jsonb, jsonb) FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.link_supplier_invoice_registration_voucher(uuid, uuid, uuid, numeric, text[], numeric, numeric, text, jsonb, jsonb) TO authenticated, service_role;
+REVOKE ALL ON FUNCTION public.link_supplier_invoice_registration_voucher(uuid, uuid, uuid, uuid[], numeric, text[], numeric, numeric, text, jsonb, jsonb) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.link_supplier_invoice_registration_voucher(uuid, uuid, uuid, uuid[], numeric, text[], numeric, numeric, text, jsonb, jsonb) TO authenticated, service_role;
 
-COMMENT ON FUNCTION public.link_supplier_invoice_registration_voucher(uuid, uuid, uuid, numeric, text[], numeric, numeric, text, jsonb, jsonb) IS
+COMMENT ON FUNCTION public.link_supplier_invoice_registration_voucher(uuid, uuid, uuid, uuid[], numeric, text[], numeric, numeric, text, jsonb, jsonb) IS
   'Links an unbooked supplier invoice to the posted verifikat that already booked it and replaces its rows, net, moms and dimensions with the verifikat''s, in one transaction. NULL when linked, else a refusal code: SI_REGISTER_VOUCHER_NOT_POSTED, SI_REGISTER_VOUCHER_TAKEN, SI_BOOK_CONFLICT. Writes no journal table. Called by src/lib/supplier-invoices/link-booked.ts, which judges the verifikat.';
