@@ -1012,7 +1012,7 @@
     "files": {}
   },
   "failureToast": {
-    "count": 396,
+    "count": 388,
     "files": {
       "app/(auth)/login/login-client.tsx": 1,
       "app/(auth)/mfa/verify/page.tsx": 1,
@@ -1090,7 +1090,7 @@
       "components/invoices/autogiro/use-cancel-mandate.ts": 1,
       "components/invoices/CopyInvoiceToCustomersDialog.tsx": 1,
       "components/invoices/editor/CreditNoteEditor.tsx": 3,
-      "components/invoices/InvoiceEditor.tsx": 18,
+      "components/invoices/InvoiceEditor.tsx": 10,
       "components/invoices/PaymentBookingDialog.tsx": 1,
       "components/kallor/MailboxTiles.tsx": 1,
       "components/payment-feeds/reason-text.ts": 1,
