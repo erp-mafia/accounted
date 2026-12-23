@@ -249,6 +249,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'POST /api/extensions/:sector/:slug/data': uiOnly('internal extension key-value state'),
   'DELETE /api/extensions/:sector/:slug/data': uiOnly('internal extension key-value state'),
   'PATCH /api/rules/:id': covered(['gnubok_update_counterparty_template']),
+  'DELETE /api/rules/:id': gap('P3', 'delete a learned rule for good; an agent pauses one (gnubok_update_counterparty_template)'),
   // Hard blocks (accounted#130): what no key, agent, grant or bulk path may
   // book without a person's review. A key that could lift one would lift its
   // own limit, so an owner or admin sets and archives them in the browser.
@@ -1472,5 +1473,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
  * a person's answer in the match dialog.
  * 183 -> 184: Ångra betald on a salary run nothing has booked (paid back to
  * approved), the run menu first; an agent's door needs a pending type of its own.
+ * 184 -> 185: Ta bort on a rule under Bokföringsregler, the row menu first; an
+ * agent pauses a rule, and deleting one needs a pending type of its own.
  */
-export const GAP_CEILING = 184
+export const GAP_CEILING = 185

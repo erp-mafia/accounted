@@ -588,6 +588,13 @@ export async function readSwitchedOffRulesByName(
       .order('id')
       .range(from, to),
   )
+  return counterpartyRulesByName(rows)
+}
+
+/** Counterparty rules by the names they answer to: each one's key and aliases, trimmed and lowercased. */
+export function counterpartyRulesByName(
+  rows: readonly Pick<CategorizationTemplate, 'counterparty_name' | 'counterparty_aliases' | 'debit_account' | 'credit_account'>[],
+): Map<string, SwitchedOffCounterpartyRule[]> {
   const byName = new Map<string, SwitchedOffCounterpartyRule[]>()
   for (const row of rows) {
     const rule = { debit_account: row.debit_account, credit_account: row.credit_account }

@@ -245,7 +245,7 @@ describe('counterparty-templates.rename: run', () => {
     ).toEqual({ ok: false, code: 'COUNTERPARTY_TEMPLATE_NOT_FOUND' })
 
     const taken = setup()
-    taken.enqueueMany([{ data: RULE }, { data: { id: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', is_active: true } }])
+    taken.enqueueMany([{ data: RULE }, { data: { id: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd' } }])
     expect(
       await counterpartyTemplatesRename.run(
         taken.ctx,

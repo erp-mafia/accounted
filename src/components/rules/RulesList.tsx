@@ -8,6 +8,7 @@ import { EllipsisHorizontalIcon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { RowFailure, useRowFailure } from '@/components/ui/row-failure'
 import { Badge } from '@/components/ui/badge'
+import { DestructiveConfirmDialog, useDestructiveConfirm } from '@/components/ui/destructive-confirm-dialog'
 import { Switch } from '@/components/ui/switch'
 import { ToolbarSearch, TOOLBAR_SEARCH_END_CLASS } from '@/components/ui/toolbar-search'
 import { SegmentedControl } from '@/components/ui/segmented-control'
@@ -164,6 +165,7 @@ export default function RulesList() {
   // The rule the pause dialog asks about; kept while it closes so its title stays.
   const [pauseTarget, setPauseTarget] = useState<RuleRow | null>(null)
   const [pausing, setPausing] = useState(false)
+  const { dialogProps: deleteDialogProps, confirm: confirmDelete } = useDestructiveConfirm()
 
   const rows = useMemo(() => {
     const all = data ?? []
@@ -196,6 +198,33 @@ export default function RulesList() {
     } finally {
       setBusyId(null)
     }
+  }
+
+  async function removeRule(rule: RuleRow) {
+    clearRowFailure()
+    await confirmDelete(
+      {
+        title: t('delete_title', { counterparty: counterpartyTitle(rule.counterparty_name) }),
+        // A paused rule also keeps the counterparty's history quiet: deleting it is not a stronger pause.
+        description: rule.mode === 'paused' ? t('delete_description_paused') : t('delete_description'),
+        confirmLabel: t('delete_confirm'),
+      },
+      async () => {
+        // A refusal stays in the confirm, said in its footer.
+        let res: Response
+        try {
+          res = await fetch(`/api/rules/${rule.id}`, { method: 'DELETE' })
+        } catch {
+          // No answer from the server: said in the footer too, where the same press tries again.
+          return t('delete_failed')
+        }
+        // Already gone (deleted by someone else, or an answer that was lost): the list drops the row.
+        if (res.status === 404) await mutate()
+        if (!res.ok) return getErrorMessage(await res.json().catch(() => ({})), { statusCode: res.status })
+        toast({ title: t('toast_deleted') })
+        await mutate()
+      },
+    )
   }
 
   async function setAlwaysReview(rule: RuleRow, alwaysReview: boolean) {
@@ -377,6 +406,7 @@ export default function RulesList() {
                               {t('pause')}
                             </DropdownMenuItem>
                           )}
+                          <DropdownMenuItem disabled={!canWrite} onClick={() => void removeRule(r)}>{t('delete')}</DropdownMenuItem>
                         </DropdownMenuContent>
                       </DropdownMenu>
                     </div>
@@ -407,6 +437,7 @@ export default function RulesList() {
           }}
         />
       )}
+      <DestructiveConfirmDialog {...deleteDialogProps} />
     </div>
   )
 }
