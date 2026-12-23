@@ -9,7 +9,7 @@
  *
  * The three reads are answered from the rows as their SQL reads them
  * (companies_with_dividend_payouts, companies_with_dividend_decisions,
- * companies_with_equity_payouts), at most 1,000 rows an answer, as PostgREST
+ * companies_with_equity_payouts_among), at most 1,000 rows an answer, as PostgREST
  * answers. A dividend paid with no line on 2898 (straight from eget kapital)
  * gets the reminder of the year it was paid, an owner's withdrawal that is no
  * dividend does not.
@@ -159,10 +159,10 @@ beforeEach(() => {
     )
     return answered(deciding, chain)
   })
-  // companies_with_equity_payouts: a posted verifikat of an event debiting one of the accounts paid from and crediting one outside fritt eget kapital and 2898.
-  mock.setTable('rpc:companies_with_equity_payouts', (chain) => {
-    const { p_from, p_to, p_paid_from, p_decided_from, p_not_events } = chain[0]!.args[0] as { p_from: string; p_to: string; p_paid_from: string[]; p_decided_from: string[]; p_not_events: string[] }
-    const paying = companyIds().filter((id) =>
+  // companies_with_equity_payouts_among: of the companies asked about, a posted verifikat of an event debiting one of the accounts paid from and crediting one outside fritt eget kapital and 2898.
+  mock.setTable('rpc:companies_with_equity_payouts_among', (chain) => {
+    const { p_company_ids, p_from, p_to, p_paid_from, p_decided_from, p_not_events } = chain[0]!.args[0] as { p_company_ids: string[]; p_from: string; p_to: string; p_paid_from: string[]; p_decided_from: string[]; p_not_events: string[] }
+    const paying = companyIds().filter((id) => p_company_ids.includes(id) &&
       postedBetween(id, p_from, p_to, p_not_events).some((e) => {
         const lines = linesOf(e.id)
         return lines.some((l) => p_paid_from.includes(String(l.account_number)) && Number(l.debit_amount) > 0) && lines.some((l) => Number(l.credit_amount) > 0 && l.account_number !== '2898' && !p_decided_from.includes(String(l.account_number)))
