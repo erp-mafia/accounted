@@ -27,6 +27,7 @@ import { ENABLED_EXTENSION_IDS } from '@/lib/extensions/_generated/enabled-exten
 import { FORMATION_PATH } from '@/lib/company/no-company-routes'
 import { useBranding } from '@/lib/branding/brand-context'
 import { BOOKS_PATH } from '@/lib/onboarding/books-gate'
+import { useDoubleClickGuard } from '@/lib/hooks/use-double-click-guard'
 import { useOnboardingNavigation } from '@/lib/hooks/use-onboarding-navigation'
 import { useOnboardingStepEvent } from '@/lib/hooks/use-onboarding-step-event'
 import {
@@ -698,22 +699,26 @@ export default function OnboardingJourney({
   /* ── per-step question rendering ──────────────────────────────── */
 
   const flyProps = { flyTargetRef: bandRef, flyTargetFrac: STATION_FRACS[station] }
+  // The duplicate stop, while it stands in the place of the step's question.
+  const duplicate =
+    dupMatch &&
+    shouldGateDuplicate({
+      match: dupMatch,
+      orgNumber: state.settings.org_number,
+      acknowledgedOrgNumber: dupAckOrg,
+      step: state.step,
+    })
+      ? dupMatch
+      : null
+  const dropSecondClick = useDoubleClickGuard(duplicate ? 'duplicate' : state.step)
 
   function renderStep() {
     const s = state.settings
-    if (
-      dupMatch &&
-      shouldGateDuplicate({
-        match: dupMatch,
-        orgNumber: s.org_number,
-        acknowledgedOrgNumber: dupAckOrg,
-        step: state.step,
-      })
-    ) {
+    if (duplicate) {
       // More than one copy under this org number: each is a choice, told
       // apart by when it was created and the user's role there. One copy
       // keeps the single "Öppna" button.
-      const copies = dupMatch.companies
+      const copies = duplicate.companies
       const many = copies.length > 1
       const created = many
         ? createdLabels(copies, (iso, precision) => formatCreatedMoment(iso, precision, locale))
@@ -726,7 +731,7 @@ export default function OnboardingJourney({
       }
       // A sole trader's firm has one bookkeeping for all its business:
       // a part kept apart (a property) is a project there, not a copy.
-      const sub = isSoleTraderMatch(dupMatch)
+      const sub = isSoleTraderMatch(duplicate)
         ? t('journey_dup_ef_sub', { appName })
         : many
           ? t('journey_dup_many_sub')
@@ -749,7 +754,7 @@ export default function OnboardingJourney({
             disabled={dupOpening}
             onPick={(k) => {
               if (k === 'copy') {
-                setDupAckOrg(dupMatch.orgNumber)
+                setDupAckOrg(duplicate.orgNumber)
                 return
               }
               const picked = copies.find((c) => `open:${c.id}` === k)
@@ -1430,7 +1435,9 @@ export default function OnboardingJourney({
           )}
         </div>
 
-        <div className="jny-qarea" key={state.step}>{navigation.ready ? renderStep() : null}</div>
+        <div className="jny-qarea" key={state.step} onClickCapture={dropSecondClick}>
+          {navigation.ready ? renderStep() : null}
+        </div>
 
         <div className="jny-balance" aria-hidden="true" />
         <div className="jny-backrow">

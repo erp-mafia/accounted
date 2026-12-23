@@ -1,20 +1,12 @@
 'use client'
 
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useState, type ReactNode } from 'react'
 import { InkText } from './ink'
-
-/** The longest pause between the two clicks of a double click (the default on Windows and macOS). */
-const DOUBLE_CLICK_MS = 500
 
 /**
  * Question scaffold: serif inked title, optional sub line, optional "?"
  * help popover (Esc closes), optional one-line attention text (.jny-attn),
  * and the answer surface as children. One question on screen at a time.
- *
- * A question takes no click in the first half second it is on screen: its
- * answers stand where the last question's stood, so the second click of a
- * double click landed on one of them. It answered a question nobody had read,
- * and on the last one it created the company.
  */
 interface QuestionProps {
   title: string
@@ -36,11 +28,6 @@ export default function Question({ title, sub, info, attn, children }: QuestionP
     setInfoOpen(false)
   }
 
-  const shownAt = useRef(0)
-  useEffect(() => {
-    shownAt.current = performance.now()
-  }, [title])
-
   useEffect(() => {
     if (!infoOpen) return
     const onKey = (e: KeyboardEvent) => {
@@ -51,15 +38,7 @@ export default function Question({ title, sub, info, attn, children }: QuestionP
   }, [infoOpen])
 
   return (
-    <div
-      className="jny-qstep"
-      key={title}
-      onClickCapture={(e) => {
-        if (e.timeStamp - shownAt.current >= DOUBLE_CLICK_MS) return
-        e.preventDefault()
-        e.stopPropagation()
-      }}
-    >
+    <div className="jny-qstep" key={title}>
       <h1 className="jny-qtitle">
         <InkText text={title} />
       </h1>

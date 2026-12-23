@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import type { BooksFindings } from '@/lib/onboarding/findings'
 import { singleFlight } from '@/lib/onboarding/single-flight'
+import { useDoubleClickGuard } from '@/lib/hooks/use-double-click-guard'
 import { useOnboardingNavigation } from '@/lib/hooks/use-onboarding-navigation'
 import { useOnboardingStepEvent } from '@/lib/hooks/use-onboarding-step-event'
 import { reconcileBooksDraft } from '@/lib/onboarding-books/resume'
@@ -140,6 +141,7 @@ export default function BooksJourney(props: BooksJourneyProps) {
     reconcileDraft: (draft) => reconcileBooksDraft(draft, entry),
   })
   const clearDraft = navigation.clear
+  const dropSecondClick = useDoubleClickGuard(state.step)
 
   /* ── where the move waits: for Hem, the next visit, the bank's way back ── */
   // Written only when it changes from what the server holds, so walking the
@@ -382,7 +384,7 @@ export default function BooksJourney(props: BooksJourneyProps) {
             </Button>
           )}
         </div>
-        <div className="bks-qarea" ref={areaRef} key={state.step}>
+        <div className="bks-qarea" ref={areaRef} key={state.step} onClickCapture={dropSecondClick}>
           {navigation.ready ? renderStep() : null}
           {leaveError && <p className="mt-4 text-center text-sm text-destructive" role="alert">{t('exit_failed')}</p>}
         </div>
