@@ -1718,6 +1718,9 @@ export const ARCHIVE_EXCLUDED_TABLES: Record<string, string> = {
   byra_task_completions: 'who in the byrå team ticked which recurring task done, and when: the firm\'s own work log, as byra_task_rules',
   byra_time_entries:
     "the hours a byrå's team worked, some of them for the client, with its notes: the firm's own work log and basis for its invoices, not the client company's räkenskapsinformation and not the client's to export",
+  byra_client_agreements:
+    "what the client pays its byrå per hour or per month: the firm's own price list, not the client company's räkenskapsinformation. The invoices made by it are in the firm's archive",
+  byra_invoicing: 'which company a byrå invoices its hours from, and its hourly price: a setting of the firm. The invoices themselves are in the archive',
   byra_client_kyc:
     "a byrå team's kundkännedom of the client (risk profile, PEP answer): the firm's own record under the anti-money-laundering act, which it must not show the client (Lag 2017:630 4 kap. 9 §), not the company's räkenskapsinformation",
   byra_client_register_checks:

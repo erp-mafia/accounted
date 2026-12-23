@@ -244,6 +244,7 @@ const UNREACHABLE_SEARCH_ONLY_WRITES: Record<string, string> = {
   gnubok_update_byra_time: 'Direct change of the firm\'s hours (not bookkeeping), search-only by the frozen tools/list; v1 PATCH /byra/time-entries/{id} carries it.',
   gnubok_remove_byra_time: 'Direct removal of the firm\'s hours (not bookkeeping), search-only by the frozen tools/list; v1 DELETE /byra/time-entries/{id} carries it.',
   gnubok_lock_byra_time_week: 'Direct lock of a week of the firm\'s hours (not bookkeeping), search-only by the frozen tools/list; v1 PUT /byra/time-weeks/{week} carries it.',
+  gnubok_set_byra_agreement: 'Direct write of what a client pays the firm (its price list, not bookkeeping), search-only by the frozen tools/list; v1 PUT /byra-agreements carries it.',
   gnubok_complete_byra_task: 'Direct firm task tick (planning, not bookkeeping), search-only by the frozen tools/list; v1 POST /byra-tasks/{id}/complete carries it.',
 }
 

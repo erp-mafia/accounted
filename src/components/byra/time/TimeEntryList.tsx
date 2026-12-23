@@ -25,9 +25,10 @@ export function TimeEntryList({ entries, locked, onEdit, onRemove }: TimeEntryLi
     <ul className="stagger-enter">
       {entries.map((entry) => {
         const name = [nameOf(entry), entry.activity].filter(Boolean).join(' · ')
-        // Said only when it is not the hours worked: on a phone under the name, else beside the hours.
-        const billed =
-          entry.kind !== 'client' || entry.billable_hours === entry.hours
+        // Said only when they are on an invoice or not the hours worked: on a phone under the name, else beside the hours.
+        const billed = entry.invoice_id
+          ? t('invoiced')
+          : entry.kind !== 'client' || entry.billable_hours === entry.hours
             ? null
             : entry.billable_hours === 0
               ? t('not_billed')
@@ -43,7 +44,7 @@ export function TimeEntryList({ entries, locked, onEdit, onRemove }: TimeEntryLi
               {billed && <span className="block text-xs text-muted-foreground sm:hidden">{billed}</span>}
             </span>
             {billed && <span className="hidden shrink-0 text-xs text-muted-foreground sm:block">{billed}</span>}
-            {!locked && (
+            {!locked && !entry.invoice_id && (
               <span className={cn('flex shrink-0 items-center gap-1', HOVER_REVEAL_CLASS)}>
                 <Button size="icon" variant="ghost" aria-label={t('edit_named', { line: name })} onClick={() => onEdit(entry)}>
                   <PencilIcon className="h-4 w-4" aria-hidden="true" />

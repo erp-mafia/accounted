@@ -6200,6 +6200,9 @@ const KEY_SCOPE_TOOLS: ReadonlySet<string> = new Set([
   // transactions:read (withUploadBankMatch); they need transactions:write.
   'gnubok_upload_document',
   'gnubok_complete_document_upload',
+  // Makes a customer card for a client without one only for a key with
+  // customers:write.
+  'gnubok_invoice_byra_time',
 ])
 
 /** May this call name bank rows by date, amount and payee? The in-app chat passes no __keyScopes: it runs as the signed-in member. */

@@ -18,6 +18,7 @@ export const TimeEntryWire = z.object({
   note: z.string().nullable(),
   source: z.enum(['app', 'api', 'agent']).describe('Where the entry was first written.'),
   external_reference: z.string().nullable(),
+  invoiced: z.boolean().describe('The hours are on an invoice, or a draft of one, and take no change until it is deleted, cancelled or credited.'),
   created_at: z.string(),
   updated_at: z.string(),
 })
@@ -40,6 +41,7 @@ export const timeEntryWire = (row: TimeEntryRow, names: Names): TimeEntryWireRow
   note: row.note,
   source: row.source,
   external_reference: row.external_reference,
+  invoiced: row.invoice_id !== null,
   created_at: row.created_at,
   updated_at: row.updated_at,
 })

@@ -206,6 +206,9 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'POST /api/byra/time/entries': covered(['POST /api/v1/byra/time-entries', 'gnubok_log_byra_time'], 'an agent door takes many entries at once, each with an external_reference'),
   'PATCH /api/byra/time/entries/:id': covered(['PATCH /api/v1/byra/time-entries/:id', 'gnubok_update_byra_time']),
   'DELETE /api/byra/time/entries/:id': covered(['DELETE /api/v1/byra/time-entries/:id', 'gnubok_remove_byra_time']),
+  'PUT /api/byra/time/invoicing/settings': uiOnly('which company the firm invoices from, and its own hourly price, are chosen by an owner or admin in the app'),
+  'PUT /api/byra/time/invoicing/agreement': covered([`PUT ${V}/byra-agreements`, 'gnubok_set_byra_agreement']),
+  'POST /api/byra/time/invoicing/invoices': covered([`POST ${V}/byra-invoicing/invoices`, 'gnubok_invoice_byra_time']),
   'PUT /api/byra/time/weeks/:day': covered(['PUT /api/v1/byra/time-weeks/:week', 'gnubok_lock_byra_time_week']),
 
   // ── Settings ───────────────────────────────────────────────────────

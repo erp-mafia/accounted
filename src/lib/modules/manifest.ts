@@ -728,7 +728,7 @@ const DEFINITIONS: readonly ModuleDefinition[] = [
     kind: 'block',
     name: 'Accounting firm',
     nameSv: 'Byrå',
-    summary: "Tools for accounting firms working across client companies: the client portfolio, cross-company reads, the firm's recurring tasks per client and the hours its team works.",
+    summary: "Tools for accounting firms working across client companies: the client portfolio, cross-company reads, the firm's recurring tasks per client, the hours its team works and what the clients are invoiced for them.",
     dependsOn: [],
     layer: 'surface',
     // supplier-invoices: the client list's Väntar på kund and Redo att betala read its attest queues (crm#1569).
@@ -744,9 +744,10 @@ const DEFINITIONS: readonly ModuleDefinition[] = [
     libFolders: ['byra', 'byra-billing', 'clients', 'portfolio'],
     // The firm's recurring tasks for agents (#4166): the writes per client, the week across them.
     // The client connect link for a firm's own portal (lib/clients/connect-link).
-    // The time register is the firm's own, so its endpoints stand under byra (lib/byra/time).
-    operationPrefixes: ['byra-tasks', 'byra-time', 'client-links'],
-    v1Segments: ['portfolio', 'byra', 'byra-tasks', 'client-links'],
+    // The time register is the firm's own, so its endpoints stand under byra (lib/byra/time); what the clients
+    // pay for the hours stands on the company the firm invoices from.
+    operationPrefixes: ['byra-tasks', 'byra-time', 'byra-invoicing', 'byra-agreements', 'client-links'],
+    v1Segments: ['portfolio', 'byra', 'byra-tasks', 'byra-invoicing', 'byra-agreements', 'client-links'],
     jurisdictions: [],
   },
 ]

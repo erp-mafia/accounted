@@ -30,12 +30,14 @@ export interface TimeEntryRow {
   note: string | null
   source: 'app' | 'api' | 'agent'
   external_reference: string | null
+  /** The invoice the hours are on: while it is set, nothing about them changes. */
+  invoice_id: string | null
   created_at: string
   updated_at: string
 }
 
 const TIME_ENTRY_COLUMNS =
-  'id, user_id, kind, company_id, client_name, activity, worked_on, hours, billable_hours, note, source, external_reference, created_at, updated_at'
+  'id, user_id, kind, company_id, client_name, activity, worked_on, hours, billable_hours, note, source, external_reference, invoice_id, created_at, updated_at'
 
 /** A team's hours, to filter further: every read of them starts here. */
 export const timeEntriesOf = (supabase: Pick<SupabaseClient, 'from'>, teamId: string) =>
@@ -83,6 +85,12 @@ const OWN_HOURS_ONLY = timeRefusal(
   'FORBIDDEN',
   'Du kan bara lägga in din egen tid. En ägare eller administratör kan lägga in tid för andra i teamet.',
   "You can only write your own hours. An owner or admin can write them for others in the team.",
+)
+const ON_INVOICE = timeRefusal(
+  'CONFLICT',
+  'Tiden ligger på en faktura. Ta bort utkastet eller kreditera fakturan för att ändra den.',
+  'The hours are on an invoice. Delete the draft, or credit the invoice, to change them.',
+  { reason: 'on_invoice' },
 )
 const OUTSIDE_KEY = timeRefusal(
   'FORBIDDEN',
@@ -132,6 +140,30 @@ async function lockedWeeks(supabase: SupabaseClient, scope: TimeScope, rows: Arr
   return (data ?? []) as Array<{ user_id: string; week_start: string }>
 }
 
+const weekLocked = (weeks: Array<{ user_id: string; week_start: string }>) =>
+  timeRefusal('CONFLICT', 'Veckan är låst. Lås upp den för att ändra tiden.', 'The week is locked. Unlock it to change the hours.', {
+    reason: 'week_locked',
+    locked_weeks: weeks,
+  })
+
+/**
+ * In a locked week the hours to bill are still open to who runs the team. The
+ * table guard knows a session's caller but not whom a service-role door
+ * writes for, so a member's change through one is refused here.
+ */
+async function lockedBillable(
+  supabase: SupabaseClient,
+  scope: TimeScope,
+  changes: Array<{ before: Pick<TimeEntryRow, 'user_id' | 'worked_on' | 'billable_hours'>; billable: number }>,
+): Promise<TimeRefusal | null> {
+  if (scope.source === 'app' || scope.manages) return null
+  const changed = changes.filter(({ before, billable }) => before.billable_hours !== billable).map(({ before }) => before)
+  if (changed.length === 0) return null
+  const locked = await lockedWeeks(supabase, scope, changed)
+  const met = locked.filter((week) => changed.some((row) => row.user_id === week.user_id && startOfIsoWeek(row.worked_on) === week.week_start))
+  return met.length > 0 ? weekLocked(met) : null
+}
+
 /** A refusal of the table guards in words. Any other failure is thrown, for the door to answer as it is. */
 async function refuseOrThrow(
   supabase: SupabaseClient,
@@ -139,12 +171,8 @@ async function refuseOrThrow(
   error: { code?: string },
   rows: Array<{ user_id: string | null; worked_on: string }>,
 ): Promise<TimeRefusal> {
-  if (error.code === '55000') {
-    return timeRefusal('CONFLICT', 'Veckan är låst. Lås upp den för att ändra tiden.', 'The week is locked. Unlock it to change the hours.', {
-      reason: 'week_locked',
-      locked_weeks: await lockedWeeks(supabase, scope, rows),
-    })
-  }
+  if (error.code === '55000') return weekLocked(await lockedWeeks(supabase, scope, rows))
+  if (error.code === '55006') return ON_INVOICE
   if (error.code === '22023') {
     return timeRefusal(
       'CONFLICT',
@@ -229,10 +257,10 @@ export async function writeTimeEntries(
 
   // A reference the team has names one entry: it may only be the same person's, and within the key.
   const references = rows.flatMap((row) => (row.external_reference ? [row.external_reference] : []))
-  const known = await readInSlices<{ id: string; user_id: string | null; company_id: string | null; external_reference: string }>(references, (slice) =>
+  const known = await readInSlices<Pick<TimeEntryRow, 'id' | 'user_id' | 'company_id' | 'worked_on' | 'billable_hours'> & { external_reference: string }>(references, (slice) =>
     supabase
       .from('byra_time_entries')
-      .select('id, user_id, company_id, external_reference')
+      .select('id, user_id, company_id, worked_on, billable_hours, external_reference')
       .eq('team_id', scope.teamId)
       .in('external_reference', slice),
   )
@@ -250,12 +278,15 @@ export async function writeTimeEntries(
   // An entry on a client the key may only read is not moved off it either.
   const heldByReadOnly = keyRefusal(scope, known.data.map((row) => row.company_id))
   if (heldByReadOnly) return heldByReadOnly
+  const billableOf = new Map(rows.map((row) => [row.external_reference, row.billable_hours]))
+  const locked = await lockedBillable(supabase, scope, known.data.map((row) => ({ before: row, billable: billableOf.get(row.external_reference)! })))
+  if (locked) return locked
 
   if (scope.dryRun) {
     // A new entry has no id yet; one whose reference the team has keeps its own.
     const idOf = new Map(known.data.map((row) => [row.external_reference, row.id]))
     const now = new Date().toISOString()
-    const entries = rows.map(({ team_id: _team, created_by: _by, ...row }) => ({ ...row, id: idOf.get(row.external_reference ?? '') ?? '', created_at: now, updated_at: now }))
+    const entries = rows.map(({ team_id: _team, created_by: _by, ...row }) => ({ ...row, id: idOf.get(row.external_reference ?? '') ?? '', invoice_id: null, created_at: now, updated_at: now }))
     return { ok: true, data: { entries } }
   }
 
@@ -325,6 +356,9 @@ export async function updateTimeEntry(
     const outOfReach = await clientRefusal(supabase, scope, [next.company_id])
     if (outOfReach) return outOfReach
   }
+  if (row.invoice_id) return ON_INVOICE
+  const locked = await lockedBillable(supabase, scope, [{ before: row, billable: next.billable_hours }])
+  if (locked) return locked
   const columns = columnsOf(next)
   if (scope.dryRun) return { ok: true, data: { entry: { ...row, ...columns, client_name: columns.client_name ?? row.client_name } } }
 
@@ -354,6 +388,7 @@ export async function deleteTimeEntry(supabase: SupabaseClient, scope: TimeScope
   if (!row) return NOT_FOUND
   const outsideKey = keyRefusal(scope, [row.company_id])
   if (outsideKey) return outsideKey
+  if (row.invoice_id) return ON_INVOICE
   if (scope.dryRun) return { ok: true, data: { id: row.id } }
   const { data, error } = await supabase.from('byra_time_entries').delete().eq('id', row.id).eq('team_id', scope.teamId).select('id')
   if (error) return refuseOrThrow(supabase, scope, error, [row])

@@ -306,6 +306,8 @@ const RETAINED = new Set([
   // Hours worked for a byrå's clients: the basis of what the firm invoices
   // them. An erased person's hours stay with the firm, shown as a deleted
   // account, and a week it locked stays locked with them.
+  'byra_invoicing.updated_by',
+  'byra_client_agreements.updated_by',
   'byra_time_entries.created_by',
   'byra_time_entries.user_id',
   'byra_time_weeks.user_id',
