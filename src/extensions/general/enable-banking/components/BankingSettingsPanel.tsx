@@ -5,7 +5,7 @@ import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
-import { useRowFailure } from '@/components/ui/row-failure'
+import { RowFailure, useRowFailure } from '@/components/ui/row-failure'
 import { useViewerLock } from '@/components/ui/viewer-lock'
 import { useToast } from '@/components/ui/use-toast'
 import { DestructiveConfirmDialog, useDestructiveConfirm } from '@/components/ui/destructive-confirm-dialog'
@@ -405,6 +405,9 @@ export default function BankingSettingsPanel() {
   async function handleReuseConnection(offer: ReusableSessionOffer) {
     if (attachingConnectionId) return
     setAttachingConnectionId(offer.connection_id)
+    clearRowFailure()
+    // A refused reuse is said under the offer's row (RowFailure), not in a toast.
+    const failOffer = (reason: string) => failRow(`reuse:${offer.connection_id}`, `${t('reuse_failed_title')}: ${reason}`)
     try {
       const response = await fetch('/api/extensions/ext/enable-banking/attach', {
         method: 'POST',
@@ -414,11 +417,7 @@ export default function BankingSettingsPanel() {
       const result = await response.json()
 
       if (!response.ok) {
-        toast({
-          title: t('reuse_failed_title'),
-          description: getErrorMessage(result, { fallback: t('retry_later') }),
-          variant: 'destructive',
-        })
+        failOffer(getErrorMessage(result, { fallback: t('retry_later') }))
         return
       }
 
@@ -429,11 +428,7 @@ export default function BankingSettingsPanel() {
       setPickerConnectionId(result.connection_id)
     } catch (error) {
       console.error('[enable-banking] Reuse failed', error)
-      toast({
-        title: t('reuse_failed_title'),
-        description: t('unexpected_retry_later'),
-        variant: 'destructive',
-      })
+      failOffer(t('unexpected_retry_later'))
     } finally {
       setAttachingConnectionId(null)
     }
@@ -1019,6 +1014,7 @@ export default function BankingSettingsPanel() {
                   {attachingConnectionId === offer.connection_id ? t('reusing') : t('reuse')}
                 </Button>
               </SettingsRowEnd>
+              <RowFailure className="basis-full">{failureFor(`reuse:${offer.connection_id}`)}</RowFailure>
             </SettingsRow>
           ))}
         </SettingsGroup>

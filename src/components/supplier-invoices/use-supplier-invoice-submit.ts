@@ -136,8 +136,12 @@ export function useSupplierInvoiceSubmit({
   acknowledgesInReview,
 }: UseSupplierInvoiceSubmitParams) {
   const [isSubmitting, setIsSubmitting] = useState(false)
-  // A check that stops the registration says so in the form's action bar (RowFailure), never in a toast.
+  // A check that stops the registration says so in the form's action bar (RowFailure), never in a toast;
+  // a refusal while the review dialog is open says so in its footer, and the
+  // duplicate-number dialog's own action in that dialog.
   const [submitFailure, setSubmitFailure] = useState<string | null>(null)
+  const [reviewFailure, setReviewFailure] = useState<string | null>(null)
+  const [conflictFailure, setConflictFailure] = useState<string | null>(null)
   const [showReview, setShowReview] = useState(false)
   // The submitted form and the bank row it is matched to, as one value: a
   // new submit starts a new one, so a row picked for an earlier submit never
@@ -477,6 +481,7 @@ export function useSupplierInvoiceSubmit({
   // (register-and-match flow), also match the new invoice to it.
   async function handleConfirm() {
     if (!pendingData) return
+    setReviewFailure(null)
     if (settleTransactionId && pendingTransactionId === settleTransactionId && pendingData.payer === 'company') {
       await handleRegisterAndSettle(pendingData, settleTransactionId)
       return
@@ -526,9 +531,10 @@ export function useSupplierInvoiceSubmit({
 
       finishCreate(invoiceId)
     } else {
-      // Treat duplicate-number as a recoverable conflict; everything else as a hard error.
+      // Treat duplicate-number as a recoverable conflict; everything else as a hard error,
+      // said in the review dialog, which stays open on it.
       if (!tryHandleDuplicateConflict(status, result)) {
-        handleCreateError(status, result)
+        handleCreateError(status, result, 'review')
       }
     }
     setIsSubmitting(false)
@@ -551,6 +557,7 @@ export function useSupplierInvoiceSubmit({
     // Close the review dialog if it was the path that triggered the conflict;
     // a no-op for the EF/direct paths where it was never opened.
     setShowReview(false)
+    setConflictFailure(null)
     setConflict({
       message: err.message || t('duplicate_default_message'),
       existing: err.details?.existing ?? null,
@@ -558,13 +565,12 @@ export function useSupplierInvoiceSubmit({
     return true
   }
 
-  // Shared error toast for non-conflict failures.
-  function handleCreateError(status: number, result: CreateResult) {
-    toast({
-      title: t('register_invoice_failed_title'),
-      description: getErrorMessage(result, { context: 'supplier_invoice', statusCode: status }),
-      variant: 'destructive',
-    })
+  // A refusal that is not a duplicate number: said in the action bar, or in
+  // the review dialog's footer when that dialog is still open.
+  function handleCreateError(status: number, result: CreateResult, where: 'bar' | 'review' = 'bar') {
+    const text = `${t('register_invoice_failed_title')}: ${getErrorMessage(result, { context: 'supplier_invoice', statusCode: status })}`
+    if (where === 'review') setReviewFailure(text)
+    else setSubmitFailure(text)
   }
 
   async function handleUncreditAndRetry() {
@@ -573,17 +579,14 @@ export function useSupplierInvoiceSubmit({
     const existingNumber = conflict.existing.supplier_invoice_number
     setIsResolvingConflict(true)
 
+    setConflictFailure(null)
     const uncreditRes = await fetch(
       `/api/supplier-invoices/${existingId}/uncredit`,
       { method: 'POST' },
     )
     const uncreditResult = await uncreditRes.json()
     if (!uncreditRes.ok) {
-      toast({
-        title: t('uncredit_failed_title'),
-        description: getErrorMessage(uncreditResult, { context: 'supplier_invoice', statusCode: uncreditRes.status }),
-        variant: 'destructive',
-      })
+      setConflictFailure(`${t('uncredit_failed_title')}: ${getErrorMessage(uncreditResult, { context: 'supplier_invoice', statusCode: uncreditRes.status })}`)
       setIsResolvingConflict(false)
       return
     }
@@ -688,6 +691,8 @@ export function useSupplierInvoiceSubmit({
   return {
     isSubmitting,
     submitFailure,
+    reviewFailure,
+    conflictFailure,
     showReview,
     setShowReview,
     pendingData,
