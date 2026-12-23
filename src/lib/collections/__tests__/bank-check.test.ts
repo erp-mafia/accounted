@@ -191,6 +191,8 @@ describe('runBankCheck', () => {
     db.seed('cash_accounts', [{ id: 'off', company_id: COMPANY_ID, name: 'Plusgirokonto', ledger_account: '1920', bank_connection_id: 'bc-1', enabled: false }])
     const result = await runBankCheck(db.client, { ...input, invoice: { ...input.invoice, payment_cash_account_id: 'off' } })
     expect(result).toMatchObject({ outcome: 'no_bank', freshness: 'no_bank', lastSyncedAt: null })
+    // The mock answers whole rows: a column left out of the read would let the check pass unseen.
+    expect(db.selects.find(([table]) => table === 'cash_accounts')?.[1].split(', ')).toEqual(expect.arrayContaining(['enabled', 'balance_updated_at']))
   })
 
   // Switched on again: the connection synced its other accounts meanwhile, and nobody has read this one yet.

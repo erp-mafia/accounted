@@ -480,15 +480,19 @@ export function toStoredAccounts(accounts: readonly AisAccount[], observedAt: st
 }
 
 /**
- * The consent's accounts, where one the company has switched off keeps the
- * time it was last read (its cash row's balance time) instead of getting this
+ * The consent's accounts, where one that no connection reads keeps the time
+ * it was last read (its cash row's balance time) instead of getting this
  * listing's balance. Switched on at the renewal it is then asked for from
  * that day (accountIncrementalWindow), and does not count as read before it
  * is (lib/collections/bank-check.ts). With the listing's own time it got a
  * week, and a payment from before that stayed unseen.
+ *
+ * Not read is an account the company has switched off, and one left out at
+ * an earlier renewal or whose connection was removed: that releases its row,
+ * which then has no connection and is still enabled.
  */
-function keepLastReadOfAccountsOff<T extends BankFeedAccount>(accounts: readonly T[], rows: readonly AccountStepCashRow[]): T[] {
-  const read = new Set(rows.filter((r) => r.enabled !== false).map(physicalAccountKey))
+function keepLastReadOfUnreadAccounts<T extends BankFeedAccount>(accounts: readonly T[], rows: readonly AccountStepCashRow[]): T[] {
+  const read = new Set(rows.filter((r) => r.bank_connection_id && r.enabled !== false).map(physicalAccountKey))
   return accounts.map((account) => {
     const key = physicalAccountKey(account)
     if (!key || read.has(key)) return account
@@ -1267,7 +1271,7 @@ export async function pollBankFeedConsent(
     p_connection_id: row.id,
     p_consent_id: row.session_id,
     p_consent_expires: expires,
-    p_accounts: keepLastReadOfAccountsOff(toStoredAccounts(accounts, observedAt), cash.rows),
+    p_accounts: keepLastReadOfUnreadAccounts(toStoredAccounts(accounts, observedAt), cash.rows),
   })
   if (error) return databaseFailure(error)
   // The bank's older rows stay as they are until the accounts are saved

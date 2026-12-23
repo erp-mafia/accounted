@@ -879,7 +879,7 @@ describe('pollBankFeedConsent', () => {
   })
 
   // Off for two months, then renewed: the listing's own balance time would say the account was read today.
-  it('keeps the last read of an account the company has switched off, unless another connection reads it', async () => {
+  it('keeps the last read of an account no connection reads: switched off, or released by an earlier renewal', async () => {
     const OFF_SINCE = '2026-08-10T03:00:00+00:00'
     const finalized = async (cashRows: unknown[]) => {
       mocks.serviceRpc.mockClear()
@@ -889,12 +889,14 @@ describe('pollBankFeedConsent', () => {
       expect(await pollBankFeedConsent({ ...ctx, supabase }, { connectionId: CONNECTION })).toMatchObject({ ok: true })
       return (mocks.serviceRpc.mock.calls[0][1] as { p_accounts: Array<Record<string, unknown>> }).p_accounts.find((a) => a.uid === 'ACC003')!
     }
-    const cashRow = (overrides: Record<string, unknown>) => ({ id: 'cash-1', iban: ACCOUNTS.find((a) => a.uid === 'ACC003')!.iban, currency: 'SEK', ledger_account: '1940', enabled: false, balance_updated_at: OFF_SINCE, ...overrides })
+    const cashRow = (overrides: Record<string, unknown>) => ({ id: 'cash-1', iban: ACCOUNTS.find((a) => a.uid === 'ACC003')!.iban, currency: 'SEK', ledger_account: '1940', bank_connection_id: 'bc-old', enabled: false, balance_updated_at: OFF_SINCE, ...overrides })
 
-    const kept = await finalized([cashRow({})])
-    expect(kept).toMatchObject({ enabled: true, balance_updated_at: OFF_SINCE })
-    expect(kept).not.toHaveProperty('balance')
-    expect(kept).not.toHaveProperty('available_balance')
+    for (const rows of [[cashRow({})], [cashRow({ bank_connection_id: null, enabled: true })]]) {
+      const kept = await finalized(rows)
+      expect(kept).toMatchObject({ enabled: true, balance_updated_at: OFF_SINCE })
+      expect(kept).not.toHaveProperty('balance')
+      expect(kept).not.toHaveProperty('available_balance')
+    }
 
     for (const rows of [[], [cashRow({ enabled: true })], [cashRow({}), cashRow({ id: 'cash-2', enabled: true })], [cashRow({ balance_updated_at: null })]]) {
       const listed = await finalized(rows)

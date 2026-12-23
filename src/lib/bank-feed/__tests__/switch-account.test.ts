@@ -302,4 +302,12 @@ describe('switchBankFeedAccount', () => {
     expect(await switchBankFeedAccount(setup({ status: 'expired' }), { connectionId: CONNECTION, uid: 'ACC-SAVINGS', enabled: false })).toMatchObject({ ok: false, code: 'BANK_CONFIGURATION_CHANGED' })
     expect(mocks.saveSelection).not.toHaveBeenCalled()
   })
+
+  // The mocks answer whole rows whatever is asked for: a column left out of a read would turn its guard off unseen.
+  it('reads the columns its guards go by', async () => {
+    await switchBankFeedAccount(setup(), { connectionId: CONNECTION, uid: 'ACC-SAVINGS', enabled: false })
+    const columnsOf = (table: string) => String(calls.find((c) => c.table === table && c.method === 'select')?.args[0]).split(', ')
+    expect(columnsOf('bank_connections')).toEqual(expect.arrayContaining(['initial_sync_completed_at', 'sync_lease_until']))
+    expect(columnsOf('cash_accounts')).toEqual(expect.arrayContaining(['bank_connection_id', 'external_uid', 'is_primary', 'name', 'enabled', 'balance_updated_at']))
+  })
 })
