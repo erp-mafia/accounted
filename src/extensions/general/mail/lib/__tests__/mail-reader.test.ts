@@ -66,7 +66,6 @@ import {
   MAX_LISTED_PER_MAILBOX,
   PAGE_LIMIT,
   READER_CODES,
-  READER_FIRST_PAUSE_MS,
   READER_PAUSE_MS,
   BACKFILL_MAX_DAYS,
   CATCH_UP_LISTED_PER_RUN,
@@ -856,24 +855,11 @@ describe('Connect refusals', () => {
     expect(failuresRecorded()[0][1].code).toBe(READER_CODES.tokenUnavailable)
   })
 
-  it('MAILBOX_NOT_FOUND: paused in the reader\'s own state', async () => {
+  it('MAILBOX_NOT_FOUND: paused in the reader\'s own state, for an hour: the refusal may pass', async () => {
     const { go } = setup([mailbox()], [refusal(404, 'CONNECTOR_MAIL_MAILBOX_NOT_FOUND')])
     await go()
     expect(markNeedsReconsent).not.toHaveBeenCalled()
-    expect(failuresRecorded()[0][1]).toMatchObject({ code: 'CONNECTOR_MAIL_MAILBOX_NOT_FOUND', nextReadAt: NOW + READER_PAUSE_MS })
-  })
-
-  it('waits an hour, not a day, after a refusal from a mailbox read within the last day: it was there then, so the refusal may pass', async () => {
-    const readAgo = (ms: number) => mailbox(MAILBOX_A, { lastReadAt: new Date(NOW - ms).toISOString() })
-    for (const [box, pause] of [
-      [readAgo(90_000), READER_FIRST_PAUSE_MS],
-      [readAgo(READER_PAUSE_MS + 1_000), READER_PAUSE_MS],
-    ] as const) {
-      vi.mocked(recordReadFailure).mockClear()
-      const { go } = setup([box], [refusal(404, 'CONNECTOR_MAIL_MAILBOX_NOT_FOUND')])
-      await go()
-      expect(failuresRecorded()[0][1]).toMatchObject({ code: 'CONNECTOR_MAIL_MAILBOX_NOT_FOUND', nextReadAt: NOW + pause })
-    }
+    expect(failuresRecorded()[0][1]).toMatchObject({ code: 'CONNECTOR_MAIL_MAILBOX_NOT_FOUND', nextReadAt: Date.parse('2026-12-16T13:00:00Z') })
   })
 
   it('CURSOR_INVALID: forgets the cursor and starts again a margin before the newest mail filed', async () => {
@@ -1264,7 +1250,7 @@ describe('the catch-up from the oldest open fiscal year', () => {
     // Ten that wait out a minute's rate limit are still under way.
     expect((await beside(60_000).go()).waiting).toBe(MAX_CATCH_UPS)
     expect(startBackfill).not.toHaveBeenCalled()
-    expect((await beside(READER_FIRST_PAUSE_MS).go()).waiting).toBe(MAX_CATCH_UPS)
+    expect((await beside(READER_PAUSE_MS).go()).waiting).toBe(MAX_CATCH_UPS)
     expect(vi.mocked(startBackfill).mock.calls.map((c) => c[1].id)).toEqual([MAILBOX_B])
   })
 

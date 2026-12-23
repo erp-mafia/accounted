@@ -152,7 +152,7 @@ describe('saveConnection: was this mailbox already connected?', () => {
   })
 
   it("lifts the reader's pause and its error: they were about the grant this one replaces", async () => {
-    // The page asked for this reconnect (CONNECTOR_MAIL_RECONNECT_REQUIRED); left standing, both would last a day more.
+    // The page asked for this reconnect (CONNECTOR_MAIL_RECONNECT_REQUIRED); left standing, the page would go on asking.
     const { client, upserts } = mockSupabase({
       before: { status: 'active', scopes: ['https://www.googleapis.com/auth/gmail.readonly'] },
     })

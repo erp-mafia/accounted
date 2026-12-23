@@ -180,15 +180,13 @@ export const DEFAULT_RATE_LIMIT_WAIT_SECONDS = 15 * 60
  * every other mailbox would meet too.
  */
 export const KEY_LIMITED_AFTER = 2
-/** How long a mailbox Connect cannot read for us (another account's token, no mailbox) is left before it is tried again. */
-export const READER_PAUSE_MS = 24 * 60 * 60 * 1000
 /**
- * The pause instead for a mailbox read within READER_PAUSE_MS: it was there
- * then, so the refusal may be a passing fault at the provider, and that must
- * not cost a day of its mail. One that keeps refusing gets the day's pause
- * once its last good read is a day old.
+ * How long a mailbox Connect cannot read for us (another account's token, no
+ * mailbox) is left before it is tried again. An hour: the refusal may be a
+ * passing fault at the provider, and one that stands costs a call an hour,
+ * fewer than a mailbox that is read.
  */
-export const READER_FIRST_PAUSE_MS = 60 * 60 * 1000
+export const READER_PAUSE_MS = 60 * 60 * 1000
 /**
  * The Inkorg quota (lib/rate-limits/inbox.ts: 30 a minute, 500 a day, per
  * company) is shared with uploads, the intake address and WhatsApp. The reader
@@ -762,12 +760,6 @@ async function readMailbox(read: MailboxRead, pass: ReadPass, outcome: PassOutco
     return recordReadWait(service, connection, { nextReadAt, ...held(), newestFiledAt })
   }
 
-  /** Until when a mailbox Connect cannot read for us is left: an hour while it was read within the day, else a day. */
-  const pausedUntil = (): number => {
-    const readAgo = mailbox.lastReadAt ? now() - Date.parse(mailbox.lastReadAt) : Infinity
-    return now() + (readAgo < READER_PAUSE_MS ? READER_FIRST_PAUSE_MS : READER_PAUSE_MS)
-  }
-
   const firstToken = await read.accessToken(service, connection, {})
   if (!firstToken) {
     // A grant Google refused is parked (getAccessToken, the shared status);
@@ -860,7 +852,7 @@ async function readMailbox(read: MailboxRead, pass: ReadPass, outcome: PassOutco
         // the shared status the hunt and Hem read. Written only over the grant
         // this run used, so a mailbox connected again meanwhile is not paused.
         summary.paused += 1
-        await fail(code, pausedUntil(), connection.encrypted_refresh_token)
+        await fail(code, now() + READER_PAUSE_MS, connection.encrypted_refresh_token)
         return null
       }
       // The new mail pass's own listing stops there: the next read lists afresh.
@@ -1040,7 +1032,7 @@ async function readMailbox(read: MailboxRead, pass: ReadPass, outcome: PassOutco
     if (pause) {
       // As for a listing Connect cannot make for us: the reader's own pause, over the grant this run used.
       summary.paused += 1
-      await fail(pause, pausedUntil(), connection.encrypted_refresh_token)
+      await fail(pause, now() + READER_PAUSE_MS, connection.encrypted_refresh_token)
       return null
     }
     if (error) {
