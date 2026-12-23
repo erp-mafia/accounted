@@ -256,11 +256,11 @@ export default function OnboardingJourney({
   // generic one; only read while serverError is 'generic', so it needs no reset.
   const [submitErrorText, setSubmitErrorText] = useState<string | null>(null)
   // The companies the user already has under the org number being set up
-  // (oldest first), and the org number they explicitly chose a separate copy
-  // for. Together they drive the duplicate stop (shouldGateDuplicate).
+  // (oldest first), and those they explicitly chose a separate copy beside.
+  // Together they drive the duplicate stop (shouldGateDuplicate).
   const [dupMatch, setDupMatch] = useState<ExistingCompanyMatch | null>(null)
   const dupName = dupMatch?.companies[0]?.name ?? null
-  const [dupAckOrg, setDupAckOrg] = useState<string | null>(null)
+  const [besideCompanyIds, setBesideCompanyIds] = useState<string[]>([])
   const [dupOpening, setDupOpening] = useState(false)
   const [dupSwitchFailed, setDupSwitchFailed] = useState(false)
   // The SCB picker: rows for the current text, whether SCB cut the list,
@@ -338,7 +338,7 @@ export default function OnboardingJourney({
         const { data } = await res.json()
         setDupMatch(canonical ? existingCompanyMatch(canonical, data?.companies) : null)
       })
-      .catch(() => {}) // no answer: no duplicate notice; the company is created as asked
+      .catch(() => {}) // no answer: no stop yet; the creation asks again before it writes
   }, [])
 
   // A restored draft (Back/refresh) lands past the orgnr step without the
@@ -587,11 +587,20 @@ export default function OnboardingJourney({
         name: periodResult.periodName,
       },
       ticLookup: s.ticLookup,
+      besideCompanyIds,
     })
       .then((result) => {
         timers.forEach((id) => window.clearTimeout(id))
         setNarration(null)
         submitRan.current = false
+        // Created since the number was checked, in another tab or by a first
+        // attempt whose answer was lost: the duplicate stop takes over.
+        if (result.error === 'company_exists') {
+          const canonical = normalizeOrgNumber(s.settings.org_number ?? '')
+          setDupMatch(canonical ? existingCompanyMatch(canonical, result.existingCompanies) : null)
+          dispatch({ type: 'SUBMIT_FAILED', code: 'company_exists' })
+          return
+        }
         if (result.error || !result.companyId) {
           logError('journey create company failed', { error: result.error })
           // An expired session cannot create anything: sign in again and come
@@ -634,7 +643,7 @@ export default function OnboardingJourney({
         setSubmitErrorText(getErrorMessage(err, { locale: locale as ErrorLocale, fallback: t('journey_err_generic') }))
         dispatch({ type: 'SUBMIT_FAILED', code: 'generic' })
       })
-  }, [state, t, teamId, locale])
+  }, [state, t, teamId, locale, besideCompanyIds])
 
   /* ── derived display ──────────────────────────────────────────── */
 
@@ -709,7 +718,7 @@ export default function OnboardingJourney({
     shouldGateDuplicate({
       match: dupMatch,
       orgNumber: state.settings.org_number,
-      acknowledgedOrgNumber: dupAckOrg,
+      besideCompanyIds,
       step: state.step,
     })
       ? dupMatch
@@ -758,7 +767,7 @@ export default function OnboardingJourney({
             disabled={dupOpening}
             onPick={(k) => {
               if (k === 'copy') {
-                setDupAckOrg(duplicate.orgNumber)
+                setBesideCompanyIds(copies.map((c) => c.id))
                 return
               }
               const picked = copies.find((c) => `open:${c.id}` === k)
@@ -769,7 +778,10 @@ export default function OnboardingJourney({
                 if (result?.error) {
                   setDupOpening(false)
                   setDupSwitchFailed(true)
+                  return
                 }
+                // The next company added in this tab starts at the first question.
+                navigation.clear()
               })
             }}
           />
@@ -1388,6 +1400,14 @@ export default function OnboardingJourney({
   // renders; the done screen has no Tillbaka at all (journeyBack).
   const back = journeyBack(state, mode === 'add' ? '/' : backHref)
   const canGoBack = back.kind !== 'none'
+  const goBack = () => {
+    if (back.kind === 'exit') return navigation.back(() => router.push(back.href))
+    const stepBack = () => navigation.stepBack(() => dispatch({ type: 'BACK' }))
+    // The duplicate stop stands in front of every question after the number,
+    // so from there the way back is the number itself.
+    if (duplicate) return navigation.backTo((saved) => saved.journey.step === 'orgnr', stepBack)
+    navigation.back(stepBack)
+  }
 
   return (
     <div className="jny jny-fixed" style={{ ['--jny-dawn' as string]: String(station / 4) }}>
@@ -1460,7 +1480,7 @@ export default function OnboardingJourney({
               </Link>
             </p>
           ) : (
-            <Button variant="ghost" className={canGoBack ? 'text-muted-foreground' : 'invisible'} disabled={!canGoBack || !navigation.ready || state.submitting || state.lookupPending} onClick={() => navigation.back(() => back.kind === 'step' ? navigation.stepBack(() => dispatch({ type: 'BACK' })) : back.kind === 'exit' && router.push(back.href))}>
+            <Button variant="ghost" className={canGoBack ? 'text-muted-foreground' : 'invisible'} disabled={!canGoBack || !navigation.ready || state.submitting || state.lookupPending} onClick={goBack}>
               &lsaquo; {t('back')}
             </Button>
           )}

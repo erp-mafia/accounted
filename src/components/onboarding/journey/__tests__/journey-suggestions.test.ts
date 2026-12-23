@@ -148,6 +148,19 @@ describe('the question whose answer creates the company', () => {
   })
 })
 
+describe('the stop for a company the user already has', () => {
+  it('sends the copies the user said yes to with the creation, which asks again', () => {
+    const create = journey.slice(journey.indexOf('    createCompanyFromOnboarding({'))
+    expect(create.slice(0, create.indexOf('.then('))).toContain('besideCompanyIds,')
+    expect(create.slice(0, create.indexOf("code: 'generic'"))).toContain("if (result.error === 'company_exists') {")
+  })
+
+  it('goes back to the number, not to a question it stands in front of', () => {
+    expect(journey).toContain("if (duplicate) return navigation.backTo((saved) => saved.journey.step === 'orgnr', stepBack)")
+    expect(journey).toMatch(/onClick=\{goBack\}>\s*&lsaquo; \{t\('back'\)\}/)
+  })
+})
+
 describe('the done screen', () => {
   const backRow = journey.slice(journey.indexOf('<div className="jny-backrow">'))
   const row = backRow.slice(0, backRow.indexOf('\n        </div>'))
