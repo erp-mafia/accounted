@@ -750,12 +750,14 @@ export async function executeRecurringSchedule(
     let accrual =
       item.accrue_to_period && invoiceLineAccrualRefusals(item).length === 0 ? lineAccrual : null
     // Fewer öre than months: no periodisering can be made of it when the
-    // invoice is issued, and the net would stay on 2970 for good. A foreign
-    // line counts at half its worth: its rate can come or change while the
-    // invoice is a draft, and nothing measures the line again. Until the rate
-    // is known it is measured in its own currency (the least of them, NOK, is
-    // worth about a krona).
-    const amount = isKronorCurrency(schedule.currency) ? lineTotal : lineTotal / 2
+    // invoice is issued, and the net would stay on 2970 for good. Nothing
+    // measures the line again while the invoice is a draft, and a foreign
+    // line's rate can move until then, so it is measured with a margin: a
+    // tenth when the rate is known, half when it is not. Without a rate it is
+    // measured in its own currency (the least of them, NOK, is worth about a
+    // krona).
+    const share = isKronorCurrency(schedule.currency) ? 1 : exchangeRate === null ? 0.5 : 0.9
+    const amount = lineTotal * share
     const net = exchangeRate === null ? { amount } : { amount, currency: schedule.currency, exchangeRate }
     if (accrual && accrualMonthSplit(accrual, net) === null) {
       accrual = null

@@ -2329,7 +2329,7 @@ describe('executeRecurringSchedule text rows and placeholders', () => {
       )
     })
 
-    it('counts a foreign line at half its worth, in its own currency while the rate is unknown', async () => {
+    it('measures a foreign line with a margin: a tenth at a known rate, half while the rate is unknown', async () => {
       const line = (id: string, unitPrice: number) => ({
         id, schedule_id: 'sched-1', sort_order: 0, line_type: 'product', description: id, quantity: 1, unit: 'st', unit_price: unitPrice, vat_rate: 25, accrue_to_period: true,
       })
@@ -2337,12 +2337,13 @@ describe('executeRecurringSchedule text rows and placeholders', () => {
       const schedule = (currency: string, ...prices: number[]) =>
         rent({ currency, interval_months: 24, items: prices.map((price, i) => line(`rad ${i + 1}`, price)) })
 
-      // Half of 0.04 EUR is 23 öre, half of 0.05 EUR is 29 öre: the second gives 24 months an öre each.
-      mockFetchExchangeRate.mockResolvedValueOnce({ currency: 'EUR', rate: 11.5, date: '2026-12-15' })
+      // 0.02 EUR is 24 öre at this rate, one for each month, and 23 once the rate falls to 11.70: too
+      // close to defer. 0.03 EUR is 36 öre, and 32 with a tenth off.
+      mockFetchExchangeRate.mockResolvedValueOnce({ currency: 'EUR', rate: 12, date: '2026-12-15' })
       enqueueAccrualSpawn()
-      await executeRecurringSchedule(client, schedule('EUR', 0.04, 0.05, 1000), december)
-      expect(lines()[0]).toMatchObject({ line_total: 0.04, ...NOT_DEFERRED })
-      expect(lines()[1]).toMatchObject({ line_total: 0.05, ...deferred })
+      await executeRecurringSchedule(client, schedule('EUR', 0.02, 0.03, 1000), december)
+      expect(lines()[0]).toMatchObject({ line_total: 0.02, ...NOT_DEFERRED })
+      expect(lines()[1]).toMatchObject({ line_total: 0.03, ...deferred })
       expect(lines()[2]).toMatchObject({ line_total: 1000, ...deferred })
 
       // No rate at the run. 0.24 NOK is 22 öre once the draft gets a rate of 0.9: too few for 24 months.
