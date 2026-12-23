@@ -40,9 +40,10 @@ async function chunks(resource = 'supplierInvoices'): Promise<Chunk[]> {
 }
 
 /** What the worker does in the import phase: every pending record, one batch. */
-async function importPending(): Promise<void> {
+async function importPending(refuseSource?: string): Promise<void> {
   const pending = (await chunks()).filter((chunk) => chunk.state === 'pending')
   await rpc('commit_provider_migration_records', [job.id, worker, job.attempt, JSON.stringify(pending.map((chunk) => ({
+    ...(chunk.source_id === refuseSource ? { error: 'MIGRATION_SOURCE_CHANGED' } : {}),
     id: chunk.id, party_source_id: 'sup-1', party: PARTY, items: [],
     row: { ...ROW, supplier_invoice_number: chunk.source_id },
   })))])
@@ -143,11 +144,18 @@ describe('a person registers a supplier invoice while a provider import runs', (
     expect((await chunks()).map((chunk) => [chunk.state, chunk.imported])).toEqual([['imported', false], ['imported', true]])
   })
 
-  it('any other refusal still needs a person', async () => {
+  it('keeps distinct invoices when the supplier reuses its reference', async () => {
     await getPool().query(INSERT_BY_HAND.replace('450, 450', '451, 451'), [userId, companyId, supplierId, 1, 'IMP-1'])
     await importPending()
+    expect(await invoices()).toEqual([
+      { number: 'IMP-1', arrival: 1 }, { number: 'IMP-1', arrival: 2 }, { number: 'IMP-2', arrival: 3 },
+    ])
+  })
+
+  it('any other refusal still needs a person', async () => {
+    await importPending('IMP-1')
     expect((await chunks()).map((chunk) => [chunk.state, chunk.error_code])).toEqual([
-      ['needs_attention', 'MIGRATION_INVOICE_NUMBER_TAKEN'], ['imported', null],
+      ['needs_attention', 'MIGRATION_SOURCE_CHANGED'], ['imported', null],
     ])
   })
 

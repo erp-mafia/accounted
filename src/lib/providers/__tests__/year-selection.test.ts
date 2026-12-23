@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { defaultFiscalYearSelection, fiscalYearPickerKey, fiscalYearSelectionProblem, needsSeveralRuns, toggleFiscalYear } from '../year-selection'
+import { defaultFiscalYearSelection, fiscalYearPickerKey, fiscalYearSelectionProblem, needsSeveralRuns, showsYearPicker, toggleFiscalYear } from '../year-selection'
 
 // The onboarding shape that stalled: six years ticked (the run's limit) and
 // an older one clicked.
@@ -51,6 +51,16 @@ function source(count: number) {
 }
 
 describe('defaultFiscalYearSelection (crm#1686)', () => {
+  it('stays inside the years that fit when the preview stopped at a request limit', () => {
+    const years = Array.from({ length: 40 }, (_, i) => ({ year: 1990 + i, inDefaultSelection: i < 4 }))
+    expect(defaultFiscalYearSelection(years, 32, [], true)).toEqual([1990, 1991, 1992, 1993])
+    expect(defaultFiscalYearSelection(years, 32, [1990, 1991], true)).toEqual([1992, 1993])
+    // The fitted years are all held but the source has more: nothing held is ticked again.
+    expect(defaultFiscalYearSelection(years, 32, [1990, 1991, 1992, 1993], true)).toEqual([])
+    // Every source year is held: the fitted years, as without a limit.
+    expect(defaultFiscalYearSelection(years, 32, years.map((y) => y.year), true)).toEqual([1990, 1991, 1992, 1993])
+    expect(defaultFiscalYearSelection(years.map((y) => ({ ...y, inDefaultSelection: false })), 32, [], true)).toEqual([])
+  })
   it('keeps the newest three when the history fits in one run', () => {
     expect(defaultFiscalYearSelection(source(6), 6)).toEqual([2023, 2024, 2025])
     expect(defaultFiscalYearSelection(source(2), 6)).toEqual([2024, 2025])
@@ -125,5 +135,24 @@ describe('needsSeveralRuns', () => {
     expect(needsSeveralRuns([...source(6), { year: 2025, inDefaultSelection: true }], 6)).toBe(false)
     expect(needsSeveralRuns(source(20), null)).toBe(false)
     expect(needsSeveralRuns(source(20), undefined)).toBe(false)
+  })
+})
+
+describe('showsYearPicker', () => {
+  const year = (y: number, inDefaultSelection = true) => ({ year: y, inDefaultSelection })
+
+  it('hides the picker for a single source year after a full preview', () => {
+    expect(showsYearPicker([year(2026)])).toBe(false)
+  })
+
+  it('shows it for a single source year the limited preview could not read, so the person can tick it', () => {
+    const sole = [year(2026, false)]
+    expect(defaultFiscalYearSelection(sole, 6, [], true)).toEqual([])
+    expect(showsYearPicker(sole, true)).toBe(true)
+  })
+
+  it('shows it whenever the source has several years, and never for none', () => {
+    expect(showsYearPicker([year(2025), year(2026)])).toBe(true)
+    expect(showsYearPicker([], true)).toBe(false)
   })
 })

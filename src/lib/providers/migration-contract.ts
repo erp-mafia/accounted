@@ -33,10 +33,12 @@ export const DERIVED_PARTY_PREFIX = 'invoice-party:'
 export interface MigrationJobScope {
   start?: string
   end?: string
+  periods?: { start:string; end:string }[]
   allSupplierInvoices?: boolean
 }
 
 export interface ProviderMigrationJob {
+  review_deferred_at?: string | null
   id: string
   company_id: string
   user_id: string
@@ -69,11 +71,19 @@ export interface ProviderMigrationJob {
    * the wizard names it with its remedy. Absent before that migration.
    */
   refused_resources?: Partial<Record<MigrationResource, ProviderRefusalReason>>
+
   created_at: string
   updated_at: string
 }
 
+export interface PendingImportPayables {
+  count:number
+  items:{id:string;invoiceNumber:string;dueDate:string;remaining:number;currency:string}[]
+}
 export interface MigrationResourceCounts {
+  skipReasons?: {historicalReceivable?:number;outsideFiscalYears?:number;inactive?:number;zeroTotal?:number;creditNoteInOldShape?:number}
+
+  unchanged?: number
   resource: MigrationResource
   total: number
   imported: number
@@ -136,6 +146,9 @@ export interface MigrationIssueReview {
 
 /** One record that needs attention, with what the review needs to explain it. */
 export interface ProviderMigrationIssue {
+  invoiceNumber?: string; invoiceDate?: string; amount?: number; currency?: string;
+  partyName?: string; targetId?: string | null; errorPhase?: string | null;
+  differences?: MigrationFieldDifference[]; comparisonUnavailable?: boolean; targetUpdatedAt?: string;
   id: string
   resource: MigrationResource
   source_id: string
@@ -187,9 +200,35 @@ export interface EarlierMigrationReview {
   records: number
 }
 
+export interface MigrationFieldDifference {
+  field: string
+  source: string | number | boolean | null
+  accounted: string | number | boolean | null
+  line?: number
+  currency?: string
+}
+
+export interface MigrationVatWarning {
+  id: string
+  resource: 'supplierInvoices' | 'salesInvoices'
+  targetId: string
+  invoiceNumber: string | null
+  partyName: string
+  invoiceDate: string
+  total: number
+  currency: string
+  updatedAt: string
+  canConfirm: boolean
+}
+
 export interface ProviderMigrationStatus {
+  vatWarnings?: MigrationVatWarning[]
+  skipped?: { id: string; resource: MigrationResource; source_id: string; reason: string;
+    invoiceNumber?: string; partyName?: string; invoiceDate?: string; amount?: number; currency?: string; targetId?: string | null }[]
+  paymentsAwaitingDueDate?: PendingImportPayables
   job: ProviderMigrationJob
   counts: MigrationResourceCounts[]
+  changes?: {id:string;resource:MigrationResource;source_id:string;targetId:string;label:string;kind:'new'|'changed';differences?:MigrationFieldDifference[];comparisonUnavailable?:boolean}[]
   issues: ProviderMigrationIssue[]
   review: ProviderMigrationReview
   /** Only on the read that names no job (the import page opening), newest first. */
@@ -199,7 +238,7 @@ export interface ProviderMigrationStatus {
 export function migrationProgress(status: ProviderMigrationStatus): number {
   if (status.job.state === 'completed') return 100
   const total = status.counts.reduce((n, row) => n + row.total, 0)
-  const done = status.counts.reduce((n, row) => n + row.completed + row.skipped, 0)
+  const done = status.counts.reduce((n, row) => n + row.completed + row.skipped + (row.unchanged ?? 0), 0)
   // Discovery has an unknown denominator. Persisted counts, never elapsed time,
   // determine the rest; final checks cannot appear as a completed import.
   if (status.job.phase === 'discover' || total === 0) return 0
@@ -237,7 +276,14 @@ export function migrationRetrySeconds(failures: number): number {
 }
 
 /** Group internal failure codes into actionable, translated messages. */
-export function migrationIssueKind(code: string | null): 'connection' | 'access' | 'refused' | 'review' | 'lines' | 'size' | 'exists' | 'slow' | 'retry' {
+export function migrationIssueKind(code: string | null): 'connection' | 'access' | 'refused' | 'configuration' | 'missing' | 'registration' | 'payment' | 'overdue' | 'source_changed' | 'review' | 'lines' | 'size' | 'exists' | 'slow' | 'retry' {
+  if (code === 'MIGRATION_SOURCE_CHANGED') return 'source_changed'
+  if (code === 'MIGRATION_REGISTRATION_REVIEW') return 'registration'
+  if (code === 'MIGRATION_UNPAID_OVERDUE') return 'overdue'
+  if (code === 'MIGRATION_PAYMENT_REVIEW') return 'payment'
+  if (code === '23502' || code === 'MIGRATION_INVOICE_NUMBER_REQUIRED') return 'missing'
+  if (code === 'PERSONNUMMER_ENCRYPTION_NOT_CONFIGURED') return 'configuration'
+
   if (code === 'PROVIDER_AUTH_EXPIRED') return 'connection'
   // The provider refused part of the data on a connection that still works:
   // an invoice's detail or verifikat the token may not read stops the job

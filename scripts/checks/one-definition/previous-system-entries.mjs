@@ -6,6 +6,8 @@ export default {
   match: [/\.eq\(\s*'source_type',\s*'import'\s*\)/],
   sanctioned: ['lib/bookkeeping/imported-entries.ts'],
   allowed: {
+    'lib/import/sie-resync.ts':
+      'the resync plan reads source_voucher_series, source_voucher_number and reversed_by_id, which the view does not carry; it drops the verifikat of mailed files itself with mailedFileBatches, so a mailed file\'s verifikat is never planned as removed.',
     'extensions/general/arcim-migration/lib/underlag-not-fetched.ts':
       'whether any imported verifikat has a document embeds document_attachments on journal_entries, which the view cannot carry; a mailed file\'s import attaches none, one a person attaches later only keeps the line away, as any documented verifikat does, and the count beside it reads previousSystemEntries.',
   },

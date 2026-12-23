@@ -385,6 +385,13 @@ export function enrichAccountMappingsWithVat(
     if (ruledOutByRcBasisPair(row, row.providerVatTreatment, finding)) {
       return withoutRcMomskod(row, existing?.default_vat_rate ?? null)
     }
+    // A completed import remembers an explicit BAS-standard answer even
+    // though the chart stores it as null. A current chart override still wins.
+    if (row.vatTreatmentReviewed && row.requiresVatTreatmentReview
+      && row.defaultVatTreatment === null && !row.providerVatTreatment) {
+      return row
+    }
+
     if (row.providerVatTreatment) {
       return {
         ...row,

@@ -44,9 +44,12 @@ export interface ProviderPreview {
   /** Counts over the default years the preview read; shown via previewCountsForSelection. */
   sieStats: ProviderPreviewCounts | null
   sourceYears?: SourceFiscalYear[]
-  maxSelectedYears?: number
+  maxSelectedYears?: number | null
   /** Start years the company's completed SIE imports hold (crm#1686). */
   importedFiscalYears?: number[]
+  /** The preview stopped at a request limit: only the years it read fit one run. */
+  sieTooLarge?: boolean
+
   hasSieData: boolean
   /** Why the provider handed over no books: the classified code (and, for a refusal, licence or permission). */
   sieError?: { code: string; reason?: string } | null
