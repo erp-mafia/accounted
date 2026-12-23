@@ -526,6 +526,16 @@ describe('buildIxbrlInput: the notes', () => {
     ])
   })
 
+  it('carries the posts of the note on finansiella anläggningstillgångar, whose redovisat värde the document tags', async () => {
+    const financial = { number: 1, title: 'Finansiella anläggningstillgångar', body: 'Andra långfristiga fordringar' }
+    const impairment = { number: 2, title: 'Nedskrivningar av anläggningstillgångar', body: 'Byggnader och mark' }
+    const input = await build(PREVIOUS, [
+      { ...financial, posts: ['AndraLangfristigaFordringar'] },
+      { ...impairment, posts: ['ByggnaderMark'] },
+    ])
+    expect(input.noter).toEqual([{ ...financial, financialPosts: ['AndraLangfristigaFordringar'] }, impairment])
+  })
+
   it('carries the concepts a K3 note is tagged with, and nothing on a note without them', async () => {
     const parts = [
       { concept: 'RedovisningsVarderingsprinciper', text: 'K3.' },
