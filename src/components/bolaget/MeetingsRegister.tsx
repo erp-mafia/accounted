@@ -17,7 +17,7 @@ import { EmptyState, LoadError } from '@/components/ui/empty-state'
 import { AttnLine } from '@/components/ui/attn-line'
 import { RowFailure, useRowFailure } from '@/components/ui/row-failure'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
-import { Dialog, DialogContent, DialogFailure, DialogFooter, DialogHeader, DialogTitle, useDialogFailure } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogFailure, DialogFooter, DialogHeader, DialogTitle, useDialogFailure, DialogConsequence } from '@/components/ui/dialog'
 import { SlideOver, SlideOverBody, SlideOverContent, SlideOverFooter, SlideOverHeader } from '@/components/ui/slide-over'
 import { LIST_BLEED_CLASS, TD_CLASS, TH_CLASS, QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { PHONE_HIDDEN, SUM_ROW_CLASS } from './register-table'
@@ -1320,7 +1320,11 @@ export function MeetingsRegister() {
             </div>
           )}
           <DialogFooter>
-            {signFailure && <DialogFailure>{signFailure}</DialogFailure>}
+            {signFailure ? (
+              <DialogFailure>{signFailure}</DialogFailure>
+            ) : (
+              <DialogConsequence>{t(signForm?.mode === 'bankid' ? 'sign_bankid_consequence' : 'sign_manual_consequence')}</DialogConsequence>
+            )}
             <Button variant="ghost" onClick={() => setSignForm(null)} disabled={busy}>
               {t('cancel')}
             </Button>

@@ -26781,6 +26781,8 @@
     "ledger_failed": "Could not save the recipients"
   },
   "bolaget_meetings": {
+    "sign_manual_consequence": "The elections are entered in the company's roles and the minutes are locked.",
+    "sign_bankid_consequence": "Each signer gets a signing link. The minutes are locked while the signing runs.",
     "total_row": "Total",
     "help": "General meetings, board meetings and decisions per capsulam with agenda, decisions, voting list and minutes (Swedish Companies Act, chapters 7 and 8). An annual general meeting is filled in from the annual report and the board. Marking a meeting as held numbers board minutes and records the meeting date on the annual report. When the minutes are signed with BankID or on paper, the board and auditor change as decided, and the minutes cannot be changed after that.",
     "create_meeting": "Create meeting",
@@ -27578,6 +27580,9 @@
     "person_unknown": "a user"
   },
   "stock_count": {
+    "sign_manual_consequence": "The list is locked and the stock count is ticked off in the year-end close.",
+    "sign_bankid_consequence": "You go on to BankID. The list is locked while the signing runs.",
+    "sign_bankid_mail_consequence": "The signing link is emailed to {email}. The list is locked while the signing runs.",
     "title": "Stock count",
     "help": "Each year the stock is counted on the balance sheet date and listed in a stock count list that you sign on your honour (Swedish act 1955:257). Items are valued at the lower of cost and net realisable value. Once the list is signed, the change in stock is booked against the stock accounts.",
     "new": "New stock count",

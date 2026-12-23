@@ -26781,6 +26781,8 @@
     "ledger_failed": "Kunde inte spara mottagarna"
   },
   "bolaget_meetings": {
+    "sign_manual_consequence": "Valen förs in i bolagets roller och protokollet låses.",
+    "sign_bankid_consequence": "Var och en får en signeringslänk. Protokollet låses medan signeringen pågår.",
     "total_row": "Summa",
     "help": "Bolagsstämmor, styrelsemöten och beslut per capsulam med dagordning, beslut, röstlängd och protokoll (7 och 8 kap. aktiebolagslagen). En årsstämma fylls i från årsredovisningen och styrelsen. När mötet markeras som hållet får styrelseprotokoll sitt nummer och stämmodagen förs in i årsredovisningen. När protokollet skrivs under med BankID eller på papper ändras styrelsen och revisorn enligt besluten, och protokollet kan sedan inte ändras.",
     "create_meeting": "Skapa möte",
@@ -27578,6 +27580,9 @@
     "person_unknown": "en användare"
   },
   "stock_count": {
+    "sign_manual_consequence": "Listan låses och inventeringen bockas av i bokslutet.",
+    "sign_bankid_consequence": "Du går vidare till BankID. Listan låses medan signeringen pågår.",
+    "sign_bankid_mail_consequence": "Signeringslänken mejlas till {email}. Listan låses medan signeringen pågår.",
     "title": "Inventering av varulager",
     "help": "Varje år ska varulagret inventeras på balansdagen och tas upp i en inventeringslista som du skriver under på heder och samvete (lag 1955:257). Varorna värderas till det lägsta av anskaffningsvärdet och nettoförsäljningsvärdet. När listan är signerad bokförs lagerförändringen mot lagerkontona.",
     "new": "Ny inventering",
