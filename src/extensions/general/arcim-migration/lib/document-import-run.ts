@@ -523,7 +523,9 @@ function serverMayContinue(summary: DocumentImportRunSummary, now: number): bool
  * imported its years in several rounds kept the first round's few files.
  *
  * An unfinished run the server still carries on belongs to its driver or the
- * continuation, and one that waits for a reconnect to a person.
+ * continuation, and one that waits for a reconnect to a person. A run a slice
+ * holds right now is being replaced or carried on by that slice: a tab that
+ * starts over after the job holds the old run while its first slice runs.
  */
 export function documentImportServerMayStart(
   kept: DocumentImportRunSummary | null,
@@ -531,7 +533,7 @@ export function documentImportServerMayStart(
   now: number,
 ): boolean {
   if (!kept) return true
-  if (kept.needsReconnect === true || serverMayContinue(kept, now)) return false
+  if (kept.needsReconnect === true || leaseHeld(kept, now) || serverMayContinue(kept, now)) return false
   return Date.parse(kept.startedAt) < Date.parse(job.created_at)
 }
 

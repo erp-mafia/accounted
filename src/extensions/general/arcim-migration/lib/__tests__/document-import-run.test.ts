@@ -693,6 +693,15 @@ describe('a run the server queued after a register job', () => {
       expect(documentImportServerMayStart(retrying, job, now)).toBe(false)
     })
 
+    it("waits while a tab's slice holds the old run, and starts once that lease lapsed", () => {
+      const old = { ...finished, startedAt: at(60 * 24) }
+      const heldUntil = (until: string) => ({ ...old, lease: { owner: 'browser:tab-1', until } })
+      expect(documentImportServerMayStart(heldUntil(at(-5)), job, now)).toBe(false)
+      expect(documentImportServerMayStart(heldUntil(at(1)), job, now)).toBe(true)
+      const letGo = { ...queued, startedAt: at(60 * 24), serverFailures: DOCUMENT_IMPORT_SERVER_MAX_FAILURES }
+      expect(documentImportServerMayStart({ ...letGo, lease: { owner: 'browser:tab-1', until: at(-5) } }, job, now)).toBe(false)
+    })
+
     it('starts over an unfinished run nobody carries on, once per job', () => {
       const letGo = {
         ...queued, scanned: 300, linked: 300, total: 9000, nextCursor: 'ci:300', startedAt: at(60 * 24),
