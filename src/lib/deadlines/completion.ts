@@ -203,7 +203,8 @@ export async function setDeadlineCompletion(
     .update({
       is_completed: target,
       completed_at: target ? completedAt : null,
-      ...(target && input.doneOn ? { status_changed_at: now } : {}),
+      // Undefined leaves the column out of the write.
+      status_changed_at: target && input.doneOn ? now : undefined,
     })
     .eq('id', existing.id)
     .eq('company_id', companyId)
