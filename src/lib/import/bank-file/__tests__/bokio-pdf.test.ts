@@ -246,3 +246,12 @@ describe('a real PDF through pdf.js', () => {
       .toEqual([['2026-11-23', 'tele2', -99, 0]])
   })
 })
+
+describe('a description with semicolons', () => {
+  it('reaches the transaction as printed, with its amount and saldo', () => {
+    const content = bokioStatementText({ account: null, rows: [['2026-11-23', '2026-11-23', 'A;B; C', -99, 1]] })
+    expect(bokioFormat.parse(content).transactions).toEqual([
+      expect.objectContaining({ description: 'A;B; C', amount: -99, balance: 1 }),
+    ])
+  })
+})

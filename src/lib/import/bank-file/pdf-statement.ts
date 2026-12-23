@@ -168,15 +168,19 @@ export function isUnreadablePdfError(error: unknown): boolean {
 /** The page lines of a PDF statement, or null when it is refused or unreadable. */
 async function pdfLines(buffer: ArrayBuffer): Promise<Cell[][] | null> {
   const { getDocumentProxy } = await import('unpdf')
+  let pdf: Awaited<ReturnType<typeof getDocumentProxy>> | null = null
   try {
     // A copy: pdf.js takes over (detaches) the buffer it is given, and the caller still needs the
     // file afterwards (the sync keeps the original).
-    const pdf = await getDocumentProxy(new Uint8Array(buffer.slice(0)))
+    pdf = await getDocumentProxy(new Uint8Array(buffer.slice(0)))
     return await statementLines(pdf)
   } catch (error) {
     // Safe to answer as refused: the caller tells the user the PDF cannot be read. Server faults rethrow.
     if (isUnreadablePdfError(error)) return null
     throw error
+  } finally {
+    // Frees the parsed document; the worker-less serverless build keeps everything in this process.
+    await pdf?.loadingTask.destroy().catch(() => {}) // cleanup only: the lines are read or the read failed
   }
 }
 
@@ -207,7 +211,11 @@ export function bokioStatementText(bokio: NonNullable<ReturnType<typeof bokioSta
     BOKIO_STATEMENT_MARKER,
     `Kontonummer;${bokio.account ?? ''}`,
     'Transaktionsdatum;Bokföringsdatum;Text;Belopp;Saldo',
-    ...bokio.rows.map(([tx, booked, text, amount, balance]) =>
-      [tx, booked, text, statementCell(amount), statementCell(balance)].map((cell) => cell.replace(/;/g, ',')).join(';')),
+    // The description keeps its semicolons: the format reads the two dates from the front of the
+    // line and the two amounts from its end, so only those four cells may not hold one.
+    ...bokio.rows.map(([tx, booked, text, amount, balance]) => {
+      const cell = (value: string) => value.replace(/;/g, ',')
+      return [cell(tx), cell(booked), text, cell(statementCell(amount)), cell(statementCell(balance))].join(';')
+    }),
   ].join('\n')
 }
