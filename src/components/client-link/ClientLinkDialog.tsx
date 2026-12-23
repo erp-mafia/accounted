@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogConsequence, DialogContent, DialogDescription, DialogFailure, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
@@ -244,14 +244,21 @@ function ClientLinkDialogBody({
                     : t('connect_latest_sent', { date: formatDate(latest.created_at) })}
             </p>
           )}
-          {error && (
-            <p className="text-[13px] text-foreground" role="alert">
-              {error}
-            </p>
-          )}
         </div>
       )}
       <DialogFooter>
+        {error ? (
+          <DialogFailure>{error}</DialogFailure>
+        ) : email.trim().includes('@') && (
+          <DialogConsequence>
+            {/* data-ph-mask: the address is personal data */}
+            <span data-ph-mask="">
+              {latest && !latest.finished_at && !latest.expired
+                ? t('connect_send_again_consequence', { email: email.trim() })
+                : t('connect_send_consequence', { email: email.trim() })}
+            </span>
+          </DialogConsequence>
+        )}
         <Button variant="ghost" onClick={onClose}>
           {t('connect_cancel')}
         </Button>

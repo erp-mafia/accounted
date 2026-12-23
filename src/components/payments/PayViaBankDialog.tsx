@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import Link from 'next/link'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogConsequence } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Input } from '@/components/ui/input'
@@ -513,6 +513,7 @@ export default function PayViaBankDialog({ open, onOpenChange, invoiceIds, invoi
             </BankPaymentAccountGate>
             <BankAppQrDisclosure qr={bankAppQr} />
             <DialogFooter>
+              {lines.length > 0 && <DialogConsequence>{t('sign_now_consequence')}</DialogConsequence>}
               {closeButton}
               {lines.length > 0 && (
                 <RequestSigningLinkButton onClick={() => signNow('request')} loading={busy && intent === 'request'} disabled={busy || previewing || !accountId || overCap} />
@@ -557,6 +558,7 @@ export default function PayViaBankDialog({ open, onOpenChange, invoiceIds, invoi
               )
             })}
             <DialogFooter>
+              <DialogConsequence>{t(intent === 'request' ? 'approve_and_request_consequence' : 'confirm_and_sign_consequence')}</DialogConsequence>
               {closeButton}
               {intent === 'request' ? (
                 <RequestSigningLinkButton variant="default" label="approve_and_request" onClick={confirmAndSign} loading={busy} disabled={busy || !allConfirmed} />

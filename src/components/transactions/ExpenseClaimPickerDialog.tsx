@@ -13,6 +13,7 @@ import {
   DialogHeader,
   DialogTitle,
   useDialogFailure,
+  DialogConsequence,
 } from '@/components/ui/dialog'
 import { Label } from '@/components/ui/label'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
@@ -252,7 +253,11 @@ export default function ExpenseClaimPickerDialog({ open, onOpenChange, transacti
         )}
 
         <DialogFooter>
-          {failure && <DialogFailure>{failure}</DialogFailure>}
+          {failure ? (
+            <DialogFailure>{failure}</DialogFailure>
+          ) : selected.size > 0 ? (
+            <DialogConsequence>{t('confirm_consequence', { count: selected.size })}</DialogConsequence>
+          ) : null}
           <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={submitting}>
             {t('cancel')}
           </Button>

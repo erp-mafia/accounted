@@ -11,6 +11,7 @@ import {
   DialogFooter,
   DialogFailure,
   useDialogFailure,
+  DialogConsequence,
 } from '@/components/ui/dialog'
 import { submitOnEnter } from '@/components/ui/dialog-keyboard'
 import { Button } from '@/components/ui/button'
@@ -188,7 +189,11 @@ export default function CorrectMetadataDialog({ entry, open, onOpenChange, onCor
         </div>
 
         <DialogFooter>
-          {dialogFailure && <DialogFailure>{dialogFailure}</DialogFailure>}
+          {dialogFailure ? (
+            <DialogFailure>{dialogFailure}</DialogFailure>
+          ) : (
+            <DialogConsequence>{t('correct_metadata_consequence')}</DialogConsequence>
+          )}
           <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={isSubmitting}>
             Avbryt
           </Button>

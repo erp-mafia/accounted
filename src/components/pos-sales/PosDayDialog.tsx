@@ -6,7 +6,7 @@ import Link from 'next/link'
 import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
-import { Dialog, DialogContent, DialogDescription, DialogFailure, DialogFooter, DialogHeader, DialogTitle, useDialogFailure } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogFailure, DialogFooter, DialogHeader, DialogTitle, useDialogFailure, DialogConsequence } from '@/components/ui/dialog'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 import { LoadError } from '@/components/ui/empty-state'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
@@ -245,7 +245,11 @@ export default function PosDayDialog({ dayId, open, onOpenChange, onBooked }: Pr
         )}
 
         <DialogFooter>
-          {failure && <DialogFailure>{failure}</DialogFailure>}
+          {failure ? (
+            <DialogFailure>{failure}</DialogFailure>
+          ) : day && canBook && !booked ? (
+            <DialogConsequence>{t('book_consequence', { date: formatDate(day.business_date) })}</DialogConsequence>
+          ) : null}
           {day ? (
             <Button variant="outline" asChild>
               <a href={`/api/pos-sales/days/${day.id}/report`} target="_blank" rel="noopener noreferrer">
