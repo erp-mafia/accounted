@@ -1,6 +1,8 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { CreateJournalEntryLineInput } from '@/types'
+import { dbError } from '@/lib/errors/db-error'
 import { roundOre } from '@/lib/money'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
 
 /**
  * Which dimension tags cross the fiscal-year boundary (issue #3313).
@@ -68,16 +70,20 @@ export async function fetchTimeLimitedDimensions(
   supabase: SupabaseClient,
   companyId: string
 ): Promise<ReadonlySet<string>> {
-  const { data, error } = await supabase
-    .from('dimensions')
-    .select('sie_dim_no, parent_sie_dim_no, resets_annually')
-    .eq('company_id', companyId)
-  if (error) throw new Error(`Failed to read the dimension registry: ${error.message}`)
-  const rows = (data ?? []) as Array<{
+  const rows = await fetchAllRows<{
     sie_dim_no: number | string
     parent_sie_dim_no: number | string | null
     resets_annually: boolean
-  }>
+  }>(({ from, to }) =>
+    supabase
+      .from('dimensions')
+      .select('sie_dim_no, parent_sie_dim_no, resets_annually')
+      .eq('company_id', companyId)
+      .order('sie_dim_no', { ascending: true })
+      .range(from, to)
+  ).catch((error) => {
+    throw dbError(error, 'Failed to read the dimension registry')
+  })
   const limited = new Set(DEFAULT_ACCUMULATING_DIMENSIONS)
   for (const row of rows) if (!row.resets_annually) limited.add(String(Number(row.sie_dim_no)))
   // Down the hierarchy, until a round adds nothing.

@@ -677,13 +677,37 @@ describe('generateResultatrapport', () => {
     it('fails when the dimension registry cannot be read, instead of guessing', async () => {
       const q = createQueuedMockSupabase()
       q.enqueue({ data: PERIOD_ROW, error: null })
-      q.enqueue({ data: null, error: { message: 'connection reset' } })
+      q.enqueue({ data: null, error: { message: 'canceling statement', code: '57014' } })
       rent(90000)
 
       await expect(
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         generateResultatrapport(q.supabase as any, 'company-1', 'period-1', { dimensions: { '1': 'KS01' } })
-      ).rejects.toThrow('dimension registry')
+      ).rejects.toMatchObject({ message: expect.stringContaining('dimension registry'), code: '57014' })
+    })
+
+    it('reads a registry longer than one page to the end', async () => {
+      const q = createQueuedMockSupabase()
+      q.enqueue({ data: PERIOD_ROW, error: null })
+      q.enqueue({
+        data: Array.from({ length: 1000 }, (_, i) => ({
+          sie_dim_no: i + 1,
+          parent_sie_dim_no: null,
+          resets_annually: i + 1 !== 6,
+        })),
+        error: null,
+      })
+      q.enqueue({ data: [{ sie_dim_no: 1001, parent_sie_dim_no: 6, resets_annually: true }], error: null })
+      q.enqueue({ data: PRIOR_PERIOD_ROW, error: null })
+      rent(90000)
+
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const report = await generateResultatrapport(q.supabase as any, 'company-1', 'period-1', {
+        dimensions: { '1001': 'D1' },
+      })
+
+      expect(report.prior_period).toBeNull()
+      expect(mockTrialBalance).toHaveBeenCalledTimes(1)
     })
   })
 
