@@ -479,6 +479,28 @@ export function toStoredAccounts(accounts: readonly AisAccount[], observedAt: st
   })
 }
 
+/**
+ * The consent's accounts, where one the company has switched off keeps the
+ * time it was last read (its cash row's balance time) instead of getting this
+ * listing's balance. Switched on at the renewal it is then asked for from
+ * that day (accountIncrementalWindow), and does not count as read before it
+ * is (lib/collections/bank-check.ts). With the listing's own time it got a
+ * week, and a payment from before that stayed unseen.
+ */
+function keepLastReadOfAccountsOff<T extends BankFeedAccount>(accounts: readonly T[], rows: readonly AccountStepCashRow[]): T[] {
+  const read = new Set(rows.filter((r) => r.enabled !== false).map(physicalAccountKey))
+  return accounts.map((account) => {
+    const key = physicalAccountKey(account)
+    if (!key || read.has(key)) return account
+    const lastRead = rows.filter((r) => physicalAccountKey(r) === key).map((r) => r.balance_updated_at).filter((at): at is string => Boolean(at)).sort().at(-1)
+    if (!lastRead) return account
+    const kept: T = { ...account, balance_updated_at: lastRead }
+    delete kept.balance
+    delete kept.available_balance
+    return kept
+  })
+}
+
 async function loadRow(ctx: OperationContext, connectionId: string): Promise<Row | null> {
   const { data, error } = await ctx.supabase
     .from('bank_connections')
@@ -1235,6 +1257,8 @@ export async function pollBankFeedConsent(
   } catch (error) {
     return providerFailure(error, ctx.log)
   }
+  const cash = await readAccountStepCashRows(ctx)
+  if (!cash.ok) return cash
   const observedAt = new Date().toISOString()
   const expires = progress.validUntil ? consentExpiresAt(progress.validUntil) : row.consent_expires
   const { data: finalized, error } = await createServiceClient().rpc('finalize_open_payments_consent', {
@@ -1243,7 +1267,7 @@ export async function pollBankFeedConsent(
     p_connection_id: row.id,
     p_consent_id: row.session_id,
     p_consent_expires: expires,
-    p_accounts: toStoredAccounts(accounts, observedAt),
+    p_accounts: keepLastReadOfAccountsOff(toStoredAccounts(accounts, observedAt), cash.rows),
   })
   if (error) return databaseFailure(error)
   // The bank's older rows stay as they are until the accounts are saved
@@ -1453,6 +1477,8 @@ interface AccountStepCashRow {
   external_uid?: string | null
   is_primary?: boolean | null
   name?: string | null
+  enabled?: boolean | null
+  balance_updated_at?: string | null
   created_at?: string | null
 }
 
@@ -1460,7 +1486,7 @@ interface AccountStepCashRow {
 async function readAccountStepCashRows(ctx: OperationContext): Promise<{ ok: true; rows: AccountStepCashRow[] } | Failure> {
   const { data, error } = await ctx.supabase
     .from('cash_accounts')
-    .select('id, iban, currency, ledger_account, bank_connection_id, external_uid, is_primary, name, created_at')
+    .select('id, iban, currency, ledger_account, bank_connection_id, external_uid, is_primary, name, enabled, balance_updated_at, created_at')
     .eq('company_id', ctx.companyId)
   if (error) return databaseFailure(error)
   return { ok: true, rows: (data ?? []) as AccountStepCashRow[] }

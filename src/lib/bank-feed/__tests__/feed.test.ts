@@ -60,7 +60,7 @@ import {
   SYNC_FAILED_MESSAGE,
   UNKNOWN_TO_BANK_MESSAGE,
 } from '../feed'
-import { DEFAULT_TRANSACTION_HISTORY_MAX_DAYS, incrementalWindow, UNATTENDED_MAX_LOOKBACK_DAYS } from '../incremental-window'
+import { accountIncrementalWindow, DEFAULT_TRANSACTION_HISTORY_MAX_DAYS, incrementalWindow, UNATTENDED_MAX_LOOKBACK_DAYS } from '../incremental-window'
 
 const NOW = Date.parse('2026-10-12T10:00:00Z')
 const DAY = 24 * 60 * 60 * 1000
@@ -119,6 +119,18 @@ describe('windows', () => {
     expect(incrementalWindow({ last_synced_at: new Date(NOW - 2 * DAY).toISOString() }, NOW, 5).lookbackDays).toBe(5)
     expect(incrementalWindow({ last_synced_at: null }, NOW).lookbackDays).toBe(7)
     expect(DEFAULT_TRANSACTION_HISTORY_MAX_DAYS).toBe(88)
+  })
+
+  it('asks for one account from its own last read when the connection\'s sync passed it by', () => {
+    const connection = { last_synced_at: new Date(NOW - DAY / 2).toISOString() }
+    const from = (balanceUpdatedAt: string | null, max?: number) => accountIncrementalWindow(connection, balanceUpdatedAt, NOW, max).fromDate
+    // Read by that sync, or no balance time to tell: the connection's own week.
+    expect(from(new Date(NOW - DAY / 2).toISOString())).toBe('2026-10-05')
+    expect(from(null)).toBe('2026-10-05')
+    // Off for thirty days, and for longer than the bank serves.
+    expect(from(new Date(NOW - 30 * DAY).toISOString())).toBe('2026-09-11')
+    expect(from(new Date(NOW - 200 * DAY).toISOString())).toBe('2026-07-16')
+    expect(from(new Date(NOW - 30 * DAY).toISOString(), 10)).toBe('2026-10-02')
   })
 
   it('reads the extended history window from the row\'s age against the bank\'s minutes, open when the age is unknown', () => {
@@ -500,6 +512,22 @@ describe('runOpenPaymentsSync', () => {
     expect(result).toMatchObject({ ok: true, from_date: '2026-09-12', to_date: '2026-10-12' })
     expect(result).not.toHaveProperty('history_window')
     expect(mocks.syncAccount).toHaveBeenCalledWith(supabase, expect.objectContaining({ fromDate: '2026-09-12' }))
+  })
+
+  // The connection kept syncing its other account, so its own last sync would give the one that was off a week.
+  it('asks an account switched on again from where it was last read, and the others as before', async () => {
+    const account = (uid: string, ledger: string, readDaysAgo: number) => ({ uid, currency: 'SEK', enabled: true, ledger_account: ledger, balance_updated_at: new Date(NOW - readDaysAgo * DAY).toISOString() })
+    const { supabase } = stub({
+      bank_connections: [{ data: row({ last_synced_at: new Date(NOW - DAY / 2).toISOString(), accounts_data: [account('A', '1930', 0.5), account('B', '1940', 30)] }), error: null }],
+      sie_imports: [{ data: null, error: null }],
+      transactions: [{ data: [], error: null }],
+    })
+    mocks.resolveRoute.mockImplementation(async (_db: unknown, _company: unknown, _connection: unknown, uid: string) => ({
+      connectionId: 'conn-1', sessionId: 'consent-1', accountUid: uid, cashAccountId: `cash-${uid}`, ledgerAccount: uid === 'A' ? '1930' : '1940', currency: 'SEK', token: 't',
+    }))
+    expect(await run(supabase, { trigger: 'cron', unattended: true })).toMatchObject({ ok: true, from_date: '2026-09-11', to_date: '2026-10-12' })
+    const asked = mocks.syncAccount.mock.calls.map(([, input]) => [(input as { account: { uid: string } }).account.uid, (input as { fromDate: string }).fromDate])
+    expect(asked).toEqual([['A', '2026-10-05'], ['B', '2026-09-11']])
   })
 
   it('answers the cooldown after a recent sync or a held lease, and a lost claim', async () => {

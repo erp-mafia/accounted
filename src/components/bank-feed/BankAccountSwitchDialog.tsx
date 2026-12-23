@@ -17,6 +17,8 @@ export interface AccountSwitchAsk {
   uid: string
   /** What the rows call the account ("Plusgirokonto ••4308"). */
   label: string
+  /** When the account's stored balance was read, which says how far back its next read goes. */
+  balanceUpdatedAt: string | null
   /** What the switch was moved to. */
   enabled: boolean
   /** The account is marked to be printed on customer invoices. */
@@ -46,18 +48,18 @@ function BankAccountSwitchBody({ ask, onClose }: { ask: AccountSwitchAsk; onClos
   const { formatDateLong } = useFormat()
   /** The first day the next read asks the bank for (null while the first import is owed); undefined until it is known. */
   const [fetchedFrom, setFetchedFrom] = useState<string | null | undefined>(undefined)
-  const { connection, enabled } = ask
+  const { connection, enabled, balanceUpdatedAt } = ask
 
   useEffect(() => {
     if (!enabled) return
     let cancelled = false
-    void nextReadFrom(connection).then((day) => {
+    void nextReadFrom(connection, balanceUpdatedAt).then((day) => {
       if (!cancelled) setFetchedFrom(day)
     })
     return () => {
       cancelled = true
     }
-  }, [connection, enabled])
+  }, [connection, enabled, balanceUpdatedAt])
 
   async function save() {
     let warnings

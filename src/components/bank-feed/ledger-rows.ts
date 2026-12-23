@@ -21,6 +21,7 @@ export interface CashAccountRowLike {
   ledger_account: string
   is_primary?: boolean | null
   invoice_payee?: boolean | null
+  balance_updated_at?: string | null
   bank_connection?: { status?: string | null } | null
 }
 
@@ -37,6 +38,8 @@ export interface ConnectionBankAccount {
   primary: boolean
   /** Marked to be printed on customer invoices. */
   onInvoices: boolean
+  /** When the stored balance was read. */
+  balanceUpdatedAt: string | null
 }
 
 function last4(iban: string | null): string | null {
@@ -62,6 +65,7 @@ export function connectionAccountsOf(connectionId: string, cashAccounts: readonl
       enabled: row.enabled,
       primary: row.is_primary === true,
       onInvoices: row.invoice_payee === true,
+      balanceUpdatedAt: row.balance_updated_at ?? null,
     }))
     .sort((a, b) => a.ledger.localeCompare(b.ledger))
 }

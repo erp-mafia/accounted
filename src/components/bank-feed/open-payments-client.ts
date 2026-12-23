@@ -10,7 +10,7 @@
  * person at the bank and is rendered, never printed.
  */
 
-import { incrementalWindow, ordinaryHistoryDays } from '@/lib/bank-feed/incremental-window'
+import { accountIncrementalWindow, ordinaryHistoryDays } from '@/lib/bank-feed/incremental-window'
 import type { BankConnectReturnTarget } from '@/lib/bank-feed/return-url'
 import type { OperationWarning } from '@/lib/operations/types'
 
@@ -417,18 +417,18 @@ export interface ConnectionReadState {
 }
 
 /**
- * The first day the connection's next ordinary read asks the bank for, by
- * the runner's own rule and the bank's own limit; without the bank's details
+ * The first day the next ordinary read asks the bank for one account, by the
+ * runner's own rule (the account's stored balance time says where it was last read) and the bank's own limit; without the bank's details
  * the default limit stands, as for the runner. Null while the first import
  * is still owed: how far back that one reads is settled when it runs.
  */
-export async function nextReadFrom(connection: ConnectionReadState, now: number = Date.now()): Promise<string | null> {
+export async function nextReadFrom(connection: ConnectionReadState, balanceUpdatedAt: string | null, now: number = Date.now()): Promise<string | null> {
   if (!connection.initial_sync_completed_at) return null
-  const usual = incrementalWindow(connection, now)
+  const usual = accountIncrementalWindow(connection, balanceUpdatedAt, now)
   if (!connection.bic) return usual.fromDate
   try {
     const bank = await sessionOpenPaymentsApi.fetchBankDetails(connection.bic)
-    return incrementalWindow(connection, now, ordinaryHistoryDays(bank.transaction_history_max_days)).fromDate
+    return accountIncrementalWindow(connection, balanceUpdatedAt, now, ordinaryHistoryDays(bank.transaction_history_max_days)).fromDate
   } catch {
     // Safe to ignore: the date is a guide in a dialog, and the server logs the failed read.
     return usual.fromDate

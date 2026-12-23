@@ -38,15 +38,15 @@ describe('connectionAccountsOf', () => {
     const rows = [
       row('4308', { ledger_account: '1931' }),
       row('1030', { ledger_account: '1930', is_primary: true, invoice_payee: true }),
-      row('9999', { ledger_account: '1940', enabled: false }),
+      row('9999', { ledger_account: '1940', enabled: false, balance_updated_at: '2026-11-20T10:00:00Z' }),
       row('8888', { bank_connection_id: 'conn-2' }),
       row('7777', { bank_connection_id: null, external_uid: null }),
     ]
 
     expect(connectionAccountsOf('conn-1', rows)).toEqual([
-      { cashAccountId: '1030', uid: 'uid-1030', name: 'Konto 1030', ibanLast4: '1030', currency: 'SEK', ledger: '1930', enabled: true, primary: true, onInvoices: true },
-      { cashAccountId: '4308', uid: 'uid-4308', name: 'Konto 4308', ibanLast4: '4308', currency: 'SEK', ledger: '1931', enabled: true, primary: false, onInvoices: false },
-      { cashAccountId: '9999', uid: 'uid-9999', name: 'Konto 9999', ibanLast4: '9999', currency: 'SEK', ledger: '1940', enabled: false, primary: false, onInvoices: false },
+      { cashAccountId: '1030', uid: 'uid-1030', name: 'Konto 1030', ibanLast4: '1030', currency: 'SEK', ledger: '1930', enabled: true, primary: true, onInvoices: true, balanceUpdatedAt: null },
+      { cashAccountId: '4308', uid: 'uid-4308', name: 'Konto 4308', ibanLast4: '4308', currency: 'SEK', ledger: '1931', enabled: true, primary: false, onInvoices: false, balanceUpdatedAt: null },
+      { cashAccountId: '9999', uid: 'uid-9999', name: 'Konto 9999', ibanLast4: '9999', currency: 'SEK', ledger: '1940', enabled: false, primary: false, onInvoices: false, balanceUpdatedAt: '2026-11-20T10:00:00Z' },
     ])
   })
 })

@@ -4,6 +4,8 @@
  * names the first of those days before an account is switched on again.
  */
 
+import { accountReadAt } from '@/lib/bank-sync/balance-due'
+
 export const INCREMENTAL_LOOKBACK_DAYS = 7
 /** What a bank serves on an ordinary read when it does not say (Swedbank's transactionHistoryMaxDays). */
 export const DEFAULT_TRANSACTION_HISTORY_MAX_DAYS = 88
@@ -40,4 +42,15 @@ export function incrementalWindow(connection: { last_synced_at: string | null },
     ? Math.min(cap, Math.max(Math.min(INCREMENTAL_LOOKBACK_DAYS, cap), Math.ceil(Math.max(0, now - syncedAt) / DAY_MS) + 1))
     : Math.min(INCREMENTAL_LOOKBACK_DAYS, cap)
   return { fromDate: isoDay(now - lookbackDays * DAY_MS), toDate: isoDay(now), lookbackDays }
+}
+
+/**
+ * The same window for one account of the connection. One the last sync passed
+ * by was off then and has been switched on since: it is asked for from where
+ * it was last read (accountReadAt), so the days it was off come too, as far
+ * back as the bank serves. By the connection's sync alone it got a week, and
+ * a customer's payment from before that week stayed unseen.
+ */
+export function accountIncrementalWindow(connection: { last_synced_at: string | null }, balanceUpdatedAt: string | null | undefined, now: number, maxLookbackDays?: number): SyncWindow & { lookbackDays: number } {
+  return incrementalWindow({ last_synced_at: accountReadAt({ syncedAt: connection.last_synced_at, balanceUpdatedAt }) }, now, maxLookbackDays)
 }

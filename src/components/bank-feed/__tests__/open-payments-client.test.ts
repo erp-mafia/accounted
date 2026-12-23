@@ -178,16 +178,24 @@ describe('nextReadFrom', () => {
 
   it('is a week back for a connection read lately, and less when the bank serves less', async () => {
     vi.stubGlobal('fetch', answering(200, details(30)))
-    expect(await nextReadFrom(lately, NOW)).toBe('2026-12-16')
+    expect(await nextReadFrom(lately, null, NOW)).toBe('2026-12-16')
     vi.stubGlobal('fetch', answering(200, details(5)))
-    expect(await nextReadFrom(lately, NOW)).toBe('2026-12-18')
+    expect(await nextReadFrom(lately, null, NOW)).toBe('2026-12-18')
+  })
+
+  it('goes back to the account\'s own last read when the connection synced without it', async () => {
+    vi.stubGlobal('fetch', answering(200, details(88)))
+    expect(await nextReadFrom(lately, '2026-11-20T10:00:00Z', NOW)).toBe('2026-11-19')
+    vi.stubGlobal('fetch', answering(200, details(10)))
+    expect(await nextReadFrom(lately, '2026-11-20T10:00:00Z', NOW)).toBe('2026-12-13')
+    expect(await nextReadFrom({ ...lately, bic: null }, '2026-11-20T10:00:00Z', NOW)).toBe('2026-11-19')
   })
 
   it('names no day while the first import is owed: that read takes its own window', async () => {
     const fetchMock = answering(200, details(30))
     vi.stubGlobal('fetch', fetchMock)
-    expect(await nextReadFrom({ ...longAgo, initial_sync_completed_at: null }, NOW)).toBeNull()
-    expect(await nextReadFrom({ bic: 'SWEDSESS', last_synced_at: null, initial_sync_completed_at: null }, NOW)).toBeNull()
+    expect(await nextReadFrom({ ...longAgo, initial_sync_completed_at: null }, null, NOW)).toBeNull()
+    expect(await nextReadFrom({ bic: 'SWEDSESS', last_synced_at: null, initial_sync_completed_at: null }, null, NOW)).toBeNull()
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
@@ -197,12 +205,12 @@ describe('nextReadFrom', () => {
     ['does not say', null, '2026-09-26'],
   ])('stops at what the bank serves when it %s', async (_name, max, from) => {
     vi.stubGlobal('fetch', answering(200, details(max)))
-    expect(await nextReadFrom(longAgo, NOW)).toBe(from)
+    expect(await nextReadFrom(longAgo, null, NOW)).toBe(from)
   })
 
   it('keeps the default limit when the details cannot be read, as the runner does', async () => {
     vi.stubGlobal('fetch', answering(502, { error: { code: 'BANK_FEED_UNAVAILABLE' } }))
-    expect(await nextReadFrom(longAgo, NOW)).toBe('2026-09-26')
-    expect(await nextReadFrom({ ...longAgo, bic: null }, NOW)).toBe('2026-09-26')
+    expect(await nextReadFrom(longAgo, null, NOW)).toBe('2026-09-26')
+    expect(await nextReadFrom({ ...longAgo, bic: null }, null, NOW)).toBe('2026-09-26')
   })
 })

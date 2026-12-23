@@ -118,7 +118,7 @@ export function BankAccountLedgerRows({ connection }: BankAccountLedgerRowsProps
                 checked={account.enabled}
                 disabled={!canSwitch || mustStayOn(account, accounts)}
                 aria-label={tSwitch('switch_label', { account: label(account) })}
-                onCheckedChange={(enabled) => setSwitchAsk({ connection, uid: account.uid, label: label(account), enabled, onInvoices: account.onInvoices })}
+                onCheckedChange={(enabled) => setSwitchAsk({ connection, uid: account.uid, label: label(account), balanceUpdatedAt: account.balanceUpdatedAt, enabled, onInvoices: account.onInvoices })}
               />
             )}
           </SettingsRow>

@@ -13,7 +13,8 @@
  *     the cron retries later asks for the ordinary window and says so in
  *     history_window), or the gap since the last successful sync plus a day
  *     of overlap, at least a week, at most the bank's transactionHistoryMaxDays
- *     (88 when the bank does not say). The bank's limits come from the
+ *     (88 when the bank does not say); an account switched on again since that
+ *     sync is asked for from its own last read (accountIncrementalWindow). The bank's limits come from the
  *     adapter's cached `bank` details. A first import never asks past the
  *     company's books' start (lib/bank-sync/books-start.ts), short of the
  *     ordinary window.
@@ -57,7 +58,7 @@ import { stableExternalIdHead } from '@/lib/transactions/external-id'
 import { escapeLikePattern } from '@/lib/supabase/like-pattern'
 import { BankFeedError, BankFeedRefusedError, BankThrottledError, ConsentOverError, ProviderUnavailableError, RateLimitedError, getBankFeedConnect, isUnknownToBank, type BankFeedConnect } from './connect'
 import { consentFailureText, isPermanentConsentFailure } from './failure-text'
-import { DAY_MS, DEFAULT_TRANSACTION_HISTORY_MAX_DAYS, incrementalWindow, isoDay, ordinaryHistoryDays, type SyncWindow } from './incremental-window'
+import { accountIncrementalWindow, DAY_MS, DEFAULT_TRANSACTION_HISTORY_MAX_DAYS, isoDay, ordinaryHistoryDays, type SyncWindow } from './incremental-window'
 import { claimBankFeedLease, holdBankFeedLease, rateLimitCooldownMs, rateLimitHoldUntil, releaseBankFeedLease, takeOverBankFeedHold, throttleCooldownMs, UNATTENDED_FAILURE_HOLD_MS } from './lease'
 import { buildBankFeedParty, UNATTENDED_SIGNER, type BankFeedSignerInput } from './party'
 import { syncOpenPaymentsAccount, type BankFeedAccount, type BankFeedIngestFn } from './sync'
@@ -526,7 +527,7 @@ export async function runOpenPaymentsSync(supabase: SupabaseClient, input: RunOp
   }
 
   let window: SyncWindow
-  /** A first import's window start per account uid (ownLastBookedDay); `window` is then the earliest. */
+  /** The window's start per account uid (a first import's by ownLastBookedDay); `window` has the earliest. Empty for a caller's own window. */
   const accountFrom = new Map<string, string>()
   /** The order the accounts are read in; see the first import below. */
   let readOrder: BankFeedAccount[] = accounts
@@ -574,7 +575,10 @@ export async function runOpenPaymentsSync(supabase: SupabaseClient, input: RunOp
     readOrder = [...storedNothing, ...storedSome]
   } else {
     const limits = await bankHistoryLimits(connect, companyId, connection.bic)
-    window = incrementalWindow(connection, now, limits.maxDays)
+    for (const account of accounts) {
+      accountFrom.set(account.uid, accountIncrementalWindow(connection, account.balance_updated_at, now, limits.maxDays).fromDate)
+    }
+    window = { fromDate: [...accountFrom.values()].sort()[0]!, toDate: isoDay(now) }
   }
   const lookbackDays = Math.max(1, Math.round((new Date(`${window.toDate}T00:00:00Z`).getTime() - new Date(`${window.fromDate}T00:00:00Z`).getTime()) / DAY_MS))
   const { data: sieImport, error: sieOverlapError } = await whereMigrationImportInPlace(
