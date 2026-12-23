@@ -1025,7 +1025,7 @@ export default function PendingOperationsPage() {
       // The proposal still waits. What the server answered (or that no
       // answer came) stays on it, and the toast leads to it.
       const kind = failureKindOf(err)
-      const message = kind === 'network' ? t('bulk_request_failed') : err instanceof Error ? getErrorMessage(err) : 'Okänt fel'
+      const message = kind === 'network' ? t('bulk_request_failed') : err instanceof Error ? getErrorMessage(err) : tCommon('unknown_error')
       noteFailure(op, { kind, message })
       toast({
         title: t('approve_failed', { title: proposalTitle(op) }),
@@ -1360,16 +1360,16 @@ export default function PendingOperationsPage() {
         }
         if (summary) {
           const parts: string[] = []
-          if (summary.rejected > 0) parts.push(`${summary.rejected} avvisade`)
-          if (summary.skipped > 0) parts.push(`${summary.skipped} hoppades över`)
-          if (summary.failed > 0) parts.push(`${summary.failed} misslyckades`)
+          if (summary.rejected > 0) parts.push(t('bulk_summary_rejected', { count: summary.rejected }))
+          if (summary.skipped > 0) parts.push(t('bulk_summary_skipped', { count: summary.skipped }))
+          if (summary.failed > 0) parts.push(t('bulk_summary_failed', { count: summary.failed }))
           toast({
-            title: summary.failed > 0 ? 'Klart med fel' : 'Avvisade',
+            title: summary.failed > 0 ? t('bulk_reject_done_with_errors') : t('bulk_reject_done_title'),
             description: parts.join(', '),
             variant: summary.failed > 0 ? 'destructive' : 'default',
           })
         } else {
-          toast({ title: 'Avvisade' })
+          toast({ title: t('bulk_reject_done_title') })
         }
         setBulkPanel(null)
         selection.clear()
@@ -1392,8 +1392,8 @@ export default function PendingOperationsPage() {
       afterResolve()
     } catch (err) {
       toast({
-        title: 'Kunde inte avvisa',
-        description: err instanceof Error ? getErrorMessage(err) : 'Okänt fel',
+        title: t('reject_failed'),
+        description: err instanceof Error ? getErrorMessage(err) : tCommon('unknown_error'),
         variant: 'destructive',
       })
     }

@@ -2,7 +2,7 @@
 
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { useCallback, useMemo, useRef, useState } from 'react'
-import { useTranslations } from 'next-intl'
+import { useLocale, useTranslations } from 'next-intl'
 import {
   ArrowUturnLeftIcon,
   ChevronDownIcon,
@@ -37,7 +37,7 @@ import {
   DestructiveConfirmDialog,
   useDestructiveConfirm,
 } from '@/components/ui/destructive-confirm-dialog'
-import { getErrorMessage } from '@/lib/errors/get-error-message'
+import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { formatCurrency, formatDate } from '@/lib/utils'
 import LineDimensionFields from '@/components/dimensions/LineDimensionFields'
@@ -139,6 +139,7 @@ function voucherTagState(v: TaggingVoucher): {
 export default function BulkTagWorkbench() {
   const { toast } = useToast()
   const t = useTranslations('dimensions')
+  const errorLocale = useLocale() as ErrorLocale
   const tCommon = useTranslations('common')
   const { canWrite } = useCanWrite()
 
@@ -174,13 +175,13 @@ export default function BulkTagWorkbench() {
 
   const loadVouchers = useCallback(async () => {
     for (const [label, value] of [
-      ['Konto från', accountFrom],
-      ['Konto till', accountTo],
+      [t('tagging_account_from'), accountFrom],
+      [t('tagging_account_to'), accountTo],
     ] as const) {
       if (value && !ACCOUNT_NUMBER_RE.test(value)) {
         toast({
-          title: 'Ogiltigt kontonummer',
-          description: `${label} måste vara exakt 4 siffror.`,
+          title: t('tagging_invalid_account_title'),
+          description: t('tagging_invalid_account_description', { label }),
           variant: 'destructive',
         })
         return
@@ -210,11 +211,11 @@ export default function BulkTagWorkbench() {
       anchorIndexRef.current = null
       setLoadError(null)
     } catch (err) {
-      setLoadError(getErrorMessage(err, { locale: 'sv' }))
+      setLoadError(getErrorMessage(err, { locale: errorLocale }))
     } finally {
       setIsLoading(false)
     }
-  }, [accountFrom, accountTo, dateFrom, dateTo, text, onlyUntagged, showAnnulled, toast])
+  }, [accountFrom, accountTo, dateFrom, dateTo, text, onlyUntagged, showAnnulled, toast, t, errorLocale])
 
   /** Selection state of one voucher: 'none' | 'some' | 'all'. */
   const voucherSelection = useCallback(
@@ -372,9 +373,9 @@ export default function BulkTagWorkbench() {
     // excludes pairs entirely.
     if (missingPairLineIds.length > 0) {
       const ok = await confirm({
-        title: 'Motverifikat är inte valda',
-        description: `Du taggar verifikat utan deras motverifikat (${missingPairVouchers.join(', ')}). Projektresultatet blir skevt tills båda sidorna bär samma dimensioner. Vill du tagga ändå?`,
-        confirmLabel: 'Tagga ändå',
+        title: t('tagging_pair_confirm_title'),
+        description: t('tagging_pair_confirm_description', { vouchers: missingPairVouchers.join(', ') }),
+        confirmLabel: t('tagging_pair_confirm_action'),
       })
       if (!ok) return
     }
@@ -415,7 +416,7 @@ export default function BulkTagWorkbench() {
           })
           const json = await res.json().catch(() => null)
           if (!res.ok) {
-            const message = getErrorMessage(json, { locale: 'sv' })
+            const message = getErrorMessage(json, { locale: errorLocale })
             for (const id of chunk) failed.push({ line_id: id, error: message })
             continue
           }
@@ -465,10 +466,11 @@ export default function BulkTagWorkbench() {
     }
 
     toast({
-      title: failed.length > 0 ? 'Omtaggningen slutfördes delvis' : 'Verifikat omtaggade',
-      description: `${retagged} rader ändrade, ${unchanged} oförändrade${
-        failed.length > 0 ? `, ${failed.length} misslyckades` : ''
-      }.`,
+      title: failed.length > 0 ? t('tagging_done_partial_title') : t('tagging_done_title'),
+      description:
+        failed.length > 0
+          ? t('tagging_done_description_failed', { retagged, unchanged, failed: failed.length })
+          : t('tagging_done_description', { retagged, unchanged }),
       variant: failed.length > 0 ? 'destructive' : undefined,
     })
 
@@ -476,7 +478,7 @@ export default function BulkTagWorkbench() {
       setPicked({})
       setReason('')
     }
-  }, [vouchers, canApply, selected, replaceMode, picked, reason, toast, missingPairLineIds, missingPairVouchers, confirm])
+  }, [vouchers, canApply, selected, replaceMode, picked, reason, toast, missingPairLineIds, missingPairVouchers, confirm, t, errorLocale])
 
   const headerChecked: boolean | 'indeterminate' = allSelected
     ? true
@@ -492,7 +494,7 @@ export default function BulkTagWorkbench() {
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <div>
               <Label htmlFor="tag-date-from" className="text-xs text-muted-foreground">
-                Från datum
+                {t('tagging_date_from')}
               </Label>
               <Input
                 id="tag-date-from"
@@ -504,7 +506,7 @@ export default function BulkTagWorkbench() {
             </div>
             <div>
               <Label htmlFor="tag-date-to" className="text-xs text-muted-foreground">
-                Till datum
+                {t('tagging_date_to')}
               </Label>
               <Input
                 id="tag-date-to"
@@ -516,7 +518,7 @@ export default function BulkTagWorkbench() {
             </div>
             <div>
               <Label htmlFor="tag-account-from" className="text-xs text-muted-foreground">
-                Konto från
+                {t('tagging_account_from')}
               </Label>
               <Input
                 id="tag-account-from"
@@ -530,7 +532,7 @@ export default function BulkTagWorkbench() {
             </div>
             <div>
               <Label htmlFor="tag-account-to" className="text-xs text-muted-foreground">
-                Konto till
+                {t('tagging_account_to')}
               </Label>
               <Input
                 id="tag-account-to"
@@ -547,7 +549,7 @@ export default function BulkTagWorkbench() {
             <div className="relative flex-1">
               <MagnifyingGlassIcon className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
               <Input
-                placeholder="Sök i beskrivning…"
+                placeholder={t('tagging_search_placeholder')}
                 className="pl-10"
                 value={text}
                 onChange={(e) => setText(e.target.value)}
@@ -563,7 +565,7 @@ export default function BulkTagWorkbench() {
                 onCheckedChange={(checked) => setOnlyUntagged(checked === true)}
               />
               <Label htmlFor="tag-only-untagged" className="text-sm font-normal">
-                Endast otaggade
+                {t('tagging_only_untagged')}
               </Label>
             </div>
             <div className="flex items-center gap-2">
@@ -573,14 +575,14 @@ export default function BulkTagWorkbench() {
                 onCheckedChange={(checked) => setShowAnnulled(checked === true)}
               />
               <Label htmlFor="tag-show-annulled" className="text-sm font-normal">
-                Visa annullerade
+                {t('tagging_show_annulled')}
               </Label>
             </div>
             {/* A fetch is never the filled button: the page's primary is
                 Tagga N verifikat in the bar below. */}
             <Button variant="outline" onClick={() => void loadVouchers()} loading={isLoading}>
               {!isLoading && <MagnifyingGlassIcon className="h-4 w-4" />}
-              Hämta verifikat
+              {t('tagging_fetch')}
             </Button>
           </div>
         </CardContent>
@@ -600,8 +602,8 @@ export default function BulkTagWorkbench() {
           <CardContent>
             <DataListEmpty
               icon={<HashtagIcon className="h-5 w-5" />}
-              title="Hämta verifikat att tagga"
-              description="Välj filter ovan och klicka på Hämta verifikat för att bläddra bland bokförda verifikat."
+              title={t('tagging_start_title')}
+              description={t('tagging_start_description')}
             />
           </CardContent>
         </Card>
@@ -614,16 +616,15 @@ export default function BulkTagWorkbench() {
                 e.preventDefault()
                 toggleAll()
               }}
-              aria-label="Markera alla verifikat"
+              aria-label={t('tagging_select_all')}
               disabled={!vouchers || vouchers.length === 0}
             />
             <span className="text-xs text-muted-foreground">
-              {vouchers ? `${vouchers.length} verifikat` : ''}
+              {vouchers ? t('tagging_voucher_count', { count: vouchers.length }) : ''}
             </span>
             {totalCapped && (
               <span className="ml-auto text-xs text-muted-foreground">
-                Visar de första {vouchers?.length ?? 0} verifikaten: förfina filtren för
-                att se fler.
+                {t('tagging_capped', { count: vouchers?.length ?? 0 })}
               </span>
             )}
           </DataListHeader>
@@ -634,8 +635,8 @@ export default function BulkTagWorkbench() {
           ) : vouchers && vouchers.length === 0 ? (
             <DataListEmpty
               icon={<MagnifyingGlassIcon className="h-5 w-5" />}
-              title="Inga verifikat matchade filtren"
-              description="Justera datum, kontointervall eller söktext och försök igen."
+              title={t('tagging_empty_title')}
+              description={t('tagging_empty_description')}
             />
           ) : (
             (vouchers ?? []).map((voucher, index) => {
@@ -670,8 +671,8 @@ export default function BulkTagWorkbench() {
                           }}
                           aria-label={
                             isExpanded
-                              ? `Dölj rader för ${formatVoucher(voucher)}`
-                              : `Visa rader för ${formatVoucher(voucher)}`
+                              ? t('tagging_hide_lines', { voucher: formatVoucher(voucher) })
+                              : t('tagging_show_lines', { voucher: formatVoucher(voucher) })
                           }
                           aria-expanded={isExpanded}
                         >
@@ -694,21 +695,21 @@ export default function BulkTagWorkbench() {
                       <span className="truncate">{voucher.description}</span>
                       {voucher.annulled && (
                         <span
-                          title="Verifikatet ingår i ett storno-par"
+                          title={t('tagging_storno_pair_title')}
                           className="inline-flex shrink-0"
                         >
                           <ArrowUturnLeftIcon
                             className="h-3.5 w-3.5 text-muted-foreground"
                             aria-hidden="true"
                           />
-                          <span className="sr-only">Ingår i ett storno-par</span>
+                          <span className="sr-only">{t('tagging_storno_pair_short')}</span>
                         </span>
                       )}
                     </DataListPrimary>
                     <DataListMeta>
                       <span className="tabular-nums">{formatDate(voucher.entry_date)}</span>
                       <DataListMetaSeparator />
-                      <span>{voucher.lines.length} rader</span>
+                      <span>{t('tagging_line_count', { count: voucher.lines.length })}</span>
                       {(bags.length > 0 || partial) && <DataListMetaSeparator />}
                       {/* data-ph-mask: dimension codes are user data */}
                       {bags.map((bag) => (
@@ -729,7 +730,7 @@ export default function BulkTagWorkbench() {
                           variant="secondary"
                           className="px-1.5 py-0 text-xs font-normal"
                         >
-                          Delvis taggad
+                          {t('tagging_partly_tagged')}
                         </Badge>
                       )}
                       {voucher.retag_block && (
@@ -746,7 +747,7 @@ export default function BulkTagWorkbench() {
                     </DataListMeta>
                     {hasError && !isExpanded && (
                       <p className="mt-1 text-xs text-destructive">
-                        Vissa rader kunde inte taggas: visa raderna för detaljer.
+                        {t('tagging_rows_failed')}
                       </p>
                     )}
                   </DataListRow>
@@ -771,7 +772,7 @@ export default function BulkTagWorkbench() {
                                   e.stopPropagation()
                                   toggleLine(line.id)
                                 }}
-                                aria-label={`Markera rad ${line.account_number} på ${formatVoucher(voucher)}`}
+                                aria-label={t('tagging_select_line', { account: line.account_number, voucher: formatVoucher(voucher) })}
                               />
                             </div>
                           }
@@ -784,7 +785,7 @@ export default function BulkTagWorkbench() {
                           </DataListPrimary>
                           <DataListMeta>
                             {dimEntries.length === 0 ? (
-                              <span className="text-muted-foreground">Otaggad</span>
+                              <span className="text-muted-foreground">{t('tagging_untagged')}</span>
                             ) : (
                               dimEntries.map(([dimNo, code]) => (
                                 <Badge
@@ -828,19 +829,18 @@ export default function BulkTagWorkbench() {
                   aria-hidden="true"
                 />
                 <p className="text-sm">
-                  Du taggar ett verifikat men inte dess motverifikat:
-                  projektresultatet kan bli skevt.
+                  {t('tagging_missing_pair_warning')}
                 </p>
               </div>
               <Button variant="outline" onClick={includeCounterVouchers}>
-                Inkludera motverifikat
+                {t('tagging_include_pairs')}
               </Button>
             </div>
           )}
 
           <div className="flex flex-wrap items-center gap-3">
             <Badge variant="secondary">
-              {selectedVoucherCount} verifikat · {selected.size} rader
+              {t('tagging_selection_summary', { vouchers: selectedVoucherCount, lines: selected.size })}
               {blockedSelectedCount > 0 && ` · ${t('tagging_selected_blocked', { count: blockedSelectedCount })}`}
             </Badge>
             <Button
@@ -851,7 +851,7 @@ export default function BulkTagWorkbench() {
               }}
             >
               <XMarkIcon className="h-4 w-4" />
-              Avmarkera
+              {t('tagging_deselect')}
             </Button>
             <div className="ml-auto flex items-center gap-2">
               <Switch
@@ -861,7 +861,7 @@ export default function BulkTagWorkbench() {
                 disabled={isApplying}
               />
               <Label htmlFor="tag-replace-mode" className="text-sm font-normal">
-                Ersätt tagg
+                {t('tagging_replace_mode')}
               </Label>
             </div>
           </div>
@@ -875,28 +875,26 @@ export default function BulkTagWorkbench() {
             />
             <div>
               <Label htmlFor="tag-reason" className="text-xs text-muted-foreground">
-                Anledning
+                {t('tagging_reason_label')}
               </Label>
               <div className="mt-1 flex flex-col gap-3 sm:flex-row">
                 <Input
                   id="tag-reason"
                   value={reason}
                   onChange={(e) => setReason(e.target.value)}
-                  placeholder="T.ex. rättelse av projektkod (minst 3 tecken)"
+                  placeholder={t('tagging_reason_placeholder')}
                   disabled={isApplying}
                   className="flex-1"
                 />
                 <Button onClick={() => void handleApply()} disabled={!canApply} loading={isApplying}>
                   {!isApplying && <HashtagIcon className="h-4 w-4" />}
-                  Tagga {selectedVoucherCount} verifikat
+                  {t('tagging_apply', { count: selectedVoucherCount })}
                 </Button>
               </div>
             </div>
             <p className="text-xs text-muted-foreground">
-              {replaceMode
-                ? 'Ersätter hela taggningen på raderna med exakt de valda värdena. '
-                : ''}
-              Påverkar endast internredovisningen, inte verifikatet.
+              {replaceMode ? `${t('tagging_replace_hint')} ` : ''}
+              {t('tagging_internal_only')}
             </p>
           </div>
         </div>
