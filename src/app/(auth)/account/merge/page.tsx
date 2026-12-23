@@ -66,8 +66,6 @@ function writeStorage(key: string, value: string | null): void {
  */
 export default function AccountMergePage() {
   const t = useTranslations('account_merge')
-  const tRoles = useTranslations('settings_company')
-  const tTeamRoles = useTranslations('settings_team_panel')
   const locale = useLocale() as ErrorLocale
   const router = useRouter()
   const [view, setView] = useState<View>({ kind: 'loading' })
@@ -276,10 +274,10 @@ export default function AccountMergePage() {
   }
 
   const { preview } = view
-  const companyRole = (role: string) =>
-    ['owner', 'admin', 'member', 'viewer', 'invoicer'].includes(role) ? tRoles(`members_role_${role}`) : role
-  const teamRole = (role: string) =>
-    ['owner', 'admin', 'member'].includes(role) ? tTeamRoles(`role_${role}`) : role
+  // Company and team roles share their names (Ägare, Admin, Medlem); the
+  // labels live in this page's own namespace, which the root provider ships.
+  const roleLabel = (role: string) =>
+    ['owner', 'admin', 'member', 'viewer', 'invoicer'].includes(role) ? t(`role_${role}`) : role
   const nothingNew = preview.companies.length === 0 && preview.teams.length === 0
 
   return (
@@ -297,12 +295,12 @@ export default function AccountMergePage() {
               ...preview.companies.map((company) => ({
                 key: `c-${company.id}`,
                 label: company.name,
-                value: companyRole(company.role),
+                value: roleLabel(company.role),
               })),
               ...preview.teams.map((team) => ({
                 key: `t-${team.id}`,
                 label: t('team_label', { name: team.name }),
-                value: teamRole(team.role),
+                value: roleLabel(team.role),
               })),
             ]}
           />
