@@ -122,7 +122,7 @@ export function LogoUpload({ logoUrl, onUpdate }: LogoUploadProps) {
               {isUploading ? <SpinnerIcon className="h-4 w-4 animate-spin" /> : <span className="px-1">{t('logo_change')}</span>}
             </FileDropzone>
             <Button
-              variant="outline"
+              variant="ghost"
               onClick={handleDelete}
               loading={isDeleting}
               disabled={!canWrite}

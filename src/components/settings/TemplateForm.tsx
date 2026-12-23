@@ -346,7 +346,7 @@ export function TemplateForm({
                 />
                 <Button
                   type="button"
-                  variant="outline"
+                  variant="ghost"
                   size="icon"
                   onClick={() => removeLine(i)}
                   disabled={lines.length <= 2}

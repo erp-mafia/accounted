@@ -309,7 +309,7 @@ export function FiscalYearsManager() {
                 )}
                 {canDelete && (
                   <Button
-                    variant="outline"
+                    variant="ghost"
                     className="text-destructive hover:text-destructive"
                     loading={isMutating}
                     disabled={!canWrite}

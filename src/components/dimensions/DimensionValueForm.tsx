@@ -190,7 +190,7 @@ export default function DimensionValueForm({
         {isEditing && onDelete ? (
           <Button
             type="button"
-            variant="outline"
+            variant="ghost"
             className="text-destructive hover:text-destructive"
             disabled={isSaving}
             onClick={() => setConfirmDeleteOpen(true)}
