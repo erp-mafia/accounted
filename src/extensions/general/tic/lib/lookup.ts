@@ -14,7 +14,7 @@ import type {
   RegistryLookupOutcome,
   RegistryUnavailableReason,
 } from '@/lib/company-lookup/types'
-import { normalizeOrgNumber, registrationNumberKey } from '@/lib/invariants/org-number'
+import { isLegalPersonOrgNumber, normalizeOrgNumber, registrationNumberKey } from '@/lib/invariants/org-number'
 
 /**
  * Shared org-number → CompanyLookupResult lookup, used by both the /lookup
@@ -146,6 +146,15 @@ export async function lookupCompanyByOrgNumber(
   const doc = await searchCompanyByOrgNumber(orgNumber, ctx)
   if (!doc) return null
   return mapDocumentToLookupResult(doc)
+}
+
+/**
+ * The org number as a log line may hold it, so a failed call can be traced to
+ * its input. A sole trader's is the owner's personnummer: only a legal
+ * person's number is written out.
+ */
+export function orgNumberForLog(orgNumber: string): string {
+  return isLegalPersonOrgNumber(orgNumber) ? orgNumber.replace(/[\s-]/g, '') : 'withheld'
 }
 
 /** A TIC failure as the reason core names it (lib/company-lookup/types.ts). */

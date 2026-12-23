@@ -17,6 +17,7 @@ import { TableSkeleton } from '@/components/ui/table-skeleton'
 import { ToastAction } from '@/components/ui/toast'
 import { ToolbarSearch, TOOLBAR_SEARCH_END_CLASS } from '@/components/ui/toolbar-search'
 import { useToast } from '@/components/ui/use-toast'
+import { useHeaderFailure } from '@/components/ui/row-failure'
 import { CounterpartList } from '@/components/parties/CounterpartList'
 import { MergeDialog, type MergeCandidate } from '@/components/parties/MergeDialog'
 import { PartyDossier } from '@/components/parties/PartyDossier'
@@ -136,22 +137,26 @@ function CounterpartsPage() {
     [toast, failureText],
   )
 
-  // Read new ledger suggestions and bank strings on the explicit action.
+  // Read new ledger suggestions and bank strings on the explicit action. A
+  // failed read says so under the top bar, where Läs nya was pressed.
+  const headerFailure = useHeaderFailure()
+  const { fail: failHeader, clear: clearHeader } = headerFailure
   const refresh = useCallback(
     async () => {
       if (refreshing) return
       setRefreshing(true)
+      clearHeader()
       try {
         const result = await refreshCounterparts(post)
         if (result.status === 'success') toast({ title: t('cp_refreshed', { count: result.count }) })
-        else toast({ title: t(result.status === 'partial' ? 'cp_refresh_partial' : 'cp_refresh_failed'), variant: 'destructive' })
+        else failHeader(t(result.status === 'partial' ? 'cp_refresh_partial' : 'cp_refresh_failed'))
       } finally {
         // Attachments, merges and partially committed requests also change rows.
         reload()
         setRefreshing(false)
       }
     },
-    [refreshing, toast, t, reload],
+    [refreshing, toast, t, reload, clearHeader, failHeader],
   )
 
   // Opening the page reads; it never writes. New bank strings are read by
@@ -288,6 +293,7 @@ function CounterpartsPage() {
             </button>
           ) : undefined
         }
+        failure={headerFailure.failure}
       />
       {/* The register is read, not kept: say so where it opens, not only in the help. */}
       <p className="max-w-2xl text-[13px] text-muted-foreground">{t('cp_nothing_to_do')}</p>

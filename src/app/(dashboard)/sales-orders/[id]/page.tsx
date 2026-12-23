@@ -25,6 +25,7 @@ import { LoadError, NotFoundState } from '@/components/ui/empty-state'
 import { PageHeader } from '@/components/ui/page-header'
 import { RecordHeader } from '@/components/ui/record-header'
 import { useToast } from '@/components/ui/use-toast'
+import { RowFailure } from '@/components/ui/row-failure'
 import { useCompany } from '@/contexts/CompanyContext'
 import { isInvoicerRole } from '@/lib/auth/invoicer-role'
 import { downloadFile, RENDERED_DOWNLOAD_TIMEOUT_MS } from '@/lib/browser/download-file'
@@ -98,6 +99,8 @@ export default function SalesOrderDetailPage({ params }: { params: Promise<{ id:
   const [order, setOrder] = useState<SalesOrder | null>(null)
   const [isLoading, setIsLoading] = useState(true)
   const [pendingTransition, setPendingTransition] = useState<Transition | null>(null)
+  // A failed confirmation PDF is said under its row, where it was asked for.
+  const [confirmationPdfFailure, setConfirmationPdfFailure] = useState<string | null>(null)
   const [isDeliveryOpen, setIsDeliveryOpen] = useState(false)
   const [isInvoiceOpen, setIsInvoiceOpen] = useState(false)
   const [isConfirmationOpen, setIsConfirmationOpen] = useState(false)
@@ -159,8 +162,9 @@ export default function SalesOrderDetailPage({ params }: { params: Promise<{ id:
     void fetchInvoices()
   }, [fetchOrder, fetchInvoices])
 
-  async function runTransition(action: Transition) {
-    if (!order) return
+  // Answers why the transition failed, said in its confirm's footer, or null.
+  async function runTransition(action: Transition): Promise<string | null> {
+    if (!order) return null
     const res = await fetch(`/api/sales-orders/${order.id}/transition`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -168,12 +172,7 @@ export default function SalesOrderDetailPage({ params }: { params: Promise<{ id:
     })
     const json = await res.json().catch(() => null)
     if (!res.ok) {
-      toast({
-        title: t('transition_failed_title'),
-        description: getErrorMessage(json, { locale: errorLocale, statusCode: res.status }),
-        variant: 'destructive',
-      })
-      return
+      return `${t('transition_failed_title')}: ${getErrorMessage(json, { locale: errorLocale, statusCode: res.status })}`
     }
     setOrder(json.data as SalesOrder)
     // A reopened order is confirmed, and sent, anew (transitions.ts clears its
@@ -181,11 +180,13 @@ export default function SalesOrderDetailPage({ params }: { params: Promise<{ id:
     if (action === 'reopen') setConfirmationSentUnrecorded(false)
     toast({ title: t(TRANSITION_COPY[action].toast) })
     setPendingTransition(null)
+    return null
   }
 
   async function downloadConfirmation() {
     if (!order) return
     setIsDownloadingConfirmation(true)
+    setConfirmationPdfFailure(null)
     const result = await downloadFile({
       url: `/api/sales-orders/${order.id}/confirmation/pdf`,
       filename: `${order.order_number ?? 'order'}.pdf`,
@@ -195,11 +196,9 @@ export default function SalesOrderDetailPage({ params }: { params: Promise<{ id:
     })
     setIsDownloadingConfirmation(false)
     if (!result.ok) {
-      toast({
-        title: t('confirmation_pdf_failed_title'),
-        description: result.reason === 'timeout' ? t('confirmation_pdf_timeout') : result.message,
-        variant: 'destructive',
-      })
+      setConfirmationPdfFailure(
+        `${t('confirmation_pdf_failed_title')}: ${result.reason === 'timeout' ? t('confirmation_pdf_timeout') : result.message}`,
+      )
     }
   }
 
@@ -396,6 +395,7 @@ export default function SalesOrderDetailPage({ params }: { params: Promise<{ id:
                 </button>
               </>
             )}
+            <RowFailure className="mt-1">{confirmationPdfFailure}</RowFailure>
           </DefRow>
         )}
         <DefRow label={t('def_currency')}>{order.currency}</DefRow>

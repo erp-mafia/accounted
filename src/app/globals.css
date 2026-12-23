@@ -1323,6 +1323,15 @@ input[type="number"] {
 .page-header > :last-child:not(:first-child) {
   margin-left: auto;
 }
+/* Above phone width the title and the actions share a row only while both
+   fit; else the actions take the row below. The title cannot shrink, so on
+   one row the actions were drawn over it (both side menus open in a narrow
+   window). A bar with a facts line keeps one row: that line truncates. */
+@media (min-width: 768px) {
+  .page-header:not(:has(.page-header-meta)) {
+    flex-wrap: wrap;
+  }
+}
 .page-header-lead {
   min-width: 0;
 }

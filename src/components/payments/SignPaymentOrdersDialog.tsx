@@ -5,9 +5,11 @@ import { useTranslations } from 'next-intl'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { BankIdSigningFlow, type SigningFlowStage } from './BankIdSigningFlow'
+import { basketPaymentFromOrder, PaymentBasketList } from './PaymentBasketList'
 import type { PaymentOrder } from './payments-client'
 import { SkattekontoDuplicateLines } from './SkattekontoDuplicateLines'
 import type { PaymentSigningReturn } from '@/lib/payments/orders/return-url'
+import { todayIsoStockholm } from '@/lib/dates/iso'
 
 interface SignPaymentOrdersDialogProps {
   /** Approved orders from one account in one currency, or the orders of the signing to sign again (pendingBatchId). */
@@ -32,7 +34,9 @@ interface SignPaymentOrdersDialogProps {
 
 /**
  * Signera from the Betalningar page (and Hem's Signera row, which leads
- * there): one BankID for the selected approved payments. A payment to the
+ * there): one BankID for the selected approved payments, each listed with its
+ * account, day, reference and amount before the BankID starts: who signs may
+ * not be who approved, or prepared, them. A payment to the
  * skattekonto names, before it is signed, the other payments of the same
  * amount that may already pay what it pays (possible_duplicates, as the
  * payment dialog names them), also one signed in the same BankID.
@@ -74,6 +78,10 @@ export function SignPaymentOrdersDialog({
           <div className="space-y-2">
             <SkattekontoDuplicateLines warnings={duplicates} paymentsLink={false} />
           </div>
+        )}
+        {/* What is about to be signed. Gone once BankID runs: the QR code takes its place. */}
+        {stage === 'method' && (
+          <PaymentBasketList payments={orders.map((o) => basketPaymentFromOrder(o, todayIsoStockholm()))} className="max-h-80 overflow-y-auto text-[13px]" />
         )}
         <BankIdSigningFlow
           orders={orders.map((o) => ({ id: o.id, payee_name: o.payee_name, amount: Number(o.amount), currency: o.currency }))}

@@ -397,9 +397,57 @@ describe('payment orders before the bank has them', () => {
 
     expect(status).toBe(200)
     const reads = findCalls('payment_order_events', 'in').map((args) => (args[1] as string[]).length)
-    expect(reads).toEqual([150, 1])
+    // The approval notes, then the history (order-ending.ts), each in slices of its own size.
+    expect(reads).toEqual([150, 1, 100, 51])
     expect(body.data.find((o) => o.id === 'o0')?.approval_note).toBe('Anna Berg')
     expect(body.data.find((o) => o.id === 'o150')?.approval_note).toBe('Bo Ek')
+  })
+
+  it('says who cancelled an order and how its latest BankID ended unsigned, from its history', async () => {
+    enqueue({
+      data: [
+        draftOrder({ id: 'cancelled-here', status: 'cancelled', provider_status: 'CANC' }),
+        draftOrder({ id: 'back-to-sign', status: 'approved', approved_at: '2026-12-20T13:45:00Z' }),
+        draftOrder({ id: 'paid', status: 'executed' }),
+      ],
+    })
+    enqueue({ data: [] }) // no approval notes
+    enqueue({
+      data: [
+        { payment_order_id: 'cancelled-here', batch_id: 'b1', event_type: 'submitted', to_status: 'submitted', detail: {}, occurred_at: '2026-12-20T14:54:00Z' },
+        { payment_order_id: 'back-to-sign', batch_id: 'b2', event_type: 'submitted', to_status: 'submitted', detail: {}, occurred_at: '2026-12-20T13:47:00Z' },
+        { payment_order_id: 'cancelled-here', batch_id: null, event_type: 'cancel_requested', to_status: null, detail: {}, occurred_at: '2026-12-20T14:56:00Z' },
+        { payment_order_id: 'cancelled-here', batch_id: null, event_type: 'cancelled', to_status: 'cancelled', detail: {}, occurred_at: '2026-12-20T14:56:30Z' },
+      ],
+    })
+    enqueue({
+      data: [{ payment_order_id: null, batch_id: 'b2', event_type: 'error', to_status: null, detail: { code: 'SCA_FAILED', stage: 'signing' }, occurred_at: '2026-12-20T13:50:00Z' }],
+    })
+
+    const { status, body } = await parseJsonResponse<{ data: Array<Record<string, unknown> & { id: string }> }>(
+      await listOrders(createMockRequest('/api/payments/orders'), { params: Promise.resolve({}) }),
+    )
+
+    expect(status).toBe(200)
+    expect(body.data.find((o) => o.id === 'cancelled-here')).toMatchObject({ cancelled_by: 'person' })
+    expect(body.data.find((o) => o.id === 'back-to-sign')).toMatchObject({ last_signing_failure: { code: 'SCA_FAILED', at: '2026-12-20T13:50:00Z' } })
+    expect(body.data.find((o) => o.id === 'paid')).not.toHaveProperty('cancelled_by')
+    // An executed order's history is not read: its answer is on the row.
+    expect(findCalls('payment_order_events', 'in')).toContainEqual(['payment_order_id', ['cancelled-here', 'back-to-sign']])
+  })
+
+  it('lists the orders when the history read fails, without who cancelled them', async () => {
+    enqueue({ data: [draftOrder({ id: 'cancelled', status: 'cancelled' })] })
+    enqueue({ data: null, error: { message: 'boom' } })
+
+    const { status, body } = await parseJsonResponse<{ data: Array<Record<string, unknown>> }>(
+      await listOrders(createMockRequest('/api/payments/orders'), { params: Promise.resolve({}) }),
+    )
+
+    expect(status).toBe(200)
+    expect(body.data).toHaveLength(1)
+    expect(body.data[0]).not.toHaveProperty('cancelled_by')
+    expect(body.data[0]).not.toHaveProperty('last_signing_failure')
   })
 
   it('lists the orders when the approval note read fails, without the note', async () => {

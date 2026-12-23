@@ -76,6 +76,13 @@
  *   eleven-px-off-tile      text-[11px] on anything but a count or key tile
  *                           (a fixed h-N box) or print: labels, meta and
  *                           step names drifted to 11px beside 12px ones.
+ *   dialog-width-class      a width class (max-w-*, w-[...]) on a DialogContent:
+ *                           a dialog takes one of the four sizes (size=
+ *                           confirm 440, form 560, wide 720, document), and a
+ *                           bare max-w-* loses to the size's sm:max-w on a
+ *                           desktop anyway, so it was dead (the payment
+ *                           dialogs meant to set one payment beside its
+ *                           invoice and stayed at 560px). Convention 13.
  *   dialog-title-size       a text size on a DialogTitle: the title is 15px,
  *                           set once in components/ui/dialog.tsx; some were
  *                           20px and one 13px. The public BankID signing
@@ -228,6 +235,14 @@ function declaredNames(sf) {
 const BUSY_LABEL_RE = /(saving|sending|creating|loading|deleting|working|processing|booking|registering|removing|connecting|importing|checking|verifying)/i
 
 const DIALOG_TITLE_EXEMPT = new Set(['components/signing/SigningPage.tsx', 'components/pending-operations/BankIdLinkPage.tsx'])
+// The voucher editor widens past `document` while its side pane is open, on purpose.
+// The other three are in files open pull requests change; they move to a size after those land.
+const DIALOG_WIDTH_EXEMPT = new Set([
+  'components/bookkeeping/NewJournalEntryDialog.tsx',
+  'app/(dashboard)/expenses/page.tsx',
+  'app/(dashboard)/transactions/page.tsx',
+  'components/bookkeeping/TemplateBookDialog.tsx',
+])
 
 /** Larger marks on purpose: a photo placeholder, the public signing receipt, the year-end badge, the phone prompt in BankID. */
 const STATE_ICON_EXEMPT = new Set([
@@ -641,6 +656,13 @@ export function findInSource(file, text) {
       ) {
         push(node, 'dialog-title-size', tagName(node))
       }
+      if (
+        tagName(node) === 'DialogContent' &&
+        !DIALOG_WIDTH_EXEMPT.has(file) &&
+        /(?:^|\s)(?:[a-z0-9]+:)*(?:max-w|w)-(?!full(?:\s|$))\S+/.test(flat)
+      ) {
+        push(node, 'dialog-width-class', 'DialogContent')
+      }
       if (/(?:^|\s)text-\[11px\](?:\s|$)/.test(flat) && !/(?:^|\s)h-(?:4|4\.5|5|6)(?:\s|$)/.test(flat)) {
         push(node, 'eleven-px-off-tile', tagName(node))
       }
@@ -945,6 +967,7 @@ export const UI_UNIFORMITY_HINTS = {
   'filled-box': 'no cards inside the panel: let the block sit flat, divided by border-t-hairline or border-b-hairline; a single object uses Card variant="object"',
   'eleven-px-off-tile': 'labels and meta are text-xs (12px); text-[11px] belongs to a count or key tile (a fixed h-4 to h-6 box)',
   'dialog-title-size': 'drop the text size: DialogTitle is 15px/500 by itself (components/ui/dialog.tsx)',
+  'dialog-width-class': 'drop the width class and pass size="confirm" (440), "form" (560, the default), "wide" (720) or "document" (components/ui/dialog.tsx)',
   'en-spelling': 'write British English in en.json: organisation, colour, authorise, analyse, and "email"',
   'native-checkbox': 'use <Checkbox> from components/ui/checkbox (checked may be \'indeterminate\'; onCheckedChange gives the value)',
   'radio-look': 'give a native radio h-4 w-4 shrink-0 accent-foreground, or sr-only when a card draws the choice',

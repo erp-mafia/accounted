@@ -9,8 +9,9 @@
  * until a person marks it Klar. Unset = nobody: nothing is written and every
  * list reads as before.
  *
- * Named companies only, never `*`: the decisions roll out one company at a
- * time. An enabled `inflow_sorter` row in company_features
+ * `*` opens it for every company, a comma-separated list for those only.
+ * It rolled out one company at a time (Arcim, then ten more) before it went
+ * to everyone. An enabled `inflow_sorter` row in company_features
  * (lib/company-features) opens it for that company too, with no redeploy.
  *
  * It takes items out of Inkommande into Att göra's Hantera group and into

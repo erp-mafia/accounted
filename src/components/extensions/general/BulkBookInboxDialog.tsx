@@ -11,6 +11,7 @@ import {
   DialogFooter,
   DialogFailure,
   useDialogFailure,
+  DialogConsequence,
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
@@ -437,7 +438,11 @@ export default function BulkBookInboxDialog({ open, onOpenChange, items, onSucce
         </div>
 
         <DialogFooter>
-          {dialogFailure && <DialogFailure>{dialogFailure}</DialogFailure>}
+          {dialogFailure ? (
+            <DialogFailure>{dialogFailure}</DialogFailure>
+          ) : (
+            <DialogConsequence>{t('consequence')}</DialogConsequence>
+          )}
           <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={isSubmitting}>
             {t('cancel')}
           </Button>

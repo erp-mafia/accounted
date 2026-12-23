@@ -87,7 +87,7 @@ export function LegalAcceptanceDialog({ documents, initialAnalytics, company, ca
   return (
     <Dialog open onOpenChange={() => {}}>
       <DialogContent
-        className="max-w-lg [&>button]:hidden"
+        className="[&>button]:hidden"
         onEscapeKeyDown={(event) => event.preventDefault()}
         onPointerDownOutside={(event) => event.preventDefault()}
         onInteractOutside={(event) => event.preventDefault()}

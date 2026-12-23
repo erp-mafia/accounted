@@ -30,6 +30,12 @@
  *   6. The merchant kind (extraction's merchantCategory, or a generic word in
  *      the supplier's name) when it means one category, or narrows to one
  *      together with the accounts above: 'Trolig'.
+ *   7. As last time: the category a person chose on the counterparty's latest
+ *      booked underlag, when nothing above decides (a bus ticket on 5810,
+ *      which flights, trains and taxis share): 'Trolig', source
+ *      'counterparty'. Only where nothing speaks against it (repeatsLastTime):
+ *      no other word on the document, no other account in the books, and
+ *      nothing that turns on the occasion rather than on the supplier.
  *
  * Anything ambiguous answers null rather than a guess: a restaurant receipt
  * is a client meal or a staff meal, and only a person or the books can say
@@ -89,6 +95,14 @@ export interface PurchaseCategoryInput {
    * that followed the learned pattern: occurrences minus corrections).
    */
   counterparty?: { account: string; cleanHits: number } | null
+  /**
+   * The code a person chose on the counterparty's latest booked underlag, if
+   * any; unknown codes are ignored. offerOnly: the one-click plan would book
+   * on it what a person should be asked about (repeatsLastCategory,
+   * lib/operations/inkorg-one-click.ts), so the choice is offered in the
+   * picker and never proposed.
+   */
+  lastChoice?: { code: string; offerOnly?: boolean } | null
   /** What extraction read off the document. */
   extraction?: {
     documentKind?: string | null
@@ -304,7 +318,34 @@ export function proposePurchaseCategory(
     const narrowed = fromKind.filter((code) => accounts.has(code))
     if (narrowed.length === 1) return propose(narrowed[0], 'merchant_category', 'Trolig')
   }
+
+  const last = input.lastChoice?.code
+  if (isPurchaseCategoryCode(last) && repeatsLastTime(last, input, pack)) return propose(last, 'counterparty', 'Trolig')
   return null
+}
+
+/**
+ * Whether last time's choice may stand for this purchase too. It decides the
+ * account and the VAT of a one-click booking, so anything that speaks against
+ * it leaves the question to the person:
+ *   - a purchase whose VAT or account the category alone would settle wrongly
+ *     (offerOnly): no receipt, no VAT on it, a seller abroad, an amount the
+ *     size of an asset, or a category near representation, meals and gifts;
+ *   - a merchant kind of several meanings (a restaurant, a café, a grocer):
+ *     last time's coffee says nothing about this dinner;
+ *   - a line that names something else, a booked or suggested account outside
+ *     the category, or the person's own words on this underlag.
+ */
+function repeatsLastTime(last: PurchaseCategoryCode, input: PurchaseCategoryInput, pack: PurchaseCategoryAccountPack): boolean {
+  const agrees = (account: string | null | undefined) => !account || pack.categoriesFor(account).includes(last)
+  return (
+    !input.lastChoice?.offerOnly &&
+    merchantKindCategories(input.extraction).length === 0 &&
+    !input.personNote?.trim() &&
+    agrees(input.counterparty?.account) &&
+    agrees(input.suggestedAccount) &&
+    lineCategoryShares(input.extraction?.lineItems).every((line) => line.code === last)
+  )
 }
 
 // ── Alternatives ──────────────────────────────────────────────
@@ -327,8 +368,8 @@ export interface PurchaseCategoryAlternative {
  * (a line, an account or a merchant kind that means one category) before
  * those it names among several (a shared account like 5410 says computers,
  * furniture or tools, and says them equally); then in the order of the
- * ladder (booked history, the lines, the suggested account, the merchant
- * kind).
+ * ladder (last time's choice, booked history, the lines, the suggested
+ * account, the merchant kind).
  */
 function evidenceCandidates(input: PurchaseCategoryInput, pack: PurchaseCategoryAccountPack): PurchaseCategoryAlternative[] {
   const extraction = input.extraction ?? null
@@ -336,6 +377,7 @@ function evidenceCandidates(input: PurchaseCategoryInput, pack: PurchaseCategory
   const sources: Array<{ source: PurchaseCategorySource; codes: readonly PurchaseCategoryCode[]; specific: boolean }> = []
   const named = (source: PurchaseCategorySource, codes: readonly PurchaseCategoryCode[]) =>
     sources.push({ source, codes, specific: codes.length === 1 })
+  named('counterparty', isPurchaseCategoryCode(input.lastChoice?.code) ? [input.lastChoice.code] : [])
   named('counterparty', input.counterparty ? pack.categoriesFor(input.counterparty.account) : [])
   sources.push({
     source: 'lines',
@@ -380,9 +422,9 @@ function evidenceCandidates(input: PurchaseCategoryInput, pack: PurchaseCategory
  *   1. The supplier's instruction, when a choice on this underlag outranks it.
  *   2. What the evidence alone proposes, when a person's word is the proposal:
  *      the answer the system would give without it.
- *   3. Every other category the history, the lines (each carrying at least
- *      LINE_ALTERNATIVE_SHARE), the suggested account or the merchant kind
- *      names: the ones two sources agree on first, then the ones a source
+ *   3. Every other category last time's choice, the history, the lines (each
+ *      carrying at least LINE_ALTERNATIVE_SHARE), the suggested account or
+ *      the merchant kind names: the ones two sources agree on first, then the ones a source
  *      names alone (evidenceCandidates). A shared account (5410:
  *      computers, furniture, tools) and a restaurant receipt (a client meal,
  *      a staff meal or a meal on a trip) are where these help: the proposal

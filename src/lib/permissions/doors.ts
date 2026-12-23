@@ -216,6 +216,11 @@ export const SCOPE_DOORS: Readonly<Record<ApiKeyScope, DoorSpec | null>> = Objec
   // The accounting firm's recurring tasks for a client: its planning, never
   // bookkeeping, written directly over v1 and MCP (#4166).
   'tasks:write': BOOK_HOUSE,
+  // The hours the firm's team works: the firm's own register, never bookkeeping
+  // or payroll. Its routes span companies; whose hours a person reaches is
+  // decided by the byrå team, underneath this door.
+  'time:read': READ,
+  'time:write': BOOK_HOUSE,
 })
 
 export function isApiKeyScope(value: string | null | undefined): value is ApiKeyScope {
@@ -415,6 +420,13 @@ export const V1_DOORS: Readonly<Record<string, DoorSpec | OutsideDoor>> = Object
   'GET /api/v1/api-key': OUTSIDE.personal,
   'GET /api/v1/health': OUTSIDE.public,
   'POST /api/v1/companies': OUTSIDE.newCompany,
+  // The firm's time register: whose hours a person reaches, their place in the byrå team says.
+  'GET /api/v1/byra/time-entries': OUTSIDE.team,
+  'POST /api/v1/byra/time-entries': OUTSIDE.team,
+  'PATCH /api/v1/byra/time-entries/:id': OUTSIDE.team,
+  'DELETE /api/v1/byra/time-entries/:id': OUTSIDE.team,
+  'GET /api/v1/byra/time-weeks': OUTSIDE.team,
+  'PUT /api/v1/byra/time-weeks/:week': OUTSIDE.team,
   [`POST ${V1}/pending-operations/:id/approve`]: OUTSIDE.approval,
   [`POST ${V1}/pending-operations/:id/reject`]: OUTSIDE.approval,
   // Settles a staged operation too, decided per operation: by who staged it.

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { isSandboxCompany, readSandboxFlag, sandboxBlockedResponse, guardSandbox } from '../guard'
+import { isSandboxCompany, isSandboxCompanyOrThrow, readSandboxFlag, sandboxBlockedResponse, guardSandbox } from '../guard'
 
 function mockSupabase(isSandboxValue: boolean | null) {
   const maybeSingle = vi.fn().mockResolvedValue({
@@ -44,12 +44,14 @@ describe('readSandboxFlag', () => {
     expect(await readSandboxFlag(mockSupabase(null), 'c1')).toBe(false)
   })
 
-  it('answers null when the flag could not be read, which isSandboxCompany takes as no sandbox', async () => {
+  it('answers null when the flag could not be read, which isSandboxCompany takes as no sandbox and isSandboxCompanyOrThrow as a retry', async () => {
     const maybeSingle = vi.fn().mockResolvedValue({ data: null, error: { message: 'timeout' } })
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const failing = { from: () => ({ select: () => ({ eq: () => ({ maybeSingle }) }) }) } as any
     expect(await readSandboxFlag(failing, 'c1')).toBeNull()
     expect(await isSandboxCompany(failing, 'c1')).toBe(false)
+    // A door that something leaves through refuses, as a failure the caller may retry.
+    await expect(isSandboxCompanyOrThrow(failing, 'c1')).rejects.toMatchObject({ code: 'TRANSIENT_ERROR' })
   })
 })
 

@@ -31,7 +31,8 @@ vi.mock('../lib/connection-store', async (importOriginal) => {
 
 import { skatteverketExtension } from '../index'
 import type { ExtensionContext } from '@/lib/extensions/types'
-import { createMockRequest, createQueuedMockSupabase, parseJsonResponse, testRoutes } from '@/tests/helpers'
+import type { OmbudLinkServices } from '@/lib/skatteverket/ombud-link'
+import { createMockRequest, createQueuedMockSupabase, createTableMockSupabase, parseJsonResponse, testRoutes } from '@/tests/helpers'
 import { extensionRegistry } from '@/lib/extensions/registry'
 import { GET as dispatch } from '@/app/api/extensions/ext/[...path]/route'
 
@@ -51,7 +52,7 @@ const ctx = {
   companyId: 'company-1',
   extensionId: 'skatteverket',
   requestId: 'req_test',
-  supabase: {},
+  supabase: createTableMockSupabase().supabase,
 } as unknown as ExtensionContext
 
 const request = () => new Request('http://localhost/api/extensions/ext/skatteverket/system-connection')
@@ -79,6 +80,24 @@ describe('GET /system-connection', () => {
     const res = await findRoute().handler(request(), ctx)
     expect(res.status).toBe(200)
     expect(await res.json()).toEqual({ available: false, mode: 'on' })
+  })
+
+  it('a sandbox company hears "not available" and gets no link to appoint an ombud with', async () => {
+    const { supabase } = createTableMockSupabase({ company_settings: { data: { is_sandbox: true } } })
+    const res = await findRoute().handler(request(), { ...ctx, supabase } as unknown as ExtensionContext)
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ available: false, mode: 'on' })
+  })
+
+  it('gives the client link of a sandbox company no way to appoint one either', async () => {
+    const { supabase } = createTableMockSupabase({
+      company_settings: { data: { is_sandbox: true, org_number: '556000-0000', entity_type: 'aktiebolag' } },
+      company_members: { data: { role: 'owner' } },
+    })
+    const services = skatteverketExtension.services as unknown as OmbudLinkServices
+    const asked = { service: supabase as never, companyId: 'company-1', userId: 'user-1' }
+    expect(await services.ombudLinkForCompany(asked)).toEqual({ ok: false, code: 'NOT_AVAILABLE' })
+    expect(await services.checkOmbudForCompany(asked)).toEqual({ ok: false, code: 'NOT_AVAILABLE' })
   })
 
   it('reports unavailable while system auth is off', async () => {

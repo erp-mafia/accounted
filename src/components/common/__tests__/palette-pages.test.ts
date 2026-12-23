@@ -104,7 +104,7 @@ describe('palettePages: the shell tree is the page list', () => {
   it('lists Byrå only for a byrå team member', () => {
     expect(pagesFor().some((p) => p.group === nav.v3_byra)).toBe(false)
     const byra = pagesFor({}, { isByraMember: true }).filter((p) => p.group === nav.v3_byra)
-    expect(byra.map((p) => p.href)).toEqual(['/byra', '/clients', '/byra/activity', '/byra/tasks', '/byra/kpi'])
+    expect(byra.map((p) => p.href)).toEqual(['/byra', '/clients', '/byra/activity', '/byra/tasks', '/byra/time', '/byra/kpi'])
   })
 
   it('lists Åtkomst only to the byrå team’s owners and admins', () => {

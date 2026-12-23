@@ -52,7 +52,7 @@ export function DetailsChips({ chips, isQuote, today, onSelect }: DetailsChipsPr
                 : t('chip_valid_until', { date: date(chip.date) })
             break
           case 'currency':
-            label = chip.currency
+            label = chip.labelled ? t('chip_currency', { currency: chip.currency }) : chip.currency
             break
           case 'language':
             label = chip.language === 'en' ? t('language_en') : t('language_sv')

@@ -95,6 +95,7 @@ export const arsredovisningFile = defineOperation({
   }),
   errorCodes: [
     'EXTENSION_DISABLED',
+    'SANDBOX_BLOCKED',
     'BOLAGSVERKET_NOT_RELEASED',
     'BOLAGSVERKET_FORBIDDEN',
     'BOLAGSVERKET_VERSION_NOT_SIGNED',

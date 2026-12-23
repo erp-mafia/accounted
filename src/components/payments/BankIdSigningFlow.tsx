@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Input } from '@/components/ui/input'
 import { AttnLine } from '@/components/ui/attn-line'
-import { DialogFooter } from '@/components/ui/dialog'
+import { DialogFooter, DialogConsequence } from '@/components/ui/dialog'
 import { useToast } from '@/components/ui/use-toast'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
@@ -820,6 +820,7 @@ export function BankIdSigningFlow({
         {refusal === 'redirect' && <AttnLine>{t('signing_redirect_unsupported')}</AttnLine>}
         <BankPaymentsAllowanceLine usage={usage} count={orders.length} refusal={allowance} canRequest={Boolean(client.usage)} onIncluded={raiseIncluded} onOpened={chargeOpened} />
         <DialogFooter>
+          <DialogConsequence>{t('sign_consequence')}</DialogConsequence>
           {closeButton}
           <Button variant="outline" onClick={() => begin(other)} loading={busy && method === other} disabled={disabled}>
             {methodLabel(other)}

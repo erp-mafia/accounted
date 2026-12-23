@@ -101,7 +101,8 @@ export default function SettlementsPage() {
     if (result.data.outcome === 'booked') {
       toast({ title: t('toast_payment_booked'), action: showVoucherAction(result.data.journal_entry_id) })
     } else {
-      toast({ title: t('toast_payment_needs_review'), description: reviewText(result.data.reason), variant: 'destructive' })
+      // Booked to review, not refused: said calmly, the row shows it waits.
+      toast({ title: t('toast_payment_needs_review'), description: reviewText(result.data.reason) })
     }
   }
 
@@ -114,10 +115,10 @@ export default function SettlementsPage() {
       else failed += 1
     }
     await load()
+    // What was booked first; the rest wait for review on their rows, said calmly.
     toast({
       title: booked > 0 ? t('toast_payments_booked', { count: booked }) : t('toast_payment_needs_review'),
       description: failed > 0 ? t('toast_payments_not_booked', { count: failed }) : undefined,
-      variant: failed > 0 ? 'destructive' : undefined,
     })
   }
 
@@ -129,7 +130,8 @@ export default function SettlementsPage() {
     if (result.data.outcome === 'booked') {
       toast({ title: t('toast_rebooked'), action: showVoucherAction(result.data.journal_entry_id) })
     } else {
-      toast({ title: t('toast_payment_needs_review'), description: reviewText(result.data.reason), variant: 'destructive' })
+      // Booked to review, not refused: said calmly, the row shows it waits.
+      toast({ title: t('toast_payment_needs_review'), description: reviewText(result.data.reason) })
     }
   }
 

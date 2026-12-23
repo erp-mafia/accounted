@@ -1,7 +1,18 @@
+import fs from 'node:fs'
+import path from 'node:path'
 import { describe, it, expect } from 'vitest'
+import { byraBillingHref } from '@/lib/byra-billing/page-open'
+import { NO_COMPANY_DASHBOARD_PATHS } from '@/lib/company/no-company-routes'
+import {
+  BYRA_SETTINGS_HREF,
+  BYRA_SIGNUP_ACCESS_HREF,
+  BYRA_TEMPLATES_HREF,
+  visibleSettingsSections,
+} from '@/lib/navigation/settings-sections'
 import {
   partitionCompaniesByHomeDomain,
   isCompanyHomedOnHost,
+  isCompanylessPage,
   isCockpitLandingRole,
   resolveLandingPath,
   resolveCockpitHref,
@@ -137,6 +148,40 @@ describe('isCompanyHomedOnHost', () => {
         hostBrandTeamId: 'byra-1',
       }),
     ).toBe(false)
+  })
+})
+
+describe('isCompanylessPage', () => {
+  // The path the layout asks about: the address without its query.
+  const pathOf = (href: string) => new URL(href, 'https://app.example.se').pathname
+
+  it.each(['/clients', '/clients/former', '/byra', '/byra/access'])('the byrå cockpit opens on every domain: %s', (path) => {
+    expect(isCompanylessPage(path)).toBe(true)
+  })
+
+  it("the byrå's own settings open on every domain, Stripe's way back to Betalning included", () => {
+    // Betalning and Registrering were cockpit pages (/clients/billing, /clients/access) before they moved here.
+    const hrefs = [BYRA_SETTINGS_HREF, BYRA_SIGNUP_ACCESS_HREF, BYRA_TEMPLATES_HREF, byraBillingHref({ access: 'paid' })]
+    expect(hrefs.filter((href) => !isCompanylessPage(pathOf(href)))).toEqual([])
+  })
+
+  it("a person's own account pages open on every domain, the one that deletes the account included", () => {
+    expect(NO_COMPANY_DASHBOARD_PATHS.filter((path) => !isCompanylessPage(path))).toEqual([])
+  })
+
+  it("every page of the company is the company's", () => {
+    const company = visibleSettingsSections({ hasCompany: true, byraScope: false, byraRole: 'owner', hasMcpExtension: true })
+      .map((section) => section.href)
+      .filter((href) => !NO_COMPANY_DASHBOARD_PATHS.includes(href))
+    const pages = ['/', '/bookkeeping', '/invoices', '/transactions', '/settings', ...company]
+    expect(pages.filter((path) => isCompanylessPage(path))).toEqual([])
+    // A path that only starts like one of the pages above is not that page.
+    expect(['/clients-of-mine', '/settings/accounts', '/settings/teams'].filter((path) => isCompanylessPage(path))).toEqual([])
+  })
+
+  it('is what the dashboard layout asks before it shows the signpost', () => {
+    const layout = fs.readFileSync(path.resolve(__dirname, '../../../app/(dashboard)/layout.tsx'), 'utf8')
+    expect(layout).toContain('const showSignpost = !activeCompanyHomed && !isCompanylessPage(pathname)')
   })
 })
 

@@ -48,6 +48,7 @@ import {
 } from './payment-order-status'
 import {
   providerCodeText,
+  signingFailureText,
   cancelPaymentOrder,
   fetchCompanyVerification,
   fetchPaymentsAvailability,
@@ -625,12 +626,30 @@ export function PaymentOrdersPage() {
                           {order.status === 'approved' && linkByOrder.has(order.id) && (
                             <SigningLinkRowNote link={linkByOrder.get(order.id)!} canCancel={canWrite} onCancelled={refresh} />
                           )}
-                          {shownRefusalCode(order) && (
-                            <span className="ml-2 text-xs text-muted-foreground">{providerCodeText(tStatus, shownRefusalCode(order)) ?? shownRefusalCode(order)}</span>
+                        </>
+                      )
+                      // Why it stands there, in muted words: after the status on a
+                      // phone, else a line of its own under the label. That cell
+                      // takes no width (max-w-0), so the line runs on under the
+                      // other columns and never pushes the amount and the actions
+                      // out of view. The bank's reason for a refused payment also
+                      // says who closed it and why it was never signed.
+                      const refusal = shownRefusalCode(order)
+                      const cancelledBy = order.status === 'cancelled' && !refusal ? order.cancelled_by : null
+                      const signingFailure = refusal ? null : order.last_signing_failure
+                      const notes = showStatus && (refusal || cancelledBy || signingFailure || silentSince) && (
+                        <>
+                          {refusal && <span>{providerCodeText(tStatus, refusal) ?? refusal}</span>}
+                          {cancelledBy && <span>{tStatus(`cancelled_by_${cancelledBy}`)}</span>}
+                          {signingFailure && (
+                            <span>
+                              {tStatus(order.status === 'awaiting_second_signer' ? 'last_countersigning_failed' : 'last_signing_failed', {
+                                date: formatDate(signingFailure.at),
+                                reason: signingFailureText(tStatus, signingFailure.code),
+                              })}
+                            </span>
                           )}
-                          {silentSince && (
-                            <span className="ml-2 text-xs text-muted-foreground">{tStatus('bank_silent_since', { date: formatDate(silentSince) })}</span>
-                          )}
+                          {silentSince && <span>{tStatus('bank_silent_since', { date: formatDate(silentSince) })}</span>}
                         </>
                       )
                       const actions = canWrite && (
@@ -713,8 +732,10 @@ export function PaymentOrdersPage() {
                               {invoiceDue && <span>{invoiceDue}</span>}
                               {payeeWarning}
                               {statusContent}
+                              {notes}
                               {canWrite && <span className={cn('flex flex-wrap items-center gap-x-4 gap-y-1', HOVER_REVEAL_CLASS)}>{actions}</span>}
                             </span>
+                            {notes && <span className="mt-1 hidden w-[36rem] flex-wrap gap-x-2 text-xs text-muted-foreground sm:flex">{notes}</span>}
                           </td>
                           <td className={cn(TD_CLASS, 'hidden whitespace-nowrap tabular-nums sm:table-cell')}>
                             {payeeLabel(order)}

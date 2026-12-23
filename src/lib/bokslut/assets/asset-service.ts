@@ -161,7 +161,7 @@ export class AssetOwnDevelopmentRefusedError extends Error {
     super(
       reason === 'k2'
         ? 'Eget utvecklingsarbete får inte tas upp som tillgång enligt K2 (BFNAR 2016:10 punkt 10.4).'
-        : 'Välj aktiveringsmodellen för internt upparbetade immateriella tillgångar (K3 punkt 18.7) under Inställningar, Bokföring och skatt, innan eget utvecklingsarbete tas upp som tillgång.',
+        : 'Välj aktiveringsmodellen för internt upparbetade immateriella tillgångar (K3 punkt 18.7) under Inställningar, Bokföring, innan eget utvecklingsarbete tas upp som tillgång.',
     )
     this.name = 'AssetOwnDevelopmentRefusedError'
   }

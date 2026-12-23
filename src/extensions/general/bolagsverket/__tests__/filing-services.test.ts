@@ -36,8 +36,9 @@ const body = {
   undertecknare: { pnr: PNR, fornamn: 'Anna', efternamn: 'Svensson', roll: 'Styrelseledamot', epost: 'anna@example.com' },
 }
 
-function client(role: string | null = 'owner', environment = 'test') {
+function client(role: string | null = 'owner', environment = 'test', settings: { data?: unknown; error?: unknown } = {}) {
   return createTableMockSupabase({
+    company_settings: settings,
     company_members: { data: role ? { role } : null, error: null },
     extension_data: { data: { value: { environment } }, error: null },
   }).supabase
@@ -146,6 +147,19 @@ describe('bolagsverket services: the MCP door reaches the route\'s own filing pa
       http_status: 409,
       details: { status: 'ready_for_signature' },
     })
+  })
+
+  it.each([
+    ['a sandbox company', { data: { is_sandbox: true } }, { code: 'SANDBOX_BLOCKED', http_status: 403, error: getErrorEntry('SANDBOX_BLOCKED')!.message_sv }],
+    ['a company whose flag cannot be read', { error: { message: 'connection lost' } }, { http_status: 500 }],
+  ])('%s: nothing is staged and nothing is filed', async (_who, settings, answer) => {
+    const supabase = client('owner', 'test', settings)
+    const refused = { ok: false, ...answer }
+    expect(
+      await services.previewArsredovisningFiling(supabase, 'user-1', 'company-1', { fiscal_period_id: PERIOD, annual_report_version_id: VERSION }),
+    ).toMatchObject(refused)
+    expect(await services.fileArsredovisning(supabase, 'user-1', 'company-1', body)).toMatchObject(refused)
+    expect(submitArsredovisning).not.toHaveBeenCalled()
   })
 
   it('file: validates the body as the route does', async () => {

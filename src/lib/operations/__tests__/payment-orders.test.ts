@@ -278,6 +278,37 @@ describe('payment-orders.get', () => {
     expect(String(db.findCall('payment_orders', 'select')?.[0])).toContain('signing:payment_order_batches!fk_payment_orders_batch(status)')
     expect(found.data).toMatchObject({ status: 'awaiting_signature', provider_status: 'RCVD', bank_confirming: true })
   })
+
+  it('says who cancelled the order and how its latest BankID ended unsigned, so CANC is not read as the bank\'s doing', async () => {
+    db.setTable('payment_orders', { data: orderRow(ORDER_A, { status: 'cancelled', provider_status: 'CANC', cancelled_at: '2026-10-14T14:56:00Z' }) })
+    // The order's own events, then its signing's: answered by which column the read filters on.
+    db.setTable('payment_order_events', (chain) =>
+      chain.some((c) => c.method === 'in' && c.args[0] === 'batch_id')
+        ? { data: [{ payment_order_id: null, batch_id: 'batch-1', event_type: 'error', to_status: null, detail: { code: 'SIGNING_SESSION_EXPIRED', stage: 'signing' }, occurred_at: '2026-10-14T14:50:00Z' }] }
+        : {
+            data: [
+              { payment_order_id: ORDER_A, batch_id: 'batch-1', event_type: 'submitted', to_status: 'submitted', detail: {}, occurred_at: '2026-10-14T14:47:00Z' },
+              { payment_order_id: ORDER_A, batch_id: null, event_type: 'cancelled', to_status: 'cancelled', detail: {}, occurred_at: '2026-10-14T14:56:00Z' },
+            ],
+          },
+    )
+    const found = await run(paymentOrdersGet, { payment_order_id: ORDER_A })
+    if (!found.ok || found.dryRun) throw new Error('unexpected')
+    expect(found.data).toMatchObject({
+      status: 'cancelled',
+      provider_status: 'CANC',
+      cancelled_by: 'person',
+      last_signing_failure: { code: 'SIGNING_SESSION_EXPIRED', at: '2026-10-14T14:50:00Z' },
+    })
+  })
+
+  it('answers the order without its history when the history cannot be read', async () => {
+    db.setTable('payment_orders', { data: orderRow(ORDER_A, { status: 'cancelled' }) })
+    db.setTable('payment_order_events', { data: null, error: { message: 'boom' } })
+    const found = await run(paymentOrdersGet, { payment_order_id: ORDER_A })
+    if (!found.ok || found.dryRun) throw new Error('unexpected')
+    expect(found.data).toMatchObject({ status: 'cancelled', cancelled_by: null, last_signing_failure: null })
+  })
 })
 
 describe('payment-orders.prepare', () => {

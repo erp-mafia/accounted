@@ -5829,9 +5829,9 @@ const FX: Record<string, StructuredErrorEntry> = {
   FX_MONTHLY_REVALUATION_CORRECTION_REFUSED: {
     httpStatus: 409,
     message_sv:
-      'Valutaomvärderingen per månadsskifte och dess återföring rättas inte var för sig: de tar ut varandra över månadsskiftet. Makulera verifikatet på sitt eget datum och omvärdera per månadsskiftet igen under Inställningar, Bokföring och skatt, så bokförs ett nytt par.',
+      'Valutaomvärderingen per månadsskifte och dess återföring rättas inte var för sig: de tar ut varandra över månadsskiftet. Makulera verifikatet på sitt eget datum och omvärdera per månadsskiftet igen under Inställningar, Bokföring, så bokförs ett nytt par.',
     message_en:
-      'A month-end currency revaluation and its återföring are not corrected one at a time: they net to zero across the month end. Reverse the verifikat on its own date and run the month-end revaluation again under Settings, Bookkeeping and tax, which books a new pair.',
+      'A month-end currency revaluation and its återföring are not corrected one at a time: they net to zero across the month end. Reverse the verifikat on its own date and run the month-end revaluation again under Settings, Bookkeeping, which books a new pair.',
     retryable: false,
     remediation: {
       description:
@@ -11345,6 +11345,109 @@ const ACCOUNT_SECURITY: Record<string, StructuredErrorEntry> = {
       description:
         'Do not send the same password again: it is already set (details.passwordChanged is true) and an unchanged password is refused. Sign the user out of all devices, then sign in with the new password.',
     },
+  },
+  // POST /api/account/email: the auth server refuses an address another login
+  // has. The settings form offers the merge (lib/auth/account-merge-link.ts).
+  ACCOUNT_EMAIL_TAKEN: {
+    httpStatus: 409,
+    message_sv: 'Adressen hör till ett annat konto. Är det också ditt kan du slå ihop kontona.',
+    message_en: 'The address belongs to another account. If it is yours too, you can merge the accounts.',
+    retryable: false,
+    remediation: {
+      description:
+        'POST /api/account/merge with the address mails a link to it. Opened in this session, the link merges that account into this one; the address can then be taken.',
+    },
+  },
+  // Merging another login into this one (POST /api/account/merge and
+  // /api/account/merge/confirm, migration *_account_merge.sql). The words the
+  // database answers map to these in lib/auth/account-merge.ts.
+  ACCOUNT_MERGE_NO_ACCOUNT: {
+    httpStatus: 404,
+    message_sv: 'Inget konto har den adressen. Du kan byta till den direkt.',
+    message_en: 'No account has that address. You can change to it directly.',
+    retryable: false,
+  },
+  ACCOUNT_MERGE_SAME_ACCOUNT: {
+    httpStatus: 400,
+    message_sv: 'Det är adressen till kontot du är inloggad på.',
+    message_en: 'That is the address of the account you are signed in to.',
+    retryable: false,
+  },
+  ACCOUNT_MERGE_ACCOUNT_CLOSED: {
+    httpStatus: 409,
+    message_sv: 'Kontot är raderat eller redan ihopslaget med ett annat, så det går inte att slå ihop.',
+    message_en: 'The account has been deleted or already merged into another, so it cannot be merged.',
+    retryable: false,
+  },
+  ACCOUNT_MERGE_OTHER_HAS_SECOND_FACTOR: {
+    httpStatus: 409,
+    message_sv:
+      'Det andra kontot skyddas med en kod från en autentiseringsapp, så en länk i mejlet räcker inte för att slå ihop det. Kontakta oss så hjälper vi dig.',
+    message_en:
+      'The other account is protected by an authenticator app code, so a mailed link is not enough to merge it. Contact us and we will help.',
+    retryable: false,
+  },
+  ACCOUNT_MERGE_OTHER_HAS_BANKID: {
+    httpStatus: 409,
+    message_sv: 'Det andra kontot loggar in med BankID och kan inte slås ihop härifrån. Kontakta oss så hjälper vi dig.',
+    message_en: 'The other account signs in with BankID and cannot be merged from here. Contact us and we will help.',
+    retryable: false,
+  },
+  ACCOUNT_MERGE_OTHER_SPONSORS_SERVICE_ACCOUNT: {
+    httpStatus: 409,
+    message_sv:
+      'Det andra kontot står som ansvarig för ett tjänstekonto, som skulle sluta fungera om kontona slogs ihop. Kontakta oss så hjälper vi dig.',
+    message_en:
+      'The other account is the sponsor of a service account, which would stop working if the accounts were merged. Contact us and we will help.',
+    retryable: false,
+  },
+  ACCOUNT_MERGE_TOO_SOON: {
+    httpStatus: 429,
+    message_sv: 'Vi skickade nyss en länk. Vänta en stund och försök igen.',
+    message_en: 'A link was sent a moment ago. Wait a while and try again.',
+    retryable: true,
+  },
+  ACCOUNT_MERGE_LINK_NOT_FOUND: {
+    httpStatus: 404,
+    message_sv: 'Länken gäller inte. Be om en ny under Inställningar → Ditt konto.',
+    message_en: 'The link is not valid. Ask for a new one under Settings → Your account.',
+    retryable: false,
+  },
+  ACCOUNT_MERGE_LINK_USED: {
+    httpStatus: 410,
+    message_sv: 'Länken är redan använd eller ersatt av en nyare. Be om en ny under Inställningar → Ditt konto.',
+    message_en: 'The link has been used or replaced by a newer one. Ask for a new one under Settings → Your account.',
+    retryable: false,
+  },
+  ACCOUNT_MERGE_LINK_EXPIRED: {
+    httpStatus: 410,
+    message_sv: 'Länken har gått ut. Be om en ny under Inställningar → Ditt konto.',
+    message_en: 'The link has expired. Ask for a new one under Settings → Your account.',
+    retryable: false,
+  },
+  ACCOUNT_MERGE_WRONG_ACCOUNT: {
+    httpStatus: 403,
+    message_sv: 'Länken hör till ett annat konto. Logga in med kontot som bad om sammanslagningen och öppna länken igen.',
+    message_en: 'The link belongs to another account. Sign in with the account that asked for the merge and open the link again.',
+    retryable: false,
+  },
+  ACCOUNT_MERGE_ALREADY_DONE: {
+    httpStatus: 409,
+    message_sv: 'Kontona är redan ihopslagna.',
+    message_en: 'The accounts are already merged.',
+    retryable: false,
+  },
+  ACCOUNT_MERGE_MAIL_FAILED: {
+    httpStatus: 502,
+    message_sv: 'Inget är ändrat. Mejlet med länken kunde inte skickas, försök igen om en stund.',
+    message_en: 'Nothing has changed. The mail with the link could not be sent; try again in a while.',
+    retryable: true,
+  },
+  ACCOUNT_MERGE_FAILED: {
+    httpStatus: 500,
+    message_sv: 'Inget är ändrat. Kontona kunde inte slås ihop just nu, försök igen om en stund.',
+    message_en: 'Nothing has changed. The accounts could not be merged just now; try again in a while.',
+    retryable: true,
   },
 }
 

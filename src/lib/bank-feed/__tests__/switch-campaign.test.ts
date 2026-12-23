@@ -131,14 +131,14 @@ describe('enableBankingClosedToNew', () => {
     expect(enableBankingClosedToNew({ OPENPAYMENTS_SWITCH_DEADLINE: '2026-01-01' })).toBe(true)
   })
 
-  it('says where the bank goes instead: Kopplingar for a bank the new provider reaches, the file import for one it does not', () => {
+  it('says where the bank goes instead: the bank page for a bank the new provider reaches, the file import for one it does not', () => {
     expect(enableBankingClosedMessage('SEB')).toBe(
-      'Den gamla bankkopplingen tar inte emot nya kopplingar. Koppla SEB med BankID under Kopplingar i stället, så hämtas transaktionerna genom den nya leverantören.',
+      'Den gamla bankkopplingen tar inte emot nya kopplingar. Koppla SEB med BankID under Inställningar → Källor → Bank i stället, så hämtas transaktionerna genom den nya leverantören.',
     )
     expect(enableBankingClosedMessage('Wise')).toBe(
       'Den gamla bankkopplingen tar inte emot nya kopplingar. Wise nås inte av den nya leverantören: importera kontoutdrag därifrån som fil under Importera, Bankfil.',
     )
-    expect(enableBankingClosedMessage(null)).toMatch(/^Den gamla bankkopplingen tar inte emot nya kopplingar\. Koppla banken med BankID under Kopplingar/)
+    expect(enableBankingClosedMessage(null)).toMatch(/^Den gamla bankkopplingen tar inte emot nya kopplingar\. Koppla banken med BankID under Inställningar → Källor → Bank i stället/)
   })
 
   it('refuses with the sentence the error registry carries', () => {
@@ -260,7 +260,7 @@ describe('switchStateFor', () => {
     const { supabase, mock } = supabaseWith([eb('e1', 'SEB'), op('o1', 'Swedbank')])
     const state = await switchStateFor({ supabase, companyId: 'co-1' }, { now: NOW, env: { OPENPAYMENTS_SWITCH_DEADLINE: DEADLINE } })
     expect(state).toMatchObject({ state: 'pending', pending: [{ connection_id: 'e1', bank_name: 'SEB' }], open_payments: 1, days_left: 28 })
-    expect(mock.tables()).toEqual(['bank_connections'])
+    expect(mock.tables()).toEqual(['company_settings', 'bank_connections'])
     expect(mock.findCall('bank_connections', 'eq')).toEqual(['company_id', 'co-1'])
     expect(mock.findCall('bank_connections', 'in')).toEqual(['status', ['active', 'pending_selection', 'expired', 'error']])
     expect(mock.findCall('bank_connections', 'is')).toEqual(['superseded_by', null])
@@ -332,7 +332,8 @@ describe('deep links', () => {
     expect(switchDeepLink('abc')).toBe('/settings/connections?bank_connect_switch=abc')
     expect(switchDeepLink('a b', 'https://app.test')).toBe('https://app.test/settings/connections?bank_connect_switch=a%20b')
     expect(switchLinkFor({ pending: [{ connection_id: 'x' }] })).toBe('/settings/connections?bank_connect_switch=x')
-    expect(switchLinkFor({ pending: [{ connection_id: 'x' }, { connection_id: 'y' }] }, 'https://a')).toBe('https://a/settings/connections')
+    // Several: the page with every row, and a query that keeps the visit there (a bare visit opens Källor).
+    expect(switchLinkFor({ pending: [{ connection_id: 'x' }, { connection_id: 'y' }] }, 'https://a')).toBe('https://a/settings/connections?bank_connect_switch=all')
   })
 })
 

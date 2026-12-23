@@ -3729,7 +3729,7 @@ describe('Integration with test helpers', () => {
 // Employee bank-account validation (CreateEmployeeSchema)
 // ============================================================
 
-describe('CreateEmployeeSchema bank details', () => {
+describe('CreateEmployeeSchema salary amount and bank details', () => {
   const baseEmployee = {
     first_name: 'Anna',
     last_name: 'Andersson',
@@ -3747,6 +3747,19 @@ describe('CreateEmployeeSchema bank details', () => {
   it('accepts an employee with no bank details', () => {
     const result = CreateEmployeeSchema.safeParse(baseEmployee)
     expect(result.success).toBe(true)
+  })
+
+  it('refuses a monthly salary of 0 and points to the run without employees', () => {
+    const result = CreateEmployeeSchema.safeParse({ ...baseEmployee, monthly_salary: 0 })
+    expect(result.success).toBe(false)
+    const issue = result.error?.issues.find((i) => i.path[0] === 'monthly_salary')
+    expect(issue?.message).toContain('lönekörningen går att göra utan anställda')
+  })
+
+  it('asks for a missing monthly salary without that pointer', () => {
+    const result = CreateEmployeeSchema.safeParse({ ...baseEmployee, monthly_salary: undefined })
+    const issue = result.error?.issues.find((i) => i.path[0] === 'monthly_salary')
+    expect(issue?.message).toBe('Månadslön krävs och måste vara större än 0 för månadslöneform')
   })
 
   it('accepts a valid clearing + account pair', () => {

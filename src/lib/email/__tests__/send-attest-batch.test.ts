@@ -10,8 +10,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const sendEmail = vi.fn()
 const isConfigured = vi.fn()
-const getEmailService = vi.fn()
-vi.mock('@/lib/email/service', () => ({ getEmailService: (...a: unknown[]) => getEmailService(...a) }))
+const getCompanyEmailService = vi.fn()
+vi.mock('@/lib/email/company-email-service', () => ({ getCompanyEmailService: (...a: unknown[]) => getCompanyEmailService(...a) }))
 const getSenderForCompany = vi.fn()
 vi.mock('@/lib/email/brand-sender', () => ({ getSenderForCompany: (...a: unknown[]) => getSenderForCompany(...a) }))
 
@@ -37,7 +37,7 @@ const notice = () =>
 describe('the attest mail sender', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    getEmailService.mockResolvedValue({ sendEmail: (...a: unknown[]) => sendEmail(...a), isConfigured: () => isConfigured() })
+    getCompanyEmailService.mockResolvedValue({ sendEmail: (...a: unknown[]) => sendEmail(...a), isConfigured: () => isConfigured() })
     isConfigured.mockReturnValue(true)
     getSenderForCompany.mockResolvedValue({ fromName: 'Byrån', fromAddress: 'noreply@byra.example', replyTo: null, brand: { appName: 'Byrån' } })
   })
@@ -79,7 +79,7 @@ describe('the attest mail sender', () => {
   })
 
   it('answers refused when the mail service cannot even be reached (lib/init failed): nothing went out', async () => {
-    getEmailService.mockRejectedValue(new Error('init failed'))
+    getCompanyEmailService.mockRejectedValue(new Error('init failed'))
     expect(await batchMail()).toEqual({ outcome: 'refused' })
     expect(await notice()).toEqual({ outcome: 'refused' })
     expect(sendEmail).not.toHaveBeenCalled()

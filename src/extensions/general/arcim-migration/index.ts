@@ -85,6 +85,7 @@ import { loadMappings, generateImportPreview, findOverlappingPeriodImports } fro
 import { buildMappingTargets } from './lib/mapping-targets'
 import type { ProviderName } from '@/lib/providers/types'
 import { missingTokenCredential } from '@/lib/providers/catalog'
+import { PROVIDER_SIE_FILE_PREFIX } from '@/lib/providers/migration-contract'
 import type { ProviderPreviewCounts } from '@/lib/providers/preview-counts'
 import { FORTNOX_DOCUMENT_SCOPES_APPROVED } from '@/lib/providers/fortnox/oauth'
 import {
@@ -1657,7 +1658,7 @@ export const arcimMigrationExtension: Extension = {
             fileStatuses.push({
               fiscalYear: file.fiscalYear,
               storagePath: archived[index].path,
-              filename: `migration-sie-${file.fiscalYear}.se`,
+              filename: `${PROVIDER_SIE_FILE_PREFIX}${file.fiscalYear}.se`,
               bytes: archived[index].bytes,
               voucherCount,
               previousImport: priorImport
@@ -1821,7 +1822,7 @@ export const arcimMigrationExtension: Extension = {
           }
 
           const job = await submitSIEJob(supabase,companyId,ctx.userId,rawContent,mappings,{
-            filename: 'migration-sie-'+parsed.stats.fiscalYearStart+'.se',
+            filename: `${PROVIDER_SIE_FILE_PREFIX}${parsed.stats.fiscalYearStart}.se`,
             ...options,updateAccountNames:options.updateAccountNames ?? true,
             onExistingPeriod:options.supersedesImportId ? 'replace' : 'block',
           },originalFile,'provider_migration',{source:'migration',via:'provider_migration',

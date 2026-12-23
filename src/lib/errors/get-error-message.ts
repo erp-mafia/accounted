@@ -916,7 +916,8 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
       // the reversed verifikat), a company verification the payment provider
       // refused (no payment was involved, as the registry's says), and one
       // bank account switched on or off on a connection that changed (it has
-      // no account picker to open again, as the registry's says).
+      // no account picker to open again, as the registry's says). A conflict
+      // says which one it is; the registry's English for it is the one word.
       if (
         locale === 'en' &&
         (FINANCE_LEASE_NAMED_REFUSALS.has(structured.code as string) ||
@@ -935,6 +936,7 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
           structured.code === 'BANK_CONFIGURATION_CHANGED' ||
           structured.code === 'MATCH_SI_PAYMENT_FAILED_AFTER_STORNO' ||
           structured.code === 'MATCH_SI_ROW_TAKEN_AFTER_STORNO' ||
+          structured.code === 'CONFLICT' ||
           structured.code === 'FORBIDDEN') &&
         typeof structured.message_en === 'string' &&
         structured.message_en.trim()

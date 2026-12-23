@@ -29,7 +29,8 @@ export function SessionTimeoutModal({
   return (
     <Dialog open onOpenChange={() => {}}>
       <DialogContent
-        className="max-w-md [&>button]:hidden"
+        size="confirm"
+        className="[&>button]:hidden"
         onEscapeKeyDown={(event) => event.preventDefault()}
         onPointerDownOutside={(event) => event.preventDefault()}
         onInteractOutside={(event) => event.preventDefault()}

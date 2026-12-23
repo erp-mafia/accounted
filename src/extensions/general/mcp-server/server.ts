@@ -896,6 +896,7 @@ import { createAffarTools } from './affar-tools'
 import { createFormationTools } from './formation-tools'
 import { createPurchaseCategoryTools } from './purchase-category-tools'
 import { createFeedTools } from './feed-tools'
+import { createByraTimeTools } from './byra-time-tools'
 import { OPEN_QUESTIONS_HOW, answerQuestionWithFact, briefingQuestion, createQuestionTools } from './question-tools'
 import { EMAIL_SUMMARY_TOOL_NAME, createEmailSummaryTool } from './email-summary-tool'
 import { createOperationTools, toolInputSchema, toolOutputSchema } from './operation-tools'
@@ -1513,12 +1514,32 @@ async function registeredOfficeCheck(company: { org_number: string; registered_o
 
 /**
  * gnubok_feedback's refusal of a report that would become a support case
- * while the call does not carry the person's yes. Both sentences and the next
- * step are the registry's.
+ * while the call does not carry the person's yes. The sentences and the next
+ * step are the registry's, except that the English one and the next step say
+ * more when user_approved is not in the call at all. The input is required,
+ * so a client that leaves it out most likely keeps the tools/list from before
+ * it existed (2026-12-13, STALE_TOOLS_LIST_NOTE) and cannot send it: it met
+ * this refusal again after the person's yes. That call is told the door that
+ * takes the yes (CARRIED_FOR_OLD_LISTS), with the company the report was for,
+ * and last what the person can do without this connection.
  */
-function feedbackNeedsUserApproval(): Error {
+function feedbackNeedsUserApproval(approval: unknown, companyId: string): Error {
   const code = 'FEEDBACK_NEEDS_USER_APPROVAL'
-  return codedRefusal(code, getErrorEntry(code)?.message_en ?? code)
+  if (approval !== undefined) return codedRefusal(code, getErrorEntry(code)?.message_en ?? code)
+  const throughBridge = { tool: 'gnubok_feedback', arguments: { context: '...', user_approved: true, company_id: companyId } }
+  return codedRefusal(
+    code,
+    'Not sent: the call has no user_approved, the person\'s yes to this report. It becomes a support case with Accounted in this company\'s name, and support answers by e-mail to the Accounted user this connection belongs to. ' +
+      'Ask the person first: quote the context and the suggestion you will send and say where the answer goes. Call again with user_approved=true only after they said yes. ' +
+      `If your client shows no user_approved on this tool, it kept an older copy of tools/list: after the yes, send the same report through gnubok_stage_tool(${JSON.stringify(throughBridge)}). ` +
+      'If your client shows no gnubok_stage_tool either, the person can send the text themselves from the support form in the app.',
+    {
+      description:
+        'Nothing was sent or saved. Quote the report to the person and ask whether to send it. On a yes, call gnubok_feedback again with user_approved=true, or through gnubok_stage_tool when your client does not show that input. On a no, send nothing.',
+      tool: 'gnubok_feedback',
+      args: { user_approved: true, company_id: companyId },
+    },
+  )
 }
 
 /**
@@ -4630,6 +4651,20 @@ export const DIRECT_BRIDGE_NOTES: ReadonlyMap<string, string> = new Map([
 ])
 
 /**
+ * The listed write gnubok_stage_tool carries all the same, because an input
+ * was added to it after clients had copied tools/list, and a client that keeps
+ * its copy cannot send that input to the tool itself. gnubok_feedback has
+ * required user_approved since 2026-12-13: a ChatGPT connection older than
+ * that was refused on every try, also after the person's yes. The tool itself
+ * still sends nothing without the yes, and nothing reaches the books.
+ *
+ * gnubok_stage_tool and never gnubok_call_tool: that one is annotated
+ * read-only and may be set to always allowed, and this sends a report to
+ * support. A copy of tools/list from 2026-09-21 or later has gnubok_stage_tool.
+ */
+const CARRIED_FOR_OLD_LISTS: ReadonlySet<string> = new Set(['gnubok_feedback'])
+
+/**
  * What the stage bridge carries: every staging tool, and the writes of
  * DIRECT_BRIDGE_NOTES. Approve and reject are not carried, as before: they
  * settle other people's proposals and keep their own listed name and client
@@ -4730,7 +4765,8 @@ function bridgeTargetName(args: Record<string, unknown>): string {
  *               envelope, so stage-then-approve can never both ride a bridge.
  *
  * Both refuse a write that commits directly and a listed write (it keeps its
- * own per-tool permission in the client).
+ * own per-tool permission in the client). The one exception, on stage_tool
+ * only, is CARRIED_FOR_OLD_LISTS.
  *
  * A refusal that sends the agent to a direct call first checks that the key
  * reaches the target: tools/list hides a tool whose scope the key lacks, so
@@ -4760,6 +4796,7 @@ function bridgeRefusalReason(
       ? null
       : `${requestedToolName} is read-only: invoke it through gnubok_call_tool, not gnubok_stage_tool.`
   }
+  if (bridge === 'stage_tool' && CARRIED_FOR_OLD_LISTS.has(target.name)) return null
   if (!ridesStageBridge(target)) {
     return directCall(
       `${requestedToolName} commits directly instead of staging a pending operation, so ${bridgeName} will not invoke it.`,
@@ -7360,6 +7397,12 @@ export const tools: McpTool[] = [
     },
   },
 
+  ...createByraTimeTools({
+    readOnly: ANNOTATIONS_READ_ONLY,
+    write: ANNOTATIONS_IDEMPOTENT_WRITE,
+    remove: ANNOTATIONS_DESTRUCTIVE_IDEMPOTENT_WRITE,
+  }),
+
   {
     name: 'gnubok_portfolio_readiness',
     keywords: ['alla klienter', 'momsavstämning alla', 'bokslut alla', 'redo'],
@@ -9216,7 +9259,7 @@ export const tools: McpTool[] = [
       // without a suggestion, an upvote, every report where the relay is off)
       // is only logged and needs no yes.
       const relayed = agentFeedbackRecipient() !== null && isRelayWorthy(payload)
-      if (relayed && args.user_approved !== true) throw feedbackNeedsUserApproval()
+      if (relayed && args.user_approved !== true) throw feedbackNeedsUserApproval(args.user_approved, companyId)
 
       // "Fungerade det?" at the end of a community flow: a yes is the user's
       // upvote, saved like the one on the Agentinstruktioner page, before the
@@ -32581,7 +32624,8 @@ assertRecommendedLoadoutsValid(new Set(tools.map((t) => t.name)))
  * tools/list. Derived from the registry,
  * never hand-listed, so it cannot drift from bridgeRefusalReason (a test pins
  * that the two agree tool by tool). The bridges themselves are not in it: their
- * pass-through outputSchema is not the staged envelope.
+ * pass-through outputSchema is not the staged envelope. Nor is
+ * CARRIED_FOR_OLD_LISTS, which is called directly by every current client.
  */
 export const STAGE_BRIDGE_TARGETS: readonly McpTool[] = tools.filter(
   (t) => isStagingTool(t) && !isDefaultCatalogTool(t) && t.annotations.effect !== 'read_only',

@@ -7,7 +7,7 @@ import {
   getBeneficialOwners,
 } from './tic-client'
 import type { TICCompanyProfile, TICFinancialReportSummary } from './tic-types'
-import { pickCompanyName, registrationDateToMs } from './lookup'
+import { orgNumberForLog, pickCompanyName, registrationDateToMs } from './lookup'
 import { isLensDocumentCeased } from './lens-status'
 import { beneficialOwnerName, currentPositions, latestNotification, purposeInForce, representativesInForce } from './register-facts'
 import { currentSniCodes } from './sni-codes'
@@ -58,7 +58,7 @@ export async function buildCompanyProfile(
   log: ProfileLog,
   ctx: TicCallContext = {},
 ): Promise<TICCompanyProfile | null> {
-  const cleanedOrgNumber = orgNumber.replace(/[\s-]/g, '')
+  const loggedOrgNumber = orgNumberForLog(orgNumber)
   // Every call of the fan-out is charged to the caller's purpose ('profile'
   // when it named none).
   const callCtx: TicCallContext = { ...ctx, purpose: ctx.purpose ?? 'profile' }
@@ -270,22 +270,22 @@ export async function buildCompanyProfile(
 
   // Log Phase 2 failures
   if (documentsResult.status === 'rejected') {
-    log.warn('[tic] profile: documents fetch failed', { orgNumber: cleanedOrgNumber, companyId, reason: String(documentsResult.reason) })
+    log.warn('[tic] profile: documents fetch failed', { orgNumber: loggedOrgNumber, companyId, reason: String(documentsResult.reason) })
   }
   if (fiscalYearResult.status === 'rejected') {
-    log.warn('[tic] profile: fiscal years fetch failed', { orgNumber: cleanedOrgNumber, companyId, reason: String(fiscalYearResult.reason) })
+    log.warn('[tic] profile: fiscal years fetch failed', { orgNumber: loggedOrgNumber, companyId, reason: String(fiscalYearResult.reason) })
   }
   if (payrollsResult.status === 'rejected') {
-    log.warn('[tic] profile: payrolls fetch failed', { orgNumber: cleanedOrgNumber, companyId, reason: String(payrollsResult.reason) })
+    log.warn('[tic] profile: payrolls fetch failed', { orgNumber: loggedOrgNumber, companyId, reason: String(payrollsResult.reason) })
   }
   if (representativesResult.status === 'rejected') {
-    log.warn('[tic] profile: representatives fetch failed', { orgNumber: cleanedOrgNumber, companyId, reason: String(representativesResult.reason) })
+    log.warn('[tic] profile: representatives fetch failed', { orgNumber: loggedOrgNumber, companyId, reason: String(representativesResult.reason) })
   }
   if (statusResult.status === 'rejected') {
-    log.warn('[tic] profile: status fetch failed', { orgNumber: cleanedOrgNumber, companyId, reason: String(statusResult.reason) })
+    log.warn('[tic] profile: status fetch failed', { orgNumber: loggedOrgNumber, companyId, reason: String(statusResult.reason) })
   }
   if (beneficialOwnersResult.status === 'rejected') {
-    log.warn('[tic] profile: beneficial-owners fetch failed', { orgNumber: cleanedOrgNumber, companyId, reason: String(beneficialOwnersResult.reason) })
+    log.warn('[tic] profile: beneficial-owners fetch failed', { orgNumber: loggedOrgNumber, companyId, reason: String(beneficialOwnersResult.reason) })
   }
 
   // Flatten the beneficial-owners response. Bolagsverket returns one

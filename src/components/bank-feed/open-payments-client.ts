@@ -177,7 +177,7 @@ export interface ConnectionView {
 /** GET /api/bank/open-payments/connections: the company's Open Payments connections and whether the person has a signer on file. */
 export interface OpenPaymentsOverview {
   available: boolean
-  reason: 'no_connector' | 'not_in_pilot' | 'subscription' | null
+  reason: 'no_connector' | 'not_in_pilot' | 'subscription' | 'sandbox' | null
   connections: ConnectionView[]
   signer_known: boolean
 }
