@@ -610,12 +610,14 @@ describe('generateResultatrapport', () => {
       })
     })
 
+    // The comparison year is there to be read in every case (one row for the
+    // full period, a list for a range): only the filter may hold it back.
     it.each([
-      ['a project', {}, { '6': 'P001' }],
-      ['a project over a range', { fromDate: '2026-01-01', toDate: '2026-03-31' }, { '6': 'P001' }],
-      ['a project on a kostnadsställe', {}, { '1': 'KS01', '6': 'P001' }],
-    ])('has no comparison for %s: the code may be another project a year earlier', async (_name, range, dimensions) => {
-      const q = filteredSupabase([PRIOR_PERIOD_ROW])
+      ['a project', {}, { '6': 'P001' }, PRIOR_PERIOD_ROW],
+      ['a project over a range', { fromDate: '2026-01-01', toDate: '2026-03-31' }, { '6': 'P001' }, [PRIOR_PERIOD_ROW]],
+      ['a project on a kostnadsställe', {}, { '1': 'KS01', '6': 'P001' }, PRIOR_PERIOD_ROW],
+    ])('has no comparison for %s: the code may be another project a year earlier', async (_name, range, dimensions, priorRead) => {
+      const q = filteredSupabase(priorRead)
       rent(90000)
 
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -640,6 +642,11 @@ describe('generateResultatrapport', () => {
         { '21': '01' },
       ],
       ['a project in a company without registry rows', [], { '6': 'P001' }],
+      [
+        "a company's own dimension that runs across years",
+        [KOSTNADSSTALLE, PROJEKT, { sie_dim_no: 30, parent_sie_dim_no: null, resets_annually: false }],
+        { '30': 'A1' },
+      ],
     ])('has no comparison for %s', async (_name, registry, dimensions) => {
       const q = filteredSupabase(PRIOR_PERIOD_ROW, registry)
       rent(90000)
