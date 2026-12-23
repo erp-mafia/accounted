@@ -119,11 +119,21 @@ export async function snapshotInvoicePayee(
   const payee = cashAccountPayee(account)
   const current = invoice.payment_details ?? null
   if (opts.persist !== false && JSON.stringify(current) !== JSON.stringify(payee)) {
-    const { error } = await supabase
+    const { data, error } = await supabase
       .from('invoices')
       .update({ payment_details: payee })
       .eq('id', invoice.id)
       .eq('company_id', companyId)
+      .eq('payment_cash_account_id', cashAccountId)
+      .eq('status', 'draft')
+      .select('id')
+    if (!error && !data?.length) {
+      return {
+        ok: false,
+        code: 'INVOICE_SEND_PAYMENT_ACCOUNT_INVALID',
+        details: { cash_account_id: cashAccountId, currency: invoice.currency },
+      }
+    }
     if (error) {
       // Issue must not continue: the document would print a payee the row
       // does not carry, and a later re-render would disagree with it.
@@ -225,4 +235,46 @@ export async function resolveInvoicePaymentAccount(
         .sort(),
     },
   }
+}
+
+export interface PrintedDefaultPayee {
+  /** The selected currency default, or null when the document printed legacy details. */
+  cashAccountId: string | null
+  payee: InvoicePaymentAccount
+}
+
+/**
+ * The company default an invoice without a chosen account prints, read once
+ * before the final render, so the document and the issue name the same
+ * account: the issue pins it (payment_cash_account_id and payment_details)
+ * and the database refuses the issue when the default has moved on or was
+ * removed since (INVOICE_PAYEE_CHANGED, invoice_issue_holds_payee_default).
+ * null when the invoice chose an account, already holds its details, prints
+ * no payee, or the currency has no default account (a legacy entry prints as
+ * before).
+ */
+export async function readPrintedDefaultPayee(
+  supabase: SupabaseClient,
+  companyId: string,
+  invoice: Pick<Invoice, 'currency'>
+    & Partial<Pick<Invoice, 'payment_cash_account_id' | 'payment_details' | 'document_type' | 'credited_invoice_id' | 'total'>>,
+): Promise<PrintedDefaultPayee | null> {
+  if (invoice.payment_cash_account_id || invoice.payment_details) return null
+  if (!invoiceRequiresPaymentAccount({
+    credited_invoice_id: invoice.credited_invoice_id ?? null,
+    document_type: invoice.document_type ?? 'invoice',
+    total: invoice.total,
+  })) return null
+  const { data, error } = await supabase
+    .from('invoice_payee_defaults')
+    .select('cash_account_id')
+    .eq('company_id', companyId)
+    .eq('currency', invoice.currency)
+    .maybeSingle()
+  if (error) throw new Error(`invoice_payee_defaults lookup failed: ${error.message}`)
+  const cashAccountId = (data as { cash_account_id?: string } | null)?.cash_account_id
+  if (!cashAccountId) return null
+  const account = await loadPayeeAccount(supabase, companyId, cashAccountId)
+  if (!account || !isBankCashAccount(account) || !isUsableInvoicePayee(account, invoice.currency)) return null
+  return { cashAccountId, payee: cashAccountPayee(account) }
 }

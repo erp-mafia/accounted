@@ -145,7 +145,7 @@ describe('DELETE /api/cash-accounts/[id] (#3130: remove a wrongly synced, unbook
     const response = await DELETE(deleteReq('?dry_run=true'), createMockRouteParams({ id: CA_1931 }))
     const { status, body } = await parseJsonResponse<{ data: Record<string, unknown> }>(response)
     expect(status).toBe(200)
-    expect(body.data).toEqual({ cash_account_id: CA_1931, ledger_account: '1931', transactions: 162, underlag: 1 })
+    expect(body.data).toEqual({ cash_account_id: CA_1931, ledger_account: '1931', transactions: 162, underlag: 1, ledger_entries: 0, primary: false, invoice_payee: false })
     expect(rpcCalls()[0][1]).toMatchObject({ p_dry_run: true })
   })
 

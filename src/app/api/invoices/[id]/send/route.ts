@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server'
 import { resolveCompanyEntityType } from '@/lib/company/entity-type'
 import { emitInvoiceSent } from '@/lib/invoices/invoice-sent-event'
 import { renderInvoicePdfBuffer } from '@/lib/invoices/render-invoice-pdf'
-import { snapshotInvoicePayee } from '@/lib/invoices/invoice-payee'
+import { readPrintedDefaultPayee, snapshotInvoicePayee } from '@/lib/invoices/invoice-payee'
 import { getEmailService } from '@/lib/email/service'
 import { sendOutcome } from '@/lib/email/send-outcome'
 import { resolveInvoiceSender } from '@/lib/email/invoice-sender'
@@ -49,7 +49,7 @@ import {
   resolveInvoiceEmailRecipients,
   resolveInvoiceReplyTo,
 } from '@/lib/invoices/email-recipients'
-import { invoiceRequiresPaymentAccount } from '@/lib/cash-accounts/invoice-payment-accounts'
+import { invoiceRequiresPaymentAccount, resolveInvoicePaymentAccount } from '@/lib/cash-accounts/invoice-payment-accounts'
 import { invoiceLacksCustomer } from '@/lib/invoices/invoice-customer'
 import { errorResponse, errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { guardSandbox } from '@/lib/sandbox/guard'
@@ -194,6 +194,9 @@ export const POST = withRouteContext(
         details: { customerId: customer.id },
       })
     }
+
+    // Read the default first so a removed default cannot fall back to older company settings.
+    const configuredPayee = isCreditNote ? null : await readPrintedDefaultPayee(supabase, companyId!, invoice as Invoice)
 
     const { data: company, error: companyError } = await supabase
       .from('company_settings')
@@ -379,7 +382,20 @@ export const POST = withRouteContext(
     // the in-memory copy: the DB flip happens when the invoice is issued,
     // right before the email, but if we render with the stale 'draft' status
     // the customer receives a PDF stamped "UTKAST".
-    const renderableInvoice = { ...(invoice as Invoice), status: 'sent' as const }
+    // An invoice without a chosen account prints the company default: read it
+    // once here, render with exactly it, and issue with it pinned, so the
+    // email and the stored invoice name the same account (or the issue is
+    // refused when the default changed in between).
+    const typedInvoice = invoice as Invoice
+    const legacyPayee = paymentAccountRequired && !typedInvoice.payment_cash_account_id && !typedInvoice.payment_details
+      ? resolveInvoicePaymentAccount(company as CompanySettings, typedInvoice.currency)
+      : null
+    const printedDefaultPayee = configuredPayee ?? (legacyPayee ? { cashAccountId: null, payee: legacyPayee } : null)
+    const renderableInvoice = {
+      ...(invoice as Invoice),
+      status: 'sent' as const,
+      ...(printedDefaultPayee ? { payment_details: printedDefaultPayee.payee } : {}),
+    }
     const { buffer: pdfBuffer } = await renderInvoicePdfBuffer({
       supabase,
       companyId,
@@ -505,6 +521,7 @@ export const POST = withRouteContext(
           settings: company as CompanySettings,
           log: opLog,
           customLines,
+          printedDefaultPayee,
         })
       // Sent from the list without the booking's review (review_shown:
       // false): a booking review rule's match is refused, not stamped.
@@ -546,7 +563,7 @@ export const POST = withRouteContext(
     // stays issued: it is finished the way mark-sent finishes one (underlag
     // archived on its verifikat) and the caller is told to deliver it by hand.
     const issuedButNotDelivered = async (whenNothingBooked: () => NextResponse) => {
-      if (!issuedJournalEntryId && (await restoreUnbookedDraft(supabase, companyId!, id, opLog))) {
+      if (!issuedJournalEntryId && (await restoreUnbookedDraft(supabase, companyId!, id, opLog, { unpinPayee: !!printedDefaultPayee }))) {
         return whenNothingBooked()
       }
       const archiveFailure = isRealInvoice
