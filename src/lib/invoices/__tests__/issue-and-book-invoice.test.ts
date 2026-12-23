@@ -638,7 +638,10 @@ describe('issueAndBookInvoice', () => {
     expect(mockRenewPaymentLink).toHaveBeenCalledExactlyOnceWith(mockSupabase, 'company-1', 'user-1', draft, log)
   })
 
-  it('issues the draft only as it was read: everything the PDF, the email and the verifikat are built on is compared', async () => {
+  it.each([
+    ['left empty', { payment_cash_account_id: null, delivery_date: null, exchange_rate: null, delivery_country: null, ore_rounding: null, payment_link_url: null }],
+    ['filled in', { payment_cash_account_id: null, delivery_date: '2026-06-10', exchange_rate: 11.5, delivery_country: 'NO', ore_rounding: false, payment_link_url: 'https://pay.example/1' }],
+  ])('issues the draft only as it was read, what is optional %s: everything the PDF, the email and the verifikat are built on is compared', async (_case, optional) => {
     enqueue({ data: [{ id: 'inv-1' }], error: null }) // CAS flip
     mockCreateInvoiceJournalEntry.mockResolvedValue({ id: 'je-7' })
     enqueue({ data: null, error: null }) // journal_entry_id link
@@ -654,13 +657,14 @@ describe('issueAndBookInvoice', () => {
       total: 1543.21,
       deduction_total: 0,
     }
-    const leftEmpty = { payment_cash_account_id: null, delivery_date: null, exchange_rate: null, ore_rounding: null, payment_link_url: null }
 
-    expect(await issue(makeDraft({ ...asRead, ...leftEmpty }))).toMatchObject({ ok: true })
+    expect(await issue(makeDraft({ ...asRead, ...optional }))).toMatchObject({ ok: true })
 
     const compared = findCalls('invoices', 'match').map(([query]) => Object.fromEntries(Object.entries(query as object).filter(([, value]) => value !== undefined)))
-    expect(compared).toEqual([asRead])
-    expect(findCalls('invoices', 'is')).toEqual(Object.keys(leftEmpty).map((column) => [column, null]))
+    const empty = Object.entries(optional).filter(([, value]) => value === null)
+    const filled = Object.entries(optional).filter(([, value]) => value !== null)
+    expect(compared).toEqual([{ ...asRead, ...Object.fromEntries(filled) }])
+    expect(findCalls('invoices', 'is')).toEqual(empty)
   })
 
   it('compares the payment link as it was renewed on the way, not as it was read', async () => {

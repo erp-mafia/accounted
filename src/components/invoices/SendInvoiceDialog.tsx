@@ -249,6 +249,9 @@ export default function SendInvoiceDialog({
   const [issuedAnyway, setIssuedAnyway] = useState(false)
   // The mail provider gave no clear answer: the customer may have it already.
   const [sendUnclear, setSendUnclear] = useState(false)
+  // Changed while it was being issued: what is shown and edited here is for
+  // the invoice as it was, so the next confirm is made in a new dialog.
+  const [changedSince, setChangedSince] = useState(false)
   // One confirm at a time: a second press while one runs does nothing.
   const confirmingRef = useRef(false)
   // The proposed rows read as a table; "Ändra konteringen" turns them into
@@ -359,6 +362,7 @@ export default function SendInvoiceDialog({
       setCreateFailed(false)
       setIssuedAnyway(false)
       setSendUnclear(false)
+      setChangedSince(false)
       return
     }
 
@@ -728,6 +732,10 @@ export default function SendInvoiceDialog({
           setSendUnclear(isUnconfirmedSend(refusal))
           if (!numbered) onInvoiceChanged?.()
         }
+        if (refusal?.error?.code === 'INVOICE_CHANGED_DURING_ISSUE') {
+          setChangedSince(true)
+          if (!numbered) onInvoiceChanged?.()
+        }
         throw new Error(await getResponseErrorMessage(response, 'invoice', locale))
       }
       const data = await response.json()
@@ -922,8 +930,11 @@ export default function SendInvoiceDialog({
 
   // The footer's left (Stil v3): what the primary does, or why it failed. A
   // send that failed after this confirm created the invoice says so in the
-  // editor's words: it is saved with its number and can be sent from here.
-  const failure = submitError ? confirmFailure(createFailed ? 'create' : 'send', issuedAnyway ? null : createdNumber) : null
+  // editor's words: it is saved with its number and can be sent from here
+  // (not once it was issued all the same, or changed meanwhile).
+  const failure = submitError
+    ? confirmFailure(createFailed ? 'create' : 'send', issuedAnyway || changedSince ? null : createdNumber)
+    : null
   const footerError: FooterLine | null = submitError
     ? failure === 'create_failed'
       ? { title: tDetail('finalize_failed_title'), message: submitError }
@@ -1387,6 +1398,7 @@ export default function SendInvoiceDialog({
             disabled={
               !isInitialized ||
               sendUnclear ||
+              changedSince ||
               (editable && (!isBalanced || hasOrphanAmounts)) ||
               (mode === 'email' && (isSandbox || !canEmail || !!recipientError || attachmentsBusy)) ||
               payeeGap ||

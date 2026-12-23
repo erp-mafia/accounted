@@ -418,15 +418,17 @@ export async function markInvoiceSentAndBook(
       subtotal: invoice.subtotal ?? undefined,
       vat_amount: invoice.vat_amount ?? undefined,
       vat_treatment: invoice.vat_treatment ?? undefined,
+      delivery_country: invoice.delivery_country ?? undefined,
       total: invoice.total ?? undefined,
       deduction_total: invoice.deduction_total ?? undefined,
       ore_rounding: invoice.ore_rounding ?? undefined,
       payment_link_url: invoice.payment_link_url ?? undefined,
     })
-  // The five a draft usually leaves empty: set since, it was changed too.
+  // Those a draft can leave empty: set since, it was changed too.
   if (invoice.payment_cash_account_id === null) draftAsRead = draftAsRead.is('payment_cash_account_id', null)
   if (invoice.delivery_date === null) draftAsRead = draftAsRead.is('delivery_date', null)
   if (invoice.exchange_rate === null) draftAsRead = draftAsRead.is('exchange_rate', null)
+  if (invoice.delivery_country === null) draftAsRead = draftAsRead.is('delivery_country', null)
   if (invoice.ore_rounding === null) draftAsRead = draftAsRead.is('ore_rounding', null)
   if (invoice.payment_link_url === null) draftAsRead = draftAsRead.is('payment_link_url', null)
   const { data: updatedRows, error: updateError } = await draftAsRead.select('id')

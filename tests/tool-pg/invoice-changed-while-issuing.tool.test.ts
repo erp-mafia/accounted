@@ -18,7 +18,7 @@ vi.mock('@/lib/supabase/server', async () => {
   return { createClient: vi.fn(), createServiceClient: () => createToolPgClient() }
 })
 
-import { renewPaymentLinkOfEarlierTry } from '@/lib/extensions/payment-links'
+import { applyPaymentLinkToInvoice, renewPaymentLinkOfEarlierTry } from '@/lib/extensions/payment-links'
 import { extensionRegistry } from '@/lib/extensions/registry'
 import { snapshotInvoicePayee } from '@/lib/invoices/invoice-payee'
 import { markInvoiceSentAndBook, type IssuableInvoice } from '@/lib/invoices/issue-and-book-invoice'
@@ -96,6 +96,19 @@ async function draft() {
 
 const NOTHING_BOOKED = { verifikat: 0, receivable: 0 }
 
+/** Payment links are turned on for the company, and its provider answers with this. */
+async function withPaymentLinks(companyId: string, createInvoicePaymentLink: () => Promise<{ url: string; externalId: string } | null>, run: () => Promise<void>) {
+  await getPool().query('UPDATE public.company_settings SET invoice_payment_links_enabled = true WHERE company_id = $1', [companyId])
+  const provider = vi.spyOn(extensionRegistry, 'getAll').mockResolvedValue([
+    { id: 'psp', name: 'PSP', version: '1.0.0', services: { createInvoicePaymentLink } },
+  ])
+  try {
+    await run()
+  } finally {
+    provider.mockRestore()
+  }
+}
+
 describe('a draft saved again while it is being issued', () => {
   it('is not booked with an amount the invoice no longer has', async () => {
     const sale = await draft()
@@ -112,7 +125,7 @@ describe('a draft saved again while it is being issued', () => {
     expect(await sale.books()).toEqual(NOTHING_BOOKED)
   })
 
-  it('is not issued with anything it no longer has: document type, customer, account, dates, currency, VAT treatment, deduction, rounding, payment link', async () => {
+  it('is not issued with anything it no longer has: document type, customer, account, dates, currency, VAT treatment, delivery country, deduction, rounding, payment link', async () => {
     const sale = await draft()
     const first = await insertCashAccount({ companyId: sale.companyId, ledgerAccount: '1930' })
     const second = await insertCashAccount({ companyId: sale.companyId, ledgerAccount: '1940' })
@@ -129,6 +142,9 @@ describe('a draft saved again while it is being issued', () => {
       ['exchange_rate = NULL', []],
       ["vat_treatment = 'export'", []],
       ["vat_treatment = 'standard_25'", []],
+      ["delivery_country = 'NO'", []],
+      ["delivery_country = 'DE'", []],
+      ['delivery_country = NULL', []],
       ["currency = 'EUR'", []],
       ["currency = 'SEK'", []],
       ['deduction_total = 300', []],
@@ -173,6 +189,24 @@ describe('a draft whose payment account was removed while it was being issued', 
   })
 })
 
+describe('a payment link pasted while the first one was being made', () => {
+  it('stays on the draft, which is not issued with the made one', async () => {
+    const sale = await draft()
+    const invoice = await sale.read()
+    const pastedMeanwhile = async () => {
+      await sale.save("payment_link_url = 'https://pay.example/own'")
+      return { url: 'https://pay.example/made', externalId: 'plink_made' }
+    }
+    await withPaymentLinks(sale.companyId, pastedMeanwhile, async () => {
+      expect(await applyPaymentLinkToInvoice(sale.supabase, sale.companyId, invoice.user_id, invoice, log)).toMatchObject({ failure: expect.any(String) })
+    })
+
+    expect(await sale.issue(invoice)).toMatchObject({ ok: false, errorCode: 'INVOICE_CHANGED_DURING_ISSUE' })
+    expect(await sale.read()).toMatchObject({ status: 'draft', payment_link_url: 'https://pay.example/own', stripe_payment_link_id: null })
+    expect(await sale.books()).toEqual(NOTHING_BOOKED)
+  })
+})
+
 describe('an invoice nobody else changed', () => {
   it('is issued after the door has written its own number, payee and payment link', async () => {
     const sale = await draft()
@@ -197,23 +231,28 @@ describe('an invoice nobody else changed', () => {
     expect(await sale.read()).toMatchObject({ status: 'sent', payment_cash_account_id: account, payment_details: { bankgiro: '5050-1055' } })
   })
 
+  it('gets its first payment link, and is issued with it on the same read', async () => {
+    const sale = await draft()
+    const invoice = await sale.read()
+    await withPaymentLinks(sale.companyId, async () => ({ url: 'https://pay.example/first', externalId: 'plink_first' }), async () => {
+      expect(await applyPaymentLinkToInvoice(sale.supabase, sale.companyId, invoice.user_id, invoice, log)).toEqual({ failure: null })
+    })
+
+    expect(await sale.issue(invoice)).toMatchObject({ ok: true })
+    expect(await sale.read()).toMatchObject({ status: 'sent', payment_link_url: 'https://pay.example/first', stripe_payment_link_id: 'plink_first' })
+  })
+
   it.each([
     ['renewed', { url: 'https://pay.example/new', externalId: 'plink_new' }],
     ['withdrawn', null],
   ])('is issued at once when the payment link of an earlier try was %s on the way', async (_case, answer) => {
     const sale = await draft()
-    await getPool().query('UPDATE public.company_settings SET invoice_payment_links_enabled = true WHERE company_id = $1', [sale.companyId])
     await sale.save(`payment_link_url = 'https://pay.example/old', stripe_payment_link_id = 'plink_old'`)
-    const provider = vi.spyOn(extensionRegistry, 'getAll').mockResolvedValue([
-      { id: 'psp', name: 'PSP', version: '1.0.0', services: { createInvoicePaymentLink: async () => answer } },
-    ])
-    try {
-      const invoice = await sale.read()
+    const invoice = await sale.read()
+    await withPaymentLinks(sale.companyId, async () => answer, async () => {
       await renewPaymentLinkOfEarlierTry(sale.supabase, sale.companyId, invoice.user_id, invoice, log)
       expect(await sale.issue(invoice)).toMatchObject({ ok: true })
-    } finally {
-      provider.mockRestore()
-    }
+    })
     expect(await sale.read()).toMatchObject({
       status: 'sent',
       payment_link_url: answer?.url ?? null,
@@ -227,7 +266,8 @@ describe('an invoice nobody else changed', () => {
     const account = await insertCashAccount({ companyId: sale.companyId, ledgerAccount: '1930' })
     await sale.save(
       `currency = 'EUR', exchange_rate = 11.432578, subtotal = 1234.57, vat_amount = 308.64, total = 1543.21,
-       remaining_amount = 1543.21, deduction_total = 0.1, delivery_date = '2026-03-01', payment_cash_account_id = $2,
+       remaining_amount = 1543.21, deduction_total = 0.1, delivery_date = '2026-03-01',
+       delivery_country = 'NO', ore_rounding = false, payment_cash_account_id = $2,
        payment_link_url = 'https://pay.example/a?ref=1,2(3)&namn=%C3%A5%20"x"'`,
       [account],
     )
