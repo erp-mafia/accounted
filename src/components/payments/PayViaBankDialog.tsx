@@ -321,7 +321,8 @@ export default function PayViaBankDialog({ open, onOpenChange, invoiceIds, invoi
 
   return (
     <Dialog open={open} onOpenChange={close}>
-      <DialogContent className={single ? 'max-w-4xl' : 'max-w-2xl'}>
+      {/* One payment sits beside its invoice (document); several are a list (wide). */}
+      <DialogContent size={single ? 'document' : 'wide'}>
         {phase !== 'request' && (
           <DialogHeader>
             <DialogTitle>{title}</DialogTitle>
