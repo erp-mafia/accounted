@@ -125,6 +125,7 @@ describe('direct MCP writes are safe to retry', () => {
       'gnubok_create_transactions',
       'gnubok_generate_rot_rut_file',
       'gnubok_remove_byra_task',
+      'gnubok_set_byra_agreement',
       'gnubok_update_byra_task',
       'gnubok_upload_document',
       'gnubok_upsert_cash_forecast_rows',

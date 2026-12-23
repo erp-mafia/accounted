@@ -1,6 +1,6 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`v1 spec snapshot > matches the recorded endpoint count > endpoint-count 1`] = `546`;
+exports[`v1 spec snapshot > matches the recorded endpoint count > endpoint-count 1`] = `550`;
 
 exports[`v1 spec snapshot > matches the recorded endpoint key set > endpoint-keys 1`] = `
 [
@@ -64,6 +64,8 @@ exports[`v1 spec snapshot > matches the recorded endpoint key set > endpoint-key
   "GET /api/v1/companies/:companyId/beneficial-owners",
   "GET /api/v1/companies/:companyId/budgets",
   "GET /api/v1/companies/:companyId/budgets/:id",
+  "GET /api/v1/companies/:companyId/byra-agreements",
+  "GET /api/v1/companies/:companyId/byra-invoicing/to-invoice",
   "GET /api/v1/companies/:companyId/capabilities",
   "GET /api/v1/companies/:companyId/capital-events",
   "GET /api/v1/companies/:companyId/cash-accounts",
@@ -319,6 +321,7 @@ exports[`v1 spec snapshot > matches the recorded endpoint key set > endpoint-key
   "POST /api/v1/companies/:companyId/budgets/:id/import",
   "POST /api/v1/companies/:companyId/budgets/:id/lines",
   "POST /api/v1/companies/:companyId/budgets/:id/spread",
+  "POST /api/v1/companies/:companyId/byra-invoicing/invoices",
   "POST /api/v1/companies/:companyId/byra-tasks",
   "POST /api/v1/companies/:companyId/byra-tasks/:id/complete",
   "POST /api/v1/companies/:companyId/capital-changes",
@@ -537,6 +540,7 @@ exports[`v1 spec snapshot > matches the recorded endpoint key set > endpoint-key
   "PUT /api/v1/byra/time-weeks/:week",
   "PUT /api/v1/companies/:companyId/assets/:id/tax-plan",
   "PUT /api/v1/companies/:companyId/assets/:id/transition-split",
+  "PUT /api/v1/companies/:companyId/byra-agreements",
   "PUT /api/v1/companies/:companyId/cash-accounts/payee-defaults",
   "PUT /api/v1/companies/:companyId/documents/:id/type",
   "PUT /api/v1/companies/:companyId/employees/:id/absence",
@@ -557,7 +561,7 @@ exports[`v1 spec snapshot > matches the recorded module catalogue > endpoint-mod
 {
   "assets": 10,
   "bank-feed": 7,
-  "byra": 13,
+  "byra": 17,
   "capital": 16,
   "collections": 7,
   "corporate": 19,

@@ -209,10 +209,10 @@ export function createOperationTools(operations: readonly AnyOperation[], deps: 
         annotations: deps.readOnly,
         catalogVisibility: binding.visibility ?? 'search',
         keywords: binding.keywords,
-        async execute(args, companyId, userId, supabase) {
+        async execute(args, companyId, userId, supabase, actor) {
           const input = parseOrThrow(op, inputSchema, args)
           const outcome = await op.run(
-            { supabase, companyId, userId, log: log.child({ operation: op.id }) },
+            { supabase, companyId, userId, log: log.child({ operation: op.id }), keyCompanies: actor?.allowedCompanyIds },
             input,
             { dryRun: false },
           )
@@ -252,8 +252,10 @@ export function createOperationTools(operations: readonly AnyOperation[], deps: 
       undeclaredArgs: UNDECLARED_STAGING_ARGS,
       async execute(args, companyId, userId, supabase, actor) {
         // __keyScopes: the calling key's grant, injected by the dispatcher
-        // for the tools whose refusal names a follow-up call.
+        // for the tools whose refusal names a follow-up call, or whose input
+        // decides that a further scope is needed.
         const { dry_run, idempotency_key, __keyScopes, [PREVIEW_TOKEN_ARG]: rawPreviewToken, ...rest } = args
+        const keyScopes = Array.isArray(__keyScopes) ? (__keyScopes as ApiKeyScope[]) : undefined
         const previewTokenSent = sentPreviewToken(rawPreviewToken)
         const prepare = deps.prepareInput?.[op.id]
         const prepared = prepare ? await prepare(rest, { supabase, companyId }) : { args: rest }
@@ -261,7 +263,7 @@ export function createOperationTools(operations: readonly AnyOperation[], deps: 
         // The preview runs every check the commit will run, so a staged
         // operation that could never commit is refused here, not at approval.
         const preview = await op.run(
-          { supabase, companyId, userId, log: log.child({ operation: op.id }), forApproval: true },
+          { supabase, companyId, userId, log: log.child({ operation: op.id }), forApproval: true, keyScopes, keyCompanies: actor?.allowedCompanyIds },
           input,
           { dryRun: true },
         )
@@ -271,7 +273,7 @@ export function createOperationTools(operations: readonly AnyOperation[], deps: 
             : stage.refusal?.(
                 { code: preview.code, details: preview.details },
                 input as Record<string, unknown>,
-                Array.isArray(__keyScopes) ? (__keyScopes as ApiKeyScope[]) : undefined,
+                keyScopes,
               )
           if (refusal) throw refusal
           throwOutcomeFailure(preview)
@@ -340,12 +342,12 @@ function directWriteTool(op: AnyOperation, inputSchema: JsonSchema, description:
     annotations: DIRECT_WRITE_ANNOTATIONS,
     catalogVisibility: binding.visibility ?? 'search',
     keywords: binding.keywords,
-    async execute(args, companyId, userId, supabase) {
+    async execute(args, companyId, userId, supabase, actor) {
       // Private dispatcher fields (__keyScopes, ...) are not the caller's input.
       const rest = Object.fromEntries(Object.entries(args).filter(([name]) => !name.startsWith('__')))
       const input = parseOrThrow(op, inputSchema, rest)
       const outcome = await op.run(
-        { supabase, companyId, userId, log: log.child({ operation: op.id }), door: 'mcp' },
+        { supabase, companyId, userId, log: log.child({ operation: op.id }), door: 'mcp', keyCompanies: actor?.allowedCompanyIds },
         input,
         { dryRun: false },
       )

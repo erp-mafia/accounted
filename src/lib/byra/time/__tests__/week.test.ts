@@ -17,6 +17,7 @@ const entry = (extra: Partial<TimeEntryRow>): TimeEntryRow => ({
   note: null,
   source: 'app',
   external_reference: null,
+  invoice_id: null,
   created_at: '2026-12-14T08:00:00Z',
   updated_at: '2026-12-14T08:00:00Z',
   ...extra,

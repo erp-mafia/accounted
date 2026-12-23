@@ -805,6 +805,19 @@ const K3_TRANSITION = {
 const MARCH_DRAFT = { status: 'draft', period_year: 2026, period_month: 3, deviation_period_start: null, deviation_period_end: null }
 
 const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
+  // The byrå's hours: an owner of the team, the company it invoices from, and
+  // one hour at the firm's own price for a client with a customer card.
+  gnubok_invoice_byra_time: {
+    args: { through: '2026-11-30', clients: [{ client_name: 'Alfa AB' }] },
+    rows: {
+      team_members: { team_id: SOME_UUID, role: 'owner', teams: { id: SOME_UUID, name: 'Byrån', kind: 'byra' } },
+      company_members: { role: 'owner' },
+      byra_invoicing: { company_id: COMPANY_ID, default_hourly_rate: 900 },
+      byra_time_entries: { user_id: USER_ID, company_id: null, client_name: 'Alfa AB', activity: 'Lön', worked_on: '2026-11-03', hours: 1, billable_hours: 1, note: null },
+      customers: { name: 'Alfa AB', customer_type: 'swedish_business', org_number: null, language: 'sv' },
+    },
+    empty: ['articles', 'byra_client_agreements', 'byra_billed_periods'],
+  },
   // Kapital och utdelning (Bolaget, generated only while BOLAGET_COMPANY_IDS
   // names a company): an aktiebolag whose aktiebok holds one owner of 1 000
   // A-shares, a dividend decided at the årsstämma (booked for the payout), a

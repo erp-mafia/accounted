@@ -181,6 +181,7 @@ export function v1OperationHandler(op: AnyOperation) {
         log: ctx.log,
         ...(ctx.apiKeyId ? { apiKeyId: ctx.apiKeyId } : {}),
         keyScopes: ctx.scopes,
+        keyCompanies: ctx.allowedCompanyIds,
       }
       const input = parsed.data as Record<string, unknown>
       // An input that does what a dashboard route the invoicing role does

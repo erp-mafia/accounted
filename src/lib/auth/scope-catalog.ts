@@ -79,8 +79,8 @@ export const API_KEY_SCOPES = {
   // hours are personal data (internal hours and absence among them) that a key
   // made for the clients' books must not open. Never bookkeeping, so REST and
   // MCP both write directly.
-  'time:read':          { label: 'Byråns tid: läs',     description: 'Läs tiden byråns team har lagt in: din egen, och teamets tid på klienter om du är ägare eller administratör' },
-  'time:write':         { label: 'Byråns tid: skriv',   description: 'Lägg in, ändra och ta bort tid och lås veckor i byråns tidrapportering (skrivs direkt, når aldrig bokföringen eller lönen)' },
+  'time:read':          { label: 'Byråns tid: läs',     description: 'Läs tiden byråns team har lagt in: din egen, och teamets tid på klienter, avtalen och vad som kan faktureras om du är ägare eller administratör' },
+  'time:write':         { label: 'Byråns tid: skriv',   description: 'Lägg in, ändra och ta bort tid och lås veckor i byråns tidrapportering, och ändra klienternas avtal om du är ägare eller administratör (skrivs direkt, når aldrig bokföringen eller lönen)' },
 } as const
 
 export type ApiKeyScope = keyof typeof API_KEY_SCOPES
@@ -300,6 +300,11 @@ export const TOOL_SCOPE_MAP: Record<string, ApiKeyScope> = {
   gnubok_update_byra_time:                'time:write',
   gnubok_remove_byra_time:                'time:write',
   gnubok_lock_byra_time_week:             'time:write',
+  // What the firm's clients pay for the hours, on the company it invoices from.
+  gnubok_list_byra_time_to_invoice:       'time:read',
+  gnubok_list_byra_agreements:            'time:read',
+  gnubok_set_byra_agreement:              'time:write',
+  gnubok_invoice_byra_time:               'invoices:write',
   gnubok_portfolio_readiness:             'reports:read',
   gnubok_run_across_companies:            'companies:read',
   gnubok_stage_across_companies:          'companies:read',

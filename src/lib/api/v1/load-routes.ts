@@ -562,6 +562,9 @@ import '@/app/api/v1/byra/time-weeks/[week]/route'
 import '@/app/api/v1/companies/[companyId]/byra-tasks/route'
 import '@/app/api/v1/companies/[companyId]/byra-tasks/[id]/route'
 import '@/app/api/v1/companies/[companyId]/byra-tasks/[id]/complete/route'
+import '@/app/api/v1/companies/[companyId]/byra-invoicing/to-invoice/route'
+import '@/app/api/v1/companies/[companyId]/byra-invoicing/invoices/route'
+import '@/app/api/v1/companies/[companyId]/byra-agreements/route'
 import '@/app/api/v1/companies/[companyId]/client-links/route'
 
 // crm#1367: kvittning, a customer invoice set off against a supplier invoice

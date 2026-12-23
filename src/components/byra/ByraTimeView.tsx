@@ -1,6 +1,7 @@
 'use client'
 
 import { useRef, useState, useTransition } from 'react'
+import Link from 'next/link'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { useLocale, useTranslations } from 'next-intl'
 import { PageHeader } from '@/components/ui/page-header'
@@ -16,6 +17,7 @@ import { ChevronLeftIcon, ChevronRightIcon, ClockIcon, PlusIcon } from '@/compon
 import { cn } from '@/lib/utils'
 import { useMediaQuery } from '@/lib/hooks/use-media-query'
 import { addDaysIso } from '@/lib/dates/iso'
+import { managesByra } from '@/lib/byra/access-model'
 import { dayHeading, shortWeekday, weekNumber, weekRange } from '@/lib/byra/tasks/format'
 import { formatHours } from '@/lib/byra/time/hours'
 import type { ByraTimePageData } from '@/lib/byra/time/load'
@@ -113,13 +115,20 @@ export default function ByraTimeView({ data }: { data: ByraTimePageData }) {
         title={t('title')}
         help={<HelpPopover>{data.people ? t('help_team') : t('help')}</HelpPopover>}
         action={
-          // An empty week holds the one Logga tid itself, and a locked week takes no hours until it is opened.
-          emptyWeek || locked ? undefined : (
-            <Button size="toolbar" onClick={() => openDialog()} disabled={!data.available}>
-              <PlusIcon className="h-4 w-4" aria-hidden="true" />
-              {t('log_time')}
-            </Button>
-          )
+          <>
+            {data.available && managesByra(data.role) && (
+              <Button size="toolbar" variant="outline" asChild>
+                <Link href="/byra/time/invoicing">{t('invoice_time')}</Link>
+              </Button>
+            )}
+            {/* An empty week holds the one Logga tid itself, and a locked week takes no hours until it is opened. */}
+            {!emptyWeek && !locked && (
+              <Button size="toolbar" onClick={() => openDialog()} disabled={!data.available}>
+                <PlusIcon className="h-4 w-4" aria-hidden="true" />
+                {t('log_time')}
+              </Button>
+            )}
+          </>
         }
       />
 

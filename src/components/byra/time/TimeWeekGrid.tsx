@@ -193,6 +193,14 @@ function HoursCell({ entries, label, locked, autoFocus, onCommit, onOpenList }: 
   const shown = entries.length > 0 ? formatHours(sumHours(entries.map((entry) => entry.hours)), locale) : ''
 
   if (locked) return <span className="px-2">{shown}</span>
+  // On an invoice, or a draft of one: the hours stand until that is gone.
+  if (entries.length === 1 && entries[0]!.invoice_id) {
+    return (
+      <span className="px-2 text-muted-foreground" title={t('invoiced')}>
+        {shown}
+      </span>
+    )
+  }
   if (entries.length > 1) {
     return (
       <Button size="toolbar" variant="ghost" className="w-full justify-end bg-secondary/30 px-2 font-normal tabular-nums" aria-label={t('cell_several', { line: label, count: entries.length })} onClick={onOpenList}>
