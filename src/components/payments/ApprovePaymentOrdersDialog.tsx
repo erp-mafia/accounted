@@ -6,7 +6,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFailure, DialogFooter, 
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
-import { cn, formatCurrency } from '@/lib/utils'
+import { formatCurrency } from '@/lib/utils'
 import { approvePaymentOrders, orderInvoiceLabel, payeeLabel, PaymentsClientError, type PaymentOrder } from './payments-client'
 import { RequestSigningLinkButton } from './RequestSigningLinkDialog'
 import { DocumentCheckLine, InvoiceDocumentButton, InvoiceDocumentSheet, PaymentBesideDocument, paymentFromOrder } from './InvoiceDocumentPreview'
@@ -99,8 +99,9 @@ export function ApprovePaymentOrdersDialog({ orders, onOpenChange, onApproved, o
   return (
     <Dialog open onOpenChange={onOpenChange}>
       <DialogContent
-        // max-w-xl keeps the three footer buttons on one line for the usual case.
-        className={cn('outline-none', payments.length === 1 ? 'max-w-4xl' : 'max-w-xl')}
+        // One payment sits beside its invoice (document); several are a list (form).
+        className="outline-none"
+        size={payments.length === 1 ? 'document' : 'form'}
         // Focus starts on the dialog itself, not on the first document icon:
         // Tab reaches the rows from the top.
         onOpenAutoFocus={(event) => {
