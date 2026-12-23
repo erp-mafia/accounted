@@ -2,7 +2,15 @@ import { describe, expect, it } from 'vitest'
 import type { InvoiceExtractionResult } from '@/types'
 import { SE_PURCHASE_CATEGORY_PACK } from '@/lib/bookkeeping/bas-data/purchase-category-accounts'
 import { purchaseVatNature } from '@/lib/vat/purchase-category-vat-nature'
-import { costAccountFor, planOneClick, purchaseEntryDate, type OneClickInput, type OneClickLine, type OneClickPlan } from '../inkorg-one-click'
+import {
+  costAccountFor,
+  planOneClick,
+  purchaseEntryDate,
+  repeatsLastCategory,
+  type OneClickInput,
+  type OneClickLine,
+  type OneClickPlan,
+} from '../inkorg-one-click'
 
 type Extraction = InvoiceExtractionResult
 
@@ -743,6 +751,60 @@ describe('planOneClick: construction work with no VAT on it', () => {
     }))
     expect(plan.ask).toBeNull()
     expect(plan.vat).toEqual({ kind: 'input', amount: 2000, rates: [0.25] })
+  })
+})
+
+describe('repeatsLastCategory: when last time\'s category may stand with nobody asked', () => {
+  const receipt = (overrides: Parameters<typeof doc>[0] & { merchantCategory?: Extraction['merchantCategory'] } = {}): Extraction => ({
+    ...doc({
+      documentKind: 'receipt',
+      supplier: { name: 'Exempeltrafiken AB' },
+      invoice: { invoiceDate: '2026-05-20' },
+      totals: { total: 40, vatAmount: 2.26 },
+      ...overrides,
+    }),
+    merchantCategory: overrides.merchantCategory === undefined ? 'other' : overrides.merchantCategory,
+  })
+  const train = 'expense.travel.train'
+
+  it('a Swedish receipt in kronor with its VAT on it', () => {
+    expect(repeatsLastCategory(receipt(), train)).toBe(true)
+  })
+
+  it('never with no VAT on it: a builder\'s work may be the buyer\'s to self-assess', () => {
+    const work = receipt({ supplier: { name: 'Exempelbygg AB' }, totals: { total: 18000, vatAmount: 0 } })
+    expect(repeatsLastCategory(work, 'expense.equipment.rental')).toBe(false)
+    // The plan itself would book it without a question.
+    const plan = planOneClick(input({ reading: work, category: 'expense.equipment.rental', bank: { ...BANK, amountSek: -18000 } }))
+    expect([plan.ask, plan.vat]).toEqual([null, { kind: 'none' }])
+  })
+
+  it('never an invoice, nor a receipt whose merchant kind was not read: a caterer\'s dinner looks like any other', () => {
+    expect(repeatsLastCategory(receipt({ documentKind: 'supplier_invoice', merchantCategory: null }), train)).toBe(false)
+    expect(repeatsLastCategory(receipt({ documentKind: 'supplier_invoice' }), train)).toBe(false)
+    expect(repeatsLastCategory(receipt({ merchantCategory: null }), train)).toBe(false)
+    expect(repeatsLastCategory(null, train)).toBe(false)
+  })
+
+  it('never a category with a limited deduction, or one that shares an account with it', () => {
+    for (const code of [
+      'expense.representation.staff',
+      'expense.travel.car_rental',
+      'expense.marketing.gifts',
+      // 7690 holds gifts too, 5831 a meal on the trip.
+      'expense.personnel.refreshments',
+      'expense.travel.hotel',
+    ] as const) {
+      expect(repeatsLastCategory(receipt(), code)).toBe(false)
+    }
+  })
+
+  it('never from a seller abroad, in another currency, above the asset limit, or without a total', () => {
+    expect(repeatsLastCategory(receipt({ supplier: { name: 'Example GmbH', vatNumber: 'DE123456789' } }), train)).toBe(false)
+    expect(repeatsLastCategory(receipt({ supplier: { name: 'Example Ltd', address: '1 Example Street, Dublin, Ireland' } }), train)).toBe(false)
+    expect(repeatsLastCategory(receipt({ invoice: { invoiceDate: '2026-05-20', currency: 'EUR' } }), train)).toBe(false)
+    expect(repeatsLastCategory(receipt({ totals: { total: 64000, vatAmount: 12800 } }), 'expense.equipment.tools')).toBe(false)
+    expect(repeatsLastCategory(receipt({ totals: { total: null, vatAmount: 2.26 } }), train)).toBe(false)
   })
 })
 
