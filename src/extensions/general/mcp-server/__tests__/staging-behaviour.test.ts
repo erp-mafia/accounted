@@ -395,6 +395,8 @@ function createRecordingClient(
     // A read for the posted storno of a verifikat (storno-target.ts) finds
     // none: no verifikat here is corrected yet.
     let stornoRead = false
+    // A read for another row than the one held (a name twin) finds none.
+    let otherRowRead = false
     const chain: unknown = new Proxy(
       {},
       {
@@ -402,7 +404,7 @@ function createRecordingClient(
           if (prop === 'then') {
             return (resolve: (value: unknown) => void) =>
               resolve(
-                empty.includes(table) || stornoRead
+                empty.includes(table) || stornoRead || otherRowRead
                   ? { data: single ? null : [], error: null, count: 0 }
                   : { data: single ? row : [row], error: null, count: counts[table] ?? 1 },
               )
@@ -425,6 +427,12 @@ function createRecordingClient(
               if (column === 'reverses_id') stornoRead = true
               const byId = column === 'id' ? rowsById[table]?.[String(value)] : undefined
               if (byId) row = { ...row, id: value, ...byId }
+              return chain
+            }
+          }
+          if (prop === 'neq') {
+            return (column: string, value: unknown) => {
+              if (column === 'id' && value === row.id) otherRowRead = true
               return chain
             }
           }
@@ -1679,12 +1687,10 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
     args: { is_active: false },
     rows: { account_dimension_rules: { rule_type: 'required', value_id: null } },
   },
-  // A learned booking rule: renamed, or paused. Every read of the table
-  // answers the same row, so the rename's name-twin read finds an inactive
-  // one, which never refuses (the active-template read filters in SQL).
+  // A learned booking rule: renamed, or paused.
   gnubok_rename_counterparty_template: {
     args: { counterparty_name: 'Hallon' },
-    rows: { categorization_templates: { counterparty_name: 'hallon ab 4471', counterparty_aliases: [], debit_account: '6211', credit_account: '1930', is_active: false, mode: 'paused', always_review: false } },
+    rows: { categorization_templates: { counterparty_name: 'hallon ab 4471', counterparty_aliases: [], debit_account: '6211', credit_account: '1930', is_active: true, mode: 'propose', always_review: false } },
   },
   gnubok_update_counterparty_template: {
     args: { mode: 'paused' },

@@ -6708,7 +6708,7 @@
     "rename_cancel": "Cancel",
     "toast_renamed": "Template renamed",
     "toast_rename_failed": "Could not rename the template",
-    "toast_duplicate_name": "A template with this name already exists"
+    "toast_duplicate_name": "A template with this name already exists. It may be paused: see Bookkeeping rules."
   },
   "settings_tax_form": {
     "entity_form_heading": "Company form",
@@ -15141,6 +15141,13 @@
       "pause_reason_placeholder": "For example: wrong account since the supplier changed",
       "pause_consequence": "Nothing booked changes",
       "pause_confirm": "Pause the rule",
+      "delete": "Delete",
+      "delete_title": "Delete the rule for {counterparty}?",
+      "delete_description": "The rule is deleted for good. Nothing booked changes. Book the counterparty again and a new rule can be created.",
+      "delete_description_paused": "The rule is deleted for good. Nothing booked changes. The counterparty can get suggestions again: keep the rule paused if you do not want them.",
+      "delete_confirm": "Delete the rule",
+      "delete_failed": "The rule could not be deleted. Try again.",
+      "toast_deleted": "Rule deleted",
       "dry_run_action": "Test on 12 months",
       "dry_run_none": "Would not have hit any bank row in the last 12 months.",
       "dry_run_summary": "Would have hit {hits, plural, one {# bank row} other {# bank rows}} in the last 12 months{booked, plural, =0 {.} other {: {same} booked the same way, {different} differently.}}",

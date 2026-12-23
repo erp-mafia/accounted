@@ -17,7 +17,8 @@ vi.mock('@/lib/auth/require-write', () => ({
 vi.mock('@/lib/init', () => ({ ensureInitialized: vi.fn() }))
 
 import { GET as listRules } from '../route'
-import { GET as getRule, PATCH as patchRule } from '../[id]/route'
+import { requireWritePermission } from '@/lib/auth/require-write'
+import { DELETE as deleteRule, GET as getRule, PATCH as patchRule } from '../[id]/route'
 
 const RULE_ID = '11111111-1111-4111-8111-111111111111'
 const rule = {
@@ -281,5 +282,55 @@ describe('PATCH /api/rules/[id]', () => {
     enqueue({ data: null })
     const res = await patch({ mode: 'propose' })
     expect(res.status).toBe(404)
+  })
+})
+
+describe('DELETE /api/rules/[id]', () => {
+  const remove = (id = RULE_ID) =>
+    deleteRule(createMockRequest(`/api/rules/${id}`, { method: 'DELETE' }), { params: Promise.resolve({ id }) })
+
+  it('returns 401 when not authenticated', async () => {
+    requireAuthMock.mockResolvedValue({ error: NextResponse.json({ error: 'Unauthorized' }, { status: 401 }) })
+    expect((await remove()).status).toBe(401)
+    expect(supabase.from).not.toHaveBeenCalled()
+  })
+
+  it('returns 403 for a member who may only read', async () => {
+    vi.mocked(requireWritePermission).mockResolvedValueOnce({
+      ok: false,
+      response: NextResponse.json({ error: 'Forbidden' }, { status: 403 }),
+    })
+    expect((await remove()).status).toBe(403)
+    expect(supabase.from).not.toHaveBeenCalled()
+  })
+
+  it('rejects a malformed id', async () => {
+    expect((await remove('nope')).status).toBe(400)
+    expect(supabase.from).not.toHaveBeenCalled()
+  })
+
+  it('returns 404 when the rule is not the company’s', async () => {
+    enqueue({ data: null })
+    expect((await remove()).status).toBe(404)
+  })
+
+  it('deletes the one rule, scoped to the company', async () => {
+    enqueue({ data: { id: RULE_ID } })
+    const { status, body } = await parseJsonResponse<{ data: { id: string } }>(await remove())
+    expect(status).toBe(200)
+    expect(body.data).toEqual({ id: RULE_ID })
+    expect(findCalls('categorization_templates', 'delete')).toHaveLength(1)
+    expect(findCalls('categorization_templates', 'eq')).toEqual([
+      ['company_id', 'company-1'],
+      ['id', RULE_ID],
+    ])
+  })
+
+  it('answers a failed delete as an error, never as deleted', async () => {
+    enqueue({ error: { code: '57014', message: 'canceling statement due to statement timeout' } })
+    const { status, body } = await parseJsonResponse<{ data?: unknown; error?: string }>(await remove())
+    expect(status).toBe(500)
+    expect(body.data).toBeUndefined()
+    expect(body.error).toBeTruthy()
   })
 })

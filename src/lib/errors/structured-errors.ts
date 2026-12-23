@@ -14076,11 +14076,11 @@ const DIMENSION: Record<string, StructuredErrorEntry> = {
   },
   COUNTERPARTY_TEMPLATE_NAME_TAKEN: {
     httpStatus: 409,
-    message_sv: 'Det finns redan en mall med det här namnet.',
-    message_en: 'Another active counterparty template already has this name.',
+    message_sv: 'Det finns redan en mall med det här namnet, aktiv eller pausad.',
+    message_en: 'Another counterparty template, active or paused, already has this name.',
     remediation: {
       description:
-        'Pick another name: two active templates cannot share one. gnubok_get_counterparty_templates lists the names in use.',
+        'Pick another name: two templates cannot share one, and a paused one keeps its name. gnubok_get_counterparty_templates with include_paused true lists the names in use.',
     },
   },
   // Account dimension rules (lib/dimensions/rules-service.ts, operations

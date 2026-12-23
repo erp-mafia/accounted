@@ -245,6 +245,26 @@ export async function updateRule(
 }
 
 /**
+ * Delete a rule for good; false when the company has no such rule. Nothing
+ * booked depends on the row: a verifikat never carries it, the counterparty
+ * graph drops its link (ON DELETE SET NULL), and the table's audit trigger
+ * keeps the whole rule, when and by whom in the behandlingshistorik. A paused
+ * rule also silences what the counterparty's history would propose, so
+ * deleting one can bring those proposals back: the confirm says so.
+ */
+export async function deleteRule(supabase: SupabaseClient, companyId: string, id: string): Promise<boolean> {
+  const { data, error } = await supabase
+    .from('categorization_templates')
+    .delete()
+    .eq('company_id', companyId)
+    .eq('id', id)
+    .select('id')
+    .maybeSingle()
+  if (error) throw error
+  return data !== null
+}
+
+/**
  * Stored names are lowercase, single-spaced keys (the matcher compares them
  * against normalized bank descriptions). A typed name gets the same shape;
  * display re-capitalizes through formatCounterpartyName().
@@ -255,8 +275,8 @@ export function counterpartyTemplateKey(input: string): string {
 
 /**
  * Why a rename was refused: the name is shorter than two characters, the
- * template is not an active one of the company, or another active template
- * already has the name.
+ * template is not an active one of the company, or another template, active
+ * or paused, already has the name.
  */
 export type RenameRefusal = 'NAME_TOO_SHORT' | 'NOT_FOUND' | 'NAME_TAKEN'
 
@@ -296,19 +316,18 @@ export async function renameCounterpartyTemplate(
   const previousName = current.counterparty_name
   if (previousName === newName) return { ok: true, template: current, changed: false, previousName }
 
-  // (company_id, counterparty_name) is UNIQUE and includes soft-deleted
-  // rows. An active twin is a real conflict the user can see and resolve;
-  // an inactive twin is invisible to them, so it is removed instead of
-  // blocking the rename (a learned pattern, not a retention-bound record).
+  // (company_id, counterparty_name) is UNIQUE and a paused rule holds its
+  // name too. It is listed in Regler, where a person resumes or deletes it
+  // (deleteRule), so a rename never removes it on the side.
   const { data: twin, error: twinError } = await supabase
     .from('categorization_templates')
-    .select('id, is_active')
+    .select('id')
     .eq('company_id', companyId)
     .eq('counterparty_name', newName)
     .neq('id', id)
     .maybeSingle()
   if (twinError) throw twinError
-  if (twin?.is_active) return { ok: false, reason: 'NAME_TAKEN' }
+  if (twin) return { ok: false, reason: 'NAME_TAKEN' }
 
   const aliases = [...(current.counterparty_aliases || [])]
   if (!aliases.includes(current.counterparty_name)) aliases.push(current.counterparty_name)
@@ -320,15 +339,6 @@ export async function renameCounterpartyTemplate(
       changed: true,
       previousName,
     }
-  }
-
-  if (twin) {
-    const { error: purgeError } = await supabase
-      .from('categorization_templates')
-      .delete()
-      .eq('id', twin.id)
-      .eq('company_id', companyId)
-    if (purgeError) throw purgeError
   }
 
   const { data: updated, error: updateError } = await supabase

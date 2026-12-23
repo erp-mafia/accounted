@@ -6708,7 +6708,7 @@
     "rename_cancel": "Avbryt",
     "toast_renamed": "Mallen döptes om",
     "toast_rename_failed": "Kunde inte byta namn på mallen",
-    "toast_duplicate_name": "Det finns redan en mall med det här namnet"
+    "toast_duplicate_name": "Det finns redan en mall med det här namnet. Den kan vara pausad: se Bokföringsregler."
   },
   "settings_tax_form": {
     "entity_form_heading": "Företagsform",
@@ -15141,6 +15141,13 @@
       "pause_reason_placeholder": "Till exempel: fel konto efter leverantörsbytet",
       "pause_consequence": "Inget bokfört ändras",
       "pause_confirm": "Pausa regeln",
+      "delete": "Ta bort",
+      "delete_title": "Ta bort regeln för {counterparty}?",
+      "delete_description": "Regeln tas bort för gott. Inget bokfört ändras. Bokför du motparten igen kan en ny regel skapas.",
+      "delete_description_paused": "Regeln tas bort för gott. Inget bokfört ändras. Motparten kan få förslag igen: låt regeln vara pausad om du inte vill ha det.",
+      "delete_confirm": "Ta bort regeln",
+      "delete_failed": "Regeln kunde inte tas bort. Försök igen.",
+      "toast_deleted": "Regeln är borttagen",
       "dry_run_action": "Testa på 12 månader",
       "dry_run_none": "Hade inte träffat någon bankrad de senaste 12 månaderna.",
       "dry_run_summary": "Hade träffat {hits, plural, one {# bankrad} other {# bankrader}} de senaste 12 månaderna{booked, plural, =0 {.} other {: {same, plural, one {# bokförd} other {# bokförda}} likadant, {different} annorlunda.}}",
