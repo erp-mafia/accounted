@@ -40,6 +40,7 @@ import {
   type RecurringLineAccrual,
 } from '@/lib/invoices/recurring-accrual'
 import { invoiceLineAccrualRefusals } from '@/lib/bookkeeping/accruals/line-eligibility'
+import { accrualMonthSplit, resolveAccrualAmountSek } from '@/lib/bookkeeping/accruals/stated-period'
 import { isZeroRatedInvoiceTreatment } from '@/lib/bookkeeping/invoice-line-vat-treatment'
 import { requireAccountingMethod } from '@/lib/company/accounting-method'
 import { isBalanceSheetAccount } from '@/lib/invoices/posting-account'
@@ -120,7 +121,7 @@ export interface ExecuteResult {
 const MANUAL_SEND_WARNING =
   'Auto-utskick misslyckades: fakturan finns som utkast och kan skickas manuellt.'
 
-/** The schedule warning when a line asked for periodisering and the invoice got none; the reason follows. */
+/** The schedule warning when a line asked for periodisering and did not get it; the reason follows. */
 const NOT_ACCRUED_WARNING = 'Fakturan skapades utan periodisering'
 
 /**
@@ -746,8 +747,15 @@ export async function executeRecurringSchedule(
       && !(isBalanceSheetAccount(articleAccount) && itemRate > 0)
         ? articleAccount
         : null
-    const accrual =
+    let accrual =
       item.accrue_to_period && invoiceLineAccrualRefusals(item).length === 0 ? lineAccrual : null
+    // Fewer öre than months: no periodisering can be made of it when the
+    // invoice is issued, and the net would stay on 2970 for good.
+    const net = { amount: lineTotal, currency: schedule.currency, exchangeRate }
+    if (accrual && resolveAccrualAmountSek(net) !== null && accrualMonthSplit(accrual, net) === null) {
+      accrual = null
+      accrualWarning = `${NOT_ACCRUED_WARNING} på minst en rad: beloppet är för litet för att fördelas på periodens månader.`
+    }
     return {
       invoice_id: invoice.id,
       sort_order: index,

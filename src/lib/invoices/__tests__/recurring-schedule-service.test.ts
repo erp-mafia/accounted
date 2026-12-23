@@ -2310,6 +2310,25 @@ describe('executeRecurringSchedule text rows and placeholders', () => {
       expect(result.warning).toContain('utan periodisering')
     })
 
+    it('leaves a line with fewer öre than months out, with a warning, and defers the others', async () => {
+      const line = (id: string, unitPrice: number) => ({
+        id, schedule_id: 'sched-1', sort_order: 0, line_type: 'product', description: id, quantity: 1, unit: 'st', unit_price: unitPrice, vat_rate: 25, accrue_to_period: true,
+      })
+      const deferred = { accrual_period_start: '2027-01-01', accrual_period_end: '2028-12-31', accrual_balance_account: '2970' }
+      enqueueAccrualSpawn()
+      const result = await executeRecurringSchedule(
+        client,
+        rent({ interval_months: 24, items: [line('a', 0.23), line('b', 0.24), line('c', 10000)] }),
+        december,
+      )
+      expect(lines()[0]).toMatchObject({ line_total: 0.23, ...NOT_DEFERRED })
+      expect(lines()[1]).toMatchObject({ line_total: 0.24, ...deferred })
+      expect(lines()[2]).toMatchObject({ line_total: 10000, ...deferred })
+      expect(result.warning).toBe(
+        'Fakturan skapades utan periodisering på minst en rad: beloppet är för litet för att fördelas på periodens månader.',
+      )
+    })
+
     it('creates nothing when the accounting method cannot be read', async () => {
       enqueue({ data: customer, error: null })
       enqueue({ data: { vat_registered: true }, error: null })
