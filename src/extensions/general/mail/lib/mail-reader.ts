@@ -54,10 +54,11 @@
  * pages, and no step started that could run past the run's deadline. A
  * mailbox that catches up (from the oldest open fiscal year) reads its new
  * mail first and one catch-up page after it, at most MAX_CATCH_UPS of them
- * under way at once, so new mail never waits behind a catch-up. Connect
- * answers CONNECTOR_RATE_LIMITED both for one mailbox's own budget (a few
- * calls a minute) and for the whole key: the first waits that mailbox out
- * and the run goes on; KEY_LIMITED_AFTER refusals in a row, with no call
+ * under way at once, and leaves the day's new mail a share of the Inkorg
+ * quota (NEW_MAIL_DAY_RESERVE), so new mail never waits behind a catch-up.
+ * Connect answers CONNECTOR_RATE_LIMITED both for one mailbox's own budget
+ * (a few calls a minute) and for the whole key: the first waits that mailbox
+ * out and the run goes on; KEY_LIMITED_AFTER refusals in a row, with no call
  * answered between them, can only be the key's and stop the run.
  *
  * Two callers. The cron reads every consented mailbox of the switched-on
@@ -189,6 +190,13 @@ export const READER_PAUSE_MS = 24 * 60 * 60 * 1000
  */
 export const DAY_QUOTA_RESERVE = 150
 export const MINUTE_QUOTA_RESERVE = 10
+/**
+ * What a catch-up leaves of the day's quota beside DAY_QUOTA_RESERVE: a busy
+ * mailbox's day of new mail. A catch-up files for days on end and at night
+ * too, so without it the reader's share would be spent before the day's mail
+ * came, and that mail would wait for midnight.
+ */
+export const NEW_MAIL_DAY_RESERVE = 150
 /** The largest message downloaded: Gmail's own limit for a received mail. */
 export const MAX_MESSAGE_BYTES = 50 * 1024 * 1024
 /** One download of a message from Connect's copy. */
@@ -332,7 +340,7 @@ function emptySummary(): MailReaderSummary {
 
 /**
  * The first day a read asks for when it has no cursor: a margin before the
- * newest mail the reader filed, or before the last good read when it filed
+ * newest mail its stream filed, or before the last good read when it filed
  * none (Connect refused the cursor, or a restart never finished), else
  * FIRST_READ_LOOKBACK_DAYS back. A mail read again costs nothing: what the
  * door handled is left out without a download.
@@ -717,7 +725,10 @@ type ReadPass =
   /**
    * While a catch-up runs: the newest mail, NEW_MAIL_DAYS back, from a
    * listing of its own. Nothing of it is stored: the stream's cursor, its
-   * held answer and their failures stay the catch-up's. What it files the
+   * held answer and their failures stay the catch-up's, and so does its
+   * newest filed mail. It is where the stream starts again when Gmail no
+   * longer has the history since the catch-up began, and this pass reads one
+   * page, so older mail than it filed may still be unread. What it files the
    * catch-up later leaves out, as any mail already handled.
    */
   | { kind: 'new_mail' }
@@ -743,14 +754,17 @@ async function readMailbox(read: MailboxRead, pass: ReadPass, outcome: PassOutco
   // re-read of the same answer knows not to file it again.
   let pageFiled = [...mailbox.pageFiled]
   // The new mail pass keeps nothing of its own answers: what is written is the stream's, as it was.
-  const held = () => (newMail ? { failures: mailbox.failures, pageFiled: mailbox.pageFiled } : { failures, pageFiled })
+  const held = () =>
+    newMail
+      ? { failures: mailbox.failures, pageFiled: mailbox.pageFiled, newestFiledAt: mailbox.newestFiledAt }
+      : { failures, pageFiled, newestFiledAt }
   const fail = (code: string, nextReadAt: number | null = null, onlyForGrant?: string) => {
     outcome.held = true
-    return recordReadFailure(service, connection, { code, now: now(), nextReadAt, ...held(), newestFiledAt, onlyForGrant })
+    return recordReadFailure(service, connection, { code, now: now(), nextReadAt, ...held(), onlyForGrant })
   }
   const wait = (nextReadAt: number | null) => {
     outcome.held = true
-    return recordReadWait(service, connection, { nextReadAt, ...held(), newestFiledAt })
+    return recordReadWait(service, connection, { nextReadAt, ...held() })
   }
 
   const firstToken = await read.accessToken(service, connection, {})
@@ -888,7 +902,7 @@ async function readMailbox(read: MailboxRead, pass: ReadPass, outcome: PassOutco
     const pageIds = new Set(page.messages.map((message) => message.id))
     const filedNow = pageFiled.filter((id) => pageIds.has(id))
 
-    // The share of the Inkorg quota this page may use, leaving the reserve.
+    // The share of the Inkorg quota this page may use, leaving the reserve, and of a catch-up's the day's new mail too.
     let quotaRoom = Infinity
     let quotaWait: number | null = null
     if (toFile.length > 0) {
@@ -896,8 +910,9 @@ async function readMailbox(read: MailboxRead, pass: ReadPass, outcome: PassOutco
       if (!left) {
         quotaRoom = 0
       } else {
-        quotaRoom = Math.max(0, Math.min(left.day - DAY_QUOTA_RESERVE, left.minute - MINUTE_QUOTA_RESERVE))
-        if (left.day - DAY_QUOTA_RESERVE <= 0) quotaWait = nextStockholmDay(now())
+        const dayRoom = left.day - DAY_QUOTA_RESERVE
+        quotaRoom = Math.max(0, Math.min(backfilling ? dayRoom - NEW_MAIL_DAY_RESERVE : dayRoom, left.minute - MINUTE_QUOTA_RESERVE))
+        if (dayRoom <= 0) quotaWait = nextStockholmDay(now())
       }
     }
 
@@ -917,7 +932,8 @@ async function readMailbox(read: MailboxRead, pass: ReadPass, outcome: PassOutco
         summary.notFiled += toFile.length - index
       }
       if (quotaRoom <= 0) {
-        read.quotaShort.add(companyId)
+        // A catch-up out of its own share waits alone, to the next run: new mail still has room, here and in the company's other mailboxes.
+        if (!backfilling || quotaWait !== null) read.quotaShort.add(companyId)
         waitFrom ??= { nextReadAt: quotaWait }
         carry()
         break
@@ -1040,7 +1056,7 @@ async function readMailbox(read: MailboxRead, pass: ReadPass, outcome: PassOutco
     }
     if (newMail) {
       // One page, the newest. The mailbox was read now; its position stays the catch-up's.
-      await saveNewMailRead(service, connection, { now: now(), newestFiledAt })
+      await saveNewMailRead(service, connection, { now: now() })
       break
     }
     await saveReadPosition(service, connection, { cursor: page.nextCursor, now: now(), newestFiledAt })

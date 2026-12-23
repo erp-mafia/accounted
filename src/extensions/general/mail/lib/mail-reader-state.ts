@@ -36,7 +36,7 @@ export interface ReadableMailbox {
   nextReadAt: string | null
   /** Attempts so far of chosen mails that failed to file, by message id. */
   failures: Record<string, number>
-  /** When the provider received the newest mail the reader filed from this mailbox. */
+  /** When the provider received the newest mail the mailbox's stream filed (never the new mail pass beside a catch-up): where it starts again. */
   newestFiledAt: string | null
   /** The mails of the held answer the reader already filed: not filed again when it is read again. */
   pageFiled: string[]
@@ -527,13 +527,13 @@ export async function saveReadPosition(
 
 /**
  * A mailbox's new mail was read while its catch-up runs (the reader's new
- * mail pass): it was read now, and its newest filed mail is this, but its
- * position, and what its held answer filed or failed, stay the catch-up's.
+ * mail pass): it was read now, but its position, its newest filed mail, and
+ * what its held answer filed or failed, stay the catch-up's.
  */
 export async function saveNewMailRead(
   service: SupabaseClient,
   connection: Pick<MailConnectionRow, 'id' | 'company_id'>,
-  read: { now: number; newestFiledAt: string | null },
+  read: { now: number },
 ): Promise<void> {
   const { error } = await service
     .from('mail_connections')
@@ -541,7 +541,6 @@ export async function saveNewMailRead(
       reader_last_read_at: new Date(read.now).toISOString(),
       reader_last_error_code: null,
       reader_last_error_at: null,
-      reader_newest_filed_at: read.newestFiledAt,
     })
     .eq('id', connection.id)
     .eq('company_id', connection.company_id)
