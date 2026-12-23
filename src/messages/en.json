@@ -23374,6 +23374,19 @@
     "becomes_card": "The account becomes a company card: purchases with the card become a debt on {to}.",
     "becomes_bank": "The account is booked as a bank account again, on {to}."
   },
+  "bank_account_switch": {
+    "switch_label": "Fetch transactions from {account}",
+    "row_help": "Use the switch to turn off an account that should not be fetched from the bank. At least one account is always on, and the primary account cannot be turned off: change the primary account under Money → Accounts and balances first. Only owners and administrators can turn accounts on and off.",
+    "off_title": "Stop fetching {account}?",
+    "off_body": "No new transactions are fetched from the account. What has already been fetched stays, also what is not booked yet. The account is not shown under Money → Accounts and balances while it is off. The bank's other accounts are fetched as usual.",
+    "off_invoices": "The account is marked to be printed on invoices, and that does not change here. If it is the default for a currency it is printed as before. An invoice where you chose the account yourself cannot be sent while it is off. Change which account is printed under Settings → Sales and purchases → Invoices.",
+    "off_action": "Turn off",
+    "off_done": "The account is off",
+    "on_title": "Fetch {account} again?",
+    "on_body": "Transactions from about {date} are fetched at the next automatic sync. If older days are missing, import them as a bank file (Import, Bank file).",
+    "on_action": "Turn on",
+    "on_done": "The account is on again"
+  },
   "previous_system_rows": {
     "line": "{count, plural, one {# bank row is} other {# bank rows are}} from before {date}, which is already in the books from your previous system.",
     "action": "{count, plural, one {Mark it as booked there} other {Mark them as booked there}}",

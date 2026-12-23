@@ -57,6 +57,7 @@ import { stableExternalIdHead } from '@/lib/transactions/external-id'
 import { escapeLikePattern } from '@/lib/supabase/like-pattern'
 import { BankFeedError, BankFeedRefusedError, BankThrottledError, ConsentOverError, ProviderUnavailableError, RateLimitedError, getBankFeedConnect, isUnknownToBank, type BankFeedConnect } from './connect'
 import { consentFailureText, isPermanentConsentFailure } from './failure-text'
+import { DAY_MS, DEFAULT_TRANSACTION_HISTORY_MAX_DAYS, incrementalWindow, isoDay, type SyncWindow } from './incremental-window'
 import { claimBankFeedLease, holdBankFeedLease, rateLimitCooldownMs, rateLimitHoldUntil, releaseBankFeedLease, takeOverBankFeedHold, throttleCooldownMs, UNATTENDED_FAILURE_HOLD_MS } from './lease'
 import { buildBankFeedParty, UNATTENDED_SIGNER, type BankFeedSignerInput } from './party'
 import { syncOpenPaymentsAccount, type BankFeedAccount, type BankFeedIngestFn } from './sync'
@@ -120,10 +121,6 @@ function isReadAuthenticationRefusal(providerCode: string | null | undefined): b
   return providerCode?.trim().toUpperCase() === 'AUTHENTICATION_FAILED'
 }
 
-export const INCREMENTAL_LOOKBACK_DAYS = 7
-/** What a bank serves on an ordinary read when it does not say (Swedbank's transactionHistoryMaxDays). */
-export const DEFAULT_TRANSACTION_HISTORY_MAX_DAYS = 88
-export const MAX_INCREMENTAL_LOOKBACK_DAYS = DEFAULT_TRANSACTION_HISTORY_MAX_DAYS
 /** How long after the consent was created the extended history is served, when the bank does not say (Swedbank: 60). */
 export const DEFAULT_EXTENDED_HISTORY_WINDOW_MINUTES = 60
 /**
@@ -141,7 +138,6 @@ export const UNATTENDED_MAX_LOOKBACK_DAYS = 89
  * Stockholm calendar can also land a day past the edge.
  */
 export const EXTENDED_HISTORY_MARGIN_DAYS = 3
-const DAY_MS = 24 * 60 * 60 * 1000
 
 export interface FeedConnection {
   id: string
@@ -257,15 +253,6 @@ export const FIRST_IMPORT_OVERLAP_DAYS = 7
 
 export type SyncTrigger = 'agent' | 'cron' | 'manual' | 'initial'
 
-export interface SyncWindow {
-  fromDate: string
-  toDate: string
-}
-
-function isoDay(ms: number): string {
-  return new Date(ms).toISOString().slice(0, 10)
-}
-
 /**
  * The first import's window: banks serve their extended history only right
  * after the consent (Swedbank: 760 days for 60 minutes, then 88 days), so the
@@ -325,16 +312,6 @@ async function takenOverLastBookedDay(
   if (connection.created_at) query = query.lt('created_at', connection.created_at)
   const { data } = await query.order('date', { ascending: false }).limit(1).maybeSingle()
   return (data as { date?: string } | null)?.date ?? null
-}
-
-/** The incremental window: the gap since the last success plus a day of overlap, between a week and what the bank serves (88 days unless it says). */
-export function incrementalWindow(connection: Pick<FeedConnection, 'last_synced_at'>, now: number, maxLookbackDays: number = MAX_INCREMENTAL_LOOKBACK_DAYS): SyncWindow & { lookbackDays: number } {
-  const syncedAt = connection.last_synced_at ? new Date(connection.last_synced_at).getTime() : Number.NaN
-  const cap = Math.max(1, maxLookbackDays)
-  const lookbackDays = Number.isFinite(syncedAt)
-    ? Math.min(cap, Math.max(Math.min(INCREMENTAL_LOOKBACK_DAYS, cap), Math.ceil(Math.max(0, now - syncedAt) / DAY_MS) + 1))
-    : Math.min(INCREMENTAL_LOOKBACK_DAYS, cap)
-  return { fromDate: isoDay(now - lookbackDays * DAY_MS), toDate: isoDay(now), lookbackDays }
 }
 
 export interface RunOpenPaymentsSyncInput extends TriggerSyncInput {

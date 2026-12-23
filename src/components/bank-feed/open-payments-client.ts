@@ -394,6 +394,14 @@ export function syncOpenPaymentsConnection(connectionId: string): Promise<SyncRe
   return sessionOpenPaymentsApi.syncConnection(connectionId)
 }
 
+/** One account of the connection on or off (session door only). */
+export function switchOpenPaymentsAccount(connectionId: string, accountUid: string, enabled: boolean): Promise<SelectAccountsResult> {
+  return send<SelectAccountsResult>(`${OPEN_PAYMENTS_SESSION_BASE}/connections/${encodeURIComponent(connectionId)}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ account_uid: accountUid, enabled }),
+  })
+}
+
 export function deleteOpenPaymentsConnection(connectionId: string): Promise<{ connection_id: string }> {
   return sessionOpenPaymentsApi.deleteConnection(connectionId)
 }

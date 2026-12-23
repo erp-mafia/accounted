@@ -806,6 +806,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'POST /api/bank/open-payments/connections/:id/select': gap('P3', 'choose which accounts sync after the consent and start the first import, as for Enable Banking; their ledger accounts have a door (POST /cash-accounts/change-ledgers, gnubok_change_bank_ledgers). Svea: also signs the second consent, which stays a person\'s act'),
   'POST /api/bank/open-payments/connections/:id/sync': covered([`POST ${V}/bank-connections/:connectionId/sync`, 'gnubok_sync_bank'], 'both doors fall through to the Open Payments runner for its connections'),
   'DELETE /api/bank/open-payments/connections/:id': gap('P3', 'remove a bank connection, as for Enable Banking'),
+  'PATCH /api/bank/open-payments/connections/:id': gap('P3', 'switch one account of an active connection on or off, as for Enable Banking'),
   'PATCH /api/bank/connections/:id/ledgers': covered([`POST ${V}/cash-accounts/change-ledgers`, 'gnubok_change_bank_ledgers'], 'named by cash_account_id instead of the connection account uid (crm#1663)'),
   'POST /api/clients/bank-switch/remind': uiOnly('a byrå mails its own clients about the one-off Enable Banking to Open Payments switch; the campaign ends with the deadline'),
   'POST /api/bank/open-payments/invites': covered([`POST ${V}/bank-feed/invites`, 'gnubok_bank_feed_connect_link'], 'the signatory link (operation bank-feed.invite): the firmatecknare still signs the consent in person'),
@@ -1475,5 +1476,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
  * approved), the run menu first; an agent's door needs a pending type of its own.
  * 184 -> 185: Ta bort on a rule under Bokföringsregler, the row menu first; an
  * agent pauses a rule, and deleting one needs a pending type of its own.
+ * 185 -> 186: one bank account of an Open Payments connection on or off in its
+ * settings row, a gap like the account choice beside it.
  */
-export const GAP_CEILING = 185
+export const GAP_CEILING = 186

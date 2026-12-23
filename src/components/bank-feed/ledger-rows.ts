@@ -1,7 +1,7 @@
 /**
- * The bank accounts a connection syncs, as the rows under its settings row
- * show them, and the 19xx accounts each may move to (crm#1387). Pure, so the
- * rule is tested without React.
+ * The bank accounts of a connection, as the rows under its settings row show
+ * them, the 19xx accounts each may move to (crm#1387) and which of them can
+ * be switched off. Pure, so the rules are tested without React.
  */
 
 import { isCashLedger } from '@/lib/bookkeeping/bank-leg'
@@ -19,16 +19,24 @@ export interface CashAccountRowLike {
   iban: string | null
   currency: string
   ledger_account: string
+  is_primary?: boolean | null
+  invoice_payee?: boolean | null
   bank_connection?: { status?: string | null } | null
 }
 
-export interface SyncedBankAccount {
+export interface ConnectionBankAccount {
   cashAccountId: string
   uid: string
   name: string | null
   ibanLast4: string | null
   currency: string
   ledger: string
+  /** Switched on: the sync reads it. */
+  enabled: boolean
+  /** The company's primary bank account, which stays on. */
+  primary: boolean
+  /** Marked to be printed on customer invoices. */
+  onInvoices: boolean
 }
 
 function last4(iban: string | null): string | null {
@@ -36,10 +44,14 @@ function last4(iban: string | null): string | null {
   return normalized ? normalized.slice(-4) : null
 }
 
-/** The accounts the connection syncs into the books, in ledger order. */
-export function syncedAccountsOf(connectionId: string, cashAccounts: readonly CashAccountRowLike[]): SyncedBankAccount[] {
+/**
+ * The accounts the connection reads into the books, in ledger order, and the
+ * ones switched off, which keep their row and so their place in the list. An
+ * account never chosen at the account step has no row and is not among them.
+ */
+export function connectionAccountsOf(connectionId: string, cashAccounts: readonly CashAccountRowLike[]): ConnectionBankAccount[] {
   return cashAccounts
-    .filter((row) => row.bank_connection_id === connectionId && row.enabled && row.external_uid)
+    .filter((row) => row.bank_connection_id === connectionId && row.external_uid)
     .map((row) => ({
       cashAccountId: row.id,
       uid: row.external_uid as string,
@@ -47,8 +59,24 @@ export function syncedAccountsOf(connectionId: string, cashAccounts: readonly Ca
       ibanLast4: last4(row.iban),
       currency: row.currency,
       ledger: row.ledger_account,
+      enabled: row.enabled,
+      primary: row.is_primary === true,
+      onInvoices: row.invoice_payee === true,
     }))
     .sort((a, b) => a.ledger.localeCompare(b.ledger))
+}
+
+/**
+ * Whether the rows carry a switch: a connection with one account has nothing
+ * to choose between, since removing the connection is what ends its reading.
+ */
+export function hasAccountSwitches(accounts: readonly ConnectionBankAccount[]): boolean {
+  return accounts.length > 1 || accounts.some((account) => !account.enabled)
+}
+
+/** The server refuses to switch off the primary account and the last one that is on (switchBankFeedAccount). */
+export function mustStayOn(account: ConnectionBankAccount, accounts: readonly ConnectionBankAccount[]): boolean {
+  return account.enabled && (account.primary || accounts.filter((a) => a.enabled).length === 1)
 }
 
 /**
