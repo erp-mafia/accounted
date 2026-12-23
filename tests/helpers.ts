@@ -1059,6 +1059,10 @@ export function createRowsMockSupabase(
         // .not(column, 'in', '(a,b)'): PostgREST's list form.
         const listed = String(args[2]).replace(/^\(|\)$/g, '').split(',')
         out = out.filter((row) => !listed.includes(String(row[column])))
+      } else if (method === 'not' && args[1] === 'like' && /^[^%_]*%$/.test(String(args[2]))) {
+        // .not(column, 'like', 'prefix%'): NOT LIKE, which a NULL fails. Any other pattern narrows nothing.
+        const prefix = String(args[2]).slice(0, -1)
+        out = out.filter((row) => (row[column] ?? null) !== null && !String(row[column]).startsWith(prefix))
       } else if (method === 'not' && args[1] === 'is' && args[2] === true) {
         // .not(column, 'is', true): IS NOT TRUE, which a NULL passes.
         out = out.filter((row) => row[column] !== true)

@@ -26,10 +26,11 @@ export function HemMoveReceipt({ receipt, companyId }: { receipt: MoveReceipt; c
   const locale = useLocale()
   const router = useRouter()
   const [closing, setClosing] = useState(false)
-  const [closed, setClosed] = useState(false)
+  const [closedMove, setClosedMove] = useState<string | null>(null)
   const [failed, setFailed] = useState(false)
 
-  if (closed) return null
+  // By the move it told of: a newer one, read by the refresh below, is shown.
+  if (closedMove === receipt.movedAt) return null
 
   const nameOf = (id: MoveSourceId) => MIGRATION_PROVIDERS.find((provider) => provider.id === id)?.name ?? t('move_source_file')
   const registerName = (resource: MigrationResource) => tExtensions(`ext_arcim_job_resource_${resource}`)
@@ -59,9 +60,9 @@ export function HemMoveReceipt({ receipt, companyId }: { receipt: MoveReceipt; c
     setClosing(true)
     setFailed(false)
     try {
-      const res = await saveUiState({ move_receipt_closed: { [companyId]: new Date().toISOString() } })
+      const res = await saveUiState({ move_receipt_closed: { [companyId]: receipt.movedAt } })
       if (!res.ok) throw new Error('save failed')
-      setClosed(true)
+      setClosedMove(receipt.movedAt)
       router.refresh()
     } catch {
       setFailed(true)

@@ -13,6 +13,13 @@ export type MigrationJobPhase = 'discover' | 'import' | 'link' | 'reconcile' | '
 export const PROVIDER_SIE_FILE_PREFIX = 'migration-sie-'
 
 /**
+ * How the source id of an invoice's customer or supplier starts when the
+ * provider gives the party no id of its own (invoicePartySourceId): derived
+ * from its org number or the invoice, with no record at the source behind it.
+ */
+export const DERIVED_PARTY_PREFIX = 'invoice-party:'
+
+/**
  * Which invoices a job imports (migration_jobs.fiscal_year_scope). start and
  * end are the migrated fiscal years as imported when the job was created; the
  * worker judges each invoice by the years imported when it processes it, and

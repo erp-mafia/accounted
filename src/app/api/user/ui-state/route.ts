@@ -110,8 +110,9 @@ const BodySchema = z
       .record(z.string().uuid(), z.string().datetime())
       .optional(),
     // Hem's receipt of the move closed by this person, per company:
-    // companyId -> ISO timestamp (lib/providers/move-receipt.ts). Merged per
-    // key like first_thing_closed; a later move shows it again.
+    // companyId -> ISO timestamp of the move it told of
+    // (lib/providers/move-receipt.ts). Merged per key like
+    // first_thing_closed; a later move shows it again.
     move_receipt_closed: z
       .record(z.string().uuid(), z.string().datetime())
       .optional(),

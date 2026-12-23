@@ -5,6 +5,7 @@ import { readMoveReceipt } from '../move-receipt'
 
 const NOW = new Date('2026-12-20T12:00:00Z')
 const COMPANY = 'company-1'
+const ACCOUNT = '5560000000'
 
 type Row = Record<string, unknown>
 
@@ -30,6 +31,7 @@ const job = (id: string, overrides: Row = {}): Row => ({
   id,
   company_id: COMPANY,
   provider: 'fortnox',
+  account_key: ACCOUNT,
   resources: ['customers', 'suppliers', 'salesInvoices', 'supplierInvoices'],
   phase: 'completed',
   state: 'completed',
@@ -39,10 +41,11 @@ const job = (id: string, overrides: Row = {}): Row => ({
   ...overrides,
 })
 
-const record = (resource: string, sourceId: string, provider = 'fortnox'): Row => ({
-  id: `${provider}-${resource}-${sourceId}`,
+const record = (resource: string, sourceId: string, provider = 'fortnox', accountKey = ACCOUNT): Row => ({
+  id: `${provider}-${accountKey}-${resource}-${sourceId}`,
   company_id: COMPANY,
   provider,
+  account_key: accountKey,
   resource,
   source_id: sourceId,
 })
@@ -58,7 +61,7 @@ const chunk = (jobId: string, resource: string, sourceId: string, overrides: Row
   ...overrides,
 })
 const missing = { state: 'needs_attention', target_id: null }
-const skipped = (reason: string) => ({ state: 'skipped', target_id: null, 'receipt->>reason': reason })
+const skipped = (reason: string) => ({ state: 'skipped', target_id: null, 'receipt->>reason': reason, reason })
 
 interface Tables {
   imports?: Row[]
@@ -89,6 +92,7 @@ describe('readMoveReceipt: what came in', () => {
     })
 
     expect(receipt).toEqual({
+      movedAt: '2026-12-15T09:00:00.000Z',
       sources: [{ id: 'fortnox', years: 2, vouchers: 500, records: { customers: 2, salesInvoices: 1 } }],
       notIn: [],
       left: null,
@@ -105,6 +109,25 @@ describe('readMoveReceipt: what came in', () => {
     })
 
     expect(receipt?.sources).toEqual([{ id: 'fortnox', years: 1, vouchers: 100, records: { customers: 1 } }])
+  })
+
+  it('counts the suppliers that came with their invoices, though no job fetched the register', async () => {
+    const receipt = await read({
+      imports: [year('2025-01-01')],
+      jobs: [job('j1', { resources: ['supplierInvoices'] })],
+      records: [record('supplierInvoices', '10'), record('suppliers', '7')],
+    })
+    expect(receipt?.sources[0].records).toEqual({ suppliers: 1, supplierInvoices: 1 })
+    expect(receipt?.notIn).toEqual([{ kind: 'not_in_move', resources: ['customers', 'salesInvoices'] }])
+  })
+
+  it('counts a customer once when the provider gives the one on its invoices no id', async () => {
+    const records = [record('customers', '1', 'wint'), record('customers', 'invoice-party:abc', 'wint'), record('salesInvoices', '10', 'wint')]
+    const imports = [year('2025-01-01', { program: 'Accounted' })]
+    const whole = await read({ imports, jobs: [job('j1', { provider: 'wint' })], records })
+    expect(whole?.sources[0].records).toEqual({ customers: 1, salesInvoices: 1 })
+    const invoicesOnly = await read({ imports, jobs: [job('j1', { provider: 'wint', resources: ['salesInvoices'] })], records: records.slice(1) })
+    expect(invoicesOnly?.sources[0].records).toEqual({ customers: 1, salesInvoices: 1 })
   })
 
   it('keeps each source apart, and a file from another program as an SIE file', async () => {
@@ -196,6 +219,38 @@ describe('readMoveReceipt: what did not come in', () => {
     expect(receipt?.notIn).toEqual([{ kind: 'missing', resource: 'salesInvoices', count: 1 }])
   })
 
+  it('does not call a customer missing or left out that its invoice brought in', async () => {
+    const receipt = await read({
+      imports: [year('2025-01-01')],
+      jobs: [job('j1')],
+      records: [record('customers', '1'), record('customers', '3')],
+      chunks: [
+        chunk('j1', 'customers', '1', skipped('inactive')),
+        chunk('j1', 'customers', '2', skipped('inactive')),
+        chunk('j1', 'customers', '3', missing),
+        chunk('j1', 'customers', '4', missing),
+      ],
+    })
+    expect(receipt?.sources[0].records).toEqual({ customers: 2 })
+    expect(receipt?.notIn).toEqual([
+      { kind: 'missing', resource: 'customers', count: 1 },
+      { kind: 'skipped', resource: 'customers', reason: 'inactive', count: 1 },
+    ])
+  })
+
+  it('does not call an invoice left out that an earlier fetch brought, but one with the same id in another account is another', async () => {
+    const receipt = await read({
+      imports: [year('2025-01-01')],
+      jobs: [job('j1', { account_key: '5561111111' }), job('j2', { created_at: '2026-12-16T09:00:00Z' })],
+      records: [record('salesInvoices', '1'), record('salesInvoices', '2', 'fortnox', '5561111111')],
+      chunks: [
+        chunk('j2', 'salesInvoices', '1', skipped('outsideFiscalYears')),
+        chunk('j2', 'salesInvoices', '2', skipped('outsideFiscalYears')),
+      ],
+    })
+    expect(receipt?.notIn).toEqual([{ kind: 'skipped', resource: 'salesInvoices', reason: 'outsideFiscalYears', count: 1 }])
+  })
+
   it('names a register the provider refused, and counts nothing else for it', async () => {
     const receipt = await read({
       imports: [year('2025-01-01')],
@@ -215,6 +270,16 @@ describe('readMoveReceipt: what did not come in', () => {
     expect(receipt?.notIn).toEqual([])
   })
 
+  it('names no refusal of a register an earlier fetch got, and reads what is missing from that one', async () => {
+    const receipt = await read({
+      imports: [year('2025-01-01')],
+      jobs: [job('j1'), job('j2', { refused_resources: { customers: 'permission' }, created_at: '2026-12-16T09:00:00Z' })],
+      records: [record('customers', '1')],
+      chunks: [chunk('j1', 'customers', '2', missing)],
+    })
+    expect(receipt?.notIn).toEqual([{ kind: 'missing', resource: 'customers', count: 1 }])
+  })
+
   it('counts what was left out on purpose, by reason', async () => {
     const receipt = await read({
       imports: [year('2025-01-01')],
@@ -224,12 +289,15 @@ describe('readMoveReceipt: what did not come in', () => {
         chunk('j1', 'customers', '2', skipped('inactive')),
         chunk('j1', 'supplierInvoices', '3', skipped('cancelled')),
         chunk('j1', 'salesInvoices', '4', skipped('outsideFiscalYears')),
+        chunk('j1', 'supplierInvoices', '5', skipped('zeroTotal')),
+        chunk('j1', 'supplierInvoices', '6', skipped('creditNoteInOldShape')),
       ],
     })
     expect(receipt?.notIn).toEqual([
       { kind: 'skipped', resource: 'customers', reason: 'inactive', count: 2 },
       { kind: 'skipped', resource: 'salesInvoices', reason: 'outsideFiscalYears', count: 1 },
       { kind: 'skipped', resource: 'supplierInvoices', reason: 'cancelled', count: 1 },
+      { kind: 'skipped', resource: 'supplierInvoices', reason: 'zeroTotal', count: 1 },
     ])
   })
 
@@ -237,6 +305,8 @@ describe('readMoveReceipt: what did not come in', () => {
     const imports = [year('2025-01-01')]
     const unpaidOnly = await read({ imports, jobs: [job('j1', { fiscal_year_scope: null })] })
     expect(unpaidOnly?.notIn).toEqual([{ kind: 'paid_supplier_invoices' }])
+    const askedForBefore = [job('j1'), job('j2', { fiscal_year_scope: null, created_at: '2026-12-16T09:00:00Z' })]
+    expect((await read({ imports, jobs: askedForBefore }))?.notIn).toEqual([])
     const other = await read({ imports, jobs: [job('j1', { provider: 'briox', fiscal_year_scope: null })] })
     expect(other?.notIn).toEqual([])
   })
@@ -246,7 +316,8 @@ describe('readMoveReceipt: what did not come in', () => {
       imports: [
         year('2025-01-01'),
         year('2025-01-01', { status: 'failed', job_state: 'failed' }),
-        year('2024-01-01', { status: 'pending', job_state: 'paused' }),
+        year('2024-01-01', { status: 'pending', job_state: 'paused', next_attempt_at: 'infinity' }),
+        year('2021-01-01', { status: 'completed', job_state: 'paused', next_attempt_at: 'infinity' }),
         year('2023-01-01', { status: 'failed', job_state: null }),
         year('2022-01-01', { status: 'undone', job_state: 'undone' }),
       ],
@@ -284,6 +355,8 @@ describe('readMoveReceipt: what is left, and when there is a receipt', () => {
   it('shows nothing while a year is being imported, but a nightly top-up hides nothing', async () => {
     const running = year('2024-01-01', { status: 'pending', job_state: 'running' })
     expect(await read({ imports: [year('2025-01-01'), running], jobs: [job('j1')] })).toBeNull()
+    const triedAgain = { ...running, job_state: 'paused', next_attempt_at: '2026-12-20T12:04:00Z' }
+    expect(await read({ imports: [year('2025-01-01'), triedAgain], jobs: [job('j1')] })).toBeNull()
     const topUp = { ...running, base_import_id: 'sie-2025-01-01-' }
     expect(await read({ imports: [year('2025-01-01'), topUp], jobs: [job('j1')] })).not.toBeNull()
   })
@@ -317,9 +390,10 @@ describe('readMoveReceipt: what is left, and when there is a receipt', () => {
   it('stays closed until something newer is moved', async () => {
     const imports = [year('2025-01-01')]
     const jobs = [job('j1')]
-    expect(await read({ imports, jobs }, '2026-12-16T08:00:00Z')).toBeNull()
-    const later = [...imports, year('2024-01-01', { created_at: '2026-12-18T08:00:00Z' })]
-    expect(await read({ imports: later, jobs }, '2026-12-16T08:00:00Z')).not.toBeNull()
+    const closed = (await read({ imports, jobs }))!.movedAt
+    expect(await read({ imports, jobs }, closed)).toBeNull()
+    const later = [...imports, year('2024-01-01', { created_at: '2026-12-15T09:00:01Z' })]
+    expect(await read({ imports: later, jobs }, closed)).not.toBeNull()
   })
 
   it.each(['migration_jobs', 'sie_imports', 'migration_source_records', 'migration_job_chunks'])(
