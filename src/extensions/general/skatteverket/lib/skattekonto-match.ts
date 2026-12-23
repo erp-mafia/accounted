@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { StoredSkattekontoTransaction } from '../types'
 import { roundOre } from '@/lib/money'
+import { lastOfMonth } from '@/lib/bookkeeping/accruals/compute'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { chunk } from '@/lib/utils'
 import { dbError } from '@/lib/errors/db-error'
@@ -460,7 +461,8 @@ export function combinedMatchWindow(
  * is combinedMatchWindow itself. One definition for a ticked selection
  * (findGroupMatchCandidates) and for the groups the single-row search builds
  * around a row (searchLedgerTwinWindow), so the same rows are never judged by
- * two date rules (crm#1147).
+ * two date rules (crm#1147). A ticked selection also reaches the last day of
+ * its latest row's month (see there): a person picks, nothing is proposed.
  */
 export function groupMatchWindow(
   rows: Array<{ transaktionsdatum: string; transaktionstext?: string | null }>,
@@ -1083,7 +1085,10 @@ type GroupRow = {
  * row searched); a selection is the user's own, so its rows may have either
  * sign and any dates. The window is groupMatchWindow: from
  * combinedMatchWindow's start for the earliest row (widened to a declaration
- * month every row names) to 14 days after the latest. Cancelled verifikat
+ * month every row names) to 14 days after the latest, or to the last day of
+ * the latest row's month when that is later: a bureau that books the month's
+ * skattekonto in one voucher dates it the last, and Skatteverket draws the
+ * month's taxes on the 12th, so 14 days never reached it. Cancelled verifikat
  * (storno pairs) are never listed. Linking goes through
  * matchSkattekontoToEntry with the other rows as alsoTransactionIds, which
  * checks the whole group again before the write.
@@ -1140,8 +1145,12 @@ export async function findGroupMatchCandidates(
 
   const belopps = rows.map(r => Number(r.belopp_skatteverket))
   const total = roundOre(belopps.reduce((s, b) => s + b, 0))
-  const earliest = rows.map(r => r.transaktionsdatum).sort()[0]
-  const { from, to } = groupMatchWindow(rows)
+  const dates = rows.map(r => r.transaktionsdatum).sort()
+  const earliest = dates[0]
+  const near = groupMatchWindow(rows)
+  const monthEnd = lastOfMonth(dates[dates.length - 1])
+  const from = near.from
+  const to = monthEnd > near.to ? monthEnd : near.to
   const account = skattekontoAccount ?? (await resolveSkattekontoAccount(supabase, companyId))
 
   let views: Map<string, EntryView>

@@ -113,6 +113,36 @@ describe('findGroupMatchCandidates', () => {
     expect(ledgerWindows(supabase)).toEqual([{ from: '2025-12-22', to: '2026-02-03' }])
   })
 
+  it.each([
+    { label: 'not linked to anything yet', linked: [], net: 200, expected: { matched_amount: 200, joins_linked_count: undefined } },
+    // The interest was linked first and explains the voucher's whole 1630
+    // line. The payment and the charges it paid net to 0 and are booked in
+    // the same voucher, so only here can they still find it.
+    { label: 'that already carries the interest it nets to', linked: [-700], net: 0, expected: { matched_amount: 0, joins_linked_count: 1 } },
+  ])('finds the month-end voucher more than 14 days after the last row, $label', async ({ linked, net, expected }) => {
+    const rows = [
+      row('tax', '2026-04-13', -4000, { transaktionstext: 'Avdragen skatt mars 2026' }),
+      row('fee', '2026-04-13', -6000, { transaktionstext: 'Arbetsgivaravgift mars 2026' }),
+      row('payment', '2026-04-14', 10000 + net, { transaktionstext: 'Inbetalning bokförd 260413' }),
+    ]
+    const monthEnd: E = {
+      id: 'month-end',
+      voucher: 91,
+      date: '2026-04-30',
+      lines: [['1630', Math.max(net, 0), linked.length ? 700 : 0], ['1930', 0, 10000 + net], ['2710', 4000, 0], ['2731', 6000, 0]],
+    }
+    const nextMonth: E = { ...monthEnd, id: 'next-month', voucher: 104, date: '2026-05-01' }
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueueSearch(supabase, enqueue, rows, [monthEnd, nextMonth], linked.map((belopp_skatteverket) => ({ journal_entry_id: 'month-end', belopp_skatteverket })))
+
+    const { candidates } = await findGroupMatchCandidates(supabase as never, COMPANY, rows.map((r) => r.id))
+
+    expect(candidates.map((c) => c.journal_entry_id)).toEqual(['month-end'])
+    expect(candidates[0].matched_amount).toBe(expected.matched_amount)
+    expect(candidates[0].joins_linked_count).toBe(expected.joins_linked_count)
+    expect(ledgerWindows(supabase)).toEqual([{ from: '2026-03-30', to: '2026-04-30' }])
+  })
+
   it('widens the window to the declaration month every row names', async () => {
     const rows = [
       row('tax-may', '2026-06-12', -16223, { transaktionstext: 'Avdragen skatt maj 2026' }),
