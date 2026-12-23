@@ -14,6 +14,7 @@ import { ReportExportMenu } from '@/components/reports/ReportExportMenu'
 import { Ink2ConfirmedFigures } from '@/components/reports/Ink2ConfirmedFigures'
 import { Ink2ShareSales } from '@/components/reports/Ink2ShareSales'
 import { Ink2UnmappedAccounts } from '@/components/reports/Ink2UnmappedAccounts'
+import { Ink2Upplysningar } from '@/components/reports/Ink2Upplysningar'
 import { DeclarationWarnings } from '@/components/reports/DeclarationWarnings'
 import { SKV_FILE_TRANSFER_URL } from '@/components/reports/Ink2FilingHelp'
 import { Ink2OutsideFileNotice, ink2OutsideTitle } from '@/components/reports/Ink2OutsideFileNotice'
@@ -44,7 +45,8 @@ import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-messag
  * The INK2 as three steps, like the moms page. Kontrollera: what stops the
  * file, the figures the books propose for the person's word, the warnings and
  * the checks that passed. Granska: from the year's result to the överskott or
- * underskott, then the whole return folded. Lämna in: to Skatteverket where
+ * underskott, the upplysningar om årsredovisningen the file ticks, then the
+ * whole return folded. Lämna in: to Skatteverket where
  * the company can send it from here, else the SRU files. The page title, year
  * picker and the "?" with how it is filed (Ink2FilingHelp) live in the top
  * bar; company and org.nr print on paper via ReportPrintHeader, and the paper
@@ -252,6 +254,8 @@ export function INK2DeclarationView({
             </Table>
           </DeclarationSection>
         )}
+
+        <Ink2Upplysningar upplysningar={data.arsredovisningUpplysningar} />
 
         <DeclarationSection title={t('whole_return')}>
           <DeclarationFold title={t('income_statement')} amount={formatWholeKronor(data.totals.aretsResultat)}>

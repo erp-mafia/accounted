@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { z } from 'zod'
 import { isShareSaleAnswer, SHARE_SALE_ANSWERS, type ShareSaleAnswer } from './share-sale-answers'
+import { INK2_UPPLYSNING_PAIRS, type Ink2Upplysning } from './upplysning-boxes'
 
 /**
  * What an aktiebolag or ekonomisk förening states for its INK2 that the books
@@ -54,14 +55,6 @@ export const INK2_INPUT_CODES = {
 } as const satisfies Record<string, Ink2InputRule>
 
 export type Ink2InputCode = keyof typeof INK2_INPUT_CODES
-
-/** The yes/no upplysningar om årsredovisningen and their box pairs (SFL 31 kap. 9 §). */
-export const INK2_UPPLYSNING_PAIRS = {
-  uppdragstagare: { yes: '8040', no: '8041' },
-  revision: { yes: '8044', no: '8045' },
-} as const satisfies Record<string, { yes: Ink2InputCode; no: Ink2InputCode }>
-
-export type Ink2Upplysning = keyof typeof INK2_UPPLYSNING_PAIRS
 
 /** A pair's answer in saved field values: true (ja box), false (nej box) or null. */
 export function upplysningAnswer(fieldValues: Record<string, unknown>, upplysning: Ink2Upplysning): boolean | null {

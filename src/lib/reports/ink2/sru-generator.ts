@@ -15,6 +15,7 @@ import {
   INK2R_EQUITY_LIABILITY_CODES,
   INK2R_INCOME_CODES,
 } from './types'
+import { upplysningarTicked } from './upplysning-boxes'
 
 /**
  * SRU File Generator for INK2 (Aktiebolag)
@@ -268,11 +269,7 @@ export function getZipFilename(declaration: INK2Declaration): string {
   return `INK2_SRU_${orgNumber}_${year}.zip`
 }
 
-/** The ticked boxes of the upplysningar om årsredovisningen: 8040 or 8041, 8044 or 8045. */
+/** The ticked boxes of the upplysningar om årsredovisningen: 8040 or 8041, 8044 or 8045 (upplysningarTicked). */
 export function upplysningarBoxes(declaration: INK2Declaration): string[] {
-  const { uppdragstagare, revision } = declaration.arsredovisningUpplysningar
-  const boxes: string[] = []
-  if (uppdragstagare !== null) boxes.push(uppdragstagare ? '8040' : '8041')
-  if (revision !== null) boxes.push(revision ? '8044' : '8045')
-  return boxes
+  return upplysningarTicked(declaration.arsredovisningUpplysningar).map((box) => box.code)
 }
