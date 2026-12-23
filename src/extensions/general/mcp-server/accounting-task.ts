@@ -1,6 +1,6 @@
 import { dbError } from '@/lib/errors/db-error'
 import { z } from 'zod'
-import { ACCOUNTING_TASKS, ACCOUNTING_TASK_INSTRUCTIONS, MAX_HANDOFF_RECORDS, type AccountingTaskKind } from '@/lib/ai-handoff/tasks'
+import { ACCOUNTING_TASKS, ACCOUNTING_TASK_INSTRUCTIONS, MAX_HANDOFF_RECORDS, PREPARE_INSTRUCTIONS, type AccountingTaskKind } from '@/lib/ai-handoff/tasks'
 import { codedError, resolveMcpCompanyContext } from './company-routing'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { loadSkillCatalog, loadCatalogSkill } from '@/lib/agent-skills/catalog'
@@ -112,7 +112,7 @@ export function companyInstruction(name: string | null, companyId: string, unatt
 export const ACCOUNTING_TASK_INPUT_SCHEMA = {
   type: 'object', additionalProperties: false, required: ['kind'],
   properties: {
-    kind: { type: 'string', description: 'bookkeep, check, month-close, payroll, vat, year-end, start, skill:<slug>, or agent:<id>.' },
+    kind: { type: 'string', description: 'prepare, bookkeep, check, month-close, payroll, vat, year-end, start, skill:<slug>, agent:<id>' },
     scope: { type: 'object', description: 'From the handoff prompt, unchanged.' },
     client: { type: 'string', enum: ['claude', 'chatgpt', 'grok'] },
     unattended: { type: 'boolean' },
@@ -209,6 +209,7 @@ export async function getAccountingTask(args: Record<string, unknown>, companyId
     instructions: [
       companyInstruction(companyName, runIn, unattended),
       ...(unattended ? [UNATTENDED_INSTRUCTION] : []),
+      ...(kind === 'prepare' ? PREPARE_INSTRUCTIONS : []),
       ...forRun(ACCOUNTING_TASK_INSTRUCTIONS, unattended),
       // "Fungerade det?" needs someone to answer it.
       ...(requestedSkill?.tier === 'community' && !unattended ? [communityClosingInstruction(requestedSkill.slug)] : []),
