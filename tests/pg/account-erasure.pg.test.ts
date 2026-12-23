@@ -134,6 +134,8 @@ const RETAINED = new Set([
   'company_settings.salary_auto_run_by', // The person the month's draft salary run is created as (lib/salary/auto-run.ts); company configuration, a departed member stops counting: the job creates nothing without their membership.
   'company_capability_config.decided_by', // Who approved a package switch (a processing-rule change); the company keeps the record.
   'legal_acceptances.user_id', // Which document version a person accepted and when: the evidence of the agreement outlives the account.
+  'account_merges.into_user_id', // The record that one login was merged into another: ids and counts, the address cleared at the merge; open requests go with the account (anonymize_user_account).
+  'account_merges.from_user_id', // The same record, from the merged login's side; the merged login itself is erased with the account it went into.
   'company_grants.accepted_by', // Who accepted a rule for automatic booking (a dated processing rule); the company keeps the record.
   'company_grants.revoked_by', // Who revoked or superseded that rule; the company keeps the record.
   'company_grant_uses.reviewed_by', // Who reviewed a posting a rule let through; the company keeps the record.
