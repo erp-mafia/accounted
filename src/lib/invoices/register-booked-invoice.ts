@@ -73,6 +73,7 @@
 import { z } from 'zod'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { todayIsoStockholm, isPastDue } from '@/lib/dates/iso'
+import { standingStornoOf } from '@/lib/core/bookkeeping/storno-target'
 import { dbError } from '@/lib/errors/db-error'
 import { saneIsoDateSchema } from '@/lib/invariants/zod'
 import { createLogger } from '@/lib/logger'
@@ -680,6 +681,13 @@ export async function planBookedInvoiceRegistration(
       'INVOICE_REGISTER_VOUCHER_NOT_POSTED',
       `Verifikat ${label} is ${voucher.status}, not posted: an invoice can only be registered against a posted verifikat.`,
       { status: voucher.status },
+    )
+  }
+  // A storno in a later period leaves a verifikat of a locked year 'posted'.
+  if (await standingStornoOf(supabase, companyId, voucher.id)) {
+    return refuse(
+      'INVOICE_REGISTER_VOUCHER_NOT_POSTED',
+      `Verifikat ${label} is reversed by a storno: register the invoice against the verifikat that replaced it.`,
     )
   }
   // SIE carries an invoice from before the first imported year only inside

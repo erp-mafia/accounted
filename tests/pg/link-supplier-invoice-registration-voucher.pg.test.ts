@@ -221,6 +221,27 @@ describe('link_supplier_invoice_registration_voucher', () => {
     expect(await stateOf(getPool(), invoiceId)).toMatchObject({ entry: null, items: [{ account_number: '5410' }] })
   })
 
+  it('refuses a verifikat a posted storno reverses, though a locked year left it posted', async () => {
+    const s = await seed()
+    const invoiceId = await unbookedInvoice(s, '7781', 1)
+    const { rows } = await getPool().query<{ id: string }>(
+      `INSERT INTO public.journal_entries
+         (user_id, company_id, fiscal_period_id, voucher_number, voucher_series, entry_date, description, source_type, status, reverses_id)
+       SELECT user_id, company_id, fiscal_period_id, 0, voucher_series, entry_date, 'Makulering', 'storno', 'draft', id
+         FROM public.journal_entries WHERE id = $1 RETURNING id::text AS id`,
+      [s.voucherId],
+    )
+    await getPool().query(
+      `INSERT INTO public.journal_entry_lines (journal_entry_id, account_number, debit_amount, credit_amount)
+       SELECT $2, account_number, credit_amount, debit_amount FROM public.journal_entry_lines WHERE journal_entry_id = $1`,
+      [s.voucherId, rows[0]!.id],
+    )
+    await getPool().query(`UPDATE public.journal_entries SET status = 'posted', voucher_number = 2 WHERE id = $1`, [rows[0]!.id])
+    expect((await getPool().query(`SELECT status FROM public.journal_entries WHERE id = $1`, [s.voucherId])).rows).toEqual([{ status: 'posted' }])
+    expect(await link(getPool(), s, invoiceId)).toBe('SI_REGISTER_VOUCHER_NOT_POSTED')
+    expect(await stateOf(getPool(), invoiceId)).toMatchObject({ entry: null })
+  })
+
   it('waits for the undo of an import that holds the verifikat, and refuses what it reversed', async () => {
     const s = await seed()
     const invoiceId = await unbookedInvoice(s, '7781', 1)

@@ -174,6 +174,11 @@ describe('linkInvoiceToBookedVoucher', () => {
   it.each([
     ['of another company', { entries: [entry({ company_id: 'other' })] }, 'INVOICE_REGISTER_VOUCHER_NOT_FOUND'],
     ['reversed by a storno', { entries: [entry({ status: 'reversed' })] }, 'INVOICE_REGISTER_VOUCHER_NOT_POSTED'],
+    [
+      'of a locked year, still posted, that a storno in a later period reverses',
+      { entries: [entry(), entry({ id: 'je-storno', source_type: 'storno', reverses_id: VOUCHER_ID, entry_date: '2027-01-02' })] },
+      'INVOICE_REGISTER_VOUCHER_NOT_POSTED',
+    ],
     ['of another amount', { lines: saleLines(VOUCHER_ID, [['1510', 900]]) }, 'INVOICE_REGISTER_AMOUNT_MISMATCH'],
     [
       'another invoice is linked to',
@@ -366,6 +371,11 @@ describe('invoiceBookedVouchers', () => {
       ],
     })
     expect(await link(books({ lines }))).toMatchObject({ ok: true })
+  })
+
+  it('leaves out a verifikat of a locked year that a storno in a later period reverses', async () => {
+    const storno = entry({ id: 'je-storno', source_type: 'storno', reverses_id: VOUCHER_ID, entry_date: '2027-01-02' })
+    expect(ids(await find(books({ entries: [entry(), storno] })))).toEqual([])
   })
 
   it('puts a verifikat that does not name the invoice, or is dated far off, after one that does', async () => {

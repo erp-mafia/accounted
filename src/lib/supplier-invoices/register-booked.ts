@@ -68,6 +68,7 @@ import {
   type LineDimensions,
 } from '@/lib/bookkeeping/dimension-resolver'
 import { NOT_AN_INVOICE_SOURCE_TYPES } from '@/lib/bookkeeping/journal-entry-source-types'
+import { standingStornoOf } from '@/lib/core/bookkeeping/storno-target'
 import { dbError } from '@/lib/errors/db-error'
 import { eventBus } from '@/lib/events'
 import { saneIsoDateSchema } from '@/lib/invariants/zod'
@@ -417,6 +418,12 @@ export interface JudgedSupplierVoucher {
   warnings: BookedSupplierInvoiceWarning[]
 }
 
+/** A storno in a later period leaves a verifikat of a locked year 'posted' (storno-target.ts). */
+const voucherReversed = (label: string) => refuse(
+  'SI_REGISTER_VOUCHER_NOT_POSTED',
+  `Verifikat ${label} is reversed by a storno: register the invoice against the verifikat that replaced it.`,
+)
+
 const voucherTaken = (label: string, holder: SupplierVoucherHolder) => refuse(
   'SI_REGISTER_VOUCHER_TAKEN',
   `Verifikat ${label} already books supplier invoice ${holder.supplier_invoice_number ?? `ankomstnummer ${holder.arrival_number}`} (supplier_invoice_id ${holder.id}).`,
@@ -723,6 +730,7 @@ export async function planBookedSupplierInvoiceRegistration(
   )
   if (!verdict.ok) return verdict
   const { judged } = verdict
+  if (await standingStornoOf(supabase, companyId, judged.voucher.journalEntryId)) return voucherReversed(judged.voucher.label)
 
   const remaining = roundOre(input.remaining_amount)
   const status = remaining < input.total - ORE_TOLERANCE ? 'partially_paid' : 'registered'
@@ -849,21 +857,27 @@ export async function registerBookedSupplierInvoice(
   const supplierInvoiceId = registered.id
 
   // No index holds one invoice per verifikat. Another door may have taken it
-  // since the plan's read: "Koppla till verifikat" locks the verifikat, which
-  // this insert's foreign key waits for, so its link is seen here. Two
+  // since the plan's read, or the undo of its SIE import reversed it: both
+  // "Koppla till verifikat" and the undo lock the verifikat, which this
+  // insert's foreign key waits for, so what they did is seen here. Two
   // registrations at the same instant may both step back; neither is wrong.
-  const { data: holders, error: holdersError } = await supabase
-    .from('supplier_invoices')
-    .select('id, supplier_invoice_number, arrival_number')
-    .eq('company_id', companyId)
-    .eq('registration_journal_entry_id', plan.voucher.journalEntryId)
-    .neq('id', supplierInvoiceId)
-    .limit(1)
-  const holder = ((holders ?? []) as SupplierVoucherHolder[])[0]
-  if (holdersError || holder) {
+  const [holderRes, voucherRes] = await Promise.all([
+    supabase
+      .from('supplier_invoices')
+      .select('id, supplier_invoice_number, arrival_number')
+      .eq('company_id', companyId)
+      .eq('registration_journal_entry_id', plan.voucher.journalEntryId)
+      .neq('id', supplierInvoiceId)
+      .limit(1),
+    supabase.from('journal_entries').select('status').eq('id', plan.voucher.journalEntryId).eq('company_id', companyId).maybeSingle(),
+  ])
+  const lookError = holderRes.error ?? voucherRes.error
+  const holder = ((holderRes.data ?? []) as SupplierVoucherHolder[])[0]
+  const reversed = (voucherRes.data as { status: string } | null)?.status !== 'posted'
+  if (lookError || holder || reversed) {
     await undoRegistration(supabase, companyId, supplierInvoiceId)
-    if (holdersError) throw dbError(holdersError)
-    return voucherTaken(plan.voucher.label, holder)
+    if (lookError) throw dbError(lookError)
+    return holder ? voucherTaken(plan.voucher.label, holder) : voucherReversed(plan.voucher.label)
   }
 
   // One insert per row, each a literal the schema guard can check
@@ -926,7 +940,7 @@ export async function registerBookedSupplierInvoice(
 
 /**
  * Remove a registration whose rows or payment could not be written, or whose
- * verifikat another invoice took at the same moment. It was
+ * verifikat another invoice took, or a storno reversed, at the same moment. It was
  * inserted a moment ago and nothing refers to it yet; its rows and payment go
  * with it (ON DELETE CASCADE), so a retry is not refused as a number taken.
  */

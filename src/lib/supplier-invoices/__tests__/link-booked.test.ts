@@ -296,6 +296,7 @@ describe('supplierInvoiceBookedVouchers', () => {
       entry({ id: 'je-bokslut', source_type: 'year_end' }),
       entry({ id: 'je-own', source_type: 'supplier_invoice_registered', source_id: 'si-2' }),
       entry({ id: 'je-reversed', status: 'reversed' }),
+      entry({ id: 'je-moved-storno' }),
       entry({ id: 'je-other-company', company_id: 'other' }),
       entry({ id: 'je-taken' }),
       entry({ id: 'je-old', entry_date: '2025-06-01' }),
@@ -304,7 +305,13 @@ describe('supplierInvoiceBookedVouchers', () => {
     const found = await find(
       books({
         invoices: [invoice(), invoice({ id: 'si-other', registration_journal_entry_id: 'je-taken' })],
-        entries: [...others, entry({ id: 'je-refund' }), entry()],
+        entries: [
+          ...others,
+          // In a later period, so its original is still posted.
+          entry({ id: 'je-storno', source_type: 'storno', reverses_id: 'je-moved-storno', entry_date: '2027-01-02' }),
+          entry({ id: 'je-refund' }),
+          entry(),
+        ],
         lines: [
           ...others.flatMap((other) => purchaseLines(String(other.id))),
           // Booked and paid in one verifikat: nothing is left on 2440.

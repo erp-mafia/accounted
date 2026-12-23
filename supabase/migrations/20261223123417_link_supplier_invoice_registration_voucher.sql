@@ -10,8 +10,9 @@
 --
 -- src/lib/supplier-invoices/link-booked.ts judges the verifikat and passes what
 -- it read off it. What can have changed since is asked again here, with the
--- verifikat's row locked: that it is still posted, with the lines that were
--- read (a radrättelse strikes lines and adds new ones), that no other supplier
+-- verifikat's row locked: that it is still posted and no posted storno reverses
+-- it (one moved out of a locked year leaves its original posted), with the
+-- lines that were read (a radrättelse strikes lines and adds new ones), that no other supplier
 -- invoice has taken it (idx_supplier_invoices_registration_je is not unique),
 -- and that the invoice is still unbooked, at the same total and in a status
 -- Bokför takes.
@@ -50,7 +51,10 @@ BEGIN
   PERFORM 1 FROM public.journal_entries
     WHERE id = p_journal_entry_id AND company_id = p_company_id AND status = 'posted'
       FOR UPDATE;
-  IF NOT FOUND THEN
+  IF NOT FOUND OR EXISTS (
+    SELECT 1 FROM public.journal_entries
+     WHERE company_id = p_company_id AND reverses_id = p_journal_entry_id AND status = 'posted'
+  ) THEN
     RETURN 'SI_REGISTER_VOUCHER_NOT_POSTED';
   END IF;
 

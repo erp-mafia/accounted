@@ -819,6 +819,24 @@ describe('registerBookedSupplierInvoice', () => {
     expect(registered).not.toHaveBeenCalled()
   })
 
+  it('steps back when the undo of its import reversed the verifikat between the plan and the insert', async () => {
+    const { supabase, calls, setTable } = books({
+      laterInvoices: [{ data: { id: 'new-supplier-invoice', arrival_number: 501 } }, { data: [] }, { data: null }],
+    })
+    setTable('journal_entries', [{ data: VOUCHER }, { data: [] }, { data: { status: 'reversed' } }])
+    const result = await registerBookedSupplierInvoice(supabase as never, COMPANY_ID, USER_ID, input())
+    expect(!result.ok && result.code).toBe('SI_REGISTER_VOUCHER_NOT_POSTED')
+    expect(writesOf(calls)).toEqual(['insert supplier_invoices', 'delete supplier_invoices'])
+  })
+
+  it('refuses a verifikat of a locked year that a storno in a later period reverses, and writes nothing', async () => {
+    const { supabase, calls, setTable } = books()
+    setTable('journal_entries', [{ data: VOUCHER }, { data: [{ id: 'je-storno' }] }])
+    const result = await registerBookedSupplierInvoice(supabase as never, COMPANY_ID, USER_ID, input())
+    expect(!result.ok && result.code).toBe('SI_REGISTER_VOUCHER_NOT_POSTED')
+    expect(writesOf(calls)).toEqual([])
+  })
+
   it('writes nothing when a rule refuses', async () => {
     const { supabase, calls } = books({ voucher: { ...VOUCHER, status: 'reversed' } })
     const result = await registerBookedSupplierInvoice(supabase as never, COMPANY_ID, USER_ID, input())
