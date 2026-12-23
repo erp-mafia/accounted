@@ -103,6 +103,9 @@ describe('companies_with_equity_payouts_among', () => {
     await post(throughDebt, '2026-05-25', [['2898', 40_000, 0], ['1930', 0, 40_000]])
     await post(await company('ownerWithdrawal'), '2026-06-01', [['2893', 20_000, 0], ['1930', 0, 20_000]])
     await post(await company('shareholderContribution'), '2026-06-01', [['1930', 20_000, 0], ['2091', 0, 20_000]])
+    // The account on the credit side only, and one whose only credit stays within eget kapital.
+    await post(await company('creditedNotPaid'), '2026-06-01', [['1930', 30_000, 0], ['2091', 0, 20_000], ['3001', 0, 10_000]])
+    await post(await company('dispositionWithCost'), '2026-06-01', [['2098', 100_000, 0], ['5410', 20_000, 0], ['2091', 0, 120_000]])
     await post(await company('openingBalance'), '2026-01-01', TO_BANK, { sourceType: 'opening_balance' })
     await post(await company('yearEnd'), '2026-12-31', TO_BANK, { sourceType: 'year_end' })
 

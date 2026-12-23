@@ -68,13 +68,13 @@ describe('GET /api/deadlines/status/cron', () => {
     enqueue({ data: [] })
     enqueue({ data: [] })
     db.client = supabase
-    vi.mocked(raiseLedgerKu31Deadlines).mockResolvedValueOnce({ ...KU31, failed: 3, reasons: ['companies_with_equity_payouts_among: statement timeout', 'reminder not raised: insert failed'] })
+    vi.mocked(raiseLedgerKu31Deadlines).mockResolvedValueOnce({ ...KU31, failed: 3, reasons: ['companies_with_equity_payouts_among: statement timeout', 'no reminder raised: insert failed'] })
 
     const response = await GET(createCronRequest(PATH, 'Bearer cron-secret'))
     expect(response.status).toBeGreaterThanOrEqual(500)
     expect(outcome()).toMatchObject({
       status: 'failed',
-      error: 'Error: KU31 reminders: 3 failed (companies_with_equity_payouts_among: statement timeout; reminder not raised: insert failed), 2 raised, 1 reopened, 1 moved',
+      error: 'Error: KU31 reminders: 3 failed, 2 raised, 1 reopened, 1 moved (companies_with_equity_payouts_among: statement timeout; no reminder raised: insert failed)',
     })
   })
 

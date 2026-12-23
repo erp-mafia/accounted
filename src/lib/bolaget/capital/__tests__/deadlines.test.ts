@@ -140,9 +140,13 @@ describe('raiseLedgerKu31Deadlines', () => {
   })
 
   it('asks about eget kapital a slice of the companies at a time, each company once, and a slice that fails leaves out only its own', async () => {
-    const ids = Array.from({ length: 250 }, (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`)
-    const [first, unread, last] = [ids[3]!, ids[120]!, ids[249]!]
-    mock.setTable('companies', { data: ids.map((id) => ({ id, entity_type: 'aktiebolag' })) })
+    // More companies than one answer holds, which PostgREST cuts at 1,000 rows without a word.
+    const ids = Array.from({ length: 1_050 }, (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`)
+    const [first, unread, last] = [ids[3]!, ids[120]!, ids[1_049]!]
+    mock.setTable('companies', (chain) => {
+      const [from, to] = chain.find(({ method }) => method === 'range')!.args as [number, number]
+      return { data: ids.slice(from, Math.min(to + 1, from + 1_000)).map((id) => ({ id, entity_type: 'aktiebolag' })) }
+    })
     mock.setTable('company_settings', { data: [] })
     mock.setTable('deadlines', { data: [] })
     mock.setTable('dividends', { data: [] })
@@ -156,8 +160,10 @@ describe('raiseLedgerKu31Deadlines', () => {
     expect(await raiseLedgerKu31Deadlines(mock.supabase as never, '2026-12-02')).toEqual({
       year: 2026, raised: 2, reopened: 0, moved: 0, failed: 1, reasons: ['companies_with_equity_payouts_among: statement timeout'],
     })
-    expect(asked.map((slice) => slice.length)).toEqual([100, 100, 50])
+    expect(asked.map((slice) => slice.length)).toEqual([...Array(10).fill(100), 50])
     expect(asked.flat()).toEqual(ids)
+    // Pages are cut from one order, or a company could fall between two of them.
+    expect(mock.findCalls('companies', 'order')).toEqual([['id'], ['id']])
     expect(vi.mocked(writeSystemDeadline).mock.calls.map((c) => c[1])).toEqual([first, last])
   })
 
@@ -232,16 +238,24 @@ describe('raiseLedgerKu31Deadlines', () => {
     expect(mock.findCalls('deadlines', 'delete')).toEqual([])
   })
 
-  it('throws when the register cannot be read, so the run reports it', async () => {
-    mock.setTable('dividends', { error: { message: 'statement timeout' } })
-    await expect(raiseLedgerKu31Deadlines(mock.supabase as never, '2026-12-02')).rejects.toThrow(/statement timeout/)
+  it.each([
+    ['company_settings', 'company_settings read failed: statement timeout'],
+    ['dividends', 'statement timeout'],
+    ['deadlines', 'deadlines read failed: statement timeout'],
+  ])('raises none when %s cannot be read to tell who may get one, and keeps what failed before it', async (table, reason) => {
+    mock.setTable('rpc:companies_with_dividend_decisions', TIMEOUT)
+    mock.setTable(table, (chain) => (chain.some(({ method }) => method === 'range') && table === 'deadlines' ? { data: [STORED_REMINDER] } : TIMEOUT))
+    expect(await raiseLedgerKu31Deadlines(mock.supabase as never, '2026-12-02')).toEqual({
+      year: 2026, raised: 0, reopened: 0, moved: 1, failed: 2, reasons: ['companies_with_dividend_decisions: statement timeout', expect.stringContaining(reason)],
+    })
+    expect(vi.mocked(writeSystemDeadline).mock.calls.map((c) => c[1])).toEqual([REMINDED])
   })
 
   it('counts a company whose year cannot be read as failed and goes on', async () => {
     mock.setTable('deadlines', { data: [] })
     mock.setTable('company_settings', { data: [] })
     vi.mocked(ku31YearHasDividend).mockRejectedValueOnce(new Error('dividends read failed'))
-    expect(await raiseLedgerKu31Deadlines(mock.supabase as never, '2026-12-02')).toEqual({ year: 2026, raised: 2, reopened: 0, moved: 0, failed: 1, reasons: ['reminder not raised: dividends read failed'] })
+    expect(await raiseLedgerKu31Deadlines(mock.supabase as never, '2026-12-02')).toEqual({ year: 2026, raised: 2, reopened: 0, moved: 0, failed: 1, reasons: [`reminder not raised for ${PAID}: dividends read failed`] })
   })
 
   it('hands an open reminder stored on 31 January to the writer, which moves it to 1 February', async () => {
@@ -280,7 +294,7 @@ describe('raiseLedgerKu31Deadlines', () => {
     mock.setTable('deadlines', { data: [] })
     mock.setTable('company_settings', { data: [] })
     vi.mocked(writeSystemDeadline).mockRejectedValueOnce(new Error('insert failed'))
-    expect(await raiseLedgerKu31Deadlines(mock.supabase as never, '2026-12-02')).toEqual({ year: 2026, raised: 2, reopened: 0, moved: 0, failed: 1, reasons: ['reminder not raised: insert failed'] })
+    expect(await raiseLedgerKu31Deadlines(mock.supabase as never, '2026-12-02')).toEqual({ year: 2026, raised: 2, reopened: 0, moved: 0, failed: 1, reasons: [`reminder not raised for ${PAID}: insert failed`] })
   })
 })
 

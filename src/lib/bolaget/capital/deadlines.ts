@@ -358,20 +358,23 @@ export interface LedgerKu31Run {
  * Every company has lines on eget kapital, so that read is asked for a slice
  * of the companies at a time; lines on 2898 are few, and the two reads of them
  * answer for everyone at once. Each read stands alone: one that fails names
- * nobody, and what the others name still gets its reminder. That, a year check
- * that failed and a failed write are counted with their reason (LedgerKu31Run)
- * and the run goes on: the caller reports it. It throws only when what decides
- * who may get a reminder (the settings, the reminders there are, the register)
- * cannot be read.
+ * nobody, and what the others name still gets its reminder. When what decides
+ * who may get one (the settings, the reminders there are, the register) cannot
+ * be read, nobody does until the next run. Every read, year check and write
+ * that failed is counted with its reason (LedgerKu31Run) for the caller to
+ * report.
  */
 export async function raiseLedgerKu31Deadlines(service: SupabaseClient, today: string): Promise<LedgerKu31Run> {
   const year = incomeYearToFile(today)
   const key = ku31DeadlineKey(year)
   const draft = ku31DeadlineDraft(year)
   const now = new Date().toISOString()
+  let raised = 0
+  let reopened = 0
   let moved = 0
   let failed = 0
   const reasons = new Set<string>()
+  const run = (): LedgerKu31Run => ({ year, raised, reopened, moved, failed, reasons: [...reasons] })
   const fail = (what: string, error: unknown) => {
     failed += 1
     reasons.add(`${what}: ${toError(error).message}`)
@@ -406,7 +409,7 @@ export async function raiseLedgerKu31Deadlines(service: SupabaseClient, today: s
       await writeSystemDeadline(service, companyId, draft, row, today, now)
       moved += 1
     } catch (error) {
-      fail('reminder not moved', error)
+      fail(`reminder not moved for ${companyId}`, error)
     }
   }
 
@@ -431,16 +434,19 @@ export async function raiseLedgerKu31Deadlines(service: SupabaseClient, today: s
   const inLedger = new Set([...onLiability, ...fromEquity.flat()])
   const named = keepsRegister.filter((id) => inLedger.has(id))
 
-  const [settings, existing, otherYears] = await Promise.all([
+  const known = await Promise.all([
     readIn<{ company_id: string; kontrolluppgifter_enabled: boolean | null }>(service, 'company_settings', 'company_id, kontrolluppgifter_enabled', 'company_id', named),
     readIn<{ id: string; company_id: string; is_completed: boolean | null; completed_at: string | null; dismissed_at: string | null }>(service, 'deadlines', 'id, company_id, is_completed, completed_at, dismissed_at', 'company_id', named, { column: 'source_key', value: key }),
     companiesWithOtherYearDividends(service, named, year),
-  ])
+  ]).catch((error: unknown) => {
+    fail('no reminder raised', error)
+    return null
+  })
+  if (!known) return run()
+  const [settings, existing, otherYears] = known
   const ownKuDeadline = new Set(settings.filter((s) => s.kontrolluppgifter_enabled).map((s) => s.company_id))
   const reminders = new Map(existing.map((d) => [d.company_id, d]))
 
-  let raised = 0
-  let reopened = 0
   for (const companyId of named) {
     if (ownKuDeadline.has(companyId)) continue
     const reminder = reminders.get(companyId)
@@ -458,8 +464,8 @@ export async function raiseLedgerKu31Deadlines(service: SupabaseClient, today: s
       await writeSystemDeadline(service, companyId, draft, null, today, now)
       raised += 1
     } catch (error) {
-      fail('reminder not raised', error)
+      fail(`reminder not raised for ${companyId}`, error)
     }
   }
-  return { year, raised, reopened, moved, failed, reasons: [...reasons] }
+  return run()
 }
