@@ -86,7 +86,7 @@ export default function BankingSettingsPanel() {
   const arrivedFromBankCallback = !!searchParams?.get('select_accounts')
 
   const { dialogProps, confirm } = useDestructiveConfirm()
-  const { company, companies, role } = useCompany()
+  const { company, companies, role, isSandbox } = useCompany()
   const hasBankSync = useCapability(CAPABILITY.bank_sync)
 
   const [bankConnections, setBankConnections] = useState<BankConnection[]>([])
@@ -172,9 +172,10 @@ export default function BankingSettingsPanel() {
   const offeredBank = enableBankingOffers(openPayments.status === 'available')
   // A firmatecknare who holds the bank access makes the switch from a link,
   // without a login. Owners and admins send it, for a bank Open Payments
-  // reaches: the roles the route and the table's policy ask for.
+  // reaches and never from a sandbox: what the route and the table's policy
+  // ask for.
   const signatoryLink = useSignatoryLinkFlow()
-  const canSendSignatoryLink = openPayments.status === 'available' && (role === 'owner' || role === 'admin')
+  const canSendSignatoryLink = openPayments.status === 'available' && !isSandbox && (role === 'owner' || role === 'admin')
   const t = useTranslations('settings_banking')
   const tSync = useTranslations('bank_sync_text')
 

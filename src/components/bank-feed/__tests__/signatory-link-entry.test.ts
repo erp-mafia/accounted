@@ -3,7 +3,8 @@
  * the bank access, but has no login, sends the BankID as a link. The bank page
  * (/settings/banking) is where connections are kept, so the link is sent from
  * there: beside Koppla bank for a new bank, and in the menu of a connection to
- * switch. Kopplingar, where it was, opens only from a mailed bank link.
+ * switch. Kopplingar, where it was, has no visitors of its own any more: its
+ * address opens Källor unless a link names a bank connection.
  */
 import { Fragment, createElement, type ComponentProps, type ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
@@ -12,9 +13,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import sv from '@/messages/sv.json'
 import en from '@/messages/en.json'
 
-const session = vi.hoisted(() => ({ role: 'owner' as string }))
+const session = vi.hoisted(() => ({ role: 'owner' as string, isSandbox: false }))
 
-vi.mock('@/contexts/CompanyContext', () => ({ useCompanyOptional: () => ({ role: session.role, company: { id: 'company-1' } }) }))
+vi.mock('@/contexts/CompanyContext', () => ({ useCompanyOptional: () => ({ ...session, company: { id: 'company-1' } }) }))
 vi.mock('@/lib/hooks/use-can-write', () => ({ useCanWrite: () => ({ canWrite: session.role !== 'viewer' }) }))
 
 // A closed menu renders only its trigger; inline, every entry it would offer is in the markup.
@@ -53,6 +54,7 @@ const LINK = '<span role="menuitem">Skicka länk till firmatecknare</span>'
 describe('the signatory link beside Koppla bank', () => {
   beforeEach(() => {
     session.role = 'owner'
+    session.isSandbox = false
   })
 
   it.each(['owner', 'admin'])('is offered to an %s', (role) => {
@@ -68,7 +70,9 @@ describe('the signatory link beside Koppla bank', () => {
     expect(html).not.toContain(LINK)
   })
 
-  it('is not offered where the company may not start a consent', () => {
+  it('is not offered where the company may not start a consent, nor in a sandbox', () => {
     expect(section(false)).not.toContain(LINK)
+    session.isSandbox = true
+    expect(section(true)).not.toContain(LINK)
   })
 })

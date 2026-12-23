@@ -34,8 +34,9 @@ export function OpenPaymentsBankSection({ flow, connections, onChanged, canConne
   const t = useTranslations('settings_banking')
   const tConnections = useTranslations('settings_connections')
   const { canWrite } = useCanWrite()
-  const role = useCompanyOptional()?.role
-  const canInvite = role === 'owner' || role === 'admin'
+  const active = useCompanyOptional()
+  // Never from a sandbox: its books are made up, and the route refuses it.
+  const canInvite = !active?.isSandbox && (active?.role === 'owner' || active?.role === 'admin')
   const signatoryLink = useSignatoryLinkFlow()
   return (
     <SettingsGroup label={t('op_group')} help={t('op_connect_help')}>

@@ -179,9 +179,9 @@ describe('the signatory link on a connection row', () => {
   })
 
   // The panel reads its connections after the first render, so its part is pinned in the source.
-  it('is handed to the rows by the panel: to owners and admins, for a bank Open Payments reaches', () => {
+  it('is handed to the rows by the panel: to owners and admins, for a bank Open Payments reaches, never in a sandbox', () => {
     const panel = readFileSync(join(__dirname, '../components/BankingSettingsPanel.tsx'), 'utf8')
-    expect(panel).toContain("const canSendSignatoryLink = openPayments.status === 'available' && (role === 'owner' || role === 'admin')")
+    expect(panel).toContain("const canSendSignatoryLink = openPayments.status === 'available' && !isSandbox && (role === 'owner' || role === 'admin')")
     expect(panel).toContain('canSendSignatoryLink && bankCoveredByOpenPayments(connection.bank_name)')
     expect(panel).toContain('signatoryLink.open({ bank: { bic: null, name: bank_name }, replaceConnectionId: id })')
   })
