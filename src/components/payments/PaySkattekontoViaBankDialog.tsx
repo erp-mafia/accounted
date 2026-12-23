@@ -14,6 +14,7 @@ import { formatCurrency, formatDate } from '@/lib/utils'
 import { skattekontoBankAppQr, skattekontoPaymentQrDay } from '@/lib/payments/bank-app-qr'
 import { BankAppQrDisclosure } from './BankAppQr'
 import { BankIdSigningFlow, type SigningFlowStage } from './BankIdSigningFlow'
+import { approvedOrders } from './approved-orders'
 import { BankPaymentsAllowanceLine } from './BankPaymentsAllowance'
 import { BankPaymentDialogFrame, useBankPaymentDialog } from './bank-payment-dialog'
 import { SkattekontoDuplicateLines } from './SkattekontoDuplicateLines'
@@ -239,7 +240,9 @@ export default function PaySkattekontoViaBankDialog({ open, onOpenChange, onDone
       changed.current = true
       setOrder(prepared.order)
       // Skatteverket's bankgiro needs no confirmation of the payee: the signature is the approval.
-      await approvePaymentOrders({ orderIds: [prepared.order.id], confirmedPayeeInvoiceIds: [] })
+      const { approved } = await approvePaymentOrders({ orderIds: [prepared.order.id], confirmedPayeeInvoiceIds: [] })
+      // A Northmill signing starts only on an approved order: the flow is given the status the approval left.
+      setOrder(approvedOrders([prepared.order], approved)[0] ?? prepared.order)
       setPhase('sign')
     } catch (error) {
       const code = inlineRefusalOf(error)

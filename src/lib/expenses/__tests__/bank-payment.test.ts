@@ -19,6 +19,8 @@ const mock = vi.hoisted(() => ({
   debtor: vi.fn(),
   payslipLines: vi.fn(),
   bankPayments: vi.fn(),
+  northmillEnabled: false,
+  northmillDebtor: vi.fn(),
 }))
 vi.mock('@/lib/supabase/server', () => ({ createServiceClient: () => mock.supabase }))
 vi.mock('@/lib/payments/orders/switched-on', () => ({ openPaymentsDoor: (...a: unknown[]) => mock.door(...a) }))
@@ -30,6 +32,8 @@ vi.mock('@/lib/composition/payment-attest-gate', () => ({
     blockedExpenseClaimIds: (...a: unknown[]) => mock.blockedClaims(...a),
   },
 }))
+vi.mock('@/lib/payments/northmill/provider', () => ({ northmillPaymentsEnabled: () => mock.northmillEnabled }))
+vi.mock('@/lib/payments/northmill/debtor', () => ({ loadNorthmillDebtor: (...a: unknown[]) => mock.northmillDebtor(...a) }))
 vi.mock('@/lib/payments/orders/debtor', () => ({ loadDebtor: (...a: unknown[]) => mock.debtor(...a) }))
 vi.mock('@/lib/salary/expense-claim-payout-state', () => ({
   readPayslipLinesForClaims: (...a: unknown[]) => mock.payslipLines(...a),
@@ -68,6 +72,8 @@ let ctx: OperationContext
 
 beforeEach(() => {
   vi.clearAllMocks()
+  mock.northmillEnabled = false
+  mock.northmillDebtor.mockResolvedValue(null)
   mock.door.mockResolvedValue({ ok: true })
   mock.sandbox.mockResolvedValue(false)
   mock.attests.mockResolvedValue(false)
@@ -221,6 +227,27 @@ describe('prepareExpensePayoutOrder', () => {
     mock.sandbox.mockResolvedValueOnce(true)
     expect(await prepareExpensePayoutOrder(ctx, BASE)).toMatchObject({ ok: false, code: 'PAYMENTS_UNAVAILABLE', details: { reason: 'sandbox' } })
     expect(rpcCalls()).toEqual([])
+  })
+
+  it("pays from a Northmill account when Northmill is the company's only way to pay through the bank", async () => {
+    const source = { cash_account_id: 'acct-nm', updated_at: '2026-12-01 10:00:00+00', ledger_account: '1930', name: 'Företagskonto', bank_name: 'Northmill Bank', iban: null, clearing: '9751', account: '1234567', native_ocr: null }
+    const nativeDebtor = { iban: '', bban: null, bic: '', name: 'Företagskonto', currency: 'SEK', bank_name: 'Northmill Bank', psu_type: 'business', northmill: source }
+    mock.door.mockImplementation(async (_ctx: unknown, preferred?: string) =>
+      preferred === 'northmill' ? { ok: true, provider: 'northmill' } : { ok: false, reason: 'no_provider' })
+
+    // Without Northmill switched on the door stays closed.
+    expect(await prepareExpensePayoutOrder(ctx, { ...BASE, cashAccountId: 'acct-nm' })).toEqual({ ok: false, code: 'PAYMENTS_UNAVAILABLE', details: { reason: 'no_provider' } })
+
+    mock.northmillEnabled = true
+    mock.northmillDebtor.mockResolvedValue({ ok: true, debtor: nativeDebtor })
+    expect(await prepareExpensePayoutOrder(ctx, { ...BASE, cashAccountId: 'acct-nm' })).toMatchObject({ ok: true })
+    // The Northmill source travels in the debtor snapshot: the database binds the order to Northmill from it.
+    expect(rpcCalls()).toEqual([expect.objectContaining({ p_cash_account_id: 'acct-nm', p_debtor_snapshot: nativeDebtor })])
+    expect(mock.debtor).not.toHaveBeenCalled()
+
+    // Another bank's account of the same company has no provider to pay through.
+    mock.northmillDebtor.mockResolvedValue(null)
+    expect(await prepareExpensePayoutOrder(ctx, { ...BASE, idempotencyKey: undefined })).toEqual({ ok: false, code: 'PAYMENTS_UNAVAILABLE', details: { reason: 'no_provider' } })
   })
 
   it('refuses a date in the past and an empty selection', async () => {

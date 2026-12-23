@@ -33,6 +33,8 @@
  */
 
 import { randomUUID } from 'node:crypto'
+import { loadNorthmillDebtor } from '@/lib/payments/northmill/debtor'
+import { northmillPaymentsEnabled } from '@/lib/payments/northmill/provider'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { earliestExecutionDateIso, executionDateFor, executionDateTooFarAhead, previousBankDayIso } from '@/lib/payments/bank-days'
 import {
@@ -181,8 +183,9 @@ export async function prepareSalaryBankPayment(
   input: PrepareSalaryBankPaymentInput,
 ): Promise<OperationOutcome<PreparedSalaryBankPayment>> {
   const { supabase, companyId, userId, log } = ctx
-  const door = await openPaymentsDoor(ctx)
-  if (!door.ok) return { ok: false, code: 'PAYMENTS_UNAVAILABLE', details: { reason: door.reason } }
+  // A Northmill account pays without Open Payments (the supplier-payment rule, prepare.ts).
+  let door = await openPaymentsDoor(ctx)
+  if (!door.ok && !northmillPaymentsEnabled(companyId)) return { ok: false, code: 'PAYMENTS_UNAVAILABLE', details: { reason: door.reason } }
   // Never from the sandbox: a demo visitor must not reach a real bank.
   if (await isSandboxCompany(supabase, companyId)) {
     return { ok: false, code: 'PAYMENTS_UNAVAILABLE', details: { reason: 'sandbox' } }
@@ -208,7 +211,10 @@ export async function prepareSalaryBankPayment(
     }
   }
 
-  const debtor = await loadDebtor(supabase, companyId, input.cashAccountId)
+  const native = northmillPaymentsEnabled(companyId) ? await loadNorthmillDebtor(supabase, companyId, input.cashAccountId) : null
+  const debtor = native ?? await loadDebtor(supabase, companyId, input.cashAccountId)
+  if (native?.ok) door = await openPaymentsDoor(ctx, 'northmill')
+  if (!door.ok) return { ok: false, code: 'PAYMENTS_UNAVAILABLE', details: { reason: door.reason } }
   if (!debtor.ok) return { ok: false, code: 'PAYMENT_ORDERS_ACCOUNT_NOT_PAYABLE', details: { reason: debtor.reason } }
 
   const { data: employeeData, error: employeeError } = await supabase

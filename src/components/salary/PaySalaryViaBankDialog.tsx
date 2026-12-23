@@ -11,6 +11,7 @@ import { BankIdSigningFlow, type SigningFlowStage } from '@/components/payments/
 import { BankPaymentsAllowanceLine } from '@/components/payments/BankPaymentsAllowance'
 import { BankPaymentDialogFrame, useBankPaymentDialog } from '@/components/payments/bank-payment-dialog'
 import { rememberPaymentAccount } from '@/components/payments/PaymentAccountPicker'
+import { approvedOrders } from '@/components/payments/approved-orders'
 import { SalaryPayeeList } from '@/components/salary/SalaryPayeeList'
 import {
   approvePaymentOrders,
@@ -188,7 +189,9 @@ export default function PaySalaryViaBankDialog({ open, onOpenChange, salaryRunId
       changed.current = true
       setOrders(prepared.orders)
       // The employee cards are the employer's own record: the signature is the approval.
-      await approvePaymentOrders({ orderIds: prepared.orders.map((o) => o.id), confirmedPayeeInvoiceIds: [] })
+      const { approved } = await approvePaymentOrders({ orderIds: prepared.orders.map((o) => o.id), confirmedPayeeInvoiceIds: [] })
+      // A Northmill signing starts only on approved orders, so the flow is given the status the approval left.
+      setOrders(approvedOrders(prepared.orders, approved))
       setPhase('sign')
     } catch (error) {
       // A refusal the person can act on replaces the preview; anything else is a toast.
@@ -225,7 +228,8 @@ export default function PaySalaryViaBankDialog({ open, onOpenChange, salaryRunId
         availability &&
         orders.length > 0 && (
           <BankIdSigningFlow
-            orders={orders.map((o) => ({ id: o.id, payee_name: o.payee_name, amount: Number(o.amount), currency: o.currency }))}
+            // provider decides the flow: a Northmill order signs at Northmill, never through Open Payments.
+            orders={orders.map((o) => ({ id: o.id, provider: o.provider, status: o.status, execution_date: o.requested_execution_date, transfer_snapshot: o.transfer_snapshot, payee_name: o.payee_name, amount: Number(o.amount), currency: o.currency }))}
             signerKnown={signerKnownFor(availability, accountId)}
             signerRemembered={availability.signer_remembered}
             ownerMustSign={ownerMustSignFor(availability, accountId)}

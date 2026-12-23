@@ -383,7 +383,7 @@ export async function approvePaymentOrders(
     }
   }
 
-  for (const order of orders.filter(o => o.provider === 'northmill' && (o.purpose === 'supplier_invoice' || o.purpose === 'skattekonto' || o.purpose === 'manual'))) {
+  for (const order of orders.filter(o => o.provider === 'northmill' && (o.purpose === 'supplier_invoice' || o.purpose === 'skattekonto' || o.purpose === 'manual' || o.purpose === 'salary' || o.purpose === 'expense_payout'))) {
     if (!(await nativeInvoiceSourceCurrent(ctx.supabase, ctx.companyId, order))) return { ok: false, code: 'PAYMENT_TRANSFER_REVIEW_REQUIRED' }
   }
   for (const order of orders.filter(o => o.purpose === 'account_transfer')) {
