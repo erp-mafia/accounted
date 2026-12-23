@@ -149,10 +149,12 @@ describe('resolveDetailsChips', () => {
     expect(resolveDetailsChips(chips({ dimensionsEnabled: true })).at(-1)).toEqual({ kind: 'dimensions', dims: null })
   })
 
-  it('keeps a självfaktura to the due date and the currency', () => {
+  it('keeps a självfaktura to the currency, named: its dates are fields beside the issuer', () => {
     expect(resolveDetailsChips(chips({ isSelfBilled: true }))).toEqual([
-      { kind: 'due', date: '2026-11-01', days: 30 },
-      { kind: 'currency', currency: 'SEK' },
+      { kind: 'currency', currency: 'SEK', labelled: true },
+    ])
+    expect(resolveDetailsChips(chips({ isSelfBilled: true, dimensionsEnabled: true, dims: 'KS01' }))).toEqual([
+      { kind: 'currency', currency: 'SEK', labelled: true },
     ])
   })
 })

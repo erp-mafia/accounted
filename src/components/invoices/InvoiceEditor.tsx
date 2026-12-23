@@ -23,6 +23,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Switch } from '@/components/ui/switch'
 import { Badge, badgeVariants } from '@/components/ui/badge'
 import { HelpPopover } from '@/components/ui/help-popover'
+import { ToastAction } from '@/components/ui/toast'
 import { useToast } from '@/components/ui/use-toast'
 import { Button } from '@/components/ui/button'
 import { cn, formatCurrency, formatDate } from '@/lib/utils'
@@ -132,6 +133,8 @@ import { multiplyOre, ORE_ROUNDING_ACCOUNT, roundOre } from '@/lib/money'
 import { oreRoundingAccountOff } from '@/lib/bookkeeping/ledger-carried-sek'
 import { selfBilledSaleAmounts } from '@/lib/invoices/self-billed-amounts'
 import { selfBilledDocumentVoucherId } from '@/lib/invoices/self-billed-document'
+import { INKORG_HREF } from '@/lib/inkorg/flag'
+import { forgetToBookRows } from '@/components/bookkeeping/to-book-cache'
 import { customerForReadBuyer, type SelfBilledInboxSource, type SelfBilledReadingRow } from '@/components/invoices/editor/self-billed-reading'
 import { isFiscalYear } from '@/lib/invariants'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
@@ -2911,10 +2914,11 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
       if (!response.ok) {
         throw new Error(getErrorMessage(result, { context: 'invoice', statusCode: response.status }))
       }
-      toast({
+      const registered = {
         title: ts('created_title'),
         description: ts('created_description', { number: data.external_invoice_number ?? '' }),
-      })
+      }
+      const invoiceHref = `/invoices/${result.data.id}`
       // From the Inkorg (PH 325): the document is the sale's verifikation
       // (BFL 5 kap. 6 §), put on the verifikat the registration posted, which
       // also takes it out of the Inkorg (lib/invoices/self-billed-document.ts,
@@ -2930,15 +2934,32 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ journal_entry_id: journalEntryId, inbox_item_id: fromInbox.inboxItemId }),
         }).catch(() => null) // A request that fails is a link that failed: the toast below says so and how to add it.
-        if (!linked?.ok) {
+        if (linked?.ok) {
+          // The document has left the Inkorg: back there, where the next one
+          // waits, with the way to the new invoice on the confirmation.
           toast({
-            title: ts('inbox_link_failed_title'),
-            description: ts('inbox_link_failed_description'),
-            variant: 'destructive',
+            ...registered,
+            action: (
+              <ToastAction altText={ts('created_open_invoice')} asChild>
+                <Link href={invoiceHref}>{ts('created_open_invoice')}</Link>
+              </ToastAction>
+            ),
           })
+          // The list is read anew, without the document that left.
+          forgetToBookRows()
+          router.replace(INKORG_HREF)
+          return
         }
+        // The document still has to be added: on to the invoice, which leads to its verifikat.
+        toast({
+          title: ts('inbox_link_failed_title'),
+          description: ts('inbox_link_failed_description'),
+          variant: 'destructive',
+        })
+      } else {
+        toast(registered)
       }
-      router.replace(`/invoices/${result.data.id}`)
+      router.replace(invoiceHref)
     } catch (error) {
       toast({
         title: ts('create_failed_title'),
@@ -3429,9 +3450,9 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
     name: 'invoice_date' | 'due_date' | 'valid_until' | 'received_date' | 'payment_link_url' | 'delivery_date' | 'currency',
   ) {
     setPane('form')
-    // In self-billed mode fakturadatum and mottagningsdatum render uncollapsed
-    // next to the external number: focus directly, no panel to expand.
-    if (isSelfBilled && (name === 'invoice_date' || name === 'received_date')) {
+    // In self-billed mode the three dates render uncollapsed next to the
+    // external number: focus directly, no panel to expand.
+    if (isSelfBilled && (name === 'invoice_date' || name === 'due_date' || name === 'received_date')) {
       setFocus(name)
       return
     }
@@ -5006,35 +5027,52 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
                   <Label>{ts('agreement_ref_label')}</Label>
                   <Input placeholder={ts('agreement_ref_placeholder')} {...register('self_billing_agreement_ref')} />
                 </div>
-                {/* The counterparty's issue date and our received date are
-                    mandatory transcription fields, not defaults: keep them
-                    visible instead of folded into Detaljer, where the
+                {/* The counterparty's issue date, the due date and our received
+                    date are mandatory transcription fields, not defaults: keep
+                    them visible instead of folded into Detaljer, where the
                     silent today-default registered wrong dates on immutable
                     self-billed invoices (issue #1820). */}
-                <div className="space-y-2">
-                  <Label>{ts('invoice_date_label')}</Label>
-                  <Input
-                    type="date"
-                    {...register('invoice_date')}
-                    aria-required="true"
-                    className="tabular-nums"
-                  />
-                  {errors.invoice_date && (
-                    <p className="text-sm text-destructive">{errors.invoice_date.message}</p>
-                  )}
-                </div>
-                <div className="space-y-2">
-                  <Label>{ts('received_date_label')}</Label>
-                  <Input
-                    type="date"
-                    {...register('received_date')}
-                    aria-required="true"
-                    className="tabular-nums"
-                  />
-                  <p className="text-xs text-muted-foreground">{ts('received_date_help')}</p>
-                  {errors.received_date && (
-                    <p className="text-sm text-destructive">{errors.received_date.message}</p>
-                  )}
+                <div className="grid gap-4 sm:col-span-2 sm:grid-cols-3">
+                  <div className="space-y-2">
+                    <Label>{ts('invoice_date_label')}</Label>
+                    <Input
+                      type="date"
+                      {...register('invoice_date')}
+                      aria-required="true"
+                      className="tabular-nums"
+                    />
+                    {errors.invoice_date && (
+                      <p className="text-sm text-destructive">{errors.invoice_date.message}</p>
+                    )}
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="due_date">{t('due_date_label')}</Label>
+                    <Input
+                      id="due_date"
+                      type="date"
+                      {...register('due_date')}
+                      aria-required="true"
+                      className="tabular-nums"
+                    />
+                    {errors.due_date ? (
+                      <p className="text-sm text-destructive">{errors.due_date.message}</p>
+                    ) : dueDays !== null && dueDays >= 0 ? (
+                      <p className="text-xs text-muted-foreground">{ts('due_date_terms', { days: dueDays })}</p>
+                    ) : null}
+                  </div>
+                  <div className="space-y-2">
+                    <Label>{ts('received_date_label')}</Label>
+                    <Input
+                      type="date"
+                      {...register('received_date')}
+                      aria-required="true"
+                      className="tabular-nums"
+                    />
+                    <p className="text-xs text-muted-foreground">{ts('received_date_help')}</p>
+                    {errors.received_date && (
+                      <p className="text-sm text-destructive">{errors.received_date.message}</p>
+                    )}
+                  </div>
                 </div>
               </div>
             )}
@@ -5085,7 +5123,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
                       <p className={FIELD_HINT_CLASS}>{tForm('term_days', { days: validityDays })}</p>
                     ) : null}
                   </div>
-                ) : (
+                ) : isSelfBilled ? null : (
                   <div className="space-y-2">
                     <Label htmlFor="due_date" className={FIELD_LABEL_CLASS}>
                       {t('due_date_label')}
