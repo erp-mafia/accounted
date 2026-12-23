@@ -396,10 +396,10 @@ export async function markInvoiceSentAndBook(
   // entries for the same draft, and an issue of a draft saved again since it
   // was read: the caller took a number, rendered the PDF and made a payment
   // link meanwhile. So what the PDF, the email and the verifikat are built on
-  // (who pays, where to, when and how much) must still be what the caller
-  // holds. The number and the frozen payee are left out, since the caller
-  // writes them itself, and so is updated_at, which its writes move. match()
-  // skips undefined: a value the caller did not read refuses nothing.
+  // (what it is, who pays, where to, when and how much) must still be what
+  // the caller holds. The number and the frozen payee are left out, since the
+  // caller writes them itself, and so is updated_at, which its writes move.
+  // match() skips undefined: a value the caller did not read refuses nothing.
   let draftAsRead = supabase
     .from('invoices')
     .update({ status: 'sent' })
@@ -407,6 +407,7 @@ export async function markInvoiceSentAndBook(
     .eq('company_id', companyId)
     .eq('status', 'draft')
     .match({
+      document_type: invoice.document_type ?? undefined,
       customer_id: invoice.customer_id ?? undefined,
       payment_cash_account_id: invoice.payment_cash_account_id ?? undefined,
       invoice_date: invoice.invoice_date ?? undefined,
@@ -419,12 +420,14 @@ export async function markInvoiceSentAndBook(
       vat_treatment: invoice.vat_treatment ?? undefined,
       total: invoice.total ?? undefined,
       deduction_total: invoice.deduction_total ?? undefined,
+      ore_rounding: invoice.ore_rounding ?? undefined,
       payment_link_url: invoice.payment_link_url ?? undefined,
     })
-  // The four a draft usually leaves empty: set since, it was changed too.
+  // The five a draft usually leaves empty: set since, it was changed too.
   if (invoice.payment_cash_account_id === null) draftAsRead = draftAsRead.is('payment_cash_account_id', null)
   if (invoice.delivery_date === null) draftAsRead = draftAsRead.is('delivery_date', null)
   if (invoice.exchange_rate === null) draftAsRead = draftAsRead.is('exchange_rate', null)
+  if (invoice.ore_rounding === null) draftAsRead = draftAsRead.is('ore_rounding', null)
   if (invoice.payment_link_url === null) draftAsRead = draftAsRead.is('payment_link_url', null)
   const { data: updatedRows, error: updateError } = await draftAsRead.select('id')
 

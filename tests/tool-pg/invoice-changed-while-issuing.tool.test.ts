@@ -18,6 +18,8 @@ vi.mock('@/lib/supabase/server', async () => {
   return { createClient: vi.fn(), createServiceClient: () => createToolPgClient() }
 })
 
+import { renewPaymentLinkOfEarlierTry } from '@/lib/extensions/payment-links'
+import { extensionRegistry } from '@/lib/extensions/registry'
 import { snapshotInvoicePayee } from '@/lib/invoices/invoice-payee'
 import { markInvoiceSentAndBook, type IssuableInvoice } from '@/lib/invoices/issue-and-book-invoice'
 import type { CompanySettings } from '@/types'
@@ -110,7 +112,7 @@ describe('a draft saved again while it is being issued', () => {
     expect(await sale.books()).toEqual(NOTHING_BOOKED)
   })
 
-  it('is not issued to an account, a customer, a date, a VAT treatment or a payment link it no longer has', async () => {
+  it('is not issued with anything it no longer has: document type, customer, account, dates, currency, VAT treatment, deduction, rounding, payment link', async () => {
     const sale = await draft()
     const first = await insertCashAccount({ companyId: sale.companyId, ledgerAccount: '1930' })
     const second = await insertCashAccount({ companyId: sale.companyId, ledgerAccount: '1940' })
@@ -131,6 +133,11 @@ describe('a draft saved again while it is being issued', () => {
       ["currency = 'SEK'", []],
       ['deduction_total = 300', []],
       ['deduction_total = 0', []],
+      ['ore_rounding = false', []],
+      ['ore_rounding = true', []],
+      ['ore_rounding = NULL', []],
+      ["document_type = 'proforma'", []],
+      ["document_type = 'invoice'", []],
       ["payment_link_url = 'https://pay.example/own'", []],
       ['payment_link_url = NULL', []],
     ]
@@ -157,7 +164,7 @@ describe('a draft whose payment account was removed while it was being issued', 
     const asRead = await sale.read()
     await sale.save('payment_cash_account_id = NULL, payment_details = NULL')
 
-    expect(await snapshotInvoicePayee(sale.supabase, sale.companyId, asRead)).toMatchObject({ ok: true, payee: { bankgiro: '5050-1055' } })
+    expect(await snapshotInvoicePayee(sale.supabase, sale.companyId, asRead)).toMatchObject({ ok: false, code: 'INVOICE_CHANGED_DURING_ISSUE' })
 
     // With no account chosen the stored payee is printed as it is, so the
     // next send would have carried the removed account's.
@@ -175,6 +182,43 @@ describe('an invoice nobody else changed', () => {
     // The door holds the link it saved (applyPaymentLinkToInvoice).
     expect(await sale.issue({ ...asRead, payment_link_url: 'https://pay.example/1' })).toMatchObject({ ok: true })
     expect(await sale.read()).toMatchObject({ status: 'sent' })
+    expect(await sale.books()).toEqual({ verifikat: 1, receivable: 1250 })
+  })
+
+  it('gets the payee of the account it chose, and is issued on the same read', async () => {
+    const sale = await draft()
+    const account = await insertCashAccount({ companyId: sale.companyId, ledgerAccount: '1930' })
+    await getPool().query(`UPDATE public.cash_accounts SET invoice_payee = true, bankgiro = '5050-1055' WHERE id = $1`, [account])
+    await sale.save('payment_cash_account_id = $2', [account])
+    const invoice = await sale.read()
+
+    expect(await snapshotInvoicePayee(sale.supabase, sale.companyId, invoice)).toMatchObject({ ok: true, payee: { bankgiro: '5050-1055' } })
+    expect(await sale.issue(invoice)).toMatchObject({ ok: true })
+    expect(await sale.read()).toMatchObject({ status: 'sent', payment_cash_account_id: account, payment_details: { bankgiro: '5050-1055' } })
+  })
+
+  it.each([
+    ['renewed', { url: 'https://pay.example/new', externalId: 'plink_new' }],
+    ['withdrawn', null],
+  ])('is issued at once when the payment link of an earlier try was %s on the way', async (_case, answer) => {
+    const sale = await draft()
+    await getPool().query('UPDATE public.company_settings SET invoice_payment_links_enabled = true WHERE company_id = $1', [sale.companyId])
+    await sale.save(`payment_link_url = 'https://pay.example/old', stripe_payment_link_id = 'plink_old'`)
+    const provider = vi.spyOn(extensionRegistry, 'getAll').mockResolvedValue([
+      { id: 'psp', name: 'PSP', version: '1.0.0', services: { createInvoicePaymentLink: async () => answer } },
+    ])
+    try {
+      const invoice = await sale.read()
+      await renewPaymentLinkOfEarlierTry(sale.supabase, sale.companyId, invoice.user_id, invoice, log)
+      expect(await sale.issue(invoice)).toMatchObject({ ok: true })
+    } finally {
+      provider.mockRestore()
+    }
+    expect(await sale.read()).toMatchObject({
+      status: 'sent',
+      payment_link_url: answer?.url ?? null,
+      stripe_payment_link_id: answer?.externalId ?? null,
+    })
     expect(await sale.books()).toEqual({ verifikat: 1, receivable: 1250 })
   })
 

@@ -1114,8 +1114,9 @@ async function sendInvoiceFromSchedule(
   }
   const payeeSnapshot = await snapshotInvoicePayee(supabase, companyId, invoice)
   if (!payeeSnapshot.ok) {
-    log.warn('chosen payee account is no longer usable; recurring schedule cannot auto-send', {
+    log.warn('the payee could not be frozen; recurring schedule cannot auto-send', {
       invoiceId: invoice.id,
+      code: payeeSnapshot.code,
       ...payeeSnapshot.details,
     })
     return { sent: false }

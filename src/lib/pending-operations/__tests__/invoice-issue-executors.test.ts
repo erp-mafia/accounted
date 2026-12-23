@@ -235,6 +235,44 @@ describe('commitPendingOperation: send_invoice issues before it emails', () => {
     expect(findCalls('invoices', 'update')).toEqual([[{ status: 'sent' }], [{ status: 'draft' }]])
   })
 
+  // The approval was given for the draft as it was: the proposal closes, and nothing is booked or emailed.
+  const CHANGED = { status: 'rejected', auto_rejected: true, http_status: 409, code: 'INVOICE_CHANGED_DURING_ISSUE' }
+
+  it('a draft saved again before the issue step closes the proposal', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
+    enqueue({ data: draftInvoice(), error: null })
+    enqueue({ data: SETTINGS, error: null })
+    enqueue({ data: [], error: null }) // status flip: the row no longer says what was read
+    enqueue({ data: { status: 'draft' }, error: null }) // and it is still a draft
+    enqueue({ data: null, error: null }) // dispatcher reject
+
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', op('send_invoice'))
+
+    expect(result).toMatchObject(CHANGED)
+    expect(result.error).toContain('Fakturan ändrades medan den ställdes ut')
+    expect(mocks.createInvoiceJournalEntry).not.toHaveBeenCalled()
+    expect(mocks.sendTrackedInvoiceEmail).not.toHaveBeenCalled()
+  })
+
+  it('a draft moved to another payment account closes it before a number is taken', async () => {
+    const account = { id: 'ca-1', ledger_account: '1930', currency: 'SEK', enabled: true, invoice_payee: true, bankgiro: '5050-1055' }
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
+    enqueue({ data: { ...draftInvoice(), payment_cash_account_id: 'ca-1' }, error: null })
+    enqueue({ data: SETTINGS, error: null })
+    enqueue({ data: account, error: null })
+    enqueue({ data: [], error: null }) // the payee write: no row on that account any more
+    enqueue({ data: null, error: null }) // dispatcher reject
+
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', op('send_invoice'))
+
+    expect(result).toMatchObject(CHANGED)
+    expect(vi.mocked(ensureInvoiceNumber)).not.toHaveBeenCalled()
+    expect(findCalls('invoices', 'update')).toHaveLength(1)
+    expect(mocks.sendTrackedInvoiceEmail).not.toHaveBeenCalled()
+  })
+
   it('an email that fails after the verifikat posted lands in failed_partial with the verifikat id', async () => {
     mocks.sendTrackedInvoiceEmail.mockResolvedValue({
       success: false,

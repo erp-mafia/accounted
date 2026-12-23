@@ -126,7 +126,7 @@ describe('snapshotInvoicePayee', () => {
 
   it('refreshes and persists the payee from the account as it is at issue', async () => {
     enqueue({ data: account({ plusgiro: '123456-7' }) })
-    enqueue({ data: null }) // update
+    enqueue({ data: [{ id: 'inv-1' }] }) // update
     const result = await snapshotInvoicePayee(supabase as never, 'company-1', {
       id: 'inv-1', currency: 'SEK', payment_cash_account_id: CA_1,
       payment_details: { bankgiro: '5050-1055' } as never,
@@ -139,6 +139,19 @@ describe('snapshotInvoicePayee', () => {
     expect(findCalls('invoices', 'eq')).toContainEqual(['id', 'inv-1'])
     // Never onto a draft that was saved with another account since.
     expect(findCalls('invoices', 'eq')).toContainEqual(['payment_cash_account_id', CA_1])
+  })
+
+  it('does not issue a draft that was saved with another account since it was read', async () => {
+    enqueue({ data: account({ plusgiro: '123456-7' }) })
+    enqueue({ data: [] }) // update: no row on that account any more
+    const result = await snapshotInvoicePayee(supabase as never, 'company-1', {
+      id: 'inv-1', currency: 'SEK', payment_cash_account_id: CA_1, payment_details: null,
+    })
+    expect(result).toEqual({
+      ok: false,
+      code: 'INVOICE_CHANGED_DURING_ISSUE',
+      details: { cash_account_id: CA_1, invoice_id: 'inv-1' },
+    })
   })
 
   it('does not rewrite an unchanged snapshot', async () => {

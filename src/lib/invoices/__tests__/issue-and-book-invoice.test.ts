@@ -643,6 +643,7 @@ describe('issueAndBookInvoice', () => {
     mockCreateInvoiceJournalEntry.mockResolvedValue({ id: 'je-7' })
     enqueue({ data: null, error: null }) // journal_entry_id link
     const asRead = {
+      document_type: 'invoice' as const,
       customer_id: 'customer-1',
       invoice_date: '2026-06-15',
       due_date: '2026-07-15',
@@ -653,13 +654,28 @@ describe('issueAndBookInvoice', () => {
       total: 1543.21,
       deduction_total: 0,
     }
-    const leftEmpty = { payment_cash_account_id: null, delivery_date: null, exchange_rate: null, payment_link_url: null }
+    const leftEmpty = { payment_cash_account_id: null, delivery_date: null, exchange_rate: null, ore_rounding: null, payment_link_url: null }
 
     expect(await issue(makeDraft({ ...asRead, ...leftEmpty }))).toMatchObject({ ok: true })
 
     const compared = findCalls('invoices', 'match').map(([query]) => Object.fromEntries(Object.entries(query as object).filter(([, value]) => value !== undefined)))
     expect(compared).toEqual([asRead])
     expect(findCalls('invoices', 'is')).toEqual(Object.keys(leftEmpty).map((column) => [column, null]))
+  })
+
+  it('compares the payment link as it was renewed on the way, not as it was read', async () => {
+    const renewed = { payment_link_url: 'https://pay.example/new', stripe_payment_link_id: 'plink_new' }
+    const draft = makeDraft({ payment_link_url: 'https://pay.example/old', stripe_payment_link_id: 'plink_old' })
+    mockRenewPaymentLink.mockImplementationOnce(async (_supabase, _companyId, _userId, invoice) => {
+      Object.assign(invoice, renewed)
+      return []
+    })
+    enqueue({ data: [{ id: 'inv-1' }], error: null }) // CAS flip
+    mockCreateInvoiceJournalEntry.mockResolvedValue({ id: 'je-7' })
+    enqueue({ data: null, error: null }) // journal_entry_id link
+
+    expect(await issue(draft)).toMatchObject({ ok: true })
+    expect(findCalls('invoices', 'match')).toEqual([[expect.objectContaining({ payment_link_url: renewed.payment_link_url })]])
   })
 
   it('books, links, archives the PDF, records delivery and emits invoice.sent', async () => {
