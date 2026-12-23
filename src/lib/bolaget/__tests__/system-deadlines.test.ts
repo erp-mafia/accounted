@@ -52,12 +52,12 @@ describe('writeSystemDeadline', () => {
     expect(mock.tables()).not.toContain('deadlines')
   })
 
-  it('takes a reminder somebody else raised after the read as raised, and any other refusal as a failure', async () => {
-    const mock = createTableMockSupabase({ deadlines: { error: { code: '23505', message: 'duplicate key value violates unique constraint "idx_deadlines_source_key"' } } })
-    await writeSystemDeadline(mock.supabase as never, COMPANY, DRAFT, null, '2026-12-10', NOW)
-    expect(mock.findCall('deadlines', 'insert')).toEqual([expect.objectContaining({ company_id: COMPANY, source_key: DRAFT.sourceKey })])
-    mock.setTable('deadlines', { error: { code: '57014', message: 'canceling statement due to statement timeout' } })
-    await expect(writeSystemDeadline(mock.supabase as never, COMPANY, DRAFT, null, '2026-12-10', NOW)).rejects.toThrow('deadline insert failed: canceling statement due to statement timeout')
+  it('throws a refused insert with its code as the cause: a caller tells by it that the reminder is already there', async () => {
+    const mock = createTableMockSupabase({ deadlines: { error: { code: '23505', message: 'duplicate key value', details: 'Key (company_id, source_key)=(1, 2) already exists.' } } })
+    const refused = await writeSystemDeadline(mock.supabase as never, COMPANY, DRAFT, null, '2026-12-10', NOW).catch((e: unknown) => e)
+    expect((refused as Error).message).toBe('deadline insert failed: duplicate key value')
+    // Not the row values in the refusal's details: what is thrown is logged.
+    expect((refused as Error).cause).toEqual({ code: '23505' })
   })
 
   it('keeps the status a person set while moving the date', async () => {

@@ -5,7 +5,7 @@ import { stornoEntry } from './kontantmetod-carry-fixtures'
 
 /**
  * companies_with_equity_payouts_among(company_ids, from, to, paid_from,
- * decided_from, not_events), migration 20261223104500: of the companies asked
+ * decided_from, not_events), migration 20261223113000: of the companies asked
  * about, the ones whose ledger pays from eget kapital between two days with no
  * 2898 between. The daily deadline run raises the KU31 reminder from it, a
  * slice of the companies at a time.

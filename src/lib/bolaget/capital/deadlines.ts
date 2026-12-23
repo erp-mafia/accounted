@@ -309,16 +309,21 @@ async function companiesNamedBy(service: SupabaseClient, fn: LedgerRead, args: R
  */
 const SLICES_IN_FLIGHT = 4
 
+/** Companies whose year is checked at once, for the same two reasons: a check may read a whole year of the books. */
+const COMPANIES_IN_FLIGHT = 4
+
 /** What a run of raiseLedgerKu31Deadlines did. */
 export interface LedgerKu31Run {
   year: number
   raised: number
   reopened: number
   moved: number
-  /** The reads, year checks and writes that failed. The run went on without them, so somebody may lack a reminder. */
+  /** The reads, year checks and writes that failed: somebody may lack a reminder. */
   failed: number
   /** Why they failed, each reason once. */
   reasons: string[]
+  /** The companies whose own year check or write failed. */
+  companies: string[]
 }
 
 /**
@@ -369,27 +374,24 @@ export async function raiseLedgerKu31Deadlines(service: SupabaseClient, today: s
   const key = ku31DeadlineKey(year)
   const draft = ku31DeadlineDraft(year)
   const now = new Date().toISOString()
-  let raised = 0
-  let reopened = 0
-  let moved = 0
-  let failed = 0
-  const reasons = new Set<string>()
-  const run = (): LedgerKu31Run => ({ year, raised, reopened, moved, failed, reasons: [...reasons] })
-  const fail = (what: string, error: unknown) => {
-    failed += 1
-    reasons.add(`${what}: ${toError(error).message}`)
+  const run: LedgerKu31Run = { year, raised: 0, reopened: 0, moved: 0, failed: 0, reasons: [], companies: [] }
+  const fail = (what: string, error: unknown, companyId?: string) => {
+    const reason = `${what}: ${toError(error).message}`
+    run.failed += 1
+    if (!run.reasons.includes(reason)) run.reasons.push(reason)
+    if (companyId) run.companies.push(companyId)
   }
-  /** What a read answers; nothing when it fails, which is counted. */
-  const orNone = async <T>(what: string, read: Promise<T[]>): Promise<T[]> => {
+  /** What a read answers; null when it fails, which is counted. */
+  const attempt = async <T>(what: string, read: Promise<T>): Promise<T | null> => {
     try {
       return await read
     } catch (error) {
       fail(what, error)
-      return []
+      return null
     }
   }
 
-  const open = await orNone(
+  const open = await attempt(
     'open reminders',
     fetchAllRows<SystemDeadlineRow & { company_id: string }>(({ from, to }) =>
       service
@@ -402,27 +404,27 @@ export async function raiseLedgerKu31Deadlines(service: SupabaseClient, today: s
         .range(from, to),
     ),
   )
-  for (const { company_id: companyId, ...row } of open) {
+  for (const { company_id: companyId, ...row } of open ?? []) {
     if (!isBolagetEnabled(companyId)) continue
     if (row.due_date === draft.dueOn && row.title === draft.title) continue
     try {
       await writeSystemDeadline(service, companyId, draft, row, today, now)
-      moved += 1
+      run.moved += 1
     } catch (error) {
-      fail(`reminder not moved for ${companyId}`, error)
+      fail('reminder not moved', error, companyId)
     }
   }
 
-  const live = await orNone(
+  const live = await attempt(
     'companies',
     fetchAllRows<{ id: string; entity_type: string | null }>(({ from, to }) =>
       service.from('companies').select('id, entity_type').is('archived_at', null).order('id').range(from, to),
     ),
   )
-  const keepsRegister = live.filter((c) => isBolagetEnabled(c.id) && keepsShareRegister(parseEntityType(c.entity_type))).map((c) => c.id)
+  const keepsRegister = (live ?? []).filter((c) => isBolagetEnabled(c.id) && keepsShareRegister(parseEntityType(c.entity_type))).map((c) => c.id)
 
   const days = { p_from: `${year}-01-01`, p_to: `${year}-12-31` }
-  const namedBy = (fn: LedgerRead, args: Record<string, unknown> = {}) => orNone(fn, companiesNamedBy(service, fn, { ...days, ...args }))
+  const namedBy = async (fn: LedgerRead, args: Record<string, unknown> = {}) => (await attempt(fn, companiesNamedBy(service, fn, { ...days, ...args }))) ?? []
   const [paying, deciding, fromEquity] = await Promise.all([
     namedBy('companies_with_dividend_payouts'),
     namedBy('companies_with_dividend_decisions', { p_decided_from: DECIDED_FROM_ACCOUNTS, p_not_events: NOT_AN_EVENT_SOURCES }),
@@ -434,38 +436,36 @@ export async function raiseLedgerKu31Deadlines(service: SupabaseClient, today: s
   const inLedger = new Set([...onLiability, ...fromEquity.flat()])
   const named = keepsRegister.filter((id) => inLedger.has(id))
 
-  const known = await Promise.all([
-    readIn<{ company_id: string; kontrolluppgifter_enabled: boolean | null }>(service, 'company_settings', 'company_id, kontrolluppgifter_enabled', 'company_id', named),
-    readIn<{ id: string; company_id: string; is_completed: boolean | null; completed_at: string | null; dismissed_at: string | null }>(service, 'deadlines', 'id, company_id, is_completed, completed_at, dismissed_at', 'company_id', named, { column: 'source_key', value: key }),
-    companiesWithOtherYearDividends(service, named, year),
-  ]).catch((error: unknown) => {
-    fail('no reminder raised', error)
-    return null
-  })
-  if (!known) return run()
-  const [settings, existing, otherYears] = known
+  const [settings, existing, otherYears] = await Promise.all([
+    attempt('settings', readIn<{ company_id: string; kontrolluppgifter_enabled: boolean | null }>(service, 'company_settings', 'company_id, kontrolluppgifter_enabled', 'company_id', named)),
+    attempt('reminders there are', readIn<{ id: string; company_id: string; is_completed: boolean | null; completed_at: string | null; dismissed_at: string | null }>(service, 'deadlines', 'id, company_id, is_completed, completed_at, dismissed_at', 'company_id', named, { column: 'source_key', value: key })),
+    attempt('register', companiesWithOtherYearDividends(service, named, year)),
+  ])
+  if (!settings || !existing || !otherYears) return run
   const ownKuDeadline = new Set(settings.filter((s) => s.kontrolluppgifter_enabled).map((s) => s.company_id))
   const reminders = new Map(existing.map((d) => [d.company_id, d]))
 
-  for (const companyId of named) {
-    if (ownKuDeadline.has(companyId)) continue
+  await mapWithConcurrency(named, COMPANIES_IN_FLIGHT, async (companyId) => {
+    if (ownKuDeadline.has(companyId)) return
     const reminder = reminders.get(companyId)
     try {
       if (reminder) {
         // Open, or closed at a time nobody kept: what came after it cannot be told.
         const since = closedAt(reminder)
-        if ((!reminder.is_completed && !reminder.dismissed_at) || since === 0) continue
-        if (!(await ku31YearHasDividend(service, companyId, year, since))) continue
-        if (await reopenDeadline(service, companyId, reminder.id, draft, today, now, reminder)) reopened += 1
-        continue
+        if ((!reminder.is_completed && !reminder.dismissed_at) || since === 0) return
+        if (!(await ku31YearHasDividend(service, companyId, year, since))) return
+        if (await reopenDeadline(service, companyId, reminder.id, draft, today, now, reminder)) run.reopened += 1
+        return
       }
       // Named only from eget kapital: the read names a fondemission too, the year check tells.
-      if ((otherYears.has(companyId) || !onLiability.has(companyId)) && !(await ku31YearHasDividend(service, companyId, year))) continue
+      if ((otherYears.has(companyId) || !onLiability.has(companyId)) && !(await ku31YearHasDividend(service, companyId, year))) return
       await writeSystemDeadline(service, companyId, draft, null, today, now)
-      raised += 1
+      run.raised += 1
     } catch (error) {
-      fail(`reminder not raised for ${companyId}`, error)
+      // Refused as a duplicate (idx_deadlines_source_key): a person's registration raised it after the read above, so it is there.
+      if ((error as { cause?: { code?: string } } | null)?.cause?.code === '23505') return
+      fail('reminder not raised', error, companyId)
     }
-  }
-  return run()
+  })
+  return run
 }

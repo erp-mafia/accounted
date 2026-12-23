@@ -32,7 +32,9 @@ export const GET = withServiceCronContext('cron.deadlines_status', async (_reque
   const statuses = await attempt('statuses', updateDeadlineStatuses(ctx.supabase))
   const ku31 = await attempt('KU31 reminders', raiseLedgerKu31Deadlines(ctx.supabase, todayIsoStockholm()))
   if (ku31 && ku31.failed > 0) {
-    failures.push(`KU31 reminders: ${ku31.failed} failed, ${ku31.raised} raised, ${ku31.reopened} reopened, ${ku31.moved} moved (${ku31.reasons.join('; ')})`)
+    // The run's row keeps the start of the text: how many and why, then for whom.
+    const whom = ku31.companies.length > 0 ? `, companies ${ku31.companies.join(', ')}` : ''
+    failures.push(`KU31 reminders: ${ku31.failed} failed, ${ku31.raised} raised, ${ku31.reopened} reopened, ${ku31.moved} moved (${ku31.reasons.join('; ')})${whom}`)
   }
 
   ctx.log.info('deadline status cron summary', {
