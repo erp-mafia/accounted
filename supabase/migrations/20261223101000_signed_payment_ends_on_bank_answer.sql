@@ -11,20 +11,23 @@
 -- more, and both leave the account. The app asks the bank before it ends an
 -- order; nothing in the database did.
 --
--- With a payment at the bank and its signing finished (the signing has
--- signed_at, or is signed or awaiting a second signer), an order now becomes
--- cancelled, rejected or failed only
---   - with the bank's answer on it: provider_status CANC or RJCT, written in
---     the same statement. The status sync, the signing poll and a cancel the
---     bank confirmed all write it so (applyProviderState and
+-- An order whose payment at the bank is signed now becomes cancelled, rejected
+-- or failed only
+--   - with the bank's answer on it: provider_status CANC or RJCT, the codes of
+--     the one provider there is (another vocabulary is added here first). The
+--     status sync, the signing poll and a cancel the bank confirmed write it in
+--     the statement that ends the order (applyProviderState and
 --     cancelPaymentOrder, src/lib/payments/orders/);
 --   - or by resolve_payment_order, not_at_bank: a person has looked in the
 --     online bank, the bank does not find the payment or cannot be asked, and
 --     two weeks have passed since the signing and the bank's last answer. The
 --     function recorded that after its update; it now records it before, so
 --     the trigger reads the event as the evidence it is.
--- An order whose signing did not finish, and one the bank holds no payment
--- for, end as before.
+-- Signed is what its signing says (signed_at, or signed or awaiting a second
+-- signer) or what the order does (signed_at, or accepted or awaiting a second
+-- signer): the outcome of a BankID may never reach us, and its signing then
+-- stays created or failed while the bank's answer moves the order on. An order
+-- with neither, and one the bank holds no payment for, end as before.
 --
 -- Both bodies are copied from their newest definitions, the ones production
 -- runs: 20261010090000_payment_orders.sql (the trigger function, plus this one
@@ -202,27 +205,29 @@ BEGIN
       RAISE EXCEPTION 'payment_orders: a claimed order without a payment id is cancelled only by a person, once its bank outcome is unknown'
         USING ERRCODE = 'check_violation';
     END IF;
-    -- A payment whose signing has finished is the bank's to end: until the bank
-    -- answers that it is cancelled or rejected it may still carry it out, and
-    -- an order ended here on anything less frees its invoice or salary to be
-    -- paid a second time. The answer comes with the move, on the order
-    -- (provider_status: CANC, RJCT). The one other way is a person's word in
+    -- A signed payment is the bank's to end: until the bank answers that it is
+    -- cancelled or rejected it may still carry it out, and an order ended here
+    -- on anything less frees its invoice or salary to be paid a second time.
+    -- The answer is on the order (provider_status: CANC, RJCT), written with
+    -- the move or before it. The one other way is a person's word in
     -- resolve_payment_order, given two weeks on about a payment the bank no
     -- longer finds: its event, written before the move, names the payment.
     IF NEW.status IN ('cancelled', 'rejected', 'failed')
        AND OLD.provider_payment_id IS NOT NULL
        AND upper(coalesce(NEW.provider_status, '')) NOT IN ('CANC', 'RJCT')
-       AND EXISTS (SELECT 1 FROM public.payment_order_batches b
-                    WHERE b.id = OLD.batch_id
-                      AND b.company_id = OLD.company_id
-                      AND (b.signed_at IS NOT NULL OR b.status IN ('signed', 'awaiting_second_signer')))
+       AND (OLD.signed_at IS NOT NULL
+            OR OLD.status IN ('awaiting_second_signer', 'accepted')
+            OR EXISTS (SELECT 1 FROM public.payment_order_batches b
+                        WHERE b.id = OLD.batch_id
+                          AND b.company_id = OLD.company_id
+                          AND (b.signed_at IS NOT NULL OR b.status IN ('signed', 'awaiting_second_signer'))))
        AND NOT EXISTS (SELECT 1 FROM public.payment_order_events e
                         WHERE e.payment_order_id = OLD.id
                           AND e.company_id = OLD.company_id
                           AND e.event_type = 'cancelled'
                           AND e.detail ->> 'resolution' = 'not_at_bank'
                           AND e.detail ->> 'provider_payment_id' = OLD.provider_payment_id) THEN
-      RAISE EXCEPTION 'payment_orders: the signing of this payment has finished, so the bank may still pay it and it is not moved from % to % on our word. It ends when the bank answers that it is cancelled or rejected (provider_status CANC or RJCT, written with the move), or through resolve_payment_order, once the bank no longer finds it two weeks after the signing', OLD.status, NEW.status
+      RAISE EXCEPTION 'payment_orders: the signing of this payment has finished, so the bank may still pay it and it is not moved from % to % on our word. It ends on the bank''s answer that it is cancelled or rejected (provider_status CANC or RJCT on the order), or through resolve_payment_order, once the bank no longer finds it two weeks after the signing', OLD.status, NEW.status
         USING ERRCODE = 'check_violation';
     END IF;
   END IF;

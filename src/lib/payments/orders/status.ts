@@ -8,10 +8,9 @@
  * The database trigger enforce_payment_order_lifecycle() is the authority on
  * which moves are allowed; PAYMENT_ORDER_TRANSITIONS mirrors it so callers can
  * decide before writing, and a unit test pins the two lists together. It asks
- * for more on some moves: once an order's signing has finished, the order is
- * cancelled, rejected or failed only on the bank's answer, or on the word of a
- * person who looked in the bank (resolve_payment_order; migration
- * 20261223101000).
+ * for more on some moves: an order whose payment is signed is cancelled,
+ * rejected or failed only on the bank's answer, or on the word of a person who
+ * looked in the bank (resolve_payment_order; migration 20261223101000).
  */
 
 export const PAYMENT_ORDER_STATUSES = [

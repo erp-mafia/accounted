@@ -736,7 +736,9 @@ export async function cancelPaymentOrder(
     }
     return releaseOrRefuseUnsigned(signing, answer)
   }
-  const done = await markCancelled(order.status, { providerStatus: answer.providerStatus })
+  // A cancel the bank confirmed without a code is its answer all the same, and
+  // the database ends a signed payment on the code (enforce_payment_order_lifecycle).
+  const done = await markCancelled(order.status, { providerStatus: answer.providerStatus ?? 'CANC' })
   if (!done) {
     ctx.log.error('bank cancelled a payment but its order had moved on', undefined, { orderId: order.id, providerPaymentId: order.provider_payment_id })
   }
