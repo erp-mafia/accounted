@@ -145,6 +145,46 @@ describe('routeClassifiedDocument', () => {
     })
   })
 
+  // The inflow sorter takes a private purchase or a copy of a booked purchase out of the Inkorg (deleteInboxItem);
+  // the model's type landed seconds later, found no inbox item for the document and filed it again.
+  describe('a document whose inbox item was taken out', () => {
+    const fresh = { ...doc, created_at: new Date().toISOString() }
+
+    it('files nothing again when the model types it', async () => {
+      enqueue({ data: fresh })
+      enqueue({ data: [] }) // no inbox item: it was taken out
+      enqueue({ data: [] }) // no open employee expense report holds it
+      enqueue({ data: [] }) // no invoice delivery holds it
+      enqueue({ data: [{ id: 'log-1' }] }) // its removal, kept on the decision row
+      expect(await classified('receipt', 'admitted', 'model')).toBe('taken_out')
+      expect(findCall('invoice_inbox_items', 'insert')).toBeUndefined()
+      expect(findCalls('suggestion_log', 'eq')).toEqual([
+        ['company_id', 'co-1'],
+        ['document_id', 'doc-1'],
+      ])
+      expect(findCall('suggestion_log', 'not')).toEqual(['removed_item', 'is', null])
+    })
+
+    it('queues it when a person types it in Dokument', async () => {
+      enqueue({ data: fresh })
+      enqueue({ data: [] })
+      enqueue({ data: [] }) // no open employee expense report holds it
+      enqueue({})
+      expect(await retypedByPerson('receipt')).toBe('queued')
+      expect(findCall('suggestion_log', 'select')).toBeUndefined()
+    })
+
+    it('files nothing when whether it was taken out cannot be read', async () => {
+      enqueue({ data: fresh })
+      enqueue({ data: [] })
+      enqueue({ data: [] }) // no open employee expense report holds it
+      enqueue({ data: [] }) // no invoice delivery holds it
+      enqueue({ error: { code: '57014', message: 'statement timeout' } })
+      await expect(classified('receipt', 'admitted', 'model')).rejects.toThrow('removed inbox item read failed')
+      expect(findCall('invoice_inbox_items', 'insert')).toBeUndefined()
+    })
+  })
+
   it('queues a loose upload whose reading was skipped for any other reason', async () => {
     enqueue({ data: { ...doc, extracted_data: null, extraction_model: 'skipped:opted_out', created_at: new Date().toISOString() } })
     enqueue({ data: [] })
@@ -271,6 +311,7 @@ describe('routeClassifiedDocument', () => {
     enqueue({ data: [] })
     enqueue({ data: [] }) // no open employee expense report holds it
     enqueue({ data: [] }) // no invoice delivery holds it
+    enqueue({ data: [] }) // its inbox item was never taken out
     enqueue({}) // the insert
     enqueue({ data: { extracted_data: { supplier: { name: 'Elgiganten' } } } }) // the look after filing
     enqueue({ data: [{ id: 'item-new' }] }) // the item it just filed, still unread
@@ -299,6 +340,7 @@ describe('routeClassifiedDocument', () => {
     enqueue({ data: [] })
     enqueue({ data: [] }) // no open employee expense report holds it
     enqueue({ data: [] }) // no invoice delivery holds it
+    enqueue({ data: [] }) // its inbox item was never taken out
     enqueue({}) // the insert
     enqueue({ error: { message: 'boom' } })
     expect(await classified('receipt')).toBe('queued')
