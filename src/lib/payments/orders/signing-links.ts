@@ -417,10 +417,11 @@ export async function markSigningLinkMailed(service: SupabaseClient, linkId: str
  * twice answers the same; a consumed link cannot be cancelled (the signing
  * happened). A BankID signing already running from the link is not stopped
  * at the bank: the orders stay where the bank leaves them, as on Betalningar.
+ * A dry run applies the same rules and answers what the link covers.
  */
 export async function cancelPaymentSigningLink(
   ctx: OperationContext,
-  input: { signingLinkId: string; now?: number },
+  input: { signingLinkId: string; now?: number; dryRun?: boolean },
 ): Promise<OperationOutcome<{ signing_link_id: string; cancelled: true }>> {
   const { data, error } = await ctx.supabase
     .from('payment_signing_links')
@@ -437,8 +438,24 @@ export async function cancelPaymentSigningLink(
       return { ok: false, code: 'FORBIDDEN', messageSv: 'Bara den som skickade länken, företagets ägare eller en administratör kan avbryta den.' }
     }
   }
-  if (link.cancelled_at) return { ok: true, data: { signing_link_id: link.id, cancelled: true } }
   if (link.consumed_at) return { ok: false, code: 'PAYMENT_SIGNING_LINK_NOT_OPEN' }
+  if (input.dryRun) {
+    return {
+      ok: true,
+      dryRun: true,
+      preview: {
+        signing_link_id: link.id,
+        recipient_email: link.recipient_email,
+        payment_order_ids: link.order_ids,
+        order_count: link.order_ids.length,
+        total_amount: Number(link.total_amount),
+        currency: link.currency,
+        expires_at: link.expires_at,
+        already_cancelled: link.cancelled_at !== null,
+      },
+    }
+  }
+  if (link.cancelled_at) return { ok: true, data: { signing_link_id: link.id, cancelled: true } }
   const { data: updated, error: updateError } = await createServiceClient()
     .from('payment_signing_links')
     .update({ cancelled_at: new Date(input.now ?? Date.now()).toISOString() })

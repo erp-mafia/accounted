@@ -1488,7 +1488,7 @@ Creates a link, valid 72 hours, to a page at /betala/<token> where the company's
 - The url carries the credential: hand it to the signer only, once, and do not store it.
 - PAYMENT_ORDERS_WRONG_STATUS: an order is not approved (details.orders); approve it first. For the second signature, name every order of the signing that waits (details.missing).
 - PAYMENT_SECOND_SIGNATURE_IN_ONLINE_BANK: the bank takes the second signature in its online bank; nothing to sign on a page.
-- PAYMENT_SIGNING_LINK_ALREADY_OPEN: another open link covers an order (details.signing_link_ids); it is cancelled on the Betalningar page.
+- PAYMENT_SIGNING_LINK_ALREADY_OPEN: another open link covers an order (details.signing_link_ids); cancel it first (POST /payments/signing-links/{id}/cancel).
 - PAYMENT_ORDERS_MIXED_ACCOUNTS / PAYMENT_ORDERS_MIXED_CURRENCY: one link is one signing, from one account in one currency.
 - PAYMENT_ORDERS_PLUSGIRO_ACCOUNT_REQUIRED: the payments in details.payment_order_ids leave from an account Nordea takes no bankgiro or plusgiro payment from; cancel them and prepare them again from details.suggested_cash_account_id.
 - PAYMENT_DATE_TOO_FAR_AHEAD: the payments in details.payment_order_ids are to be paid more than twelve months ahead, which the bank refuses. They stay approved; make the link when their day is nearer.
@@ -1550,6 +1550,60 @@ Example response `200`:
     "order_count": 1,
     "total_amount": 737.5,
     "currency": "SEK"
+  },
+  "meta": {
+    "request_id": "req_…",
+    "api_version": "2026-05-12"
+  }
+}
+```
+
+---
+
+### `POST /api/v1/companies/{companyId}/payments/signing-links/{id}/cancel`
+
+**Cancel an open payment signing link: it stops working, and its payments can go in a new link.**
+`scope:suppliers:write · risk:low · idempotent · dry-run`
+
+The link opens nothing any more. The payments are not touched: approved ones stay approved, to be signed in Accounted or put in a new link (POST /payments/signing-links). The person who made the link, an owner or an admin. Cancelling twice answers the same. Dry-runnable: ?dry_run=true answers what the link covers and cancels nothing.
+
+**Use when:** The signer lost the mail with the link or it went to the wrong address, and a new link must be made for the same payments.
+**Do not use for:** Stopping a payment (POST /payment-orders/{id}/cancel).
+
+**Pitfalls:**
+- The id is signing_link_id from the answer that made the link, or details.signing_link_ids of PAYMENT_SIGNING_LINK_ALREADY_OPEN.
+- PAYMENT_SIGNING_LINK_NOT_OPEN: the payments were already signed through the link.
+- A BankID signing already started from the link is not stopped at the bank. While it runs its payments are not approved, so a new link for them is refused with PAYMENT_ORDERS_WRONG_STATUS.
+
+| Parameter | In | Type | Required | Notes |
+|---|---|---|---|---|
+| `companyId` | path | `string` | yes |  |
+| `id` | path | `string` | yes |  |
+| `dry_run` | query | `string` | no | true (any case) previews the write without committing it, like the X-Dry-Run: true header. Any other value commits. |
+| `stage` | query | `string` | no | true stages the write for approval instead of committing it: 202 with the pending operation to approve via POST /pending-operations/{id}/approve. Absent or false commits; other values are 400. A `reason` in the body (why you propose it, at most 500 characters) is shown to the approver as agent_reason and kept with the decision. |
+
+Response `200`:
+```ts
+{
+  data: { signing_link_id: string, cancelled: true },
+  meta: {
+    request_id: string,
+    api_version: string,
+    next_cursor?: string | null,
+    audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
+    partial_expansions?: string[],
+    coverage?: Record<string, unknown>
+  }
+}
+```
+
+Example response `200`:
+```json
+{
+  "data": {
+    "signing_link_id": "5d1a…",
+    "cancelled": true
   },
   "meta": {
     "request_id": "req_…",

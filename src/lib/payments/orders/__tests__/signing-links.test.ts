@@ -399,6 +399,21 @@ describe('cancelPaymentSigningLink', () => {
     db.setTable('payment_signing_links', { data: linkRow({ consumed_at: new Date().toISOString() }) })
     expect(await cancelPaymentSigningLink(ctx, { signingLinkId: LINK_ID })).toMatchObject({ ok: false, code: 'PAYMENT_SIGNING_LINK_NOT_OPEN' })
   })
+
+  it('answers what the link covers on a dry run, under the same rules, and cancels nothing', async () => {
+    db.setTable('payment_signing_links', { data: linkRow() })
+    expect(await cancelPaymentSigningLink(ctx, { signingLinkId: LINK_ID, dryRun: true })).toMatchObject({
+      ok: true,
+      dryRun: true,
+      preview: { signing_link_id: LINK_ID, recipient_email: 'anna@example.se', payment_order_ids: ['o1', 'o2'], order_count: 2, total_amount: 1475, currency: 'SEK', already_cancelled: false },
+    })
+    db.setTable('payment_signing_links', { data: linkRow({ consumed_at: new Date().toISOString() }) })
+    expect(await cancelPaymentSigningLink(ctx, { signingLinkId: LINK_ID, dryRun: true })).toMatchObject({ ok: false, code: 'PAYMENT_SIGNING_LINK_NOT_OPEN' })
+    db.setTable('company_members', { data: { role: 'member' } })
+    db.setTable('payment_signing_links', { data: linkRow() })
+    expect(await cancelPaymentSigningLink({ ...ctx, userId: OTHER_USER }, { signingLinkId: LINK_ID, dryRun: true })).toMatchObject({ ok: false, code: 'FORBIDDEN' })
+    expect(db.payloads('payment_signing_links', 'update')).toEqual([])
+  })
 })
 
 describe('listOpenPaymentSigningLinks and consumePaymentSigningLink', () => {

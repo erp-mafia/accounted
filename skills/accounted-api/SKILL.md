@@ -8,7 +8,7 @@ description: >-
   transactions and reconciliation, payroll (lön), VAT/moms and financial
   reports, SIE import/export, documents, webhooks. Covers auth with
   gnubok_sk_ API keys, conventions (dry-run, idempotency, cursor
-  pagination, scopes), and all 540 endpoints.
+  pagination, scopes), and all 541 endpoints.
 ---
 
 <!-- GENERATED FILE, do not edit. Source: lib/api/v1 registry + scripts/api-skill/overlays. Regenerate with `npm run apiskill:generate`. -->
@@ -225,7 +225,7 @@ call can undo it, e.g. invoice credit).
 
 ## Endpoint index
 
-API version `2026-05-12`, 540 operations. Paths are shown without
+API version `2026-05-12`, 541 operations. Paths are shown without
 their `/api/v1` prefix (full base URL: `https://app.accounted.se/api/v1`).
 
 ### Core (25)
@@ -438,7 +438,7 @@ POST /companies/{companyId}/customers/merge : Merge duplicate customers into one
 POST /companies/{companyId}/customers/merges/{mergeId}/undo : Undo a customer merge [scope:customers:write risk:medium idempotent dry-run reversible]
 ```
 
-### Suppliers (AP) (57)
+### Suppliers (AP) (58)
 
 Full detail: [references/suppliers.md](references/suppliers.md)
 
@@ -462,6 +462,7 @@ POST /companies/{companyId}/payment-orders/verification/start : Start or renew t
 GET /companies/{companyId}/payments/creditor-lookup : The name Bankgirot has registered for a bankgiro or plusgiro number, and whether an OCR passes its check [scope:suppliers:read risk:low idempotent]
 GET /companies/{companyId}/payments/giro-numbers : The bankgiro and plusgiro numbers Bankgirot has registered to the company's own organisationsnummer [scope:companies:read risk:low idempotent]
 POST /companies/{companyId}/payments/signing-links : Ask someone without an Accounted login to sign approved bank payments with BankID: a signing link [scope:suppliers:write risk:medium idempotent dry-run]
+POST /companies/{companyId}/payments/signing-links/{id}/cancel : Cancel an open payment signing link: it stops working, and its payments can go in a new link [scope:suppliers:write risk:low idempotent dry-run]
 GET /companies/{companyId}/supplier-invoices : List supplier invoices for a company [scope:suppliers:read risk:low idempotent]
 POST /companies/{companyId}/supplier-invoices : Register a new supplier invoice [scope:suppliers:register risk:medium idempotent dry-run reversible]
 GET /companies/{companyId}/supplier-invoices/{id} : Retrieve a single supplier invoice by id [scope:suppliers:read risk:low idempotent]

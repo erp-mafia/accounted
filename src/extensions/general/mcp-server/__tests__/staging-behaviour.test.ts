@@ -1565,6 +1565,15 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
     },
     empty: ['payment_signing_links'],
   },
+  // An open link, cancelled by an owner: the preview says what it covers and cancels nothing.
+  gnubok_cancel_payment_signing_link: {
+    rows: {
+      company_members: { role: 'owner' },
+      payment_signing_links: {
+        recipient_email: 'anna@example.se', order_ids: [SOME_UUID], total_amount: 737.5, currency: 'SEK', consumed_at: null, cancelled_at: null,
+      },
+    },
+  },
   // An invoice that states another bankgiro than the supplier card: the
   // preview reads the invoice, the card and the decisions, and writes nothing.
   gnubok_confirm_supplier_payee: {

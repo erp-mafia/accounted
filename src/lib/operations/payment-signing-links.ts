@@ -10,9 +10,15 @@
  * where the firmatecknare's own BankID, at their own bank, is the signature.
  * The MCP tool stages (pending type request_payment_signature): the URL is a
  * credential, minted at approval only, and the approval answers it.
+ *
+ * An open link can be cancelled through the same doors, so a signer who lost
+ * the mail gets a new link without anyone opening Accounted: cancel, then
+ * create again. The dashboard's DELETE /api/payments/signing-links/:id calls
+ * the same function.
  */
 import { z } from 'zod'
 import {
+  cancelPaymentSigningLink,
   issuePaymentSigningLink,
   PAYMENT_SIGNING_LINK_TTL_HOURS,
   previewPaymentSigningLink,
@@ -48,7 +54,7 @@ export const paymentSigningLinksCreate = defineOperation({
       'The url carries the credential: hand it to the signer only, once, and do not store it.',
       'PAYMENT_ORDERS_WRONG_STATUS: an order is not approved (details.orders); approve it first. For the second signature, name every order of the signing that waits (details.missing).',
       'PAYMENT_SECOND_SIGNATURE_IN_ONLINE_BANK: the bank takes the second signature in its online bank; nothing to sign on a page.',
-      'PAYMENT_SIGNING_LINK_ALREADY_OPEN: another open link covers an order (details.signing_link_ids); it is cancelled on the Betalningar page.',
+      'PAYMENT_SIGNING_LINK_ALREADY_OPEN: another open link covers an order (details.signing_link_ids); cancel it first (POST /payments/signing-links/{id}/cancel).',
       'PAYMENT_ORDERS_MIXED_ACCOUNTS / PAYMENT_ORDERS_MIXED_CURRENCY: one link is one signing, from one account in one currency.',
       'PAYMENT_ORDERS_PLUSGIRO_ACCOUNT_REQUIRED: the payments in details.payment_order_ids leave from an account Nordea takes no bankgiro or plusgiro payment from; cancel them and prepare them again from details.suggested_cash_account_id.',
       'PAYMENT_DATE_TOO_FAR_AHEAD: the payments in details.payment_order_ids are to be paid more than twelve months ahead, which the bank refuses. They stay approved; make the link when their day is nearer.',
@@ -137,4 +143,53 @@ export const paymentSigningLinksCreate = defineOperation({
   },
 })
 
-export const PAYMENT_SIGNING_LINK_OPERATIONS = [paymentSigningLinksCreate] as const
+export const paymentSigningLinksCancel = defineOperation({
+  id: 'payment-signing-links.cancel',
+  kind: 'write',
+  scope: 'suppliers:write',
+  risk: 'low',
+  reversible: false,
+  docs: {
+    summary: 'Cancel an open payment signing link: it stops working, and its payments can go in a new link.',
+    description:
+      'The link opens nothing any more. The payments are not touched: approved ones stay approved, to be signed in Accounted or put in a ' +
+      'new link (POST /payments/signing-links). The person who made the link, an owner or an admin. Cancelling twice answers the same. ' +
+      'Dry-runnable: ?dry_run=true answers what the link covers and cancels nothing.',
+    useWhen: 'The signer lost the mail with the link or it went to the wrong address, and a new link must be made for the same payments.',
+    doNotUseFor: 'Stopping a payment (POST /payment-orders/{id}/cancel).',
+    pitfalls: [
+      'The id is signing_link_id from the answer that made the link, or details.signing_link_ids of PAYMENT_SIGNING_LINK_ALREADY_OPEN.',
+      'PAYMENT_SIGNING_LINK_NOT_OPEN: the payments were already signed through the link.',
+      'A BankID signing already started from the link is not stopped at the bank. While it runs its payments are not approved, so a new link for them is refused with PAYMENT_ORDERS_WRONG_STATUS.',
+    ],
+    example: { response: { data: { signing_link_id: '5d1a…', cancelled: true }, meta: META } },
+  },
+  input: z.object({ signing_link_id: z.string().uuid().describe('The signing link (signing_link_id).') }),
+  output: z.object({ signing_link_id: z.string().uuid(), cancelled: z.literal(true) }),
+  errorCodes: ['PAYMENT_SIGNING_LINK_NOT_FOUND', 'PAYMENT_SIGNING_LINK_NOT_OPEN', 'FORBIDDEN'],
+  http: {
+    method: 'POST',
+    path: '/api/v1/companies/:companyId/payments/signing-links/:id/cancel',
+    pathParams: { id: 'signing_link_id' },
+  },
+  mcp: {
+    name: 'gnubok_cancel_payment_signing_link',
+    title: 'Cancel Payment Signing Link',
+    description:
+      'Stage cancelling an open payment signing link, so gnubok_request_payment_signature can make a new one for the same payments ' +
+      '(the signer lost the mail). The link stops working; no payment is cancelled.',
+    visibility: 'search',
+    keywords: ['avbryt signeringslänk', 'avbryt länken', 'ny signeringslänk', 'skicka om signeringslänk', 'tappat bort länken', 'återkalla signeringslänk'],
+    stage: {
+      pendingType: 'cancel_payment_signing_link',
+      title: (_input, preview) => {
+        const recipient = typeof preview?.recipient_email === 'string' ? ` (${preview.recipient_email})` : ''
+        return stagedTitle('cancel_payment_signing_link')`Avbryt signeringslänk för bankbetalningar${recipient}`
+      },
+      preview: (_input, { recipient_email, ...preview }) => ({ ...preview, email: recipient_email }),
+    },
+  },
+  run: (ctx, { signing_link_id }, { dryRun }) => cancelPaymentSigningLink(ctx, { signingLinkId: signing_link_id, dryRun }),
+})
+
+export const PAYMENT_SIGNING_LINK_OPERATIONS = [paymentSigningLinksCreate, paymentSigningLinksCancel] as const
