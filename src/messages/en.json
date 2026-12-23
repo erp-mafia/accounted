@@ -261,10 +261,8 @@
     "close": "Close"
   },
   "trial_expired_dialog": {
-    "title": "Would you like to keep using Accounted with every connection and benefit?",
-    "title_lapsed": "Your subscription has ended",
-    "body_included": "The AI assistant, bank sync, Skatteverket and unlimited email sending are part of the subscription.",
-    "body_free": "Your bookkeeping, invoices and reports are still here and cost nothing.",
+    "line": "Would you like to keep using Accounted with every connection and benefit? Your bookkeeping, invoices and reports are still here and cost nothing.",
+    "line_lapsed": "Your subscription has ended. Your bookkeeping, invoices and reports are still here and cost nothing.",
     "cta_primary": "View subscription",
     "cta_secondary": "Continue without"
   },

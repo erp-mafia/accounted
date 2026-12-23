@@ -261,10 +261,8 @@
     "close": "Stäng"
   },
   "trial_expired_dialog": {
-    "title": "Vill du fortsätta använda Accounted med alla kopplingar och förmåner?",
-    "title_lapsed": "Ditt abonnemang har avslutats",
-    "body_included": "AI-assistenten, bankkopplingen, Skatteverket och e-postutskick utan gräns ingår i abonnemanget.",
-    "body_free": "Bokföringen, fakturorna och rapporterna finns kvar och kostar ingenting.",
+    "line": "Vill du fortsätta använda Accounted med alla kopplingar och förmåner? Bokföringen, fakturorna och rapporterna finns kvar och kostar ingenting.",
+    "line_lapsed": "Ditt abonnemang har avslutats. Bokföringen, fakturorna och rapporterna finns kvar och kostar ingenting.",
     "cta_primary": "Se abonnemang",
     "cta_secondary": "Fortsätt utan"
   },
