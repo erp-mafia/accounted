@@ -38,13 +38,21 @@ import { useExportDownload } from '@/lib/hooks/use-export-download'
 import { ink3CheckItems } from '@/lib/reports/income-tax-steps'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { formatOrgNumberDisplay } from '@/lib/invariants/org-number'
+import {
+  ink3AfterDiscard,
+  ink3AfterFailedSave,
+  ink3AfterReload,
+  ink3AfterSave,
+  ink3DraftUnsaved,
+  type Ink3Draft,
+  type Ink3Editing,
+} from '@/lib/reports/ink3/draft'
 import { ink3FieldsAwaitingInput, ink3IsPercent, ink3Sections, ink3SignMark } from '@/lib/reports/ink3/presentation'
 import type {
   Ink3Field,
   Ink3FieldValue,
   Ink3FirstPageField,
   Ink3FirstPageGroup,
-  Ink3Inputs,
   Ink3Treatment,
   Ink3Underlag,
 } from '@/lib/reports/ink3/types'
@@ -63,15 +71,6 @@ import type {
 
 const FORENING_GUIDE_URL =
   'https://skatteverket.se/foreningar/deklarera/deklareraforideellforeningellerstiftelse.4.1927c51b15e7ee438721ff8.html'
-
-/** What the screen edits: amounts as typed text until saved. */
-interface Draft {
-  allmannyttig: boolean | null
-  treatments: Record<string, Ink3Treatment>
-  values: Record<string, string | boolean>
-  /** First-page rutor (1.3, 1.4, 1.7-1.15) as typed text. */
-  firstPage: Record<string, string>
-}
 
 /** What a value cell reads: an INK3 field, or a first-page ruta shaped like one. */
 type CellField = Pick<
@@ -105,16 +104,6 @@ function firstPageCell(field: Ink3FirstPageField): CellField {
 
 type Statement = 'yes' | 'no' | 'unset'
 
-function draftFromInputs(inputs: Ink3Inputs): Draft {
-  const values: Record<string, string | boolean> = {}
-  for (const [code, value] of Object.entries(inputs.fieldOverrides)) {
-    values[code] = typeof value === 'number' ? String(value) : value
-  }
-  const firstPage: Record<string, string> = {}
-  for (const [ruta, value] of Object.entries(inputs.firstPage ?? {})) firstPage[ruta] = String(value)
-  return { allmannyttig: inputs.allmannyttig, treatments: { ...inputs.accountTreatments }, values, firstPage }
-}
-
 /** Whole kronor typed by a person: spaces allowed, no öre. */
 function parseWholeKronor(text: string): number | null {
   const compact = text.replace(/[\s ]/g, '').replace(/^−/, '-')
@@ -122,7 +111,7 @@ function parseWholeKronor(text: string): number | null {
 }
 
 /** The draft as the API body; null with the codes that do not parse. */
-function toBody(draft: Draft, fieldsByCode: ReadonlyMap<string, Ink3Field>) {
+function toBody(draft: Ink3Draft, fieldsByCode: ReadonlyMap<string, Ink3Field>) {
   const overrides: Record<string, Ink3FieldValue> = {}
   const invalid: string[] = []
   for (const [code, value] of Object.entries(draft.values)) {
@@ -178,12 +167,13 @@ export function INK3UnderlagView({
   const { canWrite, lockedTitle } = useViewerLock()
   const errorLocale = useLocale() as ErrorLocale
   const [result, setResult] = useState<{ key: string; data?: Ink3Underlag; error?: string } | null>(null)
-  const [saved, setSaved] = useState<Ink3Inputs | null>(null)
-  const [draft, setDraft] = useState<Draft | null>(null)
+  const [editing, setEditing] = useState<Ink3Editing | null>(null)
   const [retryKey, setRetryKey] = useState(0)
-  const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
   const [invalidCodes, setInvalidCodes] = useState<string[]>([])
+  const saved = editing?.saved ?? null
+  const draft = editing?.draft ?? null
+  const saving = editing !== null && editing.sent !== null
 
   const fetchKey = `${periodId}:${retryKey}`
 
@@ -200,8 +190,7 @@ export function INK3UnderlagView({
           setResult({ key: fetchKey, error: getErrorMessage(failed, { locale: errorLocale, fallback: t('load_failed') }) })
           return
         }
-        setSaved(inputs.data)
-        setDraft(draftFromInputs(inputs.data))
+        setEditing((current) => ink3AfterReload(current, inputs.data))
         setResult({ key: fetchKey, data: underlag.data })
       })
       .catch(() => {
@@ -219,9 +208,10 @@ export function INK3UnderlagView({
 
   const fieldsByCode = useMemo(() => new Map((data?.fields ?? []).map((f) => [f.code, f])), [data])
   const sections = useMemo(() => (data ? ink3Sections(data.fields) : null), [data])
+  // Unsaved until the save has answered, also when the figure is typed back.
   const dirty = useMemo(
-    () => draft !== null && saved !== null && JSON.stringify(draft) !== JSON.stringify(draftFromInputs(saved)),
-    [draft, saved],
+    () => saving || (draft !== null && saved !== null && ink3DraftUnsaved(draft, saved)),
+    [draft, saved, saving],
   )
   const year = useYearAtSkatteverket({
     periodId,
@@ -233,9 +223,11 @@ export function INK3UnderlagView({
   const check = data ? ink3CheckItems(data) : null
   const { step, goTo, next, reviewed, stepperRef } = useIncomeTaxStep(check, year)
 
+  const setDraft = (update: (current: Ink3Draft) => Ink3Draft) =>
+    setEditing((current) => current && { ...current, draft: update(current.draft) })
+
   const setValue = (code: string, value: string | boolean | undefined) => {
     setDraft((current) => {
-      if (!current) return current
       const values = { ...current.values }
       if (value === undefined) delete values[code]
       else values[code] = value
@@ -245,7 +237,6 @@ export function INK3UnderlagView({
 
   const setFirstPage = (ruta: string, value: string | boolean | undefined) => {
     setDraft((current) => {
-      if (!current) return current
       const firstPage = { ...current.firstPage }
       if (typeof value === 'string') firstPage[ruta] = value
       else delete firstPage[ruta]
@@ -255,7 +246,6 @@ export function INK3UnderlagView({
 
   const setTreatment = (account: string, treatment: Ink3Treatment | null) => {
     setDraft((current) => {
-      if (!current) return current
       const treatments = { ...current.treatments }
       if (treatment === null) delete treatments[account]
       else treatments[account] = treatment
@@ -271,7 +261,11 @@ export function INK3UnderlagView({
       setSaveError(t('invalid_amount'))
       return
     }
-    setSaving(true)
+    const failed = (message: string) => {
+      setEditing((current) => current && ink3AfterFailedSave(current))
+      setSaveError(message)
+    }
+    setEditing((current) => current && { ...current, sent: draft })
     setSaveError(null)
     try {
       const res = await fetch(`/api/reports/ink3/inputs?period_id=${encodeURIComponent(periodId)}`, {
@@ -280,17 +274,14 @@ export function INK3UnderlagView({
         body: JSON.stringify(body),
       })
       const json = await res.json().catch(() => null)
-      if (!res.ok || json?.error) {
-        setSaveError(getErrorMessage(json, { locale: errorLocale, fallback: t('save_failed') }))
+      if (!res.ok || json?.error || !json?.data) {
+        failed(getErrorMessage(json, { locale: errorLocale, fallback: t('save_failed') }))
         return
       }
-      setSaved(json.data)
-      setDraft(draftFromInputs(json.data))
+      setEditing((current) => current && ink3AfterSave(current, json.data))
       setRetryKey((k) => k + 1)
     } catch {
-      setSaveError(t('save_failed'))
-    } finally {
-      setSaving(false)
+      failed(t('save_failed'))
     }
   }
 
@@ -356,7 +347,9 @@ export function INK3UnderlagView({
             <SegmentedControl<Statement>
               aria-label={t('allmannyttig_label')}
               value={statementOf(draft.allmannyttig)}
-              onChange={(value) => setDraft({ ...draft, allmannyttig: value === 'unset' ? null : value === 'yes' })}
+              onChange={(value) =>
+                setDraft((current) => ({ ...current, allmannyttig: value === 'unset' ? null : value === 'yes' }))
+              }
               options={[
                 { value: 'yes', label: t('allmannyttig_yes') },
                 { value: 'no', label: t('allmannyttig_no') },
@@ -643,7 +636,7 @@ export function INK3UnderlagView({
           downloaded is what is saved. Then the way on. */}
       {dirty ? (
         <StepBar className="print:hidden" note={tSteps('unsaved_changes')}>
-          <Button variant="ghost" onClick={() => saved && setDraft(draftFromInputs(saved))} disabled={saving}>
+          <Button variant="ghost" onClick={() => setEditing((current) => current && ink3AfterDiscard(current))} disabled={saving}>
             {t('discard')}
           </Button>
           <Button onClick={save} loading={saving} disabled={!canWrite} title={lockedTitle}>
