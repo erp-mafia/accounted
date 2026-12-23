@@ -10,9 +10,11 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFailure,
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  useDialogFailure,
 } from '@/components/ui/dialog'
 import {
   Table,
@@ -104,6 +106,8 @@ export function SkattekontoMatchDialog({
   const [loadError, setLoadError] = useState<string | null>(null)
   const [loadAttempt, setLoadAttempt] = useState(0)
   const [submittingId, setSubmittingId] = useState<string | null>(null)
+  // A refused link is said in the footer, the dialog's place for a failure.
+  const [failure, setFailure] = useDialogFailure(open)
   const group = rows && rows.length > 1 ? rows : null
   const groupTotal = group
     ? roundOre(group.reduce((s, r) => s + Number(r.belopp_skatteverket), 0))
@@ -180,6 +184,7 @@ export function SkattekontoMatchDialog({
       ? group.slice(1).map((r) => r.id)
       : (candidate.combined_with ?? []).map((o) => o.id)
     setSubmittingId(candidateKey(candidate))
+    setFailure(null)
     try {
       const res = await fetch(`${TRANSACTIONS_API}/${primary.id}/match`, {
         method: 'POST',
@@ -191,11 +196,7 @@ export function SkattekontoMatchDialog({
       })
       const json = await res.json()
       if (!res.ok) {
-        toast({
-          title: t('match_failed_title'),
-          description: getUserErrorMessage(json, { statusCode: res.status }),
-          variant: 'destructive',
-        })
+        setFailure(`${t('match_failed_title')}: ${getUserErrorMessage(json, { statusCode: res.status })}`)
         return
       }
       toast({
@@ -206,11 +207,7 @@ export function SkattekontoMatchDialog({
       onMatched()
       onClose()
     } catch (err) {
-      toast({
-        title: t('match_failed_title'),
-        description: err instanceof Error ? getUserErrorMessage(err) : undefined,
-        variant: 'destructive',
-      })
+      setFailure(err instanceof Error ? `${t('match_failed_title')}: ${getUserErrorMessage(err)}` : t('match_failed_title'))
     } finally {
       setSubmittingId(null)
     }
@@ -376,6 +373,7 @@ export function SkattekontoMatchDialog({
         )}
 
         <DialogFooter>
+          {failure && <DialogFailure>{failure}</DialogFailure>}
           <Button variant="ghost" onClick={onClose}>
             {t('cancel')}
           </Button>

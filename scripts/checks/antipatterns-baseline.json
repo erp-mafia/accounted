@@ -1012,7 +1012,7 @@
     "files": {}
   },
   "failureToast": {
-    "count": 388,
+    "count": 377,
     "files": {
       "app/(auth)/login/login-client.tsx": 1,
       "app/(auth)/mfa/verify/page.tsx": 1,
@@ -1061,7 +1061,6 @@
       "components/byra/ByraTasksView.tsx": 1,
       "components/byra/use-enter-client.ts": 1,
       "components/client-link/ClientLinkPage.tsx": 1,
-      "components/collections/SettlementDetailSheet.tsx": 2,
       "components/customers/EditCustomerDialog.tsx": 2,
       "components/dashboard/CompanySwitcher.tsx": 1,
       "components/dashboard/HemGjort.tsx": 1,
@@ -1080,7 +1079,7 @@
       "components/extensions/shared/FeedConnectorPanel.tsx": 1,
       "components/import/CloseImportedYearsOffer.tsx": 1,
       "components/inkorg/AddMailboxDialog.tsx": 3,
-      "components/inkorg/FocusDecision.tsx": 4,
+      "components/inkorg/FocusDecision.tsx": 1,
       "components/inkorg/InkorgPage.tsx": 1,
       "components/inkorg/UploadButton.tsx": 2,
       "components/inkorg/use-attach-underlag.tsx": 5,
@@ -1101,14 +1100,12 @@
       "components/rules/RuleDetail.tsx": 2,
       "components/salary/PaymentFilePanel.tsx": 1,
       "components/salary/TaxPaymentPanel.tsx": 2,
-      "components/sales-orders/SalesOrderForm.tsx": 2,
       "components/settings/sections/SpendSettingsContent.tsx": 1,
       "components/settings/SkatteverketConnectPanel.tsx": 1,
       "components/settings/use-save-settings.ts": 1,
       "components/settings/useApiKeys.ts": 1,
       "components/skattekonto/SkattekontoBookDialog.tsx": 1,
       "components/skattekonto/SkattekontoLinkProposalsDialog.tsx": 1,
-      "components/skattekonto/SkattekontoMatchDialog.tsx": 2,
       "components/skattekonto/use-skattekonto-bulk-outcome.ts": 1,
       "components/skatteverket/ombud-appoint.ts": 2,
       "components/spend/reason-text.ts": 1,
@@ -1122,7 +1119,7 @@
       "components/transactions/TransactionBookingDialog.tsx": 1,
       "components/transactions/use-transaction-underlag.ts": 2,
       "extensions/general/cloud-backup/components/CloudBackupCard.tsx": 1,
-      "extensions/general/enable-banking/components/BankingSettingsPanel.tsx": 3,
+      "extensions/general/enable-banking/components/BankingSettingsPanel.tsx": 1,
       "lib/hooks/use-error-toast.ts": 1,
       "lib/hooks/use-export-download.ts": 1
     }

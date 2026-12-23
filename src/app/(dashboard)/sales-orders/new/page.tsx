@@ -16,6 +16,8 @@ export default function NewSalesOrderPage() {
   const tCommon = useTranslations('common')
   const router = useRouter()
   const [submitting, setSubmitting] = useState(false)
+  // A refused save is said under the top bar, where its primary is.
+  const [failure, setFailure] = useState<string | null>(null)
   // A read-only member gets the list, never the create form.
   const canWrite = useViewerRedirect('/sales-orders')
   if (!canWrite) return null
@@ -36,8 +38,9 @@ export default function NewSalesOrderPage() {
             </Button>
           </div>
         }
+        failure={failure}
       />
-      <SalesOrderForm mode="create" formId={FORM_ID} onSubmittingChange={setSubmitting} />
+      <SalesOrderForm mode="create" formId={FORM_ID} onSubmittingChange={setSubmitting} onFailureChange={setFailure} />
     </div>
   )
 }
