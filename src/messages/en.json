@@ -14750,7 +14750,8 @@
     "validation_external_number_required": "Invoice number is required",
     "validation_quantity_positive": "The quantity must be above 0",
     "validation_received_date_required": "Date received is required",
-    "from_inbox_note": "Filled in from the document in the Inbox. Choose the customer who issued the self-billing invoice and check the details against the document.",
+    "from_inbox_note": "Filled in from the document in the Inbox. Check the customer and the details against the document.",
+    "from_inbox_note_pick_customer": "Filled in from the document in the Inbox. Choose the customer who issued the self-billing invoice and check the details against the document.",
     "from_inbox_open_document": "Show the document",
     "inbox_link_failed_title": "The document was not attached",
     "inbox_link_failed_description": "The self-billing invoice is registered, but the document could not be put on the voucher. Add it from the voucher with Choose an existing document."
