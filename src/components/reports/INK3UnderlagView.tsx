@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import {
   ArrowDownTrayIcon,
@@ -38,14 +38,21 @@ import { useExportDownload } from '@/lib/hooks/use-export-download'
 import { ink3CheckItems } from '@/lib/reports/income-tax-steps'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { formatOrgNumberDisplay } from '@/lib/invariants/org-number'
-import { ink3DraftAfterRead, ink3DraftFromInputs, ink3DraftUnsaved, type Ink3Draft } from '@/lib/reports/ink3/draft'
+import {
+  ink3AfterFailedSave,
+  ink3AfterReload,
+  ink3AfterSave,
+  ink3DraftFromInputs,
+  ink3DraftUnsaved,
+  type Ink3Draft,
+  type Ink3Editing,
+} from '@/lib/reports/ink3/draft'
 import { ink3FieldsAwaitingInput, ink3IsPercent, ink3Sections, ink3SignMark } from '@/lib/reports/ink3/presentation'
 import type {
   Ink3Field,
   Ink3FieldValue,
   Ink3FirstPageField,
   Ink3FirstPageGroup,
-  Ink3Inputs,
   Ink3Treatment,
   Ink3Underlag,
 } from '@/lib/reports/ink3/types'
@@ -160,16 +167,13 @@ export function INK3UnderlagView({
   const { canWrite, lockedTitle } = useViewerLock()
   const errorLocale = useLocale() as ErrorLocale
   const [result, setResult] = useState<{ key: string; data?: Ink3Underlag; error?: string } | null>(null)
-  const [saved, setSaved] = useState<Ink3Inputs | null>(null)
-  const [draft, setDraft] = useState<Ink3Draft | null>(null)
+  const [editing, setEditing] = useState<Ink3Editing | null>(null)
   const [retryKey, setRetryKey] = useState(0)
-  const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
   const [invalidCodes, setInvalidCodes] = useState<string[]>([])
-  // What the draft was last read as, or what the last save sent, and for
-  // which period: a read keeps what was changed since (typed while Spara
-  // saved or the page reloaded) and takes the rest as stored.
-  const base = useRef<{ periodId: string; draft: Ink3Draft } | null>(null)
+  const saved = editing?.saved ?? null
+  const draft = editing?.draft ?? null
+  const saving = editing !== null && editing.sent !== null
 
   const fetchKey = `${periodId}:${retryKey}`
 
@@ -186,12 +190,7 @@ export function INK3UnderlagView({
           setResult({ key: fetchKey, error: getErrorMessage(failed, { locale: errorLocale, fallback: t('load_failed') }) })
           return
         }
-        const since = base.current?.periodId === periodId ? base.current.draft : null
-        base.current = { periodId, draft: ink3DraftFromInputs(inputs.data) }
-        setSaved(inputs.data)
-        setDraft((current) =>
-          current && since ? ink3DraftAfterRead(inputs.data, current, since) : ink3DraftFromInputs(inputs.data),
-        )
+        setEditing((current) => ink3AfterReload(current, inputs.data))
         setResult({ key: fetchKey, data: underlag.data })
       })
       .catch(() => {
@@ -209,7 +208,11 @@ export function INK3UnderlagView({
 
   const fieldsByCode = useMemo(() => new Map((data?.fields ?? []).map((f) => [f.code, f])), [data])
   const sections = useMemo(() => (data ? ink3Sections(data.fields) : null), [data])
-  const dirty = useMemo(() => draft !== null && saved !== null && ink3DraftUnsaved(draft, saved), [draft, saved])
+  // Unsaved until the save has answered, also when the figure is typed back.
+  const dirty = useMemo(
+    () => saving || (draft !== null && saved !== null && ink3DraftUnsaved(draft, saved)),
+    [draft, saved, saving],
+  )
   const year = useYearAtSkatteverket({
     periodId,
     refreshKey: retryKey,
@@ -220,9 +223,11 @@ export function INK3UnderlagView({
   const check = data ? ink3CheckItems(data) : null
   const { step, goTo, next, reviewed, stepperRef } = useIncomeTaxStep(check, year)
 
+  const setDraft = (update: (current: Ink3Draft) => Ink3Draft) =>
+    setEditing((current) => current && { ...current, draft: update(current.draft) })
+
   const setValue = (code: string, value: string | boolean | undefined) => {
     setDraft((current) => {
-      if (!current) return current
       const values = { ...current.values }
       if (value === undefined) delete values[code]
       else values[code] = value
@@ -232,7 +237,6 @@ export function INK3UnderlagView({
 
   const setFirstPage = (ruta: string, value: string | boolean | undefined) => {
     setDraft((current) => {
-      if (!current) return current
       const firstPage = { ...current.firstPage }
       if (typeof value === 'string') firstPage[ruta] = value
       else delete firstPage[ruta]
@@ -242,7 +246,6 @@ export function INK3UnderlagView({
 
   const setTreatment = (account: string, treatment: Ink3Treatment | null) => {
     setDraft((current) => {
-      if (!current) return current
       const treatments = { ...current.treatments }
       if (treatment === null) delete treatments[account]
       else treatments[account] = treatment
@@ -252,14 +255,17 @@ export function INK3UnderlagView({
 
   const save = async () => {
     if (!draft) return
-    const sent = draft
-    const { invalid, body } = toBody(sent, fieldsByCode)
+    const { invalid, body } = toBody(draft, fieldsByCode)
     setInvalidCodes(invalid)
     if (invalid.length > 0) {
       setSaveError(t('invalid_amount'))
       return
     }
-    setSaving(true)
+    const failed = (message: string) => {
+      setEditing((current) => current && ink3AfterFailedSave(current))
+      setSaveError(message)
+    }
+    setEditing((current) => current && { ...current, sent: draft })
     setSaveError(null)
     try {
       const res = await fetch(`/api/reports/ink3/inputs?period_id=${encodeURIComponent(periodId)}`, {
@@ -268,18 +274,14 @@ export function INK3UnderlagView({
         body: JSON.stringify(body),
       })
       const json = await res.json().catch(() => null)
-      if (!res.ok || json?.error) {
-        setSaveError(getErrorMessage(json, { locale: errorLocale, fallback: t('save_failed') }))
+      if (!res.ok || json?.error || !json?.data) {
+        failed(getErrorMessage(json, { locale: errorLocale, fallback: t('save_failed') }))
         return
       }
-      setSaved(json.data)
-      base.current = { periodId, draft: ink3DraftFromInputs(json.data) }
-      setDraft((current) => (current ? ink3DraftAfterRead(json.data, current, sent) : current))
+      setEditing((current) => current && ink3AfterSave(current, json.data))
       setRetryKey((k) => k + 1)
     } catch {
-      setSaveError(t('save_failed'))
-    } finally {
-      setSaving(false)
+      failed(t('save_failed'))
     }
   }
 
@@ -345,7 +347,9 @@ export function INK3UnderlagView({
             <SegmentedControl<Statement>
               aria-label={t('allmannyttig_label')}
               value={statementOf(draft.allmannyttig)}
-              onChange={(value) => setDraft({ ...draft, allmannyttig: value === 'unset' ? null : value === 'yes' })}
+              onChange={(value) =>
+                setDraft((current) => ({ ...current, allmannyttig: value === 'unset' ? null : value === 'yes' }))
+              }
               options={[
                 { value: 'yes', label: t('allmannyttig_yes') },
                 { value: 'no', label: t('allmannyttig_no') },
@@ -632,7 +636,7 @@ export function INK3UnderlagView({
           downloaded is what is saved. Then the way on. */}
       {dirty ? (
         <StepBar className="print:hidden" note={tSteps('unsaved_changes')}>
-          <Button variant="ghost" onClick={() => saved && setDraft(ink3DraftFromInputs(saved))} disabled={saving}>
+          <Button variant="ghost" onClick={() => saved && setDraft(() => ink3DraftFromInputs(saved))} disabled={saving}>
             {t('discard')}
           </Button>
           <Button onClick={save} loading={saving} disabled={!canWrite} title={lockedTitle}>

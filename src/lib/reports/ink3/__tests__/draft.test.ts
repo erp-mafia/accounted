@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { ink3DraftAfterRead, ink3DraftFromInputs, ink3DraftUnsaved, type Ink3Draft } from '../draft'
+import {
+  ink3AfterFailedSave,
+  ink3AfterReload,
+  ink3AfterSave,
+  ink3DraftFromInputs,
+  ink3DraftUnsaved,
+  type Ink3Draft,
+  type Ink3Editing,
+} from '../draft'
 import type { Ink3Inputs } from '../types'
 
 const stored: Ink3Inputs = {
@@ -9,73 +17,114 @@ const stored: Ink3Inputs = {
   firstPage: { '1.3': 1200 },
 }
 
-/** The page as it runs: Spara sends `sent`, its answer lands, then the reload lands. */
-function saveThenReload(
-  sent: Ink3Draft,
-  answer: Ink3Inputs,
-  typedDuringSave: (d: Ink3Draft) => Ink3Draft,
-  typedDuringReload: (d: Ink3Draft) => Ink3Draft,
-  reloaded: Ink3Inputs = answer,
-) {
-  const afterSave = ink3DraftAfterRead(answer, typedDuringSave(sent), sent)
-  const afterReload = ink3DraftAfterRead(reloaded, typedDuringReload(afterSave), ink3DraftFromInputs(answer))
-  return { afterSave, afterReload }
-}
+type Edit = (d: Ink3Draft) => Ink3Draft
 
-const same = (d: Ink3Draft) => d
+const opened = () => ink3AfterReload(null, stored)
+const type = (e: Ink3Editing, edit: Edit): Ink3Editing => ({ ...e, draft: edit(e.draft) })
+const press = (e: Ink3Editing): Ink3Editing => ({ ...e, sent: e.draft })
+const unsaved = (e: Ink3Editing) => ink3DraftUnsaved(e.draft, e.saved)
+const value =
+  (code: string, text: string): Edit =>
+  (d) => ({ ...d, values: { ...d.values, [code]: text } })
 
-describe('ink3DraftAfterRead', () => {
+describe('the INK3 draft through Spara and the reload after it', () => {
   it('keeps a figure typed while Spara saves, through the answer and the reload, and it stays unsaved', () => {
-    const sent = ink3DraftFromInputs(stored)
-    const typed = (d: Ink3Draft) => ({ ...d, values: { ...d.values, '7.1': '6000' } })
-    const { afterSave, afterReload } = saveThenReload(sent, stored, typed, same)
+    const afterSave = ink3AfterSave(type(press(opened()), value('7.1', '6000')), stored)
+    expect(afterSave.draft.values['7.1']).toBe('6000')
+    expect(unsaved(afterSave)).toBe(true)
 
-    expect(afterSave.values['7.1']).toBe('6000')
-    expect(ink3DraftUnsaved(afterSave, stored)).toBe(true)
-    expect(afterReload.values['7.1']).toBe('6000')
-    expect(ink3DraftUnsaved(afterReload, stored)).toBe(true)
+    const afterReload = ink3AfterReload(afterSave, stored)
+    expect(afterReload.draft.values['7.1']).toBe('6000')
+    expect(unsaved(afterReload)).toBe(true)
   })
 
   it('keeps a figure typed while the page reloads after the save, and it stays unsaved', () => {
-    const sent = ink3DraftFromInputs(stored)
-    const typed = (d: Ink3Draft) => ({ ...d, firstPage: { ...d.firstPage, '1.4': '300' } })
-    const { afterReload } = saveThenReload(sent, stored, same, typed)
+    const afterSave = ink3AfterSave(press(opened()), stored)
+    const typed = type(afterSave, (d) => ({ ...d, firstPage: { ...d.firstPage, '1.4': '300' } }))
+    const afterReload = ink3AfterReload(typed, stored)
 
-    expect(afterReload.firstPage['1.4']).toBe('300')
-    expect(ink3DraftUnsaved(afterReload, stored)).toBe(true)
+    expect(afterReload.draft.firstPage['1.4']).toBe('300')
+    expect(unsaved(afterReload)).toBe(true)
   })
 
   it('keeps a cleared figure, a changed treatment and a changed statement made during the save', () => {
-    const sent = ink3DraftFromInputs(stored)
-    const typed = (d: Ink3Draft): Ink3Draft => {
+    const typed = type(press(opened()), (d) => {
       const values = { ...d.values }
       delete values['8.4']
       return { ...d, allmannyttig: false, values, treatments: { ...d.treatments, '3010': 'shared' } }
-    }
-    const { afterReload } = saveThenReload(sent, stored, typed, same)
+    })
+    const { draft, saved } = ink3AfterReload(ink3AfterSave(typed, stored), stored)
 
-    expect(afterReload.values).not.toHaveProperty('8.4')
-    expect(afterReload.treatments['3010']).toBe('shared')
-    expect(afterReload.allmannyttig).toBe(false)
-    expect(ink3DraftUnsaved(afterReload, stored)).toBe(true)
+    expect(draft.values).not.toHaveProperty('8.4')
+    expect(draft.treatments['3010']).toBe('shared')
+    expect(draft.allmannyttig).toBe(false)
+    expect(ink3DraftUnsaved(draft, saved)).toBe(true)
   })
 
   it('shows what the save sent as the server stored it, and nothing is unsaved', () => {
-    const sent: Ink3Draft = { ...ink3DraftFromInputs(stored), values: { '7.1': '5 000', '8.4': true } }
-    const { afterSave, afterReload } = saveThenReload(sent, stored, same, same)
+    const afterSave = ink3AfterSave(press(type(opened(), value('7.1', '5 000'))), stored)
 
-    expect(afterSave).toEqual(ink3DraftFromInputs(stored))
-    expect(ink3DraftUnsaved(afterSave, stored)).toBe(false)
-    expect(ink3DraftUnsaved(afterReload, stored)).toBe(false)
+    expect(afterSave).toEqual({ saved: stored, draft: ink3DraftFromInputs(stored), sent: null })
+    expect(unsaved(afterSave)).toBe(false)
+    expect(unsaved(ink3AfterReload(afterSave, stored))).toBe(false)
   })
 
   it('takes a reload that reads something new where nothing was typed', () => {
-    const sent = ink3DraftFromInputs(stored)
-    const reloaded: Ink3Inputs = { ...stored, fieldOverrides: { ...stored.fieldOverrides, '7.2': 40 } }
-    const typed = (d: Ink3Draft) => ({ ...d, values: { ...d.values, '7.1': '6000' } })
-    const { afterReload } = saveThenReload(sent, stored, typed, same, reloaded)
+    const elsewhere: Ink3Inputs = { ...stored, fieldOverrides: { ...stored.fieldOverrides, '7.2': 40 } }
+    const { draft } = ink3AfterReload(type(opened(), value('7.1', '6000')), elsewhere)
 
-    expect(afterReload.values['7.2']).toBe('40')
-    expect(afterReload.values['7.1']).toBe('6000')
+    expect(draft.values['7.2']).toBe('40')
+    expect(draft.values['7.1']).toBe('6000')
+  })
+
+  describe('a reload that lands while a second save is in flight', () => {
+    const second: Ink3Inputs = { ...stored, fieldOverrides: { ...stored.fieldOverrides, '7.1': 6000 } }
+
+    it('does not turn a figure stored by someone else into an edit made here', () => {
+      const elsewhere: Ink3Inputs = { ...stored, fieldOverrides: { ...stored.fieldOverrides, '7.2': 40 } }
+      const saving = press(type(opened(), value('7.1', '6000')))
+      const afterSave = ink3AfterSave(ink3AfterReload(saving, elsewhere), second)
+
+      expect(afterSave.draft).toEqual(ink3DraftFromInputs(second))
+      expect(unsaved(afterSave)).toBe(false)
+      expect(unsaved(ink3AfterReload(afterSave, second))).toBe(false)
+    })
+
+    it('keeps a figure put back to its old value after Spara was pressed', () => {
+      const saving = press(type(opened(), value('7.1', '6000')))
+      const putBack = type(saving, value('7.1', '5000'))
+      const afterSave = ink3AfterSave(ink3AfterReload(putBack, second), second)
+
+      expect(afterSave.draft.values['7.1']).toBe('5000')
+      expect(unsaved(afterSave)).toBe(true)
+    })
+
+    it('is taken when that save fails, so what is stored shows as stored', () => {
+      const elsewhere: Ink3Inputs = { ...stored, fieldOverrides: { ...stored.fieldOverrides, '7.2': 40 } }
+      const saving = press(type(opened(), value('7.1', '6000')))
+      const failed = ink3AfterFailedSave(ink3AfterReload(saving, elsewhere))
+
+      expect(failed).toMatchObject({ saved: elsewhere, sent: null })
+      expect(failed.draft.values).toMatchObject({ '7.1': '6000', '7.2': '40' })
+      expect(unsaved(failed)).toBe(true)
+    })
+  })
+
+  it('keeps the typed figure unsaved, and Spara open, after a failed save', () => {
+    const failed = ink3AfterFailedSave(press(type(opened(), value('7.1', '6000'))))
+
+    expect(failed).toMatchObject({ saved: stored, sent: null })
+    expect(failed.draft.values['7.1']).toBe('6000')
+    expect(unsaved(failed)).toBe(true)
+  })
+
+  it('has nothing unsaved when a figure is cleared and typed again', () => {
+    const retyped = type(opened(), (d) => {
+      const values = { ...d.values }
+      delete values['7.1']
+      return { ...d, values: { ...values, '7.1': '5000' } }
+    })
+
+    expect(unsaved(retyped)).toBe(false)
   })
 })
