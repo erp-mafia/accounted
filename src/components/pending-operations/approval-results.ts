@@ -65,6 +65,15 @@ export function failureOf(
   return results[id] ?? null
 }
 
+/**
+ * A failure as its row says it: a refusal is the server's sentence after
+ * "Nekades" (pending.refused_row); a request that got no answer was not
+ * refused, and says only that it did not get there.
+ */
+export function failureSentence(failure: ApprovalFailure, t: (key: string, values?: Record<string, string>) => string): string {
+  return failure.kind === 'network' ? failure.message : t('refused_row', { message: failure.message })
+}
+
 /** The ids to mark in the queue and the list: failed and still waiting. */
 export function failedIds(results: ApprovalResults, waiting: ReadonlySet<string>): ReadonlySet<string> {
   return new Set(Object.keys(results).filter((id) => waiting.has(id)))
