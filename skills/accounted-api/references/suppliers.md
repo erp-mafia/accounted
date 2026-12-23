@@ -4157,7 +4157,7 @@ Response `200`:
     currency: "SEK",
     debtor_ok: boolean,
     debtor_missing: "iban" | "bic" | "org_number" | "swedbank_ids" | "nordea_signer_id" | "nordea_agreement_id" | "bankgiro" | null,
-    debtor_account: { cash_account_id: string | null, name: string | null, ledger_account: string, iban_last4: string | null } | null
+    debtor_account: { cash_account_id: string | null, name: string | null, ledger_account: string, iban_last4: string | null, no_payment_files?: true } | null
   },
   meta: {
     request_id: string,

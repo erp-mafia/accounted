@@ -162,6 +162,8 @@ export default function PaymentFileDialog({
     !!preview &&
     preview.eligible.length > 0 &&
     preview.debtor_ok &&
+    // A bank that takes no payment file (Northmill) gets none, its details complete or not.
+    !preview.debtor_account?.no_payment_files &&
     !hasInvalidAmount &&
     (!hasAlreadyBatched || confirmAlreadyBatched) &&
     !creating
@@ -244,7 +246,11 @@ export default function PaymentFileDialog({
           </LateReveal>
         ) : (
           <div className="space-y-4">
-            {!preview.debtor_ok && (
+            {/* A bank that takes no payment file (Northmill): nothing to fill in, so no settings link. */}
+            {preview.debtor_account?.no_payment_files && (
+              <AttnLine>{t('debtor_account_no_payment_files', { account: payingAccountName(preview.debtor_account) })}</AttnLine>
+            )}
+            {!preview.debtor_ok && !preview.debtor_account?.no_payment_files && (
               <AttnLine
                 action={
                   preview.debtor_missing === 'org_number'
