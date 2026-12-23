@@ -8399,6 +8399,7 @@
     "rotate_confirm_cancel": "Keep the address",
     "address_load_failed": "Could not read the inbox address, so we do not know whether the company already has one.",
     "items_load_failed": "Could not load the Inbox, so we do not know whether anything is waiting here.",
+    "purchases_load_failed": "Could not load the purchases, so we do not know whether any of them is missing its document.",
     "document_loading": "Fetching the document…",
     "open_in_new_tab": "Open in new tab",
     "document_load_failed": "The document is still stored but could not be shown right now.",
