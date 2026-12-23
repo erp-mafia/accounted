@@ -2168,8 +2168,8 @@ export type UnlearnOutcome = 'decremented' | 'deactivated'
  * The template is found the way upsertCounterpartyTemplate found it (the same
  * key from the same bank text), and only a template whose pair the verifikat
  * carries, with moms it does not contradict, is touched: a booking on other
- * accounts or with moms the template was corrected away from never taught
- * what it holds now. One
+ * accounts, on one more account beside them, or with moms the template was
+ * corrected away from never taught what it holds now. One
  * occurrence comes off; a template left with none is switched off, the same
  * write as "Ta bort mall". A correction cannot be rolled back (the pair it
  * replaced is not kept): it reset the count to one, so reversing it switches
@@ -2191,7 +2191,7 @@ export async function unlearnCounterpartyTemplate(
 
   const template = await findTemplateByKey(supabase, companyId, normalized)
   if (!template || !template.is_active || template.mode === 'auto') return null
-  if (!verifikatCarriesPair(template, lines)) return null
+  if (!verifikatCarriesPair(template, lines) || booksBesideTemplate(template, lines)) return null
   // A verifikat whose moms the template has since been corrected away from
   // (no moms, where it now books reverse charge or moms of no one rate) is
   // not what it holds now: taking its occurrence back would switch off the
@@ -2284,6 +2284,27 @@ function verifikatCarriesPair(
   if (direction === 'expense') return debits(template.debit_account)
   if (direction === 'income') return credits(template.credit_account)
   return debits(template.debit_account) && credits(template.credit_account)
+}
+
+/**
+ * Whether a verifikat books an account that no booking of the template does:
+ * not one of its own, and not what comes with any booking (the money's ledger,
+ * moms, a reverse-charge basis pair, öresavrundning). Lines typed on the row
+ * over several accounts, a payout net of its fee, taught the template nothing
+ * (booksOneAccount in lib/transactions/link-learning.ts).
+ */
+function booksBesideTemplate(
+  template: Pick<CategorizationTemplate, 'debit_account' | 'credit_account' | 'line_pattern'>,
+  lines: ReadonlyArray<{ account_number: string }>,
+): boolean {
+  const own = new Set([template.debit_account, template.credit_account, ...(template.line_pattern ?? []).map((entry) => entry.account)])
+  return lines.some(({ account_number: account }) =>
+    !own.has(account) &&
+    !isMoneyLedger(account) && !isCardLedgerAccount(account) &&
+    vatAccountNature(account) === null &&
+    !isReverseChargeBasisAccount(account) && !isBasisOffsetAccount(account) &&
+    !isRoundingAccount(account),
+  )
 }
 
 /** A booked line as the moms reading takes it. */
