@@ -784,6 +784,40 @@ describe('POST /api/v1/companies/:companyId/invoices/:id/mark-sent', () => {
     expect(body.data.warnings).toEqual([{ code: 'PDF_ARCHIVE_FAILED', message: expect.any(String) }])
   })
 
+  it('reports a payment link of an earlier try that got no renewal under the code :send uses, the invoice issued', async () => {
+    const { supabase, findCalls } = createTableMockSupabase({
+      company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
+      invoices: [
+        { data: DRAFT_INVOICE, error: null },
+        { data: { ...DRAFT_INVOICE, payment_link_url: 'https://buy.stripe.com/for_1250', stripe_payment_link_id: 'plink_1250' }, error: null },
+        { data: [{ id: INVOICE_ID }], error: null }, // no provider here: the link is withdrawn
+        { data: [{ id: INVOICE_ID }], error: null },
+        { data: null, error: null },
+        { data: SENT_INVOICE, error: null },
+      ],
+      company_settings: {
+        data: { accounting_method: 'accrual', entity_type: 'enskild_firma', bankgiro: '123-4567', ...SELLER },
+        error: null,
+      },
+    })
+    mockServiceClient.mockReturnValue(supabase)
+
+    const res = await markSent(
+      makeMarkSentRequest(
+        `https://x.test/api/v1/companies/${COMPANY_ID}/invoices/${INVOICE_ID}/mark-sent`,
+      ),
+      detailParams(COMPANY_ID, INVOICE_ID),
+    )
+
+    expect(res.status).toBe(200)
+    const body = await res.json()
+    expect(body.data.status).toBe('sent')
+    expect(body.data.warnings).toEqual([
+      { code: 'PAYMENT_LINK_FAILED', message: 'Betalningslänken kunde inte förnyas. Fakturan utfärdades utan betalningslänk.' },
+    ])
+    expect(findCalls('invoices', 'update')[0]).toEqual([{ payment_link_url: null, stripe_payment_link_id: null }])
+  })
+
   it('returns 404 when the invoice does not belong to the company', async () => {
     mockServiceClient.mockReturnValue(
       createTableMockSupabase({

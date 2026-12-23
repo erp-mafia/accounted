@@ -333,7 +333,7 @@ describe('applyPaymentLinkToInvoice', () => {
     it.each([
       ['an issued invoice: its link is out with the customer', { status: 'sent' as const }],
       ['a link pasted by hand', { stripe_payment_link_id: null }],
-      ['a link pasted by hand with the automatic ones turned off', { payment_link_auto: false }],
+      ['the link of an invoice whose automatic links are turned off', { payment_link_auto: false }],
     ])('does not touch %s', async (_label, overrides) => {
       const create = vi.fn()
       registerProvider(create)

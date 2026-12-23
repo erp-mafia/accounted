@@ -60,10 +60,11 @@ async function getActiveConnection(
  * guessed setting.
  *
  * Stripe idempotency keys are derived from the invoice id plus the payable
- * amount in minor units: a retried send of the same amount reuses the same
- * Price and Payment Link instead of minting duplicates, while a resend after
- * the amount changed mints fresh objects instead of tripping Stripe's
- * idempotency conflict (reused key with different parameters is rejected).
+ * amount, currency and minor units: a retried send of the same amount reuses
+ * the same Price and Payment Link instead of minting duplicates, while a
+ * resend after the amount changed mints fresh objects instead of tripping
+ * Stripe's idempotency conflict (reused key with different parameters is
+ * rejected).
  */
 export async function createInvoicePaymentLink(
   supabase: SupabaseClient,
@@ -98,15 +99,16 @@ export async function createInvoicePaymentLink(
   const productName = invoice.invoice_number
     ? `Faktura ${invoice.invoice_number}`
     : 'Faktura'
+  const currency = invoice.currency.toLowerCase()
   const unitAmount = Math.round(payable * 100)
 
   const price = await stripe.prices.create(
     {
-      currency: invoice.currency.toLowerCase(),
+      currency,
       unit_amount: unitAmount,
       product_data: { name: productName },
     },
-    { ...opts, idempotencyKey: `acc_inv_price_${invoice.id}_${unitAmount}` },
+    { ...opts, idempotencyKey: `acc_inv_price_${invoice.id}_${currency}_${unitAmount}` },
   )
 
   const link = await stripe.paymentLinks.create(
@@ -121,7 +123,7 @@ export async function createInvoicePaymentLink(
         invoice_number: invoice.invoice_number ?? '',
       },
     },
-    { ...opts, idempotencyKey: `acc_inv_plink_${invoice.id}_${unitAmount}` },
+    { ...opts, idempotencyKey: `acc_inv_plink_${invoice.id}_${currency}_${unitAmount}` },
   )
 
   log.info('created payment link for invoice', {
