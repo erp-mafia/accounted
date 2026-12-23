@@ -15276,6 +15276,8 @@
       "th_account": "Account",
       "th_synced": "Last read",
       "th_signed_off": "Signed off through",
+      "due_line": "To reconcile through {date}:",
+      "due_title": "Not signed off through {date}",
       "th_review": "To review",
       "th_balance": "Balance",
       "source_psd2": "Bank connection",

@@ -15276,6 +15276,8 @@
       "th_account": "Konto",
       "th_synced": "Senast läst",
       "th_signed_off": "Avstämt t.o.m.",
+      "due_line": "Att stämma av t.o.m. {date}:",
+      "due_title": "Inte avstämt t.o.m. {date}",
       "th_review": "Att granska",
       "th_balance": "Saldo",
       "source_psd2": "Bankkoppling",
