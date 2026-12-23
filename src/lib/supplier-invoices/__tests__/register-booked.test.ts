@@ -819,11 +819,39 @@ describe('registerBookedSupplierInvoice', () => {
     expect(registered).not.toHaveBeenCalled()
   })
 
+  it.each([
+    ['answers with the refusal when the second try removes it', [{ data: null }], 'refused'],
+    ['fails, never refuses, when the invoice it stepped back from still stands', [{ error: { message: 'connection reset', code: '08006' } }], 'failed'],
+  ])('%s', async (_what, secondTry, outcome) => {
+    const { supabase, calls } = books({
+      laterInvoices: [
+        { data: { id: 'new-supplier-invoice', arrival_number: 501 } },
+        { data: [{ id: OTHER_INVOICE_ID, supplier_invoice_number: '7781', arrival_number: 12 }] },
+        { error: { message: 'connection reset', code: '08006' } },
+        ...secondTry,
+      ],
+    })
+    const registering = registerBookedSupplierInvoice(supabase as never, COMPANY_ID, USER_ID, input())
+    if (outcome === 'refused') await expect(registering).resolves.toMatchObject({ ok: false, code: 'SI_REGISTER_VOUCHER_TAKEN' })
+    else await expect(registering).rejects.toMatchObject({ code: '08006' })
+    expect(writesOf(calls)).toEqual(['insert supplier_invoices', 'delete supplier_invoices', 'delete supplier_invoices'])
+  })
+
   it('steps back when the undo of its import reversed the verifikat between the plan and the insert', async () => {
     const { supabase, calls, setTable } = books({
       laterInvoices: [{ data: { id: 'new-supplier-invoice', arrival_number: 501 } }, { data: [] }, { data: null }],
     })
-    setTable('journal_entries', [{ data: VOUCHER }, { data: [] }, { data: { status: 'reversed' } }])
+    setTable('journal_entries', [{ data: VOUCHER }, { data: [] }, { data: { status: 'reversed' } }, { data: [] }])
+    const result = await registerBookedSupplierInvoice(supabase as never, COMPANY_ID, USER_ID, input())
+    expect(!result.ok && result.code).toBe('SI_REGISTER_VOUCHER_NOT_POSTED')
+    expect(writesOf(calls)).toEqual(['insert supplier_invoices', 'delete supplier_invoices'])
+  })
+
+  it('steps back when a storno in a later period reversed the verifikat between the plan and the insert, which leaves it posted', async () => {
+    const { supabase, calls, setTable } = books({
+      laterInvoices: [{ data: { id: 'new-supplier-invoice', arrival_number: 501 } }, { data: [] }, { data: null }],
+    })
+    setTable('journal_entries', [{ data: VOUCHER }, { data: [] }, { data: { status: 'posted' } }, { data: [{ id: 'je-storno' }] }])
     const result = await registerBookedSupplierInvoice(supabase as never, COMPANY_ID, USER_ID, input())
     expect(!result.ok && result.code).toBe('SI_REGISTER_VOUCHER_NOT_POSTED')
     expect(writesOf(calls)).toEqual(['insert supplier_invoices', 'delete supplier_invoices'])

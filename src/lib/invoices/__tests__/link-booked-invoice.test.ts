@@ -85,7 +85,7 @@ const saleLines = (
   }))
 
 /** `onLink` runs when the link is written: what another session changed since the reads before it. */
-function books(tables: { invoices?: Row[]; entries?: Row[]; lines?: Row[]; method?: string; onLink?: (entries: Row[], lines: Row[]) => void } = {}) {
+function books(tables: { invoices?: Row[]; entries?: Row[]; lines?: Row[]; method?: string; onLink?: (entries: Row[], lines: Row[]) => void; onTakeBack?: () => TableMockResult } = {}) {
   const writes: Write[] = []
   const answer: TableMockResult = { data: [{ id: INVOICE_ID }] }
   const entries = tables.entries ?? [entry()]
@@ -111,6 +111,7 @@ function books(tables: { invoices?: Row[]; entries?: Row[]; lines?: Row[]; metho
     {
       answerWrite: ({ row }) => {
         if ((row as Row).journal_entry_id) tables.onLink?.(entries, lines)
+        else if (tables.onTakeBack) return tables.onTakeBack()
         return answer
       },
     },
@@ -221,12 +222,35 @@ describe('a verifikat changed while the link was written', () => {
   it.each<[string, (entries: Row[], lines: Row[]) => void, string]>([
     ['reversed, as by the undo of its import', (entries) => { entries[0].status = 'reversed' }, 'INVOICE_REGISTER_VOUCHER_NOT_POSTED'],
     ['corrected to a momsfri sale', (_entries, lines) => { lines.splice(1, 2, ...saleLines(VOUCHER_ID, [], [['3004', 1250]])) }, 'INVOICE_REGISTER_VOUCHER_NOT_SALE'],
+    ['corrected to a receivable in EUR', (_entries, lines) => { lines[0].currency = 'EUR' }, 'INVOICE_REGISTER_FOREIGN_CURRENCY'],
+    [
+      'reversed by a storno in a later period, which leaves it posted',
+      (entries) => { entries.push(entry({ id: 'je-storno', source_type: 'storno', reverses_id: VOUCHER_ID, entry_date: '2027-01-02' })) },
+      'INVOICE_REGISTER_VOUCHER_NOT_POSTED',
+    ],
   ])('takes the link back when it was %s', async (_what, onLink, code) => {
     const state = books({ onLink })
     expect(await link(state)).toMatchObject({ ok: false, code })
     expect(state.writes.map((write) => write.row)).toEqual([{ journal_entry_id: VOUCHER_ID }, { journal_entry_id: null }])
     // Only the link just written, never one another door has set since.
-    expect(state.findCalls('invoices', 'eq')).toContainEqual(['journal_entry_id', VOUCHER_ID])
+    const takeBack = state.calls.findIndex(({ table, method, args }) => table === 'invoices' && method === 'update' && (args[0] as Row).journal_entry_id === null)
+    expect(state.calls.slice(takeBack + 1, takeBack + 4).map(({ args }) => args)).toEqual([['id', INVOICE_ID], ['company_id', COMPANY_ID], ['journal_entry_id', VOUCHER_ID]])
+    expect(anchor).not.toHaveBeenCalled()
+  })
+
+  it('tries the take-back twice, and fails when the link still stands', async () => {
+    const failed = { error: { message: 'connection reset', code: '08006' } }
+    const state = books({ onLink: (entries) => { entries[0].status = 'reversed' }, onTakeBack: () => failed })
+    await expect(link(state)).rejects.toMatchObject({ code: '08006' })
+    expect(state.writes.map((write) => write.row)).toEqual([{ journal_entry_id: VOUCHER_ID }, { journal_entry_id: null }, { journal_entry_id: null }])
+  })
+
+  it('takes the link back when the verifikat cannot be read again, so a retry is not refused as booked', async () => {
+    const state: ReturnType<typeof books> = books({
+      onLink: () => state.setTable('journal_entry_lines', { error: { message: 'canceling statement due to statement timeout', code: '57014' } }),
+    })
+    await expect(link(state)).rejects.toMatchObject({ code: '57014' })
+    expect(state.writes.map((write) => write.row)).toEqual([{ journal_entry_id: VOUCHER_ID }, { journal_entry_id: null }])
     expect(anchor).not.toHaveBeenCalled()
   })
 })
@@ -390,6 +414,18 @@ describe('invoiceBookedVouchers', () => {
       }),
     )
     expect(ids(found)).toEqual([VOUCHER_ID, 'je-unnamed', 'je-far'])
+  })
+
+  it('leaves out every reversed and taken verifikat among hundreds of the same amount, asked in slices a request can carry', async () => {
+    const many = Array.from({ length: 250 }, (_, index) => entry({ id: `je-${index}`, voucher_number: 100 + index }))
+    const state = books({
+      invoices: [invoice(), ...many.slice(0, 125).map((e) => invoice({ id: `inv-${e.id}`, journal_entry_id: e.id }))],
+      entries: [...many, ...many.slice(125, 249).map((e) => entry({ id: `storno-${e.id}`, source_type: 'storno', reverses_id: e.id, entry_date: '2027-01-02' }))],
+      lines: many.flatMap((e) => saleLines(String(e.id))),
+    })
+    expect(ids(await find(state))).toEqual(['je-249'])
+    const asked = [...state.findCalls('journal_entries', 'in'), ...state.findCalls('invoices', 'in')] as Array<[string, string[]]>
+    expect(Math.max(...asked.map(([, list]) => list.length))).toBeLessThanOrEqual(100)
   })
 
   it('answers an empty list when no verifikat carries the amount', async () => {

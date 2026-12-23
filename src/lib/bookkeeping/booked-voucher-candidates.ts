@@ -18,6 +18,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { addDaysIso, daysBetweenIso } from '@/lib/dates/iso'
 import { dbError } from '@/lib/errors/db-error'
 import { roundOre } from '@/lib/money'
+import { readInSlices } from '@/lib/supabase/read-in-slices'
 import { fetchEntriesWithAccountLines, fetchLinesByEntryIds, type AccountLinesEntry } from './entry-lines'
 import { NOT_AN_INVOICE_SOURCE_TYPES } from './journal-entry-source-types'
 
@@ -87,14 +88,18 @@ export async function findBookedVouchers(
 
   // A storno moved out of a locked year leaves its original posted
   // (standingStornoOf, asked again when one is linked).
-  const { data: stornos, error } = await supabase
-    .from('journal_entries')
-    .select('reverses_id')
-    .eq('company_id', companyId)
-    .eq('status', 'posted')
-    .in('reverses_id', booking.map((entry) => entry.id))
+  const { data: stornos, error } = await readInSlices<{ reverses_id: string }>(
+    booking.map((entry) => entry.id),
+    (ids) =>
+      supabase
+        .from('journal_entries')
+        .select('reverses_id')
+        .eq('company_id', companyId)
+        .eq('status', 'posted')
+        .in('reverses_id', ids),
+  )
   if (error) throw dbError(error)
-  const reversed = new Set(((stornos ?? []) as Array<{ reverses_id: string }>).map((storno) => storno.reverses_id))
+  const reversed = new Set(stornos.map((storno) => storno.reverses_id))
   const standing = booking.filter((entry) => !reversed.has(entry.id))
   if (standing.length === 0) return []
 

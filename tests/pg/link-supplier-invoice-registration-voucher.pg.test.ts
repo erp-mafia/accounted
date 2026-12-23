@@ -69,13 +69,13 @@ async function unbookedInvoice(s: Seed, number: string, arrivalNumber: number): 
   return rows[0]!.id
 }
 
-/** The verifikat's lines, in no order, as the service reads them before the link. */
-async function lineIdsOf(voucherId: string): Promise<string[]> {
-  const { rows } = await getPool().query<{ id: string }>(
-    `SELECT id::text AS id FROM public.journal_entry_lines WHERE journal_entry_id = $1 ORDER BY sort_order DESC`,
+/** The verifikat's lines with their dimensions, as the service reads them before the link. */
+async function linesOf(voucherId: string): Promise<Record<string, unknown>> {
+  const { rows } = await getPool().query<{ id: string; dimensions: unknown }>(
+    `SELECT id::text AS id, dimensions FROM public.journal_entry_lines WHERE journal_entry_id = $1 ORDER BY sort_order DESC`,
     [voucherId],
   )
-  return rows.map((row) => row.id)
+  return Object.fromEntries(rows.map((row) => [row.id, row.dimensions]))
 }
 
 /** Two sessions, each in a transaction of its own; both are rolled back if the test did not end them. */
@@ -101,12 +101,12 @@ async function link(
   db: Queryable,
   s: Pick<Seed, 'companyId' | 'voucherId'>,
   invoiceId: string,
-  overrides: { total?: number; statuses?: string[]; lineIds?: string[] } = {},
+  overrides: { total?: number; statuses?: string[]; lines?: Record<string, unknown> } = {},
 ): Promise<unknown> {
-  const lineIds = overrides.lineIds ?? (await lineIdsOf(s.voucherId))
+  const lines = overrides.lines ?? (await linesOf(s.voucherId))
   const { rows } = await db.query(
-    `SELECT public.link_supplier_invoice_registration_voucher($1, $2, $3, $4, $5, $6, 800, 200, 'standard_25', '{"6":"P1"}'::jsonb, $7::jsonb) AS refusal`,
-    [s.companyId, invoiceId, s.voucherId, lineIds, overrides.total ?? 1000, overrides.statuses ?? STATUSES, JSON.stringify(ROWS)],
+    `SELECT public.link_supplier_invoice_registration_voucher($1, $2, $3, $4::jsonb, $5, $6, 800, 200, 'standard_25', '{"6":"P1"}'::jsonb, $7::jsonb) AS refusal`,
+    [s.companyId, invoiceId, s.voucherId, JSON.stringify(lines), overrides.total ?? 1000, overrides.statuses ?? STATUSES, JSON.stringify(ROWS)],
   )
   return rows[0]!.refusal
 }
@@ -200,7 +200,7 @@ describe('link_supplier_invoice_registration_voucher', () => {
   it('refuses a verifikat whose lines are not the ones that were read, as after a radrättelse', async () => {
     const s = await seed()
     const invoiceId = await unbookedInvoice(s, '7781', 1)
-    const read = await lineIdsOf(s.voucherId)
+    const read = await linesOf(s.voucherId)
     await getPool().query(
       `INSERT INTO public.chart_of_accounts (user_id, company_id, account_number, account_name, account_class, account_group, account_type, normal_balance)
        VALUES ($1, $2, '2641', 'Debiterad ingående moms', 2, '26', 'liability', 'credit') ON CONFLICT DO NOTHING`,
@@ -217,8 +217,29 @@ describe('link_supplier_invoice_registration_voucher', () => {
       JSON.stringify([{ account_number: '2641', debit_amount: 800, credit_amount: 0 }]),
       s.userId,
     ])
-    expect(await link(getPool(), s, invoiceId, { lineIds: read })).toBe('SI_BOOK_CONFLICT')
+    expect(await link(getPool(), s, invoiceId, { lines: read })).toBe('SI_BOOK_CONFLICT')
     expect(await stateOf(getPool(), invoiceId)).toMatchObject({ entry: null, items: [{ account_number: '5410' }] })
+  })
+
+  it('refuses a verifikat whose line got another dimension since it was read, and takes it as it is now', async () => {
+    const s = await seed()
+    const invoiceId = await unbookedInvoice(s, '7781', 1)
+    const read = await linesOf(s.voucherId)
+    const { rows } = await getPool().query<{ id: string }>(
+      `INSERT INTO public.dimensions (company_id, sie_dim_no, name) VALUES ($1, 6, 'Projekt')
+       ON CONFLICT (company_id, sie_dim_no) DO UPDATE SET is_active = true RETURNING id::text AS id`,
+      [s.companyId],
+    )
+    await getPool().query(`INSERT INTO public.dimension_values (company_id, dimension_id, code, name) VALUES ($1, $2, 'P2', 'Projekt 2')`, [s.companyId, rows[0]!.id])
+    const { rows: cost } = await getPool().query<{ id: string }>(
+      `SELECT id::text AS id FROM public.journal_entry_lines WHERE journal_entry_id = $1 AND account_number = '6212'`,
+      [s.voucherId],
+    )
+    await getPool().query(`SELECT public.retag_line_dimensions($1, $2, '{"6":"P2"}'::jsonb, 'Fel projekt', $3)`, [s.companyId, cost[0]!.id, s.userId])
+
+    expect(await link(getPool(), s, invoiceId, { lines: read })).toBe('SI_BOOK_CONFLICT')
+    expect(await stateOf(getPool(), invoiceId)).toMatchObject({ entry: null, items: [{ account_number: '5410' }] })
+    expect(await link(getPool(), s, invoiceId)).toBeNull()
   })
 
   it('refuses a verifikat a posted storno reverses, though a locked year left it posted', async () => {

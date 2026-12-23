@@ -12,8 +12,10 @@
 -- it read off it. What can have changed since is asked again here, with the
 -- verifikat's row locked: that it is still posted and no posted storno reverses
 -- it (one moved out of a locked year leaves its original posted), with the
--- lines that were read (a radrättelse strikes lines and adds new ones), that no other supplier
--- invoice has taken it (idx_supplier_invoices_registration_je is not unique),
+-- lines that were read (a radrättelse strikes lines and adds new ones) and the
+-- dimensions they had (retag_line_dimensions changes them in place), that no
+-- other supplier invoice has taken it (idx_supplier_invoices_registration_je is
+-- not unique),
 -- and that the invoice is still unbooked, at the same total and in a status
 -- Bokför takes.
 --
@@ -33,7 +35,7 @@ CREATE FUNCTION public.link_supplier_invoice_registration_voucher(
   p_company_id uuid,
   p_supplier_invoice_id uuid,
   p_journal_entry_id uuid,
-  p_line_ids uuid[],
+  p_lines jsonb,
   p_total numeric,
   p_statuses text[],
   p_subtotal numeric,
@@ -58,8 +60,10 @@ BEGIN
     RETURN 'SI_REGISTER_VOUCHER_NOT_POSTED';
   END IF;
 
-  IF ARRAY(SELECT l.id FROM public.journal_entry_lines l WHERE l.journal_entry_id = p_journal_entry_id ORDER BY l.id)
-     IS DISTINCT FROM ARRAY(SELECT r.id FROM pg_catalog.unnest(p_line_ids) AS r(id) ORDER BY r.id) THEN
+  -- p_lines: line id to dimensions. A retag that commits after this read is one
+  -- made after the link, which leaves the invoice's rows as they are.
+  IF (SELECT pg_catalog.jsonb_object_agg(l.id, l.dimensions) FROM public.journal_entry_lines l WHERE l.journal_entry_id = p_journal_entry_id)
+     IS DISTINCT FROM p_lines THEN
     RETURN 'SI_BOOK_CONFLICT';
   END IF;
 
@@ -108,8 +112,8 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.link_supplier_invoice_registration_voucher(uuid, uuid, uuid, uuid[], numeric, text[], numeric, numeric, text, jsonb, jsonb) FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.link_supplier_invoice_registration_voucher(uuid, uuid, uuid, uuid[], numeric, text[], numeric, numeric, text, jsonb, jsonb) TO authenticated, service_role;
+REVOKE ALL ON FUNCTION public.link_supplier_invoice_registration_voucher(uuid, uuid, uuid, jsonb, numeric, text[], numeric, numeric, text, jsonb, jsonb) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.link_supplier_invoice_registration_voucher(uuid, uuid, uuid, jsonb, numeric, text[], numeric, numeric, text, jsonb, jsonb) TO authenticated, service_role;
 
-COMMENT ON FUNCTION public.link_supplier_invoice_registration_voucher(uuid, uuid, uuid, uuid[], numeric, text[], numeric, numeric, text, jsonb, jsonb) IS
+COMMENT ON FUNCTION public.link_supplier_invoice_registration_voucher(uuid, uuid, uuid, jsonb, numeric, text[], numeric, numeric, text, jsonb, jsonb) IS
   'Links an unbooked supplier invoice to the posted verifikat that already booked it and replaces its rows, net, moms and dimensions with the verifikat''s, in one transaction. NULL when linked, else a refusal code: SI_REGISTER_VOUCHER_NOT_POSTED, SI_REGISTER_VOUCHER_TAKEN, SI_BOOK_CONFLICT. Writes no journal table. Called by src/lib/supplier-invoices/link-booked.ts, which judges the verifikat.';

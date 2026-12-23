@@ -861,23 +861,19 @@ export async function registerBookedSupplierInvoice(
   // "Koppla till verifikat" and the undo lock the verifikat, which this
   // insert's foreign key waits for, so what they did is seen here. Two
   // registrations at the same instant may both step back; neither is wrong.
-  const [holderRes, voucherRes] = await Promise.all([
-    supabase
-      .from('supplier_invoices')
-      .select('id, supplier_invoice_number, arrival_number')
-      .eq('company_id', companyId)
-      .eq('registration_journal_entry_id', plan.voucher.journalEntryId)
-      .neq('id', supplierInvoiceId)
-      .limit(1),
-    supabase.from('journal_entries').select('status').eq('id', plan.voucher.journalEntryId).eq('company_id', companyId).maybeSingle(),
-  ])
-  const lookError = holderRes.error ?? voucherRes.error
-  const holder = ((holderRes.data ?? []) as SupplierVoucherHolder[])[0]
-  const reversed = (voucherRes.data as { status: string } | null)?.status !== 'posted'
-  if (lookError || holder || reversed) {
+  let lost: BookedSupplierInvoiceRefusal | null
+  try {
+    lost = await voucherLostSince(supabase, companyId, supplierInvoiceId, plan.voucher)
+  } catch (err) {
     await undoRegistration(supabase, companyId, supplierInvoiceId)
-    if (lookError) throw dbError(lookError)
-    return holder ? voucherTaken(plan.voucher.label, holder) : voucherReversed(plan.voucher.label)
+    throw err
+  }
+  if (lost) {
+    const removed = await undoRegistration(supabase, companyId, supplierInvoiceId)
+    // A refusal says that nothing was registered, so it is never the answer
+    // while the invoice stands.
+    if (!removed.ok) throw dbError(removed.error)
+    return lost
   }
 
   // One insert per row, each a literal the schema guard can check
@@ -938,19 +934,47 @@ export async function registerBookedSupplierInvoice(
   return { ok: true, supplierInvoiceId, arrivalNumber, plan }
 }
 
+/** Why the verifikat is no longer the new invoice's to name: another invoice took it, or it was reversed. Null when it is. */
+async function voucherLostSince(
+  supabase: SupabaseClient,
+  companyId: string,
+  supplierInvoiceId: string,
+  { journalEntryId, label }: BookedSupplierInvoicePlan['voucher'],
+): Promise<BookedSupplierInvoiceRefusal | null> {
+  const [holderRes, voucherRes, storno] = await Promise.all([
+    supabase
+      .from('supplier_invoices')
+      .select('id, supplier_invoice_number, arrival_number')
+      .eq('company_id', companyId)
+      .eq('registration_journal_entry_id', journalEntryId)
+      .neq('id', supplierInvoiceId)
+      .limit(1),
+    supabase.from('journal_entries').select('status').eq('id', journalEntryId).eq('company_id', companyId).maybeSingle(),
+    standingStornoOf(supabase, companyId, journalEntryId),
+  ])
+  const error = holderRes.error ?? voucherRes.error
+  if (error) throw dbError(error)
+  const holder = ((holderRes.data ?? []) as SupplierVoucherHolder[])[0]
+  if (holder) return voucherTaken(label, holder)
+  return (voucherRes.data as { status: string } | null)?.status !== 'posted' || storno ? voucherReversed(label) : null
+}
+
 /**
  * Remove a registration whose rows or payment could not be written, or whose
  * verifikat another invoice took, or a storno reversed, at the same moment. It was
  * inserted a moment ago and nothing refers to it yet; its rows and payment go
  * with it (ON DELETE CASCADE), so a retry is not refused as a number taken.
+ * Asked twice before it gives up: an invoice left behind has no rows.
  */
-async function undoRegistration(supabase: SupabaseClient, companyId: string, supplierInvoiceId: string): Promise<void> {
-  const { error } = await supabase
-    .from('supplier_invoices')
-    .delete()
-    .eq('id', supplierInvoiceId)
-    .eq('company_id', companyId)
-  if (error) {
-    log.error('registration rollback failed: the supplier invoice may be stranded without its rows', error, { companyId, supplierInvoiceId })
-  }
+async function undoRegistration(
+  supabase: SupabaseClient,
+  companyId: string,
+  supplierInvoiceId: string,
+): Promise<{ ok: true } | { ok: false; error: { message: string } }> {
+  const remove = () => supabase.from('supplier_invoices').delete().eq('id', supplierInvoiceId).eq('company_id', companyId)
+  let { error } = await remove()
+  if (error) ({ error } = await remove())
+  if (!error) return { ok: true }
+  log.error('registration rollback failed: the supplier invoice may be stranded without its rows', error, { companyId, supplierInvoiceId })
+  return { ok: false, error }
 }

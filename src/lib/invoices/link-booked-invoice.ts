@@ -22,8 +22,10 @@ import { buildInvoiceRegistrationLines } from '@/lib/bookkeeping/invoice-lines'
 import { isBasRevenueAccount } from '@/lib/bookkeeping/result-account-ranges'
 import { resolveCompanyEntityType } from '@/lib/company/entity-type'
 import { anchorCustomerInvoiceDocument } from '@/lib/core/documents/customer-invoice-underlag'
+import { standingStornoOf } from '@/lib/core/bookkeeping/storno-target'
 import { dbError } from '@/lib/errors/db-error'
 import { ORE_ROUNDING_ACCOUNT, ORE_TOLERANCE, roundOre } from '@/lib/money'
+import { readInSlices } from '@/lib/supabase/read-in-slices'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { ACCOUNT_TO_BOX } from '@/lib/vat/moms-box-mapping'
 import { formatCurrency } from '@/lib/utils'
@@ -177,13 +179,12 @@ export async function invoiceBookedVouchers(
   const booksInvoice = found.filter(({ lines }) => !receivableForeignCurrency(lines) && !differsFromBokfor(invoice, expected, lines))
   if (booksInvoice.length === 0) return { ok: true, candidates: [] }
 
-  const { data: holders, error } = await supabase
-    .from('invoices')
-    .select('journal_entry_id')
-    .eq('company_id', companyId)
-    .in('journal_entry_id', booksInvoice.map(({ entry }) => entry.id))
+  const { data: holders, error } = await readInSlices<{ journal_entry_id: string }>(
+    booksInvoice.map(({ entry }) => entry.id),
+    (ids) => supabase.from('invoices').select('journal_entry_id').eq('company_id', companyId).in('journal_entry_id', ids),
+  )
   if (error) throw dbError(error)
-  const taken = new Set(((holders ?? []) as Array<{ journal_entry_id: string }>).map((row) => row.journal_entry_id))
+  const taken = new Set(holders.map((row) => row.journal_entry_id))
 
   const candidates = booksInvoice
     .filter(({ entry }) => !taken.has(entry.id))
@@ -267,14 +268,18 @@ async function saleRefusal(
   { invoice, entityType }: { invoice: LinkableInvoice; entityType: EntityType },
   journalEntryId: string,
 ): Promise<Failure | null> {
-  const [entryRes, linesRes] = await Promise.all([
+  const [entryRes, linesRes, storno] = await Promise.all([
     supabase.from('journal_entries').select('status').eq('id', journalEntryId).eq('company_id', companyId).maybeSingle(),
-    supabase.from('journal_entry_lines').select('account_number, debit_amount, credit_amount').eq('journal_entry_id', journalEntryId),
+    supabase.from('journal_entry_lines').select('account_number, debit_amount, credit_amount, currency').eq('journal_entry_id', journalEntryId),
+    standingStornoOf(supabase, companyId, journalEntryId),
   ])
   if (entryRes.error) throw dbError(entryRes.error)
   if (linesRes.error) throw dbError(linesRes.error)
-  if ((entryRes.data as { status: string } | null)?.status !== 'posted') return { ok: false, code: 'INVOICE_REGISTER_VOUCHER_NOT_POSTED' }
-  if (!differsFromBokfor(invoice, bokforLines(invoice, entityType), (linesRes.data ?? []) as SaleLine[])) return null
+  if ((entryRes.data as { status: string } | null)?.status !== 'posted' || storno) return { ok: false, code: 'INVOICE_REGISTER_VOUCHER_NOT_POSTED' }
+  const lines = (linesRes.data ?? []) as BookedInvoiceVoucherLine[]
+  const currency = receivableForeignCurrency(lines)
+  if (currency) return { ok: false, code: 'INVOICE_REGISTER_FOREIGN_CURRENCY', details: { currency } }
+  if (!differsFromBokfor(invoice, bokforLines(invoice, entityType), lines)) return null
   return {
     ok: false,
     code: 'INVOICE_REGISTER_VOUCHER_NOT_SALE',
@@ -326,16 +331,31 @@ export async function linkInvoiceToBookedVoucher(
   // Asked once more now that the link is written: its foreign key waits for a
   // radrättelse or the undo of an SIE import that holds the verifikat (both
   // lock it FOR UPDATE), so what one of them changed since the check above is
-  // seen here, and the link is taken back.
-  const changed = await saleRefusal(supabase, companyId, read, journalEntryId)
+  // seen here, and the link is taken back. Also when the answer cannot be
+  // read: a link nobody has checked would refuse the retry as already booked.
+  const takeBack = async () => {
+    const clear = () =>
+      supabase
+        .from('invoices')
+        .update({ journal_entry_id: null })
+        .eq('id', invoiceId)
+        .eq('company_id', companyId)
+        .eq('journal_entry_id', journalEntryId)
+    let { error } = await clear()
+    if (error) ({ error } = await clear())
+    if (!error) return
+    log.error('take-back of a voucher link failed: the invoice may name a verifikat that does not book it', error, { companyId, invoiceId, journalEntryId })
+    throw dbError(error)
+  }
+  let changed: Failure | null
+  try {
+    changed = await saleRefusal(supabase, companyId, read, journalEntryId)
+  } catch (err) {
+    await takeBack()
+    throw err
+  }
   if (changed) {
-    const { error } = await supabase
-      .from('invoices')
-      .update({ journal_entry_id: null })
-      .eq('id', invoiceId)
-      .eq('company_id', companyId)
-      .eq('journal_entry_id', journalEntryId)
-    if (error) throw dbError(error)
+    await takeBack()
     return changed
   }
 

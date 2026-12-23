@@ -146,7 +146,7 @@ describe('linkSupplierInvoiceToBookedVoucher', () => {
       p_company_id: COMPANY_ID,
       p_supplier_invoice_id: INVOICE_ID,
       p_journal_entry_id: VOUCHER_ID,
-      p_line_ids: [`${VOUCHER_ID}-0`, `${VOUCHER_ID}-1`, `${VOUCHER_ID}-2`],
+      p_lines: { [`${VOUCHER_ID}-0`]: {}, [`${VOUCHER_ID}-1`]: {}, [`${VOUCHER_ID}-2`]: {} },
       p_total: 10000,
       p_statuses: ['registered', 'approved', 'overdue'],
       p_subtotal: 8000,

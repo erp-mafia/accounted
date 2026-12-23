@@ -29,6 +29,7 @@ import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
 import { anchorSupplierInvoiceDocument } from '@/lib/core/documents/supplier-invoice-underlag'
 import { dbError } from '@/lib/errors/db-error'
 import { ORE_TOLERANCE } from '@/lib/money'
+import { readInSlices } from '@/lib/supabase/read-in-slices'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import type { SupplierInvoice, SupplierInvoiceItem } from '@/types'
 import { invoiceNeedsAttest, invoiceProjects, policyRoutesProjects, preAttestGroups } from './attest-policy'
@@ -138,14 +139,15 @@ async function holdersOf(
   companyId: string,
   journalEntryIds: string[],
 ): Promise<Map<string, SupplierVoucherHolder>> {
-  const { data, error } = await supabase
-    .from('supplier_invoices')
-    .select('id, supplier_invoice_number, arrival_number, registration_journal_entry_id')
-    .eq('company_id', companyId)
-    .in('registration_journal_entry_id', journalEntryIds)
+  const { data, error } = await readInSlices<SupplierVoucherHolder & { registration_journal_entry_id: string }>(journalEntryIds, (ids) =>
+    supabase
+      .from('supplier_invoices')
+      .select('id, supplier_invoice_number, arrival_number, registration_journal_entry_id')
+      .eq('company_id', companyId)
+      .in('registration_journal_entry_id', ids),
+  )
   if (error) throw dbError(error)
-  const rows = (data ?? []) as Array<SupplierVoucherHolder & { registration_journal_entry_id: string }>
-  return new Map(rows.map((row) => [row.registration_journal_entry_id, row]))
+  return new Map(data.map((row) => [row.registration_journal_entry_id, row]))
 }
 
 /** The verifikat the invoice can be linked to, the likeliest first. */
@@ -256,8 +258,9 @@ export async function linkSupplierInvoiceToBookedVoucher(
     p_company_id: companyId,
     p_supplier_invoice_id: supplierInvoiceId,
     p_journal_entry_id: journalEntryId,
-    // The lines judged above: a radrättelse since then is refused.
-    p_line_ids: lines.map((line) => line.id),
+    // The lines judged above, each with its dimensions: a radrättelse or a
+    // changed dimension since then is refused.
+    p_lines: Object.fromEntries(lines.map((line) => [line.id, line.dimensions ?? {}])),
     p_total: invoice.total,
     p_statuses: SUPPLIER_INVOICE_BOOKABLE_STATUSES,
     p_subtotal: judged.subtotal,
