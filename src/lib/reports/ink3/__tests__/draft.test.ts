@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  ink3AfterDiscard,
   ink3AfterFailedSave,
   ink3AfterReload,
   ink3AfterSave,
@@ -108,6 +109,18 @@ describe('the INK3 draft through Spara and the reload after it', () => {
       expect(failed.draft.values).toMatchObject({ '7.1': '6000', '7.2': '40' })
       expect(unsaved(failed)).toBe(true)
     })
+
+    it('keeps a figure put back to its old value when only the answer of that save was lost', () => {
+      const saving = press(type(opened(), value('7.1', '6000')))
+      const putBack = type(saving, value('7.1', '5000'))
+      const readFirst = ink3AfterFailedSave(ink3AfterReload(putBack, second))
+      const failedFirst = ink3AfterReload(ink3AfterFailedSave(putBack), second)
+
+      for (const after of [readFirst, failedFirst]) {
+        expect(after.draft.values['7.1']).toBe('5000')
+        expect(unsaved(after)).toBe(true)
+      }
+    })
   })
 
   it('keeps the typed figure unsaved, and Spara open, after a failed save', () => {
@@ -116,6 +129,16 @@ describe('the INK3 draft through Spara and the reload after it', () => {
     expect(failed).toMatchObject({ saved: stored, sent: null })
     expect(failed.draft.values['7.1']).toBe('6000')
     expect(unsaved(failed)).toBe(true)
+  })
+
+  it('takes a reload that lands after Ångra as stored, also when a save failed before it', () => {
+    const elsewhere: Ink3Inputs = { ...stored, fieldOverrides: { ...stored.fieldOverrides, '7.1': 7000 } }
+    const discarded = ink3AfterDiscard(ink3AfterFailedSave(press(type(opened(), value('7.1', '6000')))))
+    const afterReload = ink3AfterReload(discarded, elsewhere)
+
+    expect(discarded.draft).toEqual(ink3DraftFromInputs(stored))
+    expect(afterReload.draft.values['7.1']).toBe('7000')
+    expect(unsaved(afterReload)).toBe(false)
   })
 
   it('has nothing unsaved when a figure is cleared and typed again', () => {

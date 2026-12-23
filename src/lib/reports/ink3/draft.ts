@@ -47,6 +47,8 @@ export interface Ink3Editing {
   sent: Ink3Draft | null
   /** A read that landed while the save was in flight. */
   held?: Ink3Inputs
+  /** What failed saves sent: stored all the same when only the answer was lost. */
+  failed?: readonly Ink3Draft[]
 }
 
 /**
@@ -58,31 +60,40 @@ export interface Ink3Editing {
 export function ink3AfterReload(editing: Ink3Editing | null, stored: Ink3Inputs): Ink3Editing {
   if (!editing) return { saved: stored, draft: ink3DraftFromInputs(stored), sent: null }
   if (editing.sent) return { ...editing, held: stored }
-  const base = ink3DraftFromInputs(editing.saved)
-  return { saved: stored, draft: ink3DraftAfterRead(stored, editing.draft, base), sent: null }
+  const bases = [ink3DraftFromInputs(editing.saved), ...(editing.failed ?? [])]
+  const draft = bases.reduce((read, base) => keepEdits(read, editing.draft, base), ink3DraftFromInputs(stored))
+  return { saved: stored, draft, sent: null }
 }
 
 /** The save answered with what it stored. */
 export function ink3AfterSave(editing: Ink3Editing, stored: Ink3Inputs): Ink3Editing {
-  const draft = ink3DraftAfterRead(stored, editing.draft, editing.sent ?? editing.draft)
+  const draft = keepEdits(ink3DraftFromInputs(stored), editing.draft, editing.sent ?? editing.draft)
   return { saved: stored, draft, sent: null }
 }
 
-/** The save failed: what is on screen stays unsaved, over the newest read. */
-export function ink3AfterFailedSave({ saved, draft, held }: Ink3Editing): Ink3Editing {
-  const editing = { saved, draft, sent: null }
+/**
+ * The save failed: what is on screen stays unsaved, over the newest read. That
+ * read, or one still on its way, may hold what the save sent, so a figure put
+ * back to its old value after Spara was pressed is an edit too.
+ */
+export function ink3AfterFailedSave({ saved, draft, sent, held, failed = [] }: Ink3Editing): Ink3Editing {
+  const editing = { saved, draft, sent: null, failed: sent ? [...failed, sent] : failed }
   return held ? ink3AfterReload(editing, held) : editing
+}
+
+/** Ångra: the screen shows what is stored, and nothing typed before it counts as an edit. */
+export function ink3AfterDiscard({ saved }: Ink3Editing): Ink3Editing {
+  return { saved, draft: ink3DraftFromInputs(saved), sent: null }
 }
 
 /**
  * The draft once the stored inputs are read: the save's answer, or the
  * reload after it. What was changed since `base` (what the save sent, or
- * what was last read) stays as the person left it; everything else reads as
- * stored. So a figure typed while Spara saves or the page reloads is kept,
+ * what was last read) stays as the person left it; everything else is as
+ * `read`. So a figure typed while Spara saves or the page reloads is kept,
  * and stays unsaved.
  */
-function ink3DraftAfterRead(stored: Ink3Inputs, current: Ink3Draft, base: Ink3Draft): Ink3Draft {
-  const read = ink3DraftFromInputs(stored)
+function keepEdits(read: Ink3Draft, current: Ink3Draft, base: Ink3Draft): Ink3Draft {
   return {
     allmannyttig: current.allmannyttig !== base.allmannyttig ? current.allmannyttig : read.allmannyttig,
     treatments: keepChanged(read.treatments, current.treatments, base.treatments),

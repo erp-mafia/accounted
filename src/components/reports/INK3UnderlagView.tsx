@@ -39,10 +39,10 @@ import { ink3CheckItems } from '@/lib/reports/income-tax-steps'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { formatOrgNumberDisplay } from '@/lib/invariants/org-number'
 import {
+  ink3AfterDiscard,
   ink3AfterFailedSave,
   ink3AfterReload,
   ink3AfterSave,
-  ink3DraftFromInputs,
   ink3DraftUnsaved,
   type Ink3Draft,
   type Ink3Editing,
@@ -636,7 +636,7 @@ export function INK3UnderlagView({
           downloaded is what is saved. Then the way on. */}
       {dirty ? (
         <StepBar className="print:hidden" note={tSteps('unsaved_changes')}>
-          <Button variant="ghost" onClick={() => saved && setDraft(() => ink3DraftFromInputs(saved))} disabled={saving}>
+          <Button variant="ghost" onClick={() => setEditing((current) => current && ink3AfterDiscard(current))} disabled={saving}>
             {t('discard')}
           </Button>
           <Button onClick={save} loading={saving} disabled={!canWrite} title={lockedTitle}>
