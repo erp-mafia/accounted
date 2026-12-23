@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { ArrowDownTrayIcon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
@@ -8,6 +8,7 @@ import { HelpPopover } from '@/components/ui/help-popover'
 import { DestructiveConfirmDialog, useDestructiveConfirm } from '@/components/ui/destructive-confirm-dialog'
 import { HOVER_REVEAL_CLASS, TD_CLASS, TH_CLASS } from '@/components/ui/dry-table'
 import { useToast } from '@/components/ui/use-toast'
+import { RowFailure, useRowFailure } from '@/components/ui/row-failure'
 import { failureDescription } from '@/lib/browser/action-failure'
 import type { ErrorLocale } from '@/lib/errors/get-error-message'
 import { cn, formatDate } from '@/lib/utils'
@@ -40,6 +41,8 @@ export function AutogiroFilesSection({
   const { toast } = useToast()
   const { dialogProps, confirm } = useDestructiveConfirm()
   const [downloading, setDownloading] = useState<string | null>(null)
+  // A file that could not be downloaded says so under its row.
+  const { failureFor, fail: failRow, clear: clearRow } = useRowFailure()
 
   /** A debit file whose debits are all still sent (none reported, at least one not withdrawn). */
   function withdrawable(file: AutogiroFileRow): boolean {
@@ -51,14 +54,11 @@ export function AutogiroFilesSection({
   async function download(file: AutogiroFileRow) {
     if (downloading) return
     setDownloading(file.id)
+    clearRow()
     const result = await downloadAutogiroFile({ id: file.id, filename: file.filename ?? 'autogiro.txt' }, locale)
     setDownloading(null)
     if (!result.ok) {
-      toast({
-        title: t('download_failed'),
-        description: failureDescription(result, { timeout: tCommon('download_timeout'), network: tCommon('download_network') }),
-        variant: 'destructive',
-      })
+      failRow(file.id, `${t('download_failed')}: ${failureDescription(result, { timeout: tCommon('download_timeout'), network: tCommon('download_network') })}`)
     }
   }
 
@@ -110,7 +110,8 @@ export function AutogiroFilesSection({
             </thead>
             <tbody className="stagger-enter">
               {files.map((file) => (
-                <tr key={file.id} className="group transition-colors duration-150 hover:bg-secondary/35">
+                <Fragment key={file.id}>
+                <tr className="group transition-colors duration-150 hover:bg-secondary/35">
                   <td className={cn(TD_CLASS, 'whitespace-nowrap')}>
                     {fileKindLabel(file.kind, t)}
                     <span className="ml-2 text-xs text-muted-foreground">
@@ -146,6 +147,14 @@ export function AutogiroFilesSection({
                     </span>
                   </td>
                 </tr>
+                {failureFor(file.id) && (
+                  <tr>
+                    <td colSpan={4} className="px-2 pb-2">
+                      <RowFailure>{failureFor(file.id)}</RowFailure>
+                    </td>
+                  </tr>
+                )}
+                </Fragment>
               ))}
             </tbody>
           </table>
