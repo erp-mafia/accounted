@@ -344,9 +344,11 @@ describe('gnubok_stage_tool carries exactly what the dispatcher says it carries'
       // model learns nothing about it, not even advice to call it directly.
       // The withdrawal has no scope (ownership is its gate), so the bridge
       // carries it into its own argument check: no operation_id was sent.
+      // gnubok_feedback is listed, has no scope either, and is carried for a
+      // client whose tools/list lacks user_approved (CARRIED_FOR_OLD_LISTS).
       const expected = isViewOnlyTool(tool)
         ? 'unknown_tool'
-        : tool.name === WITHDRAW_TOOL_NAME
+        : tool.name === WITHDRAW_TOOL_NAME || tool.name === 'gnubok_feedback'
           ? 'execution'
           : carried.has(tool.name)
             ? 'scope_denied'
