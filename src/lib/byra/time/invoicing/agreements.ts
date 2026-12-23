@@ -24,10 +24,14 @@ export async function saveInvoicingSettings(
   }
   const current = await readInvoicingSettings(service, person.teamId)
   if (current && current.company_id !== input.company_id) {
-    // Hours on an invoice point into the old company's books, and the customer cards of the agreements are its own.
-    const { data, error } = await service.from('byra_time_entries').select('id').eq('team_id', person.teamId).not('invoice_id', 'is', null).limit(1)
-    if (error) throw error
-    if ((data ?? []).length > 0) {
+    // Hours and fixed prices on an invoice point into the old company's books, and the customer cards of the agreements are its own.
+    const [hours, periods] = await Promise.all([
+      service.from('byra_time_entries').select('id').eq('team_id', person.teamId).not('invoice_id', 'is', null).limit(1),
+      service.from('byra_billed_periods').select('id').eq('team_id', person.teamId).limit(1),
+    ])
+    if (hours.error) throw hours.error
+    if (periods.error) throw periods.error
+    if (hours.data.length + periods.data.length > 0) {
       return timeRefusal(
         'CONFLICT',
         'Byrån har redan fakturerat tid från ett annat företag. Kontakta oss om det ska bytas.',

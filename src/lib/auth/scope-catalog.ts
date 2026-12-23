@@ -302,6 +302,7 @@ export const TOOL_SCOPE_MAP: Record<string, ApiKeyScope> = {
   gnubok_lock_byra_time_week:             'time:write',
   // What the firm's clients pay for the hours, on the company it invoices from.
   gnubok_list_byra_time_to_invoice:       'time:read',
+  gnubok_get_byra_earnings:               'time:read',
   gnubok_list_byra_agreements:            'time:read',
   gnubok_set_byra_agreement:              'time:write',
   gnubok_invoice_byra_time:               'invoices:write',

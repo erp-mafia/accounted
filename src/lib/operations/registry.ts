@@ -274,7 +274,7 @@ import { vatCheckReviewsMark } from './vat-check-reviews'
 import { vatMomsredovisningMarksMark, vatMomsredovisningMarksWithdraw } from './vat-momsredovisning-marks'
 import { agiFilingsMark } from './agi-filings'
 import { deadlinesComplete, deadlinesCreate, deadlinesDelete, deadlinesFyllnadsinbetalningEstimate, deadlinesList } from './deadlines'
-import { byraAgreementsList, byraAgreementsSet, byraInvoicingCreateInvoices, byraInvoicingToInvoice } from './byra-invoicing'
+import { byraAgreementsList, byraAgreementsSet, byraInvoicingCreateInvoices, byraInvoicingEarnings, byraInvoicingToInvoice } from './byra-invoicing'
 import { byraTasksComplete, byraTasksCreate, byraTasksRemove, byraTasksUpdate } from './byra-tasks'
 import { clientLinksSend } from './client-links'
 import { counterpartyTemplatesRename, counterpartyTemplatesUpdate } from './counterparty-templates'
@@ -654,6 +654,7 @@ const CORE_OPERATIONS: readonly AnyOperation[] = [
   byraTasksRemove,
   byraTasksComplete,
   byraInvoicingToInvoice,
+  byraInvoicingEarnings,
   byraInvoicingCreateInvoices,
   byraAgreementsList,
   byraAgreementsSet,

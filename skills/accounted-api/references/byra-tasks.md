@@ -753,6 +753,121 @@ Example response `200`:
 
 ---
 
+### `GET /api/v1/companies/{companyId}/byra-invoicing/earnings`
+
+**What each client of the accounting firm, and each kind of work, gives per hour worked.**
+`scope:time:read · risk:low · idempotent · reversible`
+
+For whole months that have ended: per client and per activity the hours worked, what they earned and the amount per hour, the lowest first; the billable share of the worked time; and what is on no invoice yet through the last month that has ended. Earned is what the client's invoices give for the work of the period, as they stand, and what is still to be invoiced for it. A fixed price counts by the month, and is shared between the hours it covers. An invoice whose work spans several periods is split by its hours. Nothing is written.
+
+**Use when:** The firm asks which clients or fixed prices pay too little for the work, or how much of its time it bills.
+**Do not use for:** Hours per person and week (GET /api/v1/byra/time-weeks), or a client company's own result.
+
+**Pitfalls:**
+- The company in the path is the one the firm invoices from (chosen once in the app: Tid, Fakturera tid), and the key's user an owner or admin of the byrå team who may write in it. FORBIDDEN otherwise, and for a key limited to certain companies: the answer is about every client.
+- Amounts are SEK excluding VAT.
+- Only clients with hours in the period are listed, and the period starts with the first month the firm registered client hours in: read period in the answer.
+- A client with activities_without_price has no per_hour and is not in total.
+
+| Parameter | In | Type | Required | Notes |
+|---|---|---|---|---|
+| `companyId` | path | `string` | yes |  |
+| `from` | query | `string` | no | YYYY-MM, the first month. Left out with to: the last quarter that has ended. |
+| `to` | query | `string` | no | YYYY-MM, the last month: one that has ended, at most 24 months in all. |
+
+Response `200`:
+```ts
+{
+  data: {
+    period: { from: string, to: string },
+    total: { hours: number, amount: number, per_hour: number | null },
+    clients: { company_id: string | null, client_name: string, agreement: { agreement_id: string | null, company_id: string | null, client_name: string, customer_id: string | null, model: "hourly" | "fixed" | "capped", hourly_rate: number | null, fixed_price: number | null, billing_interval: "month" | "quarter" | "year" | null, included_hours: number | null, activity_prices: { activity: string, hourly_rate: number | null }[], starts_on: string } | null, hours: number, amount: number, per_hour: number | null, activities_without_price: (string | null)[] }[],
+    activities: { activity: string | null, hours: number, amount: number, per_hour: number | null }[],
+    time: { worked_hours: number, billable_hours: number, billable_share: number | null },
+    to_invoice: { through: string, clients: number, hours: number, amount: number }
+  },
+  meta: {
+    request_id: string,
+    api_version: string,
+    next_cursor?: string | null,
+    audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
+    partial_expansions?: string[],
+    coverage?: Record<string, unknown>
+  }
+}
+```
+
+Example response `200`:
+```json
+{
+  "data": {
+    "period": {
+      "from": "2026-10-01",
+      "to": "2026-12-31"
+    },
+    "total": {
+      "hours": 48,
+      "amount": 44250,
+      "per_hour": 921.88
+    },
+    "clients": [
+      {
+        "company_id": "8fd5b1f4-0000-4000-8000-000000000001",
+        "client_name": "Exempel Måleri AB",
+        "agreement": {
+          "agreement_id": "5b2d7c1e-3f0a-4e7b-9c5d-1a2b3c4d5e6f",
+          "company_id": "8fd5b1f4-0000-4000-8000-000000000001",
+          "client_name": "Exempel Måleri AB",
+          "customer_id": null,
+          "model": "capped",
+          "hourly_rate": 950,
+          "fixed_price": 3600,
+          "billing_interval": "month",
+          "included_hours": 4,
+          "activity_prices": [
+            {
+              "activity": "Rådgivning",
+              "hourly_rate": 1350
+            }
+          ],
+          "starts_on": "2026-12-01"
+        },
+        "hours": 20,
+        "amount": 14850,
+        "per_hour": 742.5,
+        "activities_without_price": []
+      }
+    ],
+    "activities": [
+      {
+        "activity": "Löpande bokföring",
+        "hours": 31,
+        "amount": 24800,
+        "per_hour": 800
+      }
+    ],
+    "time": {
+      "worked_hours": 60,
+      "billable_hours": 45,
+      "billable_share": 75
+    },
+    "to_invoice": {
+      "through": "2026-12-31",
+      "clients": 6,
+      "hours": 38,
+      "amount": 37225
+    }
+  },
+  "meta": {
+    "request_id": "req_…",
+    "api_version": "2026-05-12"
+  }
+}
+```
+
+---
+
 ### `POST /api/v1/companies/{companyId}/byra-invoicing/invoices`
 
 **Make invoice drafts of the accounting firm's hours, one per client.**

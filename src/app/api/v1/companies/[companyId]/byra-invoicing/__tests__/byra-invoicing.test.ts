@@ -25,6 +25,7 @@ vi.mock('@/lib/clients/fetch-client-overview', () => ({ getByraMembership: (...a
 vi.mock('@/lib/byra/time/invoicing/create', () => ({ createTimeInvoices: (...a: unknown[]) => mocks.create(...a) }))
 
 import { createServiceClientNoCookies, validateApiKey } from '@/lib/auth/api-keys'
+import { GET as EARNINGS } from '../earnings/route'
 import { GET as TO_INVOICE } from '../to-invoice/route'
 import { POST as INVOICES } from '../invoices/route'
 import { GET as AGREEMENTS, PUT as SET } from '../../byra-agreements/route'
@@ -53,6 +54,7 @@ interface Body {
 const invoices = { through: '2026-11-30', clients: [{ company_id: ALFA, expected_amount: 1800 }] }
 const DOORS = [
   ['GET to-invoice', TO_INVOICE, 'GET', undefined, 'time:read'],
+  ['GET earnings', EARNINGS, 'GET', undefined, 'time:read'],
   ['POST invoices', INVOICES, 'POST', invoices, 'invoices:write'],
   ['GET agreements', AGREEMENTS, 'GET', undefined, 'time:read'],
   ['PUT agreement', SET, 'PUT', { company_id: ALFA, model: 'hourly', hourly_rate: 1100 }, 'time:write'],
@@ -84,7 +86,7 @@ beforeEach(() => {
     },
     byra_billed_periods: { data: [] },
     byra_time_entries: {
-      data: [{ id: ME, user_id: ME, company_id: ALFA, client_name: 'Alfa AB', activity: 'Lön', worked_on: '2026-11-03', hours: 2, billable_hours: 2, note: 'Bara för oss', updated_at: '' }],
+      data: [{ id: ME, user_id: ME, kind: 'client', invoice_id: null, company_id: ALFA, client_name: 'Alfa AB', activity: 'Lön', worked_on: '2026-11-03', hours: 2, billable_hours: 2, note: 'Bara för oss', updated_at: '' }],
     },
     customers: { data: [] },
     articles: { data: [] },
@@ -128,6 +130,21 @@ describe('what they answer', () => {
     expect(body.data.clients).toEqual([expect.objectContaining({ company_id: ALFA, hours: 2, amount: 1800, time_entry_ids: [ME], activities_without_price: [] })])
     expect(JSON.stringify(body)).not.toContain('Bara för oss')
     expect((await call(TO_INVOICE, 'GET', undefined, '?through=2026-11-31')).status).toBe(400)
+  })
+
+  it('gives what each client earns per hour over whole months, named by month', async () => {
+    const { status, body } = await call(EARNINGS, 'GET', undefined, '?from=2026-11&to=2026-11')
+    expect(status).toBe(200)
+    expect(body.data).toMatchObject({
+      period: { from: '2026-11-01', to: '2026-11-30' },
+      total: { hours: 2, amount: 1800, per_hour: 900 },
+      clients: [{ company_id: ALFA, agreement: null, hours: 2, per_hour: 900, activities_without_price: [] }],
+      activities: [{ activity: 'Lön', per_hour: 900 }],
+      time: { billable_share: 100 },
+    })
+    for (const query of ['?from=2026-11', '?from=2026-13&to=2026-13', '?from=2026-11&to=2099-01', '?from=2026-11&to=2026-10']) {
+      expect((await call(EARNINGS, 'GET', undefined, query)).status, query).toBe(400)
+    }
   })
 
   it('makes a customer card only for a key that may, and refuses a client named twice', async () => {

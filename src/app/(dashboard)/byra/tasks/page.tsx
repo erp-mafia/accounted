@@ -1,6 +1,7 @@
 import { redirect } from 'next/navigation'
 import { createServiceClient } from '@/lib/supabase/server'
 import { loadByraTasksPage } from '@/lib/byra/tasks/load'
+import { loadLastHours } from '@/lib/byra/time/last-hours'
 import ByraTasksView from '@/components/byra/ByraTasksView'
 import { getDashboardAuthContext } from '../../request-context'
 
@@ -29,5 +30,6 @@ export default async function ByraTasksPage({
     redirect('/')
   }
 
-  return <ByraTasksView data={data} />
+  const lastHours = await loadLastHours(supabase, data.team.id, user.id)
+  return <ByraTasksView data={data} lastHours={lastHours} />
 }

@@ -47,7 +47,7 @@ const isReady = (client: InvoicingClient) =>
  * Fakturera tid in the byrå cockpit: what each client is to be invoiced for
  * the hours worked, the invoices made of them, and what each client pays.
  */
-export function TimeInvoicingView({ data }: { data: TimeInvoicingPageData }) {
+export function TimeInvoicingView({ data, startOnAgreements = false }: { data: TimeInvoicingPageData; startOnAgreements?: boolean }) {
   const t = useTranslations('byra_time_invoicing')
   const locale = useLocale()
   const { addCompanyHref } = useCompany()
@@ -57,7 +57,7 @@ export function TimeInvoicingView({ data }: { data: TimeInvoicingPageData }) {
   return (
     <div className="space-y-8">
       {ready && settings ? (
-        <ReadyView data={data} ready={ready} companyId={settings.company_id} companyName={company?.name ?? ''} />
+        <ReadyView data={data} ready={ready} companyId={settings.company_id} companyName={company?.name ?? ''} startTab={startOnAgreements ? 'agreements' : 'open'} />
       ) : (
         <>
           <PageHeader title={t('title')} help={<HelpPopover>{t('help')}</HelpPopover>} parent={{ label: t('parent'), href: '/byra/time' }} />
@@ -79,16 +79,17 @@ interface ReadyViewProps {
   ready: TimeInvoicingReady
   companyId: string
   companyName: string
+  startTab: Tab
 }
 
-function ReadyView({ data, ready, companyId, companyName }: ReadyViewProps) {
+function ReadyView({ data, ready, companyId, companyName, startTab }: ReadyViewProps) {
   const t = useTranslations('byra_time_invoicing')
   const locale = useLocale()
   const router = useRouter()
   const { toast } = useToast()
   const { createDrafts, refusalOf } = useInvoicingCalls()
   const [navigating, startNavigation] = useTransition()
-  const [tab, setTab] = useState<Tab>('open')
+  const [tab, setTab] = useState<Tab>(startTab)
   const [creating, setCreating] = useState(false)
   /** Why a client got no draft, by its row; `all` when the call itself failed. */
   const [refusals, setRefusals] = useState<ReadonlyMap<string, string>>(new Map())

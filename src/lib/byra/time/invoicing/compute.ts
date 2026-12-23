@@ -26,7 +26,7 @@ export type BillingInterval = (typeof BILLING_INTERVALS)[number]
 export const LINE_GROUPINGS = ['activity', 'person', 'day'] as const
 export type LineGrouping = (typeof LINE_GROUPINGS)[number]
 
-const INTERVAL_MONTHS: Record<BillingInterval, number> = { month: 1, quarter: 3, year: 12 }
+export const INTERVAL_MONTHS: Record<BillingInterval, number> = { month: 1, quarter: 3, year: 12 }
 
 export interface AgreementTerms {
   model: AgreementModel
@@ -136,6 +136,13 @@ export function hourlyPriceOf(terms: AgreementTerms | null, firm: FirmPrices, ac
   return own?.hourly_rate ?? terms?.hourly_rate ?? (key === null ? undefined : firm.articles.get(key)?.hourly_rate) ?? firm.default_hourly_rate
 }
 
+/** The interval whose fixed price covers the hours, or null when they are billed by the hour. */
+export function coveredBy(terms: AgreementTerms | null, row: Pick<UnbilledHours, 'activity' | 'worked_on'>): BilledInterval | null {
+  if (!terms || terms.model === 'hourly') return null
+  const key = row.activity === null ? null : activityKey(row.activity)
+  return key !== null && terms.activity_prices.some((price) => activityKey(price.activity) === key) ? null : intervalOf(terms, row.worked_on)
+}
+
 interface PricedHours {
   entry: UnbilledHours
   hours: number
@@ -163,15 +170,10 @@ export function billClient(input: {
 }): ClientBill {
   const { terms, firm, through } = input
   const groupBy = input.groupBy ?? 'activity'
-  const priced = new Set(terms?.activity_prices.map((price) => activityKey(price.activity)))
-  /** The interval whose fixed price covers the hours, or null when they are billed by the hour. */
-  const coveredBy = (row: Pick<UnbilledHours, 'activity' | 'worked_on'>): BilledInterval | null =>
-    !terms || terms.model === 'hourly' || (row.activity !== null && priced.has(activityKey(row.activity))) ? null : intervalOf(terms, row.worked_on)
-
   const used = new Map<string, number>()
   if (terms?.model === 'capped') {
     for (const row of input.billedHours ?? []) {
-      const interval = coveredBy(row)
+      const interval = coveredBy(terms, row)
       if (interval) used.set(interval.start, sumHours([used.get(interval.start) ?? 0, row.billable_hours]))
     }
   }
@@ -185,7 +187,7 @@ export function billClient(input: {
     .filter((row) => row.worked_on <= through && row.billable_hours > 0)
     .sort((a, b) => a.worked_on.localeCompare(b.worked_on) || a.id.localeCompare(b.id))
   for (const entry of entries) {
-    const interval = coveredBy(entry)
+    const interval = coveredBy(terms, entry)
     if (!interval) {
       taken.push(entry)
       byTheHour.push({ entry, hours: entry.billable_hours, above: false })

@@ -11,10 +11,11 @@ const WORDS = {
   en: { fixed: 'Fixed price', time: 'Time worked', above: 'above the agreement', to: 'to' },
 }
 
-/** "november 2026", or "november 2026 till januari 2027". */
+/** "november 2026", "oktober till november 2026", or "november 2026 till januari 2027". */
 export function monthSpan(from: string, to: string, locale: string): string {
-  const [first, last] = [from, to].map((day) => formatMonth(day, locale, { year: true })) as [string, string]
-  return first === last ? first : `${first} ${WORDS[locale === 'en' ? 'en' : 'sv'].to} ${last}`
+  const last = formatMonth(to, locale, { year: true })
+  if (from.slice(0, 7) === to.slice(0, 7)) return last
+  return `${formatMonth(from, locale, { year: from.slice(0, 4) !== to.slice(0, 4) })} ${WORDS[locale === 'en' ? 'en' : 'sv'].to} ${last}`
 }
 
 export function billLineText(line: BillLine, options: { groupBy: LineGrouping; language: string; personNames: ReadonlyMap<string, string> }): string {
