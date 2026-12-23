@@ -10,6 +10,7 @@
  * person at the bank and is rendered, never printed.
  */
 
+import { INCREMENTAL_LOOKBACK_DAYS, incrementalWindow, ordinaryHistoryDays } from '@/lib/bank-feed/incremental-window'
 import type { BankConnectReturnTarget } from '@/lib/bank-feed/return-url'
 
 /** One bank as GET /api/bank/open-payments/banks lists it. Svea Bank comes with nulls. */
@@ -400,6 +401,24 @@ export function switchOpenPaymentsAccount(connectionId: string, accountUid: stri
     method: 'PATCH',
     body: JSON.stringify({ account_uid: accountUid, enabled }),
   })
+}
+
+/**
+ * The first day the connection's next ordinary read asks the bank for, by
+ * the runner's own rule. The bank's own limit only shortens a read that
+ * reaches past the usual week, so its details are read only then; without
+ * them the default limit stands, as for the runner.
+ */
+export async function nextReadFrom(connection: { bic: string | null; last_synced_at: string | null }, now: number = Date.now()): Promise<string> {
+  const usual = incrementalWindow(connection, now)
+  if (!connection.bic || usual.lookbackDays <= INCREMENTAL_LOOKBACK_DAYS) return usual.fromDate
+  try {
+    const bank = await sessionOpenPaymentsApi.fetchBankDetails(connection.bic)
+    return incrementalWindow(connection, now, ordinaryHistoryDays(bank.transaction_history_max_days)).fromDate
+  } catch {
+    // Safe to ignore: the date is a guide in a dialog, and the server logs the failed read.
+    return usual.fromDate
+  }
 }
 
 export function deleteOpenPaymentsConnection(connectionId: string): Promise<{ connection_id: string }> {

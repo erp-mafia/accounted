@@ -51,7 +51,6 @@ import {
   CONSENT_EXPIRED_MESSAGE,
   consentRefusedMessage,
   EXTENDED_HISTORY_MARGIN_DAYS,
-  UNATTENDED_MAX_LOOKBACK_DAYS,
   DEFAULT_BANK_HISTORY_LIMITS,
   extendedHistoryWindowOpen,
   initialWindow,
@@ -61,7 +60,7 @@ import {
   SYNC_FAILED_MESSAGE,
   UNKNOWN_TO_BANK_MESSAGE,
 } from '../feed'
-import { DEFAULT_TRANSACTION_HISTORY_MAX_DAYS, incrementalWindow } from '../incremental-window'
+import { DEFAULT_TRANSACTION_HISTORY_MAX_DAYS, incrementalWindow, UNATTENDED_MAX_LOOKBACK_DAYS } from '../incremental-window'
 
 const NOW = Date.parse('2026-10-12T10:00:00Z')
 const DAY = 24 * 60 * 60 * 1000

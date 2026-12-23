@@ -72,6 +72,7 @@ import { rememberConnectionPsu, storedConnectionPsu, type ConnectionPsuSource } 
 import { isEntityType, usesPersonnummerAsOrgNumber } from '@/lib/company/entity-type'
 import { aggregatorOf, AGGREGATOR_SESSION_NAMESPACE, LIVE_CONNECTION_STATUSES, OPEN_PAYMENTS_AGGREGATOR, OPEN_PAYMENTS_PROVIDER_SLUG } from '@/lib/bank-sync/aggregator'
 import { disconnectBankConnection, readBankConfiguration, saveBankAccountSelection, type BankAccountSelection, type BankConfigurationSnapshot } from '@/lib/cash-accounts/configuration'
+import { updateCashAccountPayee } from '@/lib/cash-accounts/invoice-payee'
 import { resolvePsd2LedgerAccount } from '@/lib/cash-accounts/service'
 import { normalizeIban, physicalAccountKey } from '@/lib/cash-accounts/ledger-slots'
 import { cardRowOfAccount, isCardLedgerAccount } from '@/lib/cash-accounts/card-ledger'
@@ -1448,6 +1449,7 @@ interface AccountStepCashRow {
   bank_connection_id?: string | null
   external_uid?: string | null
   is_primary?: boolean | null
+  name?: string | null
   created_at?: string | null
 }
 
@@ -1455,7 +1457,7 @@ interface AccountStepCashRow {
 async function readAccountStepCashRows(ctx: OperationContext): Promise<{ ok: true; rows: AccountStepCashRow[] } | Failure> {
   const { data, error } = await ctx.supabase
     .from('cash_accounts')
-    .select('id, iban, currency, ledger_account, bank_connection_id, external_uid, is_primary, created_at')
+    .select('id, iban, currency, ledger_account, bank_connection_id, external_uid, is_primary, name, created_at')
     .eq('company_id', ctx.companyId)
   if (error) return databaseFailure(error)
   return { ok: true, rows: (data ?? []) as AccountStepCashRow[] }
@@ -1520,6 +1522,8 @@ async function saveSelection(
     now?: number
     /** The configuration the selection was made from, when the caller read it: a change since then is refused, not overwritten. */
     snapshot?: BankConfigurationSnapshot
+    /** Save the accounts and nothing else: no other connection is taken over or ended (one account switched on or off). */
+    leaveOtherConnections?: boolean
   } = {},
 ): Promise<OperationOutcome<SelectView>> {
   let snapshot
@@ -1600,6 +1604,10 @@ async function saveSelection(
     },
   })
 
+  const savedRow = { ...row, status: saved.status, accounts_data: saved.accounts as BankFeedAccount[] }
+  const savedView = async () => connectionView((await loadRow(ctx, row.id)) ?? savedRow)
+  if (options.leaveOtherConnections) return { ok: true, data: { connection: await savedView(), sync: null, sync_pending: false } }
+
   // The connection takes over the bank's older Open Payments rows (a
   // reconnect, a renewal) with the selection that activates it. Every later
   // save asks again, so a takeover that failed is tried by the next one,
@@ -1662,8 +1670,7 @@ async function saveSelection(
     if (!ended.ok) ctx.log.warn('open payments connection of the same accounts not ended', { connectionId: connection.id, replaced: old, code: ended.code })
   }
 
-  const after = await loadRow(ctx, row.id)
-  const view = connectionView(after ?? { ...row, status: saved.status, accounts_data: saved.accounts as BankFeedAccount[] })
+  const view = await savedView()
   if (options.skipInitialSync || connection.status !== 'pending_selection') {
     return { ok: true, data: { connection: view, sync: null, sync_pending: false } }
   }
@@ -1841,6 +1848,11 @@ export async function selectBankFeedAccounts(
 
 const SWITCH_ADMIN_MESSAGE = 'Bara företagets ägare eller en administratör kan slå på och av bankkonton.'
 const SWITCH_ADMIN_MESSAGE_EN = 'Only the company\'s owner or an administrator can turn bank accounts on and off.'
+/** Also sent as the refusal's issue: an English reader gets the sentence from there, not the code's general one. */
+const LAST_ACCOUNT = {
+  message_sv: 'Det här är det enda konto som hämtas från banken. Koppla bort banken om inget konto ska hämtas.',
+  message_en: 'This is the only account fetched from the bank. Disconnect the bank if no account should be fetched.',
+}
 /** The code's own text asks the reader to open the account picker again, which a switch does not have. */
 const SWITCH_CHANGED: Failure = {
   ok: false,
@@ -1864,8 +1876,11 @@ const SWITCH_CHANGED: Failure = {
  *
  * The accounts that will be on, and the one switched, must have their cash
  * row on this connection. The save would bind a row another connection has
- * taken over back here and end that connection, so the switch is refused:
- * which connection reads the account is chosen at a renewal.
+ * taken over back here, so the switch is refused: which connection reads the
+ * account is chosen at a renewal. For the same reason the save takes no other
+ * connection over, as the account step's does: the bank's connections are
+ * matched on every account this one lists, also those that are off, so a
+ * newer connection reading one of them would be ended.
  *
  * Owner or admin only, and never the primary account: the rules an account
  * kept by hand has. The last account that is on stays on, since removing the
@@ -1916,9 +1931,9 @@ export async function switchBankFeedAccount(
       return {
         ok: false,
         code: 'VALIDATION_ERROR',
-        messageSv: 'Det här är det enda konto som hämtas från banken. Koppla bort banken om inget konto ska hämtas.',
-        messageEn: 'This is the only account fetched from the bank. Disconnect the bank if no account should be fetched.',
-        details: { field: 'enabled', reason: 'last_account' },
+        messageSv: LAST_ACCOUNT.message_sv,
+        messageEn: LAST_ACCOUNT.message_en,
+        details: { field: 'enabled', reason: 'last_account', issues: [LAST_ACCOUNT] },
       }
     }
   }
@@ -1928,8 +1943,22 @@ export async function switchBankFeedAccount(
   const booked = accounts.map((a) => ({ ...a, ledger_account: boundRow(a.uid)?.ledger_account ?? null }))
   const saved = await saveSelection(ctx, row, selection, {
     snapshot: { ...snapshot, connection: { ...snapshot.connection, accounts_data: booked } },
+    leaveOtherConnections: true,
   })
-  return !saved.ok && saved.code === 'BANK_CONFIGURATION_CHANGED' ? SWITCH_CHANGED : saved
+  if (!saved.ok) return saved.code === 'BANK_CONFIGURATION_CHANGED' ? SWITCH_CHANGED : saved
+
+  // The save writes the bank's own name on every account's cash row, so the
+  // names the company has given its accounts are put back.
+  for (const account of accounts) {
+    const own = boundRow(account.uid)
+    if (!own?.name || !account.name || own.name === account.name) continue
+    try {
+      await updateCashAccountPayee(ctx.supabase, ctx.companyId, own.id, { name: own.name })
+    } catch (error) {
+      ctx.log.warn('bank account name not put back after a switch', { connectionId: row.id, cashAccountId: own.id, message: error instanceof Error ? error.message : String(error) })
+    }
+  }
+  return saved
 }
 
 /** "Synka nu": one read of the connection with the person present. The first read after selection takes the extended window. */

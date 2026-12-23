@@ -17,8 +17,8 @@ export interface AccountSwitchAsk {
   label: string
   /** What the switch was moved to. */
   enabled: boolean
-  /** The first day the next read asks the bank for. */
-  fetchedFrom: string
+  /** The first day the next read asks the bank for; null when the account is switched off. */
+  fetchedFrom: string | null
   /** The account is marked to be printed on customer invoices. */
   onInvoices: boolean
 }
@@ -49,7 +49,7 @@ export function BankAccountSwitchDialog({ ask, onClose }: { ask: AccountSwitchAs
     toast({ title: asked.enabled ? t('on_done') : t('off_done') })
   }
 
-  const description = ask.enabled
+  const description = ask.fetchedFrom
     ? t('on_body', { date: formatDateLong(ask.fetchedFrom) })
     : [t('off_body'), ask.onInvoices ? t('off_invoices') : null].filter(Boolean).join('\n\n')
 

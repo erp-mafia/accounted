@@ -8,6 +8,14 @@ export const INCREMENTAL_LOOKBACK_DAYS = 7
 /** What a bank serves on an ordinary read when it does not say (Swedbank's transactionHistoryMaxDays). */
 export const DEFAULT_TRANSACTION_HISTORY_MAX_DAYS = 88
 export const MAX_INCREMENTAL_LOOKBACK_DAYS = DEFAULT_TRANSACTION_HISTORY_MAX_DAYS
+/**
+ * The most an ordinary read asks for, whatever the bank details say. PSD2
+ * (RTS article 10a) guarantees 90 days without the person present, and a
+ * bank may refuse more: Länsförsäkringar answers FORMAT_ERROR "Only 90 days
+ * old transactions can be fetched without active session" although Open
+ * Payments lists its transactionHistoryMaxDays as 180. One day of margin.
+ */
+export const UNATTENDED_MAX_LOOKBACK_DAYS = 89
 export const DAY_MS = 24 * 60 * 60 * 1000
 
 export interface SyncWindow {
@@ -17,6 +25,11 @@ export interface SyncWindow {
 
 export function isoDay(ms: number): string {
   return new Date(ms).toISOString().slice(0, 10)
+}
+
+/** How many days back an ordinary read may ask: what the bank lists (null when it does not say), never past UNATTENDED_MAX_LOOKBACK_DAYS. */
+export function ordinaryHistoryDays(listed: number | null | undefined): number {
+  return Math.min(UNATTENDED_MAX_LOOKBACK_DAYS, listed && listed > 0 ? listed : DEFAULT_TRANSACTION_HISTORY_MAX_DAYS)
 }
 
 /** The incremental window: the gap since the last success plus a day of overlap, between a week and what the bank serves (88 days unless it says). */

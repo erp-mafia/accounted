@@ -57,7 +57,7 @@ import { stableExternalIdHead } from '@/lib/transactions/external-id'
 import { escapeLikePattern } from '@/lib/supabase/like-pattern'
 import { BankFeedError, BankFeedRefusedError, BankThrottledError, ConsentOverError, ProviderUnavailableError, RateLimitedError, getBankFeedConnect, isUnknownToBank, type BankFeedConnect } from './connect'
 import { consentFailureText, isPermanentConsentFailure } from './failure-text'
-import { DAY_MS, DEFAULT_TRANSACTION_HISTORY_MAX_DAYS, incrementalWindow, isoDay, type SyncWindow } from './incremental-window'
+import { DAY_MS, DEFAULT_TRANSACTION_HISTORY_MAX_DAYS, incrementalWindow, isoDay, ordinaryHistoryDays, type SyncWindow } from './incremental-window'
 import { claimBankFeedLease, holdBankFeedLease, rateLimitCooldownMs, rateLimitHoldUntil, releaseBankFeedLease, takeOverBankFeedHold, throttleCooldownMs, UNATTENDED_FAILURE_HOLD_MS } from './lease'
 import { buildBankFeedParty, UNATTENDED_SIGNER, type BankFeedSignerInput } from './party'
 import { syncOpenPaymentsAccount, type BankFeedAccount, type BankFeedIngestFn } from './sync'
@@ -123,14 +123,6 @@ function isReadAuthenticationRefusal(providerCode: string | null | undefined): b
 
 /** How long after the consent was created the extended history is served, when the bank does not say (Swedbank: 60). */
 export const DEFAULT_EXTENDED_HISTORY_WINDOW_MINUTES = 60
-/**
- * The most an ordinary read asks for, whatever the bank details say. PSD2
- * (RTS article 10a) guarantees 90 days without the person present, and a
- * bank may refuse more: Länsförsäkringar answers FORMAT_ERROR "Only 90 days
- * old transactions can be fetched without active session" although Open
- * Payments lists its transactionHistoryMaxDays as 180. One day of margin.
- */
-export const UNATTENDED_MAX_LOOKBACK_DAYS = 89
 /**
  * Days kept off the edge of the extended history a first import asks for.
  * Länsförsäkringar lists 395 days and refuses a dateFrom exactly 395 days back
@@ -221,7 +213,7 @@ export async function bankHistoryLimits(connect: BankFeedConnect, companyId: str
   try {
     const bank = await connect.getBankDetails(companyId, bic)
     return capExtendedWindow(bic, {
-      maxDays: Math.min(UNATTENDED_MAX_LOOKBACK_DAYS, bank.transactionHistoryMaxDays && bank.transactionHistoryMaxDays > 0 ? bank.transactionHistoryMaxDays : DEFAULT_TRANSACTION_HISTORY_MAX_DAYS),
+      maxDays: ordinaryHistoryDays(bank.transactionHistoryMaxDays),
       extendedWindowMinutes: bank.extendedTransactionHistoryAvailableWindowMinutes ?? DEFAULT_EXTENDED_HISTORY_WINDOW_MINUTES,
     })
   } catch (error) {

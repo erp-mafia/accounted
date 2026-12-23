@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   runSync: vi.fn(),
   resolveLedger: vi.fn(),
   emit: vi.fn(),
+  disconnect: vi.fn(),
   service: { rpc: vi.fn() },
 }))
 vi.mock('@/lib/supabase/server', () => ({ createServiceClient: () => mocks.service }))
@@ -17,7 +18,7 @@ vi.mock('@/lib/cash-accounts/service', () => ({ resolvePsd2LedgerAccount: (...a:
 vi.mock('@/lib/cash-accounts/configuration', () => ({
   readBankConfiguration: (...a: unknown[]) => mocks.readConfig(...a),
   saveBankAccountSelection: (...a: unknown[]) => mocks.saveSelection(...a),
-  disconnectBankConnection: vi.fn(),
+  disconnectBankConnection: (...a: unknown[]) => mocks.disconnect(...a),
 }))
 vi.mock('../feed', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../feed')>()),
@@ -25,7 +26,9 @@ vi.mock('../feed', async (importOriginal) => ({
 }))
 vi.mock('@/lib/events/bus', () => ({ eventBus: { emit: (...a: unknown[]) => mocks.emit(...a) } }))
 
-import { createTableMockSupabase, type TableMockResult } from '@/tests/helpers'
+import { getErrorMessage } from '@/lib/errors/get-error-message'
+import { sessionFailureResponse } from '@/lib/operations/session'
+import { createTableMockSupabase } from '@/tests/helpers'
 import { switchBankFeedAccount } from '../service'
 
 const CONNECTION = '4f6c1a2b-9c0d-4e8f-8a1b-2c3d4e5f6a7b'
@@ -40,6 +43,8 @@ const cashRow = (account: { uid: string; iban: string }, ledger: string, overrid
   id: `cash-${account.uid}`, iban: account.iban, currency: 'SEK', ledger_account: ledger, bank_connection_id: CONNECTION, external_uid: account.uid, is_primary: false, ...overrides,
 })
 
+let calls: ReturnType<typeof createTableMockSupabase>['calls'] = []
+
 function setup(options: { role?: string; status?: string; accounts?: unknown[]; cash?: unknown[] } = {}) {
   const accounts = options.accounts ?? [MAIN, SAVINGS, NEVER_CHOSEN]
   const status = options.status ?? 'active'
@@ -51,15 +56,10 @@ function setup(options: { role?: string; status?: string; accounts?: unknown[]; 
   const cash = { data: options.cash ?? [cashRow(MAIN, '1930', { is_primary: true }), cashRow(SAVINGS, '1940')], error: null }
   const mock = createTableMockSupabase({
     company_members: [{ data: { role: options.role ?? 'owner' }, error: null }],
-    bank_connections: [
-      { data: row, error: null },
-      // No other attempt of the bank at its account step, no other live row, then the row as saved.
-      { data: [], error: null },
-      { data: [], error: null },
-      { data: row, error: null },
-    ] as TableMockResult[],
+    bank_connections: { data: row, error: null },
     cash_accounts: [cash, cash],
   })
+  calls = mock.calls
   return { supabase: mock.supabase as never, companyId: 'co-1', userId: 'user-1', log }
 }
 
@@ -142,6 +142,65 @@ describe('switchBankFeedAccount', () => {
       ok: false, code: 'BANK_CONFIGURATION_CHANGED', messageSv: expect.stringContaining('Förnya kopplingen'), details: { reason: 'not_on_connection' },
     })
     expect(mocks.saveSelection).not.toHaveBeenCalled()
+  })
+
+  // The account step's save takes over the bank's other connections, matched
+  // on every account this one lists, also those that are off: a newer
+  // connection that reads one of them would be ended by an unrelated switch.
+  it('leaves every other connection alone, also one that reads an account that is off here', async () => {
+    const outcome = await switchBankFeedAccount(
+      setup({
+        accounts: [MAIN, { ...SAVINGS, enabled: false }, PAYROLL],
+        cash: [cashRow(MAIN, '1930', { is_primary: true }), cashRow(SAVINGS, '1940', { bank_connection_id: 'a-newer-connection' }), cashRow(PAYROLL, '1960')],
+      }),
+      { connectionId: CONNECTION, uid: 'ACC-PAYROLL', enabled: false },
+    )
+    expect(outcome.ok).toBe(true)
+    expect(mocks.saveSelection).toHaveBeenCalledTimes(1)
+    expect(mocks.service.rpc).not.toHaveBeenCalled()
+    expect(calls.filter((c) => c.table.startsWith('rpc'))).toEqual([])
+    expect(mocks.disconnect).not.toHaveBeenCalled()
+  })
+
+  // The save writes the bank's own name on every account of the connection.
+  it('puts back the name the company gave an account, and writes no other row', async () => {
+    const cash = [
+      cashRow(MAIN, '1930', { is_primary: true, name: 'Företagskonto' }),
+      cashRow(SAVINGS, '1940', { name: 'Skattesparkonto' }),
+      cashRow(PAYROLL, '1960', { name: null }),
+    ]
+    const outcome = await switchBankFeedAccount(setup({ accounts: [MAIN, SAVINGS, PAYROLL], cash }), { connectionId: CONNECTION, uid: 'ACC-PAYROLL', enabled: false })
+    expect(outcome.ok).toBe(true)
+    const writes = calls.filter((c) => c.table === 'cash_accounts' && c.method === 'update')
+    expect(writes.map((c) => JSON.parse(JSON.stringify(c.args[0])))).toEqual([{ name: 'Skattesparkonto' }])
+    expect(calls).toContainEqual({ table: 'cash_accounts', method: 'eq', args: ['id', 'cash-ACC-SAVINGS'] })
+  })
+
+  it('writes no name when the switch was refused', async () => {
+    mocks.saveSelection.mockRejectedValue(Object.assign(new Error('BANK_CONFIGURATION_CHANGED'), { code: 'PT409' }))
+    await switchBankFeedAccount(
+      setup({ cash: [cashRow(MAIN, '1930', { is_primary: true, name: 'Eget namn' }), cashRow(SAVINGS, '1940')] }),
+      { connectionId: CONNECTION, uid: 'ACC-SAVINGS', enabled: false },
+    )
+    expect(calls.filter((c) => c.method === 'update')).toEqual([])
+  })
+
+  it.each([
+    ['a connection that changed', { status: 'expired' }, 'Ladda om sidan', 'Reload the page'],
+    ['an account another connection reads', { cash: [cashRow(MAIN, '1930', { is_primary: true })] }, 'Förnya kopplingen', 'Renew the connection'],
+    [
+      'the last account that is on',
+      { accounts: [{ ...MAIN, enabled: false }, SAVINGS], cash: [cashRow(MAIN, '1930'), cashRow(SAVINGS, '1940')] },
+      'Koppla bort banken',
+      'Disconnect the bank',
+    ],
+    ['a member', { role: 'member' }, 'ägare eller en administratör', 'owner or an administrator'],
+  ])('tells a Swedish and an English reader what to do about %s', async (_name, options, sv, en) => {
+    const outcome = await switchBankFeedAccount(setup(options), { connectionId: CONNECTION, uid: 'ACC-SAVINGS', enabled: false })
+    if (outcome.ok) throw new Error('expected a refusal')
+    const body = await sessionFailureResponse(outcome, log, 'req-1').json()
+    expect(getErrorMessage(body, { locale: 'sv' })).toContain(sv)
+    expect(getErrorMessage(body, { locale: 'en' })).toContain(en)
   })
 
   it('counts an account without a flag as on, as the sync does', async () => {

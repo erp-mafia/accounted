@@ -136,7 +136,7 @@ export function OpenPaymentsConnectionRow({ connection, flow, onChanged, canRene
           </SettingsRowEnd>
         )}
       </SettingsRow>
-      {connection.status === 'active' && <BankAccountLedgerRows connectionId={connection.id} lastSyncedAt={connection.last_synced_at} />}
+      {connection.status === 'active' && <BankAccountLedgerRows connection={connection} />}
       <ConfirmDialog
         open={confirmOpen}
         onOpenChange={setConfirmOpen}

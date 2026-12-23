@@ -5,7 +5,6 @@ import { useTranslations } from 'next-intl'
 import { SettingsRow, SettingsSelect } from '@/components/settings/SettingsRows'
 import { Switch } from '@/components/ui/switch'
 import { useCompany } from '@/contexts/CompanyContext'
-import { incrementalWindow } from '@/lib/bank-feed/incremental-window'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { useAccounts, useCashAccounts } from '@/lib/reference-data/hooks'
 import { ledgerName } from '@/lib/onboarding-books/ledger'
@@ -13,6 +12,7 @@ import { cn } from '@/lib/utils'
 import { BankAccountSwitchDialog, type AccountSwitchAsk } from './BankAccountSwitchDialog'
 import { BankLedgerChangeDialog, type LedgerChangeAsk } from './BankLedgerChangeDialog'
 import { isCardLedgerAccount } from '@/lib/cash-accounts/card-ledger'
+import { nextReadFrom } from './open-payments-client'
 import {
   cardLedgerChoices,
   connectionAccountsOf,
@@ -26,9 +26,8 @@ import {
 } from './ledger-rows'
 
 interface BankAccountLedgerRowsProps {
-  connectionId: string
-  /** When the connection was last read: decides from which day an account switched on is fetched. */
-  lastSyncedAt: string | null
+  /** The bank and when it was last read decide from which day an account switched on is fetched. */
+  connection: { id: string; bic: string | null; last_synced_at: string | null }
 }
 
 /**
@@ -50,7 +49,8 @@ interface BankAccountLedgerRowsProps {
  * in the list, its ledger account locked, to be switched on again. Owner or
  * admin only, as on the server; everyone else sees the switch as it stands.
  */
-export function BankAccountLedgerRows({ connectionId, lastSyncedAt }: BankAccountLedgerRowsProps) {
+export function BankAccountLedgerRows({ connection }: BankAccountLedgerRowsProps) {
+  const connectionId = connection.id
   const t = useTranslations('bank_ledger_change')
   const tSwitch = useTranslations('bank_account_switch')
   const { role } = useCompany()
@@ -72,6 +72,15 @@ export function BankAccountLedgerRows({ connectionId, lastSyncedAt }: BankAccoun
 
   const label = (account: ConnectionBankAccount) =>
     [account.name ?? t('account_generic'), account.ibanLast4 ? `••${account.ibanLast4}` : null].filter(Boolean).join(' ')
+  const askSwitch = async (account: ConnectionBankAccount, enabled: boolean) =>
+    setSwitchAsk({
+      connectionId,
+      uid: account.uid,
+      label: label(account),
+      enabled,
+      fetchedFrom: enabled ? await nextReadFrom(connection) : null,
+      onInvoices: account.onInvoices,
+    })
   // A card ledger the chart lacks is added with the change; until then it is named by what it holds.
   const nameOf = (ledger: string, currency: string) =>
     isCardLedgerAccount(ledger) ? chartNames[ledger] ?? t('card_ledger_name') : ledgerName(ledger, currency, chartNames)
@@ -119,16 +128,7 @@ export function BankAccountLedgerRows({ connectionId, lastSyncedAt }: BankAccoun
                 checked={account.enabled}
                 disabled={!canSwitch || mustStayOn(account, accounts)}
                 aria-label={tSwitch('switch_label', { account: label(account) })}
-                onCheckedChange={(enabled) =>
-                  setSwitchAsk({
-                    connectionId,
-                    uid: account.uid,
-                    label: label(account),
-                    enabled,
-                    fetchedFrom: incrementalWindow({ last_synced_at: lastSyncedAt }, Date.now()).fromDate,
-                    onInvoices: account.onInvoices,
-                  })
-                }
+                onCheckedChange={(enabled) => void askSwitch(account, enabled)}
               />
             )}
           </SettingsRow>

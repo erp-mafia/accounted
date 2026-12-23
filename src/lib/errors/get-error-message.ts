@@ -913,8 +913,10 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
       // check prepares (it names the invoices or the filed VAT periods), and
       // an attest policy whose project has no förattestant left (it names the
       // project), a supplier match that stopped after its storno (it names
-      // the reversed verifikat), and a company verification the payment
-      // provider refused (no payment was involved, as the registry's says).
+      // the reversed verifikat), a company verification the payment provider
+      // refused (no payment was involved, as the registry's says), and one
+      // bank account switched on or off on a connection that changed (it has
+      // no account picker to open again, as the registry's says).
       if (
         locale === 'en' &&
         (FINANCE_LEASE_NAMED_REFUSALS.has(structured.code as string) ||
@@ -930,6 +932,7 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
           structured.code === 'PAYMENT_PROVIDER_REFUSED' ||
           structured.code === 'PAYMENT_RELEASE_NEEDS_BANK_CHECK' ||
           structured.code === 'ATTEST_PROJECT_NO_PRE_ATTESTER' ||
+          structured.code === 'BANK_CONFIGURATION_CHANGED' ||
           structured.code === 'MATCH_SI_PAYMENT_FAILED_AFTER_STORNO' ||
           structured.code === 'MATCH_SI_ROW_TAKEN_AFTER_STORNO' ||
           structured.code === 'FORBIDDEN') &&
