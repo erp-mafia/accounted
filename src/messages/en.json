@@ -23845,7 +23845,7 @@
     "on_done": "The account is on again"
   },
   "previous_system_rows": {
-    "line": "{count, plural, one {# bank row is} other {# bank rows are}} from before {date}, which is already in the books from your previous system.",
+    "line": "{count, plural, one {# bank row is} other {# bank rows are}} from before {date} and already in the books from your previous system.",
     "action": "{count, plural, one {Mark it as booked there} other {Mark them as booked there}}",
     "confirm_title": "{count, plural, one {Mark # bank row as booked in your previous system?} other {Mark # bank rows as booked in your previous system?}}",
     "confirm_body": "The last voucher from your SIE import is dated {cutoff} (vouchers your previous system dated after the import do not count). {count, plural, one {The row is dated} other {The rows are dated}} {same, select, yes {{first}} other {{first} to {last}}} and nothing in Accounted is linked to {count, plural, one {it} other {them}}.",
@@ -23857,7 +23857,7 @@
     "show_ignored": "Show ignored",
     "show_ignored_alt": "Show ignored transactions",
     "failed": "The rows could not be marked. Try again.",
-    "line_on_accounts": "{count, plural, one {# bank row} other {# bank rows}} on {accounts} {count, plural, one {is} other {are}} from before {date}, already in the books from your previous system.",
+    "line_on_accounts": "{count, plural, one {# bank row} other {# bank rows}} on {accounts} {count, plural, one {is} other {are}} from before {date} and already in the books from your previous system.",
     "unknown_account": "rows on an unknown bank account",
     "unassigned_account": "rows without a bank account",
     "matched_title": "The rows were in the books already",
