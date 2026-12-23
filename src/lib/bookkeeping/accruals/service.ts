@@ -84,6 +84,7 @@ import { linkBasisColumns } from '@/lib/links/stamp'
 import { postingPort } from '@/lib/posting/port'
 import { liveEntryOf } from '@/lib/core/bookkeeping/correction-chain'
 import { accrualDissolutionBusinessEvent, accrualStornoBusinessEvent } from './business-events'
+import { accrualRemaining } from './remaining'
 
 const log = createLogger('bookkeeping.accruals')
 
@@ -1160,7 +1161,7 @@ async function planReplan(
   const lastMonth = firstOfMonth(periodEnd)
   if (posted.some((i) => i.period_month > lastMonth)) throw new AccrualReplanInvalidError('end_before_posted')
 
-  const remaining = roundOre(schedule.total_amount - sumOre(posted.map((i) => i.amount)))
+  const remaining = accrualRemaining({ ...schedule, installments })
   const postedMonths = new Set(posted.map((i) => i.period_month))
   const openMonths = listCalendarMonths(schedule.period_start, periodEnd).filter((m) => !postedMonths.has(m))
   if (openMonths.length === 0) throw new AccrualReplanInvalidError('no_month_left')
