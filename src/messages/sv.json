@@ -8391,6 +8391,7 @@
     "rotate_confirm_cancel": "Behåll adressen",
     "address_load_failed": "Kunde inte läsa av inkorgsadressen, så vi vet inte om bolaget redan har en.",
     "items_load_failed": "Kunde inte läsa in Inkorgen, så vi vet inte om det ligger något här.",
+    "purchases_load_failed": "Kunde inte läsa köpen, så vi vet inte om något av dem saknar underlag.",
     "document_loading": "Hämtar underlaget…",
     "open_in_new_tab": "Öppna i ny flik",
     "document_load_failed": "Underlaget finns kvar men kunde inte visas just nu.",
