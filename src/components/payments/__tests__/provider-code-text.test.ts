@@ -4,7 +4,7 @@ import { createTranslator } from 'next-intl'
 import { describe, expect, it } from 'vitest'
 import type { BankPaymentsTranslator } from '@/lib/payments/orders/failed-payment-reason'
 import { PERMANENT_SIGNING_FAILURES } from '../payment-order-status'
-import { providerCodeText, skipReasonText } from '../payments-client'
+import { providerCodeText, signingFailureText, skipReasonText } from '../payments-client'
 
 /**
  * The bank's refusal codes as sentences: every code the signing screen may
@@ -93,6 +93,25 @@ describe('providerCodeText', () => {
     const sv = Object.keys(messages('sv')).filter((k) => k.startsWith('provider_')).sort()
     const en = Object.keys(messages('en')).filter((k) => k.startsWith('provider_')).sort()
     expect(sv).toEqual(en)
+  })
+})
+
+describe('signingFailureText: why a BankID ended unsigned, on a row', () => {
+  const tOf = (locale: 'sv' | 'en') =>
+    createTranslator({ locale, messages: { bank_payments: messages(locale) }, namespace: 'bank_payments' }) as unknown as Parameters<typeof signingFailureText>[0]
+
+  it('says it in a few words when the code has them', () => {
+    expect(signingFailureText(tOf('sv'), 'SCA_FAILED')).toBe('banken angav ingen orsak')
+    expect(signingFailureText(tOf('en'), 'SCA_FAILED')).toBe('the bank gave no reason')
+  })
+
+  it.each(['sv', 'en'] as const)('else as the sign dialog says it, so what the person has to fix is on the row (%s)', (locale) => {
+    expect(signingFailureText(tOf(locale), 'PSU_RIGHTS_MISSING')).toBe(messages(locale).provider_PSU_RIGHTS_MISSING)
+  })
+
+  it('else gives the code, without calling it the bank\'s: it can be Accounted\'s own', () => {
+    expect(signingFailureText(tOf('sv'), 'UNEXPECTED_ERROR')).toBe('kod UNEXPECTED_ERROR')
+    expect(signingFailureText(tOf('en'), 'UNEXPECTED_ERROR')).toBe('code UNEXPECTED_ERROR')
   })
 })
 
