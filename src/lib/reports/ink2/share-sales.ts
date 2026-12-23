@@ -470,10 +470,9 @@ const LOSS_YEARS_READ = 10
  * The förlust on delägarrätter brought into the year from the earlier
  * räkenskapsår in Accounted (adjacent years, at most LOSS_YEARS_READ):
  * each year's sales, answers and 4.7 f (its proposal where none is
- * confirmed), carried forward with carryShareLossForward. Only a proposal:
- * the company confirms 4.7 f, so a year that cannot be read (or one before
- * the books came to Accounted) ends the walk instead of failing the
- * declaration.
+ * confirmed), carried forward with carryShareLossForward. A year before the
+ * books came to Accounted ends the walk; one that cannot be read fails it,
+ * since the bolagsskatt is booked on the amount.
  */
 export async function loadShareLossBroughtForward(
   supabase: SupabaseClient,
@@ -483,24 +482,19 @@ export async function loadShareLossBroughtForward(
   type EarlierYear = { id: string; period_start: string; period_end: string; previous_period_id: string | null; opening_balance_entry_id: string | null }
   const years: Array<{ booked: BookedShareSales; inputs: Ink2DeclarationInputs }> = []
   let anchor = { period_start: period.period_start, previous_period_id: period.previous_period_id ?? null }
-  try {
-    for (let read = 0; read < LOSS_YEARS_READ; read++) {
-      const earlier = await resolvePreviousFiscalPeriod<EarlierYear>(
-        supabase,
-        companyId,
-        anchor,
-        'id, period_start, period_end, previous_period_id, opening_balance_entry_id',
-      )
-      if (!earlier) break
-      const { rows } = await generateTrialBalance(supabase, companyId, earlier.id, { closingEntry: 'exclude-final' })
-      const booked = await loadBookedShareSales(supabase, companyId, earlier, rows)
-      const inputs = booked.sales.length > 0 ? await loadInk2Inputs(supabase, companyId, earlier.id) : EMPTY_INK2_INPUTS
-      years.push({ booked, inputs })
-      anchor = { period_start: earlier.period_start, previous_period_id: earlier.previous_period_id }
-    }
-  } catch {
-    // Safe to stop here: the years read so far still carry forward, and the
-    // amount is only a proposal for the 4.7 f the company confirms.
+  for (let read = 0; read < LOSS_YEARS_READ; read++) {
+    const earlier = await resolvePreviousFiscalPeriod<EarlierYear>(
+      supabase,
+      companyId,
+      anchor,
+      'id, period_start, period_end, previous_period_id, opening_balance_entry_id',
+    )
+    if (!earlier) break
+    const { rows } = await generateTrialBalance(supabase, companyId, earlier.id, { closingEntry: 'exclude-final' })
+    const booked = await loadBookedShareSales(supabase, companyId, earlier, rows)
+    const inputs = booked.sales.length > 0 ? await loadInk2Inputs(supabase, companyId, earlier.id) : EMPTY_INK2_INPUTS
+    years.push({ booked, inputs })
+    anchor = { period_start: earlier.period_start, previous_period_id: earlier.previous_period_id }
   }
   return carryShareLossForward(years.reverse())
 }
