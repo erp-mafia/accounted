@@ -997,6 +997,25 @@ describe('generateGeneralLedgerOverview', () => {
     ])
   })
 
+  it('lists chart accounts without lines or balance only when inactive accounts are asked for, within the range', async () => {
+    const chart = [
+      { account_number: '1930', account_name: 'Företagskonto' },
+      { account_number: '1940', account_name: 'Sparkonto' },
+      { account_number: '5010', account_name: 'Lokalhyra' },
+      { account_number: '6570', account_name: 'Bankkostnader' },
+    ]
+    const numbers = async (from?: string, to?: string, includeInactive?: boolean) => {
+      overviewMocks([{ account_number: '1930', line_count: 2 }, { account_number: '5010', line_count: 1 }])
+      mockResults.chart_of_accounts = [{ data: chart, error: null }]
+      const overview = await generateGeneralLedgerOverview(supabase, 'company-1', 'period-1', from, to, { includeInactive })
+      return overview.accounts.map((a) => a.account_number)
+    }
+
+    await expect(numbers()).resolves.toEqual(['1930', '2440', '5010'])
+    await expect(numbers(undefined, undefined, true)).resolves.toEqual(['1930', '1940', '2440', '5010', '6570'])
+    await expect(numbers('1000', '1999', true)).resolves.toEqual(['1930', '1940'])
+  })
+
   it('leaves the lines out when the accounts in range have more than the inline limit', async () => {
     overviewMocks([{ account_number: '1930', line_count: GENERAL_LEDGER_INLINE_LINES }, { account_number: '5010', line_count: 1 }])
     const overview = await generateGeneralLedgerOverview(supabase, 'company-1', 'period-1')
