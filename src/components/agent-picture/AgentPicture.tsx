@@ -10,7 +10,7 @@ import { useBranding } from '@/lib/branding/brand-context'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { useFormat } from '@/lib/hooks/use-format'
-import { cn } from '@/lib/utils'
+import { cn, intlDateLocale } from '@/lib/utils'
 import { agentCardState } from '@/lib/agent-context/agent-cards'
 import { flowLayout, hitTest, type FlowCard, type FlowLayout } from '@/lib/agent-context/agent-picture-lines'
 import {
@@ -387,7 +387,7 @@ function PictureFigure({
 
   // Swedish time, like the day an instant is counted to (instantWords).
   const timeOf = (date: Date) =>
-    new Intl.DateTimeFormat(locale === 'en' ? 'en-GB' : 'sv-SE', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Stockholm' }).format(date)
+    new Intl.DateTimeFormat(intlDateLocale(locale), { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Stockholm' }).format(date)
   /** An instant or a date in words: today (with its time when it has one), another day by its long date. */
   const when = (instant: string): string => {
     const words = instantWords(instant, new Date())

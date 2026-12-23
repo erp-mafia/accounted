@@ -16,7 +16,7 @@ import {
   type RouteContext,
   type UnderlagRoute,
 } from '@/lib/inkorg/missing'
-import { cn, formatCurrency } from '@/lib/utils'
+import { cn, formatCurrency, intlDateLocale } from '@/lib/utils'
 import { shortDate } from '@/lib/inkorg/dates'
 import { BrandMark } from '@/components/parties/BrandMark'
 import { ExpectedLaterList } from './ExpectedLaterList'
@@ -39,7 +39,7 @@ const GRID = 'grid-cols-[28px_minmax(0,1fr)_auto] sm:grid-cols-[28px_minmax(8rem
 function monthLabel(month: string, locale: string): string {
   const [year, m] = month.split('-').map(Number)
   if (!year || !m) return month
-  return new Intl.DateTimeFormat(locale === 'en' ? 'en-US' : 'sv-SE', {
+  return new Intl.DateTimeFormat(intlDateLocale(locale), {
     month: 'long',
     year: 'numeric',
     timeZone: 'UTC',

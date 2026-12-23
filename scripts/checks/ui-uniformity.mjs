@@ -133,6 +133,13 @@
  *   see-through-sticky      a sticky element filled with a see-through tint
  *                           (bg-muted is about 7 %): the rows scrolled under it
  *                           show through its text.
+ *   month-first-date        a date formatter that would write English month
+ *                           first ("Dec 21, 2026"): new Intl.DateTimeFormat
+ *                           given a bare locale, 'en' or 'en-US' or its own
+ *                           mapping, or next-intl's format.dateTime. Dates
+ *                           read day first in both languages: take the locale
+ *                           from intlDateLocale (lib/utils) or use useFormat().
+ *                           The onboarding journey keeps its own (exempt).
  *   raw-date-format         toLocaleDateString / toLocaleTimeString, or
  *                           toLocaleString on a date. Each call site picked its
  *                           own shape ("2026-05-11", "11 maj 2026", seconds or
@@ -228,6 +235,12 @@ const STATE_ICON_EXEMPT = new Set([
   'components/signing/SigningPage.tsx',
   'components/bookkeeping/year-end/ResultStep.tsx',
   'components/auth/BankIdAuth.tsx',
+])
+
+/** The onboarding journey keeps its own dates: it stays as it is (founder call 2026-12-12). */
+const MONTH_FIRST_EXEMPT = new Set([
+  'components/onboarding/journey/OnboardingJourney.tsx',
+  'components/onboarding/books/engines/cash-draw.ts',
 ])
 
 const TEXT_SCALE = new Set(['11', '12', '13', '15', '20'])
@@ -759,6 +772,33 @@ export function findInSource(file, text) {
       }
     }
 
+    if (
+      ts.isNewExpression(node) &&
+      node.expression.getText(sf) === 'Intl.DateTimeFormat' &&
+      node.arguments?.length &&
+      !MONTH_FIRST_EXEMPT.has(file)
+    ) {
+      const arg = node.arguments[0]
+      const text = arg.getText(sf)
+      const literal = ts.isStringLiteral(arg) ? arg.text : null
+      const fine =
+        (ts.isCallExpression(arg) && arg.expression.getText(sf) === 'intlDateLocale') ||
+        literal === 'sv-SE' ||
+        literal === 'en-GB'
+      if (!fine && (literal !== null || ts.isIdentifier(arg) || ts.isConditionalExpression(arg))) {
+        push(node, 'month-first-date', text)
+      }
+    }
+    if (
+      ts.isCallExpression(node) &&
+      ts.isPropertyAccessExpression(node.expression) &&
+      node.expression.name.text === 'dateTime' &&
+      node.expression.expression.getText(sf) === 'format' &&
+      !MONTH_FIRST_EXEMPT.has(file)
+    ) {
+      push(node, 'month-first-date', 'format.dateTime')
+    }
+
     if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
       const method = node.expression.name.text
       const receiver = node.expression.expression
@@ -923,6 +963,7 @@ export const UI_UNIFORMITY_HINTS = {
   'off-scale-text': 'use the text scale: text-xs 12 (labels, meta), text-sm 13 (body, rows), text-base 15 (titles), text-xl 20 (rare heading); text-[11px] only in count and key tiles',
   'decorative-animation': 'motion is functional: use animate-fade-in, stagger-enter or animate-typing-dot',
   'icon-in-paragraph': 'make the text block a <div>: an icon renders a <div>, which a <p> cannot hold (hydration mismatch)',
+  'month-first-date': 'take the locale from intlDateLocale(locale) (lib/utils), or dateTime from useFormat(): dates read day first in English too ("21 Dec 2026")',
   'raw-date-format': 'use the lib/utils helpers: formatDate (2026-05-11), formatDateLong (11 maj 2026), formatDateTime (2026-05-11 14:30), formatTime (14:30), formatMonth (december 2026)',
   'three-dot-ellipsis': 'write the ellipsis as one character: "Sparar…", not "Sparar..."',
   'dash-placeholder': "an empty value is '-', as in every list and DefEmpty",

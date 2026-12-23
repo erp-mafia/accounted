@@ -160,10 +160,20 @@ export function formatTime(date: Date | string): string {
  * and pickers; a date inside a month uses `formatDate` / `formatDateLong`.
  * A bare `yyyy-MM-dd` is read as a local date, like `formatDate`.
  */
+/**
+ * The Intl locale a date is written in for the UI language: Swedish, or
+ * British English in English, so a date reads day first in both ("21 dec.
+ * 2026", "21 Dec 2026"), never month first. Every date the UI formats with
+ * Intl takes its locale from here.
+ */
+export function intlDateLocale(locale: string): 'en-GB' | 'sv-SE' {
+  return locale === 'en' ? 'en-GB' : 'sv-SE'
+}
+
 export function formatMonth(date: Date | string, locale: string = 'sv', options?: { year?: boolean }): string {
   const d = typeof date === 'string' ? parseISO(date) : date
   if (!isValid(d)) return INVALID_DATE_PLACEHOLDER
-  return new Intl.DateTimeFormat(locale === 'en' ? 'en-GB' : 'sv-SE', {
+  return new Intl.DateTimeFormat(intlDateLocale(locale), {
     month: 'long',
     ...(options?.year ? { year: 'numeric' as const } : {}),
   }).format(d)
@@ -271,8 +281,7 @@ export function formatFileSize(bytes: number, locale: string = 'sv'): string {
 export function formatDateLong(date: Date | string, locale: string = 'sv'): string {
   const d = typeof date === 'string' ? parseISO(date) : date
   if (!isValid(d)) return INVALID_DATE_PLACEHOLDER
-  const intlLocale = locale === 'en' ? 'en-US' : 'sv-SE'
-  return d.toLocaleDateString(intlLocale, {
+  return d.toLocaleDateString(intlDateLocale(locale), {
     day: 'numeric',
     month: 'short',
     year: 'numeric',

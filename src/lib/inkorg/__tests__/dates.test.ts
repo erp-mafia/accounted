@@ -7,12 +7,12 @@ describe('shortDate', () => {
   it('writes a date this year without the year', () => {
     expect(shortDate('2026-10-03', 'sv', NOW)).toBe('3 okt.')
     expect(shortDate('2026-05-31', 'sv', NOW)).toBe('31 maj')
-    expect(shortDate('2026-10-03', 'en', NOW)).toBe('Oct 3')
+    expect(shortDate('2026-10-03', 'en', NOW)).toBe('3 Oct')
   })
 
   it('adds the year when it is not this year', () => {
     expect(shortDate('2025-12-30', 'sv', NOW)).toBe('30 dec. 2025')
-    expect(shortDate('2027-01-02', 'en', NOW)).toBe('Jan 2, 2027')
+    expect(shortDate('2027-01-02', 'en', NOW)).toBe('2 Jan 2027')
   })
 
   it('reads a calendar date as that day, whatever the zone', () => {

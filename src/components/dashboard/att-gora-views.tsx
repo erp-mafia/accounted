@@ -12,7 +12,7 @@ import { EmptyState } from '@/components/ui/empty-state'
 import { PAGE_BOTTOM_BAR_PROPS } from '@/components/ui/fab-clearance'
 import { ChevronLeftIcon, ChevronRightIcon, CheckIcon } from '@/components/icons'
 import { CountTile } from '@/components/ui/count-tile'
-import { cn, formatAmount, formatCurrency, formatDate } from '@/lib/utils'
+import { cn, formatAmount, formatCurrency, formatDate, intlDateLocale } from '@/lib/utils'
 import { useClockValue } from '@/lib/hooks/use-clock-value'
 import { HEM_HREF } from '@/lib/navigation/hem-address'
 import type { HemStep } from '@/lib/worklist/hem-step'
@@ -91,7 +91,7 @@ type T = ReturnType<typeof useTranslations>
 
 /** The weekday line, "torsdag 5 november" or "Thursday 5 November", read in the viewer's time zone. */
 function weekdayLine(now: Date, timeZone: string | undefined, locale: string): string {
-  return new Intl.DateTimeFormat(locale === 'en' ? 'en-GB' : 'sv-SE', { weekday: 'long', day: 'numeric', month: 'long', timeZone }).format(now)
+  return new Intl.DateTimeFormat(intlDateLocale(locale), { weekday: 'long', day: 'numeric', month: 'long', timeZone }).format(now)
 }
 
 export function amountText(amount: NeedRow['amount']): string {

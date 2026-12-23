@@ -133,12 +133,12 @@ describe('supplierInvoicePaymentState: what each invoice says', () => {
 
   it('says the same in English', () => {
     expect(says(invoice({ status: 'overdue', due_date: '2026-12-03' }), proof({ searched_without_hit: true }), { locale: 'en' })).toBe(
-      'Overdue since Dec 3 · 13 days, no payment found in your accounts',
+      'Overdue since 3 Dec · 13 days, no payment found in your accounts',
     )
-    expect(says(invoice({ auto_debit: true }), undefined, { locale: 'en' })).toBe('To be paid Dec 20 · debited automatically')
+    expect(says(invoice({ auto_debit: true }), undefined, { locale: 'en' })).toBe('To be paid 20 Dec · debited automatically')
     expect(
       says(invoice({ status: 'overdue', due_date: '2026-12-03' }), proof({ looks_paid: { transaction_id: 'tx-1', date: '2026-12-08', level: 'stark' } }), { locale: 'en' }),
-    ).toBe('Looks paid? · bank row Dec 8, strong, overdue since Dec 3')
+    ).toBe('Looks paid? · bank row 8 Dec, strong, overdue since 3 Dec')
   })
 
   it('a bank row that looks like the payment carries the row and how sure, on the row\'s day', () => {

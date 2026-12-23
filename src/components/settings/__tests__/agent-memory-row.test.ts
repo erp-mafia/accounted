@@ -86,18 +86,18 @@ describe('memoryRowLine', () => {
   it('says the person and the date for a fact a person saved', () => {
     expect(lines(lineRow({ created_at: '2026-11-23T12:00:00Z' }))).toEqual([
       'Anna Andersson · 23 nov. 2026',
-      'Anna Andersson · Nov 23, 2026',
+      'Anna Andersson · 23 Nov 2026',
     ])
   })
 
   it('says the connection and the person it acted for', () => {
     expect(lines(lineRow({ source: 'agent_learned' }))).toEqual([
       'AI-anslutning åt Anna Andersson · 7 aug. 2026',
-      'AI connection for Anna Andersson · Aug 7, 2026',
+      'AI connection for Anna Andersson · 7 Aug 2026',
     ])
     expect(lines(lineRow({ source: 'agent_learned', client: 'claude-connector', created_by: { name: 'Jonas Ek', deleted: false } }))).toEqual([
       'Claude åt Jonas Ek · 7 aug. 2026',
-      'Claude for Jonas Ek · Aug 7, 2026',
+      'Claude for Jonas Ek · 7 Aug 2026',
     ])
   })
 
@@ -106,16 +106,16 @@ describe('memoryRowLine', () => {
     const stamped = (updated_at: string, overrides: Partial<MemoryLineRow> = {}): MemoryLineRow & { updated_at: string } => ({ ...lineRow(overrides), updated_at })
     // A later day, the same day, an earlier one and a stamp that cannot be read: the line is who and when it was saved.
     for (const stamp of ['2026-10-20T12:00:00Z', '2026-08-07T12:30:00Z', '2026-08-01T12:00:00Z', '']) {
-      expect(lines(stamped(stamp)), stamp).toEqual(['Anna Andersson · 7 aug. 2026', 'Anna Andersson · Aug 7, 2026'])
+      expect(lines(stamped(stamp)), stamp).toEqual(['Anna Andersson · 7 aug. 2026', 'Anna Andersson · 7 Aug 2026'])
     }
     expect(lines(stamped('2026-10-20T12:00:00Z', { source: 'agent_learned' }))).toEqual([
       'AI-anslutning åt Anna Andersson · 7 aug. 2026',
-      'AI connection for Anna Andersson · Aug 7, 2026',
+      'AI connection for Anna Andersson · 7 Aug 2026',
     ])
     // The kind and the hidden mark stand as before; the later day is in neither.
     expect(lines(stamped('2026-10-20T12:00:00Z', { kind: 'pattern', is_active: false }))).toEqual([
       'Mönster · Anna Andersson · 7 aug. 2026 · dold',
-      'Pattern · Anna Andersson · Aug 7, 2026 · hidden',
+      'Pattern · Anna Andersson · 7 Aug 2026 · hidden',
     ])
     // The words for it are gone from both languages.
     expect(sv.settings).not.toHaveProperty('memory_updated')
@@ -125,10 +125,10 @@ describe('memoryRowLine', () => {
   it('names the kind only on a row that is not a plain fact', () => {
     expect(lines(lineRow({ kind: 'pattern', source: 'agent_learned' }))).toEqual([
       'Mönster · AI-anslutning åt Anna Andersson · 7 aug. 2026',
-      'Pattern · AI connection for Anna Andersson · Aug 7, 2026',
+      'Pattern · AI connection for Anna Andersson · 7 Aug 2026',
     ])
-    expect(lines(lineRow({ kind: 'preference' }))).toEqual(['Preferens · Anna Andersson · 7 aug. 2026', 'Preference · Anna Andersson · Aug 7, 2026'])
-    expect(lines(lineRow({ kind: 'correction' }))).toEqual(['Korrigering · Anna Andersson · 7 aug. 2026', 'Correction · Anna Andersson · Aug 7, 2026'])
+    expect(lines(lineRow({ kind: 'preference' }))).toEqual(['Preferens · Anna Andersson · 7 aug. 2026', 'Preference · Anna Andersson · 7 Aug 2026'])
+    expect(lines(lineRow({ kind: 'correction' }))).toEqual(['Korrigering · Anna Andersson · 7 aug. 2026', 'Correction · Anna Andersson · 7 Aug 2026'])
   })
 
   it('says nothing that is the same on every row', () => {
@@ -143,14 +143,14 @@ describe('memoryRowLine', () => {
   })
 
   it('marks a hidden row', () => {
-    expect(lines(lineRow({ is_active: false }))).toEqual(['Anna Andersson · 7 aug. 2026 · dold', 'Anna Andersson · Aug 7, 2026 · hidden'])
+    expect(lines(lineRow({ is_active: false }))).toEqual(['Anna Andersson · 7 aug. 2026 · dold', 'Anna Andersson · 7 Aug 2026 · hidden'])
   })
 
   it('says where a row came from when neither a person nor a connection saved it, and only the date when nothing is known', () => {
-    expect(lines(lineRow({ source: 'composer', created_by: null }))).toEqual(['Inläst vid uppstart · 7 aug. 2026', 'Loaded at startup · Aug 7, 2026'])
-    expect(lines(lineRow({ source: 'derived', created_by: undefined }))).toEqual(['Härlett · 7 aug. 2026', 'Derived · Aug 7, 2026'])
-    expect(lines(lineRow({ source: 'composer' }))).toEqual(['Anna Andersson · 7 aug. 2026', 'Anna Andersson · Aug 7, 2026'])
-    expect(lines(lineRow({ created_by: null }))).toEqual(['7 aug. 2026', 'Aug 7, 2026'])
+    expect(lines(lineRow({ source: 'composer', created_by: null }))).toEqual(['Inläst vid uppstart · 7 aug. 2026', 'Loaded at startup · 7 Aug 2026'])
+    expect(lines(lineRow({ source: 'derived', created_by: undefined }))).toEqual(['Härlett · 7 aug. 2026', 'Derived · 7 Aug 2026'])
+    expect(lines(lineRow({ source: 'composer' }))).toEqual(['Anna Andersson · 7 aug. 2026', 'Anna Andersson · 7 Aug 2026'])
+    expect(lines(lineRow({ created_by: null }))).toEqual(['7 aug. 2026', '7 Aug 2026'])
   })
 })
 

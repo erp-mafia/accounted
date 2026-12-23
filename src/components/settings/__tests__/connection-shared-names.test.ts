@@ -112,8 +112,8 @@ describe('the connection list', () => {
       { text: 'sedan 12 feb. 2026', title: 'Ansluten av dig sedan 12 feb. 2026' },
     ])
     expect(quietTexts(render(own, 'en'))).toEqual([
-      { text: 'since Jan 4, 2026', title: 'Connected by you since Jan 4, 2026' },
-      { text: 'since Feb 12, 2026', title: 'Connected by you since Feb 12, 2026' },
+      { text: 'since 4 Jan 2026', title: 'Connected by you since 4 Jan 2026' },
+      { text: 'since 12 Feb 2026', title: 'Connected by you since 12 Feb 2026' },
     ])
   })
 
@@ -124,7 +124,7 @@ describe('the connection list', () => {
 
   it('says it in English too', () => {
     const cells = nameCells(render([row('c1'), row('c2', { is_own: false, owner_name: 'Anna Ek', created_at: '2026-02-12T10:00:00.000Z' }), row('g1', { client: 'chatgpt' })], 'en'))
-    expect(cells).toEqual(['Claude since Jan 4, 2026', 'Claude Connected by Anna Ek since Feb 12, 2026', 'ChatGPT'])
+    expect(cells).toEqual(['Claude since 4 Jan 2026', 'Claude Connected by Anna Ek since 12 Feb 2026', 'ChatGPT'])
   })
 
   it('tells two hand-made keys with one name apart the same way, and leaves a key with its own name alone', () => {

@@ -362,6 +362,16 @@ describe('findInSource', () => {
     expect(rules(`const s = formatDateTime(iso)`)).toEqual([])
   })
 
+  it('flags a date formatter that would write English month first', () => {
+    expect(rules(`const f = new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short' })`)).toEqual(['month-first-date'])
+    expect(rules(`const f = new Intl.DateTimeFormat('en-US', { day: 'numeric' })`)).toEqual(['month-first-date'])
+    expect(rules(`const f = new Intl.DateTimeFormat(locale === 'en' ? 'en-US' : 'sv-SE', { day: 'numeric' })`)).toEqual(['month-first-date'])
+    expect(rules(`const s = format.dateTime(new Date(iso), { dateStyle: 'long' })`)).toEqual(['month-first-date'])
+    expect(rules(`const f = new Intl.DateTimeFormat(intlDateLocale(locale), { day: 'numeric' })`)).toEqual([])
+    expect(rules(`const f = new Intl.DateTimeFormat('sv-SE', { day: 'numeric' })`)).toEqual([])
+    expect(rules(`const f = new Intl.DateTimeFormat(locale, { month: 'long' })`, 'components/onboarding/journey/OnboardingJourney.tsx')).toEqual([])
+  })
+
   it('flags three dots in UI text, not spreads, key placeholders or example ids', () => {
     expect(rules(`const b = <Button>{busy ? 'Sparar...' : 'Spara'}</Button>`)).toEqual(['three-dot-ellipsis'])
     expect(rules(`const i = <Input placeholder="Sök konto..." />`)).toEqual(['three-dot-ellipsis'])
