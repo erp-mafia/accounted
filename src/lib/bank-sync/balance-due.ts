@@ -1,3 +1,5 @@
+import { SYNC_COOLDOWN_MS } from './trigger-sync-contract'
+
 /**
  * Whether a sync reads the account's balance as well as its transactions, for
  * both bank routes (Open Payments and Enable Banking).
@@ -25,4 +27,22 @@ export function balanceReadDue(input: {
   const ageMs = input.now - new Date(input.balanceUpdatedAt).getTime()
   // A future time (clock skew, bad data) is due too, or reads would stop until the clock catches up.
   return !(ageMs >= 0 && ageMs < BALANCE_MAX_AGE_MS)
+}
+
+/**
+ * When one account of a connection was last read, as far as the stored times
+ * prove it: the connection's last sync, unless that sync passed the account
+ * by. A sync reads the balance of every account whose balance is
+ * BALANCE_MAX_AGE_MS old, so an account with an older balance than that when
+ * the sync ended (SYNC_COOLDOWN_MS is the longest a run holds its lease) was
+ * not in it: it was off then and has been switched on since. Its balance time
+ * is then the last read there is proof of.
+ *
+ * An account without a balance time goes by the connection: a bank that
+ * serves no balance says nothing about which accounts were read.
+ */
+export function accountReadAt(input: { syncedAt: string | null; balanceUpdatedAt: string | null | undefined }): string | null {
+  if (!input.syncedAt || !input.balanceUpdatedAt) return input.syncedAt
+  const behindMs = new Date(input.syncedAt).getTime() - new Date(input.balanceUpdatedAt).getTime()
+  return behindMs > BALANCE_MAX_AGE_MS + SYNC_COOLDOWN_MS ? input.balanceUpdatedAt : input.syncedAt
 }

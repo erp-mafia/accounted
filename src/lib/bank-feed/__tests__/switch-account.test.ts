@@ -178,6 +178,8 @@ describe('switchBankFeedAccount', () => {
     expect(calls).toContainEqual({ table: 'cash_accounts', method: 'eq', args: ['id', 'cash-ACC-SAVINGS'] })
     // Only while the row still has the bank's name: a rename made after the save is newer, and stays.
     expect(calls).toContainEqual({ table: 'cash_accounts', method: 'eq', args: ['name', 'Sparkonto'] })
+    // And only while the row is this connection's: a renewal may have moved it to the next one.
+    expect(calls).toContainEqual({ table: 'cash_accounts', method: 'eq', args: ['bank_connection_id', CONNECTION] })
     expect(outcome).not.toHaveProperty('warnings')
   })
 

@@ -1974,7 +1974,7 @@ export async function switchBankFeedAccount(
   for (const account of accounts) {
     const own = boundRow(account.uid)
     if (!own?.name || !account.name || own.name === account.name) continue
-    const names = { own: own.name, bank: account.name }
+    const names = { own: own.name, bank: account.name, connectionId: row.id }
     const error = await retryWhileCashAccountBusy(
       () => putBackCashAccountName(ctx.supabase, ctx.companyId, own.id, names).then(() => null, (failed: unknown) => failed),
       isCashAccountBusy,

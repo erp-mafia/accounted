@@ -193,6 +193,19 @@ describe('runBankCheck', () => {
     expect(result).toMatchObject({ outcome: 'no_bank', freshness: 'no_bank', lastSyncedAt: null })
   })
 
+  // Switched on again: the connection synced its other accounts meanwhile, and nobody has read this one yet.
+  it('is stale for an account switched on again until a sync has read it', async () => {
+    const reopened = (balanceUpdatedAt: string) => {
+      const db = seed('2026-10-06T02:00:00Z')
+      db.seed('cash_accounts', [{ id: 'reopened', company_id: COMPANY_ID, name: 'Plusgirokonto', ledger_account: '1920', bank_connection_id: 'bc-1', enabled: true, balance_updated_at: balanceUpdatedAt }])
+      return runBankCheck(db.client, { ...input, invoice: { ...input.invoice, payment_cash_account_id: 'reopened' } })
+    }
+    expect(await reopened('2026-09-20T02:00:00Z')).toMatchObject({ outcome: 'stale', freshness: 'stale', lastSyncedAt: '2026-09-20T02:00:00Z' })
+    expect(await reopened('2026-10-06T01:59:00Z')).toMatchObject({ outcome: 'pass', freshness: 'fresh', lastSyncedAt: '2026-10-06T02:00:00Z' })
+    // The sync left a balance under 12 hours old as it was: the account was read all the same.
+    expect(await reopened('2026-10-05T15:00:00Z')).toMatchObject({ outcome: 'pass', lastSyncedAt: '2026-10-06T02:00:00Z' })
+  })
+
   it('reads inbound, unexplained rows from the invoice date, unclassified rows included', async () => {
     const db = seed('2026-10-06T02:00:00Z')
     db.seed('open_bank_rows', [
