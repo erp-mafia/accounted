@@ -7708,6 +7708,10 @@
     "lead_koppla": "Two halves of the same deal that found each other.",
     "lead_bokfor": "Has everything it needs to be booked.",
     "lead_hitta": "Purchases in the bank with no underlag.",
+    "hitta_mail_line": "The missing receipts are often in your mail. Connect Gmail and we fetch them from there and suggest which purchase each belongs to.",
+    "hitta_mail_connect": "Connect Gmail",
+    "hitta_mail_other": "Other ways",
+    "hitta_mail_not_now": "Not now",
     "lead_godkann": "Proposals waiting for your yes.",
     "lead_pa_vag": "Being read or expected. Nothing to do yet."
   },

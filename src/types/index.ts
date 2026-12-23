@@ -303,6 +303,10 @@ export interface UserUiState {
   // per company (companyId -> ISO timestamp, lib/kallor/sources.ts
   // kallorSuggestion).
   kallor_hint_closed?: Record<string, string>
+  // When this user put off Hitta's line that offers to connect the mail
+  // ("Inte nu"), keyed per company (companyId -> ISO timestamp,
+  // components/decision-inbox/HittaMailLine.tsx).
+  hitta_mail_hint_closed?: Record<string, string>
   // When this user closed the Inkorg's line about the pages it took in (Att
   // bokföra, Att godkänna, Frågor; lib/worklist/inkorg-moved.ts): ISO
   // timestamp. Per user, not per company: it is the menu that changed.
