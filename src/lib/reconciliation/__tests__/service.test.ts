@@ -12,13 +12,20 @@ vi.mock('../bank-reconciliation', () => ({
 }))
 const listManualMock = vi.fn()
 const manualStatusMock = vi.fn()
+const booksMock = vi.fn(async (..._args: unknown[]): Promise<unknown> => null)
 vi.mock('../manual-reconciliation', () => ({
+  loadBalanceSheetSnapshot: (...args: unknown[]) => booksMock(...args),
   listManualAccounts: (...args: unknown[]) => listManualMock(...args),
   getManualReconciliationStatus: (...args: unknown[]) => manualStatusMock(...args),
 }))
 const balanceCheckMock = vi.fn()
 vi.mock('../bank-balance-check', () => ({
   checkBankBalance: (...args: unknown[]) => balanceCheckMock(...args),
+}))
+
+const unbookedMock = vi.fn()
+vi.mock('../unbooked-balance', () => ({
+  readUnbookedMovements: (...args: unknown[]) => unbookedMock(...args),
 }))
 
 import { bankAccountKey, parseAccountKey } from '../schemas'
@@ -282,12 +289,91 @@ describe('listReconciliationAccounts', () => {
       skattekonto: { saldo_skatteverket: 265, fetched_at: '2026-10-04T18:20:00.000Z' },
     })
 
+    booksMock.mockResolvedValueOnce({
+      period: { id: 'fp', name: '2026', period_start: '2026-01-01', period_end: '2026-12-31' }, as_of: '2026-10-04',
+      rows: new Map([
+        ['1930', { account_number: '1930', account_name: 'Bank', opening_balance: 0, movement: 0, closing_balance: 36000 }],
+        ['1630', { account_number: '1630', account_name: 'Skattekonto', opening_balance: 0, movement: 0, closing_balance: 265 }],
+      ]),
+    })
     const accounts = await listReconciliationAccounts(supabase as never, COMPANY, { today: '2026-10-04', withStatus: false })
     const byKey = Object.fromEntries(accounts.map((a) => [a.account_key, a]))
+    // The booked balance through today beside each: 0 for an account without lines.
+    expect(byKey.skattekonto).toMatchObject({ booked_balance: 265 })
+    expect(byKey[bankAccountKey(ID_C)]).toMatchObject({ booked_balance: 0 })
     // The skattekonto has no cash account; its balance is Skatteverket's saldo.
     expect(byKey.skattekonto).toMatchObject({ balance: 265, balance_at: '2026-10-04T18:20:00.000Z' })
     expect(byKey[bankAccountKey(ID_A)]).toMatchObject({ balance: 36053.97, balance_at: '2026-10-04T06:00:00Z' })
     expect(byKey[bankAccountKey(ID_C)]).toMatchObject({ balance: null, balance_at: null })
+  })
+
+  it('adds the balance including unbooked rows only when asked, and leaves it out when that read fails', async () => {
+    const setup = () => {
+      const { supabase, enqueue } = createQueuedMockSupabase()
+      enqueue({ data: [cashAccount(ID_A, { is_primary: true, balance: 900 }), cashAccount(ID_C, { ledger_account: '1931', currency: 'EUR', balance: 5 })] })
+      enqueue({ data: [] }) // latest sign-offs (none)
+      enqueue({ data: [] }) // bank names for logos
+      enqueue({ data: null })
+      enqueue({ data: null })
+      skattekontoStatusMock.mockResolvedValue({
+        account_key: 'skattekonto', kind: 'skattekonto', account_number: '1630', currency: 'SEK',
+        as_of: '2026-10-04T18:20:00.000Z', stale: false, external_balance: -300, is_reconciled: true, unexplained_difference: 0,
+        counts: { proposed: 0, unmatched_external: 0, unmatched_ledger: 0, matched: 1, ignored: 0 },
+        skattekonto: { saldo_skatteverket: -300, fetched_at: '2026-10-04T18:20:00.000Z' },
+      })
+      booksMock.mockResolvedValueOnce({
+        period: { id: 'fp', name: '2026', period_start: '2026-01-01', period_end: '2026-12-31' }, as_of: '2026-10-04',
+        rows: new Map([
+          ['1930', { account_number: '1930', account_name: 'Bank', opening_balance: 0, movement: 0, closing_balance: 1000 }],
+          ['1630', { account_number: '1630', account_name: 'Skattekonto', opening_balance: 0, movement: 0, closing_balance: -400 }],
+        ]),
+      })
+      return supabase
+    }
+    const options = { today: '2026-10-04', withStatus: false, includeManual: false }
+
+    const plain = await listReconciliationAccounts(setup() as never, COMPANY, options)
+    expect(unbookedMock).not.toHaveBeenCalled()
+    expect(plain.some((a) => 'balance_with_unbooked' in a)).toBe(false)
+
+    unbookedMock.mockResolvedValueOnce({ byCashAccount: new Map([[ID_A, -100]]), skattekonto: 100 })
+    const accounts = await listReconciliationAccounts(setup() as never, COMPANY, { ...options, includeUnbooked: true })
+    const byKey = Object.fromEntries(accounts.map((a) => [a.account_key, a]))
+    // Only the accounts with a booked balance: the EUR account has none. The primary account
+    // is marked: its reconciliation, and so its balance, holds the unassigned rows.
+    expect(unbookedMock).toHaveBeenCalledWith(expect.anything(), COMPANY, [
+      { cashAccountId: ID_A, ledgerAccount: '1930', currency: 'SEK', isPrimary: true },
+      { cashAccountId: null, ledgerAccount: '1630', currency: 'SEK' },
+    ], '2026-10-04')
+    expect(byKey[bankAccountKey(ID_A)]).toMatchObject({ booked_balance: 1000, balance_with_unbooked: 900 })
+    expect(byKey.skattekonto).toMatchObject({ booked_balance: -400, balance_with_unbooked: -300 })
+    expect(byKey[bankAccountKey(ID_C)]).not.toHaveProperty('balance_with_unbooked')
+
+    unbookedMock.mockRejectedValueOnce(new Error('timeout'))
+    const failed = await listReconciliationAccounts(setup() as never, COMPANY, { ...options, includeUnbooked: true })
+    expect(failed.find((a) => a.account_key === bankAccountKey(ID_A))).toMatchObject({ booked_balance: 1000 })
+    expect(failed.some((a) => 'balance_with_unbooked' in a)).toBe(false)
+  })
+
+  it('gives an account in another currency no booked balance: the books are in SEK', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: [cashAccount(ID_A, { is_primary: true, balance: 100, currency: 'EUR' }), cashAccount(ID_C, { ledger_account: '1931', balance: 50 })] })
+    enqueue({ data: [] }) // latest sign-offs (none)
+    enqueue({ data: [] }) // bank names for logos
+    enqueue({ data: null })
+    enqueue({ data: null })
+    skattekontoStatusMock.mockResolvedValue(null)
+    booksMock.mockResolvedValueOnce({
+      period: { id: 'fp', name: '2026', period_start: '2026-01-01', period_end: '2026-12-31' }, as_of: '2026-10-04',
+      rows: new Map([
+        ['1930', { account_number: '1930', account_name: 'Bank EUR', opening_balance: 0, movement: 0, closing_balance: 1100 }],
+        ['1931', { account_number: '1931', account_name: 'Bank', opening_balance: 0, movement: 0, closing_balance: 50 }],
+      ]),
+    })
+    const accounts = await listReconciliationAccounts(supabase as never, COMPANY, { today: '2026-10-04', withStatus: false })
+    const byKey = Object.fromEntries(accounts.map((a) => [a.account_key, a]))
+    expect(byKey[bankAccountKey(ID_A)]).not.toHaveProperty('booked_balance')
+    expect(byKey[bankAccountKey(ID_C)]).toMatchObject({ booked_balance: 50 })
   })
 
   it('omits the skattekonto when the company has neither snapshot nor rows', async () => {

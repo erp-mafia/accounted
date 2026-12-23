@@ -21,6 +21,7 @@ import { RenameCashAccountDialog } from '@/components/accounts/RenameCashAccount
 import { Badge } from '@/components/ui/badge'
 import { SwitchedOffBankAccounts } from '@/components/accounts/SwitchedOffBankAccounts'
 import { cashAccountLabel, useBankAccountActions } from '@/components/accounts/use-bank-account-actions'
+import { BookedBalanceMark, compareBooked, UnbookedBalanceLine } from '@/components/common/BookedBalanceMark'
 import { AccountLogo } from '@/components/reconciliation/ReconciliationRail'
 import { cn, formatDate, formatRowAmount } from '@/lib/utils'
 import { isBankCashAccount } from '@/lib/cash-accounts/invoice-payee-rules'
@@ -93,7 +94,7 @@ export default function AccountsOverview({ autorun = false }: { autorun?: boolea
   const tRemove = useTranslations('settings_voucher_series')
   const tLedger = useTranslations('bank_ledger_change')
   const router = useRouter()
-  const { data, isLoading, error, mutate } = useSWR<AccountList>('/api/reconciliation/accounts?with_due=true', fetchAccounts)
+  const { data, isLoading, error, mutate } = useSWR<AccountList>('/api/reconciliation/accounts?with_due=true&include_unbooked=true', fetchAccounts)
   const [manualOpen, setManualOpen] = useState(false)
   const [removing, setRemoving] = useState<{ id: string; label: string } | null>(null)
   const [changing, setChanging] = useState<LedgerChangeAccountRow | null>(null)
@@ -117,6 +118,12 @@ export default function AccountsOverview({ autorun = false }: { autorun?: boolea
   // hold rows nobody linked.
   const fed = accounts.filter((a) => a.kind !== 'manual')
   const manual = accounts.filter((a) => a.kind === 'manual')
+
+  /** The balance against the books: ✓ when they agree, else the booked amount. */
+  const bookedMark = (a: ReconciliationAccount) => {
+    const comparison = compareBooked(a.balance, a.booked_balance, (n) => formatRowAmount(n, a.currency))
+    return comparison ? <BookedBalanceMark comparison={comparison} /> : null
+  }
 
   // "Senast läst": when the outside last reported the balance, else when the
   // feed last delivered; the status as_of is the moment the row was computed
@@ -203,7 +210,16 @@ export default function AccountsOverview({ autorun = false }: { autorun?: boolea
           {unexplained == null ? <DefEmpty /> : formatRowAmount(unexplained, a.currency)}
         </td>
         <td className={cn(TD_CLASS, 'whitespace-nowrap text-right tabular-nums')} data-ph-mask>
-          {a.balance != null ? formatRowAmount(a.balance, a.currency) : <DefEmpty />}
+          <span className="inline-flex items-center justify-end gap-1.5">
+            {a.balance != null ? formatRowAmount(a.balance, a.currency) : <DefEmpty />}
+            {bookedMark(a)}
+          </span>
+          <UnbookedBalanceLine
+            balance={a.balance}
+            booked={a.booked_balance}
+            withUnbooked={a.balance_with_unbooked}
+            format={(n) => formatRowAmount(n, a.currency)}
+          />
         </td>
         <td className={cn(TD_CLASS, 'w-0 !pr-0')} onClick={(e) => e.stopPropagation()}>
           {cashAccountId && canWrite && (
