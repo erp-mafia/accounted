@@ -7730,6 +7730,7 @@
     "group_godkann": "Godkänn",
     "group_pa_vag": "På väg",
     "exact_press": "{count, plural, =0 {Koppla} one {Koppla #} other {Koppla alla #}}",
+    "approve_several": "Godkänn flera",
     "exact_select_row": "Koppla {name} med ett tryck",
     "proposals_more": "{count, plural, one {# förslag till i Att godkänna} other {# förslag till i Att godkänna}}",
     "ignore": "Ignorera",

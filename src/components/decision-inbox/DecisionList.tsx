@@ -468,6 +468,13 @@ export function DecisionList({
                 {tGroups('exact_press', { count: exactCount })}
               </Button>
             )}
+            {/* Several proposals at once: Att godkänna's own page, with its selection, "Godkänn alla" and the
+                shortcuts per kind, until the group approves them itself. */}
+            {shown === 'godkann' && proposalCount > 1 && (
+              <Button asChild size="toolbar" variant="outline">
+                <Link href="/pending">{tGroups('approve_several')}</Link>
+              </Button>
+            )}
             {!quiet && first && (
               <Button size="toolbar" variant={pressExact || stepLeads ? 'outline' : 'default'} onClick={() => onOpen(first)}>
                 {tGroups('start_first')}
