@@ -1,6 +1,9 @@
 import { describe, expect, it, beforeEach, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createQueuedMockSupabase } from '@/tests/helpers'
+const partnerBehindDraft = vi.hoisted(() => vi.fn())
+vi.mock('../partner-draft', () => ({ partnerBehindDraft }))
+
 import { detectVoucherDuplicates } from '../voucher-duplicate-check'
 import { runVoucherWarningsGuard } from '../voucher-warnings-guard'
 
@@ -29,6 +32,11 @@ const FIRST_RUN = {
     { debit_amount: 0, credit_amount: 2000 },
   ],
 }
+
+beforeEach(() => {
+  partnerBehindDraft.mockReset()
+  partnerBehindDraft.mockResolvedValue(null)
+})
 
 describe('detectVoucherDuplicates', () => {
   beforeEach(() => reset())
@@ -88,6 +96,103 @@ describe('detectVoucherDuplicates', () => {
     enqueue({ data: [] })
     enqueue({ data: [] })
     expect(await detectVoucherDuplicates(db, 'company-1', REPOST)).toEqual([])
+  })
+})
+
+describe('detectVoucherDuplicates: a draft a partner connection wrote', () => {
+  beforeEach(() => reset())
+
+  /** A card issuer's purchase: the merchant's name its own way, on the company's card account. */
+  const CARD_PURCHASE = {
+    entry_date: '2026-12-12',
+    description: 'KONTORSBUTIKEN.SE (Kortbolaget AB12CD)',
+    lines: [
+      { account_number: '5410', debit_amount: 800, credit_amount: 0 },
+      { account_number: '2641', debit_amount: 200, credit_amount: 0 },
+      { account_number: '2890', debit_amount: 0, credit_amount: 1000 },
+    ],
+  }
+  /** The same purchase, booked by hand two days later, without the VAT. */
+  const BY_HAND = {
+    id: 'je-hand',
+    voucher_series: 'A',
+    voucher_number: 90,
+    entry_date: '2026-12-14',
+    committed_actor_type: 'user',
+    committed_actor_label: 'person@example.com',
+    journal_entry_lines: [{ account_number: '2890', debit_amount: 0, credit_amount: 1000 }],
+  }
+  const DRAFT = { excludeJournalEntryId: 'je-draft' }
+
+  /** Same-day vouchers first, then the twins (a card account reads no cash accounts). */
+  function enqueueTwins(twins: unknown[]) {
+    enqueue({ data: [] })
+    enqueue({ data: twins })
+  }
+
+  it('finds the purchase a person already booked, whatever its text, date and VAT lines', async () => {
+    partnerBehindDraft.mockResolvedValue('Kortbolaget')
+    enqueueTwins([BY_HAND])
+
+    const warnings = await detectVoucherDuplicates(db, 'company-1', CARD_PURCHASE, DRAFT)
+
+    expect(warnings).toHaveLength(1)
+    expect(warnings[0]).toMatchObject({
+      code: 'POSSIBLE_DUPLICATE_VOUCHER',
+      details: { journal_entry_id: 'je-hand', voucher: 'A90', entry_date: '2026-12-14', amount: -1000, account: '2890', partner: 'Kortbolaget' },
+    })
+    expect(warnings[0].message_sv).toContain('A90')
+    expect(partnerBehindDraft).toHaveBeenCalledWith('company-1', 'je-draft')
+    // Posted, no storno, never itself, three days either way, same side of the same account.
+    expect(findCalls('journal_entries', 'eq')).toEqual(
+      expect.arrayContaining([
+        ['company_id', 'company-1'],
+        ['status', 'posted'],
+        ['journal_entry_lines.account_number', '2890'],
+        ['journal_entry_lines.debit_amount', 0],
+        ['journal_entry_lines.credit_amount', 1000],
+      ]),
+    )
+    expect(findCalls('journal_entries', 'is')).toEqual([['reverses_id', null]])
+    expect(findCalls('journal_entries', 'neq')).toEqual([['id', 'je-draft']])
+    expect(findCalls('journal_entries', 'gte')).toEqual([['entry_date', '2026-12-09']])
+    expect(findCalls('journal_entries', 'lte')).toEqual([['entry_date', '2026-12-15']])
+  })
+
+  it("never counts the partner's own verifikat: two equal purchases in one export are two purchases", async () => {
+    partnerBehindDraft.mockResolvedValue('Kortbolaget')
+    enqueueTwins([{ ...BY_HAND, committed_actor_type: 'mcp_oauth', committed_actor_label: 'Kortbolaget' }])
+    expect(await detectVoucherDuplicates(db, 'company-1', CARD_PURCHASE, DRAFT)).toEqual([])
+  })
+
+  it('leaves a draft nobody but a person or an agent wrote alone', async () => {
+    enqueueTwins([BY_HAND])
+    expect(await detectVoucherDuplicates(db, 'company-1', CARD_PURCHASE, DRAFT)).toEqual([])
+    expect(findCalls('journal_entries', 'neq')).toEqual([])
+  })
+
+  it('asks who wrote the draft only when there is one, and only when it moves money', async () => {
+    enqueue({ data: [] })
+    await detectVoucherDuplicates(db, 'company-1', CARD_PURCHASE)
+    enqueue({ data: [] })
+    await detectVoucherDuplicates(db, 'company-1', { ...CARD_PURCHASE, lines: CARD_PURCHASE.lines.slice(0, 2) }, DRAFT)
+    expect(partnerBehindDraft).not.toHaveBeenCalled()
+  })
+
+  it('names one verifikat once when the text matches too', async () => {
+    partnerBehindDraft.mockResolvedValue('Kortbolaget')
+    enqueue({ data: [{ ...BY_HAND, description: CARD_PURCHASE.description, lines: CARD_PURCHASE.lines }] })
+    enqueue({ data: [BY_HAND] })
+    const warnings = await detectVoucherDuplicates(db, 'company-1', CARD_PURCHASE, DRAFT)
+    expect(warnings).toHaveLength(1)
+    expect(warnings[0].details).not.toHaveProperty('partner')
+  })
+
+  it('keeps the other checks when the author cannot be read', async () => {
+    partnerBehindDraft.mockRejectedValue(new Error('boom'))
+    enqueue({ data: [{ ...BY_HAND, description: CARD_PURCHASE.description, lines: CARD_PURCHASE.lines }] })
+    const warnings = await detectVoucherDuplicates(db, 'company-1', CARD_PURCHASE, DRAFT)
+    expect(warnings.map((w) => w.code)).toEqual(['POSSIBLE_DUPLICATE_VOUCHER'])
   })
 })
 
