@@ -25,6 +25,7 @@ import {
   DialogFailure,
   DialogFooter,
   useDialogFailure,
+  DialogConsequence,
 } from '@/components/ui/dialog'
 import {
   Select,
@@ -1066,7 +1067,11 @@ export default function MileagePage() {
             )}
             <p className="text-sm text-muted-foreground">{t('book_explainer')}</p>
             <DialogFooter>
-              {bookFailure && <DialogFailure>{bookFailure}</DialogFailure>}
+              {bookFailure ? (
+                <DialogFailure>{bookFailure}</DialogFailure>
+              ) : bookEntryDate ? (
+                <DialogConsequence>{t('book_consequence', { date: formatDate(bookEntryDate) })}</DialogConsequence>
+              ) : null}
               <Button variant="ghost" onClick={() => setBookOpen(false)}>
                 {t('cancel')}
               </Button>

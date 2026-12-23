@@ -5,7 +5,7 @@ import Link from 'next/link'
 import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogFailure, useDialogFailure } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogFailure, useDialogFailure, DialogConsequence } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { Label } from '@/components/ui/label'
@@ -449,7 +449,11 @@ export default function SpendItemDialog({ itemId, open, onOpenChange, onBooked }
         )}
 
         <DialogFooter>
-          {dialogFailure && <DialogFailure>{dialogFailure}</DialogFailure>}
+          {dialogFailure ? (
+            <DialogFailure>{dialogFailure}</DialogFailure>
+          ) : item && bookable && !linking && canBook ? (
+            <DialogConsequence>{t('book_consequence', { date: formatDate(item.expense_date) })}</DialogConsequence>
+          ) : null}
           {expense?.providerUrl ? (
             <Button variant="outline" asChild>
               <a href={expense.providerUrl} target="_blank" rel="noopener noreferrer">

@@ -11,6 +11,7 @@ import {
   DialogHeader,
   DialogTitle,
   useDialogFailure,
+  DialogConsequence,
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -218,7 +219,11 @@ export default function RefundCreditNoteDialog({
         )}
 
         <DialogFooter>
-          {failure && <DialogFailure>{failure}</DialogFailure>}
+          {failure ? (
+            <DialogFailure>{failure}</DialogFailure>
+          ) : owed !== null && owed > 0 ? (
+            <DialogConsequence>{t('consequence', { amount: formatCurrency(owed, 'SEK') })}</DialogConsequence>
+          ) : null}
           <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={isSubmitting}>
             {t('cancel')}
           </Button>

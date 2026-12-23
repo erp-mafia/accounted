@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogFailure, useDialogFailure } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogFailure, useDialogFailure, DialogConsequence } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
@@ -235,7 +235,11 @@ export default function ProviderHandoffDialog({ open, onOpenChange, provider, in
           </div>
         )}
         <DialogFooter>
-          {dialogFailure && <DialogFailure>{dialogFailure}</DialogFailure>}
+          {dialogFailure ? (
+            <DialogFailure>{dialogFailure}</DialogFailure>
+          ) : !refused && preview && preview.eligible.length > 0 ? (
+            <DialogConsequence>{t('send_consequence', { provider: provider.name })}</DialogConsequence>
+          ) : null}
           {/* A new button once some were refused: the pressed one is gone, and the focus goes to the one that is left. */}
           <Button key={refused ? 'close' : 'cancel'} autoFocus={refused !== null} variant="ghost" disabled={sending} onClick={() => onOpenChange(false)}>
             {refused ? t('close') : t('cancel')}

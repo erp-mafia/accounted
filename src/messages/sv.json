@@ -4,6 +4,7 @@
     "skattekonto_released_description": "{count, plural, one {Verifikatet bokför inte längre skattekontohändelsen som var kopplad till det, så kopplingen togs bort. Bokför händelsen under Att bokföra.} other {Verifikatet bokför inte längre de # skattekontohändelser det var kopplat till, så kopplingarna togs bort. Bokför händelserna under Att bokföra.}}"
   },
   "voucherWarnings": {
+    "confirm_consequence": "Bekräftelsen sparas i verifikatets historik.",
     "title": "Kontrollera verifikatet",
     "help": "Varningarna jämför verifikatet med hur en sådan brukar se ut, med det som redan är bokfört och med momsperioder som redan är deklarerade. Stämmer den mot underlaget bokför du ändå; annars stänger du och rättar den.",
     "intro": "Kontrollera det här innan du bokför:",
@@ -3640,6 +3641,7 @@
     "show_all": "Visa alla"
   },
   "provider_handoff": {
+    "send_consequence": "Läggs upp i {provider}. Inget betalas eller bokförs härifrån.",
     "send_to": "Skicka till {provider}",
     "title": "Skicka till {provider}",
     "intro": "Fakturorna läggs upp i {provider}, där du betalar dem. Inget betalas eller bokförs när du skickar dem.",
@@ -5212,6 +5214,8 @@
     "confirm_k3": "Byt till K3"
   },
   "settings_bookkeeping": {
+    "ib_review_confirm_consequence": "Sparas med ditt namn. Bokföringen ändras inte.",
+    "ib_review_book_consequence": "Skapar ett verifikat med årets ingående balanser och bekräftar granskningen.",
     "series_saved_description": "Nya verifikat använder de uppdaterade serierna.",
     "series_saved_title": "Verifikatserier sparade",
     "series_save_button": "Spara serier",
@@ -8240,6 +8244,7 @@
     "company_link_stopped": "Stoppad: den som skapade länken bokför inte längre i bolaget, så inget tas emot. Koppla från numret och skicka en ny länk."
   },
   "inbox_bulk_book": {
+    "consequence": "Skapar ett verifikat per underlag, mot dess matchade banktransaktion.",
     "dimensions_hint": "Kostnadsställe/projekt sätts på kostnads- och intäktsraderna i varje verifikat.",
     "total_label": "Underlagens summa: {amount}",
     "mixed_currency_totals_label": "Summa per valuta",
@@ -8270,6 +8275,7 @@
     "cancel": "Avbryt"
   },
   "inbox_workspace": {
+    "expense_consequence": "Skapar ett nytt verifikat.",
     "book_direct_consequence": "Skapar ett verifikat med underlaget bifogat.",
     "book_direct_consequence_bank": "Skapar ett verifikat med underlaget bifogat och bokför bankraden.",
     "book_direct_no_bank_row": "Ingen bankrad kopplad",
@@ -10790,6 +10796,7 @@
     "try_again": "Försök igen."
   },
   "credit_note_refund_dialog": {
+    "consequence": "Skapar ett verifikat på {amount} och registrerar återbetalningen.",
     "title": "Registrera återbetalning",
     "description": "Kunden har {amount} tillgodo på kreditfakturan. Ange dagen pengarna betalades tillbaka och kontot de gick ut från.",
     "date_label": "Återbetalningsdatum",
@@ -10805,6 +10812,8 @@
     "ore_read_failed": "Verifikatet för kreditfakturan kunde inte läsas, så beloppet att betala tillbaka är inte känt. Stäng och försök igen."
   },
   "invoice_payment_dialog": {
+    "consequence_sale_first": "Bokför först fakturans försäljning, sedan betalningen mot fakturan.",
+    "consequence": "Skapar ett verifikat: betalningen bokförs mot fakturan.",
     "title": "Bokför betalning",
     "title_suffix": ": {number}",
     "description_sek_suffix": " ({amount} SEK)",
@@ -11118,6 +11127,7 @@
     "expense_registered_description": "Skulden till {name} finns nu i Att göra. Ankomstnummer: {number}"
   },
   "supplier_invoice_detail": {
+    "setoff_consequence": "Skapar ett verifikat daterat {date}. Momsen påverkas inte.",
     "title_self_billed": "Självfaktura {number}",
     "badge_self_billed": "Självfaktura",
     "download_self_billing": "Visa självfaktura",
@@ -11886,6 +11896,8 @@
     "review_shown": "Granskad innan den bokfördes"
   },
   "journal_detail": {
+    "correction_pair_consequence": "Återför {voucher} med en storno och skapar ett ändringsverifikat.",
+    "correct_metadata_consequence": "Rättas i samma verifikat och sparas i rättelsehistoriken med ditt namn.",
     "correcting": "Rättar…",
     "owned_by_field": "Hör till",
     "owner_name_invoice": "Faktura",
@@ -13198,6 +13210,8 @@
     "open_there": "Öppna på {domain}"
   },
   "clients": {
+    "connect_send_again_consequence": "Mejlas till {email} och ersätter den förra länken.",
+    "connect_send_consequence": "Mejlas till {email}.",
     "title": "Klienter",
     "new_client_company": "Nytt klientbolag",
     "added_to_agreement": "Bolaget läggs till i ert avtal.",
@@ -13695,6 +13709,7 @@
     "group_signup": "Registrering"
   },
   "transactions": {
+    "dialog_batch_duplicate_consequence": "{count, plural, one {Skapar ett nytt verifikat.} other {Skapar # nya verifikat, ett per transaktion.}}",
     "bank_file_decimal_mark_placeholder": "Väljs ur filen",
     "bank_file_decimal_mark_undecided": "Beloppet {cell} kan betyda {dot} eller {comma}, och inget annat belopp i filen avgör vilket. Välj decimalavgränsare så läser vi filen rätt.",
     "th_category": "Kategori",
@@ -14258,6 +14273,7 @@
     "collections_excluded_failed": "Inställningen kunde inte sparas"
   },
   "reminders_setup": {
+    "invoice_send_consequence": "Mejlas till {email}.",
     "automatic_heading": "Skicka automatiskt",
     "automatic_on": "Påminnelser skickas automatiskt sedan {date} när bankkontrollen gått igenom. Påminnelser där banken inte kunde kontrolleras väntar fortfarande på ditt godkännande i Att göra.",
     "automatic_offer": "De senaste {count} omgångarna godkändes utan ändringar. Vill du att påminnelserna skickas automatiskt från och med nu? De som banken inte kunde kontrollera väntar fortfarande på dig.",
@@ -14366,6 +14382,7 @@
     "customer_excluded_off": "Kunden kan få påminnelser igen"
   },
   "reminders": {
+    "batch_consequence": "Mejlas till kunderna direkt.",
     "batch_title": "Skicka {count, plural, =0 {inga påminnelser} one {en påminnelse} other {# påminnelser}}?",
     "batch_intro": "Kunderna nedan får en påminnelse per e-post när du godkänner. Varje faktura kontrolleras igen mot bokföringen och banken när den skickas, så en faktura som hunnit bli betald hoppas över. Bocka ur dem som inte ska få någon påminnelse.",
     "batch_loading": "Hämtar påminnelserna…",
@@ -14483,6 +14500,8 @@
     "archived": "Arkiverad"
   },
   "webshop_orders": {
+    "mark_consequence": "Inget verifikat skapas. Går att ångra i radmenyn.",
+    "bulk_consequence": "Skapar {count, plural, one {ett verifikat} other {# verifikat, ett per order}}.",
     "title": "Order",
     "all_stores": "Alla butiker",
     "store_picker_aria": "Välj butik",
@@ -16341,6 +16360,7 @@
     "issue_FORA_NOTHING_IN_MONTH": "Ingen anställd med Fora-kod var anställd eller fick lön den här månaden."
   },
   "salary_run": {
+    "payslips_channel_consequence": "Skickas till de anställda i körningen.",
     "title": "Lönekörning {period}",
     "title_extra": "Lönekörning {period}, körning {number}",
     "payment_date_label": "Utbetalning",
@@ -19670,6 +19690,7 @@
     "no_claims_in_filter": "Inga utlägg med den statusen."
   },
   "mileage": {
+    "book_consequence": "Skapar ett verifikat daterat {date} för periodens obokförda resor.",
     "title": "Körjournal",
     "new_trip": "Ny resa",
     "edit_trip": "Ändra resa",
@@ -20236,6 +20257,7 @@
     "supplement_note": "Dokumentet beskriver programmet och företagets inställningar. Företagets egna rutiner, arkivplan och ansvariga fyller du i med mallarna under Hjälp."
   },
   "parties": {
+    "setoff_consequence": "Skapar ett verifikat med en kvittningsavräkning bifogad.",
     "section_open_items": "Öppna poster",
     "setoff_action": "Kvitta",
     "open_items_none": "Inga öppna fakturor.",
@@ -20503,6 +20525,7 @@
     "cp_load_failed": "Kunde inte hämta motparterna."
   },
   "tx_expense_payout_match": {
+    "confirm_consequence": "{count, plural, one {Skapar ett verifikat och markerar utlägget som utbetalt.} other {Skapar ett verifikat och markerar # utlägg som utbetalda.}}",
     "title": "Bokför återbetalning av utlägg",
     "description": "Överföringen bokförs mot personens skuldkonto, utläggen markeras som utbetalda och transaktionen kopplas till verifikatet.",
     "claims_one": "1 kvitto · {date}",
@@ -20512,6 +20535,7 @@
     "confirm": "Bokför återbetalningen"
   },
   "tx_expense_claim_picker": {
+    "confirm_consequence": "{count, plural, one {Skapar ett verifikat och markerar utlägget som utbetalt.} other {Skapar ett verifikat och markerar # utlägg som utbetalda.}}",
     "title": "Matcha mot utlägg",
     "description": "Välj de utlägg som överföringen täcker. Summan måste stämma exakt med beloppet på raden.",
     "person_label": "Person",
@@ -20986,6 +21010,7 @@
     "acknowledge_swedish_vat": "Jag vill fakturera med svensk moms trots att kunden är ett EU-företag utan validerat momsnummer."
   },
   "skills_registry": {
+    "share_consequence": "Granskas av Accounted innan något publiceras.",
     "title": "Arbetssätt",
     "help": "Arbetssätt är det du ger din egen AI: arbetsflöden den gör, kunskap den följer och analyser den räknar fram. Koppla din AI för att använda dem.",
     "help_knowledge": "Det agenten kan om reglerna: svenska regler per område, för din bolagsform och bransch. Öppna ett område för att läsa det.",
@@ -22377,6 +22402,8 @@
     "apply_error": "Uppdelningen misslyckades"
   },
   "bank_connect_invite": {
+    "create_link_consequence": "Inget mejlas härifrån: du får länken att kopiera.",
+    "send_consequence": "Mejlas till {email}.",
     "title": "Skicka länk till firmatecknare",
     "description": "Firmatecknaren öppnar länken utan att logga in, väljer bank, signerar med BankID och väljer konton.",
     "description_bank": "Firmatecknaren öppnar länken utan att logga in, signerar med BankID hos {bank} och väljer konton.",
@@ -22412,6 +22439,7 @@
     "back_to_link": "Tillbaka till listan"
   },
   "payment_signing_link": {
+    "send_consequence": "Mejlas till {email}. Inget betalas förrän länken är signerad.",
     "title": "Be någon annan signera",
     "description": "{count, plural, one {En betalning} other {# betalningar}} om totalt {total}. Den du skickar länken till granskar och signerar med BankID utan att logga in i Accounted.",
     "email_label": "E-post till den som ska signera",
@@ -22663,6 +22691,11 @@
     "reason_incomplete": "Förfallodagen saknas, så det går inte att göra en QR-kod."
   },
   "bank_payments": {
+    "approve_and_request_consequence": "Godkänns med ditt namn. Sedan väljer du vem som får länken.",
+    "confirm_and_sign_consequence": "Godkänns med ditt namn och skickas till banken när du har signerat.",
+    "sign_now_consequence": "Godkänns nu och skickas till banken när du har signerat med BankID.",
+    "sign_consequence": "Skickas till banken när du har signerat med BankID.",
+    "approve_consequence": "{count, plural, one {Inget skickas till banken förrän betalningen signeras med BankID.} other {Inget skickas till banken förrän betalningarna signeras med BankID.}}",
     "confirm_new_manual_payee": "Nytt konto {payee}: jag har kontrollerat att det tillhör {name}",
     "manual_booked_against": "Bokförs mot konto {account} när banken har dragit pengarna.",
     "payee_alert_badge": "Nya bankuppgifter",
@@ -22889,6 +22922,10 @@
     "open_verification_form": "Öppna formuläret"
   },
   "bank_payments_allowance": {
+    "ask_support_consequence": "Förfrågan mejlas till supporten.",
+    "ask_deciders_consequence": "Frågan mejlas till dem som kan slå på det.",
+    "ask_byra_consequence": "Frågan mejlas till {byra}.",
+    "open_consequence": "Slås på direkt, och ett kvitto mejlas.",
     "title": "Begär fler betalningar",
     "description": "I dag ingår {included} bankbetalningar i månaden. Berätta hur många ni behöver, så hör vi av oss.",
     "description_plain": "Berätta hur många bankbetalningar i månaden ni behöver, så hör vi av oss.",
@@ -23413,6 +23450,7 @@
     "failed": "Bokföringens start kunde inte sparas. Försök igen."
   },
   "pos_sales": {
+    "book_consequence": "Skapar ett verifikat daterat {date} med dagsrapporten som underlag.",
     "title": "Kassarapporter",
     "help": "Varje affärsdag hämtas från kassasystemet via Accounted Connect morgonen efter att dagen stängt. Öppna en dag för att se försäljning per momssats, betalningar och hur dagen bokförs. När du bokför blir dagen en dagskassa i bokföringen med dagsrapporten som underlag. Kort och Swish bokförs mot 1686 och nollställs när pengarna kommer till banken, så försäljningen bokförs bara en gång.",
     "fetch_now": "Hämta nu",
@@ -23748,6 +23786,7 @@
     "health_state_waiting": "Väntar på första hämtningen"
   },
   "spend": {
+    "book_consequence": "Skapar ett verifikat daterat {date} med kvittot som underlag.",
     "title": "Kortköp",
     "help": "Utgifter från ett kopplat företagskort eller en utgiftsplattform, som Pleo, kommer hit via Accounted Connect med kvitton och kontering. Öppna en utgift för att se hur den bokförs. Inget bokförs förrän du godkänner det, och varje utgift blir ett eget verifikat med kvittot som underlag. Insättningar till och uttag från kortkontot bokförs från bankraden, inte här.",
     "fetch_now": "Hämta nu",
@@ -24466,6 +24505,10 @@
     "failure_generic": "BankID-signeringen kunde inte slutföras. Försök igen."
   },
   "customer_loss": {
+    "recovery_consequence": "Skapar ett verifikat. Fakturan förblir avskriven.",
+    "not_booked_consequence": "Inget verifikat skapas. Fakturan markeras som avskriven.",
+    "confirmed_consequence": "Skapar ett verifikat daterat {date} med underlaget bifogat.",
+    "doubtful_consequence": "Skapar ett verifikat daterat {date}.",
     "menu": "Bokför kundförlust",
     "title": "Bokför kundförlust för faktura {number}",
     "description": "Välj om förlusten är befarad eller konstaterad. Verifikatet bokförs när du bekräftar.",
@@ -27647,6 +27690,10 @@
     }
   },
   "usage_limit": {
+    "ask_deciders_consequence": "Frågan mejlas till dem som kan slå på det.",
+    "ask_byra_consequence": "Frågan mejlas till {byra}.",
+    "turn_on_and_send_consequence": "Slås på direkt, sedan skickas det du höll på med.",
+    "turn_on_consequence": "Slås på direkt till priset ovan.",
     "price_changed": "Priset är nu {price} st{gauge, select, yes { i månaden} other {}}. Tryck igen för att slå på.",
     "waiting": "{waiting} dokument som väntar på underskrift är inräknade.",
     "ask": "Skicka fråga",
@@ -28637,6 +28684,7 @@
     "away_unknown": "Vi fick inget svar. Titta under Det du har skickat in om din anmälan står kvar, och anmäl dig igen om den saknas."
   },
   "employee_expenses": {
+    "approve_consequence": "Skapar ett verifikat, och {name} får beslutet per mejl.",
     "mode": "Utlägg",
     "form_description": "Vad gällde köpet?",
     "form_description_placeholder": "Till exempel: tåg till kundmöte i Göteborg",
@@ -28709,6 +28757,7 @@
     "approve_failed_title": "Det gick inte att godkänna utlägget"
   },
   "expense_submitters": {
+    "send_consequence": "Inbjudan mejlas till {email}.",
     "title": "Medlemmar som skickar in utlägg",
     "help": "En medlem som inte är anställd kan få en egen inloggning och skicka in sina utlägg med kvitto. Du godkänner varje utlägg här innan det bokförs. Medlemmen ser bara sina egna utlägg, inget annat i bokföringen.",
     "empty": "Ingen medlem har en egen inloggning än.",
