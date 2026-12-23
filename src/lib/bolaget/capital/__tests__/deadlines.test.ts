@@ -255,7 +255,7 @@ describe('raiseLedgerKu31Deadlines', () => {
     expect(vi.mocked(writeSystemDeadline).mock.calls.map((c) => c[1])).toEqual([REMINDED])
   })
 
-  it('looks into the books of a few companies at a time, so that a night with many to check ends inside the limit', async () => {
+  it('looks into the books of a few companies at a time', async () => {
     const ids = Array.from({ length: 12 }, (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`)
     mock.setTable('companies', { data: ids.map((id) => ({ id, entity_type: 'aktiebolag' })) })
     mock.setTable('rpc:companies_with_equity_payouts_among', { data: ids.map((company_id) => ({ company_id })) })
@@ -315,7 +315,7 @@ describe('raiseLedgerKu31Deadlines', () => {
     mock.setTable('deadlines', { data: [] })
     mock.setTable('company_settings', { data: [] })
     vi.mocked(writeSystemDeadline).mockImplementation(async (_service, companyId) => {
-      if (companyId !== OWN_KU) throw new Error('insert failed')
+      if (companyId !== OWN_KU) throw new Error('insert failed', { cause: { code: '57014' } })
     })
     expect(await raiseLedgerKu31Deadlines(mock.supabase as never, '2026-12-02')).toEqual({ ...QUIET_RUN, raised: 1, failed: 2, reasons: ['reminder not raised: insert failed'], companies: [PAID, REMINDED] })
   })
@@ -323,6 +323,17 @@ describe('raiseLedgerKu31Deadlines', () => {
   it('counts an open reminder that could not be moved and still raises the others', async () => {
     vi.mocked(writeSystemDeadline).mockRejectedValueOnce(new Error('update failed'))
     expect(await raiseLedgerKu31Deadlines(mock.supabase as never, '2026-12-02')).toEqual({ ...QUIET_RUN, raised: 1, failed: 1, reasons: ['reminder not moved: update failed'], companies: [REMINDED] })
+  })
+
+  it('counts a closed reminder that could not be opened again', async () => {
+    const closed = { ...STORED_REMINDER, company_id: PAID, is_completed: true, completed_at: '2026-06-01T10:00:00Z' }
+    mock.setTable('deadlines', (chain) => {
+      if (chain.some(({ method }) => method === 'update')) return TIMEOUT
+      return { data: chain.some(({ method }) => method === 'range') ? [] : [closed] }
+    })
+    mock.setTable('rpc:companies_with_dividend_payouts', { data: [{ company_id: PAID }] })
+    expect(await raiseLedgerKu31Deadlines(mock.supabase as never, '2026-12-02')).toEqual({ ...QUIET_RUN, failed: 1, reasons: [expect.stringContaining('statement timeout')], companies: [PAID] })
+    expect(writeSystemDeadline).not.toHaveBeenCalled()
   })
 
   it('takes a reminder somebody else raised while the run went on as there, not as a failure', async () => {

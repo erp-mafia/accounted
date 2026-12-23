@@ -309,7 +309,11 @@ async function companiesNamedBy(service: SupabaseClient, fn: LedgerRead, args: R
  */
 const SLICES_IN_FLIGHT = 4
 
-/** Companies whose year is checked at once, for the same two reasons: a check may read a whole year of the books. */
+/**
+ * Companies whose year is checked at once: more than one, so that a night with
+ * many to check stays far from the job's limit, and few, since each check may
+ * read a whole year of the books.
+ */
 const COMPANIES_IN_FLIGHT = 4
 
 /** What a run of raiseLedgerKu31Deadlines did. */
