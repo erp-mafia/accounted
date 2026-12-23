@@ -41,6 +41,7 @@ import { todayIsoStockholm } from '@/lib/dates/iso'
 import { arsredovisningDatering } from '@/lib/bokslut/arsredovisning/datering'
 import { signatureDate } from '@/lib/bokslut/arsredovisning/signature-pages'
 import { effectiveDisclosureTexts } from '@/lib/bokslut/arsredovisning/register-disclosures'
+import { FINANCIAL_ASSETS_NOTE_TITLE } from '@/lib/bokslut/arsredovisning/ledger-fixed-asset-notes'
 import { statementNoteReferences } from '@/lib/bokslut/arsredovisning/note-references'
 import { k2EquityTableInput } from '@/lib/bokslut/arsredovisning/equity-specification'
 import { dispositionText, statedDividend } from '@/lib/bokslut/arsredovisning/disposition-text'
@@ -426,6 +427,9 @@ export async function buildIxbrlInput(
       ...(note.concept ? { concept: note.concept } : {}),
       ...(note.conceptTexts && note.conceptTexts.length > 0 ? { conceptTexts: note.conceptTexts } : {}),
       ...(note.figures ? { figures: note.figures } : {}),
+      ...(note.title === FINANCIAL_ASSETS_NOTE_TITLE && note.posts && note.posts.length > 0
+        ? { financialPosts: note.posts }
+        : {}),
     })),
     // The statements' Not column, read from the same notes and statements as
     // the PDF's (note-references.ts); spread only when a line has a note.

@@ -4684,6 +4684,34 @@ describe('buildArsredovisningData: finansiella anläggningstillgångar (ÅRL 5 k
     },
   )
 
+  it.each(['k2', 'k3'] as const)('%s: a balance moved within the post is no movement, and the report says how it was read', async (framework) => {
+    plantYear([row('1380', 'Andra långfristiga fordringar', 500, 0, 500), row('1385', 'Kapitalförsäkring', 0, 500, 0)])
+    const supabase = makeSupabase({
+      accountingFramework: framework,
+      equityEntries: [
+        {
+          id: 'v-move',
+          voucher_series: 'A',
+          voucher_number: 12,
+          entry_date: '2025-05-02',
+          description: null,
+          source_type: 'manual',
+          status: 'posted',
+          reverses_id: null,
+          lines: [
+            { account_number: '1385', debit_amount: 500, credit_amount: 0 },
+            { account_number: '1380', debit_amount: 0, credit_amount: 500 },
+          ],
+        },
+      ],
+    })
+    // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
+    const data = await buildArsredovisningData(supabase, 'co1', 'fp1')
+    const body = plain(data.noter.find((n) => n.title === 'Finansiella anläggningstillgångar')?.body)
+    expect(body).toContain('  Tillkommande: 0 kr\n  Avgående: 0 kr')
+    expect(data.warnings.filter((w) => w.includes('omföring inom posten'))).toEqual([expect.stringContaining('A12')])
+  })
+
   it.each(['k2', 'k3'] as const)('%s: a company without financial fixed assets has no such note', async (framework) => {
     plantYear([row('1930', 'Företagskonto', 1_000, 500, 0)])
     const supabase = makeSupabase({ accountingFramework: framework })

@@ -139,6 +139,7 @@ import {
   buildTangibleImpairmentNote,
   costDebitsByPost,
   financialAccountsMovedBothWays,
+  financialMoveWithinPostWarnings,
   grossMovementsByPost,
   grossOpeningsByPost,
   hasBothWriteDownMovements,
@@ -1804,7 +1805,7 @@ async function financialFixedAssetsNote(
     balanceSheet: K2MappingResult['br'] | null
   },
   noteNumber: number,
-): Promise<NoteEntry | null> {
+): Promise<{ note: NoteEntry | null; warnings: string[] }> {
   const bothWays = financialAccountsMovedBothWays(year.tbFullRows, year.underK3)
   const vouchers =
     bothWays.length > 0
@@ -1815,11 +1816,12 @@ async function financialFixedAssetsNote(
           bothWays,
         )
       : []
-  return buildFinancialFixedAssetsNote(year.tbFullRows, noteNumber, {
+  const note = buildFinancialFixedAssetsNote(year.tbFullRows, noteNumber, {
     underK3: year.underK3,
     vouchers,
     balanceSheetPost: (post) => year.balanceSheet?.[post]?.current,
   })
+  return { note, warnings: financialMoveWithinPostWarnings(year.tbFullRows, vouchers, year.underK3) }
 }
 
 async function buildK2Noter(
@@ -1988,7 +1990,8 @@ async function buildK2Noter(
     { fiscalPeriodId, periodStart, periodEnd, tbFullRows, underK3: false, balanceSheet },
     notes.length + 1,
   )
-  if (financialNote) notes.push(financialNote)
+  warnings.push(...financialNote.warnings)
+  if (financialNote.note) notes.push(financialNote.note)
 
   // Medelantal anställda: FTE-weighted average per ÅRL 5:20 §. We fetch the
   // full employment-window data because the column 'is_active' doesn't exist
@@ -2329,7 +2332,8 @@ async function buildK3Noter(
     { fiscalPeriodId, periodStart: periodStartIso, periodEnd: periodEndIso, tbFullRows, underK3: true, balanceSheet },
     notes.length + 1,
   )
-  if (financialNote) notes.push(financialNote)
+  warnings.push(...financialNote.warnings)
+  if (financialNote.note) notes.push(financialNote.note)
 
   // 3c. Pågående arbeten under successiv vinstavräkning: the gross amounts
   // netted per uppdrag on 1620 and 2450 (ÅRL 5 kap. 5 §, K3 23.27), from the

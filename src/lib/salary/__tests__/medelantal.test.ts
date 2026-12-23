@@ -202,5 +202,7 @@ describe('hadEmployeeInPeriod', () => {
     expect(hadEmployeeInPeriod([], '2025-01-01', '2025-12-31')).toBe(false)
     expect(hadEmployeeInPeriod([employed('2024-03-01', '2024-12-31')], '2025-01-01', '2025-12-31')).toBe(false)
     expect(hadEmployeeInPeriod([employed('2026-01-01', null)], '2025-01-01', '2025-12-31')).toBe(false)
+    // An end date before the start date holds no day.
+    expect(hadEmployeeInPeriod([employed('2025-12-01', '2025-01-01')], '2025-01-01', '2025-12-31')).toBe(false)
   })
 })

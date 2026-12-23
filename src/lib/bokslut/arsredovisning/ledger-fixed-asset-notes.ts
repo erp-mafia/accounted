@@ -30,7 +30,10 @@ type Row = Pick<
   'account_number' | 'account_name' | 'opening_debit' | 'opening_credit' | 'period_debit' | 'period_credit' | 'closing_debit' | 'closing_credit'
 >
 
-const POST_LABELS: Record<string, string> = {
+export const FINANCIAL_ASSETS_NOTE_TITLE = 'Finansiella anläggningstillgångar'
+
+/** The heading of each post in the note on finansiella anläggningstillgångar, by the post's concept. */
+export const FINANCIAL_POST_LABELS: Record<string, string> = {
   AndelarKoncernforetag: 'Andelar i koncernföretag',
   FordringarKoncernforetagLangfristiga: 'Fordringar hos koncernföretag',
   AndelarIntresseforetagGemensamtStyrdaForetag: 'Andelar i intresseföretag och gemensamt styrda företag',
@@ -41,6 +44,9 @@ const POST_LABELS: Record<string, string> = {
   LanDelagareNarstaende: 'Lån till delägare eller närstående',
   AndraLangfristigaFordringar: 'Andra långfristiga fordringar',
 }
+
+/** The row of a post's redovisat värde, which the iXBRL document tags as the post (financial-asset-note.ts). */
+export const FINANCIAL_CARRYING_LABEL = 'Utgående redovisat värde'
 
 const IMPAIRMENT_NAME = /nedskrivning/i
 
@@ -105,7 +111,7 @@ function financialPosts(rows: readonly Row[], underK3: boolean): FinancialPost[]
       && moved(row),
   )
   return K2_BR_MAPPINGS.flatMap((mapping) => {
-    const label = POST_LABELS[mapping.concept]
+    const label = FINANCIAL_POST_LABELS[mapping.concept]
     const inPost = financial.filter((row) =>
       mapping.ranges.some((range) => row.account_number >= range.start && row.account_number <= range.end),
     )
@@ -139,9 +145,36 @@ export function financialAccountsMovedBothWays(rows: readonly Row[], underK3: bo
 /** The year's movement on accounts of one kind, without what only went in and out (internalMovement). */
 function yearsMovement(rows: Row[], vouchers: readonly WriteDownVoucher[], movedBetween: MovedBetween): Movement {
   const sum = sumMovement(rows)
-  const internal = internalMovement(new Set(rows.map((row) => row.account_number)), vouchers, movedBetween)
+  const internal = internalMovement(accountsOf(rows), vouchers, movedBetween)
   const taken = Math.max(0, Math.min(internal, sum.increase, -sum.decrease))
   return { ...sum, increase: roundOre(sum.increase - taken), decrease: roundOre(sum.decrease + taken) }
+}
+
+const accountsOf = (rows: readonly Row[]) => new Set(rows.map((row) => row.account_number))
+
+/**
+ * What the note left out as moved within a post, per post, for the user to
+ * judge: the ledger cannot tell that from one holding exchanged for another
+ * at the same amount, and an exchange is both an acquisition and a disposal.
+ */
+export function financialMoveWithinPostWarnings(
+  rows: readonly Row[],
+  vouchers: readonly WriteDownVoucher[],
+  underK3: boolean,
+): string[] {
+  const undone = new Set(vouchers.flatMap((voucher) => (voucher.reverses_id ? [voucher.id, voucher.reverses_id] : [])))
+  return financialPosts(rows, underK3).flatMap(({ label, cost, impairment }) => {
+    const movedBetween = holdingsMovedWithin(accountsOf([...cost, ...impairment]))
+    const moves = vouchers
+      .filter((voucher) => !undone.has(voucher.id))
+      .map((voucher) => ({ voucher: voucher.voucher, amount: movedBetween(accountsOf(cost), voucher) }))
+      .filter((move) => move.amount >= 0.005)
+    if (moves.length === 0) return []
+    const named = moves.map((move) => `${move.voucher ?? 'utan nummer'} (${fmt(move.amount)})`).join(', ')
+    return [
+      `Noten Finansiella anläggningstillgångar: verifikat ${named} flyttar belopp mellan konton i posten ${label}. Det räknas som en omföring inom posten, inte som ett köp och en försäljning. Var det ett byte av ett innehav mot ett annat ska noten visa båda (ÅRL 5 kap. 8 §): rätta då bokföringen så att försäljningen och köpet står i var sitt verifikat.`,
+    ]
+  })
 }
 
 const isZero = (movement: Movement) =>
@@ -162,8 +195,9 @@ export function buildFinancialFixedAssetsNote(
   const blocks: string[] = []
   const posts: string[] = []
   for (const { post, label, cost: costRows, impairment: impairmentRows } of financialPosts(rows, opts.underK3)) {
-    const cost = yearsMovement(costRows, opts.vouchers ?? [], holdingsMovedBetween)
-    const impairment = yearsMovement(impairmentRows, opts.vouchers ?? [], holdingsWriteDownsMovedBetween)
+    const inPost = accountsOf([...costRows, ...impairmentRows])
+    const cost = yearsMovement(costRows, opts.vouchers ?? [], holdingsMovedWithin(inPost))
+    const impairment = yearsMovement(impairmentRows, opts.vouchers ?? [], holdingsWriteDownsMovedWithin(inPost))
     if (isZero(cost) && isZero(impairment)) continue
     const lines = [
       label,
@@ -185,12 +219,12 @@ export function buildFinancialFixedAssetsNote(
     const carrying = cost.closing + impairment.closing
     const printed = opts.balanceSheetPost?.(post)
     const tied = typeof printed === 'number' && Math.abs(printed - carrying) <= 1.5
-    lines.push(`  Utgående redovisat värde: ${fmt(tied ? printed : carrying)}`)
+    lines.push(`  ${FINANCIAL_CARRYING_LABEL}: ${fmt(tied ? printed : carrying)}`)
     blocks.push(lines.join('\n'))
     posts.push(post)
   }
   if (blocks.length === 0) return null
-  return { number: noteNumber, title: 'Finansiella anläggningstillgångar', body: blocks.join('\n\n'), posts }
+  return { number: noteNumber, title: FINANCIAL_ASSETS_NOTE_TITLE, body: blocks.join('\n\n'), posts }
 }
 
 /**
@@ -359,6 +393,8 @@ export function writeDownsOutsideRegisterByPost(
 /** A year's verifikat as far as the notes' accounts need it. */
 export interface WriteDownVoucher {
   id: string
+  /** Its number as printed ("A12"), for a message about it. */
+  voucher?: string | null
   /** The verifikat this one reverses (a storno), or null. */
   reverses_id: string | null
   /** 'opening_balance' marks a year's ingående balans, which is no movement of the year. */
@@ -399,14 +435,17 @@ const writeDownsMovedBetween: MovedBetween = (accounts, voucher) => {
 /**
  * Accounts of anskaffningsvärden: a holding sold and another bought in one
  * verifikat also credits one account and debits another, with the money, the
- * claim or the gain on its other lines. So a balance only moved when every
- * line is on a financial fixed asset, from one account to another; anything
- * else stays as booked.
+ * claim or the gain on its other lines, and a holding that leaves for another
+ * post while another comes in does the same. So a balance only moved when
+ * every line is on the post itself (inPost: its anskaffningsvärden and its
+ * nedskrivningar) and one account rose by what another fell; anything else
+ * stays as booked. A new holding taken up at the old one's carrying amount,
+ * its nedskrivningar on the other lines, is an exchange.
  */
-const holdingsMovedBetween: MovedBetween = (accounts, voucher) => {
+const holdingsMovedWithin = (inPost: ReadonlySet<string>): MovedBetween => (accounts, voucher) => {
   const net = new Map<string, number>()
   for (const line of voucher.lines) {
-    if (k2BrSectionForAccount(line.account_number, 'aktiebolag') !== 'finansiellaAnlaggningstillgangar') return 0
+    if (!inPost.has(line.account_number)) return 0
     if (!accounts.has(line.account_number)) continue
     net.set(line.account_number, (net.get(line.account_number) ?? 0) + (line.debit || 0) - (line.credit || 0))
   }
@@ -416,12 +455,12 @@ const holdingsMovedBetween: MovedBetween = (accounts, voucher) => {
     raised += Math.max(0, amount)
     lowered += Math.max(0, -amount)
   }
-  return Math.min(raised, lowered)
+  return Math.abs(raised - lowered) < 0.005 ? raised : 0
 }
 
 /** The holdings' nedskrivningar: as any write-down, and they also move with a holding that does. */
-const holdingsWriteDownsMovedBetween: MovedBetween = (accounts, voucher) =>
-  Math.max(writeDownsMovedBetween(accounts, voucher), holdingsMovedBetween(accounts, voucher))
+const holdingsWriteDownsMovedWithin = (inPost: ReadonlySet<string>): MovedBetween => (accounts, voucher) =>
+  Math.max(writeDownsMovedBetween(accounts, voucher), holdingsMovedWithin(inPost)(accounts, voucher))
 
 /**
  * What the year's verifikat put on both sides of the accounts without

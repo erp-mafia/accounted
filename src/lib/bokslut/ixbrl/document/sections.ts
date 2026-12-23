@@ -21,6 +21,7 @@ import type { FlerarsRow, IxbrlArsredovisningInput, Resultatdisposition } from '
 import type { FactWriter } from './ix'
 import { periodColumnLabel, unbroken, type Ctx } from './layout'
 import { renderDepreciationPrinciples } from './depreciation-principles'
+import { renderFinancialAssetNote } from './financial-asset-note'
 import { renderFixedAssetTables } from './fixed-asset-note'
 import { renderConceptTexts, textConceptContext } from './note-concepts'
 import { renderNoteFigures } from './note-figures'
@@ -492,6 +493,9 @@ export function renderNotes(
       // The K2 note on avskrivningar: each row a tuple of its post's table
       // of avskrivningsprinciper (depreciation-principles.ts).
       parts.push(...renderDepreciationPrinciples(writer, registry, note.body, note.depreciationPrinciples))
+    } else if (note.financialPosts && note.financialPosts.length > 0) {
+      // Text, with each post's redovisat värde tagged (financial-asset-note.ts).
+      parts.push(...renderFinancialAssetNote(writer, registry, input, { body: note.body, posts: note.financialPosts }, warnings))
     } else if (conceptTexts) {
       // K3 note 1: each principle a fact of its own concept.
       parts.push(...renderConceptTexts(writer, registry, conceptTexts, opts))

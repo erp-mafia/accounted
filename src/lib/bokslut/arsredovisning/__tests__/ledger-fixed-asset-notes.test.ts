@@ -3,6 +3,7 @@ import {
   buildFinancialFixedAssetsNote,
   buildTangibleImpairmentNote,
   financialAccountsMovedBothWays,
+  financialMoveWithinPostWarnings,
   grossMovementsByPost,
   grossOpeningsByPost,
   hasBothWriteDownMovements,
@@ -158,6 +159,44 @@ describe('buildFinancialFixedAssetsNote: what came in and went out', () => {
       return row(r.account_number, r.account_name, r.opening_debit, total, total)
     })
     expect(bodyOf(both, [switched, back])).toContain('  Tillkommande: 0 kr\n  Avgående: 0 kr\n  Utgående anskaffningsvärde: 500 kr')
+  })
+
+  it('keeps a holding that left for another post and one that came from it, in one verifikat', () => {
+    // 500 goes from Andra långfristiga värdepappersinnehav to Andra
+    // långfristiga fordringar and another holding of 300 the other way.
+    const rows = [
+      row('1350', 'Andelar i börsnoterade företag', 500, 0, 500),
+      row('1351', 'Andelar i fonder', 0, 300, 0),
+      row('1380', 'Andra långfristiga fordringar', 0, 500, 0),
+      row('1385', 'Kapitalförsäkring', 300, 0, 300),
+    ]
+    const swap = voucher('swap', [['1380', 500, 0], ['1350', 0, 500], ['1351', 300, 0], ['1385', 0, 300]])
+    const [securities, receivables] = bodyOf(rows, [swap])?.split('\n\n') ?? []
+    expect(securities).toContain('  Tillkommande: 300 kr\n  Avgående: \u2212500 kr')
+    expect(receivables).toContain('  Tillkommande: 500 kr\n  Avgående: \u2212300 kr')
+  })
+
+  it('keeps a new holding taken up at the carrying amount of an impaired one', () => {
+    const rows = [
+      row('1350', 'Andelar i börsnoterade företag', 500, 0, 500),
+      row('1351', 'Andelar i fonder', 0, 450, 0),
+      row('1358', 'Ackumulerade nedskrivningar', -50, 50, 0),
+    ]
+    const exchange = voucher('exchange', [['1351', 450, 0], ['1358', 50, 0], ['1350', 0, 500]])
+    const body = bodyOf(rows, [exchange])
+    expect(body).toContain('  Tillkommande: 450 kr\n  Avgående: \u2212500 kr')
+    expect(body).toContain('  Årets nedskrivningar: 0 kr\n  Återförda och avgående nedskrivningar: 50 kr')
+    expect(financialMoveWithinPostWarnings(rows, [exchange], false)).toEqual([])
+  })
+
+  it('names the verifikat it read as moved within the post, unless it was reversed', () => {
+    const rows = [row('1380', 'Andra långfristiga fordringar', 500, 0, 500), row('1385', 'Kapitalförsäkring', 0, 500, 0)]
+    const move = voucher('move', [['1385', 500, 0], ['1380', 0, 500]], { voucher: 'A12' })
+    const warnings = financialMoveWithinPostWarnings(rows, [move, deposit], false)
+    expect(warnings).toHaveLength(1)
+    expect(plain(warnings[0])).toContain('verifikat A12 (500 kr) flyttar belopp mellan konton i posten Andra långfristiga fordringar')
+    const back = voucher('back', [['1380', 500, 0], ['1385', 0, 500]], { source_type: 'storno', reverses_id: 'move' })
+    expect(financialMoveWithinPostWarnings(rows, [move, back], false)).toEqual([])
   })
 
   it('has no block for a post that only held a verifikat and its storno', () => {
