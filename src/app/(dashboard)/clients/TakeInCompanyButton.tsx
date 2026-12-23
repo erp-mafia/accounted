@@ -9,6 +9,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { useToast } from '@/components/ui/use-toast'
+import { RowFailure, useRowFailure } from '@/components/ui/row-failure'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import type { TakeInCandidate } from '@/lib/clients/take-in'
 
@@ -37,6 +38,8 @@ export default function TakeInCompanyButton(
   const [companies, setCompanies] = useState<TakeInCandidate[] | null>(null)
   const [loadFailed, setLoadFailed] = useState(false)
   const [askingId, setAskingId] = useState<string | null>(null)
+  // A request that failed is said under its company's row, where it was pressed.
+  const { failureFor, fail: failRow, clear: clearRow } = useRowFailure()
   // The owned company whose move waits on its one confirm.
   const [confirmingId, setConfirmingId] = useState<string | null>(null)
   // An ask or a move landed while the dialog was open: the page reads again when it closes.
@@ -77,12 +80,13 @@ export default function TakeInCompanyButton(
   async function ask(companyId: string) {
     if (askingId) return
     setAskingId(companyId)
+    clearRow()
     const res = await fetch('/api/clients/take-in', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ company_id: companyId }),
     }).catch(() => {
-      // A network failure is shown as the failed toast below; nothing was asked.
+      // A network failure is said under the row below; nothing was asked.
       return null
     })
     const body = res ? ((await res.json().catch(() => ({}))) as { data?: { email_sent?: boolean; moved?: boolean }; error?: unknown }) : {}
@@ -90,11 +94,7 @@ export default function TakeInCompanyButton(
     setConfirmingId(null)
     const owned = companies?.find((c) => c.companyId === companyId)?.ownedByYou ?? false
     if (!res?.ok || !body.data) {
-      toast({
-        title: owned ? t('take_in_move_failed') : t('take_in_failed'),
-        description: getErrorMessage(body, { locale, statusCode: res?.status }),
-        variant: 'destructive',
-      })
+      failRow(companyId, `${owned ? t('take_in_move_failed') : t('take_in_failed')}: ${getErrorMessage(body, { locale, statusCode: res?.status })}`)
       return
     }
     changed.current = true
@@ -181,6 +181,7 @@ export default function TakeInCompanyButton(
                       {t('take_in_ask')}
                     </Button>
                   )}
+                  <RowFailure className="basis-full">{failureFor(c.companyId)}</RowFailure>
                 </li>
               ))}
             </ul>
