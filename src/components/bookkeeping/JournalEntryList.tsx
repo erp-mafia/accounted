@@ -155,7 +155,7 @@ function revealOpenedRowOnPhone(row: HTMLElement) {
 // The sort order is a priority-ordered STACK of keys (max 3): the second key
 // breaks ties in the first, and so on. Plain click sets a single key;
 // shift-click stacks.
-type SortColumn = 'voucher' | 'date' | 'description' | 'total'
+type SortColumn = 'voucher' | 'date' | 'created' | 'description' | 'total'
 type SortDirection = 'asc' | 'desc'
 interface SortKey {
   column: SortColumn
@@ -167,7 +167,7 @@ interface SortKey {
 // The stored value is the serialized stack (see serializeSortStack).
 const SORT_STORAGE_KEY_PREFIX = 'Accounted:journal-sort:'
 const MAX_SORT_KEYS = 3
-const SORT_TOKEN_RE = /^(voucher|date|description|total)_(asc|desc)$/
+const SORT_TOKEN_RE = /^(voucher|date|created|description|total)_(asc|desc)$/
 
 // The list's resting order, and the exit of the header toggle cycle.
 const DEFAULT_SORT_STACK: SortKey[] = [{ column: 'date', direction: 'desc' }]
@@ -245,11 +245,11 @@ const WHO_ICONS: Record<VoucherActorKind, typeof UserIcon> = {
 // own keyboard focus shows them too.
 const ROW_MARKER_REVEAL_CLASS = `${HOVER_REVEAL_CLASS} group-focus-visible:opacity-100`
 
-// The who filter reads the direct ledger query, which has no amount order:
-// under it the list orders by its other keys (the date when none is left),
-// and the Belopp choice comes back with Alla.
-function sortForWho(stack: SortKey[], who: VoucherWhoFilter | null): SortKey[] {
-  if (!who) return stack
+// The who and Skapad filters read the direct ledger query, which has no
+// amount order: under them the list orders by its other keys (the date when
+// none is left), and the Belopp choice comes back when they are cleared.
+function sortForDirectFilters(stack: SortKey[], directOnly: boolean): SortKey[] {
+  if (!directOnly) return stack
   const rest = stack.filter((key) => key.column !== 'total')
   return rest.length > 0 ? rest : DEFAULT_SORT_STACK
 }
@@ -294,6 +294,86 @@ interface VerifikatRowProps {
  * changes, so whatever it shows must come in as a prop, and a prop must keep
  * its identity while nothing about the row has changed.
  */
+/**
+ * A Från-Till pair of the app's date field in the filter dialog: typed
+ * (2026-03-15, 20260315, 15/3) or picked in its calendar; a whole date
+ * applies at once, a bare year or year-month on leaving the field.
+ */
+function DateRangeFilter({
+  label,
+  from,
+  to,
+  onBound,
+  onClear,
+  fromLabel,
+  toLabel,
+  clearLabel,
+}: {
+  label: string
+  from: string
+  to: string
+  onBound: (bound: 'from' | 'to', date: string) => void
+  onClear: () => void
+  fromLabel: string
+  toLabel: string
+  clearLabel: string
+}) {
+  // The fields, read for the text they hold: the field itself hands over
+  // only a whole date, or '' (components/ui/input.tsx).
+  const fromRef = useRef<HTMLInputElement>(null)
+  const toRef = useRef<HTMLInputElement>(null)
+  const textOf = (bound: 'from' | 'to') => (bound === 'from' ? fromRef : toRef).current?.value ?? ''
+  // '' from a field is a bound cleared (the text is empty, or the calendar
+  // was cleared under a whole date) unless the text left is not a date
+  // ("2026-0"): then the list keeps the bound it has, rather than showing
+  // every date while the field is being typed in.
+  const change = (bound: 'from' | 'to', date: string) => {
+    if (date !== '' || parseTypedDate(textOf(bound)) !== null) onBound(bound, date)
+  }
+  // Leaving a field (or Enter) on a bare year or year-month takes the whole
+  // of it, as the filter's text fields did before the date field.
+  const settle = (bound: 'from' | 'to') => {
+    const date = dateBoundFromShorthand(textOf(bound), bound)
+    if (date !== null) onBound(bound, date)
+  }
+  const field = (bound: 'from' | 'to') => (
+    <Input
+      ref={bound === 'from' ? fromRef : toRef}
+      type="date"
+      placeholder={bound === 'from' ? fromLabel : toLabel}
+      aria-label={`${label}: ${bound === 'from' ? fromLabel : toLabel}`}
+      value={bound === 'from' ? from : to}
+      onChange={(e) => change(bound, e.target.value)}
+      onBlur={() => settle(bound)}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') settle(bound)
+      }}
+      className="h-9 flex-1 text-sm"
+    />
+  )
+  return (
+    <div className="space-y-2">
+      <Label className="text-sm font-medium">{label}</Label>
+      <div className="flex items-center gap-2">
+        {field('from')}
+        <span className="text-sm text-muted-foreground">-</span>
+        {field('to')}
+        {(from || to) && (
+          <button
+            type="button"
+            onClick={onClear}
+            className="p-1 rounded-sm hover:bg-secondary/60 text-muted-foreground shrink-0"
+            title={clearLabel}
+            aria-label={clearLabel}
+          >
+            <XMarkIcon className="h-4 w-4" />
+          </button>
+        )}
+      </div>
+    </div>
+  )
+}
+
 const VerifikatRow = memo(function VerifikatRow({
   entry,
   isExpanded,
@@ -443,6 +523,9 @@ const VerifikatRow = memo(function VerifikatRow({
       </td>
       <td className={cn(TD_CLASS, 'hidden sm:table-cell whitespace-nowrap date-figures text-muted-foreground', struckCell, cellPad)}>
         {formatDate(entry.entry_date)}
+      </td>
+      <td className={cn(TD_CLASS, 'hidden sm:table-cell whitespace-nowrap date-figures text-muted-foreground', struckCell, cellPad)}>
+        {entry.created_at ? todayIsoStockholm(new Date(entry.created_at)) : null}
       </td>
       {/* overflow-hidden: see #2003, the shrink-0 status
           chips cannot truncate and would paint over Belopp. */}
@@ -735,6 +818,9 @@ export default function JournalEntryList({
   // verifikat only. It cannot narrow the saknade-underlag set or the Belopp
   // order: the latest choice wins (chooseWho, the missing switch, applySort).
   const [whoFilter, setWhoFilter] = useState<VoucherWhoFilter | null>(initialQuery.who)
+  // Skapad: the days the verifikat was created (created_at), not its date.
+  const [createdFrom, setCreatedFrom] = useState(initialQuery.createdFrom)
+  const [createdTo, setCreatedTo] = useState(initialQuery.createdTo)
   // Each reversed row's reversing verifikat, from the list response.
   const [reversedBy, setReversedBy] = useState<Record<string, ReversingVoucher>>({})
   // The verifikat a booked transition to K3 was posted with, when the list
@@ -800,8 +886,8 @@ export default function JournalEntryList({
   const [previewEntryId, setPreviewEntryId] = useState<string | null>(null)
   const [sortStack, setSortStack] = useState<SortKey[]>(DEFAULT_SORT_STACK)
   // The order the list asks for and its headers show: the saved one, less
-  // the Belopp key while a who filter is on.
-  const querySort = sortForWho(sortStack, whoFilter)
+  // the Belopp key while a who or Skapad filter is on.
+  const querySort = sortForDirectFilters(sortStack, Boolean(whoFilter || createdFrom || createdTo))
   const [sortHydrated, setSortHydrated] = useState(false)
   // The year is app-wide context (the sidebar, useFiscalScope). A deep link
   // can scope this one visit, in memory only, without touching it: the
@@ -830,29 +916,21 @@ export default function JournalEntryList({
   const [filterOpen, setFilterOpen] = useState(false)
   const [dateFrom, setDateFrom] = useState(initialQuery.dateFrom)
   const [dateTo, setDateTo] = useState(initialQuery.dateTo)
-  // The filter's date fields, read for the text they hold: the field itself
-  // hands over only a whole date, or '' (components/ui/input.tsx).
-  const dateFromFieldRef = useRef<HTMLInputElement>(null)
-  const dateToFieldRef = useRef<HTMLInputElement>(null)
   const setDateBound = (bound: 'from' | 'to', date: string) => {
     if (bound === 'from') setDateFrom(date)
     else setDateTo(date)
     setPage(0)
   }
-  // '' from a field is a bound cleared (the text is empty, or the calendar
-  // was cleared under a whole date) unless the text left is not a date
-  // ("2026-0"): then the list keeps the bound it has, rather than showing
-  // every date while the field is being typed in.
-  const changeDateBound = (bound: 'from' | 'to', date: string) => {
-    const text = (bound === 'from' ? dateFromFieldRef : dateToFieldRef).current?.value ?? ''
-    if (date !== '' || parseTypedDate(text) !== null) setDateBound(bound, date)
-  }
-  // Leaving a field (or Enter) on a bare year or year-month takes the whole
-  // of it, as the filter's text fields did before the date field.
-  const settleDateShorthand = (bound: 'from' | 'to') => {
-    const text = (bound === 'from' ? dateFromFieldRef : dateToFieldRef).current?.value ?? ''
-    const date = dateBoundFromShorthand(text, bound)
-    if (date !== null) setDateBound(bound, date)
+  // The latest choice wins: Skapad reads the direct query, which the
+  // saknade-underlag set is not, so that filter turns off.
+  const setCreatedBound = (bound: 'from' | 'to', date: string) => {
+    if (bound === 'from') setCreatedFrom(date)
+    else setCreatedTo(date)
+    if (date && showMissingOnly) {
+      setShowMissingOnly(false)
+      setMissingCount(null)
+    }
+    setPage(0)
   }
   const [seriesFilter, setSeriesFilter] = useState<string>(initialQuery.series ?? 'all')
   const seriesLetters = useSeriesFilterLetters(company?.id, seriesFilter)
@@ -1039,6 +1117,8 @@ export default function JournalEntryList({
       if (periodId) params.set('period_id', periodId)
       if (dateFrom) params.set('date_from', dateFrom)
       if (dateTo) params.set('date_to', dateTo)
+      if (createdFrom) params.set('created_from', createdFrom)
+      if (createdTo) params.set('created_to', createdTo)
       if (seriesFilter !== 'all') params.set('series', seriesFilter)
       // Server-side filter: the missing-underlag predicate spans documents,
       // supplier-invoice references and exemptions, so the server resolves it
@@ -1119,8 +1199,8 @@ export default function JournalEntryList({
         // the makulerade pairs hidden says nothing about whether the ledger
         // has entries, so that view probes instead of trusting the total.
         const basePlan = planLedgerProbe({ periodId, search, seriesFilter, dateFrom, dateTo, showMissingOnly })
-        // A who filter is a filter: the pristine card cannot render under it.
-        const probePlan = whoFilter ? 'skip' : basePlan === 'from_total' && correctionView === 'hide' ? 'probe' : basePlan
+        // A who or Skapad filter is a filter: the pristine card cannot render under it.
+        const probePlan = whoFilter || createdFrom || createdTo ? 'skip' : basePlan === 'from_total' && correctionView === 'hide' ? 'probe' : basePlan
         await Promise.all([
           fetchDraftCount(),
           probePlan === 'from_total'
@@ -1201,7 +1281,7 @@ export default function JournalEntryList({
   useEffect(() => {
     if (!sortHydrated || !periodHydrated || !pageSizeHydrated) return
     fetchEntries()
-  }, [periodId, page, pageSize, sortParam, dateFrom, dateTo, seriesFilter, search, listMode, correctionView, showMissingOnly, includeImported, whoFilter, sortHydrated, periodHydrated, pageSizeHydrated])
+  }, [periodId, page, pageSize, sortParam, dateFrom, dateTo, createdFrom, createdTo, seriesFilter, search, listMode, correctionView, showMissingOnly, includeImported, whoFilter, sortHydrated, periodHydrated, pageSizeHydrated])
 
   // The page's series line follows the year this list shows.
   useEffect(() => {
@@ -1217,6 +1297,8 @@ export default function JournalEntryList({
     series: seriesFilter === 'all' ? null : seriesFilter,
     dateFrom,
     dateTo,
+    createdFrom,
+    createdTo,
     search,
     correctionView,
     missingOnly: showMissingOnly,
@@ -1535,6 +1617,7 @@ export default function JournalEntryList({
   const dialogFilterCount =
     (seriesFilter !== 'all' ? 1 : 0) +
     (dateFrom || dateTo ? 1 : 0) +
+    (createdFrom || createdTo ? 1 : 0) +
     (showMissingOnly ? 1 : 0) +
     (showMissingOnly && includeImported ? 1 : 0) +
     // Hidden makulerade pairs count: the badge is the hint that rows are
@@ -1602,8 +1685,12 @@ export default function JournalEntryList({
   // select. Resets to the first page and persists the choice per company.
   const applySort = (next: SortKey[]) => {
     setSortStack(next)
-    // Sorting by Belopp is the latest choice: the who filter gives way.
-    if (whoFilter && next.some((key) => key.column === 'total')) setWhoFilter(null)
+    // Sorting by Belopp is the latest choice: the who and Skapad filters give way.
+    if (next.some((key) => key.column === 'total')) {
+      if (whoFilter) setWhoFilter(null)
+      setCreatedFrom('')
+      setCreatedTo('')
+    }
     setPage(0)
     if (typeof window !== 'undefined') {
       window.localStorage.setItem(
@@ -1671,6 +1758,8 @@ export default function JournalEntryList({
     setCorrectionView((v) => (v === 'hide' ? 'collapse' : v))
     setDateFrom('')
     setDateTo('')
+    setCreatedFrom('')
+    setCreatedTo('')
     setPage(0)
   }
 
@@ -1846,52 +1935,30 @@ export default function JournalEntryList({
               </div>
 
               {/* Datumintervall */}
-              <div className="space-y-2">
-                <Label className="text-sm font-medium">{t('filter_section_date')}</Label>
-                {/* The app's date field: typed (2026-03-15, 20260315, 15/3)
-                    or picked in its calendar; a whole date applies at once.
-                    A bare year or year-month applies on leaving the field. */}
-                <div className="flex items-center gap-2">
-                  <Input
-                    ref={dateFromFieldRef}
-                    type="date"
-                    placeholder={t('date_from_placeholder')}
-                    aria-label={t('date_from_placeholder')}
-                    value={dateFrom}
-                    onChange={(e) => changeDateBound('from', e.target.value)}
-                    onBlur={() => settleDateShorthand('from')}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') settleDateShorthand('from')
-                    }}
-                    className="h-9 flex-1 text-sm"
-                  />
-                  <span className="text-sm text-muted-foreground">-</span>
-                  <Input
-                    ref={dateToFieldRef}
-                    type="date"
-                    placeholder={t('date_to_placeholder')}
-                    aria-label={t('date_to_placeholder')}
-                    value={dateTo}
-                    onChange={(e) => changeDateBound('to', e.target.value)}
-                    onBlur={() => settleDateShorthand('to')}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') settleDateShorthand('to')
-                    }}
-                    className="h-9 flex-1 text-sm"
-                  />
-                  {(dateFrom || dateTo) && (
-                    <button
-                      type="button"
-                      onClick={() => { setDateFrom(''); setDateTo(''); setPage(0) }}
-                      className="p-1 rounded-sm hover:bg-secondary/60 text-muted-foreground shrink-0"
-                      title={t('clear_date_filter')}
-                      aria-label={t('clear_date_filter')}
-                    >
-                      <XMarkIcon className="h-4 w-4" />
-                    </button>
-                  )}
-                </div>
-              </div>
+              <DateRangeFilter
+                label={t('filter_section_date')}
+                from={dateFrom}
+                to={dateTo}
+                onBound={setDateBound}
+                onClear={() => { setDateFrom(''); setDateTo(''); setPage(0) }}
+                fromLabel={t('date_from_placeholder')}
+                toLabel={t('date_to_placeholder')}
+                clearLabel={t('clear_date_filter')}
+              />
+
+              {/* Skapad: the days the verifikat was created, posted verifikat only. */}
+              {listMode === 'committed' && (
+                <DateRangeFilter
+                  label={t('filter_section_created')}
+                  from={createdFrom}
+                  to={createdTo}
+                  onBound={setCreatedBound}
+                  onClear={() => { setCreatedFrom(''); setCreatedTo(''); setPage(0) }}
+                  fromLabel={t('date_from_placeholder')}
+                  toLabel={t('date_to_placeholder')}
+                  clearLabel={t('clear_created_filter')}
+                />
+              )}
 
               {/* Visa saknade underlag */}
               <div className="flex items-center gap-2">
@@ -1904,8 +1971,12 @@ export default function JournalEntryList({
                   onCheckedChange={(on) => {
                     setShowMissingOnly(on)
                     setMissingCount(null)
-                    // The latest choice wins: the who filter cannot narrow this set.
-                    if (on) setWhoFilter(null)
+                    // The latest choice wins: the who and Skapad filters cannot narrow this set.
+                    if (on) {
+                      setWhoFilter(null)
+                      setCreatedFrom('')
+                      setCreatedTo('')
+                    }
                     setPage(0)
                   }}
                 />
@@ -2260,6 +2331,13 @@ export default function JournalEntryList({
                   onSort={(e) => handleHeaderSort('date', e.shiftKey)}
                   className="hidden sm:table-cell"
                 />
+                {/* Skapad: the day the verifikat was made, beside its date. Hidden on a phone, like the date. */}
+                <SortableTh
+                  label={t('th_created')}
+                  {...sortHeadOf(querySort, 'created')}
+                  onSort={(e) => handleHeaderSort('created', e.shiftKey)}
+                  className="hidden sm:table-cell"
+                />
                 <SortableTh
                   label={t('th_description')}
                   {...sortHeadOf(querySort, 'description')}
@@ -2311,7 +2389,7 @@ export default function JournalEntryList({
                     />
                     {isExpanded && (
                       <tr data-no-stagger>
-                        <td colSpan={7} className="border-b-hairline p-0">
+                        <td colSpan={8} className="border-b-hairline p-0">
                           <RowFoldout>
                             {/* sm:pr-2: the foldout ends on the row's
                                 right text edge, so Kredit does too. */}

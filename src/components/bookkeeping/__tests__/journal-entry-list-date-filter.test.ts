@@ -12,31 +12,33 @@ import path from 'node:path'
  */
 describe('JournalEntryList date filter', () => {
   const SRC = fs.readFileSync(path.resolve(__dirname, '../JournalEntryList.tsx'), 'utf8')
-  const start = SRC.indexOf("t('filter_section_date')")
-  const block = SRC.slice(start, SRC.indexOf("t('clear_date_filter')", start))
+  // The Från-Till pair both ranges use (Datum and Skapad).
+  const fieldStart = SRC.indexOf('function DateRangeFilter(')
+  const fieldBlock = SRC.slice(fieldStart, SRC.indexOf('const VerifikatRow = memo(', fieldStart))
 
   it('renders both bounds as date fields bound to the applied range', () => {
-    expect(start).toBeGreaterThan(-1)
-    expect(block.match(/type="date"/g)).toHaveLength(2)
-    expect(block).not.toContain('type="text"')
-    expect(block).toContain('value={dateFrom}')
-    expect(block).toContain('value={dateTo}')
+    expect(fieldStart).toBeGreaterThan(-1)
+    expect(fieldBlock.match(/type="date"/g)).toHaveLength(1)
+    expect(fieldBlock).toContain("{field('from')}")
+    expect(fieldBlock).toContain("{field('to')}")
+    expect(fieldBlock).not.toContain('type="text"')
+    expect(fieldBlock).toContain("value={bound === 'from' ? from : to}")
+    // The date range and the Skapad range each pass their own applied bounds.
+    expect(SRC).toMatch(/label=\{t\('filter_section_date'\)\}\s+from=\{dateFrom\}\s+to=\{dateTo\}/)
+    expect(SRC).toMatch(/label=\{t\('filter_section_created'\)\}\s+from=\{createdFrom\}\s+to=\{createdTo\}/)
   })
 
   it('keeps the bound while the text in a field is not a date, instead of widening the list', () => {
     // '' from the field applies only when the text left reads as a date
     // (empty, or a whole date under a cleared calendar).
-    expect(SRC).toContain("if (date !== '' || parseTypedDate(text) !== null) setDateBound(bound, date)")
-    expect(block).toContain("onChange={(e) => changeDateBound('from', e.target.value)}")
-    expect(block).toContain("onChange={(e) => changeDateBound('to', e.target.value)}")
+    expect(fieldBlock).toContain("if (date !== '' || parseTypedDate(textOf(bound)) !== null) onBound(bound, date)")
+    expect(fieldBlock).toContain('onChange={(e) => change(bound, e.target.value)}')
   })
 
   it('takes a bare year or year-month as the whole of it on leaving a field or Enter', () => {
-    expect(SRC).toContain('dateBoundFromShorthand(text, bound)')
-    for (const bound of ['from', 'to']) {
-      expect(block).toContain(`onBlur={() => settleDateShorthand('${bound}')}`)
-      expect(block).toContain(`if (e.key === 'Enter') settleDateShorthand('${bound}')`)
-    }
+    expect(fieldBlock).toContain('dateBoundFromShorthand(textOf(bound), bound)')
+    expect(fieldBlock).toContain('onBlur={() => settle(bound)}')
+    expect(fieldBlock).toContain("if (e.key === 'Enter') settle(bound)")
   })
 
   it('keeps no date parser of its own beside the shared field', () => {

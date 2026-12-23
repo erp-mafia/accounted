@@ -28,6 +28,7 @@ import {
   missingUnderlagOrder,
   type MissingUnderlagPage,
 } from '@/lib/bookkeeping/missing-underlag'
+import { createdAtBounds } from '@/lib/bookkeeping/created-date-filter'
 import { MAX_ROWS_PER_REQUEST } from '@/lib/lists/collect-pages'
 import { countUnderlagForJournalEntries } from '@/lib/core/documents/underlag-counts'
 import { k3TransitionVoucherAmong } from '@/lib/core/bookkeeping/k3-transition-voucher'
@@ -68,6 +69,11 @@ export const GET = withRouteContext('bookkeeping.journal_entries.list', async (r
   const offset = Number.isFinite(rawOffset) && rawOffset >= 0 ? rawOffset : 0
   const dateFrom = searchParams.get('date_from')
   const dateTo = searchParams.get('date_to')
+  // Skapad: the Swedish calendar days the verifikat was created on
+  // (created_at), YYYY-MM-DD, read on the direct query only (createdAtBounds).
+  const createdFrom = searchParams.get('created_from')
+  const createdTo = searchParams.get('created_to')
+  const createdFilter = Boolean(createdFrom || createdTo)
   const sortDate = searchParams.get('sort_date') // 'asc' | 'desc'
   // 'series' optional filter: single uppercase letter A-Z. Ignored if any
   // other value is passed (defense against trivial injection / typos).
@@ -82,7 +88,7 @@ export const GET = withRouteContext('bookkeeping.journal_entries.list', async (r
   // never widens it.
   const search = searchParams.get('search')?.trim() || null
   // sort_by is a comma-separated priority list of `${column}_${direction}`
-  // tokens over date | voucher | total | description (single tokens, the old
+  // tokens over date | voucher | total | description | created (single tokens, the old
   // format, stay valid). Unknown tokens are ignored, repeated columns are
   // deduped, and the list is capped at 3 keys to bound DB work. Amount keys
   // order by the amount the Belopp column shows (the single money line, else
@@ -90,9 +96,9 @@ export const GET = withRouteContext('bookkeeping.journal_entries.list', async (r
   // screen (crm#1280): the list_verifikat_by_amount RPC below computes it for
   // the whole scope at once. sort_by overrides sort_date when present;
   // sort_date is kept for backwards compatibility with older clients.
-  const SORT_TOKEN_RE = /^(date|voucher|total|description)_(asc|desc)$/
+  const SORT_TOKEN_RE = /^(date|voucher|total|description|created)_(asc|desc)$/
   const MAX_SORT_KEYS = 3
-  const sortKeys: { column: 'date' | 'voucher' | 'total' | 'description'; ascending: boolean }[] = []
+  const sortKeys: { column: 'date' | 'voucher' | 'total' | 'description' | 'created'; ascending: boolean }[] = []
   for (const token of (searchParams.get('sort_by') ?? '').split(',')) {
     const m = SORT_TOKEN_RE.exec(token.trim())
     if (!m) continue
@@ -132,9 +138,19 @@ export const GET = withRouteContext('bookkeeping.journal_entries.list', async (r
       messageEn: 'The filter on who posted cannot be combined with missing documents or the amount sort.',
     })
   }
+  // The Skapad filter is a column filter on the direct query too, refused
+  // with the two RPC views in the same way; the list lets the latest choice win.
+  if (createdFilter && (missingUnderlag || sortKeys.some((k) => k.column === 'total'))) {
+    return errorResponseFromCode('VALIDATION_ERROR', log, {
+      requestId: ctx.requestId,
+      details: { field: 'created_from', conflicts_with: missingUnderlag ? 'missing_underlag' : 'sort_by' },
+      messageSv: 'Filtret på skapad-datum går inte att kombinera med saknade underlag eller sortering på belopp.',
+      messageEn: 'The filter on the created date cannot be combined with missing documents or the amount sort.',
+    })
+  }
   // A date filter that is not a date reached the database and came back as a
   // 500; it is the caller's mistake, so it is refused here.
-  for (const [field, value] of [['date_from', dateFrom], ['date_to', dateTo]] as const) {
+  for (const [field, value] of [['date_from', dateFrom], ['date_to', dateTo], ['created_from', createdFrom], ['created_to', createdTo]] as const) {
     if (value && !isSaneDateString(value)) {
       return errorResponseFromCode('VALIDATION_ERROR', log, {
         requestId: ctx.requestId,
@@ -297,7 +313,8 @@ export const GET = withRouteContext('bookkeeping.journal_entries.list', async (r
   // hide_reversed takes the direct path too: the RPC has no such filter, and,
   // as with search, the hidden-pairs view stays strict to the selected year.
   // The who filter takes the direct path as well, strict to the year like a search.
-  if (periodId && includeRelated && (sortKeys.length === 0 || soloDateKey) && !search && !hideReversed && !who) {
+  // The Skapad filter takes the direct path as well, strict to the year.
+  if (periodId && includeRelated && (sortKeys.length === 0 || soloDateKey) && !search && !hideReversed && !who && !createdFilter) {
     const { data, error } = await supabase.rpc('list_fiscal_period_entries_with_related', {
       p_company_id: companyId,
       p_period_id: periodId,
@@ -383,6 +400,9 @@ export const GET = withRouteContext('bookkeeping.journal_entries.list', async (r
         case 'description':
           query = query.order('description', { ascending: key.ascending })
           break
+        case 'created':
+          query = query.order('created_at', { ascending: key.ascending })
+          break
       }
     }
     // Stable pagination needs a total order: unless voucher is already a key,
@@ -434,6 +454,12 @@ export const GET = withRouteContext('bookkeeping.journal_entries.list', async (r
 
   if (dateTo) {
     query = query.lte('entry_date', dateTo)
+  }
+
+  if (createdFilter) {
+    const created = createdAtBounds(createdFrom, createdTo)
+    if (created.from) query = query.gte('created_at', created.from)
+    if (created.before) query = query.lt('created_at', created.before)
   }
 
   if (seriesFilter) {
