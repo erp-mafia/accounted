@@ -41,7 +41,7 @@ export async function readSandboxFlag(
 /**
  * isSandboxCompany for a door that something leaves through: throws when the
  * flag could not be read, so nothing leaves on a guess and a real company is
- * not told that it is a sandbox. The call can be made again.
+ * not told that it is a sandbox.
  */
 export async function isSandboxCompanyOrThrow(
   supabase: SupabaseClient,

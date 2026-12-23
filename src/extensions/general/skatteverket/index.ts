@@ -659,7 +659,7 @@ async function mintOmbudDeepLink(
 
 /**
  * The gates the deeplink and verify routes put on a session, asked for a
- * company and a person without one (the client connect link): the
+ * company and a person without one (the client connect link): no sandbox, the
  * Skatteverket capability, a write role of the person in the company, system
  * auth on, and the org number. Answers the formatted org number or a refusal.
  */
@@ -668,6 +668,7 @@ async function ombudGatesFor(
   companyId: string,
   userId: string,
 ): Promise<{ ok: true; orgNumber: string } | { ok: false; code: OmbudLinkRefusalCode }> {
+  if (await isSandboxCompanyOrThrow(service, companyId)) return { ok: false, code: 'NOT_AVAILABLE' }
   const blocked = await requireCapability(service, companyId, CAPABILITY.skatteverket)
   if (blocked) return { ok: false, code: 'NOT_AVAILABLE' }
   const { data: member, error: memberError } = await service

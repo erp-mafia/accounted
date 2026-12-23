@@ -1,8 +1,8 @@
 /**
  * Who may read their bank through Open Payments from this installation.
  *
- * Three questions, asked at every door that starts something new (a consent,
- * an account selection, a sync a person asks for):
+ * Three questions, asked at every door that offers or starts a connection (the
+ * banks to choose from, a link, a consent):
  *
  *   1. Does the installation reach the account information provider at all?
  *      A connector key (lib/bank-feed/connect.ts): the Connect adapter on
@@ -32,10 +32,10 @@
  *   3. Is it a sandbox company? Its books are made up: no real bank is read
  *      into them, whatever its plan or its place on the list.
  *
- * Polling, syncing on the cron and disconnecting a connection that already
- * exists never ask here: a consent a company signed must stay followable and
- * removable after it leaves the pilot, so those paths take the adapter from
- * getBankFeedConnect() directly.
+ * Polling, signing again, choosing its accounts, syncing and disconnecting a
+ * connection that already exists never ask here: a consent a company signed
+ * must stay followable and removable after it leaves the pilot, so those paths
+ * take the adapter from getBankFeedConnect() directly.
  */
 
 import { companyFeatureInTable, companyFeatureOn, envCompanyRollout } from '@/lib/company-features/rollout'
