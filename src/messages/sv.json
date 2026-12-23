@@ -11788,7 +11788,9 @@
     "strike_failed": "Kopplingen kunde inte strykas.",
     "download_failed": "Kunde inte öppna dokumentet",
     "load_incomplete": "Kunde inte hämta alla underlag.",
-    "load_failed": "Kunde inte hämta underlagen"
+    "load_failed": "Kunde inte hämta underlagen",
+    "show_preview": "Visa förhandsgranskning",
+    "hide_preview": "Dölj förhandsgranskning"
   },
   "journal_status": {
     "status_draft": "Utkast",
@@ -12041,6 +12043,10 @@
     "correct_metadata_done_title": "Verifikatet rättat",
     "correction_pair_consequence": "Återför {voucher} med en storno och skapar ett ändringsverifikat.",
     "correct_metadata_consequence": "Rättas i samma verifikat och sparas i rättelsehistoriken med ditt namn.",
+    "refresh_failed": "Verifikatet kunde inte uppdateras. Senast hämtade uppgifter visas.",
+    "dimension_edit": "Ändra dimensioner",
+    "dimension_edit_hint": "Ändra dimensioner (påverkar endast internredovisningen)",
+    "corrected_label": "Rättad",
     "correcting": "Rättar…",
     "owned_by_field": "Hör till",
     "owner_name_invoice": "Faktura",
@@ -12183,6 +12189,8 @@
     "currency_original_amount": "Ursprungsbelopp",
     "lines_title": "Kontorader",
     "history_title": "Ändringshistorik",
+    "history_unavailable": "Ändringshistoriken kunde inte läsas. Rätta och återför väntar tills den kan läsas.",
+    "retag_log_unavailable": "Dimensionshistoriken kunde inte läsas. Den som visas kan vara gammal.",
     "read_only_tooltip": "Du har endast läsbehörighet i detta företag",
     "toast_posted_title": "Verifikat bokfört",
     "toast_posted_description": "Verifikat {voucher} har bokförts.",

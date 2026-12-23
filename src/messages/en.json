@@ -11788,7 +11788,9 @@
     "strike_failed": "The link could not be struck.",
     "download_failed": "Could not open the document",
     "load_incomplete": "Not all documents could be loaded.",
-    "load_failed": "Could not load the documents"
+    "load_failed": "Could not load the documents",
+    "show_preview": "Show preview",
+    "hide_preview": "Hide preview"
   },
   "journal_status": {
     "status_draft": "Draft",
@@ -12041,6 +12043,10 @@
     "correct_metadata_done_title": "Voucher corrected",
     "correction_pair_consequence": "Reverses {voucher} with a storno and creates a correction voucher.",
     "correct_metadata_consequence": "Corrected in the same voucher and kept in the correction history with your name.",
+    "refresh_failed": "The voucher could not be refreshed. The last retrieved data is shown.",
+    "dimension_edit": "Edit dimensions",
+    "dimension_edit_hint": "Edit dimensions (affects internal reporting only)",
+    "corrected_label": "Corrected",
     "correcting": "Correcting…",
     "owned_by_field": "Belongs to",
     "owner_name_invoice": "Invoice",
@@ -12183,6 +12189,8 @@
     "currency_original_amount": "Original amount",
     "lines_title": "Entry lines",
     "history_title": "Correction history",
+    "history_unavailable": "The correction history could not be read. Correcting and reversing wait until it can.",
+    "retag_log_unavailable": "The dimension history could not be read. What is shown may be out of date.",
     "read_only_tooltip": "You have read-only access to this company",
     "toast_posted_title": "Journal entry posted",
     "toast_posted_description": "Journal entry {voucher} has been posted.",

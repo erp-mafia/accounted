@@ -30,13 +30,14 @@ import { MAX_CHAIN_WALK } from '../correction-chain'
  * `{ data: null }`, i.e. no salary reference.
  */
 describe('getJournalEntryUnderlagReferences', () => {
-  const run = (results: { data: unknown }[]) => {
+  const run = (results: { data: unknown }[], options?: { salaryRunBestEffort?: boolean }) => {
     const { supabase, enqueueMany } = createQueuedMockSupabase()
     enqueueMany(results)
     return getJournalEntryUnderlagReferences(
       supabase as unknown as SupabaseClient,
       'company-1',
       'je-1',
+      options,
     )
   }
 
@@ -253,6 +254,34 @@ describe('getJournalEntryUnderlagReferences', () => {
     ])
 
     expect(refs).toEqual([{ type: 'salary_run', id: 'run-1', number: '2026-07' }])
+  })
+
+  it.each([
+    ['the entry source read', [{ data: null, error: { message: 'outage' } }]],
+    ['the salary run read', [{ data: { source_type: 'salary_payment', source_id: 'run-1' } }, { data: null, error: { message: 'outage' } }]],
+  ])('rejects when %s fails, so the caller retries instead of showing no underlag', async (_read, tail) => {
+    await expect(run([
+      { data: [] }, // 1. invoices direct
+      { data: [] }, // 2. invoice_payments
+      { data: [] }, // 4. supplier registration
+      { data: [] }, // 5. supplier payment
+      { data: [] }, // 6. supplier_invoice_payments
+      ...tail,
+    ] as never)).rejects.toThrow('outage')
+  })
+
+  it.each([
+    ['the entry source read', [{ data: null, error: { message: 'outage' } }]],
+    ['the salary run read', [{ data: { source_type: 'salary_payment', source_id: 'run-1' } }, { data: null, error: { message: 'outage' } }]],
+  ])('best effort (the PDF export): %s failing keeps the other references', async (_read, tail) => {
+    await expect(run([
+      { data: [{ id: 'inv-1', invoice_number: '1001' }] }, // 1. invoices direct
+      { data: [] }, // 2. invoice_payments
+      { data: [] }, // 4. supplier registration
+      { data: [] }, // 5. supplier payment
+      { data: [] }, // 6. supplier_invoice_payments
+      ...tail,
+    ] as never, { salaryRunBestEffort: true })).resolves.toEqual([{ type: 'invoice', id: 'inv-1', number: '1001' }])
   })
 
   it('pads the salary period to YYYY-MM', async () => {
