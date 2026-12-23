@@ -22474,7 +22474,6 @@
     "from_account": "Paid from",
     "account_fallback": "the company account",
     "note_heading": "Message from {requester}",
-    "reference_ocr": "OCR {value}",
     "total": "Total",
     "sign_title": "Review and sign",
     "signed_title": "The payments are sent",
