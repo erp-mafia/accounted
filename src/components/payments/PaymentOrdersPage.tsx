@@ -67,7 +67,7 @@ import {
 import { VerificationStateText } from './VerificationStateText'
 import { fetchPayeeAlertMarkers, type PayeeAlertMarker } from './payee-change-client'
 import { FORM_OUT_STATES } from '@/lib/payments/orders/verification-state'
-import { verificationStep } from '@/lib/payments/orders/readiness'
+import { paysWithoutVerification, verificationStep } from '@/lib/payments/orders/readiness'
 import { startPollLoop } from '@/components/bank-feed/poll-loop'
 
 /** The provider's form is filled in by hand: a quarter minute between looks while one is open. */
@@ -381,6 +381,8 @@ export function PaymentOrdersPage() {
         </p>
       )
     }
+    // No account the company pays from waits for the verification: none is asked for.
+    if (paysWithoutVerification(availability?.accounts ?? [])) return null
     // The step by state (lib/payments/orders/readiness verificationStep): a
     // form this page opened is opened again; one opened elsewhere or handed
     // to a firmatecknare, or none, gets a fresh link.

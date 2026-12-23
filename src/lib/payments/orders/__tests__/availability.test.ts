@@ -120,7 +120,7 @@ describe('getCompanyPaymentVerification', () => {
 
     registerPaymentInitiationProvider(fakeProvider({ getCompanyVerification: vi.fn().mockRejectedValue(new PaymentProviderError('no', 'KYC_REFUSED', false, 400)) }))
     // The provider's code rides along, so the refusal's log line names it.
-    expect(await getCompanyPaymentVerification(ctx(), { now: NOW })).toEqual({ ok: false, code: 'PAYMENT_PROVIDER_REFUSED', details: { provider_code: 'KYC_REFUSED' } })
+    expect(await getCompanyPaymentVerification(ctx(), { now: NOW })).toMatchObject({ ok: false, code: 'PAYMENT_PROVIDER_REFUSED', details: { provider_code: 'KYC_REFUSED' } })
   })
 
   it('refuses behind a closed door and without an organisationsnummer', async () => {
@@ -185,7 +185,20 @@ describe('startCompanyPaymentVerification', () => {
 
   it('writes nothing when the provider refuses to create the form', async () => {
     registerPaymentInitiationProvider(fakeProvider({ startCompanyVerification: vi.fn().mockRejectedValue(new PaymentProviderError('no', 'KYC_REFUSED', false, 400)) }))
-    expect(await startCompanyPaymentVerification(ctx(), { now: NOW })).toEqual({ ok: false, code: 'PAYMENT_PROVIDER_REFUSED', details: { provider_code: 'KYC_REFUSED' } })
+    expect(await startCompanyPaymentVerification(ctx(), { now: NOW })).toMatchObject({ ok: false, code: 'PAYMENT_PROVIDER_REFUSED', details: { provider_code: 'KYC_REFUSED' } })
     expect(writer.tables()).toEqual([])
+  })
+
+  it('says that the verification was refused, never that a payment was, and leaves an outage its own sentence', async () => {
+    registerPaymentInitiationProvider(fakeProvider({ startCompanyVerification: vi.fn().mockRejectedValue(new PaymentProviderError('no such company', 'NOT_FOUND', false, 404)) }))
+    const refused = await startCompanyPaymentVerification(ctx(), { now: NOW })
+    expect(refused).toMatchObject({ ok: false, code: 'PAYMENT_PROVIDER_REFUSED', details: { provider_code: 'NOT_FOUND' } })
+    if (refused.ok) throw new Error('refused')
+    expect(refused.messageSv).toMatch(/verifiering/i)
+    expect(refused.messageSv).not.toMatch(/tog inte emot betalningen/)
+    expect(refused.messageEn).toMatch(/verification/i)
+
+    registerPaymentInitiationProvider(fakeProvider({ startCompanyVerification: vi.fn().mockRejectedValue(new PaymentProviderError('down', 'TIMEOUT', true, 504)) }))
+    expect(await startCompanyPaymentVerification(ctx(), { now: NOW })).toEqual({ ok: false, code: 'PAYMENT_PROVIDER_UNAVAILABLE', details: { provider_code: 'TIMEOUT' } })
   })
 })

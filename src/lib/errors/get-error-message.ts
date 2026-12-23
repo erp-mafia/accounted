@@ -912,8 +912,9 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
       // last day the bank takes), the kontantmetoden cut-off the year-end
       // check prepares (it names the invoices or the filed VAT periods), and
       // an attest policy whose project has no förattestant left (it names the
-      // project), and a supplier match that stopped after its storno (it names
-      // the reversed verifikat).
+      // project), a supplier match that stopped after its storno (it names
+      // the reversed verifikat), and a company verification the payment
+      // provider refused (no payment was involved, as the registry's says).
       if (
         locale === 'en' &&
         (FINANCE_LEASE_NAMED_REFUSALS.has(structured.code as string) ||
@@ -926,6 +927,7 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
           structured.code === 'PEPPOL_FISCAL_PERIOD_MISSING' ||
           structured.code === 'PAYMENT_ORDERS_PLUSGIRO_ACCOUNT_REQUIRED' ||
           structured.code === 'PAYMENT_DATE_TOO_FAR_AHEAD' ||
+          structured.code === 'PAYMENT_PROVIDER_REFUSED' ||
           structured.code === 'PAYMENT_RELEASE_NEEDS_BANK_CHECK' ||
           structured.code === 'ATTEST_PROJECT_NO_PRE_ATTESTER' ||
           structured.code === 'MATCH_SI_PAYMENT_FAILED_AFTER_STORNO' ||
