@@ -59,7 +59,6 @@ export const UNBOOKED_READ_MAX_ROWS = 20_000
 export interface OpenBankRowForBalance {
   id: string
   cash_account_id: string | null
-  ledger_account: string | null
   date: string
   amount: number | string
   amount_sek: number | string | null
@@ -158,20 +157,19 @@ export function unbookedMovements(input: {
   const payments: Array<{ date: string; amount: number }> = []
   for (const row of input.bankRows) {
     // An unassigned row counts on the primary account, whose reconciliation lists it; without
-    // one, on the ledger account it is on.
+    // one, on no account (a bank row names no ledger account of its own).
     const cashAccountId = row.cash_account_id ?? primary
-    const ledger = cashAccountId ? input.ledgerOf.get(cashAccountId) : row.ledger_account
+    const ledger = cashAccountId ? input.ledgerOf.get(cashAccountId) : undefined
     const currency = (cashAccountId ? input.currencies.get(cashAccountId) : null) ?? 'SEK'
     if (ledger && !beforeFloor(row.date, input.floors.get(ledger))) {
       const amount = ledgerAmount(row, currency)
       if (amount != null) {
-        const key = cashAccountId ?? `ledger:${ledger}`
-        byCashAccount.set(key, roundOre((byCashAccount.get(key) ?? 0) + amount))
+        byCashAccount.set(cashAccountId!, roundOre((byCashAccount.get(cashAccountId!) ?? 0) + amount))
       }
     }
 
     // A payment from a bank account (assigned or not) moves the skattekonto too.
-    if (!input.skattekontoAccount || !(cashAccountId || ledger) || beforeFloor(row.date, skattekontoFloor)) continue
+    if (!input.skattekontoAccount || beforeFloor(row.date, skattekontoFloor)) continue
     if (!isSkatteverketBankPayment(row)) continue
     // Payments to Skatteverket are always compared in SEK on the skattekonto.
     const amount = ledgerAmount(row, 'SEK')
@@ -237,7 +235,7 @@ export async function readUnbookedMovements(
       supabase
         .from('open_bank_rows')
         .select(
-          'id, cash_account_id, ledger_account, date, amount, amount_sek, currency, merchant_name, original_description, description, counterparty_account',
+          'id, cash_account_id, date, amount, amount_sek, currency, merchant_name, original_description, description, counterparty_account',
         )
         .eq('company_id', companyId)
         .lte('date', today)
@@ -300,7 +298,7 @@ export async function readUnbookedMovements(
   const touched = new Set<string>()
   for (const row of bankRows) {
     const cashAccountId = row.cash_account_id ?? primaryCashAccountId
-    const ledger = cashAccountId ? ledgerOf.get(cashAccountId) : row.ledger_account
+    const ledger = cashAccountId ? ledgerOf.get(cashAccountId) : undefined
     if (ledger) touched.add(ledger)
   }
   await Promise.all(

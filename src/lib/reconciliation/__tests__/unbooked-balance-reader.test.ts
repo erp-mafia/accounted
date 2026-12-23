@@ -22,7 +22,6 @@ const targets = [
 const skvPayment = (amount: number, date: string, over: Partial<OpenBankRowForBalance> = {}): OpenBankRowForBalance => ({
   id: `pay-${date}-${amount}`,
   cash_account_id: 'ca-1',
-  ledger_account: null,
   date,
   amount: -amount,
   amount_sek: null,
