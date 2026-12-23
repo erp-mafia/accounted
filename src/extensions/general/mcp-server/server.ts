@@ -112,7 +112,7 @@ import {
   type SaleFirstInvoice,
 } from '@/lib/invoices/sale-first'
 import { planRegistrationBeforeSettlement } from '@/lib/supplier-invoices/registration-first'
-import { multiplyDivideOre, ORE_ROUNDING_SETTLEMENT_MAX, roundOre, sumOre } from '@/lib/money'
+import { multiplyDivideOre, ORE_ROUNDING_SETTLEMENT_MAX, roundOre } from '@/lib/money'
 import { grossVat, netVat } from '@/lib/bookkeeping/gross-split'
 import { invoiceDueDate, todayIsoStockholm } from '@/lib/dates/iso'
 import { currentAppVersion } from '@/lib/reports/app-version'
@@ -146,6 +146,7 @@ import { ACCOUNT_NUMBER_RE } from '@/lib/invariants/account-number'
 import { hasSIEFileExtension, SIE_FILE_EXTENSIONS_EN } from '@/lib/import/sie-file-extensions'
 import { generateSlpLines, isSlpPensionAccount, SLP_CREDIT_ACCOUNT, SLP_DEBIT_ACCOUNT, SLP_RATE } from '@/lib/bookkeeping/slp-lines'
 import { invoiceMonthOnlyAccrualRows } from '@/lib/bookkeeping/accruals/compute'
+import { accrualPosted, accrualRemaining } from '@/lib/bookkeeping/accruals/remaining'
 import { accrualSuggestionForReading, accrualSummary, statedPeriodDefaults } from '@/lib/operations/stated-period-defaults'
 import { invoiceAmountOfRows } from '@/lib/bookkeeping/accruals/stated-period'
 import { foldSellerVatIntoCost, readVatRegistration, sellerVatAsCostNote, sellerVatIsCost } from '@/lib/bookkeeping/vat-registration'
@@ -30833,16 +30834,15 @@ export const tools: McpTool[] = [
         const installments = ([...((schedule.installments as InstallmentRow[]) ?? [])]).sort(
           (a, b) => a.period_month.localeCompare(b.period_month),
         )
-        const dissolved = sumOre(
-          installments.filter((i) => i.status === 'posted').map((i) => Number(i.amount)),
-        )
-        const total = Number(schedule.total_amount)
         return {
           ...schedule,
           installments,
-          dissolved_amount: dissolved,
-          remaining_amount:
-            schedule.status === 'cancelled' ? 0 : roundOre(total - dissolved),
+          dissolved_amount: accrualPosted(installments),
+          remaining_amount: accrualRemaining({
+            status: String(schedule.status),
+            total_amount: Number(schedule.total_amount),
+            installments,
+          }),
         }
       })
       return { schedules, count: schedules.length }
