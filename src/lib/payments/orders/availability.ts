@@ -180,11 +180,23 @@ function toView(record: VerificationRecord | null, now: Date): CompanyVerificati
   }
 }
 
-function providerFailure(error: unknown): Extract<OperationOutcome<never>, { ok: false }> {
+/**
+ * A provider failure on the verification. No payment is involved, so a
+ * refusal carries its own sentence: the registry's for this code says that
+ * the bank did not accept the payment.
+ */
+function verificationFailure(error: unknown): Extract<OperationOutcome<never>, { ok: false }> {
   const retryable = error instanceof PaymentProviderError && error.retryable
   // The provider's own code, as on the signing doors: the log line names it.
   const providerCode = error instanceof PaymentProviderError ? error.code : 'UNEXPECTED_ERROR'
-  return { ok: false, code: retryable ? 'PAYMENT_PROVIDER_UNAVAILABLE' : 'PAYMENT_PROVIDER_REFUSED', details: { provider_code: providerCode } }
+  if (retryable) return { ok: false, code: 'PAYMENT_PROVIDER_UNAVAILABLE', details: { provider_code: providerCode } }
+  return {
+    ok: false,
+    code: 'PAYMENT_PROVIDER_REFUSED',
+    details: { provider_code: providerCode },
+    messageSv: 'Betalningsleverantören godtog inte förfrågan om företagets verifiering. Kontrollera organisationsnumret under Inställningar → Företagsuppgifter. Stämmer det, kontakta supporten.',
+    messageEn: 'The payment provider did not accept the request for the company\'s verification. Check the organisation number under Settings → Company details. If it is correct, contact support.',
+  }
 }
 
 /**
@@ -247,7 +259,7 @@ async function readCompanyVerification(
   try {
     answer = await provider.getCompanyVerification(party)
   } catch (error) {
-    if (!record) return providerFailure(error)
+    if (!record) return verificationFailure(error)
     ctx.log.warn('payments verification not refreshed; answering the stored record', {
       code: error instanceof PaymentProviderError ? error.code : 'UNEXPECTED_ERROR',
     })
@@ -314,7 +326,7 @@ export async function startCompanyPaymentVerification(
   try {
     url = (await provider.startCompanyVerification(party)).url
   } catch (error) {
-    return providerFailure(error)
+    return verificationFailure(error)
   }
   // The form exists at the provider now: the person gets its link even when
   // the record cannot be read or written, and the state is derived from the

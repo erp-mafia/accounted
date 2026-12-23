@@ -23068,6 +23068,7 @@
     "usage_over": "{count} beyond, charged separately",
     "verification_help": "The payment provider verifies the company once (know your customer). An authorised person at the company fills in the form and signs with BankID; the approval holds for one to three years.",
     "verification_label": "Status",
+    "verification_not_needed": "Not needed: you pay from an account connected as a private account",
     "verification_unknown": "Could not be read",
     "refresh": "Refresh",
     "refreshed_title": "Status refreshed",

@@ -23068,6 +23068,7 @@
     "usage_over": "{count} utöver, debiteras separat",
     "verification_help": "Betalningsleverantören verifierar företaget en gång (kundkännedom). En behörig person på företaget fyller i formuläret och signerar med BankID; godkännandet gäller i ett till tre år.",
     "verification_label": "Status",
+    "verification_not_needed": "Behövs inte: ni betalar från ett konto som är kopplat som privatkonto",
     "verification_unknown": "Kunde inte läsas",
     "refresh": "Uppdatera",
     "refreshed_title": "Status uppdaterad",

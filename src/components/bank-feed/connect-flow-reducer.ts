@@ -13,6 +13,7 @@
  */
 
 import { initialSelection, setLedger, toggleAccount, type SelectionMap } from './account-selection'
+import { verificationRequiredFor } from '@/lib/payments/orders/readiness'
 import type { VerificationState } from '@/lib/payments/orders/verification-state'
 import { bankRequiresOffice, bankSelectable, bankSigningApproach, type SigningApproach } from './bank-help'
 import { dismissPolicy, firstStep, nextStep, type FlowMode, type FlowStep } from './flow-steps'
@@ -355,9 +356,18 @@ export function closeOutcome(state: Pick<FlowState, 'step' | 'pollState' | 'conn
   return removesConnectionOnClose(state) ? 'remove' : 'close'
 }
 
+/**
+ * Whether the flow offers the company's verification for payments: when
+ * payments are on offer and the account type being connected waits for it
+ * (lib/payments/orders/readiness). Null while the offer is not known yet.
+ */
+export function verificationOffered(state: Pick<FlowState, 'paymentsOffered' | 'context'>): boolean | null {
+  return verificationRequiredFor(flowAccountContext(state)) ? state.paymentsOffered : false
+}
+
 /** The screen after the accounts are live: the payments offer when it stands, else the finished screen. */
-export function stepAfterActivation(state: Pick<FlowState, 'paymentsOffered' | 'verification'>): FlowStep {
-  return state.paymentsOffered === true && state.verification !== 'valid' ? 'payments' : 'done'
+export function stepAfterActivation(state: Pick<FlowState, 'paymentsOffered' | 'verification' | 'context'>): FlowStep {
+  return verificationOffered(state) === true && state.verification !== 'valid' ? 'payments' : 'done'
 }
 
 /** The bank as the person knows it: the sparbank when one is chosen, else the bank, else the connection's name. */
