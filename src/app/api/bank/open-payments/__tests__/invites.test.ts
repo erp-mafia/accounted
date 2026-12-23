@@ -84,6 +84,14 @@ describe('POST /api/bank/open-payments/invites', () => {
     expect(mail.sendEmail).not.toHaveBeenCalled()
   })
 
+  it('answers the same when the door itself says sandbox', async () => {
+    door.openBankFeedDoor.mockResolvedValue({ ok: false, reason: 'sandbox' })
+    const { status, body } = await parseJsonResponse<ErrorBody>(await POST(post({ offer_payments: true }), none))
+    expect(status).toBe(403)
+    expect(body.error.code).toBe('SANDBOX_BLOCKED')
+    expect(db.payloads('bank_connect_invites', 'insert')).toEqual([])
+  })
+
   it('answers 400 for a malformed body', async () => {
     expect((await POST(post({ offer_payments: 'yes' }), none)).status).toBe(400)
     expect((await POST(post({ bic: 'swedbank' }), none)).status).toBe(400)

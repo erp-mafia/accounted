@@ -1,4 +1,4 @@
-import { getEmailService } from '@/lib/email/service'
+import { getCompanyEmailService } from '@/lib/email/company-email-service'
 import { getSenderForCompany } from '@/lib/email/brand-sender'
 import {
   ATTEST_REQUEST_TEMPLATE,
@@ -22,7 +22,7 @@ export async function sendAttestRequestMail(params: {
   log: Logger
 }): Promise<{ emailSent: boolean }> {
   const { companyId, email, log } = params
-  const emailService = await getEmailService()
+  const emailService = await getCompanyEmailService(companyId)
   if (!emailService.isConfigured()) {
     log.warn('email service not configured: attest request mail skipped', { template: ATTEST_REQUEST_TEMPLATE })
     return { emailSent: false }

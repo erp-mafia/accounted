@@ -4,11 +4,12 @@ vi.mock('@/lib/entitlements/has-capability', () => ({ hasCapability: vi.fn() }))
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { hasCapability } from '@/lib/entitlements/has-capability'
+import { createTableMockSupabase } from '@/tests/helpers'
 import { setBankFeedConnectForTests, type BankFeedConnect } from '../connect'
 import { bankFeedPilot, bankFeedPilotAdmits, openBankFeedDoor, reachesUncoveredBanks, startingGrants } from '../door'
 
 const COMPANY = '11111111-1111-4111-8111-111111111111'
-const supabase = {} as SupabaseClient
+const supabase = createTableMockSupabase().supabase as unknown as SupabaseClient
 const entitled = vi.mocked(hasCapability)
 const fake = {} as BankFeedConnect
 
@@ -112,6 +113,23 @@ describe('openBankFeedDoor', () => {
     expect(await openBankFeedDoor({ supabase, companyId: COMPANY })).toEqual({ ok: false, reason: 'subscription' })
     expect(entitled).toHaveBeenCalledWith(supabase, COMPANY, 'bank_sync', { excludeTrial: true })
     expect(entitled).not.toHaveBeenCalledWith(supabase, COMPANY, 'bank_sync')
+  })
+
+  it('stays closed for a sandbox company, listed or not, and never as a matter of the plan', async () => {
+    const sandbox = createTableMockSupabase({ company_settings: { data: { is_sandbox: true } } }).supabase as unknown as SupabaseClient
+    vi.stubEnv('OPENPAYMENTS_READING_COMPANY_IDS', COMPANY)
+    entitled.mockResolvedValue(true)
+    expect(await openBankFeedDoor({ supabase: sandbox, companyId: COMPANY })).toEqual({ ok: false, reason: 'sandbox' })
+    vi.stubEnv('OPENPAYMENTS_READING_COMPANY_IDS', '*')
+    expect(await openBankFeedDoor({ supabase: sandbox, companyId: COMPANY })).toEqual({ ok: false, reason: 'sandbox' })
+    entitled.mockResolvedValue(false)
+    expect(await openBankFeedDoor({ supabase: sandbox, companyId: COMPANY })).toEqual({ ok: false, reason: 'sandbox' })
+  })
+
+  it('throws when the sandbox flag cannot be read: an answer would finish a client link for good', async () => {
+    const unread = createTableMockSupabase({ company_settings: { error: { message: 'connection lost' } } }).supabase as unknown as SupabaseClient
+    vi.stubEnv('OPENPAYMENTS_READING_COMPANY_IDS', COMPANY)
+    await expect(openBankFeedDoor({ supabase: unread, companyId: COMPANY })).rejects.toThrow('sandbox flag')
   })
 
   it('with * and OPENPAYMENTS_READING_TRIALS=true lets the seeded trial in, and an expired trial gets the subscription answer', async () => {

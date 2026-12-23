@@ -46,6 +46,7 @@ The first stable release of the public REST API. Six phases of development cover
 ### Sandbox companies: nothing leaves (2026-12)
 
 - **Changed: a sandbox company refuses every outward call, whatever door it comes through** (2026-12-21). \`POST /client-links\` and the bank-feed connect link answer \`403 SANDBOX_BLOCKED\`; signing is not offered there (\`SIGNING_UNAVAILABLE\`); a model call (document reading, \`ask_document\`) is refused as with AI switched off. Sends, filings and payments already refused. An anonymous sandbox visit can no longer mint a key or consent to an agent. Real companies are unaffected; the API version date is unchanged.
+- **Fix: the calls to Skatteverket, Bolagsverket and the bank refuse a sandbox company too** (2026-12-23). No one can log in to Skatteverket for one. \`POST /skattekonto/sync\` and the two \`/skatteverket/agi/validate-*\` calls answer \`403 SANDBOX_BLOCKED\`, as does the MCP tool that files the annual report with Bolagsverket. \`GET /bank-feed\` answers \`available: false\` with the new \`reason\` \`sandbox\`, and the bank lists give the same reason in \`details.reason\`. An invitation to a colleague or an employee is still made, but no email goes out: the link is handed back to copy. Additive; the API version date is unchanged.
 
 ### Settings: the logo in the invoice email (2026-12)
 

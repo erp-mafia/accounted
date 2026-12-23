@@ -162,7 +162,7 @@ Response `200`:
 {
   data: {
     available: boolean,
-    reason: "no_connector" | "not_in_pilot" | "subscription" | null,
+    reason: "no_connector" | "not_in_pilot" | "subscription" | "sandbox" | null,
     connections: { connection_id: string, bank_name: string | null, bic: string | null, provider: string, status: string, consent_expires: string | null, last_synced_at: string | null, initial_sync_completed_at: string | null, error_message: string | null, accounts: { uid: string, name: string | null, iban: string | null, currency: string, enabled: boolean, ledger_account: string | null, usage: string | null }[] }[],
     signer_known: boolean
   },

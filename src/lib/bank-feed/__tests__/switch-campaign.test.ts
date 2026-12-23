@@ -260,7 +260,7 @@ describe('switchStateFor', () => {
     const { supabase, mock } = supabaseWith([eb('e1', 'SEB'), op('o1', 'Swedbank')])
     const state = await switchStateFor({ supabase, companyId: 'co-1' }, { now: NOW, env: { OPENPAYMENTS_SWITCH_DEADLINE: DEADLINE } })
     expect(state).toMatchObject({ state: 'pending', pending: [{ connection_id: 'e1', bank_name: 'SEB' }], open_payments: 1, days_left: 28 })
-    expect(mock.tables()).toEqual(['bank_connections'])
+    expect(mock.tables()).toEqual(['company_settings', 'bank_connections'])
     expect(mock.findCall('bank_connections', 'eq')).toEqual(['company_id', 'co-1'])
     expect(mock.findCall('bank_connections', 'in')).toEqual(['status', ['active', 'pending_selection', 'expired', 'error']])
     expect(mock.findCall('bank_connections', 'is')).toEqual(['superseded_by', null])

@@ -174,7 +174,7 @@ export interface ConnectionView {
 
 export interface OverviewView {
   available: boolean
-  reason: 'no_connector' | 'not_in_pilot' | 'subscription' | null
+  reason: 'no_connector' | 'not_in_pilot' | 'subscription' | 'sandbox' | null
   connections: ConnectionView[]
   /** The person has a personnummer on file (BankID login or remembered), so no typing is needed. Never the number itself. */
   signer_known: boolean

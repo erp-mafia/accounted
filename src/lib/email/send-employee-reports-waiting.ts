@@ -1,4 +1,4 @@
-import { getEmailService } from '@/lib/email/service'
+import { getCompanyEmailService } from '@/lib/email/company-email-service'
 import { getBaseUrlForCompany, getSenderForCompany } from '@/lib/email/brand-sender'
 import {
   generateEmployeeReportsWaitingEmailHtml,
@@ -31,7 +31,7 @@ export async function sendEmployeeReportsWaitingMail(params: {
   const outcome = { sent: 0, failed: 0 }
   if (recipients.length === 0) return outcome
   try {
-    const emailService = await getEmailService()
+    const emailService = await getCompanyEmailService(companyId)
     if (!emailService.isConfigured()) {
       log.warn('email service not configured: employee reports mail skipped', { company_id: companyId })
       return outcome

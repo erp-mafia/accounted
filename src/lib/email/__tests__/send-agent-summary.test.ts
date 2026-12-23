@@ -8,8 +8,8 @@ const mocks = vi.hoisted(() => ({
   getUserById: vi.fn(),
 }))
 
-vi.mock('@/lib/email/service', () => ({
-  getEmailService: async () => ({ sendEmail: mocks.sendEmail, isConfigured: mocks.isConfigured }),
+vi.mock('@/lib/email/company-email-service', () => ({
+  getCompanyEmailService: async () => ({ sendEmail: mocks.sendEmail, isConfigured: mocks.isConfigured }),
 }))
 vi.mock('@/lib/email/brand-sender', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/email/brand-sender')>()),
