@@ -13,7 +13,7 @@ import { sha256Hex } from '../document'
 import type { SigningSeal } from '../pades-seal'
 import type { SigningRequestRow } from '../types'
 import { SIGNING_MAX_DOCUMENT_BYTES } from '../types'
-import { COMPANY, DOC, MINUTE, REQ, attachStorage, onePagePdf, requestRow, testLogger, type TestLogger } from './fixtures'
+import { COMPANY, DOC, MINUTE, REQ, attachStorage, onePagePdf, pdfWithReplacedCatalog, requestRow, testLogger, type TestLogger } from './fixtures'
 import { TEST_SEAL_P12_BASE64, TEST_SEAL_PASSWORD, sealIntegrity } from './seal-fixture'
 
 const upload = vi.hoisted(() => ({ uploadDocument: vi.fn() }))
@@ -112,6 +112,14 @@ describe('sealSigningRequest with a seal certificate', { timeout: 20_000 }, () =
     expect(evidence).toContain(`${SEALED_SENTENCE}: en PDF-läsare visar om något har ändrats efter förseglingen. Originalfilen ligger med som bilaga.`)
     expect(evidence).toContain('bevispaketet i Bolaget AB:s arkiv')
     expect(log.info).toHaveBeenCalledWith('signed copy sealed', { signingRequestId: REQ, bytes: signed.length })
+  })
+
+  it('seals the copy of an original that holds two versions of an object', async () => {
+    const replaced = pdfWithReplacedCatalog()
+    files.set(STORAGE_PATH, replaced)
+    request = requestRow({ ...request, document_sha256: sha256Hex(replaced) })
+    await sealSigningRequest(db.supabase as never, REQ, log)
+    expect(sealIntegrity(uploadedBytes(0))).toMatchObject({ coversWholeFile: true, digestMatches: true })
   })
 
   it('names each BankID signature by its fingerprint in the attached manifest, and carries neither a signature nor a full personnummer', async () => {
