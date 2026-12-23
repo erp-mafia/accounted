@@ -29,7 +29,8 @@ import { todayIsoStockholm } from '@/lib/dates/iso'
 import { normalizeNameForMatch } from '@/lib/import/shared/register-match'
 import { sameOrgNumber } from '@/lib/invariants/org-number'
 import { rowsFromReading } from '@/lib/supplier-invoices/reading-rows'
-import { deriveSwedishVatNumber, normalizeVatNumber } from '@/lib/vat/vat-number'
+import { compactVatNumber } from '@/lib/invariants/vat-number'
+import { deriveSwedishVatNumber } from '@/lib/vat/vat-number'
 
 /** The VAT rates a self-billed row may carry (SelfBillingInvoiceItemSchema), in percent like the form. */
 const SELF_BILLED_RATES = [0, 6, 12, 25] as const
@@ -111,11 +112,11 @@ function readBuyer(reading: Partial<InvoiceExtractionResult> | null): ReadBuyer 
   return buyer.name || buyer.orgNumber || buyer.vatNumber ? buyer : null
 }
 
-type CustomerCard = Pick<Customer, 'id' | 'name' | 'org_number' | 'vat_number'>
+type CustomerCard = Pick<Customer, 'id' | 'name' | 'customer_type' | 'org_number' | 'vat_number'>
 
 /** The VAT numbers a party goes by: the one written, and the one its Swedish org number gives. */
 function vatNumbersOf(orgNumber: string | null | undefined, vatNumber: string | null | undefined): string[] {
-  return [vatNumber ? normalizeVatNumber(vatNumber) : null, deriveSwedishVatNumber(orgNumber)].filter((v): v is string => !!v)
+  return [vatNumber ? compactVatNumber(vatNumber) : null, deriveSwedishVatNumber(orgNumber)].filter((v): v is string => !!v)
 }
 
 /**
@@ -127,14 +128,24 @@ function vatNumbersOf(orgNumber: string | null | undefined, vatNumber: string | 
  * one number, the departments of one authority, are told apart by name. The
  * whole name alone decides only when the document or the card has no number:
  * with a number on both sides that do not meet, they are two parties.
+ *
+ * As in the register import (lib/import/shared/register-match.ts), two
+ * organisationsnummer that differ are never one party, whatever else they
+ * share (a VAT group has one VAT number for several companies), and a private
+ * person's card is never the business that issues a självfaktura.
  */
 export function customerForReadBuyer<T extends CustomerCard>(customers: readonly T[], buyer: ReadBuyer): T | null {
   const name = normalizeNameForMatch(buyer.name)
   const sameName = (card: T) => name !== null && normalizeNameForMatch(card.name) === name
   const only = (cards: T[]) => (cards.length === 1 ? cards[0] : null)
 
+  const cards = customers.filter(
+    (card) =>
+      card.customer_type !== 'individual' &&
+      !(buyer.orgNumber && card.org_number && !sameOrgNumber(card.org_number, buyer.orgNumber)),
+  )
   const vatNumbers = vatNumbersOf(buyer.orgNumber, buyer.vatNumber)
-  const byNumber = customers.filter(
+  const byNumber = cards.filter(
     (card) =>
       sameOrgNumber(card.org_number, buyer.orgNumber) ||
       vatNumbersOf(card.org_number, card.vat_number).some((vat) => vatNumbers.includes(vat)),
@@ -142,7 +153,7 @@ export function customerForReadBuyer<T extends CustomerCard>(customers: readonly
   if (byNumber.length > 0) return only(byNumber) ?? only(byNumber.filter(sameName))
 
   const documentHasNumber = !!(buyer.orgNumber || buyer.vatNumber)
-  return only(customers.filter((card) => sameName(card) && !(documentHasNumber && (card.org_number || card.vat_number))))
+  return only(cards.filter((card) => sameName(card) && !(documentHasNumber && (card.org_number || card.vat_number))))
 }
 
 export function selfBilledFromReading(

@@ -20,6 +20,7 @@ import { getAiService, readAiConfig, extractJsonObject } from '@/lib/ai'
 import { isLegalPersonOrgNumber, isValidOrgNumber, orgNumberKey, sameOrgNumber } from '@/lib/invariants/org-number'
 import { personFieldPaths } from '@/lib/documents/person-corrections'
 import { ownSalesReading } from '@/lib/documents/inbox-kind'
+import { addressedToCompany } from '@/lib/inkorg/private-purchase'
 import { isMalformedEuVatNumber } from '@/lib/invariants/vat-number'
 import { deriveSwedishVatNumber } from '@/lib/vat/vat-number'
 import type { AiDocumentInput, AiImageMediaType, ExtractionSkipReason } from '@/lib/ai'
@@ -386,14 +387,16 @@ export function stripOwnCompanyAsSupplier(
  * those first (lib/inkorg/decision.ts, addressedElsewhere) instead of
  * offering to book them. Only numbers count: a name differs in too many
  * honest ways (a trading name, a parent, "AB" left out). The company's own
- * sales document names a customer as its buyer, so it is never marked. Set
- * by the reader, never the model.
+ * sales document names a customer as its buyer, so it is never marked: nor is
+ * one whose seller is the company by a name the guard above does not take for
+ * it ("AB" left out, no number printed). Set by the reader, never the model.
  */
 export function markBuyerElsewhere(
   data: InvoiceExtractionResult,
   own: OwnCompanyIdentity | undefined
 ): InvoiceExtractionResult {
   if (!own?.orgNumber || data.sellerIsOwnCompany === true || !data.buyer) return data
+  if (!data.supplier.orgNumber && !data.supplier.vatNumber && addressedToCompany(data.supplier, own)) return data
   const ownVat = deriveSwedishVatNumber(own.orgNumber)
   const buyerOrg = data.buyer.orgNumber
   const buyerVat = (data.buyer.vatNumber ?? '').replace(/[\s.-]/g, '').toUpperCase()

@@ -1374,4 +1374,15 @@ describe('markBuyerElsewhere', () => {
     const own_sale = { ...withBuyer({ orgNumber: '559012-3450' }), sellerIsOwnCompany: true }
     expect(markBuyerElsewhere(own_sale, own).buyerIsOtherCompany).toBeUndefined()
   })
+
+  it('never marks one whose seller is the company by name alone, "AB" left out: its buyer is the customer', () => {
+    const soldBy = (supplier: { name: string; orgNumber?: string }) => {
+      const data = withBuyer({ orgNumber: '559012-3450' })
+      return { ...data, supplier: { ...data.supplier, ...supplier } }
+    }
+    expect(markBuyerElsewhere(soldBy({ name: 'Testbrand' }), own).buyerIsOtherCompany).toBeUndefined()
+    // A sister company with a number of its own is another seller.
+    expect(markBuyerElsewhere(soldBy({ name: 'Testbrand Norr AB', orgNumber: '556012-5790' }), own).buyerIsOtherCompany).toBe(true)
+    expect(markBuyerElsewhere(soldBy({ name: 'Kontorsgrossisten AB' }), own).buyerIsOtherCompany).toBe(true)
+  })
 })

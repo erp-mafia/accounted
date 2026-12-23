@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import type { CustomerType } from '@/types'
 import { customerForReadBuyer, selfBilledFromReading } from '../self-billed-reading'
 
 /**
@@ -118,6 +119,7 @@ describe('customerForReadBuyer', () => {
   const card = (id: string, name: string, org_number: string | null = null, vat_number: string | null = null) => ({
     id,
     name,
+    customer_type: 'swedish_business' as CustomerType,
     org_number,
     vat_number,
   })
@@ -158,6 +160,20 @@ describe('customerForReadBuyer', () => {
     const namesake = card('namesake', 'Mäklarbolaget Sverige AB', '556677-8899')
     expect(customerForReadBuyer([namesake], buyer('Mäklarbolaget Sverige AB', '5560125790'))).toBeNull()
     expect(customerForReadBuyer([namesake], buyer('Mäklarbolaget Sverige AB', null, 'SE556012579001'))).toBeNull()
+  })
+
+  it('never takes another company in the same VAT group, whose VAT number is shared', () => {
+    const life = card('life', 'Koncernen Liv AB', '556677-8899', 'SE663000000001')
+    const property = card('property', 'Koncernen Sak AB', '556012-5790', 'SE663000000001')
+    expect(customerForReadBuyer([life], buyer('Koncernen Sak AB', '5560125790', 'SE663000000001'))).toBeNull()
+    expect(customerForReadBuyer([life, property], buyer('Koncernen Sak AB', '5560125790', 'SE663000000001'))?.id).toBe('property')
+  })
+
+  it("never takes a private person's card, and reads a VAT number written with dots", () => {
+    const person = { ...card('person', 'Anna Svensson'), customer_type: 'individual' as CustomerType }
+    expect(customerForReadBuyer([person], buyer('Anna Svensson'))).toBeNull()
+    const belgian = card('be', 'Tussenpersoon NV', null, 'BE0123456789')
+    expect(customerForReadBuyer([belgian], buyer('Tussenpersoon', null, 'BE 0123.456.789'))?.id).toBe('be')
   })
 
   it('picks none of two cards with the same name, and none in an empty register', () => {
