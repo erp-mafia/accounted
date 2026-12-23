@@ -4,7 +4,7 @@ import {expect,it,vi} from 'vitest'
 vi.mock('next-intl',()=>({useLocale:()=> 'en',useTranslations:()=> (key:string)=>key}))
 vi.mock('@/components/ui/dialog',()=>{
  const Container=({children}:{children:React.ReactNode})=>React.createElement('div',null,children)
- return {Dialog:Container,DialogContent:Container,DialogHeader:Container,DialogTitle:Container,DialogDescription:Container,DialogFooter:Container}
+ return {Dialog:Container,DialogContent:Container,DialogHeader:Container,DialogTitle:Container,DialogDescription:Container,DialogFooter:Container,DialogConsequence:Container}
 })
 vi.mock('@/components/ui/button',()=>({Button:({children}:{children:React.ReactNode})=>React.createElement('button',null,children)}))
 vi.mock('@/components/ui/help-popover',()=>({HelpPopover:({children}:{children:React.ReactNode})=>React.createElement('span',null,children)}))
