@@ -82,7 +82,7 @@ describe('the search-as-you-type rows', () => {
     // the register rows are the only place it shows, so a miss must not
     // leave them suppressed for the text just searched.
     expect(journey).toContain("(query === lastConfirmed.current && state.lookupNote !== 'nomatch')")
-    expect(journey).toContain('[orgInput, state.step, state.lookupPending, state.searchHits.length, state.lookupNote]')
+    expect(journey).toContain('[orgTyped, state.step, state.lookupPending, state.searchHits.length, state.lookupNote]')
   })
 })
 
@@ -104,14 +104,19 @@ describe("a sole trader's number, which is the owner's personnummer", () => {
     const picker = readFileSync(path.resolve(__dirname, '../..', 'BankIdCompanyPicker.tsx'), 'utf8')
     expect(picker).toContain('{companyLineNumber({')
     expect(journey).toContain('const pickedText = orgFieldTextForPick(initialOrgNumber, initialLegalName)')
-    expect(journey).toContain('const [orgInput, setOrgInput] = useState(pickedText)')
+    expect(journey).toContain('const orgInput = orgTyped ?? pickedText')
   })
 
-  it('is what Enter on that untouched field means, until another company is taken', () => {
-    const enter = journey.slice(journey.indexOf("if (e.key === 'Enter') {"))
-    expect(enter.slice(0, enter.indexOf('submitOrg('))).toMatch(
-      /orgInput === pickedText &&\s*\(!orgNumber \|\| sameOrgNumber\(orgNumber, initialOrgNumber\)\)/,
-    )
+  it('is what Enter means while the field is untouched, and only then', () => {
+    expect(journey).toContain('submitOrg(orgTyped === null && initialOrgNumber ? initialOrgNumber : orgInput)')
+    // Untouched is kept as such, never read off the text: a name typed or
+    // taken from a row can be the firm's own and still mean another company.
+    expect(journey).toContain('const [orgTyped, setOrgTyped] = useState<string | null>(null)')
+    const calls = [...journey.matchAll(/setOrgTyped\(([^)]*)\)/g)].map((m) => m[1])
+    expect(calls).toEqual(['saved.orgInput', 'suggestion.name', 'e.target.value'])
+    // So a reload keeps what was typed, and does not submit the pick over it.
+    expect(journey).toContain('({ journey: state, orgInput: orgTyped })')
+    expect(journey).toMatch(/if \(initialOrgNumber && orgTyped === null && state\.step === 'orgnr' [^\n]*\) submitOrg\(initialOrgNumber\)/)
   })
 
   it('is not in the VAT help, and masked on the card', () => {

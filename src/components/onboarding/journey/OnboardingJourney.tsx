@@ -67,7 +67,6 @@ import {
   type ExistingCompanyMatch,
 } from '@/lib/onboarding-journey/duplicate-gate'
 import { companyLine, orgNumberOnCard } from '@/lib/onboarding-journey/company-line'
-import { sameOrgNumber } from '@/lib/invariants/org-number'
 import { vatNumberHoldsPersonalNumber } from '@/lib/invariants/personal-number-shape'
 import { WRONG_COMPANY_HREF } from '@/lib/company/wrong-company-route'
 import { companyRoleLabelKey, createdLabels, formatCreatedMoment } from '@/lib/company/company-copies'
@@ -220,16 +219,20 @@ export default function OnboardingJourney({
   )
 
   const bandRef = useRef<HTMLDivElement | null>(null)
+  // What the user has put in the first field. Null while it stands as it
+  // opened: after a BankID pick it then means the picked number, also where
+  // it shows the firm's name instead.
+  const [orgTyped, setOrgTyped] = useState<string | null>(null)
   const pickedText = orgFieldTextForPick(initialOrgNumber, initialLegalName)
-  const [orgInput, setOrgInput] = useState(pickedText)
-  const draftState = useMemo(() => ({ journey: state, orgInput }), [state, orgInput])
+  const orgInput = orgTyped ?? pickedText
+  const draftState = useMemo(() => ({ journey: state, orgInput: orgTyped }), [state, orgTyped])
   const navigation = useOnboardingNavigation({
     scope: `company:${userId}:${teamId}:${mode}:${initialOrgNumber ?? ''}`,
     step: state.step,
     state: draftState,
     restore: (saved) => {
       dispatch({ type: 'RESTORE', state: saved.journey })
-      setOrgInput(saved.orgInput)
+      setOrgTyped(saved.orgInput)
     },
     beforeStep: preserveQuestionAnswers,
     blocked: state.submitting || state.lookupPending,
@@ -271,7 +274,7 @@ export default function OnboardingJourney({
   // text changes. A name search that found nothing is the exception: the
   // register rows for that text come back under the note, since a förening
   // is listed only there (the name search reads Bolagsverket).
-  const lastConfirmed = useRef<string | null>(pickedText || null)
+  const lastConfirmed = useRef<string | null>(null)
   // One TIC call per orgnr: the answer is kept for the session so the
   // preview under the field and the Enter that follows share it. A failed
   // or aborted call is forgotten, so the next attempt asks again.
@@ -411,7 +414,7 @@ export default function OnboardingJourney({
   // Enter path shows its chip row and for text already confirmed, unless
   // that Enter found nothing.
   useEffect(() => {
-    const query = orgInput.trim()
+    const query = (orgTyped ?? '').trim()
     if (
       suggestDisabled.current ||
       state.step !== 'orgnr' ||
@@ -445,7 +448,7 @@ export default function OnboardingJourney({
       window.clearTimeout(timer)
       controller.abort()
     }
-  }, [orgInput, state.step, state.lookupPending, state.searchHits.length, state.lookupNote])
+  }, [orgTyped, state.step, state.lookupPending, state.searchHits.length, state.lookupNote])
 
   // A picked suggestion is an orgnr the user confirmed: the same single TIC
   // lookup as Enter on a typed number, plus the advisory dup check. The
@@ -457,7 +460,7 @@ export default function OnboardingJourney({
       setSuggestTruncated(false)
       setSuggestActive(-1)
       lastConfirmed.current = suggestion.name.trim()
-      setOrgInput(suggestion.name)
+      setOrgTyped(suggestion.name)
       setDupMatch(null)
       dispatch({ type: 'SUGGESTION_PICKED', suggestion })
       lookupFor(suggestion.orgNumber).then((outcome) => {
@@ -518,19 +521,10 @@ export default function OnboardingJourney({
           pickSuggestion(active)
           return
         }
-        // Untouched after a BankID pick, the field still means the picked
-        // number, also where it shows the firm's name instead, unless another
-        // company was taken by that name since.
-        const orgNumber = state.settings.org_number
-        const meansPick =
-          initialOrgNumber &&
-          orgInput &&
-          orgInput === pickedText &&
-          (!orgNumber || sameOrgNumber(orgNumber, initialOrgNumber))
-        submitOrg(meansPick ? initialOrgNumber : orgInput)
+        submitOrg(orgTyped === null && initialOrgNumber ? initialOrgNumber : orgInput)
       }
     },
-    [state.lookupPending, suggestions, suggestActive, pickSuggestion, submitOrg, orgInput, initialOrgNumber, pickedText, state.settings.org_number],
+    [state.lookupPending, suggestions, suggestActive, pickSuggestion, submitOrg, orgTyped, orgInput, initialOrgNumber],
   )
 
   // BankID deep link: auto-submit the orgnr once on mount (the single
@@ -540,8 +534,8 @@ export default function OnboardingJourney({
   useEffect(() => {
     if (!navigation.ready || autoRan.current) return
     autoRan.current = true
-    if (initialOrgNumber && state.step === 'orgnr' && state.history.length === 0) submitOrg(initialOrgNumber)
-  }, [navigation.ready, initialOrgNumber, state.step, state.history.length, submitOrg])
+    if (initialOrgNumber && orgTyped === null && state.step === 'orgnr' && state.history.length === 0) submitOrg(initialOrgNumber)
+  }, [navigation.ready, initialOrgNumber, orgTyped, state.step, state.history.length, submitOrg])
 
   // A short thinking beat between questions.
   const prevStep = useRef(state.step)
@@ -810,7 +804,7 @@ export default function OnboardingJourney({
                 onChange={(e) => {
                   // A highlight belongs to the rows for the previous text.
                   setSuggestActive(-1)
-                  setOrgInput(e.target.value)
+                  setOrgTyped(e.target.value)
                 }}
                 onKeyDown={onOrgKeyDown}
               />
@@ -1468,7 +1462,7 @@ export default function OnboardingJourney({
 }
 
 /** Keep the answer just entered when returning to its question. */
-function preserveQuestionAnswers(previous: { journey: JourneyState; orgInput: string }, current: { journey: JourneyState; orgInput: string }) {
+function preserveQuestionAnswers(previous: { journey: JourneyState; orgInput: string | null }, current: { journey: JourneyState; orgInput: string | null }) {
   return { ...previous, journey: withAnswersOf(previous.journey, current.journey) }
 }
 
