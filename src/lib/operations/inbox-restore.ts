@@ -19,7 +19,9 @@
  *   - it comes back open: the bank row it was matched to and Arkiv's routing
  *     are not restored, a reading that was in flight is not waited for, and
  *     the pointer to the WhatsApp message it came in is left out (that row
- *     may be gone, and its redelivery window closed long ago).
+ *     may be gone, and its redelivery window closed long ago);
+ *   - it comes back as placed by a person (returnedByAPerson), so the inflow
+ *     sorter does not take it out again when its reading is corrected.
  *
  * Refused when the item is in the inbox again or its document has another
  * item (one document, one inbox item: lib/documents/queued-inbox-item.ts),
@@ -38,6 +40,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { readingSummary } from '@/lib/documents/inbox-item-actions'
 import { withDocumentHold } from '@/lib/documents/inbox-item-state'
 import { hasQueuedOrBookedTwin } from '@/lib/documents/queued-inbox-item'
+import { returnedByAPerson } from '@/lib/intake/sorted-place'
 import { UUID_RE } from '@/lib/invariants/uuid'
 import { isMissingColumnError } from '@/lib/pending-operations/agent-reason'
 import { proposeBankMatchForInboxItem } from './inbox-bank-match'
@@ -334,6 +337,7 @@ export async function restoreInboxItem(
     raw_email_payload: record(item.raw_email_payload),
     correlation_id: text(item.correlation_id),
     error_message: text(item.error_message),
+    ...returnedByAPerson(),
     // As it arrived: its place in the list, and the month usage counts it in.
     created_at: text(item.created_at) ?? undefined,
   })

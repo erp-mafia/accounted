@@ -27,6 +27,26 @@ export interface SortedItemFields {
   handled_at?: string | null
 }
 
+/**
+ * A person's own place for an item, as it is stored: back in Inkommande by
+ * Ångra on a link or Lägg i Inkommande on a task (returnToInbox), or put back
+ * from Senast borttagna (restoreInboxItem). The four decision columns are
+ * written together, as the table's check asks.
+ */
+export function returnedByAPerson() {
+  return {
+    sorted_as: 'inkommande',
+    sort_reason: 'person_returned',
+    sort_confidence: 'exact',
+    sorted_at: new Date().toISOString(),
+  } as const
+}
+
+/** A person decided the item's place (put it back, or marked its task Klar): the sorter neither takes it out nor sorts it. */
+export function placedByAPerson(item: SortedItemFields): boolean {
+  return !!item.handled_at || item.sort_reason === 'person_returned'
+}
+
 /** The reasons a reminder or a copy is linked by: the links that take an item out of the to-do lists. */
 export const LINK_BY_ITSELF_REASONS: ReadonlySet<SortReason> = new Set<SortReason>([
   'reminder_invoice_number',

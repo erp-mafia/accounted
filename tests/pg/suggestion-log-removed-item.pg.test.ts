@@ -188,6 +188,12 @@ describe('a deleted inbox item is put back from the copy its deletion kept', () 
     // so usage (which counts read documents by created_at) keeps it in August and adds nothing to this month.
     expect(await itemRow(itemId)).toEqual(before)
     expect((before.created_at as Date).toISOString()).toBe(ARRIVED)
+    // Placed by a person, whole as the table's check asks: the inflow sorter does not take it out again.
+    const { rows: placed } = await getPool().query(
+      'SELECT sorted_as, sort_reason, sort_confidence, sorted_at IS NOT NULL AS dated FROM public.invoice_inbox_items WHERE id = $1',
+      [itemId],
+    )
+    expect(placed).toEqual([{ sorted_as: 'inkommande', sort_reason: 'person_returned', sort_confidence: 'exact', dated: true }])
     expect(vi.mocked(proposeBankMatchForInboxItem)).toHaveBeenCalledWith(expect.anything(), companyId, itemId, expect.anything())
     // Back in the inbox, so no longer among the deleted.
     expect(await removedIds(as(ownerId, companyId))).not.toContain(itemId)
