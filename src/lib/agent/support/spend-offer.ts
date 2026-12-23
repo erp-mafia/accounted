@@ -10,15 +10,15 @@ const CONNECT_WAIT_MS = 2_000
 
 /**
  * What the support assistant is told when a company cannot connect a card or
- * spend platform. The page texts hold Kopplingar's Kortköp row for everyone,
+ * spend platform. The page texts hold Källor's Kortköp tile for everyone,
  * but the page shows it only where Accounted Connect offers a provider
- * (ConnectionsSettingsContent), so without this the assistant sent people to
- * a row they could not see, and insisted when they said so.
+ * (KallorSources), so without this the assistant sent people to a tile they
+ * could not see, and insisted when they said so.
  */
 export function spendNotOfferedLines(): string {
   return [
     'Kortköp:',
-    '- Att koppla företagskort eller en utgiftsplattform (till exempel Pleo) går inte för det här företaget i dag. Raden Kortköp visas inte under Kopplingar, och inget kan kopplas på sidan /settings/spend.',
+    '- Att koppla företagskort eller en utgiftsplattform (till exempel Pleo) går inte för det här företaget i dag. Kortköp visas inte under Inställningar → Källor, och inget kan kopplas på sidan /settings/spend.',
     '- Hänvisa inte till Kortköp och föreslå det inte, fast sidtexterna nämner det. Frågar användaren efter kopplingen: säg att den inte går att använda i dag.',
   ].join('\n')
 }

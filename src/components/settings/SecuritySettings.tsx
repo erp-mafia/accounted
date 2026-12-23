@@ -35,6 +35,9 @@ const isSelfHosted = readSelfHostedFlag()
 const mfaRequired = isMfaRequired()
 const bankIdEnabled = isBankIdEnabled()
 
+/** Two-step verification is turned on on a page of its own, which comes back to this one. */
+const ENROLL_HREF = `/mfa/enroll?returnTo=${encodeURIComponent('/settings/security')}`
+
 /** RowFailure keys of the two rows with an action. */
 const PASSWORD_ROW = 'password'
 const MFA_ROW = 'mfa'
@@ -184,7 +187,7 @@ export function SecuritySettings() {
           <SettingsRowEnd>
             <Button
               onClick={() =>
-                router.push('/account/set-password?returnTo=/settings/account')
+                router.push('/account/set-password?returnTo=/settings/security')
               }
             >
               {t('set_password_button')}
@@ -290,7 +293,7 @@ export function SecuritySettings() {
                   <Button
                     variant="outline"
                     onClick={() =>
-                      router.push('/account/set-password?returnTo=/mfa/enroll')
+                      router.push(`/account/set-password?returnTo=${encodeURIComponent(ENROLL_HREF)}`)
                     }
                   >
                     {t('set_password_first')}
@@ -299,7 +302,7 @@ export function SecuritySettings() {
                   <Button
                     variant="outline"
                     onClick={() =>
-                      router.push(`/mfa/enroll?returnTo=${encodeURIComponent('/settings/account')}`)
+                      router.push(ENROLL_HREF)
                     }
                   >
                     <ShieldCheckIcon className="h-4 w-4" />
