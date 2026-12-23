@@ -5,7 +5,6 @@ let n = 0
 const bankRow = (over: Partial<OpenBankRowForBalance>): OpenBankRowForBalance => ({
   id: `row-${++n}`,
   cash_account_id: 'ca-1',
-  ledger_account: null,
   date: '2026-03-10',
   amount: -100,
   amount_sek: null,
@@ -118,17 +117,14 @@ describe('unbookedMovements', () => {
     expect(out.skattekonto).toBe(0)
   })
 
-  it('includes unassigned rows on the ledger account they belong to', () => {
+  it('counts an unassigned row on no account without a primary, and its Skatteverket payment still moves the skattekonto', () => {
     const out = unbookedMovements({
       ...base,
-      bankRows: [
-        bankRow({ cash_account_id: null, ledger_account: '1930', amount: -50 }),
-        bankRow({ cash_account_id: 'ca-1', amount: 100 }),
-      ],
+      bankRows: [bankRow({ cash_account_id: null, amount: -50 }), { ...skvPayment(2_000), cash_account_id: null }],
       skattekontoRows: [],
     })
-    expect(out.byCashAccount.get('ca-1')).toBe(100)
-    expect(out.byCashAccount.get('ledger:1930')).toBe(-50)
+    expect(out.byCashAccount.size).toBe(0)
+    expect(out.skattekonto).toBe(2_000)
   })
 
   it('counts unassigned rows on the primary account, as its reconciliation lists them', () => {
@@ -136,7 +132,7 @@ describe('unbookedMovements', () => {
       ...base,
       primaryCashAccountId: 'ca-1',
       bankRows: [
-        bankRow({ cash_account_id: null, ledger_account: null, amount: -50 }),
+        bankRow({ cash_account_id: null, amount: -50 }),
         bankRow({ cash_account_id: 'ca-1', amount: 100 }),
         { ...skvPayment(2_000), cash_account_id: null },
       ],
