@@ -7,6 +7,12 @@ export type MigrationJobState = 'queued' | 'running' | 'retry_wait' | 'needs_att
 export type MigrationJobPhase = 'discover' | 'import' | 'link' | 'reconcile' | 'settle' | 'completed'
 
 /**
+ * How the SIE file of a year the wizard fetched from a provider is named
+ * (sie_imports.filename): a file a person uploads keeps its own name.
+ */
+export const PROVIDER_SIE_FILE_PREFIX = 'migration-sie-'
+
+/**
  * Which invoices a job imports (migration_jobs.fiscal_year_scope). start and
  * end are the migrated fiscal years as imported when the job was created; the
  * worker judges each invoice by the years imported when it processes it, and
