@@ -46,6 +46,7 @@ const writer = vi.hoisted(() => ({ client: null as unknown }))
 vi.mock('@/lib/supabase/server', () => ({ createServiceClient: () => writer.client }))
 
 import { validateApiKey, createServiceClientNoCookies } from '@/lib/auth/api-keys'
+import { isSandboxCompanyOrThrow } from '@/lib/sandbox/guard'
 import { createTableMockSupabase } from '@/tests/helpers'
 import { GET as overview } from '../route'
 import { GET as banks } from '../banks/route'
@@ -290,6 +291,18 @@ describe('POST /bank-feed/invites', () => {
       const res = await invite(post({ offer_payments: false }, query), companyParams)
       expect(res.status).toBe(403)
       expect((await res.json()).error.code).toBe('SANDBOX_BLOCKED')
+    }
+    expect(db.payloads('bank_connect_invites', 'insert')).toEqual([])
+  })
+
+  it('503 TRANSIENT_ERROR when the sandbox flag cannot be read, on a dry run too', async () => {
+    const unread = createTableMockSupabase({ company_settings: { error: { message: 'connection lost' } } })
+    door.openBankFeedDoor.mockImplementation(() => isSandboxCompanyOrThrow(unread.supabase as never, COMPANY_ID))
+    const db = client({ company_members: OWNER })
+    for (const query of ['', '?dry_run=true']) {
+      const res = await invite(post({ offer_payments: false }, query), companyParams)
+      expect(res.status).toBe(503)
+      expect((await res.json()).error.code).toBe('TRANSIENT_ERROR')
     }
     expect(db.payloads('bank_connect_invites', 'insert')).toEqual([])
   })
