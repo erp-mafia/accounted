@@ -1,7 +1,7 @@
 import { chunk } from '@/lib/utils'
-import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import type { SupabaseDataClient } from '@/lib/supabase/data-client'
 import { getInvoiceReferencesForJournalEntries } from '@/lib/core/bookkeeping/journal-entry-references'
+import { bookedTripCounts } from '@/lib/core/documents/mileage-underlag'
 import { paymentUnderlagDocuments, type PaidSupplierInvoice } from '@/lib/core/documents/payment-underlag'
 
 /**
@@ -61,11 +61,9 @@ export interface UnderlagCounts {
  * saknas" for an entry the verifikat page already lists an invoice on.
  *
  * `mileage_references` counts, per entry, the BOOKED körjournal trips linked
- * to it (mileage_trips.journal_entry_id): a milersättning verifikat booked
- * from the körjournal has those trips as its underlag, frozen while it stands
- * (enforce_booked_mileage_trip_immutability). Kept apart from `counts` for
- * the same reason as invoice_references: a trip is not a document row. A
- * draft trip backs nothing (mirrors the verifikat_without_documents RPC).
+ * to it, the underlag of a milersättning verifikat (bookedTripCounts,
+ * lib/core/documents/mileage-underlag.ts). Kept apart from `counts` for the
+ * same reason as invoice_references: a trip is not a document row.
  *
  * `no_doc_required` holds the entries the user marked "Inget underlag
  * krävs" (journal_entry_no_doc_required), with their reason: the third input
@@ -102,7 +100,7 @@ export async function countUnderlagForJournalEntries(
 async function countChunk(supabase: SupabaseDataClient, companyId: string, ids: string[]): Promise<UnderlagCounts> {
   const inList = `(${ids.join(',')})`
   // Every read is independent of the others: one round trip, not two.
-  const [directRes, siRes, sipRes, exemptRes, invoiceRefs, trips] = await Promise.all([
+  const [directRes, siRes, sipRes, exemptRes, invoiceRefs, tripCounts] = await Promise.all([
     supabase
       .from('document_attachments')
       .select('id, journal_entry_id')
@@ -138,20 +136,7 @@ async function countChunk(supabase: SupabaseDataClient, companyId: string, ids: 
       .eq('company_id', companyId)
       .in('journal_entry_id', ids),
     getInvoiceReferencesForJournalEntries(supabase, companyId, ids),
-    // The booked körjournal trips behind a milersättning verifikat; a draft
-    // trip backs nothing. Paged: a year's körjournal booked at once can pass
-    // the 1,000 rows one read returns, and a capped read could hide another
-    // asked entry's trips.
-    fetchAllRows<{ journal_entry_id: string | null }>(({ from, to }) =>
-      supabase
-        .from('mileage_trips')
-        .select('id, journal_entry_id')
-        .eq('company_id', companyId)
-        .eq('status', 'booked')
-        .in('journal_entry_id', ids)
-        .order('id', { ascending: true })
-        .range(from, to),
-    ),
+    bookedTripCounts(supabase, companyId, ids),
   ])
 
   if (directRes.error) throw directRes.error
@@ -229,12 +214,7 @@ async function countChunk(supabase: SupabaseDataClient, companyId: string, ids: 
   for (const [journalEntryId, invoiceIds] of invoiceRefs) {
     if (requested.has(journalEntryId)) invoice_references[journalEntryId] = invoiceIds.length
   }
-  const mileage_references: Record<string, number> = {}
-  for (const row of trips) {
-    if (row.journal_entry_id && requested.has(row.journal_entry_id)) {
-      mileage_references[row.journal_entry_id] = (mileage_references[row.journal_entry_id] ?? 0) + 1
-    }
-  }
+  const mileage_references: Record<string, number> = Object.fromEntries(tripCounts)
   const no_doc_required: Record<string, string | null> = {}
   for (const row of (exemptRes.data ?? []) as { journal_entry_id: string; reason: string | null }[]) {
     if (requested.has(row.journal_entry_id)) no_doc_required[row.journal_entry_id] = row.reason

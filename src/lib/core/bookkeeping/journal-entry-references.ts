@@ -5,8 +5,9 @@ import { dbError } from '@/lib/errors/db-error'
 import { ID_READ_CHUNK } from '@/lib/supabase/read-in-slices'
 import { chunk } from '@/lib/utils'
 import { NON_ISSUED_INVOICE_STATUSES_FILTER } from '@/lib/bookkeeping/matchable-statuses'
+import { bookedTripCounts } from '@/lib/core/documents/mileage-underlag'
 import { paymentUnderlagDocuments } from '@/lib/core/documents/payment-underlag'
-import { MAX_CHAIN_WALK } from './correction-chain'
+import { MAX_CHAIN_WALK, correctedOriginalOf } from './correction-chain'
 
 /**
  * A followable reference from a verifikation back to its underlag: the customer
@@ -109,10 +110,11 @@ function anchoredDocumentId(row: SupplierInvoiceRow): string | undefined {
  * route to its underlag at all.
  *
  * Plus the körjournal: a milersättning verifikat booked from the körjournal
- * (bookMileagePeriod) has the BOOKED trips linked to it as its underlag, frozen
- * while it stands (enforce_booked_mileage_trip_immutability). One 'mileage'
- * reference per verifikat, carrying the trip count; a draft trip backs
- * nothing (the same verdict as the missing-underlag surfaces).
+ * (bookMileagePeriod) has the BOOKED trips linked to it as its underlag
+ * (bookedTripCounts, the same verdict as the missing-underlag surfaces). One
+ * 'mileage' reference per verifikat, carrying the trip count. A booked trip
+ * cannot be repointed, so after a rättelse the trips stay on the verifikat
+ * they were booked with: a correction names them through the one it corrects.
  *
  * Every query is company-scoped (defense in depth alongside RLS). Results are
  * deduplicated by id, so an invoice reachable via several paths appears once.
@@ -265,13 +267,17 @@ export async function getJournalEntryUnderlagReferences(
   // these references as underlag, so a dropped one reads as missing.
   const { data: entryRow, error: entryError } = await supabase
     .from('journal_entries')
-    .select('source_type, source_id')
+    .select('source_type, source_id, correction_of_id')
     .eq('company_id', companyId)
     .eq('id', journalEntryId)
     .maybeSingle()
   if (entryError) throw dbError(entryError, 'underlag references: verifikat source')
 
-  const entrySource = entryRow as { source_type?: string | null; source_id?: string | null } | null
+  const entrySource = entryRow as {
+    source_type?: string | null
+    source_id?: string | null
+    correction_of_id?: string | null
+  } | null
   if (entrySource?.source_type === SALARY_RUN_ENTRY_TYPE && entrySource.source_id) {
     const { data: runRow, error: runError } = await supabase
       .from('salary_runs')
@@ -293,16 +299,14 @@ export async function getJournalEntryUnderlagReferences(
 
   // --- Körjournal -----------------------------------------------------------
   // Runs after the salary arm, so the `.from()` order above stays stable for
-  // the queued test mocks. Company-scoped; booked trips only.
-  // A count, not the rows: a year's körjournal booked at once can pass the
-  // 1,000 rows one read returns.
-  const { count: tripCount, error: tripError } = await supabase
-    .from('mileage_trips')
-    .select('id', { count: 'exact', head: true })
-    .eq('company_id', companyId)
-    .eq('journal_entry_id', journalEntryId)
-    .eq('status', 'booked')
-  if (tripError) throw dbError(tripError, 'underlag references: körjournal')
+  // the queued test mocks. A correction reads the trips of the verifikat it
+  // corrects, where they stay; every other entry costs no extra read.
+  const correctionOf = entrySource?.correction_of_id ?? null
+  const bookedWith = correctionOf
+    ? await correctedOriginalOf(supabase, companyId, { id: journalEntryId, correction_of_id: correctionOf })
+    : null
+  const tripsOf = bookedWith?.id ?? journalEntryId
+  const tripCount = (await bookedTripCounts(supabase, companyId, [tripsOf])).get(tripsOf)
 
   // --- Assemble ------------------------------------------------------------
   const references: UnderlagReference[] = []

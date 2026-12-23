@@ -896,12 +896,14 @@ describe('GET /api/bookkeeping/journal-entries', () => {
       count: number
       attachment_counts?: Record<string, number>
       invoice_references?: Record<string, number>
+      mileage_references?: Record<string, number>
       no_doc_required?: Record<string, string | null>
       first_document?: Record<string, string>
     }
     const counted = {
       counts: { 'je-1': 2 },
       invoice_references: { 'je-2': 1 },
+      mileage_references: { 'je-1': 3 },
       no_doc_required: { 'je-2': 'Bankavgift' },
       first_document: { 'je-1': 'doc-1' },
     }
@@ -930,6 +932,8 @@ describe('GET /api/bookkeeping/journal-entries', () => {
       expect(body.count).toBe(2)
       expect(body.attachment_counts).toEqual({ 'je-1': 2 })
       expect(body.invoice_references).toEqual({ 'je-2': 1 })
+      // Without them the list warns on a verifikat booked from the körjournal.
+      expect(body.mileage_references).toEqual({ 'je-1': 3 })
       // The rows' "Inget underlag krävs" marks ride along too: the list no
       // longer reads the company's whole exemption list on mount.
       expect(body.no_doc_required).toEqual({ 'je-2': 'Bankavgift' })

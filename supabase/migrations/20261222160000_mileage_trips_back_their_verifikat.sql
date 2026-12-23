@@ -7,9 +7,10 @@
 -- the verifikat stands (enforce_booked_mileage_trip_immutability,
 -- 20260807113215). The company compiles this verifikation itself (BFNAR
 -- 2013:2 punkt 5.2); BFL 5 kap 7 § lets it name the records the
--- affärshändelse rests on and where they are kept, and BFNAR 2013:2 punkt
--- 5.13 and 5.14 allow a self-compiled verifikation to refer to where the
--- original information is kept. Every missing-underlag surface read
+-- affärshändelse rests on and where they are kept. BFNAR 2013:2 punkt 5.13
+-- lets a self-compiled verifikation refer to them, and punkt 5.14 requires
+-- it to say where the original information is kept: the verifikat page and
+-- its PDF name the körjournal. Every missing-underlag surface read
 -- only documents, waivers and invoice links, so such a verifikat warned
 -- "Underlag saknas" and was sent to the mail search although nothing could
 -- be uploaded that the körjournal does not already hold. A posted verifikat
@@ -19,9 +20,8 @@
 -- Each body is the current one (all three from 20261209151347) with the arm
 -- added; same signatures, SECURITY DEFINER and every SET clause kept, so
 -- CREATE OR REPLACE keeps the grants; they are restated. The TS mirror is
--- lib/core/documents/underlag-counts.ts (mileage_references: the verifikat
--- list and the transactions list) and lib/core/bookkeeping/
--- journal-entry-references.ts (the verifikat page's körjournal reference).
+-- lib/core/documents/mileage-underlag.ts (the verifikat list, the
+-- transactions list and the verifikat page's körjournal reference).
 --
 -- pg-test: tests/pg/mileage-trips-back-their-verifikat.pg.test.ts.
 

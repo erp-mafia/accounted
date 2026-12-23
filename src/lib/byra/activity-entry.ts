@@ -9,8 +9,9 @@
  *
  * The underlag is what the verifikat page counts as one: the files on the
  * verifikat itself (a struck link left out) and the file of a supplier
- * invoice it registers or pays. A customer invoice or a salary run it posts
- * is its underlag without a file, and is named instead.
+ * invoice it registers or pays. A customer invoice or a salary run it posts,
+ * or the körjournal trips it was booked from, is its underlag without a file,
+ * and is named instead.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { resolvePersonNames } from '@/lib/attribution/person-names'
