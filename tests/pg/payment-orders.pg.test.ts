@@ -1087,15 +1087,50 @@ describe('a payment whose signing has finished', () => {
   // (the status sync gives it up) or 'failed'. The bank's own answer then says
   // that the payment was signed, on the order alone.
   it.each([
-    ['accepted', 'ACSP', 'created'],
-    ['accepted', 'ACSP', 'failed'],
-    ['awaiting_second_signer', 'PATC', 'created'],
-  ])('is not ended when only the bank\'s answer says that it was signed (%s, %s, signing %s)', async (status, code, signing) => {
+    ['accepted', 'ACSP', 'created', 'now()'],
+    ['accepted', 'ACSP', 'failed', 'now()'],
+    ['awaiting_second_signer', 'PATC', 'created', 'now()'],
+    ['accepted', 'ACSP', 'created', 'NULL'],
+  ])('is not ended when only the bank\'s answer says that it was signed (%s, %s, signing %s, signed_at %s)', async (status, code, signing, signedAt) => {
     const ctx = await claimedOrder(`op-pay-${randomUUID().slice(0, 8)}`)
     if (signing !== 'created') await getPool().query(`UPDATE public.payment_order_batches SET status = $2 WHERE id = $1`, [ctx.batchId, signing])
-    await setStatus(ctx.orderId, status, `, provider_status = '${code}', signed_at = now()`)
+    await setStatus(ctx.orderId, status, `, provider_status = '${code}', signed_at = ${signedAt}`)
     await expect(endByHand(ctx.orderId, 'cancelled')).rejects.toThrow(REFUSED)
     expect(await statusOf(ctx.orderId)).toBe(status)
+  })
+
+  /** Two payments of one signing that is still 'created', each only received by the bank (RCVD). */
+  async function signingOfTwo() {
+    const ctx = await seedPayable()
+    const ids: string[] = []
+    for (const invoiceId of [ctx.invoiceId, await insertSupplierInvoice({ companyId: ctx.companyId, userId: ctx.userId, supplierId: ctx.supplierId })]) {
+      const order = await createOneOrder({ ...ctx, invoiceId })
+      await setStatus(order.id, 'approved')
+      ids.push(order.id)
+    }
+    await getPool().query(`SELECT public.claim_payment_orders_for_signing($1, $2::uuid[], 'open_payments', $3)`, [ctx.companyId, ids, ctx.userId])
+    for (const id of ids) {
+      await getPool().query(`UPDATE public.payment_orders SET provider_payment_id = $2, provider_status = 'RCVD' WHERE id = $1`, [id, `op-pay-${id.slice(0, 8)}`])
+    }
+    return ids as [string, string]
+  }
+
+  // One BankID signs every payment of its signing, and a bank may confirm one
+  // of them minutes after the rest.
+  it('is not ended when the bank says that another payment of its signing was signed', async () => {
+    const [confirmed, waiting] = await signingOfTwo()
+    await setStatus(confirmed, 'accepted', `, provider_status = 'ACSP', signed_at = now()`)
+    await expect(endByHand(waiting, 'cancelled')).rejects.toThrow(REFUSED)
+    await setStatus(confirmed, 'executed', `, provider_status = 'ACSC', executed_at = now()`)
+    await expect(endByHand(waiting, 'cancelled')).rejects.toThrow(REFUSED)
+    expect(await statusOf(waiting)).toBe('submitted')
+  })
+
+  it('is let go unsigned as before when the bank refused another payment of its signing before anybody signed', async () => {
+    const [refused, waiting] = await signingOfTwo()
+    await setStatus(refused, 'rejected', `, provider_status = 'RJCT'`)
+    await endByHand(waiting, 'cancelled')
+    expect(await statusOf(waiting)).toBe('cancelled')
   })
 
   it('is not ended when the bank has said nothing of it', async () => {
