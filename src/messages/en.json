@@ -3521,7 +3521,7 @@
     "empty_description_all": "Register supplier invoices to keep track of purchases and payments.",
     "empty_description_category": "No invoices in this category.",
     "empty_outstanding_title": "No invoices to handle.",
-    "empty_outstanding_other_years": "{count, plural, one {# invoice to handle is dated outside the selected fiscal year.} other {# invoices to handle are dated outside the selected fiscal year.}}",
+    "hidden_other_years": "{count, plural, one {# invoice is dated outside the selected fiscal year and is not shown.} other {# invoices are dated outside the selected fiscal year and are not shown.}}",
     "empty_year_title": "No invoices in {year}",
     "empty_year_description": "Other fiscal years have supplier invoices.",
     "th_supplier": "Supplier",

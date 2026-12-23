@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SupplierInvoiceStatus } from '@/types'
-import { isAwaitingAttestInList, isOutstandingInList, isToPayInList, listTabFromParam } from '../list-tabs'
+import { isAwaitingAttestInList, isOutstandingInList, isToPayInList, listTabFromParam, rowsInYear } from '../list-tabs'
 
 const openOrder = { id: 'po-1', status: 'awaiting_signature', created_at: '2026-10-31T10:00:00Z', requested_execution_date: '2026-11-05', provider_status: null, provider_error_code: null }
 
@@ -136,5 +136,27 @@ describe('listTabFromParam: the view a link opens', () => {
     expect(listTabFromParam('all')).toBe('all')
     expect(listTabFromParam('paid')).toBe('paid')
     expect(listTabFromParam('outstanding')).toBe('outstanding')
+  })
+})
+
+describe('the fiscal year a view shows', () => {
+  const year = { period_start: '2026-01-01', period_end: '2026-12-31' }
+  const invoices = [
+    { id: 'overdue-last-year', status: 'overdue', invoice_date: '2025-12-15', remaining_amount: 5000 },
+    { id: 'first-day', status: 'approved', invoice_date: '2026-01-01', remaining_amount: 1000 },
+    { id: 'last-day', status: 'registered', invoice_date: '2026-12-31', remaining_amount: 2000 },
+    { id: 'paid-last-year', status: 'paid', invoice_date: '2025-11-01', remaining_amount: 0 },
+  ]
+
+  it('says how many invoices to pay are dated outside it: the count over every year is the rows plus those', () => {
+    const toPay = invoices.filter((invoice) => isToPayInList(invoice))
+    const { rows, outsideYear } = rowsInYear(toPay, year)
+    expect(rows.map((row) => row.id)).toEqual(['first-day', 'last-day'])
+    expect(outsideYear).toBe(1)
+    expect(rows.length + outsideYear).toBe(toPay.length)
+  })
+
+  it('leaves nothing out when every year is shown', () => {
+    expect(rowsInYear(invoices, null)).toEqual({ rows: invoices, outsideYear: 0 })
   })
 })

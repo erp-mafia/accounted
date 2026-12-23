@@ -3521,7 +3521,7 @@
     "empty_description_all": "Registrera leverantörsfakturor för att hålla koll på inköp och betalningar.",
     "empty_description_category": "Inga fakturor i denna kategori.",
     "empty_outstanding_title": "Inga fakturor att hantera.",
-    "empty_outstanding_other_years": "{count, plural, one {# faktura att hantera har fakturadatum utanför det valda räkenskapsåret.} other {# fakturor att hantera har fakturadatum utanför det valda räkenskapsåret.}}",
+    "hidden_other_years": "{count, plural, one {# faktura har fakturadatum utanför det valda räkenskapsåret och visas inte.} other {# fakturor har fakturadatum utanför det valda räkenskapsåret och visas inte.}}",
     "empty_year_title": "Inga fakturor i {year}",
     "empty_year_description": "Det finns leverantörsfakturor i andra räkenskapsår.",
     "th_supplier": "Leverantör",
