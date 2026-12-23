@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { createTableMockSupabase } from '@/tests/helpers'
+import { createQueuedMockSupabase, createTableMockSupabase } from '@/tests/helpers'
+import { setDeadlineCompletion } from '@/lib/deadlines/completion'
 import { buildPayrollCycle, loadPayrollCycle, type CycleFacts, type CycleRun } from '../payroll-cycle'
 
 const SMALL = { vat_registered: true, vat_taxable_base_over_40m: false }
@@ -196,6 +197,9 @@ describe('loadPayrollCycle: an AGI filed outside Accounted', () => {
       },
     })
   }
+  afterEach(() => {
+    vi.useRealTimers()
+  })
   const load = (mock: ReturnType<typeof company>) => {
     const client = mock.supabase as unknown as SupabaseClient
     return loadPayrollCycle(client, COMPANY, NOW)
@@ -239,6 +243,21 @@ describe('loadPayrollCycle: an AGI filed outside Accounted', () => {
   it('a mark made later with an earlier filing date covers the pay that was out when it was made', async () => {
     const marked = { ...MARKED, completed_at: '2026-11-08T12:00:00+00:00' }
     const cycle = await load(company([marked]))
+    expect(cycle.run?.salary_run_id).toBe('r-nov')
+  })
+
+  it('"Markera som inlämnad", dated the day Skatteverket booked it, covers pay recorded before the press', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-12-20T09:00:00Z'))
+    const { supabase, enqueueMany, findCall } = createQueuedMockSupabase()
+    const row = { id: '5c1f0000-0000-4000-8000-0000000000d1', is_completed: false }
+    enqueueMany([{ data: row }, { data: { ...row, is_completed: true } }])
+    const ctx = { supabase: supabase as never, companyId: COMPANY }
+    await setDeadlineCompletion(ctx, { deadlineId: row.id, isCompleted: true, doneOn: '2026-12-14' }, { dryRun: false, tickRule: null })
+    const written = findCall('deadlines', 'update')![0] as Omit<DeadlineRow, 'tax_period'>
+
+    const paidLate = RUNS.slice(0, 2).map((run) => ({ ...run, paid_at: '2026-12-18T09:00:00+00:00' }))
+    const cycle = await load(company([{ tax_period: '2026-11', ...written }], [...paidLate, RUNS[2]]))
     expect(cycle.run?.salary_run_id).toBe('r-nov')
   })
 

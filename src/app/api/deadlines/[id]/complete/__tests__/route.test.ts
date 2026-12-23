@@ -298,7 +298,7 @@ describe('POST /api/deadlines/[id]/complete', () => {
       ),
     )
     expect(status).toBe(200)
-    expect(captured.update).toEqual({ is_completed: true, completed_at: '2026-11-12T12:00:00.000Z' })
+    expect(captured.update).toEqual({ is_completed: true, completed_at: '2026-11-12T12:00:00.000Z', status_changed_at: expect.any(String) })
   })
 
   it.each([
