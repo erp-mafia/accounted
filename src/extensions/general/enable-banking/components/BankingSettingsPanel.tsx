@@ -28,7 +28,8 @@ import { UpgradeNote } from '@/components/billing/UpgradeNote'
 import { useBankLedgerSuggestionNotice } from '@/components/transactions/BankLedgerSuggestionNotice'
 import { useBankSwitchCampaign } from '@/components/bank-feed/use-bank-switch-campaign'
 import { useOpenPaymentsAvailability } from '@/components/bank-feed/use-open-payments-availability'
-import { enableBankingOffers, enableBankingWayOn } from '@/lib/bank-feed/bank-coverage'
+import { SignatoryLinkDialog, useSignatoryLinkFlow } from '@/components/bank-feed/SignatoryLinkDialog'
+import { bankCoveredByOpenPayments, enableBankingOffers, enableBankingWayOn } from '@/lib/bank-feed/bank-coverage'
 import { BANK_FILE_IMPORT_PATH } from '@/lib/bank-feed/switch-link'
 import {
   SettingsGroup,
@@ -85,7 +86,7 @@ export default function BankingSettingsPanel() {
   const arrivedFromBankCallback = !!searchParams?.get('select_accounts')
 
   const { dialogProps, confirm } = useDestructiveConfirm()
-  const { company, companies } = useCompany()
+  const { company, companies, role, isSandbox } = useCompany()
   const hasBankSync = useCapability(CAPABILITY.bank_sync)
 
   const [bankConnections, setBankConnections] = useState<BankConnection[]>([])
@@ -169,6 +170,12 @@ export default function BankingSettingsPanel() {
   // and has to be switched again.
   const openPayments = useOpenPaymentsAvailability()
   const offeredBank = enableBankingOffers(openPayments.status === 'available')
+  // A firmatecknare who holds the bank access makes the switch from a link,
+  // without a login. Owners and admins send it, for a bank Open Payments
+  // reaches and never from a sandbox: what the route and the table's policy
+  // ask for.
+  const signatoryLink = useSignatoryLinkFlow()
+  const canSendSignatoryLink = openPayments.status === 'available' && !isSandbox && (role === 'owner' || role === 'admin')
   const t = useTranslations('settings_banking')
   const tSync = useTranslations('bank_sync_text')
 
@@ -833,6 +840,7 @@ export default function BankingSettingsPanel() {
   return (
     <div>
       <DestructiveConfirmDialog {...dialogProps} />
+      <SignatoryLinkDialog flow={signatoryLink} />
 
       {/* Same-bank intercept: renew the existing connection (primary) or
           deliberately connect a second one (e.g. another login at the same
@@ -958,6 +966,11 @@ export default function BankingSettingsPanel() {
               onReconnect={handleReconnect}
               onRetry={ebClosedToNew ? undefined : handleRetryConnect}
               onManageAccounts={(connectionId) => setPickerConnectionId(connectionId)}
+              onSendSignatoryLink={
+                canSendSignatoryLink && bankCoveredByOpenPayments(connection.bank_name)
+                  ? ({ id, bank_name }) => signatoryLink.open({ bank: { bic: null, name: bank_name }, replaceConnectionId: id })
+                  : undefined
+              }
               isSyncing={syncingConnectionId === connection.id}
               failure={failureFor(connection.id)}
             />

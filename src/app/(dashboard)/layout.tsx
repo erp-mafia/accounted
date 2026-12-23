@@ -65,6 +65,7 @@ import { addCompanyHref } from '@/components/settings/company-deletion'
 import {
   partitionCompaniesByHomeDomain,
   isCompanyHomedOnHost,
+  isCompanylessPage,
   resolveCockpitHref,
 } from '@/lib/company/home-domain'
 import HomeDomainSignpost from '@/components/dashboard/HomeDomainSignpost'
@@ -769,20 +770,17 @@ export default async function DashboardLayout({
 
   // Signpost gate (WL-01): a company is opened ONLY on its home domain. When
   // the active company is homed elsewhere, the dashboard body is replaced by
-  // the signpost (never the wrong company's data), except on account-level
-  // and byrå-cockpit routes, which are not company surfaces. Navigation rule
-  // only: RLS/membership remain the security boundary, and middleware is
-  // untouched (the layout is the clean seam: brand lookups don't belong on
-  // the Edge hot path).
+  // the signpost (never the wrong company's data), except on a person's own
+  // pages and the byrå's (isCompanylessPage). Navigation rule only:
+  // RLS/membership remain the security boundary, and middleware is untouched
+  // (the layout is the clean seam: brand lookups don't belong on the Edge hot
+  // path).
   const activeCompanyHomed = isCompanyHomedOnHost({
     companyTeamId: (companyRow.team_id as string | null) ?? null,
     brandByTeam,
     hostBrandTeamId: hostBrand?.teamId ?? null,
   })
-  const SIGNPOST_ALLOWED_PATHS = ['/settings/account', '/clients', '/byra']
-  const showSignpost =
-    !activeCompanyHomed &&
-    !SIGNPOST_ALLOWED_PATHS.some((p) => pathname.startsWith(p))
+  const showSignpost = !activeCompanyHomed && !isCompanylessPage(pathname)
 
   return (
     <AllMessagesProvider>

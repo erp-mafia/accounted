@@ -4,6 +4,7 @@
     "skattekonto_released_description": "{count, plural, one {The voucher no longer books the tax account event linked to it, so the link was removed. Book the event under To book.} other {The voucher no longer books the # tax account events linked to it, so the links were removed. Book the events under To book.}}"
   },
   "voucherWarnings": {
+    "confirm_consequence": "Your confirmation is kept in the voucher's history.",
     "title": "Check the voucher",
     "help": "The warnings compare the voucher with what such a voucher normally looks like, with what is already booked and with VAT periods already declared. If it matches the underlag, book anyway; otherwise close and correct it.",
     "intro": "Check this before you book:",
@@ -3640,6 +3641,7 @@
     "show_all": "Show all"
   },
   "provider_handoff": {
+    "send_consequence": "Added in {provider}. Nothing is paid or booked from here.",
     "send_to": "Send to {provider}",
     "title": "Send to {provider}",
     "intro": "The invoices are added in {provider}, where you pay them. Nothing is paid or booked when you send them.",
@@ -5212,6 +5214,8 @@
     "confirm_k3": "Switch to K3"
   },
   "settings_bookkeeping": {
+    "ib_review_confirm_consequence": "Saved with your name. The books do not change.",
+    "ib_review_book_consequence": "Creates a voucher with the year's opening balances and confirms the review.",
     "series_saved_description": "New vouchers use the updated series.",
     "series_saved_title": "Voucher series saved",
     "series_save_button": "Save series",
@@ -8240,6 +8244,7 @@
     "company_link_stopped": "Stopped: the person who created the link no longer keeps the books here, so nothing is received. Disconnect the number and send a new link."
   },
   "inbox_bulk_book": {
+    "consequence": "Creates one voucher per document, against its matched bank transaction.",
     "dimensions_hint": "Cost centre/project is applied to the cost and revenue lines of each voucher.",
     "total_label": "Total for the documents: {amount}",
     "mixed_currency_totals_label": "Total per currency",
@@ -8270,6 +8275,7 @@
     "cancel": "Cancel"
   },
   "inbox_workspace": {
+    "expense_consequence": "Creates a new voucher.",
     "book_direct_consequence": "Creates a verifikat with the document attached.",
     "book_direct_consequence_bank": "Creates a verifikat with the document attached and books the bank transaction.",
     "book_direct_no_bank_row": "No bank transaction linked",
@@ -10790,6 +10796,7 @@
     "try_again": "Try again."
   },
   "credit_note_refund_dialog": {
+    "consequence": "Creates a voucher of {amount} and records the refund.",
     "title": "Record refund",
     "description": "The customer has {amount} to their credit on this credit note. Enter the day the money was paid back and the account it left from.",
     "date_label": "Refund date",
@@ -10805,6 +10812,8 @@
     "ore_read_failed": "The credit note's voucher could not be read, so the amount to pay back is not known. Close and try again."
   },
   "invoice_payment_dialog": {
+    "consequence_sale_first": "Books the invoice's sale first, then the payment against it.",
+    "consequence": "Creates a voucher: the payment is booked against the invoice.",
     "title": "Post payment",
     "title_suffix": ": {number}",
     "description_sek_suffix": " ({amount} SEK)",
@@ -11118,6 +11127,7 @@
     "expense_registered_description": "The debt to {name} is now in To do. Arrival number: {number}"
   },
   "supplier_invoice_detail": {
+    "setoff_consequence": "Creates a voucher dated {date}. VAT is not affected.",
     "title_self_billed": "Self-billing invoice {number}",
     "badge_self_billed": "Self-billing",
     "download_self_billing": "View self-billing invoice",
@@ -11886,6 +11896,8 @@
     "review_shown": "Reviewed before it was booked"
   },
   "journal_detail": {
+    "correction_pair_consequence": "Reverses {voucher} with a storno and creates a correction voucher.",
+    "correct_metadata_consequence": "Corrected in the same voucher and kept in the correction history with your name.",
     "correcting": "Correcting…",
     "owned_by_field": "Belongs to",
     "owner_name_invoice": "Invoice",
@@ -13198,6 +13210,8 @@
     "open_there": "Open on {domain}"
   },
   "clients": {
+    "connect_send_again_consequence": "Emailed to {email} and replaces the previous link.",
+    "connect_send_consequence": "Emailed to {email}.",
     "title": "Clients",
     "new_client_company": "New client company",
     "added_to_agreement": "The company is added to your agreement.",
@@ -13695,6 +13709,7 @@
     "group_signup": "Signup access"
   },
   "transactions": {
+    "dialog_batch_duplicate_consequence": "{count, plural, one {Creates a new voucher.} other {Creates # new vouchers, one per transaction.}}",
     "bank_file_decimal_mark_placeholder": "Read from the file",
     "bank_file_decimal_mark_undecided": "The amount {cell} can mean {dot} or {comma}, and no other amount in the file settles which. Choose the decimal separator so the file is read correctly.",
     "th_category": "Category",
@@ -14258,6 +14273,7 @@
     "collections_excluded_failed": "The setting could not be saved"
   },
   "reminders_setup": {
+    "invoice_send_consequence": "Emailed to {email}.",
     "automatic_heading": "Send automatically",
     "automatic_on": "Since {date}, reminders go out automatically when the bank check passes. Reminders whose bank could not be checked still wait for your approval in To do.",
     "automatic_offer": "The last {count} batches were approved without changes. Do you want reminders to go out automatically from now on? Those the bank could not check still wait for you.",
@@ -14366,6 +14382,7 @@
     "customer_excluded_off": "The customer can get reminders again"
   },
   "reminders": {
+    "batch_consequence": "Emailed to the customers right away.",
     "batch_title": "Send {count, plural, =0 {no reminders} one {one reminder} other {# reminders}}?",
     "batch_intro": "The customers below get a reminder by email when you approve. Each invoice is checked again against the books and the bank when it is sent, so an invoice paid in the meantime is skipped. Untick the ones that should not get a reminder.",
     "batch_loading": "Loading the reminders…",
@@ -14483,6 +14500,8 @@
     "archived": "Archived"
   },
   "webshop_orders": {
+    "mark_consequence": "No voucher is created. Can be undone from the row menu.",
+    "bulk_consequence": "Creates {count, plural, one {one voucher} other {# vouchers, one per order}}.",
     "title": "Orders",
     "all_stores": "All stores",
     "store_picker_aria": "Choose store",
@@ -14750,7 +14769,8 @@
     "validation_external_number_required": "Invoice number is required",
     "validation_quantity_positive": "The quantity must be above 0",
     "validation_received_date_required": "Date received is required",
-    "from_inbox_note": "Filled in from the document in the Inbox. Choose the customer who issued the self-billing invoice and check the details against the document.",
+    "from_inbox_note": "Filled in from the document in the Inbox. Check the customer and the details against the document.",
+    "from_inbox_note_pick_customer": "Filled in from the document in the Inbox. Choose the customer who issued the self-billing invoice and check the details against the document.",
     "from_inbox_open_document": "Show the document",
     "inbox_link_failed_title": "The document was not attached",
     "inbox_link_failed_description": "The self-billing invoice is registered, but the document could not be put on the voucher. Add it from the voucher with Choose an existing document."
@@ -16340,6 +16360,7 @@
     "issue_FORA_NOTHING_IN_MONTH": "No employee with a Fora code was employed or paid this month."
   },
   "salary_run": {
+    "payslips_channel_consequence": "Sent to the employees in the run.",
     "title": "Payroll run {period}",
     "title_extra": "Payroll run {period}, run {number}",
     "payment_date_label": "Payment",
@@ -19669,6 +19690,7 @@
     "no_claims_in_filter": "No expense claims with that status."
   },
   "mileage": {
+    "book_consequence": "Creates one voucher dated {date} for the period's unbooked trips.",
     "title": "Driving log",
     "new_trip": "New trip",
     "edit_trip": "Edit trip",
@@ -20235,6 +20257,7 @@
     "supplement_note": "The document describes the program and the company's settings. The company's own routines, archive plan and responsible persons are filled in with the templates under Help."
   },
   "parties": {
+    "setoff_consequence": "Creates a voucher with a set-off statement attached.",
     "section_open_items": "Open items",
     "setoff_action": "Set off",
     "open_items_none": "No open invoices.",
@@ -20502,6 +20525,7 @@
     "cp_load_failed": "Could not load the counterparts."
   },
   "tx_expense_payout_match": {
+    "confirm_consequence": "{count, plural, one {Creates a voucher and marks the claim as paid.} other {Creates a voucher and marks # claims as paid.}}",
     "title": "Book expense reimbursement",
     "description": "The transfer is booked against the person's liability account, the claims are marked as paid and the transaction is linked to the voucher.",
     "claims_one": "1 receipt · {date}",
@@ -20511,6 +20535,7 @@
     "confirm": "Book the reimbursement"
   },
   "tx_expense_claim_picker": {
+    "confirm_consequence": "{count, plural, one {Creates a voucher and marks the claim as paid.} other {Creates a voucher and marks # claims as paid.}}",
     "title": "Match to expense claims",
     "description": "Pick the claims this transfer covers. The sum must equal the amount on the row exactly.",
     "person_label": "Person",
@@ -20985,6 +21010,7 @@
     "acknowledge_swedish_vat": "Invoice with Swedish VAT even though the customer is an EU business without a validated VAT number."
   },
   "skills_registry": {
+    "share_consequence": "Reviewed by Accounted before anything is published.",
     "title": "Ways of working",
     "help": "Ways of working are what you give your own AI: workflows it runs, knowledge it follows and analyses it works out. Connect your AI to use them.",
     "help_knowledge": "What the agent knows about the rules: Swedish rules by area, for your legal form and industry. Open an area to read it.",
@@ -22376,6 +22402,8 @@
     "apply_error": "The split failed"
   },
   "bank_connect_invite": {
+    "create_link_consequence": "Nothing is emailed from here: you get the link to copy.",
+    "send_consequence": "Emailed to {email}.",
     "title": "Send link to signatory",
     "description": "The signatory opens the link without signing in, picks the bank, signs with BankID and chooses the accounts.",
     "description_bank": "The signatory opens the link without signing in, signs with BankID at {bank} and chooses the accounts.",
@@ -22411,6 +22439,7 @@
     "back_to_link": "Back to the list"
   },
   "payment_signing_link": {
+    "send_consequence": "Emailed to {email}. Nothing is paid until the link is signed.",
     "title": "Ask someone else to sign",
     "description": "{count, plural, one {One payment} other {# payments}} totalling {total}. The person you send the link to reviews and signs with BankID without signing in to Accounted.",
     "email_label": "Email of the person signing",
@@ -22662,6 +22691,11 @@
     "reason_incomplete": "The due date is missing, so no QR code can be made."
   },
   "bank_payments": {
+    "approve_and_request_consequence": "Approved in your name. Then you choose who gets the link.",
+    "confirm_and_sign_consequence": "Approved in your name and sent to the bank once you sign.",
+    "sign_now_consequence": "Approved now and sent to the bank once you sign with BankID.",
+    "sign_consequence": "Sent to the bank once you have signed with BankID.",
+    "approve_consequence": "{count, plural, one {Nothing reaches the bank until the payment is signed with BankID.} other {Nothing reaches the bank until the payments are signed with BankID.}}",
     "confirm_new_manual_payee": "New account {payee}: I have checked that it belongs to {name}",
     "manual_booked_against": "Booked against account {account} once the bank has taken the money.",
     "payee_alert_badge": "New bank details",
@@ -22888,6 +22922,10 @@
     "open_verification_form": "Open the form"
   },
   "bank_payments_allowance": {
+    "ask_support_consequence": "The request is emailed to support.",
+    "ask_deciders_consequence": "The question is emailed to those who can turn it on.",
+    "ask_byra_consequence": "The question is emailed to {byra}.",
+    "open_consequence": "Turns on now, and a receipt is emailed.",
     "title": "Ask for more payments",
     "description": "Today {included} bank payments a month are included. Tell us how many you need and we will get back to you.",
     "description_plain": "Tell us how many bank payments a month you need and we will get back to you.",
@@ -23412,6 +23450,7 @@
     "failed": "The start of the books could not be saved. Try again."
   },
   "pos_sales": {
+    "book_consequence": "Creates a voucher dated {date} with the day report as underlag.",
     "title": "POS reports",
     "help": "Each business day is fetched from the point-of-sale system through Accounted Connect the morning after it closes. Open a day to see sales per VAT rate, payments and how the day is booked. Booking turns the day into a daily takings voucher with the day report as underlag. Card and Swish are booked to 1686 and cleared when the money reaches the bank, so sales are booked only once.",
     "fetch_now": "Fetch now",
@@ -23747,6 +23786,7 @@
     "health_state_waiting": "Waiting for the first fetch"
   },
   "spend": {
+    "book_consequence": "Creates a voucher dated {date} with the receipt as underlag.",
     "title": "Card spend",
     "help": "Expenses from a connected company card or spend platform, such as Pleo, arrive here through Accounted Connect with their receipts and coding. Open an expense to see how it is booked. Nothing is booked until you approve it, and each expense becomes its own voucher with the receipt as underlag. Top-ups to and withdrawals from the card account are booked from the bank row, not here.",
     "fetch_now": "Fetch now",
@@ -24465,6 +24505,10 @@
     "failure_generic": "The BankID signing could not be completed. Try again."
   },
   "customer_loss": {
+    "recovery_consequence": "Creates a voucher. The invoice stays written off.",
+    "not_booked_consequence": "No voucher is created. The invoice is marked as written off.",
+    "confirmed_consequence": "Creates a voucher dated {date} with the evidence attached.",
+    "doubtful_consequence": "Creates a voucher dated {date}.",
     "menu": "Book customer loss",
     "title": "Book customer loss for invoice {number}",
     "description": "Choose whether the loss is doubtful or confirmed. The voucher is posted when you confirm.",
@@ -27646,6 +27690,10 @@
     }
   },
   "usage_limit": {
+    "ask_deciders_consequence": "The question is emailed to those who can turn it on.",
+    "ask_byra_consequence": "The question is emailed to {byra}.",
+    "turn_on_and_send_consequence": "Turns on now, then what you were sending goes out.",
+    "turn_on_consequence": "Turns on now at the price above.",
     "price_changed": "The price is now {price} each{gauge, select, yes { a month} other {}}. Press again to turn it on.",
     "waiting": "{waiting, plural, one {# document waiting for signatures is counted in} other {# documents waiting for signatures are counted in}}.",
     "ask": "Send question",
@@ -28636,6 +28684,7 @@
     "away_unknown": "We got no answer. Look under What you have sent in to see whether your report stands, and report again if it is missing."
   },
   "employee_expenses": {
+    "approve_consequence": "Creates a voucher, and {name} is told by email.",
     "mode": "Expenses",
     "form_description": "What was the purchase for?",
     "form_description_placeholder": "For example: train to a customer meeting in Gothenburg",
@@ -28708,6 +28757,7 @@
     "approve_failed_title": "The expense could not be approved"
   },
   "expense_submitters": {
+    "send_consequence": "The invitation is emailed to {email}.",
     "title": "Members who send in expenses",
     "help": "A member who is not employed can have a login of their own and send in their expenses with a receipt. You approve each expense here before it is booked. The member only sees their own expenses, nothing else in the books.",
     "empty": "No member has a login of their own yet.",

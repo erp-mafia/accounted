@@ -14,6 +14,7 @@ import {
   DialogHeader,
   DialogTitle,
   useDialogFailure,
+  DialogConsequence,
 } from '@/components/ui/dialog'
 import { submitOnEnter } from '@/components/ui/dialog-keyboard'
 import { Button } from '@/components/ui/button'
@@ -572,7 +573,14 @@ export default function PaymentBookingDialog({
 
         {(duplicateCandidates && duplicateCandidates.length > 0) || tab === 'new' ? (
           <DialogFooter>
-            {failure && <DialogFailure>{failure}</DialogFailure>}
+            {failure ? (
+              <DialogFailure>{failure}</DialogFailure>
+            ) : (
+              <DialogConsequence>
+                {/* No verifikat yet under faktureringsmetoden: the sale is booked first (defer_invoice_booking). */}
+                {t(!invoice.journal_entry_id && proposalMethod === 'accrual' ? 'consequence_sale_first' : 'consequence')}
+              </DialogConsequence>
+            )}
             <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={isSubmitting}>
               {t('cancel')}
             </Button>

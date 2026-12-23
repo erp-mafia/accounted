@@ -11,6 +11,7 @@ import {
   DialogHeader,
   DialogTitle,
   useDialogFailure,
+  DialogConsequence,
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -603,7 +604,11 @@ export default function BulkOrderBookingDialog({
         )}
 
         <DialogFooter>
-          {failure && <DialogFailure>{failure}</DialogFailure>}
+          {failure ? (
+            <DialogFailure>{failure}</DialogFailure>
+          ) : !results && bookableOrders.length > 0 ? (
+            <DialogConsequence>{t('bulk_consequence', { count: bookableOrders.length })}</DialogConsequence>
+          ) : null}
           {results ? (
             <Button variant="outline" onClick={() => onOpenChange(false)}>
               {t('bulk_close')}

@@ -132,7 +132,7 @@ import { multiplyOre, ORE_ROUNDING_ACCOUNT, roundOre } from '@/lib/money'
 import { oreRoundingAccountOff } from '@/lib/bookkeeping/ledger-carried-sek'
 import { selfBilledSaleAmounts } from '@/lib/invoices/self-billed-amounts'
 import { selfBilledDocumentVoucherId } from '@/lib/invoices/self-billed-document'
-import type { SelfBilledInboxSource, SelfBilledReadingRow } from '@/components/invoices/editor/self-billed-reading'
+import { customerForReadBuyer, type SelfBilledInboxSource, type SelfBilledReadingRow } from '@/components/invoices/editor/self-billed-reading'
 import { isFiscalYear } from '@/lib/invariants'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import AccrualPeriodControl from '@/components/bookkeeping/AccrualPeriodControl'
@@ -1365,19 +1365,24 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
   // it: into customer_id as a pick by hand puts it, so the customer effect
   // below applies the card's terms, moms, language and references. A
   // customer already in the field wins, and an id the list never holds (not
-  // this company's, an archived card) selects nothing.
+  // this company's, an archived card) selects nothing. A självfaktura from
+  // the Inkorg opens the same way for the customer its reading names.
   const initialCustomerRef = useRef(
     !isEditMode && !isCopyMode && !props.initialSelfBilled ? (props.initialCustomerId ?? null) : null,
   )
+  const readBuyerRef = useRef(fromInbox?.values.buyer ?? null)
   useEffect(() => {
-    const wanted = initialCustomerRef.current
+    const buyer = readBuyerRef.current
+    const wanted = initialCustomerRef.current ?? (buyer ? customerForReadBuyer(customers, buyer)?.id : null)
     if (!wanted) return
     if (getValues('customer_id')) {
       initialCustomerRef.current = null
+      readBuyerRef.current = null
       return
     }
     if (!customers.some((c) => c.id === wanted)) return
     initialCustomerRef.current = null
+    readBuyerRef.current = null
     setValue('customer_id', wanted)
   }, [customers, getValues, setValue])
 
@@ -4977,7 +4982,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
                 check against the document, one click away in a new tab. */}
             {isSelfBilled && fromInbox && (
               <p className="mt-4 text-sm text-muted-foreground">
-                {ts('from_inbox_note')}{' '}
+                {ts(watchCustomerId ? 'from_inbox_note' : 'from_inbox_note_pick_customer')}{' '}
                 <a
                   className={QUIET_LINK_CLASS}
                   href={`/api/documents/${encodeURIComponent(fromInbox.documentId)}/inline`}

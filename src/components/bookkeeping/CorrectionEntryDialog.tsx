@@ -11,6 +11,7 @@ import {
   DialogFooter,
   DialogFailure,
   useDialogFailure,
+  DialogConsequence,
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -507,7 +508,11 @@ export default function CorrectionEntryDialog({ entry, open, onOpenChange, onCor
         </div>
 
         <DialogFooter>
-          {dialogFailure && <DialogFailure>{dialogFailure}</DialogFailure>}
+          {dialogFailure ? (
+            <DialogFailure>{dialogFailure}</DialogFailure>
+          ) : (
+            <DialogConsequence>{t('correction_pair_consequence', { voucher: formatVoucher(entry) })}</DialogConsequence>
+          )}
           <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={isSubmitting}>
             Avbryt
           </Button>
@@ -531,7 +536,11 @@ export default function CorrectionEntryDialog({ entry, open, onOpenChange, onCor
               {t('deep_chain_body', { depth: deepChainDepth ?? 3 })}
             </p>
             <DialogFooter>
-              {dialogFailure && <DialogFailure>{dialogFailure}</DialogFailure>}
+              {dialogFailure ? (
+                <DialogFailure>{dialogFailure}</DialogFailure>
+              ) : (
+                <DialogConsequence>{t('correction_pair_consequence', { voucher: formatVoucher(entry) })}</DialogConsequence>
+              )}
               <Button variant="ghost" onClick={() => setDeepChainDepth(null)} disabled={isSubmitting}>
                 {t('deep_chain_cancel')}
               </Button>
@@ -557,7 +566,11 @@ export default function CorrectionEntryDialog({ entry, open, onOpenChange, onCor
               {t('negates_original_body', { voucher: formatVoucher(entry) })}
             </p>
             <DialogFooter>
-              {dialogFailure && <DialogFailure>{dialogFailure}</DialogFailure>}
+              {dialogFailure ? (
+                <DialogFailure>{dialogFailure}</DialogFailure>
+              ) : (
+                <DialogConsequence>{t('correction_pair_consequence', { voucher: formatVoucher(entry) })}</DialogConsequence>
+              )}
               <Button variant="ghost" onClick={() => setNegatesOriginal(false)} disabled={isSubmitting}>
                 {t('negates_original_cancel')}
               </Button>

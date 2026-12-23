@@ -274,14 +274,9 @@ export default function TransactionBookingDialog({
         // Stil v3 widths: wide (720px) holds the kontering lines on their
         // own; with a document to read beside them the dialog takes the
         // document size, since a page and a four-column line editor do not
-        // fit 720px. The primitive centres every size in the space left of a
-        // docked agent sheet, but its document width does not subtract the
-        // sheet: capped here so the form's right edge, and the Granska
-        // button, never end up unreachable under the sheet (z-60 over z-50).
-        // --agent-sheet-w is docked-only, so with the sheet closed this is
-        // the primitive's own width.
+        // fit 720px. The document size leaves out a docked agent sheet
+        // (components/ui/dialog.tsx), so the Granska button stays reachable.
         size={viewerDocId ? 'document' : 'wide'}
-        className={cn(viewerDocId && 'sm:max-w-[min(1120px,calc(100vw-var(--agent-sheet-w,0px)-4rem))]')}
         // Non-modal so the agent sheet (fixed z-[60], portaled outside this
         // dialog) stays interactive beside a booking in progress; a click in
         // its text field must not count as outside-dismissal. Same convention

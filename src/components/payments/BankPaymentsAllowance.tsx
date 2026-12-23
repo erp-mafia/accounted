@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogConsequence, DialogContent, DialogDescription, DialogFailure, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { AttnLine } from '@/components/ui/attn-line'
@@ -138,8 +138,20 @@ export function RequestMorePaymentsDialog({
                 </label>
               </>
             )}
-            {error && <AttnLine>{error}</AttnLine>}
             <DialogFooter>
+              {error ? (
+                <DialogFailure>{error}</DialogFailure>
+              ) : (
+                <DialogConsequence>
+                  {!offer
+                    ? t('ask_support_consequence')
+                    : decides
+                      ? t('open_consequence')
+                      : byraName
+                        ? t('ask_byra_consequence', { byra: byraName })
+                        : t('ask_deciders_consequence')}
+                </DialogConsequence>
+              )}
               <Button type="button" variant="ghost" onClick={() => onOpenChange(false)} disabled={busy}>
                 {t('cancel')}
               </Button>
@@ -299,8 +311,8 @@ export function BuyPaymentPacksDialog({
             {direction === 'keep' && view.scheduled && <p>{t('buy_effect_keep', { packs: view.scheduled.packs })}</p>}
           </div>
         )}
-        {error && <AttnLine>{error}</AttnLine>}
         <DialogFooter>
+          {error && <DialogFailure>{error}</DialogFailure>}
           <Button type="button" variant="ghost" onClick={() => onOpenChange(false)} disabled={busy}>
             {t('cancel')}
           </Button>
