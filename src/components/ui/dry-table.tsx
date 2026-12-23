@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState, type ComponentPropsWithoutRef } from 'react'
+import { useEffect, useState, type ComponentPropsWithoutRef, type ReactNode } from 'react'
 import { useTranslations } from 'next-intl'
 import { ArrowDownIcon, ArrowUpIcon, ArrowsUpDownIcon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
@@ -130,6 +130,8 @@ interface SortableThProps {
   rank?: number
   align?: 'left' | 'right'
   className?: string
+  /** A control of the table's own after the label, such as its column chooser. */
+  children?: ReactNode
 }
 
 /**
@@ -138,7 +140,7 @@ interface SortableThProps {
  * focus ring and a 32px target (40px on touch). The invoice and supplier invoice lists had this; the
  * customer, article and dimension lists had a bare button without any of it.
  */
-export function SortableTh({ label, direction, onSort, rank, align = 'left', className }: SortableThProps) {
+export function SortableTh({ label, direction, onSort, rank, align = 'left', className, children }: SortableThProps) {
   const t = useTranslations('common')
   const SortIcon = direction === 'asc' ? ArrowUpIcon : direction === 'desc' ? ArrowDownIcon : ArrowsUpDownIcon
   return (
@@ -163,6 +165,7 @@ export function SortableTh({ label, direction, onSort, rank, align = 'left', cla
           </span>
         )}
       </button>
+      {children}
     </th>
   )
 }

@@ -267,6 +267,8 @@ export interface UserUiState {
   tx_columns?: { hidden?: string[] }
   // Leverantörsfakturor's extra columns switched on (lib/supplier-invoices/list-columns).
   si_columns?: { shown?: string[] }
+  // Kundfakturor's extra columns switched on: 'invoice_date' (app/(dashboard)/invoices/page).
+  ci_columns?: { shown?: string[] }
   // Kom igång steps this user chose to skip, keyed per company
   // (companyId -> step ids, lib/onboarding/checklist SKIPPABLE_SETUP_STEPS).
   setup_skipped?: Record<string, string[]>

@@ -94,6 +94,29 @@ describe('sortInvoiceList', () => {
     expect(new Set(descending.slice(2))).toEqual(new Set(['draft', 'credit']))
   })
 
+  it('sorts by invoice date both ways, drafts and credit notes on their own date like the rest', () => {
+    const invoices = [
+      makeInvoice({ id: 'june', status: 'sent', invoice_date: '2024-06-15', due_date: '2024-07-15' }),
+      makeInvoice({ id: 'draft', status: 'draft', invoice_date: '2024-05-01' }),
+      makeInvoice({ id: 'credit', status: 'sent', invoice_date: '2024-07-01', credited_invoice_id: 'original' }),
+      // Due before the June invoice, invoiced after it.
+      makeInvoice({ id: 'late-june', status: 'sent', invoice_date: '2024-06-20', due_date: '2024-06-30' }),
+    ]
+
+    expect(sort(invoices, { column: 'invoice_date', direction: 'asc' }).map((i) => i.id)).toEqual([
+      'draft',
+      'june',
+      'late-june',
+      'credit',
+    ])
+    expect(sort(invoices, { column: 'invoice_date', direction: 'desc' }).map((i) => i.id)).toEqual([
+      'credit',
+      'late-june',
+      'june',
+      'draft',
+    ])
+  })
+
   it('sorts the rounded amount displayed in the list', () => {
     const invoices = [
       makeInvoice({ id: 'larger', invoice_date: '2024-07-02', total: 11.6 }),
