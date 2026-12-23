@@ -1,5 +1,6 @@
 'use client'
 
+import { useTranslations } from 'next-intl'
 import { AccountNumber } from '@/components/ui/account-number'
 import {
   buildCorrectionRows,
@@ -23,6 +24,7 @@ function signClass(n: number): string {
 }
 
 export default function CorrectionPreview({ originalLines, correctedLines }: Props) {
+  const t = useTranslations('journal_detail')
   const rows = buildCorrectionRows(originalLines, correctedLines)
   const hasAnyCorrection = correctedLines.some((l) => {
     if (l.account_number.length !== 4) return false
@@ -48,21 +50,19 @@ export default function CorrectionPreview({ originalLines, correctedLines }: Pro
   return (
     <div className="space-y-2">
       <div className="flex items-center justify-between">
-        <p className="text-sm font-medium">Effekt per konto</p>
-        <p className="text-xs text-muted-foreground">
-          Debet − Kredit
-        </p>
+        <p className="text-sm font-medium">{t('correction_preview_effect_heading')}</p>
+        <p className="text-xs text-muted-foreground">{t('correction_preview_effect_unit')}</p>
       </div>
 
       <div className="hidden sm:block overflow-hidden">
         <table className="w-full text-sm">
           <thead>
             <tr>
-              <th className={cn(VTH_CLASS, 'w-56')}>Konto</th>
-              <th className={cn(VTH_CLASS, 'text-right')}>Original</th>
-              <th className={cn(VTH_CLASS, 'text-right')}>Storno</th>
-              <th className={cn(VTH_CLASS, 'text-right')}>Rättelse</th>
-              <th className={cn(VTH_CLASS, 'pr-0 text-right border-l-hairline')}>Förändring</th>
+              <th className={cn(VTH_CLASS, 'w-56')}>{t('correction_preview_col_account')}</th>
+              <th className={cn(VTH_CLASS, 'text-right')}>{t('correction_preview_col_original')}</th>
+              <th className={cn(VTH_CLASS, 'text-right')}>{t('correction_preview_col_storno')}</th>
+              <th className={cn(VTH_CLASS, 'text-right')}>{t('correction_preview_col_correction')}</th>
+              <th className={cn(VTH_CLASS, 'pr-0 text-right border-l-hairline')}>{t('correction_preview_col_change')}</th>
             </tr>
           </thead>
           <tbody>
@@ -78,7 +78,7 @@ export default function CorrectionPreview({ originalLines, correctedLines }: Pro
                   {formatSignedAmount(row.storno)}
                 </td>
                 <td className={cn(VTD_CLASS, 'text-right tabular-nums', isRemoved(row) ? 'text-muted-foreground' : signClass(row.correction))}>
-                  {!hasAnyCorrection ? '-' : isRemoved(row) ? 'tas bort' : formatSignedAmount(row.correction)}
+                  {!hasAnyCorrection ? '-' : isRemoved(row) ? t('correction_preview_removed') : formatSignedAmount(row.correction)}
                 </td>
                 <td
                   className={cn(VTD_CLASS, 'pr-0 text-right tabular-nums border-l-hairline font-medium', signClass(row.delta))}
@@ -102,17 +102,17 @@ export default function CorrectionPreview({ originalLines, correctedLines }: Pro
             </div>
             <dl className="grid grid-cols-3 gap-2 text-xs">
               <div>
-                <dt className="text-muted-foreground">Original</dt>
+                <dt className="text-muted-foreground">{t('correction_preview_col_original')}</dt>
                 <dd className={`tabular-nums ${signClass(row.original)}`}>{formatSignedAmount(row.original)}</dd>
               </div>
               <div>
-                <dt className="text-muted-foreground">Storno</dt>
+                <dt className="text-muted-foreground">{t('correction_preview_col_storno')}</dt>
                 <dd className={`tabular-nums ${signClass(row.storno)}`}>{formatSignedAmount(row.storno)}</dd>
               </div>
               <div>
-                <dt className="text-muted-foreground">Rättelse</dt>
+                <dt className="text-muted-foreground">{t('correction_preview_col_correction')}</dt>
                 <dd className={`tabular-nums ${isRemoved(row) ? 'text-muted-foreground' : signClass(row.correction)}`}>
-                  {!hasAnyCorrection ? '-' : isRemoved(row) ? 'tas bort' : formatSignedAmount(row.correction)}
+                  {!hasAnyCorrection ? '-' : isRemoved(row) ? t('correction_preview_removed') : formatSignedAmount(row.correction)}
                 </dd>
               </div>
             </dl>
@@ -120,15 +120,8 @@ export default function CorrectionPreview({ originalLines, correctedLines }: Pro
         ))}
       </div>
 
-      <p className="text-xs text-muted-foreground">
-        Förändring = storno + rättelse. Det är det netto som tillkommer ovanpå originalet när du
-        bokför. Ett konto du tar bort nollställs av stornon.
-      </p>
-      {unbalanced && (
-        <p className="text-xs text-destructive">
-          Förslaget balanserar inte ännu: debet och kredit i rättelsen måste vara lika.
-        </p>
-      )}
+      <p className="text-xs text-muted-foreground">{t('correction_preview_change_hint')}</p>
+      {unbalanced && <p className="text-xs text-destructive">{t('correction_preview_unbalanced')}</p>}
     </div>
   )
 }
