@@ -4,7 +4,8 @@ import { useTranslations } from 'next-intl'
 import { Table, TableBody } from '@/components/ui/table'
 import { RutaCode } from '@/components/reports/DeclarationRutaRow'
 import { DeclarationSection } from '@/components/reports/declaration-parts'
-import { upplysningarTicked, type ArsredovisningUpplysningar } from '@/lib/reports/ink2/arsredovisning-upplysningar'
+import type { ArsredovisningUpplysningar } from '@/lib/reports/ink2/arsredovisning-upplysningar'
+import { upplysningarTicked } from '@/lib/reports/ink2/upplysning-boxes'
 
 /**
  * The upplysningar om årsredovisningen as the return files them on INK2S: the

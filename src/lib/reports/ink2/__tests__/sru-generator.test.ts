@@ -8,7 +8,7 @@ import {
 import { validateInk2BlanketterSru } from '@/tests/sru-validators'
 import type { INK2Declaration } from '../types'
 import { INK2_FIELD_TABLES, ink2NonNegativeCodes } from '../field-table'
-import { upplysningarTicked } from '../arsredovisning-upplysningar'
+import { upplysningarTicked } from '../upplysning-boxes'
 
 function makeDeclaration(overrides?: Partial<INK2Declaration>): INK2Declaration {
   const defaultInk2r = {

@@ -2,7 +2,6 @@ import { sruAmount as formatAmount, sruDate as formatDate, sruTime as formatTime
 import { buildInfoSru, sruBlankettType, sruFile, sruText } from '@/lib/reports/sru/envelope'
 import { toRedovisare12 } from '@/lib/invariants/org-number'
 import { truncateToWholeKronor } from '@/lib/money'
-import { upplysningarTicked } from './arsredovisning-upplysningar'
 import { confirmedFigureFiled } from './confirmed-figures'
 import { ink2NonNegativeCodes, resolveInk2FieldTable, type Ink2Blankett, type Ink2FieldTable } from './field-table'
 import type {
@@ -16,6 +15,7 @@ import {
   INK2R_EQUITY_LIABILITY_CODES,
   INK2R_INCOME_CODES,
 } from './types'
+import { upplysningarTicked } from './upplysning-boxes'
 
 /**
  * SRU File Generator for INK2 (Aktiebolag)

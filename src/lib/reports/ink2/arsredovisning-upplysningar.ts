@@ -1,11 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import {
-  auditedAnswer,
-  INK2_UPPLYSNING_PAIRS,
-  preparedWithUppdragstagare,
-  type Ink2DeclarationInputs,
-  type Ink2Upplysning,
-} from './inputs'
+import { auditedAnswer, preparedWithUppdragstagare, type Ink2DeclarationInputs } from './inputs'
 
 /**
  * Upplysningar om årsredovisningen on INK2S (SFL 31 kap. 9 §; SKV 294,
@@ -28,27 +22,6 @@ export interface ArsredovisningUpplysningar {
   uppdragstagare: boolean | null
   /** 8044 (true) or 8045 (false); null when not answered. */
   revision: boolean | null
-}
-
-/** One ticked box of an answered pair: its code, the question and the answer it gives. */
-export interface UpplysningBox {
-  code: string
-  upplysning: Ink2Upplysning
-  answer: boolean
-}
-
-/**
- * The ticked box of each answered pair in the form's order, 8040 or 8041 then
- * 8044 or 8045; none for an unanswered one. What the SRU file and the XBRL
- * instance file (upplysningarBoxes) and the Granska step shows, from one rule.
- */
-export function upplysningarTicked(upplysningar: ArsredovisningUpplysningar): UpplysningBox[] {
-  return (Object.keys(INK2_UPPLYSNING_PAIRS) as Ink2Upplysning[]).flatMap((upplysning) => {
-    const answer = upplysningar[upplysning]
-    if (answer === null) return []
-    const { yes, no } = INK2_UPPLYSNING_PAIRS[upplysning]
-    return [{ code: answer ? yes : no, upplysning, answer }]
-  })
 }
 
 /** Postgres and PostgREST codes for a column or table that is not there yet. */
