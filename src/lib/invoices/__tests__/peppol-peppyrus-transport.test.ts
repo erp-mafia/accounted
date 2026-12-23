@@ -462,5 +462,13 @@ describe('Peppyrus Transport', () => {
     it('returns an empty object for unparseable input', () => {
       expect(parseUblJsonDocument(peppyrusXmlToUblJson('not xml'))).toBeNull()
     })
+
+    it('decodes character references, so a name reads with å, ä and ö', () => {
+      const supplier = `<cac:AccountingSupplierParty><cac:Party><cac:PartyLegalEntity>
+        <cbc:RegistrationName>If Skadef&#xF6;rs&#xE4;kring &amp; Co &#229;</cbc:RegistrationName>
+      </cac:PartyLegalEntity></cac:Party></cac:AccountingSupplierParty>`
+      const xml = INVOICE_XML.replace('  <cac:LegalMonetaryTotal>', `  ${supplier}\n  <cac:LegalMonetaryTotal>`)
+      expect(parseUblJsonDocument(peppyrusXmlToUblJson(xml))?.supplier.name).toBe('If Skadeförsäkring & Co å')
+    })
   })
 })

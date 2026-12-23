@@ -165,6 +165,9 @@ const ublXmlParser = new XMLParser({
   parseAttributeValue: false,
   ignoreDeclaration: true,
   ignorePiTags: true,
+  // Character references too: senders write "If Skadef&#xF6;rs&#xE4;kring"
+  // for å, ä and ö, which the five predefined entities alone leave as is.
+  htmlEntities: true,
 })
 
 /**
