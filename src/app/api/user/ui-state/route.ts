@@ -165,6 +165,12 @@ const BodySchema = z
       .object({ shown: z.array(z.string().max(32)).max(16).optional() })
       .strict()
       .optional(),
+    // Kundfakturor's extra columns, stored the same way: today only
+    // 'invoice_date' (app/(dashboard)/invoices/page).
+    ci_columns: z
+      .object({ shown: z.array(z.string().max(32)).max(16).optional() })
+      .strict()
+      .optional(),
     // Favoriter (lib/navigation/favorites.ts): the hrefs of the menu rows the
     // person pinned, in the order they were added. Replaced whole, never
     // merged: the list IS the preference. An entry is a route path; the

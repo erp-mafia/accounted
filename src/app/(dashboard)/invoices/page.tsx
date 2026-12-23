@@ -39,7 +39,7 @@ import { useFiscalScope } from '@/components/providers/FiscalScopeProvider'
 import { ContextPicker } from '@/components/common/ContextPicker'
 import { SplitButton, type SplitButtonOption } from '@/components/ui/split-button'
 import { useUiState } from '@/lib/hooks/use-ui-state'
-import { resolveInitialMode } from '@/lib/ui-state/client'
+import { persistUiState, resolveInitialMode } from '@/lib/ui-state/client'
 import { useToast } from '@/components/ui/use-toast'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { noteActiveCompanyChanged } from '@/lib/company/active-company-changed'
@@ -117,8 +117,10 @@ import {
 } from '@/lib/invoices/invoice-list-last-read'
 import { useListViewAddress } from '@/lib/hooks/use-list-view-address'
 import {
+  AdjustmentsHorizontalIcon,
   ArrowPathRoundedSquareIcon,
   BellAlertIcon,
+  CheckIcon,
   ChevronDownIcon,
   ChevronRightIcon,
   DocumentArrowDownIcon,
@@ -181,6 +183,16 @@ const GROUP_LABEL_KEYS: Record<GroupMode, string> = {
   month: 'group_month',
   none: 'group_none',
 }
+
+// The list's own width (its @container) from which Fakturadatum has room
+// beside the other columns: below it neither the column nor its chooser
+// shows, so a narrow list stays as it is. The list's width, not the window's,
+// so the docked assistant and a hidden area menu count. Measured in Firefox:
+// at 1280px wide with the area menu shown the list is 882px, and the other
+// columns take at most about 770px of it (seven-digit amounts, the
+// skattereduktion column and an overdue självfaktura's status with its badge).
+const INVOICE_DATE_COLUMN_CLASS = 'hidden @min-[860px]:table-cell'
+const INVOICE_DATE_CHOOSER_CLASS = 'hidden @min-[860px]:inline-flex'
 
 type StatusGroup = (typeof STATUS_SECTION_ORDER)[number]
 /** Sections reuse the tab predicates so the two can never drift: what the
@@ -427,6 +439,20 @@ export default function InvoicesPage() {
   const locale = useLocale()
   const tStart = useTranslations('start_cards')
   const { uiState, loaded: uiStateLoaded } = useUiState()
+  // Fakturadatum is an extra column, off until the person switches it on.
+  // The choice is stored on them (ui_state.ci_columns), so it follows them to
+  // every company. /quotes lists quotes, not invoices, so it does not offer it.
+  const [shownColumns, setShownColumns] = useState<string[] | null>(null)
+  const showInvoiceDate =
+    !isQuotesList && (shownColumns ?? uiState?.ci_columns?.shown ?? []).includes('invoice_date')
+  const toggleInvoiceDate = () => {
+    const next = showInvoiceDate ? [] : ['invoice_date']
+    // The column takes its sort with it: the list never stays ordered by a
+    // column nobody can see.
+    if (showInvoiceDate && sort?.column === 'invoice_date') setSort(null)
+    setShownColumns(next)
+    persistUiState({ ci_columns: { shown: next } })
+  }
   // Reminders (accounted#104): the offer or the status control, read once
   // after the list has loaded and only while REMINDERS_SENDING_ENABLED is on.
   const reminders = useInvoiceListReminders(!isQuotesList && !isLoading && !isInvoicer)
@@ -1658,7 +1684,7 @@ export default function InvoicesPage() {
           />
         )
       ) : (
-        <div className="-mx-2 overflow-x-auto">
+        <div className="@container -mx-2 overflow-x-auto">
           <table className="w-full border-collapse text-[13px]">
             <thead>
               <tr>
@@ -1676,6 +1702,15 @@ export default function InvoicesPage() {
                   direction={sort?.column === 'customer' ? sort.direction : null}
                   onSort={() => updateSort('customer')}
                 />
+                {showInvoiceDate && (
+                  <SortableTh
+                    label={t('th_invoice_date')}
+                    className={cn('text-right', INVOICE_DATE_COLUMN_CLASS)}
+                    align="right"
+                    direction={sort?.column === 'invoice_date' ? sort.direction : null}
+                    onSort={() => updateSort('invoice_date')}
+                  />
+                )}
                 <SortableTh
                   label={t(isQuotesList ? 'th_valid_until' : 'th_due')}
                   className="hidden text-right sm:table-cell"
@@ -1697,7 +1732,36 @@ export default function InvoicesPage() {
                   label={t('th_status')}
                   direction={sort?.column === 'status' ? sort.direction : null}
                   onSort={() => updateSort('status')}
-                />
+                >
+                  {/* The extra column, chosen per person: on the table it
+                      changes, as on Leverantörsfakturor and Transaktioner,
+                      and only where the column has room. */}
+                  {!isQuotesList && (
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className={cn(
+                            '-my-2 ml-2 align-middle text-muted-foreground hover:text-foreground',
+                            INVOICE_DATE_CHOOSER_CLASS,
+                          )}
+                          aria-label={t('columns_button')}
+                          title={t('columns_button')}
+                        >
+                          <AdjustmentsHorizontalIcon className="h-4 w-4" />
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end" className="min-w-[12rem]">
+                        <DropdownMenuLabel>{t('columns_label')}</DropdownMenuLabel>
+                        <DropdownMenuItem onSelect={(e) => e.preventDefault()} onClick={toggleInvoiceDate}>
+                          <CheckIcon className={cn('h-4 w-4', showInvoiceDate ? 'opacity-100' : 'opacity-0')} />
+                          {t('th_invoice_date')}
+                        </DropdownMenuItem>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  )}
+                </SortableTh>
               </tr>
             </thead>
             <tbody className="stagger-enter">
@@ -1761,6 +1825,7 @@ export default function InvoicesPage() {
                           </span>
                         </button>
                       </td>
+                      {showInvoiceDate && <td className={cn(TD_CLASS, INVOICE_DATE_COLUMN_CLASS)} />}
                       <td className={cn(TD_CLASS, 'hidden sm:table-cell')} />
                       <td className={cn(TD_CLASS, 'whitespace-nowrap text-right font-medium tabular-nums rr-mask')}>
                         {totals
@@ -1780,7 +1845,7 @@ export default function InvoicesPage() {
                   return (
                     <tr key={`group-${line.key}`} data-no-stagger>
                       <td
-                        colSpan={(showSelection ? 6 : 5) + (showRotRut ? 1 : 0)}
+                        colSpan={(showSelection ? 6 : 5) + (showRotRut ? 1 : 0) + (showInvoiceDate ? 1 : 0)}
                         className={cn(
                           'border-b-hairline px-1 pb-1.5 text-xs font-medium text-muted-foreground',
                           index === 0 ? 'pt-4' : 'pt-6',
@@ -1876,6 +1941,11 @@ export default function InvoicesPage() {
                         </span>
                       )}
                     </td>
+                    {showInvoiceDate && (
+                      <td className={cn(TD_CLASS, 'whitespace-nowrap text-right date-figures text-muted-foreground', INVOICE_DATE_COLUMN_CLASS)}>
+                        {formatDate(invoice.invoice_date)}
+                      </td>
+                    )}
                     <td className={cn(TD_CLASS, 'hidden whitespace-nowrap text-right date-figures text-muted-foreground sm:table-cell')}>
                       {docType === 'quote'
                         ? invoice.valid_until
