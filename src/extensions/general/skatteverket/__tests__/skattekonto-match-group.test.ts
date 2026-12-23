@@ -129,7 +129,13 @@ describe('findGroupMatchCandidates', () => {
       id: 'month-end',
       voucher: 91,
       date: '2026-04-30',
-      lines: [['1630', Math.max(net, 0), linked.length ? 700 : 0], ['1930', 0, 10000 + net], ['2710', 4000, 0], ['2731', 6000, 0]],
+      lines: [
+        ['1630', Math.max(net, 0), linked.length ? 700 : 0],
+        ['1930', 0, 10000 + net],
+        ['2710', 4000, 0],
+        ['2731', 6000, 0],
+        ...(linked.length ? [['8423', 700, 0] as [string, number, number]] : []),
+      ],
     }
     const nextMonth: E = { ...monthEnd, id: 'next-month', voucher: 104, date: '2026-05-01' }
     const { supabase, enqueue } = createQueuedMockSupabase()
@@ -141,6 +147,38 @@ describe('findGroupMatchCandidates', () => {
     expect(candidates[0].matched_amount).toBe(expected.matched_amount)
     expect(candidates[0].joins_linked_count).toBe(expected.joins_linked_count)
     expect(ledgerWindows(supabase)).toEqual([{ from: '2026-03-30', to: '2026-04-30' }])
+  })
+
+  it('does not offer events that net to 0 a month-end voucher that books none of them', async () => {
+    const rows = [
+      row('tax', '2026-04-13', -4000, { transaktionstext: 'Avdragen skatt mars 2026' }),
+      row('fee', '2026-04-13', -6000, { transaktionstext: 'Arbetsgivaravgift mars 2026' }),
+      row('payment', '2026-04-14', 10000, { transaktionstext: 'Inbetalning bokförd 260413' }),
+    ]
+    // Its own row explains it in full, so any events that net to 0 add up.
+    const interest: E = { id: 'interest-only', voucher: 92, date: '2026-04-30', lines: [['1630', 0, 700], ['8423', 700, 0]] }
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueueSearch(supabase, enqueue, rows, [interest], [{ journal_entry_id: 'interest-only', belopp_skatteverket: -700 }])
+
+    const { candidates } = await findGroupMatchCandidates(supabase as never, COMPANY, rows.map((r) => r.id))
+
+    expect(candidates).toEqual([])
+  })
+
+  it("does not offer one declaration's tax and fee the next month's voucher for the same salaries", async () => {
+    const rows = [
+      row('tax-mar', '2026-04-13', -16223, { transaktionstext: 'Avdragen skatt mars 2026' }),
+      row('fee-mar', '2026-04-13', -23414, { transaktionstext: 'Arbetsgivaravgift mars 2026' }),
+    ]
+    const march: E = { id: 'march', voucher: 61, date: '2026-03-27', lines: [['1630', 0, 39637], ['2710', 16223, 0], ['2731', 23414, 0]] }
+    const april: E = { ...march, id: 'april', voucher: 91, date: '2026-04-30' }
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueueSearch(supabase, enqueue, rows, [march, april])
+
+    const { candidates } = await findGroupMatchCandidates(supabase as never, COMPANY, ['tax-mar', 'fee-mar'])
+
+    expect(candidates.map((c) => c.journal_entry_id)).toEqual(['march'])
+    expect(ledgerWindows(supabase)).toEqual([{ from: '2026-03-01', to: '2026-04-27' }])
   })
 
   it('widens the window to the declaration month every row names', async () => {

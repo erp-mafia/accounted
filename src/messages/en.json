@@ -9151,7 +9151,7 @@
     "link_group": "Link {count} events",
     "group_description": "{count, plural, one {# event} other {# events}}, total {total}",
     "group_no_candidates_title": "No voucher has a line on account {skattekonto} that equals the sum of the events.",
-    "group_no_candidates_help": "The sum must match to the öre, and the voucher must be dated within 14 days of the selected events, or later in the same month as the last of them. For the employer declaration, vouchers dated in the declaration month also count. Vouchers reversed by an opposite voucher are not shown. Use <strong>Post</strong> on the events to create new vouchers instead.",
+    "group_no_candidates_help": "The sum must match to the öre, and the voucher must be dated within 14 days of the selected events, or later in the same month as the last of them. If you only selected tax and contributions from one employer declaration, vouchers from the declaration month to 14 days after the events count instead. Vouchers reversed by an opposite voucher are not shown. Use <strong>Post</strong> on the events to create new vouchers instead.",
     "covered_title": "{count, plural, one {The event is} other {The events are}} already on account {skattekonto}, in vouchers that are not fully linked to events.",
     "covered_help": "Link {count, plural, one {it} other {them}} there under Reconciliation, Tax account, Match manually: what the voucher holds beyond the events stays as its remaining amount. Do not post {count, plural, one {the event} other {the events}} a second time.",
     "covered_cta": "Open Match manually",
