@@ -885,6 +885,17 @@ describe('a foreign-currency invoice', () => {
   const eur = (overrides: Partial<RegisterBookedInvoiceInput> = {}) =>
     input({ currency: 'EUR', total: 1000, remaining_amount: 1000, ...overrides })
 
+  it('refuses a euro invoice with an untaxed part next to VAT', async () => {
+    const eur = (account_number: string, debit: number, credit: number): BookedInvoiceVoucherLine => ({
+      account_number, debit_amount: debit * 10, credit_amount: credit * 10, currency: 'EUR', amount_in_currency: debit + credit, exchange_rate: 10,
+    })
+    const { supabase } = books({ lines: [eur('1510', 1125, 0), eur('3011', 0, 1000), eur('3013', 0, 100), eur('2611', 0, 25)] })
+    const result = await planBookedInvoiceRegistration(
+      supabase as never, COMPANY_ID, input({ currency: 'EUR', total: 1125, remaining_amount: 1125 }), { today: TODAY },
+    )
+    expect(!result.ok && result).toMatchObject({ code: 'INVOICE_REGISTER_VOUCHER_UNSUPPORTED', details: { reason: 'vat_not_rate_of_subtotal' } })
+  })
+
   it('reads the rate and the kronor from the verifikat and keeps the invoice\'s own amounts', async () => {
     const { supabase } = books({ lines: EUR_SERVICE_LINES })
     const result = await planBookedInvoiceRegistration(supabase as never, COMPANY_ID, eur(), { today: TODAY })

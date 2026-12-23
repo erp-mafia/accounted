@@ -65,6 +65,12 @@ describe('gnubok_credit_invoice: registration', () => {
 })
 
 describe('gnubok_credit_invoice: staging preview (#2552)', () => {
+  it('stages nothing for an invoice registered with an untaxed part', async () => {
+    await expect(
+      stage(original({ total: 11250, subtotal: 11000, vat_amount: 250, vat_rate: 25, journal_entry_id: 'je-orig', items: [] }), 'accrual'),
+    ).rejects.toMatchObject({ code: 'INVOICE_CREDIT_VAT_SPLIT_UNKNOWN' })
+  })
+
   it('tells the agent a verifikat will be posted for a paid kontantmetod original', async () => {
     const result = await stage(
       original({

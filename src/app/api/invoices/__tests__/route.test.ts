@@ -905,6 +905,19 @@ describe('POST /api/invoices (create credit note)', () => {
     expect((body.error as unknown as { code: string }).code).toBe('INVOICE_CREDIT_NOT_INVOICE')
   })
 
+  it('returns 400 INVOICE_CREDIT_VAT_SPLIT_UNKNOWN for an invoice registered with an untaxed part, writing nothing', async () => {
+    const original = makeInvoice({ id: VALID_UUID, status: 'sent', journal_entry_id: 'je-1', subtotal: 11000, vat_amount: 250, vat_rate: 25, total: 11250 })
+    enqueue({ data: { ...original, items: [] }, error: null })
+
+    const request = createMockRequest('/api/invoices', { method: 'POST', body: { credited_invoice_id: VALID_UUID } })
+    const response = await POST(request, createMockRouteParams({}))
+    const { status, body } = await parseJsonResponse<{ error: string }>(response)
+
+    expect(status).toBe(400)
+    expect((body.error as unknown as { code: string }).code).toBe('INVOICE_CREDIT_VAT_SPLIT_UNKNOWN')
+    expect(findCall('invoices', 'insert')).toBeUndefined()
+  })
+
   // accounted#58: imported at a system change, a credit note often has no
   // credited_invoice_id and, from older imports, status 'paid'.
   it('returns 400 INVOICE_CREDIT_NOT_INVOICE for an imported credit note with no link to its original', async () => {

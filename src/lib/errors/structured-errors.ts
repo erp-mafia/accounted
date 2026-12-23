@@ -3221,9 +3221,9 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
   INVOICE_CREDIT_VAT_SPLIT_UNKNOWN: {
     httpStatus: 400,
     message_sv:
-      'Fakturan är registrerad från bokföringen utan rader, och en del av försäljningen är utan moms. En kreditfaktura härifrån skulle vända hela beloppet med moms. Bokför krediteringen som en egen verifikation som vänder fakturans verifikation konto för konto.',
+      'Fakturan är registrerad från bokföringen utan rader, och en del av försäljningen är utan moms. En kreditfaktura härifrån skulle vända hela beloppet med moms. Bokför krediteringen som en egen verifikation som vänder fakturans verifikation konto för konto. Koppla sedan den verifikationen till fakturan, annars står fakturan kvar som obetald.',
     message_en:
-      'The invoice was registered from the books without lines, and part of the sale carries no VAT. A credit note from here would reverse the whole amount as taxed. Book the credit as its own voucher that reverses the invoice\'s voucher account by account.',
+      'The invoice was registered from the books without lines, and part of the sale carries no VAT. A credit note from here would reverse the whole amount as taxed. Book the credit as its own voucher that reverses the invoice\'s voucher account by account. Then link that voucher to the invoice, or the invoice stays open.',
   },
   INVOICE_CREDIT_NO_NUMBER: {
     httpStatus: 400,
