@@ -1,5 +1,6 @@
 import * as React from 'react'
 import Link from 'next/link'
+import { cn } from '@/lib/utils'
 import { ChevronLeftIcon, ChevronRightIcon } from '@/components/icons'
 import { PageHeaderActions } from '@/components/ui/page-header-actions'
 
@@ -91,10 +92,10 @@ export function PageHeaderBelow({ children }: { children: React.ReactNode }) {
  * from `failure`; a hand-rolled header (the page-header* class hooks) places
  * it right after its own header.
  */
-export function PageHeaderFailure({ children }: { children?: React.ReactNode }) {
+export function PageHeaderFailure({ children, className }: { children?: React.ReactNode; className?: string }) {
   if (!children) return null
   return (
-    <p role="alert" className="page-header-failure !mt-0 mb-4 text-[12px] leading-4 text-destructive md:text-right print:hidden">
+    <p role="alert" className={cn('page-header-failure !mt-0 mb-4 text-[12px] leading-4 text-destructive md:text-right print:hidden', className)}>
       {children}
     </p>
   )
