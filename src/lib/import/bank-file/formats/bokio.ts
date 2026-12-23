@@ -29,7 +29,12 @@ export const bokioFormat: BankFileFormat = {
     for (let i = headerIdx + 1; i < lines.length; i++) {
       const line = lines[i]
       if (!line.trim()) continue
-      const [, booked, text, amountStr, balanceStr] = line.split(';')
+      // Dates first, amounts last; what is between is the description, semicolons and all. A line
+      // short of a cell has no amounts to take from its end.
+      const cells = line.split(';')
+      const booked = cells[1]
+      const [amountStr, balanceStr] = cells.length >= 5 ? cells.slice(-2) : []
+      const text = cells.slice(2, -2).join(';')
       const amount = Number(amountStr)
       const balance = Number(balanceStr)
       // An amount or a saldo the PDF reader could not read (marked "?…" by pdf-statement.ts) makes
