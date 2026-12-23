@@ -188,7 +188,9 @@ export default function SalaryPage() {
 
   // First time: no run and nobody to pay. The start card below leads with
   // adding an employee, and the top bar does not offer a run that would be
-  // created empty. A roster that could not be read is not "nobody".
+  // created empty: the card's second link does, for the company that pays
+  // nobody and still has an AGI to file (a nolldeklaration). A roster that
+  // could not be read is not "nobody".
   const firstTime = !loading && !runsFailed && !employeesError && runs.length === 0 && employees.length === 0
 
   const header = (
@@ -279,6 +281,7 @@ export default function SalaryPage() {
               title={tStart('salary_title')}
               body={tStart('salary_body_no_employees')}
               primary={{ label: tStart('salary_primary_add'), href: '/salary/employees?new=1' }}
+              secondary={{ label: tStart('salary_secondary_no_employees'), onClick: () => startRun(defaultChoice) }}
             />
           </div>
         ) : (

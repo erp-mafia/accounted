@@ -5832,7 +5832,11 @@ export const CreateEmployeeSchema = EmployeeSchemaBase.superRefine((data, ctx) =
   if (data.salary_type === 'monthly' && (data.monthly_salary === undefined || data.monthly_salary === null || data.monthly_salary <= 0)) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
-      message: 'Månadslön krävs och måste vara större än 0 för månadslöneform',
+      // An explicit 0 is somebody who takes no salary: say the way on.
+      message:
+        data.monthly_salary === 0
+          ? 'Månadslönen måste vara större än 0. Den som inte får lön, förmån eller annan ersättning behöver inte läggas upp: lönekörningen går att göra utan anställda'
+          : 'Månadslön krävs och måste vara större än 0 för månadslöneform',
       path: ['monthly_salary'],
     })
   }
