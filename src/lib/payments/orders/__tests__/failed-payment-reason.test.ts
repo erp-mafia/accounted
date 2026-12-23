@@ -18,6 +18,8 @@ describe('failedPaymentReasonText', () => {
   it('says what happened, with the code when the bank gave one Betalningar does not know', () => {
     expect(failedPaymentReasonText(t, 'rejected', 'RAW')).toBe('Banken avvisade betalningen. Bankens kod: RAW.')
     expect(failedPaymentReasonText(t, 'failed', null)).toBe('Banken tog inte emot betalningen.')
+    expect(failedPaymentReasonText(t, 'cancelled', null)).toBe('Betalningen avbröts innan den betalades ut.')
+    expect(failedPaymentReasonText(t, 'unsigned', null)).toBe('Utan signering betalar banken inget.')
   })
 
   // Codes Open Payments documents (error_messages.md) and Connect's own refusal of a reference

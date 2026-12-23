@@ -100,7 +100,8 @@ describe('readUnsignedPayments', () => {
       amount: 2000,
       currency: 'SEK',
     })
-    expect(db.findCall('payment_orders', 'in')).toEqual(['status', ['draft', 'approved']])
+    // Submitted ones too: one the bank holds unsigned waits for Signera igen.
+    expect(db.findCall('payment_orders', 'in')).toEqual(['status', ['draft', 'approved', 'submitted']])
     // The company and nothing else: no purpose filter, a skattekonto or salary payment nobody signed waits too.
     expect(db.findCalls('payment_orders', 'eq')).toEqual([['company_id', COMPANY]])
     // What tells a salary that has left the bank reads all of these.
@@ -117,6 +118,22 @@ describe('readUnsignedPayments', () => {
       },
     })
     expect(await readUnsignedPayments(db.supabase as unknown as SupabaseClient, COMPANY)).toMatchObject({ count: 1001 })
+  })
+
+  it('counts a payment left at the bank unsigned for Signera igen, and no other submitted one', async () => {
+    const atBank = (amount: number, signing: string, overrides: Record<string, unknown> = {}) => ({
+      ...order('submitted', amount, '2026-11-20'), purpose: 'supplier_invoice', provider_payment_id: 'op-1', outcome_unknown_at: null, batch_id: 'batch-1', signing: { status: signing }, ...overrides,
+    })
+    const read = async (...orders: unknown[]) => {
+      const db = createTableMockSupabase({ payment_orders: { data: orders } })
+      return readUnsignedPayments(db.supabase as unknown as SupabaseClient, COMPANY)
+    }
+    expect(await read(atBank(100, 'created'), atBank(200, 'created', { purpose: 'salary' }))).toMatchObject({ count: 2, to_approve: 0, amount: 300 })
+    // In somebody's BankID, in a signing that stopped (payment_failed says so), or with an answer nobody knows.
+    expect(await read(atBank(100, 'awaiting_signature'), atBank(200, 'failed'), atBank(300, 'created', { outcome_unknown_at: '2026-11-19T08:00:00Z' }))).toBeNull()
+    // The skattekonto's own row asks for the money again.
+    expect(await read(atBank(100, 'created', { purpose: 'skattekonto' }))).toBeNull()
+    expect(await read({ ...order('approved', 50, '2026-11-20'), purpose: 'skattekonto' })).toMatchObject({ count: 1 })
   })
 
   it('answers null when nothing waits', async () => {

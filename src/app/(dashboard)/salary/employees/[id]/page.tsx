@@ -43,8 +43,8 @@ import {
   isValidClearing,
   normalizeBankNumber,
   lookupBankByClearing,
-  checkEmployeeAccountChecksum,
 } from '@/lib/payments/bank-account'
+import { employeeAccountWarning } from '@/lib/payments/swedbank'
 import type { EmployeeMasked } from '@/types'
 import { EmployeeBenefitsPanel } from '@/components/salary/EmployeeBenefitsPanel'
 import { EmployeeAbsenceLoginPanel } from '@/components/salary/EmployeeAbsenceLoginPanel'
@@ -471,10 +471,7 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
   // account is judged together with its clearing, never on its own.
   const bankIssues = validateEmployeeBankAccount(clearing, account)
   const accountFormatIssue = bankIssues.some((i) => i.code === 'account_format')
-  const showChecksumWarning =
-    !bankFocused &&
-    bankIssues.length === 0 &&
-    checkEmployeeAccountChecksum(clearing, account) === 'invalid'
+  const bankWarning = bankFocused || bankIssues.length > 0 ? null : employeeAccountWarning(clearing, account)
 
   // Saved (not in-progress) values for the read view.
   const savedBankName = lookupBankByClearing(employee.clearing_number || '')
@@ -1264,8 +1261,8 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
                       )}
                     </div>
                   </div>
-                  {showChecksumWarning && (
-                    <p className="text-xs text-attn">{t('bank_warn_checksum')}</p>
+                  {bankWarning && (
+                    <p className="text-xs text-attn">{t(`bank_warn_${bankWarning}`)}</p>
                   )}
                   <p className="text-xs text-muted-foreground">{t('form_bank_hint')}</p>
                 </section>

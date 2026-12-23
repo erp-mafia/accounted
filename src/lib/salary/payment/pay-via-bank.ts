@@ -39,13 +39,13 @@ import {
   describePayeeAccountProblems,
   maskPayeeAccount,
   normalizeBankNumber,
-  payeeAccountProblem,
   type PayeeAccountProblem,
 } from '@/lib/payments/bank-account'
 import { loadDebtor } from '@/lib/payments/orders/debtor'
 import { salariesLookingPaid } from '@/lib/payments/orders/salary-looks-paid'
 import { openPaymentsDoor } from '@/lib/payments/orders/switched-on'
 import type { PaymentOrderRow } from '@/lib/payments/orders/types'
+import { bankPaymentAccountProblem } from '@/lib/payments/swedbank'
 import { isSandboxCompany } from '@/lib/sandbox/guard'
 import { createServiceClient } from '@/lib/supabase/server'
 import {
@@ -303,7 +303,7 @@ export async function prepareSalaryBankPayment(
     }
   }
   const invalid = toPay.flatMap((p) => {
-    const problem = payeeAccountProblem(p.row.employee?.clearing_number, p.row.employee?.bank_account_number)
+    const problem = bankPaymentAccountProblem(p.row.employee?.clearing_number, p.row.employee?.bank_account_number, debtor.debtor.bic)
     return problem ? [{ employee_id: p.row.employee_id, name: employeeName(p.row), problem }] : []
   }) as Array<{ employee_id: string; name: string; problem: PayeeAccountProblem }>
   if (invalid.length > 0) {
@@ -311,6 +311,7 @@ export async function prepareSalaryBankPayment(
       ok: false,
       code: 'SALARY_RUN_BANK_PAYMENT_EMPLOYEE_BANK_INVALID',
       messageSv: describePayeeAccountProblems(invalid),
+      messageEn: describePayeeAccountProblems(invalid, 'en'),
       details: { employees: invalid },
     }
   }

@@ -374,21 +374,45 @@ export const WORKLIST_CATEGORIES = [
    */
   'documents_to_sign',
   /**
-   * Supplier invoices whose bank payment did not go through ("Betalningen
-   * till {mottagare} gick inte igenom"), one item per invoice, opening the
-   * invoice, where it is paid again. Shown in the Nu band: the supplier is
-   * not paid.
+   * Bank payments that did not go through. Shown in the Nu band: the supplier,
+   * or the employee, is not paid. Three kinds, all in
+   * lib/payments/orders/failed-payments.ts:
+   *
+   * Supplier invoices ("Betalningen till {mottagare} gick inte igenom"), one
+   * item per invoice, opening the invoice, where it is paid again.
    * Pending:  the invoice's newest payment_orders row (by created_at) is one
    *           the bank refused (bankRefusedStatus: rejected, failed, or
    *           cancelled holding the bank's reason about the payment) and the
    *           invoice is still payable
    *           (registered, approved, partially paid or overdue):
-   *           lib/payments/orders/failed-payments.ts
    *           listInvoicesAfterFailedPayment.
    * Done:     a newer payment order of the invoice (a new attempt, whatever
    *           became of it), or the invoice is paid, credited or otherwise
    *           settled.
-   * The people behind the payment are also mailed once
+   *
+   * Salaries ("Löneutbetalningen till {anställd} gick inte igenom"), one item
+   * for the payments of a salary run that ended for the same reason, opening
+   * the run, where they are paid again.
+   * Pending:  a payment of the employee on the run ended at the bank without
+   *           paying the salary: refused, or cancelled there by the bank, or
+   *           by a person before anyone had signed it. And none of the
+   *           employee's payments on the run is open or executed:
+   *           listSalariesAfterFailedPayment.
+   * Done:     a new payment, for as long as it is not cancelled; a payment
+   *           file of the run made since; the bank shows the salary paid
+   *           another way (salary-looks-paid.ts, settled); or a week has
+   *           passed since payday, the payment's own day and the day it ended.
+   *           The run being marked paid is not enough: booking it marks it.
+   *
+   * Payments nobody signed ("Betalningen till {mottagare} signerades aldrig"),
+   * one item for those that stopped for the same reason, opening Betalningar.
+   * Pending:  the bank holds the payment unsigned in a signing that stopped
+   *           (isKeptInStoppedSigning), of whatever purpose but the
+   *           skattekonto, whose own row asks for the money again:
+   *           listPaymentsInStoppedSignings.
+   * Done:     cancelled on Betalningar, or a salary paid another way.
+   *
+   * The people behind a payment the bank refused are also mailed once
    * (lib/payments/orders/outcome-notify.ts).
    */
   'payment_failed',
@@ -416,7 +440,9 @@ export const WORKLIST_CATEGORIES = [
    *           supplier invoice, the skattekonto, a salary): the orders
    *           Betalningar lists under Att godkänna and Att signera, less the
    *           salaries that have left the bank another way
-   *           (lib/payments/orders/salary-looks-paid.ts, settled).
+   *           (lib/payments/orders/salary-looks-paid.ts, settled). And the
+   *           ones that wait at the bank for Signera igen (isSignableAgain),
+   *           but for the skattekonto, whose own row asks for the money again.
    * Done:     signed (the BankID takes the order to the bank), cancelled, or
    *           a salary paid another way: its row on Betalningar says so.
    * The order already covers its invoice, which has left attested_to_pay, so
@@ -428,12 +454,22 @@ export const WORKLIST_CATEGORIES = [
 
 export type WorklistCategory = (typeof WORKLIST_CATEGORIES)[number]
 
+/** What every payment_failed item says of its payment, or of the payments it gathers. */
+interface PaymentNotMade {
+  amount: number
+  currency: string
+  /** The bank's reason code (payment_orders.provider_error_code); null when it gave none. */
+  reason_code: string | null
+}
+
 /**
  * One supplier invoice whose newest bank payment the bank rejected or that
  * failed: the Att göra row "Betalningen till {mottagare} gick inte igenom",
  * opening the invoice.
  */
-export interface PaymentFailedDue {
+export interface InvoicePaymentFailedDue extends PaymentNotMade {
+  kind: 'supplier_invoice'
+  status: 'rejected' | 'failed'
   payment_order_id: string
   supplier_invoice_id: string
   /** Who the payment was to (payment_orders.payee_name). */
@@ -441,14 +477,42 @@ export interface PaymentFailedDue {
   supplier_invoice_number: string | null
   arrival_number: number | null
   due_date: string | null
-  amount: number
-  currency: string
-  status: 'rejected' | 'failed'
-  /** The bank's reason code (payment_orders.provider_error_code); null when it gave none. */
-  reason_code: string | null
   /** When the bank answered (provider_status_at, ISO); null when unknown. */
   ended_at: string | null
 }
+
+/**
+ * The salaries of one run whose bank payment ended for the same reason without
+ * paying them: the Att göra row "Löneutbetalningen till {anställd} gick inte
+ * igenom", or how many they are, opening the run.
+ */
+export interface SalaryPaymentsFailedDue extends PaymentNotMade {
+  kind: 'salary'
+  /** cancelled: at the bank, by the bank or by a person before anyone had signed. */
+  status: 'rejected' | 'failed' | 'cancelled'
+  salary_run_id: string
+  /** Who the payments were to (payment_orders.payee_name), by name; never empty. */
+  payee_names: string[]
+  /** The run's payday. */
+  due_date: string
+}
+
+/**
+ * The payments the bank holds unsigned in a signing that stopped for the same
+ * reason: the Att göra row "Betalningen till {mottagare} signerades aldrig",
+ * or how many they are, opening Betalningar, where they are cancelled.
+ */
+export interface PaymentsInStoppedSigningDue extends PaymentNotMade {
+  kind: 'stopped_signing'
+  status: 'unsigned'
+  /** Who the payments were to (payment_orders.payee_name), by name; never empty. */
+  payee_names: string[]
+  /** The earliest day the bank was asked to pay one of them. */
+  due_date: string
+}
+
+/** One row of the payment_failed category. */
+export type PaymentFailedDue = InvoicePaymentFailedDue | SalaryPaymentsFailedDue | PaymentsInStoppedSigningDue
 
 /**
  * One supplier invoice whose stated bank details wait for a person: the Att

@@ -236,6 +236,25 @@ describe('prepareSalaryBankPayment', () => {
     expect(db.findCall('rpc:create_salary_payment_orders', 'rpc')).toBeUndefined()
   })
 
+  it('refuses an account the paying bank would refuse at the signing, before anybody has a BankID in hand', async () => {
+    db.setTable('salary_run_employees', { data: [{ ...ANNA, employee: { ...ANNA.employee, clearing_number: '8327' } }, BERTIL, CECILIA] })
+    const prepare = (dryRun: boolean) => prepareSalaryBankPayment(ctx, { salaryRunId: RUN, cashAccountId: 'acct-1', today: TODAY, dryRun })
+    for (const dryRun of [true, false]) {
+      expect(await prepare(dryRun)).toMatchObject({
+        ok: false,
+        code: 'SALARY_RUN_BANK_PAYMENT_EMPLOYEE_BANK_INVALID',
+        messageSv: expect.stringMatching(/^Anna Andersson: clearingnumret börjar med 8 men har bara fyra siffror/),
+        messageEn: expect.stringMatching(/^Anna Andersson: the clearing number starts with 8 but has only four digits/),
+        details: { employees: [{ employee_id: 'emp-anna', name: 'Anna Andersson', problem: 'clearing_fifth_digit' }] },
+      })
+    }
+    expect(db.findCall('rpc:create_salary_payment_orders', 'rpc')).toBeUndefined()
+
+    // Danske Bank takes the first four digits, so it pays the same account.
+    db.setTable('cash_accounts', { data: { ...ACCOUNT, bank_connection: { ...ACCOUNT.bank_connection, bic: 'DABASESX' } } })
+    expect((await prepare(false)).ok).toBe(true)
+  })
+
   it('refuses a run that is not approved, paid or booked', async () => {
     db.setTable('salary_runs', { data: { ...RUN_ROW, status: 'review' } })
     expect(await prepareSalaryBankPayment(ctx, { salaryRunId: RUN, cashAccountId: 'acct-1', today: TODAY })).toMatchObject({

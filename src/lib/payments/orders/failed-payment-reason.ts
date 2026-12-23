@@ -38,8 +38,9 @@ export interface BankPaymentsTranslator {
   has(key: string): boolean
 }
 
-export function failedPaymentReasonText(t: BankPaymentsTranslator, status: 'rejected' | 'failed', code: string | null): string {
+/** status: rejected or failed when the bank refused the payment, cancelled when it was closed there unpaid, unsigned when it waits there in a signing that stopped (failed-payments.ts). */
+export function failedPaymentReasonText(t: BankPaymentsTranslator, status: 'rejected' | 'failed' | 'cancelled' | 'unsigned', code: string | null): string {
   if (code && t.has(`provider_${code}`)) return t(`provider_${code}`)
-  const plain = t(status === 'rejected' ? 'failed_reason_rejected' : 'failed_reason_failed')
+  const plain = t(`failed_reason_${status}`)
   return code ? t('failed_reason_code', { reason: plain, code }) : plain
 }

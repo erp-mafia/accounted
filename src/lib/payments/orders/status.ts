@@ -201,6 +201,18 @@ export const EXECUTED_ORDER_SWEEP_DAYS = 14
 export const UNANSWERED_READ_STOP_DAYS = EXECUTED_ORDER_SWEEP_DAYS
 
 /**
+ * The signing an order is in, read with the order as
+ * `signing:payment_order_batches!fk_payment_orders_batch(status)`. PostgREST
+ * returns this many-to-one embed as one object; the generated client types it
+ * as an array, so both shapes are read the same.
+ */
+export type EmbeddedSigning = { status: string } | { status: string }[] | null
+
+export function signingStatusOf(signing: EmbeddedSigning | undefined): string | null {
+  return (Array.isArray(signing) ? signing[0] : signing)?.status ?? null
+}
+
+/**
  * The order's payment waits at the bank unsigned in a signing nobody is in
  * ('created'): its BankID never started (the bank refused the start), or it
  * ended before its payments were cancelled at the bank (as every BankID that
