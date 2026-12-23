@@ -34,6 +34,7 @@ import {
 } from '@/lib/company/no-company-routes'
 import { normalizeHost, resolveBrandByHost } from '@/lib/branding/resolve'
 import { LEGAL_PATHS } from '@/lib/legal/documents'
+import { ACCOUNT_MERGE_PAGE } from '@/lib/auth/account-merge-link'
 import {
   apiRequestSkipsSessionTimeout,
   createSessionTimeoutState,
@@ -480,6 +481,15 @@ async function updateSessionInner(
     return supabaseResponse
   }
 
+  // The mailed account-merge link (/account/merge/<token>): the page only
+  // moves the token into the tab's storage and goes on to /account/merge,
+  // which requires a session as every page does. Letting the token page
+  // through unbounced keeps the token out of the ?next= and ?returnTo= of a
+  // sign-in or second step on the way (app/(auth)/account/merge).
+  if (pathname.startsWith(`${ACCOUNT_MERGE_PAGE}/`)) {
+    return supabaseResponse
+  }
+
   // Public payslip pages, the token in the URL is the authentication
   // (resolved server-side against salary_payslip_links). Employees have no
   // account; bouncing them to /login would make every emailed payslip link
@@ -821,6 +831,8 @@ async function updateSessionInner(
     isNoCompanyDashboardPath(pathname) ||
     isEmployeePortalPath(pathname) ||
     isOpenCompanyPath(pathname) ||
+    // Merging another login in may be what brings this one its companies.
+    pathname.startsWith(ACCOUNT_MERGE_PAGE) ||
     pathname.startsWith('/api/account/') ||
     pathname.startsWith('/api/company')
 

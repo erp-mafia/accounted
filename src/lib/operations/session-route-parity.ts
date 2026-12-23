@@ -85,6 +85,8 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   // ── Auth, account, user preferences ────────────────────────────────
   'POST /api/account/delete': uiOnly('destructive owner-only account erasure (GDPR), confirmed in the browser'),
   'POST /api/account/email': uiOnly(AUTH),
+  'POST /api/account/merge': uiOnly(AUTH),
+  'POST /api/account/merge/confirm': uiOnly(AUTH),
   'POST /api/account/password': uiOnly(AUTH),
   'POST /api/account/employments/accept': uiOnly(AUTH),
   'POST /api/account/employments/:id/absence-requests': uiOnly(EMPLOYEE_SELF),
