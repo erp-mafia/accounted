@@ -13,6 +13,7 @@ import { clearsAnInvoice } from '@/lib/bookkeeping/invoice-clearing'
 import { accountProposal, categoryForAccount, type BookingProposal } from '@/lib/bookkeeping/proposal'
 import { resolveSettlementAccount } from '@/lib/bookkeeping/settlement-account'
 import { isSkatteverketPayment } from '@/lib/bookkeeping/skatteverket-payment'
+import { ownSkattekontoOcrFor } from '@/lib/bookkeeping/own-skattekonto-ocr'
 import { vatAccountNature, type BankRowNature } from '@/lib/bookkeeping/vat-entries'
 import { isCardLedgerAccount } from '@/lib/cash-accounts/card-ledger'
 import { loadCounterLegTopology } from '@/lib/cash-accounts/service'
@@ -106,35 +107,43 @@ type RowText = Pick<Transaction, 'amount' | 'merchant_name' | 'original_descript
 /**
  * The text a row's counterparty is read from, as the counterparty templates
  * read it (findCounterpartyTemplatesBatch): the merchant name, else the
- * bank's original description, else the description. Null when the row has
- * no precedent to look for: a text that names no one, a key shorter than two
- * characters, or a payment to Skatteverket, which books on the skattekonto by
- * rule and never by habit.
+ * bank's original description, else the description. Null for a text that
+ * names no one or a key shorter than two characters.
  */
-export function precedentText(tx: RowText): string | null {
+export function counterpartyText(tx: RowText): string | null {
   const text = tx.merchant_name || tx.original_description || tx.description
   if (!text || !namesCounterparty(text)) return null
-  if (normalizeCounterpartyName(text).length < 2) return null
-  if (isSkatteverketPayment(tx)) return null
-  return text
+  return normalizeCounterpartyName(text).length < 2 ? null : text
+}
+
+/**
+ * The text a row's earlier bookings are looked up by (counterpartyText). Null
+ * too for a payment to Skatteverket (`ownOcr` as isSkatteverketPayment takes
+ * it), which books on the skattekonto by rule and never by habit.
+ */
+export function precedentText(tx: RowText, ownOcr: string | null): string | null {
+  return isSkatteverketPayment(tx, ownOcr) ? null : counterpartyText(tx)
 }
 
 /**
  * The earlier bookings of each row's counterparty, newest first, never the
- * row itself: one database call for all the rows. A row without a text to
- * look for, or whose counterparty was never booked in the window, has no
- * entry.
+ * row itself: one database call for all the rows, after the company's own OCR
+ * where a row needs it and the caller has not read it (`ownOcr`,
+ * ownSkattekontoOcrFor). A row without a text to look for, or whose
+ * counterparty was never booked in the window, has no entry.
  */
 export async function loadBookingPrecedents(
   supabase: SupabaseClient,
   companyId: string,
   transactions: ReadonlyArray<Pick<Transaction, 'id'> & RowText>,
   today: string = todayIsoStockholm(),
+  ownOcr?: string | null,
 ): Promise<Map<string, PrecedentBooking[]>> {
   const out = new Map<string, PrecedentBooking[]>()
   const texts = new Map<string, string>()
+  const ocr = await ownSkattekontoOcrFor(supabase, companyId, transactions, ownOcr)
   for (const tx of transactions) {
-    const text = precedentText(tx)
+    const text = precedentText(tx, ocr)
     if (text) texts.set(tx.id, text)
   }
   if (texts.size === 0) return out
@@ -427,7 +436,8 @@ export async function loadPrecedentLines(
   const rows = transactions.flatMap((tx) => {
     // Bulk booking takes kronor rows only.
     if (!isKronorCurrency(tx.currency)) return []
-    const text = precedentText(tx)
+    // A payment to Skatteverket has no entry in `precedents` (loadBookingPrecedents).
+    const text = counterpartyText(tx)
     if (!text || isRoutineVoucherText(normalizeCounterpartyName(text))) return []
     const bookings = precedents.get(tx.id) ?? []
     return decidingBooking(tx, bookings) ? [{ tx, bookings, same: sameAmountBookings(tx, bookings) }] : []

@@ -785,6 +785,7 @@ import { voucherOwnerOrNull } from '@/lib/core/bookkeeping/voucher-owner'
 import { negatesOriginal } from '@/lib/core/bookkeeping/correction-shape'
 import { getSuggestedCategories, buildMerchantHistory, merchantHistoryFor, type SuggestedCategory } from '@/lib/transactions/category-suggestions'
 import { proposeForTransactions, proposeOwnTransfers } from '@/lib/transactions/propose'
+import { ownSkattekontoOcrFor } from '@/lib/bookkeeping/own-skattekonto-ocr'
 import { groupForAccount } from '@/lib/bookkeeping/template-groups'
 import { getDefaultAccountForCategory } from '@/lib/bookkeeping/category-mapping'
 import { isAutoLearnedMappingRule, mappingRulesBesideSwitchedOff, mappingRulesRead } from '@/lib/bookkeeping/mapping-engine'
@@ -15613,8 +15614,9 @@ export const tools: McpTool[] = [
       const merchantHistory = buildMerchantHistory(historicalTxns ?? [])
 
       // Batch counterparty template matching
+      const ownOcr = await ownSkattekontoOcrFor(supabase, companyId, transactions as Transaction[])
       const counterpartyMatches = await findCounterpartyTemplatesBatch(
-        supabase, companyId, transactions as Transaction[]
+        supabase, companyId, transactions as Transaction[], ownOcr
       )
 
       // Generate suggestions per transaction
@@ -15638,6 +15640,7 @@ export const tools: McpTool[] = [
                 (tx as Transaction).merchant_name,
                 (tx as Transaction).original_description ?? (tx as Transaction).description,
               ),
+          ownOcr,
         )
 
         if (cpMatch) {
