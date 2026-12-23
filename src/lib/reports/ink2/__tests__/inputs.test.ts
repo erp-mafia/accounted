@@ -115,9 +115,16 @@ describe('revisionSuggestion: the prefill from the årsredovisning data', () => 
 })
 
 describe('loadInk2Inputs', () => {
-  it('reads the saved values and drops codes that are not inputs', async () => {
-    const supabase = supabaseAnswering({ data: { field_values: { '8041': true, '9999': 5 } }, error: null })
-    expect(await loadInk2Inputs(supabase, 'company-1', 'period-1')).toEqual({ fieldValues: { '8041': true }, shareSales: {} })
+  it('reads the saved values, with the basis of a confirmed one, and drops codes that are not inputs', async () => {
+    const supabase = supabaseAnswering({
+      data: { field_values: { '8041': true, '7658': 45_000, '9999': 5 }, confirmed_against: { '7658': '50000/0/0' } },
+      error: null,
+    })
+    expect(await loadInk2Inputs(supabase, 'company-1', 'period-1')).toEqual({
+      fieldValues: { '8041': true, '7658': 45_000 },
+      confirmedAgainst: { '7658': '50000/0/0' },
+      shareSales: {},
+    })
   })
 
   it('reads the answers per share sale and drops one this version does not know', async () => {
@@ -127,19 +134,35 @@ describe('loadInk2Inputs', () => {
     })
     expect(await loadInk2Inputs(supabase, 'company-1', 'period-1')).toEqual({
       fieldValues: {},
+      confirmedAgainst: {},
       shareSales: { 'entry-1': 'kapitalplacering' },
     })
   })
 
-  it('still reads the other inputs before the share_sales column is migrated (42703)', async () => {
-    const maybeSingle = vi
-      .fn()
-      .mockResolvedValueOnce({ data: null, error: { code: '42703', message: 'column ink2_declaration_inputs.share_sales does not exist' } })
-      .mockResolvedValueOnce({ data: { field_values: { '8041': true } }, error: null })
-    const chain = { select: vi.fn(() => chain), eq: vi.fn(() => chain), maybeSingle }
-    const supabase = { from: vi.fn(() => chain) } as unknown as SupabaseClient
-    expect(await loadInk2Inputs(supabase, 'company-1', 'period-1')).toEqual({ fieldValues: { '8041': true }, shareSales: {} })
-    expect(chain.select.mock.calls).toEqual([['field_values, share_sales'], ['field_values']])
+  it('still reads the older columns before a newer one is migrated (42703)', async () => {
+    /** The inputs a database gives that holds only `columns`. */
+    async function readWith(columns: string[]) {
+      const row = { field_values: { '8041': true }, share_sales: { 'entry-1': 'annat' }, confirmed_against: { '7658': '1/0/0' } }
+      let asked: string[] = []
+      const chain = {
+        select: vi.fn((list: string) => {
+          asked = list.split(', ')
+          return chain
+        }),
+        eq: vi.fn(() => chain),
+        maybeSingle: vi.fn(async () =>
+          asked.every((column) => columns.includes(column))
+            ? { data: Object.fromEntries(Object.entries(row).filter(([column]) => asked.includes(column))), error: null }
+            : { data: null, error: { code: '42703', message: 'column does not exist' } },
+        ),
+      }
+      return loadInk2Inputs({ from: vi.fn(() => chain) } as unknown as SupabaseClient, 'company-1', 'period-1')
+    }
+    const fieldValues = { '8041': true }
+    const shareSales = { 'entry-1': 'annat' }
+    expect(await readWith(['field_values', 'share_sales', 'confirmed_against'])).toEqual({ fieldValues, confirmedAgainst: { '7658': '1/0/0' }, shareSales })
+    expect(await readWith(['field_values', 'share_sales'])).toEqual({ fieldValues, confirmedAgainst: {}, shareSales })
+    expect(await readWith(['field_values'])).toEqual({ fieldValues, confirmedAgainst: {}, shareSales: {} })
   })
 
   it('is empty when nothing is saved', async () => {
@@ -189,6 +212,12 @@ describe('share sale answers (INK2S 4.7)', () => {
   it('takes answers by verifikat id in the body, alone or with field codes', () => {
     expect(Ink2InputsBodySchema.safeParse({ share_sales: { [ENTRY]: 'naringsbetingad_inom_ett_ar' } }).success).toBe(true)
     expect(Ink2InputsBodySchema.safeParse({ field_values: { '7658': 1 }, share_sales: { [ENTRY]: null } }).success).toBe(true)
+  })
+
+  it('takes the basis of an amount as a text, and never alone', () => {
+    expect(Ink2InputsBodySchema.safeParse({ field_values: { '7658': 1 }, confirmed_against: { '7658': '1/0/0' } }).success).toBe(true)
+    expect(Ink2InputsBodySchema.safeParse({ field_values: { '7658': 1 }, confirmed_against: { '7658': 1 } }).success).toBe(false)
+    expect(Ink2InputsBodySchema.safeParse({ confirmed_against: { '7658': '1/0/0' } }).success).toBe(false)
   })
 
   it.each([

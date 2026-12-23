@@ -7,7 +7,9 @@ import { insertAuthUser, insertCompanyMember, seedCompany } from './fixtures'
  * members write in their own name, viewers and strangers do not, no DELETE
  * policy), a row that never moves to another company or räkenskapsår, the
  * shape CHECK on field_values, one row per räkenskapsår, the period
- * belonging to the same company, and the audit trail.
+ * belonging to the same company, and the audit trail. And
+ * 20261224023000_ink2_confirmed_against.sql: the bookings a figure was
+ * confirmed for, empty for a row saved without them.
  */
 
 async function insertInputs(companyId: string, periodId: string, userId: string, values = '{"8040":true,"8022":10000}'): Promise<string> {
@@ -166,6 +168,20 @@ describe('ink2_declaration_inputs constraints and audit', () => {
     const id = await insertInputs(companyId, fiscalPeriodId, userId, '{"8041":true,"8022":-5}')
     const res = await getPool().query(`SELECT field_values FROM public.ink2_declaration_inputs WHERE id = $1`, [id])
     expect(res.rows[0].field_values).toEqual({ '8041': true, '8022': -5 })
+  })
+
+  it('keeps what a figure was confirmed for: empty by default, and an object', async () => {
+    const { userId, companyId, fiscalPeriodId } = await seedCompany()
+    const id = await insertInputs(companyId, fiscalPeriodId, userId, '{"7658":45000}')
+    const against = (values: string) =>
+      getPool().query(`UPDATE public.ink2_declaration_inputs SET confirmed_against = $2::jsonb WHERE id = $1`, [id, values])
+    const read = async () =>
+      (await getPool().query(`SELECT confirmed_against FROM public.ink2_declaration_inputs WHERE id = $1`, [id])).rows[0].confirmed_against
+
+    expect(await read()).toEqual({})
+    await against('{"7658":"9f86d081"}')
+    expect(await read()).toEqual({ '7658': '9f86d081' })
+    await expect(against('["7658"]')).rejects.toThrow(/confirmed_against_check/)
   })
 
   it('stays editable after the räkenskapsår is closed', async () => {
