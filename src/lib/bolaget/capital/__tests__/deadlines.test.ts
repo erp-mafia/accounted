@@ -46,6 +46,21 @@ const STORED_REMINDER = {
   status: 'upcoming',
 }
 
+/** Every company there is; the archived one only for a read that does not leave those out. */
+const COMPANIES = [
+  { id: PAID, entity_type: 'aktiebolag', archived_at: null },
+  { id: REMINDED, entity_type: 'aktiebolag', archived_at: null },
+  { id: OWN_KU, entity_type: 'aktiebolag', archived_at: null },
+  { id: EF, entity_type: 'enskild_firma', archived_at: null },
+  { id: ARCHIVED, entity_type: 'aktiebolag', archived_at: '2026-06-01T00:00:00Z' },
+]
+const companiesRead = (chain: { method: string; args: unknown[] }[]) => {
+  const liveOnly = chain.some(({ method, args }) => method === 'is' && args[0] === 'archived_at' && args[1] === null)
+  return { data: COMPANIES.filter((c) => !liveOnly || c.archived_at === null) }
+}
+const LEDGER_READS = ['companies_with_dividend_payouts', 'companies_with_dividend_decisions', 'companies_with_equity_payouts_among']
+const TIMEOUT = { error: { message: 'statement timeout' } }
+
 /** The paged read of open reminders gets `open`; the read of the paying companies' reminders gets their ids. */
 function openAndExisting(open: Array<typeof STORED_REMINDER>) {
   return (chain: { method: string }[]) =>
@@ -61,15 +76,7 @@ beforeEach(() => {
   vi.mocked(ku31YearHasDividend).mockResolvedValue(true)
   mock = createTableMockSupabase({
     'rpc:companies_with_dividend_payouts': { data: [PAID, REMINDED, OWN_KU, EF, ARCHIVED].map((company_id) => ({ company_id })) },
-    companies: {
-      data: [
-        { id: PAID, entity_type: 'aktiebolag', archived_at: null },
-        { id: REMINDED, entity_type: 'aktiebolag', archived_at: null },
-        { id: OWN_KU, entity_type: 'aktiebolag', archived_at: null },
-        { id: EF, entity_type: 'enskild_firma', archived_at: null },
-        { id: ARCHIVED, entity_type: 'aktiebolag', archived_at: '2026-06-01T00:00:00Z' },
-      ],
-    },
+    companies: companiesRead,
     company_settings: { data: [{ company_id: OWN_KU, kontrolluppgifter_enabled: true }, { company_id: PAID, kontrolluppgifter_enabled: false }] },
     deadlines: openAndExisting([STORED_REMINDER]),
     // The companies with a dividend of an earlier year that names its payout: only their books are looked into.
@@ -119,21 +126,63 @@ describe('raiseLedgerKu31Deadlines', () => {
     expect(mock.findCall('rpc:companies_with_dividend_decisions', 'rpc')).toEqual([
       { p_from: '2026-01-01', p_to: '2026-12-31', p_decided_from: ['2098', '2091'], p_not_events: ['storno', 'opening_balance', 'year_end', 'system'] },
     ])
-    // And the payouts straight from eget kapital, from the same homes.
-    expect(mock.findCall('rpc:companies_with_equity_payouts', 'rpc')).toEqual([
-      { p_from: '2026-01-01', p_to: '2026-12-31', p_paid_from: ['2098', '2091'], p_decided_from: ['2098', '2091'], p_not_events: ['storno', 'opening_balance', 'year_end', 'system'] },
-    ])
+    // And the payouts straight from eget kapital, from the same homes, of the companies that can get a reminder.
+    expect(mock.findCalls('rpc:companies_with_equity_payouts_among', 'rpc')).toEqual([[
+      { p_company_ids: [PAID, REMINDED, OWN_KU], p_from: '2026-01-01', p_to: '2026-12-31', p_paid_from: ['2098', '2091'], p_decided_from: ['2098', '2091'], p_not_events: ['storno', 'opening_balance', 'year_end', 'system'] },
+    ]])
     expect(mock.findCalls('deadlines', 'eq')).toContainEqual(['source_key', 'bolaget:ku31:2026'])
   })
 
-  it('throws when the payouts from eget kapital cannot be read, so the run reports it', async () => {
-    mock.setTable('rpc:companies_with_equity_payouts', { error: { message: 'statement timeout' } })
-    await expect(raiseLedgerKu31Deadlines(mock.supabase as never, '2026-12-02')).rejects.toThrow(/companies_with_equity_payouts failed: statement timeout/)
+  it.each(LEDGER_READS)('raises what the other two reads name when %s fails, and counts the failure with its reason', async (broken) => {
+    for (const fn of LEDGER_READS) mock.setTable(`rpc:${fn}`, fn === broken ? TIMEOUT : { data: [{ company_id: PAID }] })
+    expect(await raiseLedgerKu31Deadlines(mock.supabase as never, '2026-12-02')).toEqual({ year: 2026, raised: 1, reopened: 0, moved: 1, failed: 1, reasons: [`${broken}: statement timeout`] })
+    expect(vi.mocked(writeSystemDeadline).mock.calls.filter((c) => c[3] === null).map((c) => c[1])).toEqual([PAID])
+  })
+
+  it('asks about eget kapital a slice of the companies at a time, each company once, and a slice that fails leaves out only its own', async () => {
+    const ids = Array.from({ length: 250 }, (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`)
+    const [first, unread, last] = [ids[3]!, ids[120]!, ids[249]!]
+    mock.setTable('companies', { data: ids.map((id) => ({ id, entity_type: 'aktiebolag' })) })
+    mock.setTable('company_settings', { data: [] })
+    mock.setTable('deadlines', { data: [] })
+    mock.setTable('dividends', { data: [] })
+    mock.setTable('rpc:companies_with_dividend_payouts', { data: [] })
+    const asked: string[][] = []
+    mock.setTable('rpc:companies_with_equity_payouts_among', (chain) => {
+      const { p_company_ids: slice } = chain[0]!.args[0] as { p_company_ids: string[] }
+      asked.push(slice)
+      return slice.includes(unread) ? TIMEOUT : { data: [first, unread, last].filter((id) => slice.includes(id)).map((company_id) => ({ company_id })) }
+    })
+    expect(await raiseLedgerKu31Deadlines(mock.supabase as never, '2026-12-02')).toEqual({
+      year: 2026, raised: 2, reopened: 0, moved: 0, failed: 1, reasons: ['companies_with_equity_payouts_among: statement timeout'],
+    })
+    expect(asked.map((slice) => slice.length)).toEqual([100, 100, 50])
+    expect(asked.flat()).toEqual(ids)
+    expect(vi.mocked(writeSystemDeadline).mock.calls.map((c) => c[1])).toEqual([first, last])
+  })
+
+  it('writes no second reminder for a company that has an open one, whichever reads name it', async () => {
+    for (const fn of LEDGER_READS) mock.setTable(`rpc:${fn}`, { data: [{ company_id: REMINDED }] })
+    mock.setTable('deadlines', openAndExisting([{ ...STORED_REMINDER, due_date: '2027-02-01' }]))
+    expect(await raiseLedgerKu31Deadlines(mock.supabase as never, '2026-12-02')).toMatchObject({ raised: 0, reopened: 0, moved: 0, failed: 0 })
+    for (const fn of LEDGER_READS.slice(0, 2)) mock.setTable(`rpc:${fn}`, { data: [] })
+    expect(await raiseLedgerKu31Deadlines(mock.supabase as never, '2026-12-02')).toMatchObject({ raised: 0, reopened: 0, moved: 0, failed: 0 })
+    expect(writeSystemDeadline).not.toHaveBeenCalled()
+  })
+
+  it('raises reminders when the open ones cannot be read to be kept in step, and names nobody when the companies cannot', async () => {
+    mock.setTable('deadlines', (chain) => (chain.some((c) => c.method === 'range') ? TIMEOUT : { data: [] }))
+    expect(await raiseLedgerKu31Deadlines(mock.supabase as never, '2026-12-02')).toEqual({ year: 2026, raised: 2, reopened: 0, moved: 0, failed: 1, reasons: ['open reminders: statement timeout'] })
+    vi.mocked(writeSystemDeadline).mockClear()
+    mock.setTable('deadlines', { data: [] })
+    mock.setTable('companies', TIMEOUT)
+    expect(await raiseLedgerKu31Deadlines(mock.supabase as never, '2026-12-02')).toEqual({ year: 2026, raised: 0, reopened: 0, moved: 0, failed: 1, reasons: ['companies: statement timeout'] })
+    expect(writeSystemDeadline).not.toHaveBeenCalled()
   })
 
   it('raises the reminder for a company named only by a payout from eget kapital when the year check finds a dividend there, never without it', async () => {
     mock.setTable('rpc:companies_with_dividend_payouts', { data: [] })
-    mock.setTable('rpc:companies_with_equity_payouts', { data: [{ company_id: PAID }] })
+    mock.setTable('rpc:companies_with_equity_payouts_among', { data: [{ company_id: PAID }] })
     mock.setTable('deadlines', { data: [] })
     mock.setTable('dividends', { data: [] })
     expect(await raiseLedgerKu31Deadlines(mock.supabase as never, '2026-12-02')).toMatchObject({ raised: 1 })
@@ -142,14 +191,9 @@ describe('raiseLedgerKu31Deadlines', () => {
     expect(await raiseLedgerKu31Deadlines(mock.supabase as never, '2026-12-02')).toMatchObject({ raised: 0 })
   })
 
-  it('throws when the decisions cannot be read, so the run reports it', async () => {
-    mock.setTable('rpc:companies_with_dividend_decisions', { error: { message: 'statement timeout' } })
-    await expect(raiseLedgerKu31Deadlines(mock.supabase as never, '2026-12-02')).rejects.toThrow(/companies_with_dividend_decisions failed: statement timeout/)
-  })
-
   it('raises the reminder for an aktiebolag that has none, and only there', async () => {
     const result = await raiseLedgerKu31Deadlines(mock.supabase as never, '2026-12-02')
-    expect(result).toEqual({ year: 2026, raised: 1, reopened: 0, moved: 1, failed: 0 })
+    expect(result).toEqual({ year: 2026, raised: 1, reopened: 0, moved: 1, failed: 0, reasons: [] })
     const [, companyId, draft, row, today] = vi.mocked(writeSystemDeadline).mock.calls.find((c) => c[1] === PAID && c[3] === null)!
     expect(companyId).toBe(PAID)
     expect(draft).toEqual(ku31DeadlineDraft(2026))
@@ -165,7 +209,7 @@ describe('raiseLedgerKu31Deadlines', () => {
   it("raises none when the year's payouts pay a dividend reported in an earlier year: a late payout is no KU31 of its year", async () => {
     // A dividend decided at the 2024 stämma, paid out in 2026: taxed, and on KU31, for 2024 (IL 42 kap. 12 §; Skatteverket, KU31).
     vi.mocked(ku31YearHasDividend).mockImplementation(async (_supabase, companyId) => companyId !== PAID)
-    expect(await raiseLedgerKu31Deadlines(mock.supabase as never, '2026-12-02')).toEqual({ year: 2026, raised: 0, reopened: 0, moved: 1, failed: 0 })
+    expect(await raiseLedgerKu31Deadlines(mock.supabase as never, '2026-12-02')).toMatchObject({ raised: 0, reopened: 0, moved: 1, failed: 0 })
     expect(vi.mocked(writeSystemDeadline).mock.calls.filter((c) => c[3] === null)).toEqual([])
     // One that has its reminder, or gets none for another reason, is not looked into.
     expect(vi.mocked(ku31YearHasDividend).mock.calls.map((c) => [c[1], c[2]])).toEqual([[PAID, 2026]])
@@ -174,10 +218,10 @@ describe('raiseLedgerKu31Deadlines', () => {
   it('raises it without a look into the books when no dividend of another year names a verifikat it may account for: nothing else can', async () => {
     vi.mocked(ku31YearHasDividend).mockResolvedValue(false)
     mock.setTable('dividends', { data: [] })
-    expect(await raiseLedgerKu31Deadlines(mock.supabase as never, '2026-12-02')).toEqual({ year: 2026, raised: 1, reopened: 0, moved: 1, failed: 0 })
+    expect(await raiseLedgerKu31Deadlines(mock.supabase as never, '2026-12-02')).toMatchObject({ raised: 1, reopened: 0, moved: 1, failed: 0 })
     expect(ku31YearHasDividend).not.toHaveBeenCalled()
-    // One paged read for all the paying companies.
-    expect(mock.findCalls('dividends', 'in')).toEqual([['company_id', [PAID, REMINDED, OWN_KU, EF, ARCHIVED]]])
+    // One paged read for all the paying companies that can get a reminder.
+    expect(mock.findCalls('dividends', 'in')).toEqual([['company_id', [PAID, REMINDED, OWN_KU]]])
     expect(mock.findCalls('dividends', 'or')).toEqual([['payout_entry_id.not.is.null,decision_entry_id.not.is.null']])
     expect(mock.findCalls('dividends', 'range')).toHaveLength(1)
   })
@@ -197,7 +241,7 @@ describe('raiseLedgerKu31Deadlines', () => {
     mock.setTable('deadlines', { data: [] })
     mock.setTable('company_settings', { data: [] })
     vi.mocked(ku31YearHasDividend).mockRejectedValueOnce(new Error('dividends read failed'))
-    expect(await raiseLedgerKu31Deadlines(mock.supabase as never, '2026-12-02')).toEqual({ year: 2026, raised: 2, reopened: 0, moved: 0, failed: 1 })
+    expect(await raiseLedgerKu31Deadlines(mock.supabase as never, '2026-12-02')).toEqual({ year: 2026, raised: 2, reopened: 0, moved: 0, failed: 1, reasons: ['reminder not raised: dividends read failed'] })
   })
 
   it('hands an open reminder stored on 31 January to the writer, which moves it to 1 February', async () => {
@@ -215,20 +259,20 @@ describe('raiseLedgerKu31Deadlines', () => {
 
   it('moves an open reminder of a dividend booked in the register before the ledger pays it', async () => {
     mock.setTable('rpc:companies_with_dividend_payouts', { data: [] })
-    expect(await raiseLedgerKu31Deadlines(mock.supabase as never, '2026-12-02')).toEqual({ year: 2026, raised: 0, reopened: 0, moved: 1, failed: 0 })
+    expect(await raiseLedgerKu31Deadlines(mock.supabase as never, '2026-12-02')).toMatchObject({ raised: 0, reopened: 0, moved: 1, failed: 0 })
     expect(vi.mocked(writeSystemDeadline).mock.calls.map((c) => c[1])).toEqual([REMINDED])
   })
 
   it('leaves a reminder already on the banking day alone', async () => {
     mock.setTable('deadlines', openAndExisting([{ ...STORED_REMINDER, due_date: '2027-02-01' }]))
-    expect(await raiseLedgerKu31Deadlines(mock.supabase as never, '2026-12-02')).toEqual({ year: 2026, raised: 1, reopened: 0, moved: 0, failed: 0 })
+    expect(await raiseLedgerKu31Deadlines(mock.supabase as never, '2026-12-02')).toMatchObject({ raised: 1, reopened: 0, moved: 0, failed: 0 })
     expect(vi.mocked(writeSystemDeadline).mock.calls.map((c) => c[1])).toEqual([PAID])
   })
 
   it('raises nothing outside the Bolaget rollout', async () => {
     vi.stubEnv('BOLAGET_COMPANY_IDS', '')
-    expect(await raiseLedgerKu31Deadlines(mock.supabase as never, '2026-12-02')).toEqual({ year: 2026, raised: 0, reopened: 0, moved: 0, failed: 0 })
-    expect(mock.tables()).not.toContain('companies')
+    expect(await raiseLedgerKu31Deadlines(mock.supabase as never, '2026-12-02')).toMatchObject({ raised: 0, reopened: 0, moved: 0, failed: 0 })
+    expect(mock.findCalls('rpc:companies_with_equity_payouts_among', 'rpc')).toEqual([])
     expect(writeSystemDeadline).not.toHaveBeenCalled()
   })
 
@@ -236,12 +280,7 @@ describe('raiseLedgerKu31Deadlines', () => {
     mock.setTable('deadlines', { data: [] })
     mock.setTable('company_settings', { data: [] })
     vi.mocked(writeSystemDeadline).mockRejectedValueOnce(new Error('insert failed'))
-    expect(await raiseLedgerKu31Deadlines(mock.supabase as never, '2026-12-02')).toEqual({ year: 2026, raised: 2, reopened: 0, moved: 0, failed: 1 })
-  })
-
-  it('throws when the payouts cannot be read, so the run reports it', async () => {
-    mock.setTable('rpc:companies_with_dividend_payouts', { error: { message: 'statement timeout' } })
-    await expect(raiseLedgerKu31Deadlines(mock.supabase as never, '2026-12-02')).rejects.toThrow(/companies_with_dividend_payouts/)
+    expect(await raiseLedgerKu31Deadlines(mock.supabase as never, '2026-12-02')).toEqual({ year: 2026, raised: 2, reopened: 0, moved: 0, failed: 1, reasons: ['reminder not raised: insert failed'] })
   })
 })
 
