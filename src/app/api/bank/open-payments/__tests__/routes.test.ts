@@ -301,10 +301,12 @@ describe('open payments routes map the service answers', () => {
 
 describe('PATCH /api/bank/open-payments/connections/:id', () => {
   it('names the one account to the service and answers the connection', async () => {
-    service.switchBankFeedAccount.mockResolvedValue({ ok: true, data: { connection: { connection_id: ID }, sync: null, sync_pending: false } })
-    const { status, body } = await parseJsonResponse<{ data: { connection: { connection_id: string } } }>(await switchAccount(patch({ account_uid: 'A', enabled: false }), params(ID)))
+    const warning = { code: 'BANK_ACCOUNT_NAME_RESET', message_sv: 'x', message_en: 'y' }
+    service.switchBankFeedAccount.mockResolvedValue({ ok: true, data: { connection: { connection_id: ID }, sync: null, sync_pending: false }, warnings: [warning] })
+    const { status, body } = await parseJsonResponse<{ data: { connection: { connection_id: string } }; warnings: unknown[] }>(await switchAccount(patch({ account_uid: 'A', enabled: false }), params(ID)))
     expect(status).toBe(200)
     expect(body.data.connection.connection_id).toBe(ID)
+    expect(body.warnings).toEqual([warning])
     expect(service.switchBankFeedAccount).toHaveBeenCalledWith(expect.objectContaining({ companyId: 'company-1', userId: 'user-1' }), { connectionId: ID, uid: 'A', enabled: false })
   })
 

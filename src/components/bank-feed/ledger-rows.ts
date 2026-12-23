@@ -84,12 +84,14 @@ export function mustStayOn(account: ConnectionBankAccount, accounts: readonly Co
  * refuses a move there, so the rows do not offer them. A row of this
  * connection is not among them (moving onto a sibling's account trades
  * places), and neither is a manual row (the save takes it over when it is
- * the same bank account, and names it when it is not).
+ * the same bank account, and names it when it is not). One that is switched
+ * off is: it does not trade places, so the move would delete its row, or be
+ * refused when it has history.
  */
 export function ledgersHeldElsewhere(connectionId: string, cashAccounts: readonly CashAccountRowLike[]): Set<string> {
   return new Set(
     cashAccounts
-      .filter((row) => row.enabled && row.bank_connection_id !== connectionId && isHeldByBank(row))
+      .filter((row) => (row.bank_connection_id === connectionId ? !row.enabled : row.enabled && isHeldByBank(row)))
       .map((row) => row.ledger_account),
   )
 }
@@ -98,10 +100,11 @@ export function ledgersHeldElsewhere(connectionId: string, cashAccounts: readonl
  * Ledger accounts any row outside this connection books on, a manual one
  * included: an account becomes a card only on a liability account no other
  * row holds (lib/cash-accounts/ledger-change.ts), so the card choices leave
- * these out.
+ * these out, as they do an account of this connection that is switched off
+ * (ledgersHeldElsewhere).
  */
 export function ledgersHeldByOtherRows(connectionId: string, cashAccounts: readonly CashAccountRowLike[]): Set<string> {
-  return new Set(cashAccounts.filter((row) => row.bank_connection_id !== connectionId).map((row) => row.ledger_account))
+  return new Set(cashAccounts.filter((row) => row.bank_connection_id !== connectionId || !row.enabled).map((row) => row.ledger_account))
 }
 
 /**

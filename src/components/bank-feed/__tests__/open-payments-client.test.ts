@@ -9,6 +9,7 @@ import {
   nextReadFrom,
   OpenPaymentsClientError,
   sessionOpenPaymentsApi,
+  switchOpenPaymentsAccount,
   syncOpenPaymentsConnection,
 } from '../open-payments-client'
 
@@ -153,18 +154,40 @@ describe('the session calls', () => {
   })
 })
 
+describe('switchOpenPaymentsAccount', () => {
+  it('sends one account and answers what the saved switch could not keep', async () => {
+    const warning = { code: 'BANK_ACCOUNT_NAME_RESET', message_sv: 'x', message_en: 'y' }
+    const fetchMock = answering(200, { data: { connection: VIEW, sync: null, sync_pending: false }, warnings: [warning] })
+    vi.stubGlobal('fetch', fetchMock)
+    expect(await switchOpenPaymentsAccount('c-1', 'u', false)).toEqual([warning])
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+    expect(url).toBe('/api/bank/open-payments/connections/c-1')
+    expect(init.method).toBe('PATCH')
+    expect(JSON.parse(init.body as string)).toEqual({ account_uid: 'u', enabled: false })
+  })
+})
+
 describe('nextReadFrom', () => {
   const NOW = Date.parse('2026-12-23T10:00:00Z')
   const details = (max: number | null) => ({
     data: { bic: 'SWEDSESS', name: 'Swedbank', decoupled: true, redirect: true, affiliates: [], transaction_history_max_days: max, extended_transaction_history_max_days: null },
   })
-  const longAgo = { bic: 'SWEDSESS', last_synced_at: '2025-11-18T10:00:00Z' }
+  const imported = { bic: 'SWEDSESS', initial_sync_completed_at: '2025-10-01T10:00:00Z' }
+  const longAgo = { ...imported, last_synced_at: '2025-11-18T10:00:00Z' }
+  const lately = { ...imported, last_synced_at: '2026-12-23T03:00:00Z' }
 
-  it('is a week back for a connection read lately, without asking about the bank', async () => {
+  it('is a week back for a connection read lately, and less when the bank serves less', async () => {
+    vi.stubGlobal('fetch', answering(200, details(30)))
+    expect(await nextReadFrom(lately, NOW)).toBe('2026-12-16')
+    vi.stubGlobal('fetch', answering(200, details(5)))
+    expect(await nextReadFrom(lately, NOW)).toBe('2026-12-18')
+  })
+
+  it('names no day while the first import is owed: that read takes its own window', async () => {
     const fetchMock = answering(200, details(30))
     vi.stubGlobal('fetch', fetchMock)
-    expect(await nextReadFrom({ bic: 'SWEDSESS', last_synced_at: '2026-12-23T03:00:00Z' }, NOW)).toBe('2026-12-16')
-    expect(await nextReadFrom({ bic: 'SWEDSESS', last_synced_at: null }, NOW)).toBe('2026-12-16')
+    expect(await nextReadFrom({ ...longAgo, initial_sync_completed_at: null }, NOW)).toBeNull()
+    expect(await nextReadFrom({ bic: 'SWEDSESS', last_synced_at: null, initial_sync_completed_at: null }, NOW)).toBeNull()
     expect(fetchMock).not.toHaveBeenCalled()
   })
 

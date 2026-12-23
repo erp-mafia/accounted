@@ -10,8 +10,9 @@
  * person at the bank and is rendered, never printed.
  */
 
-import { INCREMENTAL_LOOKBACK_DAYS, incrementalWindow, ordinaryHistoryDays } from '@/lib/bank-feed/incremental-window'
+import { incrementalWindow, ordinaryHistoryDays } from '@/lib/bank-feed/incremental-window'
 import type { BankConnectReturnTarget } from '@/lib/bank-feed/return-url'
+import type { OperationWarning } from '@/lib/operations/types'
 
 /** One bank as GET /api/bank/open-payments/banks lists it. Svea Bank comes with nulls. */
 export interface OpenPaymentsBank {
@@ -252,7 +253,7 @@ export function openPaymentsSignatoryBase(token: string): string {
   return `/api/koppla/${encodeURIComponent(token)}`
 }
 
-async function send<T>(input: string, init?: RequestInit): Promise<T> {
+async function sendForBody<B>(input: string, init?: RequestInit): Promise<B> {
   const res = await fetch(input, {
     ...init,
     headers: { ...(init?.body ? { 'Content-Type': 'application/json' } : {}), ...(init?.headers ?? {}) },
@@ -264,7 +265,11 @@ async function send<T>(input: string, init?: RequestInit): Promise<T> {
     body = null
   }
   if (!res.ok) throw new OpenPaymentsClientError(body, res.status)
-  return (body as { data: T }).data
+  return body as B
+}
+
+async function send<T>(input: string, init?: RequestInit): Promise<T> {
+  return (await sendForBody<{ data: T }>(input, init)).data
 }
 
 export type OpenPaymentsAvailability = { available: true; banks: OpenPaymentsBank[] } | { available: false; banks: null }
@@ -395,23 +400,32 @@ export function syncOpenPaymentsConnection(connectionId: string): Promise<SyncRe
   return sessionOpenPaymentsApi.syncConnection(connectionId)
 }
 
-/** One account of the connection on or off (session door only). */
-export function switchOpenPaymentsAccount(connectionId: string, accountUid: string, enabled: boolean): Promise<SelectAccountsResult> {
-  return send<SelectAccountsResult>(`${OPEN_PAYMENTS_SESSION_BASE}/connections/${encodeURIComponent(connectionId)}`, {
+/** One account of the connection on or off (session door only). Answers what the saved switch could not keep. */
+export async function switchOpenPaymentsAccount(connectionId: string, accountUid: string, enabled: boolean): Promise<OperationWarning[]> {
+  const body = await sendForBody<{ warnings?: OperationWarning[] }>(`${OPEN_PAYMENTS_SESSION_BASE}/connections/${encodeURIComponent(connectionId)}`, {
     method: 'PATCH',
     body: JSON.stringify({ account_uid: accountUid, enabled }),
   })
+  return body.warnings ?? []
+}
+
+/** What decides from which day a connection's next read asks the bank. */
+export interface ConnectionReadState {
+  bic: string | null
+  last_synced_at: string | null
+  initial_sync_completed_at: string | null
 }
 
 /**
  * The first day the connection's next ordinary read asks the bank for, by
- * the runner's own rule. The bank's own limit only shortens a read that
- * reaches past the usual week, so its details are read only then; without
- * them the default limit stands, as for the runner.
+ * the runner's own rule and the bank's own limit; without the bank's details
+ * the default limit stands, as for the runner. Null while the first import
+ * is still owed: how far back that one reads is settled when it runs.
  */
-export async function nextReadFrom(connection: { bic: string | null; last_synced_at: string | null }, now: number = Date.now()): Promise<string> {
+export async function nextReadFrom(connection: ConnectionReadState, now: number = Date.now()): Promise<string | null> {
+  if (!connection.initial_sync_completed_at) return null
   const usual = incrementalWindow(connection, now)
-  if (!connection.bic || usual.lookbackDays <= INCREMENTAL_LOOKBACK_DAYS) return usual.fromDate
+  if (!connection.bic) return usual.fromDate
   try {
     const bank = await sessionOpenPaymentsApi.fetchBankDetails(connection.bic)
     return incrementalWindow(connection, now, ordinaryHistoryDays(bank.transaction_history_max_days)).fromDate

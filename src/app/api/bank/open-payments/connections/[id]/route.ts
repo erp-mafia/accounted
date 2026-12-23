@@ -43,7 +43,7 @@ export const PATCH = withRouteContext<{ params: Promise<{ id: string }> }>(
     const outcome = await switchBankFeedAccount({ supabase, companyId, userId: user.id, log }, { connectionId: id, uid, enabled })
     if (!outcome.ok) return sessionFailureResponse(outcome, log, requestId)
     if (outcome.dryRun) return NextResponse.json({ data: outcome.preview })
-    return NextResponse.json({ data: outcome.data })
+    return NextResponse.json({ data: outcome.data, warnings: outcome.warnings ?? [] })
   },
   { requireWrite: true },
 )

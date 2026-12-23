@@ -123,6 +123,10 @@ describe('ledgersHeldByOtherRows', () => {
     ]
     expect([...ledgersHeldByOtherRows('conn-1', rows)].sort()).toEqual(['1940', '2890'])
   })
+
+  it('counts an account of the connection that is switched off', () => {
+    expect([...ledgersHeldByOtherRows('conn-1', [row('a'), row('b', { ledger_account: '2890', enabled: false })])]).toEqual(['2890'])
+  })
 })
 
 describe('ledgersHeldElsewhere', () => {
@@ -135,5 +139,11 @@ describe('ledgersHeldElsewhere', () => {
       row('e', { bank_connection_id: null, external_uid: null, ledger_account: '1920' }),
     ]
     expect([...ledgersHeldElsewhere('conn-1', rows)]).toEqual(['1940'])
+  })
+
+  // Moving another account there would delete the switched-off one's row.
+  it('counts an account of the connection that is switched off, which does not trade places', () => {
+    const rows = [row('a'), row('b', { ledger_account: '1940' }), row('c', { ledger_account: '1950', enabled: false })]
+    expect([...ledgersHeldElsewhere('conn-1', rows)]).toEqual(['1950'])
   })
 })

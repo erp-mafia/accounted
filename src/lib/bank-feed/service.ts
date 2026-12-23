@@ -69,10 +69,11 @@
 import type { AisAccount, AisBankDetails, AisConsentCreated, AisConsentSigningProgress, AisConsentSigningStarted, AisParty } from '@accounted/connect-contract'
 import { signerSourceOnFile } from '@/lib/auth/bankid-signer'
 import { rememberConnectionPsu, storedConnectionPsu, type ConnectionPsuSource } from '@/lib/auth/resource-psu'
+import { isCashAccountBusy, retryWhileCashAccountBusy } from '@/lib/bookkeeping/cash-account-busy'
 import { isEntityType, usesPersonnummerAsOrgNumber } from '@/lib/company/entity-type'
 import { aggregatorOf, AGGREGATOR_SESSION_NAMESPACE, LIVE_CONNECTION_STATUSES, OPEN_PAYMENTS_AGGREGATOR, OPEN_PAYMENTS_PROVIDER_SLUG } from '@/lib/bank-sync/aggregator'
 import { disconnectBankConnection, readBankConfiguration, saveBankAccountSelection, type BankAccountSelection, type BankConfigurationSnapshot } from '@/lib/cash-accounts/configuration'
-import { updateCashAccountPayee } from '@/lib/cash-accounts/invoice-payee'
+import { putBackCashAccountName } from '@/lib/cash-accounts/invoice-payee'
 import { resolvePsd2LedgerAccount } from '@/lib/cash-accounts/service'
 import { normalizeIban, physicalAccountKey } from '@/lib/cash-accounts/ledger-slots'
 import { cardRowOfAccount, isCardLedgerAccount } from '@/lib/cash-accounts/card-ledger'
@@ -82,7 +83,7 @@ import { hasErrorEntry } from '@/lib/errors/structured-errors'
 import { userFacingCode } from '@/lib/errors/user-facing'
 import { eventBus } from '@/lib/events/bus'
 import { requireCompanyAdmin } from '@/lib/operations/access'
-import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
+import type { OperationContext, OperationOutcome, OperationWarning } from '@/lib/operations/types'
 import type { SigningChallenge } from '@/lib/payments/initiation/provider'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { createServiceClient } from '@/lib/supabase/server'
@@ -93,6 +94,7 @@ import { openBankFeedDoor, reachesUncoveredBanks } from './door'
 import { consentFailureText, OPEN_BANKING_FAILURE_TEXTS, refusalNamesReason } from './failure-text'
 import { runOpenPaymentsSync } from './feed'
 import { enableBankingRowsTakenOver, openPaymentsRowsTakenOver, type HandoverCandidate } from './handover'
+import { firstImportRunning } from './lease'
 import { buildBankFeedParty, psuTypeOf, UNATTENDED_SIGNER, type BankFeedSignerInput, type PartyResult, type PsuType } from './party'
 import { BANK_CONNECT_SIGNATORY_TARGET, bankConnectReturnUrl, type BankConnectReturnTarget } from './return-url'
 import { viaCanonicalOrigin } from '@/lib/connect/return-bounce'
@@ -280,13 +282,14 @@ type Row = {
   consent_expires: string | null
   last_synced_at: string | null
   initial_sync_completed_at: string | null
+  sync_lease_until?: string | null
   error_message: string | null
   accounts_data: BankFeedAccount[] | null
   consent_attempt: ConsentAttempt | null
 }
 
 const ROW_COLUMNS =
-  'id, company_id, user_id, status, aggregator, provider, bic, affiliated_aspsp_id, psu_type, bank_name, session_id, authorization_id, consent_expires, last_synced_at, initial_sync_completed_at, error_message, accounts_data, consent_attempt'
+  'id, company_id, user_id, status, aggregator, provider, bic, affiliated_aspsp_id, psu_type, bank_name, session_id, authorization_id, consent_expires, last_synced_at, initial_sync_completed_at, sync_lease_until, error_message, accounts_data, consent_attempt'
 
 /**
  * Every bank consent a row names, each once: the one it signs or reads with,
@@ -1605,8 +1608,8 @@ async function saveSelection(
   })
 
   const savedRow = { ...row, status: saved.status, accounts_data: saved.accounts as BankFeedAccount[] }
-  const savedView = async () => connectionView((await loadRow(ctx, row.id)) ?? savedRow)
-  if (options.leaveOtherConnections) return { ok: true, data: { connection: await savedView(), sync: null, sync_pending: false } }
+  // Answered from the save's own receipt: a read that failed here would report a saved switch as failed.
+  if (options.leaveOtherConnections) return { ok: true, data: { connection: connectionView(savedRow), sync: null, sync_pending: false } }
 
   // The connection takes over the bank's older Open Payments rows (a
   // reconnect, a renewal) with the selection that activates it. Every later
@@ -1670,7 +1673,7 @@ async function saveSelection(
     if (!ended.ok) ctx.log.warn('open payments connection of the same accounts not ended', { connectionId: connection.id, replaced: old, code: ended.code })
   }
 
-  const view = await savedView()
+  const view = connectionView((await loadRow(ctx, row.id)) ?? savedRow)
   if (options.skipInitialSync || connection.status !== 'pending_selection') {
     return { ok: true, data: { connection: view, sync: null, sync_pending: false } }
   }
@@ -1860,6 +1863,13 @@ const SWITCH_CHANGED: Failure = {
   messageSv: 'Bankkopplingen eller bankkontona ändrades under tiden. Inget sparades. Ladda om sidan och försök igen.',
   messageEn: 'The bank connection or its accounts changed in the meantime. Nothing was saved. Reload the page and try again.',
 }
+const SWITCH_FIRST_IMPORT: Failure = {
+  ok: false,
+  code: 'BANK_CONFIGURATION_CHANGED',
+  messageSv: 'Kontona hämtas från banken för första gången just nu. Inget sparades. Vänta en kvart och försök igen.',
+  messageEn: 'The accounts are being fetched from the bank for the first time right now. Nothing was saved. Wait fifteen minutes and try again.',
+  details: { reason: 'first_import_running' },
+}
 
 /**
  * One account of an active connection on or off. The account step was the
@@ -1882,6 +1892,12 @@ const SWITCH_CHANGED: Failure = {
  * matched on every account this one lists, also those that are off, so a
  * newer connection reading one of them would be ended.
  *
+ * Refused while the first import reads the bank. That run stops on an account
+ * switched off under it and never sees one switched on, and its retry comes
+ * when the bank no longer serves the long history: the accounts it had not
+ * reached would lack those rows. A later sync that stops the same way is made
+ * up by the next one.
+ *
  * Owner or admin only, and never the primary account: the rules an account
  * kept by hand has. The last account that is on stays on, since removing the
  * connection is what ends the reading.
@@ -1895,6 +1911,7 @@ export async function switchBankFeedAccount(
   const row = await loadRow(ctx, input.connectionId)
   if (!row) return { ok: false, code: 'NOT_FOUND' }
   if (row.status !== 'active') return SWITCH_CHANGED
+  if (firstImportRunning(row, Date.now())) return SWITCH_FIRST_IMPORT
 
   let snapshot: BankConfigurationSnapshot
   try {
@@ -1946,20 +1963,33 @@ export async function switchBankFeedAccount(
     leaveOtherConnections: true,
   })
   if (!saved.ok) return saved.code === 'BANK_CONFIGURATION_CHANGED' ? SWITCH_CHANGED : saved
+  if (saved.dryRun) return saved
 
   // The save writes the bank's own name on every account's cash row, so the
-  // names the company has given its accounts are put back.
+  // names the company has given its accounts are put back. The switch is
+  // saved by now: a name that could not be put back is told, not a failure.
+  const lost: OperationWarning[] = []
   for (const account of accounts) {
     const own = boundRow(account.uid)
     if (!own?.name || !account.name || own.name === account.name) continue
-    try {
-      await updateCashAccountPayee(ctx.supabase, ctx.companyId, own.id, { name: own.name })
-    } catch (error) {
-      ctx.log.warn('bank account name not put back after a switch', { connectionId: row.id, cashAccountId: own.id, message: error instanceof Error ? error.message : String(error) })
-    }
+    const names = { own: own.name, bank: account.name }
+    const error = await retryWhileCashAccountBusy(
+      () => putBackCashAccountName(ctx.supabase, ctx.companyId, own.id, names).then(() => null, (failed: unknown) => failed),
+      isCashAccountBusy,
+    )
+    if (error === null) continue
+    ctx.log.warn('bank account name not put back after a switch', { connectionId: row.id, cashAccountId: own.id, message: error instanceof Error ? error.message : String(error) })
+    lost.push(nameLost(own.name, selection.some((a) => a.uid === account.uid && a.enabled)))
   }
-  return saved
+  return lost.length === 0 ? saved : { ...saved, warnings: lost }
 }
+
+/** Only an account that is on is listed where accounts are renamed. */
+const nameLost = (name: string, on: boolean): OperationWarning => ({
+  code: 'BANK_ACCOUNT_NAME_RESET',
+  message_sv: `Namnet ${name} kunde inte behållas, så kontot har bankens eget namn nu. Byt namn på det igen under Pengar → Konton och saldo${on ? '' : ' när kontot är på'}.`,
+  message_en: `The name ${name} could not be kept, so the account has the bank's own name now. Rename it again under Money → Accounts and balances${on ? '' : ' once the account is on'}.`,
+})
 
 /** "Synka nu": one read of the connection with the person present. The first read after selection takes the extended window. */
 export async function syncBankFeedConnection(

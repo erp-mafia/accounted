@@ -138,3 +138,13 @@ export function rateLimitHoldUntil(connection: { sync_lease_until?: string | nul
   const until = new Date(connection.sync_lease_until).getTime()
   return Number.isFinite(until) && until - now > SYNC_COOLDOWN_MS ? until : null
 }
+
+/**
+ * Whether the connection's first import is reading the bank: still owed, and
+ * its lease held as an ordinary claim, which a run keeps until it is done. A
+ * longer hold is a bank cooldown, when nothing is read.
+ */
+export function firstImportRunning(connection: { initial_sync_completed_at: string | null; sync_lease_until?: string | null }, now: number): boolean {
+  if (connection.initial_sync_completed_at || !connection.sync_lease_until) return false
+  return new Date(connection.sync_lease_until).getTime() > now && rateLimitHoldUntil(connection, now) === null
+}
