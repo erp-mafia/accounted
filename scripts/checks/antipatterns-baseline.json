@@ -1012,7 +1012,7 @@
     "files": {}
   },
   "failureToast": {
-    "count": 374,
+    "count": 371,
     "files": {
       "app/(auth)/login/login-client.tsx": 1,
       "app/(auth)/mfa/verify/page.tsx": 1,
@@ -1094,7 +1094,6 @@
       "components/kallor/MailboxTiles.tsx": 1,
       "components/payment-feeds/reason-text.ts": 1,
       "components/payments/bank-payment-dialog.tsx": 1,
-      "components/payments/BankIdSigningFlow.tsx": 3,
       "components/payments/PaymentOrdersPage.tsx": 3,
       "components/reports/EuSaleBuyerPicker.tsx": 1,
       "components/rules/RuleDetail.tsx": 2,
