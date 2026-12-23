@@ -288,7 +288,10 @@ export async function resolveFileDebtor(supabase: SupabaseClient, companyId: str
   const resolution = await resolveBatchDebtor(supabase, companyId)
   if (!resolution.ok) return resolution
   const format = batchFileFormat(resolution.debtor.bic)
-  if (format === 'bg_lb' && !resolution.debtor.bankgiro) return { ok: false, missing: 'bankgiro' }
+  if (format === 'bg_lb' && !resolution.debtor.bankgiro) {
+    // A bank that takes no file stays named here too (resolveBatchDebtor).
+    return { ok: false, missing: 'bankgiro', ...(resolution.account.no_payment_files ? { account: resolution.account } : {}) }
+  }
   return { ...resolution, format }
 }
 
