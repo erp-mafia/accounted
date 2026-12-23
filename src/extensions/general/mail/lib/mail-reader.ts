@@ -54,12 +54,12 @@
  * pages, and no step started that could run past the run's deadline. A
  * mailbox that catches up (from the oldest open fiscal year) reads its new
  * mail first and one catch-up page after it, at most MAX_CATCH_UPS of them
- * under way at once, and leaves the day's new mail a share of the Inkorg
- * quota (NEW_MAIL_DAY_RESERVE), so new mail never waits behind a catch-up.
- * Connect answers CONNECTOR_RATE_LIMITED both for one mailbox's own budget
- * (a few calls a minute) and for the whole key: the first waits that mailbox
- * out and the run goes on; KEY_LIMITED_AFTER refusals in a row, with no call
- * answered between them, can only be the key's and stop the run.
+ * under way at once, and leaves the working day's new mail a share of the
+ * Inkorg quota (NEW_MAIL_DAY_RESERVE), so that mail does not wait for a
+ * catch-up. Connect answers CONNECTOR_RATE_LIMITED both for one mailbox's own
+ * budget (a few calls a minute) and for the whole key: the first waits that
+ * mailbox out and the run goes on; KEY_LIMITED_AFTER refusals in a row, with
+ * no call answered between them, can only be the key's and stop the run.
  *
  * Two callers. The cron reads every consented mailbox of the switched-on
  * companies, or of every company; while push is on (mail-push.ts) it leaves
@@ -150,9 +150,10 @@ export const FIRST_READ_LOOKBACK_DAYS = 30
 export const BACKFILL_MAX_DAYS = 548
 /**
  * Catch-ups under way at once, and moved on in one run, at most. The others
- * wait their turn (a catch-up begins only while fewer are under way), so the
- * catch-ups of many new mailboxes never take the run's time, or the AI's
- * pace, from every mailbox's new mail.
+ * wait their turn (a catch-up begins only while fewer are under way, one with
+ * no room in its company's day not counted), so the catch-ups of many new
+ * mailboxes never take the run's time, or the AI's pace, from every mailbox's
+ * new mail.
  */
 export const MAX_CATCH_UPS = 10
 /**
@@ -191,12 +192,14 @@ export const READER_PAUSE_MS = 24 * 60 * 60 * 1000
 export const DAY_QUOTA_RESERVE = 150
 export const MINUTE_QUOTA_RESERVE = 10
 /**
- * What a catch-up leaves of the day's quota beside DAY_QUOTA_RESERVE: a busy
- * mailbox's day of new mail. A catch-up files for days on end and at night
- * too, so without it the reader's share would be spent before the day's mail
- * came, and that mail would wait for midnight.
+ * What a catch-up leaves of the day's quota beside DAY_QUOTA_RESERVE, until
+ * NEW_MAIL_DAY_ENDS: a busy mailbox's day of new mail. A catch-up files for
+ * days on end and at night too, so without it the reader's share would be
+ * spent before the day's mail came, and that mail would wait for midnight.
  */
 export const NEW_MAIL_DAY_RESERVE = 150
+/** When the working day's mail has come (Stockholm): from here a catch-up may file what is left of the day. */
+export const NEW_MAIL_DAY_ENDS = '18:00'
 /** The largest message downloaded: Gmail's own limit for a received mail. */
 export const MAX_MESSAGE_BYTES = 50 * 1024 * 1024
 /** One download of a message from Connect's copy. */
@@ -367,6 +370,12 @@ export function backfillSince(fiscalYearStart: string | null, now: number): stri
   return fiscalYearStart < latest ? fiscalYearStart : latest
 }
 
+
+/** What is left for a catch-up of its company's day: under the other doors' reserve, and the new mail's while the working day lasts. */
+function catchUpDayRoom(dayLeft: number, now: number): number {
+  const dayEnds = stockholmWallTimeToUtc(todayIsoStockholm(new Date(now)), NEW_MAIL_DAY_ENDS).getTime()
+  return dayLeft - DAY_QUOTA_RESERVE - (now < dayEnds ? NEW_MAIL_DAY_RESERVE : 0)
+}
 
 /** The later of two instants, either missing. */
 function later(a: string | null, b: string | null): string | null {
@@ -584,9 +593,24 @@ export async function runMailReader(run: MailReaderRun, deps: MailReaderDeps = {
   const quotaShort = new Set<string>()
   // Connect's rate-limit refusals since a call was last answered (KEY_LIMITED_AFTER).
   const pace = { limitedInARow: 0 }
-  // Catch-ups: under way now (begun, not done), and moved on this run (MAX_CATCH_UPS). A push names only
-  // some mailboxes, so only a run over every mailbox, which sees them all, begins one.
-  let catchUpsUnderWay = queue.filter((q) => catchUpOf(q.mailbox) === 'running').length
+  // Whether a company's day has room for its catch-ups (catchUpDayRoom), read once a run. Without it a catch-up takes
+  // no turn and holds no place: it goes on in the evening, or tomorrow. A day that cannot be read has none.
+  const catchUpRoom = new Map<string, boolean>()
+  const hasCatchUpRoom = async (companyId: string): Promise<boolean> => {
+    let room = catchUpRoom.get(companyId)
+    if (room === undefined) {
+      const left = await inboxQuotaLeft(service, companyId, new Date(now()))
+      room = left !== null && catchUpDayRoom(left.day, now()) > 0
+      catchUpRoom.set(companyId, room)
+    }
+    return room
+  }
+  // Catch-ups: under way now (begun, not done, and with room today), and moved on this run (MAX_CATCH_UPS). A push
+  // names only some mailboxes, so only a run over every mailbox, which sees them all, begins one.
+  let catchUpsUnderWay = 0
+  for (const { companyId, mailbox } of queue) {
+    if (catchUpOf(mailbox) === 'running' && (await hasCatchUpRoom(companyId))) catchUpsUnderWay += 1
+  }
   let catchUpsMoved = 0
 
   for (const { companyId, ownerId, mailbox } of queue) {
@@ -595,7 +619,8 @@ export async function runMailReader(run: MailReaderRun, deps: MailReaderDeps = {
     const catchUp = catchUpOf(mailbox)
     const catchUpTurn =
       catchUpsMoved < MAX_CATCH_UPS &&
-      (catchUp === 'running' || (catchUp === 'due' && !run.mailboxIds && catchUpsUnderWay < MAX_CATCH_UPS))
+      (catchUp === 'running' || (catchUp === 'due' && !run.mailboxIds && catchUpsUnderWay < MAX_CATCH_UPS)) &&
+      (await hasCatchUpRoom(companyId))
     // A mailbox on push has its new mail read as it comes; a run reads it only for its catch-up's turn.
     const pushed = fallback !== null && leftToPush(mailbox, fallback, now())
     if (pushed && !catchUpTurn) {
@@ -725,11 +750,9 @@ type ReadPass =
   /**
    * While a catch-up runs: the newest mail, NEW_MAIL_DAYS back, from a
    * listing of its own. Nothing of it is stored: the stream's cursor, its
-   * held answer and their failures stay the catch-up's, and so does its
-   * newest filed mail. It is where the stream starts again when Gmail no
-   * longer has the history since the catch-up began, and this pass reads one
-   * page, so older mail than it filed may still be unread. What it files the
-   * catch-up later leaves out, as any mail already handled.
+   * newest filed mail, its held answer and their failures stay the
+   * catch-up's. What it files the catch-up later leaves out, as any mail
+   * already handled.
    */
   | { kind: 'new_mail' }
 
@@ -754,10 +777,7 @@ async function readMailbox(read: MailboxRead, pass: ReadPass, outcome: PassOutco
   // re-read of the same answer knows not to file it again.
   let pageFiled = [...mailbox.pageFiled]
   // The new mail pass keeps nothing of its own answers: what is written is the stream's, as it was.
-  const held = () =>
-    newMail
-      ? { failures: mailbox.failures, pageFiled: mailbox.pageFiled, newestFiledAt: mailbox.newestFiledAt }
-      : { failures, pageFiled, newestFiledAt }
+  const held = () => (newMail ? { failures: mailbox.failures, pageFiled: mailbox.pageFiled } : { failures, pageFiled })
   const fail = (code: string, nextReadAt: number | null = null, onlyForGrant?: string) => {
     outcome.held = true
     return recordReadFailure(service, connection, { code, now: now(), nextReadAt, ...held(), onlyForGrant })
@@ -902,7 +922,7 @@ async function readMailbox(read: MailboxRead, pass: ReadPass, outcome: PassOutco
     const pageIds = new Set(page.messages.map((message) => message.id))
     const filedNow = pageFiled.filter((id) => pageIds.has(id))
 
-    // The share of the Inkorg quota this page may use, leaving the reserve, and of a catch-up's the day's new mail too.
+    // The share of the Inkorg quota this page may use, leaving the reserve (a catch-up the new mail's too, catchUpDayRoom).
     let quotaRoom = Infinity
     let quotaWait: number | null = null
     if (toFile.length > 0) {
@@ -910,9 +930,9 @@ async function readMailbox(read: MailboxRead, pass: ReadPass, outcome: PassOutco
       if (!left) {
         quotaRoom = 0
       } else {
-        const dayRoom = left.day - DAY_QUOTA_RESERVE
-        quotaRoom = Math.max(0, Math.min(backfilling ? dayRoom - NEW_MAIL_DAY_RESERVE : dayRoom, left.minute - MINUTE_QUOTA_RESERVE))
-        if (dayRoom <= 0) quotaWait = nextStockholmDay(now())
+        const dayRoom = backfilling ? catchUpDayRoom(left.day, now()) : left.day - DAY_QUOTA_RESERVE
+        quotaRoom = Math.max(0, Math.min(dayRoom, left.minute - MINUTE_QUOTA_RESERVE))
+        if (dayRoom <= 0 && !backfilling) quotaWait = nextStockholmDay(now())
       }
     }
 
@@ -932,8 +952,8 @@ async function readMailbox(read: MailboxRead, pass: ReadPass, outcome: PassOutco
         summary.notFiled += toFile.length - index
       }
       if (quotaRoom <= 0) {
-        // A catch-up out of its own share waits alone, to the next run: new mail still has room, here and in the company's other mailboxes.
-        if (!backfilling || quotaWait !== null) read.quotaShort.add(companyId)
+        // A catch-up waits alone: the new mail may still have room, here and in the company's other mailboxes.
+        if (!backfilling) read.quotaShort.add(companyId)
         waitFrom ??= { nextReadAt: quotaWait }
         carry()
         break

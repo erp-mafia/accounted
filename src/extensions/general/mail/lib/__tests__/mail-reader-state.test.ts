@@ -1,8 +1,9 @@
 /**
  * The mail reader's state on a mailbox: only a mailbox whose owner consented
  * is read, every statement names the company, the claim is the attempt, the
- * door's handled mails are looked up in one query, and a pause is written
- * only over the grant the run used.
+ * door's handled mails are looked up in one query (one more when the receipt
+ * hunt met one first), and a pause is written only over the grant the run
+ * used.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
@@ -17,6 +18,7 @@ vi.mock('../connections', () => ({
     row.provider === 'gmail' && !!row.scopes?.length && !row.scopes.includes('https://www.googleapis.com/auth/gmail.readonly'),
 }))
 
+import { receivedMailHistoryId, receivedMailKey } from '@/lib/intake/received-mail'
 import { findConnectionOwner, listActiveConnections, markNeedsReconsent, type MailConnectionRow } from '../connections'
 import {
   claimMailbox,
@@ -203,26 +205,47 @@ describe('claimMailbox', () => {
 })
 
 describe('handledMessageIds', () => {
-  it('counts only the reader\'s own arrivals of the company among the ids, in one query', async () => {
-    const { supabase, calls } = client(() => ({
-      data: [
-        { source_ref: 'g2', fetched_by: { type: 'cron', label: 'mailbox-reader' } },
-        // The receipt hunt took one attachment of g3 and never its body: the reader still files the mail.
-        { source_ref: 'g3', fetched_by: { type: 'system', label: 'receipt-hunt' } },
-      ],
+  const arrivalsRead = (ids: string[]): Call => ({
+    table: 'arrivals',
+    ops: [
+      ['select', 'source_ref, fetched_by'],
+      ['eq', 'company_id', COMPANY],
+      ['eq', 'source', 'mailbox'],
+      ['in', 'source_ref', ids],
+    ],
+  })
+
+  it('counts the reader\'s own arrivals of the company among the ids, in one query', async () => {
+    const { supabase, calls } = client(() => ({ data: [{ source_ref: 'g2', fetched_by: { type: 'cron', label: 'mailbox-reader' } }], error: null }))
+    await expect(handledMessageIds(supabase, COMPANY, ['g1', 'g2'])).resolves.toEqual(new Set(['g2']))
+    expect(calls).toEqual([arrivalsRead(['g1', 'g2'])])
+  })
+
+  it('counts a mail the receipt hunt met first only once the reader has filed it', async () => {
+    // The hunt took one attachment of each and never the mail: the reader files it, as it already did g3.
+    const event = (id: string) => receivedMailHistoryId(receivedMailKey('mailbox', id))
+    const { supabase, calls } = client((call) => ({
+      data:
+        call.table === 'arrivals'
+          ? ['g2', 'g3'].map((source_ref) => ({ source_ref, fetched_by: { type: 'system', label: 'receipt-hunt' } }))
+          : [{ aggregate_id: event('g3') }],
       error: null,
     }))
-    await expect(handledMessageIds(supabase, COMPANY, ['g1', 'g2', 'g3'])).resolves.toEqual(new Set(['g2']))
-    expect(calls).toHaveLength(1)
-    expect(calls[0]).toEqual({
-      table: 'arrivals',
-      ops: [
-        ['select', 'source_ref, fetched_by'],
-        ['eq', 'company_id', COMPANY],
-        ['eq', 'source', 'mailbox'],
-        ['in', 'source_ref', ['g1', 'g2', 'g3']],
-      ],
-    })
+    await expect(handledMessageIds(supabase, COMPANY, ['g1', 'g2', 'g3'])).resolves.toEqual(new Set(['g3']))
+    expect(calls).toEqual([
+      arrivalsRead(['g1', 'g2', 'g3']),
+      {
+        table: 'processing_history',
+        ops: [
+          ['select', 'aggregate_id'],
+          ['eq', 'company_id', COMPANY],
+          ['eq', 'aggregate_type', 'System'],
+          ['in', 'aggregate_id', [event('g2'), event('g3')]],
+          ['eq', 'event_type', 'InboundMailReceived'],
+          ['neq', 'payload->>outcome', 'rate_limited'],
+        ],
+      },
+    ])
   })
 
   it('asks nothing for no ids', async () => {
@@ -233,14 +256,13 @@ describe('handledMessageIds', () => {
 })
 
 describe('recordReadFailure', () => {
-  it('writes a pause only over the grant the run used', async () => {
+  it('writes a pause only over the grant the run used, and never where the reader starts again', async () => {
     const { supabase, calls } = client(() => ({ data: null, error: null }))
     await recordReadFailure(supabase, connection('m1'), {
       code: 'CONNECTOR_MAIL_MAILBOX_NOT_FOUND',
       now: Date.parse('2026-12-16T12:00:00Z'),
       nextReadAt: Date.parse('2026-12-17T12:00:00Z'),
       failures: {},
-      newestFiledAt: null,
       pageFiled: ['g1'],
       onlyForGrant: 'enc-m1',
     })
@@ -252,7 +274,6 @@ describe('recordReadFailure', () => {
           reader_last_error_at: '2026-12-16T12:00:00.000Z',
           reader_next_read_at: '2026-12-17T12:00:00.000Z',
           reader_failures: {},
-          reader_newest_filed_at: null,
           reader_page_filed: ['g1'],
         },
       ],

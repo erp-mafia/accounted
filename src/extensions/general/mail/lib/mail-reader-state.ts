@@ -10,7 +10,7 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { liveMemberships, membershipKey } from '@/lib/company/company-access'
-import { MAILBOX_READER_ACTOR } from '@/lib/intake/received-mail'
+import { MAILBOX_READER_ACTOR, receivedMailHistoryId, receivedMailKey } from '@/lib/intake/received-mail'
 import { createLogger } from '@/lib/logger'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { chunk } from '@/lib/utils'
@@ -36,7 +36,13 @@ export interface ReadableMailbox {
   nextReadAt: string | null
   /** Attempts so far of chosen mails that failed to file, by message id. */
   failures: Record<string, number>
-  /** When the provider received the newest mail the mailbox's stream filed (never the new mail pass beside a catch-up): where it starts again. */
+  /**
+   * When the provider received the newest mail filed, as of the stored
+   * position: where the reader starts again when Connect refuses the cursor.
+   * Written with the position alone (saveReadPosition): a listing comes
+   * newest first, so a held page, or the new mail pass beside a catch-up,
+   * would move it past mail nobody has read.
+   */
   newestFiledAt: string | null
   /** The mails of the held answer the reader already filed: not filed again when it is read again. */
   pageFiled: string[]
@@ -629,7 +635,6 @@ export async function recordReadFailure(
     now: number
     nextReadAt: number | null
     failures: Record<string, number>
-    newestFiledAt: string | null
     pageFiled: string[]
     onlyForGrant?: string
   },
@@ -641,7 +646,6 @@ export async function recordReadFailure(
       reader_last_error_at: new Date(failure.now).toISOString(),
       reader_next_read_at: failure.nextReadAt ? new Date(failure.nextReadAt).toISOString() : null,
       reader_failures: failure.failures,
-      reader_newest_filed_at: failure.newestFiledAt,
       reader_page_filed: failure.pageFiled,
     })
     .eq('id', connection.id)
@@ -659,14 +663,13 @@ export async function recordReadFailure(
 export async function recordReadWait(
   service: SupabaseClient,
   connection: Pick<MailConnectionRow, 'id' | 'company_id'>,
-  wait: { nextReadAt: number | null; failures: Record<string, number>; newestFiledAt: string | null; pageFiled: string[] },
+  wait: { nextReadAt: number | null; failures: Record<string, number>; pageFiled: string[] },
 ): Promise<void> {
   const { error } = await service
     .from('mail_connections')
     .update({
       reader_next_read_at: wait.nextReadAt ? new Date(wait.nextReadAt).toISOString() : null,
       reader_failures: wait.failures,
-      reader_newest_filed_at: wait.newestFiledAt,
       reader_page_filed: wait.pageFiled,
     })
     .eq('id', connection.id)
@@ -683,8 +686,10 @@ export async function recordReadWait(
  * does not count: the reader files the whole mail, and the attachment the
  * hunt already holds joins it by content (uploadAndExtract's duplicate
  * check). The arrival keeps the first door's fetched_by, so a mail the hunt
- * met first is told by the reader's own record of the held answer instead
- * (ReadableMailbox.pageFiled). One query a page.
+ * met first is told by the history event its filing left
+ * (InboundMailReceived, under the mail's own id), or while a catch-up runs
+ * every read of the newest mail would file it once more. One query a page,
+ * and one more for a page with a hunt's arrival on it.
  */
 export async function handledMessageIds(service: SupabaseClient, companyId: string, ids: string[]): Promise<Set<string>> {
   if (ids.length === 0) return new Set()
@@ -696,8 +701,25 @@ export async function handledMessageIds(service: SupabaseClient, companyId: stri
     .in('source_ref', ids)
   if (error) throw new Error(`mail reader arrivals read failed: ${error.message}`)
   const handled = new Set<string>()
+  const elsewhere = new Map<string, string>()
   for (const row of (data ?? []) as Array<{ source_ref: string; fetched_by: { label?: unknown } | null }>) {
     if (row.fetched_by?.label === MAILBOX_READER_ACTOR.label) handled.add(row.source_ref)
+    else elsewhere.set(receivedMailHistoryId(receivedMailKey('mailbox', row.source_ref)), row.source_ref)
+  }
+  if (elsewhere.size === 0) return handled
+  const { data: filings, error: filingsError } = await service
+    .from('processing_history')
+    .select('aggregate_id')
+    .eq('company_id', companyId)
+    .eq('aggregate_type', 'System')
+    .in('aggregate_id', [...elsewhere.keys()])
+    .eq('event_type', 'InboundMailReceived')
+    // Over the day quota nothing of the mail was filed, and it is read again.
+    .neq('payload->>outcome', 'rate_limited')
+  if (filingsError) throw new Error(`mail reader filings read failed: ${filingsError.message}`)
+  for (const { aggregate_id } of (filings ?? []) as Array<{ aggregate_id: string }>) {
+    const id = elsewhere.get(aggregate_id)
+    if (id) handled.add(id)
   }
   return handled
 }
