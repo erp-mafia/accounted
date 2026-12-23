@@ -2028,6 +2028,8 @@ export default function NewSupplierInvoiceForm({
     handleUncreditAndRetry,
     handlePickNewNumber,
     handlePickTransaction,
+    reviewFailure,
+    conflictFailure,
     submitFailure,
   } = useSupplierInvoiceSubmit({
     t,
@@ -3290,6 +3292,7 @@ export default function NewSupplierInvoiceForm({
             onOpenChange={setShowReview}
             onConfirm={handleConfirm}
             isSubmitting={isSubmitting}
+            failure={reviewFailure}
             title={t('review_dialog_title')}
             // One attention sentence: a reference to acknowledge takes its
             // place, right above the button that acknowledges it.
@@ -3483,6 +3486,7 @@ export default function NewSupplierInvoiceForm({
             <Button variant="ghost" onClick={handlePickNewNumber} disabled={isResolvingConflict}>
               {t('use_different_number')}
             </Button>
+            {conflictFailure && <DialogFailure className="mr-0">{conflictFailure}</DialogFailure>}
           </div>
         </DialogContent>
       </Dialog>
