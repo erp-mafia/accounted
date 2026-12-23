@@ -27,6 +27,7 @@ import {
   completeBackfill,
   oldestOpenFiscalYearStart,
   saveNewMailRead,
+  restartBackfill,
   startBackfill,
   handledMessageIds,
   listAllReadableMailboxes,
@@ -246,6 +247,15 @@ describe('handledMessageIds', () => {
         ],
       },
     ])
+  })
+
+  it('reads no page on a failed lookup: a mail it cannot tell is handled would be filed again', async () => {
+    const down = { data: null, error: { message: 'down' } }
+    await expect(handledMessageIds(client(() => down).supabase, COMPANY, ['g1'])).rejects.toThrow('arrivals read failed: down')
+    const { supabase } = client((call) =>
+      call.table === 'arrivals' ? { data: [{ source_ref: 'g1', fetched_by: { type: 'system', label: 'receipt-hunt' } }], error: null } : down,
+    )
+    await expect(handledMessageIds(supabase, COMPANY, ['g1'])).rejects.toThrow('filings read failed: down')
   })
 
   it('asks nothing for no ids', async () => {
@@ -595,6 +605,16 @@ describe('the catch-up state', () => {
     expect(calls[0].ops).toContainEqual(['is', 'backfill_from', null])
     const already = client(() => ({ data: [], error: null }))
     expect(await startBackfill(already.supabase, connection('m-1'), '2026-01-01')).toBe(false)
+  })
+
+  it('goes on from a day when Connect refused the cursor: a catch-up again, the attempts and the held answer kept', async () => {
+    const { supabase, calls } = client(() => ({ data: null, error: null }))
+    await restartBackfill(supabase, connection('m-1'), '2026-12-03')
+    expect(calls[0].ops).toEqual([
+      ['update', { reader_cursor: null, backfill_from: '2026-12-03', backfill_completed_at: null }],
+      ['eq', 'id', 'm-1'],
+      ['eq', 'company_id', COMPANY],
+    ])
   })
 
   it("records a new mail read while a catch-up runs without touching the catch-up's position, newest filed mail or held answer", async () => {

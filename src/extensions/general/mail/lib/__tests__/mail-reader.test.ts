@@ -17,7 +17,7 @@ vi.mock('../mail-reader-state', () => ({
   releaseMailbox: vi.fn(),
   saveNewMailRead: vi.fn(),
   saveReadPosition: vi.fn(),
-  forgetReadPosition: vi.fn(),
+  restartBackfill: vi.fn(),
   recordReadFailure: vi.fn(),
   recordReadWait: vi.fn(),
   handledMessageIds: vi.fn(),
@@ -42,7 +42,7 @@ import {
   companyOwnerId,
   companyOwnerIds,
   completeBackfill,
-  forgetReadPosition,
+  restartBackfill,
   handledMessageIds,
   listAllReadableMailboxes,
   listReadableMailboxes,
@@ -67,6 +67,7 @@ import {
   PAGE_LIMIT,
   READER_CODES,
   DAY_QUOTA_RESERVE,
+  MINUTE_QUOTA_RESERVE,
   NEW_MAIL_DAY_RESERVE,
   READER_PAUSE_MS,
   BACKFILL_MAX_DAYS,
@@ -267,7 +268,7 @@ beforeEach(() => {
   vi.mocked(releaseMailbox).mockResolvedValue()
   vi.mocked(saveReadPosition).mockResolvedValue()
   vi.mocked(saveNewMailRead).mockResolvedValue()
-  vi.mocked(forgetReadPosition).mockResolvedValue()
+  vi.mocked(restartBackfill).mockResolvedValue()
   vi.mocked(recordReadFailure).mockResolvedValue()
   vi.mocked(recordReadWait).mockResolvedValue()
   vi.mocked(handledMessageIds).mockResolvedValue(new Set())
@@ -868,15 +869,17 @@ describe('Connect refusals', () => {
     expect(failuresRecorded()[0][1]).toMatchObject({ code: 'CONNECTOR_MAIL_MAILBOX_NOT_FOUND', nextReadAt: NOW + READER_PAUSE_MS })
   })
 
-  it('CURSOR_INVALID: forgets the cursor and starts again a margin before the newest mail filed', async () => {
+  it('CURSOR_INVALID: catches the mailbox up from a margin before the newest mail filed', async () => {
     const { connect, go } = setup(
       [mailbox(MAILBOX_A, { cursor: 'c-old', lastReadAt: '2026-12-10T08:00:00Z', newestFiledAt: '2026-12-05T10:00:00Z' })],
       [refusal(409, 'CONNECTOR_MAIL_CURSOR_INVALID'), page([message('m1', 'Faktura 1')], 'c-new')],
     )
     await go()
-    expect(forgetReadPosition).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(restartBackfill).mock.calls.map((c) => c[2])).toEqual(['2026-12-03'])
     expect(connect.messages[1].body).toEqual({ mailbox: MAILBOX_A, provider: 'gmail', since: '2026-12-03', limit: PAGE_LIMIT })
     expect(vi.mocked(saveReadPosition).mock.calls[0][2].cursor).toBe('c-new')
+    // No more mail waits: the mailbox is caught up again within the run.
+    expect(completeBackfill).toHaveBeenCalledTimes(1)
   })
 
   it('CURSOR_INVALID with nothing filed yet: starts again a margin before the last good read', async () => {
@@ -970,7 +973,7 @@ describe('Connect refusals', () => {
     await go()
     expect(failuresRecorded()[0][1].code).toBe('CONNECTOR_MAIL_PROVIDER_ERROR')
     expect(saveReadPosition).not.toHaveBeenCalled()
-    expect(forgetReadPosition).not.toHaveBeenCalled()
+    expect(restartBackfill).not.toHaveBeenCalled()
   })
 
   it('without a token (a grant Google refused, or Google down) reads nothing from Connect', async () => {
@@ -1235,8 +1238,8 @@ describe('the catch-up from the oldest open fiscal year', () => {
     const { connect, go } = setup([...running, due], steps)
     await go()
     expect(startBackfill).not.toHaveBeenCalled()
-    // The one not begun reads its new mail from its own cursor, as before.
-    expect(connect.messages.at(-1)?.body).toMatchObject({ mailbox: MAILBOX_B, cursor: 'c-own' })
+    // The one not begun reads its new mail meanwhile, and nothing older: its catch-up will.
+    expect(connect.messages.at(-1)?.body).toEqual({ mailbox: MAILBOX_B, provider: 'gmail', since: NEW_MAIL_SINCE, limit: NEW_MAIL_LISTED })
 
     vi.mocked(startBackfill).mockClear()
     const again = setup([mailbox(MAILBOX_B, { backfillFrom: null, backfillCompletedAt: null, cursor: 'c-own' })], [page([])])
@@ -1279,6 +1282,10 @@ describe('the catch-up from the oldest open fiscal year', () => {
       return { handedBack: false, filings: [{ companyId: COMPANY, processed: 1, attachments: [] }] }
     })
     vi.mocked(handledMessageIds).mockImplementation(async (_service, _companyId, ids) => new Set(ids.filter((id) => filed.has(id))))
+    vi.mocked(recordArrival).mockImplementation(async (_service, { sourceRef }) => {
+      filed.add(sourceRef)
+      return { arrival: {} as never, created: true }
+    })
     vi.mocked(saveNewMailRead).mockImplementation(async (_service, _connection, { now: readAt, ...rest }) => set({ lastReadAt: at(readAt), ...rest }))
     vi.mocked(saveReadPosition).mockImplementation(async (_service, _connection, { now: readAt, ...rest }) =>
       set({ lastReadAt: at(readAt), nextReadAt: null, failures: {}, pageFiled: [], ...rest }),
@@ -1287,7 +1294,7 @@ describe('the catch-up from the oldest open fiscal year', () => {
     vi.mocked(recordReadFailure).mockImplementation(async (_service, _connection, { code: _code, now: _now, onlyForGrant: _grant, nextReadAt, ...rest }) =>
       set({ nextReadAt: at(nextReadAt), ...rest }),
     )
-    vi.mocked(forgetReadPosition).mockImplementation(async () => set({ cursor: null }))
+    vi.mocked(restartBackfill).mockImplementation(async (_service, _connection, from) => set({ cursor: null, backfillFrom: from, backfillCompletedAt: null }))
     vi.mocked(completeBackfill).mockImplementation(async (_service, _connection, doneAt) => set({ backfillCompletedAt: at(doneAt) }))
     return { ...run, filed, row: () => row }
   }
@@ -1317,35 +1324,63 @@ describe('the catch-up from the oldest open fiscal year', () => {
   })
 
   it("waits alone when its share of the day runs out: the company's other mailbox is read", async () => {
-    vi.mocked(inboxQuotaLeft).mockResolvedValue({ minute: 30, day: DAY_QUOTA_RESERVE + NEW_MAIL_DAY_RESERVE + 1 })
+    // Two of the company's mailboxes catch up, and one mail is left of their share.
+    const MAILBOX_C = 'cccccccc-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+    const behind = { backfillFrom: '2026-01-01', backfillCompletedAt: null }
+    vi.mocked(inboxQuotaLeft).mockImplementation(async () => ({
+      minute: 30,
+      day: DAY_QUOTA_RESERVE + NEW_MAIL_DAY_RESERVE + 1 - fileMail.mock.calls.length,
+    }))
     const { go } = setup(
-      [fresh({ cursor: 'c-mid', backfillFrom: '2026-01-01' }), mailbox(MAILBOX_B)],
-      [page([], 'n-1', true), page([message('m-old', 'Faktura 1'), message('m-older', 'Faktura 0')], 'c-next', true), page([message('m-b', 'Faktura 2')])],
+      [mailbox(MAILBOX_A, { cursor: 'c-a', ...behind }), mailbox(MAILBOX_C, { cursor: 'c-c', ...behind }), mailbox(MAILBOX_B, { cursor: 'c-b' })],
+      (body) =>
+        body.since
+          ? page([], 'n-1', true)
+          : page([message(`${body.cursor}-1`, 'Faktura 1'), ...(body.cursor === 'c-b' ? [] : [message(`${body.cursor}-2`, 'Faktura 2')])], 'next', body.cursor !== 'c-b'),
     )
     await go()
-    expect(fileMail.mock.calls.map((c) => c[1].dedupeKey)).toEqual(['m-old', 'm-b'])
+    expect(fileMail.mock.calls.map((c) => c[1].dedupeKey)).toEqual(['c-a-1', 'c-b-1'])
     // Free to be read at the next run, or the next announcement.
-    expect(waitsRecorded()).toEqual([[MAILBOX_A, { nextReadAt: null, failures: {}, pageFiled: ['m-old'] }]])
+    expect(waitsRecorded()).toEqual([
+      [MAILBOX_A, { nextReadAt: null, failures: {}, pageFiled: ['c-a-1'] }],
+      [MAILBOX_C, { nextReadAt: null, failures: {}, pageFiled: [] }],
+    ])
   })
 
-  it('takes no turn and holds no place while its day has no room for it: another company\'s begins', async () => {
-    const OTHER = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'
+  it('takes no turn and holds no place while its day has no room for it, or cannot be read: another company\'s begins', async () => {
+    const [UNREAD, OTHER] = ['dddddddd-dddd-4ddd-8ddd-dddddddddddd', 'ffffffff-ffff-4fff-8fff-ffffffffffff']
     const id = (i: number) => `aaaaaaaa-aaaa-4aaa-8aaa-${String(i).padStart(12, '0')}`
-    const full = Array.from({ length: MAX_CATCH_UPS }, (_, i) => fresh({ connection: mailbox(id(i)).connection, cursor: 'c-mid', backfillFrom: '2026-01-01' }))
+    const held = Array.from({ length: MAX_CATCH_UPS }, (_, i) => fresh({ connection: mailbox(id(i)).connection, cursor: 'c-mid', backfillFrom: '2026-01-01' }))
     const { connect, go } = setup([], () => page([], 'n-1', true))
     vi.mocked(listReadableMailboxes).mockImplementation(async (_service, companyId) =>
-      companyId === COMPANY ? full : [mailbox(MAILBOX_B, { backfillFrom: null, backfillCompletedAt: null })],
+      companyId === COMPANY ? held.slice(1) : companyId === UNREAD ? held.slice(0, 1) : [mailbox(MAILBOX_B, { backfillFrom: null, backfillCompletedAt: null })],
     )
-    vi.mocked(inboxQuotaLeft).mockImplementation(async (_service, companyId) => ({
-      minute: 30,
-      day: companyId === COMPANY ? DAY_QUOTA_RESERVE + NEW_MAIL_DAY_RESERVE : 500,
-    }))
-    await go({ companyIds: [COMPANY, OTHER] })
-    // Of each mailbox of the full day, its new mail only.
+    vi.mocked(inboxQuotaLeft).mockImplementation(async (_service, companyId) =>
+      companyId === UNREAD ? null : { minute: 30, day: companyId === COMPANY ? DAY_QUOTA_RESERVE + NEW_MAIL_DAY_RESERVE : 500 },
+    )
+    await go({ companyIds: [COMPANY, UNREAD, OTHER] })
+    // Of each mailbox without room, its new mail only.
     expect(connect.messages.filter((m) => m.body.cursor)).toEqual([])
-    expect(connect.messages.map((m) => m.body.since)).toEqual([...full.map(() => NEW_MAIL_SINCE), '2026-01-01'])
+    expect(connect.messages.map((m) => m.body.since)).toEqual([...held.map(() => NEW_MAIL_SINCE), '2026-01-01'])
     expect(startBackfill).toHaveBeenCalledTimes(1)
-    expect(inboxQuotaLeft).toHaveBeenCalledTimes(2)
+    // The day is read once a company.
+    expect(inboxQuotaLeft).toHaveBeenCalledTimes(3)
+  })
+
+  it('goes on after a new mail that keeps failing: its attempts count, and it is given up like any other', async () => {
+    const { connect, go, row } = follow(
+      fresh({ cursor: 'c-mid', backfillFrom: '2026-01-01', failures: { 'm-old': 1 } }),
+      (body) => (body.since ? page([message('m-bad', 'Faktura 9')], 'n-1') : page([], 'c-next', true)),
+      { fetchFailures: { 'm-bad': { code: 'CONNECTOR_MAIL_PROVIDER_ERROR', retryable: true } } },
+    )
+    await go()
+    // Beside those at the catch-up's held answer.
+    expect(row().failures).toEqual({ 'm-old': 1, 'm-bad': 1 })
+    for (let run = 1; run < MAX_ATTEMPTS; run += 1) await go()
+    expect(vi.mocked(recordArrival).mock.calls.map((c) => [c[1].sourceRef, c[1].sourceMeta?.attempts])).toEqual([['m-bad', MAX_ATTEMPTS]])
+    expect(connect.messages.filter((m) => m.body.cursor)).toEqual([])
+    await go()
+    expect(connect.messages.at(-1)?.body.cursor).toBe('c-mid')
   })
 
   it('starts again from where the catch-up began when Gmail no longer has the history since then', async () => {
@@ -1362,21 +1397,29 @@ describe('the catch-up from the oldest open fiscal year', () => {
     expect(connect.messages.at(-1)?.body.since).toBe('2026-12-03')
   })
 
-  it('starts again from the same day after a held page, though that page filed the newest mail', async () => {
-    // Not read since 5 December and the history gone: the listing comes newest first, and its first page is held by one copy.
-    const { connect, go } = follow(
+  it('reads all that came while a mailbox was away too long for the history, its new mail beside it', async () => {
+    // Not read since 5 December: the listing comes newest first, and the minute's quota has room for one mail of its first page.
+    vi.mocked(inboxQuotaLeft).mockResolvedValueOnce({ minute: MINUTE_QUOTA_RESERVE + 1, day: 500 })
+    const mail = (day: number) => message(`m-${day}`, 'Faktura 9', undefined, { receivedAt: `2026-12-${String(day).padStart(2, '0')}T09:00:00Z` })
+    const { connect, go, filed, row } = follow(
       mailbox(MAILBOX_A, { cursor: 'h-gone', lastReadAt: '2026-12-05T12:00:00Z', newestFiledAt: '2026-12-05T10:00:00Z' }),
-      (body) =>
-        body.cursor
-          ? refusal(409, 'CONNECTOR_MAIL_CURSOR_INVALID')
-          : page([message('m-16', 'Faktura 9', undefined, { receivedAt: '2026-12-16T09:00:00Z' }), message('m-15', 'Faktura 8')], 'p-2', true),
-      { fetchFailures: { 'm-15': { code: 'CONNECTOR_MAIL_PROVIDER_ERROR', retryable: true } } },
+      (body) => {
+        if (body.cursor === 'h-gone') return refusal(409, 'CONNECTOR_MAIL_CURSOR_INVALID')
+        if (body.cursor === 'p-2') return page([mail(10), mail(7)], 'h-1')
+        return page([mail(16), mail(15)], 'p-2', body.since !== NEW_MAIL_SINCE)
+      },
     )
     await go()
-    expect(failuresRecorded()[0][1]).toMatchObject({ failures: { 'm-15': 1 }, pageFiled: ['m-16'] })
-    await go()
-    // The mail of the days between is on the pages after it.
-    expect(connect.messages.map((m) => m.body.since)).toEqual([undefined, '2026-12-03', '2026-12-03'])
+    expect(waitsRecorded()[0][1]).toMatchObject({ nextReadAt: null, pageFiled: ['m-16'] })
+    for (let run = 0; run < 3; run += 1) await go()
+    expect(connect.messages.map((m) => m.body.since ?? m.body.cursor)).toEqual([
+      'h-gone', '2026-12-03', // The history is gone, and the page after it held.
+      NEW_MAIL_SINCE, // It files what is left of the newest mail, and the catch-up waits for the next run.
+      NEW_MAIL_SINCE, '2026-12-03',
+      NEW_MAIL_SINCE, 'p-2',
+    ])
+    expect([...filed]).toEqual(['m-16', 'm-15', 'm-10', 'm-7'])
+    expect(row().backfillCompletedAt).not.toBeNull()
   })
 
   it('leaves a caught-up mailbox to its cursor, and a restart to the margin before the newest mail', async () => {

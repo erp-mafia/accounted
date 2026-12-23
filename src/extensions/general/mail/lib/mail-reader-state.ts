@@ -532,7 +532,7 @@ export async function saveReadPosition(
 }
 
 /**
- * A mailbox's new mail was read while its catch-up runs (the reader's new
+ * A mailbox's new mail was read before it is caught up (the reader's new
  * mail pass): it was read now, but its position, its newest filed mail, and
  * what its held answer filed or failed, stay the catch-up's.
  */
@@ -608,17 +608,22 @@ export async function completeBackfill(
   if (error) throw new Error(`mail reader backfill completion failed: ${error.message}`)
 }
 
-/** Connect refused the cursor: the next read starts again from a day (mail-reader.ts, readSince). */
-export async function forgetReadPosition(
+/**
+ * Connect refused the cursor: the mailbox is read again from `from`, as a
+ * catch-up until it has reached the newest mail. So the mail that comes
+ * meanwhile is read beside it, and one more refusal starts from the same day.
+ */
+export async function restartBackfill(
   service: SupabaseClient,
   connection: Pick<MailConnectionRow, 'id' | 'company_id'>,
+  from: string,
 ): Promise<void> {
   const { error } = await service
     .from('mail_connections')
-    .update({ reader_cursor: null })
+    .update({ reader_cursor: null, backfill_from: from, backfill_completed_at: null })
     .eq('id', connection.id)
     .eq('company_id', connection.company_id)
-  if (error) throw new Error(`mail reader position reset failed: ${error.message}`)
+  if (error) throw new Error(`mail reader restart failed: ${error.message}`)
 }
 
 /**

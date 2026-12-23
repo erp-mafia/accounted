@@ -110,8 +110,8 @@ import {
   companyOwnerId,
   companyOwnerIds,
   completeBackfill,
-  forgetReadPosition,
   oldestOpenFiscalYearStart,
+  restartBackfill,
   startBackfill,
   handledMessageIds,
   listAllReadableMailboxes,
@@ -163,10 +163,10 @@ export const MAX_CATCH_UPS = 10
  */
 export const CATCH_UP_LISTED_PER_RUN = PAGE_LIMIT
 /**
- * While a mailbox catches up, its own stream is the catch-up, and new mail
- * would wait behind it. So each read first lists the mail of this many days,
- * newest first, from a listing of its own (ReadPass new_mail), and the
- * catch-up moves on only after it.
+ * Until a mailbox is caught up, its own stream is the catch-up, under way or
+ * waiting its turn, and new mail would wait behind it. So each read first
+ * lists the mail of this many days, newest first, from a listing of its own
+ * (ReadPass new_mail), and the catch-up moves on only after it.
  */
 export const NEW_MAIL_DAYS = 2
 /** Messages the new mail pass lists: the newest page. */
@@ -656,14 +656,15 @@ export async function runMailReader(run: MailReaderRun, deps: MailReaderDeps = {
         pace,
         deps,
       }
-      // New mail first. While a mailbox catches up its own stream is the catch-up: its newest mail is read
-      // from a listing of its own (unless push brings it), and the catch-up moves one page on only after
-      // it, on its turn, and while the mailbox's few calls a minute at Connect were not spent on new mail.
-      if (catchUp === 'done' || (catchUp === 'due' && !catchUpTurn)) {
+      // New mail first. Until a mailbox is caught up its own stream is the catch-up: its newest mail is read
+      // from a listing of its own (unless push brings it, or the catch-up begins now, newest first), and the
+      // catch-up moves one page on only after it, on its turn, and while the mailbox's few calls a minute at
+      // Connect were not spent on new mail.
+      if (catchUp === 'done') {
         stop = await readMailbox(read, { kind: 'stream', catchUp: false, maxListed: MAX_LISTED_PER_MAILBOX }, passOutcome())
       } else {
         const newMail = passOutcome()
-        if (catchUp === 'running' && !pushed) stop = await readMailbox(read, { kind: 'new_mail' }, newMail)
+        if (!pushed && (catchUp === 'running' || !catchUpTurn)) stop = await readMailbox(read, { kind: 'new_mail' }, newMail)
         if (!stop && catchUpTurn && !newMail.held && !newMail.fetched && timeLeft() >= MAIL_TIMEOUT_MS.messages) {
           catchUpsMoved += 1
           if (catchUp === 'due') catchUpsUnderWay += 1
@@ -748,9 +749,9 @@ type ReadPass =
    */
   | { kind: 'stream'; catchUp: boolean; maxListed: number }
   /**
-   * While a catch-up runs: the newest mail, NEW_MAIL_DAYS back, from a
-   * listing of its own. Nothing of it is stored: the stream's cursor, its
-   * newest filed mail, its held answer and their failures stay the
+   * Until a mailbox is caught up: the newest mail, NEW_MAIL_DAYS back, from
+   * a listing of its own. Only the attempts at a mail that fails are stored:
+   * the stream's cursor, its newest filed mail and its held answer stay the
    * catch-up's. What it files the catch-up later leaves out, as any mail
    * already handled.
    */
@@ -776,8 +777,8 @@ async function readMailbox(read: MailboxRead, pass: ReadPass, outcome: PassOutco
   // mail the hunt met first keeps the hunt's arrival, so this is how a
   // re-read of the same answer knows not to file it again.
   let pageFiled = [...mailbox.pageFiled]
-  // The new mail pass keeps nothing of its own answers: what is written is the stream's, as it was.
-  const held = () => (newMail ? { failures: mailbox.failures, pageFiled: mailbox.pageFiled } : { failures, pageFiled })
+  // Of its own answers the new mail pass keeps only the attempts at a mail that fails: the rest written is the stream's, as it was.
+  const held = () => (newMail ? { failures: { ...mailbox.failures, ...failures }, pageFiled: mailbox.pageFiled } : { failures, pageFiled })
   const fail = (code: string, nextReadAt: number | null = null, onlyForGrant?: string) => {
     outcome.held = true
     return recordReadFailure(service, connection, { code, now: now(), nextReadAt, ...held(), onlyForGrant })
@@ -798,10 +799,10 @@ async function readMailbox(read: MailboxRead, pass: ReadPass, outcome: PassOutco
 
   let cursor = newMail ? null : mailbox.cursor
   // The catch-up: a mailbox is read once from the start of the oldest open fiscal year (backfillSince),
-  // a new one from its first read, one read before the catch-up existed from its next read. It begins
-  // with its cursor let go, keeps its own first day through a cursor restart, and ends where Connect
-  // says no more mail waits. Only a stream pass the run gave a catch-up to (runMailReader) moves it.
-  const backfilling = !newMail && pass.catchUp && mailbox.backfillCompletedAt === null
+  // its cursor let go, and again from where it stood (readSince) when Connect refuses its cursor. It keeps
+  // its own first day through a cursor restart, and ends where Connect says no more mail waits. Only a
+  // stream pass the run gave a catch-up to (runMailReader), or whose cursor was refused, moves it.
+  let backfilling = !newMail && pass.catchUp && mailbox.backfillCompletedAt === null
   let backfillFrom = mailbox.backfillFrom
   if (backfilling && backfillFrom === null) {
     const from = backfillSince(await oldestOpenFiscalYearStart(service, companyId), now())
@@ -885,10 +886,14 @@ async function readMailbox(read: MailboxRead, pass: ReadPass, outcome: PassOutco
       // The new mail pass's own listing stops there: the next read lists afresh.
       if (code === 'CONNECTOR_MAIL_CURSOR_INVALID' && newMail) return null
       if (code === 'CONNECTOR_MAIL_CURSOR_INVALID' && cursor && !restarted) {
+        // What it stood in is gone (Gmail keeps its history for about a week): the mailbox is caught up from there.
         restarted = true
-        await forgetReadPosition(service, connection)
+        const from = firstDay()
+        await restartBackfill(service, connection, from)
+        backfilling = true
+        backfillFrom = from
         cursor = null
-        since = firstDay()
+        since = from
         continue
       }
       if (code === 'CONNECTOR_MAIL_PROVIDER_RATE_LIMITED' || code === 'CONNECTOR_RATE_LIMITED') {
