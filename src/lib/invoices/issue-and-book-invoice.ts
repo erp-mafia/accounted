@@ -23,6 +23,7 @@ import { snapshotInvoicePayee } from '@/lib/invoices/invoice-payee'
 import { invoicePdfFilename } from '@/lib/invoices/pdf-filename'
 import { invoiceRequiresPaymentAccount } from '@/lib/cash-accounts/invoice-payment-accounts'
 import { issuable, type IssueRefusal } from '@/lib/invoices/issuable'
+import { renewPaymentLinkOfEarlierTry } from '@/lib/extensions/payment-links'
 import { invoiceLacksCustomer } from '@/lib/invoices/invoice-customer'
 import { unlinkedVerifikatRefusal, type UnlinkedVerifikatRefusal } from '@/lib/invoices/unlinked-verifikat'
 import { uploadDocument } from '@/lib/core/documents/document-service'
@@ -815,6 +816,8 @@ export async function issueAndBookInvoice(
     }
   }
 
+  const linkFailures = await renewPaymentLinkOfEarlierTry(supabase, companyId, opts.userId, invoice, log)
+
   const issued = await markInvoiceSentAndBook(opts)
   if (!issued.ok) {
     return {
@@ -837,6 +840,7 @@ export async function issueAndBookInvoice(
   }
 
   partialFailures.push(
+    ...linkFailures,
     ...(await finishIssuedInvoice({ ...opts, journalEntryId, recordDelivery: true })),
   )
   return { ok: true, journalEntryId, partialFailures }

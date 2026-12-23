@@ -82,8 +82,9 @@ const InvoiceMarkSentResponse = z.object({
   // Present only when the invoice was issued (and, when it books at issue,
   // its verifikat posted) but a follow-up step failed: the PDF archive
   // (PDF_ARCHIVE_FAILED), an accrual schedule (ACCRUAL_SCHEDULES_NOT_CREATED)
-  // or the delivery history (DELIVERY_HISTORY_NOT_RECORDED); or when it went
-  // out as a förenklad faktura without the buyer's address
+  // or the delivery history (DELIVERY_HISTORY_NOT_RECORDED); when it lost the
+  // payment link of an earlier try (PAYMENT_LINK_FAILED, as on :send); or when
+  // it went out as a förenklad faktura without the buyer's address
   // (BUYER_ADDRESS_MISSING).
   warnings: z
     .array(z.object({ code: z.string(), message: z.string() }))
@@ -95,6 +96,7 @@ const PARTIAL_FAILURE_WARNING_CODES: Record<string, string> = {
   pdf_archive: 'PDF_ARCHIVE_FAILED',
   accrual_schedules: 'ACCRUAL_SCHEDULES_NOT_CREATED',
   delivery_history: 'DELIVERY_HISTORY_NOT_RECORDED',
+  payment_link: 'PAYMENT_LINK_FAILED',
 }
 
 registerEndpoint({
