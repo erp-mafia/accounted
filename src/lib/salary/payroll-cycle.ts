@@ -80,6 +80,10 @@ export interface CycleRun {
   calculation_params: unknown
   /** Roster rows without a calculation: >0 on a draft or review run makes it stale. */
   uncalculated_rows: number
+  /** Every roster row; with the totals, an emptied run that still holds pay reads stale. Unknown when absent. */
+  roster_rows?: number
+  total_gross?: unknown
+  total_net?: unknown
   payslips: { sent: number; failed: number }
   agi_filed: boolean
 }
@@ -122,10 +126,25 @@ export function buildPayrollCycle(facts: CycleFacts): PayrollCycle {
   const agiDue = getAgiPaymentDueDate(agiPeriod.periodYear, agiPeriod.periodMonth, facts.taxSettings)
   const approveBy = previousBankDayIso(paymentDate)
   // The roster as runCalculationState reads it: one row with no
-  // calculation stands for every one the loader counted.
-  const roster = open && open.uncalculated_rows > 0 ? [{}] : []
+  // calculation stands for every one the loader counted, one calculated row
+  // for a roster that has rows and all calculated, none for an empty roster
+  // (whose totals then decide: an emptied run still holding pay is stale).
+  const roster =
+    open && open.uncalculated_rows > 0
+      ? [{}]
+      : open && (open.roster_rows ?? 0) > 0
+        ? [{ calculation_breakdown: true }]
+        : []
   const calculation: RunCalculationState = open
-    ? runCalculationState({ status: open.status, calculation_params: open.calculation_params }, roster)
+    ? runCalculationState(
+        {
+          status: open.status,
+          calculation_params: open.calculation_params,
+          // Only a roster known to be empty reads the totals.
+          ...(open.roster_rows === 0 ? { total_gross: open.total_gross, total_net: open.total_net } : {}),
+        },
+        roster,
+      )
     : 'not_calculated'
 
   const reports =
@@ -202,6 +221,8 @@ type RunRow = {
   calculation_params: unknown
   is_correction: boolean | null
   paid_at: string | null
+  total_gross: number | null
+  total_net: number | null
 }
 
 async function count(query: PromiseLike<{ count: number | null; error: unknown }>): Promise<number> {
@@ -233,7 +254,7 @@ export async function loadPayrollCycle(
       .maybeSingle(),
     supabase
       .from('salary_runs')
-      .select('id, status, period_year, period_month, payment_date, calculation_params, is_correction, paid_at')
+      .select('id, status, period_year, period_month, payment_date, calculation_params, is_correction, paid_at, total_gross, total_net')
       .eq('company_id', companyId)
       .neq('status', 'corrected')
       .gte('payment_date', since)
@@ -284,7 +305,7 @@ export async function loadPayrollCycle(
   const runs: CycleRun[] = await Promise.all(
     rows.map(async (row) => {
       const agiPeriod = agiReportingPeriod(row)
-      const [uncalculated, deliveries, declaration] = await Promise.all([
+      const [uncalculated, rosterRows, deliveries, declaration] = await Promise.all([
         count(
           supabase
             .from('salary_run_employees')
@@ -292,6 +313,13 @@ export async function loadPayrollCycle(
             .eq('company_id', companyId)
             .eq('salary_run_id', row.id)
             .is('calculation_breakdown', null),
+        ),
+        count(
+          supabase
+            .from('salary_run_employees')
+            .select('id', { count: 'exact', head: true })
+            .eq('company_id', companyId)
+            .eq('salary_run_id', row.id),
         ),
         supabase
           .from('salary_payslip_deliveries')
@@ -331,6 +359,9 @@ export async function loadPayrollCycle(
       return {
         ...row,
         uncalculated_rows: uncalculated,
+        roster_rows: rosterRows,
+        total_gross: row.total_gross,
+        total_net: row.total_net,
         payslips: { sent, failed },
         agi_filed: agiFiled,
       }

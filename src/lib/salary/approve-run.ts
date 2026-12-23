@@ -165,6 +165,10 @@ export function validateRunForApproval(
   if (run?.status === 'draft' && runCalculationState(run, roster) === 'not_calculated') {
     verdict.blocking.push(NOT_CALCULATED_SV)
   }
+  // An emptied run that still holds its removed employees' pay (calculation-state.ts).
+  if (run && roster.length === 0 && runCalculationState(run, roster) === 'stale') {
+    verdict.blocking.push('Lönekörningen har inga anställda kvar men sina gamla belopp: beräkna om den (gå tillbaka till utkast) innan den godkänns.')
+  }
 
   for (const row of roster) {
     const name = employeeName(row)
@@ -347,7 +351,7 @@ export async function approveReviewedSalaryRun(
 
   const { data: run, error: runError } = await supabase
     .from('salary_runs')
-    .select('id, status, calculation_params')
+    .select('id, status, calculation_params, total_gross, total_net')
     .eq('id', salaryRunId)
     .eq('company_id', companyId)
     .maybeSingle()

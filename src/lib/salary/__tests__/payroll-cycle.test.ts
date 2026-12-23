@@ -85,6 +85,24 @@ describe('buildPayrollCycle', () => {
     expect(cycle.next_step).toBe('calculate')
   })
 
+  it('an emptied run that still holds its removed employees\' pay is stale, as review and approval read it', () => {
+    const emptied = buildPayrollCycle(
+      facts({ runs: [run({ status: 'review', calculation_params: {}, roster_rows: 0, total_gross: 32000, total_net: 24000 })] }),
+    )
+    expect(emptied.run?.calculation).toBe('stale')
+    expect(emptied.next_step).toBe('calculate')
+
+    // A roster with rows, all calculated, is current whatever the totals are.
+    const calculated = buildPayrollCycle(
+      facts({ runs: [run({ status: 'review', calculation_params: {}, roster_rows: 2, total_gross: 32000, total_net: 24000 })] }),
+    )
+    expect(calculated.run?.calculation).toBe('current')
+
+    // An empty roster with no pay is a nollkörning, current.
+    const zero = buildPayrollCycle(facts({ runs: [run({ status: 'review', calculation_params: {}, roster_rows: 0, total_gross: 0, total_net: 0 })] }))
+    expect(zero.run?.calculation).toBe('current')
+  })
+
   it('an approval past its day is attention', () => {
     const cycle = buildPayrollCycle(facts({ today: '2026-12-23', runs: [run({ status: 'review', calculation_params: {} })] }))
     expect(stateOf(cycle).approve).toBe('attention')

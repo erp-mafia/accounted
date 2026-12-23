@@ -471,6 +471,20 @@ export function PaymentFilePanel({
     </section>
   )
 
+  // A bank that takes no payment file (Northmill): nothing to offer here,
+  // settled or not; the salary is paid through the bank connection or by
+  // hand. A file made before (another paying account then) is still named,
+  // without a download: that would build a new file from the account of
+  // today, not hand out the earlier one.
+  if (fileAccount?.account.no_payment_files === true) {
+    if (!(generatedFormat && paymentFileGeneratedAt)) return null
+    return (
+      <p className="text-sm text-muted-foreground">
+        {t('settled_label')} · <span className="tabular-nums">{formatDate(paymentFileGeneratedAt)}</span>
+      </p>
+    )
+  }
+
   // Paid or booked with a file made: one line, the date and a download of the
   // same file again (the same version, so the bank's duplicate check holds).
   // The format, banklista, instructions and new-version action fold out

@@ -794,6 +794,19 @@ describe('gnubok_book_salary_run', () => {
     expect(error.message).toContain('never been calculated')
   })
 
+  it('says an emptied draft still holds its removed employees\' pay, not that it was never calculated', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { ...RUN_ROW, status: 'draft', calculation_params: {}, total_gross: 32000, total_net: 0 } })
+    enqueue({ data: [] })
+
+    const error = (await bookSalaryRun
+      .execute({ salary_run_id: 'run-1' }, 'company-1', 'user-1', supabase as never, { type: 'user' })
+      .catch((err: unknown) => err)) as Error & { code?: string }
+
+    expect(error.code).toBe('SALARY_RUN_NOT_CALCULATED')
+    expect(error.message).toContain('no employees left but still holds their pay')
+  })
+
   it('shows the approver the warnings the approval will record: bank details for a payout, missing email', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: RUN_ROW })
