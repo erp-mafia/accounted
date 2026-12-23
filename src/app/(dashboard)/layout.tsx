@@ -768,10 +768,11 @@ export default async function DashboardLayout({
 
   // Signpost gate (WL-01): a company is opened ONLY on its home domain. When
   // the active company is homed elsewhere, the dashboard body is replaced by
-  // the signpost (never the wrong company's data), except on the pages that
-  // show no company (isCompanylessPage). Navigation rule only: RLS/membership
-  // remain the security boundary, and middleware is untouched (the layout is
-  // the clean seam: brand lookups don't belong on the Edge hot path).
+  // the signpost (never the wrong company's data), except on a person's own
+  // pages and the byrå's (isCompanylessPage). Navigation rule only:
+  // RLS/membership remain the security boundary, and middleware is untouched
+  // (the layout is the clean seam: brand lookups don't belong on the Edge hot
+  // path).
   const activeCompanyHomed = isCompanyHomedOnHost({
     companyTeamId: (companyRow.team_id as string | null) ?? null,
     brandByTeam,

@@ -104,10 +104,10 @@ const BYRA_PATHS: readonly string[] = [
 ]
 
 /**
- * Whether a dashboard page shows no company: a person's own account pages and
- * the byrå's pages. Those open on every domain. Every other page is the active
- * company's, and gives way to the signpost where that company is homed
- * elsewhere (isCompanyHomedOnHost).
+ * Whether a dashboard page opens on every domain: a person's own account
+ * pages, the ones that also open for a person with no company, and the byrå's
+ * pages. Every other page is the active company's, and gives way to the
+ * signpost where that company is homed elsewhere (isCompanyHomedOnHost).
  */
 export function isCompanylessPage(pathname: string): boolean {
   return (
