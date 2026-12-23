@@ -517,7 +517,7 @@ function InkorgPageInner({
     [refresh],
   )
 
-  const { attach, busyId } = useAttachUnderlag({
+  const { attach, busyId, failureFor: attachFailureFor } = useAttachUnderlag({
     onAttached: onPurchaseAttached,
     onReleased: onPurchaseReleased,
     onFiled: refresh,
@@ -696,6 +696,7 @@ function InkorgPageInner({
                       decision={missingDecision(purchase, missingContext.routes, missingContext.handoff)}
                       handoff={missingContext.handoff}
                       busy={busyId === purchase.id}
+                      failure={attachFailureFor(purchase.id)}
                       finishing={finishingId === purchase.id}
                       onFiles={(files) => void attach(purchase.id, files)}
                       canWrite={canWrite}
@@ -784,6 +785,7 @@ function InkorgPageInner({
                   onTheWay={onTheWay}
                   expectations={missingExpectations}
                   busyId={busyId}
+                  failureFor={attachFailureFor}
                   lastOpenedId={lastOpenedId}
                   onOpen={open}
                   onFiles={(purchaseId, files) => {
