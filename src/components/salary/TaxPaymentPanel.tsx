@@ -195,8 +195,10 @@ export function TaxPaymentPanel({
   // primary bank account, which needs an IBAN and a BIC of its own. Say the
   // precondition here, before the download 400s on it (same logic as
   // PaymentFilePanel).
-  const accountMissing = format === 'pain001' ? (fileAccount?.missing ?? null) : null
-  const senderMissing = (format === 'bg_lb' && senderBankgiro === null) || accountMissing !== null
+  // A bank that takes no payment file (Northmill): no format, file or missing-detail warning.
+  const noFiles = fileAccount?.account.no_payment_files === true
+  const accountMissing = format === 'pain001' && !noFiles ? (fileAccount?.missing ?? null) : null
+  const senderMissing = !noFiles && ((format === 'bg_lb' && senderBankgiro === null) || accountMissing !== null)
   // A declaration that may not be paid shows no amount to pay and no way to pay it.
   const payable = !periodConflict
   // A signed or executed bank payment towards the due date of exactly the
@@ -279,7 +281,13 @@ export function TaxPaymentPanel({
             <span className="tabular-nums">{formatDateTime(taxPaidAt)}</span>
           </DefRow>
         )}
-        {!readOnly && payable && (
+        {/* Only while the tax is still to pay: once paid (or in payment at the bank), how to pay is no longer news. */}
+        {!readOnly && payable && noFiles && fileAccount && !taxPaidAt && !bankPayment && (
+          <DefRow label={t('format_label')}>
+            <span className="text-muted-foreground">{t('no_payment_files', { account: payingAccountName(fileAccount.account) })}</span>
+          </DefRow>
+        )}
+        {!readOnly && payable && !noFiles && (
           <DefRow label={t('format_label')}>
             <SettingsSelect
               aria-label={t('format_label')}
@@ -321,7 +329,7 @@ export function TaxPaymentPanel({
               onDone={onChange}
             />
           )}
-          {payable && (
+          {payable && !noFiles && (
             <Button variant="outline" onClick={handleDownload} disabled={marking} loading={downloading}>
               {!downloading && <ArrowDownTrayIcon className="h-4 w-4" />}
               {t('tax_download_button')}
