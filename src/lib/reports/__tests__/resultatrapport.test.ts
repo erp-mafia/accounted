@@ -549,11 +549,14 @@ describe('generateResultatrapport', () => {
     const PERIOD_ROW = { period_start: '2026-01-01', period_end: '2026-12-31', previous_period_id: 'period-0' }
     const PRIOR_PERIOD_ROW = { id: 'period-0', period_start: '2025-01-01', period_end: '2025-12-31' }
 
-    /** Answers, in order: the period, the accumulating dimensions, the comparison year. */
-    function filteredSupabase(priorRead: unknown) {
+    const KOSTNADSSTALLE = { sie_dim_no: 1, parent_sie_dim_no: null, resets_annually: true }
+    const PROJEKT = { sie_dim_no: 6, parent_sie_dim_no: null, resets_annually: false }
+
+    /** Answers, in order: the period, the dimension registry, the comparison year. */
+    function filteredSupabase(priorRead: unknown, registry: unknown[] = [KOSTNADSSTALLE, PROJEKT]) {
       const q = createQueuedMockSupabase()
       q.enqueue({ data: PERIOD_ROW, error: null })
-      q.enqueue({ data: [{ sie_dim_no: 6 }], error: null })
+      q.enqueue({ data: registry, error: null })
       q.enqueue({ data: priorRead, error: null })
       return q
     }
@@ -623,6 +626,45 @@ describe('generateResultatrapport', () => {
 
       expect(report.prior_period).toBeNull()
       expect(mockTrialBalance).toHaveBeenCalledTimes(1)
+    })
+
+    it.each([
+      [
+        'a dimension two levels under projekt, listed before its parent',
+        [
+          KOSTNADSSTALLE,
+          { sie_dim_no: 21, parent_sie_dim_no: 20, resets_annually: true },
+          { sie_dim_no: 20, parent_sie_dim_no: 6, resets_annually: true },
+          PROJEKT,
+        ],
+        { '21': '01' },
+      ],
+      ['a project in a company without registry rows', [], { '6': 'P001' }],
+    ])('has no comparison for %s', async (_name, registry, dimensions) => {
+      const q = filteredSupabase(PRIOR_PERIOD_ROW, registry)
+      rent(90000)
+
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const report = await generateResultatrapport(q.supabase as any, 'company-1', 'period-1', { dimensions })
+
+      expect(report.prior_period).toBeNull()
+      expect(mockTrialBalance).toHaveBeenCalledTimes(1)
+    })
+
+    it('compares a dimension under kostnadsställe', async () => {
+      const q = filteredSupabase(PRIOR_PERIOD_ROW, [
+        KOSTNADSSTALLE,
+        { sie_dim_no: 2, parent_sie_dim_no: 1, resets_annually: true },
+        PROJEKT,
+      ])
+      rent(90000, 60000)
+
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const report = await generateResultatrapport(q.supabase as any, 'company-1', 'period-1', {
+        dimensions: { '2': 'KB1' },
+      })
+
+      expect(report.net_result_prior).toBe(-60000)
     })
 
     it('fails when the dimension registry cannot be read, instead of guessing', async () => {

@@ -19,7 +19,7 @@ import { RESULT_CLASS_LABELS as CLASS_LABELS } from './result-class-labels'
 import { RESULT_AFTER_FINANCIAL_LABEL, splitClass8 } from './class-8-groups'
 import { dbError } from '@/lib/errors/db-error'
 import { requireFiscalPeriod } from '@/lib/bookkeeping/fiscal-period-row'
-import { fetchAccumulatingDimensions } from '@/lib/bookkeeping/dimension-carry'
+import { fetchTimeLimitedDimensions } from '@/lib/bookkeeping/dimension-carry'
 
 /**
  * Resultatrapport: operational P&L report.
@@ -76,14 +76,15 @@ export async function generateResultatrapport(
   // "Hittills i år" compares against the same dates last year.
   // Dimension filter: the comparison is filtered on the same codes, and only
   // where a code names the same thing every year (kostnadsställe). Project
-  // codes are time-limited under K2/K3 (registry start/end dates), so "this
-  // code last year" may be a different project entirely: drop the column
-  // rather than compare unrelated activity (#862 review).
+  // codes are time-limited under K2/K3 (registry start/end dates), and so are
+  // those of a dimension under projekt: "this code last year" may be a
+  // different project entirely, so drop the column rather than compare
+  // unrelated activity (#862 review).
   const hasRange = Boolean(options?.fromDate || options?.toDate)
   const readPrior = async (): Promise<{ rows: TrialBalanceRow[]; info: { start: string; end: string } | null }> => {
     if (options?.dimensions) {
-      const accumulating = await fetchAccumulatingDimensions(supabase, companyId)
-      if (Object.keys(options.dimensions).some((dimNo) => accumulating.has(dimNo))) return { rows: [], info: null }
+      const timeLimited = await fetchTimeLimitedDimensions(supabase, companyId)
+      if (Object.keys(options.dimensions).some((dimNo) => timeLimited.has(dimNo))) return { rows: [], info: null }
     }
     if (!hasRange) {
       // The year ending the day before this one starts: the continuity link
