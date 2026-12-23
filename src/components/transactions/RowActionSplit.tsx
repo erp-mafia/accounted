@@ -9,9 +9,11 @@ import { cn } from '@/lib/utils'
 
 /**
  * The width every row's action takes in the Att bokföra list, the bank row's Granska and the
- * skattekonto row's Bokför alike, so the buttons line up as one column. A longer label grows it.
+ * skattekonto row's Bokför alike, so the buttons line up as one column. From @2xl the bank row
+ * says "Granska och bokför" (list-widths BUTTON_LABEL_CLASS), so the column widens with it there.
+ * A longer label (Matcha faktura 1043) still grows its own button.
  */
-export const ROW_ACTION_MIN_WIDTH_CLASS = 'min-w-[6rem]'
+export const ROW_ACTION_MIN_WIDTH_CLASS = 'min-w-[6rem] @2xl:min-w-[10.5rem]'
 
 /**
  * A row's action and its other actions behind a caret beside it, as the top bar's split button
