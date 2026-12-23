@@ -15,6 +15,9 @@ import { Ink2OutsideFileNotice } from './Ink2OutsideFileNotice'
  * inkomstdeklaration ska vara underskriven för att räknas som inlämnad",
  * Teknisk information om filöverföring), so signing is a step of its own.
  */
+/** Skatteverket's filöverföring, where the SRU files are uploaded. */
+export const SKV_FILE_TRANSFER_URL = 'https://www1.skatteverket.se/fv/fv_web/start.do'
+
 export function Ink2FilingHelp({ sendsReturn = false }: { sendsReturn?: boolean }) {
   const t = useTranslations('reports')
   return (
@@ -27,7 +30,7 @@ export function Ink2FilingHelp({ sendsReturn = false }: { sendsReturn?: boolean 
           {t.rich('ink2_help_upload', {
             link: (chunks) => (
               <a
-                href="https://www1.skatteverket.se/fv/fv_web/start.do"
+                href={SKV_FILE_TRANSFER_URL}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="underline underline-offset-[3px] text-foreground"

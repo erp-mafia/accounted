@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
+import { RowFailure } from '@/components/ui/row-failure'
 import { useToast } from '@/components/ui/use-toast'
 import { useSaveSettings } from '@/components/settings/use-save-settings'
 import {
@@ -44,6 +45,8 @@ export function InvoiceEmailRecipientsSettings({
   const [ccText, setCcText] = useState(serverCcText)
   const [bccText, setBccText] = useState(serverBccText)
   const [isSaving, setIsSaving] = useState(false)
+  // A failed save or an address to fix says so under Spara (RowFailure), never in a toast.
+  const [failure, setFailure] = useState<string | null>(null)
   const previousServerText = useRef({ replyTo: serverReplyTo, cc: serverCcText, bcc: serverBccText })
 
   useEffect(() => {
@@ -64,20 +67,13 @@ export function InvoiceEmailRecipientsSettings({
       (address) => address !== '' && !EMAIL_PATTERN.test(address),
     )
 
+    setFailure(null)
     if (invalid) {
-      toast({
-        title: t('invalid_title'),
-        description: t('invalid_description', { address: invalid }),
-        variant: 'destructive',
-      })
+      setFailure(`${t('invalid_title')}: ${t('invalid_description', { address: invalid })}`)
       return
     }
     if (cc.length + bcc.length > MAX_INVOICE_EMAIL_COPY_RECIPIENTS) {
-      toast({
-        title: t('too_many_title'),
-        description: t('too_many_description', { count: MAX_INVOICE_EMAIL_COPY_RECIPIENTS }),
-        variant: 'destructive',
-      })
+      setFailure(`${t('too_many_title')}: ${t('too_many_description', { count: MAX_INVOICE_EMAIL_COPY_RECIPIENTS })}`)
       return
     }
 
@@ -88,7 +84,7 @@ export function InvoiceEmailRecipientsSettings({
     }
 
     setIsSaving(true)
-    const saved = await saveSettings(updates, { failedTitle: t('save_failed_title') })
+    const saved = await saveSettings(updates, { failedTitle: t('save_failed_title'), onFailure: setFailure })
     setIsSaving(false)
     if (!saved) return
 
@@ -144,10 +140,11 @@ export function InvoiceEmailRecipientsSettings({
         />
       </SettingsRow>
 
-      <div className="flex justify-end px-1 pt-4">
-        <Button type="button" onClick={save} disabled={isSaving}>
+      <div className="flex flex-wrap justify-end gap-y-1 px-1 pt-4">
+        <Button loading={isSaving} type="button" onClick={save} disabled={isSaving}>
           {isSaving ? t('saving') : t('save')}
         </Button>
+        <RowFailure className="basis-full text-right">{failure}</RowFailure>
       </div>
     </SettingsGroup>
   )

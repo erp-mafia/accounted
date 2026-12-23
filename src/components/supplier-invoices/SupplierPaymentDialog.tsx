@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogFailure, useDialogFailure } from '@/components/ui/dialog'
 import { submitOnEnter } from '@/components/ui/dialog-keyboard'
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs'
 import { useToast } from '@/components/ui/use-toast'
@@ -115,6 +115,8 @@ export function SupplierPaymentDialog({
   const [pickedAccount, setPaymentAccount] = useState(rememberedAccount)
   const paymentAccount = pickedAccount ?? paymentLedger
   const [isProcessing, setIsProcessing] = useState(false)
+  // A failed action says so in the footer (DialogFailure), never in a toast.
+  const [dialogFailure, setDialogFailure] = useDialogFailure(open)
   const [duplicateCandidates, setDuplicateCandidates] = useState<DuplicateCandidate[] | null>(null)
   // Chart of accounts for the payment account, from the session cache: the
   // balance-sheet accounts the server takes as one.
@@ -233,6 +235,7 @@ export function SupplierPaymentDialog({
   }, [open, invoice.id, payAmountNum, paymentAccount, paySekOverride, paymentDate])
 
   async function handleMarkPaid(force: boolean = false) {
+    setDialogFailure(null)
     setIsProcessing(true)
     // Edited rows go to the server, which validates the balance and posts
     // them as they are; otherwise it picks the default routing (clearing or
@@ -259,7 +262,7 @@ export function SupplierPaymentDialog({
           setDuplicateCandidates(result.error.details.candidates)
           onOpenChange(false)
         } else {
-          toast({ title: t('payment_failed_title'), description: getErrorMessage(result, { context: 'supplier_invoice' }), variant: 'destructive' })
+          setDialogFailure(`${t('payment_failed_title')}: ${getErrorMessage(result, { context: 'supplier_invoice' })}`)
         }
       } else {
         toast({
@@ -275,7 +278,7 @@ export function SupplierPaymentDialog({
         await onPaid()
       }
     } catch (err) {
-      toast({ title: t('payment_failed_title'), description: getErrorMessage(err, { context: 'supplier_invoice' }), variant: 'destructive' })
+      setDialogFailure(`${t('payment_failed_title')}: ${getErrorMessage(err, { context: 'supplier_invoice' })}`)
     } finally {
       setIsProcessing(false)
     }
@@ -408,12 +411,14 @@ export function SupplierPaymentDialog({
                 <BankAppQrDisclosure qr={bankAppQr} />
 
                 <div className="flex justify-end gap-2">
+                  {dialogFailure && <DialogFailure>{dialogFailure}</DialogFailure>}
                   <Button variant="ghost" onClick={() => onOpenChange(false)}>
                     {t('cancel')}
                   </Button>
                   <Button
                     onClick={() => handleMarkPaid(false)}
                     disabled={isProcessing || !editor.validation.isValid}
+                    loading={isProcessing}
                   >
                     {isProcessing ? t('processing') : t('register_payment')}
                   </Button>
@@ -496,10 +501,11 @@ export function SupplierPaymentDialog({
               })}
             </div>
             <DialogFooter>
+              {dialogFailure && <DialogFailure>{dialogFailure}</DialogFailure>}
               <Button variant="ghost" onClick={() => setDuplicateCandidates(null)}>
                 {t('cancel')}
               </Button>
-              <Button variant="outline" onClick={() => handleMarkPaid(true)} disabled={isProcessing}>
+              <Button variant="outline" onClick={() => handleMarkPaid(true)} disabled={isProcessing} loading={isProcessing}>
                 {isProcessing ? t('processing') : t('create_voucher_anyway')}
               </Button>
             </DialogFooter>

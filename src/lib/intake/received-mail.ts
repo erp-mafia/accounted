@@ -156,6 +156,13 @@ export interface ReceivedMailDoor {
    * upload it is (the targets' userId).
    */
   historyActor: { type: 'system' | 'user'; id: string }
+  /**
+   * The connected mailbox the door read the mail out of, by its address: kept
+   * with each item (channel_context.mail_mailbox), so a company with several
+   * mailboxes sees which one a document came from. Absent for the intake
+   * address and an uploaded .eml.
+   */
+  mailbox?: string | null
 }
 
 export interface FileReceivedMailInput {

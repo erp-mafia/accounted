@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
+import { DraftSaveBar } from '@/components/settings/SettingsFormWrapper'
 import { AttnLine } from '@/components/ui/attn-line'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
 import { useToast } from '@/components/ui/use-toast'
@@ -294,6 +295,8 @@ function ConnectionSettings({
   const [catalog, setCatalog] = useState<CatalogAccount[]>([])
   const [draft, setDraft] = useState<PosSettingsJson>(connection.resolved_settings)
   const [saving, setSaving] = useState(false)
+  // A failed save says so in the save bar, where Spara was pressed (never a toast).
+  const [saveFailure, setSaveFailure] = useState<string | null>(null)
 
   useEffect(() => {
     setDraft(connection.resolved_settings)
@@ -336,8 +339,9 @@ function ConnectionSettings({
       draft.tips_account,
       draft.rounding_account,
     ]
+    setSaveFailure(null)
     if (named.some((a) => a !== null && !isAccountNumber(a)) || !draft.tips_account || !draft.rounding_account) {
-      toast({ title: t('save_failed'), description: t('save_invalid_account'), variant: 'destructive' })
+      setSaveFailure(`${t('save_failed')}: ${t('save_invalid_account')}`)
       return
     }
     setSaving(true)
@@ -349,13 +353,13 @@ function ConnectionSettings({
       })
       const json = await res.json()
       if (!res.ok || json.error) {
-        toast({ title: t('save_failed'), description: getErrorMessage(json, { statusCode: res.status, locale: errorLocale }), variant: 'destructive' })
+        setSaveFailure(`${t('save_failed')}: ${getErrorMessage(json, { statusCode: res.status, locale: errorLocale })}`)
         return
       }
       toast({ title: t('saved_toast', { count: json.data?.reevaluated_days ?? 0 }) })
       onSaved()
     } catch {
-      toast({ title: t('save_failed'), variant: 'destructive' })
+      setSaveFailure(t('save_failed'))
     } finally {
       setSaving(false)
     }
@@ -421,16 +425,16 @@ function ConnectionSettings({
         </SettingsRow>
       </SettingsGroup>
 
-      {dirty ? (
-        <div className="sticky bottom-[var(--bottom-nav-h)] flex items-center gap-4 border-t-hairline bg-background px-1 pb-3 pt-4">
-          <Button loading={saving} disabled={!canWrite} onClick={() => void save()}>
-            {t('save')}
-          </Button>
-          <Button variant="ghost" disabled={saving} onClick={() => setDraft(connection.resolved_settings)}>
-            {t('discard')}
-          </Button>
-        </div>
-      ) : null}
+      {/* The shared save bar, as spend and payment-feed settings use; a failed save says so in it. */}
+      <DraftSaveBar
+        dirty={dirty}
+        saving={saving}
+        canWrite={canWrite}
+        failure={saveFailure}
+        onSave={() => void save()}
+        onDiscard={() => setDraft(connection.resolved_settings)}
+        discardLabel={t('discard')}
+      />
     </>
   )
 }

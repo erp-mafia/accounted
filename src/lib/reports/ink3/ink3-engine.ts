@@ -59,6 +59,7 @@ import {
   INK3SUF_FROM_INK3R,
 } from './layout'
 import { loadInk3Inputs } from './inputs'
+import { ink3FieldsAwaitingInput } from './presentation'
 import { computeInk3FirstPage } from './first-page'
 import { ink3kWarning, outsideUnderlagWarnings } from './outside-underlag'
 import type {
@@ -691,7 +692,7 @@ export function computeInk3Underlag(input: Ink3EngineInput): Ink3EngineResult {
 
   // What the förening has left to fill in.
   const incomplete: string[] = []
-  const waitingFields = [...fields.values()].filter((f) => f.needsInput && filed(f))
+  const waitingFields = ink3FieldsAwaitingInput([...fields.values()], blanketter)
   if (waitingFields.length > 0) {
     incomplete.push(
       `${waitingFields.length} ${waitingFields.length === 1 ? 'ruta behöver' : 'rutor behöver'} din bedömning: konton som är delade eller inte klassade, eller ett belopp som inte kan räknas fram.`,

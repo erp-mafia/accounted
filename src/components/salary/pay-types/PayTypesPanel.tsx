@@ -5,11 +5,11 @@ import { useLocale, useTranslations } from 'next-intl'
 import { EllipsisHorizontalIcon } from '@/components/icons'
 import { SettingsGroup } from '@/components/settings/SettingsRows'
 import { AttnLine } from '@/components/ui/attn-line'
+import { RowFailure, useRowFailure } from '@/components/ui/row-failure'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
-import { useToast } from '@/components/ui/use-toast'
 import { useCompany } from '@/contexts/CompanyContext'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import type { PayTypeItemType } from '@/lib/salary/pay-type-item-types'
@@ -54,7 +54,6 @@ export function PayTypesPanel() {
   const t = useTranslations('pay_types')
   const tLine = useTranslations('salary_run_employee')
   const locale = useLocale() === 'en' ? 'en' : 'sv'
-  const { toast } = useToast()
   const { role } = useCompany()
   const canWrite = role !== null && role !== 'viewer'
 
@@ -63,6 +62,7 @@ export function PayTypesPanel() {
   const [loadFailed, setLoadFailed] = useState(false)
   const [editing, setEditing] = useState<{ id: string | null; draft: PayTypeDraft } | null>(null)
   const [saving, setSaving] = useState(false)
+  const { failureFor, fail: failRow, clear: clearRowFailure } = useRowFailure()
   const [serverError, setServerError] = useState<string | null>(null)
 
   const applyLoaded = useCallback((loaded: SalaryPayType[] | null) => {
@@ -111,12 +111,14 @@ export function PayTypesPanel() {
   }
 
   async function handleToggleActive(payType: SalaryPayType) {
+    clearRowFailure()
     const res = await fetch(`/api/salary/pay-types/${payType.id}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ is_active: !payType.is_active }),
     })
-    if (!res.ok) toast({ title: await failureText(res), variant: 'destructive' })
+    // Said under the pay type it was pressed on (RowFailure), never in a toast.
+    if (!res.ok) failRow(payType.id, await failureText(res))
     await reload()
   }
 
@@ -164,7 +166,7 @@ export function PayTypesPanel() {
         ) : null}
         <ul className="stagger-enter text-[13px]">
           {displayOrder(payTypes).map((payType) => (
-            <li key={payType.id} className="flex min-h-10 items-center gap-3 border-b-hairline py-2">
+            <li key={payType.id} className="flex min-h-10 flex-wrap items-center gap-x-3 gap-y-1 border-b-hairline py-2">
               <span
                 className={cn('min-w-0 flex-1 truncate tabular-nums', !payType.is_active && 'text-muted-foreground')}
                 title={sentence(payType)}
@@ -193,6 +195,7 @@ export function PayTypesPanel() {
                   </DropdownMenuContent>
                 </DropdownMenu>
               ) : null}
+              <RowFailure className="basis-full">{failureFor(payType.id)}</RowFailure>
             </li>
           ))}
         </ul>

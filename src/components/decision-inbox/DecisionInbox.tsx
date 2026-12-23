@@ -28,7 +28,7 @@ import { removalCanBePutBack } from '@/lib/documents/inbox-item-state'
 import { isEditableTarget, isOverlayBlocking } from '@/lib/hooks/detail-pager-guards'
 import { refreshWorklistBadges } from '@/lib/hooks/use-worklist-badges'
 import { offersRemoval, type InkorgStartable } from '@/lib/inkorg/decision'
-import { doorOf, mailProviderOf } from '@/lib/inkorg/items'
+import { mailProviderOf, sourceKeyOf } from '@/lib/inkorg/items'
 import { focusAfterChange, focusKeyAction, neighbour } from '@/lib/inkorg/focus'
 import type { InkorgPaymentAccount } from '@/lib/inkorg/payment-accounts'
 import { IGNORED_ROWS_HREF } from '@/lib/transactions/history-filter'
@@ -49,6 +49,7 @@ import {
   sourcesOf,
   withoutItems,
   type DecisionStage,
+  type SourceKey,
 } from '@/lib/worklist/decision-inbox'
 import {
   DECISION_INBOX_FOLD_PARAM,
@@ -70,8 +71,8 @@ import { exactTransactionIds, foldPreviousSystem, type NextStepPlace, type NextS
 import type { RowOpenedVia } from '@/lib/worklist/inkorg-events'
 import { pickHemStep, type HemNextStepFacts } from '@/lib/worklist/hem-step'
 import { persistUiState } from '@/lib/ui-state/client'
-import type { IntakeSourceId } from '@/lib/intake/sources'
 import { DecisionList, rowElementId } from './DecisionList'
+import { HittaMailLine } from './HittaMailLine'
 import { InkorgMovedLine } from './InkorgMovedLine'
 import { InkorgStepLine, InkorgWeeklyLine } from './InkorgNextStep'
 import { StartStepOrList, booksStartStepKey, readBooksStartStep } from './StartStep'
@@ -120,6 +121,8 @@ interface DecisionInboxProps {
   movedHereLine?: boolean
   /** This person closed the first-visit card about the sources (ui_state.kallor_intro_closed); it shows only where the page says it is not. */
   kallorIntroClosed?: boolean
+  /** This person put off Hitta's line about the mail for this company (ui_state.hitta_mail_hint_closed). */
+  hittaMailHintClosed?: boolean
 }
 
 /**
@@ -156,6 +159,7 @@ function DecisionInboxInner({
   agentConnected = false,
   movedHereLine = false,
   kallorIntroClosed = true,
+  hittaMailHintClosed = true,
 }: DecisionInboxProps) {
   const t = useTranslations('decision_inbox')
   const tGroups = useTranslations('att_gora_list')
@@ -212,7 +216,7 @@ function DecisionInboxInner({
   // The tab the person chose (or the address named); shownPlace falls back to the first that holds rows.
   const [wantedPlace, setWantedPlace] = useState<NextStepPlace | null>(() => parsePlace(searchParams.get(DECISION_INBOX_PLACE_PARAM)))
   // The way in the person chose to list (Inkommande's door views): none lists every row.
-  const [wantedSource, setWantedSource] = useState<IntakeSourceId | null>(() => parseSource(searchParams.get(DECISION_INBOX_SOURCE_PARAM)))
+  const [wantedSource, setWantedSource] = useState<SourceKey | null>(() => parseSource(searchParams.get(DECISION_INBOX_SOURCE_PARAM)))
   // A filing approved here that is filed only once it is signed: the dialog outlives its row.
   const [signingPrompt, setSigningPrompt] = useState<SigningPrompt | null>(null)
   // The folds shown unfolded (a feed's rows, a portal's purchases); the address may name one (an Inkommande portal link).
@@ -278,7 +282,8 @@ function DecisionInboxInner({
   // row left lists every row again.
   const doorOfItem = useCallback((id: string) => {
     const item = items.get(id)
-    return item ? doorOf(item) : null
+    // Each connected mailbox on its own, so a company with several sees which one a row came out of.
+    return item ? sourceKeyOf(item) : null
   }, [items])
   const sources = useMemo(() => sourcesOf(list, doorOfItem), [list, doorOfItem])
   const source = wantedSource !== null && sources.some((entry) => entry.source === wantedSource) ? wantedSource : null
@@ -584,6 +589,7 @@ function DecisionInboxInner({
   const notices = (
     <>
       <KallorFirstRun closed={kallorIntroClosed} />
+      {shown === 'hitta' && <HittaMailLine closed={hittaMailHintClosed} />}
       {movedOpen && <InkorgMovedLine questions={questionsEnabled} onClose={closeMoved} />}
       {previousSystemNotice}
       <UnsavedArrivalsLine

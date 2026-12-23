@@ -5,6 +5,7 @@ import Link from 'next/link'
 import { useTranslations } from 'next-intl'
 import { ArrowTopRightOnSquareIcon } from '@/components/icons'
 import { Switch } from '@/components/ui/switch'
+import { RowFailure } from '@/components/ui/row-failure'
 import { SettingsRow, SettingsRowEnd } from '@/components/settings/SettingsRows'
 import { useSettings } from '@/components/settings/useSettings'
 import { useSaveSettings } from '@/components/settings/use-save-settings'
@@ -32,15 +33,18 @@ export function NavGateToggle({ setting, namespace, href }: NavGateToggleProps) 
   const { canWrite } = useCanWrite()
   const saveSettings = useSaveSettings()
   const [isSaving, setIsSaving] = useState(false)
+  // A failed save says so under the switch's row (RowFailure), never in a toast.
+  const [failure, setFailure] = useState<string | null>(null)
 
   const enabled = settings?.[setting] ?? false
   const inputId = `${setting.replace(/_/g, '-')}`
 
   async function handleChange(next: boolean) {
+    setFailure(null)
     setIsSaving(true)
     const saved = await saveSettings(
       { [setting]: next },
-      { failedTitle: t('settings_save_failed_title'), refreshNav: true },
+      { failedTitle: t('settings_save_failed_title'), onFailure: setFailure, refreshNav: true },
     )
     if (saved) updateSettings({ [setting]: next })
     setIsSaving(false)
@@ -72,6 +76,7 @@ export function NavGateToggle({ setting, namespace, href }: NavGateToggleProps) 
           </Link>
         </SettingsRowEnd>
       )}
+      <RowFailure className="basis-full">{failure}</RowFailure>
     </SettingsRow>
   )
 }

@@ -6,7 +6,7 @@ import { CheckIcon, ChevronRightIcon, ExclamationCircleIcon } from '@/components
 import { UpgradeNote } from '@/components/billing/UpgradeNote'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogFailure, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { BrandMark } from '@/components/parties/BrandMark'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useToast } from '@/components/ui/use-toast'
@@ -335,11 +335,11 @@ export function SendToCollectionDialog({ invoiceId, invoiceNumber, currency, ope
                 </details>
               </>
             )}
-            {error && <p className="text-[13px] text-destructive">{error}</p>}
           </div>
         )}
 
         <DialogFooter>
+          {error && <DialogFailure>{error}</DialogFailure>}
           <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={sending}>
             {tp('send_cancel')}
           </Button>

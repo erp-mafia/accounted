@@ -334,6 +334,12 @@ const RemovedInboxItemOut = z.object({
       user_id: z.string().uuid().nullable().describe('The person who deleted it, or whom the key or agent acted for.'),
     })
     .describe('Who deleted it.'),
+  removed_because: z
+    .enum(['copy_of_booked', 'private_purchase', 'not_a_document'])
+    .nullable()
+    .describe(
+      'Why the system took it out: a copy of a purchase already booked, a private purchase from a personal mailbox, or a mail that reads as no business document (a conversation, a notification). Null for any other removal.',
+    ),
 })
 
 export const inboxItemsListRemoved = defineOperation({
@@ -366,6 +372,7 @@ export const inboxItemsListRemoved = defineOperation({
               email_subject: 'Ditt kvitto',
               removed_at: '2026-11-16T09:12:44Z',
               removed_by: { actor_type: 'user', user_id: '8a3e…' },
+              removed_because: null,
             },
           ],
         },

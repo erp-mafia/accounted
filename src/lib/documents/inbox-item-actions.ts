@@ -45,7 +45,7 @@ import {
   type StageFields,
 } from '@/lib/documents/inbox-item-state'
 import { recordInboxDecision, snapshotInboxExtraction } from '@/lib/suggestion-log/inbox'
-import { passed } from '@/lib/suggestion-log/checks'
+import { passed, type DecisionCheck } from '@/lib/suggestion-log/checks'
 import { intakeSourceForInboxItem, type IntakeSourceId } from '@/lib/intake/sources'
 import { mirrorCorrectedReadingToDocument } from '@/lib/documents/reading-correction'
 import { correctionPaths, withPersonFields } from '@/lib/documents/person-corrections'
@@ -467,7 +467,11 @@ async function deletePreview(ctx: OperationContext, item: DeletePreviewRow): Pro
 export async function deleteInboxItem(
   ctx: OperationContext,
   inboxItemId: string,
-  options: { dryRun?: boolean } = {},
+  options: {
+    dryRun?: boolean
+    /** Why the system takes it out (a copy, a private purchase), kept on the decision row so Senast borttagna can say it. */
+    because?: DecisionCheck
+  } = {},
 ): Promise<OperationOutcome<{ id: string; deleted: true }>> {
   const { data: item, error: fetchError } = await ctx.supabase
     .from('invoice_inbox_items')
@@ -499,7 +503,14 @@ export async function deleteInboxItem(
     .eq('company_id', ctx.companyId)
   if (error) return failed(error)
   // Deleting ran one guard: the item was neither converted nor booked.
-  await recordInboxDecision(ctx.supabase, extractionSnapshot, null, ctx.userId, [passed('already_booked')], item)
+  await recordInboxDecision(
+    ctx.supabase,
+    extractionSnapshot,
+    null,
+    ctx.userId,
+    options.because ? [passed('already_booked'), options.because] : [passed('already_booked')],
+    item,
+  )
   return { ok: true, data: { id: inboxItemId, deleted: true } }
 }
 

@@ -50,6 +50,12 @@ export const DECISION_CHECK_IDS = [
   'document_reuse',
   'payee_alert',
   'representation_vat_cap',
+  // Why the system took an inbox item out (lib/operations/inbox-copy.ts, inbox-private.ts, inbox-no-document.ts):
+  // a copy of a purchase booked already (detail: the proof, number | subject | time), a private purchase out of a
+  // personal mailbox, or a mail that reads as no business document.
+  'copy_of_booked',
+  'private_purchase',
+  'not_a_document',
 ] as const
 export type DecisionCheckId = (typeof DECISION_CHECK_IDS)[number]
 

@@ -222,7 +222,7 @@ export function TaxAssessmentNoticesPanel() {
               />
             </SettingsRow>
             <div className="flex flex-wrap gap-2 px-1 py-3">
-              <Button type="submit" disabled={!canWrite || saving || !selectedPeriodId || !paymentDueDate} title={lockedTitle}>
+              <Button loading={saving} type="submit" disabled={!canWrite || saving || !selectedPeriodId || !paymentDueDate} title={lockedTitle}>
                 {saving ? t('saving') : t(editingId ? 'update_action' : 'save_action')}
               </Button>
               {editingId && (

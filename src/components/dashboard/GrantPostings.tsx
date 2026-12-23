@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import { BoltIcon } from '@/components/icons'
 import { Badge } from '@/components/ui/badge'
+import { RowFailure } from '@/components/ui/row-failure'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { useToast } from '@/components/ui/use-toast'
@@ -86,6 +87,7 @@ export function GrantPostings({ review, onChanged }: { review: GrantReview; onCh
   const [undoing, setUndoing] = useState<GrantPosting | null>(null)
   const [revoking, setRevoking] = useState<RuleSummary | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
+  const [actionFailure, setActionFailure] = useState<string | null>(null)
   const rules = useMemo(() => rulesOf(postings), [postings])
 
   /** Why an action failed, as one sentence: a confirm says it in its footer. */
@@ -93,8 +95,9 @@ export function GrantPostings({ review, onChanged }: { review: GrantReview; onCh
     return `${t('grant_action_failed')}: ${getErrorMessage(json, { statusCode: status })}`
   }
 
+  // A review or pause that failed says so under their buttons (RowFailure), never in a toast.
   function fail(json: Record<string, unknown>, status: number) {
-    toast({ title: t('grant_action_failed'), description: getErrorMessage(json, { statusCode: status }), variant: 'destructive' })
+    setActionFailure(reason(json, status))
   }
 
   async function undo(p: GrantPosting) {
@@ -125,6 +128,7 @@ export function GrantPostings({ review, onChanged }: { review: GrantReview; onCh
   }
 
   async function markReviewed() {
+    setActionFailure(null)
     setBusy('review')
     try {
       const res = await post('/api/grants/review', { use_ids: postings.map((p) => p.use_id) })
@@ -138,6 +142,7 @@ export function GrantPostings({ review, onChanged }: { review: GrantReview; onCh
   }
 
   async function togglePause() {
+    setActionFailure(null)
     setBusy('pause')
     try {
       const res = await post('/api/grants/pause', { paused: !paused })
@@ -235,6 +240,7 @@ export function GrantPostings({ review, onChanged }: { review: GrantReview; onCh
         <Button variant="ghost" loading={busy === 'pause'} disabled={busy !== null} onClick={() => void togglePause()}>
           {paused ? t('grant_resume_all') : t('grant_pause_all')}
         </Button>
+        <RowFailure className="basis-full">{actionFailure}</RowFailure>
       </div>
 
       <ConfirmDialog

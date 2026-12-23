@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import { useTranslations, useLocale } from 'next-intl'
 import { Badge } from '@/components/ui/badge'
+import { RowFailure } from '@/components/ui/row-failure'
 import { Button } from '@/components/ui/button'
 import { DetailSection } from '@/components/ui/detail-section'
 import { HelpPopover } from '@/components/ui/help-popover'
@@ -62,6 +63,8 @@ export function SalaryOverridePanel(props: SalaryOverridePanelProps) {
   )
   const [reason, setReason] = useState(props.reason ?? '')
   const [saving, setSaving] = useState(false)
+  // A save or clear that failed says so under its buttons (RowFailure), never in a toast.
+  const [failure, setFailure] = useState<string | null>(null)
 
   const hasOverride =
     props.taxOverride !== null ||
@@ -69,6 +72,7 @@ export function SalaryOverridePanel(props: SalaryOverridePanelProps) {
     props.avgifterBasisOverride !== null
 
   async function handleSave() {
+    setFailure(null)
     setSaving(true)
     try {
       // Skatteavdrag is stated in whole kronor (öretal bortfaller): the
@@ -88,27 +92,20 @@ export function SalaryOverridePanel(props: SalaryOverridePanelProps) {
       })
       const data = await res.json()
       if (!res.ok) {
-        toast({
-          title: t('save_failed'),
-          description: getUserErrorMessage(data, { locale: errorLocale, fallback: t('unknown_error') }),
-          variant: 'destructive',
-        })
+        setFailure(`${t('save_failed')}: ${getUserErrorMessage(data, { locale: errorLocale, fallback: t('unknown_error') })}`)
         return
       }
       toast({ title: t('saved') })
       props.onSaved()
     } catch (err) {
-      toast({
-        title: t('save_failed'),
-        description: err instanceof Error ? getUserErrorMessage(err) : t('unknown_error'),
-        variant: 'destructive',
-      })
+      setFailure(`${t('save_failed')}: ${err instanceof Error ? getUserErrorMessage(err) : t('unknown_error')}`)
     } finally {
       setSaving(false)
     }
   }
 
   async function handleClear() {
+    setFailure(null)
     setSaving(true)
     try {
       const res = await fetch(`/api/salary/runs/${props.runId}/employees/${props.employeeId}`, {
@@ -123,11 +120,7 @@ export function SalaryOverridePanel(props: SalaryOverridePanelProps) {
       })
       if (!res.ok) {
         const data = await res.json()
-        toast({
-          title: t('clear_failed'),
-          description: getUserErrorMessage(data, { locale: errorLocale, fallback: t('unknown_error') }),
-          variant: 'destructive',
-        })
+        setFailure(`${t('clear_failed')}: ${getUserErrorMessage(data, { locale: errorLocale, fallback: t('unknown_error') })}`)
         return
       }
       setTaxStr('')
@@ -236,6 +229,7 @@ export function SalaryOverridePanel(props: SalaryOverridePanelProps) {
               </Button>
             )}
           </div>
+          <RowFailure className="pt-1">{failure}</RowFailure>
         </>
       )}
     </DetailSection>

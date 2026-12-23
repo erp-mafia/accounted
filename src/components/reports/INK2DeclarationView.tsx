@@ -4,43 +4,52 @@ import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
-import { Skeleton, LateReveal } from '@/components/ui/skeleton'
 import { LoadError } from '@/components/ui/empty-state'
 import { Table, TableBody, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import {
-  ArrowDownTrayIcon,
-  ExclamationCircleIcon,
-} from '@/components/icons'
-import {
-  DeclarationRutaRow,
-  formatWholeKronor,
-} from '@/components/reports/DeclarationRutaRow'
+import { ArrowDownTrayIcon, ExclamationCircleIcon } from '@/components/icons'
+import { DeclarationAmountCell, DeclarationRutaRow, formatWholeKronor, RutaCode } from '@/components/reports/DeclarationRutaRow'
+import { ReportStepsLoading } from '@/components/reports/ReportLoading'
+import { DeclarationFold, DeclarationSection } from '@/components/reports/declaration-parts'
 import { ReportExportMenu } from '@/components/reports/ReportExportMenu'
 import { Ink2ConfirmedFigures } from '@/components/reports/Ink2ConfirmedFigures'
 import { Ink2ShareSales } from '@/components/reports/Ink2ShareSales'
 import { Ink2UnmappedAccounts } from '@/components/reports/Ink2UnmappedAccounts'
+import { DeclarationWarnings } from '@/components/reports/DeclarationWarnings'
+import { SKV_FILE_TRANSFER_URL } from '@/components/reports/Ink2FilingHelp'
+import { Ink2OutsideFileNotice, ink2OutsideTitle } from '@/components/reports/Ink2OutsideFileNotice'
+import { IncomeTaxSkatteverketStatus, useYearAtSkatteverket } from '@/components/reports/IncomeTaxSkatteverketStatus'
 import {
-  ink2PensionTaxRows,
+  IncomeTaxStepBar,
+  IncomeTaxStepper,
+  PassedChecks,
+  StepPanel,
+  useIncomeTaxStep,
+} from '@/components/reports/IncomeTaxSteps'
+import { ink2CheckItems } from '@/lib/reports/income-tax-steps'
+import { ink2sTaxComputation } from '@/lib/reports/ink2/tax-computation'
+import {
+  ink2OtherRows,
   ink2ResultRows,
-  ink2sBuildingRows,
-  ink2sDeficitRows,
-  ink2sSchablonintaktRows,
-  ink2sShareSaleRows,
-  ink2sSplitAdjustmentRows,
-  type INK2Declaration,
-} from '@/lib/reports/ink2/types'
-import {
   ink2rRutaLabel,
   INK2R_ASSET_CODES,
   INK2R_EQUITY_LIABILITY_CODES,
   INK2R_INCOME_CODES,
+  type INK2Declaration,
+  type INK2RSRUCode,
 } from '@/lib/reports/ink2/types'
 import { downloadFile, RENDERED_DOWNLOAD_TIMEOUT_MS } from '@/lib/browser/download-file'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
-import { DeclarationWarnings } from '@/components/reports/DeclarationWarnings'
-import { Ink2OutsideFileNotice } from '@/components/reports/Ink2OutsideFileNotice'
-import { IncomeTaxSkatteverketStatus } from '@/components/reports/IncomeTaxSkatteverketStatus'
 
+/**
+ * The INK2 as three steps, like the moms page. Kontrollera: what stops the
+ * file, the figures the books propose for the person's word, the warnings and
+ * the checks that passed. Granska: from the year's result to the överskott or
+ * underskott, then the whole return folded. Lämna in: to Skatteverket where
+ * the company can send it from here, else the SRU files. The page title, year
+ * picker and the "?" with how it is filed (Ink2FilingHelp) live in the top
+ * bar; company and org.nr print on paper via ReportPrintHeader, and the paper
+ * is the return itself whichever step is open.
+ */
 export function INK2DeclarationView({
   periodId,
   ownerTaxHref = null,
@@ -48,10 +57,11 @@ export function INK2DeclarationView({
 }: {
   periodId: string
   ownerTaxHref?: string | null
-  /** The page can send the return to Skatteverket (incomeTaxApiAvailable). */
+  /** The company can send the return to Skatteverket from here (incomeTaxApiAvailable). */
   sendsReturn?: boolean
 }) {
-  const t = useTranslations('reports')
+  const t = useTranslations('income_tax_steps')
+  const tReports = useTranslations('reports')
   const errorLocale = useLocale() as ErrorLocale
   // Fetch outcome tagged with the key it was requested under: switching
   // fiscal year discards stale responses instead of leaving last year's
@@ -66,6 +76,7 @@ export function INK2DeclarationView({
   const [downloadError, setDownloadError] = useState<string | null>(null)
   const [figuresUnsaved, setFiguresUnsaved] = useState(false)
   const [salesUnsaved, setSalesUnsaved] = useState(false)
+  const unsaved = figuresUnsaved || salesUnsaved
 
   const fetchKey = periodId ? `${periodId}:${retryKey}` : null
 
@@ -77,28 +88,27 @@ export function INK2DeclarationView({
         const json = await res.json().catch(() => null)
         if (cancelled) return
         if (!res.ok || json?.error) {
-          setResult({
-            key: fetchKey,
-            error: getErrorMessage(json, { locale: errorLocale, fallback: 'Kunde inte hämta INK2-deklaration' }),
-          })
+          setResult({ key: fetchKey, error: getErrorMessage(json, { locale: errorLocale, fallback: t('load_failed') }) })
         } else {
           setResult({ key: fetchKey, data: json.data })
         }
       })
       .catch(() => {
-        if (!cancelled) {
-          setResult({ key: fetchKey, error: 'Kunde inte hämta INK2-deklaration' })
-        }
+        if (!cancelled) setResult({ key: fetchKey, error: t('load_failed') })
       })
     return () => {
       cancelled = true
     }
-  }, [fetchKey, periodId, errorLocale])
+  }, [fetchKey, periodId, errorLocale, t])
 
   const upToDate = result !== null && result.key === fetchKey
   const data = result?.data ?? null
   const error = upToDate ? (result.error ?? null) : null
   const loading = fetchKey !== null && !upToDate
+  const year = useYearAtSkatteverket({ periodId, refreshKey: retryKey, unsaved, sendsReturn, ready: data !== null })
+
+  const check = data ? ink2CheckItems(data) : null
+  const { step, goTo, next, reviewed, stepperRef } = useIncomeTaxStep(check, year)
 
   const downloadSRU = async () => {
     setDownloading(true)
@@ -111,10 +121,10 @@ export function INK2DeclarationView({
         timeoutMs: RENDERED_DOWNLOAD_TIMEOUT_MS,
       })
       if (!result.ok) {
-        setDownloadError(result.reason === 'server' ? result.message : 'Kunde inte ladda ner SRU-filer')
+        setDownloadError(result.reason === 'server' ? result.message : t('sru_failed'))
       }
     } catch {
-      setDownloadError('Kunde inte ladda ner SRU-filer')
+      setDownloadError(t('sru_failed'))
     } finally {
       setDownloading(false)
     }
@@ -124,327 +134,246 @@ export function INK2DeclarationView({
     return <LoadError title={error} onRetry={() => setRetryKey((k) => k + 1)} />
   }
 
-  if (loading && !data) {
-    return (
-      <LateReveal className="space-y-4">
-        <Skeleton className="h-5 w-48" />
-        <Skeleton className="h-64" />
-      </LateReveal>
-    )
-  }
+  if (!data || !check || step === null) return <ReportStepsLoading />
 
-  if (!data) return null
+  const computation = ink2sTaxComputation(data.ink2s)
+  const sruBlocked = data.sruBlockers.length > 0
+  const sending = year.overview !== null
+  const showCheck = (
+    <Button variant="link" onClick={() => goTo(1)}>
+      {t('show_check')}
+    </Button>
+  )
+  const sruButton = (variant: 'default' | 'outline') => (
+    <Button variant={variant} onClick={downloadSRU} loading={downloading} disabled={sruBlocked || unsaved}>
+      {!downloading && <ArrowDownTrayIcon className="h-4 w-4" />}
+      {t('sru_download')}
+    </Button>
+  )
+  const otherRows = ink2OtherRows(data)
 
   return (
-    <div
-      className={`space-y-8 transition-opacity duration-150 ${loading ? 'opacity-60' : ''}`}
-    >
-      {/* The filing artifact sits in the report shell's toolbar slot beside
-          the other reports' exports. The page title, year picker and the
-          "?" with the filing steps (Ink2FilingHelp) live in the top bar, so
-          no second title block here; company and org.nr print on paper via
-          ReportPrintHeader. A declaration that does not tie to the books has
-          no file: the reasons are the first warnings below. The owner's
-          K10 belongs with this declaration, so its underlag is one click
-          away in the same row where the company has it. */}
-      <ReportExportMenu>
-        {ownerTaxHref && (
+    <div className={`space-y-8 transition-opacity duration-150 ${loading ? 'opacity-60' : ''}`}>
+      {/* The owner's K10 belongs with this declaration, so its underlag is
+          one click away in the top bar where the company has it. */}
+      {ownerTaxHref && (
+        <ReportExportMenu>
           <Button variant="ghost" asChild>
-            <Link href={ownerTaxHref}>{t('ink2_k10_link')}</Link>
+            <Link href={ownerTaxHref}>{tReports('ink2_k10_link')}</Link>
           </Button>
-        )}
-        <Button
-          variant="outline"
-          onClick={downloadSRU}
-          loading={downloading}
-          disabled={data.sruBlockers.length > 0}
-        >
-          {!downloading && <ArrowDownTrayIcon className="h-4 w-4" />}
-          Ladda ner SRU-filer
-        </Button>
-      </ReportExportMenu>
-      {downloadError && (
-        <div role="alert" className="flex items-start gap-2 px-1 text-sm text-destructive">
-          <ExclamationCircleIcon className="h-4 w-4 mt-1 shrink-0" />
-          {downloadError}
-        </div>
+        </ReportExportMenu>
       )}
 
-      {/* Warnings */}
-      <DeclarationWarnings warnings={data.warnings} companyInfo={data.companyInfo} />
-
-      {/* An account no INK2R field takes stops the file; its field is chosen here. */}
-      <Ink2UnmappedAccounts
-        accounts={data.unmappedAccounts ?? []}
-        edition={data.fieldTableEdition}
-        onSaved={() => setRetryKey((key) => key + 1)}
+      <IncomeTaxStepper
+        step={step}
+        onSelect={goTo}
+        check={check}
+        taxableResult={computation.surplus - computation.deficit}
+        reviewed={reviewed}
+        year={year}
+        stepperRef={stepperRef}
       />
 
-      {/* What Skatteverket has registered for the year (Inkomstdeklaration
-          2-4 API): nothing renders while that API is off here. */}
-      <IncomeTaxSkatteverketStatus periodId={periodId} refreshKey={retryKey} unsaved={figuresUnsaved || salesUnsaved} />
+      <StepPanel step={1} active={step}>
+        {check.toFix.length > 0 && (
+          <DeclarationWarnings
+            title={t('to_fix_title', { count: check.toFix.length })}
+            warnings={check.toFix}
+            companyInfo={data.companyInfo}
+          />
+        )}
+        {/* An account no INK2R field takes stops the file; its field is chosen here. */}
+        <Ink2UnmappedAccounts
+          accounts={data.unmappedAccounts ?? []}
+          edition={data.fieldTableEdition}
+          onSaved={() => setRetryKey((key) => key + 1)}
+        />
+        {(data.shareSales?.sales.length ?? 0) > 0 && (
+          <div className="px-1 text-sm text-muted-foreground">
+            <Ink2ShareSales
+              periodId={data.fiscalYear.id}
+              shareSales={data.shareSales}
+              onSaved={() => setRetryKey((key) => key + 1)}
+              onUnsavedChange={setSalesUnsaved}
+            />
+          </div>
+        )}
+        <Ink2ConfirmedFigures
+          periodId={data.fiscalYear.id}
+          figures={data.confirmedFigures}
+          onSaved={() => setRetryKey((key) => key + 1)}
+          onUnsavedChange={setFiguresUnsaved}
+        />
+        {check.warnings.length > 0 && (
+          <DeclarationWarnings title={t('warnings_title', { count: check.warnings.length })} warnings={check.warnings} />
+        )}
+        <PassedChecks passed={check.passed} />
+      </StepPanel>
 
-      {/* Assets section */}
-      <section>
-        <div className="mb-1 flex items-center gap-2 px-1">
-          <h3 className="font-sans text-xs font-medium text-muted-foreground">Tillgångar</h3>
-          <div className="h-px flex-1 bg-border/60" />
-        </div>
-        <div className="px-1 pt-2">
+      <StepPanel step={2} active={step} printed>
+        <DeclarationSection
+          title={computation.deficit > 0 && computation.surplus === 0 ? t('from_result_deficit') : t('from_result_surplus')}
+          help={t('adjustments_help')}
+        >
           <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead className="px-0">Post</TableHead>
-                <TableHead className="px-0 text-right">Belopp</TableHead>
-              </TableRow>
-            </TableHeader>
             <TableBody>
-              {INK2R_ASSET_CODES.map((code) => (
+              {computation.lines.map((line) => (
                 <DeclarationRutaRow
-                  key={code}
-                  code={code}
-                  label={ink2rRutaLabel(code, data.fieldTableEdition)}
-                  amount={data.ink2r[code]}
-                  accounts={data.breakdown[code]?.accounts || []}
+                  key={line.key}
+                  code={line.point}
+                  label={line.label}
+                  amount={line.sign === '-' ? -line.amount : line.amount}
+                  hideWhenZero={false}
                 />
               ))}
             </TableBody>
             <tfoot>
-              <tr className="border-t-total font-medium">
-                <td className="py-2">Summa tillgångar</td>
-                <td className="py-2 text-right tabular-nums">
-                  {formatWholeKronor(data.totals.totalAssets)}
-                </td>
-              </tr>
-            </tfoot>
-          </Table>
-        </div>
-      </section>
-
-      {/* Equity & Liabilities section */}
-      <section>
-        <div className="mb-1 flex items-center gap-2 px-1">
-          <h3 className="font-sans text-xs font-medium text-muted-foreground">Eget kapital och skulder</h3>
-          <div className="h-px flex-1 bg-border/60" />
-        </div>
-        <div className="px-1 pt-2">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead className="px-0">Post</TableHead>
-                <TableHead className="px-0 text-right">Belopp</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {INK2R_EQUITY_LIABILITY_CODES.map((code) => (
-                <DeclarationRutaRow
-                  key={code}
-                  code={code}
-                  label={ink2rRutaLabel(code, data.fieldTableEdition)}
-                  amount={data.ink2r[code]}
-                  accounts={data.breakdown[code]?.accounts || []}
-                />
-              ))}
-            </TableBody>
-            <tfoot>
-              <tr className="border-t-total font-medium">
-                <td className="py-2">Summa eget kapital och skulder</td>
-                <td className="py-2 text-right tabular-nums">
-                  {formatWholeKronor(data.totals.totalEquityLiabilities)}
-                </td>
-              </tr>
-            </tfoot>
-          </Table>
-        </div>
-      </section>
-
-      {/* Income Statement section */}
-      <section>
-        <div className="mb-1 flex items-center gap-2 px-1">
-          <h3 className="font-sans text-xs font-medium text-muted-foreground">Resultaträkning</h3>
-          <div className="h-px flex-1 bg-border/60" />
-        </div>
-        <div className="px-1 pt-2">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead className="px-0">Post</TableHead>
-                <TableHead className="px-0 text-right">Belopp</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {INK2R_INCOME_CODES.map((code) => (
-                <DeclarationRutaRow
-                  key={code}
-                  code={code}
-                  label={ink2rRutaLabel(code, data.fieldTableEdition)}
-                  amount={data.ink2r[code]}
-                  accounts={data.breakdown[code]?.accounts || []}
-                />
-              ))}
-            </TableBody>
-            <tfoot>
-              <tr className="border-t-total font-medium">
-                <td className="py-2">Rörelseresultat</td>
-                <td
-                  className={`py-2 text-right tabular-nums ${
-                    data.totals.operatingResult >= 0 ? 'text-success' : 'text-destructive'
-                  }`}
-                >
-                  {formatWholeKronor(data.totals.operatingResult)}
-                </td>
-              </tr>
-              <tr className="border-t-total font-medium">
-                <td className="py-2">Årets resultat</td>
-                <td
-                  className={`py-2 text-right tabular-nums ${
-                    data.totals.aretsResultat >= 0 ? 'text-success' : 'text-destructive'
-                  }`}
-                >
-                  {formatWholeKronor(data.totals.aretsResultat)}
-                </td>
-              </tr>
-            </tfoot>
-          </Table>
-        </div>
-      </section>
-
-      {/* INK2S summary */}
-      <section>
-        <div className="mb-1 flex items-center gap-2 px-1">
-          <h3 className="font-sans text-xs font-medium text-muted-foreground">INK2S: Skattemässiga justeringar</h3>
-          <div className="h-px flex-1 bg-border/60" />
-        </div>
-        <div className="px-1 pt-2">
-          <p className="text-sm text-muted-foreground mb-4">
-            Här fylls bara de punkter som visas nedan i: årets resultat, de
-            justeringar som sparats i bokslutet (nedskrivningar av finansiella
-            tillgångar på 4.3b och utdelningar på 4.5b), schablonintäkten på
-            periodiseringsfonder (punkt 4.6a), uppräkningen av återförda
-            fonder som sattes av före 2021 (punkt 4.6d) och försäljningar av
-            aktier och andelar (punkt 4.7 a, b, e och f samt 4.8 a och c för en
-            handelsbolagsandel) efter vad företaget angett att det sålde.
-            Schablonintäkten räknas
-            på fonderna vid årets ingång, även för brutet, förkortat och förlängt
-            räkenskapsår. När en av dem inte kan räknas ut står det som en
-            varning ovan. Punkt 4.14a är det underskott som angetts i
-            bokslutet eller i underskottsregistret, det hämtas inte från förra
-            årets deklaration. Med underskottsregistret står hela underskottet
-            på 4.14a och de spärrade delarna på 4.14b och 4.14c; 4.14c tas
-            också upp i punkt 1.2. Upplysningarna om årsredovisningen (biträde
-            av uppdragstagare, revision) tas med i SRU-filen när de är besvarade
-            i bokslutets skattesteg. Övriga punkter på INK2S ingår inte i
-            SRU-filen. Vid filöverföring ska hela deklarationen finnas i filen:
-            behöver deklarationen någon av dem lämnar du den i stället i
-            Skatteverkets e-tjänst Inkomstdeklaration 2, 3 och 4.
-          </p>
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead className="px-0">Post</TableHead>
-                <TableHead className="px-0 text-right">Belopp</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {/* At most one of 4.1/4.2 is nonzero: render only that one. A
-                  zero-result year has both at 0, so both render then, or the
-                  table would be nothing but its total row. */}
-              <DeclarationRutaRow
-                code="4.1"
-                label="Årets resultat (vinst)"
-                amount={data.ink2s['7650']}
-                hideWhenZero={data.ink2s['7750'] !== 0}
-              />
-              <DeclarationRutaRow
-                code="4.2"
-                label="Årets resultat (förlust)"
-                amount={data.ink2s['7750']}
-                hideWhenZero={data.ink2s['7650'] !== 0}
-              />
-              <DeclarationRutaRow
-                code="4.3a"
-                label="Skatt på årets resultat (ej avdragsgill)"
-                amount={data.ink2s['7651']}
-              />
-              {ink2sSplitAdjustmentRows(data.ink2s).filter((row) => row.code === '4.3b').map((row) => (
-                <DeclarationRutaRow key={row.field} code={row.code} label={row.label} amount={row.amount} />
-              ))}
-              <DeclarationRutaRow
-                code="4.3c"
-                label="Andra ej avdragsgilla kostnader"
-                amount={data.ink2s['7653']}
-              />
-              {ink2sSplitAdjustmentRows(data.ink2s).filter((row) => row.code === '4.5b').map((row) => (
-                <DeclarationRutaRow key={row.field} code={row.code} label={row.label} amount={row.amount} />
-              ))}
-              <DeclarationRutaRow
-                code="4.5c"
-                label="Andra ej skattepliktiga intäkter"
-                amount={data.ink2s['7754']}
-              />
-              {ink2sSchablonintaktRows(data.ink2s).map((row) => (
-                <DeclarationRutaRow key={row.field} code="4.6a" label={row.label} amount={row.amount} />
-              ))}
-              {ink2sSplitAdjustmentRows(data.ink2s).filter((row) => row.code === '4.6d').map((row) => (
-                <DeclarationRutaRow key={row.field} code={row.code} label={row.label} amount={row.amount} />
-              ))}
-              {ink2sShareSaleRows(data.ink2s).map((row) => (
-                <DeclarationRutaRow key={row.field} code={row.code} label={row.label} amount={row.amount} />
-              ))}
-              {ink2sBuildingRows(data.ink2s).map((row) => (
-                <DeclarationRutaRow key={row.field} code="4.9" label={row.label} amount={row.amount} />
-              ))}
-              {ink2sDeficitRows(data.ink2s).map((row) => (
-                <DeclarationRutaRow key={row.field} code={row.code} label={row.label} amount={row.amount} />
-              ))}
-            </TableBody>
-            <tfoot>
-              {/* 1.1 is the 4.15 överskott; 1.2 the 4.16 underskott plus 4.14c,
-                  so a year with a koncernbidragsspärr can have both. */}
               {ink2ResultRows(data.ink2).map((row) => (
-                <tr key={row.field} className="border-t-total font-medium">
-                  <td className="py-2">{row.label}</td>
-                  <td className={`py-2 text-right tabular-nums ${row.field === '7104' ? 'text-success' : 'text-destructive'}`}>
-                    {formatWholeKronor(row.amount)}
+                <tr key={row.code} className="border-t-2 border-foreground/80 font-medium">
+                  <td className="py-2">
+                    <RutaCode code={row.code} className="mr-2" />
+                    {row.label}
                   </td>
+                  <DeclarationAmountCell>{formatWholeKronor(row.amount)}</DeclarationAmountCell>
                 </tr>
               ))}
             </tfoot>
           </Table>
-          {(data.shareSales?.sales.length ?? 0) > 0 && (
-            <div className="mt-6 text-sm text-muted-foreground">
-              <Ink2ShareSales
-                periodId={data.fiscalYear.id}
-                shareSales={data.shareSales}
-                onSaved={() => setRetryKey((key) => key + 1)}
-                onUnsavedChange={setSalesUnsaved}
-              />
-            </div>
-          )}
-          <div className="mt-6 text-sm text-muted-foreground">
-            <Ink2ConfirmedFigures
-              periodId={data.fiscalYear.id}
-              figures={data.confirmedFigures}
-              onSaved={() => setRetryKey((key) => key + 1)}
-              onUnsavedChange={setFiguresUnsaved}
-            />
-          </div>
-          {ink2PensionTaxRows(data.ink2).length > 0 && (
-            <Table className="mt-4">
+        </DeclarationSection>
+
+        {otherRows.length > 0 && (
+          <DeclarationSection title={t('other_points')}>
+            <Table>
               <TableBody>
-                {ink2PensionTaxRows(data.ink2).map((row) => (
-                  <DeclarationRutaRow key={row.field} code={row.code} label={row.label} amount={row.amount} />
+                {otherRows.map((row) => (
+                  <DeclarationRutaRow key={row.code} code={row.code} label={row.label} amount={row.amount} />
                 ))}
               </TableBody>
             </Table>
-          )}
-        </div>
-      </section>
+          </DeclarationSection>
+        )}
 
-      {/* What the declaration can need that the file does not hold. */}
-      <section className="px-1 text-sm text-muted-foreground">
-        <Ink2OutsideFileNotice sendsReturn={sendsReturn} />
-      </section>
+        <DeclarationSection title={t('whole_return')}>
+          <DeclarationFold title={t('income_statement')} amount={formatWholeKronor(data.totals.aretsResultat)}>
+            <StatementTable
+              data={data}
+              codes={INK2R_INCOME_CODES}
+              totals={[
+                [t('operating_result'), data.totals.operatingResult],
+                [t('year_result'), data.totals.aretsResultat],
+              ]}
+            />
+          </DeclarationFold>
+          <DeclarationFold title={t('assets')} amount={formatWholeKronor(data.totals.totalAssets)}>
+            <StatementTable data={data} codes={INK2R_ASSET_CODES} totals={[[t('total_assets'), data.totals.totalAssets]]} />
+          </DeclarationFold>
+          <DeclarationFold title={t('equity_liabilities')} amount={formatWholeKronor(data.totals.totalEquityLiabilities)}>
+            <StatementTable
+              data={data}
+              codes={INK2R_EQUITY_LIABILITY_CODES}
+              totals={[[t('total_equity_liabilities'), data.totals.totalEquityLiabilities]]}
+            />
+          </DeclarationFold>
+        </DeclarationSection>
+      </StepPanel>
+
+      <StepPanel step={3} active={step}>
+        {sending ? (
+          // What Skatteverket has registered for the year, and the send
+          // (Inkomstdeklaration 2-4 API); the SRU files stay beside it.
+          <IncomeTaxSkatteverketStatus year={year} otherWay={sruButton('outline')} unsavedHint={showCheck} />
+        ) : (
+          <DeclarationSection title={t('sru_title')}>
+            <div className="space-y-4 text-sm">
+              <p className="max-w-2xl">
+                {t.rich('sru_how', {
+                  link: (chunks) => (
+                    <a
+                      href={SKV_FILE_TRANSFER_URL}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-foreground underline underline-offset-[3px]"
+                    >
+                      {chunks}
+                    </a>
+                  ),
+                })}
+              </p>
+              {unsaved && (
+                <p>
+                  {t('unsaved_elsewhere')} {showCheck}
+                </p>
+              )}
+              <div>{sruButton('default')}</div>
+            </div>
+          </DeclarationSection>
+        )}
+        {(sruBlocked || downloadError) && (
+          <div className="space-y-2 px-1 text-sm">
+            {sruBlocked && (
+              <p className="text-muted-foreground">
+                {t('sru_blocked')} {showCheck}
+              </p>
+            )}
+            {downloadError && (
+              <div role="alert" className="flex items-start gap-2 text-destructive">
+                <ExclamationCircleIcon className="mt-1 h-4 w-4 shrink-0" />
+                {downloadError}
+              </div>
+            )}
+          </div>
+        )}
+        {/* What the declaration can need that the file does not hold. */}
+        <div className="px-1 text-sm text-muted-foreground">
+          <DeclarationFold title={ink2OutsideTitle(tReports, sending)}>
+            <Ink2OutsideFileNotice sendsReturn={sending} titled={false} />
+          </DeclarationFold>
+        </div>
+      </StepPanel>
+
+      <IncomeTaxStepBar step={step} check={check} note={unsaved ? t('unsaved_note') : undefined} onNext={next} />
     </div>
+  )
+}
+
+/** One statement of INK2R as the form lays it out, every row with its accounts, and its sums. */
+function StatementTable({
+  data,
+  codes,
+  totals,
+}: {
+  data: INK2Declaration
+  codes: readonly INK2RSRUCode[]
+  totals: readonly (readonly [string, number])[]
+}) {
+  const t = useTranslations('income_tax_steps')
+  return (
+    <Table>
+      <TableHeader>
+        <TableRow>
+          <TableHead className="px-0">{t('col_post')}</TableHead>
+          <TableHead className="px-0 text-right">{t('col_amount')}</TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {codes.map((code) => (
+          <DeclarationRutaRow
+            key={code}
+            code={code}
+            label={ink2rRutaLabel(code, data.fieldTableEdition)}
+            amount={data.ink2r[code]}
+            accounts={data.breakdown[code]?.accounts || []}
+          />
+        ))}
+      </TableBody>
+      <tfoot>
+        {totals.map(([label, amount]) => (
+          <tr key={label} className="border-t-total font-medium">
+            <td className="py-2">{label}</td>
+            <DeclarationAmountCell>{formatWholeKronor(amount)}</DeclarationAmountCell>
+          </tr>
+        ))}
+      </tfoot>
+    </Table>
   )
 }

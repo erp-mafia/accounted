@@ -709,6 +709,8 @@ export interface MailReaderStatus {
   lastReadAt: string | null
   lastErrorCode: string | null
   nextReadAt: string | null
+  /** The first day a catch-up still under way reads from (backfill_from); null when none runs. */
+  catchUpFrom: string | null
 }
 
 /**
@@ -725,7 +727,7 @@ export async function readerStatusOf(
   if (ids.length === 0) return new Map()
   const { data, error } = await service
     .from('mail_connections')
-    .select('id, reader_consented_at, reader_last_read_at, reader_last_error_code, reader_next_read_at')
+    .select('id, reader_consented_at, reader_last_read_at, reader_last_error_code, reader_next_read_at, backfill_from, backfill_completed_at')
     .eq('company_id', companyId)
     .in('id', ids)
   if (error) throw new Error(`mail reader status read failed: ${error.message}`)
@@ -736,6 +738,8 @@ export async function readerStatusOf(
       reader_last_read_at: string | null
       reader_last_error_code: string | null
       reader_next_read_at: string | null
+      backfill_from: string | null
+      backfill_completed_at: string | null
     }>).map((row) => [
       row.id,
       {
@@ -743,6 +747,7 @@ export async function readerStatusOf(
         lastReadAt: row.reader_last_read_at,
         lastErrorCode: row.reader_last_error_code,
         nextReadAt: row.reader_next_read_at,
+        catchUpFrom: row.backfill_completed_at === null ? row.backfill_from : null,
       },
     ]),
   )

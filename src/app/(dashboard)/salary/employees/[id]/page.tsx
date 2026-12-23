@@ -370,39 +370,39 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
   }
 
   async function handleDeactivate() {
-    // In-flight guard: the confirm dialog closes before the DELETE settles,
-    // so a second click would fire a duplicate request.
+    // In-flight guard: a second click while the DELETE runs would fire a
+    // duplicate request.
     if (deactivating) return
-    const ok = await confirmAction({
-      title: t('detail_deactivate_confirm_title'),
-      description: t('detail_deactivate_confirm'),
-      confirmLabel: t('detail_deactivate'),
-      variant: 'destructive',
-    })
-    if (!ok) return
-
-    setDeactivating(true)
-    try {
-      const res = await fetch(`/api/salary/employees/${id}`, { method: 'DELETE' })
-      if (res.ok) {
-        void invalidateReferenceData('ref:employees')
-        toast({ title: t('detail_deactivated') })
-        router.push('/salary/employees')
-      } else {
-        // The server says why (a legacy jämkning beslut that must be completed
-        // or cleared first, a missing row, a database refusal): show it, the
-        // way handleSave does. Closing the dialog silently read as "the button
-        // does nothing". #2697
-        const result = await res.json().catch(() => null)
-        toast({
-          title: t('detail_deactivate_failed'),
-          description: getErrorMessage(result, { context: 'salary', statusCode: res.status }),
-          variant: 'destructive',
-        })
-      }
-    } finally {
-      setDeactivating(false)
-    }
+    // The action runs inside the confirm: a refusal stays there, said in its footer.
+    await confirmAction(
+      {
+        title: t('detail_deactivate_confirm_title'),
+        description: t('detail_deactivate_confirm'),
+        confirmLabel: t('detail_deactivate'),
+        variant: 'destructive',
+      },
+      async () => {
+        setDeactivating(true)
+        try {
+          const res = await fetch(`/api/salary/employees/${id}`, { method: 'DELETE' })
+          if (!res.ok) {
+            // The server says why (a legacy jämkning beslut that must be
+            // completed or cleared first, a missing row, a database refusal).
+            // Closing the dialog silently read as "the button does nothing". #2697
+            const result = await res.json().catch(() => null)
+            return `${t('detail_deactivate_failed')}: ${getErrorMessage(result, { context: 'salary', statusCode: res.status })}`
+          }
+          void invalidateReferenceData('ref:employees')
+          toast({ title: t('detail_deactivated') })
+          router.push('/salary/employees')
+        } catch (err) {
+          // Not swallowed: the confirm stays open and says it in its footer.
+          return `${t('detail_deactivate_failed')}: ${getErrorMessage(err, { context: 'salary' })}`
+        } finally {
+          setDeactivating(false)
+        }
+      },
+    )
   }
 
   // The way back from "Inaktivera": the same PATCH the edit form uses, with

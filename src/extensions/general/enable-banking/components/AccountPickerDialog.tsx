@@ -9,6 +9,8 @@ import {
   DialogContent,
   DialogDescription,
   DialogFooter,
+  DialogFailure,
+  useDialogFailure,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
@@ -111,6 +113,8 @@ export function AccountPickerDialog({
 
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [isSaving, setIsSaving] = useState(false)
+  // A choice to fix says so in the footer, by Spara (DialogFailure), never in a toast.
+  const [failure, setFailure] = useDialogFailure(open)
   // Accounts the callback found booked by another of the user's companies
   // (one SEB consent covers every company the signer represents). They are
   // kept out of the main list so the picker shows THIS company's accounts,
@@ -463,12 +467,9 @@ export function AccountPickerDialog({
   }
 
   async function handleSave() {
+    setFailure(null)
     if (noneSelected) {
-      toast({
-        title: t('toast_none_title'),
-        description: t('toast_none_description'),
-        variant: 'destructive',
-      })
+      setFailure(`${t('toast_none_title')}: ${t('toast_none_description')}`)
       return
     }
 
@@ -476,11 +477,7 @@ export function AccountPickerDialog({
     // defaults cover SEK/EUR/USD/GBP; other currencies require an explicit pick.
     const missingLedger = accounts.filter(a => selected.has(a.uid) && !ledgerByUid[a.uid])
     if (missingLedger.length > 0) {
-      toast({
-        title: t('toast_ledger_title'),
-        description: t('toast_ledger_description', { accounts: missingLedger.map(a => a.name || a.iban || a.uid).join(', ') }),
-        variant: 'destructive',
-      })
+      setFailure(`${t('toast_ledger_title')}: ${t('toast_ledger_description', { accounts: missingLedger.map(a => a.name || a.iban || a.uid).join(', ') })}`)
       return
     }
 
@@ -493,11 +490,7 @@ export function AccountPickerDialog({
       ((lookbackMode === 'custom' && customSubMode === 'date') || lookbackMode === 'gap-fill') &&
       !lookback.body
     ) {
-      toast({
-        title: t('toast_date_title'),
-        description: t('toast_date_description'),
-        variant: 'destructive',
-      })
+      setFailure(`${t('toast_date_title')}: ${t('toast_date_description')}`)
       return
     }
 
@@ -1216,6 +1209,7 @@ export function AccountPickerDialog({
         )}
 
         <DialogFooter>
+          {failure && <DialogFailure>{failure}</DialogFailure>}
           <Button
             type="button"
             variant="ghost"

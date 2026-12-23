@@ -69,6 +69,8 @@ export interface RemovedInboxItem {
   removed_at: string
   /** Who deleted it, as the decision row names them: the door and the person it acted for. */
   removed_by: { actor_type: string; user_id: string | null }
+  /** Why the system took it out, when it said: a copy of a purchase booked already, or a private purchase. */
+  removed_because: 'copy_of_booked' | 'private_purchase' | 'not_a_document' | null
 }
 
 /** A deleted item and the document it carried. */
@@ -160,6 +162,17 @@ interface RemovedListRow {
   supplier: unknown
   invoice: unknown
   totals: unknown
+  checks: unknown
+}
+
+/** The reason the system gave on the decision row (deleteInboxItem's because), or null. */
+function removedBecause(checks: unknown): RemovedInboxItem['removed_because'] {
+  if (!Array.isArray(checks)) return null
+  for (const check of checks) {
+    const id = (check as { id?: unknown } | null)?.id
+    if (id === 'copy_of_booked' || id === 'private_purchase' || id === 'not_a_document') return id
+  }
+  return null
 }
 
 /**
@@ -176,7 +189,7 @@ export async function listRemovedInboxItems(ctx: OperationContext): Promise<Oper
   const { data, error } = await ctx.supabase
     .from('suggestion_log')
     .select(
-      'created_at, actor_type, resolved_by, document_id, removed_item_id:removed_item->>id, email_from:removed_item->>email_from, email_subject:removed_item->>email_subject, supplier:removed_item->extracted_data->supplier, invoice:removed_item->extracted_data->invoice, totals:removed_item->extracted_data->totals',
+      'created_at, actor_type, resolved_by, document_id, removed_item_id:removed_item->>id, email_from:removed_item->>email_from, email_subject:removed_item->>email_subject, supplier:removed_item->extracted_data->supplier, invoice:removed_item->extracted_data->invoice, totals:removed_item->extracted_data->totals, checks',
     )
     .eq('company_id', ctx.companyId)
     .not('removed_item', 'is', null)
@@ -215,6 +228,7 @@ export async function listRemovedInboxItems(ctx: OperationContext): Promise<Oper
         email_subject: row.email_subject ?? null,
         removed_at: row.created_at,
         removed_by: { actor_type: row.actor_type, user_id: row.resolved_by ?? null },
+        removed_because: removedBecause(row.checks),
       }
     })
   return { ok: true, data: { removed_items } }

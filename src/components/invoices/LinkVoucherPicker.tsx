@@ -4,6 +4,7 @@ import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { Badge } from '@/components/ui/badge'
+import { DialogFailure } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
@@ -155,6 +156,8 @@ export default function LinkVoucherPicker({
   const [loadFailed, setLoadFailed] = useState(false)
   const [retryKey, setRetryKey] = useState(0)
   const [submitting, setSubmitting] = useState(false)
+  // A link that failed says so beside its buttons, in the consequence's place (DialogFailure).
+  const [linkFailure, setLinkFailure] = useState<string | null>(null)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [amountText, setAmountText] = useState('')
   const [search, setSearch] = useState(preselect?.label ?? '')
@@ -270,6 +273,7 @@ export default function LinkVoucherPicker({
 
   const handleConfirm = async () => {
     if (!selected || !amountCheck?.ok) return
+    setLinkFailure(null)
     setSubmitting(true)
     try {
       const response = await fetch(`${apiBase}/link-to-voucher`, {
@@ -282,14 +286,7 @@ export default function LinkVoucherPicker({
       })
       if (!response.ok) {
         const body = await response.json().catch(() => null)
-        toast({
-          title: t('link_failed_title'),
-          description: getErrorMessage(body, {
-            context: errorContext,
-            statusCode: response.status,
-          }),
-          variant: 'destructive',
-        })
+        setLinkFailure(`${t('link_failed_title')}: ${getErrorMessage(body, { context: errorContext, statusCode: response.status })}`)
         return
       }
       const body = await response.json().catch(() => null)
@@ -301,11 +298,7 @@ export default function LinkVoucherPicker({
       })
       onLinked()
     } catch (err) {
-      toast({
-        title: t('link_failed_title'),
-        description: getErrorMessage(err, { context: errorContext }),
-        variant: 'destructive',
-      })
+      setLinkFailure(`${t('link_failed_title')}: ${getErrorMessage(err, { context: errorContext })}`)
     } finally {
       setSubmitting(false)
     }
@@ -440,6 +433,7 @@ export default function LinkVoucherPicker({
       )}
 
       <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+        {linkFailure && <DialogFailure>{linkFailure}</DialogFailure>}
         <Button variant="ghost" onClick={onCancel} disabled={submitting}>
           {t('cancel')}
         </Button>

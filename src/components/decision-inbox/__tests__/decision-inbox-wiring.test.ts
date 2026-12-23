@@ -278,7 +278,9 @@ describe('one inbox: what Inkommande did, in Inkorg', () => {
   it("lists one way in's rows, as Inkommande's door views did, through its picker", () => {
     expect(PAGE).toContain('const shownList = useMemo(() => fromSource(list, source, doorOfItem), [list, source, doorOfItem])')
     expect(LIST).toContain('<ContextPicker')
-    expect(LIST).toContain("triggerLabel={source ? doorName(source) : tGroups('all_sources')}")
+    // A connected mailbox is named by its address, every other way in by its door's name.
+    expect(LIST).toContain("triggerLabel={source ? sourceName(source) : tGroups('all_sources')}")
+    expect(LIST).toContain('const sourceName = (key: SourceKey): string => mailboxOfSourceKey(key) ?? doorName(key as IntakeSourceId)')
   })
 
   it("removes several documents through Inkommande's own bar, and puts them back through its Borttagna", () => {

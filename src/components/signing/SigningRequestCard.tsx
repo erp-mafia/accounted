@@ -4,6 +4,7 @@ import { useState } from 'react'
 import Link from 'next/link'
 import { useLocale, useTranslations } from 'next-intl'
 import { Badge } from '@/components/ui/badge'
+import { RowFailure, useRowFailure } from '@/components/ui/row-failure'
 import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { DestructiveConfirmDialog, useDestructiveConfirm } from '@/components/ui/destructive-confirm-dialog'
 import { useToast } from '@/components/ui/use-toast'
@@ -59,9 +60,12 @@ export function SigningRequestCard({ request, available, onChanged, showHeading 
   const [reminding, setReminding] = useState<string | null>(null)
   /** New links a reminder made when its mail did not go out, by signer id. */
   const [freshLinks, setFreshLinks] = useState<Record<string, string>>({})
+  // A reminder that failed says so under its signer (RowFailure), never in a toast.
+  const { failureFor, fail: failRow, clear: clearRowFailure } = useRowFailure()
   const open = request.state === 'open'
 
   async function remind(signer: SignerView, options: { revokeEarlier?: boolean } = {}) {
+    clearRowFailure()
     setReminding(signer.signer_id)
     try {
       const reminded = await remindSigner(request.signing_request_id, signer.signer_id, options)
@@ -69,11 +73,12 @@ export function SigningRequestCard({ request, available, onChanged, showHeading 
         toast({ title: options.revokeEarlier ? t('replaced_link', { email: signer.email ?? '' }) : t('reminded', { email: signer.email ?? '' }) })
       } else if (reminded.url) {
         setFreshLinks((prev) => ({ ...prev, [signer.signer_id]: reminded.url! }))
-        if (signer.email) toast({ title: t('remind_mail_failed'), variant: 'destructive' })
+        // The mail did not go out: said under the signer, beside the new link to share by hand.
+        if (signer.email) failRow(signer.signer_id, t('remind_mail_failed'))
       }
       onChanged()
     } catch (error) {
-      toast({ title: t('remind_failed'), description: getErrorMessage(signingErrorBody(error), { locale }), variant: 'destructive' })
+      failRow(signer.signer_id, `${t('remind_failed')}: ${getErrorMessage(signingErrorBody(error), { locale })}`)
     } finally {
       setReminding(null)
     }
@@ -195,6 +200,7 @@ export function SigningRequestCard({ request, available, onChanged, showHeading 
                   <CopyLink url={fresh} label={t('link_label', { name: s.name })} />
                 </div>
               ) : null}
+              <RowFailure>{failureFor(s.signer_id)}</RowFailure>
             </li>
           )
         })}

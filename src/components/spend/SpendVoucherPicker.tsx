@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
+import { DialogFailure } from '@/components/ui/dialog'
 import { Checkbox } from '@/components/ui/checkbox'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
 import { Input } from '@/components/ui/input'
@@ -52,6 +53,8 @@ export default function SpendVoucherPicker({ itemId, rawSha256, currentEntryId, 
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [confirmDifference, setConfirmDifference] = useState(false)
   const [submitting, setSubmitting] = useState(false)
+  // A link that failed says so beside the buttons, in the consequence's place (DialogFailure).
+  const [linkFailure, setLinkFailure] = useState<string | null>(null)
   const apiBase = `/api/spend/items/${itemId}`
 
   useEffect(() => {
@@ -122,6 +125,7 @@ export default function SpendVoucherPicker({ itemId, rawSha256, currentEntryId, 
 
   async function link() {
     if (!selected) return
+    setLinkFailure(null)
     setSubmitting(true)
     try {
       const res = await fetch(`${apiBase}/link-voucher`, {
@@ -137,11 +141,7 @@ export default function SpendVoucherPicker({ itemId, rawSha256, currentEntryId, 
       })
       const json = await res.json().catch(() => null)
       if (!res.ok || json?.error) {
-        toast({
-          title: t('link_failed'),
-          description: getErrorMessage(json, { context: 'transaction', statusCode: res.status, locale: errorLocale }),
-          variant: 'destructive',
-        })
+        setLinkFailure(`${t('link_failed')}: ${getErrorMessage(json, { context: 'transaction', statusCode: res.status, locale: errorLocale })}`)
         if (res.status === 409) onStale()
         return
       }
@@ -153,7 +153,8 @@ export default function SpendVoucherPicker({ itemId, rawSha256, currentEntryId, 
       })
       onLinked()
     } catch {
-      toast({ title: t('link_failed'), variant: 'destructive' })
+      // A request that never answered: said beside the link button.
+      setLinkFailure(t('link_failed'))
     } finally {
       setSubmitting(false)
     }
@@ -214,7 +215,8 @@ export default function SpendVoucherPicker({ itemId, rawSha256, currentEntryId, 
         </div>
       ) : null}
 
-      <div className="flex justify-end gap-2">
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        {linkFailure && <DialogFailure>{linkFailure}</DialogFailure>}
         <Button variant="ghost" onClick={onCancel} disabled={submitting}>
           {t('link_cancel')}
         </Button>

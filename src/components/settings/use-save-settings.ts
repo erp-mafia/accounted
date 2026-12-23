@@ -12,8 +12,14 @@ import type { CompanySettings } from '@/types'
 type SettingsBody = Record<string, unknown>
 
 export interface SaveSettingsOptions {
-  /** The toast title when the save fails. */
+  /** The title of a failed save, said before the server's reason. */
   failedTitle: string
+  /**
+   * Where the control says its own failure (the form's save bar, a row): the
+   * failed save goes there, as one line, instead of a toast (design.md
+   * convention 17: a failed action says so where the action is).
+   */
+  onFailure?: (line: string) => void
   /**
    * The setting gates a nav row (Körjournal, Kundorder, Dimensioner,
    * Offerter): the nav is rendered by the server layout, so the page is
@@ -71,7 +77,7 @@ export function useSaveSettings(): (
   const router = useRouter()
 
   return useCallback(
-    async (updates, { failedTitle, refreshNav = false, confirmReopeningFiledVat }) => {
+    async (updates, { failedTitle, refreshNav = false, confirmReopeningFiledVat, onFailure }) => {
       let answer = await putSettings(updates, locale)
       const reopened = answer.failure ? filedVatPeriodsInRefusal(answer.body) : null
       if (reopened && confirmReopeningFiledVat) {
@@ -79,7 +85,8 @@ export function useSaveSettings(): (
         answer = await putSettings({ ...updates, acknowledge_filed_vat_periods: true }, locale)
       }
       if (answer.failure) {
-        toast({ title: failedTitle, description: answer.failure, variant: 'destructive' })
+        if (onFailure) onFailure(`${failedTitle}: ${answer.failure}`)
+        else toast({ title: failedTitle, description: answer.failure, variant: 'destructive' })
         return null
       }
       if (refreshNav) router.refresh()

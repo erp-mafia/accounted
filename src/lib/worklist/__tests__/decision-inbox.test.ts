@@ -22,6 +22,9 @@ import {
   sourcesOf,
   stageOf,
   withoutItems,
+  doorOfSourceKey,
+  mailboxOfSourceKey,
+  type SourceKey,
 } from '../decision-inbox'
 import type { NextStepList, NextStepPlace, NextStepRow, NextStepSubject } from '../next-step-list'
 
@@ -323,6 +326,28 @@ describe('the ways in, and taking documents out several at once', () => {
     // A bank row with its document found came in the document's way.
     expect(fromSource(list, 'kivra', doorOfItem).groups.map((entry) => entry.group)).toEqual(['koppla'])
     expect(fromSource(list, null, doorOfItem)).toBe(list)
+  })
+
+  it('lists each connected mailbox on its own, by address, in the mailbox door\'s place', () => {
+    const keys: Record<string, SourceKey> = {
+      'i-1': 'mailbox:jakob@gmail.example',
+      'i-2': 'upload',
+      'i-3': 'mailbox:faktura@foretaget.example',
+      'i-9': 'kivra',
+    }
+    const keyOf = (id: string) => keys[id] ?? null
+    expect(sourcesOf(list, keyOf)).toEqual([
+      { source: 'mailbox:faktura@foretaget.example', rows: 1 },
+      { source: 'mailbox:jakob@gmail.example', rows: 1 },
+      { source: 'upload', rows: 1 },
+      { source: 'kivra', rows: 1 },
+    ])
+    const one = fromSource(list, 'mailbox:jakob@gmail.example', keyOf)
+    expect(one.groups.map((entry) => [entry.group, entry.rows.map((r) => r.key)])).toEqual([['svara', ['doc:i-1']]])
+    expect(one.onTheWay).toEqual([])
+    expect(doorOfSourceKey('mailbox:jakob@gmail.example')).toBe('mailbox')
+    expect(mailboxOfSourceKey('mailbox:jakob@gmail.example')).toBe('jakob@gmail.example')
+    expect(mailboxOfSourceKey('upload')).toBeNull()
   })
 
   it("picks a document's own row for removal, never a bank row, a question or a document being read", () => {

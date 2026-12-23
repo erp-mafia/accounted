@@ -9,6 +9,8 @@ import {
   DialogTitle,
   DialogDescription,
   DialogFooter,
+  DialogFailure,
+  useDialogFailure,
 } from '@/components/ui/dialog'
 import { submitOnEnter } from '@/components/ui/dialog-keyboard'
 import { Button } from '@/components/ui/button'
@@ -51,6 +53,8 @@ export default function CorrectMetadataDialog({ entry, open, onOpenChange, onCor
   const [description, setDescription] = useState('')
   const [entryDate, setEntryDate] = useState('')
   const [isSubmitting, setIsSubmitting] = useState(false)
+  // A refused rättelse says so in the footer (DialogFailure), never in a toast.
+  const [dialogFailure, setDialogFailure] = useDialogFailure(open)
   // The server's question about a date after today (VOUCHER_NEEDS_CONFIRMATION):
   // "Bokför ändå" saves the same rättelse with the codes shown.
   const warningsAsk = useVoucherWarningsAsk((codes) => void handleSubmit(codes), isSubmitting)
@@ -84,6 +88,7 @@ export default function CorrectMetadataDialog({ entry, open, onOpenChange, onCor
 
   async function handleSubmit(acknowledgedWarnings?: string[]) {
     if (!hasChange) return
+    setDialogFailure(null)
     setIsSubmitting(true)
     try {
       const payload: { description?: string; entry_date?: string; acknowledged_warnings?: string[] } = {}
@@ -116,11 +121,7 @@ export default function CorrectMetadataDialog({ entry, open, onOpenChange, onCor
       onCorrected()
     } catch (err) {
       const anyErr = err as { body?: unknown; status?: number }
-      toast({
-        title: 'Kunde inte rätta verifikatet',
-        description: getErrorMessage(anyErr.body ?? err, { context: 'journal_entry', statusCode: anyErr.status }),
-        variant: 'destructive',
-      })
+      setDialogFailure(`${'Kunde inte rätta verifikatet'}: ${getErrorMessage(anyErr.body ?? err, { context: 'journal_entry', statusCode: anyErr.status })}`)
     } finally {
       setIsSubmitting(false)
     }
@@ -187,6 +188,7 @@ export default function CorrectMetadataDialog({ entry, open, onOpenChange, onCor
         </div>
 
         <DialogFooter>
+          {dialogFailure && <DialogFailure>{dialogFailure}</DialogFailure>}
           <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={isSubmitting}>
             Avbryt
           </Button>

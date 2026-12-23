@@ -9,6 +9,8 @@ import {
   DialogTitle,
   DialogDescription,
   DialogFooter,
+  DialogFailure,
+  useDialogFailure,
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -99,6 +101,8 @@ export default function CorrectOpeningBalanceDialog({
   const initialRows = useMemo(() => seedRowsFromEntry(entry), [entry, basReady])
   const [state, setState] = useState<OpeningBalanceEditorState | null>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
+  // A refused rättelse says so in the footer (DialogFailure), never in a toast.
+  const [dialogFailure, setDialogFailure] = useDialogFailure(open)
   const [cascade, setCascade] = useState(true)
   const [showBlockedGuidance, setShowBlockedGuidance] = useState(false)
 
@@ -149,6 +153,7 @@ export default function CorrectOpeningBalanceDialog({
   const handleSubmit = useCallback(async () => {
     if (!state?.canSubmit || isSubmitting) return
 
+    setDialogFailure(null)
     setIsSubmitting(true)
     try {
       // Diff the edited rows against the booked lines: only changed rows are
@@ -279,18 +284,11 @@ export default function CorrectOpeningBalanceDialog({
       if (code && BLOCKED_PERIOD_CODES.has(code)) {
         setShowBlockedGuidance(true)
       }
-      toast({
-        title: 'Kunde inte korrigera ingående balanser',
-        description: getErrorMessage(anyErr.body ?? err, {
-          context: 'journal_entry',
-          statusCode: anyErr.status,
-        }),
-        variant: 'destructive',
-      })
+      setDialogFailure(`${'Kunde inte korrigera ingående balanser'}: ${getErrorMessage(anyErr.body ?? err, { context: 'journal_entry', statusCode: anyErr.status, })}`)
     } finally {
       setIsSubmitting(false)
     }
-  }, [state, isSubmitting, entry.fiscal_period_id, entry.lines, cascade, toast, onOpenChange, onCorrected])
+  }, [state, isSubmitting, entry.fiscal_period_id, entry.lines, cascade, toast, onOpenChange, onCorrected, setDialogFailure])
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -368,6 +366,7 @@ export default function CorrectOpeningBalanceDialog({
         )}
 
         <DialogFooter>
+          {dialogFailure && <DialogFailure>{dialogFailure}</DialogFailure>}
           <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={isSubmitting}>
             Avbryt
           </Button>

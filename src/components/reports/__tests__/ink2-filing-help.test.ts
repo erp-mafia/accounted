@@ -96,7 +96,6 @@ describe('the INK3 page on how the return is filed', () => {
     expect(sv.ink3_underlag.filing_note).not.toContain('skickas härifrån')
     expect(en.ink3_underlag.filing_note).not.toContain('sent from here')
     expect(sv.ink3_underlag.filing_note_nothing_sent).toContain('Inget skickas härifrån')
-    expect(sv.ink3_underlag.filing_note_send).toContain('skicka deklarationen till Skatteverket')
   })
 })
 

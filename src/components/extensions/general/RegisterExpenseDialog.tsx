@@ -9,6 +9,8 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  DialogFailure,
+  useDialogFailure,
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -134,6 +136,8 @@ export default function RegisterExpenseDialog({ open, onOpenChange, item, payer,
   const [employeeId, setEmployeeId] = useState('')
   const [employeeName, setEmployeeName] = useState('')
   const [isSubmitting, setIsSubmitting] = useState(false)
+  // A refused booking says so in the footer (DialogFailure), never in a toast.
+  const [dialogFailure, setDialogFailure] = useDialogFailure(open)
   // Kostnadsställe/projekt for the cost line (the claim-level bag); the
   // pickers render only when company_settings.dimensions_enabled.
   const { settings: companySettings } = useCompanySettings()
@@ -278,6 +282,7 @@ export default function RegisterExpenseDialog({ open, onOpenChange, item, payer,
 
   const handleSubmit = useCallback(async () => {
     if (!canSubmit) return
+    setDialogFailure(null)
     setIsSubmitting(true)
     try {
       const body: Record<string, unknown> = {
@@ -320,11 +325,9 @@ export default function RegisterExpenseDialog({ open, onOpenChange, item, payer,
         error?: unknown
       }
       if (!res.ok) {
-        toast({
-          title: reportId ? tReport('approve_failed_title') : t('expense_failed_title'),
-          description: getErrorMessage(json, { context: 'journal_entry', statusCode: res.status }),
-          variant: 'destructive',
-        })
+        setDialogFailure(
+          `${reportId ? tReport('approve_failed_title') : t('expense_failed_title')}: ${getErrorMessage(json, { context: 'journal_entry', statusCode: res.status })}`,
+        )
         onRefused?.()
         return
       }
@@ -372,6 +375,7 @@ export default function RegisterExpenseDialog({ open, onOpenChange, item, payer,
     onSuccess,
     onRefused,
     onOpenChange,
+    setDialogFailure,
   ])
 
   return (
@@ -556,6 +560,7 @@ export default function RegisterExpenseDialog({ open, onOpenChange, item, payer,
         </div>
 
         <DialogFooter>
+          {dialogFailure && <DialogFailure>{dialogFailure}</DialogFailure>}
           <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={isSubmitting}>
             {t('expense_cancel')}
           </Button>

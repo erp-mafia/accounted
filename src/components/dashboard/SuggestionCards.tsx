@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import { EllipsisHorizontalIcon, LightBulbIcon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
+import { RowFailure, useRowFailure } from '@/components/ui/row-failure'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/info-tooltip'
@@ -59,8 +60,11 @@ export function SuggestionCards({
   const { toast } = useToast()
   const [busy, setBusy] = useState<{ id: string; answer: Answer } | null>(null)
   const [confirming, setConfirming] = useState<OpenSuggestion | null>(null)
+  const { failureFor, fail: failRow, clear: clearRowFailure } = useRowFailure()
 
-  async function answer(suggestion: OpenSuggestion, choice: Answer) {
+  /** Answers the suggestion; returns why it failed, null when it went through. */
+  async function answer(suggestion: OpenSuggestion, choice: Answer): Promise<string | null> {
+    clearRowFailure()
     setBusy({ id: suggestion.suggestion_id, answer: choice })
     try {
       const id = suggestion.pending_operation_id
@@ -74,12 +78,7 @@ export function SuggestionCards({
             })
       const json = await res.json().catch(() => ({}))
       if (!res.ok || json?.error) {
-        toast({
-          title: t('suggestion_failed_toast'),
-          description: getErrorMessage(json, { statusCode: res.status }),
-          variant: 'destructive',
-        })
-        return
+        return `${t('suggestion_failed_toast')}: ${getErrorMessage(json, { statusCode: res.status })}`
       }
       toast({
         title:
@@ -92,12 +91,20 @@ export function SuggestionCards({
       onResolved(suggestion)
       // An approved switch changes what the menu shows.
       if (choice === 'yes') router.refresh()
+      return null
     } catch {
-      toast({ title: t('suggestion_failed_toast'), variant: 'destructive' })
+      // A request that never answered: said where the answer was given.
+      return t('suggestion_failed_toast')
     } finally {
       setBusy(null)
     }
   }
+  // A row's own answer that failed says so under that row (RowFailure), never in a toast.
+  async function answerInRow(suggestion: OpenSuggestion, choice: Answer) {
+    const failed = await answer(suggestion, choice)
+    if (failed) failRow(suggestion.suggestion_id, failed)
+  }
+
 
   return (
     <div>
@@ -109,7 +116,7 @@ export function SuggestionCards({
             key={s.suggestion_id}
             role="group"
             aria-labelledby={titleId}
-            className="flex items-center gap-3 border-b-hairline px-1 py-3.5"
+            className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b-hairline px-1 py-3.5"
           >
             <span className="w-[18px] shrink-0 text-muted-foreground" aria-hidden>
               <LightBulbIcon className="h-[15px] w-[15px]" />
@@ -140,7 +147,7 @@ export function SuggestionCards({
               className="shrink-0"
               loading={working && busy?.answer === 'yes'}
               disabled={working}
-              onClick={() => (s.operation_type === 'create_grant' ? setConfirming(s) : void answer(s, 'yes'))}
+              onClick={() => (s.operation_type === 'create_grant' ? setConfirming(s) : void answerInRow(s, 'yes'))}
             >
               {t('suggestion_yes')}
             </Button>
@@ -157,10 +164,11 @@ export function SuggestionCards({
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
-                <DropdownMenuItem onSelect={() => void answer(s, 'not_now')}>{t('suggestion_not_now')}</DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => void answer(s, 'never')}>{t('suggestion_never')}</DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => void answerInRow(s, 'not_now')}>{t('suggestion_not_now')}</DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => void answerInRow(s, 'never')}>{t('suggestion_never')}</DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
+            <RowFailure className="basis-full pl-[30px]">{failureFor(s.suggestion_id)}</RowFailure>
           </div>
         )
       })}
@@ -179,9 +187,7 @@ export function SuggestionCards({
             : undefined
         }
         confirmLabel={t('suggestion_grant_confirm')}
-        onConfirm={async () => {
-          if (confirming) await answer(confirming, 'yes')
-        }}
+        onConfirm={async () => (confirming ? answer(confirming, 'yes') : null)}
       />
     </div>
   )

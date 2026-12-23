@@ -10,6 +10,8 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { DestructiveConfirmDialog } from '@/components/ui/destructive-confirm-dialog'
+import { useDialogFailure } from '@/components/ui/dialog'
+import { RowFailure } from '@/components/ui/row-failure'
 import { TrashIcon } from '@/components/icons'
 import {
   DIMENSION_CODE_PATTERN,
@@ -32,9 +34,12 @@ interface DimensionValueFormProps {
   value?: DimensionValueDto | null
   isSaving?: boolean
   onSubmit: (input: DimensionValueFormInput) => void | Promise<void>
-  /** Rendered only when editing. The caller performs the DELETE and surfaces
-   *  the retention-trigger error ("…arkivera det istället") as a toast. */
-  onDelete?: () => void | Promise<void>
+  /** Why the last save failed, said under the buttons (RowFailure). */
+  failure?: string | null
+  /** Rendered only when editing. The caller performs the DELETE and answers
+   *  why it failed (the retention trigger's "…arkivera det istället"), which
+   *  the confirm says in its footer; null when it went through. */
+  onDelete?: () => Promise<string | null>
 }
 
 /**
@@ -49,12 +54,14 @@ export default function DimensionValueForm({
   value,
   isSaving = false,
   onSubmit,
+  failure = null,
   onDelete,
 }: DimensionValueFormProps) {
   const t = useTranslations('dimensions')
   const isEditing = Boolean(value)
   const hasDates = !dimension.resets_annually
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false)
+  const [deleteFailure, setDeleteFailure] = useDialogFailure(confirmDeleteOpen)
 
   const schema = useMemo(
     () =>
@@ -190,7 +197,7 @@ export default function DimensionValueForm({
         {isEditing && onDelete ? (
           <Button
             type="button"
-            variant="outline"
+            variant="ghost"
             className="text-destructive hover:text-destructive"
             disabled={isSaving}
             onClick={() => setConfirmDeleteOpen(true)}
@@ -205,6 +212,7 @@ export default function DimensionValueForm({
           {isEditing ? t('form_save') : t('form_create_value')}
         </Button>
       </div>
+      <RowFailure className="text-right">{failure}</RowFailure>
 
       {onDelete && (
         <DestructiveConfirmDialog
@@ -214,7 +222,13 @@ export default function DimensionValueForm({
           description={t('delete_confirm_description', { code: value?.code ?? '' })}
           confirmLabel={t('delete_confirm_label')}
           cancelLabel={t('delete_cancel_label')}
-          onConfirm={onDelete}
+          onConfirm={async () => {
+            const failed = await onDelete()
+            if (!failed) return
+            setDeleteFailure(failed)
+            return false
+          }}
+          failure={deleteFailure}
         />
       )}
     </form>

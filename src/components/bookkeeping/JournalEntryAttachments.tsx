@@ -15,8 +15,10 @@ import {
   DialogTitle,
   DialogDescription,
   DialogFooter,
+  DialogFailure,
+  useDialogFailure,
 } from '@/components/ui/dialog'
-import { useToast } from '@/components/ui/use-toast'
+import { RowFailure, useRowFailure } from '@/components/ui/row-failure'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { cn, formatDate } from '@/lib/utils'
 import { useFormat } from '@/lib/hooks/use-format'
@@ -140,7 +142,6 @@ export default function JournalEntryAttachments({
   const tCommon = useTranslations('common')
   const { appName } = useBranding()
   const errorLocale = useLocale() as ErrorLocale
-  const { toast } = useToast()
   const { canWrite, lockedTitle } = useViewerLock()
   const [documents, setDocuments] = useState<DocumentRecord[]>([])
   const [loading, setLoading] = useState(true)
@@ -160,8 +161,12 @@ export default function JournalEntryAttachments({
   // surfaces the educational modal; "Ersätt" goes through createNewVersion()
   // so the original stays in the version chain.
   const [blockedDoc, setBlockedDoc] = useState<DocumentRecord | null>(null)
+  const [dialogFailure, setDialogFailure] = useDialogFailure(blockedDoc !== null)
   const [replacingDocId, setReplacingDocId] = useState<string | null>(null)
   const [detachingDocId, setDetachingDocId] = useState<string | null>(null)
+  // A download or replace from a row says a failure under that row; a detach
+  // or replace started in the "cannot remove" dialog says it in the dialog.
+  const { failureFor, fail: failRow, clear: clearRowFailure } = useRowFailure()
   // "Fel verifikation": the underlag whose link is being struck, and the
   // strikes of the links already struck here, read for who, when and why.
   const [strikeDoc, setStrikeDoc] = useState<DocumentRecord | null>(null)
@@ -259,6 +264,7 @@ export default function JournalEntryAttachments({
   }, [uploadFiles, fetchDocuments])
 
   const handleDownload = async (docId: string) => {
+    clearRowFailure()
     // Pre-open inside the click's user activation: a window.open after the
     // await is popup-blocked when the signed-URL fetch is slow.
     const tab = openDeferredTab(tCommon('loading'))
@@ -267,15 +273,14 @@ export default function JournalEntryAttachments({
       const { data } = await res.json()
       if (!data?.download_url || !tab.navigate(data.download_url)) {
         tab.close()
-        toast({
-          title: t('download_failed'),
-          description: tab.blocked ? tCommon('popup_blocked_description', { appName }) : undefined,
-          variant: 'destructive',
-        })
+        failRow(
+          docId,
+          tab.blocked ? `${t('download_failed')}: ${tCommon('popup_blocked_description', { appName })}` : t('download_failed'),
+        )
       }
     } catch {
       tab.close()
-      toast({ title: t('download_failed'), variant: 'destructive' })
+      failRow(docId, t('download_failed'))
     }
   }
 
@@ -309,23 +314,27 @@ export default function JournalEntryAttachments({
       (d) => !d.referenced && !d.link_struck_at && d.id !== doc.id && d.sha256_hash === doc.sha256_hash,
     )
 
+  /** The dialog says it while it is open for this document; otherwise the row does. */
+  const failDoc = (docId: string, reason: string) => {
+    if (blockedDoc?.id === docId) setDialogFailure(reason)
+    else failRow(docId, reason)
+  }
+
   const handleDetach = async (doc: DocumentRecord) => {
+    clearRowFailure()
+    setDialogFailure(null)
     setDetachingDocId(doc.id)
     try {
       const res = await fetch(`/api/documents/${doc.id}/detach`, { method: 'POST' })
       if (!res.ok) {
         const failure = await res.json().catch(() => null)
-        toast({
-          title: t('detach_failed'),
-          description: getErrorMessage(failure, { statusCode: res.status, locale: errorLocale }),
-          variant: 'destructive',
-        })
+        failDoc(doc.id, `${t('detach_failed')}: ${getErrorMessage(failure, { statusCode: res.status, locale: errorLocale })}`)
       } else {
         await fetchDocuments()
         setBlockedDoc(null)
       }
     } catch {
-      toast({ title: t('detach_failed'), variant: 'destructive' })
+      failDoc(doc.id, t('detach_failed'))
     } finally {
       setDetachingDocId(null)
     }
@@ -344,27 +353,25 @@ export default function JournalEntryAttachments({
     }
     if (!file || !docId) return
 
+    clearRowFailure()
+    setDialogFailure(null)
     setReplacingDocId(docId)
     try {
       const prepared = await prepareDocumentUpload(file)
       if (!prepared.ok) {
-        toast({ title: t('replace_failed'), description: prepared.message, variant: 'destructive' })
+        failDoc(docId, `${t('replace_failed')}: ${prepared.message}`)
         return
       }
       const res = await postDocumentForm(`/api/documents/${docId}/versions`, new FormData(), prepared.file)
       if (!res.ok) {
         const failure = await res.json().catch(() => null)
-        toast({
-          title: t('replace_failed'),
-          description: getErrorMessage(failure, { statusCode: res.status, locale: errorLocale }),
-          variant: 'destructive',
-        })
+        failDoc(docId, `${t('replace_failed')}: ${getErrorMessage(failure, { statusCode: res.status, locale: errorLocale })}`)
       } else {
         await fetchDocuments()
         setBlockedDoc(null)
       }
     } catch {
-      toast({ title: t('replace_failed'), variant: 'destructive' })
+      failDoc(docId, t('replace_failed'))
     } finally {
       setReplacingDocId(null)
     }
@@ -630,6 +637,7 @@ export default function JournalEntryAttachments({
                     )}
                   </div>
                 )}
+                <RowFailure className="px-2 pt-1">{failureFor(doc.id)}</RowFailure>
               </div>
             )
           })}
@@ -687,6 +695,7 @@ export default function JournalEntryAttachments({
           </div>
 
           <DialogFooter>
+            {dialogFailure && <DialogFailure>{dialogFailure}</DialogFailure>}
             <Button variant="outline" onClick={() => setBlockedDoc(null)}>
               {t('remove_blocked_cancel_cta')}
             </Button>

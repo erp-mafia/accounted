@@ -303,6 +303,10 @@ export interface UserUiState {
   // per company (companyId -> ISO timestamp, lib/kallor/sources.ts
   // kallorSuggestion).
   kallor_hint_closed?: Record<string, string>
+  // When this user put off Hitta's line that offers to connect the mail
+  // ("Inte nu"), keyed per company (companyId -> ISO timestamp,
+  // components/decision-inbox/HittaMailLine.tsx).
+  hitta_mail_hint_closed?: Record<string, string>
   // When this user closed the Inkorg's line about the pages it took in (Att
   // bokföra, Att godkänna, Frågor; lib/worklist/inkorg-moved.ts): ISO
   // timestamp. Per user, not per company: it is the menu that changed.
@@ -3912,7 +3916,11 @@ export interface InboxChannelContext {
   /** Set by lib/stripe/billing-invoice-inbox.ts: Accounted's own paid subscription invoice, by Stripe's id and number. */
   stripe_invoice_id?: string | null
   stripe_invoice_number?: string | null
-  /** Set by lib/receipt-hunt/ingest.ts: which mailbox the receipt came out of. */
+  /**
+   * Which connected mailbox the document came out of, by its address: set by
+   * lib/receipt-hunt/ingest.ts and by the mailbox reader's door
+   * (lib/intake/received-mail.ts ReceivedMailDoor.mailbox).
+   */
   mail_mailbox?: string | null
   mail_provider?: 'gmail' | 'microsoft' | null
   mail_subject?: string | null

@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
+import { RowFailure } from '@/components/ui/row-failure'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { useCompany } from '@/contexts/CompanyContext'
 import { useFormat } from '@/lib/hooks/use-format'
@@ -87,7 +88,7 @@ export function AutomaticRemindersControl({
           {state.on ? t('automatic_turn_off') : t('automatic_turn_on')}
         </Button>
       )}
-      {error && <p className="text-destructive">{error}</p>}
+      <RowFailure>{error}</RowFailure>
       <ConfirmDialog
         open={confirmOn}
         onOpenChange={setConfirmOn}

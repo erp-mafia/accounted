@@ -7,6 +7,7 @@ import { AttnLine } from '@/components/ui/attn-line'
 import { Button } from '@/components/ui/button'
 import { SettingsListSkeleton } from '@/components/settings/SettingsLoadingSkeleton'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
+import { RowFailure, useRowFailure } from '@/components/ui/row-failure'
 import { useToast } from '@/components/ui/use-toast'
 import { useDialogFailure } from '@/components/ui/dialog'
 import {
@@ -66,6 +67,10 @@ interface TeamInvitation {
   company_ids?: string[] | null
 }
 
+/** RowFailure keys of the invite form and the share line (a member or invite row is keyed by its id). */
+const INVITE_ROW = 'invite'
+const SHARE_ROW = 'share'
+
 /** What the company access dialog is open for: the invite form or one member. */
 type AccessTarget = { kind: 'invite' } | { kind: 'member'; member: TeamMember }
 
@@ -119,6 +124,8 @@ export function TeamPanel() {
   const [isSending, setIsSending] = useState(false)
   const [changingRoleId, setChangingRoleId] = useState<string | null>(null)
   const [revokingId, setRevokingId] = useState<string | null>(null)
+  // A row action that failed says so under its row (RowFailure), never in a toast.
+  const { failureFor, fail: failRow, clear: clearRowFailure } = useRowFailure()
   const [resendingId, setResendingId] = useState<string | null>(null)
   const [shareInvite, setShareInvite] = useState<ShareableInvite | null>(null)
   // Confirm-up-front (UI convention 10): removal opens a dialog describing
@@ -205,6 +212,7 @@ export function TeamPanel() {
   }, [fetchMembers, reloadKey])
 
   const handleRoleChange = async (member: TeamMember, newRole: string) => {
+    clearRowFailure()
     setChangingRoleId(member.id)
     try {
       const res = await fetch(`/api/team/members/${member.id}`, {
@@ -214,48 +222,48 @@ export function TeamPanel() {
       })
       const data = await res.json().catch(() => null)
       if (!res.ok) {
-        toast({ title: errorTitle(data, t('role_change_failed')), variant: 'destructive' })
+        failRow(member.id, errorTitle(data, t('role_change_failed')))
         return
       }
       toast({ title: t('role_changed_toast') })
     } catch {
-      toast({ title: t('role_change_failed'), variant: 'destructive' })
+      failRow(member.id, t('role_change_failed'))
     } finally {
       setChangingRoleId(null)
       void fetchMembers()
     }
   }
 
-  const handleRemove = async (member: TeamMember) => {
+  /** Runs inside the confirm: a refusal is answered to it, which says it in its footer. */
+  const handleRemove = async (member: TeamMember): Promise<string | undefined> => {
     try {
       const res = await fetch(`/api/team/members/${member.id}`, { method: 'DELETE' })
       const data = await res.json().catch(() => null)
-      if (!res.ok) {
-        toast({ title: errorTitle(data, t('remove_failed')), variant: 'destructive' })
-        return
-      }
+      if (!res.ok) return errorTitle(data, t('remove_failed'))
       toast({ title: t('removed_toast') })
     } catch {
-      toast({ title: t('remove_failed'), variant: 'destructive' })
+      // Not swallowed: the confirm stays open and says it in its footer.
+      return t('remove_failed')
     } finally {
       void fetchMembers()
     }
   }
 
   const handleRevokeInvite = async (invite: TeamInvitation) => {
+    clearRowFailure()
     setRevokingId(invite.id)
     try {
       const res = await fetch(`/api/team/invite/${invite.id}`, { method: 'DELETE' })
       const data = await res.json().catch(() => null)
       if (!res.ok) {
-        toast({ title: errorTitle(data, t('revoke_failed')), variant: 'destructive' })
+        failRow(invite.id, errorTitle(data, t('revoke_failed')))
         return
       }
       // A revoked invitation's link is dead: never keep offering it.
       setShareInvite((current) => (current?.email === invite.email ? null : current))
       toast({ title: t('revoked_toast') })
     } catch {
-      toast({ title: t('revoke_failed'), variant: 'destructive' })
+      failRow(invite.id, t('revoke_failed'))
     } finally {
       setRevokingId(null)
       void fetchMembers()
@@ -263,12 +271,13 @@ export function TeamPanel() {
   }
 
   const handleResendInvite = async (invite: TeamInvitation) => {
+    clearRowFailure()
     setResendingId(invite.id)
     try {
       const res = await fetch(`/api/team/invite/${invite.id}`, { method: 'POST' })
       const data = await res.json().catch(() => null)
       if (!res.ok) {
-        toast({ title: errorTitle(data, t('resend_failed')), variant: 'destructive' })
+        failRow(invite.id, errorTitle(data, t('resend_failed')))
         return
       }
       const payload = (data as { data?: { email_sent?: boolean; inviteUrl?: string } } | null)?.data
@@ -285,18 +294,19 @@ export function TeamPanel() {
       })
       void fetchMembers()
     } catch {
-      toast({ title: t('resend_failed'), variant: 'destructive' })
+      failRow(invite.id, t('resend_failed'))
     } finally {
       setResendingId(null)
     }
   }
 
   const handleCopyInviteLink = async (url: string) => {
+    clearRowFailure()
     try {
       await navigator.clipboard.writeText(url)
       toast({ title: t('invite_link_copied_toast') })
     } catch {
-      toast({ title: t('invite_link_copy_failed'), variant: 'destructive' })
+      failRow(SHARE_ROW, t('invite_link_copy_failed'))
     }
   }
 
@@ -305,6 +315,7 @@ export function TeamPanel() {
     const email = inviteEmail.trim().toLowerCase()
     if (!email) return
 
+    clearRowFailure()
     setIsSending(true)
     try {
       const res = await fetch('/api/team/invite', {
@@ -319,7 +330,7 @@ export function TeamPanel() {
       })
       const data = await res.json().catch(() => null)
       if (!res.ok) {
-        toast({ title: errorTitle(data, t('invite_failed')), variant: 'destructive' })
+        failRow(INVITE_ROW, errorTitle(data, t('invite_failed')))
         return
       }
       const payload = (data as { data?: { email_sent?: boolean; inviteUrl?: string } } | null)?.data
@@ -339,7 +350,7 @@ export function TeamPanel() {
       setInviteCompanyIds(null)
       void fetchMembers()
     } catch {
-      toast({ title: t('invite_failed'), variant: 'destructive' })
+      failRow(INVITE_ROW, t('invite_failed'))
     } finally {
       setIsSending(false)
     }
@@ -414,10 +425,8 @@ export function TeamPanel() {
         const roleEditable = canManage && !member.is_current_user && (member.role !== 'owner' || isOwner)
         const removable = canManage && !member.is_current_user && (member.role !== 'owner' || isOwner)
         return (
-          <div
-            key={member.id}
-            className="flex items-center gap-3 border-b-hairline px-1 py-3"
-          >
+          <div key={member.id} className="border-b-hairline px-1 py-3">
+          <div className="flex items-center gap-3">
             <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-muted/60">
               <span className="text-xs font-medium text-muted-foreground">
                 {member.email.charAt(0).toUpperCase()}
@@ -479,6 +488,8 @@ export function TeamPanel() {
               </Button>
             )}
           </div>
+          <RowFailure className="mt-1 pl-11">{failureFor(member.id)}</RowFailure>
+          </div>
         )
       })}
 
@@ -487,10 +498,8 @@ export function TeamPanel() {
         invitations.map((inv) => {
           const expired = isInviteExpired(inv.expires_at)
           return (
-            <div
-              key={inv.id}
-              className="flex items-center gap-3 border-b-hairline px-1 py-3"
-            >
+            <div key={inv.id} className="border-b-hairline px-1 py-3">
+            <div className="flex items-center gap-3">
               <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-dashed border-border">
                 <EnvelopeIcon className="h-3.5 w-3.5 text-muted-foreground" />
               </div>
@@ -535,6 +544,8 @@ export function TeamPanel() {
                 {revokingId !== inv.id && <TrashIcon className="h-3.5 w-3.5" />}
               </Button>
             </div>
+            <RowFailure className="mt-1 pl-11">{failureFor(inv.id)}</RowFailure>
+            </div>
           )
         })}
 
@@ -565,6 +576,7 @@ export function TeamPanel() {
               {t('invite_link_not_sent', { email: shareInvite.email })}
             </AttnLine>
           )}
+          <RowFailure className="mt-1">{failureFor(SHARE_ROW)}</RowFailure>
         </div>
       )}
 
@@ -621,6 +633,7 @@ export function TeamPanel() {
           </Button>
         </form>
       )}
+      {canManage && <RowFailure className="px-1 pt-1">{failureFor(INVITE_ROW)}</RowFailure>}
 
       {/* Confirm up front: the dialog describes the outcome (loses access to
           every client company via the team) before anything is deleted. */}
@@ -641,7 +654,7 @@ export function TeamPanel() {
         confirmLabel={t('remove_confirm_button')}
         destructive
         onConfirm={async () => {
-          if (removeTarget) await handleRemove(removeTarget)
+          if (removeTarget) return await handleRemove(removeTarget)
         }}
       />
 

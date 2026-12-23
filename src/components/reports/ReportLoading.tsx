@@ -1,5 +1,6 @@
 import { PageHeader } from '@/components/ui/page-header'
 import { Skeleton } from '@/components/ui/skeleton'
+import { StepBarSkeleton } from '@/components/ui/step-bar'
 
 /**
  * One silhouette for every stage a report loads through: the route
@@ -29,6 +30,16 @@ export function ReportBodyLoading() {
         ))}
       </div>
     </div>
+  )
+}
+
+/** A declaration in steps: its bar stands while it loads, so the assistant button does not move. */
+export function ReportStepsLoading() {
+  return (
+    <>
+      <ReportBodyLoading />
+      <StepBarSkeleton />
+    </>
   )
 }
 

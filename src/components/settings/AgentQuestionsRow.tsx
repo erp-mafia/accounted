@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { SettingsRow } from '@/components/settings/SettingsRows'
 import { Switch } from '@/components/ui/switch'
-import { useToast } from '@/components/ui/use-toast'
+import { RowFailure } from '@/components/ui/row-failure'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { useFormat } from '@/lib/hooks/use-format'
 
@@ -27,11 +27,13 @@ export function AgentQuestionsRow({ initial, canSwitch }: { initial: AgentQuesti
   const t = useTranslations('settings_data_sharing')
   const locale = useLocale() as ErrorLocale
   const { formatDateLong } = useFormat()
-  const { toast } = useToast()
   const [answer, setAnswer] = useState<AgentQuestionsAnswer>(initial)
   const [saving, setSaving] = useState(false)
+  // A save that failed says so under the row (RowFailure), never in a toast.
+  const [failure, setFailure] = useState<string | null>(null)
 
   async function change(allowed: boolean) {
+    setFailure(null)
     setSaving(true)
     try {
       const res = await fetch('/api/settings/agent-questions', {
@@ -41,7 +43,7 @@ export function AgentQuestionsRow({ initial, canSwitch }: { initial: AgentQuesti
       })
       const body = await res.json().catch(() => null)
       if (!res.ok) {
-        toast({ title: t('save_failed'), description: getErrorMessage(body, { statusCode: res.status, locale }), variant: 'destructive' })
+        setFailure(`${t('save_failed')}: ${getErrorMessage(body, { statusCode: res.status, locale })}`)
         return
       }
       setAnswer({
@@ -50,7 +52,7 @@ export function AgentQuestionsRow({ initial, canSwitch }: { initial: AgentQuesti
         decidedByName: typeof body?.data?.decided_by_name === 'string' ? body.data.decided_by_name : null,
       })
     } catch (error) {
-      toast({ title: t('save_failed'), description: getErrorMessage(error, { locale }), variant: 'destructive' })
+      setFailure(`${t('save_failed')}: ${getErrorMessage(error, { locale })}`)
     } finally {
       setSaving(false)
     }
@@ -88,6 +90,7 @@ export function AgentQuestionsRow({ initial, canSwitch }: { initial: AgentQuesti
         aria-label={t('agent_questions_label')}
         onCheckedChange={(next) => void change(next)}
       />
+      <RowFailure className="basis-full">{failure}</RowFailure>
     </SettingsRow>
   )
 }

@@ -4,6 +4,7 @@ import { useCallback, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { useLocale, useTranslations } from 'next-intl'
 import { Badge } from '@/components/ui/badge'
+import { RowFailure, useRowFailure } from '@/components/ui/row-failure'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -67,6 +68,7 @@ export function AnpassaSettingsContent({ profileNameSv, profileName, packages, f
   const { role } = useCompany()
   const canSwitch = role === 'owner' || role === 'admin'
   const [busy, setBusy] = useState<string | null>(null)
+  const { failureFor, fail: failRow, clear: clearRowFailure } = useRowFailure()
   const [offTarget, setOffTarget] = useState<AnpassaPackage | null>(null)
   const [offPreview, setOffPreview] = useState<OffPreview>({ state: 'loading' })
 
@@ -189,11 +191,13 @@ export function AnpassaSettingsContent({ profileNameSv, profileName, packages, f
                 disabled={!canSwitch || busy !== null || blocked || pkg.availability === 'not_in_country'}
                 aria-label={t('switch_aria', { name })}
                 onCheckedChange={(next) => {
-                  // Turning one on from its switch: a failure is said in a toast for now (no row line yet).
-                  if (next) void switchPackage(pkg, true).then((failure) => failure && toast({ title: failure, variant: 'destructive' }))
+                  // Turning one on from its switch: a failure is said under its row (RowFailure).
+                  clearRowFailure()
+                  if (next) void switchPackage(pkg, true).then((failure) => failure && failRow(pkg.id, failure))
                   else void openOffDialog(pkg)
                 }}
               />
+              <RowFailure className="basis-full">{failureFor(pkg.id)}</RowFailure>
             </SettingsRow>
           )
           return focused ? (

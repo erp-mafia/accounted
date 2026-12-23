@@ -31,7 +31,7 @@ import { bookPerDayHref } from '@/lib/transactions/book-per-day'
 import { shortDate } from '@/lib/inkorg/dates'
 import { OVERDUE_CHIP } from '@/lib/status-display'
 import type { NextStepList, NextStepPlace, NextStepRow, RowFold } from '@/lib/worklist/next-step-list'
-import { nextPlace, openableKeys, placeCounts, placeRows, removableItemId } from '@/lib/worklist/decision-inbox'
+import { mailboxOfSourceKey, nextPlace, openableKeys, placeCounts, placeRows, removableItemId, type SourceKey } from '@/lib/worklist/decision-inbox'
 import type { BulkSelection } from '@/lib/hooks/use-bulk-selection'
 import type { IntakeSourceId } from '@/lib/intake/sources'
 import { cn, formatCurrency, formatDate } from '@/lib/utils'
@@ -217,10 +217,10 @@ export function DecisionList({
   exactCount: number
   onPressExact: () => void
   /** The ways in the rows came through, with their rows: the picker is left out when there are none. */
-  sources: ReadonlyArray<{ source: IntakeSourceId; rows: number }>
+  sources: ReadonlyArray<{ source: SourceKey; rows: number }>
   /** The way in listed; null lists every row. */
-  source: IntakeSourceId | null
-  onSource: (source: IntakeSourceId | null) => void
+  source: SourceKey | null
+  onSource: (source: SourceKey | null) => void
   /** A connected mailbox's provider, so it wears its name. */
   mailProvider?: MailProvider
   /** The shown rows' bulk selection, by inbox item; left out, no row can be picked (a viewer). */
@@ -249,6 +249,8 @@ export function DecisionList({
   const groupLabel = useGroupLabel()
   const askText = useAskText()
   const doorName = useDoorName(mailProvider)
+  // A connected mailbox is named by its address: a company with several sees each one.
+  const sourceName = (key: SourceKey): string => mailboxOfSourceKey(key) ?? doorName(key as IntakeSourceId)
   // Whether shift was held on the box's press: it extends the selection over a range.
   const shiftHeld = useRef(false)
 
@@ -454,10 +456,10 @@ export function DecisionList({
                 ariaLabel={tInkorg('rail_mailboxes')}
                 value={source ?? ALL_SOURCES}
                 onChange={(id) => onSource(sources.find((entry) => entry.source === id)?.source ?? null)}
-                triggerLabel={source ? doorName(source) : tGroups('all_sources')}
+                triggerLabel={source ? sourceName(source) : tGroups('all_sources')}
                 items={[
                   { id: ALL_SOURCES, label: tGroups('all_sources') },
-                  ...sources.map((entry) => ({ id: entry.source, label: doorName(entry.source), annotation: String(entry.rows) })),
+                  ...sources.map((entry) => ({ id: entry.source, label: sourceName(entry.source), annotation: String(entry.rows) })),
                 ]}
               />
             )}

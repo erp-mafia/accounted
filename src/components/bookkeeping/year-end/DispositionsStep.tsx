@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useTranslations } from 'next-intl'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { RowFailure } from '@/components/ui/row-failure'
 import { Button } from '@/components/ui/button'
 import { useViewerLock } from '@/components/ui/viewer-lock'
 import { StepBar } from '@/components/ui/step-bar'
@@ -699,7 +700,7 @@ function TaxAdjustmentsCard({
           </div>
         )}
 
-        {error && <p className="text-sm text-destructive">{error}</p>}
+        <RowFailure>{error}</RowFailure>
         <Button type="button" variant="outline" onClick={onSave} loading={saving} disabled={!canWrite} title={lockedTitle}>
           Spara och räkna om
         </Button>

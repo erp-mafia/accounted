@@ -34,6 +34,7 @@ import {
   DialogContent,
   DialogDescription,
   DialogFooter,
+  DialogFailure,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
@@ -535,7 +536,7 @@ export function SalaryCalendar({
               {t('clear_selection')}
             </Button>
             <Button
-              variant="outline"
+              variant="ghost"
               onClick={handleBulkDelete}
               loading={deleting}
             >
@@ -747,17 +748,15 @@ function BulkWorkedDialog({
             </div>
           )}
 
-          {error && (
-            <div className="rounded-lg bg-destructive/10 p-2 text-xs text-destructive">{error}</div>
-          )}
         </div>
 
         <DialogFooter className="gap-2">
+          {error && <DialogFailure>{error}</DialogFailure>}
           <Button variant="outline" onClick={onClose} disabled={submitting}>{t('close')}</Button>
           {conflicts.length > 0 ? (
             <Button onClick={() => onSaved(conflicts)}>{t('ok')}</Button>
           ) : (
-            <Button onClick={handleSave} loading={submitting}>
+            <Button variant={isClear ? 'destructive' : 'default'} onClick={handleSave} loading={submitting}>
               {isClear ? t('delete') : t('save')}
             </Button>
           )}
@@ -945,12 +944,10 @@ function BulkAbsenceDialog({
             </div>
           )}
 
-          {error && (
-            <div className="rounded-lg bg-destructive/10 p-2 text-xs text-destructive">{error}</div>
-          )}
         </div>
 
         <DialogFooter className="gap-2">
+          {error && <DialogFailure>{error}</DialogFailure>}
           <Button variant="outline" onClick={close} disabled={submitting}>{t('close')}</Button>
           {notRegistered ? (
             <Button onClick={close}>{t('ok')}</Button>
@@ -1100,12 +1097,10 @@ function DayInspectorDialog({
             </p>
           )}
 
-          {error && (
-            <div className="rounded-lg bg-destructive/10 p-2 text-xs text-destructive">{error}</div>
-          )}
         </div>
 
         <DialogFooter>
+          {error && <DialogFailure>{error}</DialogFailure>}
           <Button variant="outline" onClick={onClose}>{t('close')}</Button>
         </DialogFooter>
       </DialogContent>

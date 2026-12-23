@@ -94,23 +94,123 @@ export function contentIdsReferencedByHtml(html: string | null | undefined): Set
 }
 
 /**
- * The readable text of a mail body. The sender's own text part is used when
- * it is a complete rendering (mail clients generate it from the same HTML
- * with a better engine than ours); a stub ("This mail requires HTML") loses
- * to the flattened HTML part. Line endings normalised, outer whitespace
- * trimmed.
+ * Named character references a mail's HTML uses that the flattening
+ * (htmlToText) leaves as they are: the Swedish letters, the marks receipts
+ * print, and the invisible joiners that pad a preheader ("&zwnj; &zwnj;").
+ * Numeric references and &amp; &lt; &gt; &quot; &apos; &nbsp; it decodes
+ * itself.
+ */
+const NAMED_REFERENCES: Record<string, string> = {
+  aring: '\u00e5', auml: '\u00e4', ouml: '\u00f6', Aring: '\u00c5', Auml: '\u00c4', Ouml: '\u00d6',
+  eacute: '\u00e9', Eacute: '\u00c9', egrave: '\u00e8', uuml: '\u00fc', Uuml: '\u00dc', oslash: '\u00f8', Oslash: '\u00d8', aelig: '\u00e6', AElig: '\u00c6',
+  euro: '\u20ac', pound: '\u00a3', copy: '\u00a9', reg: '\u00ae', trade: '\u2122', deg: '\u00b0', times: '\u00d7', middot: '\u00b7', bull: '\u2022',
+  ndash: '-', mdash: '-', hellip: '...', laquo: '\u00ab', raquo: '\u00bb', lsquo: "'", rsquo: "'", ldquo: '"', rdquo: '"', sect: '\u00a7',
+  zwnj: '', zwj: '', shy: '', lrm: '', rlm: '', ensp: ' ', emsp: ' ', thinsp: ' ',
+}
+
+/** The named references above decoded in HTML, before it is flattened; any other is left for the flattening. */
+function decodeNamedReferences(html: string): string {
+  return html.replace(/&([A-Za-z]+);/g, (whole, name: string) => (name in NAMED_REFERENCES ? NAMED_REFERENCES[name] : whole))
+}
+
+/**
+ * The words of a link that leads to the document itself ("ladda ned denna
+ * PDF", "View receipt", "Visa fakturan"): its address is kept beside the
+ * words, so the rendering still says where the receipt is. Every other link
+ * (a logo, "Mitt konto", an unsubscribe) keeps only its words.
+ */
+const DOCUMENT_LINK_WORDS =
+  /(?<!\p{L})pdf(?!\p{L})|(?<!\p{L})(?:view|download|get|show|open|visa|se|ladda ned|ladda ner|h\u00e4mta|\u00f6ppna)(?!\p{L})[^.?!]{0,30}(?<!\p{L})(?:receipt|invoice|kvitto|kvittot|faktura|fakturan|underlag)(?!\p{L})/iu
+
+function keepDocumentLinks(html: string): string {
+  // Every part bounded, so a tag the mail never closes costs a bounded scan, not one to the end of the body.
+  return html.replace(/<a\b[^>]{0,2000}?\bhref\s{0,20}=\s{0,20}(["'])(https?:\/\/[^"'<>]{1,4000})\1[^>]{0,2000}>([\s\S]{0,400}?)<\/a\s{0,20}>/gi, (whole, _q: string, href: string, inner: string) => {
+    const words = inner.replace(/<[^>]+>/g, ' ')
+    return DOCUMENT_LINK_WORDS.test(words) ? `${inner} ${href.replace(/&amp;/gi, '&')} ` : whole
+  })
+}
+
+/** A line that only frames a heading or rules the page: "=====", "-----", "* * *". */
+const RULE_LINE = /^[\s=*_~#-]{3,}$/
+
+/**
+ * A line without the equals signs the sender's text part frames a heading
+ * in: "== Kunduppgifter ==" and "= Tack! =" (both ends), "= Tack" and
+ * "kvitto. =" (one end, set off by a space). Read character by character,
+ * so a line of the mail's own making costs its length, never more.
+ */
+function withoutFrame(line: string): string {
+  let start = 0
+  let end = line.length
+  while (start < end && line[start] === '=') start++
+  while (end > start && line[end - 1] === '=') end--
+  const inner = line.slice(start, end)
+  const lead = start > 0
+  const trail = end < line.length
+  if (lead && trail) return inner.trim()
+  if (lead && inner.startsWith(' ')) return inner.trim()
+  if (trail && inner.endsWith(' ')) return inner.trim()
+  return line
+}
+
+/**
+ * The text as a person reads a receipt: no frames, rules or invisible
+ * characters, and a block a mail prints twice (a mobile and a desktop copy
+ * of the same lines) only once. The words and the amounts are never changed.
+ */
+export function tidyBodyText(text: string): string {
+  const lines = text
+    .replace(/[\u200b-\u200d\u2060\ufeff\u034f\u00ad]/g, '')
+    .split('\n')
+    .map((line) => line.replace(/[ \t\u00a0]+/g, ' ').trim())
+    .map((line) => (RULE_LINE.test(line) ? '' : withoutFrame(line)))
+  const out: string[] = []
+  for (const line of lines) {
+    if (line === '' && (out.length === 0 || out[out.length - 1] === '')) continue
+    out.push(line)
+    // A block of up to eight lines printed twice in a row is kept once.
+    for (let size = 1; size <= 8 && size * 2 <= out.length; size++) {
+      const tail = out.slice(-size)
+      const before = out.slice(-size * 2, -size)
+      if (tail.some((l) => l !== '') && tail.every((l, i) => l === before[i])) {
+        out.splice(out.length - size, size)
+        break
+      }
+    }
+  }
+  return out.join('\n').trim()
+}
+
+/**
+ * The readable text of a mail body. The HTML part is what the sender
+ * designed and every mail client shows, so its flattening is the rendering:
+ * a receipt's rows keep their amounts beside their names, and the sender's
+ * text part, which often frames headings in equals signs and spells out every
+ * tracking link, is used only when the HTML part is a stub of it ("view this
+ * mail in a browser") or the mail has no HTML. Line endings normalised,
+ * tidied (tidyBodyText), outer whitespace trimmed.
  */
 export function emailBodyToText(html: string | null | undefined, text: string | null | undefined): string {
-  const fromHtml = html?.trim() ? htmlToText(html, MAX_RENDERED_BODY_CHARS) : ''
-  const fromText = (text ?? '').replace(/\r\n?/g, '\n').replace(/[ \t]+\n/g, '\n').trim().slice(0, MAX_RENDERED_BODY_CHARS)
+  const fromHtml = html?.trim() ? tidyBodyText(htmlToText(keepDocumentLinks(decodeNamedReferences(html)), MAX_RENDERED_BODY_CHARS)) : ''
+  const fromText = tidyBodyText((text ?? '').replace(/\r\n?/g, '\n').slice(0, MAX_RENDERED_BODY_CHARS))
   if (!fromHtml) return fromText
   if (!fromText) return fromHtml
-  const compact = (s: string) => s.replace(/\s+/g, '').length
-  return compact(fromText) * 2 >= compact(fromHtml) ? fromText : fromHtml
+  // What a person reads, links left out: a text part that spells out every tracking link is no longer for it.
+  const readable = (s: string) => s.replace(/<?\[?https?:\/\/[^\s\]>]+\]?>?/g, '').replace(/\s+/g, '').length
+  return readable(fromHtml) * 2 >= readable(fromText) ? fromHtml : fromText
 }
 
 export function isSubstantiveBody(text: string): boolean {
   return text.replace(/\s+/g, '').length >= SUBSTANTIVE_BODY_MIN_CHARS
+}
+
+/**
+ * Whether the mail says enough to be filed by its body: either of its parts,
+ * read on its own. The rendering prefers the HTML part (emailBodyToText); a
+ * forward whose header only the text part carries is no note for that.
+ */
+export function isSubstantiveMail(html: string | null | undefined, text: string | null | undefined): boolean {
+  return isSubstantiveBody(emailBodyToText(html, text)) || isSubstantiveBody(emailBodyToText(null, text)) || isSubstantiveBody(emailBodyToText(html, null))
 }
 
 // ── Text made safe for a standard PDF font ─────────────────────
@@ -234,7 +334,7 @@ export function buildEmailBodyUnderlagModel(
 ): EmailBodyUnderlagModel | null {
   const text = emailBodyToText(input.html, input.text)
   if (!text) return null
-  if (opts.requireSubstantive && !isSubstantiveBody(text)) return null
+  if (opts.requireSubstantive && !isSubstantiveMail(input.html, input.text)) return null
 
   const safe = pdfSafeText(text)
   const truncated =

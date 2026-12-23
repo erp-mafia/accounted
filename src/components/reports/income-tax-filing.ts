@@ -252,6 +252,11 @@ const CONNECT_CODES = new Set([
   'MISSING_SCOPE',
 ])
 
+/** Whether logging in with BankID again is the way out of a refusal. */
+export function needsBankId({ code, connect }: Refusal): boolean {
+  return connect === true || CONNECT_CODES.has(code ?? '')
+}
+
 /** What went wrong with a call, as the panel says it. */
 export interface Failure {
   message: string
@@ -261,10 +266,10 @@ export interface Failure {
 
 export function failureFrom(refusal: Refusal, options: { locale: ErrorLocale; fallback: string }): Failure {
   // Listed under the message: left in, the findings would be read as a form's field errors.
-  const { errors, connect, ...answer } = refusal
+  const { errors, connect: _connect, ...answer } = refusal
   return {
     message: getErrorMessage(answer, options),
-    connect: connect === true || CONNECT_CODES.has(answer.code ?? ''),
+    connect: needsBankId(refusal),
     errors: errors ?? [],
   }
 }

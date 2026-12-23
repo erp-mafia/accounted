@@ -1,12 +1,11 @@
 'use client'
 
 import type { ReactNode } from 'react'
-import Link from 'next/link'
 import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
-import { HelpPopover } from '@/components/ui/help-popover'
 import { StatusGlyph } from '@/components/ui/status-glyph'
 import { ArrowTopRightOnSquareIcon, ExclamationCircleIcon } from '@/components/icons'
+import { DeclarationSection } from '@/components/reports/declaration-parts'
 import { timeOfDayStockholm, todayIsoStockholm } from '@/lib/dates/iso'
 import type { ErrorLocale } from '@/lib/errors/get-error-message'
 import {
@@ -60,18 +59,24 @@ export function FilingPanel({
   overview,
   sent,
   checkFailed,
+  loginFailed = null,
   busy,
   unsaved,
   locked,
   lockedTitle,
   onSend,
   onCheck,
+  onLogIn,
+  otherWay,
+  unsavedHint,
 }: {
   overview: Overview
   /** The last send of the visit, or null. */
   sent: Sent | null
   /** What went wrong with the last status check, or null. */
   checkFailed: Refusal | null
+  /** Why the BankID login the person came back from did not work, or null. */
+  loginFailed?: string | null
   busy: 'checking' | 'sending' | null
   /** The page holds figures that are not saved. */
   unsaved: boolean
@@ -80,6 +85,12 @@ export function FilingPanel({
   lockedTitle: string | undefined
   onSend: () => void
   onCheck: () => void
+  /** Log in with BankID and come back to go on with what was pressed. */
+  onLogIn: () => void
+  /** The button for filing without this step, beside the one that sends. */
+  otherWay?: ReactNode
+  /** Where the figures that are not saved are, after the sentence that asks to save them. */
+  unsavedHint?: ReactNode
 }) {
   const t = useTranslations('income_tax_filing')
   const locale = useLocale() as ErrorLocale
@@ -91,6 +102,7 @@ export function FilingPanel({
     ...(failed?.kind === 'refused' ? [failureFrom(failed.refusal, { locale, fallback: t('send_failed') })] : []),
     ...(failed?.kind === 'lost' ? [{ message: t('send_unclear'), connect: false, errors: [] }] : []),
     ...(checkFailed ? [failureFrom(checkFailed, { locale, fallback: t('check_failed') })] : []),
+    ...(loginFailed ? [{ message: loginFailed, connect: true, errors: [] }] : []),
   ]
   const heading =
     stored === null
@@ -100,31 +112,28 @@ export function FilingPanel({
         : notFiled
           ? t('not_filed')
           : statusWords(stored.current)
+  const statusFiled = stored?.current ? STATUS_KEYS[stored.current.status] === 'status_filed' : false
   // An underlag that waits says both highlighted points itself: it is not
   // filed until signed, and its link is where it is signed.
   const saidByUnderlag = saved?.state === 'waiting' && received !== 'final_tax'
+  // Without the login nothing else here works, so it is the one filled button.
+  const logInFirst = failures.some(({ connect }) => connect)
 
   return (
-    <section>
-      <div className="mb-1 flex items-center gap-2 px-1">
-        <h3 className="font-sans text-xs font-medium text-muted-foreground">{t('title')}</h3>
-        <HelpPopover>
-          <FilingHelp form={form} stored={stored} />
-        </HelpPopover>
-        <div className="h-px flex-1 bg-border/60" />
-      </div>
-      <div className="space-y-3 px-1 pt-2 text-sm">
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-          {stored?.current && STATUS_KEYS[stored.current.status] === 'status_filed' && <StatusGlyph tone="ok" size={16} />}
-          <p className="font-medium">{heading}</p>
-          {stored && (
-            <p className="text-muted-foreground">
-              {t('checked_on', { time: timeOf(stored.checkedAt) })} {filingMayNotShow && t('filing_may_not_show')}
-            </p>
-          )}
-        </div>
+    <DeclarationSection title={t('title')} help={<FilingHelp form={form} stored={stored} />}>
+      <div className="space-y-4 text-sm">
+        {/* What Skatteverket has comes first once it has something; until then
+            it is the small line at the end. */}
+        {received && (
+          <p className="flex items-center gap-2 font-medium">
+            {statusFiled && <StatusGlyph tone="ok" size={16} />}
+            {heading}
+          </p>
+        )}
 
-        {saved && <SavedUnderlag saved={saved} stale={stale} refused={refused} received={received} />}
+        {saved && (
+          <SavedUnderlag saved={saved} stale={stale} refused={refused} received={received} signIsNext={!logInFirst} />
+        )}
         {unclear && (
           <p>
             {t('attempt_unclear', { time: timeOf(unclear.createdAt) })} {t('send_replace')}
@@ -133,32 +142,11 @@ export function FilingPanel({
         {notSaved && <NotSavedAttempt attempt={notSaved} raTom={raTom} />}
         {!saidByUnderlag && <p className="max-w-2xl">{t('send_intro')}</p>}
 
-        {unsaved && <p>{t('save_first')}</p>}
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            variant={sendIsNext ? 'default' : 'outline'}
-            onClick={onSend}
-            loading={busy === 'sending'}
-            disabled={locked || unsaved || busy !== null}
-            title={lockedTitle}
-          >
-            {saved ? t('send_again_action') : t('send_action')}
-          </Button>
-          <Button
-            variant="outline"
-            onClick={onCheck}
-            loading={busy === 'checking'}
-            disabled={locked || busy !== null}
-            title={lockedTitle}
-          >
-            {t('check_action')}
-          </Button>
-          {failures.some(({ connect }) => connect) && (
-            <Button variant="ghost" asChild>
-              <Link href="/settings/skatteverket">{t('connect_action')}</Link>
-            </Button>
-          )}
-        </div>
+        {unsaved && (
+          <p>
+            {t('save_first')} {unsavedHint}
+          </p>
+        )}
         {failures.map(({ message, errors }) => (
           <div key={message} role="alert" className="space-y-1 text-destructive">
             <div className="flex items-start gap-2">
@@ -172,8 +160,42 @@ export function FilingPanel({
             )}
           </div>
         ))}
+        <div className="flex flex-wrap items-center gap-2">
+          {logInFirst && (
+            <Button onClick={onLogIn} disabled={locked || unsaved || busy !== null} title={lockedTitle}>
+              {t('connect_action')}
+            </Button>
+          )}
+          <Button
+            variant={sendIsNext && !logInFirst ? 'default' : 'outline'}
+            onClick={onSend}
+            loading={busy === 'sending'}
+            disabled={locked || unsaved || busy !== null}
+            title={lockedTitle}
+          >
+            {saved ? t('send_again_action') : t('send_action')}
+          </Button>
+          {otherWay}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+          <p>
+            {!received && <>{heading}. </>}
+            {stored && t('checked_on', { time: timeOf(stored.checkedAt) })} {filingMayNotShow && t('filing_may_not_show')}
+          </p>
+          <Button
+            variant="link"
+            className="text-xs"
+            onClick={onCheck}
+            loading={busy === 'checking'}
+            disabled={locked || busy !== null}
+            title={lockedTitle}
+          >
+            {t('check_action')}
+          </Button>
+        </div>
       </div>
-    </section>
+    </DeclarationSection>
   )
 }
 
@@ -227,11 +249,14 @@ function SavedUnderlag({
   stale,
   refused,
   received,
+  signIsNext,
 }: {
   saved: Attempt
   stale: boolean | null
   refused: string[] | null
   received: Received
+  /** False while the BankID login answers what was just pressed: that is the filled button. */
+  signIsNext: boolean
 }) {
   const t = useTranslations('income_tax_filing')
   const time = timeOf(saved.createdAt)
@@ -253,7 +278,11 @@ function SavedUnderlag({
         <>
           <p className="text-xs leading-snug">{waiting ? t('sign_purpose') : t('look_purpose')}</p>
           {/* The figures have changed, or what stops a new underlag comes first: not the signature. */}
-          <Button asChild variant={waiting && stale !== true && refused === null ? 'default' : 'outline'} className="gap-2">
+          <Button
+            asChild
+            variant={signIsNext && waiting && stale !== true && refused === null ? 'default' : 'outline'}
+            className="gap-2"
+          >
             <a href={saved.signingUrl} target="_blank" rel="noopener noreferrer">
               <ArrowTopRightOnSquareIcon className="h-4 w-4" />
               {waiting ? t('sign_action') : t('look_action')}

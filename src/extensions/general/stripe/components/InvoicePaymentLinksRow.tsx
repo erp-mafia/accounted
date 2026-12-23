@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { Switch } from '@/components/ui/switch'
+import { RowFailure } from '@/components/ui/row-failure'
 import { HelpPopover } from '@/components/ui/help-popover'
 import { useSaveSettings } from '@/components/settings/use-save-settings'
 import { useCompanySettings } from '@/lib/reference-data/hooks'
@@ -22,20 +23,23 @@ export function InvoicePaymentLinksRow() {
   const { settings, isLoading, updateSettings } = useCompanySettings()
   const saveSettings = useSaveSettings()
   const [saving, setSaving] = useState(false)
+  // A failed save says so under the switch's row (RowFailure), never in a toast.
+  const [failure, setFailure] = useState<string | null>(null)
   const enabled = settings?.invoice_payment_links_enabled === true
 
   async function handleToggle(value: boolean) {
+    setFailure(null)
     setSaving(true)
     const saved = await saveSettings(
       { invoice_payment_links_enabled: value },
-      { failedTitle: t('invoice_links_save_failed') },
+      { failedTitle: t('invoice_links_save_failed'), onFailure: setFailure },
     )
     if (saved) updateSettings({ invoice_payment_links_enabled: value })
     setSaving(false)
   }
 
   return (
-    <div className="flex items-center justify-between gap-4 border-t-hairline pt-4">
+    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t-hairline pt-4">
       <div className="min-w-0">
         <p className="flex items-center gap-2 text-sm font-medium">
           {t('invoice_links_title')}
@@ -55,6 +59,7 @@ export function InvoicePaymentLinksRow() {
         disabled={saving || isLoading || !settings}
         aria-label={t('invoice_links_title')}
       />
+      <RowFailure className="basis-full">{failure}</RowFailure>
     </div>
   )
 }

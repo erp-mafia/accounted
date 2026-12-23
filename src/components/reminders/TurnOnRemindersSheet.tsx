@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useId, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
+import { RowFailure } from '@/components/ui/row-failure'
 import { Checkbox } from '@/components/ui/checkbox'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { Input } from '@/components/ui/input'
@@ -264,7 +265,7 @@ function TurnOnRemindersSheetContent({ open, onOpenChange, onChanged }: TurnOnRe
                 onAttestedRetry={(ids) => sendNow(ids, true)}
               />
             )}
-            {sendError && <p className="text-[13px] text-destructive">{sendError}</p>}
+            <RowFailure>{sendError}</RowFailure>
 
             {overview?.collectionsConnected && <p className="text-[13px] leading-relaxed">{t('collections_note', { appName })}</p>}
 

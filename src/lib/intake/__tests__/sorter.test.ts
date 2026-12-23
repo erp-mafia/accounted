@@ -159,6 +159,26 @@ describe('sortEnvelope: the mailbox door opens exactly what it opened before', (
     expect(sortEnvelope(envelope({ subject: 'Lunch på fredag?' }), door)).toEqual({ open: false, reason: 'names_no_document' })
   })
 
+  it('leaves unread a reply with nothing attached: people writing about a document, not the document', () => {
+    const door = { id: 'mailbox' as const, mailboxAddress: MAILBOX }
+    for (const subject of ['Re: Problem vid betalning av fakturan', 'SV: Kvitto saknas', 'Svar: faktura 1001', 'AW: Invoice #A-2041']) {
+      expect(sortEnvelope(envelope({ subject }), door)).toEqual({ open: false, reason: 'conversation' })
+    }
+    // A supplier that replies with the invoice attached, and a forward, are opened as before.
+    expect(sortEnvelope(envelope({ subject: 'Re: Faktura 1001', attachmentNames: ['Faktura_1001.pdf'] }), door).open).toBe(true)
+    expect(sortEnvelope(envelope({ subject: 'Fwd: Kvitto från Circle K' }), door).open).toBe(true)
+    expect(sortEnvelope(envelope({ subject: 'Regarding: invoice 4' }), door).open).toBe(true)
+  })
+
+  it("leaves unread an issue tracker's notification, never the same host's billing mail", () => {
+    const door = { id: 'mailbox' as const, mailboxAddress: MAILBOX }
+    const ticket = 'crm | Korttransaktioner med kvitton (#1520)'
+    expect(sortEnvelope(envelope({ from: '"Någon (@nagon)" <gitlab@mg.gitlab.com>', subject: ticket }), door)).toEqual({ open: false, reason: 'notification' })
+    expect(sortEnvelope(envelope({ from: 'GitHub <notifications@github.com>', subject: '[org/repo] Faktura-export (#12)' }), door)).toEqual({ open: false, reason: 'notification' })
+    expect(sortEnvelope(envelope({ from: 'Jira <jira@exempel.atlassian.net>', subject: 'Kvitto saknas' }), door)).toEqual({ open: false, reason: 'notification' })
+    expect(sortEnvelope(envelope({ from: 'GitHub <noreply@github.com>', subject: '[GitHub] Payment receipt' }), door).open).toBe(true)
+  })
+
   it('says what an opened mail is expected to hold, subject before attachment names', () => {
     const door = { id: 'mailbox' as const, mailboxAddress: MAILBOX }
     const expectOf = (mail: ReturnType<typeof envelope>) => {
@@ -169,6 +189,9 @@ describe('sortEnvelope: the mailbox door opens exactly what it opened before', (
     expect(expectOf(envelope({ subject: 'Orderbekräftelse 55120' }))).toEqual({ kind: 'receipt', role: 'order_confirmation' })
     expect(expectOf(envelope({ subject: 'Bokningsbekräftelse: hotellet' }))).toEqual({ kind: 'receipt', role: 'booking_confirmation' })
     expect(expectOf(envelope({ subject: 'Ditt kvitto' }))).toEqual({ kind: 'receipt', role: 'receipt' })
+    // A payment that went through is its receipt (Booking.com's "Betalning genomförd").
+    expect(expectOf(envelope({ subject: 'Betalning genomförd' }))).toEqual({ kind: 'receipt', role: 'receipt' })
+    expect(expectOf(envelope({ subject: 'Payment successful' }))).toEqual({ kind: 'receipt', role: 'receipt' })
     expect(expectOf(envelope({ subject: 'Faktura 10023' }))).toEqual({ kind: 'supplier_invoice', role: null })
     expect(expectOf(envelope({ subject: 'Hej', attachmentNames: ['underlag.pdf'] }))).toEqual({ kind: null, role: null })
     expect(expectOf(envelope({ subject: 'Faktura 10023', attachmentNames: ['kvitto.pdf'] }))).toEqual({ kind: 'supplier_invoice', role: null })

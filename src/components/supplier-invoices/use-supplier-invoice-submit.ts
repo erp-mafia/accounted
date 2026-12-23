@@ -136,6 +136,8 @@ export function useSupplierInvoiceSubmit({
   acknowledgesInReview,
 }: UseSupplierInvoiceSubmitParams) {
   const [isSubmitting, setIsSubmitting] = useState(false)
+  // A check that stops the registration says so in the form's action bar (RowFailure), never in a toast.
+  const [submitFailure, setSubmitFailure] = useState<string | null>(null)
   const [showReview, setShowReview] = useState(false)
   // The submitted form and the bank row it is matched to, as one value: a
   // new submit starts a new one, so a row picked for an earlier submit never
@@ -247,20 +249,13 @@ export function useSupplierInvoiceSubmit({
   }
 
   async function onSubmit(data: SupplierInvoiceFormData) {
+    setSubmitFailure(null)
     if (documentUploadInProgress) {
-      toast({
-        title: t('document_upload_in_progress_title'),
-        description: t('document_upload_in_progress_description'),
-        variant: 'destructive',
-      })
+      setSubmitFailure(`${t('document_upload_in_progress_title')}: ${t('document_upload_in_progress_description')}`)
       return
     }
     if (documentUploadFailed) {
-      toast({
-        title: t('document_upload_failed_title'),
-        description: t('document_upload_failed_description'),
-        variant: 'destructive',
-      })
+      setSubmitFailure(`${t('document_upload_failed_title')}: ${t('document_upload_failed_description')}`)
       return
     }
     // Hard block: under faktureringsmetoden without deferred booking (and for
@@ -271,22 +266,18 @@ export function useSupplierInvoiceSubmit({
     // Kontantmetoden books at payment and deferred booking at the Bokför step,
     // so neither is blocked here (see showNoPeriodWarning).
     if (showNoPeriodWarning) {
-      toast({
-        title: t('warning_title'),
-        description: t('no_period_warning', { date: data.invoice_date }),
-        variant: 'destructive',
-      })
+      setSubmitFailure(`${t('warning_title')}: ${t('no_period_warning', { date: data.invoice_date })}`)
       return
     }
     if (!data.supplier_id) {
       if (onMissingField) onMissingField('supplier')
-      else toast({ title: t('supplier_missing_title'), description: t('supplier_missing_description'), variant: 'destructive' })
+      else setSubmitFailure(`${t('supplier_missing_title')}: ${t('supplier_missing_description')}`)
       return
     }
     // A självfaktura takes its number from the company's series (crm#1367).
     if (!data.supplier_invoice_number && !data.is_self_billed) {
       if (onMissingField) onMissingField('invoice_number')
-      else toast({ title: t('invoice_number_missing_title'), description: t('invoice_number_missing_description'), variant: 'destructive' })
+      else setSubmitFailure(`${t('invoice_number_missing_title')}: ${t('invoice_number_missing_description')}`)
       return
     }
     // The dokument-först table starts with zero rows (the ghost entry row is
@@ -295,11 +286,7 @@ export function useSupplierInvoiceSubmit({
     if (data.items.length === 0) {
       if (onMissingField) onMissingField('rows')
       else {
-        toast({
-          title: t('account_missing_title'),
-          description: t('account_missing_description', { row: 1 }),
-          variant: 'destructive',
-        })
+        setSubmitFailure(`${t('account_missing_title')}: ${t('account_missing_description', { row: 1 })}`)
       }
       return
     }
@@ -307,11 +294,7 @@ export function useSupplierInvoiceSubmit({
     if (rowWithoutAccount !== -1) {
       if (onMissingField) onMissingField('row_account', rowWithoutAccount)
       else {
-        toast({
-          title: t('account_missing_title'),
-          description: t('account_missing_description', { row: rowWithoutAccount + 1 }),
-          variant: 'destructive',
-        })
+        setSubmitFailure(`${t('account_missing_title')}: ${t('account_missing_description', { row: rowWithoutAccount + 1 })}`)
       }
       return
     }
@@ -319,7 +302,7 @@ export function useSupplierInvoiceSubmit({
     // "services" booked EU goods in the wrong box (crm#1323).
     if (reverseChargeKindMissing(data, euSupplier)) {
       if (onMissingField) onMissingField('reverse_charge_kind')
-      else toast({ title: t('warning_title'), description: t('reverse_charge_kind_missing'), variant: 'destructive' })
+      else setSubmitFailure(`${t('warning_title')}: ${t('reverse_charge_kind_missing')}`)
       return
     }
     // Only 25/12/6/0 % are legal Swedish VAT rates (ML 2023:200). The free-text
@@ -329,14 +312,7 @@ export function useSupplierInvoiceSubmit({
     if (!data.reverse_charge) {
       const rowWithIllegalRate = findIllegalVatRateRow(data.items)
       if (rowWithIllegalRate !== -1) {
-        toast({
-          title: t('illegal_vat_rate_title'),
-          description: t('illegal_vat_rate_description', {
-            row: rowWithIllegalRate + 1,
-            rate: rateToPctString(data.items[rowWithIllegalRate].vat_rate),
-          }),
-          variant: 'destructive',
-        })
+        setSubmitFailure(`${t('illegal_vat_rate_title')}: ${t('illegal_vat_rate_description', { row: rowWithIllegalRate + 1, rate: rateToPctString(data.items[rowWithIllegalRate].vat_rate), })}`)
         return
       }
     }
@@ -353,19 +329,11 @@ export function useSupplierInvoiceSubmit({
         item.accrual_period_end < item.accrual_period_start,
     )
     if (incompleteAccrual) {
-      toast({
-        title: ta('incomplete_toast_title'),
-        description: ta('incomplete_toast_description'),
-        variant: 'destructive',
-      })
+      setSubmitFailure(`${ta('incomplete_toast_title')}: ${ta('incomplete_toast_description')}`)
       return
     }
     if (data.invoice_date && invoiceMonthOnlyAccrualRows(data.invoice_date, openAccrualItems).length > 0) {
-      toast({
-        title: ta('invoice_month_toast_title'),
-        description: ta('invoice_month_toast_description'),
-        variant: 'destructive',
-      })
+      setSubmitFailure(`${ta('invoice_month_toast_title')}: ${ta('invoice_month_toast_description')}`)
       return
     }
 
@@ -719,6 +687,7 @@ export function useSupplierInvoiceSubmit({
 
   return {
     isSubmitting,
+    submitFailure,
     showReview,
     setShowReview,
     pendingData,

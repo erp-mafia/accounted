@@ -9,6 +9,8 @@ import {
   DialogHeader,
   DialogTitle,
   DialogFooter,
+  DialogFailure,
+  useDialogFailure,
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -89,6 +91,8 @@ export default function CorrectionEntryDialog({ entry, open, onOpenChange, onCor
   const [originalLock, setOriginalLock] = useState<'locked' | 'closed' | null>(null)
   const originalLocked = originalLock !== null
   const [isSubmitting, setIsSubmitting] = useState(false)
+  // A refused ändringsverifikat says so in the footer in front (DialogFailure), never in a toast.
+  const [dialogFailure, setDialogFailure] = useDialogFailure(open)
   // Non-null when the server refused with CORRECTION_CHAIN_TOO_DEEP: holds the
   // reported chain depth and opens the bypass confirm ("Rätta ändå").
   const [deepChainDepth, setDeepChainDepth] = useState<number | null>(null)
@@ -257,6 +261,7 @@ export default function CorrectionEntryDialog({ entry, open, onOpenChange, onCor
       setNegatesOriginal(true)
       return
     }
+    setDialogFailure(null)
     setIsSubmitting(true)
     try {
       const apiLines = lines.map((l) => ({
@@ -326,11 +331,7 @@ export default function CorrectionEntryDialog({ entry, open, onOpenChange, onCor
       onCorrected()
     } catch (err) {
       const anyErr = err as { body?: unknown; status?: number }
-      toast({
-        title: 'Kunde inte spara ändringsverifikat',
-        description: getErrorMessage(anyErr.body ?? err, { context: 'journal_entry', statusCode: anyErr.status }),
-        variant: 'destructive',
-      })
+      setDialogFailure(`Kunde inte spara ändringsverifikat: ${getErrorMessage(anyErr.body ?? err, { context: 'journal_entry', statusCode: anyErr.status })}`)
     } finally {
       setIsSubmitting(false)
     }
@@ -506,6 +507,7 @@ export default function CorrectionEntryDialog({ entry, open, onOpenChange, onCor
         </div>
 
         <DialogFooter>
+          {dialogFailure && <DialogFailure>{dialogFailure}</DialogFailure>}
           <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={isSubmitting}>
             Avbryt
           </Button>
@@ -529,6 +531,7 @@ export default function CorrectionEntryDialog({ entry, open, onOpenChange, onCor
               {t('deep_chain_body', { depth: deepChainDepth ?? 3 })}
             </p>
             <DialogFooter>
+              {dialogFailure && <DialogFailure>{dialogFailure}</DialogFailure>}
               <Button variant="ghost" onClick={() => setDeepChainDepth(null)} disabled={isSubmitting}>
                 {t('deep_chain_cancel')}
               </Button>
@@ -554,6 +557,7 @@ export default function CorrectionEntryDialog({ entry, open, onOpenChange, onCor
               {t('negates_original_body', { voucher: formatVoucher(entry) })}
             </p>
             <DialogFooter>
+              {dialogFailure && <DialogFailure>{dialogFailure}</DialogFailure>}
               <Button variant="ghost" onClick={() => setNegatesOriginal(false)} disabled={isSubmitting}>
                 {t('negates_original_cancel')}
               </Button>

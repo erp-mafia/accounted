@@ -13,6 +13,7 @@ import {
   useDialogFailure,
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
+import { RowFailure } from '@/components/ui/row-failure'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useToast } from '@/components/ui/use-toast'
@@ -162,7 +163,7 @@ export default function SplitOpeningBalanceDialog({ fiscalPeriodId, open, onOpen
           </div>
         )}
 
-        {loadError && <p role="alert" className="text-sm text-destructive">{loadError}</p>}
+        <RowFailure>{loadError}</RowFailure>
 
         {preview && (
           <div className="space-y-4 animate-fade-in">

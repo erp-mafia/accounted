@@ -50,7 +50,7 @@ describe('ink2sTaxComputation', () => {
       '7770': 60000,
     })
 
-    expect(computation.lines[0]).toEqual({ key: 'result', point: '4.2', sign: '', amount: -50000 })
+    expect(computation.lines[0]).toEqual({ key: 'result', point: '4.2', label: 'Årets resultat (förlust)', sign: '', amount: -50000 })
     expect(computation.lines.map((line) => line.key)).toEqual(['result', 'deficit_brought', 'deficit_amount_block'])
     expect(signedSum(computation.lines)).toBe(-60000)
     expect(computation.deficit).toBe(60000)

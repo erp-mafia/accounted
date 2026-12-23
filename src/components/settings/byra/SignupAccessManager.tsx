@@ -1,16 +1,16 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { Fragment, useCallback, useEffect, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { PlusIcon, XMarkIcon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
+import { RowFailure, useRowFailure } from '@/components/ui/row-failure'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
 import { TD_CLASS, TH_CLASS } from '@/components/ui/dry-table'
-import { useToast } from '@/components/ui/use-toast'
 import { SettingsRow, SettingsRowNote } from '@/components/settings/SettingsRows'
 import { formatDate } from '@/lib/utils'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
@@ -28,6 +28,10 @@ interface AccessData {
   entries: AllowlistEntry[]
 }
 
+/** RowFailure keys of the mode switch and the add form (an entry row is keyed by its id). */
+const MODE_ROW = 'mode'
+const ADD_ROW = 'add'
+
 /**
  * Invite-only signup management (2026-08-27): the mode switch and the email
  * allowlist for the byrå's brand domain. Company invites bypass the list, so
@@ -39,12 +43,13 @@ interface AccessData {
 export default function SignupAccessManager() {
   const t = useTranslations('clients')
   const locale = useLocale() as ErrorLocale
-  const { toast } = useToast()
   const [data, setData] = useState<AccessData | null>(null)
   const [loadError, setLoadError] = useState<'no_brand' | 'failed' | null>(null)
   const [savingMode, setSavingMode] = useState(false)
   const [adding, setAdding] = useState(false)
   const [removingId, setRemovingId] = useState<string | null>(null)
+  // A row action that failed says so under its row (RowFailure), never in a toast.
+  const { failureFor, fail: failRow, clear: clearRowFailure } = useRowFailure()
   const [email, setEmail] = useState('')
   const [note, setNote] = useState('')
 
@@ -73,6 +78,7 @@ export default function SignupAccessManager() {
 
   const toggleMode = async (inviteOnly: boolean) => {
     if (!data) return
+    clearRowFailure()
     setSavingMode(true)
     const previous = data.brand.signupMode
     setData({
@@ -85,7 +91,7 @@ export default function SignupAccessManager() {
           ? { ...current, brand: { ...current.brand, signupMode: previous } }
           : current,
       )
-      toast({ title, variant: 'destructive' })
+      failRow(MODE_ROW, title)
     }
     try {
       const res = await fetch('/api/clients/signup-access', {
@@ -108,6 +114,7 @@ export default function SignupAccessManager() {
   const addEntry = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault()
     if (!email.trim() || !data) return
+    clearRowFailure()
     setAdding(true)
     try {
       const res = await fetch('/api/clients/signup-access', {
@@ -120,13 +127,12 @@ export default function SignupAccessManager() {
       })
       const json = await res.json().catch(() => ({}))
       if (!res.ok) {
-        toast({
-          title:
-            res.status === 409
-              ? t('access_duplicate')
-              : getErrorMessage(json, { locale, statusCode: res.status, fallback: t('access_save_failed') }),
-          variant: 'destructive',
-        })
+        failRow(
+          ADD_ROW,
+          res.status === 409
+            ? t('access_duplicate')
+            : getErrorMessage(json, { locale, statusCode: res.status, fallback: t('access_save_failed') }),
+        )
         return
       }
       // Functional update: a concurrent mode toggle or remove must not be
@@ -139,7 +145,7 @@ export default function SignupAccessManager() {
       setEmail('')
       setNote('')
     } catch {
-      toast({ title: t('access_save_failed'), variant: 'destructive' })
+      failRow(ADD_ROW, t('access_save_failed'))
     } finally {
       setAdding(false)
     }
@@ -147,6 +153,7 @@ export default function SignupAccessManager() {
 
   const removeEntry = async (id: string) => {
     if (!data) return
+    clearRowFailure()
     setRemovingId(id)
     try {
       const res = await fetch('/api/clients/signup-access', {
@@ -156,10 +163,7 @@ export default function SignupAccessManager() {
       })
       if (!res.ok) {
         const body = await res.json().catch(() => ({}))
-        toast({
-          title: getErrorMessage(body, { locale, statusCode: res.status, fallback: t('access_save_failed') }),
-          variant: 'destructive',
-        })
+        failRow(id, getErrorMessage(body, { locale, statusCode: res.status, fallback: t('access_save_failed') }))
         return
       }
       // Functional update: see addEntry. Avoids clobbering a concurrent
@@ -170,7 +174,7 @@ export default function SignupAccessManager() {
           : current,
       )
     } catch {
-      toast({ title: t('access_save_failed'), variant: 'destructive' })
+      failRow(id, t('access_save_failed'))
     } finally {
       setRemovingId(null)
     }
@@ -216,6 +220,7 @@ export default function SignupAccessManager() {
           onCheckedChange={(checked) => void toggleMode(checked)}
           aria-label={t('access_mode_label', { domain: data.brand.domain })}
         />
+        <RowFailure className="basis-full">{failureFor(MODE_ROW)}</RowFailure>
       </SettingsRow>
 
       <section className="space-y-4">
@@ -253,6 +258,7 @@ export default function SignupAccessManager() {
               {!adding && <PlusIcon className="h-4 w-4" />}
               {t('access_add')}
             </Button>
+            <RowFailure className="basis-full">{failureFor(ADD_ROW)}</RowFailure>
           </form>
         )}
 
@@ -270,7 +276,8 @@ export default function SignupAccessManager() {
             </thead>
             <tbody>
               {data.entries.map((entry) => (
-                <tr key={entry.id} className="hover:bg-secondary/35">
+                <Fragment key={entry.id}>
+                <tr className="hover:bg-secondary/35">
                   <td className={TD_CLASS}>{entry.email}</td>
                   <td className={`${TD_CLASS} text-muted-foreground`}>
                     {entry.note || ''}
@@ -293,6 +300,14 @@ export default function SignupAccessManager() {
                     </td>
                   )}
                 </tr>
+                {failureFor(entry.id) && (
+                  <tr>
+                    <td colSpan={canEdit ? 4 : 3} className="px-2 pb-2">
+                      <RowFailure>{failureFor(entry.id)}</RowFailure>
+                    </td>
+                  </tr>
+                )}
+                </Fragment>
               ))}
             </tbody>
           </table>

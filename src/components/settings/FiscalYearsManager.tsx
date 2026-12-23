@@ -141,10 +141,11 @@ export function FiscalYearsManager() {
     setEditTarget(period)
   }
 
+  /** Runs inside its confirm: a refusal is returned and said in the confirm's footer. */
   async function runLockAction(
     period: FiscalPeriod,
     action: 'lock' | 'unlock' | 'reopen-external',
-  ) {
+  ): Promise<string | undefined> {
     setMutatingId(period.id)
     try {
       const res = await fetch(`/api/bookkeeping/fiscal-periods/${period.id}/${action}`, {
@@ -166,36 +167,37 @@ export function FiscalYearsManager() {
       })
       await refreshPeriods()
     } catch (err) {
-      toast({
-        title: t('fy_action_error'),
-        description: err instanceof Error ? getUserErrorMessage(err) : undefined,
-        variant: 'destructive',
-      })
+      // Not swallowed: the confirm stays open and says it in its footer.
+      return [t('fy_action_error'), err instanceof Error ? getUserErrorMessage(err) : undefined].filter(Boolean).join(': ')
     } finally {
       setMutatingId(null)
     }
   }
 
   async function handleLock(period: FiscalPeriod) {
-    const ok = await confirm({
-      title: t('fy_lock_confirm_title'),
-      description: t('fy_lock_confirm_body', { name: period.name }),
-      confirmLabel: t('fy_action_lock'),
-      cancelLabel: t('fy_confirm_cancel'),
-      variant: 'warning',
-    })
-    if (ok) await runLockAction(period, 'lock')
+    await confirm(
+      {
+        title: t('fy_lock_confirm_title'),
+        description: t('fy_lock_confirm_body', { name: period.name }),
+        confirmLabel: t('fy_action_lock'),
+        cancelLabel: t('fy_confirm_cancel'),
+        variant: 'warning',
+      },
+      () => runLockAction(period, 'lock'),
+    )
   }
 
   async function handleUnlock(period: FiscalPeriod) {
-    const ok = await confirm({
-      title: t('fy_unlock_confirm_title'),
-      description: t('fy_unlock_confirm_body', { name: period.name }),
-      confirmLabel: t('fy_action_unlock'),
-      cancelLabel: t('fy_confirm_cancel'),
-      variant: 'warning',
-    })
-    if (ok) await runLockAction(period, 'unlock')
+    await confirm(
+      {
+        title: t('fy_unlock_confirm_title'),
+        description: t('fy_unlock_confirm_body', { name: period.name }),
+        confirmLabel: t('fy_action_unlock'),
+        cancelLabel: t('fy_confirm_cancel'),
+        variant: 'warning',
+      },
+      () => runLockAction(period, 'unlock'),
+    )
   }
 
   // Undo "klarmarkera" (year marked as closed in a previous bookkeeping
@@ -203,14 +205,16 @@ export function FiscalYearsManager() {
   // a year closed by a real year-end run keeps its closing entry and stays
   // closed here.
   async function handleReopen(period: FiscalPeriod) {
-    const ok = await confirm({
-      title: t('fy_reopen_confirm_title'),
-      description: t('fy_reopen_confirm_body', { name: period.name }),
-      confirmLabel: t('fy_action_reopen'),
-      cancelLabel: t('fy_confirm_cancel'),
-      variant: 'warning',
-    })
-    if (ok) await runLockAction(period, 'reopen-external')
+    await confirm(
+      {
+        title: t('fy_reopen_confirm_title'),
+        description: t('fy_reopen_confirm_body', { name: period.name }),
+        confirmLabel: t('fy_action_reopen'),
+        cancelLabel: t('fy_confirm_cancel'),
+        variant: 'warning',
+      },
+      () => runLockAction(period, 'reopen-external'),
+    )
   }
 
   return (
@@ -309,7 +313,7 @@ export function FiscalYearsManager() {
                 )}
                 {canDelete && (
                   <Button
-                    variant="outline"
+                    variant="ghost"
                     className="text-destructive hover:text-destructive"
                     loading={isMutating}
                     disabled={!canWrite}

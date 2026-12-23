@@ -42,6 +42,7 @@ import type { EvidenceLevel } from '@/lib/suggestion-log/receipt-display'
 import type { CreditTargetResolution } from '@/lib/supplier-invoices/credit-target'
 import type { RegisteredSupplierInvoice, SupplierInvoiceDuplicateLookup } from '@/lib/supplier-invoices/duplicate-lookup'
 import { EXTRACTED_DOCUMENT_ROLES, type ExtractedDocumentRole } from '@/types'
+import { nothingToBook } from './nothing-to-book'
 
 // ---------------------------------------------------------------------------
 // The vocabulary
@@ -195,7 +196,16 @@ export interface EnvelopeExpectation {
 const ENVELOPE_WORD_GROUPS: ReadonlyArray<{ words: readonly string[]; expect: EnvelopeExpectation }> = [
   { words: ['kreditnota', 'credit note', 'credit memo'], expect: { kind: 'credit_note', role: null } },
   {
-    words: ['kvitto', 'betalningsbekräftelse', 'betalning mottagen', 'receipt', 'payment confirmation', 'payment received'],
+    words: [
+      'kvitto',
+      'betalningsbekräftelse',
+      'betalning mottagen',
+      'betalning genomförd',
+      'receipt',
+      'payment confirmation',
+      'payment received',
+      'payment successful',
+    ],
     expect: { kind: 'receipt', role: 'receipt' },
   },
   {
@@ -248,26 +258,54 @@ export interface EnvelopeDoor {
  * Why a mail is left unread:
  *   sent_by_mailbox         the mailbox sent it (the company's own outgoing invoices);
  *   newsletter_or_calendar  a newsletter or a calendar notice (the hunt's pre-filter);
+ *   notification            an issue tracker's or a code host's notification (NOTIFICATION_SENDERS);
+ *   conversation            a reply with nothing attached: people writing about a document (REPLY_SUBJECT);
  *   names_no_document       neither its subject nor an attachment's name names a business document.
  */
-export const ENVELOPE_REASONS = ['sent_by_mailbox', 'newsletter_or_calendar', 'names_no_document'] as const
+export const ENVELOPE_REASONS = ['sent_by_mailbox', 'newsletter_or_calendar', 'notification', 'conversation', 'names_no_document'] as const
 export type EnvelopeReason = (typeof ENVELOPE_REASONS)[number]
 
 export type EnvelopeSort = { open: false; reason: EnvelopeReason } | { open: true; expect: EnvelopeExpectation }
 
 /**
  * Whether the mailbox door opens this mail: it was not sent from the mailbox
- * itself, it is not a newsletter or a calendar notice, and its subject or an
- * attachment's name says it is an invoice, a receipt or a confirmation of a
- * purchase.
+ * itself, it is not a newsletter, a calendar notice, a tracker's notification
+ * or a reply with nothing attached, and its subject or an attachment's name
+ * says it is an invoice, a receipt or a confirmation of a purchase.
  */
 export function sortEnvelope(envelope: EnvelopeFields, door: EnvelopeDoor): EnvelopeSort {
   const sender = addressOf(envelope.from)
   if (sender !== null && sender === door.mailboxAddress.trim().toLowerCase()) return { open: false, reason: 'sent_by_mailbox' }
   if (!looksLikeReceipt(envelope.subject, envelope.from)) return { open: false, reason: 'newsletter_or_calendar' }
+  if (sender !== null && NOTIFICATION_SENDERS.some((pattern) => pattern.test(sender))) return { open: false, reason: 'notification' }
+  if (envelope.attachmentNames.length === 0 && REPLY_SUBJECT.test(envelope.subject ?? '')) return { open: false, reason: 'conversation' }
   if (!namesADocument(envelope)) return { open: false, reason: 'names_no_document' }
   return { open: true, expect: expectationOf(envelope) }
 }
+
+/**
+ * A reply in a conversation ("Re:", "Sv:", "Svar:", "AW:", "Antw:"): people
+ * writing about an invoice or a receipt ("Re: Problem med betalning av
+ * fakturan"), not the document. Only without an attachment: a supplier that
+ * replies with the invoice attached is opened as before. A forward ("Fwd:",
+ * "VB:") is someone sending a document on, and is never one.
+ */
+const REPLY_SUBJECT = /^\s*(?:re|sv|svar|aw|antw)\s*:/i
+
+/**
+ * The addresses an issue tracker or a code host sends its notifications from:
+ * a ticket titled "Korttransaktioner med kvitton" is about receipts, never
+ * one. Only the notification senders: GitHub's and GitLab's own receipts come
+ * from their billing addresses, which are opened as before.
+ */
+const NOTIFICATION_SENDERS: readonly RegExp[] = [
+  /^gitlab@mg\.gitlab\.com$/,
+  /^notifications@github\.com$/,
+  /^(?:jira|confluence)@[a-z0-9-]+\.atlassian\.net$/,
+  /^notifications@linear\.app$/,
+  /^notify@mail\.notion\.so$/,
+  /^no-reply@asana\.com$/,
+]
 
 // ---------------------------------------------------------------------------
 // The inbox's view of a bill and of a person's upload (Arkiv's routing reads these too)
@@ -546,33 +584,8 @@ function reminderStays(reading: SortableReading, invoice: RegisteredSupplierInvo
   return Math.abs(total) > left ? 'reminder_with_fee' : 'reminder_amount_differs'
 }
 
-/** Any amount on the reading, its total, a line, a VAT row or one of the amounts printed on it. */
-function readingHasAnAmount(reading: SortableReading): boolean {
-  const nonZero = (value: unknown): boolean => {
-    const n = amountOf(value)
-    return n !== null && n !== 0
-  }
-  const totals = reading.totals
-  if (nonZero(totals?.total) || nonZero(totals?.subtotal) || nonZero(totals?.vatAmount)) return true
-  if ((reading.lineItems ?? []).some((line) => nonZero(line.lineTotal) || nonZero(line.unitPrice))) return true
-  if ((reading.vatBreakdown ?? []).some((row) => nonZero(row.amount))) return true
-  return (reading.prominentAmounts ?? []).some((printed) => nonZero(printed.amount))
-}
-
-const present = (value: string | null | undefined): boolean => typeof value === 'string' && value.trim() !== ''
-
-/**
- * Nothing on the reading a booking or a payment could use: no amount anywhere, no due date, no OCR or
- * payment reference, and no giro or account to pay to. Read strictly: a letter that carries any of these
- * may be booked (a skattekonto statement or specification is, against 1630), so it stays in Inkommande.
- */
-export function nothingToBook(reading: SortableReading): boolean {
-  if (readingHasAnAmount(reading)) return false
-  const invoice = reading.invoice
-  if (present(invoice?.dueDate) || present(invoice?.paymentReference)) return false
-  const supplier = reading.supplier
-  return !present(supplier?.bankgiro) && !present(supplier?.plusgiro) && !present(supplier?.iban)
-}
+/** Nothing on the reading a booking or a payment could use (./nothing-to-book.ts, its own module for the Inkorg's first view). */
+export { nothingToBook }
 
 /**
  * Arkiv's types that show a government letter is a letter to handle, not underlag: a decision, a register

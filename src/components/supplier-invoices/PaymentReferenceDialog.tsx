@@ -3,7 +3,7 @@
 import { useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogFailure, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { validateOcrReference } from '@/lib/bankgiro/luhn'
@@ -22,7 +22,7 @@ export function PaymentReferenceDialog(props: HeaderFieldDialogProps) {
   const t = useTranslations('supplier_invoice_detail')
   const tCommon = useTranslations('common')
   const [value, setValue] = useState(current ?? '')
-  const { saving, save: saveFields } = useHeaderFieldSave(props, t('ocr_save_failed'))
+  const { saving, failure, save: saveFields } = useHeaderFieldSave(props, t('ocr_save_failed'))
   const reference = value.trim()
   // A reference that fails the check digit is still kept, and the payment
   // carries it as a message instead of an OCR (resolvePaymentReference): say so.
@@ -59,6 +59,7 @@ export function PaymentReferenceDialog(props: HeaderFieldDialogProps) {
           {notOcr && <p className="text-[13px] text-muted-foreground">{t('ocr_not_valid')}</p>}
         </form>
         <DialogFooter>
+          {failure && <DialogFailure>{failure}</DialogFailure>}
           <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={saving}>
             {tCommon('cancel')}
           </Button>

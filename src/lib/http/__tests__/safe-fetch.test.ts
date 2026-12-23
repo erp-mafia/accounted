@@ -125,6 +125,48 @@ describe('safeFetch', () => {
     expect(cancel).toHaveBeenCalled()
   })
 
+  it('follows a redirect to a target the caller allows, checking that address too', async () => {
+    const pdf = new Response('%PDF-1.7', { status: 200, headers: { 'content-type': 'application/pdf' } })
+    const redirect = { status: 302, type: 'basic', headers: new Headers({ location: 'https://files.example.com/f/abc' }), body: { cancel: vi.fn(async () => undefined) } } as unknown as Response
+    const fetchImpl = vi.fn().mockResolvedValueOnce(redirect).mockResolvedValueOnce(pdf)
+    const validateUrl = okValidator()
+    const result = await safeFetch(
+      'https://pay.example.com/invoice/1/pdf',
+      {},
+      { followRedirect: (target) => target.hostname === 'files.example.com' },
+      { validateUrl, fetchImpl },
+    )
+    expect(result).toBe(pdf)
+    expect(validateUrl).toHaveBeenCalledWith('https://files.example.com/f/abc', undefined)
+    expect(fetchImpl).toHaveBeenLastCalledWith('https://files.example.com/f/abc', expect.objectContaining({ redirect: 'manual' }))
+  })
+
+  it('refuses a redirect the caller does not allow: another host, plain http, or past the most hops', async () => {
+    const hop = (location: string) =>
+      ({ status: 302, type: 'basic', headers: new Headers({ location }), body: { cancel: vi.fn(async () => undefined) } }) as unknown as Response
+    const allowExample = { followRedirect: (target: URL) => ['pay.example.com', 'files.example.com'].includes(target.hostname) }
+    for (const location of ['https://evil.example.org/x', 'http://files.example.com/x', 'http://169.254.169.254/']) {
+      const error = await safeFetch('https://pay.example.com/a', {}, allowExample, { validateUrl: okValidator(), fetchImpl: vi.fn(async () => hop(location)) }).catch((e) => e)
+      expect((error as UnsafeUrlError).reason).toBe('redirect_blocked')
+    }
+    const loop = vi.fn(async () => hop('https://pay.example.com/again'))
+    const error = await safeFetch('https://pay.example.com/a', {}, { ...allowExample, maxRedirects: 2 }, { validateUrl: okValidator(), fetchImpl: loop }).catch((e) => e)
+    expect((error as UnsafeUrlError).reason).toBe('redirect_blocked')
+    expect(loop).toHaveBeenCalledTimes(3)
+  })
+
+  it('refuses an allowed redirect whose target resolves to a private address, without fetching it', async () => {
+    const redirect = { status: 302, type: 'basic', headers: new Headers({ location: 'https://files.example.com/f' }), body: { cancel: vi.fn(async () => undefined) } } as unknown as Response
+    const fetchImpl = vi.fn(async () => redirect)
+    const validateUrl = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: true, hostname: 'pay.example.com', resolvedAddresses: ['203.0.113.10'] })
+      .mockResolvedValueOnce({ ok: false, reason: 'private_address', detail: 'resolves to 10.0.0.5' }) as unknown as Validator
+    const error = await safeFetch('https://pay.example.com/a', {}, { followRedirect: () => true }, { validateUrl, fetchImpl }).catch((e) => e)
+    expect((error as UnsafeUrlError).reason).toBe('private_address')
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+  })
+
   it('treats an opaque-redirect response as a refusal too', async () => {
     const opaque = { status: 0, type: 'opaqueredirect', headers: new Headers(), body: null } as unknown as Response
     const error = await safeFetch(

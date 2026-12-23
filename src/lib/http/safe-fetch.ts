@@ -20,8 +20,12 @@
  *      check is `validateWebhookUrl` from the webhook dispatcher, reused
  *      verbatim so there is a single definition of "safe address" in the
  *      codebase. IP-literal hostnames are classified directly, without DNS.
- *   3. Redirects are never followed: `redirect: 'manual'` is forced and any
+ *   3. Redirects are not followed: `redirect: 'manual'` is forced and any
  *      3xx (or an opaque-redirect response) is a refusal, not a response.
+ *      The one exception is a caller that names where a redirect may lead
+ *      (`followRedirect`): an https target it accepts is fetched in turn,
+ *      after the same address check, at most `maxRedirects` times. A target
+ *      it does not accept is the same refusal.
  *
  * Compared to `lib/webhooks/pinned-fetch.ts` this keeps the `fetch` /
  * `Response` surface that the callers (and their tests) are written against,
@@ -74,6 +78,14 @@ export interface SafeFetchOptions {
    * own Supabase storage). Redirect refusal still applies to these.
    */
   trustedOrigins?: readonly string[]
+  /**
+   * Where a redirect may lead. Unset: no redirect is followed. Set: a 3xx
+   * whose Location is an https URL this accepts is fetched in turn, with the
+   * same public-address check as the first URL; any other is refused.
+   */
+  followRedirect?: (target: URL) => boolean
+  /** The most redirects followed in one fetch when followRedirect is set. Default 3. */
+  maxRedirects?: number
 }
 
 export interface SafeFetchDeps {
@@ -137,9 +149,13 @@ async function discardBody(res: Response): Promise<void> {
   }
 }
 
+/** The default most redirects followed when a caller allows them. */
+const DEFAULT_MAX_REDIRECTS = 3
+
 /**
- * Fetch `rawUrl` only if it is safe to connect to, never following redirects.
- * Throws `UnsafeUrlError` on refusal; transport errors propagate unchanged so
+ * Fetch `rawUrl` only if it is safe to connect to, following a redirect only
+ * where the caller allows it (SafeFetchOptions.followRedirect). Throws
+ * `UnsafeUrlError` on refusal; transport errors propagate unchanged so
  * callers keep their existing retry semantics for the network-blip case.
  */
 export async function safeFetch(
@@ -147,6 +163,38 @@ export async function safeFetch(
   init: RequestInit = {},
   options: SafeFetchOptions = {},
   deps: SafeFetchDeps = {},
+): Promise<Response> {
+  let url = rawUrl
+  const hops = options.followRedirect ? Math.max(0, options.maxRedirects ?? DEFAULT_MAX_REDIRECTS) : 0
+  for (let hop = 0; ; hop++) {
+    const response = await safeFetchOnce(url, init, options, deps)
+    if (!isRedirectResponse(response)) return response
+    const host = new URL(url).hostname
+    const location = response.headers.get('location')
+    await discardBody(response)
+    let target: URL | null = null
+    try {
+      target = location ? new URL(location, url) : null
+    } catch {
+      target = null
+    }
+    const allowed = hop < hops && target !== null && target.protocol === 'https:' && options.followRedirect?.(target) === true
+    if (!allowed || !target) {
+      throw new UnsafeUrlError(
+        'redirect_blocked',
+        `${host} answered ${response.status || 'with a redirect'}; ${options.followRedirect ? 'its target is not one this fetch may follow' : 'redirects are never followed'}.`,
+      )
+    }
+    url = target.toString()
+  }
+}
+
+/** One request: the address check, then the fetch with redirect: manual. A redirect is answered as it came. */
+async function safeFetchOnce(
+  rawUrl: string,
+  init: RequestInit,
+  options: SafeFetchOptions,
+  deps: SafeFetchDeps,
 ): Promise<Response> {
   const validateUrl = deps.validateUrl ?? validateWebhookUrlDefault
   const fetchImpl = deps.fetchImpl ?? globalThis.fetch
@@ -172,17 +220,7 @@ export async function safeFetch(
     }
   }
 
-  const response = await fetchImpl(rawUrl, { ...init, redirect: 'manual' })
-
-  if (isRedirectResponse(response)) {
-    await discardBody(response)
-    throw new UnsafeUrlError(
-      'redirect_blocked',
-      `${parsed.hostname} answered ${response.status || 'with a redirect'}; redirects are never followed.`,
-    )
-  }
-
-  return response
+  return fetchImpl(rawUrl, { ...init, redirect: 'manual' })
 }
 
 /**

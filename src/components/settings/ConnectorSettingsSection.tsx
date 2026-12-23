@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { ArrowPathIcon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
+import { RowFailure } from '@/components/ui/row-failure'
 import { useToast } from '@/components/ui/use-toast'
 import {
   SettingsGroup,
@@ -46,6 +47,8 @@ export function ConnectorSettingsSection() {
   const [status, setStatus] = useState<ConnectorStatus | null>(null)
   const [loadFailed, setLoadFailed] = useState(false)
   const [syncing, setSyncing] = useState(false)
+  // A sync that failed says so under the status row, where Synka was pressed (never a toast).
+  const [syncFailure, setSyncFailure] = useState<string | null>(null)
   const [reloadKey, setReloadKey] = useState(0)
 
   const selfHosted = isSelfHosted()
@@ -74,6 +77,7 @@ export function ConnectorSettingsSection() {
   }, [selfHosted, reloadKey])
 
   const runSync = useCallback(async () => {
+    setSyncFailure(null)
     setSyncing(true)
     try {
       const res = await fetch('/api/connector/sync', { method: 'POST' })
@@ -81,11 +85,7 @@ export function ConnectorSettingsSection() {
         | { data?: SyncResult; error?: unknown }
         | null
       if (!res.ok || !body?.data) {
-        toast({
-          title: t('connector_sync_failed'),
-          description: getErrorMessage(body, { statusCode: res.status, locale: errorLocale }),
-          variant: 'destructive',
-        })
+        setSyncFailure(`${t('connector_sync_failed')}: ${getErrorMessage(body, { statusCode: res.status, locale: errorLocale })}`)
         return
       }
       const result = body.data
@@ -102,34 +102,18 @@ export function ConnectorSettingsSection() {
       } else if (result.outcome === 'not_configured') {
         // The key vanished after the page loaded (operator reconfigured):
         // saying the hosted service was unreachable would be false.
-        toast({
-          title: t('connector_status_unconfigured'),
-          description: t('connector_status_unconfigured_note'),
-          variant: 'destructive',
-        })
+        setSyncFailure(`${t('connector_status_unconfigured')}: ${t('connector_status_unconfigured_note')}`)
       } else if (result.outcome === 'revoked') {
         // The grants were just deleted: this must not read as a generic error.
-        toast({
-          title: t('connector_sync_failed'),
-          description: t('connector_sync_revoked_desc'),
-          variant: 'destructive',
-        })
+        setSyncFailure(`${t('connector_sync_failed')}: ${t('connector_sync_revoked_desc')}`)
       } else {
-        toast({
-          title: t('connector_sync_failed'),
-          description: t('connector_sync_unreachable_desc'),
-          variant: 'destructive',
-        })
+        setSyncFailure(`${t('connector_sync_failed')}: ${t('connector_sync_unreachable_desc')}`)
       }
       setReloadKey((k) => k + 1)
     } catch {
       // fetch itself rejected (instance restarting, network drop): without
       // this the click is a silent no-op and the rejection goes unhandled.
-      toast({
-        title: t('connector_sync_failed'),
-        description: t('connector_sync_request_failed_desc'),
-        variant: 'destructive',
-      })
+      setSyncFailure(`${t('connector_sync_failed')}: ${t('connector_sync_request_failed_desc')}`)
     } finally {
       setSyncing(false)
     }
@@ -179,6 +163,7 @@ export function ConnectorSettingsSection() {
                 </Button>
               </SettingsRowEnd>
             ) : null}
+            <RowFailure className="basis-full">{syncFailure}</RowFailure>
           </SettingsRow>
           <SettingsRow label={t('connector_row_bank')}>
             <span className={status.upstreams.bank === 'unconfigured' ? 'text-muted-foreground' : undefined}>

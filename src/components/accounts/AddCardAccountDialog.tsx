@@ -8,6 +8,7 @@ import {
   DialogContent,
   DialogDescription,
   DialogFooter,
+  DialogFailure,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
@@ -413,10 +414,10 @@ export default function AddCardAccountDialog({
             {suggestion && suggestion.ledger === null && <AttnLine>{t('no_free_ledger')}</AttnLine>}
           </div>
 
-          {error && <div className="text-[13px] text-destructive" role="alert">{error}</div>}
         </div>
 
         <DialogFooter>
+          {error && <DialogFailure>{error}</DialogFailure>}
           <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={submitting}>
             {tCommon('cancel')}
           </Button>

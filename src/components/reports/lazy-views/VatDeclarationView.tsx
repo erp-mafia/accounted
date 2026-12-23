@@ -6,7 +6,6 @@ import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import { useTranslations, useLocale } from 'next-intl'
 import {
-  CheckIcon,
   ChevronDownIcon,
   CodeBracketSquareIcon,
   DocumentArrowDownIcon,
@@ -15,12 +14,14 @@ import {
 } from '@/components/icons'
 import { useFiscalPeriods } from '@/lib/reference-data/hooks'
 import { Button } from '@/components/ui/button'
+import { RowFailure, useRowFailure } from '@/components/ui/row-failure'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { ToastAction } from '@/components/ui/toast'
 import { useToast } from '@/components/ui/use-toast'
 import { Skeleton, LateReveal } from '@/components/ui/skeleton'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
 import { PageHeader } from '@/components/ui/page-header'
+import { Stepper } from '@/components/ui/stepper'
 import { StepBar, StepBarSkeleton } from '@/components/ui/step-bar'
 import { Table, TableBody } from '@/components/ui/table'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, holdEscapeWhileUnsaved, useEditedSinceOpen } from '@/components/ui/dialog'
@@ -63,7 +64,7 @@ import {
 } from '@/lib/vat/filing-record'
 import type { VatFilingRecordWithChange } from '@/lib/vat/filed-period-changes'
 import { bookedDeclarationFor, type BookedDeclaration } from '@/lib/tax/skattekonto-declared-periods'
-import { cn, formatAmount, formatCurrency, formatDate } from '@/lib/utils'
+import { formatAmount, formatCurrency, formatDate } from '@/lib/utils'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { passedVatDeclarationChecks, runVatDeclarationChecks } from '@/lib/reports/vat-declaration-checks'
@@ -279,6 +280,7 @@ function VatBookingCard({
   const { toast } = useToast()
   const [dialogOpen, setDialogOpen] = useState(false)
   const [markOpen, setMarkOpen] = useState(false)
+  const { failureFor, fail: failRow, clear: clearRowFailure } = useRowFailure()
   // Only a verifikat the shapes caught in the period can be a correction: the
   // app's own momsredovisning (source_type vat_settlement) is annulled
   // instead, and one dated later that clears exactly this period's balances
@@ -307,7 +309,9 @@ function VatBookingCard({
     }
   }, [periodQuery, marksKey])
 
+  // A failed undo says so under that marked verifikat's line (RowFailure), wherever Ångra was pressed.
   const undoMark = async (entryId: string) => {
+    clearRowFailure()
     try {
       const res = await fetch(
         `/api/reports/vat-declaration/not-momsredovisning?journal_entry_id=${encodeURIComponent(entryId)}`,
@@ -315,23 +319,20 @@ function VatBookingCard({
       )
       const json = await res.json().catch(() => null)
       if (!res.ok || json?.error) {
-        toast({
-          title: t('vat_not_settlement_undo_failed'),
-          description: getErrorMessage(json, { locale: errorLocale, fallback: t('vat_not_settlement_undo_failed') }),
-          variant: 'destructive',
-        })
+        failRow(entryId, getErrorMessage(json, { locale: errorLocale, fallback: t('vat_not_settlement_undo_failed') }))
         return
       }
       toast({ title: t('vat_not_settlement_undone') })
       setMarksKey((k) => k + 1)
       onMarkChanged()
     } catch {
-      toast({ title: t('vat_not_settlement_undo_failed'), variant: 'destructive' })
+      failRow(entryId, t('vat_not_settlement_undo_failed'))
     }
   }
 
-  const markNotSettlement = async () => {
-    if (!markable) return
+  /** Marks it; answers why it failed (the confirm says it in its footer), null when done. */
+  const markNotSettlement = async (): Promise<string | null> => {
+    if (!markable) return null
     const voucher = formatVoucher(markable)
     try {
       const res = await fetch('/api/reports/vat-declaration/not-momsredovisning', {
@@ -341,12 +342,7 @@ function VatBookingCard({
       })
       const json = await res.json().catch(() => null)
       if (!res.ok || json?.error) {
-        toast({
-          title: t('vat_not_settlement_failed'),
-          description: getErrorMessage(json, { locale: errorLocale, fallback: t('vat_not_settlement_failed') }),
-          variant: 'destructive',
-        })
-        return
+        return getErrorMessage(json, { locale: errorLocale, fallback: t('vat_not_settlement_failed') })
       }
       setMarkOpen(false)
       toast({
@@ -359,8 +355,10 @@ function VatBookingCard({
       })
       setMarksKey((k) => k + 1)
       onMarkChanged()
+      return null
     } catch {
-      toast({ title: t('vat_not_settlement_failed'), variant: 'destructive' })
+      // A request that never answered: the confirm stays open and says so.
+      return t('vat_not_settlement_failed')
     }
   }
   const { edited, editProps } = useEditedSinceOpen()
@@ -465,6 +463,7 @@ function VatBookingCard({
                     {t('vat_not_settlement_undo')}
                   </Button>
                 )}
+                <RowFailure className="basis-full">{failureFor(entry.journal_entry_id)}</RowFailure>
               </div>
             ))}
           </div>
@@ -627,7 +626,6 @@ function VatStepper({
 }) {
   const steps = [
     {
-      n: 1,
       label: 'Kontrollera',
       sub:
         errorCount > 0
@@ -639,7 +637,6 @@ function VatStepper({
       warn: errorCount > 0,
     },
     {
-      n: 2,
       label: 'Granska',
       sub:
         ruta49 > 0
@@ -651,7 +648,6 @@ function VatStepper({
       warn: false,
     },
     {
-      n: 3,
       label: 'Bokför',
       sub:
         bookingStatus === 'booked' && partlySettled
@@ -667,7 +663,6 @@ function VatStepper({
       warn: bookingStatus === 'booked' && partlySettled,
     },
     {
-      n: 4,
       label: 'Lämna in',
       sub: filed ? 'inlämnad' : booked ? 'bokförd av Skatteverket' : 'till Skatteverket',
       done: filed,
@@ -675,61 +670,7 @@ function VatStepper({
     },
   ]
 
-  return (
-    <div
-      className="flex w-full items-center gap-3 overflow-x-auto px-1"
-      role="tablist"
-      aria-label="Momsdeklarationens steg"
-    >
-      {steps.map((step, i) => (
-        <React.Fragment key={step.n}>
-          {i > 0 && <span className="h-px min-w-4 flex-1 bg-border" aria-hidden="true" />}
-          <button
-            type="button"
-            role="tab"
-            aria-selected={active === step.n}
-            onClick={() => onSelect(step.n)}
-            className="group flex shrink-0 items-center gap-2 text-left"
-          >
-            <span
-              className={cn(
-                'flex h-7 w-7 shrink-0 items-center justify-center rounded-full border text-xs tabular-nums transition-colors duration-150',
-                step.done
-                  ? 'border-success/40 text-success'
-                  : active === step.n
-                    ? 'border-foreground bg-foreground text-background'
-                    : 'border-border text-muted-foreground group-hover:border-foreground/30',
-              )}
-            >
-              {step.done ? <CheckIcon className="h-3.5 w-3.5" aria-hidden="true" /> : step.n}
-            </span>
-            <span className="leading-tight">
-              <span
-                className={cn(
-                  'block text-xs transition-colors duration-150',
-                  active === step.n
-                    ? 'font-medium'
-                    : 'text-muted-foreground group-hover:text-foreground',
-                )}
-              >
-                {step.label}
-              </span>
-              {step.sub && (
-                <span
-                  className={cn(
-                    'block text-xs tabular-nums',
-                    step.warn ? 'text-attn' : 'text-muted-foreground',
-                  )}
-                >
-                  {step.sub}
-                </span>
-              )}
-            </span>
-          </button>
-        </React.Fragment>
-      ))}
-    </div>
-  )
+  return <Stepper steps={steps} active={active} onSelect={onSelect} label="Momsdeklarationens steg" />
 }
 
 const MONTH_NAMES = [

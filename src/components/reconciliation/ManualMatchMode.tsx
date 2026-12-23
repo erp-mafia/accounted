@@ -10,6 +10,7 @@ import {
 } from '@/lib/reconciliation/item-sort'
 import { useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
+import { RowFailure } from '@/components/ui/row-failure'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Skeleton, LateReveal } from '@/components/ui/skeleton'
 import { LoadError } from '@/components/ui/empty-state'
@@ -79,6 +80,8 @@ export function ManualMatchMode({ account, window, onChanged }: ManualMatchModeP
   const [pickedExternal, setPickedExternal] = useState<Set<string>>(new Set())
   const [pickedEntries, setPickedEntries] = useState<Set<string>>(new Set())
   const [busy, setBusy] = useState(false)
+  // A failed match, settle or residual says so in the action bar, where it was pressed (never a toast).
+  const [failure, setFailure] = useState<string | null>(null)
   const [residualKind, setResidualKind] = useState<ResidualKind | ''>('')
 
   // One sort per table, not one shared: the two sides hold different rows and
@@ -237,6 +240,7 @@ export function ManualMatchMode({ account, window, onChanged }: ManualMatchModeP
 
   async function link(allowRemainder = false) {
     if (entries.length === 0 || pickedExternal.size === 0) return
+    setFailure(null)
     setBusy(true)
     try {
       // The split sends no allocations: each slice defaults to the voucher's
@@ -249,13 +253,13 @@ export function ManualMatchMode({ account, window, onChanged }: ManualMatchModeP
       })
       const json = await res.json().catch(() => ({}))
       if (!res.ok) {
-        toast({ title: t('toast_failed'), description: getUserErrorMessage(json, { statusCode: res.status }), variant: 'destructive' })
+        setFailure(`${t('toast_failed')}: ${getUserErrorMessage(json, { statusCode: res.status })}`)
         return
       }
       const applied = (json.data?.applied as unknown[] | undefined)?.length ?? 0
       const skipped = (json.data?.skipped as Array<{ message: string }> | undefined) ?? []
       if (applied === 0 && skipped.length > 0) {
-        toast({ title: t('toast_failed'), description: skipped[0].message, variant: 'destructive' })
+        setFailure(`${t('toast_failed')}: ${skipped[0].message}`)
       } else if (isSplit) {
         toast({ title: t('toast_split_matched', { count: applied }) })
       } else {
@@ -276,6 +280,7 @@ export function ManualMatchMode({ account, window, onChanged }: ManualMatchModeP
   // external_ids and the engine refuses anything that does not sum to zero.
   async function settle() {
     if (!settleMode) return
+    setFailure(null)
     setBusy(true)
     try {
       const res = await fetch(`${base}/links`, {
@@ -285,13 +290,13 @@ export function ManualMatchMode({ account, window, onChanged }: ManualMatchModeP
       })
       const json = await res.json().catch(() => ({}))
       if (!res.ok) {
-        toast({ title: t('toast_failed'), description: getUserErrorMessage(json, { statusCode: res.status }), variant: 'destructive' })
+        setFailure(`${t('toast_failed')}: ${getUserErrorMessage(json, { statusCode: res.status })}`)
         return
       }
       const settled = (json.data?.settled as unknown[] | undefined)?.length ?? 0
       const skipped = (json.data?.skipped as Array<{ message: string }> | undefined) ?? []
       if (settled === 0) {
-        toast({ title: t('toast_failed'), description: skipped[0]?.message, variant: 'destructive' })
+        setFailure(skipped[0]?.message ? `${t('toast_failed')}: ${skipped[0].message}` : t('toast_failed'))
       } else {
         toast({ title: t('toast_settled', { count: entries.length }) })
       }
@@ -305,6 +310,7 @@ export function ManualMatchMode({ account, window, onChanged }: ManualMatchModeP
 
   async function bookResidual() {
     if (!entry || pickedExternal.size === 0 || !residualKind) return
+    setFailure(null)
     setBusy(true)
     try {
       const res = await fetch(`${base}/residual`, {
@@ -314,7 +320,7 @@ export function ManualMatchMode({ account, window, onChanged }: ManualMatchModeP
       })
       const json = await res.json().catch(() => ({}))
       if (!res.ok) {
-        toast({ title: t('toast_failed'), description: getUserErrorMessage(json, { statusCode: res.status }), variant: 'destructive' })
+        setFailure(`${t('toast_failed')}: ${getUserErrorMessage(json, { statusCode: res.status })}`)
         return
       }
       toast({ title: t('toast_residual_booked', { amount: formatCurrency(Math.abs(Number(json.data?.residual_amount ?? 0)), currency) }) })
@@ -574,6 +580,7 @@ export function ManualMatchMode({ account, window, onChanged }: ManualMatchModeP
             </Button>
           )}
         </span>
+        <RowFailure className="basis-full text-right">{failure}</RowFailure>
       </div>
     </div>
   )
