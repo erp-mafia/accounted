@@ -17836,6 +17836,16 @@ const SIGNING: Record<string, StructuredErrorEntry> = {
     message_sv: 'Det här steget görs av någon som tecknar firman. Skicka länken vidare till den personen.',
     message_en: 'This step is taken by someone who signs for the company. Pass the link on to that person.',
   },
+  // On a client connect link in place of ORG_NUMBER_CONTESTED,
+  // ORG_NUMBER_PROVEN_TWICE and DIGITAL_MAILBOX_ORG_NUMBER_SHARED, whose way
+  // out is in the app: the person on the link has no account.
+  CLIENT_LINK_ORG_NUMBER_SHARED: {
+    httpStatus: 409,
+    message_sv:
+      'Organisationsnumret används av fler än ett företag här, så steget går inte att göra från länken. Den som skickade länken kan hjälpa till.',
+    message_en:
+      'The organisation number is used by more than one company here, so this step cannot be taken from the link. The person who sent the link can help.',
+  },
   CLIENT_LINK_STEP_UNAVAILABLE: {
     httpStatus: 409,
     message_sv: 'Det här steget går inte att göra från länken just nu. Den som skickade länken kan hjälpa till.',
