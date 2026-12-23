@@ -1097,6 +1097,19 @@ function booksEachRow(view: EntryView, belopps: number[]): boolean {
 }
 
 /**
+ * May a ticked selection look past the 14 days, to the end of its month? Not
+ * when it holds avdragen skatt or arbetsgivaravgift and nothing paid in: with
+ * fixed salaries the verifikat at the end of the month is the next
+ * declaration, for the same amounts, and a fixed preliminary tax booked in it
+ * is the same every month too. The payment is what tells the month's
+ * skattekonto voucher from a declaration's.
+ */
+function reachesMonthEnd(rows: GroupRow[]): boolean {
+  const others = rows.filter(r => !parseAgiPeriod(r.transaktionstext ?? ''))
+  return others.length === rows.length || others.some(r => Number(r.belopp_skatteverket) > 0)
+}
+
+/**
  * Candidate verifikat for several open rows the user ticked together
  * ("Matcha mot verifikat" in the /skattekonto bulk bar): the entries whose
  * 1630 movement the whole selection settles, together with any rows already
@@ -1113,9 +1126,8 @@ function booksEachRow(view: EntryView, belopps: number[]): boolean {
  * month's taxes on the 12th, so 14 days never reached it. Past the 14 days
  * the date says less about whose verifikat it is, and the sum is not enough:
  *
- *   - Rows that all name one AGI month stop at the 14 days. With fixed
- *     salaries the verifikat at the end of the month is the next declaration,
- *     for the same amounts.
+ *   - A selection with rows of an employer declaration stops at the 14 days
+ *     unless money into the skattekonto is ticked with them (reachesMonthEnd).
  *   - The verifikat must book each row on a line of its own (booksEachRow).
  *     Rows that net to 0, all of the selection or a part of it, add nothing
  *     to the sum, so by the sum alone they go with any verifikat.
@@ -1184,7 +1196,7 @@ export async function findGroupMatchCandidates(
   const near = groupMatchWindow(rows)
   const monthEnd = lastOfMonth(dates[dates.length - 1])
   const from = near.from
-  const to = monthEnd > near.to && !sharedPeriodStart(rows) ? monthEnd : near.to
+  const to = monthEnd > near.to && reachesMonthEnd(rows) ? monthEnd : near.to
   const account = skattekontoAccount ?? (await resolveSkattekontoAccount(supabase, companyId))
 
   let views: Map<string, EntryView>

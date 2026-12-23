@@ -253,6 +253,37 @@ describe('findGroupMatchCandidates', () => {
     expect(ledgerWindows(supabase)).toEqual([{ from: '2026-03-01', to: '2026-04-27' }])
   })
 
+  it("does not offer tax and fee ticked with a fixed preliminary tax the next month's voucher for the same amounts", async () => {
+    const rows = [
+      row('tax-mar', '2026-04-13', -16223, { transaktionstext: 'Avdragen skatt mars 2026' }),
+      row('fee-mar', '2026-04-13', -23414, { transaktionstext: 'Arbetsgivaravgift mars 2026' }),
+      row('prel', '2026-04-13', -10000, { transaktionstext: 'Debiterad preliminärskatt' }),
+    ]
+    const march: E = { id: 'march', voucher: 61, date: '2026-03-31', lines: [['1630', 0, 49637], ['2510', 10000, 0], ['2710', 16223, 0], ['2731', 23414, 0]] }
+    const april: E = { ...march, id: 'april', voucher: 91, date: '2026-04-30' }
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueueSearch(supabase, enqueue, rows, [march, april])
+
+    const { candidates } = await findGroupMatchCandidates(supabase as never, COMPANY, rows.map((r) => r.id))
+
+    expect(candidates.map((c) => c.journal_entry_id)).toEqual(['march'])
+    expect(ledgerWindows(supabase)).toEqual([{ from: '2026-03-30', to: '2026-04-27' }])
+  })
+
+  it('finds the month-end voucher for events of no employer declaration, with nothing paid in', async () => {
+    const rows = [
+      row('prel', '2026-04-13', -10000, { transaktionstext: 'Debiterad preliminärskatt' }),
+      row('interest', '2026-04-04', -12, { transaktionstext: 'Kostnadsränta' }),
+    ]
+    const monthEnd: E = { id: 'month-end', voucher: 91, date: '2026-04-30', lines: [['1630', 0, 10012], ['2510', 10000, 0], ['8423', 12, 0]] }
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueueSearch(supabase, enqueue, rows, [monthEnd])
+
+    const { candidates } = await findGroupMatchCandidates(supabase as never, COMPANY, rows.map((r) => r.id))
+
+    expect(candidates.map((c) => c.journal_entry_id)).toEqual(['month-end'])
+  })
+
   it('widens the window to the declaration month every row names', async () => {
     const rows = [
       row('tax-may', '2026-06-12', -16223, { transaktionstext: 'Avdragen skatt maj 2026' }),
