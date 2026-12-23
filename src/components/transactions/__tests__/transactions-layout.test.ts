@@ -83,11 +83,17 @@ describe('Att bokföra rows on a phone', () => {
     expect(textCell).toMatch(/<span className=\{NARROW_LINE_CLASS\}>\s*<span className="date-figures">\{formatDate\(row\.transaktionsdatum\)\}/)
   })
 
-  it("hides the bank row's ⋯ below sm; the drawer lists the same actions", () => {
-    const trigger = bankRow.indexOf("aria-label={t('more_actions_aria')}")
-    const button = bankRow.slice(bankRow.lastIndexOf('<Button', trigger), trigger)
-    expect(button).toContain("'hidden sm:inline-flex'")
+  it("hides the bank row's caret below sm; the drawer lists the same actions", () => {
+    const split = bankRow.slice(bankRow.indexOf('<RowActionSplit'), bankRow.indexOf('primary={(splitClass)'))
+    expect(split).toContain('caretFromSm')
+    expect(readFileSync(join(root, 'src/components/transactions/RowActionSplit.tsx'), 'utf8')).toContain("caretFromSm && 'hidden sm:inline-flex'")
     expect(bankRow).toContain('actions={canWrite ? [...overflowItems, ...dangerItems] : []}')
+  })
+
+  it('gives a skattekonto row, which has no drawer, its caret on a phone too', () => {
+    const split = skvRow.slice(skvRow.indexOf('<RowActionSplit'), skvRow.indexOf('primary={(splitClass)'))
+    expect(split).not.toContain('caretFromSm')
+    expect(skvRow).not.toContain('EllipsisHorizontalIcon')
   })
 
   it('draws the match to an open invoice as a button in the drawer, where a phone finds it', () => {

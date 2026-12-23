@@ -6,18 +6,14 @@ import { Button } from '@/components/ui/button'
 import { useViewerLock } from '@/components/ui/viewer-lock'
 import { Badge } from '@/components/ui/badge'
 import { TD_CLASS, RowSelectCheckbox } from '@/components/ui/dry-table'
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu'
+import { DropdownMenuContent, DropdownMenuItem } from '@/components/ui/dropdown-menu'
 import { cn, formatDate, formatRowAmount } from '@/lib/utils'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import type { TxColumnId } from '@/lib/transactions/columns-v2'
 import { AccountName } from './AccountName'
 import { BUTTON_LABEL_CLASS, COLUMN_SHOWN_CLASS, NARROW_LINE_CLASS, ROW_BADGE_CLASS } from './list-widths'
-import { EllipsisHorizontalIcon, ExclamationCircleIcon, LinkIcon } from '@/components/icons'
+import { ExclamationCircleIcon, LinkIcon } from '@/components/icons'
+import { RowActionSplit } from './RowActionSplit'
 import type {
   SkattekontoBookingSuggestion,
   SkattekontoMatchSuggestion,
@@ -194,45 +190,42 @@ export default function SkattekontoInboxCard({
       <td className={cn(TD_CLASS, 'whitespace-nowrap text-right !pr-0 py-[9px]')}>
         <span className="row-collapsible inline-flex items-center justify-end gap-2">
           {/* Likely duplicate: linking beats re-booking, so it leads. */}
-          <Button
+          <RowActionSplit
             variant="outline"
-            onClick={() => (matchSuggestion ? onMatch(row) : onBokfor(row))}
-            loading={processing}
-            disabled={!canWrite}
-            title={lockedTitle ?? (matchSuggestion ? t('link_to_voucher') : undefined)}
-          >
-            {!processing && matchSuggestion ? <LinkIcon className="hidden h-3 w-3 @xl:block" /> : null}
-            {matchSuggestion ? (
-              <>
-                <span className={BUTTON_LABEL_CLASS.long.short}>{t('link')}</span>
-                <span className={BUTTON_LABEL_CLASS.long.whole}>{t('link_to_voucher')}</span>
-              </>
-            ) : (
-              t('book')
-            )}
-          </Button>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
+            className="mr-2"
+            caretDisabled={!canWrite || processing}
+            caretTitle={lockedTitle ?? t('more_actions_aria')}
+            primary={(splitClass) => (
               <Button
-                variant="ghost"
-                size="icon"
-                className="mr-2 text-muted-foreground hover:text-foreground"
-                aria-label={t('more_actions_aria')}
-                title={lockedTitle ?? t('more_actions_aria')}
-                disabled={!canWrite || processing}
+                variant="outline"
+                className={splitClass}
+                onClick={() => (matchSuggestion ? onMatch(row) : onBokfor(row))}
+                loading={processing}
+                disabled={!canWrite}
+                title={lockedTitle ?? (matchSuggestion ? t('link_to_voucher') : undefined)}
               >
-                <EllipsisHorizontalIcon className="h-4 w-4" />
+                {!processing && matchSuggestion ? <LinkIcon className="hidden h-3 w-3 @xl:block" /> : null}
+                {matchSuggestion ? (
+                  <>
+                    <span className={BUTTON_LABEL_CLASS.long.short}>{t('link')}</span>
+                    <span className={BUTTON_LABEL_CLASS.long.whole}>{t('link_to_voucher')}</span>
+                  </>
+                ) : (
+                  t('book')
+                )}
               </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              {matchSuggestion ? (
-                <DropdownMenuItem onClick={() => onBokfor(row)}>{t('book_anyway')}</DropdownMenuItem>
-              ) : (
-                <DropdownMenuItem onClick={() => onMatch(row)}>{t('match_to_voucher')}</DropdownMenuItem>
-              )}
-              {onIgnore && <DropdownMenuItem onClick={() => onIgnore(row)}>{t('ignore')}</DropdownMenuItem>}
-            </DropdownMenuContent>
-          </DropdownMenu>
+            )}
+            menu={
+              <DropdownMenuContent align="end">
+                {matchSuggestion ? (
+                  <DropdownMenuItem onClick={() => onBokfor(row)}>{t('book_anyway')}</DropdownMenuItem>
+                ) : (
+                  <DropdownMenuItem onClick={() => onMatch(row)}>{t('match_to_voucher')}</DropdownMenuItem>
+                )}
+                {onIgnore && <DropdownMenuItem onClick={() => onIgnore(row)}>{t('ignore')}</DropdownMenuItem>}
+              </DropdownMenuContent>
+            }
+          />
         </span>
       </td>
     </tr>
