@@ -3,6 +3,7 @@
   "kernelToBlock": {
     "ledger -> agent": 1,
     "ledger -> bank-feed": 1,
+    "ledger -> capital": 1,
     "ledger -> collections": 2,
     "ledger -> deadlines": 4,
     "ledger -> import": 9,
@@ -12,7 +13,7 @@
     "ledger -> skatteverket": 5,
     "ledger -> transactions": 11,
     "ledger -> vat": 20,
-    "ledger -> year-end": 12,
+    "ledger -> year-end": 13,
     "platform -> payroll": 1
   },
   "undeclaredBlockToBlock": {

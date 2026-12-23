@@ -35,6 +35,27 @@ function run(overrides: Partial<CycleRun> = {}): CycleRun {
 const stateOf = (cycle: ReturnType<typeof buildPayrollCycle>) => Object.fromEntries(cycle.steps.map((s) => [s.key, s.state]))
 
 describe('buildPayrollCycle', () => {
+  it('Ägarskuld off: no owner interest step, seven steps', () => {
+    const cycle = buildPayrollCycle(facts({ runs: [run({ status: 'paid' })] }))
+    expect(cycle.steps.map((s) => s.key)).toEqual(['inputs', 'calculate', 'approve', 'payslips', 'pay', 'agi', 'book'])
+    expect(cycle.owner_interest).toBeUndefined()
+  })
+
+  it('Ägarskuld on with the month\'s interest to book: a step before the AGI, due the AGI month\'s last day', () => {
+    const pending = { from: '2026-11-25', through: '2026-12-10', gross: 300, tax: 90, net: 210 }
+    const cycle = buildPayrollCycle(facts({ runs: [run({ status: 'paid', payslips: { sent: 1, failed: 0 } })], ownerInterest: { pending } }))
+    expect(cycle.steps.map((s) => s.key)).toEqual(['inputs', 'calculate', 'approve', 'payslips', 'pay', 'owner_interest', 'agi', 'book'])
+    expect(cycle.steps.find((s) => s.key === 'owner_interest')).toMatchObject({ state: 'current', actor: 'you', due_date: '2026-12-31' })
+    expect(cycle.next_step).toBe('owner_interest')
+    expect(cycle.owner_interest).toEqual({ pending })
+  })
+
+  it('Ägarskuld on with the month\'s interest booked: the step is done and the AGI is next', () => {
+    const cycle = buildPayrollCycle(facts({ runs: [run({ status: 'paid', payslips: { sent: 1, failed: 0 } })], ownerInterest: { pending: null } }))
+    expect(stateOf(cycle)).toMatchObject({ owner_interest: 'done', agi: 'current' })
+    expect(cycle.next_step).toBe('agi')
+  })
+
   it('without a run: the next month on the company payday, the run to start', () => {
     const cycle = buildPayrollCycle(facts())
     expect(cycle.period).toEqual({ period_year: 2026, period_month: 12 })

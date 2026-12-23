@@ -90,6 +90,12 @@ export function PayrollCycleSection({
         return step.state === 'done' ? t('payslips_done') : t('payslips_open')
       case 'agi':
         return step.state === 'done' ? t('agi_done') : t('agi_by', { date })
+      case 'owner_interest': {
+        const pending = cycle.owner_interest?.pending
+        return step.state === 'done' || !pending
+          ? t('owner_interest_done')
+          : t('owner_interest_open', { gross: new Intl.NumberFormat('sv-SE').format(pending.gross), date })
+      }
       case 'book':
         return step.state === 'done' ? t('book_done') : t('book_open')
     }
@@ -99,6 +105,12 @@ export function PayrollCycleSection({
   // start of the month's run.
   const action = (key: CycleStepKey) => {
     if (key === 'inputs' && reports > 0) return <a href="#rapporterat" className={QUIET_LINK_CLASS}>{t('action_reports')}</a>
+    // Booked on the Ägarskuld page, run or no run (a month with no pay still declares the interest).
+    if (key === 'owner_interest') {
+      // Booked on the run page's step, credited on the payment date.
+      const runId = cycle.run?.salary_run_id
+      return <Link href={runId ? `/salary/runs/${runId}#owner-interest` : '/bookkeeping/agarskuld'} className={QUIET_LINK_CLASS}>{t('action_owner_interest')}</Link>
+    }
     if (!runHref) {
       if (key !== 'inputs' && key !== 'calculate') return null
       return canWrite ? (
@@ -123,6 +135,7 @@ export function PayrollCycleSection({
       <ul className="px-1 stagger-enter">
         {cycle.steps.map((step) => {
           const now = step.key === cycle.next_step || step.state === 'attention'
+          // The month's interest is booked on its own page, whatever step the pay is on (a month with no pay too).
           return (
             <li key={step.key} className="flex items-center gap-3 border-b-hairline py-2.5 text-[13px] leading-5 last:border-b-0">
               <Glyph state={step.state} />
@@ -132,7 +145,7 @@ export function PayrollCycleSection({
                 <span className="date-figures">{sentence(step)}</span>
               </span>
               <span className="hidden shrink-0 text-xs text-muted-foreground sm:inline">{step.state !== 'done' ? t(`actor_${step.actor}`) : ''}</span>
-              <span className="w-36 shrink-0 whitespace-nowrap text-right">{now && step.state !== 'done' ? action(step.key) : null}</span>
+              <span className="w-36 shrink-0 whitespace-nowrap text-right">{(now || step.key === 'owner_interest') && step.state !== 'done' ? action(step.key) : null}</span>
             </li>
           )
         })}

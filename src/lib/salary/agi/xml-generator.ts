@@ -247,6 +247,14 @@ export interface AGITotals {
    * amounts less the avdrag (Skatteverket's IK587, kontroll B_006).
    */
   regionalSupport?: { underlag: number; deduction: number } | null
+  /**
+   * Skatteavdrag on ränta and utdelning paid in the period (kontoförd ränta
+   * to an owner, lib/owner-debt/agi.ts): FK492 underlag and FK496 avdragen
+   * skatt in HU, never per recipient (the recipient gets a KU20). FK497
+   * totalTax includes `tax` (Skatteverket: summa skatteavdrag is the
+   * individuppgifter's FK001 plus FK495 and FK496).
+   */
+  capitalWithholding?: { underlag: number; tax: number } | null
 }
 
 /**
@@ -636,6 +644,13 @@ export function generateAGIXml(
   if (totals.regionalSupport && totals.regionalSupport.deduction > 0) {
     lines.push(`        <gem:UlagRegionaltStod faltkod="471">${formatAmount(totals.regionalSupport.underlag)}</gem:UlagRegionaltStod>`)
     lines.push(`        <gem:AvdragRegionaltStod faltkod="476">${formatAmount(totals.regionalSupport.deduction)}</gem:AvdragRegionaltStod>`)
+  }
+
+  // FK492/FK496: skatteavdrag på ränta och utdelning, both or neither
+  // (FK496 needs its underlag in FK492).
+  if (totals.capitalWithholding && (totals.capitalWithholding.underlag > 0 || totals.capitalWithholding.tax > 0)) {
+    lines.push(`        <gem:UlagSkatteavdrRantaUtd faltkod="492">${formatAmount(totals.capitalWithholding.underlag)}</gem:UlagSkatteavdrRantaUtd>`)
+    lines.push(`        <gem:SkatteavdrRantaUtd faltkod="496">${formatAmount(totals.capitalWithholding.tax)}</gem:SkatteavdrRantaUtd>`)
   }
 
   lines.push('      </gem:HU>')
@@ -1133,6 +1148,14 @@ export function planIndividuppgifter(
  * run is corrected, and the figure is never changed here.
  */
 function assertNoNegativeTax(employees: AGIEmployeeData[], totals: AGITotals): void {
+  const capital = totals.capitalWithholding
+  if (capital && (truncateToWholeKronor(capital.tax) < 0 || truncateToWholeKronor(capital.underlag) < 0)) {
+    throw new AGIIncompleteDataError(
+      `Skatteavdrag och underlag för ränta (ruta 492 och 496) kan inte vara negativa, men månadens kontoförda ränta ger ${truncateToWholeKronor(capital.underlag)} kr i underlag och ${truncateToWholeKronor(capital.tax)} kr i skatt. ` +
+        'Rätta den perioden där räntan krediterades i stället.',
+      ['skatteavdrag ränta'],
+    )
+  }
   const negative = employees.filter((e) => !e.removed && truncateToWholeKronor(e.taxWithheld) < 0)
   if (negative.length === 0 && truncateToWholeKronor(totals.totalTax) >= 0) return
   const named =

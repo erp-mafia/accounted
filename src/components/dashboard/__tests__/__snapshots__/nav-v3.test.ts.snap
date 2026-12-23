@@ -29,6 +29,7 @@ exports[`every dashboard route belongs to an area > places each route as the cov
   "/bolaget/moten": "company > /bolaget/moten",
   "/bolaget/styrelse": "company > /bolaget/styrelse",
   "/bookkeeping": "ledger > /bookkeeping",
+  "/bookkeeping/agarskuld": "ledger > /bookkeeping/agarskuld",
   "/bookkeeping/periodiseringar": "ledger > /bookkeeping/periodiseringar",
   "/bookkeeping/x-id": "ledger > /bookkeeping",
   "/bookkeeping/year-end": "ledger > /bookkeeping/year-end",

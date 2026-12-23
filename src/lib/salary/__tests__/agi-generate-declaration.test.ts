@@ -9,6 +9,8 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { decideAgiWrite, findAgiCompanyDataGap, generateAgiDeclaration } from '../agi/generate-declaration'
+import { capitalWithholdingForPeriod } from '@/lib/owner-debt/withholding'
+import { ownerInterestForAgiPeriod } from '@/lib/owner-debt/agi-step'
 import { createQueuedMockSupabase } from '@/tests/helpers'
 import { eventBus } from '@/lib/events'
 import { roundOre } from '@/lib/money'
@@ -18,6 +20,9 @@ import type { Logger } from '@/lib/logger'
 import { generateAGIXml, type AGIIndividuppgiftSnapshot } from '../agi/xml-generator'
 import { maskPersonnummerInText } from '../personnummer-format'
 
+// The month's kontoförd ränta (lib/owner-debt) reads the ledger; these runs have none.
+vi.mock('@/lib/owner-debt/withholding', () => ({ capitalWithholdingForPeriod: vi.fn().mockResolvedValue(null) }))
+vi.mock('@/lib/owner-debt/agi-step', () => ({ ownerInterestForAgiPeriod: vi.fn().mockResolvedValue({ enabled: false, booked: [], pending: null }) }))
 vi.mock('../personnummer', () => ({
   decryptPersonnummer: (encrypted: string) => {
     if (encrypted === 'emp1_encrypted') return '199001011234'
@@ -623,6 +628,62 @@ describe('generateAgiDeclaration: a filed IU the correction no longer repeats is
     expect(blocks[1]).toContain('<gem:Borttag faltkod="205">1</gem:Borttag>')
     expect(blocks[1]).not.toContain('AvdrPrelSkatt')
   }
+
+  it('adds the month\'s kontoförd ränta to HU: FK492, FK496 and FK497 (lib/owner-debt)', async () => {
+    vi.mocked(capitalWithholdingForPeriod).mockResolvedValueOnce({ underlag: 634, tax: 190, refs: ['A46 2026-11-25'] })
+    const { supabase, enqueueMany } = createQueuedMockSupabase()
+    enqueueCorrection(enqueueMany, [REGULAR_ROW], FILED_ROW)
+
+    const result = await generateAgiDeclaration({ supabase: supabase as never, ...ARGS })
+
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.xml).toContain('<gem:UlagSkatteavdrRantaUtd faltkod="492">634</gem:UlagSkatteavdrRantaUtd>')
+    expect(result.xml).toContain('<gem:SkatteavdrRantaUtd faltkod="496">190</gem:SkatteavdrRantaUtd>')
+    expect(result.xml).toContain('<gem:SummaSkatteavdr faltkod="497">12190</gem:SummaSkatteavdr>')
+    expect(result.totals.totalTax).toBe(12190)
+  })
+
+  it('refuses rather than declare without the month\'s kontoförd ränta when it cannot be read', async () => {
+    vi.mocked(capitalWithholdingForPeriod).mockRejectedValueOnce(new Error('journal read failed'))
+    const { supabase, enqueueMany } = createQueuedMockSupabase()
+    enqueueCorrection(enqueueMany, [REGULAR_ROW], FILED_ROW)
+
+    const result = await generateAgiDeclaration({ supabase: supabase as never, ...ARGS })
+
+    expect(result).toMatchObject({ ok: false, code: 'DATABASE_ERROR' })
+  })
+
+  it('refuses before the month\'s kontoförd ränta is booked when Ägarskuld is on, naming it and the page', async () => {
+    vi.mocked(ownerInterestForAgiPeriod).mockResolvedValueOnce({
+      enabled: true,
+      booked: [],
+      pending: { from: '2026-11-25', through: '2026-12-21', gross: 521, tax: 156, net: 365 },
+    })
+    const { supabase, enqueueMany } = createQueuedMockSupabase()
+    enqueueCorrection(enqueueMany, [REGULAR_ROW], FILED_ROW)
+
+    const result = await generateAgiDeclaration({ supabase: supabase as never, ...ARGS })
+
+    expect(result).toMatchObject({
+      ok: false,
+      code: 'OWNER_INTEREST_NOT_BOOKED',
+      details: { through: '2026-12-21', gross: 521, tax: 156, href: expect.stringMatching(/^\/salary\/runs\/[^/]+#owner-interest$/) },
+    })
+    // The interest is credited on the run's payment date.
+    const call = vi.mocked(ownerInterestForAgiPeriod).mock.calls.at(-1)
+    expect(call?.[5]).toMatch(/^\d{4}-\d{2}-\d{2}$/)
+  })
+
+  it('refuses rather than declare when the Ägarskuld step cannot be read', async () => {
+    vi.mocked(ownerInterestForAgiPeriod).mockRejectedValueOnce(new Error('settings read failed'))
+    const { supabase, enqueueMany } = createQueuedMockSupabase()
+    enqueueCorrection(enqueueMany, [REGULAR_ROW], FILED_ROW)
+
+    const result = await generateAgiDeclaration({ supabase: supabase as never, ...ARGS })
+
+    expect(result).toMatchObject({ ok: false, code: 'DATABASE_ERROR' })
+  })
 
   it('withdraws the IU of a person taken off the correction run', async () => {
     const { supabase, enqueueMany, findCall } = createQueuedMockSupabase()

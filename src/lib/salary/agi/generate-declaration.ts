@@ -58,7 +58,9 @@ import { SPORTS_COMPENSATION_AVGIFT_ERROR, SPORTS_COMPENSATION_CATEGORY } from '
 import { regionalSupportForRun } from '../regional-support'
 import { agiFiledForRun } from '../agi-submission-state'
 import type { Logger } from '@/lib/logger'
-import { stockholmYearMonth } from '@/lib/dates/iso'
+import { stockholmYearMonth, todayIsoStockholm } from '@/lib/dates/iso'
+import { capitalWithholdingForPeriod, type CapitalWithholding } from '@/lib/owner-debt/withholding'
+import { ownerInterestForAgiPeriod } from '@/lib/owner-debt/agi-step'
 import { agiPeriodFiled } from '@/lib/deadlines/agi-period-filed'
 import { effectiveOrgNumber } from '@/lib/company/org-number'
 import { parseEntityType } from '@/lib/company/entity-type'
@@ -680,7 +682,7 @@ type AgiCompanyIdentity = Omit<AGICompanyData, 'periodYear' | 'periodMonth'>
  * tjänsteställe for employees without an answer of their own
  * (lib/salary/agi/workplace.ts), null when it has stated none.
  */
-async function readAgiCompanyIdentity(
+export async function readAgiCompanyIdentity(
   supabase: SupabaseClient,
   companyId: string,
   userId: string,
@@ -1345,12 +1347,50 @@ export async function generateAgiDeclaration(
     0,
   )
 
+  // Skatteavdrag on kontoförd ränta credited in the month (lib/owner-debt):
+  // HU FK492/FK496, and in FK497. Read failing closed: a declaration that
+  // silently left out the month's interest would replace the HU that had it.
+  // With Ägarskuld turned on, the month's kontoförd ränta is booked first
+  // (lib/owner-debt/agi-step.ts): a declaration made before it would be
+  // filed without the interest's skatteavdrag and need a correction.
+  try {
+    const step = await ownerInterestForAgiPeriod(supabase, companyId, agiPeriod.periodYear, agiPeriod.periodMonth, todayIsoStockholm(), run.payment_date)
+    if (step.pending) {
+      const p = step.pending
+      return {
+        ok: false,
+        code: 'OWNER_INTEREST_NOT_BOOKED',
+        details: {
+          message:
+            `Bokför kontoförd ränta på ägarskulden för ${formatAgiPeriodDashed(agiPeriod)} innan arbetsgivardeklarationen skapas: ` +
+            `${p.from} – ${p.through} ger ${p.gross} kr i ränta och ${p.tax} kr i skatteavdrag (ruta 492 och 496). Gör det i lönekörningens steg Ränta på ägarskuld.`,
+          from: p.from,
+          through: p.through,
+          gross: p.gross,
+          tax: p.tax,
+          net: p.net,
+          href: `/salary/runs/${run.id}#owner-interest`,
+        },
+      }
+    }
+  } catch (err) {
+    return { ok: false, code: 'DATABASE_ERROR', details: err instanceof Error ? err.message : String(err) }
+  }
+
+  let capital: CapitalWithholding | null
+  try {
+    capital = await capitalWithholdingForPeriod(supabase, companyId, agiPeriod.periodYear, agiPeriod.periodMonth, todayIsoStockholm())
+  } catch (err) {
+    return { ok: false, code: 'DATABASE_ERROR', details: err instanceof Error ? err.message : String(err) }
+  }
+
   const totals: AGITotals = {
-    totalTax,
+    totalTax: totalTax + (capital?.tax ?? 0),
     totalAvgifterBasis,
     totalAvgifterAmount,
     avgifterByCategory,
     ...(regionalSupport ? { regionalSupport } : {}),
+    ...(capital ? { capitalWithholding: { underlag: capital.underlag, tax: capital.tax } } : {}),
   }
 
   // Soft AGI deadline check: warn (but don't block) when generating for a

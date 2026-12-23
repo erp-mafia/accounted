@@ -95,6 +95,8 @@ export const SESSION_SEGMENT_PACKAGES: Readonly<Record<string, SwitchablePackage
   spend: 'receipts-and-documents',
   // Outside the switchable packages: Bokföring's own surface, the platform,
   // the agent, the byrå tools and the machine endpoints.
+  // Ägarskuld: the company's debt to its owner and its interest vouchers.
+  'owner-debt': null,
   account: null,
   agent: null,
   agents: null,
