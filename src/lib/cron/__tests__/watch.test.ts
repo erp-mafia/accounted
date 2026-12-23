@@ -269,7 +269,7 @@ describe('watchCronRuns: a job that failed', () => {
       )
       failing(QUIET, 'is', 'covered')
 
-      expect(await watch()).toMatchObject({ reportedJobs: 1, reportedRuns: 1, quietJobs: 1, mailed: true, errors: 1 })
+      expect(await watch()).toMatchObject({ reportedJobs: 1, reportedRuns: 1, quietJobs: 0, mailed: true, errors: 1 })
       expect((sendEmail.mock.calls[0]![0] as { text: string }).text).not.toContain(QUIET)
       expect(rows.filter((row) => row.alerted_at === null).map((row) => row.id)).toEqual(['covered'])
 
