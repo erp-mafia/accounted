@@ -1,0 +1,128 @@
+---
+title: "Från Mana till Accounted"
+description: "Så bokför en träningsstudio sin försäljning från bokningssystemet Mana i Accounted. Du hämtar en SIE-fil i Mana en gång i månaden och läser in den under Import och flytt. Försäljning, moms, kortavgifter och utbetalningar följer med. Guiden går igenom första månaden, månaderna efter och hur du kontrollerar momsen."
+slug: "mana-till-accounted"
+kind: "workflow"
+author: "delarc0"
+status: "live"
+lang: "sv"
+personas: ["founder", "finance", "byra"]
+publishedAt: "2026-12-23"
+updatedAt: "2026-12-23"
+externalUrl: "https://www.getmana.app"
+requiresWriteScope: false
+sieCompatible: true
+related: ["swedish-sie-import-export", "kvartalsmoms-pa-12-minuter"]
+ogImageEyebrow: "Guide"
+faq:
+  - q: "Går det automatiskt?"
+    a: "Nej. Du hämtar filen i Mana och läser in den själv, en gång i månaden. Inget bokförs förrän du trycker på Starta import."
+  - q: "Vad händer om jag läser in samma fil två gånger?"
+    a: "Accounted ser att verifikaten har samma datum och belopp som redan bokförda, och Starta import går inte att trycka på. Slå inte på Ta med möjliga dubbletter, för då bokförs månaden en gång till."
+  - q: "Kan jag börja mitt i året?"
+    a: "Ja. Ska årets tidigare bokföring flyttas från ett annat program läser du in den först och Manas filer efteråt. Är året inläst med en äldre version av Accounteds import kan det hända att det inte går att lägga till fler filer. Accounted säger i så fall till innan något bokförs."
+  - q: "Följer medlemmarnas namn med?"
+    a: "I filerna jag testade fanns inga namn. Verifikaten har ett kort transaktionsnummer som text, och raderna har namnet på det som såldes."
+  - q: "Är guiden testad?"
+    a: "Ja, den 23 december 2026 i en lokal kopia av Accounted, med riktiga filer från en studio för fyra månader i rad. Tillsammans hade de 647 verifikat. Alla blev bokförda, varje konto stämde på öret och momsdeklarationen för de två kvartalen stämde med huvudboken."
+---
+
+## Vad som följer med
+
+Mana är ett bokningssystem för träningsstudior. SIE-filen därifrån innehåller
+ett verifikat för varje betalning och ett för varje utbetalning till banken:
+
+| Händelse | Så bokförs den |
+|---|---|
+| Betalning | Intäkt och utgående moms, minus kortavgiften. Resten läggs på ett konto för pengar som finns kvar hos Mana. |
+| Presentkort | En skuld till kunden på 2421. Momsen bokförs när kortet används. |
+| Återbetalning | Samma konton åt andra hållet. |
+| Utbetalning | Från kontot för pengar hos Mana till bankkontot. |
+
+Vilka konton som används ställer studion in i Mana. I mina testfiler var det 1934 för
+pengarna hos Mana, 1930 för banken och 6570 för kortavgiften.
+
+Säljer studion presentkort bör du fråga din redovisningskonsult när momsen ska
+redovisas. Har allt som kortet kan användas till samma momssats ska det normalt ske
+redan när kortet säljs.
+
+Filen innehåller bara det som har sålts genom Mana. Hyra, löner och andra
+kostnader bokför du som vanligt.
+
+Jag som har skrivit guiden arbetar bland annat med Mana.
+
+## Innan du börjar
+
+1. Öppna sidan för bokföring i Mana och kontrollera att varje typ av försäljning
+   har rätt konto och momssats. Fråga din redovisningskonsult om du är osäker.
+2. Hämta SIE-filen för en hel månad. Vänta tills månaden är slut.
+
+## Första månaden
+
+1. Gå till **Bokföring** och **Import och flytt**. Välj **SIE-fil** och ladda upp
+   filen.
+2. Kontrollera räkenskapsåret och antalet verifikat i förhandsgranskningen. Tryck
+   på **Fortsätt**.
+3. Om Accounted frågar efter momskod för ett försäljningskonto väljer du samma
+   momssats som kontot har i Mana. Utan momskod kommer försäljningen inte med i
+   momsdeklarationen.
+4. Välj **Serie B** som verifikatserie. Accounted lägger de kommande månadernas filer
+   där, och då hamnar allt från Mana i samma serie.
+5. Stäng av **Använd kontonamn från filen** om du vill behålla dina egna kontonamn.
+   Annars får till exempel 1930 namnet Bank Deposit.
+6. Ta ställning till **Inget underlag krävs**. Med valet på slipper du en påminnelse
+   för varje verifikat. Underlaget är då betalningarna i Mana, och de måste gå att
+   ta fram i sju år efter det kalenderår då räkenskapsåret tog slut.
+7. Tryck på **Starta import**.
+
+Serie B används också för kundfakturor i Accounted. Fakturerar studion därifrån
+delar de nummerserie med Mana, men beloppen påverkas inte. Har filen redan en
+egen serie behåller Accounted den.
+
+## Kontrollera momsen
+
+Öppna momsdeklarationen för perioden och jämför med Manas sida för bokföring:
+
+- Ruta 05 ska vara försäljningen utan moms. Säljer studion något utanför
+  Mana kommer det till.
+- Ruta 10, 11 och 12 ska vara den utgående momsen för 25, 12 och 6 %.
+- Ruta 48 ska innehålla momsen på kortavgiften, tillsammans med momsen från
+  studions andra inköp.
+
+Titta extra noga på den första och sista dagen i månaden. En betalning strax efter
+midnatt ska ligga på rätt sida av månadsskiftet.
+
+## Månaderna efter
+
+Ladda upp nästa fil på samma sätt. Accounted ser att räkenskapsåret redan finns och
+väljer **Lägg till verifikaten**. Serien behöver du inte välja igen. Verifikaten
+hamnar i serie B även om sidan visar en annan. **Använd kontonamn från filen** är på
+igen varje gång, så stäng av det om du vill behålla dina namn.
+
+Kontrollera antalet innan du startar. Alla verifikat i filen ska läggas till. Visar
+Accounted möjliga dubbletter för en ny månad innehåller filen troligen dagar som
+redan är bokförda. Starta inte importen då. Hämta månaden på nytt i Mana och jämför.
+
+## När pengarna kommer till banken
+
+Utbetalningen från Mana är redan bokförd genom filen. När den syns på bankkontot i
+Accounted matchar du bankraden mot det verifikatet. Bokför den inte som en ny
+försäljning, för då räknas intäkten två gånger.
+
+## Om något blev fel
+
+Varje fil har en egen rad under **Importhistorik** på sidan Import och flytt. Tryck på
+**Ångra** på den rad som blev fel. Accounted rättar då varje verifikat med ett nytt som
+tar ut det, och båda finns kvar i bokföringen. Sedan kan du läsa in rätt fil.
+
+Den första filen för året går bara att ångra om du först ångrar de senare.
+
+## Begränsningar
+
+- Varje betalning blir ett eget verifikat. En studio med många medlemmar får
+  hundratals i månaden.
+- En månad med många betalningar går inte att mejla till inkorgsadressen i Accounted.
+  Ladda upp filen under Import och flytt.
+- Hämta alltid hela månader. Bokför du samma dagar på ett annat sätt också, till
+  exempel som en dagssumma, räknas försäljningen två gånger utan att Accounted
+  varnar.
