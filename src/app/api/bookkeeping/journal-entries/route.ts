@@ -148,6 +148,16 @@ export const GET = withRouteContext('bookkeeping.journal_entries.list', async (r
       messageEn: 'The filter on the created date cannot be combined with missing documents or the amount sort.',
     })
   }
+  // Skapad as a sort key: the same two RPC views do not order by created_at,
+  // so the key is refused there rather than silently dropped.
+  if (sortKeys.some((k) => k.column === 'created') && (missingUnderlag || sortKeys.some((k) => k.column === 'total'))) {
+    return errorResponseFromCode('VALIDATION_ERROR', log, {
+      requestId: ctx.requestId,
+      details: { field: 'sort_by', conflicts_with: missingUnderlag ? 'missing_underlag' : 'sort_by' },
+      messageSv: 'Sortering på skapad-datum går inte att kombinera med saknade underlag eller sortering på belopp.',
+      messageEn: 'Sorting by the created date cannot be combined with missing documents or the amount sort.',
+    })
+  }
   // A date filter that is not a date reached the database and came back as a
   // 500; it is the caller's mistake, so it is refused here.
   for (const [field, value] of [['date_from', dateFrom], ['date_to', dateTo], ['created_from', createdFrom], ['created_to', createdTo]] as const) {

@@ -248,9 +248,11 @@ const ROW_MARKER_REVEAL_CLASS = `${HOVER_REVEAL_CLASS} group-focus-visible:opaci
 // The who and Skapad filters read the direct ledger query, which has no
 // amount order: under them the list orders by its other keys (the date when
 // none is left), and the Belopp choice comes back when they are cleared.
-function sortForDirectFilters(stack: SortKey[], directOnly: boolean): SortKey[] {
-  if (!directOnly) return stack
-  const rest = stack.filter((key) => key.column !== 'total')
+function sortForDirectFilters(stack: SortKey[], directOnly: boolean, missingOnly = false): SortKey[] {
+  let rest = directOnly ? stack.filter((key) => key.column !== 'total') : stack
+  // Skapad is a column of the direct query only: the saknade-underlag set and
+  // the Belopp sort are RPCs that do not order by it (the route refuses it there).
+  if (missingOnly || rest.some((key) => key.column === 'total')) rest = rest.filter((key) => key.column !== 'created')
   return rest.length > 0 ? rest : DEFAULT_SORT_STACK
 }
 
@@ -888,9 +890,6 @@ export default function JournalEntryList({
   } | null>(null)
   const [previewEntryId, setPreviewEntryId] = useState<string | null>(null)
   const [sortStack, setSortStack] = useState<SortKey[]>(DEFAULT_SORT_STACK)
-  // The order the list asks for and its headers show: the saved one, less
-  // the Belopp key while a who or Skapad filter is on.
-  const querySort = sortForDirectFilters(sortStack, Boolean(whoFilter || createdFrom || createdTo))
   const [sortHydrated, setSortHydrated] = useState(false)
   // The year is app-wide context (the sidebar, useFiscalScope). A deep link
   // can scope this one visit, in memory only, without touching it: the
@@ -945,6 +944,14 @@ export default function JournalEntryList({
   // Verifikat (committed) vs Utkast (drafts) view. Drafts are excluded from the
   // committed list server-side and surfaced here behind a count badge.
   const [listMode, setListMode] = useState<'committed' | 'drafts'>(initialQuery.mode)
+  // The order the list asks for and its headers show: the saved one, less
+  // the Belopp key while a who or Skapad filter is on (Skapad only filters
+  // the committed view), and the Skapad key where an RPC serves the list.
+  const querySort = sortForDirectFilters(
+    sortStack,
+    Boolean(whoFilter || (listMode === 'committed' && (createdFrom || createdTo))),
+    listMode === 'committed' && showMissingOnly,
+  )
   // Storno and reversed (Omförd) rows, chosen in the filter dialog:
   // 'collapse' (default) folds a correction group to the live correction and
   // keeps a pure storno pair, so the series stays gapless (#3149); 'hide'
@@ -1694,6 +1701,12 @@ export default function JournalEntryList({
       setCreatedFrom('')
       setCreatedTo('')
     }
+    // Sorting by Skapad is the latest choice too: the saknade-underlag set,
+    // which cannot order by it, gives way.
+    if (next.some((key) => key.column === 'created') && !next.some((key) => key.column === 'total') && showMissingOnly) {
+      setShowMissingOnly(false)
+      setMissingCount(null)
+    }
     setPage(0)
     if (typeof window !== 'undefined') {
       window.localStorage.setItem(
@@ -2275,10 +2288,14 @@ export default function JournalEntryList({
             {t('batch_mark_no_doc')}
           </Button>
           {/* Filter-scoped: mark every missing-doc verifikat matching the
-              active filters across all pages: scales to a post-import flood. */}
-          <button type="button" className={QUIET_LINK_CLASS} onClick={openBulk}>
-            {t('batch_mark_all_missing')}
-          </button>
+              active filters across all pages: scales to a post-import flood.
+              Not offered under a Skapad range: the bulk route has no such
+              filter and would mark verifikat the list does not show. */}
+          {!(createdFrom || createdTo) && (
+            <button type="button" className={QUIET_LINK_CLASS} onClick={openBulk}>
+              {t('batch_mark_all_missing')}
+            </button>
+          )}
         </BulkSelectionBar>
 
         {/* The page's one page-domain attn slot (convention 6), in priority

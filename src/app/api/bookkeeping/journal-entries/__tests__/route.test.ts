@@ -123,6 +123,19 @@ describe('GET /api/bookkeeping/journal-entries', () => {
     expect(mockSupabase.rpc).not.toHaveBeenCalled()
   })
 
+  it.each([
+    [{ sort_by: 'created_desc', missing_underlag: 'true' }, 'missing_underlag'],
+    [{ sort_by: 'total_desc,created_asc' }, 'sort_by'],
+  ])('refuses the Skapad sort with %o, which the RPC views cannot order by', async (extra, conflict) => {
+    const request = createMockRequest('/api/bookkeeping/journal-entries', { searchParams: extra })
+    const { status, body } = await parseJsonResponse<{ error: { code: string; details?: { field?: string; conflicts_with?: string } } }>(await GET(request, {} as never))
+
+    expect(status).toBe(400)
+    expect(body.error.code).toBe('VALIDATION_ERROR')
+    expect(body.error.details).toMatchObject({ field: 'sort_by', conflicts_with: conflict })
+    expect(mockSupabase.rpc).not.toHaveBeenCalled()
+  })
+
   it('reads with a date filter that is a date', async () => {
     enqueue({ data: [], error: null, count: 0 })
 
