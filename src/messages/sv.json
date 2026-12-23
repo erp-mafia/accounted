@@ -27695,6 +27695,8 @@
     "step_approve_rest": "{rest, plural, one {Sedan återstår # sak.} other {Sedan återstår # saker.}}",
     "step_prepare": "{count, plural, one {{client} kan förbereda bankraden. Du godkänner sedan.} other {{client} kan förbereda # bankrader. Du godkänner sedan.}}",
     "step_prepare_action": "Låt {client} förbereda",
+    "step_prepare_all": "{client} kan förbereda det som väntar. Du godkänner sedan.",
+    "step_prepare_prompt": "Förbered allt som väntar på mig i Accounted: anropa get_task med kind \"prepare\" och följ det du får tillbaka.",
     "step_prepare_self": "Bokför själv",
     "step_prepare_weekly": "Varje vecka",
     "step_connect": "{count, plural, one {<connect>Koppla din AI</connect>, så förbereder den bankraden åt dig.} other {<connect>Koppla din AI</connect>, så förbereder den # bankrader åt dig.}}",

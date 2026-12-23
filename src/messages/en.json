@@ -27695,6 +27695,8 @@
     "step_approve_rest": "{rest, plural, one {After that, # thing is left.} other {After that, # things are left.}}",
     "step_prepare": "{count, plural, one {{client} can prepare the bank row. You approve it afterwards.} other {{client} can prepare # bank rows. You approve them afterwards.}}",
     "step_prepare_action": "Let {client} prepare",
+    "step_prepare_all": "{client} can prepare what is waiting. You approve it afterwards.",
+    "step_prepare_prompt": "Prepare everything that is waiting for me in Accounted: call get_task with kind \"prepare\" and follow what it returns.",
     "step_prepare_self": "Book it yourself",
     "step_prepare_weekly": "Every week",
     "step_connect": "{count, plural, one {<connect>Connect your AI</connect> and it prepares the bank row for you.} other {<connect>Connect your AI</connect> and it prepares # bank rows for you.}}",
