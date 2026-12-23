@@ -1,6 +1,8 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { CreateJournalEntryLineInput } from '@/types'
+import { dbError } from '@/lib/errors/db-error'
 import { roundOre } from '@/lib/money'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
 
 /**
  * Which dimension tags cross the fiscal-year boundary (issue #3313).
@@ -54,6 +56,46 @@ export async function fetchAccumulatingDimensions(
     .eq('resets_annually', false)
   if (error) throw new Error(`Failed to read the dimension registry: ${error.message}`)
   return new Set(((data ?? []) as Array<{ sie_dim_no: number | string }>).map((row) => String(Number(row.sie_dim_no))))
+}
+
+/**
+ * The dimensions whose code may name something else a year earlier, so that
+ * comparing one code with itself last year means nothing: the accumulating
+ * ones (a project has a start and an end) and every sub-dimension of one. The
+ * SIE import registers an #UNDERDIM of projekt as resetting, but its codes
+ * live and die with the project above them. A registry without a projekt row
+ * still means projekt (DEFAULT_ACCUMULATING_DIMENSIONS).
+ */
+export async function fetchTimeLimitedDimensions(
+  supabase: SupabaseClient,
+  companyId: string
+): Promise<ReadonlySet<string>> {
+  const rows = await fetchAllRows<{
+    sie_dim_no: number | string
+    parent_sie_dim_no: number | string | null
+    resets_annually: boolean
+  }>(({ from, to }) =>
+    supabase
+      .from('dimensions')
+      .select('sie_dim_no, parent_sie_dim_no, resets_annually')
+      .eq('company_id', companyId)
+      .order('sie_dim_no', { ascending: true })
+      .range(from, to)
+  ).catch((error) => {
+    throw dbError(error, 'Failed to read the dimension registry')
+  })
+  const limited = new Set(DEFAULT_ACCUMULATING_DIMENSIONS)
+  for (const row of rows) if (!row.resets_annually) limited.add(String(Number(row.sie_dim_no)))
+  // Down the hierarchy, until a round adds nothing.
+  for (let before = 0; before !== limited.size; ) {
+    before = limited.size
+    for (const row of rows) {
+      if (row.parent_sie_dim_no != null && limited.has(String(Number(row.parent_sie_dim_no)))) {
+        limited.add(String(Number(row.sie_dim_no)))
+      }
+    }
+  }
+  return limited
 }
 
 /** Stable identity of a bag: keys in numeric order. '' for the empty bag. */
