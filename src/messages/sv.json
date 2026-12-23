@@ -10551,7 +10551,7 @@
     "viewer_disabled_tooltip": "Du har endast läsbehörighet i detta företag",
     "load_failed_title": "Kunde inte ladda återkommande fakturor",
     "empty_title": "Inga återkommande fakturor",
-    "empty_description": "Skapa ett schema för att automatiskt fakturera kunder månadsvis, kvartalsvis, halvårsvis eller årsvis.",
+    "empty_description": "Skapa ett schema för att automatiskt fakturera kunder månadsvis, kvartalsvis, halvårsvis, årsvis eller vartannat år.",
     "search_placeholder": "Sök namn eller kund",
     "no_search_results_description": "Inga scheman matchar ”{term}”.",
     "th_name": "Namn",
@@ -10585,6 +10585,7 @@
     "interval_quarterly": "Kvartalsvis",
     "interval_semiannual": "Halvårsvis",
     "interval_yearly": "Årsvis",
+    "interval_biennial": "Vartannat år",
     "interval_every_n": "Var {n}:e månad"
   },
   "invoice_recurring_new": {
@@ -10616,6 +10617,7 @@
     "interval_quarterly": "Varje kvartal",
     "interval_semiannual": "Varje halvår",
     "interval_yearly": "Varje år",
+    "interval_biennial": "Vartannat år",
     "interval_every_n": "Var {n}:e månad",
     "payment_terms_label": "Betalningsvillkor (dagar)",
     "currency_label": "Valuta",
