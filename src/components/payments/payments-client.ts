@@ -986,6 +986,11 @@ export function payeeLabel(
   }
 }
 
+/** The reference a payment carries, as the app writes it: "OCR 4400112233", or the message as it is sent. */
+export function paymentReferenceLabel(type: PaymentOrder['reference_type'], reference: string): string {
+  return type === 'ocr' ? `OCR ${reference}` : reference
+}
+
 /** The name the list shows for an order: the supplier, then the invoice number. */
 export function orderInvoiceLabel(order: PaymentOrder): string {
   const supplier = order.supplier_invoice?.supplier?.name ?? order.payee_name

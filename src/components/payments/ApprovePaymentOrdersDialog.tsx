@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { formatCurrency } from '@/lib/utils'
-import { approvePaymentOrders, orderInvoiceLabel, payeeLabel, PaymentsClientError, type PaymentOrder } from './payments-client'
+import { approvePaymentOrders, orderInvoiceLabel, payeeLabel, paymentReferenceLabel, PaymentsClientError, type PaymentOrder } from './payments-client'
 import { RequestSigningLinkButton } from './RequestSigningLinkDialog'
 import { DocumentCheckLine, InvoiceDocumentButton, InvoiceDocumentSheet, PaymentBesideDocument, paymentFromOrder } from './InvoiceDocumentPreview'
 
@@ -29,8 +29,9 @@ function confirmKey(order: Pick<PaymentOrder, 'id' | 'supplier_invoice_id'>): st
  * front). An order to an account that is new for the supplier or differs from
  * the supplier card is confirmed one by one; the server refuses the approval
  * without those confirmations. Drafts are often prepared by someone else (an
- * agent, the byrå), so the approver sees each invoice's document beside the
- * payment: beside it for one order, behind a document icon per row for several.
+ * agent, the byrå), so the approver sees each payment's account and reference,
+ * and each invoice's document beside the payment: beside it for one order,
+ * behind a document icon per row for several.
  */
 export function ApprovePaymentOrdersDialog({ orders, onOpenChange, onApproved, onRequestSignature }: ApprovePaymentOrdersDialogProps) {
   const t = useTranslations('bank_payments')
@@ -126,6 +127,7 @@ export function ApprovePaymentOrdersDialog({ orders, onOpenChange, onApproved, o
           <ul className="max-h-80 overflow-y-auto text-[13px]">
             {orders.map((o, index) => {
               const needsConfirmation = toConfirm.includes(o)
+              const reference = paymentReferenceLabel(o.reference_type, o.reference)
               return (
                 <li key={o.id} className="space-y-1 border-b-hairline py-2.5">
                   <div className="flex items-center justify-between gap-3">
@@ -138,10 +140,10 @@ export function ApprovePaymentOrdersDialog({ orders, onOpenChange, onApproved, o
                   {needsConfirmation ? (
                     <>
                       {confirmPayee(o)}
-                      <DocumentCheckLine payment={payments[index]} skipMissing className="pl-6" />
+                      <DocumentCheckLine payment={payments[index]} lead={reference} skipMissing className="pl-6" />
                     </>
                   ) : (
-                    <DocumentCheckLine payment={payments[index]} lead={payeeLabel(o)} skipMissing />
+                    <DocumentCheckLine payment={payments[index]} lead={[payeeLabel(o), reference].filter(Boolean).join(' · ')} skipMissing />
                   )}
                   {o.counter_account && <p className="text-xs text-muted-foreground">{t('manual_booked_against', { account: o.counter_account })}</p>}
                 </li>

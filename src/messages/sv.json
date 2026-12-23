@@ -22481,7 +22481,6 @@
     "from_account": "Betalas från",
     "account_fallback": "företagets konto",
     "note_heading": "Meddelande från {requester}",
-    "reference_ocr": "OCR {value}",
     "total": "Totalt",
     "sign_title": "Granska och signera",
     "signed_title": "Betalningarna är skickade",
