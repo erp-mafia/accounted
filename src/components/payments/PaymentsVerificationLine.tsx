@@ -3,8 +3,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { AttnLine } from '@/components/ui/attn-line'
+import { RowFailure } from '@/components/ui/row-failure'
 import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
-import { useToast } from '@/components/ui/use-toast'
 import { startPollLoop } from '@/components/bank-feed/poll-loop'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
@@ -41,7 +41,6 @@ interface PaymentsVerificationLineProps {
 export function PaymentsVerificationLine({ verification, compact = false, onChange }: PaymentsVerificationLineProps) {
   const t = useTranslations('bank_payments')
   const locale = useLocale() as ErrorLocale
-  const { toast } = useToast()
   const { canWrite } = useCanWrite()
   const [current, setCurrentState] = useState<CompanyVerification>(verification)
   const onChangeRef = useRef(onChange)
@@ -55,6 +54,7 @@ export function PaymentsVerificationLine({ verification, compact = false, onChan
   /** The form opened from this line in this sitting, so it can be opened again. */
   const [formUrl, setFormUrl] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [failure, setFailure] = useState<string | null>(null)
 
   // A form opened here: ask the provider until it answers, so the line
   // leaves (or says what happened) without a reload.
@@ -73,6 +73,7 @@ export function PaymentsVerificationLine({ verification, compact = false, onChan
   }, [watching])
 
   async function start() {
+    setFailure(null)
     setBusy(true)
     try {
       const started = await startCompanyVerification()
@@ -81,7 +82,7 @@ export function PaymentsVerificationLine({ verification, compact = false, onChan
       setCurrent({ ...current, state: started.state, link_expires_at: started.expires_at })
     } catch (error) {
       const body = error instanceof PaymentsClientError ? error.body : null
-      toast({ title: t('verification_failed_title'), description: getErrorMessage(body, { locale }), variant: 'destructive' })
+      setFailure(`${t('verification_failed_title')}: ${getErrorMessage(body, { locale })}`)
     } finally {
       setBusy(false)
     }
@@ -113,7 +114,11 @@ export function PaymentsVerificationLine({ verification, compact = false, onChan
 
   const label = step === 'renew' ? t('renew_company') : step === 'new_link' ? t('new_verification_link') : t('verify_company')
   return (
-    <AttnLine action={canWrite && !busy ? { label, onClick: () => void start() } : undefined}>
+    <AttnLine
+      action={canWrite && !busy ? { label, onClick: () => void start() } : undefined}
+      // A start that failed says so under the sentence, after its action (RowFailure).
+      trailing={<RowFailure className="mt-1">{failure}</RowFailure>}
+    >
       {compact ? t('verification_needed_short') : current.state === 'not_started' ? t('verify_required') : <VerificationStateText verification={current} />}
     </AttnLine>
   )

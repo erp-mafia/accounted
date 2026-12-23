@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { SettingsGroup } from '@/components/settings/SettingsRows'
 import { AttnLine } from '@/components/ui/attn-line'
+import { useRowFailure } from '@/components/ui/row-failure'
 import { LoadError } from '@/components/ui/empty-state'
 import { DestructiveConfirmDialog, useDestructiveConfirm } from '@/components/ui/destructive-confirm-dialog'
 import { useToast } from '@/components/ui/use-toast'
@@ -41,6 +42,8 @@ export function ShiftPremiumRulesPanel() {
   const { role } = useCompany()
   const canWrite = role !== null && role !== 'viewer'
   const { dialogProps, confirm } = useDestructiveConfirm()
+  // A row action that failed says so under its row (RowFailure), never in a toast.
+  const { failureFor, fail: failRow, clear: clearRowFailure } = useRowFailure()
 
   const [today] = useState(todayIsoStockholm)
   const [rules, setRules] = useState<ShiftPremiumRule[]>([])
@@ -101,12 +104,13 @@ export function ShiftPremiumRulesPanel() {
   }
 
   async function handleToggleActive(rule: ShiftPremiumRule) {
+    clearRowFailure()
     const res = await fetch(`/api/salary/premium-rules/${rule.id}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ is_active: !rule.is_active }),
     })
-    if (!res.ok) toast({ title: await failureText(res), variant: 'destructive' })
+    if (!res.ok) failRow(rule.id, await failureText(res))
     await reload()
   }
 
@@ -154,6 +158,7 @@ export function ShiftPremiumRulesPanel() {
             setEditing({ id: rule.id, draft: draftFromRule(rule) })
           }}
           onToggleActive={(rule) => void handleToggleActive(rule)}
+          failureFor={failureFor}
           onDelete={(rule) => void handleDelete(rule)}
         />
       )}

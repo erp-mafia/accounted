@@ -4,6 +4,7 @@ import { useTranslations } from 'next-intl'
 import { useCallback, useEffect, useState } from 'react'
 import { UpgradeNote } from '@/components/billing/UpgradeNote'
 import { Button } from '@/components/ui/button'
+import { RowFailure, useRowFailure } from '@/components/ui/row-failure'
 import { Switch } from '@/components/ui/switch'
 import { LoadError } from '@/components/ui/empty-state'
 import { SupportLink } from '@/components/ui/support-link'
@@ -81,6 +82,10 @@ interface PeppolSettingsPayload {
 
 type UiLocale = 'sv' | 'en'
 
+/** RowFailure keys: the access row (ask for Peppol) and the receiving rows (switch, retry). */
+const ACCESS_ROW = 'access'
+const RECEIVE_ROW = 'receive'
+
 /** Registry text for a stable code, in the UI locale; null when the registry does not know the code. */
 function registryText(code: string, locale: UiLocale): string | null {
   const entry = getErrorEntry(code)
@@ -113,6 +118,8 @@ export function PeppolReceiveSettings() {
   const [loadFailed, setLoadFailed] = useState(false)
   const [isSaving, setIsSaving] = useState(false)
   const [isRequesting, setIsRequesting] = useState(false)
+  // A failed request or switch says so under its row (RowFailure), never in a toast.
+  const { failureFor, fail: failRow, clear: clearRowFailure } = useRowFailure()
   const [wantsReceiving, setWantsReceiving] = useState(false)
   // Beställ Peppol says what ordering means first; the order is placed from the dialog.
   const orderDialog = useConnectDialog()
@@ -182,6 +189,7 @@ export function PeppolReceiveSettings() {
 
   /** Orders Peppol. From the connect dialog (`inDialog`) a refusal is said in its footer instead of a toast. */
   const requestAccess = useCallback(async (inDialog = false): Promise<ConnectStep> => {
+    clearRowFailure()
     setIsRequesting(true)
     try {
       const response = await fetch('/api/settings/peppol/access', {
@@ -214,18 +222,15 @@ export function PeppolReceiveSettings() {
     } catch (error) {
       const description = getUserErrorMessage(error, { locale: localeKey })
       if (inDialog) return { text: description }
-      toast({
-        title: t('request_failed_title'),
-        description,
-        variant: 'destructive',
-      })
+      failRow(ACCESS_ROW, `${t('request_failed_title')}: ${description}`)
       return 'done'
     } finally {
       setIsRequesting(false)
     }
-  }, [canOpenAddon, load, localeKey, state?.addon.monthly_ore, t, toast, wantsReceiving])
+  }, [canOpenAddon, clearRowFailure, failRow, load, localeKey, state?.addon.monthly_ore, t, toast, wantsReceiving])
 
   const toggleReceiving = useCallback(async (next: boolean) => {
+    clearRowFailure()
     setIsSaving(true)
     try {
       const response = await fetch('/api/settings/peppol', { method: next ? 'POST' : 'DELETE' })
@@ -239,16 +244,12 @@ export function PeppolReceiveSettings() {
       })
       await load()
     } catch (error) {
-      toast({
-        title: t('toast_failed_title'),
-        description: getUserErrorMessage(error, { locale: localeKey }),
-        variant: 'destructive',
-      })
+      failRow(RECEIVE_ROW, `${t('toast_failed_title')}: ${getUserErrorMessage(error, { locale: localeKey })}`)
       await load()
     } finally {
       setIsSaving(false)
     }
-  }, [load, localeKey, t, toast])
+  }, [clearRowFailure, failRow, load, localeKey, t, toast])
 
   // Without a paid plan the upgrade note below says what to do instead, and a
   // company that cannot be a participant is told why under the line.
@@ -376,6 +377,7 @@ export function PeppolReceiveSettings() {
               />
             </div>
           )}
+          <RowFailure>{failureFor(ACCESS_ROW)}</RowFailure>
         </div>
       </SettingsRow>
 
@@ -431,6 +433,7 @@ export function PeppolReceiveSettings() {
               {canRetry && (
                 <div className="pt-1">
                   <Button
+                    loading={isSaving}
                     type="button"
                     variant="outline"
                     onClick={() => void toggleReceiving(!retryRepeatsWithdrawal)}
@@ -441,6 +444,7 @@ export function PeppolReceiveSettings() {
                 </div>
               )}
             </div>
+            <RowFailure className="basis-full">{failureFor(RECEIVE_ROW)}</RowFailure>
           </SettingsRow>
         </>
       )}

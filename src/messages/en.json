@@ -5205,6 +5205,9 @@
     "confirm_k3": "Switch to K3"
   },
   "settings_bookkeeping": {
+    "series_saved_description": "New vouchers use the updated series.",
+    "series_saved_title": "Voucher series saved",
+    "series_save_button": "Save series",
     "group_basics": "Basics",
     "group_automation": "Automation",
     "method_label": "Method",
@@ -6318,6 +6321,9 @@
     "save": "Save"
   },
   "settings_invoice_sender_domain": {
+    "remove_confirm_label": "Remove",
+    "remove_confirm_description": "Invoices and signing requests will go from our address again.",
+    "remove_confirm_title": "Remove {domain}?",
     "heading": "Sender for invoices and signing requests",
     "description": "By default invoice emails and the emails to the people signing a document are sent from our address with your company name as the sender. To send them from your own domain instead, for example faktura@yourcompany.se, add the domain here and publish the DNS records with your domain provider. Recipients and their spam filters then see your domain, not ours.",
     "domain_label": "Own domain",
@@ -6366,7 +6372,6 @@
     "save_error_title": "Could not save the sender",
     "saving": "Saving…",
     "save": "Save sender",
-    "remove_confirm": "Remove {domain}? Invoices and signing requests will go from our address again.",
     "remove_success_title": "Domain removed",
     "remove_error_title": "Removal failed",
     "try_again": "Try again."
@@ -6427,7 +6432,6 @@
     "bank_code": "Bank code",
     "foreign_account_number_label": "Account number (foreign)",
     "non_iban_hint": "{currency} accounts often have no IBAN. Enter the bank code, account number and BIC/SWIFT instead; IBAN can be left empty.",
-    "validation_title": "Check the payment details",
     "validation_name": "Enter a name for the account.",
     "validation_clearing": "The clearing number for {currency} must contain 4 to 5 digits.",
     "validation_account_number": "The account number for {currency} must contain 6 to 12 digits.",
@@ -7215,6 +7219,7 @@
     "env_prod": "Production"
   },
   "settings_bankid": {
+    "unlink_confirm_description": "You can link BankID again whenever you like.",
     "cancel_linking": "Cancel",
     "title": "BankID",
     "toast_already_linked": "This BankID is already linked to another account.",
@@ -16650,6 +16655,16 @@
     "no_entries": "No entries on this day."
   },
   "salary_employee": {
+    "new_email_placeholder": "Required for payslips",
+    "new_personnummer_placeholder": "YYYYMMDDNNNN",
+    "new_bank_check": "Check the bank details",
+    "new_create_failed": "Could not create the employee",
+    "new_submit": "Create employee",
+    "new_created": "Employee created",
+    "new_vacation_none_hint": "No accrual to 2920 is booked. Common for an owner who is the only employee.",
+    "new_section_dimensions": "Cost centre / Project",
+    "new_section_vacation": "Vacation",
+    "new_section_tax": "Tax",
     "detail_edit": "Edit",
     "detail_edit_dialog_title": "Edit employee",
     "detail_bank_missing": "Bank details missing: required before a payroll run can be approved.",
@@ -26009,7 +26024,6 @@
     "uppdragstagare_no": "No",
     "uppdragstagare_unanswered": "Not answered: the SRU file then states neither yes nor no.",
     "uppdragstagare_load_failed": "The answers could not be loaded.",
-    "uppdragstagare_retry": "Try again",
     "uppdragstagare_save_failed": "The answer could not be saved",
     "booked_result": "Result before tax in the books",
     "zeroed_by": "The tax is 0 kr if these proposed dispositions are booked: {list}.",

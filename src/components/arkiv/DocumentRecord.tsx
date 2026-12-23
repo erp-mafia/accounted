@@ -5,6 +5,7 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useLocale, useTranslations } from 'next-intl'
 import { Badge } from '@/components/ui/badge'
+import { RowFailure } from '@/components/ui/row-failure'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { EllipsisHorizontalIcon, TrashIcon } from '@/components/icons'
@@ -75,8 +76,10 @@ export function DocumentRecord({ documentId, initialPage = null }: { documentId:
     return data
   }, [documentId])
   const [reading, setReading] = useState(false)
+  const [textFailure, setTextFailure] = useState<string | null>(null)
 
   const loadText = () => {
+    setTextFailure(null)
     setReading(true)
     return fetch(`/api/documents/${documentId}/text`)
       .then(async (res) => (res.ok ? ((await res.json()) as { data: DocumentTextView }).data : null))
@@ -85,10 +88,11 @@ export function DocumentRecord({ documentId, initialPage = null }: { documentId:
           setText(data)
           setTextOpen(true)
         } else {
-          toast({ title: tCommon('load_error'), variant: 'destructive' })
+          setTextFailure(tCommon('load_error'))
         }
       })
-      .catch(() => toast({ title: tCommon('load_error'), variant: 'destructive' }))
+      // Said under the button that asked for the text (RowFailure), never in a toast.
+      .catch(() => setTextFailure(tCommon('load_error')))
       .finally(() => setReading(false))
   }
 
@@ -131,11 +135,11 @@ export function DocumentRecord({ documentId, initialPage = null }: { documentId:
         cancelLabel: tCommon('cancel'),
       },
       async () => {
-        const res = await fetch(`/api/documents/${documentId}`, { method: 'DELETE' }).catch(() => null) // null: the toast below says the delete failed
+        const res = await fetch(`/api/documents/${documentId}`, { method: 'DELETE' }).catch(() => null) // null: the line below says the delete failed
         if (!res?.ok) {
+          // The confirm stays open and says why (DialogFailure); Avbryt still leaves.
           const body = res ? await res.json().catch(() => null) : null
-          toast({ title: t('record_delete_failed'), description: body ? getErrorMessage(body, { locale: locale as ErrorLocale }) : undefined, variant: 'destructive' })
-          throw new Error(String(res?.status ?? 'network'))
+          return body ? `${t('record_delete_failed')}: ${getErrorMessage(body, { locale: locale as ErrorLocale })}` : t('record_delete_failed')
         }
       },
     )
@@ -274,7 +278,6 @@ export function DocumentRecord({ documentId, initialPage = null }: { documentId:
             .then(setView)
             .catch((error: unknown) => setFailure(failureOf(error)))
         }}
-        onFailed={() => toast({ title: t('action_failed'), variant: 'destructive' })}
       />
       {view.classification?.summary && (
         // Written by a model, so it says so behind the "?": the document itself, beside it, is the source (raw first).
@@ -403,6 +406,7 @@ export function DocumentRecord({ documentId, initialPage = null }: { documentId:
                 <Button variant="outline" loading={reading} onClick={() => void loadText()}>
                   {reading ? t('record_text_reading') : view.read.state === 'read' ? t('record_text_show') : t('record_text_read_now')}
                 </Button>
+                <RowFailure>{textFailure}</RowFailure>
                 {/* A read the model does takes seconds: say what is happening, and show where the text will land. */}
                 {reading && view.read.state !== 'read' ? (
                   <>

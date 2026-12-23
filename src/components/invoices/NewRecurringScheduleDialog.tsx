@@ -12,6 +12,7 @@ import {
   DialogTitle,
   holdEscapeWhileUnsaved,
   useEditedSinceOpen,
+  DialogFailure,
 } from '@/components/ui/dialog'
 import { AttnLine } from '@/components/ui/attn-line'
 import { Button } from '@/components/ui/button'
@@ -168,6 +169,8 @@ function NewRecurringScheduleForm({
   // schedule being edited keeps its customer even when it was archived.
   const { customers } = useCustomers({ keepId: schedule?.customer_id })
   const [isSubmitting, setIsSubmitting] = useState(false)
+  // Why the save did not go through (invalid fields or a refusal), beside the buttons (DialogFailure).
+  const [submitFailure, setSubmitFailure] = useState<string | null>(null)
   // Dimension tagging (kostnadsställe/projekt). The pickers render only when
   // company_settings.dimensions_enabled, but the stored bags always round-trip:
   // PATCH replaces the item list wholesale, so an item sent without its bag
@@ -384,6 +387,7 @@ function NewRecurringScheduleForm({
   const { fields, append, remove } = useFieldArray({ control, name: 'items' })
 
   async function onSubmit(data: FormData) {
+    setSubmitFailure(null)
     setIsSubmitting(true)
     try {
       const { run_date, period_start, end_date, ...restFields } = data
@@ -422,24 +426,17 @@ function NewRecurringScheduleForm({
       toast({ title: schedule ? t('updated_title') : t('created_title') })
       onSaved()
     } catch (err) {
-      toast({
-        title: schedule ? t('update_failed_title') : t('create_failed_title'),
-        description: err instanceof Error ? getUserErrorMessage(err) : undefined,
-        variant: 'destructive',
-      })
+      const title = schedule ? t('update_failed_title') : t('create_failed_title')
+      setSubmitFailure(err instanceof Error ? `${title}: ${getUserErrorMessage(err)}` : title)
     } finally {
       setIsSubmitting(false)
     }
   }
 
-  // Mirror InvoiceEditor: a failed validation must never look like a dead
-  // button. Toast, then scroll the first inline error into view once rendered.
+  // A failed validation must never look like a dead button: the line beside
+  // the buttons says so, then the first inline error scrolls into view once rendered.
   function onInvalidSubmit(_errors: unknown, event?: React.BaseSyntheticEvent) {
-    toast({
-      title: t('validation_toast_title'),
-      description: t('validation_toast_description'),
-      variant: 'destructive',
-    })
+    setSubmitFailure(`${t('validation_toast_title')}: ${t('validation_toast_description')}`)
     const root = (event?.target as HTMLElement | null)?.closest('form')
     setTimeout(() => {
       const firstError = (root ?? document).querySelector('p.text-destructive')
@@ -1143,7 +1140,8 @@ function NewRecurringScheduleForm({
         </CardContent>
       </Card>
 
-      <div className="flex justify-end gap-2">
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        {submitFailure && <DialogFailure>{submitFailure}</DialogFailure>}
         <Button type="button" variant="ghost" onClick={onCancel}>
           {t('cancel')}
         </Button>

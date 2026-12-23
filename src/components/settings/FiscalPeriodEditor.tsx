@@ -6,6 +6,7 @@ import { useCompany } from '@/contexts/CompanyContext'
 import { useFiscalPeriods } from '@/lib/reference-data/hooks'
 import { invalidateReferenceData } from '@/lib/reference-data/invalidate'
 import { Button } from '@/components/ui/button'
+import { LoadError } from '@/components/ui/empty-state'
 import { useToast } from '@/components/ui/use-toast'
 import {
   DestructiveConfirmDialog,
@@ -65,7 +66,9 @@ export function FiscalPeriodEditor() {
   // posted-entry count. The count informs, it does not gate: the dates may
   // move over days that hold nothing, and the server refuses (naming what
   // blocks) anything that would affect a posted voucher (crm#1010).
-  const { periods, isLoading: periodsLoading, error: periodsError } = useFiscalPeriods()
+  const { periods, isLoading: periodsLoading, error: periodsError, refresh: refreshPeriods } = useFiscalPeriods()
+  // Bumped by Försök igen: the first period is read again.
+  const [loadAttempt, setLoadAttempt] = useState(0)
   const periodsRef = useRef(periods)
   useEffect(() => {
     periodsRef.current = periods
@@ -116,7 +119,7 @@ export function FiscalPeriodEditor() {
     return () => {
       cancelled = true
     }
-  }, [company, periodsLoading, periodsError, t])
+  }, [company, periodsLoading, periodsError, t, loadAttempt])
 
   const validation = validateFirstPeriod(
     startDate,
@@ -214,7 +217,15 @@ export function FiscalPeriodEditor() {
     <div>
       <SettingsGroup label={t('fp_heading')} help={help}>
         {loadError ? (
-          <p className="px-1 py-3 text-sm text-destructive">{loadError}</p>
+          // Convention 17: a read that failed is LoadError with Försök igen, never red text alone.
+          <LoadError
+            title={loadError}
+            onRetry={() => {
+              initialisedForRef.current = null
+              void refreshPeriods()
+              setLoadAttempt((n) => n + 1)
+            }}
+          />
         ) : !isLoading && !period ? (
           <p className="px-1 py-3 text-sm text-muted-foreground">{t('fp_none')}</p>
         ) : isBlocked && period ? (

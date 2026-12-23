@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
+import { RowFailure } from '@/components/ui/row-failure'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
@@ -130,7 +131,7 @@ export function Ink2UnmappedAccounts({
           {t('ink2_unmapped_save')}
         </Button>
       </div>
-      {error && <p className="text-destructive">{error}</p>}
+      <RowFailure>{error}</RowFailure>
     </div>
   )
 }

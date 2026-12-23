@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { useTranslations } from 'next-intl'
 import { useToast } from '@/components/ui/use-toast'
+import { RowFailure } from '@/components/ui/row-failure'
 import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { FOCUS_SHEET_CLASS, FocusDesk } from '@/components/inkorg/FocusDesk'
 import {
@@ -68,6 +69,8 @@ export default function ProposalStage({ operationId, ctx }: { operationId: strin
   const [rejecting, setRejecting] = useState(false)
   const [busy, setBusy] = useState(false)
   const [refused, setRefused] = useState<string | null>(null)
+  // A rejection that failed says so under the reject chips (RowFailure), never in a toast.
+  const [rejectFailure, setRejectFailure] = useState<string | null>(null)
 
   const consequence = op ? singleActionWarning(op.operation_type, op.params, t, op.preview_data) : ''
   const gate = useReviewGate(op, consequence)
@@ -120,6 +123,7 @@ export default function ProposalStage({ operationId, ctx }: { operationId: strin
 
   async function reject(feedback: RejectFeedback): Promise<boolean> {
     if (!op) return false
+    setRejectFailure(null)
     setBusy(true)
     try {
       const res = await fetch(`/api/pending-operations/${op.id}/reject`, {
@@ -129,7 +133,7 @@ export default function ProposalStage({ operationId, ctx }: { operationId: strin
       })
       if (!res.ok) {
         const json = await res.json().catch(() => ({}))
-        toast({ title: tInbox('reject_failed'), description: getErrorMessage(json, { statusCode: res.status }), variant: 'destructive' })
+        setRejectFailure(`${tInbox('reject_failed')}: ${getErrorMessage(json, { statusCode: res.status })}`)
         return false
       }
       toast({ title: tInbox('rejected') })
@@ -225,7 +229,10 @@ export default function ProposalStage({ operationId, ctx }: { operationId: strin
         }
       >
         {rejecting ? (
-          <ReviewRejectChips key={op.id} preset={null} busy={busy} onReject={(feedback) => void reject(feedback)} onCancel={() => setRejecting(false)} />
+          <>
+            <ReviewRejectChips key={op.id} preset={null} busy={busy} onReject={(feedback) => void reject(feedback)} onCancel={() => setRejecting(false)} />
+            <RowFailure className="mt-1">{rejectFailure}</RowFailure>
+          </>
         ) : (
           gated.primary && (
             // Godkänn first, Avvisa quiet after it, as the answers stand in Inkommande.

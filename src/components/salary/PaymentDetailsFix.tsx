@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
+import { RowFailure } from '@/components/ui/row-failure'
 import { DefRow } from '@/components/ui/detail-section'
 import { HelpPopover } from '@/components/ui/help-popover'
 import { Input } from '@/components/ui/input'
@@ -125,7 +126,7 @@ export function PaymentDetailsFix({ fix, onSaved }: { fix: PaymentFileFix; onSav
           </div>
         </DefRow>
       ))}
-      {failure && <p className="mt-1 text-sm text-destructive">{failure}</p>}
+      <RowFailure className="mt-1">{failure}</RowFailure>
       <div className="mt-2 flex justify-end">
         <Button type="submit" variant="outline" disabled={!complete} loading={saving}>
           {t('fix_save')}

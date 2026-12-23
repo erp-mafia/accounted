@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'next/navigation'
 import { useTranslations, useLocale } from 'next-intl'
 import { Button } from '@/components/ui/button'
+import { RowFailure } from '@/components/ui/row-failure'
 import { useViewerLock } from '@/components/ui/viewer-lock'
 import { Switch } from '@/components/ui/switch'
 import { AttnLine } from '@/components/ui/attn-line'
@@ -219,15 +220,17 @@ export default function CloudBackupCard() {
  * same path.
  */
 function useConnectProvider(providerId: CloudProviderId, provider: string) {
-  const { toast } = useToast()
   const t = useTranslations('extensions')
   const errorLocale = useLocale() as ErrorLocale
   const [isConnecting, setIsConnecting] = useState(false)
+  // A connect that could not start says so where it was pressed (the caller's RowFailure), never in a toast.
+  const [connectFailure, setConnectFailure] = useState<string | null>(null)
 
   const connect = useCallback(async () => {
     // The reconnect affordance is a plain inline link (no disabled state), so
     // the guard lives here instead of on a button.
     if (isConnecting) return
+    setConnectFailure(null)
     setIsConnecting(true)
     try {
       const res = await fetch(
@@ -241,16 +244,14 @@ function useConnectProvider(providerId: CloudProviderId, provider: string) {
       const { url } = (await res.json()) as { url: string }
       window.location.href = url
     } catch (err) {
-      toast({
-        title: t('ext_cloud_backup_connect_failed', { provider }),
-        description: err instanceof Error ? err.message : t('ext_cloud_backup_try_again'),
-        variant: 'destructive',
-      })
+      setConnectFailure(
+        `${t('ext_cloud_backup_connect_failed', { provider })}: ${err instanceof Error ? err.message : t('ext_cloud_backup_try_again')}`,
+      )
       setIsConnecting(false)
     }
-  }, [isConnecting, provider, providerId, t, toast])
+  }, [isConnecting, provider, providerId, t, errorLocale])
 
-  return { isConnecting, connect }
+  return { isConnecting, connect, connectFailure }
 }
 
 /**
@@ -264,12 +265,14 @@ function useConnectProvider(providerId: CloudProviderId, provider: string) {
 function ReauthAttn({ providers }: { providers: CloudProviderStatus[] }) {
   const t = useTranslations('extensions')
   const labels = providers.map((p) => PROVIDER_META[p.provider]?.label ?? p.provider)
-  const { isConnecting, connect } = useConnectProvider(providers[0].provider, labels[0])
+  const { isConnecting, connect, connectFailure } = useConnectProvider(providers[0].provider, labels[0])
   const { canWrite } = useViewerLock()
 
   return (
     <AttnLine
       className="pb-3"
+      // A reconnect that could not start says so under the sentence, after its action.
+      trailing={<RowFailure className="mt-1">{connectFailure}</RowFailure>}
       // Reconnecting is a write: a read-only member sees the sentence without the action.
       action={canWrite ? {
         label: isConnecting
@@ -332,6 +335,8 @@ function ProviderRow({ status, onChanged }: ProviderRowProps) {
 
   const [isSyncing, setIsSyncing] = useState(false)
   const [isDisconnecting, setIsDisconnecting] = useState(false)
+  // A failed sync or disconnect says so under the provider's row (RowFailure), never in a toast.
+  const [rowFailure, setRowFailure] = useState<string | null>(null)
 
   const providerId = status.provider
   const meta = PROVIDER_META[providerId]
@@ -339,9 +344,10 @@ function ProviderRow({ status, onChanged }: ProviderRowProps) {
   const Icon = meta?.icon ?? CloudIcon
   const qs = `?provider=${encodeURIComponent(providerId)}`
 
-  const { isConnecting, connect: handleConnect } = useConnectProvider(providerId, provider)
+  const { isConnecting, connect: handleConnect, connectFailure } = useConnectProvider(providerId, provider)
 
   const handleDisconnect = useCallback(async () => {
+    setRowFailure(null)
     setIsDisconnecting(true)
     try {
       const res = await fetch(`${API_BASE}/disconnect${qs}`, { method: 'POST' })
@@ -352,11 +358,7 @@ function ProviderRow({ status, onChanged }: ProviderRowProps) {
       toast({ title: t('ext_cloud_backup_disconnected', { provider }) })
       await onChanged()
     } catch (err) {
-      toast({
-        title: t('ext_cloud_backup_disconnect_failed'),
-        description: err instanceof Error ? err.message : t('ext_cloud_backup_try_again'),
-        variant: 'destructive',
-      })
+      setRowFailure(`${t('ext_cloud_backup_disconnect_failed')}: ${err instanceof Error ? err.message : t('ext_cloud_backup_try_again')}`)
     } finally {
       setIsDisconnecting(false)
     }
@@ -368,6 +370,7 @@ function ProviderRow({ status, onChanged }: ProviderRowProps) {
 
   const syncOnce = useCallback(
     async (allowDocumentFallback: boolean): Promise<SyncOutcome> => {
+      setRowFailure(null)
       setIsSyncing(true)
       try {
         const res = await fetch(`${API_BASE}/sync${qs}`, {
@@ -438,11 +441,7 @@ function ProviderRow({ status, onChanged }: ProviderRowProps) {
         await onChanged()
         return { result: 'ok' }
       } catch (err) {
-        toast({
-          title: t('ext_cloud_backup_sync_failed'),
-          description: err instanceof Error ? err.message : t('ext_cloud_backup_try_again'),
-          variant: 'destructive',
-        })
+        setRowFailure(`${t('ext_cloud_backup_sync_failed')}: ${err instanceof Error ? err.message : t('ext_cloud_backup_try_again')}`)
         return { result: 'error' }
       } finally {
         setIsSyncing(false)
@@ -549,6 +548,7 @@ function ProviderRow({ status, onChanged }: ProviderRowProps) {
             )}
           </div>
         )}
+        <RowFailure className="basis-full">{rowFailure ?? connectFailure}</RowFailure>
       </div>
 
       {/*
@@ -659,7 +659,6 @@ function ScheduleSection({
   needsReauth,
   onUpdated,
 }: ScheduleSectionProps) {
-  const { toast } = useToast()
   const { canWrite, lockedTitle } = useViewerLock()
   const t = useTranslations('extensions')
   const errorLocale = useLocale() as ErrorLocale
@@ -674,6 +673,8 @@ function ScheduleSection({
   const [enabled, setEnabled] = useState(schedule?.enabled ?? false)
   const [localHour, setLocalHour] = useState(scheduleHour(schedule))
   const [isSaving, setIsSaving] = useState(false)
+  // A schedule that could not be saved says so under its row (RowFailure), never in a toast.
+  const [scheduleFailure, setScheduleFailure] = useState<string | null>(null)
 
   // Each provider renders its own controls, so the id must not collide.
   const hourId = `auto-sync-hour-${providerId}`
@@ -686,6 +687,7 @@ function ScheduleSection({
 
   const save = useCallback(
     async (nextEnabled: boolean, nextLocalHour: number) => {
+      setScheduleFailure(null)
       setIsSaving(true)
       try {
         const res = await fetch(
@@ -705,16 +707,12 @@ function ScheduleSection({
         }
         await onUpdated()
       } catch (err) {
-        toast({
-          title: t('ext_cloud_backup_schedule_save_failed'),
-          description: err instanceof Error ? err.message : t('ext_cloud_backup_try_again'),
-          variant: 'destructive',
-        })
+        setScheduleFailure(`${t('ext_cloud_backup_schedule_save_failed')}: ${err instanceof Error ? err.message : t('ext_cloud_backup_try_again')}`)
       } finally {
         setIsSaving(false)
       }
     },
-    [onUpdated, providerId, t, toast]
+    [onUpdated, providerId, t, errorLocale]
   )
 
   const handleToggle = useCallback(
@@ -750,6 +748,7 @@ function ScheduleSection({
             aria-label={t('ext_cloud_backup_auto_sync_title')}
           />
         </SettingsRowEnd>
+        <RowFailure className="basis-full">{scheduleFailure}</RowFailure>
       </SettingsRow>
 
       {enabled && (

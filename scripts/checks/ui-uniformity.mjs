@@ -95,6 +95,10 @@
  *                           a chevron caret may be smaller.
  *   button-spinner          a SpinnerIcon rendered inside a <Button>. Pass
  *                           loading={...}; the button owns the spinner.
+ *   busy-label-without-loading  a <Button> whose label turns into a running
+ *                           one ({saving ? t('saving') : ...}) but that passes
+ *                           no loading={...}: it shows no busy state. Pass the
+ *                           same flag as loading.
  *   off-token-duration      a duration other than 100 (the press), 150 (state
  *                           changes) or 300 (layout changes), or an arbitrary
  *                           duration-[..].
@@ -111,7 +115,9 @@
  *                           and list rows) or secondary/60 (everything else).
  *   raw-palette             Tailwind's rainbow/gray palettes or an arbitrary
  *                           hex colour. Use the theme tokens.
- *   native-dialog           window.confirm / window.alert / alert(). Use
+ *   native-dialog           window.confirm / window.alert / alert(), and a bare
+ *                           confirm(message) or prompt(message) where nothing in
+ *                           the file declares that name (the browser's own). Use
  *                           useDestructiveConfirm() from destructive-confirm-dialog.
  *   focus-not-visible       focus:ring-*. Rings are keyboard-only:
  *                           focus-visible:ring-*.
@@ -153,6 +159,13 @@
  *                           ({t('cancel')}, {tCommon('cancel')}, "Avbryt"): the
  *                           dismiss is the quiet ghost button, the primary is
  *                           the one raised choice (convention 13).
+ *   failure-above-footer    a red <p> or <div className="... text-destructive">{error}
+ *                           drawn right before a <DialogFooter> (or as the
+ *                           last thing in the block before it): a dialog says why
+ *                           its action failed with DialogFailure inside the
+ *                           footer (12px, the consequence's place), as
+ *                           ConfirmDialog and the destructive confirm do
+ *                           (convention 17).
  *
  * The message catalogues (messages/sv.json, messages/en.json) are read too:
  *   three-dot-ellipsis      a message written with "..." instead of "…".
@@ -179,6 +192,34 @@ const IGNORE_DIRS = new Set(['node_modules', '.next', '__tests__'])
 const HOVER_TINT_EXEMPT = new Set(['components/ui/button.tsx'])
 
 /** Public signing pages, whose headings are 20px like the rest of the public pages. */
+// The old inbox still asks with the browser's confirm() three times; four open
+// pull requests touch the file, so it is converted when they have landed.
+const NATIVE_DIALOG_PENDING = new Set(['components/extensions/general/InvoiceInboxWorkspace.tsx'])
+
+/** Every name a file declares itself: a bare confirm() there is the file's own, not the browser's. */
+function declaredNames(sf) {
+  const names = new Set()
+  const bind = (name) => {
+    if (!name) return
+    if (ts.isIdentifier(name)) names.add(name.text)
+    else if (ts.isObjectBindingPattern(name) || ts.isArrayBindingPattern(name)) {
+      for (const el of name.elements) if (ts.isBindingElement(el)) bind(el.name)
+    }
+  }
+  const walk = (node) => {
+    if (ts.isVariableDeclaration(node) || ts.isParameter(node) || ts.isBindingElement(node)) bind(node.name)
+    if ((ts.isFunctionDeclaration(node) || ts.isFunctionExpression(node)) && node.name) names.add(node.name.text)
+    if (ts.isImportSpecifier(node) || ts.isNamespaceImport(node)) names.add(node.name.text)
+    if (ts.isImportClause(node) && node.name) names.add(node.name.text)
+    ts.forEachChild(node, walk)
+  }
+  walk(sf)
+  return names
+}
+
+/** A label key that says an action is running ("saving", "sending", ...): its button passes loading. */
+const BUSY_LABEL_RE = /(saving|sending|creating|loading|deleting|working|processing|booking|registering|removing|connecting|importing|checking|verifying)/i
+
 const DIALOG_TITLE_EXEMPT = new Set(['components/signing/SigningPage.tsx', 'components/pending-operations/BankIdLinkPage.tsx'])
 
 /** Larger marks on purpose: a photo placeholder, the public signing receipt, the year-end badge, the phone prompt in BankID. */
@@ -494,9 +535,43 @@ export function findInSource(file, text) {
 
   const toolbarButtons = new Map()
   const markToolbar = (opening) => toolbarButtons.set(opening.pos, opening)
+  let ownNames = null
 
   const visit = (node) => {
     if (ts.isJsxElement(node)) {
+      // A {cond && <p className="... text-destructive">} right before a <DialogFooter>.
+      const raw = node.children.filter((c) => !(ts.isJsxText(c) && c.containsOnlyTriviaWhiteSpaces))
+      const lastOf = (el) => {
+        if (!ts.isJsxElement(el)) return null
+        const inner = el.children.filter((k) => !(ts.isJsxText(k) && k.containsOnlyTriviaWhiteSpaces))
+        return inner[inner.length - 1] ?? null
+      }
+      raw.forEach((sibling, i) => {
+        const next = raw[i + 1]
+        if (!next || !(ts.isJsxElement(next) || ts.isJsxSelfClosingElement(next)) || jsxTag(next) !== 'DialogFooter') return
+        // Right before the footer, or the last thing in the block right before it.
+        const c = ts.isJsxExpression(sibling) ? sibling : lastOf(sibling)
+        if (!c || !ts.isJsxExpression(c) || !c.expression || !ts.isBinaryExpression(c.expression)) return
+        if (c.expression.operatorToken.kind !== ts.SyntaxKind.AmpersandAmpersandToken) return
+        let right = c.expression.right
+        while (ts.isParenthesizedExpression(right)) right = right.expression
+        if (!ts.isJsxElement(right) || !['p', 'div'].includes(jsxTag(right))) return
+        // Only a failure held in state ({error}): a fixed validation sentence stays in the body.
+        const body = right.children.filter((k) => !(ts.isJsxText(k) && k.containsOnlyTriviaWhiteSpaces))
+        if (body.length !== 1 || !ts.isJsxExpression(body[0]) || !body[0].expression) return
+        // A value from state (error, state.error, error ?? blocked), not a translated sentence.
+        const isStateValue = (e) =>
+          ts.isIdentifier(e) ||
+          ts.isPropertyAccessExpression(e) ||
+          (ts.isParenthesizedExpression(e) && isStateValue(e.expression)) ||
+          (ts.isBinaryExpression(e) &&
+            [ts.SyntaxKind.QuestionQuestionToken, ts.SyntaxKind.BarBarToken].includes(e.operatorToken.kind) &&
+            isStateValue(e.left) &&
+            isStateValue(e.right))
+        if (!isStateValue(body[0].expression)) return
+        const cls = right.openingElement.attributes.properties.find((a) => ts.isJsxAttribute(a) && a.name.getText(sf) === 'className')
+        if (cls && /\btext-destructive\b/.test(cls.getText(sf))) push(c, 'failure-above-footer', 'p.text-destructive')
+      })
       const kids = jsxChildren(node)
       if (kids.some((k) => TOOLBAR_CONTROLS.has(jsxTag(k)))) {
         for (const k of kids) {
@@ -653,6 +728,17 @@ export function findInSource(file, text) {
       push(node, 'button-spinner', 'SpinnerIcon inside <Button>')
     }
 
+    // {busy ? t('saving') : t('save')} as the label, and no loading={...}.
+    if (ts.isJsxElement(node) && tagName(node.openingElement) === 'Button') {
+      const hasLoading = node.openingElement.attributes.properties.some((a) => ts.isJsxAttribute(a) && a.name.getText(sf) === 'loading')
+      if (!hasLoading) {
+        const first = node.children.find((c) => !(ts.isJsxText(c) && c.text.trim() === ''))
+        const cond = first && ts.isJsxExpression(first) && first.expression && ts.isConditionalExpression(first.expression) ? first.expression : null
+        const running = cond && ts.isCallExpression(cond.whenTrue) && cond.whenTrue.arguments[0] && ts.isStringLiteral(cond.whenTrue.arguments[0]) ? cond.whenTrue.arguments[0].text : null
+        if (running && BUSY_LABEL_RE.test(running)) push(node, 'busy-label-without-loading', running)
+      }
+    }
+
     if (ts.isJsxElement(node) && tagName(node.openingElement) === 'p' && containsTag(node, sf, (t) => ICON_TAG_RE.test(t))) {
       push(node, 'icon-in-paragraph', '<p> holding an icon')
     }
@@ -710,7 +796,16 @@ export function findInSource(file, text) {
         ts.isIdentifier(callee.expression) &&
         callee.expression.text === 'window' &&
         ['confirm', 'alert', 'prompt'].includes(callee.name.text)
-      if (isBareAlert || isWindowDialog) push(node, 'native-dialog', callee.getText(sf))
+      // confirm('...') / prompt('...') with no confirm of the file's own: the browser's.
+      // A confirm({ ... }) takes an object, so it is a hook's, never the browser's.
+      const isBareConfirm =
+        ts.isIdentifier(callee) &&
+        (callee.text === 'confirm' || callee.text === 'prompt') &&
+        node.arguments.length > 0 &&
+        !ts.isObjectLiteralExpression(node.arguments[0]) &&
+        !NATIVE_DIALOG_PENDING.has(file) &&
+        !(ownNames ??= declaredNames(sf)).has(callee.text)
+      if (isBareAlert || isWindowDialog || isBareConfirm) push(node, 'native-dialog', callee.getText(sf))
     }
 
     ts.forEachChild(node, visit)
@@ -815,6 +910,7 @@ export const UI_UNIFORMITY_HINTS = {
   'radio-look': 'give a native radio h-4 w-4 shrink-0 accent-foreground, or sr-only when a card draws the choice',
   'button-icon-size': 'a button icon is h-4 w-4 (16px); only a chevron caret may be smaller',
   'button-spinner': 'pass loading={busy} to <Button>; it renders and spaces the spinner itself',
+  'busy-label-without-loading': 'the label says the action is running: pass the same flag as loading={...} so the button shows its busy state',
   'off-token-duration': 'use duration-100 for the press, duration-150 for state changes, duration-300 for layout changes',
   'literal-easing': 'use ease-out, ease-emphasized or ease-drawer',
   'transition-all': 'name the animated properties: transition-colors, transition-opacity, transition-transform, ...',
@@ -837,5 +933,6 @@ export const UI_UNIFORMITY_HINTS = {
   'long-date-without-locale': "take formatDateLong from useFormat() (lib/hooks/use-format), or pass the locale: formatDateLong(date, locale)",
   'cancel-not-ghost': 'a dismiss is variant="ghost"; the dialog\'s one primary carries the weight',
   'full-divider': 'divide with the hairline: border-t-hairline / border-b-hairline / border-y-hairline, border-t-total on a Summa row, divide-y-hairline on a list',
+  'failure-above-footer': 'say the failure inside the footer: {error && <DialogFailure>{error}</DialogFailure>} as DialogFooter\'s first child (components/ui/dialog.tsx)',
   'see-through-sticky': 'give it an opaque background and lay the tint over it: POPOVER_STICKY_FILL_CLASS (components/ui/popover-surface.ts) in a popover, bg-background bg-linear-to-b from-muted to-muted on the page',
 }

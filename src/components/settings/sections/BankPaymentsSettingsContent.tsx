@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
+import { RowFailure } from '@/components/ui/row-failure'
 import { Skeleton } from '@/components/ui/skeleton'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
 import { SupportLink } from '@/components/ui/support-link'
@@ -78,6 +79,8 @@ export function BankPaymentsSettingsContent() {
   const [checkedAt, setCheckedAt] = useState<Date | null>(null)
   const [usage, setUsage] = useState<BankPaymentsUsage | null>(null)
   const [busy, setBusy] = useState(false)
+  // A verification that could not start says so under its row (RowFailure), never in a toast.
+  const [verificationFailure, setVerificationFailure] = useState<string | null>(null)
   const [refreshing, setRefreshing] = useState(false)
   const [requesting, setRequesting] = useState(false)
   const [buying, setBuying] = useState(false)
@@ -153,6 +156,7 @@ export function BankPaymentsSettingsContent() {
   }
 
   async function startVerification() {
+    setVerificationFailure(null)
     setBusy(true)
     try {
       const started = await startCompanyVerification()
@@ -163,7 +167,7 @@ export function BankPaymentsSettingsContent() {
       toast({ title: t('verification_started_title'), description: t('verification_started') })
     } catch (error) {
       const body = error instanceof PaymentsClientError ? error.body : null
-      toast({ title: t('verification_failed_title'), description: getErrorMessage(body, { locale }), variant: 'destructive' })
+      setVerificationFailure(`${t('verification_failed_title')}: ${getErrorMessage(body, { locale })}`)
     } finally {
       setBusy(false)
     }
@@ -249,6 +253,7 @@ export function BankPaymentsSettingsContent() {
                   <span role="alert">{t('refresh_failed', { reason: refreshError })}</span>
                 </SettingsRowNote>
               )}
+              <RowFailure className="basis-full">{verificationFailure}</RowFailure>
             </SettingsRow>
           </SettingsGroup>
 

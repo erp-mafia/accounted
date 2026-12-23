@@ -5205,6 +5205,9 @@
     "confirm_k3": "Byt till K3"
   },
   "settings_bookkeeping": {
+    "series_saved_description": "Nya verifikat använder de uppdaterade serierna.",
+    "series_saved_title": "Verifikatserier sparade",
+    "series_save_button": "Spara serier",
     "group_basics": "Grunder",
     "group_automation": "Automatik",
     "method_label": "Metod",
@@ -6318,6 +6321,9 @@
     "save": "Spara"
   },
   "settings_invoice_sender_domain": {
+    "remove_confirm_label": "Ta bort",
+    "remove_confirm_description": "Fakturor och signeringar skickas då från vår adress igen.",
+    "remove_confirm_title": "Ta bort {domain}?",
     "heading": "Avsändare för fakturor och signeringar",
     "description": "Som standard skickas fakturamejl och mejlen till dem som ska signera ett dokument från vår adress med ditt företagsnamn som avsändare. Vill du att de i stället går från din egen domän, till exempel faktura@dittbolag.se, lägger du till domänen här och publicerar DNS-posterna hos din domänleverantör. Då är det din domän som mottagaren och skräppostfiltret ser, inte vår.",
     "domain_label": "Egen domän",
@@ -6366,7 +6372,6 @@
     "save_error_title": "Kunde inte spara avsändaren",
     "saving": "Sparar…",
     "save": "Spara avsändare",
-    "remove_confirm": "Ta bort {domain}? Fakturor och signeringar skickas då från vår adress igen.",
     "remove_success_title": "Domänen borttagen",
     "remove_error_title": "Borttagningen misslyckades",
     "try_again": "Försök igen."
@@ -6427,7 +6432,6 @@
     "bank_code": "Bankkod",
     "foreign_account_number_label": "Kontonummer (utländskt)",
     "non_iban_hint": "Konton i {currency} saknar ofta IBAN. Ange då bankkod, kontonummer och BIC/SWIFT i stället; IBAN kan lämnas tomt.",
-    "validation_title": "Kontrollera betaluppgifterna",
     "validation_name": "Ange ett namn på kontot.",
     "validation_clearing": "Clearingnumret för {currency} måste vara 4 till 5 siffror.",
     "validation_account_number": "Kontonumret för {currency} måste vara 6 till 12 siffror.",
@@ -7215,6 +7219,7 @@
     "env_prod": "Produktion"
   },
   "settings_bankid": {
+    "unlink_confirm_description": "Du kan koppla BankID igen när du vill.",
     "cancel_linking": "Avbryt",
     "title": "BankID",
     "toast_already_linked": "Detta BankID är redan kopplat till ett annat konto.",
@@ -16650,6 +16655,16 @@
     "no_entries": "Inga registreringar på den här dagen."
   },
   "salary_employee": {
+    "new_email_placeholder": "Krävs för lönebesked",
+    "new_personnummer_placeholder": "ÅÅÅÅMMDDNNNN",
+    "new_bank_check": "Kontrollera bankuppgifterna",
+    "new_create_failed": "Kunde inte skapa anställd",
+    "new_submit": "Skapa anställd",
+    "new_created": "Anställd skapad",
+    "new_vacation_none_hint": "Ingen avsättning till 2920 bokas. Vanligt för ägare som är enda anställd.",
+    "new_section_dimensions": "Kostnadsställe / Projekt",
+    "new_section_vacation": "Semester",
+    "new_section_tax": "Skatt",
     "detail_edit": "Redigera",
     "detail_edit_dialog_title": "Redigera anställd",
     "detail_bank_missing": "Bankuppgifter saknas: krävs innan en lönekörning kan godkännas.",
@@ -26009,7 +26024,6 @@
     "uppdragstagare_no": "Nej",
     "uppdragstagare_unanswered": "Inte besvarad: SRU-filen anger då varken ja eller nej.",
     "uppdragstagare_load_failed": "Svaren kunde inte läsas in.",
-    "uppdragstagare_retry": "Försök igen",
     "uppdragstagare_save_failed": "Svaret kunde inte sparas",
     "booked_result": "Resultat före skatt i bokföringen",
     "zeroed_by": "Skatten blir 0 kr om de här föreslagna dispositionerna bokförs: {list}.",

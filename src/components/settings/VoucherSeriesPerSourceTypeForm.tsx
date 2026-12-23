@@ -3,6 +3,7 @@
 import { useMemo, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
+import { RowFailure } from '@/components/ui/row-failure'
 import { useToast } from '@/components/ui/use-toast'
 import { useViewerLock } from '@/components/ui/viewer-lock'
 import { useSaveSettings } from '@/components/settings/use-save-settings'
@@ -113,6 +114,8 @@ export function VoucherSeriesPerSourceTypeForm({ settings, onSettingsUpdated }: 
   const initialReceiptSeries = settings.receipt_voucher_series ?? ''
   const [receiptSeries, setReceiptSeries] = useState(initialReceiptSeries)
   const [isSaving, setIsSaving] = useState(false)
+  // A failed save says so under Spara serier (RowFailure), never in a toast.
+  const [failure, setFailure] = useState<string | null>(null)
   const [showAll, setShowAll] = useState(false)
   const method: 'accrual' | 'cash' = settings.accounting_method === 'cash' ? 'cash' : 'accrual'
 
@@ -144,6 +147,7 @@ export function VoucherSeriesPerSourceTypeForm({ settings, onSettingsUpdated }: 
   }
 
   const handleSave = async () => {
+    setFailure(null)
     setIsSaving(true)
     try {
       // The receipts series is sent only when it changed, so a save of the
@@ -153,7 +157,7 @@ export function VoucherSeriesPerSourceTypeForm({ settings, onSettingsUpdated }: 
           default_voucher_series_per_source_type: draft as Record<JournalEntrySourceType, string>,
           ...(receiptChanged ? { receipt_voucher_series: receiptSeries || null } : {}),
         },
-        { failedTitle: t('series_save_failed') },
+        { failedTitle: t('series_save_failed'), onFailure: setFailure },
       )
       if (!saved) return
       onSettingsUpdated({
@@ -161,8 +165,8 @@ export function VoucherSeriesPerSourceTypeForm({ settings, onSettingsUpdated }: 
         ...(receiptChanged ? { receipt_voucher_series: receiptSeries || null } : {}),
       })
       toast({
-        title: 'Verifikatserier sparade',
-        description: 'Nya verifikat använder de uppdaterade serierna.',
+        title: t('series_saved_title'),
+        description: t('series_saved_description'),
       })
     } finally {
       setIsSaving(false)
@@ -281,8 +285,9 @@ export function VoucherSeriesPerSourceTypeForm({ settings, onSettingsUpdated }: 
           title={lockedTitle}
           loading={isSaving}
         >
-          Spara serier
+          {t('series_save_button')}
         </Button>
+        <RowFailure className="basis-full text-right">{failure}</RowFailure>
       </div>
     </SettingsGroup>
   )

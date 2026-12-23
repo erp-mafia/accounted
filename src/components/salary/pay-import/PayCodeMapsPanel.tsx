@@ -5,8 +5,8 @@ import { useLocale, useTranslations } from 'next-intl'
 import { TrashIcon } from '@/components/icons'
 import { SettingsGroup } from '@/components/settings/SettingsRows'
 import { Button } from '@/components/ui/button'
+import { RowFailure, useRowFailure } from '@/components/ui/row-failure'
 import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { useToast } from '@/components/ui/use-toast'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
 import type { PayCodeMap } from '@/lib/salary/pay-import/code-maps'
@@ -39,9 +39,9 @@ async function loadMaps(): Promise<Loaded> {
 export function PayCodeMapsPanel() {
   const t = useTranslations('pay_import')
   const locale = useLocale() as ErrorLocale
-  const { toast } = useToast()
   const { canWrite } = useCanWrite()
   const [maps, setMaps] = useState<PayCodeMap[]>([])
+  const { failureFor, fail: failRow, clear: clearRowFailure } = useRowFailure()
   const [payTypes, setPayTypes] = useState<SalaryPayType[]>([])
 
   const apply = useCallback((loaded: Loaded) => {
@@ -59,11 +59,13 @@ export function PayCodeMapsPanel() {
     }
   }, [apply])
 
-  async function send(path: string, init: RequestInit) {
+  // A change that failed says so under that mapping's row (RowFailure), never in a toast.
+  async function send(mapId: string, path: string, init: RequestInit) {
+    clearRowFailure()
     const res = await fetch(path, init)
     if (!res.ok) {
       const body: unknown = await res.json().catch(() => null)
-      toast({ title: getErrorMessage(body, { statusCode: res.status, locale }), variant: 'destructive' })
+      failRow(mapId, getErrorMessage(body, { statusCode: res.status, locale }))
     }
     apply(await loadMaps())
   }
@@ -74,7 +76,7 @@ export function PayCodeMapsPanel() {
     <SettingsGroup label={t('settings_heading')} help={t('settings_help')}>
       <ul className="stagger-enter text-[13px]">
         {maps.map((map) => (
-          <li key={map.id} className="flex min-h-10 items-center gap-3 border-b-hairline py-2">
+          <li key={map.id} className="flex min-h-10 flex-wrap items-center gap-x-3 gap-y-1 border-b-hairline py-2">
             <span className="min-w-0 flex-1 truncate">
               {map.source} <span className="font-mono text-xs text-muted-foreground">{map.external_code}</span>
             </span>
@@ -82,7 +84,7 @@ export function PayCodeMapsPanel() {
               value={map.pay_type_id ?? SKIP}
               disabled={!canWrite}
               onValueChange={(value) =>
-                void send(`/api/salary/pay-code-maps/${map.id}`, {
+                void send(map.id, `/api/salary/pay-code-maps/${map.id}`, {
                   method: 'PATCH',
                   headers: { 'Content-Type': 'application/json' },
                   body: JSON.stringify({ pay_type_id: value === SKIP ? null : value }),
@@ -109,11 +111,12 @@ export function PayCodeMapsPanel() {
                 variant="ghost"
                 size="icon"
                 aria-label={t('settings_remove', { source: map.source, code: map.external_code })}
-                onClick={() => void send(`/api/salary/pay-code-maps/${map.id}`, { method: 'DELETE' })}
+                onClick={() => void send(map.id, `/api/salary/pay-code-maps/${map.id}`, { method: 'DELETE' })}
               >
                 <TrashIcon className="h-4 w-4" />
               </Button>
             )}
+            <RowFailure className="basis-full">{failureFor(map.id)}</RowFailure>
           </li>
         ))}
       </ul>

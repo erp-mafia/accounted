@@ -9,7 +9,7 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { StandaloneFacts, StandaloneHeading } from '@/components/standalone/StandalonePage'
-import { Dialog, DialogConsequence, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogConsequence, DialogContent, DialogFooter, DialogFailure, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { ArrowDownTrayIcon, ArrowTopRightOnSquareIcon, CheckCircleIcon } from '@/components/icons'
 import { cn } from '@/lib/utils'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
@@ -332,10 +332,13 @@ export function FormationPackage({
                   : t('confirm_no_owner')}
               </span>
             </label>
-            {setupError && <p className="text-xs text-destructive">{setupError}</p>}
           </div>
           <DialogFooter>
-            <DialogConsequence>{t('confirm_consequence')}</DialogConsequence>
+            {setupError ? (
+              <DialogFailure>{setupError}</DialogFailure>
+            ) : (
+              <DialogConsequence>{t('confirm_consequence')}</DialogConsequence>
+            )}
             <Button variant="ghost" onClick={() => setConfirmOpen(false)} disabled={settingUp}>
               {t('cancel')}
             </Button>

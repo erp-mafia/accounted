@@ -6,7 +6,6 @@ import { useSearchParams, useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { Button } from '@/components/ui/button'
 import { EmptyState } from '@/components/ui/empty-state'
-import { useToast } from '@/components/ui/use-toast'
 import {
   ArrowTopRightOnSquareIcon,
   CreditCardIcon,
@@ -33,7 +32,6 @@ export function BankingSettingsContent() {
   const { appName } = useBranding()
   const searchParams = useSearchParams()
   const router = useRouter()
-  const { toast } = useToast()
   const [bankConnectionError, setBankConnectionError] = useState<string | null>(null)
   const [failedBankName, setFailedBankName] = useState<string | null>(null)
   const [isAccessDenied, setIsAccessDenied] = useState(false)
@@ -79,16 +77,12 @@ export function BankingSettingsContent() {
     // defers these updates out of the effect body (react-hooks/set-state-in-
     // effect) without a user-visible delay, since the param appears at most
     // once per OAuth bounce-back. The cancellation flag drops the deferred work
-    // if the effect re-runs or the component unmounts before it flushes (also
-    // suppresses a duplicate toast under StrictMode's dev double-invoke).
+    // if the effect re-runs or the component unmounts before it flushes. The
+    // page says it once, in the warning line under the header (with its hints),
+    // never again in a toast.
     let cancelled = false
     queueMicrotask(() => {
       if (cancelled) return
-      toast({
-        title: t('connect_failed_title'),
-        description: errorMsg,
-        variant: 'destructive',
-      })
       setBankConnectionError(errorMsg)
       if (bankName) setFailedBankName(bankName)
       // The "try Privatkonto" hint only makes sense when the person stopped
@@ -116,7 +110,7 @@ export function BankingSettingsContent() {
       router.replace('/settings/banking')
     })
     return () => { cancelled = true }
-  }, [searchParams, router, toast, t])
+  }, [searchParams, router, t])
 
   return (
     <div>

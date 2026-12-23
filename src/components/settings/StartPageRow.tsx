@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { AttnLine } from '@/components/ui/attn-line'
+import { RowFailure } from '@/components/ui/row-failure'
 import { useToast } from '@/components/ui/use-toast'
 import { SettingsRow, SettingsRowNote, SettingsSelect } from '@/components/settings/SettingsRows'
 import { useStoredPreference, type StoredPreferences } from '@/components/settings/use-stored-preference'
@@ -34,6 +35,8 @@ export function StartPageRow() {
   const bookingScreenEnabled = useBookingScreenEnabled()
   const ctx = { role: companyContext?.role ?? null, bookingScreenEnabled }
   const [saving, setSaving] = useState(false)
+  // A save that failed says so under the row (RowFailure), never in a toast.
+  const [failure, setFailure] = useState<string | null>(null)
   // Unknown (null) until read; a failed read shows no choice rather than
   // claiming Att göra when another page is stored (use-stored-preference.ts).
   const { value: choices, setValue: setChoices, loadError, retry } = useStoredPreference(pickStartPages)
@@ -52,6 +55,7 @@ export function StartPageRow() {
     if (!company || !page || choices === null || page.id === (stored ?? current)) return
     const previous = choices
     setChoices({ ...choices, [company.id]: page.id })
+    setFailure(null)
     setSaving(true)
     try {
       const res = await fetch('/api/user/ui-state', {
@@ -62,21 +66,13 @@ export function StartPageRow() {
       if (!res.ok) {
         const body = await res.json().catch(() => null)
         setChoices(previous)
-        toast({
-          title: t('start_page_save_failed'),
-          description: getErrorMessage(body, { statusCode: res.status, locale: errorLocale }),
-          variant: 'destructive',
-        })
+        setFailure(`${t('start_page_save_failed')}: ${getErrorMessage(body, { statusCode: res.status, locale: errorLocale })}`)
         return
       }
       toast({ title: t('start_page_saved') })
     } catch (err) {
       setChoices(previous)
-      toast({
-        title: t('start_page_save_failed'),
-        description: getErrorMessage(err, { locale: errorLocale }),
-        variant: 'destructive',
-      })
+      setFailure(`${t('start_page_save_failed')}: ${getErrorMessage(err, { locale: errorLocale })}`)
     } finally {
       setSaving(false)
     }
@@ -116,6 +112,7 @@ export function StartPageRow() {
           <span data-ph-mask="">{t('start_page_company', { company: company.name })}</span>
         </SettingsRowNote>
       </div>
+      <RowFailure className="basis-full">{failure}</RowFailure>
     </SettingsRow>
   )
 }

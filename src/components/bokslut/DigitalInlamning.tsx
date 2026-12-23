@@ -20,6 +20,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { BolagsverketCaseLine, type BolagsverketCase } from '@/components/bokslut/BolagsverketCaseLine'
 import { Button } from '@/components/ui/button'
+import { RowFailure, useRowFailure } from '@/components/ui/row-failure'
 import { useViewerLock } from '@/components/ui/viewer-lock'
 import { Badge } from '@/components/ui/badge'
 import { Input } from '@/components/ui/input'
@@ -132,6 +133,12 @@ const STATUS_BADGES: Record<string, { label: string; variant: 'default' | 'secon
   error: { label: 'Fel', variant: 'destructive' },
 }
 
+/** RowFailure keys, one per action with buttons of its own. */
+const VALIDATE_ROW = 'validate'
+const SUBMIT_ROW = 'submit'
+const RB_SUBMIT_ROW = 'revisionsberattelse'
+const POLL_ROW = 'poll'
+
 export function DigitalInlamning({ periodId }: { periodId: string }) {
   const { toast } = useToast()
   const { canWrite, lockedTitle } = useViewerLock()
@@ -164,6 +171,8 @@ export function DigitalInlamning({ periodId }: { periodId: string }) {
   // revisionsberättelse is expected when the årsredovisning is kompletteras.
   const [revisorEpost, setRevisorEpost] = useState('')
   const [submitting, setSubmitting] = useState(false)
+  // A failed check, filing or status fetch says so under its own buttons (RowFailure), never in a toast.
+  const { failureFor, fail: failRow, clear: clearRowFailure } = useRowFailure()
   // The revisionsberättelse, uploaded as its own handling after the
   // årsredovisning went up as kompletteras.
   const [rbFile, setRbFile] = useState<File | null>(null)
@@ -291,6 +300,7 @@ export function DigitalInlamning({ periodId }: { periodId: string }) {
   }, [loadSubmissions, loadVersions])
 
   const handleValidate = async () => {
+    clearRowFailure()
     setValidating(true)
     try {
       const res = await fetch(
@@ -298,32 +308,33 @@ export function DigitalInlamning({ periodId }: { periodId: string }) {
       )
       const body = await res.json()
       if (body?.error) {
-        toast({ title: 'Kunde inte validera', description: getUserErrorMessage(body.error), variant: 'destructive' })
+        failRow(VALIDATE_ROW, `${'Kunde inte validera'}: ${getUserErrorMessage(body.error)}`)
         return
       }
       setValidation(body.data as ValidateResponse)
     } catch {
-      toast({ title: 'Kunde inte validera', variant: 'destructive' })
+      failRow(VALIDATE_ROW, 'Kunde inte validera')
     } finally {
       setValidating(false)
     }
   }
 
   const handleSubmit = async (opts: { ignoreWarnings?: boolean } = {}) => {
+    clearRowFailure()
     // The Bolagsverket token API needs 12 digits (ÅÅÅÅMMDDNNNN); 10-digit
     // input is normalized client-side with a century pivot.
     const normalizedAvsandare = expandPersonnummerTo12(avsandarePnr)
     const normalizedPnr = expandPersonnummerTo12(pnr)
     if (!normalizedAvsandare || !normalizedPnr) {
-      toast({ title: 'Ange personnummer med 10 eller 12 siffror', variant: 'destructive' })
+      failRow(SUBMIT_ROW, 'Ange personnummer med 10 eller 12 siffror')
       return
     }
     if (!fornamn.trim() || !efternamn.trim() || !epost.trim()) {
-      toast({ title: 'Fyll i undertecknarens namn och e-post', variant: 'destructive' })
+      failRow(SUBMIT_ROW, 'Fyll i undertecknarens namn och e-post')
       return
     }
     if (!selectedVersionId) {
-      toast({ title: 'Lås och underteckna en version före inlämning', variant: 'destructive' })
+      failRow(SUBMIT_ROW, 'Lås och underteckna en version före inlämning')
       return
     }
     setSubmitting(true)
@@ -350,7 +361,7 @@ export function DigitalInlamning({ periodId }: { periodId: string }) {
       })
       const body = await res.json()
       if (body?.error) {
-        toast({ title: 'Inlämningen misslyckades', description: getUserErrorMessage(body.error), variant: 'destructive' })
+        failRow(SUBMIT_ROW, `${'Inlämningen misslyckades'}: ${getUserErrorMessage(body.error)}`)
         return
       }
       const result = body.data as SubmitOutcome
@@ -367,11 +378,7 @@ export function DigitalInlamning({ periodId }: { periodId: string }) {
           generated_bytes: 0,
           entry_point: '',
         })
-        toast({
-          title: 'Årsredovisningen är inte komplett',
-          description: 'Åtgärda punkterna under Granska & validera och försök igen.',
-          variant: 'destructive',
-        })
+        failRow(SUBMIT_ROW, `${'Årsredovisningen är inte komplett'}: ${'Åtgärda punkterna under Granska & validera och försök igen.'}`)
         return
       }
       if (result.outcome === 'kontrollera_stopped') {
@@ -383,11 +390,7 @@ export function DigitalInlamning({ periodId }: { periodId: string }) {
       if (result.outcome === 'state_unknown') {
         setKvittens(result.url ? { url: result.url } : null)
         void loadSubmissions()
-        toast({
-          title: 'Okänd status hos Bolagsverket',
-          description: result.message,
-          variant: 'destructive',
-        })
+        failRow(SUBMIT_ROW, `${'Okänd status hos Bolagsverket'}: ${result.message}`)
         return
       }
       setKvittens({ url: result.url })
@@ -396,21 +399,22 @@ export function DigitalInlamning({ periodId }: { periodId: string }) {
       void loadSubmissions()
       toast({ title: 'Uppladdad till Bolagsverkets eget utrymme' })
     } catch {
-      toast({ title: 'Inlämningen misslyckades', variant: 'destructive' })
+      failRow(SUBMIT_ROW, 'Inlämningen misslyckades')
     } finally {
       setSubmitting(false)
     }
   }
 
   const handleSubmitRevisionsberattelse = async (opts: { ignoreWarnings?: boolean } = {}) => {
+    clearRowFailure()
     const normalizedAvsandare = expandPersonnummerTo12(avsandarePnr)
     const normalizedRevisor = expandPersonnummerTo12(rbPnr)
     if (!normalizedAvsandare || !normalizedRevisor) {
-      toast({ title: tStudio('revisor_filing.pnr_invalid'), variant: 'destructive' })
+      failRow(RB_SUBMIT_ROW, tStudio('revisor_filing.pnr_invalid'))
       return
     }
     if (!rbFile || !rbFornamn.trim() || !rbEfternamn.trim() || !rbEpost.trim()) {
-      toast({ title: tStudio('revisor_filing.missing_fields'), variant: 'destructive' })
+      failRow(RB_SUBMIT_ROW, tStudio('revisor_filing.missing_fields'))
       return
     }
     setRbSubmitting(true)
@@ -440,7 +444,7 @@ export function DigitalInlamning({ periodId }: { periodId: string }) {
       })
       const body = await res.json()
       if (body?.error) {
-        toast({ title: tStudio('revisor_filing.failed'), description: getUserErrorMessage(body.error), variant: 'destructive' })
+        failRow(RB_SUBMIT_ROW, `${tStudio('revisor_filing.failed')}: ${getUserErrorMessage(body.error)}`)
         return
       }
       const result = body.data as SubmitOutcome
@@ -455,7 +459,7 @@ export function DigitalInlamning({ periodId }: { periodId: string }) {
       }
       if (result.outcome === 'state_unknown') {
         void loadSubmissions()
-        toast({ title: tStudio('revisor_filing.state_unknown'), description: result.message, variant: 'destructive' })
+        failRow(RB_SUBMIT_ROW, `${tStudio('revisor_filing.state_unknown')}: ${result.message}`)
         return
       }
       if (result.outcome === 'uploaded') {
@@ -465,13 +469,14 @@ export function DigitalInlamning({ periodId }: { periodId: string }) {
         toast({ title: tStudio('revisor_filing.uploaded') })
       }
     } catch {
-      toast({ title: tStudio('revisor_filing.failed'), variant: 'destructive' })
+      failRow(RB_SUBMIT_ROW, tStudio('revisor_filing.failed'))
     } finally {
       setRbSubmitting(false)
     }
   }
 
   const handlePollEvents = async () => {
+    clearRowFailure()
     setPollingEvents(true)
     try {
       const res = await fetch('/api/extensions/ext/bolagsverket/poll-events', {
@@ -481,7 +486,7 @@ export function DigitalInlamning({ periodId }: { periodId: string }) {
       })
       const body = await res.json()
       if (body?.error) {
-        toast({ title: 'Kunde inte hämta händelser', description: getUserErrorMessage(body.error), variant: 'destructive' })
+        failRow(POLL_ROW, `${'Kunde inte hämta händelser'}: ${getUserErrorMessage(body.error)}`)
         return
       }
       const refreshed = body.data as { handelser_read: boolean; arendestatus: BolagsverketCase | null }
@@ -493,7 +498,7 @@ export function DigitalInlamning({ periodId }: { periodId: string }) {
           : { title: 'Status uppdaterad från Bolagsverket' },
       )
     } catch {
-      toast({ title: 'Kunde inte hämta händelser', variant: 'destructive' })
+      failRow(POLL_ROW, 'Kunde inte hämta händelser')
     } finally {
       setPollingEvents(false)
     }
@@ -542,6 +547,7 @@ export function DigitalInlamning({ periodId }: { periodId: string }) {
               Validera
             </Button>
           </div>
+          <RowFailure className="text-right">{failureFor(VALIDATE_ROW)}</RowFailure>
 
           {showPreview && (
             <iframe
@@ -866,6 +872,7 @@ export function DigitalInlamning({ periodId }: { periodId: string }) {
                   </Button>
                 )}
               </div>
+              <RowFailure>{failureFor(SUBMIT_ROW)}</RowFailure>
 
               {kvittens && (
                 <div className="space-y-2 border-t-hairline pt-4">
@@ -958,6 +965,7 @@ export function DigitalInlamning({ periodId }: { periodId: string }) {
                       </Button>
                     )}
                   </div>
+                  <RowFailure>{failureFor(RB_SUBMIT_ROW)}</RowFailure>
                   {rbKvittens && (
                     <Button variant="outline" asChild>
                       <a href={rbKvittens.url} target="_blank" rel="noopener noreferrer">
@@ -993,6 +1001,7 @@ export function DigitalInlamning({ periodId }: { periodId: string }) {
                 {pollingEvents ? 'Uppdaterar …' : 'Uppdatera status'}
               </Button>
             </div>
+            <RowFailure className="text-right">{failureFor(POLL_ROW)}</RowFailure>
             {registryCase && <BolagsverketCaseLine value={registryCase} />}
             {submissionsError && submissions.length > 0 && (
               <AttnLine action={{ label: tCommon('retry'), onClick: () => void loadSubmissions() }}>

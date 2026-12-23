@@ -257,7 +257,7 @@ export function KPISettingsDialog({ preferences, onSave, saving }: KPISettingsDi
                 {tCommon('cancel')}
               </Button>
             </DialogClose>
-            <Button onClick={handleSave} disabled={!canWrite || saving} title={lockedTitle}>
+            <Button loading={saving} onClick={handleSave} disabled={!canWrite || saving} title={lockedTitle}>
               {saving ? tCommon('saving') : tCommon('save')}
             </Button>
           </div>

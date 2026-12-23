@@ -11,6 +11,7 @@ import { AttnLine } from '@/components/ui/attn-line'
 import { Badge } from '@/components/ui/badge'
 import { fetchPayeeAlertMarkers, type PayeeAlertMarker } from '@/components/payments/payee-change-client'
 import { Button } from '@/components/ui/button'
+import { RowFailure, useRowFailure } from '@/components/ui/row-failure'
 import { PageHeaderActions } from '@/components/ui/page-header-actions'
 import { PageHeaderBelow } from '@/components/ui/page-header'
 import { BulkSelectionBar } from '@/components/ui/bulk-selection-bar'
@@ -385,6 +386,8 @@ export default function SupplierInvoicesPage() {
   // "Inlagd i banken" (#2220) in flight for one row: the bock disables while
   // the server confirms, so a double click cannot flip it twice.
   const [bankEnteringId, setBankEnteringId] = useState<string | null>(null)
+  // A failed approval or bank tick says so under its row (RowFailure), never in a toast.
+  const { failureFor, fail: failRow, clear: clearRowFailure } = useRowFailure()
   // Payment-file bulk selection. Radix' onCheckedChange carries no mouse
   // event: the preceding click records whether shift was held, for range
   // selection.
@@ -743,12 +746,13 @@ export default function SupplierInvoicesPage() {
   }
 
   async function handleApprove(id: string) {
+    clearRowFailure()
     setApprovingId(id)
     try {
       const res = await fetch(`/api/supplier-invoices/${id}/approve`, { method: 'POST' })
       const result = await res.json()
       if (!res.ok) {
-        toast({ title: t('approve_failed_title'), description: getErrorMessage(result, { context: 'supplier_invoice' }), variant: 'destructive' })
+        failRow(id, `${t('approve_failed_title')}: ${getErrorMessage(result, { context: 'supplier_invoice' })}`)
         // Re-sync from the server: an operator about to pay must see the
         // invoice's true approval state, not an optimistic guess.
         fetchInvoices()
@@ -772,7 +776,7 @@ export default function SupplierInvoicesPage() {
         )
       }
     } catch {
-      toast({ title: t('approve_failed_title'), description: getErrorMessage(null, { context: 'supplier_invoice' }), variant: 'destructive' })
+      failRow(id, `${t('approve_failed_title')}: ${getErrorMessage(null, { context: 'supplier_invoice' })}`)
       fetchInvoices()
     } finally {
       setApprovingId(null)
@@ -783,6 +787,7 @@ export default function SupplierInvoicesPage() {
   // A mark, not a payment: the server writes one timestamp and the DB clears
   // it when the payment lands, so the row patch here is the whole story.
   async function handleBankEntered(id: string, entered: boolean) {
+    clearRowFailure()
     setBankEnteringId(id)
     try {
       const res = await fetch(`/api/supplier-invoices/${id}/bank-entered`, {
@@ -792,7 +797,7 @@ export default function SupplierInvoicesPage() {
       })
       const result = await res.json()
       if (!res.ok) {
-        toast({ title: t('bank_entered_failed_title'), description: getErrorMessage(result, { context: 'supplier_invoice' }), variant: 'destructive' })
+        failRow(id, `${t('bank_entered_failed_title')}: ${getErrorMessage(result, { context: 'supplier_invoice' })}`)
         // The refusal usually means the row moved (paid meanwhile): re-read
         // rather than leave a bock the server does not agree with.
         fetchInvoices()
@@ -805,7 +810,7 @@ export default function SupplierInvoicesPage() {
         ),
       )
     } catch {
-      toast({ title: t('bank_entered_failed_title'), description: getErrorMessage(null, { context: 'supplier_invoice' }), variant: 'destructive' })
+      failRow(id, `${t('bank_entered_failed_title')}: ${getErrorMessage(null, { context: 'supplier_invoice' })}`)
       fetchInvoices()
     } finally {
       setBankEnteringId(null)
@@ -1485,6 +1490,13 @@ export default function SupplierInvoicesPage() {
                       )}
                     </td>
                   </tr>
+                  {failureFor(inv.id) && (
+                    <tr>
+                      <td colSpan={(canWrite ? 9 : 8) + extraColumns.size} className="px-2 pb-2">
+                        <RowFailure>{failureFor(inv.id)}</RowFailure>
+                      </td>
+                    </tr>
+                  )}
                   </Fragment>
                 )
               })}

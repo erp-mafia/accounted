@@ -143,15 +143,25 @@ export default function ArticleDetailPage({
     const nextActive = !article.active
 
     if (!nextActive) {
-      const ok = await confirmAction({
-        title: t('deactivate_confirm_title', { name: article.name }),
-        description: t('deactivate_confirm_description'),
-        confirmLabel: t('deactivate_confirm_label'),
-        variant: 'warning',
-      })
-      if (!ok) return
+      // The action runs inside the confirm: a refusal stays there, said in its footer.
+      await confirmAction(
+        {
+          title: t('deactivate_confirm_title', { name: article.name }),
+          description: t('deactivate_confirm_description'),
+          confirmLabel: t('deactivate_confirm_label'),
+          variant: 'warning',
+        },
+        () => setActive(article, false),
+      )
+      return
     }
+    // Activating has no confirm: a refusal is said in a toast, as before.
+    const failure = await setActive(article, true)
+    if (failure) toast({ title: t('activate_failed_title'), description: failure, variant: 'destructive' })
+  }
 
+  /** PATCHes the article's active flag; answers why it failed, or nothing when done. */
+  async function setActive(article: Article, nextActive: boolean): Promise<string | undefined> {
     setIsTogglingActive(true)
     try {
       const response = await fetch(`/api/articles/${id}`, {
@@ -169,11 +179,9 @@ export default function ArticleDetailPage({
       })
     } catch (err) {
       const body = (err as { body?: unknown }).body
-      toast({
-        title: nextActive ? t('activate_failed_title') : t('deactivate_failed_title'),
-        description: getErrorMessage(body ?? err, { context: 'article', locale: errorLocale }),
-        variant: 'destructive',
-      })
+      const reason = getErrorMessage(body ?? err, { context: 'article', locale: errorLocale })
+      // Not swallowed: the confirm's footer or the caller's toast says it.
+      return nextActive ? reason : `${t('deactivate_failed_title')}: ${reason}`
     } finally {
       setIsTogglingActive(false)
     }

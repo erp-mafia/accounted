@@ -47,7 +47,7 @@ export function PayInputsTable({
           {showSource && <th className={TH}>{t('col_source')}</th>}
         </tr>
       </thead>
-      <tbody>
+      <tbody className="stagger-enter">
         {rows.map((row) => {
           const amount = amountOf(row)
           return (

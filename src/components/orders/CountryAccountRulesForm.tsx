@@ -2,8 +2,9 @@
 
 import { useEffect, useMemo, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
-import { ArrowPathIcon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
+import { LoadError } from '@/components/ui/empty-state'
+import { RowFailure } from '@/components/ui/row-failure'
 import { useToast } from '@/components/ui/use-toast'
 import { useViewerLock } from '@/components/ui/viewer-lock'
 import {
@@ -115,7 +116,6 @@ type LoadState = 'loading' | 'failed' | 'ready'
 export function CountryAccountRulesForm({ platform, storeScope }: CountryAccountRulesFormProps) {
   const t = useTranslations('webshop_orders')
   const { canWrite, lockedTitle } = useViewerLock()
-  const tCommon = useTranslations('common')
   const locale = useLocale() === 'en' ? 'en' : 'sv'
   const { toast } = useToast()
   const [saved, setSaved] = useState<WebshopCountryAccountRule[]>([])
@@ -123,6 +123,8 @@ export function CountryAccountRulesForm({ platform, storeScope }: CountryAccount
   const [loadState, setLoadState] = useState<LoadState>('loading')
   const [loadAttempt, setLoadAttempt] = useState(0)
   const [saving, setSaving] = useState(false)
+  // A save that failed says so beside its button (RowFailure), never in a toast.
+  const [failure, setFailure] = useState<string | null>(null)
   const [problems, setProblems] = useState<CountryRuleProblem[]>([])
   const [newCountry, setNewCountry] = useState(COUNTRY_SCOPE_EU)
   const [newRateChoice, setNewRateChoice] = useState<RateChoice>('any')
@@ -264,6 +266,7 @@ export function CountryAccountRulesForm({ platform, storeScope }: CountryAccount
   )
 
   async function save() {
+    setFailure(null)
     setSaving(true)
     try {
       const res = await fetch('/api/webshop-orders/settings', {
@@ -277,7 +280,7 @@ export function CountryAccountRulesForm({ platform, storeScope }: CountryAccount
         } | null
         if (body?.error?.code === 'WEBSHOP_COUNTRY_RULES_INVALID' && body.error.details?.problems) {
           setProblems(body.error.details.problems)
-          toast({ title: t('country_rules_save_invalid'), variant: 'destructive' })
+          setFailure(t('country_rules_save_invalid'))
           return
         }
         throw new Error(`save failed: ${res.status}`)
@@ -289,7 +292,8 @@ export function CountryAccountRulesForm({ platform, storeScope }: CountryAccount
       setProblems([])
       toast({ title: t('country_rules_saved') })
     } catch {
-      toast({ title: t('country_rules_save_failed'), variant: 'destructive' })
+      // Any refusal but the rules' own problems: said beside the save button.
+      setFailure(t('country_rules_save_failed'))
     } finally {
       setSaving(false)
     }
@@ -317,13 +321,7 @@ export function CountryAccountRulesForm({ platform, storeScope }: CountryAccount
   if (loadState === 'failed') {
     return (
       <SettingsGroup label={t('country_rules_title')}>
-        <div className="flex items-center justify-between gap-4 px-1 py-3" role="alert">
-          <p className="text-sm text-destructive">{t('country_rules_load_failed')}</p>
-          <Button variant="outline" onClick={retryLoad}>
-            <ArrowPathIcon className="h-4 w-4" />
-            {tCommon('retry')}
-          </Button>
-        </div>
+        <LoadError title={t('country_rules_load_failed')} onRetry={retryLoad} />
       </SettingsGroup>
     )
   }
@@ -484,11 +482,12 @@ export function CountryAccountRulesForm({ platform, storeScope }: CountryAccount
       <div className="flex items-center justify-between gap-4 px-1 pt-3">
         <SettingsRowNote>{t('country_rules_note')}</SettingsRowNote>
         {dirty && (
-          <Button onClick={save} disabled={!canWrite || saving || invalid} title={lockedTitle}>
+          <Button loading={saving} onClick={save} disabled={!canWrite || saving || invalid} title={lockedTitle}>
             {saving ? t('country_rules_saving') : t('country_rules_save')}
           </Button>
         )}
       </div>
+      <RowFailure className="px-1 pt-1 text-right">{failure}</RowFailure>
     </SettingsGroup>
   )
 }

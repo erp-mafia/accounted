@@ -4,6 +4,7 @@ import { useLocale, useTranslations } from 'next-intl'
 import { useMemo, useState, useRef } from 'react'
 import Link from 'next/link'
 import { Button } from '@/components/ui/button'
+import { RowFailure, useRowFailure } from '@/components/ui/row-failure'
 import { SettingsListSkeleton } from '@/components/settings/SettingsLoadingSkeleton'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
 import { Badge } from '@/components/ui/badge'
@@ -58,11 +59,18 @@ function useEntityLabels(): Record<string, string> {
 }
 
 /** Soft-deletes a company or team template, then refreshes the session-cached list every picker reads. */
-function useDeleteTemplate(): { deletingId: string | null; handleDelete: (id: string) => Promise<void> } {
+function useDeleteTemplate(): {
+  deletingId: string | null
+  handleDelete: (id: string) => Promise<void>
+  failureFor: (id: string) => string | null
+} {
   const t = useTranslations('settings_booking_templates')
   const { toast } = useToast()
   const [deletingId, setDeletingId] = useState<string | null>(null)
+  // A delete that failed says so under its row (RowFailure), never in a toast.
+  const { failureFor, fail: failRow, clear: clearRowFailure } = useRowFailure()
   async function handleDelete(id: string) {
+    clearRowFailure()
     setDeletingId(id)
     try {
       const res = await fetch('/api/settings/booking-templates', {
@@ -71,7 +79,7 @@ function useDeleteTemplate(): { deletingId: string | null; handleDelete: (id: st
         body: JSON.stringify({ id }),
       })
       if (!res.ok) {
-        toast({ title: t('toast_delete_failed'), variant: 'destructive' })
+        failRow(id, t('toast_delete_failed'))
         return
       }
       // This list and every picker read the session cache: refresh it.
@@ -81,7 +89,7 @@ function useDeleteTemplate(): { deletingId: string | null; handleDelete: (id: st
       setDeletingId(null)
     }
   }
-  return { deletingId, handleDelete }
+  return { deletingId, handleDelete, failureFor }
 }
 
 /**
@@ -115,12 +123,17 @@ export function BookingTemplatesPanel() {
   // (lib/reference-data); every write below invalidates it so registry and
   // pickers can never disagree.
   const { templates, isLoading, error: templatesError, refresh: retryTemplates } = useBookingTemplates()
-  const { deletingId, handleDelete } = useDeleteTemplate()
+  const { deletingId, handleDelete, failureFor: deleteFailureFor } = useDeleteTemplate()
+  // Hiding or restoring a template that failed says so under its row, too.
+  const { failureFor: hideFailureFor, fail: failHide, clear: clearHideFailure } = useRowFailure()
+  const failureFor = (id: string) => deleteFailureFor(id) ?? hideFailureFor(id)
   const [hidingId, setHidingId] = useState<string | null>(null)
   const [showHidden, setShowHidden] = useState(false)
   const [expandedId, setExpandedId] = useState<string | null>(null)
   const [showCreate, setShowCreate] = useState(false)
   const [isExporting, setIsExporting] = useState(false)
+  // A failed export or import says so under the panel's buttons (RowFailure), never in a toast.
+  const [transferFailure, setTransferFailure] = useState<string | null>(null)
   // Shared dialog for editing a company/team template or customizing (duplicating)
   // a read-only system template. Mode is derived from is_system.
   const [activeTemplate, setActiveTemplate] = useState<BookingTemplateLibrary | null>(null)
@@ -139,26 +152,21 @@ export function BookingTemplatesPanel() {
   // company: hidden templates stay listed in the collapsed section below so
   // nothing ever disappears silently.
   async function handleToggleHidden(id: string, hide: boolean) {
+    clearHideFailure()
     setHidingId(id)
     try {
       const res = await fetch(`/api/settings/booking-templates/${id}/hide`, {
         method: hide ? 'POST' : 'DELETE',
       })
       if (!res.ok) {
-        toast({
-          title: hide ? t('toast_hide_failed') : t('toast_unhide_failed'),
-          variant: 'destructive',
-        })
+        failHide(id, hide ? t('toast_hide_failed') : t('toast_unhide_failed'))
         return
       }
       void invalidateReferenceData('ref:booking-templates')
       toast({ title: hide ? t('toast_hidden') : t('toast_unhidden') })
     } catch {
-      // fetch itself rejected (network); same failure toast as a non-ok status.
-      toast({
-        title: hide ? t('toast_hide_failed') : t('toast_unhide_failed'),
-        variant: 'destructive',
-      })
+      // fetch itself rejected (network); the same line as a non-ok status.
+      failHide(id, hide ? t('toast_hide_failed') : t('toast_unhide_failed'))
     } finally {
       setHidingId(null)
     }
@@ -168,6 +176,7 @@ export function BookingTemplatesPanel() {
     // The button is disabled while a run is in flight; this also covers the
     // keyboard/double-click race before React has re-rendered it.
     if (isExporting) return
+    setTransferFailure(null)
     setIsExporting(true)
     try {
       const result = await downloadFile({
@@ -176,16 +185,9 @@ export function BookingTemplatesPanel() {
         locale,
       })
       // Success is silent on purpose: the saved file is the feedback. On
-      // failure nothing was written to disk, so exactly one toast tells the
-      // user why. Never two: TOAST_LIMIT is 1, so a second toast in the same
-      // tick evicts the first and only the last one is ever rendered.
+      // failure nothing was written to disk: the line under the buttons says why.
       if (!result.ok) {
-        toast({
-          title: t('toast_export_failed'),
-          description:
-            result.reason === 'timeout' ? t('toast_export_timeout') : result.message,
-          variant: 'destructive',
-        })
+        setTransferFailure(`${t('toast_export_failed')}: ${result.reason === 'timeout' ? t('toast_export_timeout') : result.message}`)
       }
     } finally {
       setIsExporting(false)
@@ -195,6 +197,7 @@ export function BookingTemplatesPanel() {
   async function handleImport(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0]
     if (!file) return
+    setTransferFailure(null)
     try {
       const text = await file.text()
       const payload = JSON.parse(text)
@@ -205,13 +208,14 @@ export function BookingTemplatesPanel() {
       })
       const json = await res.json()
       if (!res.ok) {
-        toast({ title: t('toast_import_error'), description: getErrorMessage(json, { locale: locale, fallback: t('toast_import_generic') }), variant: 'destructive' })
+        setTransferFailure(`${t('toast_import_error')}: ${getErrorMessage(json, { locale: locale, fallback: t('toast_import_generic') })}`)
         return
       }
       toast({ title: t('toast_import_done'), description: t('toast_import_count', { count: json.imported }) })
       refreshTemplates()
     } catch {
-      toast({ title: t('toast_import_error'), description: t('toast_invalid_file'), variant: 'destructive' })
+      // Not JSON, or a request that never answered: the file is the likely cause, said under the buttons.
+      setTransferFailure(`${t('toast_import_error')}: ${t('toast_invalid_file')}`)
     } finally {
       // Reset input so same file can be imported again
       if (importRef.current) importRef.current.value = ''
@@ -291,6 +295,7 @@ export function BookingTemplatesPanel() {
             </Dialog>
           </div>
         )}
+        <RowFailure className="basis-full text-right">{transferFailure}</RowFailure>
       </div>
 
       {isLoading ? (
@@ -313,6 +318,7 @@ export function BookingTemplatesPanel() {
             onToggle={setExpandedId}
             deletingId={deletingId}
             onDelete={handleDelete}
+            failureFor={failureFor}
             canDelete={false}
             canEdit={false}
             canCustomize={canWrite}
@@ -345,7 +351,7 @@ export function BookingTemplatesPanel() {
                 {hiddenSystemTemplates.map((tt) => (
                   <div
                     key={tt.id}
-                    className="flex items-center gap-3 border-b-hairline px-1 py-3 transition-colors duration-150 hover:bg-secondary/60"
+                    className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b-hairline px-1 py-3 transition-colors duration-150 hover:bg-secondary/60"
                   >
                     <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3 gap-y-1">
                       <span className="truncate text-sm text-muted-foreground">{tt.name}</span>
@@ -367,6 +373,7 @@ export function BookingTemplatesPanel() {
                         {hidingId !== tt.id && <EyeIcon className="h-3.5 w-3.5" />}
                       </Button>
                     )}
+                    <RowFailure className="basis-full">{failureFor(tt.id)}</RowFailure>
                   </div>
                 ))}
               </div>
@@ -402,6 +409,7 @@ export function BookingTemplatesPanel() {
             onToggle={setExpandedId}
             deletingId={deletingId}
             onDelete={handleDelete}
+            failureFor={failureFor}
             canDelete={canWrite && !teamOrigin.readOnly}
             canEdit={canWrite && !teamOrigin.readOnly}
             onEdit={setActiveTemplate}
@@ -418,6 +426,7 @@ export function BookingTemplatesPanel() {
             onToggle={setExpandedId}
             deletingId={deletingId}
             onDelete={handleDelete}
+            failureFor={failureFor}
             canDelete={canWrite}
             canEdit={canWrite}
             onEdit={setActiveTemplate}
@@ -470,7 +479,7 @@ export function ByraTemplatesPanel({ teamId }: { teamId: string }) {
   const ENTITY_LABELS = useEntityLabels()
   const topBar = useSettingsTopBarSlots() !== null
   const { templates, isLoading, error: templatesError, refresh: retryTemplates } = useBookingTemplates()
-  const { deletingId, handleDelete } = useDeleteTemplate()
+  const { deletingId, handleDelete, failureFor } = useDeleteTemplate()
   const [expandedId, setExpandedId] = useState<string | null>(null)
   const [showCreate, setShowCreate] = useState(false)
   const [activeTemplate, setActiveTemplate] = useState<BookingTemplateLibrary | null>(null)
@@ -507,6 +516,7 @@ export function ByraTemplatesPanel({ teamId }: { teamId: string }) {
           onToggle={setExpandedId}
           deletingId={deletingId}
           onDelete={handleDelete}
+          failureFor={failureFor}
           canDelete={canWrite}
           canEdit={canWrite}
           onEdit={setActiveTemplate}
@@ -572,6 +582,7 @@ function TemplateSection({
   onHide,
   hidingId = null,
   entityLabels,
+  failureFor,
 }: {
   title: string
   /** A quiet link at the end of the section's eyebrow line. */
@@ -590,6 +601,8 @@ function TemplateSection({
   onHide?: (template: BookingTemplateLibrary) => void
   hidingId?: string | null
   entityLabels: Record<string, string>
+  /** Why a template's last action failed, said in a line under its row (RowFailure). */
+  failureFor?: (id: string) => string | null
 }) {
   const t = useTranslations('settings_booking_templates')
   const tGroup = useTranslations('tx_template_picker')
@@ -730,6 +743,7 @@ function TemplateSection({
                   </table>
                 </div>
               )}
+              <RowFailure className="px-1 pb-2">{failureFor?.(tt.id)}</RowFailure>
             </div>
           )
         })}

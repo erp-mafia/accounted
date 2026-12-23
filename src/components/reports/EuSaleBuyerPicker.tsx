@@ -3,6 +3,7 @@
 import { useId, useMemo, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
+import { RowFailure } from '@/components/ui/row-failure'
 import CustomerCombobox from '@/components/customers/CustomerCombobox'
 import { useToast } from '@/components/ui/use-toast'
 import { ToastAction } from '@/components/ui/toast'
@@ -27,6 +28,8 @@ export function EuSaleBuyerPicker({ journalEntryId, onSaved }: { journalEntryId:
   const { customers, isLoading } = useCustomers()
   const [customerId, setCustomerId] = useState('')
   const [saving, setSaving] = useState(false)
+  // A buyer that could not be saved says so under the picker (RowFailure).
+  const [failure, setFailure] = useState<string | null>(null)
   const inputId = useId()
 
   const buyers = useMemo(
@@ -40,8 +43,8 @@ export function EuSaleBuyerPicker({ journalEntryId, onSaved }: { journalEntryId:
 
   if (!canWrite) return null
 
-  // PUT the buyer (null removes it); true when the server stored it.
-  const putBuyer = async (buyerId: string | null): Promise<boolean> => {
+  // PUT the buyer (null removes it); answers why it failed, null when the server stored it.
+  const putBuyer = async (buyerId: string | null): Promise<string | null> => {
     try {
       const res = await fetch(`/api/bookkeeping/journal-entries/${journalEntryId}/eu-sale-buyer`, {
         method: 'PUT',
@@ -50,33 +53,37 @@ export function EuSaleBuyerPicker({ journalEntryId, onSaved }: { journalEntryId:
       })
       const json = await res.json().catch(() => null)
       if (!res.ok || json?.error) {
-        toast({
-          title: t('ps_buyer_error'),
-          description: getErrorMessage(json, { locale: errorLocale, fallback: t('ps_buyer_error') }),
-          variant: 'destructive',
-        })
-        return false
+        return getErrorMessage(json, { locale: errorLocale, fallback: t('ps_buyer_error') })
       }
-      return true
+      return null
     } catch {
-      toast({ title: t('ps_buyer_error'), variant: 'destructive' })
-      return false
+      // A request that never answered: said where the save was pressed (or in the undo's toast).
+      return t('ps_buyer_error')
     }
   }
 
   const save = async () => {
     if (!customerId) return
+    setFailure(null)
     setSaving(true)
-    const saved = await putBuyer(customerId)
+    const failed = await putBuyer(customerId)
     setSaving(false)
-    if (!saved) return
+    if (failed) {
+      setFailure(failed)
+      return
+    }
     setCustomerId('')
     toast({
       title: t('ps_buyer_saved'),
       action: (
         <ToastAction
           altText={t('ps_buyer_undo')}
-          onClick={() => void putBuyer(null).then((removed) => removed && onSaved())}
+          // The undo is pressed in the toast, so a failed undo says so in one.
+          onClick={() =>
+            void putBuyer(null).then((failed) =>
+              failed ? toast({ title: t('ps_buyer_error'), description: failed, variant: 'destructive' }) : onSaved(),
+            )
+          }
         >
           {t('ps_buyer_undo')}
         </ToastAction>
@@ -106,6 +113,7 @@ export function EuSaleBuyerPicker({ journalEntryId, onSaved }: { journalEntryId:
       <Button variant="outline" onClick={() => void save()} disabled={!customerId} loading={saving}>
         {t('ps_buyer_save')}
       </Button>
+      <RowFailure className="basis-full">{failure}</RowFailure>
     </div>
   )
 }

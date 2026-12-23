@@ -3,7 +3,6 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { useTranslations } from 'next-intl'
 import type { UseFormGetValues, UseFormReset, UseFormSetValue } from 'react-hook-form'
-import { useToast } from '@/components/ui/use-toast'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { accountNameForRow } from '@/lib/bookkeeping/account-descriptions'
 import {
@@ -74,7 +73,6 @@ interface UseInboxPrefillParams {
   replace: (items: SupplierInvoiceLineItem[], filledNet: number | null) => void
   reset: UseFormReset<SupplierInvoiceFormData>
   getValues: UseFormGetValues<SupplierInvoiceFormData>
-  toast: ReturnType<typeof useToast>['toast']
   t: ReturnType<typeof useTranslations>
   /** Called for each scalar form field the extraction filled (settle tint hosts). */
   onFieldPrefilled?: (field: string) => void
@@ -329,7 +327,6 @@ export function useInboxPrefill({
   replace,
   reset,
   getValues,
-  toast,
   t,
   onFieldPrefilled,
   onInvoiceTotal,
@@ -347,6 +344,7 @@ export function useInboxPrefill({
   const [originalExtracted, setOriginalExtracted] = useState<InvoiceExtractionResult | null>(null)
   const [hasMatchedSupplier, setHasMatchedSupplier] = useState(false)
   const [isLoadingInbox, setIsLoadingInbox] = useState(!!inboxItemId)
+  const [inboxLoadFailure, setInboxLoadFailure] = useState<string | null>(null)
   const [hasPrefilled, setHasPrefilled] = useState(false)
   // Bumped once per applied extraction, and whenever a reading's rows are put
   // in the form again (a split, a changed treatment). Effects that must
@@ -544,11 +542,7 @@ export function useInboxPrefill({
         const json = await res.json()
         if (cancelled) return
         if (!res.ok) {
-          toast({
-            title: t('inbox_load_failed_title'),
-            description: getErrorMessage(json, { fallback: t('inbox_load_failed_description') }),
-            variant: 'destructive',
-          })
+          setInboxLoadFailure(`${t('inbox_load_failed_title')}: ${getErrorMessage(json, { fallback: t('inbox_load_failed_description') })}`)
           setIsLoadingInbox(false)
           return
         }
@@ -563,11 +557,7 @@ export function useInboxPrefill({
         applyInboxItem(item)
       } catch (err) {
         if (cancelled) return
-        toast({
-          title: t('inbox_load_failed_title'),
-          description: err instanceof Error ? getErrorMessage(err) : t('unknown_error'),
-          variant: 'destructive',
-        })
+        setInboxLoadFailure(`${t('inbox_load_failed_title')}: ${err instanceof Error ? getErrorMessage(err) : t('unknown_error')}`)
       } finally {
         if (!cancelled) setIsLoadingInbox(false)
       }
@@ -580,6 +570,8 @@ export function useInboxPrefill({
   }, [inboxItemId, suppliersLoaded, suppliers])
 
   return {
+    /** Why the inbox item could not be read (the form still works by hand): the page says it in its attention line, never a toast. */
+    inboxLoadFailure,
     extractedData,
     accountByWords,
     originalExtracted,

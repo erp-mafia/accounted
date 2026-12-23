@@ -28,7 +28,6 @@ function captureApply(
       replace: vi.fn(),
       reset: vi.fn(),
       getValues: vi.fn(() => ({})) as never,
-      toast: vi.fn() as never,
       t: ((key: string) => key) as never,
       onInvoiceTotal,
       ...more,

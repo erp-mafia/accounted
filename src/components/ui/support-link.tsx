@@ -22,6 +22,7 @@ import {
   DialogContent,
   DialogDescription,
   DialogFooter,
+  DialogFailure,
   DialogHeader,
   DialogTitle,
   DialogTrigger,
@@ -30,7 +31,6 @@ import { POPOVER_ENTER_UP_CLASS } from '@/components/ui/popover-surface'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Textarea } from '@/components/ui/textarea'
-import { useToast } from '@/components/ui/use-toast'
 import { submitFeedback } from '@/lib/support/submit-feedback'
 import { clearSupportDraft, readSupportDraft, writeSupportDraft } from '@/lib/support/draft'
 import { useCompanyOptional } from '@/contexts/CompanyContext'
@@ -170,7 +170,6 @@ export function SupportLink({
   const tCommon = useTranslations('common')
   const titleId = useId()
   const locale = useLocale()
-  const { toast } = useToast()
   const companyCtx = useCompanyOptional()
 
   const [openState, setOpenState] = useState(false)
@@ -189,6 +188,14 @@ export function SupportLink({
   const [attachments, setAttachments] = useState<File[]>([])
   const [isPreparing, setIsPreparing] = useState(false)
   const [isSending, setIsSending] = useState(false)
+  // Why sending or attaching failed, said in the form's footer (DialogFailure), never in a toast.
+  const [failure, setFailure] = useState<string | null>(null)
+  // A reason belongs to the view it was said in: moving to another one clears it.
+  const [failureView, setFailureView] = useState<View>(view)
+  if (view !== failureView) {
+    setFailureView(view)
+    setFailure(null)
+  }
   const [unread, setUnread] = useState(0)
   // Where the answer to a mailed message goes (the mail's Reply-To), for 'sent'.
   const [sentTo, setSentTo] = useState<string | null>(null)
@@ -335,21 +342,16 @@ export function SupportLink({
   if (companyCtx?.isSandbox) return null
 
   function showAttachmentError(error: AttachmentError) {
+    // Said in the form's footer, where the files were added (DialogFailure).
     if (error === 'unsupported') {
-      toast({ title: t('attach_unsupported'), variant: 'destructive' })
+      setFailure(t('attach_unsupported'))
       return
     }
     if (error === 'too_many') {
-      toast({
-        title: t('attach_too_many', { count: SUPPORT_MAX_ATTACHMENTS }),
-        variant: 'destructive',
-      })
+      setFailure(t('attach_too_many', { count: SUPPORT_MAX_ATTACHMENTS }))
       return
     }
-    toast({
-      title: t('attach_too_large', { limit: SUPPORT_MAX_ATTACHMENT_TOTAL_MB }),
-      variant: 'destructive',
-    })
+    setFailure(t('attach_too_large', { limit: SUPPORT_MAX_ATTACHMENT_TOTAL_MB }))
   }
 
   async function addFiles(incoming: File[]) {
@@ -447,6 +449,7 @@ export function SupportLink({
     e.preventDefault()
     if (message.trim().length < 5) return
 
+    setFailure(null)
     setIsSending(true)
     const result = await submitFeedback({
       subject,
@@ -462,11 +465,7 @@ export function SupportLink({
     setIsSending(false)
 
     if (!result.ok) {
-      toast({
-        title: t('send_failed_title'),
-        description: result.error || t('send_failed_fallback'),
-        variant: 'destructive',
-      })
+      setFailure(`${t('send_failed_title')}: ${result.error || t('send_failed_fallback')}`)
       return
     }
 
@@ -487,11 +486,12 @@ export function SupportLink({
     e.preventDefault()
     const text = message.trim()
     if (!text || !viewingId) return
+    setFailure(null)
     setIsSending(true)
     const res = await replyInThread(viewingId, text)
     setIsSending(false)
     if (!res) {
-      toast({ title: t('send_failed_title'), description: t('reply_failed'), variant: 'destructive' })
+      setFailure(`${t('send_failed_title')}: ${t('reply_failed')}`)
       return
     }
     clearMessage()
@@ -725,6 +725,7 @@ export function SupportLink({
       </div>
 
       <DialogFooter className="mt-4">
+        {failure && <DialogFailure>{failure}</DialogFailure>}
         <Button
           type="button"
           variant="ghost"
@@ -761,6 +762,7 @@ export function SupportLink({
         disabled={isSending}
       />
       <DialogFooter className="mt-3">
+        {failure && <DialogFailure>{failure}</DialogFailure>}
         <Button type="button" variant="ghost" onClick={() => handleOpenChange(false)} disabled={isSending}>
           {t('cancel')}
         </Button>

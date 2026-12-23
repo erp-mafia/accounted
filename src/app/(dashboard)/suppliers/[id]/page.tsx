@@ -3,7 +3,7 @@
 import { useState, useEffect, useMemo } from 'react'
 import { useParams, useRouter } from 'next/navigation'
 import { useTranslations } from 'next-intl'
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogHeader, DialogTitle, useDialogFailure } from '@/components/ui/dialog'
 import { DetailSection, DefRow, DefEmpty } from '@/components/ui/detail-section'
 import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { useToast } from '@/components/ui/use-toast'
@@ -108,6 +108,8 @@ export default function SupplierDetailPage() {
   )
   const [isEditOpen, setIsEditOpen] = useState(false)
   const [isSaving, setIsSaving] = useState(false)
+  // A refused edit says so beside the form's save (FormSubmitRow), never in a toast.
+  const [editFailure, setEditFailure] = useDialogFailure(isEditOpen)
   const { dialogProps: confirmDialogProps, confirm: confirmAction } = useDestructiveConfirm()
 
   const supplierTypeLabels = useMemo<Record<SupplierType, string>>(() => ({
@@ -172,6 +174,7 @@ export default function SupplierDetailPage() {
   }, [params.id])
 
   async function handleUpdate(data: CreateSupplierInput) {
+    setEditFailure(null)
     setIsSaving(true)
     // try/finally: a dropped connection or a non-JSON error page threw out of
     // here and left Spara spinning with nothing said.
@@ -183,7 +186,7 @@ export default function SupplierDetailPage() {
       })
       const result = await res.json().catch(() => null)
       if (!res.ok) {
-        toast({ title: t('update_failed_title'), description: getErrorMessage(result, { context: 'supplier', statusCode: res.status }), variant: 'destructive' })
+        setEditFailure(`${t('update_failed_title')}: ${getErrorMessage(result, { context: 'supplier', statusCode: res.status })}`)
       } else {
         toast({ title: t('saved_title'), description: t('saved_description') })
         // Every supplier picker reads the cached roster: refresh it now, not
@@ -193,7 +196,7 @@ export default function SupplierDetailPage() {
         setIsEditOpen(false)
       }
     } catch (err) {
-      toast({ title: t('update_failed_title'), description: getErrorMessage(err, { context: 'supplier' }), variant: 'destructive' })
+      setEditFailure(`${t('update_failed_title')}: ${getErrorMessage(err, { context: 'supplier' })}`)
     } finally {
       setIsSaving(false)
     }
@@ -484,6 +487,7 @@ export default function SupplierDetailPage() {
           </DialogHeader>
           <SupplierForm
             onSubmit={handleUpdate}
+            failure={editFailure}
             isLoading={isSaving}
             initialData={{
               name: supplier.name,

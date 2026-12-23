@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
+import { RowFailure } from '@/components/ui/row-failure'
 import { FocusDesk } from '@/components/inkorg/FocusDesk'
 import { formatDate } from '@/lib/utils'
 import type { StageContext } from '../stage-context'
@@ -23,12 +24,15 @@ export default function TaskStage({ inboxItemId, documentId, ctx }: { inboxItemI
   const item = ctx.items.get(inboxItemId) ?? null
   // One press at a time: each answer moves the letter, never two of them.
   const [busy, setBusy] = useState<'klar' | 'file' | 'to_inbox' | null>(null)
-  const run = async (which: 'klar' | 'file' | 'to_inbox', action: () => Promise<void>) => {
+  // An answer that failed says so under the answers (RowFailure), never in a toast.
+  const [failure, setFailure] = useState<string | null>(null)
+  const run = async (which: 'klar' | 'file' | 'to_inbox', action: () => Promise<string | null>) => {
     if (busy) return
     setBusy(which)
+    setFailure(null)
     try {
       // Each action reads the list again itself (useRowActions), and the letter leaves it.
-      await action()
+      setFailure(await action())
     } finally {
       setBusy(null)
     }
@@ -60,6 +64,7 @@ export default function TaskStage({ inboxItemId, documentId, ctx }: { inboxItemI
                 {tGroups('to_inbox')}
               </StageLink>
             </StageLinks>
+            <RowFailure>{failure}</RowFailure>
           </>
         )}
       </StageQuestion>

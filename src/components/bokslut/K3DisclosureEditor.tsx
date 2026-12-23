@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { Badge } from '@/components/ui/badge'
+import { RowFailure } from '@/components/ui/row-failure'
 import { Button } from '@/components/ui/button'
 import { useViewerLock } from '@/components/ui/viewer-lock'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -114,6 +115,8 @@ export function K3DisclosureEditor({
   // amount enters the answer once it reads as one (withAmountText).
   const [typedAmounts, setTypedAmounts] = useState<Record<string, string>>({})
   const [saving, setSaving] = useState(false)
+  // A save that failed says so under its button (RowFailure), never in a toast.
+  const [saveFailure, setSaveFailure] = useState<string | null>(null)
   // What the answers were last read as, or what the last save sent: an answer
   // changed since is the person's, and the next read keeps it.
   const base = useRef({ answers: draft, overrides: draftOverrides, separate, stated: previousYearMovements })
@@ -200,6 +203,7 @@ export function K3DisclosureEditor({
     setDraftStated((current) => ({ ...current, [post]: (current[post] ?? []).filter((_, i) => i !== index) }))
 
   const save = async () => {
+    setSaveFailure(null)
     setSaving(true)
     try {
       const response = await fetch(`/api/bookkeeping/fiscal-periods/${periodId}/arsredovisning/narrative`, {
@@ -226,11 +230,7 @@ export function K3DisclosureEditor({
       toast({ title: t('saved') })
       onSaved(typeof body.data?.updated_at === 'string' ? body.data.updated_at : null)
     } catch (err) {
-      toast({
-        title: t('save_error'),
-        description: err instanceof Error ? getUserErrorMessage(err) : undefined,
-        variant: 'destructive',
-      })
+      setSaveFailure(err instanceof Error ? `${t('save_error')}: ${getUserErrorMessage(err)}` : t('save_error'))
     } finally {
       setSaving(false)
     }
@@ -528,6 +528,7 @@ export function K3DisclosureEditor({
         >
           {t('save')}
         </Button>
+        <RowFailure className="mt-1">{saveFailure}</RowFailure>
       </div>
     </div>
   )

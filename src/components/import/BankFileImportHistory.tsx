@@ -8,6 +8,7 @@ import { LoadError } from '@/components/ui/empty-state'
 import { AttnLine } from '@/components/ui/attn-line'
 import { useToast } from '@/components/ui/use-toast'
 import { DestructiveConfirmDialog } from '@/components/ui/destructive-confirm-dialog'
+import { useDialogFailure } from '@/components/ui/dialog'
 import { TH_CLASS, TD_CLASS } from '@/components/ui/dry-table'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { getFormat } from '@/lib/import/bank-file/formats'
@@ -75,13 +76,16 @@ export default function BankFileImportHistory() {
   const { toast } = useToast()
   const { rows, loadFailed, reload: fetchImports } = useImportHistoryRows<BankFileImportListRow>('/api/import/bank-file?limit=20')
   const [pendingUndo, setPendingUndo] = useState<BankFileImportListRow | null>(null)
+  const [undoFailure, setUndoFailure] = useDialogFailure(pendingUndo !== null)
 
 
   // Deliberately no client-side timeout: undoing a large import can take
   // minutes (the route runs with maxDuration 300) and the confirm dialog
   // stays open with its spinner until this resolves.
-  const handleUndoConfirm = useCallback(async () => {
+  // Answers false when the undo failed: the confirm stays open and says why (failure).
+  const handleUndoConfirm = useCallback(async (): Promise<boolean | void> => {
     if (!pendingUndo) return
+    setUndoFailure(null)
     try {
       const res = await fetch(`/api/import/bank-file/${pendingUndo.id}/undo`, {
         method: 'DELETE',
@@ -89,12 +93,8 @@ export default function BankFileImportHistory() {
       const data = await res.json()
 
       if (!res.ok) {
-        toast({
-          title: t('bankfile_history_undo_failed'),
-          description: getErrorMessage(data),
-          variant: 'destructive',
-        })
-        return
+        setUndoFailure(`${t('bankfile_history_undo_failed')}: ${getErrorMessage(data)}`)
+        return false
       }
 
       // The full report, clearly: X removed, and any rows the undo refused
@@ -122,13 +122,10 @@ export default function BankFileImportHistory() {
       })
       await fetchImports()
     } catch (err) {
-      toast({
-        title: t('bankfile_history_undo_failed'),
-        description: getErrorMessage(err),
-        variant: 'destructive',
-      })
+      setUndoFailure(`${t('bankfile_history_undo_failed')}: ${getErrorMessage(err)}`)
+      return false
     }
-  }, [pendingUndo, fetchImports, t, toast])
+  }, [pendingUndo, fetchImports, setUndoFailure, t, toast])
 
   // 'swedbank' → 'Swedbank' via the format registry; unknown ids (a format
   // removed from the registry) fall back to the raw stored code.
@@ -218,6 +215,7 @@ export default function BankFileImportHistory() {
         description={t('bankfile_history_undo_confirm_description')}
         confirmLabel={t('bankfile_history_undo_confirm_label')}
         onConfirm={handleUndoConfirm}
+        failure={undoFailure}
       />
     </div>
   )

@@ -10,7 +10,7 @@ import { INKORG_FOCUS_FIRST, INKORG_FOCUS_QUERY, INKORG_HREF, LEGACY_INBOX_HREF 
 import { useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
 import { ViewerLock, useViewerLock } from '@/components/ui/viewer-lock'
-import { Dialog, DialogConsequence, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog'
+import { Dialog, DialogConsequence, DialogContent, DialogFooter, DialogFailure, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog'
 import { useToast } from '@/components/ui/use-toast'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { Skeleton, LateReveal } from '@/components/ui/skeleton'
@@ -1224,9 +1224,13 @@ export default function AttGoraSection({
                 : ''}
             </DialogDescription>
           </DialogHeader>
-          {attestError && <p className="text-[13px] text-destructive" role="alert">{attestError}</p>}
           <DialogFooter>
-            <DialogConsequence>{tHem('attest_consequence')}</DialogConsequence>
+            {/* A failed attest says why in the consequence's place (DialogFailure). */}
+            {attestError ? (
+              <DialogFailure>{attestError}</DialogFailure>
+            ) : (
+              <DialogConsequence>{tHem('attest_consequence')}</DialogConsequence>
+            )}
             <Button variant="ghost" onClick={() => setAttesting(null)} disabled={attestBusy}>
               {tCommon('cancel')}
             </Button>

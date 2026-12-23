@@ -14,6 +14,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { LoadError } from '@/components/ui/empty-state'
+import { RowFailure } from '@/components/ui/row-failure'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 import {
   DestructiveConfirmDialog,
@@ -68,6 +69,8 @@ function CompanyLinkPanel() {
   const [links, setLinks] = useState<CompanyLink[]>([])
   const [minted, setMinted] = useState<MintedLink | null>(null)
   const [isMinting, setIsMinting] = useState(false)
+  // A link that could not be made or copied says so under the link block (RowFailure), never in a toast.
+  const [linkFailure, setLinkFailure] = useState<string | null>(null)
   const [revokingId, setRevokingId] = useState<string | null>(null)
 
   const companyName = company?.name ?? ''
@@ -92,6 +95,7 @@ function CompanyLinkPanel() {
   }, [fetchLinks])
 
   const createLink = async () => {
+    setLinkFailure(null)
     setIsMinting(true)
     try {
       const response = await fetch(`${BASE}/company-link/start`, { method: 'POST' })
@@ -99,18 +103,21 @@ function CompanyLinkPanel() {
       const { data } = (await response.json()) as { data: MintedLink }
       setMinted(data)
     } catch {
-      toast({ title: t('company_link_failed'), variant: 'destructive' })
+      // A link that could not be made: said under its button.
+      setLinkFailure(t('company_link_failed'))
     } finally {
       setIsMinting(false)
     }
   }
 
   const copyLink = async (text: string) => {
+    setLinkFailure(null)
     try {
       await navigator.clipboard.writeText(text)
       toast({ title: t('company_link_copied') })
     } catch {
-      toast({ title: t('company_link_copy_failed'), variant: 'destructive' })
+      // The browser refused the clipboard: said under the link, which stays there to copy by hand.
+      setLinkFailure(t('company_link_copy_failed'))
     }
   }
 
@@ -190,6 +197,7 @@ function CompanyLinkPanel() {
               {t('company_create_link')}
             </Button>
           )}
+          <RowFailure>{linkFailure}</RowFailure>
         </div>
 
         {links.map((link) => (

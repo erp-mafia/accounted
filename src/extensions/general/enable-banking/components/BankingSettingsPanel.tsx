@@ -5,6 +5,7 @@ import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
+import { useRowFailure } from '@/components/ui/row-failure'
 import { useViewerLock } from '@/components/ui/viewer-lock'
 import { useToast } from '@/components/ui/use-toast'
 import { DestructiveConfirmDialog, useDestructiveConfirm } from '@/components/ui/destructive-confirm-dialog'
@@ -89,6 +90,8 @@ export default function BankingSettingsPanel() {
 
   const [bankConnections, setBankConnections] = useState<BankConnection[]>([])
   const [syncingConnectionId, setSyncingConnectionId] = useState<string | null>(null)
+  // A sync or renewal that failed says so under its connection (RowFailure), never in a toast.
+  const { failureFor, fail: failRow, clear: clearRowFailure } = useRowFailure()
   const [isConnecting, setIsConnecting] = useState(false)
   const [connectingBankName, setConnectingBankName] = useState<string | null>(null)
   const connectingRef = useRef(false)
@@ -547,6 +550,7 @@ export default function BankingSettingsPanel() {
       connectingRef.current = false
       return
     }
+    clearRowFailure()
     setIsConnecting(true)
     setConnectingBankName(connection.bank_name)
 
@@ -577,11 +581,11 @@ export default function BankingSettingsPanel() {
         message: error instanceof Error ? error.message : String(error),
         connectionId: connection.id,
       })
-      toast({
-        title: t('error_title'),
-        description: error instanceof Error ? error.message : t('renew_failed'),
-        variant: 'destructive',
-      })
+      // Said under the connection's row (RowFailure), where Förnya was pressed.
+      failRow(
+        connection.id,
+        error instanceof Error && error.message ? `${t('renew_failed')}: ${error.message}` : t('renew_failed'),
+      )
       connectingRef.current = false
       setIsConnecting(false)
       setConnectingBankName(null)
@@ -589,6 +593,7 @@ export default function BankingSettingsPanel() {
   }
 
   async function handleSyncTransactions(connectionId: string) {
+    clearRowFailure()
     setSyncingConnectionId(connectionId)
 
     // A slow bank can hold the request open up to the route's 300s budget.
@@ -661,11 +666,11 @@ export default function BankingSettingsPanel() {
           stack: error instanceof Error ? error.stack : undefined,
           connectionId,
         })
-        toast({
-          title: t('error_title'),
-          description: error instanceof Error ? error.message : t('sync_failed'),
-          variant: 'destructive',
-        })
+        // Said under the connection's row (RowFailure), where Synka was pressed.
+        failRow(
+          connectionId,
+          error instanceof Error && error.message ? `${t('sync_failed')}: ${error.message}` : t('sync_failed'),
+        )
         setShowCsvFallback(true)
         // Refresh so a now-expired connection (e.g. closed PSD2 session) moves
         // into "Åtgärd krävs" and surfaces the "Förnya anslutning" button.
@@ -954,6 +959,7 @@ export default function BankingSettingsPanel() {
               onRetry={ebClosedToNew ? undefined : handleRetryConnect}
               onManageAccounts={(connectionId) => setPickerConnectionId(connectionId)}
               isSyncing={syncingConnectionId === connection.id}
+              failure={failureFor(connection.id)}
             />
           ))}
         </SettingsGroup>

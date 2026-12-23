@@ -6,6 +6,7 @@ import { useLocale, useTranslations } from 'next-intl'
 import { DigitalInlamning } from '@/components/bokslut/DigitalInlamning'
 import { ArrowTopRightOnSquareIcon, DocumentArrowDownIcon } from '@/components/icons'
 import { AttnLine } from '@/components/ui/attn-line'
+import { RowFailure } from '@/components/ui/row-failure'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
@@ -183,6 +184,8 @@ export function FilingStep() {
   const [agmOutcome, setAgmOutcome] = React.useState<AgmOutcome | null>(saved.outcome)
   const [agmDecision, setAgmDecision] = React.useState(saved.decision)
   const [savingAgm, setSavingAgm] = React.useState(false)
+  // A stämma that could not be saved says so beside its button (RowFailure), never in a toast.
+  const [agmFailure, setAgmFailure] = React.useState<string | null>(null)
   const agmRecorded = isAgmRecorded(fb)
   // The date's own checks, the ones the filing runs (agm-date-checks.ts):
   // shown next to the date as it is typed, and a saved date one of them
@@ -205,6 +208,7 @@ export function FilingStep() {
   const agmOpenForEntry = lockingVersion !== null || agmRecorded || saved.date !== ''
 
   const saveAgm = async () => {
+    setAgmFailure(null)
     if (!canWrite || savingAgm || !agmDirty) return
     setSavingAgm(true)
     try {
@@ -223,11 +227,7 @@ export function FilingStep() {
       )
       if (!response || !response.ok) {
         const body = response ? await readJson(response) : null
-        toast({
-          title: t('filing.agm_save_failed'),
-          description: getErrorMessage(body, { locale }),
-          variant: 'destructive',
-        })
+        setAgmFailure(`${t('filing.agm_save_failed')}: ${getErrorMessage(body, { locale })}`)
         return
       }
       await reload()
@@ -244,8 +244,11 @@ export function FilingStep() {
   // What is uploaded or sent is an utkast until it is signed on Mina sidor, so
   // ticking the deadline off asks first whether the return is signed.
   const [confirmInk2Open, setConfirmInk2Open] = React.useState(false)
-  const markInk2 = async (completed: boolean) => {
-    if (!ink2Row || !canWrite || markingInk2) return
+  const [ink2Failure, setInk2Failure] = React.useState<string | null>(null)
+  // Answers why the mark failed (its confirm says it; the unmark link says it under the links), null when saved.
+  const markInk2 = async (completed: boolean): Promise<string | null> => {
+    if (!ink2Row || !canWrite || markingInk2) return null
+    setInk2Failure(null)
     setMarkingInk2(true)
     try {
       // The target state, as the deadline list sends it: never a toggle.
@@ -256,10 +259,10 @@ export function FilingStep() {
       }).catch(() => null) // never sent (offline): the toast below says the mark was not saved
       if (!response || !response.ok) {
         const body = response ? await readJson(response) : null
-        toast({ title: t('filing.ink2_mark_failed'), description: getErrorMessage(body, { locale }), variant: 'destructive' })
-        return
+        return `${t('filing.ink2_mark_failed')}: ${getErrorMessage(body, { locale })}`
       }
       setDeadlineKey((n) => n + 1)
+      return null
     } finally {
       setMarkingInk2(false)
     }
@@ -395,6 +398,7 @@ export function FilingStep() {
         >
           {t('filing.agm_save')}
         </Button>
+        <RowFailure className="basis-full text-right">{agmFailure}</RowFailure>
       </div>
     </div>
   )
@@ -594,11 +598,12 @@ export function FilingStep() {
             {t('filing.ink2_open')}
           </Link>
           {canWrite ? (
-            <button type="button" className={QUIET_LINK_CLASS} onClick={() => void markInk2(false)} disabled={markingInk2}>
+            <button type="button" className={QUIET_LINK_CLASS} onClick={() => void markInk2(false).then(setInk2Failure)} disabled={markingInk2}>
               {t('filing.ink2_unmark')}
             </button>
           ) : null}
         </div>
+        <RowFailure>{ink2Failure}</RowFailure>
       </div>
     )
   } else {

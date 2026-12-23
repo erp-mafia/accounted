@@ -196,9 +196,15 @@ export function FinanceLeaseRegister() {
     }
   }, [selected, scheduleAttempt, locale, t])
 
-  async function optIn() {
-    const json = await saveSettings({ finance_lease_capitalisation: true }, { failedTitle: t('opt_in_failed') })
+  /** Runs in its ConfirmDialog: a failed save is returned and said in the dialog's footer. */
+  async function optIn(): Promise<string | null> {
+    let failure: string | null = null
+    const json = await saveSettings(
+      { finance_lease_capitalisation: true },
+      { failedTitle: t('opt_in_failed'), onFailure: (line) => { failure = line } },
+    )
     if (json) await load()
+    return failure
   }
 
   async function bookYear() {

@@ -118,7 +118,6 @@ export function ArkivReview() {
           setOpen(null)
           void load()
         }}
-        onFailed={() => toast({ title: t('action_failed'), variant: 'destructive' })}
       />
     </div>
   )
