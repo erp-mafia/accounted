@@ -1,5 +1,6 @@
 'use client'
 
+import dynamic from 'next/dynamic'
 import { useEffect, useState, useRef, type ComponentProps, type ComponentType, type ReactNode } from 'react'
 import { NavLink } from './NavLink'
 import { isCurrentPageHref } from './nav-prefetch'
@@ -46,7 +47,8 @@ import { AREA_SIDEBAR_ID, AreaSidebar, type AreaRow, type AreaRowGroup, type Are
 import { ShellRail, type RailEntry } from './ShellRail'
 import { useInboxCount, useNeedCount } from './need-count'
 import { useInboxPlaces } from './inbox-places'
-import { InboxListWarmup } from './InboxListWarmup'
+// The background read of the Inkorg's list loads after the page, never with the menu every page draws first.
+const InboxListWarmup = dynamic(() => import('./InboxListWarmup').then((mod) => mod.InboxListWarmup), { ssr: false })
 import { DECISION_INBOX_PLACE_PARAM } from '@/lib/worklist/decision-inbox-address'
 import { useInboxUpload } from '@/components/inkorg/UploadButton'
 import { ShellUploadContext, type ShellUpload } from './HemPhoneUpload'
