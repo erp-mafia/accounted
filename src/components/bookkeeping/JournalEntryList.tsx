@@ -256,6 +256,17 @@ function sortForDirectFilters(stack: SortKey[], directOnly: boolean, missingOnly
   return rest.length > 0 ? rest : DEFAULT_SORT_STACK
 }
 
+/**
+ * A shift-click's new column, last in priority. No query orders by both
+ * Skapad and Belopp, so the latest of the two replaces the other instead of
+ * being stored and left out of the order.
+ */
+export function addSortKey(stack: SortKey[], column: SortColumn): SortKey[] | null {
+  const excluded: SortColumn | null = column === 'created' ? 'total' : column === 'total' ? 'created' : null
+  const rest = stack.filter((key) => key.column !== excluded)
+  return rest.length >= MAX_SORT_KEYS ? null : [...rest, { column, direction: 'asc' }]
+}
+
 /** What a row can ask the list to do. One object for the list's lifetime, so a row's props do not change with every render. */
 interface VerifikatRowActions {
   toggleExpand: (id: string, row: HTMLElement) => void
@@ -1728,8 +1739,8 @@ export default function JournalEntryList({
     if (additive) {
       const index = shown.findIndex((k) => k.column === column)
       if (index === -1) {
-        if (shown.length >= MAX_SORT_KEYS) return
-        applySort([...shown, { column, direction: 'asc' }])
+        const next = addSortKey(shown, column)
+        if (next) applySort(next)
       } else if (shown[index].direction === 'asc') {
         applySort(
           shown.map((k, i) => (i === index ? { column, direction: 'desc' as const } : k)),
