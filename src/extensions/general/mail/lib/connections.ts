@@ -231,6 +231,10 @@ export async function saveConnection(
         status: 'active',
         last_error_code: null,
         last_error_at: null,
+        // The mail reader's pause and error were about the grant this one replaces: its next run reads the mailbox.
+        reader_next_read_at: null,
+        reader_last_error_code: null,
+        reader_last_error_at: null,
       },
       { onConflict: 'company_id,provider,email_address' },
     )

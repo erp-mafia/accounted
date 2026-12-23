@@ -66,6 +66,7 @@ import {
   MAX_LISTED_PER_MAILBOX,
   PAGE_LIMIT,
   READER_CODES,
+  READER_FIRST_PAUSE_MS,
   READER_PAUSE_MS,
   BACKFILL_MAX_DAYS,
   CATCH_UP_LISTED_PER_RUN,
@@ -862,6 +863,19 @@ describe('Connect refusals', () => {
     expect(failuresRecorded()[0][1]).toMatchObject({ code: 'CONNECTOR_MAIL_MAILBOX_NOT_FOUND', nextReadAt: NOW + READER_PAUSE_MS })
   })
 
+  it('waits an hour, not a day, after a refusal from a mailbox read within the last day: it was there then, so the refusal may pass', async () => {
+    const readAgo = (ms: number) => mailbox(MAILBOX_A, { lastReadAt: new Date(NOW - ms).toISOString() })
+    for (const [box, pause] of [
+      [readAgo(90_000), READER_FIRST_PAUSE_MS],
+      [readAgo(READER_PAUSE_MS + 1_000), READER_PAUSE_MS],
+    ] as const) {
+      vi.mocked(recordReadFailure).mockClear()
+      const { go } = setup([box], [refusal(404, 'CONNECTOR_MAIL_MAILBOX_NOT_FOUND')])
+      await go()
+      expect(failuresRecorded()[0][1]).toMatchObject({ code: 'CONNECTOR_MAIL_MAILBOX_NOT_FOUND', nextReadAt: NOW + pause })
+    }
+  })
+
   it('CURSOR_INVALID: forgets the cursor and starts again a margin before the newest mail filed', async () => {
     const { connect, go } = setup(
       [mailbox(MAILBOX_A, { cursor: 'c-old', lastReadAt: '2026-12-10T08:00:00Z', newestFiledAt: '2026-12-05T10:00:00Z' })],
@@ -1236,6 +1250,22 @@ describe('the catch-up from the oldest open fiscal year', () => {
     const again = setup([mailbox(MAILBOX_B, { backfillFrom: null, backfillCompletedAt: null, cursor: 'c-own' })], [page([])])
     await again.go({ mailboxIds: new Set([MAILBOX_B]) })
     expect(startBackfill).not.toHaveBeenCalled()
+  })
+
+  it('begins a catch-up beside paused ones: a mailbox that waits moves nothing, so it takes no other mailbox\'s turn', async () => {
+    const id = (i: number) => `aaaaaaaa-aaaa-4aaa-8aaa-${String(i).padStart(12, '0')}`
+    const beside = (waitMs: number) => {
+      const nextReadAt = new Date(NOW + waitMs).toISOString()
+      const waiting = Array.from({ length: MAX_CATCH_UPS }, (_, i) =>
+        fresh({ connection: { ...mailbox(id(i)).connection }, cursor: 'c-mid', backfillFrom: '2026-01-01', nextReadAt }),
+      )
+      return setup([...waiting, mailbox(MAILBOX_B, { backfillFrom: null, backfillCompletedAt: null })], [page([])])
+    }
+    // Ten that wait out a minute's rate limit are still under way.
+    expect((await beside(60_000).go()).waiting).toBe(MAX_CATCH_UPS)
+    expect(startBackfill).not.toHaveBeenCalled()
+    expect((await beside(READER_FIRST_PAUSE_MS).go()).waiting).toBe(MAX_CATCH_UPS)
+    expect(vi.mocked(startBackfill).mock.calls.map((c) => c[1].id)).toEqual([MAILBOX_B])
   })
 
   it('is not done while the answer says more mail waits, and moves one page a run', async () => {
