@@ -54,6 +54,8 @@ import {
 } from '@/lib/company/entity-type'
 import {
   formSettledByOrgNumber,
+  looksLikeOrgNumber,
+  orgFieldTextForPick,
   readOrgFieldText,
   suggestedFormForOrgNumber,
 } from '@/lib/onboarding-journey/org-number-hint'
@@ -64,7 +66,9 @@ import {
   type ExistingCompany,
   type ExistingCompanyMatch,
 } from '@/lib/onboarding-journey/duplicate-gate'
-import { companyLine } from '@/lib/onboarding-journey/company-line'
+import { companyLine, orgNumberOnCard } from '@/lib/onboarding-journey/company-line'
+import { sameOrgNumber } from '@/lib/invariants/org-number'
+import { vatNumberHoldsPersonalNumber } from '@/lib/invariants/personal-number-shape'
 import { WRONG_COMPANY_HREF } from '@/lib/company/wrong-company-route'
 import { companyRoleLabelKey, createdLabels, formatCreatedMoment } from '@/lib/company/company-copies'
 import { performCompanySwitch } from '@/lib/company/switch-client'
@@ -159,12 +163,6 @@ const SUGGEST_DEBOUNCE_MS = 300
 /** Pause after the last digit before a complete orgnr is looked up. */
 const PREVIEW_DEBOUNCE_MS = 350
 
-/** Digits, spaces and dashes only: the orgnr path, never a name search.
- *  A typographic dash counts as the hyphen it stands for (readOrgFieldText). */
-function looksLikeOrgNumber(raw: string): boolean {
-  return /^[\d\s-]+$/.test(readOrgFieldText(raw).trim())
-}
-
 const LOG = '[onboarding-journey]'
 function logError(message: string, extra?: Record<string, unknown>) {
   console.error(LOG, message, extra ?? '')
@@ -222,7 +220,8 @@ export default function OnboardingJourney({
   )
 
   const bandRef = useRef<HTMLDivElement | null>(null)
-  const [orgInput, setOrgInput] = useState(initialOrgNumber ?? '')
+  const pickedText = orgFieldTextForPick(initialOrgNumber, initialLegalName)
+  const [orgInput, setOrgInput] = useState(pickedText)
   const draftState = useMemo(() => ({ journey: state, orgInput }), [state, orgInput])
   const navigation = useOnboardingNavigation({
     scope: `company:${userId}:${teamId}:${mode}:${initialOrgNumber ?? ''}`,
@@ -272,7 +271,7 @@ export default function OnboardingJourney({
   // text changes. A name search that found nothing is the exception: the
   // register rows for that text come back under the note, since a förening
   // is listed only there (the name search reads Bolagsverket).
-  const lastConfirmed = useRef<string | null>(null)
+  const lastConfirmed = useRef<string | null>(pickedText || null)
   // One TIC call per orgnr: the answer is kept for the session so the
   // preview under the field and the Enter that follows share it. A failed
   // or aborted call is forgotten, so the next attempt asks again.
@@ -519,10 +518,19 @@ export default function OnboardingJourney({
           pickSuggestion(active)
           return
         }
-        submitOrg(orgInput)
+        // Untouched after a BankID pick, the field still means the picked
+        // number, also where it shows the firm's name instead, unless another
+        // company was taken by that name since.
+        const orgNumber = state.settings.org_number
+        const meansPick =
+          initialOrgNumber &&
+          orgInput &&
+          orgInput === pickedText &&
+          (!orgNumber || sameOrgNumber(orgNumber, initialOrgNumber))
+        submitOrg(meansPick ? initialOrgNumber : orgInput)
       }
     },
-    [state.lookupPending, suggestions, suggestActive, pickSuggestion, submitOrg, orgInput],
+    [state.lookupPending, suggestions, suggestActive, pickSuggestion, submitOrg, orgInput, initialOrgNumber, pickedText, state.settings.org_number],
   )
 
   // BankID deep link: auto-submit the orgnr once on mount (the single
@@ -1297,7 +1305,10 @@ export default function OnboardingJourney({
 
       case 'moms': {
         let info = t('journey_moms_info')
-        if (s.vat_number) info += ' ' + t('journey_moms_info_vatnr', { vatNumber: s.vat_number })
+        // A sole trader's VAT number is built on their personnummer.
+        if (s.vat_number && !vatNumberHoldsPersonalNumber(s.vat_number)) {
+          info += ' ' + t('journey_moms_info_vatnr', { vatNumber: s.vat_number })
+        }
         return (
           <Question
             title={personOwned ? t('journey_moms_ef_title') : t('journey_moms_ab_title')}
@@ -1747,10 +1758,8 @@ function DoneStep({
     [t('journey_card_form'), s.entity_type ? t(FORM_LABEL_KEY[s.entity_type]) : ''],
   ]
   if (s.org_number) {
-    rows.push([
-      s.entity_type && usesPersonnummerAsOrgNumber(s.entity_type) ? t('journey_card_persnr') : t('journey_card_orgnr'),
-      s.org_number,
-    ])
+    const number = orgNumberOnCard(s.org_number)
+    rows.push([number.personal ? t('journey_card_persnr') : t('journey_card_orgnr'), number.text])
   }
   if (registeredOffice) rows.push([t('journey_card_seat'), registeredOffice])
   if (fyAnswer) rows.push([t('journey_card_fy'), fyAnswer])

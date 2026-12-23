@@ -1,6 +1,8 @@
 import { mapEntityType } from '@/lib/company-lookup/entity-type-map'
 import { ENTITY_TYPE_LABELS_SV, isEntityType, usesPersonnummerAsOrgNumber } from '@/lib/company/entity-type'
 import { formatOrgNumberDisplay, isLegalPersonOrgNumber } from '@/lib/invariants/org-number'
+import { maskPersonnummer, orgNumberIsPersonalIdentifier } from '@/lib/invariants/personal-number-shape'
+import type { EntityType } from '@/types'
 
 /**
  * The one line the onboarding journey identifies an organisation with:
@@ -35,10 +37,36 @@ export interface CompanyLineInput {
 }
 
 export function companyLine({ name, legalEntityType, orgNumber, city, note }: CompanyLineInput): string {
-  const form = isEntityType(legalEntityType) ? legalEntityType : mapEntityType(legalEntityType)
-  const personOwned = form !== null && usesPersonnummerAsOrgNumber(form)
-  const number = !personOwned && isLegalPersonOrgNumber(orgNumber) ? formatOrgNumberDisplay(orgNumber) : null
+  const form = formOf(legalEntityType)
+  const number = companyLineNumber({ legalEntityType, orgNumber })
   return [name?.trim(), form ? ENTITY_TYPE_LABELS_SV[form] : null, number, city?.trim(), note]
     .filter(Boolean)
     .join(' · ')
+}
+
+/**
+ * The number of the line alone, for a list that sets it in a column of its
+ * own (the companies a BankID runs): null wherever the line leaves it out.
+ */
+export function companyLineNumber({
+  legalEntityType,
+  orgNumber,
+}: Pick<CompanyLineInput, 'legalEntityType' | 'orgNumber'>): string | null {
+  const form = formOf(legalEntityType)
+  if (form !== null && usesPersonnummerAsOrgNumber(form)) return null
+  return isLegalPersonOrgNumber(orgNumber) ? formatOrgNumberDisplay(orgNumber) : null
+}
+
+/**
+ * The number as the summary card of the created company prints it. The card is
+ * the owner's own, so a sole trader's row stays, in the one display form of a
+ * personnummer: the birth date, never the last four digits.
+ */
+export function orgNumberOnCard(orgNumber: string): { personal: boolean; text: string } {
+  const personal = orgNumberIsPersonalIdentifier(orgNumber)
+  return { personal, text: personal ? maskPersonnummer(orgNumber) : orgNumber }
+}
+
+function formOf(legalEntityType: string | null | undefined): EntityType | null {
+  return isEntityType(legalEntityType) ? legalEntityType : mapEntityType(legalEntityType)
 }

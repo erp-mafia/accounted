@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   formSettledByOrgNumber,
+  looksLikeOrgNumber,
+  orgFieldTextForPick,
   readOrgFieldText,
   suggestedFormForOrgNumber,
 } from '@/lib/onboarding-journey/org-number-hint'
@@ -80,5 +82,49 @@ describe('readOrgFieldText', () => {
     expect(readOrgFieldText('850420-1230')).toBe('850420-1230')
     expect(readOrgFieldText('Nordvik Bygg AB')).toBe('Nordvik Bygg AB')
     expect(readOrgFieldText('')).toBe('')
+  })
+
+  it('reads a Swedish VAT number as the org number in it', () => {
+    for (const text of ['SE900101238501', 'se 900101-2385 01', 'SE9001012385-01']) {
+      expect(readOrgFieldText(text)).toBe('9001012385')
+    }
+    expect(readOrgFieldText('SE556036079301')).toBe('5560360793')
+    // Another country's number, and half a Swedish one, are left as typed.
+    expect(readOrgFieldText('DE556036079301')).toBe('DE556036079301')
+    expect(readOrgFieldText('SE9001012385')).toBe('SE9001012385')
+  })
+})
+
+describe('looksLikeOrgNumber', () => {
+  it('is true for a number, whole or half typed, with or without the SE of a VAT number', () => {
+    for (const text of ['900101-2385', '900101 2385', '9001', 'SE900101238501', 'SE900101', 'se 9001', 'SE900101238502']) {
+      expect(looksLikeOrgNumber(text)).toBe(true)
+    }
+  })
+
+  it('is false for a name, also one that starts with SE or a digit', () => {
+    for (const text of ['Nordvik Bygg AB', 'SE', 'Se Bygg', 'SEB 2', '3 Bröder AB', 'SE 360 AB', '']) {
+      expect(looksLikeOrgNumber(text)).toBe(false)
+    }
+  })
+})
+
+describe('orgFieldTextForPick', () => {
+  it('holds the number of a company picked in the BankID list', () => {
+    expect(orgFieldTextForPick('5560360793', 'Nordvik Bygg AB')).toBe('5560360793')
+    expect(orgFieldTextForPick(FORENING, 'Nordviks Byalag')).toBe(FORENING)
+  })
+
+  it("holds a sole trader's name, never the personnummer the firm is registered under", () => {
+    for (const number of [PERSONNUMMER, PERSONNUMMER.replace('-', ''), SAMORDNINGSNUMMER]) {
+      expect(orgFieldTextForPick(number, 'Anna Berg Snickeri')).toBe('Anna Berg Snickeri')
+      // A struck-off firm's name is former, so the pick carries none.
+      expect(orgFieldTextForPick(number, undefined)).toBe('')
+    }
+  })
+
+  it('is empty without a pick', () => {
+    expect(orgFieldTextForPick(undefined, undefined)).toBe('')
+    expect(orgFieldTextForPick(undefined, 'Anna Berg Snickeri')).toBe('')
   })
 })

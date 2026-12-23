@@ -72,7 +72,7 @@ describe('the search-as-you-type rows', () => {
   it('Enter takes a row only when one is highlighted, and searches otherwise', () => {
     expect(journey).toContain('const active = suggestActive >= 0 ? suggestions[suggestActive] : undefined')
     const enter = journey.slice(journey.indexOf("if (e.key === 'Enter') {"))
-    expect(enter.indexOf('pickSuggestion(active)')).toBeLessThan(enter.indexOf('submitOrg(orgInput)'))
+    expect(enter.indexOf('pickSuggestion(active)')).toBeLessThan(enter.indexOf('submitOrg('))
     // A click on a row is still a pick.
     expect(stepSource('orgnr')).toMatch(/onMouseDown=\{\(e\) => \{\s*e\.preventDefault\(\)\s*pickSuggestion\(s\)/)
   })
@@ -95,7 +95,28 @@ describe('the line that identifies an organisation', () => {
     // No second definition: nothing in the journey formats a number itself.
     expect(journey).not.toContain('identFor')
     expect(journey).not.toContain('formatOrgNumberDisplay')
-    expect(journey).toContain("import { companyLine } from '@/lib/onboarding-journey/company-line'")
+    expect(journey).toMatch(/import \{ companyLine\b[^}]*\} from '@\/lib\/onboarding-journey\/company-line'/)
+  })
+})
+
+describe("a sole trader's number, which is the owner's personnummer", () => {
+  it('is not in the BankID list, nor in the field the pick opens', () => {
+    const picker = readFileSync(path.resolve(__dirname, '../..', 'BankIdCompanyPicker.tsx'), 'utf8')
+    expect(picker).toContain('{companyLineNumber({')
+    expect(journey).toContain('const pickedText = orgFieldTextForPick(initialOrgNumber, initialLegalName)')
+    expect(journey).toContain('const [orgInput, setOrgInput] = useState(pickedText)')
+  })
+
+  it('is what Enter on that untouched field means, until another company is taken', () => {
+    const enter = journey.slice(journey.indexOf("if (e.key === 'Enter') {"))
+    expect(enter.slice(0, enter.indexOf('submitOrg('))).toMatch(
+      /orgInput === pickedText &&\s*\(!orgNumber \|\| sameOrgNumber\(orgNumber, initialOrgNumber\)\)/,
+    )
+  })
+
+  it('is not in the VAT help, and masked on the card', () => {
+    expect(stepSource('moms')).toContain('if (s.vat_number && !vatNumberHoldsPersonalNumber(s.vat_number)) {')
+    expect(journey).toContain('const number = orgNumberOnCard(s.org_number)')
   })
 })
 
