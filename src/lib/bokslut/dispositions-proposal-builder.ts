@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { resolveCompanyEntityType, supportsCorporateTaxDispositions, usesInk2 } from '@/lib/company/entity-type'
 import { generateIncomeStatement } from '@/lib/reports/income-statement'
+import { bokslutTaxVoucher } from './tax-provision/bokslut-tax-voucher'
 import { calculateBolagsskatt, getBookedBolagsskatt } from './tax-provision/bolagsskatt-calculator'
 import { readYearResult, type YearResult } from './tax-provision/result-before-tax'
 import { loadBuildingTaxAdjustment, loadTaxAdjustmentSnapshot } from './tax-provision/tax-adjustment-service'
@@ -651,12 +652,16 @@ export async function buildDispositionsProposal(
   }
   if (bookedTax > 0) {
     const matches = bookedTaxIsProposed(bookedTax, bolagsskatt)
+    // The result changed after this step booked the tax (a rättelse, a year
+    // opened again): its own verifikat is offered for storno on the card.
+    const reversibleVoucher = matches ? null : await bokslutTaxVoucher(supabase, companyId, period.id, bookedTax)
     completedDispositions.push({
       kind: 'bolagsskatt',
       label: 'Bolagsskatt 20,6 %',
       amount: bookedTax,
       status: matches ? 'booked' : 'needs_correction',
       warnings: matches ? [] : [bookedTaxMismatchWarning(bookedTax, taxBasis)],
+      ...(reversibleVoucher ? { reversibleVoucher } : {}),
     })
   } else if (bolagsskatt.amount > 0) {
     proposals.push(bolagsskatt)

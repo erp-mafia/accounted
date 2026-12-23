@@ -1,5 +1,6 @@
 'use client'
 
+import Link from 'next/link'
 import { Button } from '@/components/ui/button'
 import { StepBar } from '@/components/ui/step-bar'
 import { Badge } from '@/components/ui/badge'
@@ -31,11 +32,21 @@ interface PreviewStepProps {
   error: string | null
   /** Asks for the preview again after a failed load. */
   onRetry: () => void
+  /** The year's årsredovisning, a draft while the year is open; null for a form that prepares none. */
+  draftReportHref: string | null
   onBack: () => void
   onContinue: () => void
 }
 
-export function PreviewStep({ preview, isLoading, error, onRetry, onBack, onContinue }: PreviewStepProps) {
+export function PreviewStep({
+  preview,
+  isLoading,
+  error,
+  onRetry,
+  draftReportHref,
+  onBack,
+  onContinue,
+}: PreviewStepProps) {
   if (isLoading) {
     return (
       <LateReveal className="space-y-3">
@@ -177,10 +188,21 @@ export function PreviewStep({ preview, isLoading, error, onRetry, onBack, onCont
         />
       </section>
 
-      <StepBar>
+      <StepBar
+        note={
+          draftReportHref
+            ? 'Året är öppet tills du verkställer bokslutet. Låt gärna en revisor granska utkastet till årsredovisning först.'
+            : undefined
+        }
+      >
         <Button variant="ghost" onClick={onBack}>
           Tillbaka
         </Button>
+        {draftReportHref && (
+          <Button variant="outline" asChild>
+            <Link href={draftReportHref}>Utkast till årsredovisning</Link>
+          </Button>
+        )}
         <Button onClick={onContinue}>
           Nästa: Verkställ
         </Button>

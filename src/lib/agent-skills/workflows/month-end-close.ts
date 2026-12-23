@@ -26,7 +26,7 @@ Accounted has three different things that users all call "stänga". Get this rig
 
 1. **Month lock: "Bokföring låst t.o.m."** A company-wide date under Inställningar, Bokföring, Periodlåsning (\`/settings/bookkeeping\`). Nothing dated on or before it can be booked or changed. This is what closing a month means. It covers everything before the date too, so locking through 30 June also locks May. No MCP tool sets it: the user changes it in the app. It has no built-in "all booked" check, so your checklist is the check.
 2. **Fiscal period lock: \`gnubok_lock_period\`.** A fiscal period in Accounted is the whole räkenskapsår, not a month. Locking it freezes the entire year. Never use it for a month-end close. It refuses while any bank transaction in the year is unbooked or untriaged.
-3. **Close: \`gnubok_close_period\`.** Year-end only, irreversible, requires the lock and the bokslut closing entry. Not part of this skill: point to \`year-end-close\` (which uses \`gnubok_run_year_end\`).
+3. **Close: \`gnubok_close_period\`.** Year-end only, no tool reopens a closed year, requires the lock and the bokslut closing entry. Not part of this skill: point to \`year-end-close\` (which uses \`gnubok_run_year_end\`).
 
 Consequence the user must hear before locking: in an open, unlocked month a posted verifikat can still be corrected inside the same verifikat (inline rättelse, with a who/when log). Once the month is behind the lock date the only path is storno plus a new verifikat (BFL 5 kap 5 §), and only after the user moves the date back.
 

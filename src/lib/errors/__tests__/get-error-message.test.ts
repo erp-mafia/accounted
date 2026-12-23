@@ -1110,7 +1110,7 @@ describe('getErrorMessage: TARGET_PERIOD_CLOSED (crm#1290)', () => {
     const msg = getErrorMessage(await routeBody(), { statusCode: 409, context: 'journal_entry' })
     expect(msg).toBe(getErrorEntry('TARGET_PERIOD_CLOSED')?.message_sv)
     expect(msg).toContain('inte undertecknad, fastställd eller inskickad')
-    expect(msg).toContain('företagets ägare öppna året igen under Inställningar → Bokföring och skatt → Räkenskapsår')
+    expect(msg).toContain('företagets ägare eller en administratör på redovisningsbyrån öppna året igen under Inställningar → Bokföring och skatt → Räkenskapsår')
     expect(msg).toContain('Rätta rader: stornot och det rättade verifikatet bokförs då i första öppna period')
     expect(msg).not.toMatch(/kan inte (åter)?öppnas/)
   })

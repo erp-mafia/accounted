@@ -435,7 +435,7 @@ function throughTheStep(
     )
   }
   if (access.year === 'closed') {
-    parts.push('Bokslutet för räkenskapsåret är gjort, och bara företagets ägare kan öppna året igen, med Öppna igen under Inställningar, Räkenskapsår.')
+    parts.push('Bokslutet för räkenskapsåret är gjort, och bara företagets ägare eller en administratör på redovisningsbyrån kan öppna året igen, med Öppna igen under Inställningar, Räkenskapsår.')
   } else if (access.year === 'marked_closed') {
     parts.push('Räkenskapsåret är markerat som avslutat i ett tidigare program, och en ägare eller administratör öppnar det igen med Öppna igen under Inställningar, Räkenskapsår.')
   } else if (access.year === 'locked') {

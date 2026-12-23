@@ -957,12 +957,24 @@ interface PeriodDecisionTwins {
 /** How far apart the two rows of one decision may lie; in production they are under a second apart. */
 const PERIOD_DECISION_TWIN_WINDOW_MS = 30_000
 
-type PeriodDecisionKind = 'unlocked' | 'closed_externally' | 'reopened_externally' | 'reopened_by_owner'
+type PeriodDecisionKind = 'unlocked' | 'closed_externally' | 'reopened_externally' | ClosedYearReopenKind
+
+/** Who reopened a year closed with a bokslut: the company owner, or an admin of the byrå that manages the company. */
+type ClosedYearReopenKind = 'reopened_by_owner' | 'reopened_by_byra_admin'
+
+const CLOSED_YEAR_REOPENER: Record<ClosedYearReopenKind, string> = {
+  reopened_by_owner: 'ägaren',
+  reopened_by_byra_admin: 'byråns administratör',
+}
+
+function isClosedYearReopen(kind: PeriodDecisionKind | null): kind is ClosedYearReopenKind {
+  return kind !== null && kind in CLOSED_YEAR_REOPENER
+}
 
 /**
  * How each decision row opens its description: recordPeriodDecision
  * (period-service.ts) writes the first three, reopen_closed_fiscal_year (the
- * owner's reopen of a year closed with a bokslut) the last. Only a row that
+ * reopen of a year closed with a bokslut) the last two. Only a row that
  * opens this way is a decision row; a support script's row about the same
  * change stays an event of its own.
  */
@@ -971,6 +983,7 @@ const PERIOD_DECISION_PREFIX: Record<PeriodDecisionKind, string> = {
   closed_externally: 'Period marked as closed in previous system: ',
   reopened_externally: 'Period reopened, previous-system close undone: ',
   reopened_by_owner: 'Fiscal year reopened by the owner: ',
+  reopened_by_byra_admin: 'Fiscal year reopened by a byrå admin: ',
 }
 
 /** The decision a decision row records, read from how its description opens; null for any other row. */
@@ -997,6 +1010,7 @@ function triggerMakesDecision(trigger: AuditLogEntry, kind: PeriodDecisionKind):
     case 'unlocked':
       return !!before.locked_at && !after.locked_at && !before.is_closed
     case 'reopened_by_owner':
+    case 'reopened_by_byra_admin':
       // A year closed with a bokslut opened, or a reopen that stopped halfway resumed (its lock lifted).
       return before.closed_externally !== true &&
         ((before.is_closed === true && after.is_closed !== true) || (!!before.locked_at && !after.locked_at))
@@ -1047,14 +1061,17 @@ function pairPeriodDecisionRows(rows: AuditLogEntry[]): PeriodDecisionTwins {
 
 /**
  * What reopen_closed_fiscal_year's row records beside the change: the
- * owner's confirmation, the unsigned årsredovisning versions it replaced and
+ * confirmation and who gave it, the unsigned årsredovisning versions it replaced and
  * the pending signatures that can no longer be given.
  */
-function ownerReopenDetails(after: Record<string, unknown> | null): string[] {
+function closedYearReopenDetails(kind: ClosedYearReopenKind, after: Record<string, unknown> | null): string[] {
   const details: string[] = []
   const confirmation = after?.confirmation as Record<string, unknown> | null | undefined
   if (confirmation?.annual_report_not_signed_adopted_or_filed === true) {
-    details.push('Ägaren bekräftade att årsredovisningen inte är undertecknad, fastställd på stämma eller inskickad')
+    const reopener = CLOSED_YEAR_REOPENER[kind]
+    details.push(
+      `${reopener[0]!.toUpperCase()}${reopener.slice(1)} bekräftade att årsredovisningen inte är undertecknad, fastställd på stämma eller inskickad`,
+    )
   }
   if (after?.resumed === true) details.push('Året var redan öppet med bokslutsverifikatet kvar')
   const replaced = Array.isArray(after?.superseded_annual_report_version_ids) ? after.superseded_annual_report_version_ids.length : 0
@@ -1069,8 +1086,8 @@ function periodDecisionObject(row: AuditLogEntry, kind: PeriodDecisionKind): str
   const prefix = PERIOD_DECISION_PREFIX[kind]
   const description = row.description ?? ''
   const rest = description.startsWith(prefix) ? description.slice(prefix.length) : description
-  // The owner's reopen goes on after "name (start to end)" in English; the year is enough.
-  const year = kind === 'reopened_by_owner' ? /^.*?\(\d{4}-\d{2}-\d{2} to \d{4}-\d{2}-\d{2}\)/.exec(rest)?.[0] : undefined
+  // The reopen goes on after "name (start to end)" in English; the year is enough.
+  const year = isClosedYearReopen(kind) ? /^.*?\(\d{4}-\d{2}-\d{2} to \d{4}-\d{2}-\d{2}\)/.exec(rest)?.[0] : undefined
   return (year ?? rest) || null
 }
 
@@ -1515,14 +1532,15 @@ function periodAuditEvent(row: AuditLogEntry, ctx: NormaliseContext): RawBehandl
     case 'UPDATE': {
       const oldState = row.old_state
       const newState = row.new_state
-      // Ahead of the unlock: the owner's reopen lifts the lock as well.
-      if (periodDecisionRowKind(row) === 'reopened_by_owner') {
+      // Ahead of the unlock: the reopen of a closed year lifts the lock as well.
+      const decision = periodDecisionRowKind(row)
+      if (isClosedYearReopen(decision)) {
         return auditEvent(row, {
           category: 'period',
           code: 'period.reopened',
-          event: 'Räkenskapsår öppnat igen av ägaren (bokslutet återförs med storno)',
-          object: object ?? periodDecisionObject(row, 'reopened_by_owner'),
-          details: ownerReopenDetails(newState),
+          event: `Räkenskapsår öppnat igen av ${CLOSED_YEAR_REOPENER[decision]} (bokslutet återförs med storno)`,
+          object: object ?? periodDecisionObject(row, decision),
+          details: closedYearReopenDetails(decision, newState),
           actor,
         })
       }
