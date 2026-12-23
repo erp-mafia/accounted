@@ -293,13 +293,21 @@ async function loadBilledHours(scope: InvoicingScope, agreements: readonly Agree
   return byClient
 }
 
-/** Every client with something to invoice by `through`, or hours that wait. */
-export async function loadTimeInvoicing(scope: InvoicingScope, through: string): Promise<TimeInvoicing> {
-  const [prices, agreements, entries, customers, periods] = await Promise.all([
-    loadFirmPrices(scope),
+/** One client: its agreement, its hours on no invoice yet, and what its bill is worked out from beside them. */
+export interface ClientBasis extends Pick<InvoicingClient, 'key' | 'company_id' | 'client_name' | 'agreement' | 'entries' | 'basis'> {
+  /** Null for a customer outside Accounted, and for a company that has left the firm. */
+  company: ClientFacts | null
+}
+
+/** Every client with an agreement or hours on no invoice yet by `through`, and those of `also`. */
+export async function loadClientBases(
+  scope: InvoicingScope,
+  through: string,
+  also: ReadonlyArray<Pick<InvoicingEntry, 'company_id' | 'client_name'>> = [],
+): Promise<ClientBasis[]> {
+  const [agreements, entries, periods] = await Promise.all([
     loadAgreements(scope),
     loadUnbilled(scope, through),
-    loadCustomers(scope),
     fetchAllRows<{ agreement_id: string; period_start: string; period_end: string }>(({ from, to }) =>
       scope.service
         .from('byra_billed_periods')
@@ -312,38 +320,42 @@ export async function loadTimeInvoicing(scope: InvoicingScope, through: string):
   const hoursOf = new Map<string, InvoicingEntry[]>()
   for (const entry of entries) hoursOf.set(clientKey(entry), [...(hoursOf.get(clientKey(entry)) ?? []), entry])
   const agreementOf = new Map(agreements.map((agreement) => [clientKey(agreement), agreement]))
-  const companyIds = [...new Set([...entries, ...agreements].flatMap((row) => (row.company_id ? [row.company_id] : [])))]
+  const alsoOf = new Map(also.map((client) => [clientKey(client), client]))
+  const companyIds = [...new Set([...entries, ...agreements, ...also].flatMap((row) => (row.company_id ? [row.company_id] : [])))]
   const [facts, billedHours] = await Promise.all([loadClientFacts(scope, companyIds), loadBilledHours(scope, agreements, hoursOf)])
 
   const billed = new Map<string, BilledInterval[]>()
   for (const row of periods) billed.set(row.agreement_id, [...(billed.get(row.agreement_id) ?? []), { start: row.period_start, end: row.period_end }])
-  const findCustomer = customerFinder(customers)
 
-  const clients = [...new Set([...hoursOf.keys(), ...agreementOf.keys()])].flatMap((key): InvoicingClient[] => {
+  return [...new Set([...hoursOf.keys(), ...agreementOf.keys(), ...alsoOf.keys()])].map((key): ClientBasis => {
     const own = hoursOf.get(key) ?? []
     const agreement = agreementOf.get(key) ?? null
-    const companyId = (own[0] ?? agreement)!.company_id
-    const company = companyId ? facts.get(companyId) : undefined
+    const known = (own.at(-1) ?? agreement ?? alsoOf.get(key))!
+    const companyId = known.company_id
+    const company = (companyId && facts.get(companyId)) || null
     // A client that has left the firm pays for the hours done, not for months to come.
     const basis: BillBasis = {
       terms: agreement && companyId && !company ? { ...agreement, model: 'hourly' } : agreement,
       billedIntervals: agreement ? (billed.get(agreement.id) ?? []) : [],
       billedHours: agreement?.model === 'capped' ? (billedHours.get(key) ?? []) : [],
     }
-    const name = company?.name ?? (own.at(-1) ?? agreement)!.client_name
-    const bill = rebill({ basis, entries: own }, prices, { through, groupBy: 'activity' })
+    return { key, company_id: companyId, client_name: company?.name ?? known.client_name, agreement, entries: own, basis, company }
+  })
+}
+
+/** Every client with something to invoice by `through`, or hours that wait. */
+export async function loadTimeInvoicing(scope: InvoicingScope, through: string): Promise<TimeInvoicing> {
+  const [prices, bases, customers] = await Promise.all([loadFirmPrices(scope), loadClientBases(scope, through), loadCustomers(scope)])
+  const findCustomer = customerFinder(customers)
+  const clients = bases.flatMap(({ company, ...client }): InvoicingClient[] => {
+    const bill = rebill(client, prices, { through, groupBy: 'activity' })
     if (bill.lines.length === 0 && bill.entry_ids.length === 0 && !bill.waiting) return []
     return [
       {
-        key,
-        company_id: companyId,
-        client_name: name,
-        agreement,
-        billed_through: basis.billedIntervals.map((interval) => interval.end).sort().at(-1) ?? null,
-        customer: findCustomer({ chosen: agreement?.customer_id ?? null, org_number: company?.org_number ?? null, name }),
-        customer_can_be_created: company !== undefined,
-        entries: own,
-        basis,
+        ...client,
+        billed_through: client.basis.billedIntervals.map((interval) => interval.end).sort().at(-1) ?? null,
+        customer: findCustomer({ chosen: client.agreement?.customer_id ?? null, org_number: company?.org_number ?? null, name: client.client_name }),
+        customer_can_be_created: company !== null,
         bill,
       },
     ]

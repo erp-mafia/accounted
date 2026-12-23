@@ -24,6 +24,8 @@ import { sumOre } from '@/lib/money'
 import { managesByra } from '@/lib/byra/access-model'
 import { saveAgreement } from '@/lib/byra/time/invoicing/agreements'
 import { AGREEMENT_MODELS, BILLING_INTERVALS } from '@/lib/byra/time/invoicing/compute'
+import { lastDayOf, monthsProblem, endedPeriod, MAX_MONTHS } from '@/lib/byra/time/invoicing/earned'
+import { loadByraEarnings } from '@/lib/byra/time/invoicing/load-earned'
 import { invoicingScope, loadAgreements, loadTimeInvoicing, type AgreementRow, type InvoicingClient, type InvoicingScope } from '@/lib/byra/time/invoicing/load'
 import { AgreementSchema, TimeInvoicesSchema } from '@/lib/byra/time/invoicing/schemas'
 import { isTimeRegisterMissing } from '@/lib/byra/time/load'
@@ -226,6 +228,119 @@ export const byraInvoicingToInvoice = defineOperation({
       const through = input.through ?? todayIsoStockholm()
       const { clients } = await loadTimeInvoicing(scope, through)
       return { ok: true, data: { through, clients: clients.map(toInvoiceWire) } }
+    }),
+})
+
+const EarnedWire = {
+  hours: z.number().describe('Hours worked, also those that are not billed.'),
+  amount: z.number().describe('Earned by them: invoiced, and still to be invoiced.'),
+  per_hour: z.number().nullable().describe('amount / hours. Null while some of the hours have no price.'),
+}
+const Month = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'YYYY-MM')
+
+export const byraInvoicingEarnings = defineOperation({
+  id: 'byra-invoicing.earnings',
+  kind: 'read',
+  scope: 'time:read',
+  risk: 'low',
+  reversible: true,
+  docs: {
+    summary: 'What each client of the accounting firm, and each kind of work, gives per hour worked.',
+    description:
+      "For whole months that have ended: per client and per activity the hours worked, what they earned and the amount per hour, the lowest first; the billable share of the worked time; and what is on no invoice yet through the last month that has ended. Earned is what the client's invoices give for the work of the period, as they stand, and what is still to be invoiced for it. A fixed price counts by the month, and is shared between the hours it covers. An invoice whose work spans several periods is split by its hours. Nothing is written.",
+    useWhen: 'The firm asks which clients or fixed prices pay too little for the work, or how much of its time it bills.',
+    doNotUseFor: "Hours per person and week (GET /api/v1/byra/time-weeks), or a client company's own result.",
+    pitfalls: [
+      TEAM_PITFALL,
+      AMOUNTS_PITFALL,
+      'Only clients with hours in the period are listed, and the period starts with the first month the firm registered client hours in: read period in the answer.',
+      'A client with activities_without_price has no per_hour and is not in total.',
+    ],
+    example: {
+      request: { from: '2026-10', to: '2026-12' },
+      response: {
+        data: {
+          period: { from: '2026-10-01', to: '2026-12-31' },
+          total: { hours: 48, amount: 44250, per_hour: 921.88 },
+          clients: [
+            {
+              company_id: EXAMPLE_AGREEMENT.company_id,
+              client_name: EXAMPLE_AGREEMENT.client_name,
+              agreement: EXAMPLE_AGREEMENT,
+              hours: 20,
+              amount: 14850,
+              per_hour: 742.5,
+              activities_without_price: [],
+            },
+          ],
+          activities: [{ activity: 'Löpande bokföring', hours: 31, amount: 24800, per_hour: 800 }],
+          time: { worked_hours: 60, billable_hours: 45, billable_share: 75 },
+          to_invoice: { through: '2026-12-31', clients: 6, hours: 38, amount: 37225 },
+        },
+        meta: META,
+      },
+    },
+  },
+  input: z
+    .object({
+      from: Month.optional().describe('YYYY-MM, the first month. Left out with to: the last quarter that has ended.'),
+      to: Month.optional().describe(`YYYY-MM, the last month: one that has ended, at most ${MAX_MONTHS} months in all.`),
+    })
+    .strict()
+    .superRefine((input, ctx) => {
+      if (!input.from !== !input.to) ctx.addIssue({ code: 'custom', path: [input.from ? 'to' : 'from'], message: 'send from and to together, or neither' })
+    }),
+  output: z.object({
+    period: z.object({ from: z.string(), to: z.string() }),
+    total: z.object(EarnedWire),
+    clients: z.array(
+      z.object({
+        company_id: z.string().uuid().nullable(),
+        client_name: z.string(),
+        agreement: AgreementWire.nullable().describe("Null: hourly at the firm's own prices."),
+        ...EarnedWire,
+        activities_without_price: z.array(z.string().nullable()),
+      }),
+    ),
+    activities: z.array(z.object({ activity: z.string().nullable(), ...EarnedWire })),
+    time: z.object({
+      worked_hours: z.number().describe("Client hours and the firm's own; absence is not work."),
+      billable_hours: z.number(),
+      billable_share: z.number().nullable().describe('Whole percent.'),
+    }),
+    to_invoice: z.object({ through: z.string(), clients: z.number(), hours: z.number(), amount: z.number() }),
+  }),
+  errorCodes: ['FORBIDDEN', 'NOT_FOUND', 'VALIDATION_ERROR', 'TRANSIENT_ERROR'],
+  http: { method: 'GET', path: '/api/v1/companies/:companyId/byra-invoicing/earnings' },
+  mcp: {
+    name: 'gnubok_get_byra_earnings',
+    title: 'Firm Earnings Per Hour',
+    description:
+      "What each of the accounting firm's clients and kinds of work gives per hour worked, the billable share, and what is left to invoice. Whole months that have ended. company_id is the firm's own company.",
+    keywords: ['nyckeltal', 'lönsamhet', 'kr per timme', 'intjänat', 'debiteringsgrad', 'debiterbar tid', 'byrå', 'olönsam klient'],
+  },
+  run: (ctx, input) =>
+    forFirm(ctx, async (scope) => {
+      const today = todayIsoStockholm()
+      const period = input.from && input.to ? { from: `${input.from}-01`, to: lastDayOf(input.to) } : endedPeriod('quarter', today)
+      const problem = monthsProblem(period, today)
+      if (problem) return failure(timeRefusal('VALIDATION_ERROR', problem.sv, problem.en, { field: problem.field }))
+      const { clients, ...figures } = await loadByraEarnings(scope, period)
+      return {
+        ok: true,
+        data: {
+          ...figures,
+          clients: clients.map(({ company_id, client_name, agreement, hours, amount, per_hour, unpriced }) => ({
+            company_id,
+            client_name,
+            agreement: agreement ? agreementWire(agreement) : null,
+            hours,
+            amount,
+            per_hour,
+            activities_without_price: unpriced,
+          })),
+        },
+      }
     }),
 })
 

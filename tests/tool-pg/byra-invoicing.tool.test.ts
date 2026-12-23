@@ -14,7 +14,11 @@ import { tools } from '@/extensions/general/mcp-server/server'
 import { saveInvoicingSettings } from '@/lib/byra/time/invoicing/agreements'
 import { createTimeInvoices, type InvoicedClient } from '@/lib/byra/time/invoicing/create'
 import { invoicingScope, loadTimeInvoicing } from '@/lib/byra/time/invoicing/load'
+import { loadByraKeyFigures } from '@/lib/byra/time/invoicing/key-figures'
 import { loadTimeInvoicingPage } from '@/lib/byra/time/invoicing/page'
+import { loadLastHours } from '@/lib/byra/time/last-hours'
+import { lineKey } from '@/lib/byra/time/week'
+import { addDaysIso, addMonthsIso, todayIsoStockholm } from '@/lib/dates/iso'
 import { TimeInvoicesSchema } from '@/lib/byra/time/invoicing/schemas'
 import { createLogger } from '@/lib/logger'
 import { commitPendingOperation } from '@/lib/pending-operations/commit'
@@ -288,6 +292,115 @@ describe("invoicing the firm's hours", () => {
     await sql(`UPDATE public.companies SET team_id = NULL WHERE id = $1`, [firm.alfa])
     const { clients } = await loadTimeInvoicing(await scopeOf(firm), '2026-11-30')
     expect(clients.map((c) => [c.client_name, c.bill.amount, c.customer_can_be_created])).toEqual([['Alfa AB', 900, false]])
+  })
+})
+
+describe('what the firm earns per hour', () => {
+  interface Earnings {
+    period: { from: string; to: string }
+    total: { hours: number; amount: number; per_hour: number | null }
+    clients: Array<{ client_name: string; hours: number; amount: number; per_hour: number | null; activities_without_price: unknown[] }>
+    activities: Array<{ activity: string | null; hours: number; per_hour: number | null }>
+    time: { worked_hours: number; billable_hours: number; billable_share: number }
+    to_invoice: { through: string; clients: number; hours: number; amount: number }
+  }
+  const earnings = (firm: Firm, from: string, to: string) => run<Earnings>('gnubok_get_byra_earnings', { from, to }, firm)
+
+  it('gives the same figure before and after the invoice is made, and follows a price changed on the draft', async () => {
+    const firm = await seedFirm()
+    await run('gnubok_set_byra_agreement', { company_id: firm.beta, model: 'fixed', fixed_price: 6000, billing_interval: 'quarter', starts_on: '2026-07-01' }, firm)
+    await hours(firm, [
+      { company: firm.alfa, activity: 'Lön', on: '2026-08-03', hours: 2 },
+      { company: firm.alfa, activity: 'Bokslut', on: '2026-08-12', hours: 1, billable: 0 },
+      { company: firm.alfa, activity: 'Lön', on: '2026-09-02', hours: 2 },
+      { company: firm.beta, activity: 'Lön', on: '2026-08-05', hours: 5 },
+      { client: 'Gamla Kunden', activity: 'Moms', on: '2026-08-05', hours: 1 },
+    ])
+    await sql(
+      `INSERT INTO public.byra_time_entries (team_id, user_id, kind, worked_on, hours, billable_hours, source, created_by)
+       VALUES ($1, $2, 'internal', '2026-08-06', 2, 0, 'app', $2), ($1, $2, 'absence', '2026-08-07', 8, 0, 'app', $2)`,
+      [firm.team, firm.member],
+    )
+    const august = await earnings(firm, '2026-08', '2026-08')
+    expect(august.clients.map((c) => [c.client_name, c.hours, c.amount, c.per_hour])).toEqual([
+      ['Beta AB', 5, 2000, 400],
+      ['Alfa AB', 3, 1800, 600],
+      ['Gamla Kunden', 1, 900, 900],
+    ])
+    expect(august.total).toEqual({ hours: 9, amount: 4700, per_hour: 522.22 })
+    expect(august.activities.map((a) => [a.activity, a.hours, a.per_hour])).toEqual([
+      ['Bokslut', 1, 0],
+      ['Lön', 7, 542.86],
+      ['Moms', 1, 900],
+    ])
+    // Internal hours are work, but for no client; absence is not work.
+    expect(august.time).toEqual({ worked_hours: 11, billable_hours: 8, billable_share: 73 })
+
+    // Invoiced together with September and July: August keeps its part.
+    const made = await draft(firm, { through: '2026-09-30', clients: [{ company_id: firm.alfa }, { company_id: firm.beta }] })
+    expect(made.map((c) => [c.status, c.amount])).toEqual([['created', 3600], ['created', 6000]])
+    const after = await earnings(firm, '2026-08', '2026-08')
+    expect(after.clients).toEqual(august.clients)
+    expect(after.to_invoice).toMatchObject({ hours: 1, amount: 900 })
+
+    await sql(`UPDATE public.invoices SET subtotal = 1800 WHERE id = $1`, [made[0]!.invoice_id])
+    expect((await earnings(firm, '2026-08', '2026-08')).clients.find((c) => c.client_name === 'Alfa AB')).toMatchObject({ amount: 900, per_hour: 300 })
+
+    // The firm began in August: the fixed price of July has no hours to stand against.
+    const third = await earnings(firm, '2026-07', '2026-09')
+    expect(third.period).toEqual({ from: '2026-08-01', to: '2026-09-30' })
+    expect(third.clients.find((c) => c.client_name === 'Beta AB')).toMatchObject({ amount: 4000 })
+    // A month before any hours is empty, not an error.
+    expect(await earnings(firm, '2026-01', '2026-01')).toMatchObject({ clients: [], activities: [], total: { hours: 0, amount: 0, per_hour: null } })
+  })
+
+  it('names the hours without a price, and is for the firm\'s owners and admins', async () => {
+    const firm = await seedFirm(null)
+    await hours(firm, [{ company: firm.alfa, activity: 'Lön', on: '2026-08-03', hours: 2 }])
+    const shown = await earnings(firm, '2026-08', '2026-08')
+    expect(shown.clients).toEqual([expect.objectContaining({ client_name: 'Alfa AB', per_hour: null, activities_without_price: ['Lön'] })])
+    expect(shown.total.per_hour).toBeNull()
+    expect(await refusal(run('gnubok_get_byra_earnings', {}, firm, { userId: firm.member }))).toMatchObject({ code: 'FORBIDDEN' })
+    expect(await refusal(earnings(firm, '2026-08', '2099-01'))).toMatchObject({ code: 'VALIDATION_ERROR', details: { field: 'to' } })
+  })
+
+  it('opens the page on the last quarter, or the last month for a firm that has just begun', async () => {
+    const firm = await seedFirm()
+    const page = async (period?: string, userId = firm.owner) => loadByraKeyFigures(supabase, supabase, userId, { period })
+    expect(await page()).toMatchObject({ preset: 'month', firmRate: 900, refusal: null, earnings: { clients: [] } })
+    expect((await page('12m'))?.preset).toBe('12m')
+    // Hours of the running month are no month that has ended.
+    const thisMonth = `${todayIsoStockholm().slice(0, 7)}-01`
+    await hours(firm, [{ company: firm.alfa, activity: 'Lön', on: thisMonth, hours: 1 }])
+    expect((await page())?.earnings?.clients).toEqual([])
+    await hours(firm, [{ company: firm.alfa, activity: 'Lön', on: addDaysIso(addMonthsIso(thisMonth, -3), 1), hours: 1 }])
+    expect((await page('12m'))?.earnings?.clients.map((client) => client.per_hour)).toEqual([900])
+    expect(await page(undefined, firm.member)).toBeNull()
+    await sql(`DELETE FROM public.byra_invoicing WHERE team_id = $1`, [firm.team])
+    expect(await page()).toMatchObject({ earnings: null, refusal: null })
+  })
+
+  it('remembers how long the same work took last, for the person who did it', async () => {
+    const firm = await seedFirm()
+    expect(await loadLastHours(supabase, firm.team, firm.member)).toBeNull()
+    const today = todayIsoStockholm()
+    await hours(firm, [
+      { company: firm.alfa, activity: 'Bankavstämning', on: addDaysIso(today, -40), hours: 3 },
+      { company: firm.alfa, activity: 'bankavstämning', on: addDaysIso(today, -10), hours: 1.5 },
+      { company: firm.beta, activity: 'Bankavstämning', on: addDaysIso(today, -5), hours: 4 },
+    ])
+    const last = await loadLastHours(supabase, firm.team, firm.member)
+    expect(last?.[lineKey({ kind: 'client', company_id: firm.alfa, client_name: null, activity: 'Bankavstämning' })]).toBe(1.5)
+    expect(await loadLastHours(supabase, firm.team, firm.owner)).toBeNull()
+  })
+
+  it('keeps the company the firm invoices from once a fixed price is invoiced', async () => {
+    const firm = await seedFirm()
+    await run('gnubok_set_byra_agreement', { company_id: firm.beta, model: 'fixed', fixed_price: 3000, billing_interval: 'month', starts_on: '2026-08-01' }, firm)
+    const other = await company('Andra AB', firm.owner, null, '556703-7485')
+    const move = () => saveInvoicingSettings(supabase, { teamId: firm.team, userId: firm.owner, manages: true }, { company_id: other, default_hourly_rate: 900 })
+    await draft(firm, { through: '2026-08-31', clients: [{ company_id: firm.beta }] })
+    expect(await move()).toMatchObject({ ok: false, code: 'CONFLICT' })
   })
 })
 

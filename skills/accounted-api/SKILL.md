@@ -8,7 +8,7 @@ description: >-
   transactions and reconciliation, payroll (lön), VAT/moms and financial
   reports, SIE import/export, documents, webhooks. Covers auth with
   gnubok_sk_ API keys, conventions (dry-run, idempotency, cursor
-  pagination, scopes), and all 550 endpoints.
+  pagination, scopes), and all 551 endpoints.
 ---
 
 <!-- GENERATED FILE, do not edit. Source: lib/api/v1 registry + scripts/api-skill/overlays. Regenerate with `npm run apiskill:generate`. -->
@@ -225,7 +225,7 @@ call can undo it, e.g. invoice credit).
 
 ## Endpoint index
 
-API version `2026-05-12`, 550 operations. Paths are shown without
+API version `2026-05-12`, 551 operations. Paths are shown without
 their `/api/v1` prefix (full base URL: `https://app.accounted.se/api/v1`).
 
 ### Core (25)
@@ -888,7 +888,7 @@ Full detail: [references/portfolio.md](references/portfolio.md)
 GET /portfolio/overview : Cross-company overview: unbooked, inbox and next deadline per company the key can reach [scope:companies:read risk:low idempotent]
 ```
 
-### Firm tasks and time (15)
+### Firm tasks and time (16)
 
 Full detail: [references/byra-tasks.md](references/byra-tasks.md)
 
@@ -902,6 +902,7 @@ GET /byra/time-weeks : Hours per person and week in the firm, and which weeks ar
 PUT /byra/time-weeks/{week} : Lock a person's week, or open it again [scope:time:write risk:low idempotent dry-run reversible]
 GET /companies/{companyId}/byra-agreements : What each of the accounting firm's clients pays: hourly, a fixed price, or a fixed price up to a number of hours [scope:time:read risk:low idempotent reversible]
 PUT /companies/{companyId}/byra-agreements : Set what a client pays the accounting firm for its hours [scope:time:write risk:low idempotent dry-run reversible]
+GET /companies/{companyId}/byra-invoicing/earnings : What each client of the accounting firm, and each kind of work, gives per hour worked [scope:time:read risk:low idempotent reversible]
 POST /companies/{companyId}/byra-invoicing/invoices : Make invoice drafts of the accounting firm's hours, one per client [scope:invoices:write risk:medium idempotent dry-run reversible]
 GET /companies/{companyId}/byra-invoicing/to-invoice : What each of the accounting firm's clients is to be invoiced for the hours worked through a day [scope:time:read risk:low idempotent reversible]
 POST /companies/{companyId}/byra-tasks : Create a recurring task of the accounting firm for this client company [scope:tasks:write risk:low idempotent dry-run reversible]
