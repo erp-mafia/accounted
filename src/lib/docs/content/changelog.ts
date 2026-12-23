@@ -35,6 +35,10 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
+### Vouchers: a partner's purchase that is already booked (2026-12)
+
+- **Changed: \`POST /journal-entries/{id}/commit\` of a draft a partner connection wrote is compared with what others already booked** (2026-12-23). A posted verifikat with the same amount on the same bank or card account within 3 days answers \`409 VOUCHER_NEEDS_CONFIRMATION\` with \`POSSIBLE_DUPLICATE_VOUCHER\`, whatever its text says; before, the date and the text had to match too. \`details\` names the verifikat (\`journal_entry_id\`, \`voucher\`, \`entry_date\`), the \`account\`, the \`amount\` and the \`partner\`. The draft stays, with its documents, and the person who posts it in the app meets the same warning. The partner's own verifikat never count, so two equal purchases in one export both go through. Other keys are unaffected; the API version date is unchanged.
+
 ### Sandbox companies: nothing leaves (2026-12)
 
 - **Changed: a sandbox company refuses every outward call, whatever door it comes through** (2026-12-21). \`POST /client-links\` and the bank-feed connect link answer \`403 SANDBOX_BLOCKED\`; signing is not offered there (\`SIGNING_UNAVAILABLE\`); a model call (document reading, \`ask_document\`) is refused as with AI switched off. Sends, filings and payments already refused. An anonymous sandbox visit can no longer mint a key or consent to an agent. Real companies are unaffected; the API version date is unchanged.
