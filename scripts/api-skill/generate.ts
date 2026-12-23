@@ -273,13 +273,16 @@ const GROUPS: Array<{ file: string; title: string; members: string[]; blurb: str
   },
   {
     file: 'byra-tasks.md',
-    title: 'Firm tasks',
+    title: 'Firm tasks and time',
     members: ['byra', 'byra-tasks'],
     blurb:
       "An accounting firm's recurring tasks per client, as Uppgifter in the app: the week across " +
       "the clients the key's user reaches in their byrå team (GET /byra/tasks), and creating, " +
-      'changing, removing and ticking a task on one client company. Planning, not bookkeeping: ' +
-      'the writes commit directly under tasks:write, with no approval.',
+      'changing, removing and ticking a task on one client company. And the hours the team works, ' +
+      'as Tid in the app (/byra/time-entries, /byra/time-weeks): entries per person, day, client ' +
+      'and activity, written in bulk under your own external_reference so a repeat adds nothing, ' +
+      'sums per person and week, and locking a week. Neither is bookkeeping or payroll: the ' +
+      'writes commit directly under tasks:write and time:write, with no approval.',
   },
   {
     file: 'client-links.md',

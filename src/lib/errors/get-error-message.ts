@@ -914,7 +914,9 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
       // an attest policy whose project has no förattestant left (it names the
       // project), a supplier match that stopped after its storno (it names
       // the reversed verifikat), and a company verification the payment
-      // provider refused (no payment was involved, as the registry's says).
+      // provider refused (no payment was involved, as the registry's says). A
+      // conflict says which one it is; the registry's English for it is the
+      // one word.
       if (
         locale === 'en' &&
         (FINANCE_LEASE_NAMED_REFUSALS.has(structured.code as string) ||
@@ -932,6 +934,7 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
           structured.code === 'ATTEST_PROJECT_NO_PRE_ATTESTER' ||
           structured.code === 'MATCH_SI_PAYMENT_FAILED_AFTER_STORNO' ||
           structured.code === 'MATCH_SI_ROW_TAKEN_AFTER_STORNO' ||
+          structured.code === 'CONFLICT' ||
           structured.code === 'FORBIDDEN') &&
         typeof structured.message_en === 'string' &&
         structured.message_en.trim()

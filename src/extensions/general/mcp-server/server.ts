@@ -896,6 +896,7 @@ import { createAffarTools } from './affar-tools'
 import { createFormationTools } from './formation-tools'
 import { createPurchaseCategoryTools } from './purchase-category-tools'
 import { createFeedTools } from './feed-tools'
+import { createByraTimeTools } from './byra-time-tools'
 import { OPEN_QUESTIONS_HOW, answerQuestionWithFact, briefingQuestion, createQuestionTools } from './question-tools'
 import { EMAIL_SUMMARY_TOOL_NAME, createEmailSummaryTool } from './email-summary-tool'
 import { createOperationTools, toolInputSchema, toolOutputSchema } from './operation-tools'
@@ -7395,6 +7396,12 @@ export const tools: McpTool[] = [
       return byraTaskWeekWire(data, ownerFilterOf(owner))
     },
   },
+
+  ...createByraTimeTools({
+    readOnly: ANNOTATIONS_READ_ONLY,
+    write: ANNOTATIONS_IDEMPOTENT_WRITE,
+    remove: ANNOTATIONS_DESTRUCTIVE_IDEMPOTENT_WRITE,
+  }),
 
   {
     name: 'gnubok_portfolio_readiness',

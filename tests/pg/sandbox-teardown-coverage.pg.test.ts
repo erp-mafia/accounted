@@ -131,6 +131,8 @@ const CONDITIONAL_DELETE_GUARDS: Record<string, string> = {
   block_sent_invoice_document_deletion:
     'only while a sent invoice_deliveries row points at the PDF; the teardown deletes deliveries first',
   remove_team_member_from_companies: 'never raises',
+  byra_time_entries_guard:
+    'refuses only hours in a locked week of a byrå team that exists; a client company that goes leaves them by ON DELETE SET NULL (an update the guard lets through), and a team takes its own along (both in byra-time-register.pg.test.ts)',
   salary_run_employees_while_open:
     'only for a request naming an x-accounted-salary-run-open or x-accounted-salary-save hold (a salary door, a calculation); the teardown names none',
   salary_line_items_while_open:

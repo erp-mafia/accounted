@@ -52,6 +52,13 @@ export const MCP_TOOL_DOORS: Readonly<Record<string, DoorSpec | OutsideDoor>> = 
   gnubok_create_company: OUTSIDE.newCompany,
   // Forms a new aktiebolag the person will own; the company comes at setup.
   gnubok_formation: OUTSIDE.newCompany,
+  // The firm's time register: whose hours a person reaches, their place in the byrå team says.
+  gnubok_list_byra_time: OUTSIDE.team,
+  gnubok_byra_time_weeks: OUTSIDE.team,
+  gnubok_log_byra_time: OUTSIDE.team,
+  gnubok_update_byra_time: OUTSIDE.team,
+  gnubok_remove_byra_time: OUTSIDE.team,
+  gnubok_lock_byra_time_week: OUTSIDE.team,
   // Feedback to the product team: anyone who reads the books may send it.
   gnubok_feedback: D.READER_HOUSE,
   // A mail to the connection's own user: anyone who reads the books may get one.
