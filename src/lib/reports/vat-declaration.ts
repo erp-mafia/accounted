@@ -308,7 +308,7 @@ export function isMomsAccount(account: string): boolean {
  *     that nets to zero (a storno the other way round).
  * The classification itself is get_vat_declaration_totals' (migration
  * 20260920182259, shapes in vat_declaration_special_entries, newest in
- * 20261130120000); no TypeScript copy decides a posted verifikat. The one
+ * 20261223102500); no TypeScript copy decides a posted verifikat. The one
  * restatement, momsredovisningShapeOfLines in lib/vat/voucher-vat-impact.ts, answers
  * for a voucher not posted yet (the staged create_voucher preview, crm#1447):
  * a change to the shapes in SQL changes it too.
