@@ -22,6 +22,14 @@ describe('runCalculationState', () => {
     expect(runCalculationState({ status: 'draft', calculation_params: PARAMS }, [])).toBe('current')
   })
 
+  it('is stale for an emptied roster that still holds the removed employees\' pay, before approval only', () => {
+    const emptied = { calculation_params: PARAMS, total_gross: 67000, total_net: '50048.00' }
+    expect(runCalculationState({ status: 'review', ...emptied }, [])).toBe('stale')
+    expect(runCalculationState({ status: 'draft', ...emptied }, [])).toBe('stale')
+    expect(runCalculationState({ status: 'approved', ...emptied }, [])).toBe('current')
+    expect(runCalculationState({ status: 'review', calculation_params: PARAMS, total_gross: 0, total_net: '0.00' }, [])).toBe('current')
+  })
+
   it('is stale after a payment date change cleared the breakdowns but kept the snapshot (crm#1001)', () => {
     // The shape the PATCH leaves: figures and calculation_params stay, every
     // row's breakdown is gone. The page used to call this calculated.

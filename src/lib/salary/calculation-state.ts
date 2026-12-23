@@ -26,6 +26,13 @@ export type RunCalculationState = 'not_calculated' | 'stale' | 'current'
 export interface RunCalculationSource {
   status: string
   calculation_params?: unknown
+  /** The run's totals, where the reader has them: an empty roster that still holds pay is stale. */
+  total_gross?: unknown
+  total_net?: unknown
+}
+
+function holdsPay(run: RunCalculationSource): boolean {
+  return [run.total_gross, run.total_net].some((v) => v != null && Math.round(Number(v) * 100) !== 0)
 }
 
 /** A salary_run_employees row, as far as this rule reads it. */
@@ -58,8 +65,12 @@ export function runCalculationState(
   roster: readonly RosterCalculationSource[],
 ): RunCalculationState {
   if (run.calculation_params == null) return 'not_calculated'
-  if ((PRE_APPROVAL_STATUSES as readonly string[]).includes(run.status) && rosterRowsWithoutCalculation(roster).length > 0) {
-    return 'stale'
-  }
+  if (!(PRE_APPROVAL_STATUSES as readonly string[]).includes(run.status)) return 'current'
+  if (rosterRowsWithoutCalculation(roster).length > 0) return 'stale'
+  // No roster row is left to read stale, but the run still holds pay: the
+  // totals of employees removed since (a run emptied before the last row's
+  // removal dropped the calculation, run-employees.ts). Approving it would
+  // pay out and declare them as a nollkörning.
+  if (roster.length === 0 && holdsPay(run)) return 'stale'
   return 'current'
 }
