@@ -3,7 +3,7 @@ import { getPool } from './setup'
 import { seedCompany } from './fixtures'
 import { MAX_INTERVAL_MONTHS } from '@/lib/invoices/recurring-run-date'
 
-// pg-real coverage for migration 20261223133800: a schedule can run every
+// pg-real coverage for migration 20261223134730: a schedule can run every
 // other year, and the database cap is the one the code refuses past.
 
 async function insertSchedule(intervalMonths: number): Promise<number> {
