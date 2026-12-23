@@ -103,11 +103,65 @@ describe('readUnsignedPayments', () => {
     expect(db.findCall('payment_orders', 'in')).toEqual(['status', ['draft', 'approved']])
     // The company and nothing else: no purpose filter, a skattekonto or salary payment nobody signed waits too.
     expect(db.findCalls('payment_orders', 'eq')).toEqual([['company_id', COMPANY]])
+    // What tells a salary that has left the bank reads all of these.
+    const columns = String(db.findCall('payment_orders', 'select')?.[0]).split(', ')
+    expect(columns).toEqual(expect.arrayContaining(['id', 'salary_run_id', 'employee_id', 'cash_account_id', 'requested_execution_date', 'created_at']))
   })
 
   it('answers null when nothing waits', async () => {
     const db = createTableMockSupabase({ payment_orders: { data: [] } })
     expect(await readUnsignedPayments(db.supabase as unknown as SupabaseClient, COMPANY)).toBeNull()
+  })
+
+  describe('a salary that has left the bank another way', () => {
+    const PAYDAY = '2026-10-25'
+    const salary = (id: string, amount: number, overrides: Record<string, unknown> = {}) => ({
+      ...order('approved', amount, '2026-10-23'),
+      id,
+      salary_run_id: 'run-1',
+      employee_id: `emp-${id}`,
+      cash_account_id: 'acct-1',
+      created_at: '2026-10-20T08:00:00Z',
+      ...overrides,
+    })
+    const run = (overrides: Record<string, unknown> = {}) => ({
+      id: 'run-1', status: 'approved', payment_date: PAYDAY, payment_file_generated_at: null, salary_entry_id: null, ...overrides,
+    })
+    const debit = (amount: number, overrides: Record<string, unknown> = {}) => ({
+      id: 'tx-1', date: '2026-10-23', value_date: '2026-10-23', amount: -amount, currency: 'SEK', cash_account_id: 'acct-1', journal_entry_id: null, is_ignored: false, ...overrides,
+    })
+    const read = (tables: Parameters<typeof createTableMockSupabase>[0]) => {
+      // Every bank row here is open: booked on nothing.
+      const db = createTableMockSupabase({ open_bank_rows: tables?.transactions ?? { data: [] }, ...tables })
+      return readUnsignedPayments(db.supabase as unknown as SupabaseClient, COMPANY)
+    }
+
+    it('is not asked for when its amount has left the account, and the rest still are', async () => {
+      const orders = [salary('a', 28291), order('approved', 500, '2026-10-24')]
+      expect(await read({ payment_orders: { data: orders }, salary_runs: { data: [run()] }, transactions: { data: [debit(28291)] } })).toEqual({
+        count: 1,
+        to_approve: 0,
+        next_date: '2026-10-24',
+        amount: 500,
+        currency: 'SEK',
+      })
+    })
+
+    it('is asked for when only its run says so: booking marks a run paid while its payments wait for their BankID', async () => {
+      const booked = run({ status: 'booked', payment_file_generated_at: '2026-10-19T12:00:00Z' })
+      const orders = [salary('a', 28291), salary('b', 28000, { status: 'draft' })]
+      expect(await read({ payment_orders: { data: orders }, salary_runs: { data: [booked] }, transactions: { data: [] } })).toMatchObject({ count: 2, to_approve: 1 })
+    })
+
+    it('is asked for, both of them, when one row left and two employees have the same net pay', async () => {
+      const both = [salary('a', 28291), salary('b', 28291)]
+      expect(await read({ payment_orders: { data: both }, salary_runs: { data: [run()] }, transactions: { data: [debit(28291)] } })).toMatchObject({ count: 2, amount: 56582 })
+    })
+
+    it('is asked for when what looks paid cannot be read: a salary nobody signed is never silent', async () => {
+      const failed = { data: null, error: { message: 'boom', code: '500' } }
+      expect(await read({ payment_orders: { data: [salary('a', 28291)] }, salary_runs: failed })).toMatchObject({ count: 1 })
+    })
   })
 
   it('throws on a failed read, for the worklist to soft-fail', async () => {
