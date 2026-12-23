@@ -27,11 +27,11 @@
  * problem for the same job (killed after a reported failure) is reported at
  * once. The first problem after the window is a new report.
  *
- * Each job stands alone in the report. When its last report cannot be read,
- * the job is reported rather than passed over (its line in the digest says
- * so): a second mail costs less than a failure nobody hears of. The other
- * jobs' reports go out either way. They used to wait for that read, and while
- * it timed out for one job, no job's failure was reported.
+ * When a job's last report cannot be read, the job is reported rather than
+ * passed over: a mail on every pass while that read fails costs less than a
+ * failure nobody hears of, and the job's line says why it may come again so
+ * soon. The other jobs do not wait for that read. They used to, and while it
+ * timed out for one job, no job's failure was reported.
  *
  * Bounded: at most MAX_OPEN_RUNS open rows and MAX_PROBLEM_ROWS problem rows
  * are read per run, oldest first, and ids go to the database ID_CHUNK at a
@@ -54,6 +54,7 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { getBranding } from '@/lib/branding/service'
+import { mapWithConcurrency } from '@/lib/concurrency'
 import { getEmailService } from '@/lib/email/service'
 import { sendOutcome, type SendOutcome } from '@/lib/email/send-outcome'
 import { escapeHtml } from '@/lib/email/user-text'
@@ -86,6 +87,12 @@ const MAX_PROBLEM_ROWS = 500
  * ID_READ_CHUNK in lib/reconciliation/limits.ts, #2395).
  */
 export const ID_CHUNK = 100
+/**
+ * Jobs looked at side by side. A read that runs into the statement timeout
+ * takes 8 s of the 60 a pass has, so a few of them in a row would leave no
+ * time for the mail.
+ */
+const JOBS_IN_FLIGHT = 10
 /** How far back a failed pg_cron run is looked for. */
 const PG_CRON_LOOKBACK_MS = DAY_MS
 const PG_CRON_PATH_PREFIX = 'pg_cron:'
@@ -315,7 +322,7 @@ export function digestLine(job: JobProblems): string {
   const when = first === last ? `${last} UTC` : `${first} till ${last} UTC`
   const detail = [...job.rows].reverse().find((row) => row.error)?.error
   const status = [...job.rows].reverse().find((row) => row.http_status)?.http_status
-  const unread = job.lastReportUnread ? ['kunde inte läsa när jobbet senast togs upp'] : []
+  const unread = job.lastReportUnread ? ['kunde inte läsa när jobbet senast togs upp, så det kan komma igen vid nästa genomgång'] : []
   return [job.path, parts.join(', '), when, ...(status ? [`HTTP ${status}`] : []), ...unread, ...(detail ? [detail] : [])].join(' | ')
 }
 
@@ -394,8 +401,7 @@ async function reportProblems(client: SupabaseClient, log: Logger, now: Date, re
     result.errors += 1
     log.error(`cron watch: ${what} failed`, { alert: true, path, reason: errorText(err) })
   }
-  const due: JobProblems[] = []
-  for (const [path, rows] of byPath) {
+  const checked = await mapWithConcurrency([...byPath], JOBS_IN_FLIGHT, async ([path, rows]): Promise<JobProblems> => {
     const dueRows: ProblemRow[] = []
     let quiet = false
     let lastReportUnread = false
@@ -423,8 +429,9 @@ async function reportProblems(client: SupabaseClient, log: Logger, now: Date, re
       }
     }
     if (quiet) result.quietJobs += 1
-    if (dueRows.length > 0) due.push({ path, rows: dueRows.sort((a, b) => a.started_at.localeCompare(b.started_at)), lastReportUnread })
-  }
+    return { path, rows: dueRows.sort((a, b) => a.started_at.localeCompare(b.started_at)), lastReportUnread }
+  })
+  const due = checked.filter((job) => job.rows.length > 0)
   if (due.length === 0) return
 
   const claimed = await claim(client, log, due.flatMap((job) => job.rows.map((row) => row.id)), now.toISOString())

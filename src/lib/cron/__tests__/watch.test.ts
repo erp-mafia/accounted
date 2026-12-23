@@ -233,30 +233,33 @@ describe('watchCronRuns: a job that failed', () => {
   describe('when one job stands in the way of the report', () => {
     const NOISY = '/api/events/dispatch/cron'
     const QUIET = '/api/webhooks/dispatch/cron'
-    const failing = (path: string, method: 'not' | 'is', id: string) => {
-      db.setTable('cron_runs', (chain) => {
-        const reads = method === 'not' && chain.some((call) => call.method === 'not') && chain.some(({ method: name, args }) => name === 'eq' && args[1] === path)
-        const stamps = method === 'is' && chain.some((call) => call.method === 'update') && chain.some(({ method: name, args }) => name === 'in' && args[0] === 'id' && (args[1] as string[]).includes(id))
-        return reads || stamps ? { data: null, error: { message: 'canceling statement due to statement timeout' } } : ledger(chain)
-      })
-    }
+    const TIMED_OUT = { data: null, error: { message: 'canceling statement due to statement timeout' } }
+    /** The value a statement filters a column by, undefined when it does not. */
+    const filter = (chain: Call[], method: string, column: string) => chain.find((call) => call.method === method && call.args[0] === column)?.args[1]
+    /** Whether a statement asks when a job was last reported, and for which kind of problem. */
+    const looksUp = (chain: Call[], path: string, status: string) =>
+      chain.some(({ method }) => method === 'not') && filter(chain, 'eq', 'path') === path && filter(chain, 'eq', 'status') === status
 
     it('reports it and every other job when its last report cannot be read, and says so in its line', async () => {
       rows.push(
         run('noisy', { path: NOISY, status: 'failed', started_at: ago(20 * MINUTE) }),
+        // The same job's killed runs were reported, and that can be read: they stay covered.
+        run('noisy reported', { path: NOISY, status: 'timed_out', started_at: ago(2 * HOUR), alerted_at: ago(2 * HOUR) }),
+        run('noisy covered', { path: NOISY, status: 'timed_out', started_at: ago(18 * MINUTE) }),
         run('reported', { path: QUIET, status: 'failed', started_at: ago(2 * HOUR), alerted_at: ago(2 * HOUR) }),
         run('covered', { path: QUIET, status: 'failed', started_at: ago(15 * MINUTE) }),
         run('other', { status: 'failed', started_at: ago(10 * MINUTE), error: 'Error: new' }),
       )
-      failing(NOISY, 'not', 'noisy')
+      db.setTable('cron_runs', (chain) => (looksUp(chain, NOISY, 'failed') ? TIMED_OUT : ledger(chain)))
 
       const result = await watch()
 
-      expect(result).toMatchObject({ reportedJobs: 2, reportedRuns: 2, quietJobs: 1, mailed: true, errors: 1 })
-      const { text } = sendEmail.mock.calls[0]![0] as { text: string }
-      expect(text).toContain(`${PAYMENTS} | 1 körning misslyckades | 2026-11-12 07:50 UTC | HTTP 200 | Error: new`)
-      expect(text).toMatch(new RegExp(`${NOISY} .* \\| kunde inte läsa när jobbet senast togs upp$`, 'm'))
-      expect(text).not.toContain(QUIET)
+      expect(result).toMatchObject({ reportedJobs: 2, reportedRuns: 2, quietJobs: 2, mailed: true, errors: 1 })
+      const lines = (sendEmail.mock.calls[0]![0] as { text: string }).text.split('\n').slice(2)
+      expect(lines).toEqual([
+        `- ${NOISY} | 1 körning misslyckades | 2026-11-12 07:40 UTC | HTTP 200 | kunde inte läsa när jobbet senast togs upp, så det kan komma igen vid nästa genomgång`,
+        `- ${PAYMENTS} | 1 körning misslyckades | 2026-11-12 07:50 UTC | HTTP 200 | Error: new`,
+      ])
       expect(rows.filter((row) => row.alerted_at === null)).toEqual([])
       expect(log.error).toHaveBeenCalledWith('cron watch: reading when a job was last reported failed', { alert: true, path: NOISY, reason: 'canceling statement due to statement timeout' })
     })
@@ -267,7 +270,9 @@ describe('watchCronRuns: a job that failed', () => {
         run('covered', { path: QUIET, status: 'failed', started_at: ago(15 * MINUTE) }),
         run('other', { status: 'failed', started_at: ago(10 * MINUTE) }),
       )
-      failing(QUIET, 'is', 'covered')
+      db.setTable('cron_runs', (chain) =>
+        chain.some(({ method }) => method === 'update') && (filter(chain, 'in', 'id') as string[]).includes('covered') ? TIMED_OUT : ledger(chain),
+      )
 
       expect(await watch()).toMatchObject({ reportedJobs: 1, reportedRuns: 1, quietJobs: 0, mailed: true, errors: 1 })
       expect((sendEmail.mock.calls[0]![0] as { text: string }).text).not.toContain(QUIET)
@@ -278,6 +283,25 @@ describe('watchCronRuns: a job that failed', () => {
       expect(await watch()).toMatchObject({ reportedJobs: 0, quietJobs: 1, mailed: false, errors: 0 })
       expect(rows.filter((row) => row.alerted_at === null)).toEqual([])
       expect(sendEmail).toHaveBeenCalledTimes(1)
+    })
+
+    it('mails inside its 60 s when many jobs cannot be looked up: the reads that time out do so side by side', async () => {
+      vi.useFakeTimers({ now: NOW })
+      try {
+        for (let i = 0; i < 10; i++) rows.push(run(`slow${i}`, { path: `/api/slow-${i}/cron`, status: 'failed' }))
+        // The database cuts a read off after 8 s.
+        db.setTable('cron_runs', (chain) =>
+          chain.some(({ method }) => method === 'not') ? new Promise((resolve) => setTimeout(() => resolve(TIMED_OUT), 8_000)) : ledger(chain),
+        )
+
+        const pass = watch()
+        await vi.advanceTimersByTimeAsync(10_000)
+
+        expect(sendEmail).toHaveBeenCalledTimes(1)
+        expect(await pass).toMatchObject({ reportedJobs: 10, mailed: true, errors: 10 })
+      } finally {
+        vi.useRealTimers()
+      }
     })
   })
 
