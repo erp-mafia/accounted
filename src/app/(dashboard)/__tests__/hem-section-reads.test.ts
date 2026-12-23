@@ -37,6 +37,7 @@ const reads = vi.hoisted(() => ({
   loadAiClientsBoundTo: vi.fn(),
   readAgentPreparation: vi.fn(),
   countPreparedBankRows: vi.fn(),
+  readMoveReceipt: vi.fn(),
 }))
 
 vi.mock('../request-context', () => ({
@@ -88,10 +89,12 @@ vi.mock('@/lib/grants/review', () => ({ loadGrantReview: vi.fn(async () => null)
 vi.mock('@/lib/notices', () => ({}))
 vi.mock('@/lib/notices/categories', () => ({ expiringBankConnectionsFrom: () => [] }))
 vi.mock('@/lib/providers/unfinished-connect', () => ({ findUnfinishedConnect: vi.fn(async () => null) }))
+vi.mock('@/lib/providers/move-receipt', () => ({ readMoveReceipt: reads.readMoveReceipt }))
 vi.mock('next-intl/server', () => ({ getTranslations: async () => (key: string) => key }))
 vi.mock('@/components/onboarding/NewUserChecklist', () => ({ default: () => null }))
 vi.mock('@/components/dashboard/AttGoraSection', () => ({ default: () => null }))
 vi.mock('@/components/dashboard/HemAgentQuestions', () => ({ HemAgentQuestions: () => null }))
+vi.mock('@/components/dashboard/HemMoveReceipt', () => ({ HemMoveReceipt: () => null }))
 vi.mock('@/components/dashboard/HemNotices', () => ({ HemNotices: () => null }))
 vi.mock('@/components/dashboard/LeftAfterKnownLine', () => ({ LeftAfterKnownLine: () => null }))
 vi.mock('@/components/dashboard/ResumePane', () => ({ default: () => null }))
@@ -116,6 +119,7 @@ beforeEach(() => {
   reads.questionsEnabled.mockReturnValue(false)
   reads.nextStepEnabled.mockReturnValue(false)
   reads.decisionInboxEnabled.mockReturnValue(false)
+  reads.readMoveReceipt.mockResolvedValue(null)
 })
 
 describe("Hem's shared reads", () => {
@@ -187,6 +191,36 @@ describe('what Hem reads reaches what shows it', () => {
 
     request.settings = { agent_questions_decided_at: '2026-12-01T08:00:00Z' }
     expect((await panes()).props.afterHeadline).toBe('Kom igång')
+  })
+
+  it('shows the receipt of a move after Kom igång, on Hem alone, by when this person closed the last one', async () => {
+    const receipt = { sources: [], notIn: [], left: null, href: '/import?mode=migration' }
+    reads.readMoveReceipt.mockResolvedValue(receipt)
+    db.setTable('user_preferences', { data: { ui_state: { move_receipt_closed: { 'company-1': '2026-12-05T08:00:00Z', 'company-2': '2026-12-09T08:00:00Z' } } } })
+
+    const shown = (await panes()).props.afterHeadline as ReactElement<{ children: [unknown, unknown, ReactElement] }>
+    const [, above, below] = shown.props.children
+    expect(above).toBe('Kom igång')
+    expect(below.props).toEqual({ receipt, companyId: 'company-1' })
+
+    const [client, companyId, now, readClosedAt] = reads.readMoveReceipt.mock.calls[0]
+    expect([client, companyId, now]).toEqual([db.supabase, 'company-1', new Date('2026-12-11T08:00:00Z')])
+    expect(await readClosedAt()).toBe('2026-12-05T08:00:00Z')
+    expect(db.findCalls('user_preferences', 'eq')).toContainEqual(['user_id', 'user-1'])
+
+    reads.readMoveReceipt.mockClear()
+    expect((await panes('borja')).props.afterHeadline).toBeNull()
+    expect(reads.readMoveReceipt).not.toHaveBeenCalled()
+  })
+
+  it('shows Hem without a receipt that cannot be read, and never reads one for a read-only member', async () => {
+    reads.readMoveReceipt.mockRejectedValue(new Error('no answer'))
+    expect((await panes()).props.afterHeadline).toBe('Kom igång')
+
+    reads.readMoveReceipt.mockClear()
+    request.role = 'viewer'
+    expect((await panes()).props.afterHeadline).toBe('Kom igång')
+    expect(reads.readMoveReceipt).not.toHaveBeenCalled()
   })
 
   it('reads nothing for the next step of a company it is not switched on for', async () => {

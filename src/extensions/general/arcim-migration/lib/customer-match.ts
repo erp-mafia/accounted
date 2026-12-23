@@ -20,7 +20,7 @@
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js'
-import type { ProviderMigrationJob } from '@/lib/providers/migration-contract'
+import { DERIVED_PARTY_PREFIX, type ProviderMigrationJob } from '@/lib/providers/migration-contract'
 import type { CustomerDto, PartyDto, SalesInvoiceDto } from '@/lib/providers/dto'
 import { partyOrgKey } from '@/lib/invariants/org-number'
 import { normalizeVatNumber } from '@/lib/vat/vat-number'
@@ -258,7 +258,7 @@ export function buildCustomerCards(rows: CustomerRow[]): CustomerCard[] {
 }
 
 /** Ids the worker derives from an org number or an invoice, not from a source customer. */
-const isDerivedSourceId = (sourceId: string): boolean => sourceId.startsWith('invoice-party:')
+const isDerivedSourceId = (sourceId: string): boolean => sourceId.startsWith(DERIVED_PARTY_PREFIX)
 
 /**
  * Map each unmapped source customer in `parties` onto the existing card it
