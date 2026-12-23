@@ -26,6 +26,7 @@ import { fileURLToPath } from 'node:url'
 import '@/lib/api/v1/load-routes'
 import { generateOpenApiSpec } from '@/lib/api/v1/registry'
 import { API_V1_VERSION } from '@/lib/api/v1/version'
+import { MAX_INTERVAL_MONTHS } from '@/lib/invoices/recurring-run-date'
 import { ALL_OPERATIONS } from '@/lib/operations/registry'
 import { tools } from '@/extensions/general/mcp-server/server'
 import { projectToolReferencesInText } from '@/extensions/general/mcp-server/tool-namespace'
@@ -111,7 +112,7 @@ const GROUPS: Array<{ file: string; title: string; members: string[]; blurb: str
       'Accounts receivable invoices: draft -> send -> paid/credited; the F-series number is ' +
       'assigned at send, not create. Supplier bills you receive are a different resource: see ' +
       'suppliers.md. Customer and article registers: customers.md. Recurring invoice schedules ' +
-      '(återkommande fakturor) create an invoice from the same lines every 1-12 months; ' +
+      `(återkommande fakturor) create an invoice from the same lines every 1-${MAX_INTERVAL_MONTHS} months; ` +
       '?stage=true proposes a schedule or a change for a person to approve. Collections: overdue invoices ' +
       'handed to the collections provider the company activated (the handover and escalations are ' +
       'staged for a person to approve in Accounted), the case on each invoice, and booking what the ' +

@@ -23,10 +23,12 @@ async function insertSchedule(intervalMonths: number): Promise<number> {
 }
 
 describe('recurring_invoice_schedules.interval_months', () => {
-  it('stores every interval up to every other year', async () => {
+  it('stores every interval up to the cap in code', async () => {
     expect(await insertSchedule(1)).toBe(1)
     expect(await insertSchedule(12)).toBe(12)
-    expect(await insertSchedule(24)).toBe(24)
+    // The cap in code, not a 24 of its own: raised without a migration, it is
+    // the longest interval a person can choose that the database would refuse.
+    expect(await insertSchedule(MAX_INTERVAL_MONTHS)).toBe(MAX_INTERVAL_MONTHS)
   })
 
   it('refuses the first interval past the cap in code, and none at all', async () => {
