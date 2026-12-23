@@ -348,7 +348,10 @@ function DateRangeFilter({
       onKeyDown={(e) => {
         if (e.key === 'Enter') settle(bound)
       }}
-      className="h-9 flex-1 text-sm"
+      // The hint is smaller than the typed date: on a touch screen the field
+      // keeps its 16px floor (globals.css, no iOS zoom), and "Från YYYY-MM-DD"
+      // at that size does not fit half of the dialog's width.
+      className="h-9 min-w-0 flex-1 text-sm placeholder:text-xs"
     />
   )
   return (
@@ -1899,6 +1902,8 @@ export default function JournalEntryList({
                   <SelectContent>
                     <SelectItem value="date_desc">{t('sort_date_desc')}</SelectItem>
                     <SelectItem value="date_asc">{t('sort_date_asc')}</SelectItem>
+                    <SelectItem value="created_desc">{t('sort_created_desc')}</SelectItem>
+                    <SelectItem value="created_asc">{t('sort_created_asc')}</SelectItem>
                     <SelectItem value="voucher_asc">{t('sort_voucher_asc')}</SelectItem>
                     <SelectItem value="voucher_desc">{t('sort_voucher_desc')}</SelectItem>
                     <SelectItem value="total_desc">{t('sort_total_desc')}</SelectItem>
