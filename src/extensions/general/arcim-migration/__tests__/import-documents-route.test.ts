@@ -29,6 +29,11 @@ vi.mock('../lib/import-documents', () => {
   }
 })
 
+vi.mock('../lib/document-import-slice-hold', () => ({
+  holdDocumentImportSlice: vi.fn().mockResolvedValue({ ok: true, owner: 'browser:test-slice', run: null }),
+  releaseDocumentImportSlice: vi.fn().mockResolvedValue(undefined),
+}))
+
 const fortnoxOAuth = vi.hoisted(() => ({ documentScopesApproved: false }))
 
 vi.mock('@/lib/providers/fortnox/oauth', async (importOriginal) => {
@@ -83,6 +88,7 @@ import {
   importProviderDocuments,
 } from '../lib/import-documents'
 import { ProviderCallError } from '@/lib/providers/with-provider-call'
+import { holdDocumentImportSlice, releaseDocumentImportSlice } from '../lib/document-import-slice-hold'
 import {
   ProviderTokenInvalidError,
   listConsents,
@@ -465,6 +471,8 @@ describe('POST /import-documents while the server carries the run on (crm#1581)'
     expect(summary).toMatchObject({ scanned: 300, nextCursor: 'file-300', driver: 'browser', consentId: 'consent-2' })
     expect(summary.startedAt).not.toBe(stored.startedAt)
     expect(summary).not.toHaveProperty('lease')
+    // The slice holds the run in the worker's place.
+    expect(holdDocumentImportSlice).toHaveBeenCalledWith('company-1', { consentId: 'consent-2', userId: 'user-1' }, { letGoOf: 'worker-1' })
   })
 
   it('lets a request after a newer ledger import start a run of its own', async () => {
@@ -530,6 +538,186 @@ describe('POST /import-documents while the server carries the run on (crm#1581)'
       'document_import_run',
       expect.objectContaining({ startedAt: stored.startedAt, scanned: 7940, nextCursor: 'file-7940', driver: 'browser' }),
     )
+  })
+})
+
+describe('POST /import-documents runs one slice of a company at a time', () => {
+  const realSlice = {
+    provider: 'fortnox', scanned: 40, linked: 39, skipped: 0, unmatched: 1, failed: 0, locked: 0,
+    lockedPeriods: [], dryRun: false, unmatchedSamples: [], total: 3000, partial: true,
+    nextCursor: 'file-40', unreachableSources: [],
+  }
+
+  const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString()
+
+  /** A run another tab's slice has held past the wait. */
+  const heldRun = (overrides: Record<string, unknown> = {}) => ({
+    provider: 'fortnox', startedAt: minutesAgo(30), updatedAt: minutesAgo(2), complete: false,
+    total: 3000, scanned: 400, linked: 380, skipped: 0, unmatched: 20, failed: 0, locked: 0,
+    lockedPeriods: [], unmatchedSamples: [], unreachableSources: [], nextCursor: 'file-400', needsReconnect: false,
+    driver: 'browser', consentId: 'consent-1',
+    lease: { owner: 'browser:tab-1', until: new Date(Date.now() + 12 * 60_000).toISOString() },
+    ...overrides,
+  })
+
+  function contextWithSettings(kept: unknown = null) {
+    const ctx = buildContext()
+    const set = vi.fn().mockResolvedValue(undefined)
+    ;(ctx as unknown as { settings: unknown }).settings = { get: vi.fn().mockResolvedValue(kept), set, clear: vi.fn() }
+    return { ctx, set }
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    eventBus.clear()
+    ;(listConsents as Mock).mockResolvedValue([
+      { id: 'consent-1', provider: 'fortnox', status: 1, createdAt: minutesAgo(48 * 60) },
+      { id: 'consent-bokio', provider: 'bokio', status: 1, createdAt: minutesAgo(48 * 60) },
+    ])
+  })
+
+  it('turns a second chain away from a run the server carries on, and fetches nothing', async () => {
+    ;(holdDocumentImportSlice as Mock).mockResolvedValueOnce({ ok: false, run: heldRun() })
+    const { ctx, set } = contextWithSettings()
+
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(await handler(request(false), ctx))
+
+    // The answer the page already shows as "running, carries on by itself".
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('PROVIDER_IMPORT_DOCUMENTS_RUNNING_ON_SERVER')
+    expect(importProviderDocuments).not.toHaveBeenCalled()
+    expect(set).not.toHaveBeenCalled()
+    expect(releaseDocumentImportSlice).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['a finished run that is fetched again', { complete: true, nextCursor: null }],
+    ['a run that waits for a reconnect', { needsReconnect: true }],
+    ['a run the server gave up on', { serverFailures: 5 }],
+    ['a run that began before the connection was made', { startedAt: minutesAgo(72 * 60) }],
+  ])('runs the slice when nobody would carry the held run on: %s', async (_name, overrides) => {
+    // The slice holding it may have been ended by the platform: turned away
+    // here, the member would wait for an import that never goes on.
+    ;(holdDocumentImportSlice as Mock).mockResolvedValueOnce({ ok: false, run: heldRun(overrides) })
+    ;(importProviderDocuments as Mock).mockResolvedValue(realSlice)
+    const { ctx } = contextWithSettings()
+
+    expect((await handler(request(false), ctx)).status).toBe(200)
+    expect(importProviderDocuments).toHaveBeenCalledTimes(1)
+    expect(releaseDocumentImportSlice).not.toHaveBeenCalled()
+  })
+
+  it("runs a slice of one connection while another connection's run is held", async () => {
+    ;(holdDocumentImportSlice as Mock).mockResolvedValueOnce({ ok: false, run: heldRun() })
+    ;(importProviderDocuments as Mock).mockResolvedValue({ ...realSlice, provider: 'bokio' })
+    const { ctx } = contextWithSettings()
+
+    const response = await handler(
+      createMockRequest('http://localhost/api/extensions/ext/arcim-migration/import-documents', {
+        method: 'POST',
+        body: { consentId: 'consent-bokio', dryRun: false },
+      }),
+      ctx,
+    )
+
+    expect(response.status).toBe(200)
+    expect(importProviderDocuments).toHaveBeenCalledWith(expect.objectContaining({ consentId: 'consent-bokio' }))
+  })
+
+  it('goes on from the point the slice it waited for reached, not the one read before the wait', async () => {
+    const before = heldRun()
+    const after = { ...before, scanned: 440, nextCursor: 'file-440' }
+    ;(holdDocumentImportSlice as Mock).mockResolvedValueOnce({ ok: true, owner: 'browser:test-slice', run: after })
+    ;(importProviderDocuments as Mock).mockResolvedValue(realSlice)
+    const { ctx } = contextWithSettings(before)
+
+    await handler(
+      createMockRequest('http://localhost/api/extensions/ext/arcim-migration/import-documents', {
+        method: 'POST',
+        body: { consentId: 'consent-1', dryRun: false, cursor: 'file-400', run: before.startedAt },
+      }),
+      ctx,
+    )
+
+    expect(importProviderDocuments).toHaveBeenCalledWith(
+      expect.objectContaining({ cursor: 'file-400', savedRun: expect.objectContaining({ nextCursor: 'file-440' }) }),
+    )
+  })
+
+  it.each([
+    ['goes on with a run that began while the first slice waited', 5_000, 'file-40'],
+    ['starts over from the top beside a run that began before it', -60_000, null],
+  ])('%s', async (_name, startedAfterMs, startsAt) => {
+    const startedAt = new Date(Date.now() + startedAfterMs).toISOString()
+    ;(holdDocumentImportSlice as Mock).mockResolvedValueOnce({
+      ok: true, owner: 'browser:test-slice', run: heldRun({ startedAt, scanned: 40, nextCursor: 'file-40', lease: undefined }),
+    })
+    ;(importProviderDocuments as Mock).mockResolvedValue(realSlice)
+    const { ctx } = contextWithSettings()
+
+    await handler(request(false), ctx)
+
+    expect(importProviderDocuments).toHaveBeenCalledWith(expect.objectContaining({ cursor: startsAt }))
+  })
+
+  it("leaves a worker's slice alone when the request's connection is not an accepted one", async () => {
+    const lease = { owner: 'worker-1', until: new Date(Date.now() + 5 * 60_000).toISOString() }
+    const { ctx } = contextWithSettings(heldRun({ driver: 'server', lease }))
+    ;(holdDocumentImportSlice as Mock).mockResolvedValueOnce({ ok: false, run: heldRun({ driver: 'server', lease }) })
+    ;(importProviderDocuments as Mock).mockResolvedValue(realSlice)
+
+    await handler(
+      createMockRequest('http://localhost/api/extensions/ext/arcim-migration/import-documents', {
+        method: 'POST',
+        body: { consentId: 'consent-removed', dryRun: false },
+      }),
+      ctx,
+    )
+
+    expect(holdDocumentImportSlice).toHaveBeenCalledWith(
+      'company-1', { consentId: 'consent-removed', userId: 'user-1' }, { letGoOf: null },
+    )
+  })
+
+  it('holds the run for a real slice and lets go after it', async () => {
+    ;(importProviderDocuments as Mock).mockResolvedValue(realSlice)
+    const { ctx } = contextWithSettings()
+
+    expect((await handler(request(false), ctx)).status).toBe(200)
+    expect(holdDocumentImportSlice).toHaveBeenCalledWith(
+      'company-1', { consentId: 'consent-1', userId: 'user-1' }, { letGoOf: null },
+    )
+    expect(releaseDocumentImportSlice).toHaveBeenCalledWith('company-1', 'browser:test-slice')
+  })
+
+  it('lets go when the slice fails too', async () => {
+    ;(importProviderDocuments as Mock).mockRejectedValue(new Error('Fortnox 503'))
+    const { ctx } = contextWithSettings()
+
+    expect((await handler(request(false), ctx)).status).toBe(500)
+    expect(releaseDocumentImportSlice).toHaveBeenCalledWith('company-1', 'browser:test-slice')
+  })
+
+  it('takes no hold for discovery, which fetches and writes nothing', async () => {
+    ;(importProviderDocuments as Mock).mockResolvedValue({ ...realSlice, dryRun: true })
+    const { ctx } = contextWithSettings()
+
+    expect((await handler(request(true), ctx)).status).toBe(200)
+    expect(holdDocumentImportSlice).not.toHaveBeenCalled()
+    expect(releaseDocumentImportSlice).not.toHaveBeenCalled()
+  })
+
+  it('lets the slice run as before when the hold cannot be read', async () => {
+    ;(holdDocumentImportSlice as Mock).mockRejectedValueOnce(new Error('underlag run read failed: timeout'))
+    ;(importProviderDocuments as Mock).mockResolvedValue(realSlice)
+    const { ctx } = contextWithSettings()
+
+    expect((await handler(request(false), ctx)).status).toBe(200)
+    expect(importProviderDocuments).toHaveBeenCalledTimes(1)
+    expect(releaseDocumentImportSlice).not.toHaveBeenCalled()
+    expect(ctx.log.warn).toHaveBeenCalledWith('arcim import-documents could not hold the run for its slice', {
+      reason: 'underlag run read failed: timeout',
+    })
   })
 })
 
