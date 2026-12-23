@@ -1101,7 +1101,7 @@ function DayInspectorDialog({
 
         <DialogFooter>
           {error && <DialogFailure>{error}</DialogFailure>}
-          <Button variant="outline" onClick={onClose}>{t('close')}</Button>
+          <Button onClick={onClose}>{t('close')}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

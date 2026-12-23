@@ -610,7 +610,7 @@ export default function BulkOrderBookingDialog({
             <DialogConsequence>{t('bulk_consequence', { count: bookableOrders.length })}</DialogConsequence>
           ) : null}
           {results ? (
-            <Button variant="outline" onClick={() => onOpenChange(false)}>
+            <Button onClick={() => onOpenChange(false)}>
               {t('bulk_close')}
             </Button>
           ) : (

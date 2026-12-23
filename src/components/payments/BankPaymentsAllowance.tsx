@@ -268,7 +268,7 @@ export function BuyPaymentPacksDialog({
       <div className="space-y-4">
         <AttnLine>{t('buy_unavailable')}</AttnLine>
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>
+          <Button onClick={() => onOpenChange(false)}>
             {t('close')}
           </Button>
         </DialogFooter>

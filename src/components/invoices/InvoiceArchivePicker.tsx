@@ -352,7 +352,7 @@ export function InvoiceArchivePicker({
             />
           )}
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => setPreview(null)}>
+            <Button type="button" onClick={() => setPreview(null)}>
               {t('picker_close')}
             </Button>
           </DialogFooter>

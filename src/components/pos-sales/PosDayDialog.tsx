@@ -267,7 +267,7 @@ export default function PosDayDialog({ dayId, open, onOpenChange, onBooked }: Pr
               {t('book_button')}
             </Button>
           ) : (
-            <Button variant="outline" onClick={() => onOpenChange(false)}>
+            <Button onClick={() => onOpenChange(false)}>
               {t('close')}
             </Button>
           )}

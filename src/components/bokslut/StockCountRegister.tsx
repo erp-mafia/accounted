@@ -15,7 +15,7 @@ import { AttnLine } from '@/components/ui/attn-line'
 import { RowFailure, useRowFailure } from '@/components/ui/row-failure'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { SegmentedControl } from '@/components/ui/segmented-control'
-import { Dialog, DialogContent, DialogFailure, DialogFooter, DialogHeader, DialogTitle, useDialogFailure } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogFailure, DialogFooter, DialogHeader, DialogTitle, useDialogFailure, DialogConsequence } from '@/components/ui/dialog'
 import { TD_CLASS, TH_CLASS, QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { useFiscalScope } from '@/components/providers/FiscalScopeProvider'
 import { SettingsSelect } from '@/components/settings/SettingsRows'
@@ -789,7 +789,20 @@ export function StockCountRegister() {
             )}
           </div>
           <DialogFooter>
-            {signFailure && <DialogFailure>{signFailure}</DialogFailure>}
+            {signFailure ? (
+              <DialogFailure>{signFailure}</DialogFailure>
+            ) : (
+              <DialogConsequence>
+                {signMode !== 'bankid' ? (
+                  t('sign_manual_consequence')
+                ) : signerEmail.trim() ? (
+                  // data-ph-mask: the address is personal data
+                  <span data-ph-mask="">{t('sign_bankid_mail_consequence', { email: signerEmail.trim() })}</span>
+                ) : (
+                  t('sign_bankid_consequence')
+                )}
+              </DialogConsequence>
+            )}
             <Button variant="ghost" onClick={() => setSignOpen(false)} disabled={saving}>{t('cancel')}</Button>
             <Button onClick={sign} loading={saving} disabled={!signerName.trim()}>
               {signMode === 'bankid' ? t('sign_bankid') : t('sign')}
