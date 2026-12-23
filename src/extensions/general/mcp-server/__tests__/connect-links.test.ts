@@ -464,6 +464,41 @@ describe('gnubok_connect_migration', () => {
       expect(refused.underlag.status).toBe('needs_reconnect')
     })
 
+    // Lock, bokslut and klarmarkera wait for a run that has not begun or not
+    // answered yet, and their refusal sends the agent here: "complete" of the
+    // run before it, or "not_fetched", would send it back to be refused again.
+    it('says a run is on its way after the register import, and while its first slice has not answered', async () => {
+      const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString()
+      const registersIn = {
+        provider: 'fortnox', phase: 'completed', state: 'completed', consent_id: 'consent-1',
+        created_at: minutesAgo(5), updated_at: minutesAgo(1),
+      }
+      const status = async (provider: string, kept: Record<string, unknown> | null, begun = false) => {
+        const { supabase } = createTableMockSupabase({
+          extension_data: (calls) =>
+            calls.some((call) => call.args[1] === 'document_import_slice_started')
+              ? { data: begun ? { value: { provider: 'fortnox' }, updated_at: minutesAgo(1) } : null }
+              : { data: kept ? { value: kept, updated_at: minutesAgo(60) } : null },
+          migration_jobs: { data: begun ? null : registersIn },
+          provider_consents: { data: [{ id: 'consent-1' }] },
+        })
+        const result = (await migrationTool.execute({ provider }, COMPANY_ID, 'user-1', supabase as never)) as {
+          underlag: unknown
+          instructions: string
+        }
+        expect(result.instructions).toContain('expected')
+        return result.underlag
+      }
+
+      expect(await status('fortnox', null)).toEqual({ status: 'expected' })
+      const earlier = { provider: 'fortnox', complete: true, startedAt: minutesAgo(90), total: 50, linked: 50, skipped: 0 }
+      expect(await status('fortnox', earlier)).toEqual({ status: 'expected' })
+      expect(await status('fortnox', earlier, true)).toEqual({ status: 'expected' })
+      expect(await status('fortnox', { ...earlier, complete: false, needsReconnect: true }, true)).toEqual({ status: 'expected' })
+      expect(await status('bokio', null)).toEqual({ status: 'not_fetched' })
+      expect(await status('bokio', null, true)).toEqual({ status: 'not_fetched' })
+    })
+
     it('does not count another provider run as this one', async () => {
       const result = (await migrationTool.execute(
         { provider: 'fortnox' }, COMPANY_ID, 'user-1',

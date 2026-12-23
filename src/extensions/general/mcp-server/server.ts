@@ -759,6 +759,7 @@ import { referenceReuseNotice } from '@/lib/supplier-invoices/reference-reuse-no
 import { stagedAdvisories } from '@/lib/pending-operations/staged-advisories'
 import { checkPeriodLock } from '@/lib/api/v1/check-period-lock'
 import { assertNoUnfinishedSieImport } from '@/lib/core/bookkeeping/sie-import-hold'
+import { assertUnderlagFetched } from '@/lib/bookkeeping/underlag-fetch-hold'
 import { validateYearEndReadiness, previewYearEndClosing } from '@/lib/core/bookkeeping/year-end-service'
 import { resultMismatchSentences } from '@/lib/core/bookkeeping/prior-result-guard'
 import { nextYearRefusal } from '@/lib/core/bookkeeping/next-year-lock'
@@ -5339,6 +5340,10 @@ export const YEAR_END_BLOCKER_KIND: Record<YearEndBlockerCode, string> = {
   // way out, and the blocker carries the remediation with the tool.
   COMPANY_LOCK_DATE: 'company_lock_date',
   COMPANY_LOCK_DATE_CHECK_FAILED: 'company_lock_date',
+  // A period-state kind like sie_import_unfinished: the message names the
+  // previous program and how far its fetch has come, and it ends by itself.
+  UNDERLAG_FETCH_UNFINISHED: 'underlag_fetch_unfinished',
+  UNDERLAG_FETCH_CHECK_FAILED: 'underlag_fetch_unfinished',
 }
 
 /**
@@ -8608,7 +8613,7 @@ export const tools: McpTool[] = [
       // state and its records per resource. Undeclared like underlag.
       const job = await migrationJobStatus(supabase, companyId, provider)
       const underlagStep = underlag
-        ? ` Underlag are a separate step on the same page, after the bookkeeping import: the user clicks "Hämta underlag" on the ${info.name} row${provider === 'fortnox' ? ' (a Fortnox connection made before file access was part of the first login asks for it once)' : ''}; files already there are skipped.${provider === 'visma' ? ' From Visma that step fetches the PDF of each customer invoice the import brought in, nothing else: other underlag the user uploads ("Ladda upp underlag").' : ''} underlag.status says where that step stands (not_fetched, incomplete, needs_reconnect or complete); call this tool again to check. underlag.failed_files names up to 100 of the files counted in failed (the verifikat or invoice, its date, journal_entry_id when known), so it can hold fewer than failed and is absent on a run stored before it named them; refused: true means ${info.name} will not hand that file out as PDF, so the user keeps a copy from ${info.name}.`
+        ? ` Underlag are a separate step on the same page, after the bookkeeping import: the user clicks "Hämta underlag" on the ${info.name} row${provider === 'fortnox' ? ' (a Fortnox connection made before file access was part of the first login asks for it once)' : ''}; files already there are skipped.${provider === 'visma' ? ' From Visma that step fetches the PDF of each customer invoice the import brought in, nothing else: other underlag the user uploads ("Ladda upp underlag").' : ''} underlag.status says where that step stands (not_fetched, expected (on their way, nothing counted yet), incomplete, needs_reconnect or complete); call this tool again to check. underlag.failed_files names up to 100 of the files counted in failed (the verifikat or invoice, its date, journal_entry_id when known), so it can hold fewer than failed and is absent on a run stored before it named them; refused: true means ${info.name} will not hand that file out as PDF, so the user keeps a copy from ${info.name}.`
         : ` ${info.name} underlag are not fetched: the user uploads them ("Ladda upp underlag").`
       return {
         provider,
@@ -26074,6 +26079,9 @@ export const tools: McpTool[] = [
         )
       }
 
+      // The last of lockPeriod's refusals: refused here, not at approval.
+      await assertUnderlagFetched(supabase, companyId, period, 'lock')
+
       return stage({
         supabase,
         companyId,
@@ -27443,7 +27451,7 @@ export const tools: McpTool[] = [
       // The `kind` strings are this tool's public contract: never rename one.
       // A blocker with no mapped code falls back to the wording heuristic
       // (which also catches legacy English messages), then to 'other'.
-      const blockers = validation.blockers.map(({ code, message }) => ({
+      const blockers = validation.blockers.map(({ code, message, provider }) => ({
         kind: YEAR_END_BLOCKER_KIND[code] ?? classifyYearEndBlockerMessage(message),
         severity: 'high' as const,
         message,
@@ -27468,6 +27476,9 @@ export const tools: McpTool[] = [
           : {}),
         ...(code === 'NEXT_PERIOD_IMPORT_UNFINISHED'
           ? { remediation: getErrorEntry('PERIOD_HAS_UNFINISHED_SIE_IMPORT')?.remediation }
+          : {}),
+        ...(code === 'UNDERLAG_FETCH_UNFINISHED'
+          ? { remediation: { ...getErrorEntry('PERIOD_UNDERLAG_FETCH_UNFINISHED')?.remediation, args: { provider } } }
           : {}),
       }))
 
@@ -27725,6 +27736,11 @@ export const tools: McpTool[] = [
           throw new OperationError(refusal.errorCode, { messageSv: refusal.sv, messageEn: refusal.en })
         }
       }
+
+      // The close locks the year, so it waits for the underlag still being
+      // fetched to it. Readiness refuses it at approval
+      // (underlag_fetch_unfinished), so it is never staged.
+      await assertUnderlagFetched(supabase, companyId, period, 'year_end')
 
       // The closing account is the form's (AB 2099, förening 2069, EF 2010):
       // the preview names the one executeYearEndClosing will post to, so

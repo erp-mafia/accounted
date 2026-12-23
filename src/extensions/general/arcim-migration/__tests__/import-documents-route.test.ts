@@ -317,8 +317,28 @@ describe('POST /import-documents keeps the run outcome (crm#1410)', () => {
     )
   })
 
+  // The answer comes after the provider's whole listing, and a year closed in
+  // those minutes takes none of the files (lib/providers/underlag-fetch.ts).
+  it('says that a slice has begun before it answers, and leaves the kept run alone until then', async () => {
+    let atStart: unknown[] = []
+    const { ctx, set } = contextWithSettings()
+    ;(importProviderDocuments as Mock).mockImplementation(async (options) => {
+      await options.onStart('fortnox')
+      atStart = [...set.mock.calls]
+      return realSlice
+    })
+
+    await handler(request(false), ctx)
+
+    expect(atStart).toEqual([['document_import_slice_started', { provider: 'fortnox' }]])
+    expect(set).toHaveBeenLastCalledWith('document_import_run', expect.objectContaining({ scanned: 40, total: 3003 }))
+  })
+
   it('stores nothing for discovery', async () => {
-    ;(importProviderDocuments as Mock).mockResolvedValue({ ...realSlice, dryRun: true })
+    ;(importProviderDocuments as Mock).mockImplementation(async (options) => {
+      await options.onStart('fortnox')
+      return { ...realSlice, dryRun: true }
+    })
     const { ctx, set } = contextWithSettings()
 
     await handler(request(true), ctx)
@@ -327,7 +347,10 @@ describe('POST /import-documents keeps the run outcome (crm#1410)', () => {
   })
 
   it('answers the slice even when the summary cannot be stored', async () => {
-    ;(importProviderDocuments as Mock).mockResolvedValue(realSlice)
+    ;(importProviderDocuments as Mock).mockImplementation(async (options) => {
+      await options.onStart('fortnox')
+      return realSlice
+    })
     const { ctx } = contextWithSettings(vi.fn().mockRejectedValue(new Error('extension_data set failed')))
 
     const { status, body } = await parseJsonResponse<{ success: boolean; result: { linked: number } }>(
