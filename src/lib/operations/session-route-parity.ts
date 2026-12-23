@@ -200,6 +200,11 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'DELETE /api/byra/tasks/rules/:id': covered([`DELETE ${V}/byra-tasks/:id`, 'gnubok_remove_byra_task']),
   'PUT /api/byra/tasks/rules/:id/done/:date': covered([`POST ${V}/byra-tasks/:id/complete`, 'gnubok_complete_byra_task']),
   'DELETE /api/byra/tasks/rules/:id/done/:date': covered([`POST ${V}/byra-tasks/:id/complete`, 'gnubok_complete_byra_task'], 'is_completed false'),
+  // The firm's time register: one door set for the team, no company in the path.
+  'POST /api/byra/time/entries': covered(['POST /api/v1/byra/time-entries', 'gnubok_log_byra_time'], 'an agent door takes many entries at once, each with an external_reference'),
+  'PATCH /api/byra/time/entries/:id': covered(['PATCH /api/v1/byra/time-entries/:id', 'gnubok_update_byra_time']),
+  'DELETE /api/byra/time/entries/:id': covered(['DELETE /api/v1/byra/time-entries/:id', 'gnubok_remove_byra_time']),
+  'PUT /api/byra/time/weeks/:day': covered(['PUT /api/v1/byra/time-weeks/:week', 'gnubok_lock_byra_time_week']),
 
   // ── Settings ───────────────────────────────────────────────────────
   'PUT /api/settings': covered(

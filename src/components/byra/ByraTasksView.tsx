@@ -22,13 +22,11 @@ import { dayHeading, monthName, shortMonthName, weekNumber, weekRange, weekdayNa
 import { quarterlyMonths } from '@/lib/byra/tasks/schedule'
 import { filterWeekByOwner, matchesOwner, weekCounts, withTicks, type OwnerFilter, type TaskOccurrence } from '@/lib/byra/tasks/week'
 import type { ByraTaskRuleView, ByraTasksPageData } from '@/lib/byra/tasks/load'
+import { DAY_BAND_CLASS } from './day-band'
 import { TaskRow } from './TaskRow'
 import { TaskRuleDialog } from './TaskRuleDialog'
 
 type View = 'week' | 'rules'
-
-/** A day's heading over its tasks, as the day bands of Aktivitet (GroupBand): the week reads as one list. */
-const DAY_BAND_CLASS = 'flex h-9 items-end border-b-hairline px-2 pb-1.5 text-xs font-medium text-muted-foreground'
 
 /** A tick made on this page: what it set, and whether it is still being saved. */
 type PageTick = { done: TaskOccurrence['done']; saving: boolean }

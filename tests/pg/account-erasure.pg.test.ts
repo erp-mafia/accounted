@@ -301,6 +301,13 @@ const RETAINED = new Set([
   'byra_task_rules.assignee_user_id',
   'byra_task_rules.created_by',
   'byra_task_completions.done_by',
+  // Hours worked for a byrå's clients: the basis of what the firm invoices
+  // them. An erased person's hours stay with the firm, shown as a deleted
+  // account, and a week it locked stays locked with them.
+  'byra_time_entries.created_by',
+  'byra_time_entries.user_id',
+  'byra_time_weeks.user_id',
+  'byra_time_weeks.locked_by',
   // Who made a byrå's kundkännedom record of a client: the firm's documentation
   // of its due diligence, kept five years after the relationship ends (Lag
   // 2017:630 5 kap. 3 §); an erased author shows as a deleted account.
