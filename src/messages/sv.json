@@ -1164,6 +1164,8 @@
     "first_run_title": "Koppla det som skickar pengar och underlag",
     "first_run_line": "Allt du kopplar landar här, sorterat efter vad som ska göras.",
     "first_run_progress": "{done} av {of} klart",
+    "first_run_line_compact": "Koppla det som skickar pengar och underlag: {done} av {of} klart.",
+    "first_run_show": "Visa stegen",
     "first_run_bank": "Banken",
     "first_run_bank_line": "bankraderna kommer av sig själva",
     "first_run_bank_done": "kopplad, bankraderna kommer av sig själva",

@@ -1164,6 +1164,8 @@
     "first_run_title": "Connect what sends money and documents",
     "first_run_line": "Everything you connect lands here, sorted by what needs doing.",
     "first_run_progress": "{done} of {of} done",
+    "first_run_line_compact": "Connect what sends money and documents: {done} of {of} done.",
+    "first_run_show": "Show the steps",
     "first_run_bank": "The bank",
     "first_run_bank_line": "bank rows come in by themselves",
     "first_run_bank_done": "connected, bank rows come in by themselves",

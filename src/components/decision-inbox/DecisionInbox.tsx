@@ -588,8 +588,10 @@ function DecisionInboxInner({
   // were not saved, and why. Under the heading, whichever heads the page.
   const notices = (
     <>
-      <KallorFirstRun closed={kallorIntroClosed} />
-      {shown === 'hitta' && <HittaMailLine closed={hittaMailHintClosed} />}
+      {/* Over work, the first-visit card is one line; over an empty Inkorg it is the page. */}
+      <KallorFirstRun closed={kallorIntroClosed} compact={!empty} />
+      {/* Hitta's own ask for the mail waits until the card, which asks for it first, is closed. */}
+      {shown === 'hitta' && kallorIntroClosed && <HittaMailLine closed={hittaMailHintClosed} />}
       {movedOpen && <InkorgMovedLine questions={questionsEnabled} onClose={closeMoved} />}
       {previousSystemNotice}
       <UnsavedArrivalsLine
