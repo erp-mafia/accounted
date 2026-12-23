@@ -250,6 +250,18 @@ describe('previewSupplierPaymentBatch', () => {
     expect(preview.debtor_account).toMatchObject({ no_payment_files: true })
   })
 
+  it('keeps naming a Northmill paying account when the bankgiro is what is missing', async () => {
+    // A Northmill name with a Svea BIC: the bank takes the LB file, so the bankgiro is asked for.
+    payingAccountsAre([cashAccount({ bank_name: 'Northmill Bank', iban: SVEA_SETTINGS.iban, bic: SVEA_SETTINGS.bic })])
+    const mock = createQueuedMockSupabase()
+    mock.enqueueMany([{ data: [invoiceRow()] }, { data: [] }, { data: companyRow }, { data: { ...SVEA_SETTINGS, bankgiro: null } }])
+
+    const preview = await previewSupplierPaymentBatch(mock.supabase as unknown as SupabaseClient, COMPANY_ID, { ids: ['inv-1'] })
+
+    expect(preview.debtor_missing).toBe('bankgiro')
+    expect(preview.debtor_account).toMatchObject({ no_payment_files: true })
+  })
+
   it('excludes an invoice a bank payment order still covers, by name', async () => {
     const mock = createQueuedMockSupabase()
     // from() order: supplier_invoices, batch items, companies, settings, open payment orders
