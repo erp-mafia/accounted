@@ -545,26 +545,97 @@ describe('generateResultatrapport', () => {
     expect(mockTrialBalance).toHaveBeenCalledTimes(1)
   })
 
-  it('still drops the comparison for dimension-filtered ranges', async () => {
-    const q = createQueuedMockSupabase()
-    q.enqueue({
-      data: { period_start: '2026-01-01', period_end: '2026-12-31', previous_period_id: 'period-0' },
-      error: null,
+  describe('comparison under a dimension filter', () => {
+    const PERIOD_ROW = { period_start: '2026-01-01', period_end: '2026-12-31', previous_period_id: 'period-0' }
+    const PRIOR_PERIOD_ROW = { id: 'period-0', period_start: '2025-01-01', period_end: '2025-12-31' }
+
+    /** Answers, in order: the period, the accumulating dimensions, the comparison year. */
+    function filteredSupabase(priorRead: unknown) {
+      const q = createQueuedMockSupabase()
+      q.enqueue({ data: PERIOD_ROW, error: null })
+      q.enqueue({ data: [{ sie_dim_no: 6 }], error: null })
+      q.enqueue({ data: priorRead, error: null })
+      return q
+    }
+
+    /** The rent, one trial balance per amount: this year, then the year before. */
+    function rent(...amounts: number[]) {
+      for (const amount of amounts) {
+        mockTrialBalance.mockResolvedValueOnce(
+          tb([makeRow({ account_number: '5010', account_class: 5, closing_debit: amount })])
+        )
+      }
+    }
+
+    it('compares a kostnadsställe with itself in the previous year', async () => {
+      const q = filteredSupabase(PRIOR_PERIOD_ROW)
+      rent(90000, 60000)
+
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const report = await generateResultatrapport(q.supabase as any, 'company-1', 'period-1', {
+        dimensions: { '1': 'KS01' },
+      })
+
+      expect(report.groups[0].rows[0]).toMatchObject({ current_period: -90000, prior_period: -60000 })
+      expect(report.net_result_prior).toBe(-60000)
+      expect(report.prior_period).toEqual({ start: '2025-01-01', end: '2025-12-31' })
+      // That kostnadsställe's own lines, never the whole company's.
+      expect(mockTrialBalance).toHaveBeenNthCalledWith(2, expect.anything(), 'company-1', 'period-0', {
+        closingEntry: 'exclude-all-year-end',
+        dimensions: { '1': 'KS01' },
+      })
     })
 
-    mockTrialBalance.mockResolvedValueOnce(
-      tb([makeRow({ account_number: '3001', account_class: 3, closing_credit: 100000 })])
-    )
+    it('compares several kostnadsställen over a range with the same ones a year earlier', async () => {
+      const q = filteredSupabase([PRIOR_PERIOD_ROW])
+      rent(90000, 60000)
 
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const report = await generateResultatrapport(q.supabase as any, 'company-1', 'period-1', {
-      fromDate: '2026-01-01',
-      toDate: '2026-03-31',
-      dimensions: { '6': 'P001' },
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const report = await generateResultatrapport(q.supabase as any, 'company-1', 'period-1', {
+        fromDate: '2026-01-01',
+        toDate: '2026-03-31',
+        dimensions: { '1': ['KS01', 'KS02'] },
+      })
+
+      expect(report.groups[0].rows[0].prior_period).toBe(-60000)
+      expect(report.prior_period).toEqual({ start: '2025-01-01', end: '2025-03-31' })
+      expect(mockTrialBalance).toHaveBeenNthCalledWith(2, expect.anything(), 'company-1', 'period-0', {
+        closingEntry: 'exclude-all-year-end',
+        fromDate: '2025-01-01',
+        toDate: '2025-03-31',
+        dimensions: { '1': ['KS01', 'KS02'] },
+      })
     })
 
-    expect(report.prior_period).toBeNull()
-    expect(mockTrialBalance).toHaveBeenCalledTimes(1)
+    it.each([
+      ['a project', {}, { '6': 'P001' }],
+      ['a project over a range', { fromDate: '2026-01-01', toDate: '2026-03-31' }, { '6': 'P001' }],
+      ['a project on a kostnadsställe', {}, { '1': 'KS01', '6': 'P001' }],
+    ])('has no comparison for %s: the code may be another project a year earlier', async (_name, range, dimensions) => {
+      const q = filteredSupabase([PRIOR_PERIOD_ROW])
+      rent(90000)
+
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const report = await generateResultatrapport(q.supabase as any, 'company-1', 'period-1', {
+        ...range,
+        dimensions,
+      })
+
+      expect(report.prior_period).toBeNull()
+      expect(mockTrialBalance).toHaveBeenCalledTimes(1)
+    })
+
+    it('fails when the dimension registry cannot be read, instead of guessing', async () => {
+      const q = createQueuedMockSupabase()
+      q.enqueue({ data: PERIOD_ROW, error: null })
+      q.enqueue({ data: null, error: { message: 'connection reset' } })
+      rent(90000)
+
+      await expect(
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        generateResultatrapport(q.supabase as any, 'company-1', 'period-1', { dimensions: { '1': 'KS01' } })
+      ).rejects.toThrow('dimension registry')
+    })
   })
 
   it('fails when the comparison periods cannot be read, instead of an empty comparison', async () => {
