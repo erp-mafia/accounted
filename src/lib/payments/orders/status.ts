@@ -10,7 +10,7 @@
  * decide before writing, and a unit test pins the two lists together. It asks
  * for more on some moves: an order whose payment is signed is cancelled,
  * rejected or failed only on the bank's answer, or on the word of a person who
- * looked in the bank (resolve_payment_order; migration 20261223101000).
+ * looked in the bank (resolve_payment_order; migration 20261223130500).
  */
 
 export const PAYMENT_ORDER_STATUSES = [
