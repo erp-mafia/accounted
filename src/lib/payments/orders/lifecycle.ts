@@ -527,7 +527,7 @@ export async function cancelPaymentOrder(
           status: 'cancelled',
           cancelled_by: ctx.userId,
           cancelled_at: now,
-          // Only what the bank said; undefined keys are left out of the request.
+          // The bank's answer, when it gave one; undefined keys are left out of the request.
           provider_status: providerStatus ?? undefined,
           provider_status_at: providerStatus ? now : undefined,
         })
@@ -736,7 +736,9 @@ export async function cancelPaymentOrder(
     }
     return releaseOrRefuseUnsigned(signing, answer)
   }
-  const done = await markCancelled(order.status, { providerStatus: answer.providerStatus })
+  // A cancel the bank confirmed without a code is its answer all the same, and
+  // the database ends a signed payment on the code (enforce_payment_order_lifecycle).
+  const done = await markCancelled(order.status, { providerStatus: answer.providerStatus || 'CANC' })
   if (!done) {
     ctx.log.error('bank cancelled a payment but its order had moved on', undefined, { orderId: order.id, providerPaymentId: order.provider_payment_id })
   }
