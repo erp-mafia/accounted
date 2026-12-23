@@ -1,6 +1,6 @@
 -- pg-test: tests/pg/payment-orders.pg.test.ts
 --
--- A bank payment whose signing has finished ends only on the bank's answer.
+-- A signed bank payment ends only on the bank's answer.
 --
 -- enforce_payment_order_lifecycle() let any service role write end such an
 -- order, whatever the bank had said about it. A bank can answer that it has
@@ -14,20 +14,21 @@
 -- An order whose payment at the bank is signed now becomes cancelled, rejected
 -- or failed only
 --   - with the bank's answer on it: provider_status CANC or RJCT, the codes of
---     the one provider there is (another vocabulary is added here first). The
---     status sync, the signing poll and a cancel the bank confirmed write it in
---     the statement that ends the order (applyProviderState and
---     cancelPaymentOrder, src/lib/payments/orders/);
+--     the one provider there is (one with other codes needs a new version of
+--     this function first). The status sync, the signing poll and a cancel the
+--     bank confirmed write it in the statement that ends the order
+--     (applyProviderState and cancelPaymentOrder, src/lib/payments/orders/);
 --   - or by resolve_payment_order, not_at_bank: a person has looked in the
 --     online bank, the bank does not find the payment or cannot be asked, and
 --     two weeks have passed since the signing and the bank's last answer. The
 --     function recorded that after its update; it now records it before, so
 --     the trigger reads the event as the evidence it is.
 -- Signed is what its signing says (signed_at, or signed or awaiting a second
--- signer) or what the order does (signed_at, or accepted or awaiting a second
--- signer): the outcome of a BankID may never reach us, and its signing then
--- stays created or failed while the bank's answer moves the order on. An order
--- with neither, and one the bank holds no payment for, end as before.
+-- signer), what the order says (accepted or awaiting a second signer), or what
+-- any payment of the signing says (signed_at). One BankID signs them all, its
+-- outcome may never reach us (its signing then stays created or failed), and
+-- a bank may confirm one payment minutes before the rest. An order with none
+-- of these, and one the bank holds no payment for, end as before.
 --
 -- Both bodies are copied from their newest definitions, the ones production
 -- runs: 20261010090000_payment_orders.sql (the trigger function, plus this one
@@ -215,19 +216,22 @@ BEGIN
     IF NEW.status IN ('cancelled', 'rejected', 'failed')
        AND OLD.provider_payment_id IS NOT NULL
        AND upper(coalesce(NEW.provider_status, '')) NOT IN ('CANC', 'RJCT')
-       AND (OLD.signed_at IS NOT NULL
-            OR OLD.status IN ('awaiting_second_signer', 'accepted')
+       AND (OLD.status IN ('awaiting_second_signer', 'accepted')
             OR EXISTS (SELECT 1 FROM public.payment_order_batches b
                         WHERE b.id = OLD.batch_id
                           AND b.company_id = OLD.company_id
-                          AND (b.signed_at IS NOT NULL OR b.status IN ('signed', 'awaiting_second_signer'))))
+                          AND (b.signed_at IS NOT NULL OR b.status IN ('signed', 'awaiting_second_signer')))
+            OR EXISTS (SELECT 1 FROM public.payment_orders s
+                        WHERE s.batch_id = OLD.batch_id
+                          AND s.company_id = OLD.company_id
+                          AND s.signed_at IS NOT NULL))
        AND NOT EXISTS (SELECT 1 FROM public.payment_order_events e
                         WHERE e.payment_order_id = OLD.id
                           AND e.company_id = OLD.company_id
                           AND e.event_type = 'cancelled'
                           AND e.detail ->> 'resolution' = 'not_at_bank'
                           AND e.detail ->> 'provider_payment_id' = OLD.provider_payment_id) THEN
-      RAISE EXCEPTION 'payment_orders: the signing of this payment has finished, so the bank may still pay it and it is not moved from % to % on our word. It ends on the bank''s answer that it is cancelled or rejected (provider_status CANC or RJCT on the order), or through resolve_payment_order, once the bank no longer finds it two weeks after the signing', OLD.status, NEW.status
+      RAISE EXCEPTION 'payment_orders: this payment is signed, so the bank may still pay it and it is not moved from % to % on our word. It ends on the bank''s answer that it is cancelled or rejected (provider_status CANC or RJCT on the order), or through resolve_payment_order, once the bank no longer finds it two weeks after the signing', OLD.status, NEW.status
         USING ERRCODE = 'check_violation';
     END IF;
   END IF;
@@ -341,8 +345,8 @@ BEGIN
                                                               'has_payment_id', v_order.provider_payment_id IS NOT NULL,
                                                               'outcome_unknown', v_order.outcome_unknown_at IS NOT NULL));
     END IF;
-    -- The event before the move: the lifecycle trigger ends a payment whose
-    -- signing has finished on the bank's answer, or on this event of it.
+    -- The event before the move: the lifecycle trigger ends a signed payment
+    -- on the bank's answer, or on this event of it.
     INSERT INTO public.payment_order_events
       (company_id, payment_order_id, event_type, from_status, to_status, actor_user_id, detail)
     VALUES

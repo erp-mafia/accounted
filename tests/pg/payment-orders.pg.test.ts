@@ -1038,7 +1038,7 @@ describe('release_payment_order', () => {
   })
 })
 
-describe('a payment whose signing has finished', () => {
+describe('a signed payment', () => {
   /** At the bank, its BankID finished, and the bank has only said that it received it (RCVD). */
   async function signedOrder(signing: 'signed' | 'awaiting_second_signer' | 'rejected' = 'signed') {
     const paymentId = `op-pay-${randomUUID().slice(0, 8)}`
@@ -1055,7 +1055,7 @@ describe('a payment whose signing has finished', () => {
   const statusOf = async (orderId: string) =>
     (await getPool().query(`SELECT status FROM public.payment_orders WHERE id = $1`, [orderId])).rows[0].status as string
 
-  const REFUSED = /signing of this payment has finished.*provider_status CANC or RJCT.*resolve_payment_order/
+  const REFUSED = /this payment is signed.*provider_status CANC or RJCT.*resolve_payment_order/
 
   it.each(['signed', 'awaiting_second_signer', 'rejected'] as const)('is not ended while the bank may still pay it, and keeps its invoice from a second payment (signing %s)', async (signing) => {
     const ctx = await signedOrder(signing)

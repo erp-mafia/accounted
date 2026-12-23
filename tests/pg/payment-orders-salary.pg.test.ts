@@ -648,7 +648,7 @@ describe('signing a salary order', () => {
     await getPool().query(`UPDATE public.payment_order_batches SET status = 'signed', signed_at = now() WHERE id = $1`, [batch!.id])
 
     const anna = orderOf(orders, p.annaId)
-    await expect(setStatus(anna.id, 'cancelled', `, cancelled_at = now()`)).rejects.toThrow(/signing of this payment has finished/)
+    await expect(setStatus(anna.id, 'cancelled', `, cancelled_at = now()`)).rejects.toThrow(/this payment is signed/)
     expect(await createSalaryOrders(p)).toMatchObject({ ok: false, code: 'nothing_to_pay', details: { in_payment: 2 } })
 
     // Once the bank has cancelled it, it is paid again.
