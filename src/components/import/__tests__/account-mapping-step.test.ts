@@ -4,6 +4,7 @@ import { renderToString } from 'react-dom/server'
 import { NextIntlClientProvider } from 'next-intl'
 import sv from '@/messages/sv.json'
 import { BAS_REFERENCE } from '@/lib/bookkeeping/bas-reference'
+import { enrichAccountMappingsWithVat } from '@/lib/import/account-vat-treatment'
 import type { AccountMapping } from '@/lib/import/types'
 import type { ImportNotice } from '@/lib/import/notices'
 import type { BASAccount } from '@/types'
@@ -76,14 +77,14 @@ const PENDING = CHART.filter((a) => a.account_class === 3 || a.account_class ===
 
 function render(
   mappings: AccountMapping[],
-  extra: { notices?: ImportNotice[] } = {},
+  extra: { notices?: ImportNotice[] } & Partial<Pick<ComponentProps<typeof AccountMappingStep>, 'onVatTreatmentChange'>> = {},
 ): string {
   rendered.length = 0
   const step = createElement(AccountMappingStep, {
     mappings,
     basAccounts: CHART,
     onMappingChange: () => {},
-    onVatTreatmentChange: () => {},
+    onVatTreatmentChange: extra.onVatTreatmentChange ?? (() => {}),
     onConfirmAllVatTreatments: () => {},
     onContinue: () => {},
     onBack: () => {},
@@ -453,5 +454,30 @@ describe('AccountMappingStep match column', () => {
 
   it('writes a text label on one line', () => {
     expect(render([row({})])).toMatch(/<span class="[^"]*\bwhitespace-nowrap\b[^"]*">BAS-konto<\/span>/)
+  })
+})
+
+describe('AccountMappingStep momskod picked by the user', () => {
+  it('brings its own sats, leaves one the company chose, and with none gives back the kontoplan\'s', () => {
+    const inChart = (account_number: string, default_vat_rate: number) => ({ account_number, default_vat_rate, default_vat_treatment: null })
+    const mappings = enrichAccountMappingsWithVat(
+      ['3001', '3002', '3041'].map((account_number) => ({
+        ...pendingRow({ account_number, account_name: 'Försäljning' }),
+        ...(account_number === '3002' ? { providerVatCode: 'MP1', providerVatTreatment: 'standard_25' as const } : {}),
+      })),
+      [inChart('3001', 0.25), inChart('3002', 0.12), inChart('3041', 0.25)] as never[],
+    )
+    const picked: unknown[][] = []
+    // The provider's screen gives the step a kontoplan without momssatser.
+    render(mappings, { onVatTreatmentChange: (...answer) => picked.push(answer) })
+    for (const { part, props } of rendered) {
+      const pick = part === 'select' && { none: 'reduced_12', standard_25: 'none' }[String(props.value)]
+      if (pick) (props.onValueChange as (value: string) => void)(pick)
+    }
+    expect(picked).toEqual([
+      ['3001', 'reduced_12', 0.12],
+      ['3002', null, 0.12],
+      ['3041', 'reduced_12', 0.25],
+    ])
   })
 })
