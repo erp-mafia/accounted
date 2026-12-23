@@ -5829,9 +5829,9 @@ const FX: Record<string, StructuredErrorEntry> = {
   FX_MONTHLY_REVALUATION_CORRECTION_REFUSED: {
     httpStatus: 409,
     message_sv:
-      'Valutaomvärderingen per månadsskifte och dess återföring rättas inte var för sig: de tar ut varandra över månadsskiftet. Makulera verifikatet på sitt eget datum och omvärdera per månadsskiftet igen under Inställningar, Bokföring och skatt, så bokförs ett nytt par.',
+      'Valutaomvärderingen per månadsskifte och dess återföring rättas inte var för sig: de tar ut varandra över månadsskiftet. Makulera verifikatet på sitt eget datum och omvärdera per månadsskiftet igen under Inställningar, Bokföring, så bokförs ett nytt par.',
     message_en:
-      'A month-end currency revaluation and its återföring are not corrected one at a time: they net to zero across the month end. Reverse the verifikat on its own date and run the month-end revaluation again under Settings, Bookkeeping and tax, which books a new pair.',
+      'A month-end currency revaluation and its återföring are not corrected one at a time: they net to zero across the month end. Reverse the verifikat on its own date and run the month-end revaluation again under Settings, Bookkeeping, which books a new pair.',
     retryable: false,
     remediation: {
       description:

@@ -137,7 +137,7 @@ describe('answerSupportQuestion', () => {
   })
 
   it("puts the company's bank switch lines in the user turn, after its standing and before its menu", async () => {
-    const block = 'Bankkopplingen:\n- Byts till ny koppling med BankID under Kopplingar: Swedbank.'
+    const block = 'Bankkopplingen:\n- Byts till ny koppling med BankID under Inställningar → Källor → Bank: Swedbank.'
     loadBankSwitchLines.mockResolvedValue(block)
     await ask()
     expect(loadBankSwitchLines).toHaveBeenCalledWith(supabase, COMPANY)
