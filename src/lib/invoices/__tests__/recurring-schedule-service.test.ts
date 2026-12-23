@@ -2329,28 +2329,29 @@ describe('executeRecurringSchedule text rows and placeholders', () => {
       )
     })
 
-    it('measures a foreign line in kronor, and in its own currency while the rate is unknown', async () => {
+    it('counts a foreign line at half its worth, in its own currency while the rate is unknown', async () => {
       const line = (id: string, unitPrice: number) => ({
         id, schedule_id: 'sched-1', sort_order: 0, line_type: 'product', description: id, quantity: 1, unit: 'st', unit_price: unitPrice, vat_rate: 25, accrue_to_period: true,
       })
       const deferred = { accrual_period_start: '2027-01-01', accrual_period_end: '2028-12-31', accrual_balance_account: '2970' }
-      const schedule = rent({ currency: 'EUR', interval_months: 24, items: [line('a', 0.02), line('b', 0.03), line('c', 1000)] })
+      const schedule = (currency: string, ...prices: number[]) =>
+        rent({ currency, interval_months: 24, items: prices.map((price, i) => line(`rad ${i + 1}`, price)) })
 
-      // 0.02 EUR is 23 öre, 0.03 EUR is 35 öre: the second gives 24 months an öre each.
+      // Half of 0.04 EUR is 23 öre, half of 0.05 EUR is 29 öre: the second gives 24 months an öre each.
       mockFetchExchangeRate.mockResolvedValueOnce({ currency: 'EUR', rate: 11.5, date: '2026-12-15' })
       enqueueAccrualSpawn()
-      await executeRecurringSchedule(client, schedule, december)
-      expect(lines()[0]).toMatchObject({ line_total: 0.02, ...NOT_DEFERRED })
-      expect(lines()[1]).toMatchObject({ line_total: 0.03, ...deferred })
+      await executeRecurringSchedule(client, schedule('EUR', 0.04, 0.05, 1000), december)
+      expect(lines()[0]).toMatchObject({ line_total: 0.04, ...NOT_DEFERRED })
+      expect(lines()[1]).toMatchObject({ line_total: 0.05, ...deferred })
       expect(lines()[2]).toMatchObject({ line_total: 1000, ...deferred })
 
-      // No rate at the run: measured in euro, 3 cents are too few for 24 months.
+      // No rate at the run. 0.24 NOK is 22 öre once the draft gets a rate of 0.9: too few for 24 months.
       delete inserted['invoice_items']
       mockFetchExchangeRate.mockResolvedValueOnce(null)
       enqueueAccrualSpawn()
-      const result = await executeRecurringSchedule(client, schedule, december)
-      expect(lines()[0]).toMatchObject({ line_total: 0.02, ...NOT_DEFERRED })
-      expect(lines()[1]).toMatchObject({ line_total: 0.03, ...NOT_DEFERRED })
+      const result = await executeRecurringSchedule(client, schedule('NOK', 0.24, 0.48, 1000), december)
+      expect(lines()[0]).toMatchObject({ line_total: 0.24, ...NOT_DEFERRED })
+      expect(lines()[1]).toMatchObject({ line_total: 0.48, ...deferred })
       expect(lines()[2]).toMatchObject({ line_total: 1000, ...deferred })
       expect(result.warning).toContain('beloppet är för litet')
     })
