@@ -4293,8 +4293,8 @@ async function resolveJournalEntryRef(
  * unstaged because enforce_period_lock_documents refuses the link there.
  * reopen_tool is the way back for that state: unlock a locked year, reopen a
  * year marked closed in the previous system (klarmarkerat); a year closed by
- * a year-end run here has none: only the company owner reopens it, in the
- * app, and no tool does.
+ * a year-end run here has none: only the company owner or an admin of the
+ * byrå that manages the company reopens it, in the app, and no tool does.
  */
 interface LockedLinkPeriod {
   fiscal_period_id: string
@@ -4368,7 +4368,7 @@ function lockedPeriodLinkError(total: number, periods: LockedLinkPeriod[], other
       ? 'is locked: unlock it with gnubok_unlock_period'
       : p.reopen_tool === 'gnubok_reopen_fiscal_period_external'
         ? 'is marked closed in the previous system: reopen it with gnubok_reopen_fiscal_period_external'
-        : 'was closed by a year-end run here: only the company owner can reopen it, in the app (Inställningar → Bokföring och skatt → Räkenskapsår), while its årsredovisning is not signed, adopted or filed'
+        : 'was closed by a year-end run here: only the company owner or an admin at the accounting firm can reopen it, in the app (Inställningar → Bokföring och skatt → Räkenskapsår), while its årsredovisning is not signed, adopted or filed'
     return `fiscal_year ${p.fiscal_year} (fiscal_period_id ${p.fiscal_period_id}, ${rows(p.row_count)}) ${state}.`
   })
   const reopenable = periods.filter((p) => p.reopen_tool !== null)
@@ -4384,7 +4384,7 @@ function lockedPeriodLinkError(total: number, periods: LockedLinkPeriod[], other
       description:
         'Reopen the year, stage the links again, then lock or klarmarkera it again: gnubok_reopen_fiscal_period_external ' +
         'for a year marked closed in the previous system, gnubok_unlock_period for a locked year that is not closed. ' +
-        'A year closed by a year-end run here is reopened only by the company owner in the app (Inställningar → Bokföring och skatt → ' +
+        'A year closed by a year-end run here is reopened only by the company owner or an admin at the accounting firm in the app (Inställningar → Bokföring och skatt → ' +
         'Räkenskapsår) while its årsredovisning is not signed, adopted or filed; there is no API or MCP door. A year that ' +
         'stays closed keeps the document archived unlinked.',
       ...(first ? { tool: first.reopen_tool } : {}),
@@ -25941,7 +25941,7 @@ export const tools: McpTool[] = [
     name: 'gnubok_close_period',
     keywords: ['stäng period', 'periodstängning', 'månadsavslut', 'månadsbokslut'],
     title: 'Close Fiscal Period',
-    description: 'Stage period close (irreversible per BFL). Requires period locked + year-end closing entry posted. High-risk: always staged, never auto-committed.',
+    description: 'Stage period close (no tool reopens it). Requires period locked + year-end closing entry posted. High-risk: always staged, never auto-committed.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -25988,7 +25988,7 @@ export const tools: McpTool[] = [
         },
         actor,
         next: {
-          description: 'Closing is irreversible. Verify the balance sheet and income statement first.',
+          description: 'No tool reopens a closed year. Verify the balance sheet and income statement first.',
           tool: 'gnubok_get_balance_sheet',
           args: { fiscal_period_id: fiscalPeriodId },
         },

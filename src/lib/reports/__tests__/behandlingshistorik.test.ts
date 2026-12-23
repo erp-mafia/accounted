@@ -3519,6 +3519,47 @@ describe('generateBehandlingshistorik: a period decision is one event', () => {
     expect(events[0].actor.label).toBe('Byråns nyckel åt Användare user-1')
   })
 
+  it('a byrå admin\'s reopen shows once too, and says it was the byrå', async () => {
+    const closed = { is_closed: true, closed_at: CLOSED, locked_at: CLOSED, closing_entry_id: 'ce-1' }
+    const events = await eventsFor([
+      triggerRow({
+        id: 'trig',
+        action: 'UPDATE',
+        old_state: periodRow(closed),
+        new_state: periodRow({ closing_entry_id: 'ce-1' }),
+      }),
+      ownerReopenRow({
+        id: 'byra-reopen',
+        description:
+          'Fiscal year reopened by a byrå admin: RÅ 2025 (2025-01-01 to 2025-12-31). The byrå admin confirmed the ' +
+          'årsredovisning was not signed, adopted at a stämma or filed; the year-end closing is reversed by storno, nothing is deleted.',
+        old_state: closed,
+        new_state: {
+          is_closed: false,
+          closed_at: null,
+          locked_at: null,
+          resumed: false,
+          confirmation: {
+            confirmed_name: 'RÅ 2025',
+            annual_report_not_signed_adopted_or_filed: true,
+            confirmed_by: 'byra_admin',
+          },
+        },
+      }),
+    ])
+
+    expect(events).toHaveLength(1)
+    expect(events[0]).toMatchObject({
+      id: 'audit:byra-reopen',
+      code: 'period.reopened',
+      event: 'Räkenskapsår öppnat igen av byråns administratör (bokslutet återförs med storno)',
+      object: 'RÅ 2025',
+    })
+    expect(events[0].details).toEqual([
+      'Byråns administratör bekräftade att årsredovisningen inte är undertecknad, fastställd på stämma eller inskickad',
+    ])
+  })
+
   it('an owner\'s reopen of a year left open with its closing entry, and locked again, shows once too', async () => {
     // Open with the bokslutsverifikat still linked, then locked: the reopen lifts the lock.
     const resumed = { is_closed: false, closed_at: null, locked_at: LOCKED, closing_entry_id: 'ce-1' }

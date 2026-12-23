@@ -340,7 +340,7 @@ describe('the K3 scope checks on the books as they stand', () => {
     it('sends a year closed with a bokslut to its owner, then to the step and the bokslut again', async () => {
       const closed = await notComputed({ year: { is_closed: true, locked_at: '2027-02-01T00:00:00Z', closing_entry_id: 'je-close-2026' } })
       expect(closed.way_out).toBe('reopen_year')
-      expect(closed.remediation).toMatch(/^Bokslutet för räkenskapsåret är gjort, och bara företagets ägare kan öppna året igen, med Öppna igen under Inställningar, Räkenskapsår\./)
+      expect(closed.remediation).toMatch(/^Bokslutet för räkenskapsåret är gjort, och bara företagets ägare eller en administratör på redovisningsbyrån kan öppna året igen, med Öppna igen under Inställningar, Räkenskapsår\./)
       expect(closed.remediation).toMatch(/Gör sedan bokslutet för året igen\.$/)
     })
 

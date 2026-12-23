@@ -2495,7 +2495,7 @@
     "warning_unlock_period": "By clicking approve, the period is unlocked. Use this only for corrections; lock it again afterwards.",
     "warning_undo_sie_import": "By clicking approve, the import is undone: every imported voucher gets a reversal, nothing is deleted.",
     "warning_acknowledge_opening_balance_review": "By clicking approve, the review of the fiscal year's opening balances is confirmed and the reminder goes away. Opening balances and vouchers do not change, even where they differ from the previous year's closing balances.",
-    "warning_close_period": "By clicking approve, the period is closed permanently (BFL). The closing cannot be undone.",
+    "warning_close_period": "By clicking approve, the period is closed. Nothing more can be posted in it.",
     "warning_run_year_end": "By clicking approve, the year-end closing runs: the result accounts are cleared, the period is locked and the next period is created.",
     "warning_set_opening_balances": "By clicking approve, the opening balance is booked in the next period.",
     "warning_run_currency_revaluation": "By clicking approve, the currency revaluation is booked (3960/7960).",
@@ -5276,7 +5276,7 @@
     "series_help": "Which series is preselected for manual bookkeeping. Can be changed per voucher.",
     "series_save_failed": "Could not save",
     "fy_heading": "Fiscal years",
-    "fy_help": "Fiscal years are created automatically when you book or import data outside existing years, but you can also set up a new year in advance here. A new year must chain directly onto an existing year, and the prior year may need to be locked first. The company owner can reopen a year closed with a year-end closing in Accounted here, as long as its annual report has not been signed, adopted or filed; otherwise, corrections are posted as new vouchers in the open year.",
+    "fy_help": "Fiscal years are created automatically when you book or import data outside existing years, but you can also set up a new year in advance here. A new year must chain directly onto an existing year, and the prior year may need to be locked first. The company owner or an admin at the accounting firm can reopen a year closed with a year-end closing in Accounted here, as long as its annual report has not been signed, adopted or filed; otherwise, corrections are posted as new vouchers in the open year.",
     "fy_create": "Create fiscal year",
     "fy_empty": "No fiscal years created yet.",
     "fy_load_error": "Could not load fiscal years. Please try again.",
@@ -12002,7 +12002,7 @@
     "download_pdf": "Download PDF",
     "toast_pdf_failed": "Could not create the PDF",
     "correct_menu": "Correct",
-    "correct_menu_year_closed": "The year is closed with a year-end closing, so nothing can change in it. Correct lines posts the storno and the corrected voucher in the first open period, referring to this voucher, which stays as it is. If the annual report has not been signed, adopted or filed, the company owner can instead reopen the year under Settings → Bookkeeping and tax → Fiscal years.",
+    "correct_menu_year_closed": "The year is closed with a year-end closing, so nothing can change in it. Correct lines posts the storno and the corrected voucher in the first open period, referring to this voucher, which stays as it is. If the annual report has not been signed, adopted or filed, the company owner or an admin at the accounting firm can instead reopen the year under Settings → Bookkeeping and tax → Fiscal years.",
     "correct_menu_period_filed": "The VAT return for {period} is already filed ({date}). If the correction changes the figures behind it, the return may need correcting.",
     "correct_menu_k3_transition": "This voucher posts the transition to K3, so only its text is corrected: its lines and date change neither inside the voucher nor with a correction entry. To change the transition, choose Reverse (storno): it then opens again and can be posted again under Year-end.",
     "correct_metadata_date_k3_transition": "This voucher posts the transition to K3 and keeps the transition date. Reverse it (storno) to change the transition.",
@@ -12016,7 +12016,7 @@
     "struck_marker_imported": "Struck in the source system before import",
     "struck_marker_imported_by": "Struck in the source system by {actor}",
     "help_rattelse_tracks_open": "While the period is open and unlocked, a posted voucher is corrected inside the voucher itself: strike lines or change the text and date. The original stays visible with a strikethrough and every correction is logged with who and when.",
-    "help_rattelse_tracks_locked": "Once the period is locked, the year is closed with a year-end closing, or the date is on or before the lock date, storno is the only path: Correct lines posts the storno and the corrected voucher in the first open period, referring to the original, which stays as it is. If the correction changes the VAT of a period already declared, the filed declaration may need correcting. If the annual report for a closed year has not been signed, adopted or filed, the company owner can instead reopen the year under Settings → Bookkeeping and tax → Fiscal years.",
+    "help_rattelse_tracks_locked": "Once the period is locked, the year is closed with a year-end closing, or the date is on or before the lock date, storno is the only path: Correct lines posts the storno and the corrected voucher in the first open period, referring to the original, which stays as it is. If the correction changes the VAT of a period already declared, the filed declaration may need correcting. If the annual report for a closed year has not been signed, adopted or filed, the company owner or an admin at the accounting firm can instead reopen the year under Settings → Bookkeeping and tax → Fiscal years.",
     "rattelse_history_title": "Correction history",
     "rattelse_kind_metadata": "Text/date corrected",
     "rattelse_kind_lines": "Lines struck and replaced",
@@ -18520,7 +18520,15 @@
       "events_unread_hint": "Bolagsverket's events could not be fetched, so the list may be out of date. Update again later."
     }
   },
+  "yearEndExecute": {
+    "closes": "The period is locked and closed",
+    "can_be_reopened": "If something needs to change afterwards, for example after the auditor's review, the company owner or an admin at the accounting firm can reopen the year from the annual report. The year-end closing is then reversed by storno. This works as long as the annual report has not been signed, adopted or filed.",
+    "cannot_be_reopened": "You cannot reopen the year yourself afterwards. Post corrections after the year-end closing in the new period.",
+    "confirm_can_be_reopened": "{period} is closed and locked. The year can be reopened as long as the annual report has not been signed, adopted or filed.",
+    "confirm_cannot_be_reopened": "{period} is closed and locked. You cannot reopen the year yourself afterwards."
+  },
   "yearEndResult": {
+    "reopen_note": "If something needs to change, you can open the year as long as the annual report has not been signed, adopted or filed.",
     "open_ink2": "Income tax return (INK2)",
     "open_ne": "NE appendix"
   },
@@ -18586,7 +18594,7 @@
     "sub_progress": "{done} of {total}",
     "sub_k3": "draft only",
     "next_label": "Next step:",
-    "next_close_year": "Close the fiscal year first. The annual report builds on the closed year.",
+    "next_close_year": "The annual report is a draft until the year-end closing is done. If you have an auditor, let them review it first, then run the year-end closing.",
     "next_save_scope": "Answer the scope and framework questions and save the assessment.",
     "next_fix_company": "Complete the missing company details listed under Scope.",
     "next_save_text": "Save your changes to the texts.",
@@ -26308,6 +26316,13 @@
     "created_toast": "{name} was added"
   },
   "dispositions_tax_basis": {
+    "reverse_tax": "Reverse the tax and recalculate",
+    "reverse_tax_first": "Reverse the booked corporate tax before you continue.",
+    "reverse_tax_confirm_title": "Reverse the booked tax?",
+    "reverse_tax_confirm": "Voucher {voucher} with {amount} in corporate tax is reversed by a storno dated {date}. The tax is then recalculated on the books as they are now, and you post it here in this step.",
+    "reverse_tax_done": "The tax in voucher {voucher} is reversed",
+    "reverse_tax_done_next": "The new tax is proposed here in this step. It is not posted yet.",
+    "reverse_tax_failed": "The tax could not be reversed.",
     "uppdragstagare_title": "Disclosures about the annual report",
     "uppdragstagare_question": "Was the annual report prepared with the assistance of a paid accounting professional? The answer is given in the income tax return (INK2S).",
     "uppdragstagare_definition": "This means someone who is not employed by the company and has performed services for payment, for example an accounting consultant or auditor. If the company only asked for advice or help with a single question, that person has not assisted with the annual report. The answer concerns only the annual report, not the tax return (Skatteverket, SKV 294).",

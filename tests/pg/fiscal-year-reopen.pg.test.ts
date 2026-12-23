@@ -15,7 +15,8 @@ import {
 // (migration 20261018120000, crm#1290): reopen_closed_fiscal_year is the gate
 // and the state change, the engine then reverses the bokslut by storno and
 // detaches closing_entry_id. Every step here runs as the authenticated owner,
-// the role the app uses for both halves.
+// the role the app uses for both halves. An admin of the byrå that manages the
+// company may do the same (migration 20261223190000).
 
 const ORG = '5560125790'
 
@@ -159,6 +160,41 @@ async function reopen(
   return rows[0].r
 }
 
+/**
+ * A byrå, or a personal team, with one person in it. When it manages the
+ * company the person's company role comes from the team role, by
+ * sync_team_member_to_companies, as in the app.
+ */
+async function insertTeamPerson(params: {
+  kind: 'byra' | 'personal'
+  teamRole: 'owner' | 'admin' | 'member'
+  managesCompanyId?: string
+}): Promise<string> {
+  const teamOwnerId = await insertAuthUser()
+  const teamId = randomUUID()
+  await getPool().query(
+    `INSERT INTO public.teams (id, name, created_by, kind) VALUES ($1, 'Team', $2, $3)`,
+    [teamId, teamOwnerId, params.kind],
+  )
+  if (params.managesCompanyId) {
+    await getPool().query(`UPDATE public.companies SET team_id = $2 WHERE id = $1`, [params.managesCompanyId, teamId])
+  }
+  const userId = await insertAuthUser()
+  await getPool().query(
+    `INSERT INTO public.team_members (team_id, user_id, role) VALUES ($1, $2, $3)`,
+    [teamId, userId, params.teamRole],
+  )
+  return userId
+}
+
+async function companyRole(companyId: string, userId: string): Promise<string | undefined> {
+  const { rows } = await getPool().query<{ role: string }>(
+    `SELECT role FROM public.company_members WHERE company_id = $1 AND user_id = $2`,
+    [companyId, userId],
+  )
+  return rows[0]?.role
+}
+
 async function blockerCodes(s: Seed): Promise<string[]> {
   const result = await withUserContext(s.ownerId, (client) => eligibility(client, s))
   return (result.blockers ?? []).map((b) => b.code)
@@ -171,6 +207,7 @@ async function postStorno(
   originalId: string,
   periodId: string,
   date: string,
+  userId = s.ownerId,
 ): Promise<string> {
   const stornoId = randomUUID()
   await client.query(
@@ -178,7 +215,7 @@ async function postStorno(
        (id, user_id, company_id, fiscal_period_id, voucher_number, voucher_series,
         entry_date, description, source_type, reverses_id, status)
      VALUES ($1, $2, $3, $4, 0, 'A', $5, 'Makulering', 'storno', $6, 'draft')`,
-    [stornoId, s.ownerId, s.companyId, periodId, date, originalId],
+    [stornoId, userId, s.companyId, periodId, date, originalId],
   )
   await client.query(
     `INSERT INTO public.journal_entry_lines
@@ -238,7 +275,11 @@ describe('reopen_closed_fiscal_year: the owner reopens a year closed with a boks
       )
       expect(audit).toHaveLength(1)
       expect(audit[0].new_state).toMatchObject({
-        confirmation: { confirmed_name: '2025', annual_report_not_signed_adopted_or_filed: true },
+        confirmation: {
+          confirmed_name: '2025',
+          annual_report_not_signed_adopted_or_filed: true,
+          confirmed_by: 'owner',
+        },
         superseded_annual_report_version_ids: [s.versionId],
         voided_signature_request_ids: [s.signatureId],
       })
@@ -308,7 +349,93 @@ describe('reopen_closed_fiscal_year: the owner reopens a year closed with a boks
     })
   })
 
-  it('refuses everyone but the owner', async () => {
+  it('lets an admin of the byrå that manages the company reopen, and says who confirmed', async () => {
+    for (const teamRole of ['owner', 'admin'] as const) {
+      const s = await seed()
+      const userId = await insertTeamPerson({ kind: 'byra', teamRole, managesCompanyId: s.companyId })
+      expect(await companyRole(s.companyId, userId)).toBe('admin')
+      await setActiveCompany(userId, s.companyId)
+
+      await withUserContext(userId, async (client) => {
+        expect(await eligibility(client, s)).toMatchObject({ ok: true, eligible: true, blockers: [] })
+        expect(await reopen(client, s)).toMatchObject({ ok: true, resumed: false })
+
+        const { rows: audit } = await client.query(
+          `SELECT user_id, description, new_state FROM public.audit_log
+            WHERE company_id = $1 AND table_name = 'fiscal_periods' AND record_id = $2
+              AND description LIKE 'Fiscal year reopened by %'`,
+          [s.companyId, s.closedId],
+        )
+        expect(audit).toHaveLength(1)
+        expect(audit[0].user_id).toBe(userId)
+        expect(audit[0].description).toMatch(
+          /^Fiscal year reopened by a byrå admin: 2025 \(2025-01-01 to 2025-12-31\)\. The byrå admin confirmed the årsredovisning/,
+        )
+        expect(audit[0].new_state).toMatchObject({ confirmation: { confirmed_by: 'byra_admin' } })
+
+        // The engine's half works for the byrå admin as well.
+        await postStorno(client, s, s.appropriationId, s.nextId, '2026-01-01', userId)
+        await postStorno(client, s, s.ibId, s.nextId, '2026-01-01', userId)
+        await client.query(
+          `UPDATE public.fiscal_periods SET opening_balances_set = false WHERE id = $1 AND opening_balance_entry_id = $2`,
+          [s.nextId, s.ibId],
+        )
+        await client.query(
+          `UPDATE public.fiscal_periods SET opening_balance_entry_id = NULL WHERE id = $1 AND opening_balance_entry_id = $2`,
+          [s.nextId, s.ibId],
+        )
+        await postStorno(client, s, s.closingId, s.closedId, '2025-12-31', userId)
+        const detached = await client.query(
+          `UPDATE public.fiscal_periods SET closing_entry_id = NULL WHERE id = $1 AND closing_entry_id = $2`,
+          [s.closedId, s.closingId],
+        )
+        expect(detached.rowCount).toBe(1)
+      })
+    }
+  })
+
+  it('refuses a byrå member, a personal team and an admin of another byrå', async () => {
+    const refused = async (s: Seed, userId: string) => {
+      await setActiveCompany(userId, s.companyId)
+      await withUserContext(userId, async (client) => {
+        expect(await eligibility(client, s)).toEqual({ ok: false, code: 'FISCAL_YEAR_REOPEN_FORBIDDEN' })
+        expect(await reopen(client, s)).toEqual({ ok: false, code: 'FISCAL_YEAR_REOPEN_FORBIDDEN' })
+      })
+    }
+
+    const byraClient = await seed()
+    const member = await insertTeamPerson({ kind: 'byra', teamRole: 'member', managesCompanyId: byraClient.companyId })
+    expect(await companyRole(byraClient.companyId, member)).toBe('member')
+    await refused(byraClient, member)
+
+    // The same person made admin in this one company: still not an admin of the byrå.
+    await getPool().query(
+      `UPDATE public.company_members SET role = 'admin' WHERE company_id = $1 AND user_id = $2`,
+      [byraClient.companyId, member],
+    )
+    expect(await companyRole(byraClient.companyId, member)).toBe('admin')
+    await refused(byraClient, member)
+
+    // A company admin whose byrå is not the one that manages the company.
+    const otherByra = await insertTeamPerson({ kind: 'byra', teamRole: 'admin' })
+    await insertCompanyMember({ companyId: byraClient.companyId, userId: otherByra, role: 'admin' })
+    await refused(byraClient, otherByra)
+
+    const personal = await seed()
+    const teammate = await insertTeamPerson({ kind: 'personal', teamRole: 'admin', managesCompanyId: personal.companyId })
+    expect(await companyRole(personal.companyId, teammate)).toBe('admin')
+    await refused(personal, teammate)
+  })
+
+  it('keeps the answer to who may reopen inside the database', async () => {
+    const { rows } = await getPool().query<{ role: string; allowed: boolean }>(
+      `SELECT r.role, has_function_privilege(r.role, 'public.fiscal_year_reopener(uuid, uuid)', 'EXECUTE') AS allowed
+         FROM unnest(ARRAY['anon', 'authenticated']) AS r(role)`,
+    )
+    expect(rows.map((row) => row.allowed)).toEqual([false, false])
+  })
+
+  it('refuses every other company admin and member', async () => {
     const s = await seed()
     for (const role of ['admin', 'member'] as const) {
       const userId = await insertAuthUser()

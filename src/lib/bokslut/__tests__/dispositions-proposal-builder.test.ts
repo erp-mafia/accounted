@@ -18,6 +18,7 @@ vi.mock('@/lib/bokslut/framework-for-year', () => ({
 vi.mock('@/lib/reports/income-statement', () => ({
   generateIncomeStatement: vi.fn(),
 }))
+vi.mock('@/lib/bokslut/tax-provision/bokslut-tax-voucher', () => ({ bokslutTaxVoucher: vi.fn() }))
 vi.mock('@/lib/bokslut/tax-provision/bolagsskatt-calculator', () => ({
   calculateBolagsskatt: vi.fn(),
   getBookedBolagsskatt: vi.fn(),
@@ -48,6 +49,7 @@ vi.mock('@/lib/bokslut/reserves/periodiseringsfond-service', async (importOrigin
 })
 
 import { generateIncomeStatement } from '@/lib/reports/income-statement'
+import { bokslutTaxVoucher } from '@/lib/bokslut/tax-provision/bokslut-tax-voucher'
 import { calculateBolagsskatt, getBookedBolagsskatt } from '@/lib/bokslut/tax-provision/bolagsskatt-calculator'
 import { readYearResult } from '@/lib/bokslut/tax-provision/result-before-tax'
 import { loadBuildingTaxAdjustment, loadTaxAdjustmentSnapshot } from '@/lib/bokslut/tax-provision/tax-adjustment-service'
@@ -446,6 +448,30 @@ describe('buildDispositionsProposal: the result the declaration reads', () => {
     expect(result.completedDispositions).toEqual([
       expect.objectContaining({ kind: 'bolagsskatt', amount: 20_600, status: 'needs_correction' }),
     ])
+    expect(result.completedDispositions?.[0]).not.toHaveProperty('reversibleVoucher')
+  })
+
+  it("offers the step's own tax voucher for storno when the tax no longer matches, and only then", async () => {
+    vi.mocked(readYearResult).mockResolvedValue({ beforeDispositions: 60_000, beforeTax: 60_000 })
+    vi.mocked(getBookedBolagsskatt).mockResolvedValue(20_600)
+    vi.mocked(calculateBolagsskatt).mockReturnValue({ ...bolagsskattProposal, amount: 12_360 })
+    vi.mocked(bokslutTaxVoucher).mockResolvedValue({ id: 'tax-1', voucher: 'I4', date: '2025-12-31' })
+    const supabase = supabaseFor({ period_start: '2025-01-01', period_end: '2025-12-31' })
+
+    const changed = await buildDispositionsProposal(supabase, 'company-1', 'period-1')
+    expect(bokslutTaxVoucher).toHaveBeenCalledWith(supabase, 'company-1', 'period-1', 20_600)
+    expect(changed.completedDispositions).toEqual([
+      expect.objectContaining({
+        status: 'needs_correction',
+        reversibleVoucher: { id: 'tax-1', voucher: 'I4', date: '2025-12-31' },
+      }),
+    ])
+
+    vi.mocked(bokslutTaxVoucher).mockClear()
+    vi.mocked(getBookedBolagsskatt).mockResolvedValue(12_360)
+    const matching = await buildDispositionsProposal(supabase, 'company-1', 'period-1')
+    expect(matching.completedDispositions?.[0]).not.toHaveProperty('reversibleVoucher')
+    expect(bokslutTaxVoucher).not.toHaveBeenCalled()
   })
 
   it('hands the same verdict to a caller that closes the year without the wizard', async () => {

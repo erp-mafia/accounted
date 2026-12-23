@@ -290,7 +290,7 @@ describe('verifikation.draft period lock gate', () => {
     // Both lawful ways on (crm#1290): the owner reopens a year whose
     // årsredovisning has no legal weight, otherwise a rättelse in the open year.
     expect(prompt).toContain('årsredovisningen för året är undertecknad, fastställd eller inskickad')
-    expect(prompt).toContain(`företagets ägare kan öppna året igen under ${svMenuPath('/settings/fiscal-years')}`)
+    expect(prompt).toContain(`företagets ägare eller en administratör på redovisningsbyrån kan öppna året igen under ${svMenuPath('/settings/fiscal-years')}`)
     expect(prompt).toContain('rättelse i det öppna räkenskapsåret')
   })
 

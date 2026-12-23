@@ -2495,7 +2495,7 @@
     "warning_unlock_period": "Genom att klicka godkänn så låses perioden upp. Använd endast för rättelser; lås igen efter.",
     "warning_undo_sie_import": "Genom att klicka godkänn så ångras importen: varje importerat verifikat får en storno, inget raderas.",
     "warning_acknowledge_opening_balance_review": "Genom att klicka godkänn så bekräftas granskningen av räkenskapsårets ingående balanser och påminnelsen försvinner. Ingående balanser och verifikat ändras inte, även om de skiljer sig från föregående års utgående balanser.",
-    "warning_close_period": "Genom att klicka godkänn så stängs perioden permanent (BFL). Stängningen kan inte ångras.",
+    "warning_close_period": "Genom att klicka godkänn så stängs perioden. Inget mer kan bokföras i den.",
     "warning_run_year_end": "Genom att klicka godkänn så körs bokslut: resultatkonton nollställs, perioden låses, nästa period skapas.",
     "warning_set_opening_balances": "Genom att klicka godkänn så bokförs ingående balans i nästa period.",
     "warning_run_currency_revaluation": "Genom att klicka godkänn så bokförs valutaomvärdering (3960/7960).",
@@ -5276,7 +5276,7 @@
     "series_help": "Vilken serie som förväljs vid manuell bokföring. Kan ändras per verifikat.",
     "series_save_failed": "Kunde inte spara",
     "fy_heading": "Räkenskapsår",
-    "fy_help": "Räkenskapsår skapas automatiskt när du bokför eller importerar data utanför befintliga år, men du kan även lägga upp ett nytt år i förväg här. Ett nytt år måste ansluta direkt till ett befintligt år, och föregående år kan behöva låsas först. Ett år som stängts med bokslut i Accounted kan företagets ägare öppna igen här så länge årsredovisningen inte är undertecknad, fastställd eller inskickad; annars bokförs rättelser som nya verifikat i det öppna året.",
+    "fy_help": "Räkenskapsår skapas automatiskt när du bokför eller importerar data utanför befintliga år, men du kan även lägga upp ett nytt år i förväg här. Ett nytt år måste ansluta direkt till ett befintligt år, och föregående år kan behöva låsas först. Ett år som stängts med bokslut i Accounted kan företagets ägare eller en administratör på redovisningsbyrån öppna igen här så länge årsredovisningen inte är undertecknad, fastställd eller inskickad; annars bokförs rättelser som nya verifikat i det öppna året.",
     "fy_create": "Skapa nytt räkenskapsår",
     "fy_empty": "Inga räkenskapsår har skapats än.",
     "fy_load_error": "Kunde inte ladda räkenskapsår. Försök igen.",
@@ -12002,7 +12002,7 @@
     "download_pdf": "Ladda ner PDF",
     "toast_pdf_failed": "Kunde inte skapa PDF:en",
     "correct_menu": "Rätta",
-    "correct_menu_year_closed": "Året är stängt med bokslut, så inget kan ändras i det. Rätta rader bokför stornot och det rättade verifikatet i första öppna period, med hänvisning till det här verifikatet, som står kvar oförändrat. Är årsredovisningen inte undertecknad, fastställd eller inskickad kan företagets ägare i stället öppna året igen under Inställningar → Bokföring och skatt → Räkenskapsår.",
+    "correct_menu_year_closed": "Året är stängt med bokslut, så inget kan ändras i det. Rätta rader bokför stornot och det rättade verifikatet i första öppna period, med hänvisning till det här verifikatet, som står kvar oförändrat. Är årsredovisningen inte undertecknad, fastställd eller inskickad kan företagets ägare eller en administratör på redovisningsbyrån i stället öppna året igen under Inställningar → Bokföring och skatt → Räkenskapsår.",
     "correct_menu_period_filed": "Momsdeklarationen för {period} är redan inlämnad ({date}). Ändrar rättelsen underlaget för den kan deklarationen behöva rättas.",
     "correct_menu_k3_transition": "Verifikatet bokför övergången till K3, så bara dess text rättas: raderna och datumet ändras varken i verifikatet eller med ett ändringsverifikat. Vill du ändra övergången väljer du Återför (storno): då öppnas den igen och kan bokföras på nytt under Bokslut.",
     "correct_metadata_date_k3_transition": "Verifikatet bokför övergången till K3 och behåller övergångsdagen. Återför det med storno för att ändra övergången.",
@@ -12016,7 +12016,7 @@
     "struck_marker_imported": "Struken i källsystemet före importen",
     "struck_marker_imported_by": "Struken i källsystemet av {actor}",
     "help_rattelse_tracks_open": "I en öppen, olåst period rättar du ett bokfört verifikat direkt i verifikatet: stryk rader eller ändra text och datum. Originalet förblir synligt överstruket och varje rättelse loggas med vem och när.",
-    "help_rattelse_tracks_locked": "När perioden är låst eller året stängt med bokslut, eller datumet ligger på eller före låsdatumet, är storno den enda vägen: Rätta rader bokför stornot och det rättade verifikatet i första öppna period, med hänvisning till originalet, som står kvar oförändrat. Ändrar rättelsen momsen för en redan deklarerad period kan den inlämnade deklarationen behöva rättas. Är årsredovisningen för ett stängt år inte undertecknad, fastställd eller inskickad kan företagets ägare i stället öppna året igen under Inställningar → Bokföring och skatt → Räkenskapsår.",
+    "help_rattelse_tracks_locked": "När perioden är låst eller året stängt med bokslut, eller datumet ligger på eller före låsdatumet, är storno den enda vägen: Rätta rader bokför stornot och det rättade verifikatet i första öppna period, med hänvisning till originalet, som står kvar oförändrat. Ändrar rättelsen momsen för en redan deklarerad period kan den inlämnade deklarationen behöva rättas. Är årsredovisningen för ett stängt år inte undertecknad, fastställd eller inskickad kan företagets ägare eller en administratör på redovisningsbyrån i stället öppna året igen under Inställningar → Bokföring och skatt → Räkenskapsår.",
     "rattelse_history_title": "Rättelsehistorik",
     "rattelse_kind_metadata": "Text/datum rättat",
     "rattelse_kind_lines": "Rader strukna och ersatta",
@@ -18520,9 +18520,17 @@
       "events_unread_hint": "Händelserna från Bolagsverket kunde inte hämtas, så listan kan vara inaktuell. Uppdatera igen senare."
     }
   },
+  "yearEndExecute": {
+    "closes": "Perioden låses och stängs",
+    "can_be_reopened": "Behöver något ändras efteråt, till exempel efter revisorns granskning, kan företagets ägare eller en administratör på redovisningsbyrån öppna året igen från årsredovisningen. Bokslutet återförs då med storno. Det går så länge årsredovisningen inte är undertecknad, fastställd eller inskickad.",
+    "cannot_be_reopened": "Du kan inte öppna året igen själv efteråt. Rättelser efter bokslutet bokför du i den nya perioden.",
+    "confirm_can_be_reopened": "{period} stängs och låses. Året kan öppnas igen så länge årsredovisningen inte är undertecknad, fastställd eller inskickad.",
+    "confirm_cannot_be_reopened": "{period} stängs och låses. Du kan inte öppna året igen själv efteråt."
+  },
   "yearEndResult": {
     "open_ink2": "Inkomstdeklaration (INK2)",
-    "open_ne": "NE-bilaga"
+    "open_ne": "NE-bilaga",
+    "reopen_note": "Behöver något ändras kan du öppna året så länge årsredovisningen inte är undertecknad, fastställd eller inskickad."
   },
   "yearEndClosedYears": {
     "title": "Stängda räkenskapsår",
@@ -18586,7 +18594,7 @@
     "sub_progress": "{done} av {total}",
     "sub_k3": "endast utkast",
     "next_label": "Nästa steg:",
-    "next_close_year": "Gör bokslutet för räkenskapsåret. Årsredovisningen bygger på det stängda året.",
+    "next_close_year": "Årsredovisningen är ett utkast tills bokslutet är gjort. Låt en revisor granska det först om ni har en, och gör sedan bokslutet.",
     "next_save_scope": "Besvara frågorna om omfattning och regelverk och spara bedömningen.",
     "next_fix_company": "Komplettera företagsuppgifterna som saknas, se punkterna under Omfattning.",
     "next_save_text": "Spara ändringarna i texterna.",
@@ -26308,6 +26316,13 @@
     "created_toast": "{name} har lagts till"
   },
   "dispositions_tax_basis": {
+    "reverse_tax": "Återför skatten och räkna om",
+    "reverse_tax_first": "Återför den bokförda bolagsskatten innan du fortsätter.",
+    "reverse_tax_confirm_title": "Återför den bokförda skatten?",
+    "reverse_tax_confirm": "Verifikat {voucher} med {amount} i bolagsskatt återförs med ett storno daterat {date}. Skatten räknas sedan om på bokföringen som den ser ut nu, och du bokför den här i steget.",
+    "reverse_tax_done": "Skatten i verifikat {voucher} är återförd",
+    "reverse_tax_done_next": "Den nya skatten föreslås här i steget. Den är inte bokförd än.",
+    "reverse_tax_failed": "Skatten kunde inte återföras.",
     "uppdragstagare_title": "Upplysningar om årsredovisningen",
     "uppdragstagare_question": "Har årsredovisningen upprättats med biträde av en uppdragstagare som är sakkunnig inom redovisningsområdet? Svaret lämnas i inkomstdeklarationen (INK2S).",
     "uppdragstagare_definition": "En uppdragstagare är någon som inte är anställd i bolaget och som har utfört tjänster mot betalning, till exempel en redovisningskonsult eller revisor. Om företaget har rådfrågat eller fått hjälp i någon enstaka fråga anses uppdragstagaren inte ha biträtt företaget med årsredovisningen. Uppgiften avser bara årsredovisningen, inte deklarationen (Skatteverket, SKV 294).",
