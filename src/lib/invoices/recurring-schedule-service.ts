@@ -40,7 +40,7 @@ import {
   type RecurringLineAccrual,
 } from '@/lib/invoices/recurring-accrual'
 import { invoiceLineAccrualRefusals } from '@/lib/bookkeeping/accruals/line-eligibility'
-import { accrualMonthSplit, resolveAccrualAmountSek } from '@/lib/bookkeeping/accruals/stated-period'
+import { accrualMonthSplit } from '@/lib/bookkeeping/accruals/stated-period'
 import { isZeroRatedInvoiceTreatment } from '@/lib/bookkeeping/invoice-line-vat-treatment'
 import { requireAccountingMethod } from '@/lib/company/accounting-method'
 import { isBalanceSheetAccount } from '@/lib/invoices/posting-account'
@@ -750,9 +750,13 @@ export async function executeRecurringSchedule(
     let accrual =
       item.accrue_to_period && invoiceLineAccrualRefusals(item).length === 0 ? lineAccrual : null
     // Fewer öre than months: no periodisering can be made of it when the
-    // invoice is issued, and the net would stay on 2970 for good.
-    const net = { amount: lineTotal, currency: schedule.currency, exchangeRate }
-    if (accrual && resolveAccrualAmountSek(net) !== null && accrualMonthSplit(accrual, net) === null) {
+    // invoice is issued, and the net would stay on 2970 for good. A foreign
+    // line whose rate is not known yet is measured in its own currency (the
+    // least of them, NOK, is worth about a krona): the rate comes to the draft
+    // later, when nothing measures the line again.
+    const net =
+      exchangeRate === null ? { amount: lineTotal } : { amount: lineTotal, currency: schedule.currency, exchangeRate }
+    if (accrual && accrualMonthSplit(accrual, net) === null) {
       accrual = null
       accrualWarning = `${NOT_ACCRUED_WARNING} på minst en rad: beloppet är för litet för att fördelas på periodens månader.`
     }
