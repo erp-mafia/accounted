@@ -18,6 +18,7 @@
  * only source that names them.
  */
 import { K2_BR_MAPPINGS, k2BrSectionForAccount } from '@/lib/bokslut/ixbrl/k2-mapper'
+import { roundWhole } from '@/lib/bokslut/ixbrl/whole-kronor'
 import type { WriteDownMovement } from '@/lib/bokslut/assets/value-adjustments'
 import { roundOre } from '@/lib/money'
 import type { TrialBalanceRow } from '@/types'
@@ -80,28 +81,90 @@ function sumMovement(rows: Row[]): Movement {
   )
 }
 
-const fmt = (n: number) => `${formatNoteKronor(n)} kr`
+/** Whole kronor, rounded as the statements round them. */
+const fmt = (n: number) => `${formatNoteKronor(roundWhole(n))} kr`
 
-/** The note on finansiella anläggningstillgångar, or null when the year has none. */
-export function buildFinancialFixedAssetsNote(rows: readonly Row[], noteNumber: number): NoteEntry | null {
+/** One balance sheet post of the finansiella anläggningstillgångar: its accounts of anskaffningsvärden and of nedskrivningar. */
+interface FinancialPost {
+  post: string
+  label: string
+  cost: Row[]
+  impairment: Row[]
+}
+
+/**
+ * The year's finansiella anläggningstillgångar per post, in balance sheet
+ * order. K2 has no post for uppskjuten skattefordran: what 1370-1379 holds
+ * is in Andra långfristiga fordringar there, so it is in that post's note too.
+ */
+function financialPosts(rows: readonly Row[], underK3: boolean): FinancialPost[] {
   const financial = rows.filter(
     (row) =>
       k2BrSectionForAccount(row.account_number, 'aktiebolag') === 'finansiellaAnlaggningstillgangar'
-      && !isDeferredTaxAsset(row.account_number)
+      && !(underK3 && isDeferredTaxAsset(row.account_number))
       && moved(row),
   )
-  if (financial.length === 0) return null
-  const blocks: string[] = []
-  const posts: string[] = []
-  for (const mapping of K2_BR_MAPPINGS) {
+  return K2_BR_MAPPINGS.flatMap((mapping) => {
     const label = POST_LABELS[mapping.concept]
-    if (!label) continue
     const inPost = financial.filter((row) =>
       mapping.ranges.some((range) => row.account_number >= range.start && row.account_number <= range.end),
     )
-    if (inPost.length === 0) continue
-    const cost = sumMovement(inPost.filter((row) => !isImpairment(row)))
-    const impairment = sumMovement(inPost.filter(isImpairment))
+    if (!label || inPost.length === 0) return []
+    return [
+      {
+        post: mapping.concept,
+        label,
+        cost: inPost.filter((row) => !isImpairment(row)),
+        impairment: inPost.filter(isImpairment),
+      },
+    ]
+  })
+}
+
+/**
+ * The financial accounts whose post was both debited and credited in the
+ * year, its anskaffningsvärden or its nedskrivningar: only the year's
+ * verifikat say whether that was a movement (internalMovement).
+ */
+export function financialAccountsMovedBothWays(rows: readonly Row[], underK3: boolean): string[] {
+  return financialPosts(rows, underK3)
+    .flatMap(({ cost, impairment }) => [cost, impairment])
+    .filter((accounts) => {
+      const { increase, decrease } = sumMovement(accounts)
+      return increase >= 0.005 && decrease <= -0.005
+    })
+    .flatMap((accounts) => accounts.map((row) => row.account_number))
+}
+
+/** The year's movement on accounts of one kind, without what only went in and out (internalMovement). */
+function yearsMovement(rows: Row[], vouchers: readonly WriteDownVoucher[]): Movement {
+  const sum = sumMovement(rows)
+  const internal = internalMovement(new Set(rows.map((row) => row.account_number)), vouchers)
+  const taken = Math.max(0, Math.min(internal, sum.increase, -sum.decrease))
+  return { ...sum, increase: roundOre(sum.increase - taken), decrease: roundOre(sum.decrease + taken) }
+}
+
+const isZero = (movement: Movement) =>
+  [movement.opening, movement.increase, movement.decrease, movement.closing].every((value) => Math.abs(value) < 0.005)
+
+/** The note on finansiella anläggningstillgångar, K2 and K3 alike, or null when the year has none. */
+export function buildFinancialFixedAssetsNote(
+  rows: readonly Row[],
+  noteNumber: number,
+  opts: {
+    underK3: boolean
+    /** The year's verifikat on financialAccountsMovedBothWays; none when it names no account. */
+    vouchers?: readonly WriteDownVoucher[]
+    /** The post as the balance sheet prints it, in whole kronor. */
+    balanceSheetPost?: (post: string) => number | null | undefined
+  },
+): NoteEntry | null {
+  const blocks: string[] = []
+  const posts: string[] = []
+  for (const { post, label, cost: costRows, impairment: impairmentRows } of financialPosts(rows, opts.underK3)) {
+    const cost = yearsMovement(costRows, opts.vouchers ?? [])
+    const impairment = yearsMovement(impairmentRows, opts.vouchers ?? [])
+    if (isZero(cost) && isZero(impairment)) continue
     const lines = [
       label,
       `  Ingående anskaffningsvärde: ${fmt(cost.opening)}`,
@@ -109,7 +172,7 @@ export function buildFinancialFixedAssetsNote(rows: readonly Row[], noteNumber: 
       `  Avgående: ${fmt(cost.decrease)}`,
       `  Utgående anskaffningsvärde: ${fmt(cost.closing)}`,
     ]
-    if (impairment.opening !== 0 || impairment.increase !== 0 || impairment.decrease !== 0) {
+    if (!isZero(impairment)) {
       lines.push(
         `  Ingående nedskrivningar: ${fmt(impairment.opening)}`,
         `  Årets nedskrivningar: ${fmt(impairment.decrease)}`,
@@ -117,9 +180,14 @@ export function buildFinancialFixedAssetsNote(rows: readonly Row[], noteNumber: 
         `  Utgående nedskrivningar: ${fmt(impairment.closing)}`,
       )
     }
-    lines.push(`  Utgående redovisat värde: ${fmt(cost.closing + impairment.closing)}`)
+    // The redovisat värde is the balance sheet post, so it prints that
+    // figure: the balance sheet may put a krona of rounding on a post.
+    const carrying = cost.closing + impairment.closing
+    const printed = opts.balanceSheetPost?.(post)
+    const tied = typeof printed === 'number' && Math.abs(printed - carrying) <= 1.5
+    lines.push(`  Utgående redovisat värde: ${fmt(tied ? printed : carrying)}`)
     blocks.push(lines.join('\n'))
-    posts.push(mapping.concept)
+    posts.push(post)
   }
   if (blocks.length === 0) return null
   return { number: noteNumber, title: 'Finansiella anläggningstillgångar', body: blocks.join('\n\n'), posts }
@@ -288,7 +356,7 @@ export function writeDownsOutsideRegisterByPost(
   return sums
 }
 
-/** A year's verifikat as far as the write-down accounts need it. */
+/** A year's verifikat as far as the notes' accounts need it. */
 export interface WriteDownVoucher {
   id: string
   /** The verifikat this one reverses (a storno), or null. */
@@ -304,60 +372,69 @@ export function hasBothWriteDownMovements(sum: Pick<PostWriteDownsOutsideRegiste
 }
 
 /**
- * The posts' write-downs beyond the register without the movements that are
- * neither a nedskrivning nor an återföring, read from the year's verifikat
- * on the write-down accounts:
- *   - a verifikat that moves a balance from one write-down account of a post
- *     to another. Only the part its own lines prove: what it credited the
- *     write-down accounts beyond what its other lines debit (a nedskrivning
- *     has its cost, or the asset it came with, on the debit side). A
- *     verifikat that books a nedskrivning on one account and an återföring
- *     on another, each against the result, moves nothing and keeps both;
+ * What the year's verifikat put on both sides of the accounts without
+ * anything coming in or going out:
+ *   - a verifikat that moves a balance from one of the accounts to another.
+ *     Only the part its own lines prove: what it credited the accounts
+ *     beyond what its other lines debit (a nedskrivning has its cost, or the
+ *     asset it came with, on the debit side). A verifikat that books a
+ *     nedskrivning on one account and an återföring on another, each against
+ *     the result, moves nothing and keeps both;
  *   - a verifikat and its storno, both in the year, cancel each other (a
  *     write-down posted through the register and reversed again is in the
  *     ledger twice and in the register not at all).
- * Both are in the accounts' credits and in their debits, and the post's
- * table would otherwise show them as a nedskrivning and an återföring of the
- * same amount. A year's ingående balans is no movement and is not read.
+ * A year's ingående balans is no movement and is not read. One that was
+ * replaced is: the trial balance leaves out the year's own only, so the
+ * replaced one and its storno are in the year's debits and credits.
+ */
+function internalMovement(accounts: ReadonlySet<string>, vouchers: readonly WriteDownVoucher[]): number {
+  const byId = new Map(vouchers.map((voucher) => [voucher.id, voucher]))
+  const reversed = new Set(vouchers.map((voucher) => voucher.reverses_id))
+  // Per verifikat: what it credited and debited on the accounts once a
+  // movement between them is taken out.
+  const net = new Map<string, { credit: number; debit: number }>()
+  let internal = 0
+  for (const voucher of vouchers) {
+    if (voucher.source_type === 'opening_balance' && !reversed.has(voucher.id)) continue
+    let debit = 0
+    let credit = 0
+    let otherDebit = 0
+    for (const line of voucher.lines) {
+      if (accounts.has(line.account_number)) {
+        debit += line.debit || 0
+        credit += line.credit || 0
+      } else {
+        otherDebit += line.debit || 0
+      }
+    }
+    const moved = Math.max(0, Math.min(debit, credit - otherDebit))
+    internal += moved
+    net.set(voucher.id, { credit: credit - moved, debit: debit - moved })
+  }
+  for (const storno of vouchers) {
+    const original = storno.reverses_id ? byId.get(storno.reverses_id) : undefined
+    if (!original) continue
+    const was = net.get(original.id)
+    const undone = net.get(storno.id)
+    if (!was || !undone) continue
+    internal += Math.min(was.credit, undone.debit) + Math.min(was.debit, undone.credit)
+  }
+  return internal
+}
+
+/**
+ * The posts' write-downs beyond the register without the movements that are
+ * neither a nedskrivning nor an återföring (internalMovement). Both are in
+ * the accounts' credits and in their debits, and the post's table would
+ * otherwise show them as a nedskrivning and an återföring of the same amount.
  */
 export function withoutInternalMovements(
   outside: ReadonlyMap<string, PostWriteDownsOutsideRegister>,
   vouchers: readonly WriteDownVoucher[],
 ): Map<string, PostWriteDownsOutsideRegister> {
-  const byId = new Map(vouchers.map((voucher) => [voucher.id, voucher]))
   const result = new Map<string, PostWriteDownsOutsideRegister>()
   for (const [post, sum] of outside) {
-    const accounts = new Set(sum.accounts)
-    // Per verifikat: what it credited and debited on the post's write-down
-    // accounts once a movement between them is taken out.
-    const net = new Map<string, { credit: number; debit: number }>()
-    let internal = 0
-    for (const voucher of vouchers) {
-      if (voucher.source_type === 'opening_balance') continue
-      let debit = 0
-      let credit = 0
-      let otherDebit = 0
-      for (const line of voucher.lines) {
-        if (accounts.has(line.account_number)) {
-          debit += line.debit || 0
-          credit += line.credit || 0
-        } else {
-          otherDebit += line.debit || 0
-        }
-      }
-      const moved = Math.max(0, Math.min(debit, credit - otherDebit))
-      internal += moved
-      net.set(voucher.id, { credit: credit - moved, debit: debit - moved })
-    }
-    for (const storno of vouchers) {
-      const original = storno.reverses_id ? byId.get(storno.reverses_id) : undefined
-      if (!original) continue
-      const was = net.get(original.id)
-      const undone = net.get(storno.id)
-      if (!was || !undone) continue
-      internal += Math.min(was.credit, undone.debit) + Math.min(was.debit, undone.credit)
-    }
-    const taken = roundOre(Math.min(internal, sum.written, sum.released))
+    const taken = roundOre(Math.min(internalMovement(new Set(sum.accounts), vouchers), sum.written, sum.released))
     result.set(post, {
       ...sum,
       written: roundOre(sum.written - taken),

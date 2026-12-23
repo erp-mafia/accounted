@@ -234,7 +234,7 @@ describe('the ledger notes name their posts', () => {
   })
 
   it('finansiella anläggningstillgångar: the posts of its blocks', () => {
-    const note = buildFinancialFixedAssetsNote([ledgerRow('1380', 'Andra långfristiga fordringar', 50_000, 0)], 5)
+    const note = buildFinancialFixedAssetsNote([ledgerRow('1380', 'Andra långfristiga fordringar', 50_000, 0)], 5, { underK3: false })
     expect(note?.posts).toEqual(['AndraLangfristigaFordringar'])
   })
 })
