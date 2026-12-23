@@ -225,14 +225,16 @@ export default function OnboardingJourney({
   const [orgTyped, setOrgTyped] = useState<string | null>(null)
   const pickedText = orgFieldTextForPick(initialOrgNumber, initialLegalName)
   const orgInput = orgTyped ?? pickedText
-  const draftState = useMemo(() => ({ journey: state, orgInput: orgTyped }), [state, orgTyped])
+  const orgUntouched = orgTyped === null
+  // The text stays a string in the draft, which an older client reads too.
+  const draftState = useMemo(() => ({ journey: state, orgInput, orgUntouched }), [state, orgInput, orgUntouched])
   const navigation = useOnboardingNavigation({
     scope: `company:${userId}:${teamId}:${mode}:${initialOrgNumber ?? ''}`,
     step: state.step,
     state: draftState,
     restore: (saved) => {
       dispatch({ type: 'RESTORE', state: saved.journey })
-      setOrgTyped(saved.orgInput)
+      setOrgTyped(saved.orgUntouched ? null : saved.orgInput)
     },
     beforeStep: preserveQuestionAnswers,
     blocked: state.submitting || state.lookupPending,
@@ -521,10 +523,10 @@ export default function OnboardingJourney({
           pickSuggestion(active)
           return
         }
-        submitOrg(orgTyped === null && initialOrgNumber ? initialOrgNumber : orgInput)
+        submitOrg(orgUntouched && initialOrgNumber ? initialOrgNumber : orgInput)
       }
     },
-    [state.lookupPending, suggestions, suggestActive, pickSuggestion, submitOrg, orgTyped, orgInput, initialOrgNumber],
+    [state.lookupPending, suggestions, suggestActive, pickSuggestion, submitOrg, orgUntouched, orgInput, initialOrgNumber],
   )
 
   // BankID deep link: auto-submit the orgnr once on mount (the single
@@ -534,8 +536,8 @@ export default function OnboardingJourney({
   useEffect(() => {
     if (!navigation.ready || autoRan.current) return
     autoRan.current = true
-    if (initialOrgNumber && orgTyped === null && state.step === 'orgnr' && state.history.length === 0) submitOrg(initialOrgNumber)
-  }, [navigation.ready, initialOrgNumber, orgTyped, state.step, state.history.length, submitOrg])
+    if (initialOrgNumber && orgUntouched && state.step === 'orgnr' && state.history.length === 0) submitOrg(initialOrgNumber)
+  }, [navigation.ready, initialOrgNumber, orgUntouched, state.step, state.history.length, submitOrg])
 
   // A short thinking beat between questions.
   const prevStep = useRef(state.step)
@@ -1462,7 +1464,7 @@ export default function OnboardingJourney({
 }
 
 /** Keep the answer just entered when returning to its question. */
-function preserveQuestionAnswers(previous: { journey: JourneyState; orgInput: string | null }, current: { journey: JourneyState; orgInput: string | null }) {
+function preserveQuestionAnswers<Draft extends { journey: JourneyState }>(previous: Draft, current: Draft): Draft {
   return { ...previous, journey: withAnswersOf(previous.journey, current.journey) }
 }
 

@@ -108,15 +108,16 @@ describe("a sole trader's number, which is the owner's personnummer", () => {
   })
 
   it('is what Enter means while the field is untouched, and only then', () => {
-    expect(journey).toContain('submitOrg(orgTyped === null && initialOrgNumber ? initialOrgNumber : orgInput)')
+    expect(journey).toContain('submitOrg(orgUntouched && initialOrgNumber ? initialOrgNumber : orgInput)')
     // Untouched is kept as such, never read off the text: a name typed or
     // taken from a row can be the firm's own and still mean another company.
     expect(journey).toContain('const [orgTyped, setOrgTyped] = useState<string | null>(null)')
+    expect(journey).toContain('const orgUntouched = orgTyped === null')
     const calls = [...journey.matchAll(/setOrgTyped\(([^)]*)\)/g)].map((m) => m[1])
-    expect(calls).toEqual(['saved.orgInput', 'suggestion.name', 'e.target.value'])
+    expect(calls).toEqual(['saved.orgUntouched ? null : saved.orgInput', 'suggestion.name', 'e.target.value'])
     // So a reload keeps what was typed, and does not submit the pick over it.
-    expect(journey).toContain('({ journey: state, orgInput: orgTyped })')
-    expect(journey).toMatch(/if \(initialOrgNumber && orgTyped === null && state\.step === 'orgnr' [^\n]*\) submitOrg\(initialOrgNumber\)/)
+    expect(journey).toContain('({ journey: state, orgInput, orgUntouched })')
+    expect(journey).toMatch(/if \(initialOrgNumber && orgUntouched && state\.step === 'orgnr' [^\n]*\) submitOrg\(initialOrgNumber\)/)
   })
 
   it('is not in the VAT help, and masked on the card', () => {
