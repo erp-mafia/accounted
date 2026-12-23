@@ -34,6 +34,12 @@ interface PageHeaderProps {
    * (UI-migration convention 7). Pass a <HelpPopover>...</HelpPopover>.
    */
   help?: React.ReactNode
+  /**
+   * Why the last top-bar action failed: one red line right under the bar,
+   * under the buttons (PageHeaderFailure). The top bar's own place for a
+   * failure, as a row has its line and a dialog its footer.
+   */
+  failure?: React.ReactNode
 }
 
 /**
@@ -77,7 +83,24 @@ export function PageHeaderBelow({ children }: { children: React.ReactNode }) {
   )
 }
 
-export function PageHeader({ title, description, meta, reserveMeta, action, help, parent }: PageHeaderProps) {
+/**
+ * Why a top-bar action failed (founder call 2026-12-23): one 12px red line
+ * right under the bar, at the bar's end edge under its buttons, the way a
+ * row says its failure under the row (RowFailure) and a dialog in its footer
+ * (DialogFailure). Renders nothing without a reason. PageHeader renders it
+ * from `failure`; a hand-rolled header (the page-header* class hooks) places
+ * it right after its own header.
+ */
+export function PageHeaderFailure({ children }: { children?: React.ReactNode }) {
+  if (!children) return null
+  return (
+    <p role="alert" className="page-header-failure !mt-0 mb-4 text-[12px] leading-4 text-destructive md:text-right print:hidden">
+      {children}
+    </p>
+  )
+}
+
+export function PageHeader({ title, description, meta, reserveMeta, action, help, parent, failure }: PageHeaderProps) {
   // The page-header* class hooks carry no styling of their own: the
   // .page-header rules in globals.css turn this header into the panel's top
   // bar, and pages that hand-roll a header reuse the same hooks.
@@ -118,6 +141,7 @@ export function PageHeader({ title, description, meta, reserveMeta, action, help
         </p>
       </PageHeaderBelow>
     ) : null}
+    <PageHeaderFailure>{failure}</PageHeaderFailure>
     </>
   )
 }

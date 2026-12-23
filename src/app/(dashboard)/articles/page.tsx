@@ -89,6 +89,8 @@ function ArticlesPageInner() {
   const [visibleCount, setVisibleCount] = useState(SHOW_MORE_STEP)
   const [isDialogOpen, setIsDialogOpen] = useState(false)
   const [isCreating, setIsCreating] = useState(false)
+  // A refused create is said in the drawer's footer, beside Skapa artikel.
+  const [createError, setCreateError] = useState<string | null>(null)
   const { toast } = useToast()
   const t = useTranslations('articles')
   const tCommon = useTranslations('common')
@@ -135,6 +137,7 @@ function ArticlesPageInner() {
 
   async function handleCreateArticle(data: CreateArticleInput) {
     setIsCreating(true)
+    setCreateError(null)
     pendingCreateRef.current = data
     try {
       await runCreate()
@@ -148,11 +151,7 @@ function ArticlesPageInner() {
       // The user closing the activation dialog is not an error worth toasting.
       if (!(err instanceof Error && err.message === 'cancelled')) {
         const body = (err as { body?: unknown }).body
-        toast({
-          title: t('create_failed_title'),
-          description: getErrorMessage(body ?? err, { context: 'article', locale: errorLocale }),
-          variant: 'destructive',
-        })
+        setCreateError(`${t('create_failed_title')}: ${getErrorMessage(body ?? err, { context: 'article', locale: errorLocale })}`)
       }
     } finally {
       setIsCreating(false)
@@ -256,11 +255,15 @@ function ArticlesPageInner() {
               forms): the list stays in place behind it. */}
           <CreateDrawer
             open={isDialogOpen}
-            onOpenChange={setIsDialogOpen}
+            onOpenChange={(open) => {
+              setIsDialogOpen(open)
+              if (!open) setCreateError(null)
+            }}
             title={t('new_article')}
             formId="create-article-form"
             submitLabel={t('create_submit')}
             submitting={isCreating}
+            error={createError}
           >
             <ArticleForm
               onSubmit={handleCreateArticle}

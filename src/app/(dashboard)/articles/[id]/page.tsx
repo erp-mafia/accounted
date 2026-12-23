@@ -8,9 +8,10 @@ import { DetailColumns } from '@/components/ui/detail-columns'
 import { DetailSection, DefRow } from '@/components/ui/detail-section'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { useToast } from '@/components/ui/use-toast'
+import { useHeaderFailure } from '@/components/ui/row-failure'
 import { AttnLine } from '@/components/ui/attn-line'
 import { LoadError, NotFoundState } from '@/components/ui/empty-state'
-import { PageHeader, PageHeaderParent, PageHeaderBelow } from '@/components/ui/page-header'
+import { PageHeader, PageHeaderParent, PageHeaderBelow, PageHeaderFailure } from '@/components/ui/page-header'
 import { PageHeaderActions } from '@/components/ui/page-header-actions'
 import { RecordAction } from '@/components/ui/record-header'
 import ArticleForm from '@/components/articles/ArticleForm'
@@ -57,6 +58,10 @@ export default function ArticleDetailPage({
   const [notFound, setNotFound] = useState(false)
   const [isEditOpen, setIsEditOpen] = useState(false)
   const [isUpdating, setIsUpdating] = useState(false)
+  // A refused save is said in the edit dialog's submit row; Aktivera in the
+  // top bar says a refusal under the bar.
+  const [updateFailure, setUpdateFailure] = useState<string | null>(null)
+  const headerFailure = useHeaderFailure()
   const [isTogglingActive, setIsTogglingActive] = useState(false)
   const [isDeleting, setIsDeleting] = useState(false)
   const { dialogProps: confirmDialogProps, confirm: confirmAction } = useDestructiveConfirm()
@@ -107,6 +112,7 @@ export default function ArticleDetailPage({
 
   async function handleUpdate(data: CreateArticleInput) {
     setIsUpdating(true)
+    setUpdateFailure(null)
     pendingUpdateRef.current = data
     try {
       await runUpdate()
@@ -122,11 +128,7 @@ export default function ArticleDetailPage({
       // The user closing the activation dialog is not an error worth toasting.
       if (!(err instanceof Error && err.message === 'cancelled')) {
         const body = (err as { body?: unknown }).body
-        toast({
-          title: t('update_failed_title'),
-          description: getErrorMessage(body ?? err, { context: 'article', locale: errorLocale }),
-          variant: 'destructive',
-        })
+        setUpdateFailure(`${t('update_failed_title')}: ${getErrorMessage(body ?? err, { context: 'article', locale: errorLocale })}`)
       }
     } finally {
       setIsUpdating(false)
@@ -155,9 +157,10 @@ export default function ArticleDetailPage({
       )
       return
     }
-    // Activating has no confirm: a refusal is said in a toast, as before.
+    // Activating has no confirm: a refusal is said under the top bar, where Aktivera is.
+    headerFailure.clear()
     const failure = await setActive(article, true)
-    if (failure) toast({ title: t('activate_failed_title'), description: failure, variant: 'destructive' })
+    if (failure) headerFailure.fail(`${t('activate_failed_title')}: ${failure}`)
   }
 
   /** PATCHes the article's active flag; answers why it failed, or nothing when done. */
@@ -291,6 +294,7 @@ export default function ArticleDetailPage({
         </PageHeaderActions>
       </div>
       <PageHeaderBelow>{articleFacts}</PageHeaderBelow>
+      <PageHeaderFailure>{headerFailure.failure}</PageHeaderFailure>
 
       {loadFailed && (
         <AttnLine action={{ label: tCommon('retry'), onClick: () => void fetchArticle() }}>
@@ -363,7 +367,13 @@ export default function ArticleDetailPage({
       />
 
       {/* Edit dialog */}
-      <Dialog open={isEditOpen} onOpenChange={setIsEditOpen}>
+      <Dialog
+        open={isEditOpen}
+        onOpenChange={(open) => {
+          setIsEditOpen(open)
+          if (!open) setUpdateFailure(null)
+        }}
+      >
         <DialogContent size="wide">
           <DialogHeader>
             <DialogTitle>{t('edit_dialog_title')}</DialogTitle>
@@ -371,6 +381,7 @@ export default function ArticleDetailPage({
           <ArticleForm
             onSubmit={handleUpdate}
             isLoading={isUpdating}
+            failure={updateFailure}
             onCancel={() => setIsEditOpen(false)}
             initialData={{
               article_number: article.article_number || undefined,

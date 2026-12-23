@@ -39,11 +39,13 @@ import {
   DialogHeader,
   DialogTitle,
   DialogDescription,
+  DialogFailure,
   DialogFooter,
 } from '@/components/ui/dialog'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
 import { useToast } from '@/components/ui/use-toast'
+import { RowFailure, useRowFailure } from '@/components/ui/row-failure'
 import { ToastAction } from '@/components/ui/toast'
 import { cn, formatAmount, formatCurrency, formatDate } from '@/lib/utils'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
@@ -610,6 +612,10 @@ export default function PendingOperationsPage() {
   const [batchReview, setBatchReview] = useState<{ id: string; type: DailyBatchType } | null>(null)
   const batchReviewRequested = useRef<DailyBatchType | null>(null)
   const [isRejecting, setIsRejecting] = useState(false)
+  // A rejection that failed says so where its reasons were picked: under the
+  // chips (bulk panel, drawer) or in the batch dialog's footer, keyed by the
+  // proposal ('bulk' for a selection), never in a toast.
+  const rejectFailure = useRowFailure()
   // An approved Skatteverket filing is locked there, not filed: its BankID
   // signing link opens in a dialog right after the approval (crm#1478).
   const [signingPrompt, setSigningPrompt] = useState<SigningPrompt | null>(null)
@@ -1336,6 +1342,7 @@ export default function PendingOperationsPage() {
 
   async function rejectWith(target: PendingOperation | 'bulk', feedback: RejectFeedback) {
     setIsRejecting(true)
+    rejectFailure.clear()
     try {
       if (target === 'bulk') {
         // Same 100-id cap as bulk approval (crm#1488): send request-sized
@@ -1391,11 +1398,10 @@ export default function PendingOperationsPage() {
       setDrawerReject(null)
       afterResolve()
     } catch (err) {
-      toast({
-        title: t('reject_failed'),
-        description: err instanceof Error ? getErrorMessage(err) : tCommon('unknown_error'),
-        variant: 'destructive',
-      })
+      rejectFailure.fail(
+        target === 'bulk' ? 'bulk' : target.id,
+        `${t('reject_failed')}: ${err instanceof Error ? getErrorMessage(err) : tCommon('unknown_error')}`,
+      )
     }
     setIsRejecting(false)
   }
@@ -2094,6 +2100,7 @@ export default function PendingOperationsPage() {
               onReject={(feedback) => void rejectWith('bulk', feedback)}
               onCancel={() => setBulkPanel(null)}
             />
+            <RowFailure className="mt-1">{rejectFailure.failureFor('bulk')}</RowFailure>
           </div>
         </AnchoredPanel>
 
@@ -2557,13 +2564,16 @@ export default function PendingOperationsPage() {
               {detailPending && (
                 <SlideOverFooter className="flex-wrap">
                   {detailRejecting ? (
-                    <ReviewRejectChips
-                      key={`${detailRejecting.opId}:${detailRejecting.preset ?? ''}`}
-                      preset={detailRejecting.preset}
-                      busy={isRejecting}
-                      onReject={(feedback) => void rejectWith(detailPending, feedback)}
-                      onCancel={() => setDrawerReject(null)}
-                    />
+                    <>
+                      <ReviewRejectChips
+                        key={`${detailRejecting.opId}:${detailRejecting.preset ?? ''}`}
+                        preset={detailRejecting.preset}
+                        busy={isRejecting}
+                        onReject={(feedback) => void rejectWith(detailPending, feedback)}
+                        onCancel={() => setDrawerReject(null)}
+                      />
+                      <RowFailure className="mt-1 basis-full">{rejectFailure.failureFor(detailPending.id)}</RowFailure>
+                    </>
                   ) : (
                     <>
                       {detailFailure && !detailLocked && !detailGate.blocked ? (
@@ -2764,6 +2774,7 @@ export default function PendingOperationsPage() {
         target={rejectTarget}
         preset={rejectPreset}
         busy={isRejecting}
+        failure={rejectTarget ? rejectFailure.failureFor(rejectTarget.id) : null}
         onClose={() => setRejectTarget(null)}
         onReject={handleReject}
       />
@@ -2784,6 +2795,7 @@ function RejectDialog({
   target,
   preset,
   busy,
+  failure,
   onClose,
   onReject,
 }: {
@@ -2791,6 +2803,8 @@ function RejectDialog({
   /** The reason it opens with (the walk's e key: the account is wrong); the note then has the focus, for what it should be. */
   preset: PendingOperationRejectionCategory | null
   busy: boolean
+  /** Why the last rejection failed, said in the footer; null when it did not. */
+  failure: string | null
   onClose: () => void
   onReject: (feedback: RejectFeedback) => void
 }) {
@@ -2856,6 +2870,7 @@ function RejectDialog({
           </div>
         </div>
         <DialogFooter>
+          {failure && <DialogFailure>{failure}</DialogFailure>}
           <Button variant="ghost" onClick={onClose} disabled={busy}>
             {tCommon('cancel')}
           </Button>

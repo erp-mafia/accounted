@@ -230,7 +230,7 @@ export function FlowFooter({
 }) {
   const t = useTranslations('annualReportFlow')
   const tCommon = useTranslations('common')
-  const { states, tried, goTo, nextStep, approveAndContinue, openPreview, canWrite, lockedTitle, readFailed, reload } =
+  const { states, tried, goTo, nextStep, approveAndContinue, openPreview, canWrite, lockedTitle, readFailed, approveFailure, reload } =
     useAnnualReportFlow()
   const [busy, setBusy] = React.useState(false)
   const [reading, setReading] = React.useState(false)
@@ -276,6 +276,8 @@ export function FlowFooter({
               {tCommon('retry')}
             </button>
           </span>
+        ) : approveFailure?.step === step && !settled ? (
+          <span role="alert" className="text-destructive">{approveFailure.text}</span>
         ) : blocked ? (
           <span className="font-medium text-attn">{t('footer.outside_support')}</span>
         ) : refused ? (
