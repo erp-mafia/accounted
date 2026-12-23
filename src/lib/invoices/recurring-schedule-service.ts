@@ -89,6 +89,7 @@ import {
   getStockholmDateHour,
   isoFromParts,
   lastDayOfMonth,
+  MAX_INTERVAL_MONTHS,
 } from '@/lib/invoices/recurring-run-date'
 
 // Lives in the client-safe module now (the dialog needs Stockholm's calendar
@@ -136,7 +137,7 @@ function assertValidCadence(dayOfMonth: number, intervalMonths: number): void {
   if (!Number.isInteger(dayOfMonth) || dayOfMonth < 1 || dayOfMonth > 31) {
     throw new Error(`invalid day_of_month: ${dayOfMonth}`)
   }
-  if (!Number.isInteger(intervalMonths) || intervalMonths < 1 || intervalMonths > 12) {
+  if (!Number.isInteger(intervalMonths) || intervalMonths < 1 || intervalMonths > MAX_INTERVAL_MONTHS) {
     throw new Error(`invalid interval_months: ${intervalMonths}`)
   }
 }

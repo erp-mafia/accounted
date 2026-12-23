@@ -222,9 +222,16 @@ describe('computeNextRunDate', () => {
     expect(result).toBe('2029-02-28')
   })
 
+  it('advances two years with interval 24, keeping leap-day clamp', () => {
+    expect(computeNextRunDate(new Date(Date.UTC(2027, 1, 15)), 15, 24)).toBe('2029-02-15')
+    // 2028-02-29 (leap) + 24 months, day 29 -> 2030-02-28.
+    expect(computeNextRunDate(new Date(Date.UTC(2028, 1, 29)), 29, 24)).toBe('2030-02-28')
+    expect(computeNextRunDate(new Date(Date.UTC(2027, 11, 31)), 31, 24)).toBe('2029-12-31')
+  })
+
   it('rejects invalid interval_months', () => {
     expect(() => computeNextRunDate(new Date(), 15, 0)).toThrow()
-    expect(() => computeNextRunDate(new Date(), 15, 13)).toThrow()
+    expect(() => computeNextRunDate(new Date(), 15, 25)).toThrow()
     expect(() => computeNextRunDate(new Date(), 15, 1.5)).toThrow()
   })
 })
@@ -260,6 +267,13 @@ describe('rollNextRunDateForward', () => {
   it('yearly: rolls a missed run a whole year forward', () => {
     expect(rollNextRunDateForward('2026-03-01', today, 1, 12, { allowToday: true }))
       .toBe('2027-03-01')
+  })
+
+  it('every other year: a missed run keeps its year, not the next one', () => {
+    expect(rollNextRunDateForward('2026-03-01', today, 1, 24, { allowToday: true }))
+      .toBe('2028-03-01')
+    expect(rollNextRunDateForward('2023-12-01', today, 1, 24, { allowToday: true }))
+      .toBe('2027-12-01')
   })
 
   it('keeps a future anchor as-is (day edit within the anchor month)', () => {

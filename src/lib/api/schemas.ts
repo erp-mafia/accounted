@@ -149,6 +149,7 @@ import {
   PERIOD_PLACEHOLDER_REQUIRES_START_MESSAGE,
 } from '@/lib/invoices/recurring-placeholders'
 import { accrualPeriodProblem } from '@/lib/invoices/recurring-accrual'
+import { MAX_INTERVAL_MONTHS } from '@/lib/invoices/recurring-run-date'
 import { lineQuantityIssue, LINE_QUANTITY_MESSAGES } from '@/lib/invoices/line-quantity'
 import { amountOnlyIssueField, amountOnlyLineIssue, AMOUNT_ONLY_LINE_MESSAGES } from '@/lib/invoices/amount-only-line'
 import { SEND_ORDER_WAYS } from '@/lib/invoices/send-order'
@@ -1406,8 +1407,9 @@ export const CreateRecurringScheduleObjectSchema = z.object({
   name: z.string().min(1, 'Schedule name is required').max(200),
   day_of_month: z.number().int().min(1).max(31),
   // Months between runs: 1 = monthly (default), 3 = quarterly, 6 = half-
-  // yearly, 12 = yearly. Any 1-12 is accepted (e.g. every 2 months).
-  interval_months: z.number().int().min(1).max(12).default(1),
+  // yearly, 12 = yearly, 24 = every other year. Any whole number up to
+  // MAX_INTERVAL_MONTHS is accepted (e.g. every 2 months).
+  interval_months: z.number().int().min(1).max(MAX_INTERVAL_MONTHS).default(1),
   // Whole hour (0-23) in Europe/Stockholm at which the invoice is sent.
   send_hour: z.number().int().min(0).max(23).default(8),
   payment_terms_days: z.number().int().min(0).max(90).default(30),
@@ -1464,7 +1466,7 @@ export const UpdateRecurringScheduleObjectSchema = z.object({
   day_of_month: z.number().int().min(1).max(31).optional(),
   // Changing the interval alone leaves next_run_date untouched: the new
   // cadence applies from the next run onward.
-  interval_months: z.number().int().min(1).max(12).optional(),
+  interval_months: z.number().int().min(1).max(MAX_INTERVAL_MONTHS).optional(),
   send_hour: z.number().int().min(0).max(23).optional(),
   payment_terms_days: z.number().int().min(0).max(90).optional(),
   currency: CurrencySchema.optional(),
