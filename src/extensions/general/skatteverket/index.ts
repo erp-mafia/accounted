@@ -175,7 +175,7 @@ import {
 } from './lib/income-tax-submissions'
 import { buildIncomeTaxUnderlag, uploadIncomeTaxReturn, xbrlSha256, type IncomeTaxYear } from './lib/income-tax-upload'
 import { IncomeTaxXbrlPeriodNotSupportedError, IncomeTaxXbrlRefusedError } from '@/lib/reports/income-tax-xbrl'
-import { isSandboxCompany, sandboxBlockedResponse } from '@/lib/sandbox/guard'
+import { isSandboxCompanyOrThrow, sandboxBlockedResponse } from '@/lib/sandbox/guard'
 
 const log = createLogger('skatteverket')
 
@@ -419,14 +419,17 @@ const AGI_KVITTENS_UNAVAILABLE_MESSAGE =
   'att perioden är signerad och inlämnad. Kvittensen kan hämtas hit senare.'
 
 /**
- * Paywall gate for routes that talk to Skatteverket's API. The declaration
- * FILE download is always free (manual filing is never blocked); the direct
- * API interaction (connect, validate, draft, lock, submit, sync) is the paid
- * convenience. Returns null when entitled, a 403 capability_blocked response
- * otherwise. Unlock (DELETE /declaration/lock) is deliberately NOT gated so a
- * lapsed company can always recover a draft it locked while entitled.
+ * Gate for routes that talk to Skatteverket's API: the sandbox, then the
+ * paywall. A sandbox company speaks to no tax authority (403 sandbox_blocked).
+ * The declaration FILE download is always free (manual filing is never
+ * blocked); the direct API interaction (connect, validate, draft, lock,
+ * submit, sync) is the paid convenience. Returns null when entitled, a 403
+ * capability_blocked response otherwise. Unlock (DELETE /declaration/lock) is
+ * deliberately NOT gated so a lapsed company can always recover a draft it
+ * locked while entitled.
  */
 async function requireSkvCapability(ctx: ExtensionContext): Promise<NextResponse | null> {
+  if (await isSandboxCompanyOrThrow(ctx.supabase, ctx.companyId)) return sandboxBlockedResponse()
   return requireCapability(ctx.supabase, ctx.companyId, CAPABILITY.skatteverket)
 }
 
@@ -1139,6 +1142,11 @@ export const skatteverketExtension: Extension = {
         }
 
         const blocked = await requireSkvCapability({ ...ctx, companyId })
+        if (blocked && returnTo) {
+          // Said where they came from, like the connector's refusal below.
+          const { error: message } = (await blocked.json()) as { error: string }
+          return oauthErrorPage(request, message, origin, `${origin}${withQueryParam(returnTo, 'skv_error', message)}`)
+        }
         if (blocked) return blocked
 
         const state = newSkvOAuthState()
@@ -3000,8 +3008,6 @@ export const skatteverketExtension: Extension = {
             { status: 400 },
           )
         }
-        // A sandbox company speaks to no tax authority (lib/sandbox/guard.ts).
-        if (await isSandboxCompany(ctx.supabase, ctx.companyId)) return sandboxBlockedResponse()
 
         try {
           const { fiscal_period_id: fiscalPeriodId, confirmed } = parsed.data

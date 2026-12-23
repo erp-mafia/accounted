@@ -16,12 +16,6 @@ vi.mock('@/lib/entitlements/has-capability', async (importOriginal) => ({
   requireCapability: vi.fn(async () => null),
 }))
 
-const sandboxMock = vi.fn()
-vi.mock('@/lib/sandbox/guard', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@/lib/sandbox/guard')>()),
-  isSandboxCompany: (...args: unknown[]) => sandboxMock(...args),
-}))
-
 const buildMock = vi.fn()
 const uploadMock = vi.fn()
 vi.mock('../lib/income-tax-upload', async (importOriginal) => ({
@@ -72,6 +66,7 @@ const UNDERLAG = {
 }
 
 let role: string
+let sandbox: boolean
 let profile: { full_name: string | null; email: string | null } | null
 let fiscalPeriod: { data: unknown; error: unknown }
 const settingsGet = vi.fn()
@@ -82,6 +77,7 @@ function makeCtx(): ExtensionContext {
     for (const m of ['select', 'eq']) chain[m] = vi.fn(() => chain)
     chain.maybeSingle = vi.fn(async () => {
       if (table === 'company_members') return { data: { role }, error: null }
+      if (table === 'company_settings') return { data: { is_sandbox: sandbox }, error: null }
       if (table === 'profiles') return { data: profile, error: null }
       if (table === 'fiscal_periods') return fiscalPeriod
       return { data: null, error: null }
@@ -138,7 +134,7 @@ beforeEach(() => {
   profile = { full_name: 'Test Testsson', email: 'test@example.se' }
   fiscalPeriod = { data: { period_end: '2025-12-31' }, error: null }
   settingsGet.mockResolvedValue(null)
-  sandboxMock.mockResolvedValue(false)
+  sandbox = false
   entityType.mockResolvedValue('aktiebolag')
   redovisare.mockResolvedValue('165560000000')
   buildMock.mockResolvedValue(UNDERLAG)
@@ -201,7 +197,7 @@ describe('POST /income-tax/upload', () => {
     role = 'viewer'
     expect((await upload({ fiscal_period_id: FISCAL_PERIOD_ID })).status).toBe(403)
     role = 'owner'
-    sandboxMock.mockResolvedValue(true)
+    sandbox = true
     expect((await upload({ fiscal_period_id: FISCAL_PERIOD_ID })).status).toBe(403)
     expect(buildMock).not.toHaveBeenCalled()
   })

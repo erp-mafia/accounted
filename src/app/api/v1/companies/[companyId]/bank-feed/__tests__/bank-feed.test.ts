@@ -222,6 +222,14 @@ describe('GET /bank-feed', () => {
     expect(body.data.connections[0]).not.toHaveProperty('id')
   })
 
+  it('answers available=false with reason sandbox for a sandbox company', async () => {
+    door.openBankFeedDoor.mockResolvedValue({ ok: false, reason: 'sandbox' })
+    client()
+    const res = await overview(request(BASE), companyParams)
+    expect(res.status).toBe(200)
+    expect((await res.json()).data).toMatchObject({ available: false, reason: 'sandbox', connections: [] })
+  })
+
   it('answers available=false with the reason, never an error, when the company is not switched on', async () => {
     door.openBankFeedDoor.mockResolvedValue({ ok: false, reason: 'subscription' })
     client()
@@ -272,6 +280,17 @@ describe('POST /bank-feed/invites', () => {
     const db = client({ company_members: OWNER })
     const res = await invite(post({ offer_payments: false }), companyParams)
     expect((await res.json()).error.code).toBe('OPEN_BANKING_NOT_AVAILABLE')
+    expect(db.payloads('bank_connect_invites', 'insert')).toEqual([])
+  })
+
+  it('403 SANDBOX_BLOCKED for a sandbox company, on a dry run too', async () => {
+    door.openBankFeedDoor.mockResolvedValue({ ok: false, reason: 'sandbox' })
+    const db = client({ company_members: OWNER })
+    for (const query of ['', '?dry_run=true']) {
+      const res = await invite(post({ offer_payments: false }, query), companyParams)
+      expect(res.status).toBe(403)
+      expect((await res.json()).error.code).toBe('SANDBOX_BLOCKED')
+    }
     expect(db.payloads('bank_connect_invites', 'insert')).toEqual([])
   })
 

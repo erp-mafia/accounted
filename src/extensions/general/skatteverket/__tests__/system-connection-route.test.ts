@@ -31,7 +31,7 @@ vi.mock('../lib/connection-store', async (importOriginal) => {
 
 import { skatteverketExtension } from '../index'
 import type { ExtensionContext } from '@/lib/extensions/types'
-import { createMockRequest, createQueuedMockSupabase, parseJsonResponse, testRoutes } from '@/tests/helpers'
+import { createMockRequest, createQueuedMockSupabase, createTableMockSupabase, parseJsonResponse, testRoutes } from '@/tests/helpers'
 import { extensionRegistry } from '@/lib/extensions/registry'
 import { GET as dispatch } from '@/app/api/extensions/ext/[...path]/route'
 
@@ -51,7 +51,7 @@ const ctx = {
   companyId: 'company-1',
   extensionId: 'skatteverket',
   requestId: 'req_test',
-  supabase: {},
+  supabase: createTableMockSupabase().supabase,
 } as unknown as ExtensionContext
 
 const request = () => new Request('http://localhost/api/extensions/ext/skatteverket/system-connection')
@@ -77,6 +77,13 @@ describe('GET /system-connection', () => {
     const { NextResponse } = await import('next/server')
     mockRequireCapability.mockResolvedValue(NextResponse.json({ error: 'capability_blocked' }, { status: 403 }))
     const res = await findRoute().handler(request(), ctx)
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ available: false, mode: 'on' })
+  })
+
+  it('a sandbox company hears "not available" and gets no link to appoint an ombud with', async () => {
+    const { supabase } = createTableMockSupabase({ company_settings: { data: { is_sandbox: true } } })
+    const res = await findRoute().handler(request(), { ...ctx, supabase } as unknown as ExtensionContext)
     expect(res.status).toBe(200)
     expect(await res.json()).toEqual({ available: false, mode: 'on' })
   })
