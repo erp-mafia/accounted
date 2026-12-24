@@ -150,7 +150,7 @@ function missingSizeFigure(
     case null:
       return {
         reason: `Medelantalet anställda för räkenskapsåret ${year.name} är inte känt`,
-        remediation: `Ange antalet under Medelantal anställda i årsredovisningen för ${year.name}, eller lägg in alla som var anställda då i Löner.`,
+        remediation: `Ange antalet under Medelantal anställda i årsredovisningen för ${year.name}, omräknat till heltid.`,
       }
   }
 }

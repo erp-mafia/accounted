@@ -19593,8 +19593,8 @@
       },
       "average_employees": {
         "question": "Eget antal anställda",
-        "help": "Lämna tomt för att räkna från Löner. Ägare som tar ut lön räknas som anställd.",
-        "help_unknown": "Bokföringen har löner för tid då ingen i Löner var anställd. Skriv hur många som i medeltal var anställda under året, omräknat till heltid.",
+        "help": "Lämna tomt för att räkna från Löner. Ägare som arbetar i bolaget räknas som anställd, även utan lön. Skriv antalet om någon som arbetat saknas i Löner.",
+        "help_unknown": "Året har lön eller annan ersättning som inte kommer från lönekörningar för anställda i Löner, eller en styrelseledamot där. Skriv hur många som i medeltal var anställda under året, omräknat till heltid. Ägare som arbetar i bolaget räknas, även utan lön. Den som bara sitter i styrelsen räknas inte.",
         "placeholder": "Från Löner",
         "invalid": "Skriv ett heltal, till exempel 2."
       },
@@ -19854,7 +19854,7 @@
     "ref_contingent": "Eventualförpliktelser: ÅRL 5:15 §.",
     "ref_parent": "Moderföretag: BFNAR 2016:10 kap. 19 / BFNAR 2012:1 kap. 8.",
     "parent_org_nr_format": "Moderföretagets org.nr: svenskt org.nr NNNNNN-NNNN. Utländskt moderföretag: registreringsnumret som det står i hemlandets register.",
-    "medelantal_hint": "Lämna tomt för att använda antalet anställda från Löner. Ägare som tar ut lön räknas som anställd; fyll i om lönen bokförts utan anställd i Löner.",
+    "medelantal_hint": "Lämna tomt för att använda antalet anställda från Löner. Ägare som arbetar i bolaget räknas som anställd, även utan lön; fyll i om någon som arbetat saknas i Löner.",
     "long_term_debt_hint": "Lämna tomt om inga skulder förfaller senare än fem år.",
     "parent_name_hint": "Lämna tomt om bolaget inte ingår i en koncern: noten utelämnas då.",
     "members_title": "Medlemmar och insatser",
