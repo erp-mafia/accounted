@@ -22,7 +22,7 @@ import { VerificationStateText } from './VerificationStateText'
 import { verificationStep } from '@/lib/payments/orders/readiness'
 import { BankPaymentsAllowanceLine } from './BankPaymentsAllowance'
 import { RequestSigningLinkPanel } from './RequestSigningLinkDialog'
-import { autoStartSigningMethod, leadingSigningMethod, otherSigningMethod, type BankIdSigningWay } from './signing-method'
+import { autoStartSigningMethod, leadingSigningMethod, otherSigningMethod, signingMethodOf, type BankIdSigningWay } from './signing-method'
 import { isKronorCurrency } from '@/lib/bookkeeping/currency-utils'
 import {
   allowanceRefusalOf,
@@ -72,7 +72,7 @@ export interface SigningOrderSummary {
   currency: string
 }
 
-/** stopped: no start can reach the payments any more (a refusal's own sentence, or the refused payment's, says what to do), so only closing is left. */
+/** stopped: nothing was signed and nothing can be signed from this answer (a refusal's own sentence, or the refused payment's, says what to do), so only closing is left. */
 export type SigningFlowStage = 'method' | 'signing' | 'done' | 'stopped'
 
 /**
@@ -154,9 +154,10 @@ interface BankIdSigningFlowProps {
   /** The bank the payments leave from, named with its mark on the signing step. */
   bankName?: string | null
   /**
-   * Back from the bank's own page (the redirect method): the signing to pick
-   * up at its poll. ok waits for the bank's answer; error shows the bank's
-   * code while the poll settles, then offers to try again.
+   * Back from the bank's own page (the redirect method), or the signing link
+   * reopened: the signing to pick up at its poll. ok waits for the bank's
+   * answer, and shows its QR when it has one; error shows the bank's code
+   * while the poll settles, then offers to try again.
    */
   resume?: PaymentSigningReturn | null
   /** Where the calls go; the session routes when absent. */
@@ -201,12 +202,26 @@ export function signingFinished(view: SigningView): boolean {
  * a payment it names and nothing can be signed from here: stopped, which says
  * which payment and why. On the signing link (ordersFixed) that holds also
  * when the other payments were let go: the link signs all of its payments,
- * the refused one with them.
+ * the refused one with them. A signing that ended unsigned, with nothing in
+ * this answer to sign anew, is stopped too, never done: the dialogs title done
+ * "the payments were sent". That is what a second screen on the same BankID
+ * gets once the first was told how it ended, and a page reloaded after that.
  */
 export function stageAfter(view: SigningView, ordersFixed = false): SigningFlowStage {
   const refused = view.status === 'failed' && (view.refused_payments?.length ?? 0) > 0
   if (refused && (ordersFixed || !signsAnew(view))) return 'stopped'
+  if ((view.status === 'failed' || view.status === 'cancelled') && !signsAnew(view)) return 'stopped'
   return signingFinished(view) ? 'done' : 'signing'
+}
+
+/**
+ * Why nothing can be signed from a stopped screen: a failure for good, in its
+ * own words. Any other failure's words say to sign again, or to look at each
+ * payment, and the screen offers neither: the page loaded again says where the
+ * payments stand.
+ */
+export function stoppedText(t: Parameters<typeof providerCodeText>[0], code: string | null | undefined): string {
+  return (code && PERMANENT_SIGNING_FAILURES.has(code) ? providerCodeText(t, code) : null) ?? t('signing_poll_ended')
 }
 
 /** Refusals that say what to do instead of signing: for a session, and on the payment signing link. */
@@ -253,7 +268,8 @@ function resumedView(batchId: string): SigningView {
  *   signing: the challenge, polled every second; an abandoned signing offers to start again.
  *            A bank that signs on its own page gets one line and one button,
  *            Fortsätt till {bank}; coming back from it (resume), the stage
- *            waits for the bank's answer without a QR.
+ *            waits for the bank's answer without a QR, unless the bank's
+ *            answer brings one: a signing in our screen, reopened.
  *   done:    where each payment stands at the bank; one the bank is still
  *            confirming after the BankID reads as such (not as waiting for a
  *            signature) and is read again for a few minutes
@@ -441,11 +457,6 @@ export function BankIdSigningFlow({
     setStepsSeen([])
   }
 
-  /** The server decides for a bank that signs only on its own page: the challenge's approach, not the method asked for, is what is on screen. */
-  function adoptMethod(chosen: SigningMethod, view: SigningView) {
-    setMethod(view.challenge?.approach === 'redirect' ? 'redirect' : chosen)
-  }
-
   async function begin(chosen: SigningMethod) {
     if (authoriserRefused()) return
     setMethod(chosen)
@@ -468,7 +479,7 @@ export function BankIdSigningFlow({
             : await client.start({ orderIds: orders.map((o) => o.id), ...signer })
       markSentToBank()
       setSigning(view)
-      adoptMethod(chosen, view)
+      setMethod(signingMethodOf(view.challenge, chosen))
       setStage(stageAfter(view, client.ordersFixed))
     } catch (error) {
       const code = error instanceof PaymentsClientError ? error.code : null
@@ -546,7 +557,7 @@ export function BankIdSigningFlow({
     try {
       const view = await client.restart({ batchId: signing.batch_id, method: chosen, personalNumber: typedNumber, psuAuthoriserId: typedAuthoriser })
       setAllowance(null)
-      adoptMethod(chosen, view)
+      setMethod(signingMethodOf(view.challenge, chosen))
       applyView(view)
     } catch (error) {
       // Asked for a number it did not ask for: the field shows on this retry, which keeps its signing.
@@ -648,6 +659,7 @@ export function BankIdSigningFlow({
         const view = await client.poll({ batchId, personalNumber: typedNumber, psuAuthoriserId: typedAuthoriser }, controller.signal)
         if (stopped) return
         setSigning((prev) => merge(prev, view))
+        setMethod((current) => signingMethodOf(view.challenge, current))
         const next = stageAfter(view, client.ordersFixed)
         if (next !== 'signing') {
           setStage(next)
@@ -770,11 +782,13 @@ export function BankIdSigningFlow({
     </div>
   )
 
-  if (stage === 'stopped') {
+  // Nothing was signed, but the bank kept a payment: those it kept are listed, as the payments are when they are signed.
+  const listsKept = !refusedLines && !stopped && !client.ordersFixed && (signing?.orders.length ?? 0) > 0
+  if (stage === 'stopped' && !listsKept) {
     return (
       <div className="space-y-4">
         {bankLine}
-        {refusedLines ?? <AttnLine>{stopped ?? t('signing_failed_permanent', { code: signing?.failure_code ?? '' })}</AttnLine>}
+        {refusedLines ?? <AttnLine>{stopped ?? stoppedText(t, signing?.failure_code)}</AttnLine>}
         <DialogFooter>{closeButton}</DialogFooter>
       </div>
     )
@@ -972,9 +986,12 @@ export function BankIdSigningFlow({
   const doneFailure = signing?.failure_code ?? null
   // A second signature that failed (a cancelled or expired BankID) ends here too: it can be given again.
   const retryableSecond = signing?.status === 'awaiting_second_signer' && doneFailure !== null && !PERMANENT_SIGNING_FAILURES.has(doneFailure)
-  const doneFailureText = doneFailure
-    ? (providerCodeText(t, doneFailure) ?? (retryableSecond ? t('signing_failed') : t('signing_failed_permanent', { code: doneFailure })))
-    : null
+  const doneFailureText =
+    stage === 'stopped'
+      ? stoppedText(t, doneFailure)
+      : doneFailure
+        ? (providerCodeText(t, doneFailure) ?? (retryableSecond ? t('signing_failed') : t('signing_failed_permanent', { code: doneFailure })))
+        : null
   // The bank wants one more signature: another signatory's BankID here, or a signature in its online bank.
   const awaitingSecond = signing?.status === 'awaiting_second_signer'
   const secondHere = awaitingSecond && signing?.second_signature_here === true
@@ -1015,7 +1032,7 @@ export function BankIdSigningFlow({
           {signing?.follow_up ? t('result_bank_confirming', { count: confirming }) : t('result_bank_confirming_later', { count: confirming })}
         </p>
       )}
-      {anyWithBank && !awaitingSecond && <p className="text-xs text-muted-foreground">{t('result_hint')}</p>}
+      {stage === 'done' && anyWithBank && !awaitingSecond && <p className="text-xs text-muted-foreground">{t('result_hint')}</p>}
       {anyWithBank && awaitingSecond && (
         // The next step, not a footnote: whose signature the bank waits for,
         // where it is given, and how a company that wants one signature gets there.

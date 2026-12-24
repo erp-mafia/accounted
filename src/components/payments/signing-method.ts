@@ -1,4 +1,5 @@
 import type { BankIdDevice } from '@/components/bankid/autostart'
+import type { SigningChallenge, SigningMethod } from './payments-client'
 
 /** The two BankID ways in the signing flow offers in its own screen. */
 export type BankIdSigningWay = 'same_device' | 'qr'
@@ -28,4 +29,17 @@ export function otherSigningMethod(device: Pick<BankIdDevice, 'mobile'>): BankId
  */
 export function autoStartSigningMethod(device: Pick<BankIdDevice, 'mobile'>): BankIdSigningWay | null {
   return device.mobile ? null : 'qr'
+}
+
+/**
+ * How the signing on screen is signed. The bank's challenge says so, not the
+ * method asked for: a bank that signs only on its own page answers its page
+ * whatever was asked, and a signing this screen did not start (the page
+ * reloaded, or a press that continued the one already open) is taken for the
+ * bank's page until a challenge shows a QR to scan or an app to open.
+ */
+export function signingMethodOf(challenge: SigningChallenge | null, asked: SigningMethod): SigningMethod {
+  if (!challenge) return asked
+  if (challenge.approach === 'redirect') return 'redirect'
+  return asked === 'redirect' ? 'qr' : asked
 }

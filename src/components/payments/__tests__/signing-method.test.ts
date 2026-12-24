@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { detectBankIdDevice } from '@/components/bankid/autostart'
-import { autoStartSigningMethod, leadingSigningMethod, otherSigningMethod } from '../signing-method'
+import type { SigningChallenge } from '../payments-client'
+import { autoStartSigningMethod, leadingSigningMethod, otherSigningMethod, signingMethodOf } from '../signing-method'
 
 const PAGE = 'https://app.accounted.se/supplier-invoices/1'
 const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1'
@@ -35,5 +36,27 @@ describe('the BankID way in for a payment signing, by device', () => {
     const device = detectBankIdDevice(null, null)
     expect(leadingSigningMethod(device)).toBe('qr')
     expect(autoStartSigningMethod(device)).toBe('qr')
+  })
+})
+
+describe('how the signing on screen is signed', () => {
+  const inOurScreen: SigningChallenge = { approach: 'decoupled', autostartToken: null, qrData: 'bankid.1', qrImage: null, redirectUrl: null }
+  const atTheBank: SigningChallenge = { approach: 'redirect', autostartToken: null, qrData: null, qrImage: null, redirectUrl: 'https://bank.example/sign' }
+
+  it('shows the QR of a signing taken for one on the bank\'s page, once the bank answers with it', () => {
+    // A page reloaded while its BankID was open waited for the bank's page and hid the QR until the BankID ran out.
+    expect(signingMethodOf(null, 'redirect')).toBe('redirect')
+    expect(signingMethodOf(inOurScreen, 'redirect')).toBe('qr')
+  })
+
+  it('keeps the way asked for while the bank signs in our screen, and before it has answered', () => {
+    expect(signingMethodOf(inOurScreen, 'same_device')).toBe('same_device')
+    expect(signingMethodOf(inOurScreen, 'qr')).toBe('qr')
+    expect(signingMethodOf(null, 'same_device')).toBe('same_device')
+  })
+
+  it('goes to the bank\'s page when the bank answers with it, whatever was asked for', () => {
+    expect(signingMethodOf(atTheBank, 'qr')).toBe('redirect')
+    expect(signingMethodOf(atTheBank, 'same_device')).toBe('redirect')
   })
 })
