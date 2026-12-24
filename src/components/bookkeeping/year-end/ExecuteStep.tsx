@@ -39,6 +39,7 @@ export function ExecuteStep({
   onExecute,
 }: ExecuteStepProps) {
   const t = useTranslations('yearEndExecute')
+  const tCommon = useTranslations('common')
   const [confirmOpen, setConfirmOpen] = useState(false)
   const { canWrite, lockedTitle } = useViewerLock()
 
@@ -47,32 +48,25 @@ export function ExecuteStep({
       <section>
         <div className="mb-3 flex items-center gap-2 px-1">
           <LockClosedIcon className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
-          <h3 className="font-sans text-xs font-medium text-muted-foreground">
-            Klar att verkställa
-          </h3>
+          <h3 className="font-sans text-xs font-medium text-muted-foreground">{t('ready_title')}</h3>
           <div className="h-px flex-1 bg-border/60" />
         </div>
         <div className="space-y-4 px-1">
           <p className="text-sm">
-            När du verkställer bokslutet för <strong>{periodName}</strong> kommer följande att hända
-            i en transaktion:
+            {t.rich('intro', { period: periodName, strong: (chunks) => <strong>{chunks}</strong> })}
           </p>
           <ul className="text-sm space-y-2 list-disc pl-5 text-muted-foreground">
-            <li>Kursrevaluering bokas för öppna poster i utländsk valuta (om relevant)</li>
-            <li>Bokslutsverifikatet skapas och bokför årets resultat på 8999 mot eget kapital</li>
+            <li>{t('item_revaluation')}</li>
+            <li>{t('item_closing_entry')}</li>
             <li>{t('closes')}</li>
-            <li>En ny räkenskapsperiod skapas och får ingående balanser från balansräkningen</li>
-            <li>IB/UB-kontinuitet verifieras</li>
+            <li>{t('item_next_period')}</li>
+            <li>{t('item_continuity')}</li>
           </ul>
           <p className="text-sm text-muted-foreground">
             {canBeReopened ? t('can_be_reopened') : t('cannot_be_reopened')}
           </p>
           {bolagsskattMissing && (
-            <p className="text-xs leading-5 text-attn">
-              Ingen bolagsskatt är bokförd, fast skatten på det som är bokfört blir mer än 0 kr.
-              Bokför den, eller de dispositioner som sänker den, i dispositionssteget. Varningen
-              hindrar inte att du verkställer.
-            </p>
+            <p className="text-xs leading-5 text-attn">{t('bolagsskatt_missing')}</p>
           )}
           <RowFailure>{error}</RowFailure>
         </div>
@@ -80,7 +74,7 @@ export function ExecuteStep({
 
       <StepBar>
         <Button variant="ghost" onClick={onBack} disabled={isRunning}>
-          Tillbaka
+          {tCommon('back')}
         </Button>
         <Button
           variant={canBeReopened ? 'default' : 'destructive'}
@@ -89,21 +83,17 @@ export function ExecuteStep({
           disabled={!canWrite}
           title={lockedTitle}
         >
-          {isRunning ? (
-            'Verkställer bokslut…'
-          ) : (
-            <>Verkställ bokslut</>
-          )}
+          {isRunning ? t('executing') : t('execute')}
         </Button>
       </StepBar>
 
       <ConfirmDialog
         open={confirmOpen}
         onOpenChange={setConfirmOpen}
-        title="Verkställ bokslut?"
+        title={t('confirm_title')}
         description={t(canBeReopened ? 'confirm_can_be_reopened' : 'confirm_cannot_be_reopened', { period: periodName })}
-        confirmLabel="Ja, verkställ"
-        cancelLabel="Avbryt"
+        confirmLabel={t('confirm_label')}
+        cancelLabel={tCommon('cancel')}
         destructive={!canBeReopened}
         onConfirm={onExecute}
       />
