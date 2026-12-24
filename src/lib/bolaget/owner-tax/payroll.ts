@@ -21,7 +21,8 @@
  * paragraph); it is kept apart in `board_fees`. A cutover opening balance
  * (pay from an earlier program) dated in the year adds its year-to-date
  * gross. It has no payslip to read, so it is left out when the employee card
- * says F-skatt.
+ * says F-skatt. The tax withheld from it could not say more: one sum can hold
+ * pay from an employment and pay with F-skatt both.
  *
  * The pay is also kept per betalningsdag (`payments`), so the pay paid
  * from a day on can be read (payrollPaidFrom): IL 57:16 a counts only the

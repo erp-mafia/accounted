@@ -39,6 +39,7 @@ const PAYSLIP = {
   avgifter_amount: 9426,
   avgifter_amount_override: null,
   avgifter_basis: 30000,
+  avgifter_category: 'standard',
   avgifter_basis_override: null,
   override_reason: null,
   vacation_accrual: 3600,

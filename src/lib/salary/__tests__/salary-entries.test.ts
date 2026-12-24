@@ -2341,6 +2341,8 @@ describe('salary entries: dimensions on payslip lines', () => {
           gross_salary: 0,
           tax_withheld: 0,
           net_salary: 0,
+          avgifter_basis: 0,
+          avgifter_category: 'standard',
           avgifter_amount: 0,
           avgifter_rate: 0,
           vacation_accrual: 0,

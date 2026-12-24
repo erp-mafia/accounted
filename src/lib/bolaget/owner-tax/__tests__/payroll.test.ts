@@ -59,7 +59,7 @@ describe('loadPayrollCashPay', () => {
 
   it('counts the pay of an employment that ended before the person took F-skatt, and not what was paid with it', async () => {
     const card = { last_name: 'Ek', employment_type: 'employee' }
-    const { supabase } = createTableMockSupabase({
+    const { supabase, findCall } = createTableMockSupabase({
       salary_runs: { data: [{ id: 'run-1', payment_date: '2025-06-25', status: 'booked' }, { id: 'run-2', payment_date: '2025-12-23', status: 'booked' }] },
       salary_run_employees: {
         data: [
@@ -76,12 +76,14 @@ describe('loadPayrollCashPay', () => {
         data: [
           { id: 'o1', employee_id: 'emp-eva', cutover_date: '2025-03-31', ytd_gross: 90_000 },
           { id: 'o2', employee_id: 'emp-ove', cutover_date: '2025-03-31', ytd_gross: 60_000 },
+          { id: 'o3', employee_id: 'emp-ulf', cutover_date: '2025-03-31', ytd_gross: 45_000 },
         ],
       },
       employees: {
         data: [
           { id: 'emp-eva', first_name: 'Eva', f_skatt_status: 'f_skatt', ...card },
           { id: 'emp-ove', first_name: 'Ove', f_skatt_status: 'a_skatt', ...card },
+          { id: 'emp-ulf', first_name: 'Ulf', f_skatt_status: 'f_skatt', ...card },
         ],
       },
     })
@@ -96,5 +98,8 @@ describe('loadPayrollCashPay', () => {
       payments: [{ date: '2025-06-25', amount: 30_000 }, { date: '2025-12-23', amount: 20_000 }],
       opening_balances: [{ date: '2025-03-31', amount: 60_000 }],
     })
+    // The card is read for a person who has only an opening balance, too.
+    expect(findCall('employees', 'in')).toEqual(['id', ['emp-eva', 'emp-ove', 'emp-ulf']])
+    expect(findCall('salary_run_employees', 'select')?.[0]).toContain('avgifter_basis, avgifter_category')
   })
 })
