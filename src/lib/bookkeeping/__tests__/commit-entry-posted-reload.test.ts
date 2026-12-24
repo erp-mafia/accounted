@@ -54,3 +54,36 @@ describe('commitEntry: the posted verifikat is read back', () => {
     expect(emit).not.toHaveBeenCalled()
   })
 })
+
+/**
+ * The answer of the commit itself can be lost after the database posted: a
+ * dropped connection, a timeout on the way back. Told that it failed, a person
+ * books the same thing again.
+ */
+describe('commitEntry: the commit answered an error', () => {
+  beforeEach(() => vi.clearAllMocks())
+
+  const lost = { error: { message: 'TypeError: fetch failed' } }
+  const commitAfter = (read: object, ...then: object[]) =>
+    commitEntry(
+      createTableMockSupabase({ journal_entries: [{ data: read }, ...then], 'rpc:commit_journal_entry': lost }).supabase as never,
+      'company-1', 'user-1', 'je-1',
+    )
+
+  it('and the draft is posted: that verifikat is the answer, announced once', async () => {
+    await expect(commitAfter(draft, { data: posted }, { data: posted })).resolves.toEqual(posted)
+    expect(emit).toHaveBeenCalledExactlyOnceWith({
+      type: 'journal_entry.committed',
+      payload: { entry: posted, userId: 'user-1', companyId: 'company-1' },
+    })
+  })
+
+  it.each([
+    ['is still a draft', draft, { data: draft }],
+    ['cannot be read', draft, timeout],
+    ['was posted before this commit', posted, { data: posted }],
+  ])('and the entry %s: the commit failed', async (_case, read, then) => {
+    await expect(commitAfter(read, then, then)).rejects.toMatchObject({ operation: 'commit_entry', message: expect.stringContaining('fetch failed') })
+    expect(emit).not.toHaveBeenCalled()
+  })
+})
