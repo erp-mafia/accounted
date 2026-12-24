@@ -44,6 +44,7 @@ import type { CompanyInformationDto } from '@/lib/providers/dto'
 import { createLogger } from '@/lib/logger'
 import type { ConsentRecord, OtcResponse } from '../types'
 import { decryptHandoffValue, encryptHandoffValue } from './handoff-crypto'
+import { resumeBokioSupplierCompletion } from './complete-bokio-supplier-invoices'
 
 const log = createLogger('extensions/arcim-migration/provider-client')
 
@@ -1173,6 +1174,7 @@ export async function submitProviderToken(
     token_expires_at: tokenExpiresAt,
     provider_company_id: storedProviderCompanyId,
   })
+  if (provider === 'bokio') await resumeBokioSupplierCompletion(supabase, consentId)
 
   return { success: true, consentId }
 }
