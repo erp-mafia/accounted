@@ -248,6 +248,11 @@ function DecisionInboxInner({
   const setApprovalFailure = useCallback((id: string, failure: ApprovalFailure | null) => {
     setApprovalResults((previous) => (failure ? recordFailure(previous, id, failure) : clearFailure(previous, id)))
   }, [])
+  // The ones given from a stage that have no answer yet, so a proposal opened again meanwhile is not approved twice.
+  const [approving, setApprovingIds] = useState<ReadonlySet<string>>(new Set())
+  const setApproving = useCallback((id: string, on: boolean) => {
+    setApprovingIds((previous) => new Set(on ? [...previous, id] : [...previous].filter((other) => other !== id)))
+  }, [])
   // The folds shown unfolded (a feed's rows, a portal's purchases); the address may name one (an Inkommande portal link).
   const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(() => {
     const asked = parseFoldKey(searchParams.get(DECISION_INBOX_FOLD_PARAM))
@@ -640,6 +645,8 @@ function DecisionInboxInner({
     promptSigning: setSigningPrompt,
     approvalResults,
     setApprovalFailure,
+    approving,
+    setApproving,
   })
 
   const help = <HelpPopover>{t('help')}</HelpPopover>

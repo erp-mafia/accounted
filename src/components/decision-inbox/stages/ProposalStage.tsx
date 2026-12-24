@@ -67,7 +67,8 @@ export default function ProposalStage({ operationId, ctx }: { operationId: strin
   const accountNames = useAccountNamesSource()
   const op = ctx.read.proposals.get(operationId) ?? null
   const [rejecting, setRejecting] = useState(false)
-  const [busy, setBusy] = useState(false)
+  const [rejectSent, setRejectSent] = useState(false)
+  const busy = rejectSent || ctx.approving.has(operationId)
   const refused = ctx.approvalResults[operationId]?.message ?? null
   // A rejection that failed says so under the reject chips (RowFailure), never in a toast.
   const [rejectFailure, setRejectFailure] = useState<string | null>(null)
@@ -80,7 +81,7 @@ export default function ProposalStage({ operationId, ctx }: { operationId: strin
 
   async function approve() {
     if (!op) return
-    setBusy(true)
+    ctx.setApproving(op.id, true)
     ctx.setApprovalFailure(op.id, null)
     try {
       // The approval is given: leaving the page must not drop it.
@@ -117,14 +118,14 @@ export default function ProposalStage({ operationId, ctx }: { operationId: strin
     } catch {
       ctx.setApprovalFailure(op.id, { kind: 'network', message: tInbox('approve_no_answer') })
     } finally {
-      setBusy(false)
+      ctx.setApproving(op.id, false)
     }
   }
 
   async function reject(feedback: RejectFeedback): Promise<boolean> {
     if (!op) return false
     setRejectFailure(null)
-    setBusy(true)
+    setRejectSent(true)
     try {
       const res = await fetch(`/api/pending-operations/${op.id}/reject`, {
         method: 'POST',
@@ -141,7 +142,7 @@ export default function ProposalStage({ operationId, ctx }: { operationId: strin
       await ctx.handled('proposal')
       return true
     } finally {
-      setBusy(false)
+      setRejectSent(false)
     }
   }
 

@@ -38,4 +38,7 @@ export interface StageContext {
   approvalResults: ApprovalResults
   /** A proposal's approval was refused, or (null) is asked again: the page holds it, as the stage is gone once the person steps on. */
   setApprovalFailure: (operationId: string, failure: ApprovalFailure | null) => void
+  /** The proposals whose approval has no answer yet, held by the page for the same reason. */
+  approving: ReadonlySet<string>
+  setApproving: (operationId: string, on: boolean) => void
 }
