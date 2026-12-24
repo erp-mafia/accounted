@@ -105,8 +105,8 @@ export function manualAccountKey(accountNumber: string): string {
 
 export const ReconciliationSourceSchema = z.object({
   type: z.enum(['psd2', 'bank_file', 'skatteverket_api', 'skatteverket_file', 'manual']),
-  /** ISO timestamp of the last successful sync / import; null when never. */
-  synced_at: z.string().nullable(),
+  /** ISO timestamp of the last successful sync / import; null when never, absent when it could not be read. */
+  synced_at: z.string().nullable().optional(),
   /** True when the outside truth is older than STALE_AFTER_DAYS. */
   stale: z.boolean(),
 })
@@ -162,8 +162,8 @@ export const ReconciliationAccountSchema = z.object({
   logo_url: z.string().nullable(),
   source: ReconciliationSourceSchema,
   /**
-   * Null when it was not asked for, and for a bank account whose status could
-   * not be read (failed_reads then holds bank_status): not known, never
+   * Null when it was not asked for, and for an account whose status could not
+   * be read (failed_reads then holds account_status): not known, never
    * reconciled and never without open rows.
    */
   status: z
@@ -195,18 +195,20 @@ export type ReconciliationAccount = z.infer<typeof ReconciliationAccountSchema>
  * holds everything else, so it is not whole: nothing may be said about all
  * accounts from it, and an account missing from it may exist.
  *
- *   bank_status  a bank account is listed without its status
- *   skattekonto  the skattekonto is not listed
- *   manual       the other balance accounts are not listed
- *   signoffs     signed_off_through is left out on every account, and one
- *                that only a sign-off makes reconciled reads open
+ *   account_status  an account is listed without its status
+ *   skattekonto     the skattekonto is not listed
+ *   manual          the balance accounts without a feed are not listed
+ *   signoffs        signed_off_through is left out on every account, a
+ *                   balance account that only a sign-off settles has no
+ *                   status, and one only a sign-off puts in the list is
+ *                   not listed
  */
-export const ReconciliationFailedReadSchema = z.enum(['bank_status', 'skattekonto', 'manual', 'signoffs'])
+export const ReconciliationFailedReadSchema = z.enum(['account_status', 'skattekonto', 'manual', 'signoffs'])
 export type ReconciliationFailedRead = z.infer<typeof ReconciliationFailedReadSchema>
 
 /** Whether accounts are missing from the list, not only a status or a date in it: an account that is not there may exist. */
 export function lacksAccounts(failedReads: readonly ReconciliationFailedRead[]): boolean {
-  return failedReads.includes('skattekonto') || failedReads.includes('manual')
+  return failedReads.some((read) => read !== 'account_status')
 }
 
 /** One explanatory line of the bridge: label + amount + the filter that lists its rows. */

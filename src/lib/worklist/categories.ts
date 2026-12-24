@@ -1565,6 +1565,8 @@ export interface ReconciliationDue {
  * set: enabled cash accounts deduplicated per IBAN + currency, plus the
  * skattekonto when it has rows. Hem counts these and Konton och saldo marks
  * them, so the row and the list it opens name the same accounts.
+ *
+ * Throws when a read fails: no account named would say none is due.
  */
 export async function listReconciliationDue(
   supabase: SupabaseClient,
@@ -1572,10 +1574,6 @@ export async function listReconciliationDue(
   today: Date = new Date(),
 ): Promise<ReconciliationDue> {
   const through = previousMonthEndIso(todayIsoStockholm(today))
-  const failed = (error: { message?: string }): ReconciliationDue => {
-    logAndZero('reconciliation_due', companyId, error)
-    return { through, account_keys: [] }
-  }
 
   const { data: signoffRows, error: signoffError } = await supabase
     .from('account_reconciliations')
@@ -1583,7 +1581,7 @@ export async function listReconciliationDue(
     .eq('company_id', companyId)
     .order('through_date', { ascending: false })
     .limit(500)
-  if (signoffError) return failed(signoffError)
+  if (signoffError) throw signoffError
   const signoffs = (signoffRows ?? []) as Array<{ account_key: string; through_date: string; reopened_at: string | null }>
   // Adoption gate: no sign-off ever (active or reopened) means no nudge.
   if (signoffs.length === 0) return { through, account_keys: [] }
@@ -1596,7 +1594,7 @@ export async function listReconciliationDue(
     .select('id, iban, currency, ledger_account, is_primary, created_at')
     .eq('company_id', companyId)
     .eq('enabled', true)
-  if (cashError) return failed(cashError)
+  if (cashError) throw cashError
   const cash = (cashRows ?? []) as Array<TwinCandidate & { iban: string | null; currency: string | null }>
   // Reconnect duplicates count once: the row the rail keeps.
   const twins = await supersededTwins(supabase, companyId, cash)
@@ -1609,7 +1607,7 @@ export async function listReconciliationDue(
       .select('id', { count: 'exact', head: true })
       .eq('company_id', companyId),
   )
-  if (skvError) return failed(skvError)
+  if (skvError) throw skvError
   // A skattekonto kept outside the books has no reconciliation to sign
   // (lib/company/skattekonto-in-books.ts).
   if ((skvCount ?? 0) > 0 && (await readSkattekontoInBooksOrDefault(supabase, companyId))) keys.push('skattekonto')
@@ -1623,7 +1621,11 @@ export async function countReconciliationDue(
   companyId: string,
   today: Date = new Date(),
 ): Promise<number> {
-  return (await listReconciliationDue(supabase, companyId, today)).account_keys.length
+  try {
+    return (await listReconciliationDue(supabase, companyId, today)).account_keys.length
+  } catch (err) {
+    return logAndZero('reconciliation_due', companyId, err)
+  }
 }
 
 /**

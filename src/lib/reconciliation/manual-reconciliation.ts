@@ -123,13 +123,18 @@ export const SPECIFICATION_PROVIDERS: Record<string, SpecificationProvider> = {
   },
 }
 
-export type SpecificationAmounts = Map<string, { amount: number; unconverted_fx_count: number }>
+/**
+ * The specification per provider account. Null when its source could not be
+ * read: the system keeps the outside side of the account, and it is not known
+ * now. That is not an account without a specification, whose outside side is
+ * the balance the signer states.
+ */
+export type SpecificationAmounts = Map<string, { amount: number; unconverted_fx_count: number } | null>
 
 /**
  * Compute the specification amounts for the provider accounts, one read per
  * source (the two reskontra tie-outs and the vacation liability). A failed
- * source is logged and left out: the account then reconciles like any manual
- * account (outside unknown) rather than against a wrong number.
+ * source is logged and leaves null for its accounts.
  */
 export function loadSpecificationAmounts(
   supabase: SupabaseClient,
@@ -175,7 +180,10 @@ async function readSpecificationAmounts(
         .then((r) => {
           out.set(RECEIVABLES_ACCOUNT, { amount: roundOre(r.total_outstanding), unconverted_fx_count: r.unconverted_fx_count })
         })
-        .catch((err) => log.warn('AR specification failed', { companyId, error: String(err) })),
+        .catch((err) => {
+          out.set(RECEIVABLES_ACCOUNT, null)
+          log.warn('AR specification failed', { companyId, error: String(err) })
+        }),
     )
   }
   if (wants(PAYABLES_ACCOUNT)) {
@@ -185,7 +193,10 @@ async function readSpecificationAmounts(
           // Liabilities carry credit balances: negative in ledger sign.
           out.set(PAYABLES_ACCOUNT, { amount: roundOre(-r.total_outstanding), unconverted_fx_count: r.unconverted_fx_count })
         })
-        .catch((err) => log.warn('AP specification failed', { companyId, error: String(err) })),
+        .catch((err) => {
+          out.set(PAYABLES_ACCOUNT, null)
+          log.warn('AP specification failed', { companyId, error: String(err) })
+        }),
     )
   }
   if (wants('2920') || wants('2940')) {
@@ -198,7 +209,11 @@ async function readSpecificationAmounts(
           if (wants('2920')) out.set('2920', { amount: roundOre(-r.totals.accruedAmount), unconverted_fx_count: 0 })
           if (wants('2940')) out.set('2940', { amount: roundOre(-r.totals.accruedAvgifter), unconverted_fx_count: 0 })
         })
-        .catch((err) => log.warn('vacation specification failed', { companyId, error: String(err) })),
+        .catch((err) => {
+          if (wants('2920')) out.set('2920', null)
+          if (wants('2940')) out.set('2940', null)
+          log.warn('vacation specification failed', { companyId, error: String(err) })
+        }),
     )
   }
   await Promise.all(tasks)
@@ -338,6 +353,8 @@ export interface ManualStatusOptions {
 /**
  * Status for one manual account. Null when the date falls outside every
  * fiscal period or the account is not a balance account of this company.
+ * Throws when its specification could not be read: shown as an account
+ * without one, it took any balance the signer stated.
  */
 export async function getManualReconciliationStatus(
   supabase: SupabaseClient,
@@ -354,6 +371,9 @@ export async function getManualReconciliationStatus(
   const specifications = SPECIFICATION_PROVIDERS[accountNumber]
     ? await loadSpecificationAmounts(supabase, companyId, snapshot, new Set([accountNumber]))
     : new Map()
+  if (specifications.get(accountNumber) === null) {
+    throw new Error(`Kunde inte läsa det som ${accountNumber} stäms av mot (reskontra eller beräkning)`)
+  }
   return buildManualStatus(row, snapshot, specifications)
 }
 
@@ -364,8 +384,8 @@ export interface ListManualAccountsOptions {
   balanceSheet?: Promise<BalanceSheetSnapshot | null>
   /** Account numbers other adapters already own (cash accounts' ledger accounts, 1630 when the skattekonto is present). */
   exclude: ReadonlySet<string>
-  /** Latest active sign-off per account key, as the service already loaded them. */
-  signoffs: ReadonlyMap<string, ReconciliationSignoff | null>
+  /** Latest active sign-off per account key, as the service already loaded them; null when they could not be read. */
+  signoffs: ReadonlyMap<string, ReconciliationSignoff | null> | null
   withStatus?: boolean
 }
 
@@ -373,13 +393,17 @@ function manualState(
   status: ReconciliationStatus,
   signedOffThrough: string | null,
   asOf: string,
-): NonNullable<ReconciliationAccount['status']> {
+  /** The specification or the sign-offs could not be read. */
+  unread: boolean,
+): ReconciliationAccount['status'] {
   // A manual account has no live feed, so the attestation is its state: signed
   // through the balansdag counts as reconciled; otherwise the specification
-  // decides, and an account without one is simply not reconciled yet.
+  // decides, and an account without one is simply not reconciled yet. With
+  // either of them unread, only the one that settles the account still does.
   const attested = signedOffThrough != null && signedOffThrough >= asOf
-  const state: NonNullable<ReconciliationAccount['status']>['state'] =
-    attested || status.is_reconciled ? 'reconciled' : 'open'
+  const reconciled = attested || status.is_reconciled
+  if (!reconciled && unread) return null
+  const state: NonNullable<ReconciliationAccount['status']>['state'] = reconciled ? 'reconciled' : 'open'
   return {
     state,
     as_of: status.as_of,
@@ -392,6 +416,8 @@ function manualState(
  * Every balance account with a balance or a movement through the date, plus
  * any account that carries a sign-off, minus the accounts other adapters own.
  * One trial balance read for the balances; one read per specification source.
+ * An account whose state rests on something that could not be read is listed
+ * without its status.
  */
 export async function listManualAccounts(
   supabase: SupabaseClient,
@@ -408,7 +434,7 @@ export async function listManualAccounts(
     if (Math.abs(row.closing_balance) < BALANCE_TOLERANCE && Math.abs(row.movement) < BALANCE_TOLERANCE) continue
     candidates.set(row.account_number, row)
   }
-  for (const [key, signoff] of options.signoffs) {
+  for (const [key, signoff] of options.signoffs ?? []) {
     if (!signoff || !key.startsWith('manual:')) continue
     const accountNumber = key.slice('manual:'.length)
     if (options.exclude.has(accountNumber) || candidates.has(accountNumber)) continue
@@ -432,8 +458,9 @@ export async function listManualAccounts(
     .sort((a, b) => a.account_number.localeCompare(b.account_number))
     .map((row): ReconciliationAccount => {
       const key = manualAccountKey(row.account_number)
-      const signedOffThrough = options.signoffs.get(key)?.through_date ?? null
+      const signedOffThrough = options.signoffs?.get(key)?.through_date ?? null
       const status = withStatus ? buildManualStatus(row, snapshot, specifications) : null
+      const unread = options.signoffs === null || specifications.get(row.account_number) === null
       return {
         account_key: key,
         kind: 'manual',
@@ -442,7 +469,7 @@ export async function listManualAccounts(
         currency: 'SEK',
         logo_url: null,
         source: { type: 'manual', synced_at: null, stale: false },
-        status: status ? manualState(status, signedOffThrough, options.asOf) : null,
+        status: status ? manualState(status, signedOffThrough, options.asOf, unread) : null,
         superseded_by: null,
         signed_off_through: signedOffThrough,
       }

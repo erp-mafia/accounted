@@ -163,24 +163,34 @@ export function AccountOverview({ account, otherBankAccounts = [], window, onCha
   const transactionsHref = accountTransactionsHref(account)
   const base =`/api/reconciliation/accounts/${encodeURIComponent(account.account_key)}`
 
+  // Only the newest read may land, and a failed one keeps the figures of its
+  // own period only: another period's would stand, verdict and all, under the
+  // dates now chosen.
+  const loadGen = useRef(0)
+  const shownPeriod = useRef<string | null>(null)
   const load = useCallback(async () => {
+    const gen = ++loadGen.current
+    const qs = new URLSearchParams({ date_from: window.from, date_to: window.to })
+    const period = qs.toString()
     try {
-      const qs = new URLSearchParams({ date_from: window.from, date_to: window.to })
       const [statusRes, itemsRes] = await Promise.all([
-        fetch(`${base}?${qs.toString()}`),
-        fetch(`${base}/items?limit=${ITEMS_LIMIT}&${qs.toString()}`),
+        fetch(`${base}?${period}`),
+        fetch(`${base}/items?limit=${ITEMS_LIMIT}&${period}`),
       ])
+      if (!statusRes.ok || !itemsRes.ok) throw new Error(`account ${statusRes.status}, items ${itemsRes.status}`)
+      const [statusJson, itemsJson] = await Promise.all([statusRes.json(), itemsRes.json()])
+      if (gen !== loadGen.current) return
+      shownPeriod.current = period
       setLoadError(false)
-      if (!statusRes.ok || !itemsRes.ok) {
-        setLoadError(true)
-        return
-      }
-      const statusJson = await statusRes.json()
-      const itemsJson = await itemsRes.json()
       setStatus(statusJson.data as ReconciliationStatus)
       setItems(itemsJson.data as ItemsPayload)
       setBeforeItems(null)
     } catch {
+      if (gen !== loadGen.current) return
+      if (shownPeriod.current !== period) {
+        setStatus(null)
+        setItems(null)
+      }
       setLoadError(true)
     }
   }, [base, window.from, window.to])

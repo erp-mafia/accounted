@@ -37,8 +37,8 @@ interface AccountList {
   accounts: ReconciliationAccount[]
   /** What Hem's "Konton att stämma av" counts, by the same read (lib/worklist/categories.ts). */
   due: ReconciliationDue | null
-  /** What could not be read, so what the list does not hold. */
-  failed_reads: ReconciliationFailedRead[]
+  /** What could not be read, so what the list does not hold; `due` when it is not known which accounts are due. */
+  failed_reads: Array<ReconciliationFailedRead | 'due'>
 }
 
 async function fetchAccounts(url: string): Promise<AccountList> {
@@ -194,7 +194,7 @@ export default function AccountsOverview({ autorun = false }: { autorun?: boolea
             dates, the open rows and Oförklarat are in the account's
             reconciliation, which the row opens. */}
         <td className={cn(TD_CLASS, DETAIL_COLUMN_CLASS, 'whitespace-nowrap date-figures text-muted-foreground')}>
-          {lastRead ? formatDate(lastRead) : <DefEmpty />}
+          {lastRead ? formatDate(lastRead) : lastRead === undefined ? tRec('tile_unknown') : <DefEmpty />}
         </td>
         {/* Normal states are muted text (convention 5): a date, or never. An
             account Hem counts as due is the exception and carries the chip. */}
@@ -254,6 +254,17 @@ export default function AccountsOverview({ autorun = false }: { autorun?: boolea
     )
   }
 
+  // What the Hem row asked for, in its own words: which accounts, and through
+  // which date. Said above the table at every width; a narrow list has no
+  // sign-off column to mark.
+  const dueLine =
+    due.length > 0 ? (
+      <>
+        {t('due_line', { date: dueThrough })}{' '}
+        <span data-ph-mask>{due.map((a) => `${a.name} (${a.account_number})`).join(', ')}</span>
+      </>
+    ) : null
+
   return (
     <div className="stagger-enter">
       {/* A failed refresh keeps the rows under one line (Stil v3 states). */}
@@ -262,19 +273,18 @@ export default function AccountsOverview({ autorun = false }: { autorun?: boolea
           {tCommon('refresh_failed')}
         </AttnLine>
       ) : failedReads.length > 0 ? (
-        <AttnLine className="mb-3" action={{ label: tCommon('retry'), onClick: () => void mutate() }}>
+        // One notice (convention 6): the accounts that are due follow in it.
+        <AttnLine
+          className="mb-3"
+          action={{ label: tCommon('retry'), onClick: () => void mutate() }}
+          trailing={dueLine && <> {dueLine}</>}
+        >
           {t('unread_line', {
             parts: new Intl.ListFormat(locale, { type: 'conjunction' }).format(failedReads.map((read) => t(`unread_${read}`))),
           })}
         </AttnLine>
-      ) : due.length > 0 ? (
-        // What the Hem row asked for, in its own words: which accounts, and
-        // through which date. Said here at every width; a narrow list has no
-        // sign-off column to mark.
-        <AttnLine className="mb-3">
-          {t('due_line', { date: dueThrough })}{' '}
-          <span data-ph-mask>{due.map((a) => `${a.name} (${a.account_number})`).join(', ')}</span>
-        </AttnLine>
+      ) : dueLine ? (
+        <AttnLine className="mb-3">{dueLine}</AttnLine>
       ) : null}
       {/* Bleeds exactly the panel padding (MainContainer px-4 md:px-6) less the
           8px list bleed: a wider bleed overshot a phone's 16px gutter and

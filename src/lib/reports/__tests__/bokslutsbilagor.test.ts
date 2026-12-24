@@ -176,17 +176,30 @@ describe('generateBokslutsbilagor', () => {
     expect(await generateBokslutsbilagor(supabase as never, COMPANY, 'nope')).toBeNull()
   })
 
-  it('survives a failed snapshot, sign-off or attachment read', async () => {
+  // It used to come out without the balances, the sign-offs or the files, and
+  // so said that a signed account was not signed and had no underlag.
+  it.each([
+    ['the balances', () => snapshotMock.mockRejectedValue(new Error('tb down')), 'tb down'],
+    ['the latest sign-offs', () => latestSignoffsMock.mockRejectedValue(new Error('signoffs down')), 'signoffs down'],
+    ['the files', () => attachmentsMock.mockRejectedValue(new Error('files down')), 'files down'],
+    ['the account list', () => listAccountsMock.mockRejectedValue(new Error('list down')), 'list down'],
+    ['a specification', () => specMock.mockResolvedValue(new Map([['1510', null]])), /1510/],
+  ])('fails when %s could not be read', async (_what, fail, message) => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: PERIOD })
     enqueue({ data: { name: 'X', org_number: null } })
-    enqueue({ data: null, error: { message: 'boom' } })
-    snapshotMock.mockRejectedValue(new Error('tb down'))
-    attachmentsMock.mockRejectedValue(new Error('storage down'))
-    latestSignoffsMock.mockRejectedValue(new Error('signoffs down'))
-    const report = await generateBokslutsbilagor(supabase as never, COMPANY, 'fy-2026', { userId: 'u1' })
-    expect(report!.accounts).toHaveLength(3)
-    expect(report!.accounts.every((a) => a.closing_balance === null && a.signoff === null && a.attachments.length === 0)).toBe(true)
-    expect(specMock).not.toHaveBeenCalled()
+    enqueue({ data: [signoffRow({})] })
+    fail()
+    await expect(generateBokslutsbilagor(supabase as never, COMPANY, 'fy-2026', { userId: 'u1' })).rejects.toThrow(message)
+  })
+
+  it('fails when the sign-offs on the balansdag, the company or the year could not be read', async () => {
+    const failed = { data: null, error: { message: 'boom' } }
+    const reads = [{ data: PERIOD }, { data: { name: 'X', org_number: null } }, { data: [] }]
+    for (const broken of [0, 1, 2]) {
+      const { supabase, enqueue } = createQueuedMockSupabase()
+      reads.forEach((read, i) => enqueue(i === broken ? failed : read))
+      await expect(generateBokslutsbilagor(supabase as never, COMPANY, 'fy-2026', { userId: 'u1' })).rejects.toThrow('boom')
+    }
   })
 })

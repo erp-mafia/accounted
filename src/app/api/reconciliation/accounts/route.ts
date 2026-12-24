@@ -15,25 +15,34 @@ const DATE = ISO_DATE_RE
  * per-account status reads when only the list is needed. ?with_due=true adds
  * `due`: the accounts Hem's "Konton att stämma av" counts and the date they
  * should be signed off through, for the list that row opens. `failed_reads`
- * names what could not be read, so what the list does not hold.
+ * names what could not be read, so what the answer does not hold; `due` is
+ * then left out and named there too.
  */
 export const GET = withRouteContext(
   'reconciliation.accounts.list',
-  async (request, { supabase, companyId }) => {
+  async (request, { supabase, companyId, log }) => {
     const { searchParams } = new URL(request.url)
     const dateFrom = searchParams.get('date_from') || undefined
     const dateTo = searchParams.get('date_to') || undefined
     if ((dateFrom && !DATE.test(dateFrom)) || (dateTo && !DATE.test(dateTo))) {
       return NextResponse.json({ error: 'Ogiltigt datum' }, { status: 400 })
     }
+    let dueUnread = false
     const [list, due] = await Promise.all([
       readReconciliationAccounts(supabase, companyId, {
         windowFrom: dateFrom,
         windowTo: dateTo,
         withStatus: searchParams.get('with_status') !== 'false',
       }),
-      searchParams.get('with_due') === 'true' ? listReconciliationDue(supabase, companyId) : null,
+      searchParams.get('with_due') === 'true'
+        ? listReconciliationDue(supabase, companyId).catch((err) => {
+            log.warn('due accounts read failed', { error: err instanceof Error ? err.message : String(err) })
+            dueUnread = true
+            return null
+          })
+        : null,
     ])
+    if (dueUnread) return NextResponse.json({ data: { ...list, failed_reads: [...list.failed_reads, 'due'] } })
     return NextResponse.json({ data: due ? { ...list, due } : list })
   },
 )

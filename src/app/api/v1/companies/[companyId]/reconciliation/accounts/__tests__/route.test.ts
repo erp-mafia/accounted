@@ -166,12 +166,12 @@ describe('v1 reconciliation accounts', () => {
 
   it('GET accounts names what could not be read beside the accounts that could', async () => {
     authOk(['reconciliation:read'])
-    listAccountsMock.mockResolvedValue({ accounts: [{ account_key: `bank:${CASH}`, kind: 'bank', status: null }], failed_reads: ['bank_status'] })
+    listAccountsMock.mockResolvedValue({ accounts: [{ account_key: `bank:${CASH}`, kind: 'bank', status: null }], failed_reads: ['account_status'] })
     const res = await listGET(req(BASE), params())
     expect(res.status).toBe(200)
     expect((await res.json()).data).toEqual({
       accounts: [{ account_key: `bank:${CASH}`, kind: 'bank', status: null }],
-      failed_reads: ['bank_status'],
+      failed_reads: ['account_status'],
     })
   })
 

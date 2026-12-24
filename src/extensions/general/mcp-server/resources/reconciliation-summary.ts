@@ -19,7 +19,7 @@ export const reconciliationSummaryResource: McpResource = {
   uri: 'Accounted://reconciliation/summary',
   name: 'Reconciliation Summary',
   description:
-    'Per-account reconciliation state for the active company: bank accounts (bank:<cash_account_id>) and the skattekonto, each with state (reconciled / open / stale, or unavailable when it could not be read), unexplained_difference, open counts (proposed, unmatched_external, unmatched_ledger), last outside fetch, and the latest sign-off date. failed_reads names what could not be read (empty when everything was): then read again before you say anything about all accounts. Optional ?date_from=YYYY-MM-DD&date_to=YYYY-MM-DD scope the bank bridges. Read this before gnubok_get_reconciliation_status / gnubok_list_reconciliation_items to pick the account that needs work.',
+    'Per-account reconciliation state for the active company: bank accounts (bank:<cash_account_id>) and the skattekonto, each with state (reconciled / open / stale / not_configured, or unavailable when it could not be read), unexplained_difference, open counts (proposed, unmatched_external, unmatched_ledger), last outside fetch, and the latest sign-off date. failed_reads names what could not be read (empty when everything was): then the totals of open rows are null, and read again before you say anything about all accounts. Optional ?date_from=YYYY-MM-DD&date_to=YYYY-MM-DD scope the bank bridges. Read this before gnubok_get_reconciliation_status / gnubok_list_reconciliation_items to pick the account that needs work.',
   mimeType: 'application/json',
   // The account list with its bridge and open counts: GET
   // /api/v1/.../reconciliation/accounts reads it under the same scope.
@@ -51,25 +51,27 @@ export const reconciliationSummaryResource: McpResource = {
       synced_at: a.source.synced_at,
       stale: a.source.stale,
       // Left out when the sign-offs could not be read: null says never signed.
+      // So is synced_at above, where null says never fetched.
       signed_off_through: a.signed_off_through,
       superseded_by: a.superseded_by,
     }))
 
     const live = rows.filter((r) => !r.superseded_by)
+    // The list is whole only when nothing failed. The open rows of the
+    // accounts that were read are then not the company's, so no sum is given.
+    const whole = failed_reads.length === 0
+    const openRows = (bucket: 'proposed' | 'unmatched_external' | 'unmatched_ledger') =>
+      whole ? live.reduce((sum, r) => sum + (r.open_counts?.[bucket] ?? 0), 0) : null
     const totals = {
       accounts: live.length,
       reconciled: live.filter((r) => r.state === 'reconciled').length,
       open: live.filter((r) => r.state === 'open' || r.state === 'stale').length,
       not_configured: live.filter((r) => r.state === 'not_configured').length,
       unavailable: live.filter((r) => r.state === 'unavailable').length,
-      // Of the accounts that could be read.
-      proposed: live.reduce((s, r) => s + (r.open_counts?.proposed ?? 0), 0),
-      unmatched_external: live.reduce((s, r) => s + (r.open_counts?.unmatched_external ?? 0), 0),
-      unmatched_ledger: live.reduce((s, r) => s + (r.open_counts?.unmatched_ledger ?? 0), 0),
+      proposed: openRows('proposed'),
+      unmatched_external: openRows('unmatched_external'),
+      unmatched_ledger: openRows('unmatched_ledger'),
     }
-    // An account without its status, or missing from the list. (Failed
-    // sign-offs hide a date, not whether the account is explained.)
-    const accountsUnread = failed_reads.some((read) => read !== 'signoffs')
 
     // Point at the account with the most open work; proposals first since
     // they are one staged call away from done.
@@ -102,7 +104,7 @@ export const reconciliationSummaryResource: McpResource = {
               tool: 'gnubok_list_reconciliation_items',
               args: { account_key: target.account_key },
             }
-        : accountsUnread
+        : !whole
           ? {
               description:
                 'Alla konton kunde inte läsas just nu (se failed_reads), så det går inte att säga att de är förklarade. Läs resursen igen innan du signerar.',

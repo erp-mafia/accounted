@@ -23,7 +23,7 @@ const log = createLogger('skatteverket-ombud-access')
 export interface SkatteverketOmbudServices {
   /** System auth is on in this deployment: companies can appoint Accounted and reads use it. */
   isOmbudEnabled: () => Promise<boolean>
-  /** This company's background reads run on its verified ombud grant. */
+  /** This company's background reads run on its verified ombud grant. Throws when that cannot be read. */
   hasOmbudReadAccess: (companyId: string) => Promise<boolean>
   /** Where the company's appointment stands (./ombud-appointment.ts). */
   getOmbudAppointment: (companyId: string) => Promise<OmbudAppointment>
@@ -55,10 +55,8 @@ export async function isSkatteverketOmbudEnabled(): Promise<boolean> {
  * prompts behave as they did before ombud existed.
  */
 export async function hasSkatteverketOmbudReadAccess(companyId: string): Promise<boolean> {
-  const check = services()?.hasOmbudReadAccess
-  if (!check) return false
   try {
-    return await check(companyId)
+    return await skatteverketOmbudReadAccessOrThrow(companyId)
   } catch (err) {
     log.warn('ombud read access lookup failed', {
       companyId,
@@ -66,6 +64,12 @@ export async function hasSkatteverketOmbudReadAccess(companyId: string): Promise
     })
     return false
   }
+}
+
+/** hasSkatteverketOmbudReadAccess for a caller that must tell "no" from "could not be read": a failed lookup throws. */
+export async function skatteverketOmbudReadAccessOrThrow(companyId: string): Promise<boolean> {
+  const check = services()?.hasOmbudReadAccess
+  return check ? check(companyId) : false
 }
 
 /**

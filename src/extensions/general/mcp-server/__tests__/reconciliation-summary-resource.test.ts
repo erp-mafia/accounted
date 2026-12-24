@@ -105,20 +105,22 @@ describe('Accounted://reconciliation/summary', () => {
         companyId: 'company-1',
         userId: 'user-1',
         scopes: [],
-      })) as { totals: Record<string, number>; failed_reads: string[]; accounts: Array<Record<string, unknown>>; next: { description: string; tool?: string } }
+      })) as { totals: Record<string, number | null>; failed_reads: string[]; accounts: Array<Record<string, unknown>>; next: { description: string; tool?: string } }
     }
 
-    it('a bank account without its status is unavailable, with no counts, and nothing is suggested for signing', async () => {
-      const out = await read([account({ status: null }), account({ account_key: 'skattekonto', kind: 'skattekonto', status: reconciled })], ['bank_status'])
+    it('an account without its status is unavailable, with no counts, and nothing is suggested for signing', async () => {
+      const out = await read([account({ status: null }), account({ account_key: 'skattekonto', kind: 'skattekonto', status: reconciled })], ['account_status'])
       expect(out.accounts[0]).toMatchObject({ state: 'unavailable', unexplained_difference: null, open_counts: null })
       expect(out.totals).toMatchObject({ accounts: 2, reconciled: 1, open: 0, not_configured: 0, unavailable: 1 })
-      expect(out.failed_reads).toEqual(['bank_status'])
+      // The open rows of the accounts that were read are not the company's.
+      expect(out.totals).toMatchObject({ proposed: null, unmatched_external: null, unmatched_ledger: null })
+      expect(out.failed_reads).toEqual(['account_status'])
       expect(out.next.tool).toBeUndefined()
       expect(out.next.description).toMatch(/kunde inte läsas/)
     })
 
     it('an account that is known to be open is still the next step', async () => {
-      const out = await read([account({ status: null }), account({ account_key: 'bank:33333333-3333-4333-8333-333333333333' })], ['bank_status'])
+      const out = await read([account({ status: null }), account({ account_key: 'bank:33333333-3333-4333-8333-333333333333' })], ['account_status'])
       expect(out.next).toMatchObject({ tool: 'gnubok_reconcile_match', args: { account_key: 'bank:33333333-3333-4333-8333-333333333333' } })
     })
 
@@ -130,11 +132,12 @@ describe('Accounted://reconciliation/summary', () => {
       }
     })
 
-    it('sign-offs that could not be read leave the date out, and the accounts stay explained', async () => {
+    it('sign-offs that could not be read leave the date out, and an account only a sign-off lists may be missing', async () => {
       const { signed_off_through: _, ...withoutDate } = account({ status: reconciled })
       const out = await read([withoutDate], ['signoffs'])
       expect(JSON.parse(JSON.stringify(out.accounts[0]))).not.toHaveProperty('signed_off_through')
-      expect(out.next).toMatchObject({ tool: 'gnubok_reconcile_signoff' })
+      expect(out.next.tool).toBeUndefined()
+      expect(out.next.description).toMatch(/kunde inte läsas/)
     })
   })
 })

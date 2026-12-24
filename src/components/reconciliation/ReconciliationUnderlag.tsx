@@ -35,8 +35,11 @@ const UPLOAD_ROW = 'upload'
 export function ReconciliationUnderlag({ accountKey, throughDate, canWrite = true }: ReconciliationUnderlagProps) {
   const { formatFileSize } = useFormat()
   const t = useTranslations('reconciliation_underlag')
+  const tCommon = useTranslations('common')
   const { toast } = useToast()
   const [attachments, setAttachments] = useState<ReconciliationAttachment[] | null>(null)
+  // What is attached could not be read: said, never shown as nothing attached.
+  const [loadFailed, setLoadFailed] = useState(false)
   const [busy, setBusy] = useState<string | null>(null)
   // A failed upload or remove says so where it was pressed (RowFailure), never in a toast.
   const { failureFor, fail: failRow, clear: clearRowFailure } = useRowFailure()
@@ -46,14 +49,13 @@ export function ReconciliationUnderlag({ accountKey, throughDate, canWrite = tru
   const load = useCallback(async () => {
     try {
       const res = await fetch(`${base}?through_date=${throughDate}`)
-      if (!res.ok) {
-        setAttachments([])
-        return
-      }
+      if (!res.ok) throw new Error(`attachments ${res.status}`)
       const json = await res.json()
       setAttachments((json.data?.attachments ?? []) as ReconciliationAttachment[])
+      setLoadFailed(false)
     } catch {
-      setAttachments([])
+      setAttachments(null)
+      setLoadFailed(true)
     }
   }, [base, throughDate])
 
@@ -124,6 +126,14 @@ export function ReconciliationUnderlag({ accountKey, throughDate, canWrite = tru
         {attachments !== null && attachments.length === 0 && (
           <span className="text-xs text-muted-foreground" title={t('empty')}>
             {t('empty_short')}
+          </span>
+        )}
+        {loadFailed && (
+          <span className="text-xs text-muted-foreground">
+            {t('load_failed')}{' '}
+            <button type="button" onClick={() => void load()} className={QUIET_LINK_CLASS}>
+              {tCommon('retry')}
+            </button>
           </span>
         )}
         {canWrite && (

@@ -4,7 +4,8 @@ import { createQueuedMockSupabase } from '@/tests/helpers'
 const skattekontoStatusMock = vi.fn()
 const bankStatusMock = vi.fn()
 
-vi.mock('../skattekonto-reconciliation', () => ({
+vi.mock('../skattekonto-reconciliation', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../skattekonto-reconciliation')>()),
   getSkattekontoReconciliationStatus: (...args: unknown[]) => skattekontoStatusMock(...args),
 }))
 vi.mock('../bank-reconciliation', () => ({
@@ -21,7 +22,7 @@ vi.mock('../bank-balance-check', () => ({
   checkBankBalance: (...args: unknown[]) => balanceCheckMock(...args),
 }))
 
-import { bankAccountKey, parseAccountKey } from '../schemas'
+import { bankAccountKey, lacksAccounts, parseAccountKey, ReconciliationFailedReadSchema } from '../schemas'
 import { getAccountStatus, listReconciliationAccounts, readReconciliationAccounts } from '../service'
 
 const COMPANY = 'company-1'
@@ -68,6 +69,12 @@ function bankStatus(overrides: Record<string, unknown> = {}) {
     ...overrides,
   }
 }
+
+it('lacksAccounts: every failed read but a status may have cost the list an account', () => {
+  expect(ReconciliationFailedReadSchema.options.filter((read) => lacksAccounts([read]))).toEqual(['skattekonto', 'manual', 'signoffs'])
+  expect(lacksAccounts([])).toBe(false)
+  expect(lacksAccounts(['account_status', 'signoffs'])).toBe(true)
+})
 
 describe('account keys', () => {
   it('parses the three kinds and rejects anything else', () => {
@@ -155,12 +162,13 @@ describe('listReconciliationAccounts', () => {
       skattekonto: { fetched_at: '2026-08-20T04:00:00.000Z' },
     }
 
-    function company(signoffs: { data?: unknown; error?: unknown } = { data: [] }) {
+    interface Answer { data?: unknown; error?: unknown }
+    function company({ signoffs = { data: [] }, sync = [{ data: [] }, { data: { created_at: '2026-08-20T06:00:00Z' } }] }: { signoffs?: Answer; sync?: Answer[] } = {}) {
       const { supabase, enqueue } = createQueuedMockSupabase()
       enqueue({ data: [cashAccount(ID_A, { is_primary: true })] })
       enqueue(signoffs)
-      enqueue({ data: [] }) // bank names for logos
-      enqueue({ data: { created_at: '2026-08-20T06:00:00Z' } })
+      // The connections (bank names for logos, sync times), then the account's newest row.
+      for (const answer of sync) enqueue(answer)
       skattekontoStatusMock.mockResolvedValue(skattekonto)
       listManualMock.mockResolvedValue([{ account_key: 'manual:1510', kind: 'manual', account_number: '1510', signed_off_through: null }])
       bankStatusMock.mockResolvedValue(bankStatus())
@@ -202,15 +210,34 @@ describe('listReconciliationAccounts', () => {
     })
 
     it('the sign-offs: the date is left out on every account, since null says never signed', async () => {
-      const failed = () => company({ data: null, error: { message: 'timeout' } })
+      const failed = () => company({ signoffs: { data: null, error: { message: 'timeout' } } })
       const read = await readReconciliationAccounts(failed(), COMPANY, options)
       expect(read.accounts).toHaveLength(3)
       for (const account of read.accounts) expect(account).not.toHaveProperty('signed_off_through')
       expect(read.failed_reads).toEqual(['signoffs'])
+      // The balance accounts are told so: a state only a sign-off gives is not known without it.
+      expect(listManualMock).toHaveBeenLastCalledWith(expect.anything(), COMPANY, expect.objectContaining({ signoffs: null }))
       await expect(listReconciliationAccounts(failed(), COMPANY, options)).rejects.toThrow('timeout')
     })
 
-    it('a bank account\'s status: listed without one, in both lists', async () => {
+    it('the sync time: left out, never "aldrig" and never called old, and the status is still given', async () => {
+      const boom = { data: null, error: { message: 'timeout' } }
+      const at = '2026-08-20T06:00:00Z'
+      // The newest row, or the connection both in the one read for all accounts and on its own.
+      for (const sync of [[{ data: [] }, boom], [boom, { data: { created_at: at } }, boom]]) {
+        const read = await readReconciliationAccounts(company({ sync }), COMPANY, options)
+        const [bank] = read.accounts
+        expect(bank.source).toEqual({ type: 'psd2', synced_at: undefined, stale: false })
+        expect(bank.status?.state).toBe('reconciled')
+        expect(read.failed_reads).toEqual([])
+      }
+      // The connection answers when it is asked on its own.
+      const read = await readReconciliationAccounts(
+        company({ sync: [boom, { data: null }, { data: { last_synced_at: at } }] }), COMPANY, options)
+      expect(read.accounts[0].source).toEqual({ type: 'psd2', synced_at: at, stale: false })
+    })
+
+    it('an account\'s status: listed without one, in both lists', async () => {
       const failed = () => {
         const supabase = company()
         bankStatusMock.mockRejectedValue(new Error('canceling statement due to statement timeout'))
@@ -218,10 +245,16 @@ describe('listReconciliationAccounts', () => {
       }
       const read = await readReconciliationAccounts(failed(), COMPANY, options)
       expect(read.accounts[0]).toMatchObject({ account_key: bankAccountKey(ID_A), status: null })
-      expect(read.failed_reads).toEqual(['bank_status'])
+      expect(read.failed_reads).toEqual(['account_status'])
       const accounts = await listReconciliationAccounts(failed(), COMPANY, options)
       expect(accounts).toHaveLength(3)
       expect(accounts[0].status).toBeNull()
+
+      // A balance account without its status is the same, and none is missing when none was asked for.
+      const supabase = company()
+      listManualMock.mockResolvedValue([{ account_key: 'manual:1510', kind: 'manual', account_number: '1510', status: null }])
+      expect((await readReconciliationAccounts(supabase, COMPANY, options)).failed_reads).toEqual(['account_status'])
+      expect((await readReconciliationAccounts(company(), COMPANY, { ...options, withStatus: false })).failed_reads).toEqual([])
     })
   })
 

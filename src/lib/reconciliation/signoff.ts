@@ -5,7 +5,7 @@ import { createLogger } from '@/lib/logger'
 import { roundOre } from '@/lib/money'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { formatCurrency } from '@/lib/utils'
-import { bookedBalanceOnDay, type BankBalanceCheck, type BankBalanceCheckRefusal } from './bank-balance-check'
+import { bookedBalanceOnDay, isKeptInForeignCurrency, type BankBalanceCheck, type BankBalanceCheckRefusal } from './bank-balance-check'
 import { parseAccountKey, type ReconciliationSignoff, type ReconciliationStatus } from './schemas'
 import { getAccountStatus } from './service'
 import { getLatestSignoff, getSignoffById, insertSignoff, stampReopen } from './signoff-store'
@@ -151,11 +151,12 @@ export type SignoffResult =
 
 /**
  * The start of the fiscal period that covers `throughDate`, or null when no
- * period does (or the read fails). The bank bridge is a period movement, so
- * its lower bound decides the verdict: without this the sign-off judged the
- * calendar year from 1 January, while the page the signer looked at was
- * scoped to the fiscal period. A company with a broken fiscal year (September
- * to August) then saw the dialog allow a sign-off the server refused.
+ * period does. The bank bridge is a period movement, so its lower bound
+ * decides the verdict: without this the sign-off judged the calendar year
+ * from 1 January, while the page the signer looked at was scoped to the
+ * fiscal period. A company with a broken fiscal year (September to August)
+ * then saw the dialog allow a sign-off the server refused. A failed read
+ * throws for the same reason.
  */
 async function fiscalPeriodStartFor(
   supabase: SupabaseClient,
@@ -171,14 +172,7 @@ async function fiscalPeriodStartFor(
     .order('period_start', { ascending: false })
     .limit(1)
     .maybeSingle()
-  if (error) {
-    log.warn('fiscal period lookup failed for sign-off window', {
-      companyId,
-      throughDate,
-      error: error.message,
-    })
-    return null
-  }
+  if (error) throw error
   const start = (data as { period_start?: string | null } | null)?.period_start
   return typeof start === 'string' && ISO_DATE_RE.test(start) ? start : null
 }
@@ -216,13 +210,10 @@ async function bankBalanceAt(
   companyId: string,
   status: ReconciliationStatus,
   throughDate: string,
+  refusal: BankBalanceCheckRefusal | null,
 ): Promise<SignoffBankBalance | null> {
   if (status.kind !== 'bank') return null
-  const bank = status.bank as unknown as {
-    balance_check?: BankBalanceCheck | null
-    balance_check_refusal?: BankBalanceCheckRefusal | null
-  } | null
-  const check = bank?.balance_check ?? null
+  const check = (status.bank as unknown as { balance_check?: BankBalanceCheck | null } | null)?.balance_check ?? null
   if (check) {
     return {
       as_of: check.as_of,
@@ -236,7 +227,6 @@ async function bankBalanceAt(
       rest: check.rest,
     }
   }
-  const refusal = bank?.balance_check_refusal ?? null
   if (refusal === 'FOREIGN_CURRENCY_ACCOUNT' || refusal === 'NO_FISCAL_PERIOD') return null
   let booked: number | null = null
   if (refusal === 'NO_BANK_BALANCE' || refusal === 'READ_FAILED') {
@@ -370,7 +360,15 @@ export async function signOffAccount(
       'EXTERNAL_BALANCE_NOT_ALLOWED',
     )
   }
-  const bankRefusal = (status.bank as { balance_check_refusal?: BankBalanceCheckRefusal | null } | null)?.balance_check_refusal
+  const checkRefusal =
+    (status.bank as { balance_check_refusal?: BankBalanceCheckRefusal | null } | null)?.balance_check_refusal ?? null
+  // A check that could not be read does not say which currency the account is
+  // kept in, and without that a balance in euro is judged against the books
+  // in kronor. Read on its own here, and a read that fails again throws.
+  const bankRefusal: BankBalanceCheckRefusal | null =
+    checkRefusal === 'READ_FAILED' && (await isKeptInForeignCurrency(supabase, companyId, status.currency))
+      ? 'FOREIGN_CURRENCY_ACCOUNT'
+      : checkRefusal
   if (statedOnBank && bankRefusal === 'FOREIGN_CURRENCY_ACCOUNT') {
     throw new ReconciliationSignoffError(
       'Kontot förs i en annan valuta än bokföringen, så ett angivet saldo kan inte jämföras med det bokförda. Signera utan saldo, med en notering om något avviker.',
@@ -378,7 +376,7 @@ export async function signOffAccount(
     )
   }
 
-  const bankBalance = await bankBalanceAt(supabase, companyId, status, throughDate)
+  const bankBalance = await bankBalanceAt(supabase, companyId, status, throughDate, bankRefusal)
   let warning = bankBalanceWarning(bankBalance, status.account_number, status.currency, bankRefusal === 'READ_FAILED')
 
   if (stated != null) {

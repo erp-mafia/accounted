@@ -510,24 +510,49 @@ describe('getSkattekontoReconciliationStatus', () => {
     expect(s.unexplained_difference).toBe(0)
   })
 
-  it('reports a failed ledger read as null balances and a null residual, never a fabricated 0', async () => {
-    const { supabase, enqueue } = createQueuedMockSupabase()
-    enqueueBase(enqueue, { saldo: 1000, rows: [row('r1', '2026-08-01', 1000)] })
-    fetchEntryLinesMock.mockResolvedValue([])
-    sumAccountBalanceMock.mockResolvedValue(null)
+  // A status made without one of its reads said so in figures: verifikat that
+  // were not read left no open ones and a difference nobody had, and a saldo
+  // that was not read was "aldrig hämtat".
+  describe('a read that fails gives no status', () => {
+    type Read = 'none' | 'saldo' | 'rows' | 'opening balance' | 'ledger entries' | 'entries linked before the history' | 'booked balance'
 
-    const s = await getSkattekontoReconciliationStatus(supabase as never, COMPANY, { today: TODAY })
-    if (!s) throw new Error('expected status')
-    expect(s.ledger_read_failed).toBe(true)
-    expect(s.ledger_balance).toBeNull()
-    expect(s.difference).toBeNull()
-    expect(s.unexplained_difference).toBeNull()
-    expect(s.is_reconciled).toBe(false)
-    // The SKV side is still listed so the user can work.
-    expect(s.counts.unmatched_external).toBe(1)
-    // The bridge names no ledger figure it does not have (it read 0 kr).
-    expect(s.bridge.map((b) => b.key)).not.toContain('ledger_balance')
-    expect(s.bridge.find((b) => b.key === 'external_balance')?.amount).toBe(1000)
+    /** A company whose books agree with Skatteverket, with one of its reads down. */
+    function statusWithout(read: Read) {
+      const down = new Error('statement timeout')
+      const answer = (name: Read, data: unknown) => (read === name ? { data: null, error: { message: down.message } } : { data })
+      const { supabase, enqueue } = createQueuedMockSupabase()
+      const paid = head('A2', '2026-01-21')
+      const moms = head('A98', '2026-08-17')
+      enqueue(answer('saldo', { value: { saldo: { saldoSkatteverket: 0 }, fetchedAt: FETCHED_AT } }))
+      enqueue(
+        answer('rows', [
+          row('r-pay', '2026-01-22', 2075, { journal_entry_id: 'A2' }),
+          row('r-moms', '2026-08-17', -2075, { journal_entry_id: 'A98' }),
+        ]),
+      )
+      enqueue({ data: [paid, moms] })
+      if (read === 'opening balance') findOpeningBalanceFloorMock.mockRejectedValue(down)
+      // The verifikat of the history, then the one linked from before it.
+      for (const [name, line] of [['ledger entries', ledgerLine(moms, -2075)], ['entries linked before the history', ledgerLine(paid, 2075)]] as const) {
+        if (read === name) fetchEntryLinesMock.mockRejectedValueOnce(down)
+        else fetchEntryLinesMock.mockResolvedValueOnce([line])
+      }
+      sumAccountBalanceMock.mockImplementation(async (_s: unknown, _c: unknown, _a: unknown, options: { beforeDate?: string }) =>
+        read === 'booked balance' ? null : options.beforeDate ? 2075 : 0,
+      )
+      return getSkattekontoReconciliationStatus(supabase as never, COMPANY, { today: TODAY })
+    }
+
+    it('is reconciled when all of them answer', async () => {
+      expect(await statusWithout('none')).toMatchObject({ is_reconciled: true, unexplained_difference: 0 })
+    })
+
+    it.each<Read>(['saldo', 'rows', 'opening balance', 'ledger entries', 'entries linked before the history', 'booked balance'])(
+      'the %s',
+      async (read) => {
+        await expect(statusWithout(read)).rejects.toThrow()
+      },
+    )
   })
 
   // crm#1701: rows from a file import and no saldo ever fetched. The bridge
@@ -899,22 +924,6 @@ describe('getSkattekontoReconciliationStatus', () => {
       expect(s.skattekonto?.opening_difference).toBe(0)
       expect(s.unexplained_difference).toBe(0)
       expect(s.is_reconciled).toBe(true)
-    })
-
-    it('reports null balances when the IB read fails, never an unfloored sum', async () => {
-      const { supabase, enqueue } = createQueuedMockSupabase()
-      enqueueBase(enqueue, { saldo: 1000, rows: [row('r1', '2026-08-01', 1000)] })
-      wholeLedger([])
-      findOpeningBalanceFloorMock.mockRejectedValue(new Error('statement timeout'))
-
-      const s = await getSkattekontoReconciliationStatus(supabase as never, COMPANY, { today: TODAY })
-      if (!s) throw new Error('expected status')
-      expect(sumAccountBalanceMock).not.toHaveBeenCalled()
-      expect(s.ledger_read_failed).toBe(true)
-      expect(s.ledger_balance).toBeNull()
-      expect(s.unexplained_difference).toBeNull()
-      expect(s.is_reconciled).toBe(false)
-      expect(s.counts.unmatched_external).toBe(1)
     })
   })
 

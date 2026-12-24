@@ -104,11 +104,20 @@ describe('dashboard reconciliation routes', () => {
   })
 
   it('answers what could be read and names what could not', async () => {
-    listAccountsMock.mockResolvedValue({ accounts: [{ account_key: 'skattekonto', status: null }], failed_reads: ['bank_status', 'manual'] })
+    listAccountsMock.mockResolvedValue({ accounts: [{ account_key: 'skattekonto', status: null }], failed_reads: ['account_status', 'manual'] })
     const res = await listGET(createMockRequest('/api/reconciliation/accounts'), { params: Promise.resolve({}) })
     expect(res.status).toBe(200)
     const { body } = await parseJsonResponse<{ data: unknown }>(res)
-    expect(body.data).toEqual({ accounts: [{ account_key: 'skattekonto', status: null }], failed_reads: ['bank_status', 'manual'] })
+    expect(body.data).toEqual({ accounts: [{ account_key: 'skattekonto', status: null }], failed_reads: ['account_status', 'manual'] })
+
+    // Which accounts are due is a read of its own: the list still answers.
+    dueMock.mockRejectedValueOnce(new Error('statement timeout'))
+    const due = await listGET(createMockRequest('/api/reconciliation/accounts?with_due=true'), { params: Promise.resolve({}) })
+    expect(due.status).toBe(200)
+    expect((await parseJsonResponse<{ data: unknown }>(due)).body.data).toEqual({
+      accounts: [{ account_key: 'skattekonto', status: null }],
+      failed_reads: ['account_status', 'manual', 'due'],
+    })
   })
 
   it('names the accounts to sign off only when asked: the ones the Hem row counts', async () => {

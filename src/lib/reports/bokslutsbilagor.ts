@@ -3,7 +3,7 @@ import { createLogger } from '@/lib/logger'
 import { roundOre } from '@/lib/money'
 import { CLOSING_RECONCILIATION } from '@/lib/composition/closing-reconciliation'
 import { RECONCILIATION_SIGNOFFS } from '@/lib/composition/reconciliation-signoffs'
-import type { BalanceSheetSnapshot } from '@/lib/reconciliation/manual-reconciliation'
+import type { SpecificationAmounts } from '@/lib/reconciliation/manual-reconciliation'
 import type { AttachmentRow } from '@/lib/reconciliation/attachments-store'
 import type { ReconciliationAccount, ReconciliationSignoff } from '@/lib/reconciliation/schemas'
 import type { ReconciliationSignoffRow } from './reconciliation-signoffs'
@@ -42,7 +42,9 @@ function externalLabels(account: ReconciliationAccount, hasSpecification: boolea
 /**
  * The pärm for one räkenskapsår. Null when the period is not this company's.
  * One trial-balance read, one reconciliation list, one sign-off read per
- * flavour, one attachment read: no per-account status recomputation.
+ * flavour, one attachment read: no per-account status recomputation. A read
+ * that fails fails the pärm: it is filed, and one without its balances,
+ * sign-offs or underlag would say there are none.
  */
 export async function generateBokslutsbilagor(
   supabase: SupabaseClient,
@@ -50,13 +52,14 @@ export async function generateBokslutsbilagor(
   periodId: string,
   options: BokslutsbilagorOptions = {},
 ): Promise<BokslutsbilagorReport | null> {
-  const [{ data: periodData, error: periodError }, { data: companyData }] = await Promise.all([
+  const [{ data: periodData, error: periodError }, { data: companyData, error: companyError }] = await Promise.all([
     supabase.from('fiscal_periods').select('id, name, period_start, period_end').eq('id', periodId).eq('company_id', companyId).maybeSingle(),
     supabase.from('companies').select('name, org_number').eq('id', companyId).maybeSingle(),
   ])
   if (periodError) throw new Error(`Kunde inte hämta räkenskapsår: ${periodError.message}`)
   const period = periodData as PeriodRow | null
   if (!period) return null
+  if (companyError) throw new Error(`Kunde inte hämta företaget: ${companyError.message}`)
   const company = (companyData as { name: string | null; org_number: string | null } | null) ?? { name: null, org_number: null }
   const balansdag = period.period_end
 
@@ -68,29 +71,23 @@ export async function generateBokslutsbilagor(
     today: balansdag,
     windowFrom: period.period_start,
     windowTo: balansdag,
-    balanceSheet: snapshotRead.catch((): BalanceSheetSnapshot | null => null), // logged where the snapshot is awaited below
+    balanceSheet: snapshotRead,
   })
   // The checklist degrades on a failed list; the pärm itself fails below.
   accountsRead.catch(() => undefined) // only stops an unhandled rejection: awaited below, where it fails the pärm
   const [accounts, snapshot, balansdagSignoffs, latestSignoffs, attachmentRows, checklist] = await Promise.all([
     accountsRead,
-    snapshotRead.catch((err): BalanceSheetSnapshot | null => {
-      log.warn('balance snapshot failed', { companyId, periodId, error: String(err) })
-      return null
-    }),
+    snapshotRead,
     signoffsOn(supabase, companyId, balansdag),
-    RECONCILIATION_SIGNOFFS.latest(supabase, companyId).catch(() => new Map<string, ReconciliationSignoff | null>()),
-    CLOSING_RECONCILIATION.attachmentRowsInRange(supabase, companyId, period.period_start, balansdag, { includeRemoved: true }).catch((err): AttachmentRow[] => {
-      log.warn('attachment read failed', { companyId, periodId, error: String(err) })
-      return []
-    }),
+    RECONCILIATION_SIGNOFFS.latest(supabase, companyId),
+    CLOSING_RECONCILIATION.attachmentRowsInRange(supabase, companyId, period.period_start, balansdag, { includeRemoved: true }),
     buildBokslutChecklist(supabase, companyId, options.userId ?? '', periodId, {
       ...(options.userId ? {} : { readiness: null }),
       accounts: accountsRead,
     }),
   ])
 
-  const specifications = snapshot
+  const specifications: SpecificationAmounts = snapshot
     ? await CLOSING_RECONCILIATION.specificationAmounts(
         supabase,
         companyId,
@@ -98,6 +95,9 @@ export async function generateBokslutsbilagor(
         new Set(accounts.filter((a) => a.kind === 'manual' && CLOSING_RECONCILIATION.specificationProviders[a.account_number]).map((a) => a.account_number)),
       )
     : new Map()
+  for (const [accountNumber, specification] of specifications) {
+    if (specification === null) throw new Error(`Kunde inte läsa det som ${accountNumber} stäms av mot (reskontra eller beräkning)`)
+  }
 
   const attachmentsByKey = new Map<string, AttachmentRow[]>()
   for (const row of attachmentRows) {
@@ -220,10 +220,7 @@ async function signoffsOn(supabase: SupabaseClient, companyId: string, throughDa
     .eq('company_id', companyId)
     .eq('through_date', throughDate)
     .is('reopened_at', null)
-  if (error) {
-    log.warn('balansdag sign-off read failed', { companyId, throughDate, error: error.message })
-    return out
-  }
+  if (error) throw new Error(`Kunde inte hämta avstämningarna per balansdagen: ${error.message}`)
   for (const row of (data ?? []) as ReconciliationSignoffRow[]) {
     const mapped = RECONCILIATION_SIGNOFFS.fromRow(row)
     out.set(mapped.account_key, mapped)

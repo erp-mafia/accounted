@@ -2579,7 +2579,8 @@ Returns one row per reconcilable account (bank:<cash_account_id> for each enable
 **Pitfalls:**
 - account_key is the identifier every other reconciliation endpoint takes: bank:<cash_account_id> or skattekonto. Do not pass the BAS number.
 - status.state = stale means the outside truth is older than 7 days; the numbers are still computed, but judge them accordingly.
-- failed_reads is empty when everything was read. bank_status: a bank account is listed with status null, because its status could not be read; do not take null for reconciled or for no open rows. skattekonto or manual: those accounts are missing from the list although the company may have them. signoffs: signed_off_through is left out on every account, and an account that only its sign-off makes reconciled reads open. Ask again before you say anything about all accounts.
+- failed_reads is empty when everything was read. account_status: an account is listed with status null, because its status could not be read; do not take null for reconciled or for no open rows. skattekonto or manual (the balance accounts without a feed): those accounts are missing from the list although the company may have them. signoffs: signed_off_through is left out on every account, a balance account that only its sign-off settles has status null, and one that only its sign-off puts in the list is missing. Ask again before you say anything about all accounts.
+- source.synced_at null means the account was never read from outside; it is left out when that time could not be read.
 - superseded_by is set on an older cash account that shares IBAN + currency with a newer one (reconnect duplicate); it is kept in the list because it may still hold unlinked rows.
 - Computing status per account runs one reconciliation per account; with_status=false skips that when you only need the list.
 
@@ -2594,8 +2595,8 @@ Response `200`:
 ```ts
 {
   data: {
-    accounts: { account_key: string, kind: "bank" | "skattekonto" | "manual", account_number: string, name: string, currency: string, logo_url: string | null, source: { type: "psd2" | "bank_file" | "skatteverket_api" | "skatteverket_file" | "manual", synced_at: string | null, stale: boolean }, status: { state: "reconciled" | "open" | "stale" | "not_configured", as_of: string, unexplained_difference: number | null, open_counts: { proposed: number, unmatched_external: number, unmatched_ledger: number } } | null, superseded_by: string | null, signed_off_through?: string | null, balance?: number | null, balance_at?: string | null }[],
-    failed_reads: ("bank_status" | "skattekonto" | "manual" | "signoffs")[]
+    accounts: { account_key: string, kind: "bank" | "skattekonto" | "manual", account_number: string, name: string, currency: string, logo_url: string | null, source: { type: "psd2" | "bank_file" | "skatteverket_api" | "skatteverket_file" | "manual", synced_at?: string | null, stale: boolean }, status: { state: "reconciled" | "open" | "stale" | "not_configured", as_of: string, unexplained_difference: number | null, open_counts: { proposed: number, unmatched_external: number, unmatched_ledger: number } } | null, superseded_by: string | null, signed_off_through?: string | null, balance?: number | null, balance_at?: string | null }[],
+    failed_reads: ("account_status" | "skattekonto" | "manual" | "signoffs")[]
   },
   meta: {
     request_id: string,
