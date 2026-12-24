@@ -8,8 +8,9 @@
  * exactly what `disposeAsset()` reverses via `sumPostedDepreciation()`.
  *
  * Fallbacks (only when nothing is posted for the relevant span) reuse the
- * booking engine's `computeAnnualDepreciation` so the note previews the
- * same amount that WOULD be booked: never a parallel formula. For years
+ * booking engines (plannedCharges) so the note previews the same amount that
+ * WOULD be booked: never a parallel formula. Nothing is posted either when
+ * the register has nothing to charge, so the preview must then be 0. For years
  * before the company's fiscal periods exist in the DB (pre-onboarding
  * assets), synthetic 12-month windows are stepped back from the earliest
  * known period start; irregular pre-onboarding years are approximated,
@@ -33,12 +34,22 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import {
   computeAnnualDepreciation,
   openingDepreciationOf,
+  postedDepreciationHistory,
+  type PriorDepreciation,
 } from '@/lib/bokslut/assets/depreciation-engine'
-import { componentsOf, type ComponentPlan } from '@/lib/bokslut/assets/component-depreciation'
-import { loadComponentSplits, type ComponentSplitRow } from '@/lib/bokslut/assets/component-history'
+import { plainAssetUnit, usesUnitEngine } from '@/lib/bokslut/assets/asset-units'
+import {
+  componentsOf,
+  computeComponentDepreciation,
+  computeUnitCharge,
+  historyCompleteFrom,
+  type ComponentPlan,
+} from '@/lib/bokslut/assets/component-depreciation'
+import { loadComponentSplits, postedByComponent, type ComponentSplitRow } from '@/lib/bokslut/assets/component-history'
+import { writtenDownByKey } from '@/lib/bokslut/assets/value-adjustments'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import type { Asset } from '@/types'
-import { roundOre } from '@/lib/money'
+import { roundOre, sumOre } from '@/lib/money'
 
 export interface AssetDepreciationFigures {
   /** Accumulated depreciation on the books at period start. */
@@ -308,9 +319,45 @@ function isoShiftYears(iso: string, deltaYears: number): string {
     .slice(0, 10)
 }
 
+/** What an asset was charged before a period. */
+interface ChargedBefore {
+  /** Per component, or on an asset without components as a whole. */
+  byUnit: ReadonlyMap<string, number>
+  /** The posted rows; the total where nothing is posted and byUnit is a preview itself. */
+  prior: PriorDepreciation
+  /** The fiscal periods with a posted row. */
+  periods: ReadonlySet<string>
+}
+
 /**
- * Accumulated depreciation at period start for an asset with NO posted
- * prior schedules. Iterates prior years chronologically through the
+ * What the register would post on an asset for a period it has posted
+ * nothing for, per unit as in `byUnit`: the engines proposeAnnualPostings
+ * asks, told what it tells them. Written down to its salvage value, or not
+ * taken into use yet, an asset is charged nothing.
+ */
+function plannedCharges(
+  asset: Asset,
+  period: Omit<PeriodLike, 'id'>,
+  before: ChargedBefore,
+  fiscalPeriods: readonly PeriodLike[],
+): Array<[unit: string, amount: number]> {
+  const writtenDown = writtenDownByKey(asset, { before: period.period_start })
+  const isComplete = (anchor: string) => historyCompleteFrom(anchor, period.period_start, fiscalPeriods, before.periods)
+  if (componentsOf(asset).length > 0) {
+    const { perComponent } = computeComponentDepreciation(asset, period, { posted: before.byUnit, writtenDown, isComplete })
+    return perComponent.map(({ componentId, amount }) => [componentId, amount])
+  }
+  if (!usesUnitEngine(asset)) return [[asset.id, computeAnnualDepreciation(asset, period, before.prior).amount]]
+  const history = { posted: before.byUnit.get(asset.id) ?? 0, writtenDown: writtenDown.get(asset.id) ?? 0, isComplete }
+  return [[asset.id, computeUnitCharge(plainAssetUnit(asset, history, period.period_start), period).amount]]
+}
+
+const sumOfUnits = (charges: Iterable<readonly [unit: string, amount: number]>): number =>
+  sumOre([...charges].map(([, amount]) => amount))
+
+/**
+ * Accumulated depreciation at period start, per unit, for an asset with NO
+ * posted prior schedules. Iterates prior years chronologically through the
  * engine (declining methods compound, so order matters): real DB fiscal
  * periods where they exist, synthetic 12-month windows stepped back from
  * the earliest known period start for the pre-onboarding years before.
@@ -319,14 +366,14 @@ function fallbackAccumulatedBefore(
   asset: Asset,
   currentPeriodStart: string,
   fiscalPeriods: PeriodLike[],
-): number {
+): Map<string, number> {
   const priorPeriods = fiscalPeriods
     .filter((p) => p.period_start < currentPeriodStart)
     .sort((a, b) => a.period_start.localeCompare(b.period_start))
 
   const anchorStart =
     priorPeriods.length > 0 ? priorPeriods[0].period_start : currentPeriodStart
-  const synthetic: { period_start: string; period_end: string }[] = []
+  const synthetic: Array<Omit<PeriodLike, 'id'> & { id?: string }> = []
   let windowEnd = isoAddDays(anchorStart, -1)
   let windowStart = isoShiftYears(anchorStart, -1)
   while (windowEnd >= asset.acquisition_date) {
@@ -335,13 +382,16 @@ function fallbackAccumulatedBefore(
     windowStart = isoShiftYears(windowStart, -1)
   }
 
-  let accumulated = 0
+  const byUnit = new Map<string, number>()
+  const periods = new Set<string>()
   for (const window of [...synthetic, ...priorPeriods]) {
     if (window.period_end < asset.acquisition_date) continue
-    const { amount } = computeAnnualDepreciation(asset, window, accumulated)
-    accumulated = roundOre(accumulated + amount)
+    for (const [unit, amount] of plannedCharges(asset, window, { byUnit, prior: sumOfUnits(byUnit), periods }, fiscalPeriods)) {
+      byUnit.set(unit, roundOre((byUnit.get(unit) ?? 0) + amount))
+    }
+    if (window.id) periods.add(window.id)
   }
-  return accumulated
+  return byUnit
 }
 
 /**
@@ -355,6 +405,8 @@ export function computeAssetNoteFigures(params: {
   currentPeriodId: string
   /** Assets split on components at the transition to K3. */
   transitionSplits?: readonly TransitionSplitOpening[]
+  /** What the posted rows charged per component (loadPostedComponentSplits), for an asset row with several (a K2 report). */
+  componentSplits?: readonly ComponentSplitRow[]
 }): Map<string, AssetDepreciationFigures> {
   const { postedSchedules, fiscalPeriods, currentPeriodId } = params
   const currentPeriod = fiscalPeriods.find((p) => p.id === currentPeriodId)
@@ -403,16 +455,30 @@ export function computeAssetNoteFigures(params: {
     // engine is fed this alone (its opening-balance path reads the opening
     // amount from the asset itself).
     let accountedAck: number
+    let before: ChargedBefore
+    const periods = new Set(priorPosted.map((r) => r.fiscal_period_id))
     if (priorPosted.length > 0) {
       accountedAck = roundOre(
         priorPosted.reduce((sum, r) => sum + (Number(r.planned_depreciation) || 0), 0),
       )
+      const components = componentsOf(asset)
+      before = {
+        byUnit: components.length > 1
+          ? postedByComponent(params.componentSplits ?? [], new Set(priorPosted.flatMap((r) => r.id ?? [])))
+          : new Map([[components[0]?.id ?? asset.id, accountedAck]]),
+        prior: postedDepreciationHistory(priorPosted, fiscalPeriods) ?? accountedAck,
+        periods,
+      }
     } else if (asset.acquisition_date >= currentPeriod.period_start) {
       accountedAck = 0
+      before = { byUnit: new Map(), prior: [], periods }
     } else {
-      accountedAck = fallbackAccumulatedBefore(asset, currentPeriod.period_start, fiscalPeriods)
+      const byUnit = fallbackAccumulatedBefore(asset, currentPeriod.period_start, fiscalPeriods)
+      accountedAck = sumOfUnits(byUnit)
+      before = { byUnit, prior: accountedAck, periods }
     }
     const ibAck = roundOre(openingAck + accountedAck)
+    const planned = () => sumOfUnits(plannedCharges(asset, currentPeriod, before, fiscalPeriods))
 
     const disposedDuringPeriod =
       asset.disposed_at != null &&
@@ -437,13 +503,13 @@ export function computeAssetNoteFigures(params: {
       } else {
         // Nothing ever posted: preview what the engine would have booked so
         // the disposed asset still nets out of the roll-forward.
-        aretsAvskrivning = computeAnnualDepreciation(asset, currentPeriod, accountedAck).amount
+        aretsAvskrivning = planned()
         avgaendeAck = roundOre(ibAck + aretsAvskrivning)
       }
     } else if (currentPosted) {
       aretsAvskrivning = Number(currentPosted.planned_depreciation) || 0
     } else {
-      aretsAvskrivning = computeAnnualDepreciation(asset, currentPeriod, accountedAck).amount
+      aretsAvskrivning = planned()
     }
 
     figures.set(asset.id, {
