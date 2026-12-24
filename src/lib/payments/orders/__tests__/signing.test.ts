@@ -970,6 +970,8 @@ describe('startPaymentSigning', () => {
   describe('pressed again over payments that are being signed', () => {
     const open = batch({ status: 'awaiting_signature', provider_batch_id: 'basket-at-bank', provider_authorisation_id: 'auth-1', signing_method: 'qr', signer_user_id: USER })
     const inSigning = [waitingOrder('o1', 1, { status: 'awaiting_signature' }), waitingOrder('o2', 2, { status: 'awaiting_signature' })]
+    /** SIGNER's number, as the payments keep it (payment_batch_psus). */
+    const OWN_NUMBER = SIGNER.personalNumber.replace(/\D/g, '')
     const pending = () =>
       fakeProvider({
         pollSigning: vi.fn().mockResolvedValue({ state: 'pending', challenge: { approach: 'decoupled', autostartToken: null, qrData: 'bankid.qr.2', qrImage: null, redirectUrl: null }, failureCode: null }),
@@ -985,29 +987,41 @@ describe('startPaymentSigning', () => {
       registerPaymentInitiationProvider(provider)
       db.setTable('payment_orders', { data: inSigning })
       db.setTable('payment_order_batches', { data: open })
+      mock.storedBatchPsu.mockResolvedValue(OWN_NUMBER)
 
       const result = await startPaymentSigning(ctx, { orderIds: ['o1', 'o2'], method: 'qr', signer: SIGNER })
 
       expect(result).toMatchObject({ ok: true, data: { batch_id: 'batch-1', status: 'awaiting_signature', challenge: { qrData: 'bankid.qr.2' } } })
       expect(provider.pollSigning).toHaveBeenCalledWith(expect.anything(), { kind: 'basket', providerBasketId: 'basket-at-bank' }, 'auth-1', 'qr')
-      expect(db.findCalls('payment_signing_links', 'eq')).toEqual([['company_id', COMPANY], ['batch_id', 'batch-1']])
+      expect(mock.storedBatchPsu).toHaveBeenCalledWith('batch-1')
       nothingStarted(provider)
     })
 
+    it("waits for the bank's page when it is signed there: the way to that page went with the first answer, and no BankID app has anything to approve", async () => {
+      const atTheBank = { approach: 'redirect', autostartToken: null, qrData: null, qrImage: null, redirectUrl: null }
+      registerPaymentInitiationProvider(fakeProvider({ pollSigning: vi.fn().mockResolvedValue({ state: 'pending', challenge: atTheBank, failureCode: null }) }))
+      db.setTable('payment_orders', { data: inSigning })
+      db.setTable('payment_order_batches', { data: { ...open, signing_method: 'redirect' } })
+      mock.storedBatchPsu.mockResolvedValue(OWN_NUMBER)
+
+      expect(await startPaymentSigning(ctx, { orderIds: ['o1', 'o2'], method: 'qr', signer: SIGNER })).toMatchObject({ ok: true, data: { status: 'awaiting_signature', challenge: atTheBank } })
+    })
+
     it.each([
-      ["somebody else's BankID", { ...open, signer_user_id: 'someone-else' }, inSigning, inSigning, SIGNER, []],
-      ['a signing that holds more than what was asked for', open, inSigning, [...inSigning, waitingOrder('o3', 3, { status: 'awaiting_signature' })], SIGNER, []],
-      ['payments that are in two signings', open, [inSigning[0]!, { ...inSigning[1]!, batch_id: 'batch-2' }], inSigning, SIGNER, []],
-      ['a signing whose BankID has ended', { ...open, status: 'failed' as const }, inSigning, inSigning, SIGNER, []],
-      ["the sender's own signing, from a payment signing link", open, inSigning, inSigning, { ...SIGNER, lookupOnFile: false }, []],
+      ["somebody else's signing", { ...open, signer_user_id: 'someone-else' }, inSigning, inSigning, SIGNER, OWN_NUMBER],
+      ['a signing that holds more than what was asked for', open, inSigning, [...inSigning, waitingOrder('o3', 3, { status: 'awaiting_signature' })], SIGNER, OWN_NUMBER],
+      ['payments that are in two signings', open, [inSigning[0]!, { ...inSigning[1]!, batch_id: 'batch-2' }], inSigning, SIGNER, OWN_NUMBER],
+      ['a signing whose BankID has ended', { ...open, status: 'failed' as const }, inSigning, inSigning, SIGNER, OWN_NUMBER],
+      ["the sender's own signing, from a payment signing link", open, inSigning, inSigning, { ...SIGNER, lookupOnFile: false }, OWN_NUMBER],
       // Its signing stands on this person, who sent the link. The BankID is the firmatecknare's.
-      ["the firmatecknare's BankID on a payment signing link this person sent", open, inSigning, inSigning, SIGNER, [{ id: 'link-1' }]],
-    ])('refuses as changed for %s, and starts nothing', async (_, signing, asked, inIt, signer, links) => {
+      ["the firmatecknare's BankID, started on a payment signing link this person sent", open, inSigning, inSigning, SIGNER, '199001012385'],
+      ['a BankID nobody knows whose it is, since its number was not kept', open, inSigning, inSigning, SIGNER, null],
+    ])('refuses as changed for %s, and starts nothing', async (_, signing, asked, inIt, signer, kept) => {
       const provider = pending()
       registerPaymentInitiationProvider(provider)
       db.setTable('payment_orders', [{ data: asked }, { data: inIt }])
       db.setTable('payment_order_batches', { data: signing })
-      db.setTable('payment_signing_links', { data: links })
+      mock.storedBatchPsu.mockResolvedValue(kept)
 
       expect(await startPaymentSigning(ctx, { orderIds: ['o1', 'o2'], method: 'qr', signer })).toEqual({ ok: false, code: 'PAYMENT_ORDERS_WRONG_STATUS' })
       expect(provider.pollSigning).not.toHaveBeenCalled()
@@ -1403,6 +1417,20 @@ describe('restartPaymentSigning', () => {
     // That start died at the basket: the payments are signed in a signing of their own.
     db.setTable('payment_order_batches', { data: claimedAgo(6 * 60_000) })
     await restart()
+    expect(db.supabase.rpc).toHaveBeenCalledWith('rebatch_payment_orders_for_signing', expect.objectContaining({ p_batch_id: 'batch-1' }))
+  })
+
+  it.each([
+    ['one payment, which is signed without a basket', { signing_target: 'payment' as const, order_count: 1 }, [waitingOrder('o1', 1)]],
+    ['a signing that has ended', { status: 'failed' as const }, [waitingOrder('o1', 1), waitingOrder('o2', 2)]],
+  ])('waits for no basket before %s is signed again', async (_, signing, orders) => {
+    registerPaymentInitiationProvider(fakeProvider())
+    db.setTable('payment_orders', { data: orders })
+    db.setTable('payment_order_batches', { data: batch({ ...signing, created_at: new Date(Date.now() - 20_000).toISOString() }) })
+    db.setTable('rpc:rebatch_payment_orders_for_signing', { data: { ok: false, code: 'nothing_to_sign' } })
+
+    await restart()
+
     expect(db.supabase.rpc).toHaveBeenCalledWith('rebatch_payment_orders_for_signing', expect.objectContaining({ p_batch_id: 'batch-1' }))
   })
 
@@ -2878,6 +2906,22 @@ describe('a signing start on a sole trader\'s private bank agreement', () => {
       // The fact for the screen, and no number of anybody's.
       expect(result.data.account_holder_signs).toBe(true)
       expect(JSON.stringify(result.data)).not.toContain(OWNER.slice(2))
+    })
+
+    it('tells it on a second press too, whose first answer may never have reached the screen', async () => {
+      registerPaymentInitiationProvider(
+        fakeProvider({ pollSigning: vi.fn().mockResolvedValue({ state: 'pending', challenge: { approach: 'decoupled', autostartToken: null, qrData: 'bankid.qr.2', qrImage: null, redirectUrl: null }, failureCode: null }) }),
+      )
+      onFile()
+      db.setTable('company_settings', { data: { org_number: '19900101-2385' } })
+      db.setTable('companies', { data: { entity_type: 'enskild_firma' } })
+      db.setTable('payment_orders', { data: [privateWaiting('o1', 1, { status: 'awaiting_signature' }), privateWaiting('o2', 2, { status: 'awaiting_signature' })] })
+      db.setTable('payment_order_batches', { data: batch({ status: 'awaiting_signature', provider_batch_id: 'basket-at-bank', provider_authorisation_id: 'auth-1', signing_method: 'qr', signer_user_id: USER }) })
+      mock.storedBatchPsu.mockResolvedValue(OWNER)
+
+      const result = await startPaymentSigning(ctx, { orderIds: ['o1', 'o2'], method: 'qr', signer: nothingTyped })
+
+      expect(result).toMatchObject({ ok: true, data: { batch_id: 'batch-1', challenge: { qrData: 'bankid.qr.2' }, account_holder_signs: true } })
     })
 
     it('refuses a typed number that is not the owner\'s before anything is claimed or reaches the bank', async () => {

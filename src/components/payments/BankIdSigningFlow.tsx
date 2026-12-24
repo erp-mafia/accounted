@@ -775,9 +775,9 @@ export function BankIdSigningFlow({
   )
 
   if (stage === 'stopped') {
-    // No reason in the answer: another screen was given it, and the page loaded again says where the payments stand.
+    // Any other failure's sentence says to try again, which this answer offers no way to: the page loaded again says where the payments stand.
     const code = signing?.failure_code
-    const why = code ? (providerCodeText(t, code) ?? t('signing_failed_permanent', { code })) : t('signing_poll_ended')
+    const why = code && PERMANENT_SIGNING_FAILURES.has(code) ? (providerCodeText(t, code) ?? t('signing_failed_permanent', { code })) : t('signing_poll_ended')
     return (
       <div className="space-y-4">
         {bankLine}

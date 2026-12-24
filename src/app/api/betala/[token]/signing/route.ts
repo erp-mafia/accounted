@@ -64,7 +64,7 @@ export const POST = withSigningLinkToken<{ token: string }>('payment_signing.sta
     const typed = signer(personalNumber, validation.data.psu_authoriser_id)
     return own.status === 'created'
       ? answerLinkRestart(request, ctx, own.id, { method: validation.data.method, signer: typed })
-      : answerLinkPoll(ctx, own.id, typed)
+      : answerLinkPoll(ctx, own.id, typed, true)
   }
   if (basket.state !== 'ready') {
     return sessionFailureResponse({ ok: false, code: 'PAYMENT_SIGNING_LINK_ORDERS_CHANGED', details: { state: basket.state } }, log, requestId)

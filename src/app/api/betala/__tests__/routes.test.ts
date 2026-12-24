@@ -275,7 +275,7 @@ describe('POST /api/betala/:token/signing', () => {
 
       expect(status).toBe(200)
       expect(body.data).toEqual(open)
-      expect(signing.pollPaymentSigning).toHaveBeenCalledWith(expect.objectContaining({ companyId: COMPANY, userId: SENDER }), { batchId: BATCH, signer })
+      expect(signing.pollPaymentSigning).toHaveBeenCalledWith(expect.objectContaining({ companyId: COMPANY, userId: SENDER }), { batchId: BATCH, signer, pickedUp: true })
       expect(signing.startPaymentSigning).not.toHaveBeenCalled()
       expect(signing.restartPaymentSigning).not.toHaveBeenCalled()
       expect(db.payloads('payment_signing_links', 'update')).toEqual([])
@@ -317,7 +317,7 @@ describe('POST /api/betala/:token/signing', () => {
 
       expect(status).toBe(200)
       expect(body.data).toEqual(view('awaiting_signature'))
-      expect(signing.pollPaymentSigning).toHaveBeenCalledWith(expect.objectContaining({ userId: SENDER }), { batchId: BATCH, signer })
+      expect(signing.pollPaymentSigning).toHaveBeenCalledWith(expect.objectContaining({ userId: SENDER }), { batchId: BATCH, signer, pickedUp: true })
       expect(signing.startPaymentSigning).not.toHaveBeenCalled()
     })
 

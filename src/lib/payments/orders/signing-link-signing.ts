@@ -26,12 +26,13 @@ export function linkSigningToContinue({ state, batch }: Pick<Awaited<ReturnType<
 }
 
 /**
- * Where the link's BankID stands, asked with the typed signer. A finalised
- * signing consumes the link (signingLinkDone: a failed second signature leaves
- * it open for another try).
+ * Where the link's BankID stands, asked with the typed signer: for a screen
+ * that shows it, or for a press that picks it up (pollPaymentSigning). A
+ * finalised signing consumes the link (signingLinkDone: a failed second
+ * signature leaves it open for another try).
  */
-export async function answerLinkPoll({ link, service, op, log, requestId }: SigningLinkRouteContext, batchId: string, signer: SignerInput): Promise<NextResponse> {
-  const outcome = await pollPaymentSigning(op, { batchId, signer })
+export async function answerLinkPoll({ link, service, op, log, requestId }: SigningLinkRouteContext, batchId: string, signer: SignerInput, pickedUp?: boolean): Promise<NextResponse> {
+  const outcome = await pollPaymentSigning(op, { batchId, signer, pickedUp })
   if (!outcome.ok) return sessionFailureResponse(outcome, log, requestId)
   if (outcome.dryRun) return NextResponse.json({ data: outcome.preview })
   if (!link.consumed_at && signingLinkDone(outcome.data)) {
@@ -68,7 +69,7 @@ export async function answerLinkRestart(
   if (!outcome.ok) {
     if (outcome.code === 'PAYMENT_SIGNING_NOT_ACTIVE' || outcome.code === 'PAYMENT_SIGNING_NOTHING_TO_SIGN') {
       const signing = linkSigningToContinue(await loadSigningLinkBasket(service, link))
-      if (signing && signing.status !== 'created') return answerLinkPoll(ctx, signing.id, input.signer)
+      if (signing && signing.status !== 'created') return answerLinkPoll(ctx, signing.id, input.signer, true)
     }
     const code = outcome.code === 'PAYMENT_SIGNING_NOT_REPEATABLE' ? 'PAYMENT_SIGNING_LINK_NOT_REPEATABLE' : outcome.code
     return sessionFailureResponse({ ...outcome, code }, log, requestId)

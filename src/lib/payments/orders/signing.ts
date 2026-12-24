@@ -81,7 +81,7 @@ import { paymentSigningReturnUrl } from './return-url'
 import { viaCanonicalOrigin } from '@/lib/connect/return-bounce'
 import { getCanonicalAppOrigin } from '@/lib/domains/trusted-app-origin'
 import { normalizeSignerPersonalNumber, rememberSignerPersonalNumber } from '@/lib/auth/bankid-signer'
-import { rememberBatchPsu } from '@/lib/auth/resource-psu'
+import { rememberBatchPsu, storedBatchPsu } from '@/lib/auth/resource-psu'
 import { bankDayFor } from './lifecycle'
 import { dayTakenRefusal, isDayTakenError, skattekontoDayRefusal } from './skattekonto-day'
 import type { PaymentOrderEvent } from './types'
@@ -1118,24 +1118,23 @@ async function tellClaimed(ctx: OperationContext, onClaimed: OnClaimed | undefin
 }
 
 /**
- * The signing these payments are in, when the person asking started its
- * BankID, it is still open and it holds exactly these payments. The answer to
- * that start may never have reached their screen: pressed again, the same
- * BankID goes on as the poll follows it, and nothing new is started. A
- * signing started on a payment signing link stands on its sender, but its
- * BankID is the firmatecknare's: never the sender's to go on with, nor one of
- * the sender's own for the link (lookupOnFile false), which knows its own
- * signing (signing-link-signing.ts).
+ * The signing these payments are in, when its BankID is open, it holds exactly
+ * these payments and this user started it for the person this press names. The
+ * answer to that start may never have reached their screen: pressed again, the
+ * same BankID goes on as the poll follows it, and nothing new is started.
+ * Whose BankID it is, the number the payments were created with says, not who
+ * started it: a signing started on a payment signing link stands on its sender
+ * and waits for the firmatecknare. A number that was not kept is taken for
+ * another person's. The link knows its own signing (signing-link-signing.ts).
  */
-async function ownOpenSigning(ctx: OperationContext, orders: readonly PaymentOrderRow[], signer: SignerInput): Promise<string | null> {
+async function ownOpenSigning(ctx: OperationContext, orders: readonly PaymentOrderRow[], signer: SignerInput): Promise<{ batchId: string; holderSigns: boolean } | null> {
   const batchId = orders[0]?.batch_id
   if (signer.lookupOnFile === false || !batchId || orders.some((o) => o.batch_id !== batchId)) return null
-  const writer = createServiceClient()
-  const open = await loadBatch(writer, ctx.companyId, batchId)
+  const open = await loadBatch(createServiceClient(), ctx.companyId, batchId)
   if (open?.batch.status !== 'awaiting_signature' || open.batch.signer_user_id !== ctx.userId || open.orders.length !== orders.length) return null
-  const { data: ofLink, error } = await writer.from('payment_signing_links').select('id').eq('company_id', ctx.companyId).eq('batch_id', batchId).limit(1)
-  if (error) throw error
-  return (ofLink ?? []).length > 0 ? null : batchId
+  const party = await buildPartyContext(ctx, orders[0]!, signer, { requireSigner: true })
+  if (!party.ok || party.ctx.signerPersonalNumber !== (await storedBatchPsu(batchId))) return null
+  return { batchId, holderSigns: party.holderSigns }
 }
 
 export async function startPaymentSigning(
@@ -1158,7 +1157,8 @@ export async function startPaymentSigning(
   if (previewOrders.length !== ids.length) return { ok: false, code: 'PAYMENT_ORDER_NOT_FOUND' }
   if (previewOrders.some((o) => o.status !== 'approved')) {
     const open = await ownOpenSigning(ctx, previewOrders, input.signer)
-    return open ? pollPaymentSigning(ctx, { batchId: open, signer: input.signer }) : { ok: false, code: 'PAYMENT_ORDERS_WRONG_STATUS' }
+    if (!open) return { ok: false, code: 'PAYMENT_ORDERS_WRONG_STATUS' }
+    return sayingWhoSigns(await pollPaymentSigning(ctx, { batchId: open.batchId, signer: input.signer, pickedUp: true }), open)
   }
   if (new Set(previewOrders.map((o) => o.cash_account_id)).size > 1) return { ok: false, code: 'PAYMENT_ORDERS_MIXED_ACCOUNTS' }
   if (new Set(previewOrders.map((o) => o.currency)).size > 1) return { ok: false, code: 'PAYMENT_ORDERS_MIXED_CURRENCY' }
@@ -1700,15 +1700,18 @@ export async function startSecondSignature(
  * challenge without one is no challenge: the screen keeps the link it has.
  * Answered as it came, the first poll a second after the start replaced the
  * link with nothing, and the person was left waiting for a bank they could
- * not reach (crm#1282).
+ * not reach (crm#1282). A press that picks an open signing up has no link to
+ * keep: it gets the challenge as it came, so its screen waits for the bank's
+ * page instead of asking for the BankID app.
  */
-function polledChallenge(challenge: SigningChallenge | null): SigningChallenge | null {
-  return challenge?.approach === 'redirect' && !challenge.redirectUrl ? null : challenge
+function polledChallenge(challenge: SigningChallenge | null, pickedUp = false): SigningChallenge | null {
+  return !pickedUp && challenge?.approach === 'redirect' && !challenge.redirectUrl ? null : challenge
 }
 
+/** pickedUp: the answer to a press that found this signing open, not to a screen that already shows it. */
 export async function pollPaymentSigning(
   ctx: OperationContext,
-  input: { batchId: string; signer: SignerInput },
+  input: { batchId: string; signer: SignerInput; pickedUp?: boolean },
 ): Promise<OperationOutcome<SigningView>> {
   const outcome = await pollSigningAsItStands(ctx, input)
   return outcome.ok && !outcome.dryRun ? { ...outcome, data: await withSecondSignature(ctx, outcome.data) } : outcome
@@ -1716,7 +1719,7 @@ export async function pollPaymentSigning(
 
 async function pollSigningAsItStands(
   ctx: OperationContext,
-  input: { batchId: string; signer: SignerInput },
+  input: { batchId: string; signer: SignerInput; pickedUp?: boolean },
 ): Promise<OperationOutcome<SigningView>> {
   const provider = await getPaymentInitiationProvider(ctx.companyId)
   if (!provider) return { ok: false, code: 'PAYMENTS_UNAVAILABLE' }
@@ -1746,7 +1749,7 @@ async function pollSigningAsItStands(
   } catch (error) {
     return { ok: false, code: readFailure(error), details: { provider_code: errorCodeOf(error) } }
   }
-  if (progress.state === 'pending') return { ok: true, data: view(batch, orders, polledChallenge(progress.challenge), null, progress.step) }
+  if (progress.state === 'pending') return { ok: true, data: view(batch, orders, polledChallenge(progress.challenge, input.pickedUp), null, progress.step) }
 
   if (progress.state === 'failed') {
     // Nobody signed: the payments are cancelled at the bank and the orders let
