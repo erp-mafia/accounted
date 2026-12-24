@@ -901,6 +901,27 @@ describe('POST /salary-runs/:id/book', () => {
     expect(mocks.checkPeriodLock).not.toHaveBeenCalled()
   })
 
+  it.each(['', '?dry_run=true'])('answers 409 SALARY_RUN_AMOUNTS_WITHOUT_EMPLOYEES for amounts with nobody on the run%s', async (query) => {
+    mockServiceClient.mockReturnValue(
+      createTableMockSupabase({
+        company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
+        salary_runs: { data: paidRun, error: null },
+        salary_run_employees: { data: [], error: null },
+        idempotency_keys: { data: null, error: null },
+      }).supabase,
+    )
+    mocks.checkPeriodLock.mockResolvedValue({ locked: false })
+
+    const res = await book(
+      makeRequest(`https://x.test/api/v1/companies/${COMPANY_ID}/salary-runs/${RUN_ID}/book${query}`, { method: 'POST' }),
+      detailParams(COMPANY_ID, RUN_ID),
+    )
+
+    expect(res.status).toBe(409)
+    expect((await res.json()).error.code).toBe('SALARY_RUN_AMOUNTS_WITHOUT_EMPLOYEES')
+    expect(mocks.createSalaryRunEntries).not.toHaveBeenCalled()
+  })
+
   it('previews a nollkörning as no entries on a dry run', async () => {
     const zeroRun = {
       ...paidRun,
@@ -938,6 +959,7 @@ describe('POST /salary-runs/:id/book', () => {
       createTableMockSupabase({
         company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
         salary_runs: { data: paidRun, error: null },
+        salary_run_employees: { data: [employeeRow], error: null },
         idempotency_keys: { data: null, error: null },
       }).supabase,
     )
@@ -965,6 +987,7 @@ describe('POST /salary-runs/:id/book', () => {
       createTableMockSupabase({
         company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
         salary_runs: { data: { ...paidRun, payment_date: '2999-12-31' }, error: null },
+        salary_run_employees: { data: [employeeRow], error: null },
         idempotency_keys: { data: null, error: null },
       }).supabase,
     )

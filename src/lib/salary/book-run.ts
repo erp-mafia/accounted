@@ -79,6 +79,7 @@ import {
   type ApprovalRosterRow,
   type CheckedRosterRow,
 } from '@/lib/salary/approve-run'
+import { hasAmountsWithoutEmployees, isNollkorning } from '@/lib/salary/calculation-state'
 import { checkBookingPeriod, fiscalPeriodForBooking } from '@/lib/bookkeeping/booking-period'
 import type { FiscalYearRange } from '@/lib/bookkeeping/suggest-fiscal-period'
 import { fiscalYearToOpen } from '@/lib/bookkeeping/next-fiscal-year'
@@ -136,12 +137,16 @@ type RosterRow = SalaryRosterRow & Record<string, unknown> & {
 }
 
 /**
- * A negative net pay on the roster, as a refusal naming each employee, or
- * null: the salary verifikat credits the net pay to the bank and would not
- * balance. Every booking door asks it before anything is posted, whatever
- * status the run is in (validateRunForApproval stops it at the approval).
+ * What on the roster stops a booking, or null. Every booking door asks it
+ * before anything is posted, whatever status the run is in:
+ *   - amounts, and nobody on the run (hasAmountsWithoutEmployees): one
+ *     approved before the review and approval steps refused it.
+ *   - a negative net pay, naming each employee: the salary verifikat credits
+ *     the net pay to the bank and would not balance (validateRunForApproval
+ *     stops it at the approval).
  */
-function negativeNetRefusal(roster: readonly RosterRow[]): Extract<BookRunResult<never>, { ok: false }> | null {
+function rosterRefusal(run: Record<string, unknown>, roster: readonly RosterRow[]): Extract<BookRunResult<never>, { ok: false }> | null {
+  if (hasAmountsWithoutEmployees(run, roster)) return { ok: false, code: 'SALARY_RUN_AMOUNTS_WITHOUT_EMPLOYEES' }
   const negativeNet = negativeNetPayees(roster as unknown as ApprovalRosterRow[])
   if (negativeNet.length === 0) return null
   return {
@@ -320,25 +325,6 @@ export async function markClaimedRunBooked(
     }
   }
   return { ok: true, data: { run: bookedRun as unknown as Record<string, unknown>, entryIds } }
-}
-
-/**
- * Nollkörning: a run with no monetary effect (employees set to 0 kr, or no
- * roster at all) has nothing to post. The bookkeeping engine forbids
- * zero-amount vouchers (every entry must balance with debit & credit > 0),
- * so such a run is booked without journal entries; the AGI nolldeklaration
- * is then the only artefact for the period. The net is part of the test: a
- * run that only repays utlägg has gross 0 but a payout, and its 2820 D /
- * 1930 K must be posted.
- */
-export function isNollkorning(run: Record<string, unknown>): boolean {
-  return (
-    Math.round(((run.total_gross as number) ?? 0) * 100) === 0 &&
-    Math.round(((run.total_tax as number) ?? 0) * 100) === 0 &&
-    Math.round(((run.total_net as number) ?? 0) * 100) === 0 &&
-    Math.round(((run.total_avgifter as number) ?? 0) * 100) === 0 &&
-    Math.round(((run.total_vacation_accrual as number) ?? 0) * 100) === 0
-  )
 }
 
 /**
@@ -685,17 +671,19 @@ async function loadPaidRunForBooking(
     return { ok: false, code: 'SALARY_RUN_BOOK_NOT_PAID', details: { current_status: status } }
   }
 
+  // First, as in the walk below: no other date and no unlocked period would
+  // let this roster be booked, and the period step can open a fiscal year.
+  const roster = await loadRoster(supabase, args.salaryRunId)
+  if (!roster.ok) return roster
+  // A run approved before negative net pay was stopped at the approval, or emptied after its calculation.
+  const refusedRoster = rosterRefusal(run, roster.data)
+  if (refusedRoster) return refusedRoster
+
   const ahead = paymentDateAheadRefusal(run, args.confirmPaymentDateAhead)
   if (ahead) return ahead
 
   const periodRefusal = await bookingPeriodRefusal(supabase, args.companyId, run, dryRun)
   if (periodRefusal) return periodRefusal
-
-  const roster = await loadRoster(supabase, args.salaryRunId)
-  if (!roster.ok) return roster
-  // A run approved before negative net pay was stopped at the approval.
-  const negativeNet = negativeNetRefusal(roster.data)
-  if (negativeNet) return negativeNet
   const bookedFromBank = await netPayBookedFromBankRefusal(supabase, args.companyId, run, roster.data, args.log)
   if (bookedFromBank) return bookedFromBank
   return { ok: true, data: { run, roster: roster.data } }
@@ -860,12 +848,10 @@ export async function advanceAndBookSalaryRun(
 
   const warnings: string[] = []
 
-  // A negative net pay, whatever the status the run starts from (an approved
-  // or paid run reaches here without the review rules below): the verifikat
-  // credits the net to the bank and would not balance. Refused before any
-  // status moves, naming each employee.
-  const negativeNet = negativeNetRefusal(roster)
-  if (negativeNet) return negativeNet
+  // Whatever the status the run starts from (an approved or paid run reaches
+  // here without the review rules below): refused before any status moves.
+  const refusedRoster = rosterRefusal(run, roster)
+  if (refusedRoster) return refusedRoster
 
   if (status === 'draft' || status === 'review') {
     // The approval rules every door shares (lib/salary/approve-run.ts). A

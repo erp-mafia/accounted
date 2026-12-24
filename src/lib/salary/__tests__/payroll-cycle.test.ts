@@ -25,6 +25,7 @@ function run(overrides: Partial<CycleRun> = {}): CycleRun {
     period_month: 12,
     payment_date: '2026-12-23',
     calculation_params: null,
+    roster_rows: 1,
     uncalculated_rows: 0,
     payslips: { sent: 0, failed: 0 },
     agi_filed: false,
@@ -83,6 +84,18 @@ describe('buildPayrollCycle', () => {
     const cycle = buildPayrollCycle(facts({ runs: [run({ status: 'draft', calculation_params: {}, uncalculated_rows: 1 })] }))
     expect(cycle.run?.calculation).toBe('stale')
     expect(cycle.next_step).toBe('calculate')
+  })
+
+  it.each(['draft', 'review'])('a %s with amounts and nobody left on it is calculated again before it is approved', (status) => {
+    const emptied = run({ status, calculation_params: {}, roster_rows: 0, total_gross: 30000 })
+    const cycle = buildPayrollCycle(facts({ runs: [emptied] }))
+    expect(cycle.run?.calculation).toBe('stale')
+    expect(cycle.next_step).toBe('calculate')
+
+    // Calculated with nobody on it, it is a nollkörning.
+    const nollkorning = buildPayrollCycle(facts({ runs: [{ ...emptied, total_gross: 0 }] }))
+    expect(nollkorning.run?.calculation).toBe('current')
+    expect(nollkorning.next_step).toBe('approve')
   })
 
   it('an approval past its day is attention', () => {
@@ -145,6 +158,43 @@ describe('buildPayrollCycle', () => {
     }))
     expect(cycle.period).toEqual({ period_year: 2026, period_month: 12 })
     expect(cycle.next_step).toBe('agi')
+  })
+})
+
+describe('loadPayrollCycle: who is on the run and what of it is calculated', () => {
+  const COMPANY = '5c1f0000-0000-4000-8000-000000000001'
+  const DRAFT = {
+    id: 'r-dec', status: 'draft', period_year: 2026, period_month: 12, payment_date: '2026-12-23', calculation_params: {}, is_correction: false, paid_at: null,
+    total_gross: 30000, total_tax: 7000, total_net: 23000, total_avgifter: 9426, total_vacation_accrual: 3600,
+  }
+
+  /** The draft as the select asks for it, with this many employees, the last `uncalculated` of them without a calculation. */
+  async function calculationOf(employees: number, uncalculated: number, draft: Record<string, unknown> = DRAFT) {
+    const mock = createTableMockSupabase({
+      company_settings: { data: { salary_pay_day: 25 } },
+      salary_runs: (calls) => {
+        if (calls.some((c) => c.method === 'not')) return { data: [] } // agiPeriodFiled: no kvittens
+        const asked = String(calls.find((c) => c.method === 'select')!.args[0]).split(',').map((column) => column.trim())
+        return { data: [Object.fromEntries(asked.map((column) => [column, draft[column]]))] }
+      },
+      salary_run_employees: (calls) => ({ count: calls.some((c) => c.method === 'is' && c.args[0] === 'calculation_breakdown') ? uncalculated : employees }),
+      agi_kvittenser: { data: [] },
+      agi_declarations: { data: null },
+      deadlines: { data: [] },
+    })
+    const cycle = await loadPayrollCycle(mock.supabase as unknown as SupabaseClient, COMPANY, new Date('2026-12-10T10:00:00Z'))
+    return [cycle.run?.calculation, cycle.next_step]
+  }
+
+  it('is current while everyone on it is calculated, and stale once one is not', async () => {
+    expect(await calculationOf(2, 0)).toEqual(['current', 'approve'])
+    expect(await calculationOf(2, 1)).toEqual(['stale', 'calculate'])
+  })
+
+  it.each(['total_gross', 'total_tax', 'total_net', 'total_avgifter', 'total_vacation_accrual'])('is stale with nobody left on it and only %s standing', async (total) => {
+    const zero = { ...DRAFT, total_gross: 0, total_tax: 0, total_net: 0, total_avgifter: 0, total_vacation_accrual: 0 }
+    expect(await calculationOf(0, 0, zero)).toEqual(['current', 'approve'])
+    expect(await calculationOf(0, 0, { ...zero, [total]: 100 })).toEqual(['stale', 'calculate'])
   })
 })
 

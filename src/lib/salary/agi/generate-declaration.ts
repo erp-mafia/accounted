@@ -41,7 +41,7 @@ import {
 } from './xml-generator'
 import type { AGIEmployeeData, AGICompanyData, AGITotals, AGIUnderlag } from './xml-generator'
 import { agiReportingPeriod, formatAgiPeriodDashed, type AgiReportingPeriod } from './reporting-period'
-import { runCalculationState, type RunCalculationSource } from '../calculation-state'
+import { hasAmountsWithoutEmployees, runCalculationState, type RunCalculationSource } from '../calculation-state'
 import { runDeviationWindow, type RunDeviationSource } from '../deviation-period'
 import { FRANVARO_ABSENCE_TYPES, lateDayReaderRunIds, registerRowReadByRun } from '../late-days'
 import { VAXA_STOD_AGI_FIELDS_RETIRED_FROM } from '../vaxa-stod'
@@ -806,6 +806,12 @@ async function buildRunDeclarationRows(
   // Only a genuine query failure (null) is treated as an error here.
   if (!runEmployees) {
     return { ok: false, code: 'SALARY_RUN_NO_EMPLOYEES' }
+  }
+  // An emptied run with amounts is no month without payroll. It is refused in
+  // every status: one approved before the approval refused it could, once this
+  // was filed, neither be taken back nor booked.
+  if (!run.agi_submitted_at && hasAmountsWithoutEmployees(run, runEmployees)) {
+    return { ok: false, code: 'SALARY_RUN_AMOUNTS_WITHOUT_EMPLOYEES' }
   }
   // A run in review whose inputs moved after its calculation would declare
   // figures the engine did not produce for them (calculation-state.ts). A filed

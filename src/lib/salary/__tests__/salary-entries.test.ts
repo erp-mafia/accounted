@@ -68,6 +68,8 @@ vi.mock('../vacation-liability-remeasure', async (importOriginal) => ({
 import { cancelDraftEntry, commitEntry, createDraftEntry } from '@/lib/bookkeeping/engine'
 import { MandatoryDimensionMissingError } from '@/lib/bookkeeping/dimension-errors'
 import { NoOpenPeriodForDateError } from '@/lib/bookkeeping/errors'
+import { fetchActiveDimensionRules } from '@/lib/bookkeeping/dimension-rules'
+import { userFacingCode } from '@/lib/errors/user-facing'
 import {
   buildSalaryRunEntryLines,
   createSalaryRunEntries,
@@ -80,6 +82,9 @@ import { roundOre } from '@/lib/money'
 const mockedCreateEntry = vi.mocked(createDraftEntry)
 const mockedCommit = vi.mocked(commitEntry)
 const mockedCancel = vi.mocked(cancelDraftEntry)
+
+/** The booking marked its sentence for the page to show (userFacing). */
+const writtenForThePerson = (err: unknown) => userFacingCode(err) === 'SALARY_RUN_BOOK_FAILED'
 
 interface CashAccountFixture {
   ledger_account: string
@@ -831,9 +836,9 @@ describe('salary entries: dimensions propagation (PR8)', () => {
       makeEmployee({ gross_salary: 0, tax_withheld: 0, net_salary: 0, avgifter_amount: 0, avgifter_basis: 0 }),
     ])
 
-    await expect(createSalaryRunEntries(makeSupabase(), 'company-1', 'user-1', run)).rejects.toThrow(
-      'inga rader att bokföra',
-    )
+    const refusal = createSalaryRunEntries(makeSupabase(), 'company-1', 'user-1', run)
+    await expect(refusal).rejects.toThrow('inga rader att bokföra')
+    await expect(refusal).rejects.toSatisfy(writtenForThePerson)
     expect(mockedCreateEntry).not.toHaveBeenCalled()
   })
 
@@ -1673,6 +1678,19 @@ describe('salary entries: all vouchers or none, and a retry never posts one twic
     expect(retry.vacationEntry?.id).toBe(fake.ledger[1].id)
   })
 
+  it('fails closed: when the dimension rules a posted voucher is compared under cannot be read, nothing more is posted', async () => {
+    fake.failCommit = (input) => input.description.endsWith('Arbetsgivaravgifter')
+    await expect(createSalaryRunEntries(makeSupabase(), 'company-1', 'user-1', threeVoucherRun())).rejects.toThrow('commit failed')
+    fake.failCommit = null
+    mockedCreateEntry.mockClear()
+
+    vi.mocked(fetchActiveDimensionRules).mockResolvedValueOnce(null)
+    const failure = createSalaryRunEntries(makeSupabase(), 'company-1', 'user-1', threeVoucherRun())
+    await expect(failure).rejects.toThrow('Kunde inte läsa företagets dimensionsregler. Försök igen.')
+    await expect(failure).rejects.toSatisfy(writtenForThePerson)
+    expect(mockedCreateEntry).not.toHaveBeenCalled()
+  })
+
   it('fails closed: when the lookup of already-posted vouchers fails, nothing is posted', async () => {
     await expect(
       createSalaryRunEntries(makeSupabase(undefined, [], { ledgerError: true }), 'company-1', 'user-1', threeVoucherRun()),
@@ -2187,6 +2205,7 @@ describe('salary entries under the remeasure method (semesterlöneskuld at its c
     remeasure.plan.mockResolvedValue({ ok: false, code: 'INTERNAL_ERROR' })
     const failure = createSalaryRunEntries(makeSupabase(), 'company-1', 'user-1', remeasureRun())
     await expect(failure).rejects.toThrow('Semesterlöneskulden kunde inte räknas om. Försök igen.')
+    await expect(failure).rejects.toSatisfy(writtenForThePerson)
     await expect(failure).rejects.not.toBeInstanceOf(NoOpenPeriodForDateError)
     expect(fake.ledger).toHaveLength(0)
   })

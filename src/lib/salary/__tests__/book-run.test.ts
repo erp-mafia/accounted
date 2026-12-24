@@ -308,7 +308,8 @@ describe('advanceAndBookSalaryRun', () => {
 
   it('refuses a draft that was never calculated, the review step it skips', async () => {
     const { supabase, enqueueMany, findCall } = createQueuedMockSupabase()
-    enqueueMany([{ data: makeRun({ status: 'draft', calculation_params: null }) }, { data: [] }])
+    const noAmounts = { total_gross: 0, total_tax: 0, total_net: 0, total_avgifter: 0 }
+    enqueueMany([{ data: makeRun({ status: 'draft', calculation_params: null, ...noAmounts }) }, { data: [] }])
 
     const result = await advanceAndBookSalaryRun(supabase as never, ARGS)
 
@@ -561,6 +562,51 @@ describe('advanceAndBookSalaryRun: a booking that does not complete', () => {
   })
 })
 
+// Every employee was taken off the run after its calculation: the amounts are
+// of people no longer on it. The booking used to throw this halfway, as a
+// failed booking with its reason in the log.
+describe('a run with amounts and nobody on it', () => {
+  it.each(['draft', 'review', 'approved', 'paid'])('is refused in %s before any status moves, when an approved staged booking walks it', async (status) => {
+    const { supabase, enqueueMany, findCall } = createQueuedMockSupabase()
+    enqueueMany([{ data: makeRun({ status }) }, { data: [] }])
+
+    expect(await advanceAndBookSalaryRun(supabase as never, ARGS)).toEqual({ ok: false, code: 'SALARY_RUN_AMOUNTS_WITHOUT_EMPLOYEES' })
+    expect(findCall('salary_runs', 'update')).toBeUndefined()
+    expect(createSalaryRunEntries).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['the booking', bookPaidSalaryRun],
+    ['its dry run', previewPaidSalaryRunBooking],
+  ])('is refused by %s of a paid run before it is claimed', async (_, book) => {
+    const { supabase, enqueueMany, findCall } = createQueuedMockSupabase()
+    enqueueMany([{ data: makeRun({ status: 'paid' }) }, { data: [] }])
+
+    expect(await book(supabase as never, ARGS)).toEqual({ ok: false, code: 'SALARY_RUN_AMOUNTS_WITHOUT_EMPLOYEES' })
+    expect(supabase.rpc).not.toHaveBeenCalled()
+    expect(findCall('salary_runs', 'update')).toBeUndefined()
+    expect(createSalaryRunEntries).not.toHaveBeenCalled()
+  })
+
+  // A confirmed date or an unlocked month would only lead to the same refusal.
+  it.each([
+    ['the booking', bookPaidSalaryRun],
+    ['its dry run', previewPaidSalaryRunBooking],
+  ])('is refused by %s of a paid run before its payment date is asked about', async (_, book) => {
+    vi.mocked(checkPeriodLock).mockResolvedValue({ locked: true, reason: 'period_is_closed' })
+    for (const confirmPaymentDateAhead of [false, true]) {
+      const { supabase, enqueueMany } = createQueuedMockSupabase()
+      enqueueMany([{ data: makeRun({ status: 'paid', payment_date: '2999-12-31' }) }, { data: [] }])
+
+      expect(await book(supabase as never, { ...ARGS, confirmPaymentDateAhead })).toEqual({
+        ok: false,
+        code: 'SALARY_RUN_AMOUNTS_WITHOUT_EMPLOYEES',
+      })
+    }
+    expect(checkPeriodLock).not.toHaveBeenCalled()
+  })
+})
+
 describe('bookPaidSalaryRun', () => {
   it('answers SALARY_RUN_BOOK_NOT_PAID with the current status for a run not yet paid', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
@@ -587,8 +633,8 @@ describe('bookPaidSalaryRun', () => {
   })
 
   it('refuses a payment date in a locked period with PERIOD_LOCKED before claiming or posting', async () => {
-    const { supabase, enqueue } = createQueuedMockSupabase()
-    enqueue({ data: makeRun({ status: 'paid' }) })
+    const { supabase, enqueueMany } = createQueuedMockSupabase()
+    enqueueMany([{ data: makeRun({ status: 'paid' }) }, { data: [makeSre()] }])
     vi.mocked(checkPeriodLock).mockResolvedValue({
       locked: true,
       reason: 'period_locked_at_set',
@@ -796,8 +842,8 @@ describe('previewPaidSalaryRunBooking', () => {
 
   // The v1 dry run used to answer ok for a booking that then failed.
   it('answers NO_OPEN_PERIOD_FOR_DATE like the booking does when no fiscal year covers the payment date', async () => {
-    const { supabase, enqueue } = createQueuedMockSupabase()
-    enqueue({ data: makeRun({ status: 'paid' }) })
+    const { supabase, enqueueMany } = createQueuedMockSupabase()
+    enqueueMany([{ data: makeRun({ status: 'paid' }) }, { data: [makeSre()] }])
     vi.mocked(checkPeriodLock).mockResolvedValue({ locked: false, reason: 'no_fiscal_period' })
 
     const result = await previewPaidSalaryRunBooking(supabase as never, ARGS)
@@ -821,9 +867,9 @@ describe('the first run of the year after the latest recorded one', () => {
     vi.mocked(openNextFiscalYear).mockResolvedValue(true)
     enqueueMany([
       { data: nextYearRun('paid') },
+      { data: [makeSre()] },
       { data: [] }, // no year on the payment date
       { data: [{ id: 'fy-2027' }] }, // the one just opened
-      { data: [makeSre()] },
       { data: BOOKING_CLAIM },
       { data: null },
       { data: { id: 'run-1', status: 'booked' } },
@@ -1398,8 +1444,8 @@ describe('salary run booking with the payment date still ahead (crm#1216)', () =
   })
 
   it('bookPaidSalaryRun refuses without the confirmation, before claiming or posting', async () => {
-    const { supabase, enqueue } = createQueuedMockSupabase()
-    enqueue({ data: makeRun({ status: 'paid', payment_date: AHEAD }) })
+    const { supabase, enqueueMany } = createQueuedMockSupabase()
+    enqueueMany([{ data: makeRun({ status: 'paid', payment_date: AHEAD }) }, { data: [makeSre()] }])
 
     const result = await bookPaidSalaryRun(supabase as never, ARGS)
 
@@ -1413,8 +1459,8 @@ describe('salary run booking with the payment date still ahead (crm#1216)', () =
   })
 
   it('previewPaidSalaryRunBooking answers the same refusal', async () => {
-    const { supabase, enqueue } = createQueuedMockSupabase()
-    enqueue({ data: makeRun({ status: 'paid', payment_date: AHEAD }) })
+    const { supabase, enqueueMany } = createQueuedMockSupabase()
+    enqueueMany([{ data: makeRun({ status: 'paid', payment_date: AHEAD }) }, { data: [makeSre()] }])
 
     const result = await previewPaidSalaryRunBooking(supabase as never, ARGS)
 

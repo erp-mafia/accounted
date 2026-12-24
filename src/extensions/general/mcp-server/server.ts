@@ -681,6 +681,7 @@ import {
   type ApprovalRosterRow,
   type ApprovalRun,
 } from '@/lib/salary/approve-run'
+import { hasAmountsWithoutEmployees } from '@/lib/salary/calculation-state'
 import { paymentDateAheadRefusal } from '@/lib/salary/payout-date'
 import {
   deriveAgiFilingState,
@@ -23808,7 +23809,7 @@ export const tools: McpTool[] = [
 
       const { data: run, error } = await supabase
         .from('salary_runs')
-        .select('id, status, period_year, period_month, payment_date, total_net, calculation_params')
+        .select('id, status, period_year, period_month, payment_date, total_gross, total_tax, total_net, total_avgifter, total_vacation_accrual, calculation_params')
         .eq('id', id)
         .eq('company_id', companyId)
         .maybeSingle()
@@ -23847,6 +23848,12 @@ export const tools: McpTool[] = [
         .eq('company_id', companyId)
       if (rosterError) throw dbError(rosterError)
       const rosterRows = (roster ?? []) as unknown as Array<EffectiveFiguresInput & ApprovalRosterRow & RegionalSupportRunRow>
+      if (hasAmountsWithoutEmployees(run, rosterRows)) {
+        throw codedRefusal(
+          'SALARY_RUN_AMOUNTS_WITHOUT_EMPLOYEES',
+          `Salary run ${id} cannot be booked: it has amounts but no employees, since everyone was removed from it after the calculation.`,
+        )
+      }
       const verdict = validateRunForApproval(rosterRows, run as ApprovalRun)
       // A negative net pay is refused here, before the person approves, and
       // not by an unbalanced verifikat after it: every status, as the
