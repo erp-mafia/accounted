@@ -18,7 +18,8 @@ import { balanceSheetFromTrialBalance } from '../balance-sheet'
 import { generateSIEExport } from '../sie-export'
 import { generateJournalRegister } from '../journal-register'
 import { generateSystemdokumentation } from '../systemdokumentation'
-import { vatRutaContributions } from '../vat-declaration'
+import { generateBokslutsbilagor } from '../bokslutsbilagor'
+import { calculateVatDeclaration, vatRutaContributions } from '../vat-declaration'
 import type { AuditLogEntry } from '@/types'
 import { createPagedMockSupabase, manyRows } from '@/tests/helpers'
 
@@ -833,7 +834,7 @@ describe('generateFullArchive', () => {
       it.each([
         ['no answer', { message: 'TypeError: fetch failed', code: '' }, 1],
         ['a refusal', { message: 'permission denied', code: '42501' }, 0],
-      ])('the list of the files got %s: the archive is made, on_outage called %#', async (_what, error, calls) => {
+      ])('the list of the files got %s: the archive is made, and on_outage called only for an outage', async (_what, error, calls) => {
         enqueueMany([{ data: COMPANY_ROW }, { data: PERIOD_2024 }, { data: null, error }])
 
         const archive = await archiveOf()
@@ -853,6 +854,27 @@ describe('generateFullArchive', () => {
         await archiveOf()
 
         expect(onOutage).toHaveBeenCalledTimes(1)
+      })
+
+      // Their .error.txt, or no file at all, was kept for good in a finished year.
+      describe.each([
+        ['momsdeklarationen', () => vi.mocked(calculateVatDeclaration)],
+        ['bokslutsbilagorna', () => vi.mocked(generateBokslutsbilagor)],
+        ['systemdokumentationen', () => vi.mocked(generateSystemdokumentation)],
+      ])('%s could not be made', (_report, generator) => {
+        it.each([
+          ['no answer', { message: 'TypeError: fetch failed', code: '' }, 1],
+          ['a refusal', { message: 'permission denied', code: '42501' }, 0],
+        ])('for %s: the archive is made, and on_outage called only for an outage', async (_what, error, calls) => {
+          enqueueMany([{ data: COMPANY_ROW }, { data: PERIOD_2024 }, { data: [] }])
+          // As the reports throw it: their own words, the driver's error behind them.
+          generator().mockRejectedValueOnce(new Error('read failed', { cause: dbError(error, null) }))
+
+          const archive = await archiveOf()
+
+          expect(archive.file('bokforing.se')).not.toBeNull()
+          expect(onOutage).toHaveBeenCalledTimes(calls)
+        })
       })
     })
   })
@@ -1588,6 +1610,21 @@ describe('streamBaseDataArchive', () => {
 
     const manifest = JSON.parse(await zip.file('sie/original/manifest.json')!.async('text'))
     expect(manifest).toEqual([expect.objectContaining({ import_id: 'import-1', status: 'missing' })])
+    expect(onOutage).toHaveBeenCalledTimes(calls)
+  })
+
+  it.each([
+    ['no answer', { message: 'TypeError: fetch failed', code: '' }, 1],
+    ['a refusal', { message: 'permission denied', code: '42501' }, 0],
+  ])('notes a register that got %s in its file, and calls on_outage only for an outage', async (_what, error, calls) => {
+    const registers = buildMasterDataQueue({}) as { data: unknown; error?: unknown }[]
+    registers[MASTER_DATA_DUMP_TABLES.findIndex((table) => table.name === 'customers')] = { data: null, error }
+    enqueueMany([{ data: COMPANY_ROW }, { data: [PERIOD_2024] }, { data: [] }, { data: [] }, { data: [] }, ...registers])
+    const onOutage = vi.fn()
+
+    const zip = await JSZip.loadAsync(await collectBytes(streamBaseDataArchive(supabase as any, 'company-1', { on_outage: onOutage })))
+
+    expect(JSON.parse(await zip.file('data/customers.json')!.async('text'))).toEqual({ error: error.message, rows: [] })
     expect(onOutage).toHaveBeenCalledTimes(calls)
   })
 })

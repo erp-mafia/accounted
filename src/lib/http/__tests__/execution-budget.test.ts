@@ -19,13 +19,30 @@ describe('execution deadlines reach the actual work', () => {
   })
 
   it('rejects a retry delay that cannot fit without scheduling another attempt', async () => {
-    const operation = vi.fn().mockRejectedValue(new Error('transient'))
-    await expect(withExecutionDeadline(Date.now() + 100, 'listing', () =>
+    const met = new Error('transient')
+    const operation = vi.fn().mockRejectedValue(met)
+    const cut = await withExecutionDeadline(Date.now() + 100, 'listing', () =>
       withRetry(operation, { initialDelayMs: 2000 }),
-    )).rejects.toBeInstanceOf(ExecutionBudgetExceeded)
+    ).catch((error: unknown) => error)
+    expect(cut).toBeInstanceOf(ExecutionBudgetExceeded)
+    // What the last attempt met: a service that was away is not work that was too slow.
+    expect((cut as Error).cause).toBe(met)
     await vi.advanceTimersByTimeAsync(10_000)
     expect(operation).toHaveBeenCalledTimes(1)
     expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('says the same of an attempt cut in flight, and names nothing for a first one', async () => {
+    const met = new Error('transient')
+    const hangs = () => waitInExecutionBudget(60_000)
+    const cutOf = async (operation: () => Promise<unknown>) => {
+      const running = withExecutionDeadline(Date.now() + 90_000, 'download', () => withRetry(operation, { initialDelayMs: 1000 }))
+        .catch((error: unknown) => error)
+      await vi.runAllTimersAsync()
+      return running
+    }
+    expect(((await cutOf(vi.fn().mockImplementationOnce(async () => { await hangs(); throw met }).mockImplementation(hangs))) as Error).cause).toBe(met)
+    expect(((await cutOf(() => waitInExecutionBudget(120_000))) as Error).cause).toBeUndefined()
   })
 
   it('throws a server statement timeout as the database error it is, never as the budget running out', async () => {

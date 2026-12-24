@@ -17,7 +17,7 @@
  * minute behind an import is too long for a request, and a loop over many
  * rows would multiply it.
  */
-import { checkExecutionBudget, waitInExecutionBudget } from '@/lib/http/execution-budget'
+import { checkExecutionBudget, cutWhileRetrying, ExecutionBudgetExceeded, waitInExecutionBudget } from '@/lib/http/execution-budget'
 
 /** lock_not_available: a NOWAIT row lock that another transaction holds. */
 export const LOCK_NOT_AVAILABLE = '55P03'
@@ -40,7 +40,8 @@ export const LOCKED_WRITE_RETRY_DELAYS_MS: readonly number[] = [1_000, 2_000, 4_
  * it throws lock_not_available (a PostgREST answer's error is thrown by the
  * write itself, with dbError). Inside a server slice, a wait that does not
  * fit the slice's hard stop, or a stillWanted read that ran past it, throws
- * ExecutionBudgetExceeded, for the caller to treat as a cut in flight.
+ * ExecutionBudgetExceeded, for the caller to treat as a cut in flight. Its
+ * cause is what the last try met.
  *
  * After each wait the write is tried again only while `stillWanted` says
  * so: the import that held the year may have changed what the write was
@@ -53,7 +54,9 @@ export const LOCKED_WRITE_RETRY_DELAYS_MS: readonly number[] = [1_000, 2_000, 4_
  *
  * `alsoWhile` names another failure that passes by itself, for a write that
  * may be repeated after one whose answer was lost: the underlag import finds
- * its own row again, so it also waits while a service is away (isOutage).
+ * its own row again, so it also waits while a service is away (isOutage). A
+ * stillWanted that throws it has not said yes: nothing is written, and the
+ * next wait asks again.
  */
 export async function retryWhileLocked<T>(
   write: () => Promise<T>,
@@ -61,16 +64,22 @@ export async function retryWhileLocked<T>(
   mayWait: () => boolean = () => true,
   alsoWhile: (error: unknown) => boolean = () => false,
 ): Promise<T> {
+  let met: unknown
   for (let attempt = 0; ; attempt++) {
+    let wanted = true
     try {
-      return await write()
+      if (attempt > 0) {
+        await waitInExecutionBudget(LOCKED_WRITE_RETRY_DELAYS_MS[attempt - 1])
+        wanted = await stillWanted()
+        // The read behind stillWanted may itself have run past the hard stop.
+        if (wanted) checkExecutionBudget()
+      }
+      if (wanted) return await write()
     } catch (error) {
-      const passes = isLockNotAvailable(error) || alsoWhile(error)
-      if (!passes || attempt >= LOCKED_WRITE_RETRY_DELAYS_MS.length || !mayWait()) throw error
-      await waitInExecutionBudget(LOCKED_WRITE_RETRY_DELAYS_MS[attempt])
-      if (!(await stillWanted())) throw error
-      // The read behind stillWanted may itself have run past the hard stop.
-      checkExecutionBudget()
+      if (error instanceof ExecutionBudgetExceeded) throw cutWhileRetrying(error, met)
+      met = error
     }
+    const passes = isLockNotAvailable(met) || alsoWhile(met)
+    if (!wanted || !passes || attempt >= LOCKED_WRITE_RETRY_DELAYS_MS.length || !mayWait()) throw met
   }
 }

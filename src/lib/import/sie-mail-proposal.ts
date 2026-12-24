@@ -266,7 +266,8 @@ async function refuseClosedYear(supabase: SupabaseClient, companyId: string, day
 /** Refuses a first verifikat (`first`) behind the company's lock date, as a top-up's plan does. */
 async function refuseLockedDate(supabase: SupabaseClient, companyId: string, first: string): Promise<void> {
   const lock = await resolvePeriodLockForDate(supabase, companyId, first)
-  if (lock.status.lookup_failed) throw new Error('mailed SIE file: the company lock date could not be read')
+  // Says nothing of the file: the mail is tried again (isOutage).
+  if (lock.status.lookup_failed) throw Object.assign(new Error('mailed SIE file: the company lock date could not be read'), { outage: true })
   if (lock.layer === 'company_lock_date') {
     throw sieAppendRefusalError(lockDateRefusal(lock.status.lock_date ?? first, first))
   }

@@ -53,16 +53,16 @@ const log = createLogger('reports/full-archive-export')
 
 interface OutageOption {
   /**
-   * Called when a stored file, or the list of them, was left out because the
-   * storage or the database was away (isOutage), and not because the file is
-   * gone. The archive is made all the same, the files that failed named in
-   * their manifest: a caller that keeps it (the cloud backup) has it to make
-   * again.
+   * Called when something was left out because the storage or the database was
+   * away (isOutage): a stored file or the list of them, a register, or a
+   * report. Not for a file that is gone. The archive is made all the same, the
+   * files that failed named in their manifest: a caller that keeps it (the
+   * cloud backup) has it to make again.
    */
   on_outage?: () => void
 }
 
-/** Told what a file, or the list of them, was left out for. */
+/** Told what a file, a register or a report was left out for. */
 type LeftOut = (...errors: unknown[]) => void
 
 function tellOutage(options: OutageOption): LeftOut {
@@ -280,10 +280,10 @@ async function buildFullArchive(
           })
           sieFolder.file(`${periodLabel(period)}.se`, sie)
 
-          const reports = await generatePeriodReports(supabase, companyId, period)
+          const reports = await generatePeriodReports(supabase, companyId, period, leftOut)
           const periodFolder = rapporterFolder.folder(periodLabel(period))
           writeReports(periodFolder, reports)
-          await writeBokslutsbilagor(periodFolder, supabase, companyId, period.id)
+          await writeBokslutsbilagor(periodFolder, supabase, companyId, period.id, leftOut)
         })
       )
     }
@@ -296,10 +296,10 @@ async function buildFullArchive(
     })
     zip.file('bokforing.se', sie)
 
-    const reports = await generatePeriodReports(supabase, companyId, period)
+    const reports = await generatePeriodReports(supabase, companyId, period, leftOut)
     const rapporter = zip.folder('rapporter')
     writeReports(rapporter, reports)
-    await writeBokslutsbilagor(rapporter, supabase, companyId, period.id)
+    await writeBokslutsbilagor(rapporter, supabase, companyId, period.id, leftOut)
   }
 
   if (options.include_documents !== false) {
@@ -309,7 +309,7 @@ async function buildFullArchive(
 
   if (options.scope === 'all') {
     await writeSieSourceFiles(zip, supabase, companyId, options.include_documents !== false, leftOut)
-    await writeMasterData(zip, supabase, companyId)
+    await writeMasterData(zip, supabase, companyId, leftOut)
   }
 
   const revision = zip.folder('revision')
@@ -329,7 +329,7 @@ async function buildFullArchive(
   // stood when the archive was made, since members, keys and integrations
   // change later and the live report would then differ from the archive.
   for (const period of periods) {
-    await writeSystemdokumentation(revision, supabase, companyId, period)
+    await writeSystemdokumentation(revision, supabase, companyId, period, leftOut)
   }
 
   zip.file(
@@ -385,7 +385,7 @@ async function buildBaseDataArchive(
     await writeDocuments(zip, supabase, companyId, periods, 'unlinked', leftOut)
   }
   await writeSieSourceFiles(zip, supabase, companyId, includeDocuments, leftOut)
-  await writeMasterData(zip, supabase, companyId)
+  await writeMasterData(zip, supabase, companyId, leftOut)
 
   const revision = zip.folder('revision')
   revision.file('behandlingshistorik.json', await fetchAllAuditJson(supabase, companyId))
@@ -526,7 +526,8 @@ async function fetchAllPeriods(
 async function generatePeriodReports(
   supabase: SupabaseClient,
   companyId: string,
-  period: FiscalPeriodRow
+  period: FiscalPeriodRow,
+  leftOut: LeftOut
 ): Promise<PeriodReports> {
   const [trialBalance, incomeStatement, generalLedger, journalRegister] =
     await Promise.all([
@@ -552,8 +553,9 @@ async function generatePeriodReports(
       1,
       { fiscalPeriodId: period.id }
     )
-  } catch {
+  } catch (err) {
     // VAT declaration may fail if no relevant entries exist, skip gracefully
+    leftOut(err)
   }
 
   return { trialBalance, incomeStatement, balanceSheet, generalLedger, journalRegister, vatDeclaration }
@@ -718,7 +720,8 @@ async function writeSystemdokumentation(
   revision: ArchiveFolder,
   supabase: SupabaseClient,
   companyId: string,
-  period: FiscalPeriodRow
+  period: FiscalPeriodRow,
+  leftOut: LeftOut
 ): Promise<void> {
   const base = `systemdokumentation/${periodLabel(period)}`
   try {
@@ -737,6 +740,7 @@ async function writeSystemdokumentation(
     const pdf = await renderToBuffer(SystemdokumentationPDF({ report }))
     revision.file(`${base}.pdf`, new Uint8Array(pdf))
   } catch (err) {
+    leftOut(err)
     revision.file(`${base}.error.txt`, err instanceof Error ? err.message : 'Unknown error')
   }
 }
@@ -745,7 +749,8 @@ async function writeBokslutsbilagor(
   folder: ArchiveFolder,
   supabase: SupabaseClient,
   companyId: string,
-  periodId: string
+  periodId: string,
+  leftOut: LeftOut
 ): Promise<void> {
   try {
     const report = await generateBokslutsbilagor(supabase, companyId, periodId, { appVersion: currentAppVersion() })
@@ -761,6 +766,7 @@ async function writeBokslutsbilagor(
     const pdf = await renderToBuffer(BokslutsbilagorPDF({ report }))
     folder.file('bokslutsbilagor.pdf', new Uint8Array(pdf))
   } catch (err) {
+    leftOut(err)
     folder.file('bokslutsbilagor.error.txt', err instanceof Error ? err.message : 'Unknown error')
   }
 }
@@ -1944,7 +1950,8 @@ async function fetchChildTableRows(
 async function writeMasterData(
   zip: ArchiveFolder,
   supabase: SupabaseClient,
-  companyId: string
+  companyId: string,
+  leftOut: LeftOut
 ): Promise<void> {
   const data = zip.folder('data')
 
@@ -1987,6 +1994,7 @@ async function writeMasterData(
       data.file(t.file, JSON.stringify(rows, null, 2))
     } catch (err) {
       if (t.name === 'invoice_deliveries') throw err
+      leftOut(err)
       data.file(
         t.file,
         JSON.stringify(

@@ -43,6 +43,7 @@ import {
 import { MAX_FAILED_SAMPLES } from '../lib/document-import-run'
 import { ExecutionBudgetExceeded, withExecutionDeadline } from '@/lib/http/execution-budget'
 import { dbError } from '@/lib/errors/db-error'
+import { isOutage } from '@/lib/errors/outage'
 
 // The Bokio client is constructed but never called directly (the attachments
 // module is mocked), so a bare stub avoids touching real config/rate-limiter.
@@ -2635,8 +2636,12 @@ describe('importProviderDocuments', () => {
         }) as never)
         return supabase
       }
-      const slice = async (supabase: SupabaseClient, opts: { cursor?: string | null; lastTry?: boolean } = {}) => {
-        const running = importProviderDocuments({ supabase, companyId: COMPANY, userId: USER, consentId: 'c1', timeBudgetMs: 10 * 60_000, ...opts })
+      const slice = async (
+        supabase: SupabaseClient,
+        { hardStopMs = 20 * 60_000, ...opts }: { cursor?: string | null; lastTry?: boolean; timeBudgetMs?: number; hardStopMs?: number } = {},
+      ) => {
+        const running = withExecutionDeadline(Date.now() + hardStopMs, 'slice', () =>
+          importProviderDocuments({ supabase, companyId: COMPANY, userId: USER, consentId: 'c1', timeBudgetMs: 10 * 60_000, ...opts }))
         // Handled before the timers run, so a slice that throws is no unhandled rejection.
         const settled = running.then((result) => ({ result, error: null }), (error: unknown) => ({ result: null, error }))
         await vi.runAllTimersAsync()
@@ -2716,6 +2721,21 @@ describe('importProviderDocuments', () => {
         expect(uploads('c.pdf')).toHaveLength(0)
       })
 
+      // Five tries of a minute each: the last wait no longer fits the slice.
+      it.each([false, true])('is no slow file when the hard stop ends the waits for the service (last try: %s)', async (lastTry) => {
+        const supabase = wireBooks()
+        mockUpload.mockImplementation((async () => {
+          await new Promise((resolve) => setTimeout(resolve, 60_000))
+          throw storageWithoutConnections()
+        }) as never)
+
+        const { result, error } = await slice(supabase, { cursor: 'file-a', lastTry, hardStopMs: 320_000 })
+
+        expect(result).toBeNull()
+        expect(error).toBeInstanceOf(ExecutionBudgetExceeded)
+        expect(isOutage(error)).toBe(true)
+      })
+
       describe("on the server's last try", () => {
         it('passes the one file that never gets an answer, when the files after it do', async () => {
           const supabase = wireBooks()
@@ -2746,6 +2766,54 @@ describe('importProviderDocuments', () => {
 
           expect(result).toBeNull()
           expect((error as Error).message).toBe('Failed to create document record: no message from the database driver')
+        })
+
+        it('passes none when the slice is out of time before another file got through', async () => {
+          const supabase = wireBooks()
+          away = { 'b.pdf': storageWithoutConnections }
+
+          const { result, error } = await slice(supabase, { cursor: 'file-a', lastTry: true, timeBudgetMs: 10_000 })
+
+          expect(result).toBeNull()
+          expect((error as Error).message).toBe('Failed to upload document: Too many connections issued to the database')
+        })
+
+        describe('a file Fortnox answers 500 for', () => {
+          const wireFortnoxFailing = (failing: string[], inPlace: string[] = []) => {
+            for (const id of inPlace) stored.push({ id: 'doc-' + id, sha256_hash: 'sha-PDF-' + id, journal_entry_id: 'je-1', upload_source: 'api' })
+            const supabase = wireBooks()
+            mockDownloadFortnoxArchiveFile.mockImplementation(async (_client, _token, id) => {
+              if (failing.includes(id)) throw new FortnoxApiError('Fortnox API error: 500', 500)
+              return { bytes: bytesOf('PDF-' + id), contentType: 'application/pdf' }
+            })
+            return supabase
+          }
+
+          it('is passed when Fortnox hands out another one, also when nothing is left to store', async () => {
+            const supabase = wireFortnoxFailing(['file-b'], ['file-a', 'file-c'])
+
+            const { result } = await slice(supabase, { cursor: 'file-a', lastTry: true })
+
+            expect(result).toMatchObject({ scanned: 2, linked: 0, skipped: 1, failed: 1, partial: false, nextCursor: null })
+            expect(result!.failedSamples).toEqual([expect.objectContaining({ uploadId: 'file-b' })])
+          })
+
+          it('does not take the next such file along: that one gets tries of its own', async () => {
+            const supabase = wireFortnoxFailing(['file-b', 'file-c'], ['file-a'])
+
+            const { result } = await slice(supabase, { cursor: 'file-a', lastTry: true })
+
+            expect(result).toMatchObject({ scanned: 1, failed: 1, partial: true, nextCursor: 'file-b' })
+          })
+
+          it('is not passed while Fortnox hands out none', async () => {
+            const supabase = wireFortnoxFailing(['file-a', 'file-b', 'file-c'])
+
+            const { result, error } = await slice(supabase, { cursor: 'file-a', lastTry: true })
+
+            expect(result).toBeNull()
+            expect(error).toMatchObject({ statusCode: 500 })
+          })
         })
 
         it('stops before a file that meets an outage of its own later in the slice', async () => {
@@ -3233,10 +3301,27 @@ describe('Fortnox customer invoice copies (#165)', () => {
     }
   })
 
-  it('anchors the copy on its verifikat once the database answers again', async () => {
+  it.each([
+    ['the update', 0],
+    ['the update and the read of the verifikat before each new try', 2],
+  ])('anchors the copy on its verifikat once the database answers again: %s got no answer', async (_what, readsWithoutAnswer) => {
     vi.useFakeTimers()
     try {
-      const { supabase, anchors } = withCustomerInvoices(wireCustomerInvoices(), [PAID], {
+      const base = wireCustomerInvoices()
+      let readsLeft = readsWithoutAnswer
+      const books = {
+        ...base,
+        from: (table: string) => {
+          const node = base.from(table) as unknown as { maybeSingle: () => Promise<unknown> }
+          if (table !== 'journal_entries') return node
+          const answer = node.maybeSingle
+          node.maybeSingle = () => readsLeft-- > 0
+            ? Promise.resolve({ data: null, error: { message: 'TypeError: fetch failed', code: '' } })
+            : answer()
+          return node
+        },
+      } as unknown as SupabaseClient
+      const { supabase, anchors } = withCustomerInvoices(books, [PAID], {
         anchorLockedTries: 2,
         anchorAwayWith: { message: 'TypeError: fetch failed' },
       })
