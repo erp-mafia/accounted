@@ -37,7 +37,7 @@ describe('GET /api/payments/orders/status/cron', () => {
   })
 
   it('runs the status sync, then the failed-payment mails, then the verification sweep, and returns every summary', async () => {
-    const summary = { checked: 3, moved: 1, markedUnknown: 0, released: 0, abandoned: 1, signedLate: 0, cancelledForClosedInvoice: 1, heldForPerson: 0, settledByDebit: 0, linkedByDebit: 0, forgottenIps: 0, deferred: 0, banksNotAnswering: 0, errors: 0 }
+    const summary = { checked: 3, moved: 1, markedUnknown: 0, released: 0, abandoned: 1, signedLate: 0, cancelledForClosedInvoice: 1, heldForPerson: 0, settledByDebit: 0, linkedByDebit: 0, dayDebitsSuggested: 0, forgottenIps: 0, deferred: 0, banksNotAnswering: 0, errors: 0 }
     const failedPaymentMails = { considered: 1, mailed: 2, notified: 2, claimRefused: 0, errors: 0 }
     const verifications = { considered: 2, refreshed: 2, renewalDue: 1, skipped: { doorClosed: 0, noOrgNumber: 0 }, deferred: 0, errors: 0 }
     vi.mocked(syncPaymentOrderStatuses).mockResolvedValueOnce(summary)
