@@ -16902,6 +16902,13 @@ const PAYMENT_ORDERS: Record<string, StructuredErrorEntry> = {
     message_sv: 'Banken tar emot den andra signeringen i sin internetbank. Den andra firmatecknaren signerar där före betalningsdagen.',
     message_en: 'The bank takes the second signature in its online bank. The other signatory signs there before the payment date.',
   },
+  PAYMENT_SECOND_SIGNATURE_INVOICE_CLOSED: {
+    httpStatus: 409,
+    message_sv:
+      'En faktura i signeringen är redan betald eller krediterad i bokföringen. Signeras den nu betalas den en gång till. Avbryt den betalningen under Betalningar. Är fakturan inte betald, ta först bort den felaktiga betalningen på fakturan.',
+    message_en:
+      'An invoice in the signing is already paid or credited in the books. Signed now, it is paid once more. Cancel that payment under Payments. If the invoice is not paid, first remove the wrong payment from the invoice.',
+  },
   PAYMENT_SIGNING_BASKET_UNSUPPORTED: {
     httpStatus: 409,
     message_sv: 'Banken kan inte signera flera betalningar med ett BankID. Signera en betalning i taget.',

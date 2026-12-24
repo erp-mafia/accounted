@@ -2762,6 +2762,20 @@ describe('the second signature at a bank that takes it through the API', () => {
     expect(provider.startSigning).not.toHaveBeenCalled()
   })
 
+  it('asks for no BankID once an invoice in it is paid or credited: signed, the bank would pay it again', async () => {
+    const provider = fakeProvider({ getPaymentState: vi.fn().mockResolvedValue(PATC_API) })
+    registerPaymentInitiationProvider(provider)
+    db.setTable('payment_order_batches', [{ data: waiting }, { data: waiting }])
+    db.setTable('payment_orders', [{ data: patc }, { data: [{ id: 'o1' }] }, { data: [{ id: 'o2' }] }, { data: patc }])
+    db.setTable('supplier_invoices', { data: [invoiceFor('o1'), invoiceFor('o2', { status: 'paid', remaining_amount: 0 })] })
+
+    expect(await second()).toMatchObject({ ok: false, code: 'PAYMENT_SECOND_SIGNATURE_INVOICE_CLOSED', details: { orders: ['o2'] } })
+    expect(provider.startSigning).not.toHaveBeenCalled()
+    // The first signature stands, and what becomes of the payment is the person's to say.
+    expect(provider.cancelPayment).not.toHaveBeenCalled()
+    expect(batchPatches()).toEqual([])
+  })
+
   it('refuses where the bank takes the second signature in its online bank, before asking the bank anything', async () => {
     const provider = fakeProvider()
     registerPaymentInitiationProvider(provider)
