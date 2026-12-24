@@ -42,6 +42,7 @@ vi.mock('@/lib/bokslut/dispositions-proposal-builder', async (importOriginal) =>
   loadDispositionState: vi.fn(),
   ateforingDispositions: vi.fn(),
   avsattningDisposition: vi.fn(),
+  avsattningAboveCap: vi.fn(() => null),
   bolagsskattDisposition: vi.fn(),
   fondUppraekning: vi.fn(() => ({ amount: 0, reversed: 0, rows: [], warnings: [] })),
 }))

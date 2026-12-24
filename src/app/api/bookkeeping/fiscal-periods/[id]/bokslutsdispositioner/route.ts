@@ -14,11 +14,14 @@ import { saveTaxAdjustments } from '@/lib/bokslut/tax-provision/tax-adjustment-s
 import { calculateSarskildLoneskatt } from '@/lib/bokslut/tax-provision/sarskild-loneskatt-calculator'
 import { proposeOveravskrivningar } from '@/lib/bokslut/reserves/overavskrivningar-service'
 import { calculateOveravskrivningar } from '@/lib/bokslut/reserves/overavskrivningar-calculator'
+import { formatCurrency } from '@/lib/utils'
 import { roundOre } from '@/lib/money'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { ACCOUNT_NUMBER_RE } from '@/lib/invariants'
 import {
   ateforingDispositions,
+  avsattningAboveCap,
+  avsattningAboveCapWarning,
   avsattningDisposition,
   bolagsskattDisposition,
   bookedTaxIsProposed,
@@ -28,6 +31,7 @@ import {
   loadDispositionShareSales,
   loadDispositionState,
   requireClosingRatesForDeferredTax,
+  type AvsattningAboveCap,
   type DispositionShareSales,
 } from '@/lib/bokslut/dispositions-proposal-builder'
 import { TAX_BASE_CHOICE_KINDS, type ProposedDisposition } from '@/lib/bokslut/types'
@@ -385,6 +389,14 @@ export const POST = withRouteContext(
           },
         })
       }
+      if (err instanceof AvsattningAboveCapError) {
+        return errorResponseFromCode('CONFLICT', opLog, {
+          requestId,
+          messageSv: avsattningAboveCapWarning(err.aboveCap),
+          messageEn: `The allocation to periodiseringsfond is ${formatCurrency(err.aboveCap.booked)}, but at most ${formatCurrency(err.aboveCap.max)} may be deducted: 25 % of the surplus before the deduction (IL 30 kap. 5 §). If a tax adjustment is missing, enter it. Otherwise reverse the allocation with a storno, and what may still be allocated is proposed in the step Dispositioner.`,
+          details: { booked: err.aboveCap.booked, max: err.aboveCap.max },
+        })
+      }
       if (
         err instanceof BookkeepingDatabaseError
         && err.pgCode === 'PT409'
@@ -471,6 +483,13 @@ class TaxProvisionConflictError extends Error {
   }
 }
 
+/** The tax is not booked on an avdrag the year does not allow (IL 30 kap. 5 §). */
+class AvsattningAboveCapError extends Error {
+  constructor(readonly aboveCap: AvsattningAboveCap) {
+    super('The booked avsättning to periodiseringsfond is above the cap')
+  }
+}
+
 class OveravskrivningarConflictError extends Error {
   constructor(
     message: string,
@@ -503,11 +522,14 @@ async function computeProposal(
       // as it stands now: bolagsskatt is sorted LAST, so every disposition of
       // this batch is posted and in the year's result, nothing is pending.
       const state = await loadDispositionState(supabase, companyId, period, form, shareSales)
-      const proposal = bolagsskattDisposition(state, {
+      const onLedger = {
         pendingResultEffect: 0,
         schablonintaktAmount: ateforingDispositions(state).schablonintaktAmount,
         uppraekningAmount: fondUppraekning(state).amount,
-      })
+      }
+      const aboveCap = avsattningAboveCap(state, onLedger)
+      if (aboveCap) throw new AvsattningAboveCapError(aboveCap)
+      const proposal = bolagsskattDisposition(state, onLedger)
       if (state.bookedTax > 0 && bookedTaxIsProposed(state.bookedTax, proposal)) return null
       if (state.bookedTax > 0) throw new TaxProvisionConflictError(state.bookedTax, proposal.amount)
       return proposal.amount > 0 ? proposal : null

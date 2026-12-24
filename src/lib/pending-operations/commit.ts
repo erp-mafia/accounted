@@ -112,6 +112,7 @@ import {
 import { linkOpeningBalance, OpeningBalanceExistsError } from '@/lib/import/opening-balance/existing'
 import { saveVoucherGapExplanation, voucherGapExplanationFromParams } from '@/lib/core/bookkeeping/voucher-gaps'
 import { MarkInvoiceSentPaidAtIssueSchema, SIEImportFlagsSchema } from '@/lib/api/schemas'
+import { nothingToCloseCode } from '@/lib/core/bookkeeping/nothing-to-close'
 import { closePeriod, lockPeriod, resolvePeriodStatusForDate } from '@/lib/core/bookkeeping/period-service'
 import {
   executeYearEndClosing,
@@ -542,11 +543,24 @@ function accountingMethodRefusal(method: { code: AccountingMethodUnavailableCode
  * Catch-body shared by the ledger-writing executors: a BookkeepingError is
  * rethrown so the dispatcher maps it to a structured code; anything else
  * becomes a plain failure with the executor's fallback text and status. A
- * fiscal year gone since the proposal was made keeps its own code and sentence.
+ * fiscal year gone since the proposal was made, or held by an SIE import,
+ * keeps its own code and sentence.
  */
 function failUnlessBookkeepingError(err: unknown, fallback: string, status: number): ExecutorResult {
+  const held = unfinishedImportRefusal(err)
+  if (held) return held
   if (isBookkeepingError(err)) throw err
   return missingPeriodRefusal(err) ?? { error: err instanceof Error ? err.message : fallback, status }
+}
+
+/**
+ * The refusal for a year an SIE import still holds (lib/errors/database-refusal.ts),
+ * or null for any other error. Returned, not rethrown, so the dispatcher asks
+ * fixable-refusals.ts whether the proposal waits for the import.
+ */
+function unfinishedImportRefusal(err: unknown): ExecutorResult | null {
+  if ((err as { code?: unknown } | null)?.code !== 'SIE_IMPORT_UNFINISHED') return null
+  return { error: getErrorMessage(err), errorCode: 'SIE_IMPORT_UNFINISHED', status: 409 }
 }
 
 /** The refusal for a fiscal year gone since the proposal was made, or null for any other error. */
@@ -4472,6 +4486,9 @@ async function commitRunYearEnd(
       },
     }
   } catch (err) {
+    // A year with nothing to close keeps its own code and sentence, as on Bokslut.
+    const nothing = nothingToCloseCode(err)
+    if (nothing) return { error: getErrorMessage(err), errorCode: nothing, status: 409 }
     return failUnlessBookkeepingError(err, 'Year-end failed', 400)
   }
 }

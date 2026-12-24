@@ -41,6 +41,7 @@ import { EXTEND_FIRST_FISCAL_YEAR_SV } from './missing-fiscal-year'
 import { isIsoDateShaped } from '@/lib/invariants/iso-date'
 import { bankRowAlreadyBookedMessages } from './match-si-tx-already-booked'
 import { FOREIGN_KEY_REFUSAL_CODES, foreignKeyRefusal } from './foreign-key-refusal'
+import { databaseRefusal } from './database-refusal'
 import { DOCUMENT_PERIOD_LOCK_REFUSAL } from './document-period-lock-refusal'
 import { ACCOUNT_NUMBER_MESSAGE } from '@/lib/invariants/account-number'
 import { syncHoldMessage } from '@/lib/bank-sync/sync-hold-message'
@@ -310,6 +311,18 @@ function tryMatchKnownError(message: string): string | null {
     }
   }
   return null
+}
+
+/**
+ * A write to a year an SIE import still holds: the registry's sentence, for
+ * the text the database raised and for the engine's error around it. That text
+ * is Swedish behind a technical prefix, so it would be shown as it stands.
+ */
+function importHoldMessage(error: unknown, options: GetErrorMessageOptions): string | null {
+  const message = typeof error === 'object' && error !== null ? (error as { message?: unknown }).message : error
+  if (typeof message !== 'string' || databaseRefusal(message)?.code !== 'SIE_IMPORT_UNFINISHED') return null
+  const entry = getErrorEntry('SIE_IMPORT_UNFINISHED')
+  return entry ? pick({ sv: entry.message_sv, en: entry.message_en }, options.locale ?? 'sv') : fallbackMessage(options)
 }
 
 /**
@@ -713,6 +726,9 @@ export function getErrorMessage(
 
 function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): string {
   const { locale = 'sv' } = options
+
+  const importHold = importHoldMessage(error, options)
+  if (importHold) return importHold
 
   // 1. If it's a string, check if it's already Swedish or matches a known pattern
   if (typeof error === 'string' && error.trim()) {
