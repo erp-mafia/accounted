@@ -553,6 +553,23 @@ describe('a saved choice, and an account the user was never asked about', () => 
     expect(item(await load(client), '8210')).toMatchObject({ amount: 50_000, included: true })
   })
 
+  it.each([
+    ['no row saved', []],
+    ['a row saved unticked at 0 kr', everyAccountStored({ '6992': 1_000 })],
+    ['a tick saved at 0 kr', everyAccountStored({ '6072': 0 })],
+  ])('takes an untick given while the voucher is reversed, with %s', async (_stored, rows) => {
+    const { client } = makeSavingClient(rows)
+    booked({ '6072': 5_000 })
+    const opened = await load(client)
+    expect(item(opened, '6072')).toMatchObject({ included: true })
+
+    booked({})
+    await save(client, opened, { '6072': false })
+    booked({ '6072': 5_000 })
+
+    expect(item(await load(client), '6072')).toMatchObject({ amount: 5_000, included: false })
+  })
+
   it('keeps a tick through a save that did not show its account, and never makes one of an untick', async () => {
     const { client, saved } = makeSavingClient()
     booked({ '6072': 5_000, '8210': -50_000 })

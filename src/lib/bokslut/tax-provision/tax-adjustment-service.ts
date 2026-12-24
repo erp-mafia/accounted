@@ -93,7 +93,7 @@ export async function saveTaxAdjustments(
   // amount its account had: what is booked there later is new to the person
   // (sinceSaved). An account without one, reversed before or while the step
   // was open, keeps its answer: a tick at 0 kr, an untick with the amount
-  // saved for it before, for an untick at 0 kr is no choice (isSavedChoice).
+  // saved for it before or 1 öre, for at 0 kr it is no choice (isSavedChoice).
   const savedRows = new Map(saved.map((row) => [row.source_key, row]))
 
   const rows = [
@@ -112,7 +112,7 @@ export async function saveTaxAdjustments(
         source_key: item.sourceKey,
         description: item.description,
         account_number: item.accountNumber,
-        amount: amount === 0 && answer === false ? Number(before?.amount) || 0 : amount,
+        amount: amount === 0 && answer === false ? Number(before?.amount) || 0.01 : amount,
         included: answer ?? true,
       }]
     }),
