@@ -138,6 +138,20 @@ describe('setDeadlineCompletion', () => {
     expect(findCalls('deadlines', 'or')).toEqual([['status.is.null,status.neq.confirmed']])
   })
 
+  it('marking an open deadline with replace never writes over a kvittens that came since the read', async () => {
+    const { ctx, enqueueMany, findCalls } = setup()
+    enqueueMany([{ data: deadline({ status: 'upcoming' }) }, { data: null }])
+
+    const outcome = await setDeadlineCompletion(
+      ctx,
+      { deadlineId: DEADLINE_ID, isCompleted: true, doneOn: '2026-11-12', replace: true },
+      { dryRun: false, tickRule: null },
+    )
+
+    expect(outcome).toMatchObject({ ok: false, code: 'DEADLINE_CONFIRMED_BY_SKATTEVERKET' })
+    expect(findCalls('deadlines', 'or')).toEqual([['status.is.null,status.neq.confirmed']])
+  })
+
   it("putting back a deadline Skatteverket confirmed leaves the kvittens' status", async () => {
     const { ctx, enqueueMany, findCall } = setup()
     enqueueMany([{ data: deadline({ is_completed: true, status: 'confirmed' }) }, { data: deadline() }])

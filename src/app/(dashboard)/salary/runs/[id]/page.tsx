@@ -218,8 +218,14 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
     enabled: Boolean(run && run.status === 'booked' && run.agi_generated_at),
   })
 
+  // Reads of the run answer in any order: one begun before what the page
+  // already shows (a later read, or a mark just saved) is dropped.
+  const runReads = useRef({ begun: 0, shown: 0 })
+
   async function loadRun() {
+    const read = ++runReads.current.begun
     const res = await fetch(`/api/salary/runs/${id}`).catch(() => null) // unreachable: the !res branch below
+    if (read < runReads.current.shown) return
     if (!res) {
       // The request never reached the server: not "not found" either.
       setRunError(tCommon('load_error_hint'))
@@ -228,6 +234,8 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
     if (res.ok) {
       setRunError(null)
       const { data } = await res.json()
+      if (read < runReads.current.shown) return
+      runReads.current.shown = read
       setRun(data)
       // What a correction leaves to pay follows its salaries and its payment file.
       void earlierPay.reload()
@@ -266,7 +274,8 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
 
   // The mark as saved shows at once, as a status change does: a reload that
   // fails must not leave the page saying the opposite of what was saved.
-  async function showAgiFilingMark(saved: AgiFilingMark) {
+  async function showAgiFilingMark(saved: AgiFilingMark | null) {
+    runReads.current.shown = ++runReads.current.begun
     setRun((prev) => (prev ? { ...prev, agi_filing_mark: saved } : prev))
     await loadRun()
   }

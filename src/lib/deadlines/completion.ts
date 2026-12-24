@@ -176,7 +176,8 @@ export async function setDeadlineCompletion(
 
   const wasCompleted = Boolean(existing.is_completed)
   const target = input.isCompleted ?? !wasCompleted
-  const replaced = Boolean(input.replace && input.doneOn) && wasCompleted && target && existing.status !== 'confirmed'
+  const replacing = Boolean(input.replace && input.doneOn) && target && existing.status !== 'confirmed'
+  const replaced = replacing && wasCompleted
   const changed = target !== wasCompleted || replaced
   if (protectConfirmed && changed && !target && existing.status === 'confirmed') {
     return { ok: false, code: 'DEADLINE_CONFIRMED_BY_SKATTEVERKET', details: { deadline_id: existing.id } }
@@ -224,8 +225,9 @@ export async function setDeadlineCompletion(
     })
     .eq('id', existing.id)
     .eq('company_id', companyId)
-  // A kvittens that confirmed the filing since the read wins over these two.
-  const guarded = reopened || replaced
+  // A kvittens that confirmed the filing since the read wins over these two,
+  // also when the deadline was open at the read.
+  const guarded = reopened || replacing
   const { data: updated, error: updateError } = await (guarded ? write.or('status.is.null,status.neq.confirmed') : write)
     .select(DEADLINE_SELECT)
     .maybeSingle()

@@ -22,7 +22,6 @@ import { RowFailure } from '@/components/ui/row-failure'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import type { AgiFilingMark } from '@/lib/deadlines/agi-period-filed'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
-import { formatDate } from '@/lib/utils'
 
 /**
  * The run's AGI filed outside Accounted (on skatteverket.se, by an ombud or
@@ -34,13 +33,15 @@ import { formatDate } from '@/lib/utils'
 /**
  * Ticks the deadline off on the filing date, or takes the tick away. A tick
  * from before this pay went out does not cover it, so a mark replaces the tick
- * already there, in the same write. Answers the mark as saved, or why it failed.
+ * already there, in the same write. Answers the mark as saved, or why it
+ * failed. A deadline Skatteverket's kvittens confirmed meanwhile has no mark to
+ * show, as readAgiFilingMark answers it.
  */
 async function setTick(
   mark: AgiFilingMark,
   body: { is_completed: true; done_on: string; replace: true } | { is_completed: false },
   { locale, fallback }: { locale: ErrorLocale; fallback: string },
-): Promise<{ saved: AgiFilingMark } | { reason: string }> {
+): Promise<{ saved: AgiFilingMark | null } | { reason: string }> {
   try {
     const res = await fetch(`/api/deadlines/${mark.deadline_id}/complete`, {
       method: 'POST',
@@ -49,8 +50,9 @@ async function setTick(
     })
     const answer = await res.json().catch(() => null)
     if (!res.ok) return { reason: getErrorMessage(answer, { locale, fallback, statusCode: res.status }) }
-    const completedAt = (answer as { data?: { completed_at?: string | null } } | null)?.data?.completed_at ?? null
-    return { saved: { ...mark, marked: body.is_completed, completed_at: completedAt } }
+    const row = (answer as { data?: { completed_at?: string | null; status?: string | null } } | null)?.data
+    if (row?.status === 'confirmed') return { saved: null }
+    return { saved: { ...mark, marked: body.is_completed, completed_at: row?.completed_at ?? null } }
   } catch (err) {
     return { reason: getErrorMessage(err, { locale, fallback }) }
   }
@@ -65,7 +67,7 @@ export function AgiMarkedFiled({
   mark: AgiFilingMark
   readOnly: boolean
   /** The mark is gone: the page shows that and reads the run again. */
-  onChanged: (saved: AgiFilingMark) => Promise<void>
+  onChanged: (saved: AgiFilingMark | null) => Promise<void>
 }) {
   const t = useTranslations('salary_agi')
   const locale = useLocale() as ErrorLocale
@@ -86,7 +88,7 @@ export function AgiMarkedFiled({
       <div className="flex items-start gap-2 text-sm">
         <CheckCircleIcon className="mt-0.5 h-4 w-4 shrink-0 text-success" />
         <p className="text-muted-foreground tabular-nums">
-          {t('filed_outside_marked', { date: mark.completed_at ? formatDate(mark.completed_at) : '' })}
+          {t('filed_outside_marked', { date: mark.completed_at ? todayIsoStockholm(new Date(mark.completed_at)) : '' })}
           {!readOnly && (
             <>
               {' '}
@@ -112,7 +114,7 @@ export function MarkAgiFiled({
   /** The AGI's redovisningsperiod, YYYY-MM: the payout month. */
   period: string
   /** The mark is set: the page shows it and reads the run again. */
-  onChanged: (saved: AgiFilingMark) => Promise<void>
+  onChanged: (saved: AgiFilingMark | null) => Promise<void>
 }) {
   const t = useTranslations('salary_agi')
   const tCommon = useTranslations('common')
