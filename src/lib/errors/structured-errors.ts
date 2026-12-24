@@ -10049,12 +10049,12 @@ const SALARY: Record<string, StructuredErrorEntry> = {
   SALARY_RUN_AMOUNTS_WITHOUT_EMPLOYEES: {
     httpStatus: 409,
     message_sv:
-      'Lönekörningen har belopp men inga anställda. Ta den tillbaka till utkast (Ångra betald, Ångra godkännande, Tillbaka till utkast), lägg till dem som ska få lön, om det finns några, och beräkna den igen.',
+      'Lönekörningen har belopp men inga anställda. Ta den tillbaka till utkast (Ångra betald, Ångra godkännande, Tillbaka till utkast), lägg till dem som ska få lön, om det finns några, och beräkna den igen. Är den redan bokförd väljer du Korrigera lönekörning i stället.',
     message_en:
-      'The salary run has amounts but no employees. Take it back to draft (Undo paid, Recall approval, Back to draft), add the people it should pay, if there are any, and calculate it again.',
+      'The salary run has amounts but no employees. Take it back to draft (Undo paid, Recall approval, Back to draft), add the people it should pay, if there are any, and calculate it again. If it is already booked, choose Correct payroll run instead.',
     remediation: {
       description:
-        'Calculate the run again as a draft, with the employees it should pay added first, or with none as a nollkörning. A run in review goes back to draft with gnubok_revert_salary_run, an approved one with gnubok_unapprove_salary_run before that (POST /salary-runs/{id}/revert and /unapprove), and a paid one once a person has clicked Ångra betald on its page.',
+        'Calculate the run again as a draft, with the employees it should pay added first, or with none as a nollkörning. A run in review goes back to draft with gnubok_revert_salary_run, an approved one with gnubok_unapprove_salary_run before that (POST /salary-runs/{id}/revert and /unapprove), and a paid one once a person has clicked Ångra betald on its page. A booked one is corrected with gnubok_correct_salary_run (POST /salary-runs/{id}/correct).',
     },
     retryable: false,
   },
