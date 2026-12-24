@@ -115,8 +115,6 @@ export default function PaymentFileDialog({
     setLoading(true)
     setPreview(null)
     setPreviewError(null)
-    setAmounts({})
-    setDates({})
     setConfirmAlreadyBatched(false)
     try {
       const res = await fetch('/api/supplier-invoices/payment-batches/preview', {
@@ -138,7 +136,11 @@ export default function PaymentFileDialog({
   }, [invoiceKey, locale])
 
   useEffect(() => {
-    if (open) loadPreview()
+    if (!open) return
+    // Not in loadPreview: a refusal reads the lines again, and what was typed stays in them.
+    setAmounts({})
+    setDates({})
+    loadPreview()
   }, [open, loadPreview])
 
   const lineAmount = useCallback(
@@ -221,6 +223,8 @@ export default function PaymentFileDialog({
       }
       onCreated()
       onOpenChange(false)
+    } catch {
+      setFailure(t('create_no_answer'))
     } finally {
       setCreating(false)
     }
@@ -312,6 +316,7 @@ export default function PaymentFileDialog({
                             onChange={(e) =>
                               setDates((prev) => ({ ...prev, [line.id]: e.target.value }))
                             }
+                            disabled={creating}
                             className="h-8 w-[140px] text-xs tabular-nums"
                           />
                         </td>
@@ -322,6 +327,7 @@ export default function PaymentFileDialog({
                             onChange={(e) =>
                               setAmounts((prev) => ({ ...prev, [line.id]: e.target.value }))
                             }
+                            disabled={creating}
                             aria-invalid={lineAmount(line) <= 0 || lineAmount(line) > line.amount}
                             className="h-8 w-[110px] text-right text-xs tabular-nums"
                           />

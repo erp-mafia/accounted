@@ -3799,6 +3799,7 @@
     "create_and_download": "Create and download",
     "created_toast": "Payment file downloaded",
     "create_failed_title": "Could not create the payment file",
+    "create_no_answer": "We got no answer, so the payment file may have been created. Look under Payment files before you create a new one.",
     "preview_failed_title": "Could not prepare the payment file",
     "download_failed_title": "Download failed",
     "download_timeout": "The server did not respond in time. The file is saved under Payment files and can be downloaded again from there.",

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { control, drawn, held, json, redLines, textOf, type, type Page } from '@/tests/drawn'
 import { renderHook } from '@/tests/render-hook'
 
@@ -51,7 +51,12 @@ async function bookAnyway(enter: (page: Page) => Promise<void>) {
   return sent
 }
 
+beforeEach(() => {
+  // The watch a red line starts (lost-failure.ts) must not outlive its test.
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+})
 afterEach(() => {
+  vi.useRealTimers()
   vi.unstubAllGlobals()
 })
 
