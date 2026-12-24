@@ -293,7 +293,7 @@ const RISK_TIERS = {
   // payments are still signed by the firmatecknare with BankID at the bank.
   request_payment_signature: 'medium',
   // Cancelling that link moves no money and changes no payment: a new link can be made at once,
-  // unless a BankID was started from the old one.
+  // unless a BankID for the payments' first signature was started from the old one.
   cancel_payment_signing_link: 'low',
   // A signing request mints one credential link per signer (up to 90 days) and
   // mails it; each signer still signs in person with BankID. A reminder mails
