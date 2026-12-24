@@ -62,6 +62,9 @@ const PAID_RUN_STATUSES: ReadonlySet<string> = new Set(['paid', 'booked', 'corre
 /** A payment in one of these is paid by the bank, or is on its day: its debit is its own. */
 const PAYING_STATUSES: ReadonlySet<string> = new Set(['accepted', 'executed'])
 
+/** Far more rows of a hundred salaries' exact amounts than a company has: where a read stops, never a rule. */
+const MOST_ROWS = 2_000
+
 interface RunRow {
   id: string
   status: string
@@ -173,58 +176,63 @@ export async function salariesThatLeft(supabase: SupabaseDataClient, companyId: 
 
 /**
  * The bank rows that may be the salaries, and, only when there are any, what
- * tells whose they are: which of them are open, and the company's payments of
- * the same amounts.
+ * tells whose they are: what has come back since, which of them are open, and
+ * the company's payments of the same amounts.
  */
 async function readBankAround(supabase: SupabaseDataClient, companyId: string, asked: readonly Asked[]): Promise<BankAround> {
   const days = asked.flatMap(({ salary, run }) => [run.payment_date, salary.requested_execution_date]).sort()
   if (days.length === 0) return NOTHING_AROUND
   // As many salaries as a company has unsigned: their amounts go in slices, as ids do.
   const amounts = chunk([...new Set(asked.map(({ salary }) => roundOre(Number(salary.amount))))], ID_READ_CHUNK)
-
-  // No last day: money may come back later than a payout may leave.
-  const rows = await Promise.all(
-    amounts.map((slice) =>
-      fetchAllRows<BankRow>(({ from, to }) =>
-        supabase
-          .from('transactions')
-          .select('id, date, value_date, amount, currency, cash_account_id, journal_entry_id, is_ignored, transaction_voucher_links(journal_entry_id, role)')
-          .eq('company_id', companyId)
-          .in('amount', slice.flatMap((amount) => [amount, -amount]))
-          .gte('date', addDaysIso(days[0]!, -SALARY_PAYOUT_WINDOW_DAYS))
-          .is('invoice_id', null)
-          .is('supplier_invoice_id', null)
-          .order('id', { ascending: true })
-          .range(from, to),
+  const rowsOf = async (sign: 1 | -1, first: string, last: string): Promise<BankRow[]> => {
+    const rows = await Promise.all(
+      amounts.map((slice) =>
+        fetchAllRows<BankRow>(
+          ({ from, to }) =>
+            supabase
+              .from('transactions')
+              .select('id, date, value_date, amount, currency, cash_account_id, journal_entry_id, is_ignored, transaction_voucher_links(journal_entry_id, role)')
+              .eq('company_id', companyId)
+              .in('amount', slice.map((amount) => sign * amount))
+              .gte('date', first)
+              .lte('date', last)
+              .is('invoice_id', null)
+              .is('supplier_invoice_id', null)
+              .order('id', { ascending: true })
+              .range(from, to),
+          { maxRows: MOST_ROWS },
+        ),
       ),
-    ),
-  )
-  const inKronor = rows.flat().filter((row) => isLedgerCurrency(row.currency))
-  const debits = inKronor.filter((row) => Number(row.amount) < 0 && !row.is_ignored && asked.some(({ salary, run }) => mayPay(row, salary, run)))
+    )
+    return rows.flat().filter((row) => isLedgerCurrency(row.currency))
+  }
+
+  const out = await rowsOf(-1, addDaysIso(days[0]!, -SALARY_PAYOUT_WINDOW_DAYS), addDaysIso(days.at(-1)!, SALARY_PAYOUT_WINDOW_DAYS))
+  const debits = out.filter((row) => !row.is_ignored && asked.some(({ salary, run }) => mayPay(row, salary, run)))
   if (debits.length === 0) return NOTHING_AROUND
 
-  const [open, orders] = await Promise.all([
+  const [returns, open, orders] = await Promise.all([
+    // To this day: money may come back later than a payout may leave.
+    rowsOf(1, debits.map((row) => row.date).sort()[0]!, todayIsoStockholm()),
     readInSlices<{ id: string }>(debits.map((row) => row.id), (slice) => supabase.from('open_bank_rows').select('id').eq('company_id', companyId).in('id', slice)),
     Promise.all(
       amounts.map((slice) =>
-        fetchAllRows<OrderOfAmount>(({ from, to }) =>
-          supabase
-            .from('payment_orders')
-            .select('id, status, amount, cash_account_id, requested_execution_date, matched_transaction_id, salary_run_id, employee_id')
-            .eq('company_id', companyId)
-            .in('amount', slice)
-            .order('id', { ascending: true })
-            .range(from, to),
+        fetchAllRows<OrderOfAmount>(
+          ({ from, to }) =>
+            supabase
+              .from('payment_orders')
+              .select('id, status, amount, cash_account_id, requested_execution_date, matched_transaction_id, salary_run_id, employee_id')
+              .eq('company_id', companyId)
+              .in('amount', slice)
+              .order('id', { ascending: true })
+              .range(from, to),
+          { maxRows: MOST_ROWS },
         ),
       ),
     ),
   ])
   if (open.error) throw open.error
-  return {
-    ...withoutPaymentsDebits(debits, orders.flat()),
-    open: new Set(open.data.map((row) => row.id)),
-    returns: inKronor.filter((row) => Number(row.amount) > 0),
-  }
+  return { ...withoutPaymentsDebits(debits, orders.flat()), open: new Set(open.data.map((row) => row.id)), returns }
 }
 
 /** The rows left when every payment the bank paid has taken its debit (the row it was matched to, else one of its amount on its account and day), and the salary payments of the pays that have none. */

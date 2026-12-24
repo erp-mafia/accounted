@@ -484,8 +484,8 @@ describe('payment orders before the bank has them', () => {
     // The run is marked paid, and one of the two amounts has left the account.
     enqueue({ data: [{ id: RUN, status: 'paid', payment_date: '2026-10-25', payment_file_generated_at: null, salary_entry_id: null }] })
     enqueue({ data: [{ id: 'tx-1', date: '2026-10-23', value_date: '2026-10-23', amount: -28291, currency: 'SEK', cash_account_id: ACCOUNT, journal_entry_id: null, is_ignored: false }] })
-    // What tells whose the row is: its openness, and the payments of these amounts.
-    for (let i = 0; i < 2; i++) enqueue({ data: [] })
+    // What tells whose the row is: what came back, its openness, and the payments of these amounts.
+    for (let i = 0; i < 3; i++) enqueue({ data: [] })
 
     const { status, body } = await parseJsonResponse<{ data: Array<Record<string, unknown> & { id: string }> }>(
       await listOrders(createMockRequest('/api/payments/orders'), { params: Promise.resolve({}) }),
@@ -496,7 +496,7 @@ describe('payment orders before the bank has them', () => {
     expect(body.data.find((o) => o.id === 'draft')?.looks_paid).toEqual([{ code: 'run_paid' }])
     // A payment the bank accepted is no signing to say it at, and a supplier's is no salary.
     for (const id of ['signed', 'invoice']) expect(body.data.find((o) => o.id === id)).not.toHaveProperty('looks_paid')
-    expect(findCall('transactions', 'in')).toEqual(['amount', [28291, -28291, 28000, -28000]])
+    expect(findCall('transactions', 'in')).toEqual(['amount', [-28291, -28000]])
     // What the check reads of a payment is in the list's own read: a column left out would leave every reason out.
     const columns = String(findCall('payment_orders', 'select')?.[0]).split(', ')
     expect(columns).toEqual(expect.arrayContaining(['id', 'amount', 'salary_run_id', 'employee_id', 'cash_account_id', 'requested_execution_date', 'created_at']))

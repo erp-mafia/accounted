@@ -189,7 +189,10 @@ describe('salariesLookingPaid: what speaks for a salary having left already', ()
   it('from the company\'s own rows alone, also for a signing link, which reads past the row policies', async () => {
     const { db, looksPaid } = world({ runs: [run('run-1')], debits: [debit('tx', 28291, PAYDAY)], orders: [salary('a', 28291)] })
     await looksPaid([salary('a', 28291)])
-    for (const name of ['salary_runs', 'transactions', 'open_bank_rows', 'payment_orders']) expect(db.findCalls(name, 'eq')).toEqual([['company_id', COMPANY]])
+    // Every read of theirs: the bank's rows are read twice, what left and what came back.
+    for (const [name, reads] of [['salary_runs', 1], ['transactions', 2], ['open_bank_rows', 1], ['payment_orders', 1]] as const) {
+      expect(db.findCalls(name, 'eq')).toEqual(Array.from({ length: reads }, () => ['company_id', COMPANY]))
+    }
     // The vouchers a row is linked to come with the row.
     expect(db.findCall('transactions', 'select')?.[0]).toContain('transaction_voucher_links(journal_entry_id, role)')
   })
@@ -224,7 +227,9 @@ describe('salariesLookingPaid: what speaks for a salary having left already', ()
     const slices = db.findCalls('open_bank_rows', 'in').map(([, ids]) => ids as string[])
     expect(slices.map((ids) => ids.length)).toEqual([100, 20])
     expect(slices.flat().some((id) => id.startsWith('06'))).toBe(false)
-    expect(db.findCalls('transactions', 'gte')).toEqual([['date', '2026-01-16']])
+    // What left, a week around the days they are due; what came back, since the first of those rows.
+    expect(db.findCalls('transactions', 'gte')).toEqual([['date', '2026-01-16'], ['date', '2026-01-23']])
+    expect(db.findCalls('transactions', 'lte')[0]).toEqual(['date', '2026-11-01'])
   })
 
   it('asks by the amounts in such lists too, for as many salaries as a company has unsigned', async () => {
@@ -232,7 +237,7 @@ describe('salariesLookingPaid: what speaks for a salary having left already', ()
     const { db, looksPaid } = world({ runs: [run('run-1')], debits: [debit('first', 20000, PAYDAY), debit('last', 20119, PAYDAY)], orders: asked })
     expect(Object.keys(await looksPaid(asked))).toEqual(['0', '119'])
     const amountsAsked = (name: string) => db.findCalls(name, 'in').map(([, amounts]) => (amounts as number[]).length)
-    expect(amountsAsked('transactions')).toEqual([200, 40])
+    expect(amountsAsked('transactions')).toEqual([100, 20, 100, 20])
     expect(amountsAsked('payment_orders')).toEqual([100, 20])
   })
 })

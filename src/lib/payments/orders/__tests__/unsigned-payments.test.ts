@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { createTableMockSupabase } from '@/tests/helpers'
+import { createTableMockSupabase, type TableMockResult } from '@/tests/helpers'
 import { isOpenPaymentOrder, PAYMENT_ORDER_STATUSES, paymentOrderWaitsFor, UNSIGNED_PAYMENT_ORDER_STATUSES } from '../status'
 import { readUnsignedPayments, summarizeUnsignedPayments } from '../unsigned-payments'
 
@@ -130,9 +130,9 @@ describe('readUnsignedPayments', () => {
     const debit = (amount: number, overrides: Record<string, unknown> = {}) => ({
       id: 'tx-1', date: '2026-10-23', value_date: '2026-10-23', amount: -amount, currency: 'SEK', cash_account_id: 'acct-1', journal_entry_id: null, is_ignored: false, ...overrides,
     })
-    const read = (tables: Parameters<typeof createTableMockSupabase>[0]) => {
-      // Every bank row here is open: booked on nothing.
-      const db = createTableMockSupabase({ open_bank_rows: tables?.transactions ?? { data: [] }, ...tables })
+    const read = ({ transactions = { data: [] }, ...tables }: Record<string, TableMockResult>) => {
+      // Every bank row here is open, booked on nothing, and none of them has come back (the second read).
+      const db = createTableMockSupabase({ open_bank_rows: transactions, transactions: [transactions, { data: [] }], ...tables })
       return readUnsignedPayments(db.supabase as unknown as SupabaseClient, COMPANY)
     }
 
