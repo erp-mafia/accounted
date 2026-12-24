@@ -740,8 +740,6 @@
       "components/settings/SkatteverketConnectPanel.tsx": 3,
       "components/settings/VoucherSeriesPerSourceTypeForm.tsx": 9,
       "components/suppliers/SupplierInvoiceReviewContent.tsx": 1,
-      "components/transactions/MatchVoucherDialog.tsx": 18,
-      "components/transactions/TransactionInboxCard.tsx": 5,
       "components/ui/account-number.tsx": 2,
       "extensions/general/invoice-inbox/lib/email-body-underlag-pdf.tsx": 7,
       "extensions/general/invoice-inbox/lib/email-body-underlag.tsx": 1

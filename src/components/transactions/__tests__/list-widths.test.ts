@@ -241,7 +241,7 @@ describe('what stands beside the description', () => {
     expect(beside.replace(/<span data-icon[^>]*>/g, '')).not.toContain('shrink-0')
     for (const classes of [ROW_NOTE_CLASS, ROW_BADGE_CLASS]) expect(classes).toMatch(/ min-w-\S+ shrink-\[9999\] /)
     // A badge cut to its icon still says itself on hover.
-    expect(beside).toMatch(new RegExp(`class="[^"]*${ROW_BADGE_CLASS.split(' ')[1]}[^"]*" title="Möjlig bank↔skattekonto"`))
+    expect(beside).toMatch(new RegExp(`class="[^"]*${ROW_BADGE_CLASS.split(' ')[1]}[^"]*" title="skv_counterpart"`))
   })
 
   it('shows from the width where the line under the description ends, whatever the screen', () => {

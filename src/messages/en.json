@@ -7477,6 +7477,12 @@
     "invoices_help": "Due dates of unpaid invoices"
   },
   "tx_inbox_card": {
+    "select_aria": "Select transaction",
+    "split_expense": "Split the payment across several supplier invoices",
+    "split_income": "Split the payment across several invoices",
+    "match_supplier_invoice": "Match against a supplier invoice",
+    "match_customer_invoice": "Match against a customer invoice",
+    "skv_counterpart": "Possible bank↔tax account",
     "book": "Post",
     "review_and_book": "Review and book",
     "review": "Review",
@@ -30076,5 +30082,30 @@
     "ink3_file_yourself": "File it yourself",
     "ink3_pdf": "Download the underlag (PDF)",
     "ink3_amounts_title": "Amounts to enter"
+  },
+  "tx_match_voucher": {
+    "consequence": "No new voucher is created: the bank transaction is linked to {count, plural, one {the chosen voucher} other {the # chosen vouchers}}.",
+    "submit": "Match",
+    "submit_many": "Match {count} vouchers",
+    "matching": "Matching…",
+    "show_all_dates": "Show all dates",
+    "show_matched": "Show matched too",
+    "hide_matched": "Hide matched",
+    "must_balance": "Together the vouchers must match the bank transaction's amount. Add or remove until the difference is 0.",
+    "difference": "Difference {amount}",
+    "selected_sum": "{count, plural, one {# voucher} other {# vouchers}} selected: {amount}",
+    "proposal": "Proposal: these {count} vouchers add up exactly to the bank transaction. Check them and click {submit}.",
+    "differs": "The voucher differs by {amount} from the bank transaction. Does the row cover several vouchers, for example the day's bankgiro payments? Choose those in the list too.",
+    "already_matched": "Already matched to {count, plural, one {# transaction} other {# transactions}}; this one is added.",
+    "none_unmatched": "No unmatched vouchers on {account} in the period.",
+    "none_all": "No vouchers on {account} in the period.",
+    "load_failed": "Could not load the vouchers",
+    "account_fallback": "Reconciled against {account}. Does the transaction belong to another bank account? Reconcile it under Accounts.",
+    "help_matched": "With “{show_matched}”, several bank transactions can be linked to the same voucher, for example a salary paid in several transfers.",
+    "help_several": "Does the bank transaction cover several vouchers, for example a bankgiro row that lumps together the day's payments? Choose all that belong. Together the amounts must make the bank transaction's amount; the row is not split, it is linked to several.",
+    "help_link": "Links the bank transaction to a voucher that is already booked, for example a salary or an entry imported from Fortnox. Nothing new is booked.",
+    "title": "Match against an existing voucher",
+    "failed_unreachable": "Could not link: something went wrong. Try again.",
+    "failed_match": "Could not match"
   }
 }
