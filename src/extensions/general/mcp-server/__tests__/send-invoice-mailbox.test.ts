@@ -73,6 +73,7 @@ function setup() {
         address_line1: 'Testgatan 1',
         postal_code: '111 22',
         city: 'Stockholm',
+        bankgiro: '991-2346',
       },
     },
     fiscal_periods: { data: { id: 'fp-1', is_closed: false, locked_at: null } },

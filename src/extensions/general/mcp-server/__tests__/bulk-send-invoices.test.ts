@@ -63,6 +63,8 @@ const SETTINGS = {
   address_line1: 'Testgatan 1',
   postal_code: '111 22',
   city: 'Stockholm',
+  bankgiro: '991-2346',
+  invoice_payment_accounts: { EUR: { iban: 'SE0000000000000000000000', bic: 'ESSESESS' } },
 }
 
 function setup(invoices: unknown[], settings: Record<string, unknown> = SETTINGS) {
@@ -189,6 +191,21 @@ describe('gnubok_bulk_send_invoices', () => {
         { field: 'invoice_ids[1]', message: 'Kunden saknar e-postadress.' },
         { field: 'invoice_ids[2]', message: 'Fakturan finns inte.' },
       ],
+    })
+    expect(findCall('pending_operations', 'insert')).toBeUndefined()
+  })
+
+  it('refuses the draft the approval would refuse: a currency with no payment account', async () => {
+    const { supabase, findCall } = setup([draft(ID_A), draft(ID_B, { currency: 'EUR', total: 1000, total_sek: 11450, exchange_rate: 11.45 })], {
+      ...SETTINGS,
+      invoice_payment_accounts: null,
+    })
+
+    const error = await call({ invoice_ids: [ID_A, ID_B] }, supabase).catch((e: unknown) => e)
+
+    expect(error).toMatchObject({
+      code: 'VALIDATION_ERROR',
+      issues: [{ field: 'invoice_ids[1]', message: expect.stringContaining('inget bankkonto är valt för EUR') }],
     })
     expect(findCall('pending_operations', 'insert')).toBeUndefined()
   })
