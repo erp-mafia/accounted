@@ -65,8 +65,9 @@
  *   register and settle). A receipt, a row linked already, or an invoice the
  *   package cannot register is still booked in one click: no editor there
  *   carries a periodisering, which is then a bokslutstransaktion (BFL 5 kap
- *   3 §). Equipment above half a prisbasbelopp is an inventarie to capitalise
- *   (IL 18 kap 4 §): the editor.
+ *   3 §). Equipment that without its VAT cost half the prisbasbelopp of its
+ *   räkenskapsår or more may be an inventarie to capitalise (IL 18 kap 4 §,
+ *   lib/bookkeeping/capitalization-limit.ts): the editor.
  *
  *   Supplier. A register path names the matched supplier, else creates one
  *   from the reading (name, numbers, address, the country and type the VAT
@@ -99,7 +100,7 @@ import {
   type ReverseChargeKind,
 } from '@/lib/bookkeeping/vat-entries'
 import { isNotVatRegistered, type VatRegistration } from '@/lib/bookkeeping/vat-registration'
-import { getCapitalizationThreshold } from '@/lib/bookkeeping/mapping-engine'
+import { capitalizationLimit, costWithoutVat, type RecordedFiscalYear } from '@/lib/bookkeeping/capitalization-limit'
 import {
   CAPITALISABLE_CATEGORIES,
   DOMESTIC_REVERSE_CHARGE_CATEGORIES,
@@ -266,6 +267,12 @@ export interface OneClickInput {
    * kronor, null under K3. Absent, the lower 5 000 kr.
    */
   accrualLimitSek?: number | null
+  /**
+   * The company's räkenskapsår, read when the category can be an inventarie:
+   * they say which limit the purchase is held against (capitalizationLimit).
+   * Absent, the lowest limit its dates can have.
+   */
+  fiscalYears?: readonly RecordedFiscalYear[]
 }
 
 export interface OneClickLine {
@@ -449,6 +456,24 @@ function documentVat(reading: InvoiceExtractionResult): DocumentVat {
 }
 
 /**
+ * What the whole purchase cost without its VAT: the highest that the payment and the document say.
+ *
+ * The VAT is left out only when the document states its net. Its lines say more than its net when
+ * something is taken off before it, on a line of its own or on none. That can be an advance, which is
+ * a part of the cost, or a discount, which lowers it, and the reading cannot tell them apart
+ * (ownSaleBooking): the lines count without it.
+ */
+function purchaseCost(reading: InvoiceExtractionResult, price: number, vat: number): number {
+  // The net and the lines of a document in another currency are not in kronor, as the price is.
+  if (!isKronorCurrency(reading.invoice?.currency)) return price
+  const lines = (reading.lineItems ?? []).map((line) => finite(line?.lineTotal) ?? 0)
+  const charged = sumOre(lines.filter((amount) => amount > 0))
+  // Lines that come to the total are taken as read with their VAT in them.
+  const withVat = Math.abs(charged - (finite(reading.totals?.total) ?? price)) <= ORE_ROUNDING_SETTLEMENT_MAX && lines.every((amount) => amount >= 0)
+  return Math.max(costWithoutVat(price, vat), finite(reading.totals?.subtotal) ?? price, withVat ? 0 : charged)
+}
+
+/**
  * The cost account of the category: the counterparty's booked account when
  * the category lists it, else the supplier's default account when it does,
  * else the category's usual account. Null for a category with no account in
@@ -521,8 +546,8 @@ export function repeatsLastCategory(reading: InvoiceExtractionResult | null, cat
   if (!isKronorCurrency(reading.invoice?.currency) || readSeller(reading).region !== 'se') return false
   if (documentVat(reading).total <= 0) return false
   const total = finite(reading.totals?.total)
-  const year = Number((isoOrNull(reading.invoice?.invoiceDate) ?? swedishToday()).slice(0, 4))
-  if (total === null || total > getCapitalizationThreshold(year)) return false
+  const limit = capitalizationLimit([isoOrNull(reading.invoice?.invoiceDate) ?? swedishToday()], [])
+  if (total === null || limit === null || total > limit) return false
   const { accountsFor, categoriesFor } = SE_PURCHASE_CATEGORY_PACK
   return !accountsFor(category).some((account) => categoriesFor(account).some(deductionLimited))
 }
@@ -964,16 +989,6 @@ export function planOneClick(input: OneClickInput): OneClickPlan {
   }
   plan.vat = vat.vat
 
-  // Equipment above half a prisbasbelopp is an inventarie to capitalise, not a cost (IL 18 kap. 4 §).
-  // A register path in a foreign currency is judged once its kronor are known (the fx re-plan).
-  if (CAPITALISABLE_CATEGORIES.has(input.category)) {
-    const total = finite(reading.totals?.total)
-    const kronor =
-      gross ?? (total === null ? null : isKronorCurrency(reading.invoice?.currency) ? total : input.invoiceRate ? sekOfForeign(total, input.invoiceRate) : null)
-    const year = Number((plan.entryDate ?? bank?.date ?? '').slice(0, 4))
-    if (kronor !== null && kronor > getCapitalizationThreshold(year)) return ask('editor', 'possible_asset')
-  }
-
   // A paid purchase whose document is in kronor must be what the bank paid (an öresavrundning aside).
   if (gross !== null && isKronorCurrency(reading.invoice?.currency)) {
     const total = finite(reading.totals?.total)
@@ -1011,6 +1026,17 @@ export function planOneClick(input: OneClickInput): OneClickPlan {
     // The reference this registration would store is on one other invoice of the supplier: the
     // editor names that invoice, and its review step is where a person registers it all the same.
     if (input.referenceToAcknowledge && built.invoice.payment_reference) return ask('editor', 'payment_reference_reused')
+  }
+  // Equipment is a cost at once, with nobody asked, only when it cost less than half the
+  // prisbasbelopp of its räkenskapsår, its VAT left out whether it is deducted or not (IL 18 kap.
+  // 4 §). From there up, and where no limit is known, it may be an inventarie to capitalise: the
+  // editor opens on the whole plan.
+  if (CAPITALISABLE_CATEGORIES.has(input.category)) {
+    const booked = sumOre(plan.lines.filter((l) => l.account_number === costAccount).map((l) => l.debit_amount))
+    const vatInPrice = 'amount' in plan.vat ? plan.vat.amount : 0
+    const price = plan.vat.kind === 'input' ? roundOre(booked + vatInPrice) : booked
+    const limit = capitalizationLimit([invoiceDate, input.receiptDate, bank?.date], input.fiscalYears ?? [])
+    if (limit === null || purchaseCost(reading, price, vatInPrice) >= limit) return ask('editor', 'possible_asset')
   }
   // The months the invoice states (the editor's rule): a registration books
   // them in the supplier invoice editor, which opens with the periodisering.

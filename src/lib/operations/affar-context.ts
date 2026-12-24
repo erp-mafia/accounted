@@ -30,8 +30,8 @@
  *
  * Read only, no model, no write: the bundle is the same whoever reads it.
  */
+import { capitalizationLimit } from '@/lib/bookkeeping/capitalization-limit'
 import { isKronorCurrency, resolveSekAmountOrNull } from '@/lib/bookkeeping/currency-utils'
-import { getCapitalizationThreshold } from '@/lib/bookkeeping/mapping-engine'
 import type { ToBookDoor, ToBookSuggestion, ToBookUnderlag } from '@/lib/bookkeeping/to-book'
 import type { PeriodLockLayer, PeriodStatusValue } from '@/lib/core/bookkeeping/period-status'
 import type { BankMatch } from '@/lib/documents/inbox-bank-match'
@@ -457,9 +457,11 @@ export function nextStep(ctx: AffarContextCore): AffarNextStep {
  *   - swedish-vat: a seller outside Sweden, an earlier booking of the
  *     counterparty with reverse charge, or a reading that names a
  *     restaurant, café or hotel;
- *   - swedish-asset-accounting: a purchase in kronor above half the
- *     year's prisbasbelopp (getCapitalizationThreshold), the line under
- *     which an inventarie may be expensed at once.
+ *   - swedish-asset-accounting: a purchase in kronor that with its VAT comes to
+ *     half a prisbasbelopp or more (capitalizationLimit), the line under which
+ *     an inventarie may be expensed at once. The line is on the cost without
+ *     VAT, so the hint, which books nothing, can say too much. A date where no
+ *     limit is known is left out.
  */
 export function affarRules(ctx: AffarContextCore): AffarRules {
   const hints: AffarRules['hints'] = []
@@ -475,15 +477,20 @@ export function affarRules(ctx: AffarContextCore): AffarRules {
   }
   if (representationRisk(documents)) add('swedish-vat', 'representation')
 
-  const year = Number((ctx.date ?? '').slice(0, 4))
+  const year = ok(ctx.period)?.fiscal_year
+  // The day a document came in too: the date on it can be misread, and the only one there is.
+  const dates = [ctx.date, ...purchaseDocuments(evidence).flatMap((doc) => [doc.document_date, doc.source?.arrived_at?.slice(0, 10)])]
+  const limits = dates.flatMap((date) => capitalizationLimit([date], year ? [year] : []) ?? [])
   const kronor = purchaseKronor(evidence)
-  if (kronor !== null && Number.isInteger(year) && year > 0 && kronor > getCapitalizationThreshold(year)) {
-    add('swedish-asset-accounting', 'half_prisbasbelopp')
-  }
+  if (kronor !== null && limits.some((limit) => kronor >= limit)) add('swedish-asset-accounting', 'half_prisbasbelopp')
   return { hints }
 }
 
-/** What a purchase cost in kronor: the bank row's payment, else the largest purchase document's total. Null for a sale or no amount. */
+function purchaseDocuments(evidence: AffarEvidence | null): AffarDocument[] {
+  return (evidence?.documents ?? []).filter((doc) => doc.kind === 'receipt' || doc.kind === 'supplier_invoice')
+}
+
+/** What a purchase cost in kronor, its VAT included: the bank row's payment, else the largest purchase document's total. Null for a sale or no amount. */
 function purchaseKronor(evidence: AffarEvidence | null): number | null {
   const bank = evidence?.bank_row
   if (bank && bank.amount !== null) {
@@ -492,8 +499,8 @@ function purchaseKronor(evidence: AffarEvidence | null): number | null {
     const sek = resolveSekAmountOrNull(bank.amount, bank.amount_sek, bank.currency, bank.exchange_rate)
     return sek === null ? null : Math.abs(sek)
   }
-  const totals = (evidence?.documents ?? []).flatMap((doc) => {
-    if ((doc.kind !== 'receipt' && doc.kind !== 'supplier_invoice') || doc.total === null || !doc.currency) return []
+  const totals = purchaseDocuments(evidence).flatMap((doc) => {
+    if (doc.total === null || !doc.currency) return []
     const sek = resolveSekAmountOrNull(doc.total, null, doc.currency, null)
     return sek === null ? [] : [Math.abs(sek)]
   })
@@ -567,7 +574,7 @@ const SIGNAL_SV: Record<AffarRuleSignal, string> = {
   seller_outside_sweden: 'säljaren finns utanför Sverige',
   reverse_charge_before: 'motparten har bokförts med omvänd betalningsskyldighet förut',
   representation: 'underlaget är från restaurang, kafé eller hotell (möjlig representation)',
-  half_prisbasbelopp: 'köpet är över ett halvt prisbasbelopp (möjlig inventarie)',
+  half_prisbasbelopp: 'priset, med eventuell moms, når upp till ett halvt prisbasbelopp (möjlig inventarie)',
 }
 
 const MOMS_PERIOD_SV: Record<string, string> = {
