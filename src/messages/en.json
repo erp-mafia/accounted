@@ -6976,6 +6976,8 @@
     "scope_reconciliation_signoff": "Sign off: mark an account as reconciled through a date, or reopen a sign-off (staged)",
     "scope_forecast_write": "Write: add, update and cancel rows in the liquidity forecast (written directly, never reaches the books)",
     "scope_tasks_write": "Write: set up, change, remove and tick off the accounting firm's recurring tasks per client (written directly, never reaches the books)",
+    "scope_time_read": "Read: the hours the firm's team has entered, your own and, if you are an owner or administrator, the team's hours on clients, the agreements and what can be invoiced",
+    "scope_time_write": "Write: add, change and remove hours and lock weeks in the firm's time reporting, and change the clients' agreements if you are an owner or administrator (written directly, never reaches the books or payroll)",
     "scope_customers_read": "Read: list customers",
     "scope_customers_write": "Write: create customers",
     "scope_articles_read": "Read: list articles in the article register",

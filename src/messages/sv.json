@@ -6976,6 +6976,8 @@
     "scope_reconciliation_signoff": "Signera: markera ett konto som avstämt t.o.m. ett datum, eller öppna signeringen igen (stagas)",
     "scope_forecast_write": "Skriv: lägg till, uppdatera och stryk rader i likviditetsprognosen (skrivs direkt, når aldrig bokföringen)",
     "scope_tasks_write": "Skriv: lägg upp, ändra, ta bort och bocka av byråns återkommande uppgifter per klient (skrivs direkt, når aldrig bokföringen)",
+    "scope_time_read": "Läs: tiden som byråns team har lagt in, din egen och, om du är ägare eller administratör, teamets tid på klienter, avtalen och vad som kan faktureras",
+    "scope_time_write": "Skriv: lägg in, ändra och ta bort tid och lås veckor i byråns tidrapportering, och ändra klienternas avtal om du är ägare eller administratör (skrivs direkt, når aldrig bokföringen eller lönen)",
     "scope_customers_read": "Läs: lista kunder",
     "scope_customers_write": "Skriv: skapa kunder",
     "scope_articles_read": "Läs: lista artiklar i artikelregistret",
