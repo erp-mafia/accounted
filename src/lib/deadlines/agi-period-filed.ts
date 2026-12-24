@@ -119,8 +119,6 @@ export interface AgiFilingMark {
   deadline_id: string
   /** Marked as filed outside Accounted, for this pay: agiPeriodMarkedFiled's rule. */
   marked: boolean
-  /** Ticked off, though maybe before this pay went out: a new mark then takes the old tick off first. */
-  ticked: boolean
   /** The day on the tick: the filing date given with it, or the day it was made. */
   completed_at: string | null
 }
@@ -153,6 +151,6 @@ export async function readAgiFilingMark(
   const row = covering ?? rows[0]
   return {
     ok: true,
-    mark: { deadline_id: row.id, marked: covering !== undefined, ticked: row.is_completed, completed_at: row.completed_at },
+    mark: { deadline_id: row.id, marked: covering !== undefined, completed_at: row.completed_at },
   }
 }

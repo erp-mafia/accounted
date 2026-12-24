@@ -31,22 +31,28 @@ import { formatDate } from '@/lib/utils'
  * to Skatteverket, and no run, declaration or verifikat changes.
  */
 
-/** Ticks the deadline off on the filing date, or takes the tick away. Answers why it failed, or null. */
+/**
+ * Ticks the deadline off on the filing date, or takes the tick away. A tick
+ * from before this pay went out does not cover it, so a mark replaces the tick
+ * already there, in the same write. Answers the mark as saved, or why it failed.
+ */
 async function setTick(
-  deadlineId: string,
-  body: { is_completed: true; done_on: string } | { is_completed: false },
+  mark: AgiFilingMark,
+  body: { is_completed: true; done_on: string; replace: true } | { is_completed: false },
   { locale, fallback }: { locale: ErrorLocale; fallback: string },
-): Promise<string | null> {
+): Promise<{ saved: AgiFilingMark } | { reason: string }> {
   try {
-    const res = await fetch(`/api/deadlines/${deadlineId}/complete`, {
+    const res = await fetch(`/api/deadlines/${mark.deadline_id}/complete`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     })
-    if (res.ok) return null
-    return getErrorMessage(await res.json().catch(() => null), { locale, fallback, statusCode: res.status })
+    const answer = await res.json().catch(() => null)
+    if (!res.ok) return { reason: getErrorMessage(answer, { locale, fallback, statusCode: res.status }) }
+    const completedAt = (answer as { data?: { completed_at?: string | null } } | null)?.data?.completed_at ?? null
+    return { saved: { ...mark, marked: body.is_completed, completed_at: completedAt } }
   } catch (err) {
-    return getErrorMessage(err, { locale, fallback })
+    return { reason: getErrorMessage(err, { locale, fallback }) }
   }
 }
 
@@ -58,8 +64,8 @@ export function AgiMarkedFiled({
 }: {
   mark: AgiFilingMark
   readOnly: boolean
-  /** The mark is gone: the page reads the run again. */
-  onChanged: () => Promise<void>
+  /** The mark is gone: the page shows that and reads the run again. */
+  onChanged: (saved: AgiFilingMark) => Promise<void>
 }) {
   const t = useTranslations('salary_agi')
   const locale = useLocale() as ErrorLocale
@@ -69,9 +75,9 @@ export function AgiMarkedFiled({
   async function undo() {
     setBusy(true)
     setFailure(null)
-    const reason = await setTick(mark.deadline_id, { is_completed: false }, { locale, fallback: t('filed_outside_undo_failed') })
-    if (reason) setFailure(reason)
-    else await onChanged()
+    const outcome = await setTick(mark, { is_completed: false }, { locale, fallback: t('filed_outside_undo_failed') })
+    if ('reason' in outcome) setFailure(outcome.reason)
+    else await onChanged(outcome.saved)
     setBusy(false)
   }
 
@@ -105,8 +111,8 @@ export function MarkAgiFiled({
   mark: AgiFilingMark
   /** The AGI's redovisningsperiod, YYYY-MM: the payout month. */
   period: string
-  /** The mark is set: the page reads the run again. */
-  onChanged: () => Promise<void>
+  /** The mark is set: the page shows it and reads the run again. */
+  onChanged: (saved: AgiFilingMark) => Promise<void>
 }) {
   const t = useTranslations('salary_agi')
   const tCommon = useTranslations('common')
@@ -117,20 +123,19 @@ export function MarkAgiFiled({
   const [failure, fail] = useDialogFailure(open)
 
   async function save() {
-    // Said here, before an old tick is taken off: the server refuses it only after that.
+    // The server refuses it too, in Swedish: said here in the person's language.
     if (filedOn > todayIsoStockholm()) return fail(t('filed_outside_future'))
     setBusy(true)
     fail(null)
-    const words = { locale, fallback: t('filed_outside_failed') }
-    // A tick from before this pay went out does not cover it, and ticking a
-    // ticked deadline changes nothing: take the old one off first.
-    const reason =
-      (mark.ticked ? await setTick(mark.deadline_id, { is_completed: false }, words) : null) ??
-      (await setTick(mark.deadline_id, { is_completed: true, done_on: filedOn }, words))
-    if (reason) fail(reason)
+    const outcome = await setTick(
+      mark,
+      { is_completed: true, done_on: filedOn, replace: true },
+      { locale, fallback: t('filed_outside_failed') },
+    )
+    if ('reason' in outcome) fail(outcome.reason)
     else {
       setOpen(false)
-      await onChanged()
+      await onChanged(outcome.saved)
     }
     setBusy(false)
   }

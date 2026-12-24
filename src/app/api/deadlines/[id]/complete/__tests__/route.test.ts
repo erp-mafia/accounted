@@ -301,6 +301,34 @@ describe('POST /api/deadlines/[id]/complete', () => {
     expect(captured.update).toEqual({ is_completed: true, completed_at: '2026-11-12T12:00:00.000Z', status_changed_at: expect.any(String) })
   })
 
+  it('sets the tick again on a deadline already ticked off when asked to replace it', async () => {
+    const captured: Captured = {}
+    auth(
+      createCapturingSupabase(
+        [{ data: { id: DEADLINE_ID, is_completed: true } }, { data: { id: DEADLINE_ID, is_completed: true } }],
+        captured,
+      ),
+    )
+    const { status } = await parseJsonResponse(
+      await POST(
+        createMockRequest('/x', { method: 'POST', body: { is_completed: true, done_on: '2026-11-12', replace: true } }),
+        idParams,
+      ),
+    )
+    expect(status).toBe(200)
+    expect(captured.update).toEqual({ is_completed: true, completed_at: '2026-11-12T12:00:00.000Z', status_changed_at: expect.any(String) })
+  })
+
+  it('rejects replace with 400 when no day is given', async () => {
+    const captured: Captured = {}
+    auth(createCapturingSupabase([], captured))
+    const { status } = await parseJsonResponse(
+      await POST(createMockRequest('/x', { method: 'POST', body: { is_completed: true, replace: true } }), idParams),
+    )
+    expect(status).toBe(400)
+    expect(captured.update).toBeUndefined()
+  })
+
   it.each([
     ['a day that is no date', { is_completed: true, done_on: '2026-02-31' }],
     ['a day in the future', { is_completed: true, done_on: '2099-01-01' }],

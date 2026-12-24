@@ -103,6 +103,84 @@ describe('setDeadlineCompletion', () => {
     expect(findCall('deadlines', 'update')).toBeUndefined()
   })
 
+  // The clock stands at 2026-11-13.
+  it.each([
+    ['2026-11-12', 'overdue'],
+    ['2026-11-13', 'upcoming'],
+  ])('a filing mark put back is asked for again: due %s it is %s', async (dueDate, status) => {
+    const { ctx, enqueueMany, findCall } = setup()
+    enqueueMany([
+      { data: deadline({ is_completed: true, completed_at: '2026-11-10T12:00:00.000Z', status: 'submitted', due_date: dueDate }) },
+      { data: deadline() },
+    ])
+
+    await setDeadlineCompletion(ctx, { deadlineId: DEADLINE_ID, isCompleted: false }, { dryRun: false, tickRule: null })
+
+    expect(findCall('deadlines', 'update')).toEqual([
+      { is_completed: false, completed_at: null, status, status_changed_at: '2026-11-13T10:00:00.000Z' },
+    ])
+  })
+
+  it("putting back a deadline Skatteverket confirmed leaves the kvittens' status", async () => {
+    const { ctx, enqueueMany, findCall } = setup()
+    enqueueMany([{ data: deadline({ is_completed: true, status: 'confirmed' }) }, { data: deadline() }])
+
+    await setDeadlineCompletion(ctx, { deadlineId: DEADLINE_ID, isCompleted: false }, { dryRun: false, tickRule: null })
+
+    expect(findCall('deadlines', 'update')).toEqual([{ is_completed: false, completed_at: null }])
+  })
+
+  it('replaces the tick already there, in one write, when asked to with a day', async () => {
+    const { ctx, enqueueMany, findCalls } = setup()
+    enqueueMany([
+      { data: deadline({ is_completed: true, completed_at: '2026-11-10T09:00:00.000Z' }) },
+      { data: deadline({ is_completed: true, completed_at: '2026-11-12T12:00:00.000Z' }) },
+    ])
+
+    const outcome = await setDeadlineCompletion(
+      ctx,
+      { deadlineId: DEADLINE_ID, isCompleted: true, doneOn: '2026-11-12', replace: true },
+      { dryRun: false, tickRule: null },
+    )
+
+    expect(outcome).toMatchObject({ ok: true, data: { changed: true, deadline: { completed_at: '2026-11-12T12:00:00.000Z' } } })
+    expect(findCalls('deadlines', 'update')).toEqual([
+      [{ is_completed: true, completed_at: '2026-11-12T12:00:00.000Z', status_changed_at: '2026-11-13T10:00:00.000Z' }],
+    ])
+  })
+
+  it.each<[string, Partial<Deadline>, { doneOn?: string }]>([
+    ['one Skatteverket confirmed', { status: 'confirmed' }, { doneOn: '2026-11-12' }],
+    ['one with no day given', {}, {}],
+  ])('leaves %s as it is when asked to replace the tick', async (_which, row, day) => {
+    const { ctx, enqueue, findCall } = setup()
+    const done = deadline({ is_completed: true, completed_at: '2026-11-10T09:00:00.000Z', ...row })
+    enqueue({ data: done })
+
+    const outcome = await setDeadlineCompletion(
+      ctx,
+      { deadlineId: DEADLINE_ID, isCompleted: true, replace: true, ...day },
+      { dryRun: false, tickRule: null },
+    )
+
+    expect(outcome).toEqual({ ok: true, data: { deadline: done, changed: false } })
+    expect(findCall('deadlines', 'update')).toBeUndefined()
+  })
+
+  it('a replaced tick answers to the same rule as a new one, and a refusal leaves the old tick', async () => {
+    const { ctx, enqueue, findCall } = setup()
+    enqueue({ data: deadline({ is_completed: true, completed_at: '2026-11-10T09:00:00.000Z' }) })
+
+    const outcome = await setDeadlineCompletion(
+      ctx,
+      { deadlineId: DEADLINE_ID, isCompleted: true, doneOn: '2026-11-12', replace: true },
+      { dryRun: false, tickRule: async () => 'VAT_FILING_PERIOD_NOT_ENDED' },
+    )
+
+    expect(outcome).toMatchObject({ ok: false, code: 'VAT_FILING_PERIOD_NOT_ENDED' })
+    expect(findCall('deadlines', 'update')).toBeUndefined()
+  })
+
   it('flips the state when none is named (the dashboard body-less call)', async () => {
     const { ctx, enqueueMany, findCall } = setup()
     enqueueMany([{ data: deadline() }, { data: deadline({ is_completed: true }) }])

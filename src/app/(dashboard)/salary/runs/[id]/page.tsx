@@ -92,6 +92,7 @@ import {
 import { payslipsComeFirst } from '@/lib/salary/payslips/send-first'
 import { payslipSendSummary } from '@/lib/salary/payslips/send-summary'
 import { SALARY_BANK_PAYMENT_LIVE_STATUSES } from '@/lib/salary/payment/in-bank-payment'
+import type { AgiFilingMark } from '@/lib/deadlines/agi-period-filed'
 import type { SalaryRunEmployee } from '@/types'
 
 /** Anchor of the AGI section, the target of a booked run's header action. */
@@ -261,6 +262,13 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
     } else {
       setRunError(null)
     }
+  }
+
+  // The mark as saved shows at once, as a status change does: a reload that
+  // fails must not leave the page saying the opposite of what was saved.
+  async function showAgiFilingMark(saved: AgiFilingMark) {
+    setRun((prev) => (prev ? { ...prev, agi_filing_mark: saved } : prev))
+    await loadRun()
   }
 
   // Company settings from the session cache (lib/reference-data): applied
@@ -1405,7 +1413,7 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
           AGI"; scroll-mt clears the sticky top bar. */}
       <div id={AGI_SECTION_ID} className="scroll-mt-24">
         {filedOutside === 'marked' && run.agi_filing_mark ? (
-          <AgiMarkedFiled mark={run.agi_filing_mark} readOnly={!canWrite} onChanged={loadRun} />
+          <AgiMarkedFiled mark={run.agi_filing_mark} readOnly={!canWrite} onChanged={showAgiFilingMark} />
         ) : (
           <>
             {/* Who the individuppgifter leave arbetsplatsens adress out for (fält 245, 246): a warning only. */}
@@ -1425,7 +1433,7 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
               <MarkAgiFiled
                 mark={run.agi_filing_mark}
                 period={formatAgiPeriodDashed(agiReportingPeriod(run))}
-                onChanged={loadRun}
+                onChanged={showAgiFilingMark}
               />
             )}
           </>

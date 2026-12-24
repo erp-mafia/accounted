@@ -18,10 +18,18 @@
  *     (lib/tax/skattekonto-declared-periods.ts), not on the day of the press.
  *     status_changed_at then keeps the moment of the press, as it does for
  *     agi-filings.mark: agiPeriodMarkedFiled reads when the mark was made;
+ *   - a tick with that day may replace the one already there (`replace`), in
+ *     one write, so a failure leaves the old tick as it was: the run page
+ *     marks a month's AGI again for pay that went out after the first mark.
+ *     A deadline Skatteverket confirmed keeps its own date;
  *   - nothing else in the row moves. The stored status column
  *     follows the filing flow and the nightly status job, not this tick, so
  *     no reader here hands it out next to is_completed: a deadline ticked off
- *     after its date keeps status 'overdue' in the row;
+ *     after its date keeps status 'overdue' in the row. One exception: a
+ *     deadline put back whose status says 'submitted' (agi-filings.mark, or a
+ *     recorded moms filing) goes to where the nightly job would have it, as
+ *     unmarkVatPeriodFiled does. That job and Att göra pass a submitted
+ *     deadline by, so it would never be asked for again;
  *   - a machine door (`protectConfirmed`) never puts back a deadline whose
  *     filing Skatteverket confirmed through the connection (status
  *     'confirmed'), the rule vat-filings.unmark already holds. A person in
@@ -148,11 +156,12 @@ export interface DeadlineCompletion {
  * state: the dashboard's body-less call, which no machine door offers (an
  * agent that retries a toggle would undo its own tick). `doneOn` (YYYY-MM-DD,
  * the Swedish day the work was done) dates a tick; without it a tick is dated
- * now. It is stored at midday UTC, the same Swedish calendar day.
+ * now. It is stored at midday UTC, the same Swedish calendar day. `replace`
+ * sets a tick with `doneOn` again on a deadline that is already ticked.
  */
 export async function setDeadlineCompletion(
   ctx: Ctx,
-  input: { deadlineId: string; isCompleted?: boolean; doneOn?: string },
+  input: { deadlineId: string; isCompleted?: boolean; doneOn?: string; replace?: boolean },
   {
     dryRun,
     protectConfirmed = false,
@@ -166,7 +175,8 @@ export async function setDeadlineCompletion(
 
   const wasCompleted = Boolean(existing.is_completed)
   const target = input.isCompleted ?? !wasCompleted
-  const changed = target !== wasCompleted
+  const replaced = Boolean(input.replace && input.doneOn) && wasCompleted && target && existing.status !== 'confirmed'
+  const changed = target !== wasCompleted || replaced
   if (protectConfirmed && changed && !target && existing.status === 'confirmed') {
     return { ok: false, code: 'DEADLINE_CONFIRMED_BY_SKATTEVERKET', details: { deadline_id: existing.id } }
   }
@@ -198,13 +208,15 @@ export async function setDeadlineCompletion(
 
   const now = new Date().toISOString()
   const completedAt = input.doneOn ? `${input.doneOn}T12:00:00.000Z` : now
+  const reopened = !target && existing.status === 'submitted'
   const { data: updated, error: updateError } = await supabase
     .from('deadlines')
     .update({
       is_completed: target,
       completed_at: target ? completedAt : null,
       // Undefined leaves the column out of the write.
-      status_changed_at: target && input.doneOn ? now : undefined,
+      status: reopened ? (isPastDue(existing.due_date, todayIsoStockholm()) ? 'overdue' : 'upcoming') : undefined,
+      status_changed_at: reopened || (target && input.doneOn) ? now : undefined,
     })
     .eq('id', existing.id)
     .eq('company_id', companyId)

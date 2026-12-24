@@ -49,7 +49,7 @@ describe('readAgiFilingMark', () => {
     const { client, findCalls } = company([TICKED])
     expect(await readAgiFilingMark(client, COMPANY, NOVEMBER, PAID_AT)).toEqual({
       ok: true,
-      mark: { deadline_id: DEADLINE, marked: true, ticked: true, completed_at: TICKED.completed_at },
+      mark: { deadline_id: DEADLINE, marked: true, completed_at: TICKED.completed_at },
     })
     expect(findCalls('deadlines', 'eq')).toEqual([
       ['company_id', COMPANY],
@@ -63,14 +63,14 @@ describe('readAgiFilingMark', () => {
   it('an open deadline can take the mark', async () => {
     const { client } = company([OPEN])
     expect(await readAgiFilingMark(client, COMPANY, NOVEMBER, PAID_AT)).toMatchObject({
-      mark: { deadline_id: DEADLINE, marked: false, ticked: false },
+      mark: { deadline_id: DEADLINE, marked: false },
     })
   })
 
-  it('a tick from before the pay went out does not cover it, and says that it is ticked', async () => {
+  it('a tick from before the pay went out does not cover it', async () => {
     const { client } = company([TICKED_BEFORE])
     expect(await readAgiFilingMark(client, COMPANY, NOVEMBER, PAID_AT)).toMatchObject({
-      mark: { deadline_id: DEADLINE, marked: false, ticked: true },
+      mark: { deadline_id: DEADLINE, marked: false },
     })
   })
 
@@ -111,10 +111,10 @@ describe('setting the mark from the run page', () => {
     })
     return supabase as never
   }
-  const tick = (supabase: never, isCompleted: boolean, doneOn?: string) =>
+  const tick = (supabase: never, isCompleted: boolean, doneOn?: string, replace?: boolean) =>
     setDeadlineCompletion(
       { supabase, companyId: COMPANY },
-      { deadlineId: DEADLINE, isCompleted, doneOn },
+      { deadlineId: DEADLINE, isCompleted, doneOn, replace },
       { dryRun: false, tickRule: null },
     )
 
@@ -130,17 +130,16 @@ describe('setting the mark from the run page', () => {
     expect(await agiPeriodMarkedFiled(supabase, COMPANY, NOVEMBER, PAID_AT)).toEqual({ ok: true, marked: true })
   })
 
-  it('a tick from before the pay is taken off first: ticking it again alone changes nothing', async () => {
+  it('a tick from before the pay is replaced: ticking it again alone changes nothing', async () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2026-12-24T09:00:00Z'))
     const supabase = table(TICKED_BEFORE)
     await tick(supabase, true, '2026-12-10')
     expect(await readAgiFilingMark(supabase, COMPANY, NOVEMBER, PAID_AT)).toMatchObject({
-      mark: { marked: false, ticked: true },
+      mark: { marked: false, completed_at: TICKED_BEFORE.completed_at },
     })
 
-    await tick(supabase, false)
-    await tick(supabase, true, '2026-12-10')
+    await tick(supabase, true, '2026-12-10', true)
     expect(await readAgiFilingMark(supabase, COMPANY, NOVEMBER, PAID_AT)).toMatchObject({
       mark: { marked: true, completed_at: '2026-12-10T12:00:00.000Z' },
     })
@@ -150,7 +149,7 @@ describe('setting the mark from the run page', () => {
     const supabase = table(TICKED)
     await tick(supabase, false)
     expect(await readAgiFilingMark(supabase, COMPANY, NOVEMBER, PAID_AT)).toMatchObject({
-      mark: { marked: false, ticked: false },
+      mark: { marked: false, completed_at: null },
     })
   })
 })

@@ -562,7 +562,6 @@ describe('GET /api/salary/runs/[id] — additive detail fields', () => {
       expect(body.data.agi_filing_mark).toEqual({
         deadline_id: DEADLINE_ROW.id,
         marked: true,
-        ticked: true,
         completed_at: DEADLINE_ROW.completed_at,
       })
       expect(asked).toContainEqual(['tax_period', '2026-08'])
