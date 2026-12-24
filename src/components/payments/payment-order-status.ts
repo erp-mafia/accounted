@@ -166,6 +166,17 @@ export function signAgainOrders<T extends { id: string; batch_id: string | null;
 }
 
 /**
+ * Kontrasignera on a row: the other signatory signs the whole signing
+ * (sign_second, decided by the server), so the dialog shows every payment of
+ * it that waits for them, and any the bank has not answered about yet: the
+ * same BankID signs it.
+ */
+export function countersignOrders<T extends { batch_id: string | null; status: PaymentOrderStatus; bank_confirming?: boolean }>(order: T, orders: readonly T[]): T[] {
+  if (!order.batch_id) return []
+  return orders.filter((o) => o.batch_id === order.batch_id && (o.status === 'awaiting_second_signer' || o.bank_confirming === true))
+}
+
+/**
  * A BankID that ended unsigned (cancelled, abandoned, expired): the server
  * cancelled the signing's payments at the bank and names the orders it let
  * go, approved again (sign_anew, crm#1470). Signing again is a new signing

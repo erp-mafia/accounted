@@ -200,10 +200,11 @@ interface CheckedBasket {
   secondSignatureBatchId: string | null
 }
 
-/** The one signing every order waits in for another signatory, or null. */
+/** The one signing the orders are in when it waits for another signatory, or null. The bank may not have answered about each of them yet. */
 function secondSignatureBatchOf(orders: readonly LinkOrderRow[]): string | null {
   const batchId = orders[0]?.batch_id ?? null
-  return batchId && orders.every((o) => o.status === 'awaiting_second_signer' && o.batch_id === batchId && !o.outcome_unknown_at) ? batchId : null
+  if (!batchId || !orders.some((o) => o.status === 'awaiting_second_signer')) return null
+  return orders.every((o) => (o.status === 'awaiting_second_signer' || WAITING_AT_BANK.has(o.status)) && o.batch_id === batchId && !o.outcome_unknown_at) ? batchId : null
 }
 
 /**
@@ -232,8 +233,20 @@ async function checkBasket(ctx: OperationContext, input: IssuePaymentSigningLink
       secondSignatureViaApi(ctx.supabase, ctx.companyId, ids),
     ])
     if (inSigning.error) throw inSigning.error
+    const signing = (inSigning.data ?? []) as Array<{ id: string; status: PaymentOrderStatus }>
     // The second signature signs the whole basket: the page shows every payment in it that waits.
-    const missing = ((inSigning.data ?? []) as Array<{ id: string; status: string }>).filter((o) => o.status === 'awaiting_second_signer' && !ids.includes(o.id)).map((o) => o.id)
+    // One the bank has not answered about yet may wait too, so the link is made once it has.
+    const unanswered = signing.filter((o) => WAITING_AT_BANK.has(o.status)).map((o) => o.id)
+    if (unanswered.length > 0) {
+      return {
+        ok: false,
+        code: 'PAYMENT_ORDERS_WRONG_STATUS',
+        messageSv: 'Banken har inte svarat om alla betalningar i signeringen än. Den andra signaturen gäller alla, så försök igen om en stund.',
+        messageEn: 'The bank has not answered about every payment in the signing yet. The second signature covers them all, so try again in a while.',
+        details: { reason: 'second_signature_waits_for_the_bank', bank_confirming: unanswered },
+      }
+    }
+    const missing = signing.filter((o) => o.status === 'awaiting_second_signer' && !ids.includes(o.id)).map((o) => o.id)
     if (missing.length > 0) return { ok: false, code: 'PAYMENT_ORDERS_WRONG_STATUS', details: { reason: 'second_signature_names_every_payment', missing } }
     // A bank that takes the second signature in its online bank has nothing to sign on the page.
     if (!secondSignatureHere(ids, viaApi)) return { ok: false, code: 'PAYMENT_SECOND_SIGNATURE_IN_ONLINE_BANK' }

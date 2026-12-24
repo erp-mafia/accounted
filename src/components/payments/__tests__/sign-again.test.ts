@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import en from '@/messages/en.json'
 import sv from '@/messages/sv.json'
-import { listedStatus, PAYMENT_ORDER_STATUS_BADGE, signAgainOrders, signsAnew } from '../payment-order-status'
+import { countersignOrders, listedStatus, PAYMENT_ORDER_STATUS_BADGE, signAgainOrders, signsAnew } from '../payment-order-status'
 
 const row = (id: string, batch_id: string | null, sign_again?: boolean) => ({ id, batch_id, sign_again })
 
@@ -14,6 +14,20 @@ describe('Signera igen on a Betalningar row (crm#1282)', () => {
   it('offers nothing for a row the server does not mark, or one from a server before the flag', () => {
     const orders = [row('a', 'batch-1', false), row('b', 'batch-1'), row('c', null, true)]
     for (const order of orders) expect(signAgainOrders(order, orders)).toEqual([])
+  })
+})
+
+describe('Kontrasignera on a Betalningar row', () => {
+  it('shows every payment the BankID signs: those that wait for the other signatory, and one of the signing the bank still confirms', () => {
+    const waiting = { id: 'a', batch_id: 'batch-1', status: 'awaiting_second_signer' as const }
+    const orders = [
+      waiting,
+      { id: 'b', batch_id: 'batch-1', status: 'awaiting_signature' as const, bank_confirming: true },
+      { id: 'c', batch_id: 'batch-1', status: 'accepted' as const, bank_confirming: false },
+      { id: 'd', batch_id: 'batch-2', status: 'awaiting_second_signer' as const },
+      { id: 'e', batch_id: 'batch-2', status: 'awaiting_signature' as const, bank_confirming: true },
+    ]
+    expect(countersignOrders(waiting, orders).map((o) => o.id)).toEqual(['a', 'b'])
   })
 })
 

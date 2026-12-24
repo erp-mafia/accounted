@@ -197,6 +197,32 @@ describe('issuePaymentSigningLink', () => {
       expect(inserted()).toEqual([])
     })
 
+    it.each([
+      ['left out of the link', ['o1']],
+      ['named in it', ['o1', 'o2']],
+    ])('waits while the bank has not answered about a payment of the signing, which the same BankID signs: %s', async (_, orderIds) => {
+      const signing = [second[0]!, { ...second[1]!, status: 'awaiting_signature' as const }]
+      db.setTable('payment_orders', [{ data: signing.filter((o) => orderIds.includes(o.id)) }, { data: signing }])
+      db.setTable('payment_order_events', { data: [{ payment_order_id: 'o1', detail: API }] })
+
+      expect(await issuePaymentSigningLink(ctx, { orderIds })).toMatchObject({
+        ok: false,
+        code: 'PAYMENT_ORDERS_WRONG_STATUS',
+        messageSv: expect.stringContaining('Banken har inte svarat om alla betalningar'),
+        messageEn: expect.stringContaining('has not answered about every payment'),
+        details: { reason: 'second_signature_waits_for_the_bank', bank_confirming: ['o2'] },
+      })
+      expect(inserted()).toEqual([])
+    })
+
+    it('leaves out a payment of the signing the bank took on one signature', async () => {
+      db.setTable('payment_orders', [{ data: [second[0]!] }, { data: [second[0]!, { ...second[1]!, status: 'accepted' }] }])
+      db.setTable('payment_order_events', { data: [{ payment_order_id: 'o1', detail: API }] })
+      db.setTable('payment_signing_links', [{ data: [] }, { data: { id: LINK_ID } }])
+      expect(await issuePaymentSigningLink(ctx, { orderIds: ['o1'] })).toMatchObject({ ok: true })
+      expect(inserted()).toEqual([expect.objectContaining({ order_ids: ['o1'], batch_id: 'b-seb' })])
+    })
+
     it('refuses a basket where the bank did not say the API for every payment', async () => {
       db.setTable('payment_orders', { data: second })
       db.setTable('payment_order_events', { data: [{ payment_order_id: 'o1', detail: API }, { payment_order_id: 'o2', detail: {} }] })
