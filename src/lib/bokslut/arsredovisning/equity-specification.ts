@@ -274,12 +274,12 @@ export interface EquitySpecificationYear {
    */
   revaluation_set_aside?: true
   /**
-   * What verifikat no storno of the year undoes took from the
-   * uppskrivningsfond (öre, negative) on a row where others set aside to it:
-   * the row shows their net, the K2 note both (revaluationReserveYear).
-   * Absent when no row holds both, and in the report (withoutRevaluationFacts).
+   * What verifikat no storno of the year undoes set aside to the
+   * uppskrivningsfond and took from it (öre, taken negative), by row: the
+   * table shows a row's net, the K2 note each amount (revaluationReserveYear).
+   * Absent when none did, in a K3 year and in the report (withoutRevaluationFacts).
    */
-  revaluation_reserve_taken?: Partial<Record<EquityMovementKind, number>>
+  revaluation_reserve_moves?: Partial<Record<EquityMovementKind, { set_aside: number; taken: number }>>
   /**
    * K3, a year read from an SIE balance file: the posts whose change the
    * file does not show in full, or that have stated rows
@@ -980,12 +980,15 @@ export function computeEquitySpecificationYear(
     input.entries.flatMap((entry) => (entry.reverses_id && partsByEntry.has(entry.reverses_id) ? [entry.id, entry.reverses_id] : [])),
   )
   const setAside = [...setsAside].some((id) => !undone.has(id))
-  const reserveParts = [...partsByEntry].flatMap(([id, parts]) =>
-    undone.has(id) ? [] : parts.filter((part) => part.concept === 'Uppskrivningsfond'),
-  )
-  const reserveTaken: Partial<Record<EquityMovementKind, number>> = {}
-  for (const { kind, amount } of reserveParts) {
-    if (amount < 0 && reserveParts.some((part) => part.kind === kind && part.amount > 0)) addMovement(reserveTaken, kind, amount)
+  const reserveMoves: Partial<Record<EquityMovementKind, { set_aside: number; taken: number }>> = {}
+  for (const [id, parts] of partsByEntry) {
+    if (undone.has(id)) continue
+    for (const { concept, kind, amount } of parts) {
+      if (concept !== 'Uppskrivningsfond') continue
+      const moves = (reserveMoves[kind] ??= { set_aside: 0, taken: 0 })
+      const way = amount > 0 ? 'set_aside' : 'taken'
+      moves[way] = roundOre(moves[way] + amount)
+    }
   }
 
   const totalMovements: Partial<Record<EquityMovementKind, number>> = {}
@@ -1015,7 +1018,7 @@ export function computeEquitySpecificationYear(
     ...(userClassified.length > 0 ? { user_classified: userClassified } : {}),
     ...(lossCoverTransfers.length > 0 ? { loss_cover_transfers: lossCoverTransfers } : {}),
     ...(setAside ? { revaluation_set_aside: true } : {}),
-    ...(!k3 && Object.keys(reserveTaken).length > 0 ? { revaluation_reserve_taken: reserveTaken } : {}),
+    ...(!k3 && Object.keys(reserveMoves).length > 0 ? { revaluation_reserve_moves: reserveMoves } : {}),
   }
 }
 
@@ -1636,17 +1639,21 @@ export function equitySpecificationTable(year: EquitySpecificationYear, rowLabel
 /**
  * The uppskrivningsfond's year as its K2 note prints it (ÅRL 5 kap. 11 §
  * 1-3): what it opens on, what was set aside to it and what was taken from it
- * on each row of the table, and what it closes on.
+ * on each row of the table, and what it closes on. What a row holds beside
+ * its verifikat (the difference to an opening the person stated) is an amount
+ * of its own, but for the krona the table rounds by.
  */
 export function revaluationReserveYear({ current, row_labels }: EquitySpecification): Array<{ label: string; amount: number }> {
   const fund = current.posts.find((post) => post.concept === 'Uppskrivningsfond')
   return [
     { label: equityBalanceLabel('opening', row_labels), amount: fund?.opening ?? 0 },
     ...EQUITY_MOVEMENT_KINDS.flatMap(({ kind }) => {
-      const taken = Math.round(current.revaluation_reserve_taken?.[kind] ?? 0)
-      return [(fund?.movements[kind] ?? 0) - taken, taken]
-        .filter((amount) => amount !== 0)
-        .map((amount) => ({ label: equityMovementLabel(kind, row_labels), amount }))
+      const booked = current.revaluation_reserve_moves?.[kind]
+      const amounts = [Math.round(booked?.set_aside ?? 0), Math.round(booked?.taken ?? 0)].filter((amount) => amount !== 0)
+      const rest = (fund?.movements[kind] ?? 0) - amounts.reduce((sum, amount) => sum + amount, 0)
+      if (amounts.length > 0 && Math.abs(rest) <= 1) amounts[0] += rest
+      else if (rest !== 0) amounts.push(rest)
+      return amounts.map((amount) => ({ label: equityMovementLabel(kind, row_labels), amount }))
     }),
     { label: equityBalanceLabel('closing', row_labels), amount: fund?.closing ?? 0 },
   ]
@@ -1661,7 +1668,7 @@ export function withoutRevaluationFacts(specification: EquitySpecification): Equ
   const stored = (year: EquitySpecificationYear): EquitySpecificationYear => {
     const kept = { ...year }
     delete kept.revaluation_set_aside
-    delete kept.revaluation_reserve_taken
+    delete kept.revaluation_reserve_moves
     return kept
   }
   return { ...specification, current: stored(specification.current), previous: specification.previous && stored(specification.previous) }

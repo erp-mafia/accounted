@@ -1123,7 +1123,7 @@ export async function buildArsredovisningReport(
     balansrakning,
     noter,
     kassaflodesanalys,
-    equity_specification: accountingFramework === 'k2' ? withoutRevaluationFacts(equity_specification) : equity_specification,
+    equity_specification: accountingFramework === 'k3' ? equity_specification : withoutRevaluationFacts(equity_specification),
     // Only when the books ask for one: an absent key keeps the content hash
     // of every other K2 report unchanged.
     ...(k2Disclosures.length > 0 ? { k2_disclosures: k2Disclosures } : {}),

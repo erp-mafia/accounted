@@ -32,19 +32,34 @@ const VALUE = 'Marken skulle utan uppskrivning ha tagits upp till 250 000 kr.'
 const plain = (text: string | null | undefined) => text?.replace(/[^\S\n]/g, ' ')
 
 type Voucher = Parameters<typeof bookInReportBooks>[1]
+const WRITTEN_UP: Voucher = { date: '2024-06-30', description: 'Uppskrivning av mark', lines: [['1130', 100_000, 0], ['2085', 0, 100_000]] }
 const MOVED: Voucher = { date: '2025-06-30', description: 'Från uppskrivningsfonden', lines: [['2085', 40_000, 0], ['2091', 0, 40_000]] }
 
-/** Land written up in 2024 and the verifikat of 2025: a part of the fund moved to fritt eget kapital, when nothing else is said. */
-async function build({ year = [MOVED], answer }: { year?: Voucher[]; answer?: Record<string, unknown> } = {}) {
+interface Year {
+  /** Land written up in 2024 and a part of the fund moved in 2025, when nothing else is said. */
+  vouchers?: Voucher[]
+  answer?: Record<string, unknown>
+  /** What else the person has saved, by the ids of the vouchers. */
+  saved?: (ids: string[]) => Record<string, unknown>
+}
+
+async function build({ vouchers = [WRITTEN_UP, MOVED], answer, saved }: Year = {}) {
   const tables = reportBooks('aktiebolag')
-  bookInReportBooks(tables, { date: '2024-06-30', description: 'Uppskrivning av mark', lines: [['1130', 100_000, 0], ['2085', 0, 100_000]] })
-  for (const voucher of year) bookInReportBooks(tables, voucher)
-  tables.arsredovisning_narratives[0].disclosure_answers = {
-    'not.rattelse': { applies: false },
-    ...(answer ? { 'not.uppskrivningsfond': answer } : {}),
-  }
+  const ids = vouchers.map((voucher) => bookInReportBooks(tables, voucher))
+  Object.assign(tables.arsredovisning_narratives[0], {
+    disclosure_answers: { 'not.rattelse': { applies: false }, ...(answer ? { 'not.uppskrivningsfond': answer } : {}) },
+    ...saved?.(ids),
+  })
   const db = createLedgerFakeDb({ companyId: BOOKS_COMPANY_ID, tables })
   return buildCanonicalAnnualReport(db.supabase as never, BOOKS_COMPANY_ID, 'fp-2025', OPTIONS)
+}
+
+/** The lines the note prints by itself, above the person's text. */
+async function printed(year: Year): Promise<string[]> {
+  const { report } = await build({ ...year, answer: { text: USE } })
+  const [amounts, text] = plain(report.noter.find((entry) => entry.title === TITLE)?.body)?.split('\n\n') ?? []
+  expect(text).toBe(USE)
+  return amounts.split('\n')
 }
 
 beforeEach(() => {
@@ -96,15 +111,37 @@ describe('K2 note on the uppskrivningsfond (ÅRL 5 kap. 11 §)', () => {
   it('prints what was set aside and what was taken back, not their net', async () => {
     const setAside: Voucher = { date: '2025-03-31', description: 'Uppskrivning av byggnad', lines: [['1110', 50_000, 0], ['2085', 0, 50_000]] }
     const takenBack: Voucher = { date: '2025-09-30', description: 'Nedsättning av mark', lines: [['2085', 20_000, 0], ['1130', 0, 20_000]] }
-    const { report } = await build({ year: [setAside, takenBack], answer: { text: USE } })
-    expect(plain(report.noter.find((entry) => entry.title === TITLE)?.body)?.split('\n')).toEqual([
+    expect(await printed({ vouchers: [WRITTEN_UP, setAside, takenBack] })).toEqual([
       'Belopp vid årets ingång 100 000 kr',
       'Uppskrivning av anläggningstillgång 50 000 kr',
       'Uppskrivning av anläggningstillgång −20 000 kr',
       'Belopp vid årets utgång 130 000 kr',
-      '',
-      USE,
     ])
+  })
+
+  it('prints a set-aside on the row the person chose, also when the opening they stated evens the row out', async () => {
+    const booked: Voucher = { ...WRITTEN_UP, date: '2025-06-30' }
+    const saved = ([id]: string[]) => ({
+      equity_movement_overrides: { [id]: 'rattelse_av_fel' },
+      comparison_figures: { Uppskrivningsfond: 100_000 },
+    })
+    expect(await printed({ vouchers: [booked], saved })).toEqual([
+      'Belopp vid årets ingång 100 000 kr',
+      'Effekt av rättelse av fel 100 000 kr',
+      'Effekt av rättelse av fel −100 000 kr',
+      'Belopp vid årets utgång 100 000 kr',
+    ])
+  })
+
+  it('takes the krona the two balance sheets round by into the amount booked', async () => {
+    const vouchers: Voucher[] = [
+      { ...WRITTEN_UP, lines: [['1130', 100_000.4, 0], ['2085', 0, 100_000.4]] },
+      { ...MOVED, lines: [['2085', 40_000.7, 0], ['2091', 0, 40_000.7]] },
+    ]
+    const lines = await printed({ vouchers })
+    expect(lines).toHaveLength(3)
+    const [opening, taken, closing] = lines.map((line) => Number(line.replace(/[^0-9−]/g, '').replace('−', '-')))
+    expect(opening + taken).toBe(closing)
   })
 
   it('gives the page the answer it asks for and no other, as content of Noter', async () => {
@@ -116,7 +153,7 @@ describe('K2 note on the uppskrivningsfond (ÅRL 5 kap. 11 §)', () => {
   })
 
   it('leaves a year whose fund did not change as it was: nothing asked, stored or printed', async () => {
-    const { report, validation } = await build({ year: [], answer: { text: USE } })
+    const { report, validation } = await build({ vouchers: [WRITTEN_UP], answer: { text: USE } })
     expect(report.noter.map((note) => note.title)).not.toContain(TITLE)
     expect(validation.issues.map((issue) => issue.code)).not.toContain(CODE)
     expect(report).not.toHaveProperty('k2_disclosures')
@@ -125,7 +162,7 @@ describe('K2 note on the uppskrivningsfond (ÅRL 5 kap. 11 §)', () => {
     for (const stored of [report.equity_specification?.current, report.equity_specification?.previous]) {
       expect(stored).toBeTruthy()
       expect(stored).not.toHaveProperty('revaluation_set_aside')
-      expect(stored).not.toHaveProperty('revaluation_reserve_taken')
+      expect(stored).not.toHaveProperty('revaluation_reserve_moves')
     }
   })
 })
