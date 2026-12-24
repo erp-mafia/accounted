@@ -67,8 +67,8 @@ const PAID_RUN_STATUSES: ReadonlySet<string> = new Set(['paid', 'booked', 'corre
 /** A payment in one of these is paid by the bank, or is on its day: its debit is its own. */
 const PAYING_STATUSES: ReadonlySet<string> = new Set(['accepted', 'executed'])
 
-/** Far more rows of a hundred salaries' exact amounts than a company has: where a read stops, never a rule. */
-const MOST_ROWS = 2_000
+/** Far more rows of a hundred payments' exact amounts than a company has: where a read stops, never a rule. */
+export const MOST_ROWS = 2_000
 
 interface RunRow {
   id: string

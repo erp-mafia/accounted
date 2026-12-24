@@ -24,7 +24,7 @@ import type { Transaction } from '@/types'
 import { PAYABLE_SUPPLIER_INVOICE_STATUSES } from '../batch-eligibility'
 import { canBeDebitOf, debitOfTransaction, orderDebitAmount } from './debit-match'
 import { toldTogether } from './failed-payments'
-import { salariesThatLeft } from './salary-looks-paid'
+import { MOST_ROWS, salariesThatLeft } from './salary-looks-paid'
 import { secondSignatureHere, secondSignatureViaApi } from './second-signature'
 import { BANK_HELD_PAYMENT_ORDER_STATUSES, embeddedStatusOf, isBankConfirming, type EmbeddedStatus } from './status'
 import type { PaymentOrderRow } from './types'
@@ -123,10 +123,11 @@ async function leftTheAccount(
   const first = passed.map((order) => order.requested_execution_date).sort()[0]!
   const since = addDaysIso(first, -(DEBIT_WINDOW_DAYS_BEFORE + DEBIT_WINDOW_DAYS_AFTER))
   const amounts = [...new Set(passed.map((order) => -orderDebitAmount(order).amount))]
-  const [rows, confirmed] = await Promise.all([
-    Promise.all(
-      chunk(amounts, ID_READ_CHUNK).map((slice) =>
-        fetchAllRows<DebitRow>(({ from, to }) =>
+  // To this day: a row that carries the payment's own id is its debit however late the bank made it.
+  const slices = await Promise.all(
+    chunk(amounts, ID_READ_CHUNK).map((slice) =>
+      fetchAllRows<DebitRow>(
+        ({ from, to }) =>
           supabase
             .from('transactions')
             .select(
@@ -138,20 +139,25 @@ async function leftTheAccount(
             .gte('date', since)
             .order('id', { ascending: true })
             .range(from, to),
-        ),
+        { maxRows: MOST_ROWS },
       ),
-    ).then((slices) => slices.flat()),
-    fetchAllRows<HeldOrder>(({ from, to }) =>
-      supabase
-        .from('payment_orders')
-        .select(ORDER_COLUMNS)
-        .eq('company_id', companyId)
-        .eq('status', 'executed')
-        .gte('requested_execution_date', since)
-        .order('id', { ascending: true })
-        .range(from, to),
     ),
-  ])
+  )
+  const rows = slices.flat()
+  if (rows.length === 0) return new Set()
+
+  const last = rows.map((row) => row.date).sort().at(-1)!
+  const confirmed = await fetchAllRows<HeldOrder>(({ from, to }) =>
+    supabase
+      .from('payment_orders')
+      .select(ORDER_COLUMNS)
+      .eq('company_id', companyId)
+      .eq('status', 'executed')
+      .gte('requested_execution_date', since)
+      .lte('requested_execution_date', addDaysIso(last, DEBIT_WINDOW_DAYS_BEFORE + DEBIT_WINDOW_DAYS_AFTER))
+      .order('id', { ascending: true })
+      .range(from, to),
+  )
   const ofAnother = new Set(confirmed.map((order) => order.matched_transaction_id))
   const debits = rows.filter((row) => !ofAnother.has(row.id) && row.is_business !== false)
   if (debits.length === 0) return new Set()

@@ -214,6 +214,7 @@ describe('listUnheardPayments: when the bank row answers', () => {
     for (const other of [
       // The bank has paid this one, and its debit names it too poorly to be linked.
       { status: 'executed' },
+      { status: 'executed', requested_execution_date: '2026-12-24' },
       // This one is on its way today, and leaves the same account.
       { requested_execution_date: '2026-12-24' },
     ]) {
@@ -259,6 +260,15 @@ describe('listUnheardPayments: how they are told', () => {
     const db = books([planned, salary('o2', 'Bertil', { company_id: 'company-2' })])
     expect(await listUnheardPayments(db.supabase as unknown as SupabaseClient, COMPANY, NOW)).toEqual([])
     expect(db.tables()).toEqual(['payment_orders'])
+
+    // One whose day has passed asks the bank rows, and the payments the bank has confirmed only when there is one.
+    const passed = async (debits: Row[]) => {
+      const db = books([salary('o1', 'Anna')], { debits })
+      await listUnheardPayments(db.supabase as unknown as SupabaseClient, COMPANY, NOW)
+      return db.tables()
+    }
+    expect(await passed([debit('tx-1', 500, '2026-12-23')])).toEqual(['payment_orders', 'transactions'])
+    expect(await passed([debit('tx-1', 28291, '2026-12-23')])).toEqual(['payment_orders', 'transactions', 'payment_orders'])
   })
 
   it('throws a failed read, for the worklist to soft-fail', async () => {
