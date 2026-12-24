@@ -290,11 +290,12 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
     const { data: invoice, error: fetchErr } = await ctx.supabase
       .from('invoices')
       .select(
-        // deduction_personnummer_encrypted rides along for the render only:
-        // the PDF template derives the masked personnummer (YYYYMMDD-XXXX)
-        // from it. It stays out of INVOICE_FULL_COLUMNS (the API projection)
-        // and this route never echoes the row.
-        `${INVOICE_FULL_COLUMNS}, deduction_personnummer_encrypted, customer:customers(id, name, customer_number, email, customer_type, country, address_line1, address_line2, postal_code, city, address_state, vat_number, invoice_email_cc_addresses, invoice_email_bcc_addresses), items:invoice_items(${INVOICE_ITEM_FULL_COLUMNS})`,
+        // Two more than the API projection (INVOICE_FULL_COLUMNS), for the
+        // PDF, the email and the issue step only; the dry run leaves them out.
+        // deduction_personnummer_encrypted: the PDF derives the masked
+        // personnummer (YYYYMMDD-XXXX) from it. autogiro_payer_number: the
+        // invoice says that the customer is debited and asks for no payment.
+        `${INVOICE_FULL_COLUMNS}, deduction_personnummer_encrypted, autogiro_payer_number, customer:customers(id, name, customer_number, email, customer_type, country, address_line1, address_line2, postal_code, city, address_state, vat_number, invoice_email_cc_addresses, invoice_email_bcc_addresses), items:invoice_items(${INVOICE_ITEM_FULL_COLUMNS})`,
       )
       .eq('company_id', ctx.companyId!)
       .eq('id', invoiceId)
@@ -531,9 +532,10 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
       }
       // Dry-run stops here. Validated everything that doesn't have side
       // effects; preview the would-be sent state.
+      const { deduction_personnummer_encrypted: _personnummer, autogiro_payer_number: _payerNumber, ...previewFields } = typed
       const response = dryRunPreview(
         {
-          ...typed,
+          ...previewFields,
           status: 'sent' as const,
           invoice_number: typed.invoice_number ?? '(allocated atomically on commit)',
           would_send_to: customer.email,

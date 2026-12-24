@@ -665,8 +665,8 @@ describe('issueAndBookInvoice', () => {
   })
 
   it.each([
-    ['left empty', { payment_cash_account_id: null, delivery_date: null, exchange_rate: null, delivery_country: null, ore_rounding: null, payment_link_url: null }],
-    ['filled in', { payment_cash_account_id: null, delivery_date: '2026-06-10', exchange_rate: 11.5, delivery_country: 'NO', ore_rounding: false, payment_link_url: 'https://pay.example/1' }],
+    ['left empty', { payment_cash_account_id: null, autogiro_payer_number: null, delivery_date: null, exchange_rate: null, delivery_country: null, ore_rounding: null, payment_link_url: null }],
+    ['filled in', { payment_cash_account_id: null, autogiro_payer_number: '556677', delivery_date: '2026-06-10', exchange_rate: 11.5, delivery_country: 'NO', ore_rounding: false, payment_link_url: 'https://pay.example/1' }],
   ])('issues the draft only as it was read, what is optional %s: what the invoice asks for and how it is booked is compared', async (_case, optional) => {
     enqueue({ data: [{ id: 'inv-1' }], error: null }) // CAS flip
     mockCreateInvoiceJournalEntry.mockResolvedValue({ id: 'je-7' })

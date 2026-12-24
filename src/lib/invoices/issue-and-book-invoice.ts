@@ -426,6 +426,7 @@ export async function markInvoiceSentAndBook(
       document_type: invoice.document_type ?? undefined,
       customer_id: invoice.customer_id ?? undefined,
       payment_cash_account_id: invoice.payment_cash_account_id ?? undefined,
+      autogiro_payer_number: invoice.autogiro_payer_number ?? undefined,
       invoice_date: invoice.invoice_date ?? undefined,
       due_date: invoice.due_date ?? undefined,
       delivery_date: invoice.delivery_date ?? undefined,
@@ -443,6 +444,7 @@ export async function markInvoiceSentAndBook(
     })
   // Those a draft can leave empty: set since, it was changed too.
   if (invoice.payment_cash_account_id === null) draftAsRead = draftAsRead.is('payment_cash_account_id', null)
+  if (invoice.autogiro_payer_number === null) draftAsRead = draftAsRead.is('autogiro_payer_number', null)
   if (invoice.delivery_date === null) draftAsRead = draftAsRead.is('delivery_date', null)
   if (invoice.exchange_rate === null) draftAsRead = draftAsRead.is('exchange_rate', null)
   if (invoice.delivery_country === null) draftAsRead = draftAsRead.is('delivery_country', null)

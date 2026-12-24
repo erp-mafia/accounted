@@ -1084,6 +1084,27 @@ describe('POST /api/v1/companies/:companyId/invoices/:id/send', () => {
     expect(mockSendEmail).not.toHaveBeenCalled()
   })
 
+  it('dry-run leaves out what is read for the PDF and the issue step only', async () => {
+    mockServiceClient.mockReturnValue(
+      createTableMockSupabase({
+        company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
+        invoices: { data: { ...DRAFT_INVOICE, deduction_personnummer_encrypted: 'ciphertext', autogiro_payer_number: '556677' }, error: null },
+        company_settings: { data: COMPANY_SETTINGS, error: null },
+      }).supabase,
+    )
+
+    const res = await sendInvoice(
+      makeRequest(`https://x.test/api/v1/companies/${COMPANY_ID}/invoices/${INVOICE_ID}/send?dry_run=true`),
+      detailParams(COMPANY_ID, INVOICE_ID),
+    )
+
+    expect(res.status).toBe(200)
+    const { preview } = (await res.json()).data
+    expect(preview).toMatchObject({ id: INVOICE_ID, total: DRAFT_INVOICE.total })
+    expect(preview).not.toHaveProperty('deduction_personnummer_encrypted')
+    expect(preview).not.toHaveProperty('autogiro_payer_number')
+  })
+
   it('rejects credit notes (credited_invoice_id set) with VALIDATION_ERROR', async () => {
     mockServiceClient.mockReturnValue(
       createTableMockSupabase({
@@ -1316,6 +1337,30 @@ describe('POST /api/v1/companies/:companyId/invoices/:id/send', () => {
 
     const invoiceFetchProjection = String(supabaseMock.payloads('invoices', 'select').find((c) => typeof c === 'string') ?? '')
     expect(invoiceFetchProjection).toMatch(/customer:customers\([^)]*\bcustomer_number\b[^)]*\)/)
+  })
+
+  it('reads every column the issue step compares, the Autogiro payer number the invoice prints among them', async () => {
+    const tables = createTableMockSupabase({
+      company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
+      invoices: [
+        { data: { ...DRAFT_INVOICE, autogiro_payer_number: '556677' }, error: null },
+        { data: { invoice_number: '2026-0045' }, error: null },
+      ],
+      company_settings: { data: COMPANY_SETTINGS, error: null },
+    })
+    mockServiceClient.mockReturnValue(tables.supabase)
+
+    const res = await sendInvoice(
+      makeRequest(`https://x.test/api/v1/companies/${COMPANY_ID}/invoices/${INVOICE_ID}/send`),
+      detailParams(COMPANY_ID, INVOICE_ID),
+    )
+    expect(res.status).toBe(200)
+
+    const projection = String(tables.payloads('invoices', 'select').find((c) => typeof c === 'string'))
+    const columns = projection.split(', ')
+    const [compared] = tables.payloads('invoices', 'match') as Array<Record<string, unknown>>
+    expect(compared).toMatchObject({ autogiro_payer_number: '556677' })
+    expect(Object.keys(compared!).filter((column) => !columns.includes(column))).toEqual([])
   })
 
   it('test-mode key forces dry-run: returns a preview, no email, no number burned', async () => {

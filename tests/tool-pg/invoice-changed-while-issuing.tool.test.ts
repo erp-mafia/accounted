@@ -217,6 +217,24 @@ describe('a draft saved again while it is being issued', () => {
   })
 })
 
+describe('a draft whose customer\'s Autogiro mandate changed while it was being issued', () => {
+  it('is not issued as one the customer pays when it is to be debited, nor the other way around', async () => {
+    const sale = await draft()
+    const paid = await sale.read()
+    await getPool().query(
+      `INSERT INTO public.autogiro_mandates (company_id, customer_id, payer_number, status, source) VALUES ($1, $2, '556677', 'active', 'manual')`,
+      [sale.companyId, paid.customer_id],
+    )
+    const debited = await sale.read()
+    expect({ before: paid.autogiro_payer_number, after: debited.autogiro_payer_number }).toEqual({ before: null, after: '556677' })
+    expect(await sale.issue(paid)).toMatchObject({ ok: false, errorCode: 'INVOICE_CHANGED_DURING_ISSUE' })
+
+    await getPool().query(`UPDATE public.autogiro_mandates SET status = 'cancelled' WHERE company_id = $1`, [sale.companyId])
+    expect(await sale.issue(debited)).toMatchObject({ ok: false, errorCode: 'INVOICE_CHANGED_DURING_ISSUE' })
+    expect(await sale.books()).toEqual(NOTHING_BOOKED)
+  })
+})
+
 describe('a draft whose payment account was removed while it was being issued', () => {
   it('does not get the payee of the account it had', async () => {
     const sale = await draft()
