@@ -18,9 +18,9 @@ const CASH = '00000000-0000-4000-8000-0000000000ca'
 const ACCOUNT = { id: CASH, name: 'Företagskonto', ledger_account: '1930' }
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
 const ROWS = [
-  { id: id(1), date: '2024-02-01' },
-  { id: id(2), date: '2025-06-30' },
-  { id: id(3), date: '2025-12-30' },
+  { id: id(1), date: '2024-02-01', amount: -12000, currency: 'SEK' },
+  { id: id(2), date: '2025-06-30', amount: -850, currency: 'SEK' },
+  { id: id(3), date: '2025-12-30', amount: 1200, currency: 'SEK' },
 ]
 
 const noopSupabase = { from: vi.fn() } as never
@@ -113,6 +113,10 @@ describe('gnubok_bulk_ignore_transactions: staging', () => {
       before_date: '2026-01-01',
       first_date: '2024-02-01',
       last_date: '2025-12-30',
+      // What the approver is about to set aside, money out and in apart.
+      amount_out: 12850,
+      amount_in: 1200,
+      currency: 'SEK',
       will_be_ignored: true,
       writes_verifikat: false,
     })

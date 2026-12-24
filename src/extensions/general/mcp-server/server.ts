@@ -26412,6 +26412,8 @@ export const tools: McpTool[] = [
           before_date: beforeDate,
           first_date: found.first_date,
           last_date: found.last_date,
+          // One bank account holds one currency; rows of an older mix are listed per currency.
+          ...(found.sums.length === 1 ? found.sums[0] : { sums: found.sums }),
           will_be_ignored: !restore,
           // No verifikat is written, so a locked or closed period does not block it.
           writes_verifikat: false,

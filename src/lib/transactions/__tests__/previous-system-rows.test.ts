@@ -6,16 +6,24 @@
  * open_bank_rows seeded as the view holds them (not ignored, not private, no
  * live verifikat), so a test says what a real query would return.
  */
-import { describe, it, expect, vi } from 'vitest'
+import { beforeEach, describe, it, expect, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createRowsMockSupabase, withImportedEntries, type TableMockResolver } from '@/tests/helpers'
 import { findPreviousSystemRows, markPreviousSystemRows } from '@/lib/transactions/previous-system-rows'
 import { runUnattendedReconciliationSweep } from '@/lib/reconciliation/unattended-sweep'
+import { recordBulkIgnore } from '@/lib/transactions/bulk-ignore-record'
 
 // The sweep that runs first is covered against a real database (tests/pg/previous-system-sweep.pg.test.ts).
 vi.mock('@/lib/reconciliation/unattended-sweep', () => ({
   runUnattendedReconciliationSweep: vi.fn().mockResolvedValue({ accounts: [], applied: 0, errors: 0, skippedBelowThreshold: 0, suggested: 0, unmatched: 0, matchedTransactionIds: [], failedAccounts: 0 }),
 }))
+
+// The record of the press is covered in bulk-ignore-record.test.ts.
+vi.mock('@/lib/transactions/bulk-ignore-record', () => ({ recordBulkIgnore: vi.fn().mockResolvedValue(undefined) }))
+
+beforeEach(() => {
+  vi.mocked(recordBulkIgnore).mockClear()
+})
 
 const COMPANY = 'company-1'
 const CUTOFF = '2026-09-30'
@@ -74,7 +82,7 @@ function unexplainedLegs(entries: Row[], lines: Row[], linked: string[]): TableM
   }
 }
 
-/** The update on transactions: applies the chain's filters to the rows, writes them and answers their ids. */
+/** The update on transactions: applies the chain's filters to the rows, writes them and answers them. */
 function writeTo(rows: Row[]): TableMockResolver {
   return (chain) => {
     let out = rows
@@ -88,7 +96,7 @@ function writeTo(rows: Row[]): TableMockResolver {
     const update = chain.find((c) => c.method === 'update')
     if (!update) return { data: out, error: null }
     for (const r of out) Object.assign(r, update.args[0] as Row)
-    return { data: out.map((r) => ({ id: r.id })), error: null }
+    return { data: out.map((r) => ({ ...r })), error: null }
   }
 }
 
@@ -156,6 +164,7 @@ describe('findPreviousSystemRows', () => {
       ids: [],
       first_date: null,
       last_date: null,
+      sums: [],
       accounts: [],
     })
     expect(tables()).not.toContain('open_bank_rows')
@@ -208,6 +217,7 @@ describe('findPreviousSystemRows', () => {
       ids: ['a1', 'a2', 'a3'],
       first_date: '2026-05-04',
       last_date: CUTOFF,
+      sums: [{ currency: 'SEK', amount_out: 300, amount_in: 0 }],
       accounts: [{ cash_account_id: null, count: 3 }],
     })
   })
@@ -239,6 +249,7 @@ describe('findPreviousSystemRows', () => {
       ids: [],
       first_date: null,
       last_date: null,
+      sums: [],
       accounts: [],
     })
   })
@@ -273,6 +284,13 @@ describe('markPreviousSystemRows', () => {
     expect(flags).toEqual({ a1: true, a2: true, 'b-after': false, 'b-booked': false, 'b-invoice': false })
     // The write is the ignore flag alone: no pointer, category or verifikat.
     expect(findCalls('transactions', 'update').map(([payload]) => payload)).toEqual([{ is_ignored: true }])
+    // One record of the press, by the person, over the rows written.
+    expect(vi.mocked(recordBulkIgnore).mock.calls).toEqual([[
+      COMPANY,
+      { userId: 'user-1', reason: 'previous_system', date: CUTOFF, cashAccountId: undefined },
+      true,
+      [expect.objectContaining({ id: 'a1' }), expect.objectContaining({ id: 'a2' })],
+    ]])
   })
 
   it('marks only the chosen bank account\'s rows when the line was narrowed to it', async () => {
@@ -445,6 +463,7 @@ describe('rows on a bank account the imported books never booked', () => {
       ids: ['on-1930', 'also-1930'],
       first_date: '2026-06-01',
       last_date: CUTOFF,
+      sums: [{ currency: 'SEK', amount_out: 200, amount_in: 0 }],
       accounts: [{ cash_account_id: 'ca-1930', count: 2 }],
     })
   })
@@ -509,6 +528,7 @@ describe('rows on a bank account the imported books never booked', () => {
       ids: ['on-1930'],
       first_date: '2026-06-01',
       last_date: '2026-06-01',
+      sums: [{ currency: 'SEK', amount_out: 100, amount_in: 0 }],
       accounts: [{ cash_account_id: 'ca-1930', count: 1 }],
     })
   })
@@ -766,6 +786,7 @@ describe('while the bank sweep after an import has still to run', () => {
       ids: [],
       first_date: null,
       last_date: null,
+      sums: [],
       accounts: [],
       relink_pending: true,
     })

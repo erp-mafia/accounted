@@ -25,6 +25,7 @@ import {
   type SheetSpec,
 } from '@/lib/reports/xlsx-export'
 import { todayIsoStockholm } from '@/lib/dates/iso'
+import type { BulkIgnoreReason, BulkIgnoreState } from '@/lib/transactions/bulk-ignore-record'
 
 /**
  * Behandlingshistorik (BFL 5 kap. 11 §, BFNAR 2013:2 punkt 9.16).
@@ -2551,11 +2552,44 @@ export function auditRowToEvent(
     case 'skattekonto_transactions':
       return skattekontoLinkAuditEvent(row, ctx)
     case 'transactions':
+      return row.new_state?.bulk_reason ? bulkIgnoreAuditEvent(row) : bankAnchorAuditEvent(row, ctx)
     case 'transaction_voucher_links':
       return bankAnchorAuditEvent(row, ctx)
     default:
       return null
   }
+}
+
+/** Why the rows of a bulk ignore were picked, with the day the press went by. */
+const BULK_IGNORE_REASON_LABEL: Record<BulkIgnoreReason, (date: string) => string> = {
+  previous_system: (date) => `bokförda i tidigare system, till och med ${date}`,
+  books_start: (date) => `daterade före bokföringens start här ${date}`,
+  before_date: (date) => `daterade före ${date}`,
+}
+
+/**
+ * Bank rows ignored, or restored, many at a time: one event per press
+ * (lib/transactions/bulk-ignore-record.ts), with how many rows, what they add
+ * up to and why they were picked. The row ids stay in audit_log. One row
+ * ignored on its own is a decision of its own (decisionEvents).
+ */
+function bulkIgnoreAuditEvent(row: AuditLogEntry): RawBehandlingshistorikEvent {
+  const state = row.new_state as unknown as BulkIgnoreState
+  const details = [
+    `Urval: ${BULK_IGNORE_REASON_LABEL[state.bulk_reason]?.(state.bulk_date) ?? state.bulk_reason}`,
+    state.first_date === state.last_date ? `Daterade: ${state.first_date}` : `Daterade: ${state.first_date} till ${state.last_date}`,
+  ]
+  for (const sum of state.sums) {
+    if (sum.amount_out > 0) details.push(`Belopp ut: ${fmtAmount(sum.amount_out)} ${sum.currency}`)
+    if (sum.amount_in > 0) details.push(`Belopp in: ${fmtAmount(sum.amount_in)} ${sum.currency}`)
+  }
+  return auditEvent(row, {
+    category: 'beslut',
+    code: state.is_ignored ? 'bank_rows.ignored' : 'bank_rows.restored',
+    event: state.is_ignored ? 'Bankrader ignorerade' : 'Ignorerade bankrader återställda',
+    object: state.row_count === 1 ? '1 bankrad' : `${state.row_count} bankrader`,
+    details,
+  })
 }
 
 const BANK_LINK_ROLE_LABEL: Record<string, string> = {

@@ -21,12 +21,15 @@
  * Staging resolves the set and pins the ids, so what the approver saw is what
  * changes. The commit re-reads those ids under the same selection, so a row
  * booked, linked or moved between staging and approval is skipped, not
- * ignored. The pending operation is the record of who asked, who approved
- * and which rows; no suggestion_log decision is written per row, since
- * predating the books is no verdict on what the row was offered.
+ * ignored. The commit leaves one record of the press in the
+ * behandlingshistorik (lib/transactions/bulk-ignore-record.ts); no
+ * suggestion_log decision is written per row, since predating the books is no
+ * verdict on what the row was offered.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { dbError } from '@/lib/errors/db-error'
+import { sumBankRows, type BankRowSum } from '@/lib/transactions/bank-row-sums'
+import { recordBulkIgnore, type BulkIgnoredRow } from '@/lib/transactions/bulk-ignore-record'
 
 /** Rows one operation ignores at most: a reviewable set and a bounded commit. */
 export const BULK_IGNORE_MAX_ROWS = 500
@@ -49,6 +52,8 @@ export interface BulkIgnoreCandidates {
   total: number
   first_date: string | null
   last_date: string | null
+  /** What the rows in `ids` add up to, per currency. */
+  sums: BankRowSum[]
   /**
    * When total exceeds the cap: a before_date whose rows fit in one
    * operation (the date of the first row past the cap), null when rows of
@@ -90,13 +95,13 @@ export async function findBulkIgnoreCandidates(
   companyId: string,
   selection: BulkIgnoreSelection,
 ): Promise<BulkIgnoreCandidates> {
-  const query = supabase.from(sourceOf(selection)).select('id, date', { count: 'exact' })
+  const query = supabase.from(sourceOf(selection)).select('id, date, amount, currency', { count: 'exact' })
   const { data, error, count } = await applySelection(query, companyId, selection)
     .order('date', { ascending: true })
     .order('id', { ascending: true })
     .range(0, BULK_IGNORE_MAX_ROWS)
   if (error) throw dbError(error, null)
-  const rows = (data ?? []) as Array<{ id: string; date: string }>
+  const rows = (data ?? []) as BulkIgnoredRow[]
   const kept = rows.slice(0, BULK_IGNORE_MAX_ROWS)
   const total = Math.max(count ?? 0, rows.length)
   const firstPast = rows[BULK_IGNORE_MAX_ROWS]
@@ -106,6 +111,7 @@ export async function findBulkIgnoreCandidates(
     total,
     first_date: kept[0]?.date ?? null,
     last_date: kept[kept.length - 1]?.date ?? null,
+    sums: sumBankRows(kept),
     split_before: total > BULK_IGNORE_MAX_ROWS ? split : null,
   }
 }
@@ -121,34 +127,46 @@ export interface BulkIgnoreOutcome {
  * Set the flag on the pinned rows that still match the selection. The write
  * repeats the guards (is_ignored, journal_entry_id) so a row booked between
  * the read and the write is not ignored. Throws on a database failure; rows
- * changed by an earlier chunk stay changed, and a retry skips them.
+ * changed by an earlier chunk stay changed, and a retry skips them. What was
+ * changed is recorded as one press of `userId`, the approver, also when a
+ * later chunk throws.
  */
 export async function applyBulkIgnore(
   supabase: SupabaseClient,
   companyId: string,
   selection: BulkIgnoreSelection,
   transactionIds: string[],
+  userId: string,
 ): Promise<BulkIgnoreOutcome> {
   const ids = [...new Set(transactionIds)]
-  let changed = 0
-  for (let i = 0; i < ids.length; i += ID_CHUNK) {
-    const part = ids.slice(i, i + ID_CHUNK)
-    const read = supabase.from(sourceOf(selection)).select('id')
-    const { data: live, error: readError } = await applySelection(read, companyId, selection).in('id', part)
-    if (readError) throw dbError(readError, null)
-    const eligible = ((live ?? []) as Array<{ id: string }>).map((r) => r.id)
-    if (eligible.length === 0) continue
+  const changed: BulkIgnoredRow[] = []
+  try {
+    for (let i = 0; i < ids.length; i += ID_CHUNK) {
+      const part = ids.slice(i, i + ID_CHUNK)
+      const read = supabase.from(sourceOf(selection)).select('id')
+      const { data: live, error: readError } = await applySelection(read, companyId, selection).in('id', part)
+      if (readError) throw dbError(readError, null)
+      const eligible = ((live ?? []) as Array<{ id: string }>).map((r) => r.id)
+      if (eligible.length === 0) continue
 
-    let write = supabase
-      .from('transactions')
-      .update({ is_ignored: selection.ignored })
-      .eq('company_id', companyId)
-      .in('id', eligible)
-      .eq('is_ignored', !selection.ignored)
-    if (selection.ignored) write = write.is('journal_entry_id', null)
-    const { data: written, error: writeError } = await write.select('id')
-    if (writeError) throw dbError(writeError, null)
-    changed += (written ?? []).length
+      let write = supabase
+        .from('transactions')
+        .update({ is_ignored: selection.ignored })
+        .eq('company_id', companyId)
+        .in('id', eligible)
+        .eq('is_ignored', !selection.ignored)
+      if (selection.ignored) write = write.is('journal_entry_id', null)
+      const { data: written, error: writeError } = await write.select('id, date, amount, currency')
+      if (writeError) throw dbError(writeError, null)
+      changed.push(...((written ?? []) as BulkIgnoredRow[]))
+    }
+  } finally {
+    await recordBulkIgnore(
+      companyId,
+      { userId, reason: 'before_date', date: selection.beforeDate, cashAccountId: selection.cashAccountId },
+      selection.ignored,
+      changed,
+    )
   }
-  return { changed, skipped: ids.length - changed }
+  return { changed: changed.length, skipped: ids.length - changed.length }
 }

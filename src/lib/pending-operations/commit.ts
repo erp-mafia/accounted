@@ -1302,6 +1302,7 @@ async function commitIgnoreTransaction(
         ignored: validated.ignored,
       },
       validated.transaction_ids,
+      userId,
     )
     return {
       data: {

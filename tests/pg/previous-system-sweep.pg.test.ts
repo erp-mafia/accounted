@@ -6,10 +6,10 @@
  * A row counts as booked there only when the imported verifikat add up to it; one the person has
  * turned down for the row does not.
  */
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { getPool } from './setup'
-import { createPgRest } from './postgrest-over-pg'
+import { createPgRest, type PgRest } from './postgrest-over-pg'
 import { insertAuthUser, insertCashAccount, insertCompany, insertCompanyMember, insertFiscalPeriod, insertPostedJournalEntry, insertTransaction, seedCompany, setActiveCompany } from './fixtures'
 import { rejectJournalEntrySuggestions } from '@/lib/reconciliation/suggestions'
 import { findPreviousSystemRows, markPreviousSystemRows } from '@/lib/transactions/previous-system-rows'
@@ -21,7 +21,10 @@ class UnusedRealtimeTransport {
 }
 
 function clientFor(userId: string): SupabaseClient {
-  const rest = createPgRest({ role: 'authenticated', userId })
+  return clientOver(createPgRest({ role: 'authenticated', userId }))
+}
+
+function clientOver(rest: PgRest): SupabaseClient {
   return createClient('http://pg-real.invalid', 'pg-real-anon', {
     auth: { persistSession: false, autoRefreshToken: false },
     global: { fetch: rest.fetch },
@@ -29,6 +32,11 @@ function clientFor(userId: string): SupabaseClient {
   })
 }
 
+// The record of a press (tests/pg/bulk-ignore-record.pg.test.ts) is written by the service role.
+vi.mock('@/lib/supabase/server', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/supabase/server')>()),
+  createServiceClient: () => clientOver(createPgRest({ role: 'service_role' })),
+}))
 
 describe('a transfer row the sweep after an import missed', () => {
   it('marking rows as booked in the previous system links or proposes those a verifikat fits first', async () => {
