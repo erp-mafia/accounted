@@ -26984,7 +26984,8 @@
     "zeroed_by": "Skatten blir 0 kr om de här föreslagna dispositionerna bokförs: {list}.",
     "zeroed_without": "Utan dem blir skatten {amount}.",
     "zeroed_skip": "Överavskrivning och avsättning till periodiseringsfond är frivilliga. Vill du hellre betala skatt i år, avmarkera dem (Hoppa över), så räknas skatten om på det som bokförs.",
-    "recompute_failed": "Kunde inte räkna om skatten på dina val."
+    "recompute_failed": "Kunde inte räkna om skatten på dina val.",
+    "unsaved_first": "{card, select, adjustments {De skattemässiga justeringarna är inte sparade. Välj Spara och räkna om innan du bokför, så räknas skatten på dem.} share_sales {Uppgifterna om aktieförsäljningarna är inte sparade. Spara dem innan du bokför, så räknas skatten på dem.} other {Underlaget för uppskjuten skatt är inte sparat. Spara det innan du bokför, så räknas den uppskjutna skatten på det.}}"
   },
   "deferred_tax": {
     "title": "Uppskjuten skatt",
