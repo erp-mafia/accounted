@@ -25,13 +25,15 @@ import {
   closingDeficitOnLedger,
   fondUppraekning,
   buildDispositionsProposal,
+  loadDispositionShareSales,
   loadDispositionState,
   requireClosingRatesForDeferredTax,
+  type DispositionShareSales,
 } from '@/lib/bokslut/dispositions-proposal-builder'
 import { TAX_BASE_CHOICE_KINDS, type ProposedDisposition } from '@/lib/bokslut/types'
 import { DeferredTaxClosingRateMissingError, postDeferredTax } from '@/lib/bokslut/tax-provision/deferred-tax-service'
 import { buildDevelopmentFundProposal } from '@/lib/bokslut/development-fund'
-import type { JournalEntry } from '@/types'
+import type { EntityType, JournalEntry } from '@/types'
 
 /**
  * The schablonintäkt rate (IL 30 kap 6a §) defaults per fiscal year via
@@ -73,13 +75,11 @@ const DISPOSITION_ORDER: Record<string, number> = {
  * question we have not settled, so it is gated with the rest for now. The
  * form comes from companies.entity_type, never a default.
  */
-async function dispositionsGate(
-  supabase: Parameters<typeof resolveCompanyEntityType>[0],
-  companyId: string,
+function dispositionsGate(
+  form: EntityType,
   opLog: Parameters<typeof errorResponseFromCode>[1],
   requestId: string | undefined,
-): Promise<NextResponse | null> {
-  const form = await resolveCompanyEntityType(supabase, companyId)
+): NextResponse | null {
   if (supportsCorporateTaxDispositions(form)) return null
   return errorResponseFromCode('YEAR_END_DISPOSITIONS_WRONG_LEGAL_FORM', opLog, {
     requestId,
@@ -156,7 +156,8 @@ export const PUT = withRouteContext(
     if (!validation.success) return validation.response
 
     try {
-      const refused = await dispositionsGate(supabase, companyId, opLog, requestId)
+      const form = await resolveCompanyEntityType(supabase, companyId)
+      const refused = dispositionsGate(form, opLog, requestId)
       if (refused) return refused
 
       const { data: period, error: periodError } = await supabase
@@ -253,7 +254,8 @@ export const POST = withRouteContext(
     if (!validation.success) return validation.response
 
     try {
-      const refused = await dispositionsGate(supabase, companyId, opLog, requestId)
+      const form = await resolveCompanyEntityType(supabase, companyId)
+      const refused = dispositionsGate(form, opLog, requestId)
       if (refused) return refused
 
       const { data: period, error: periodError } = await supabase
@@ -285,6 +287,20 @@ export const POST = withRouteContext(
         await requireClosingRatesForDeferredTax(supabase, companyId, period)
       }
 
+      // The share sales and the förlust earlier years left count in the
+      // avsättning's cap, the bolagsskatt and the underskott behind the
+      // deferred tax. They are read before anything posts: an earlier year
+      // that cannot be read refuses the whole batch. No item here moves them,
+      // so the avsättning and the bolagsskatt use this reading.
+      const shareSales = sortedItems.some(
+        (item) =>
+          item.kind === 'periodiseringsfond_avsattning' ||
+          item.kind === 'bolagsskatt' ||
+          item.kind === 'uppskjuten_skatt_kap29',
+      )
+        ? await loadDispositionShareSales(supabase, companyId, period, form)
+        : undefined
+
       // KNOWN LIMITATION (SOC 2 PI1.3): the loop is not wrapped in a database
       // transaction: each item posts its own journal entry via the engine.
       // A failure midway leaves earlier items committed and later ones not.
@@ -309,7 +325,7 @@ export const POST = withRouteContext(
         // database posts one of them (refuse_second_year_end_disposition).
         // Bolagsskatt keeps the year as its source (its own unique index).
         const sourceId = item.kind === 'bolagsskatt' ? id : await dispositionSourceId(supabase, companyId, id)
-        const proposal = await computeProposal(item, supabase, companyId, period)
+        const proposal = await computeProposal(item, supabase, companyId, period, form, shareSales)
         if (!proposal) continue
 
         // Posting port (step 2g): the engine gets the input unchanged; while
@@ -470,6 +486,8 @@ async function computeProposal(
   supabase: SupabaseClient,
   companyId: string,
   period: ValidatedPeriod,
+  form: EntityType,
+  shareSales: DispositionShareSales | undefined,
 ): Promise<ProposedDisposition | null> {
   const fiscalPeriodId = period.id
   switch (item.kind) {
@@ -477,7 +495,6 @@ async function computeProposal(
       // Posted by postDeferredTax in the POST loop, never here.
       return null
     case 'fond_for_utvecklingsutgifter': {
-      const form = await resolveCompanyEntityType(supabase, companyId)
       const fund = await buildDevelopmentFundProposal(supabase, companyId, fiscalPeriodId, form)
       return fund?.proposal ?? null
     }
@@ -485,7 +502,7 @@ async function computeProposal(
       // The preview's own computation (bolagsskattDisposition) on the ledger
       // as it stands now: bolagsskatt is sorted LAST, so every disposition of
       // this batch is posted and in the year's result, nothing is pending.
-      const state = await loadDispositionState(supabase, companyId, period)
+      const state = await loadDispositionState(supabase, companyId, period, form, shareSales)
       const proposal = bolagsskattDisposition(state, {
         pendingResultEffect: 0,
         schablonintaktAmount: ateforingDispositions(state).schablonintaktAmount,
@@ -509,7 +526,7 @@ async function computeProposal(
       // avskrivningar and SLP are sorted before avsättning, so they are posted
       // and in the year's result: nothing is pending. A posted current-year
       // avsättning is a completed decision: never topped up (null).
-      const state = await loadDispositionState(supabase, companyId, period)
+      const state = await loadDispositionState(supabase, companyId, period, form, shareSales)
       return avsattningDisposition(state, {
         pendingResultEffect: 0,
         schablonintaktAmount: ateforingDispositions(state, {
@@ -522,7 +539,7 @@ async function computeProposal(
     case 'periodiseringsfond_ateforing': {
       // Recompute existing fonder server-side so the user can't return more
       // than is on the books.
-      const state = await loadDispositionState(supabase, companyId, period)
+      const state = await loadDispositionState(supabase, companyId, period, form, shareSales)
       const result = ateforingDispositions(state, {
         returns: item.returns,
         schablonintaktRate: item.schablonintaktRate,
