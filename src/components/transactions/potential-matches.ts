@@ -123,7 +123,7 @@ async function fetchSupplierCreditRefunds(
     incoming.map((r) => ({
       id: r.id,
       amount: r.amount,
-      currency: r.currency as SupplierInvoice['currency'],
+      currency: r.currency,
       journal_entry_id: r.journal_entry_id,
       invoice_id: r.potential_invoice_id ?? r.invoice_id ?? null,
       supplier_invoice_id: r.supplier_invoice_id ?? null,

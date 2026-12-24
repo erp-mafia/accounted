@@ -8,13 +8,21 @@
  */
 import { roundOre } from '@/lib/money'
 import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
-import type { SupplierInvoice, Transaction } from '@/types'
+import type { SupplierInvoice } from '@/types'
 
-type RefundRow = Pick<
-  Transaction,
-  | 'id' | 'amount' | 'currency' | 'journal_entry_id' | 'invoice_id' | 'supplier_invoice_id'
-  | 'description' | 'original_description' | 'merchant_name' | 'reference' | 'is_ignored'
->
+export interface RefundRow {
+  id: string
+  amount: number
+  currency: string | null
+  journal_entry_id: string | null
+  invoice_id: string | null
+  supplier_invoice_id: string | null
+  description: string | null
+  original_description: string | null
+  merchant_name: string | null
+  reference: string | null
+  is_ignored: boolean
+}
 
 /** Letters and digits only, lower case: a bank writes references with and without spaces. */
 const squash = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
