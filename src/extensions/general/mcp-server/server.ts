@@ -573,6 +573,7 @@ import { sameInvoiceItems, type SameInvoiceItem } from '@/lib/inkorg/same-invoic
 import { samePurchaseItems, type SamePurchaseItem } from '@/lib/inkorg/same-purchase'
 import { inboxAddressCarriesName, resolveInboxAddress } from '@/lib/documents/inbox-address'
 import { intakeSourceForInboxItem, type IntakeSourceId } from '@/lib/intake/sources'
+import { prepaidDeduction } from '@/lib/documents/reading/assemble'
 import { loadDocumentReading } from '@/lib/documents/reading/load'
 import { peppolReader } from '@/lib/invoices/peppol-reading'
 import { readInboxBankMatch, storedNoMatchReason, type BankMatch, type BankMatchItemRow } from '@/lib/documents/inbox-bank-match'
@@ -21931,6 +21932,11 @@ export const tools: McpTool[] = [
             ))
             .map((line) => line.line_number)
 
+      // What the document deducts as settled before this payment: the invoice
+      // is registered at its whole total, and less than that is left to pay.
+      const settledBefore = prepaidDeduction(totalsExt)
+      const amountDue = roundOre(total - settledBefore)
+
       const previewData = {
         inbox_item_id: inboxItemId,
         supplier_id: supplierId,
@@ -22042,6 +22048,15 @@ export const tools: McpTool[] = [
                 },
               }
             : {}),
+        ...(settledBefore !== 0
+          ? {
+              settled_before: {
+                amount: settledBefore,
+                amount_due: amountDue,
+                note: `The document deducts ${settledBefore} as settled before this payment (an account balance, a credit, a deposit): ${amountDue} is due, not ${roundOre(total)}. The invoice is registered at its whole total and stands as owed in full until the deduction is booked against it, so never pay it in full.`,
+              },
+            }
+          : {}),
         ...(oreRounding
           ? {
               ore_rounding: {

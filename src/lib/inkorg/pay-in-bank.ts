@@ -21,6 +21,8 @@
  * the document when it reaches the bank.
  */
 import type { InvoiceExtractionResult } from '@/types'
+import { prepaidDeduction } from '@/lib/documents/reading/assemble'
+import { roundOre } from '@/lib/money'
 import { formatBankgiroNumber, formatPlusgiroNumber, validateOcrReference } from '@/lib/bankgiro/luhn'
 
 /** The supplier invoice as GET /api/supplier-invoices/:id answers it, as far as this reads it. */
@@ -120,7 +122,7 @@ export interface PayFromDocumentDetails {
    */
   held: boolean
   reference: PayInBankDetails['reference']
-  /** The document's total; null when the reading has none (or not a positive one). */
+  /** The amount due: the document's total less what it deducts as settled before; null when the reading has none (or not a positive one). */
   amount: number | null
   currency: string
   dueDate: string | null
@@ -146,7 +148,7 @@ export function statedPayeeOfDocument(reading: PayFromDocumentReading | null | u
 /**
  * "Jag betalar i banken" without Leverantörsfakturor: what to type in the
  * bank's app, read off the document itself (its giro or IBAN, its OCR or
- * message, its total and due date). Nothing is registered. `payee.held`
+ * message, its amount due and due date). Nothing is registered. `payee.held`
  * says the document's account differs from the supplier card's, decided by
  * the caller with the payee rules: then no number is handed over.
  */
@@ -157,12 +159,13 @@ export function payFromDocumentDetails(
   const held = !!payee?.held
   const stated = statedPayeeOfDocument(reading)
   const total = reading?.totals?.total
+  const due = typeof total === 'number' && Number.isFinite(total) ? roundOre(total - prepaidDeduction(reading?.totals)) : null
   return {
     supplierName: clean(reading?.supplier?.name),
     account: held ? null : firstAccount(stated.payee_bankgiro, stated.payee_plusgiro, stated.payee_iban),
     held,
     reference: referenceFrom(reading?.invoice?.paymentReference, reading?.invoice?.invoiceNumber),
-    amount: typeof total === 'number' && Number.isFinite(total) && total > 0 ? total : null,
+    amount: due !== null && due > 0 ? due : null,
     currency: (clean(reading?.invoice?.currency) ?? 'SEK').toUpperCase(),
     dueDate: clean(reading?.invoice?.dueDate),
   }

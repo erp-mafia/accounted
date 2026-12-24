@@ -79,6 +79,10 @@
  *   says so (lib/supplier-invoices/duplicate-lookup.ts). On two or more it is
  *   how the supplier invoices, and one click registers.
  *
+ *   Prepaid. An unpaid invoice that deducts an amount settled before (an
+ *   account balance, a credit, a deposit) opens the editor: registered in one
+ *   click it would stand as owed, and be paid, in full.
+ *
  *   Review. The company's one-click switch, a counterpart rule set to
  *   always ask and a booking review rule that matches the plan
  *   (lib/transactions/direct-booking.ts askedForReview, the same decision
@@ -90,6 +94,7 @@
  */
 import type { InvoiceExtractionResult } from '@/types'
 import { isOwnIssuedInvoice, type InboxDocumentKind } from '@/lib/documents/inbox-kind'
+import { prepaidDeduction } from '@/lib/documents/reading/assemble'
 import type { PurchaseCategoryCode } from '@/lib/categories/purchase-categories'
 import { SE_PURCHASE_CATEGORY_PACK } from '@/lib/bookkeeping/bas-data/purchase-category-accounts'
 import { PINNED_JURISDICTION, resolveAccountRole } from '@/lib/bookkeeping/account-roles'
@@ -1026,6 +1031,9 @@ export function planOneClick(input: OneClickInput): OneClickPlan {
     // The reference this registration would store is on one other invoice of the supplier: the
     // editor names that invoice, and its review step is where a person registers it all the same.
     if (input.referenceToAcknowledge && built.invoice.payment_reference) return ask('editor', 'payment_reference_reused')
+    // The document deducts what was settled before this payment: registered in one click it would stand
+    // as owed in full, and be paid in full. A person books the deduction, or pays what is due.
+    if (at.form === 'register' && prepaidDeduction(reading.totals) !== 0) return ask('editor', 'amount_mismatch')
   }
   // Equipment is a cost at once, with nobody asked, only when it cost less than half the
   // prisbasbelopp of its räkenskapsår, its VAT left out whether it is deducted or not (IL 18 kap.
