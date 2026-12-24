@@ -382,6 +382,20 @@ describe('getErrorMessage: an employee account the bank would not pay', () => {
   })
 })
 
+describe('getErrorMessage: an answer to an earlier salary that a payment of the correction stands against', () => {
+  it('names the employee and what to do, in the language of the screen', () => {
+    const body = {
+      error: {
+        code: 'SALARY_RUN_EARLIER_PAY_IN_PAYMENT',
+        message: 'Rättelsen har redan en betalning till Anna Berg på hela lönen.',
+        message_en: 'The correction already has a payment to Anna Berg of the whole salary.',
+      },
+    }
+    expect(getErrorMessage(body, { locale: 'sv', statusCode: 409 })).toBe(body.error.message)
+    expect(getErrorMessage(body, { locale: 'en', statusCode: 409 })).toBe(body.error.message_en)
+  })
+})
+
 describe('getErrorMessage: a mailbox send refused while sending is not active', () => {
   const body = {
     error: {

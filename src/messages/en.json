@@ -26611,7 +26611,7 @@
     "requests_load_failed": "The version's BankID requests could not be read. Try again before the board's signing is chosen or recorded."
   },
   "salary_correction_payment": {
-    "difference_only": "Correction: only the difference against the earlier run is paid out.",
+    "difference_only": "Correction: what has already been paid on the earlier run is deducted.",
     "overpaid": "According to the correction, {list} {count, plural, one {was} other {were}} paid too much; it is not part of this payment and is not deducted automatically, so handle it separately.",
     "zero_payouts": "{count, plural, one {# employee} other {# employees}} with no difference against the earlier run are not included.",
     "nothing_to_pay": "The correction leaves no difference to pay out compared with the earlier run.",

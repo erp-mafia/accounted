@@ -26611,7 +26611,7 @@
     "requests_load_failed": "BankID-förfrågningarna för versionen kunde inte läsas. Försök igen innan styrelsens underskrifter väljs eller registreras."
   },
   "salary_correction_payment": {
-    "difference_only": "Rättelse: endast skillnaden mot den tidigare körningen betalas ut.",
+    "difference_only": "Rättelse: det som redan är betalt på den tidigare körningen är borträknat.",
     "overpaid": "Enligt rättelsen har {list} fått för mycket utbetalt; det ingår inte i betalningen och dras inte av automatiskt, så hantera det separat.",
     "zero_payouts": "{count, plural, one {# anställd} other {# anställda}} utan skillnad mot den tidigare körningen ingår inte.",
     "nothing_to_pay": "Rättelsen ger ingen skillnad att betala ut jämfört med den tidigare körningen.",

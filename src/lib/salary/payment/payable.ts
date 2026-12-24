@@ -399,7 +399,7 @@ export const EARLIER_PAY_UNKNOWN_SV =
 export const CORRECTION_NOTHING_TO_PAY_SV = 'Rättelsen ger ingen skillnad att betala ut jämfört med den tidigare körningen.'
 
 /** The muted line a correction's payment shows (dialog, file panel): Swedish for the file warnings. */
-export const CORRECTION_DIFFERENCE_ONLY_SV = 'Rättelse: endast skillnaden mot den tidigare körningen betalas ut.'
+export const CORRECTION_DIFFERENCE_ONLY_SV = 'Rättelse: det som redan är betalt på den tidigare körningen är borträknat.'
 
 /**
  * The one Swedish sentence naming the earlier payments the bank has not

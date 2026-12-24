@@ -1116,7 +1116,7 @@ describe('payment file of a correction run', () => {
       overpaid: [{ employee_id: 'emp-2', name: 'Bertil B', amount: 250 }],
       open: [],
     })
-    expect(result.warnings).toContain('Rättelse: endast skillnaden mot den tidigare körningen betalas ut.')
+    expect(result.warnings).toContain('Rättelse: det som redan är betalt på den tidigare körningen är borträknat.')
     expect(result.warnings).toContain('1 anställd(a) utan skillnad mot den tidigare körningen ingår inte i filen.')
     expect(result.warnings.some((w) => w.startsWith('Enligt rättelsen har Bertil B (') && w.includes('för mycket'))).toBe(true)
     // The archived row carries the file's own figures: the difference.
