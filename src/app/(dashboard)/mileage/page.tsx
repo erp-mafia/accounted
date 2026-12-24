@@ -36,7 +36,7 @@ import {
 } from '@/components/ui/select'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 import { TableSkeleton } from '@/components/ui/table-skeleton'
-import { TH_CLASS, TD_CLASS, HOVER_REVEAL_CLASS } from '@/components/ui/dry-table'
+import { TH_CLASS, TD_CLASS, HOVER_REVEAL_CLASS, QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { useToast } from '@/components/ui/use-toast'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
 import { AttnLine } from '@/components/ui/attn-line'
@@ -48,7 +48,7 @@ import { isEntityType } from '@/lib/company/entity-type'
 import { mileageCounterAccounts, type MileageCounterAccount } from '@/lib/mileage/counter-accounts'
 import { applyRoutePrefill, locationSuggestions } from '@/lib/mileage/route-memory'
 import type { RoutePrefill } from '@/lib/mileage/route-memory'
-import { formatCurrency, formatDate } from '@/lib/utils'
+import { cn, formatCurrency, formatDate } from '@/lib/utils'
 import {
   ArrowDownTrayIcon,
   ChevronDownIcon,
@@ -258,35 +258,25 @@ export default function MileagePage() {
   const counterAccount =
     counterChoice && counterOptions.includes(counterChoice) ? counterChoice : (counterOptions[0] ?? null)
 
-  const openCreate = () => {
-    setEditingId(null)
-    setForm(emptyForm())
-    setShowMore(false)
+  const openForm = (next: TripFormState, options: { editing?: string; more?: boolean } = {}) => {
+    setEditingId(options.editing ?? null)
+    setForm(next)
+    setShowMore(options.more ?? false)
     setPrefill(null)
     invalidateSuggestLookup()
     setSuggestStatus({ kind: 'idle' })
     setFormOpen(true)
   }
 
-  const openEdit = (trip: MileageTrip) => {
-    setEditingId(trip.id)
-    setForm(formFromTrip(trip, true))
-    setShowMore(Boolean(trip.vehicle_registration || trip.odometer_start || trip.visited || trip.notes))
-    setPrefill(null)
-    invalidateSuggestLookup()
-    setSuggestStatus({ kind: 'idle' })
-    setFormOpen(true)
-  }
+  const openCreate = () => openForm(emptyForm())
 
-  const openCopy = (trip: MileageTrip) => {
-    setEditingId(null)
-    setForm(formFromTrip(trip, false))
-    setShowMore(false)
-    setPrefill(null)
-    invalidateSuggestLookup()
-    setSuggestStatus({ kind: 'idle' })
-    setFormOpen(true)
-  }
+  const openEdit = (trip: MileageTrip) =>
+    openForm(formFromTrip(trip, true), {
+      editing: trip.id,
+      more: Boolean(trip.vehicle_registration || trip.odometer_start || trip.visited || trip.notes),
+    })
+
+  const openCopy = (trip: MileageTrip) => openForm(formFromTrip(trip, false))
 
   // Route memory: when the from/to pair matches an earlier trip, empty km and
   // purpose fields prefill from the latest match. Prefilled values are cleared
@@ -434,9 +424,22 @@ export default function MileagePage() {
     }
   }
 
+  /**
+   * The month both dialogs open on: the one filtered on, else the oldest with
+   * trips left to book. The current month held none in January, when
+   * December's trips are booked.
+   */
+  const dialogMonth = () => {
+    if (month !== 'all') return monthBounds(month)
+    const oldest = draftTrips.reduce<string | null>(
+      (min, trip) => (min === null || trip.trip_date < min ? trip.trip_date : min),
+      null,
+    )
+    return monthBounds((oldest ?? todayIsoStockholm()).slice(0, 7))
+  }
+
   const openBook = () => {
-    const base = month === 'all' ? todayIsoStockholm().slice(0, 7) : month
-    const bounds = monthBounds(base)
+    const bounds = dialogMonth()
     setBookFrom(bounds.from)
     setBookTo(bounds.to)
     setBookEntryDate(bounds.to <= todayIsoStockholm() ? bounds.to : todayIsoStockholm())
@@ -519,8 +522,7 @@ export default function MileagePage() {
   }
 
   const openPush = async () => {
-    const base = month === 'all' ? todayIsoStockholm().slice(0, 7) : month
-    const bounds = monthBounds(base)
+    const bounds = dialogMonth()
     setPushFrom(bounds.from)
     setPushTo(bounds.to)
     setPushIncludeUnassigned(true)
@@ -550,6 +552,10 @@ export default function MileagePage() {
     }
   }
 
+  const pushNamesEmployees = trips.some(
+    (trip) => trip.status === 'draft' && trip.employee_id && trip.trip_date >= pushFrom && trip.trip_date <= pushTo,
+  )
+
   const submitPush = async () => {
     if (!pushRunId || !pushEmployeeId) return
     setPushFailure(null)
@@ -563,7 +569,7 @@ export default function MileagePage() {
           employee_id: pushEmployeeId,
           from: pushFrom,
           to: pushTo,
-          include_unassigned: pushIncludeUnassigned,
+          include_unassigned: !pushNamesEmployees || pushIncludeUnassigned,
         }),
       })
       const body = await res.json().catch(() => null)
@@ -732,6 +738,15 @@ export default function MileagePage() {
                 <td className={TD_CLASS}>
                   {trip.status === 'draft' ? (
                     <Badge variant="outline">{t('status_draft')}</Badge>
+                  ) : trip.salary_run_id ? (
+                    // Repaid with that salary, and booked with it, not by a verifikat of its own.
+                    <Link href={`/salary/runs/${trip.salary_run_id}`} className={cn(QUIET_LINK_CLASS, 'whitespace-nowrap')}>
+                      {t('status_on_salary_run')}
+                    </Link>
+                  ) : trip.journal_entry_id ? (
+                    <Link href={`/bookkeeping/${trip.journal_entry_id}`} className={QUIET_LINK_CLASS}>
+                      {t('status_booked')}
+                    </Link>
                   ) : (
                     <span className="text-xs text-muted-foreground">{t('status_booked')}</span>
                   )}
@@ -1003,7 +1018,7 @@ export default function MileagePage() {
                 {t('cancel')}
               </Button>
               <Button loading={saving} onClick={submitForm} disabled={saving}>
-                {saving ? t('saving') : t('save_trip')}
+                {t('save_trip')}
               </Button>
             </DialogFooter>
           </div>
@@ -1076,7 +1091,7 @@ export default function MileagePage() {
                 {t('cancel')}
               </Button>
               <Button loading={booking} onClick={submitBook} disabled={booking}>
-                {booking ? t('booking') : t('confirm_book')}
+                {t('confirm_book')}
               </Button>
             </DialogFooter>
           </div>
@@ -1175,14 +1190,18 @@ export default function MileagePage() {
                     />
                   </div>
                 </div>
-                <label className="flex cursor-pointer items-start gap-3 text-sm">
-                  <Checkbox
-                    checked={pushIncludeUnassigned}
-                    onCheckedChange={(v) => setPushIncludeUnassigned(v === true)}
-                    className="mt-0.5"
-                  />
-                  <span>{t('push_include_unassigned')}</span>
-                </label>
+                {/* A choice only where some trips name an employee: without
+                    any, unticking it left nothing to send. */}
+                {pushNamesEmployees && (
+                  <label className="flex cursor-pointer items-start gap-3 text-sm">
+                    <Checkbox
+                      checked={pushIncludeUnassigned}
+                      onCheckedChange={(v) => setPushIncludeUnassigned(v === true)}
+                      className="mt-0.5"
+                    />
+                    <span>{t('push_include_unassigned')}</span>
+                  </label>
+                )}
                 <p className="text-sm text-muted-foreground">{t('push_explainer')}</p>
               </>
             )}

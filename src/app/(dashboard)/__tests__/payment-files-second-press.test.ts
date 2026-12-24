@@ -14,7 +14,7 @@ vi.mock('@/components/ui/use-toast', () => ({ toast, useToast: () => ({ toast })
 import PaymentFilesPage from '../supplier-invoices/payment-files/page'
 
 /** A payment file that paid 800 kr of an invoice, opened; `paid` is what mark-paid has booked on it. */
-async function openFile(remaining: number) {
+async function openFile(remaining: number, paymentDate = '2026-12-01') {
   const paid: number[] = []
   const left = () => remaining - paid.reduce((sum, amount) => sum + amount, 0)
   vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
@@ -29,7 +29,7 @@ async function openFile(remaining: number) {
     if (!url.endsWith('/file-1')) return json(200, { data: [batch], count: 1 })
     const invoice = { id: 'si-1', status: 'approved', remaining_amount: left(), supplier_invoice_number: 'LF-1', arrival_number: 1 }
     return json(200, {
-      data: { ...batch, items: [{ id: 'item-1', supplier_invoice_id: 'si-1', payee_name: 'Leverantör AB', reference: 'LF-1', amount: 800, payment_date: '2026-12-01', invoice }] },
+      data: { ...batch, items: [{ id: 'item-1', supplier_invoice_id: 'si-1', payee_name: 'Leverantör AB', reference: 'LF-1', amount: 800, payment_date: paymentDate, invoice }] },
     })
   })
   const page: Page = await renderHook(() => PaymentFilesPage(), undefined)
@@ -59,5 +59,13 @@ it('books nothing, and says why, when less is left than the file paid', async ()
   await markAll()
   expect(paid).toEqual([])
   expect(toast).toHaveBeenLastCalledWith({ title: 'mark_all_result_title', description: 'mark_all_result_failed' })
+  await page.unmount()
+})
+
+it('offers no booking of a payment dated ahead, which the door refuses', async () => {
+  const { page } = await openFile(800, '2999-12-01')
+  const texts = drawn(page.current).flatMap((el) => [el.props.children].flat(Infinity))
+  expect(texts).not.toContain('mark_all_paid')
+  expect(texts.join(' ')).toContain('mark_all_from')
   await page.unmount()
 })

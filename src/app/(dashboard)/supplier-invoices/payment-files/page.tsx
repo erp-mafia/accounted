@@ -37,6 +37,7 @@ import { failureDescription } from '@/lib/browser/action-failure'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { cn, formatCurrency, formatDate, formatRowAmount } from '@/lib/utils'
 import { collectPages } from '@/lib/lists/collect-pages'
+import { futurePaymentDateRefusal } from '@/lib/invoices/payment-date'
 import type { SupplierPaymentBatch, SupplierPaymentBatchItem } from '@/types'
 
 type BatchListRow = SupplierPaymentBatch & { settled_count: number }
@@ -232,6 +233,7 @@ export default function PaymentFilesPage() {
           skippedSettled += 1
           continue
         }
+        if (futurePaymentDateRefusal(item.payment_date)) continue
         const label = `${item.payee_name} · ${invoice.supplier_invoice_number ?? item.reference}`
         try {
           const res = await fetch(`/api/supplier-invoices/${item.supplier_invoice_id}/mark-paid`, {
@@ -289,10 +291,14 @@ export default function PaymentFilesPage() {
     }
   }
 
-  const detailUnsettled =
-    detail?.items.filter(
-      (item) => item.invoice && item.invoice.remaining_amount > SETTLED_EPSILON,
-    ).length ?? 0
+  const unsettledItems = detail?.items.filter((item) => item.invoice && item.invoice.remaining_amount > SETTLED_EPSILON) ?? []
+  // A payment is booked the day the money moves, so a line dated ahead waits:
+  // the door refuses it, and every line of a file made today for its due dates was listed as failed.
+  const bookableItems = unsettledItems.filter((item) => !futurePaymentDateRefusal(item.payment_date))
+  const nextBookable = unsettledItems
+    .filter((item) => futurePaymentDateRefusal(item.payment_date))
+    .map((item) => item.payment_date)
+    .sort()[0]
 
   return (
     <div className="space-y-8">
@@ -526,8 +532,11 @@ export default function PaymentFilesPage() {
                     </ul>
                   </AttnLine>
                 )}
-                {detail.status === 'created' && detailUnsettled > 0 && (
-                  <p className="text-xs text-muted-foreground">{t('mark_all_hint')}</p>
+                {detail.status === 'created' && unsettledItems.length > 0 && (
+                  <p className="text-xs text-muted-foreground">
+                    {t('mark_all_hint')}
+                    {nextBookable && ` ${t('mark_all_from', { date: formatDate(nextBookable) })}`}
+                  </p>
                 )}
               </SlideOverBody>
               <SlideOverFooter>
@@ -542,9 +551,9 @@ export default function PaymentFilesPage() {
                       {t('download_again')}
                     </Button>
                   )}
-                  {detail.status === 'created' && canWrite && detailUnsettled > 0 && (
+                  {detail.status === 'created' && canWrite && bookableItems.length > 0 && (
                     <Button onClick={handleMarkAllPaid} loading={markingAll}>
-                      {t('mark_all_paid', { count: detailUnsettled })}
+                      {t('mark_all_paid', { count: bookableItems.length })}
                     </Button>
                   )}
                 </div>
