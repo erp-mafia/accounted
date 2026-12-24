@@ -70,11 +70,6 @@ export function checkEmployeeAccountChecksum(
   return validateSwedishAccountChecksum(clearing, account)
 }
 
-/** Advisory (non-blocking) message shown when the check digit looks wrong. */
-export const BANK_CHECKSUM_WARNING_SV =
-  'Kontrollsiffran verkar inte stämma. Dubbelkolla numret, du kan spara ändå.'
-
-
 export type BankIssueCode =
   | 'clearing_format'
   | 'account_format'
@@ -140,10 +135,12 @@ export function validateEmployeeBankAccount(
 }
 
 /**
- * Why a payee cannot be written into a payment file. The same verdict for
- * every format: a pair that names a payable account is carried by all of them.
+ * Why a payee cannot be paid. A payment file: the same verdict for every
+ * format, a pair that names a payable account is carried by all of them. The
+ * company's bank asked directly may need more of the pair than a file does
+ * (clearing_fifth_digit, bankPaymentAccountProblem in swedbank.ts).
  */
-export type PayeeAccountProblem = DomesticAccountProblem
+export type PayeeAccountProblem = DomesticAccountProblem | 'clearing_fifth_digit'
 
 /**
  * What is wrong and what to do about it, in Swedish, as the tail of a
@@ -156,6 +153,18 @@ export const PAYEE_ACCOUNT_PROBLEM_SV: Record<PayeeAccountProblem, string> = {
     'clearingnumret är ogiltigt (4 siffror, eller 5 siffror som börjar med 8 för Swedbank). Rätta bankuppgifterna.',
   account_format:
     'kontonumret är ogiltigt (5-10 siffror, utan clearingnummer). Rätta bankuppgifterna.',
+  clearing_fifth_digit:
+    'clearingnumret börjar med 8 men har bara fyra siffror, och banken ni betalar från behöver alla fem. Lägg till den femte siffran (den står ofta efter ett bindestreck, till exempel 8327-9) och kontrollera att kontonumret stämmer.',
+}
+
+/** PAYEE_ACCOUNT_PROBLEM_SV in English, for a person who reads the app in it. */
+const PAYEE_ACCOUNT_PROBLEM_EN: Record<PayeeAccountProblem, string> = {
+  clearing_format:
+    'the clearing number is not valid (4 digits, or 5 digits starting with 8 for Swedbank). Correct the bank details.',
+  account_format:
+    'the account number is not valid (5-10 digits, without the clearing number). Correct the bank details.',
+  clearing_fifth_digit:
+    'the clearing number starts with 8 but has only four digits, and the bank you pay from needs all five. Add the fifth digit (it often follows a hyphen, for example 8327-9) and check that the account number is right.',
 }
 
 /**
@@ -168,7 +177,7 @@ export const PAYEE_ACCOUNT_PROBLEM_SV: Record<PayeeAccountProblem, string> = {
 export function payeeAccountProblem(
   clearingInput: string | null | undefined,
   accountInput: string | null | undefined,
-): PayeeAccountProblem | null {
+): DomesticAccountProblem | null {
   const resolved = resolveDomesticBankAccount(clearingInput, accountInput)
   return resolved.ok ? null : resolved.problem
 }
@@ -190,13 +199,16 @@ export class PayeeAccountError extends Error {
 }
 
 /**
- * One Swedish message for a list of payees a file cannot carry, grouped by
- * problem so ten employees with the same problem read as one sentence:
- * "Anna Ek, Bo Ek: kontonumret är ogiltigt ...". Names only, never numbers.
+ * One message, in Swedish unless asked otherwise, for a list of payees that
+ * cannot be paid, grouped by problem so ten employees with the same problem
+ * read as one sentence: "Anna Ek, Bo Ek: kontonumret är ogiltigt ...". Names
+ * only, never numbers.
  */
 export function describePayeeAccountProblems(
   payees: ReadonlyArray<{ name: string; problem: PayeeAccountProblem }>,
+  locale: 'sv' | 'en' = 'sv',
 ): string {
+  const texts = locale === 'en' ? PAYEE_ACCOUNT_PROBLEM_EN : PAYEE_ACCOUNT_PROBLEM_SV
   const namesByProblem = new Map<PayeeAccountProblem, string[]>()
   for (const { name, problem } of payees) {
     const names = namesByProblem.get(problem)
@@ -204,7 +216,7 @@ export function describePayeeAccountProblems(
     else namesByProblem.set(problem, [name])
   }
   return [...namesByProblem.entries()]
-    .map(([problem, names]) => `${names.join(', ')}: ${PAYEE_ACCOUNT_PROBLEM_SV[problem]}`)
+    .map(([problem, names]) => `${names.join(', ')}: ${texts[problem]}`)
     .join(' ')
 }
 

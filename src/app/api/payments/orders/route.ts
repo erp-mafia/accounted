@@ -7,7 +7,7 @@ import { preparePaymentOrders } from '@/lib/payments/orders/prepare'
 import type { SkattekontoPaymentWarning } from '@/lib/payments/orders/prepare-skattekonto'
 import { salariesLookingPaid, type SalaryLooksPaid } from '@/lib/payments/orders/salary-looks-paid'
 import { skattekontoOrdersDuplicates } from '@/lib/payments/orders/skattekonto-day'
-import { isBankConfirming, isKeptInStoppedSigning, isSignableAgain, PAYMENT_ORDER_STATUSES } from '@/lib/payments/orders/status'
+import { endedAtBank, isBankConfirming, isKeptInStoppedSigning, isSignableAgain, PAYMENT_ORDER_STATUSES } from '@/lib/payments/orders/status'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { INVOICE_DOCUMENT_COLUMNS } from '@/lib/payments/orders/invoice-document'
 import { secondSignatureHere, secondSignatureViaApi } from '@/lib/payments/orders/second-signature'
@@ -33,6 +33,8 @@ const PrepareSchema = z.object({
  * signing_stopped: unsigned at the bank in a signing that stopped (the bank
  * did not confirm its cancel, or takes no more BankID on it): not on its way,
  * a person cancels it (isKeptInStoppedSigning).
+ * ended_at_bank: it ended at the bank with what it was to pay still to pay
+ * (endedAtBank).
  * sign_second: the bank waits for another signatory and takes that signature
  * through the API, so they sign here: decided per signing, as Kontrasignera
  * signs the whole basket (second-signature.ts).
@@ -61,12 +63,12 @@ export const GET = withRouteContext('payment_orders.list', async (request, { sup
   // Named columns: what a person needs to follow a payment, never internals
   // such as the idempotency key. provider_error_message is a sanitised text.
   // The invoice brings what its document states, so the approver checks the
-  // payment against the supplier's own invoice. provider_payment_id is read
-  // for sign_again and signing_stopped only and left out of the answer.
+  // payment against the supplier's own invoice. provider_payment_id and the
+  // user in cancelled_by are read for the flags only and left out of the answer.
   let query = supabase
     .from('payment_orders')
     .select(
-      `id, purpose, supplier_invoice_id, salary_run_id, employee_id, batch_id, status, amount, currency, requested_execution_date, cash_account_id, payee_type, payee_bankgiro, payee_plusgiro, payee_clearing, payee_account, payee_iban, payee_name, payee_source, payee_check, reference_type, reference, counter_account, end_to_end_id, provider, provider_payment_id, provider_status, provider_status_at, provider_error_code, provider_error_message, create_started_at, outcome_unknown_at, fx_total_amount, fx_fee, approved_by, approved_at, submitted_at, signed_at, executed_at, cancelled_at, matched_at, created_at, updated_at, supplier_invoice:supplier_invoices(supplier_invoice_number, supplier:suppliers(name), ${INVOICE_DOCUMENT_COLUMNS})`,
+      `id, purpose, supplier_invoice_id, salary_run_id, employee_id, batch_id, status, amount, currency, requested_execution_date, cash_account_id, payee_type, payee_bankgiro, payee_plusgiro, payee_clearing, payee_account, payee_iban, payee_name, payee_source, payee_check, reference_type, reference, counter_account, end_to_end_id, provider, provider_payment_id, provider_status, provider_status_at, provider_error_code, provider_error_message, create_started_at, outcome_unknown_at, fx_total_amount, fx_fee, approved_by, approved_at, submitted_at, signed_at, executed_at, cancelled_at, cancelled_by, matched_at, created_at, updated_at, supplier_invoice:supplier_invoices(supplier_invoice_number, supplier:suppliers(name), ${INVOICE_DOCUMENT_COLUMNS})`,
     )
     .eq('company_id', companyId)
     .order('created_at', { ascending: false })
@@ -114,6 +116,7 @@ export const GET = withRouteContext('payment_orders.list', async (request, { sup
       bank_confirming: isBankConfirming(row, signing),
       sign_again: isSignableAgain(row, signing),
       signing_stopped: isKeptInStoppedSigning(row, signing),
+      ended_at_bank: endedAtBank(row),
       sign_second: row.status === 'awaiting_second_signer' && row.batch_id !== null && secondHere.has(row.batch_id),
     }
   })
@@ -158,7 +161,7 @@ export const GET = withRouteContext('payment_orders.list', async (request, { sup
   }
   return NextResponse.json({
     data: listed.map(({ row, ...flags }) => {
-      const { provider_payment_id: _bankPaymentId, ...r } = row
+      const { provider_payment_id: _bankPaymentId, cancelled_by: _userId, ...r } = row
       const possible = duplicates.get(row.id)
       const paid = looksPaid.get(row.id)
       const note = approvalNotes.get(row.id)
