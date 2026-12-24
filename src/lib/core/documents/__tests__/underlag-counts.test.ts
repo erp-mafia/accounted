@@ -82,10 +82,43 @@ describe('countUnderlagForJournalEntries', () => {
     expect(await countUnderlagForJournalEntries(supabase as unknown as SupabaseClient, 'company-1', [])).toEqual({
       counts: {},
       invoice_references: {},
+      mileage_references: {},
       no_doc_required: {},
       first_document: {},
     })
     expect(findCalls('document_attachments', 'in')).toEqual([])
+  })
+
+  it("counts a milersättning verifikat's booked körjournal trips, apart from its documents", async () => {
+    // uuid(1) was booked from two trips; uuid(2) has only a draft trip
+    // pointing at it, uuid(3) only another company's trip, and uuid(9),
+    // which nobody asked about, must not leak into the answer.
+    const { supabase } = createRowsMockSupabase({
+      document_attachments: [],
+      supplier_invoices: [],
+      supplier_invoice_payments: [],
+      invoices: [],
+      invoice_payments: [],
+      journal_entry_no_doc_required: [],
+      mileage_trips: [
+        { id: 't1', company_id: 'company-1', status: 'booked', journal_entry_id: uuid(1) },
+        { id: 't2', company_id: 'company-1', status: 'booked', journal_entry_id: uuid(1) },
+        { id: 't3', company_id: 'company-1', status: 'draft', journal_entry_id: uuid(2) },
+        { id: 't4', company_id: 'company-2', status: 'booked', journal_entry_id: uuid(3) },
+        { id: 't5', company_id: 'company-1', status: 'booked', journal_entry_id: uuid(9) },
+      ],
+    })
+
+    const result = await countUnderlagForJournalEntries(
+      supabase as unknown as SupabaseClient,
+      'company-1',
+      [uuid(1), uuid(2), uuid(3)],
+    )
+
+    expect(result.mileage_references).toEqual({ [uuid(1)]: 2 })
+    // A trip is not a document: no paperclip for it.
+    expect(result.counts).toEqual({})
+    expect(result.first_document).toEqual({})
   })
 
   it("names each entry's first document: its newest attached file, else a supplier invoice's", async () => {

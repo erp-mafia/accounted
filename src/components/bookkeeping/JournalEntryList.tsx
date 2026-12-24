@@ -711,9 +711,10 @@ export default function JournalEntryList({
   const [attachmentCounts, setAttachmentCounts] = useState<Record<string, number>>({})
   // Each row's first underlag (the counts carry it): what its paperclip previews on hover.
   const [firstDocument, setFirstDocument] = useState<Record<string, string>>({})
-  // Entries a customer invoice points at (registration link or payment row):
-  // backed by that invoice under BFL 5 kap 7 § (hänvisning), the same verdict
-  // the dashboard badge (verifikat_without_documents) and the verifikat page
+  // Entries a customer invoice points at (registration link or payment row),
+  // or a milersättning verifikat its booked körjournal trips back: backed by
+  // that record under BFL 5 kap 7 § (hänvisning), the same verdict the
+  // dashboard badge (verifikat_without_documents) and the verifikat page
   // reach. Not a document, so no paperclip; but no "Underlag saknas" either.
   const [invoiceReferenced, setInvoiceReferenced] = useState<Set<string>>(new Set())
   // Counts arrive in a second request, after the rows are already painted.
@@ -931,10 +932,13 @@ export default function JournalEntryList({
             `/api/documents/counts?journal_entry_ids=${batch.join(',')}`
           )
           if (!res.ok) return empty
-          const { data, invoice_references, no_doc_required } = await res.json()
+          const { data, invoice_references, mileage_references, no_doc_required } = await res.json()
           return {
             counts: (data || {}) as Record<string, number>,
-            referenced: Object.keys((invoice_references || {}) as Record<string, number>),
+            referenced: [
+              ...Object.keys((invoice_references || {}) as Record<string, number>),
+              ...Object.keys((mileage_references || {}) as Record<string, number>),
+            ],
             exempt: (no_doc_required || {}) as Record<string, string | null>,
           }
         })
@@ -1071,14 +1075,24 @@ export default function JournalEntryList({
       chunkParams.set('include_counts', 'true')
       const res = await fetch(`/api/bookkeeping/journal-entries?${chunkParams}`)
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
-      const { data, count, attachment_counts, invoice_references, no_doc_required, reversed_by, first_document, k3_transition_voucher_id } =
-        await res.json()
+      const {
+        data,
+        count,
+        attachment_counts,
+        invoice_references,
+        mileage_references,
+        no_doc_required,
+        reversed_by,
+        first_document,
+        k3_transition_voucher_id,
+      } = await res.json()
       if (reversed_by && typeof reversed_by === 'object') Object.assign(carriedReversedBy, reversed_by)
       if (typeof k3_transition_voucher_id === 'string') carriedK3TransitionVoucher = k3_transition_voucher_id
       if (first_document && typeof first_document === 'object') Object.assign(carriedFirstDocument, first_document)
       if (attachment_counts && invoice_references && no_doc_required) {
         Object.assign(carriedCounts, attachment_counts as Record<string, number>)
         carriedReferenced.push(...Object.keys(invoice_references as Record<string, number>))
+        carriedReferenced.push(...Object.keys((mileage_references || {}) as Record<string, number>))
         Object.assign(carriedExempt, no_doc_required as Record<string, string | null>)
       } else {
         countsCarried = false

@@ -1,6 +1,7 @@
 import { chunk } from '@/lib/utils'
 import type { SupabaseDataClient } from '@/lib/supabase/data-client'
 import { getInvoiceReferencesForJournalEntries } from '@/lib/core/bookkeeping/journal-entry-references'
+import { bookedTripCounts } from '@/lib/core/documents/mileage-underlag'
 import { paymentUnderlagDocuments, type PaidSupplierInvoice } from '@/lib/core/documents/payment-underlag'
 
 /**
@@ -15,6 +16,11 @@ export interface UnderlagCounts {
   counts: Record<string, number>
   /** Customer invoices referencing each journal entry id; entries with none are absent. */
   invoice_references: Record<string, number>
+  /**
+   * Booked körjournal trips linked to each journal entry id (the milersättning
+   * verifikat they back); entries with none are absent.
+   */
+  mileage_references: Record<string, number>
   /** Entries marked "Inget underlag krävs", with the reason given; entries not marked are absent. */
   no_doc_required: Record<string, string | null>
   /**
@@ -54,6 +60,11 @@ export interface UnderlagCounts {
  * paperclip with nothing behind it, but it must stop warning "Underlag
  * saknas" for an entry the verifikat page already lists an invoice on.
  *
+ * `mileage_references` counts, per entry, the BOOKED körjournal trips linked
+ * to it, the underlag of a milersättning verifikat (bookedTripCounts,
+ * lib/core/documents/mileage-underlag.ts). Kept apart from `counts` for the
+ * same reason as invoice_references: a trip is not a document row.
+ *
  * `no_doc_required` holds the entries the user marked "Inget underlag
  * krävs" (journal_entry_no_doc_required), with their reason: the third input
  * of the missing-underlag warning. The list used to read every exemption of
@@ -67,12 +78,19 @@ export async function countUnderlagForJournalEntries(
   companyId: string,
   journalEntryIds: readonly string[],
 ): Promise<UnderlagCounts> {
-  const out: UnderlagCounts = { counts: {}, invoice_references: {}, no_doc_required: {}, first_document: {} }
+  const out: UnderlagCounts = {
+    counts: {},
+    invoice_references: {},
+    mileage_references: {},
+    no_doc_required: {},
+    first_document: {},
+  }
   const chunks = chunk(journalEntryIds, UNDERLAG_COUNTS_CHUNK)
   const results = await Promise.all(chunks.map((ids) => countChunk(supabase, companyId, ids)))
   for (const r of results) {
     Object.assign(out.counts, r.counts)
     Object.assign(out.invoice_references, r.invoice_references)
+    Object.assign(out.mileage_references, r.mileage_references)
     Object.assign(out.no_doc_required, r.no_doc_required)
     Object.assign(out.first_document, r.first_document)
   }
@@ -82,7 +100,7 @@ export async function countUnderlagForJournalEntries(
 async function countChunk(supabase: SupabaseDataClient, companyId: string, ids: string[]): Promise<UnderlagCounts> {
   const inList = `(${ids.join(',')})`
   // Every read is independent of the others: one round trip, not two.
-  const [directRes, siRes, sipRes, exemptRes, invoiceRefs] = await Promise.all([
+  const [directRes, siRes, sipRes, exemptRes, invoiceRefs, tripCounts] = await Promise.all([
     supabase
       .from('document_attachments')
       .select('id, journal_entry_id')
@@ -118,6 +136,7 @@ async function countChunk(supabase: SupabaseDataClient, companyId: string, ids: 
       .eq('company_id', companyId)
       .in('journal_entry_id', ids),
     getInvoiceReferencesForJournalEntries(supabase, companyId, ids),
+    bookedTripCounts(supabase, companyId, ids),
   ])
 
   if (directRes.error) throw directRes.error
@@ -195,9 +214,10 @@ async function countChunk(supabase: SupabaseDataClient, companyId: string, ids: 
   for (const [journalEntryId, invoiceIds] of invoiceRefs) {
     if (requested.has(journalEntryId)) invoice_references[journalEntryId] = invoiceIds.length
   }
+  const mileage_references: Record<string, number> = Object.fromEntries(tripCounts)
   const no_doc_required: Record<string, string | null> = {}
   for (const row of (exemptRes.data ?? []) as { journal_entry_id: string; reason: string | null }[]) {
     if (requested.has(row.journal_entry_id)) no_doc_required[row.journal_entry_id] = row.reason
   }
-  return { counts, invoice_references, no_doc_required, first_document }
+  return { counts, invoice_references, mileage_references, no_doc_required, first_document }
 }
