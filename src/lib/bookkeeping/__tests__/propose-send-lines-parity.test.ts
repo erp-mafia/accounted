@@ -291,7 +291,7 @@ describe('rows edited in the dialog before the invoice had its number', () => {
   })
 
   it('keep every text a person wrote', async () => {
-    const own = ['Konsultation, etapp 1', 'Enligt utkast 2', '']
+    const own = ['Konsultation, etapp 1', 'Enligt utkast 1a2b3c4d', '']
     const lines = await bookedAs({ ...draft, invoice_number: '2026-042' }, (line) => ({ ...line, line_description: own[['1510', '3001', '2611'].indexOf(line.account_number)] }))
     expect(lines.map((line) => line.line_description)).toEqual(own)
   })

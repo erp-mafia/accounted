@@ -94,8 +94,8 @@ const draftTag = (invoiceId: string) => `utkast ${invoiceId.slice(0, 8)}`
 /**
  * What names the invoice in a row's text: its number, which says what the
  * verifikation is about (BFL 5 kap 7 §), or the draft tag before it has one.
- * Every door numbers the invoice before it books it, so only rows made
- * earlier, the send dialog's, hold a draft tag (withInvoiceNumber).
+ * Every door numbers an invoice of ours before it books it. The send dialog
+ * makes its rows earlier, so those hold the draft tag (withInvoiceNumber).
  */
 export function invoiceTag(invoice: Pick<Invoice, 'id' | 'invoice_number'>): string {
   return invoice.invoice_number ?? draftTag(invoice.id)
