@@ -210,7 +210,7 @@ export async function monthsWithoutRdHours(
 
 /** A payslip as the calculation leaves it, with what the warnings name it by. */
 export type RdMonthPayslip = RdDeductionRunRow & RdMonthRow & {
-  employee?: { first_name?: string | null; last_name?: string | null; rd_deduction?: boolean | null; f_skatt_status?: string | null } | null
+  employee?: { first_name?: string | null; last_name?: string | null; rd_deduction?: boolean | null } | null
 }
 
 /** What the person approving the run should hear about the avdrag, from the figures just calculated. */

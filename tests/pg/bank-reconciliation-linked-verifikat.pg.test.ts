@@ -303,6 +303,9 @@ async function answers(client: PoolClient, b: Books, ids: string[], read: Read, 
      ) AS answer`,
     [b.companyId, read.account, read.from, read.to, read.account === '1932' ? 'EUR' : 'SEK', b.cash[read.account], ids],
   )
+  // The one list without an order of its own: the app reads the years as a set.
+  const items = rows[0].answer.items as { fiscal_year_starts: string[] }
+  items.fiscal_year_starts.sort()
   return rows[0].answer
 }
 

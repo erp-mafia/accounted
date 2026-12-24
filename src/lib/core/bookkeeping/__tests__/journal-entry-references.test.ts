@@ -24,10 +24,12 @@ import { MAX_CHAIN_WALK } from '../correction-chain'
  *                                 file and a registration verifikat)
  *   8. journal_entries           (the entry's own source_type / source_id)
  *   9. salary_runs               (by id: only when step 8 says salary_payment)
+ *  10. journal_entries           (the corrected original: only for a correction)
+ *  11. mileage_trips             (the booked trips behind it)
  *
- * Steps 8 and 9 run LAST on purpose: every case below that enqueues only the
+ * Steps 8 to 11 run LAST on purpose: every case below that enqueues only the
  * invoice arms leaves the queue empty there, which the mock resolves as
- * `{ data: null }`, i.e. no salary reference.
+ * `{ data: null }`, i.e. no salary and no körjournal reference.
  */
 describe('getJournalEntryUnderlagReferences', () => {
   const run = (results: { data: unknown }[]) => {
@@ -281,6 +283,76 @@ describe('getJournalEntryUnderlagReferences', () => {
     ])
 
     expect(refs).toEqual([])
+  })
+
+  it('surfaces the körjournal a milersättning verifikat was booked from, with its booked trip count', async () => {
+    const { supabase, enqueueMany, findCalls } = createQueuedMockSupabase()
+    enqueueMany([
+      { data: [] }, // 1. invoices direct
+      { data: [] }, // 2. invoice_payments
+      { data: [] }, // 4. supplier registration
+      { data: [] }, // 5. supplier payment
+      { data: [] }, // 6. supplier_invoice_payments
+      { data: { source_type: 'manual', source_id: null } }, // 8. journal_entries
+      { data: [{ journal_entry_id: 'je-1' }, { journal_entry_id: 'je-1' }] }, // 11. mileage_trips
+    ])
+    const refs = await getJournalEntryUnderlagReferences(supabase as unknown as SupabaseClient, 'company-1', 'je-1')
+
+    expect(refs).toEqual([{ type: 'mileage', id: 'je-1', number: '2' }])
+    // The company's booked trips on this verifikat only: a draft trip backs nothing.
+    expect(findCalls('mileage_trips', 'eq')).toEqual([
+      ['company_id', 'company-1'],
+      ['status', 'booked'],
+    ])
+    expect(findCalls('mileage_trips', 'in')).toEqual([['journal_entry_id', ['je-1']]])
+  })
+
+  it('names the körjournal on a correction, whose trips stay on the verifikat it corrects', async () => {
+    const { supabase, enqueueMany, findCalls } = createQueuedMockSupabase()
+    enqueueMany([
+      { data: [] }, // 1. invoices direct
+      { data: [] }, // 2. invoice_payments
+      { data: [] }, // 4. supplier registration
+      { data: [] }, // 5. supplier payment
+      { data: [] }, // 6. supplier_invoice_payments
+      { data: { source_type: 'correction', source_id: null, correction_of_id: 'je-booked' } }, // 8. journal_entries
+      { data: { id: 'je-booked', correction_of_id: null, source_type: 'manual', source_id: null } }, // 10. the original
+      { data: [{ journal_entry_id: 'je-booked' }, { journal_entry_id: 'je-booked' }] }, // 11. mileage_trips
+    ])
+    const refs = await getJournalEntryUnderlagReferences(supabase as unknown as SupabaseClient, 'company-1', 'je-1')
+
+    expect(refs).toEqual([{ type: 'mileage', id: 'je-1', number: '2' }])
+    expect(findCalls('mileage_trips', 'in')).toEqual([['journal_entry_id', ['je-booked']]])
+  })
+
+  it('names no körjournal when no booked trip is behind the verifikat', async () => {
+    const refs = await run([
+      { data: [] }, // 1. invoices direct
+      { data: [] }, // 2. invoice_payments
+      { data: [] }, // 4. supplier registration
+      { data: [] }, // 5. supplier payment
+      { data: [] }, // 6. supplier_invoice_payments
+      { data: { source_type: 'manual', source_id: null } }, // 8. journal_entries
+      { data: [] }, // 11. mileage_trips
+    ])
+
+    expect(refs).toEqual([])
+  })
+
+  it('throws when the körjournal cannot be read, instead of answering a verifikat without underlag', async () => {
+    const { supabase, enqueueMany } = createQueuedMockSupabase()
+    enqueueMany([
+      { data: [] }, // 1. invoices direct
+      { data: [] }, // 2. invoice_payments
+      { data: [] }, // 4. supplier registration
+      { data: [] }, // 5. supplier payment
+      { data: [] }, // 6. supplier_invoice_payments
+      { data: { source_type: 'manual', source_id: null } }, // 8. journal_entries
+      { data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } }, // 11. mileage_trips
+    ])
+    await expect(
+      getJournalEntryUnderlagReferences(supabase as unknown as SupabaseClient, 'company-1', 'je-1'),
+    ).rejects.toMatchObject({ code: '57014' })
   })
 
   it('throws when the salary run cannot be read, instead of answering a verifikat without underlag', async () => {

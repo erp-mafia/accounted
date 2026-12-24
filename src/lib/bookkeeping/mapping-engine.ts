@@ -2,10 +2,13 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import {
   generateInputVatLine,
   generateReverseChargePurchaseLines,
+  getVatRate,
   DEFAULT_REVERSE_CHARGE_KIND,
 } from './vat-entries'
 import { chartVatTreatmentsLoader, type ChartVatTreatmentsLoader } from './chart-vat-treatments'
 import { reconcileRcBasisWithChart } from './rc-basis-reconcile'
+import { capitalizationLimit } from './capitalization-limit'
+import { splitGrossVat } from './gross-split'
 import { resolveSekAmount as resolveSekAmountLenient, resolveSekAmountOrNull } from './currency-utils'
 import { findMatchingTemplates, buildMappingResultFromTemplate } from './booking-templates'
 import {
@@ -32,7 +35,7 @@ import type {
 } from '@/types'
 import { createLogger } from '@/lib/logger'
 import { ownerSettlementAccount } from '@/lib/company/entity-type'
-import { vatTreatmentForRegistration, type VatRegistration } from './vat-registration'
+import { isRateBearing, vatTreatmentForRegistration, type VatRegistration } from './vat-registration'
 import { resolveSkattekontoAccount, templateTouchesSkattekonto } from '@/lib/skatteverket/skattekonto-account'
 import { readSkattekontoInBooksOrDefault } from '@/lib/company/skattekonto-in-books'
 import { isBookingPrecedentEnabled } from '@/lib/env/booking-precedent-switch'
@@ -40,31 +43,6 @@ import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { chunk } from '@/lib/utils'
 
 const log = createLogger('mapping-engine')
-
-// Half of prisbasbelopp per year (used for capitalization threshold)
-const PRISBASBELOPP_HALVES: Record<number, number> = {
-  2024: 28650,  // PBB 57,300
-  2025: 29400,  // PBB 58,800
-  2026: 29600,  // PBB 59,200
-  2027: 29800,  // PBB 59,600 (regeringen.se, 2026-09-24)
-}
-const LATEST_KNOWN_YEAR = 2027
-
-/**
- * The years with a known threshold. A year missing here silently uses
- * LATEST_KNOWN_YEAR, so lib/salary/__tests__/rates-calendar.test.ts fails CI
- * once next year is due (PAYROLL_RATES_DUE) and still absent.
- */
-export const CAPITALIZATION_THRESHOLD_YEARS: ReadonlySet<number> = new Set(
-  Object.keys(PRISBASBELOPP_HALVES).map(Number),
-)
-
-export function getCapitalizationThreshold(year: number): number {
-  const threshold = PRISBASBELOPP_HALVES[year]
-  if (threshold) return threshold
-  log.warn(`No prisbasbelopp for ${year}, using ${LATEST_KNOWN_YEAR} value`)
-  return PRISBASBELOPP_HALVES[LATEST_KNOWN_YEAR]
-}
 
 /**
  * The SEK value of a transaction, or null when it cannot be established.
@@ -582,18 +560,18 @@ function buildResult(
 
   // Capitalization threshold for equipment (IL 18 kap 4 §, "inventarier av
   // mindre värde"): below half prisbasbelopp it may be expensed straight to a
-  // 54xx förbrukningsinventarie account, above it must be capitalised to 12xx
-  // and depreciated.
+  // 54xx förbrukningsinventarie account, from there up it must be capitalised
+  // to 12xx and depreciated.
   //
   // The threshold is a SEK figure, so the amount compared against it has to be
   // SEK as well. Comparing a raw 3000 EUR laptop (about 34 500 kr) against the
   // 29 600 kr limit for 2026 reads as "under the limit" and expenses a
   // capital asset to 5410: no avskrivning, wrong balansräkning, and a
   // skattemässig error. Only rules that can actually capitalise are affected.
-  let capitalizationUndecided = false
+  let capitalizationUndecided: string | null = null
   if (rule.capitalized_debit_account) {
-    const year = new Date(transaction.date).getFullYear()
-    const threshold = rule.capitalization_threshold ?? getCapitalizationThreshold(year)
+    // A bank row does not say which räkenskapsår the purchase belongs to: the lowest limit its date can have.
+    const threshold = rule.capitalization_threshold ?? capitalizationLimit([transaction.date], [])
     const sekAmount = transactionSek(transaction)
 
     if (sekAmount === null) {
@@ -601,15 +579,26 @@ function buildResult(
       // branches are a guess and a wrong guess is a depreciation and tax
       // error, so decline to auto-classify and hand it to the user instead
       // of faking a conversion.
-      capitalizationUndecided = true
+      capitalizationUndecided = 'växelkurs saknas'
       log.warn('capitalization threshold undecidable: transaction has no SEK value', {
         transactionId: transaction.id,
         currency: transaction.currency,
         ruleId: rule.id,
         ruleName: rule.rule_name,
       })
-    } else if (Math.abs(sekAmount) > threshold) {
-      debitAccount = rule.capitalized_debit_account
+    } else if (threshold === null) {
+      // Another year's limit would be the same kind of guess.
+      capitalizationUndecided = 'gränsen för köpets räkenskapsår är inte känd'
+      log.warn('capitalization threshold undecidable: no limit known for the date', {
+        transactionId: transaction.id,
+        date: transaction.date,
+        ruleId: rule.id,
+        ruleName: rule.rule_name,
+      })
+    } else {
+      // The limit is on the cost without its VAT, whether the company deducts it or not.
+      const vatRate = isRateBearing(rule.vat_treatment) ? getVatRate(rule.vat_treatment) : 0
+      if (splitGrossVat(Math.abs(sekAmount), vatRate).net >= threshold) debitAccount = rule.capitalized_debit_account
     }
   }
 
@@ -662,8 +651,8 @@ function buildResult(
 
   // An undecidable capitalization check must not auto-post: drop the
   // confidence under the auto-book bar (0.8 in lib/transactions/ingest.ts),
-  // force review, and say why in the suggestion label so the user sees the
-  // missing rate rather than a silently expensed asset.
+  // force review, and say in the suggestion label what is missing, rather than
+  // silently expensing an asset.
   return {
     rule,
     debit_account: debitAccount,
@@ -676,7 +665,7 @@ function buildResult(
     default_private: rule.default_private,
     vat_lines: vatLines,
     description: capitalizationUndecided
-      ? `${rule.rule_name} (granska: växelkurs saknas, går inte att avgöra om beloppet överstiger halva prisbasbeloppet)`
+      ? `${rule.rule_name} (granska: ${capitalizationUndecided}, går inte att avgöra om beloppet överstiger halva prisbasbeloppet)`
       : rule.rule_name,
   }
 }

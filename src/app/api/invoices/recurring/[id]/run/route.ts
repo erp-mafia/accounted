@@ -1,4 +1,6 @@
 import { NextResponse } from 'next/server'
+import { RunRecurringScheduleSchema } from '@/lib/api/schemas'
+import { validateBody } from '@/lib/api/validate'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { errorResponse, errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import {
@@ -30,6 +32,12 @@ import type { RecurringInvoiceSchedule, RecurringInvoiceScheduleItem } from '@/t
  * gated on its claim, and the same hold for a run that did not finish
  * (accounted#213). The period moves on with the record.
  *
+ * The run is claimed from the last run the person saw (expected_last_run_at),
+ * not from the one read here. A run that completed, or was kept for them to
+ * check, while its answer was lost has moved the schedule on: the same press
+ * sent again matches nothing and gets the same 409, and one made from the
+ * list, which shows that run, goes through.
+ *
  * next_run_date moves only when this run is the one that was due: on or
  * after the schedule's run date (a run the cron skipped, held for a person,
  * or has not reached yet today). Left behind, the cron's stale roll said
@@ -42,9 +50,19 @@ import type { RecurringInvoiceSchedule, RecurringInvoiceScheduleItem } from '@/t
  */
 export const POST = withRouteContext(
   'recurring_invoice.run_now',
-  async (_request, ctx, { params }: { params: Promise<{ id: string }> }) => {
+  async (request, ctx, { params }: { params: Promise<{ id: string }> }) => {
     const { id } = await params
     const { supabase, companyId, log, requestId } = ctx
+
+    // A tab from before the body existed sends none: the run is then claimed
+    // from the row as it is read here.
+    const raw = (await request.text()).trim()
+    let expectedLastRunAt: string | null | undefined
+    if (raw) {
+      const body = await validateBody(new Request(request.url, { method: 'POST', body: raw }), RunRecurringScheduleSchema)
+      if (!body.success) return body.response
+      expectedLastRunAt = body.data.expected_last_run_at
+    }
 
     const { data: schedule, error } = await supabase
       .from('recurring_invoice_schedules')
@@ -61,7 +79,10 @@ export const POST = withRouteContext(
       )
     }
 
-    const typed = schedule as RecurringInvoiceSchedule & {
+    const typed = {
+      ...schedule,
+      ...(expectedLastRunAt !== undefined && { last_run_at: expectedLastRunAt }),
+    } as RecurringInvoiceSchedule & {
       items: RecurringInvoiceScheduleItem[]
     }
 

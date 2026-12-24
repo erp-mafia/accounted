@@ -669,6 +669,16 @@ describe('Accounted://attention: reconciliation_due', () => {
     enqueue({ data: [] })
     const out = (await attentionResource.read(ctx(supabase))) as AttentionResponse
     expect(out.categories.find((c) => c.key === 'reconciliation_due')).toBeUndefined()
+    expect(out.could_not_read).toBeUndefined()
+  })
+
+  it('names the category when the sign-offs could not be read: that is not the same as none due', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueueEmpty(enqueue)
+    enqueue({ data: null, error: { message: 'statement timeout' } })
+    const out = (await attentionResource.read(ctx(supabase))) as AttentionResponse
+    expect(out.categories.find((c) => c.key === 'reconciliation_due')).toBeUndefined()
+    expect(out.could_not_read?.categories).toEqual(['reconciliation_due'])
   })
 })
 

@@ -66,6 +66,7 @@ vi.mock('@/lib/api/idempotency', async () => {
 import {
   validateApiKey,
   createServiceClientNoCookies,
+  KEY_UNREAD_ANSWER,
   RATE_LIMIT_RETRY_AFTER_SECONDS,
 } from '@/lib/auth/api-keys'
 import {
@@ -260,6 +261,27 @@ describe('withApiV1: auth', () => {
     )
     expect(res.status).toBe(401)
     expect(res.headers.get('Retry-After')).toBeNull()
+  })
+
+  it('answers a key that could not be checked 503 with Retry-After, never 401, and runs nothing', async () => {
+    mockValidate.mockResolvedValue({ error: 'The key could not be read', status: 503, code: 'TRANSIENT_ERROR', answer: KEY_UNREAD_ANSWER })
+
+    const run = vi.fn()
+    const res = await withApiV1('companies.list', run)(
+      makeRequest('https://x.test/api/v1/companies', { headers: { Authorization: 'Bearer gnubok_sk_x' } }),
+      emptyParams(),
+    )
+    expect(run).not.toHaveBeenCalled()
+    expect(res.status).toBe(503)
+    expect(res.headers.get('Retry-After')).toBe('5')
+    const { error } = await res.json()
+    expect(error).toMatchObject({
+      code: 'TRANSIENT_ERROR',
+      message: KEY_UNREAD_ANSWER.messageSv,
+      message_en: KEY_UNREAD_ANSWER.messageEn,
+      recovery_hint: KEY_UNREAD_ANSWER.remediation.description,
+    })
+    expect(error).not.toHaveProperty('details')
   })
 })
 

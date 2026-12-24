@@ -34,6 +34,11 @@ export interface StructuredErrorEntry {
    */
   retryable?: boolean
   /**
+   * Seconds to wait before the same request is worth repeating: Retry-After
+   * on the response (errorResponse, v1).
+   */
+  retryAfterSeconds?: number
+  /**
    * When true, the thrower composes the Swedish message at runtime (a date,
    * an amount) and getErrorMessage() passes that message through verbatim;
    * message_sv is only the static fallback for an envelope that carries no
@@ -127,6 +132,7 @@ const GENERIC: Record<string, StructuredErrorEntry> = {
     message_sv: 'Tillfälligt fel: försök igen om en stund.',
     message_en: 'Transient failure: retry the same request after a short backoff.',
     retryable: true,
+    retryAfterSeconds: 5,
   },
   INTERNAL_ERROR: {
     httpStatus: 500,
@@ -4078,6 +4084,19 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
         'Match the candidate transaction via POST /api/transactions/{id}/match-invoice, or resend mark-paid with force: true to create the payment entry anyway. When using the v1 endpoint, the force retry requires a fresh Idempotency-Key (the original key is bound to the body hash).',
     },
   },
+  // The invoice, or supplier invoice, holds a payment of the same amount and
+  // date (lib/invoices/same-payment.ts): the same one sent again, or another.
+  PAYMENT_ALREADY_RECORDED: {
+    httpStatus: 409,
+    message_sv:
+      'Fakturan har redan en betalning på samma belopp och datum, så ingenting har bokförts nu. Är det samma betalning är du klar.',
+    message_en:
+      'The invoice already has a payment of the same amount and date, so nothing was booked now. If it is the same payment, you are done.',
+    remediation: {
+      description:
+        'details names the payment on file: journal_entry_id, voucher, payment_date, amount, currency and recorded_at (when it was registered). When an earlier call got no answer, that is the payment it booked: do not send it again. Only when another payment of the same amount was made on the same date, resend with expected_journal_entry_id set to details.journal_entry_id. force does not answer this. On the v1 endpoint the retry needs a fresh Idempotency-Key.',
+    },
+  },
   // Refund of a kreditfaktura through the mark-paid doors (lib/invoices/refund-credit-note.ts).
   CREDIT_NOTE_REFUND_NOTHING_OWED: {
     httpStatus: 409,
@@ -4365,13 +4384,14 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
     },
   },
   // "Skapa faktura nu" lost the run claim to another run of the same schedule
-  // (another tab, or the hourly cron): nothing was created by this request.
+  // (another tab, the hourly cron, or the same press whose answer was lost):
+  // nothing was created by this request.
   RECURRING_RUN_IN_PROGRESS: {
     httpStatus: 409,
     message_sv:
-      'En faktura skapas redan från det här schemat. Ingen ny faktura skapades. Ladda om sidan och se om fakturan finns innan du försöker igen.',
+      'En faktura har redan skapats från det här schemat, eller skapas just nu. Ingen ny faktura skapades. Stäng rutan och titta bland fakturorna innan du försöker igen.',
     message_en:
-      'An invoice is already being created from this schedule. No new invoice was created. Reload and check for the invoice before trying again.',
+      'An invoice has already been created from this schedule, or is being created now. No new invoice was created. Close this and check your invoices before trying again.',
   },
   // "Skapa faktura nu" stopped with its invoice in place, or possibly in
   // place (lib/invoices/recurring-schedule-run.ts): a retry could bill the
@@ -11435,6 +11455,49 @@ const ACCOUNT_SECURITY: Record<string, StructuredErrorEntry> = {
     remediation: {
       description:
         'The user confirms the second step on /mfa/verify in this same session, and then sends the same request again.',
+    },
+  },
+  // The auth server's password policy refused the new password. The forms and
+  // the route check the same requirements first (lib/auth/new-password.ts), so
+  // this is what is left when the server's policy is stricter than theirs.
+  AUTH_PASSWORD_WEAK: {
+    httpStatus: 400,
+    message_sv:
+      'Lösenordet är för svagt. Det måste vara minst 8 tecken och innehålla versaler, gemener, siffror och minst ett specialtecken, till exempel ! ? # eller %. Å, ä och ö räknas inte som specialtecken.',
+    message_en:
+      'The password is too weak. It must be at least 8 characters and include uppercase, lowercase, digits and at least one special character, for example ! ? # or %. Letters such as å, ä and ö are not special characters.',
+    retryable: false,
+    remediation: {
+      description: 'Choose another password that meets the requirements in the message.',
+    },
+  },
+  // The same refusal when the password is on a list of leaked ones.
+  AUTH_PASSWORD_LEAKED: {
+    httpStatus: 400,
+    message_sv: 'Lösenordet finns i en känd läcka av lösenord. Välj ett annat.',
+    message_en: 'This password is in a known password leak. Choose another one.',
+    retryable: false,
+    remediation: {
+      description: 'Choose a password that is not used anywhere else.',
+    },
+  },
+  AUTH_PASSWORD_UNCHANGED: {
+    httpStatus: 400,
+    message_sv: 'Det nya lösenordet är samma som det du redan har. Välj ett annat.',
+    message_en: 'The new password is the same as the one you already have. Choose another one.',
+    retryable: false,
+    remediation: {
+      description: 'Choose a password other than the current one.',
+    },
+  },
+  // The auth server reads at most 72 bytes of a password: å takes two, an emoji four.
+  AUTH_PASSWORD_TOO_LONG: {
+    httpStatus: 400,
+    message_sv: 'Lösenordet är för långt. Det får vara högst 72 tecken, och bokstäver som å, ä och ö räknas som två eller fler.',
+    message_en: 'The password is too long. It can be at most 72 characters, and letters such as å, ä and ö count as two or more.',
+    retryable: false,
+    remediation: {
+      description: 'Choose a shorter password.',
     },
   },
   // The password WAS written, and the auth server did not confirm the logout

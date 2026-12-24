@@ -29,6 +29,7 @@
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { credentialUnread } from '@/lib/auth/credential-unread'
 import { generateInviteToken, hashInviteToken, isValidInviteTokenFormat } from '@/lib/bank-feed/invites'
 import { isMissingTableError } from '@/lib/bookkeeping/business-event-link'
 
@@ -318,7 +319,7 @@ export async function resolveAttestBatch(
     .eq('token_hash', hashInviteToken(token))
     .maybeSingle()
   if (isMissingTableError(error)) return { ok: false, reason: 'not_found' }
-  if (error) throw error
+  if (error) throw credentialUnread('The attest list link', error)
   const batch = (data as AttestBatchRow | null) ?? null
   if (!batch) return { ok: false, reason: 'not_found' }
   const now = options.now ?? Date.now()

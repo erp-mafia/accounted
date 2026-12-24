@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { dbError } from '@/lib/errors/db-error'
 import { remainingSavedDays, sumDays } from '@/lib/salary/vacation-category'
 import { computeEntitledDays, getVacationYearBasis } from '@/lib/salary/vacation-ledger'
 import { getVacationYearBounds, getVacationYearStart } from '@/lib/salary/vacation-year'
@@ -306,11 +307,12 @@ export async function generateBookedVacationSpec(
   // folded in the cutover seed, legacy saved days, and booked-run recompute).
   // SEK stays derived from runs + the opening terms below.
   // The row for the vacation year containing the date, open or closed.
-  const { data: ledgerRows } = await supabase
+  const { data: ledgerRows, error: ledgerError } = await supabase
     .from('employee_vacation_balances')
     .select('employee_id, vacation_year_start, entitled_days, taken_days, saved_days, saved_days_taken')
     .eq('company_id', companyId)
     .eq('vacation_year_start', vacationYearStart)
+  if (ledgerError) throw dbError(ledgerError, 'Vacation balances read failed')
   const ledgerByEmployee = new Map(
     ((ledgerRows ?? []) as Array<{
       employee_id: string
@@ -326,13 +328,15 @@ export async function generateBookedVacationSpec(
   // report year from the cutover year on, like the opening liability: it is
   // written off after five years or settled at termination (Semesterlagen
   // 29 a §), never by a year close.
-  const { data: openingRows } = await supabase
+  const { data: openingRows, error: openingError } = await supabase
     .from('employee_opening_balances')
     .select(
       // Every column: advance_only may not exist yet (lib/salary/opening-row.ts).
       '*',
     )
     .eq('company_id', companyId)
+  // Read as none, a cutover liability still on 2920 would be missing here.
+  if (openingError) throw dbError(openingError, 'Employee opening balances read failed')
   const openingByEmployee = new Map<
     string,
     {
@@ -379,7 +383,7 @@ export async function generateBookedVacationSpec(
   // remeasurement, not an accrual, so its vacation_accrual never reached
   // 2920; the latest standing remeasurement later than the close is the
   // anchor instead of the close.
-  const { data: remeasureData } = await supabase
+  const { data: remeasureData, error: remeasureError } = await supabase
     .from('vacation_liability_remeasurements')
     .select(
       'as_of_date, created_at, kind, salary_run_id, journal_entry_id, report, salary_run:salary_runs(status), journal_entry:journal_entries(status)',
@@ -388,6 +392,7 @@ export async function generateBookedVacationSpec(
     .lte('as_of_date', asOfDate)
     .order('as_of_date', { ascending: false })
     .order('created_at', { ascending: false })
+  if (remeasureError) throw dbError(remeasureError, 'Vacation remeasurements read failed')
   const remeasurements = (remeasureData ?? []) as unknown as RemeasurementAnchorRow[]
   const remeasuredRunIds = new Set(
     remeasurements.flatMap((row) => (row.salary_run_id ? [row.salary_run_id] : [])),

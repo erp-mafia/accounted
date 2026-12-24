@@ -1,7 +1,13 @@
-import { describe, it, expect } from 'vitest'
+import { afterEach, describe, it, expect, vi } from 'vitest'
+
+vi.mock('@/lib/email/resend-client', () => ({ getResendClient: vi.fn() }))
+
+import { getResendClient } from '@/lib/email/resend-client'
+import { isOutage } from '@/lib/errors/outage'
 import {
   extractLocalPartForDomain,
   extractSharedRecipientsForDomain,
+  fetchInboundAttachment,
   groupSharedRecipientsByInbox,
   isMailMachineryPart,
   isPlainTextPart,
@@ -11,6 +17,28 @@ import {
   resolveKindHintForTags,
   splitKnownInboxTags,
 } from '@/extensions/general/invoice-inbox/lib/resend-inbound'
+
+describe('fetchInboundAttachment: a failure says whether asking again can help', () => {
+  const resendAnswers = (answer: { data: unknown; error: unknown }) =>
+    vi.mocked(getResendClient).mockReturnValue({ emails: { receiving: { attachments: { get: async () => answer } } } } as never)
+  const failure = () => fetchInboundAttachment('em_1', 'att_1').catch((error: unknown) => error)
+  afterEach(() => vi.unstubAllGlobals())
+
+  it.each([
+    ['Resend did not answer', { name: 'application_error', statusCode: null, message: 'Unable to fetch data. The request could not be resolved.' }, true],
+    ['Resend had no room', { name: 'rate_limit_exceeded', statusCode: 429, message: 'Too many requests' }, true],
+    ['Resend has no such attachment', { name: 'not_found', statusCode: 404, message: 'Attachment not found' }, false],
+  ])('%s', async (_case, error, outage) => {
+    resendAnswers({ data: null, error })
+    expect(isOutage(await failure())).toBe(outage)
+  })
+
+  it.each([[503, true], [403, false]])('the download answered HTTP %i', async (status, outage) => {
+    resendAnswers({ data: { id: 'att_1', download_url: 'https://files.example/att_1' }, error: null })
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status })))
+    expect(isOutage(await failure())).toBe(outage)
+  })
+})
 
 describe('mayRedeliverOverMinuteCap', () => {
   const now = Date.parse('2026-11-10T13:20:30Z')

@@ -92,8 +92,8 @@ const F_SKATT_ROW = {
   tax_withheld: 0,
   avgifter_basis: 0,
   avgifter_amount: 0,
-  avgifter_rate: 0.3142,
-  avgifter_category: 'standard',
+  avgifter_rate: 0,
+  avgifter_category: 'exempt',
   employee: {
     personnummer: 'emp2_encrypted',
     specification_number: 2,
@@ -1030,6 +1030,50 @@ describe('generateAgiDeclaration: avgifter overrides on an F-skatt row are ignor
     )
     expect(fSkattIu).not.toContain('faltkod="131"')
     expect(fSkattIu).not.toContain('faltkod="011"')
+  })
+})
+
+describe('generateAgiDeclaration: a month is declared with the F-skatt it was calculated with', () => {
+  // The employee card is read as it is today, and it can have changed since
+  // the run was approved: somebody who quits and starts to invoice is switched
+  // to F-skatt on the same card, and the other way round.
+  const card = (row: typeof REGULAR_ROW | typeof F_SKATT_ROW, f_skatt_status: string) => ({
+    ...row,
+    employee: { ...row.employee, f_skatt_status },
+  })
+
+  async function generate(roster: unknown[]) {
+    const { supabase, enqueueMany } = createQueuedMockSupabase()
+    enqueueHappyPath(enqueueMany, roster)
+    const result = await generateAgiDeclaration({ supabase: supabase as never, ...ARGS })
+    expect(result.ok).toBe(true)
+    if (!result.ok) throw new Error('not generated')
+    return result
+  }
+
+  it('keeps pay calculated with avgifter in FK011 and FK487 after the card is switched to F-skatt', async () => {
+    const result = await generate([card(REGULAR_ROW, 'f_skatt')])
+    const iu = iuBlockFor(result.xml, '199001011234')
+    expect(iu).toContain('<gem:KontantErsattningUlagAG faltkod="011">40000</gem:KontantErsattningUlagAG>')
+    expect(iu).not.toContain('faltkod="125"')
+    expect(result.xml).toContain('<gem:SummaArbAvgSlf faltkod="487">12568</gem:SummaArbAvgSlf>')
+    expect(result.totals).toMatchObject({ totalAvgifterBasis: 40000, totalAvgifterAmount: 12568 })
+  })
+
+  it('keeps pay calculated with F-skatt in FK125 after the card is switched to A-skatt', async () => {
+    const result = await generate([card(F_SKATT_ROW, 'a_skatt')])
+    const iu = iuBlockFor(result.xml, '198506159876')
+    expect(iu).toContain('<gem:KontantErsattningUlagEA faltkod="125">15000</gem:KontantErsattningUlagEA>')
+    expect(iu).not.toContain('faltkod="011"')
+    expect(result.totals.totalAvgifterAmount).toBe(0)
+  })
+
+  it('declares a person who is exempt for their age in FK011: their payslip has an underlag', async () => {
+    const result = await generate([{ ...REGULAR_ROW, avgifter_amount: 0, avgifter_rate: 0, avgifter_category: 'exempt' }])
+    const iu = iuBlockFor(result.xml, '199001011234')
+    expect(iu).toContain('faltkod="011"')
+    expect(iu).not.toContain('faltkod="125"')
+    expect(result.totals.totalAvgifterAmount).toBe(0)
   })
 })
 

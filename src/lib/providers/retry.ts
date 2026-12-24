@@ -1,4 +1,4 @@
-import { checkExecutionBudget, ExecutionBudgetExceeded, waitInExecutionBudget } from '@/lib/http/execution-budget';
+import { checkExecutionBudget, cutWhileRetrying, ExecutionBudgetExceeded, waitInExecutionBudget } from '@/lib/http/execution-budget';
 
 export interface RetryOptions {
   maxAttempts?: number;
@@ -29,7 +29,7 @@ export async function withRetry<T>(
     try {
       return await fn();
     } catch (error) {
-      if (error instanceof ExecutionBudgetExceeded) throw error;
+      if (error instanceof ExecutionBudgetExceeded) throw cutWhileRetrying(error, lastError);
       checkExecutionBudget();
       lastError = error;
 
@@ -45,7 +45,7 @@ export async function withRetry<T>(
         opts.maxDelayMs,
       );
 
-      await waitInExecutionBudget(delay);
+      await waitInExecutionBudget(delay).catch((cut: unknown) => { throw cutWhileRetrying(cut, error); });
     }
   }
 

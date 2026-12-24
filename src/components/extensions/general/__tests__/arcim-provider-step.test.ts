@@ -463,6 +463,31 @@ describe('ProviderStep, underlag no run fetched', () => {
     expect(html).toContain('the imported voucher is in the books but has no document')
   })
 
+  // "Stannade vid 0 av 0" read as nothing to fetch, and gave no reason.
+  it('says why a run stopped before it had a file, beside the count and the ways in', () => {
+    const stopped = {
+      provider: 'fortnox', startedAt: '2026-10-22T08:50:00Z', updatedAt: '2026-10-22T09:20:11Z', complete: false,
+      total: 0, scanned: 0, linked: 0, skipped: 0, unmatched: 0, failed: 0, locked: 0, lockedPeriods: [], unmatchedSamples: [],
+      unreachableSources: [], nextCursor: null, driver: 'server' as const, serverFailures: 5, stalled: true, continuesOnServer: false,
+    }
+    const page = (latestDocumentImport: ConnectionStatus['latestDocumentImport'], locale?: 'en') =>
+      render({ ...status(true), latestDocumentImport, underlagNotFetched: { provider: 'fortnox', vouchers: 12 } }, locale)
+
+    const early = page(stopped)
+    expect(early).toContain('Hämtningen av underlag stannade 2026-10-22 innan något hann hämtas. Hämta underlag igen.')
+    expect(early).toContain('de 12 importerade verifikaten finns i bokföringen men saknar underlag')
+    const licence = page({ ...stopped, licenseMissing: true })
+    expect(licence).toContain('Hämtningen av underlag stannade 2026-10-22: Fortnox nekade åtkomst eftersom en licens saknas eller inte är aktiv. Kontrollera integrations- eller applicensen i Fortnox och hämta sedan underlag igen.')
+    expect(licence).toContain('kan du lägga underlagen på verifikaten som filer')
+    expect(licence).not.toContain('0 av 0')
+    expect(page({ ...stopped, licenseMissing: true }, 'en')).toContain('Fortnox refused access because a licence is missing or inactive.')
+    // Midway it still says how far it got.
+    const midway = { ...stopped, scanned: 40, total: 100, nextCursor: 'file-40' }
+    expect(page(midway)).toContain('stannade 2026-10-22 vid 40 av 100.')
+    expect(page({ ...midway, licenseMissing: true })).toContain('stannade 2026-10-22 vid 40 av 100: Fortnox nekade åtkomst')
+    expect(page({ ...midway, licenseMissing: true }, 'en')).toContain('stopped 2026-10-22 at 40 of 100: Fortnox refused access')
+  })
+
   it('says nothing for another provider\'s connection, or without the field', () => {
     expect(render({ ...status(true, [BOKIO_CONSENT]), underlagNotFetched: { provider: 'fortnox', vouchers: 1240 } }))
       .not.toContain('har inte hämtats')
@@ -531,6 +556,55 @@ describe('ProviderStep, a finished underlag run that left files out', () => {
     }))
     expect(page).toContain(T.ext_arcim_documents_last_run_unmatched_show)
     expect(page).toContain(T.ext_arcim_documents_last_run_failed_show)
+  })
+
+  // Invoices Fortnox answers "have moved" read as "kunde inte hämtas", under a
+  // button to fetch them again, which brings none of them.
+  describe('customer invoices the provider will not hand out as PDF', () => {
+    const MOVED = 'Din fakturahantering har flyttat. Kontakta oss.'
+    const REFUSED = {
+      ...RUN,
+      unmatched: 0,
+      unmatchedSamples: [],
+      failed: 401,
+      failedSamples: [
+        { uploadId: 'ci:1', kind: 'customer_invoice' as const, label: '1042', date: '2016-09-30', journalEntryId: null, refused: true as const },
+        { uploadId: 'file-9', kind: 'voucher' as const, label: 'B2', date: '2023-01-05', journalEntryId: 'je-2' },
+      ],
+      refused: 400,
+      refusedAnswers: [{ status: 400, code: '2005057', message: MOVED, count: 400 }],
+    }
+
+    it('says so apart from the files a new run can bring, with what to do and what Fortnox answered', () => {
+      const page = text(render({ ...status(true), latestDocumentImport: REFUSED }))
+      expect(page).toContain('Kom inte med: 400 kundfakturor som Fortnox inte lämnar ut som PDF, 1 kunde inte hämtas.')
+      expect(page).toContain('Fakturorna finns här, men utan PDF, och det hjälper inte att hämta igen. Spara PDF:erna från Fortnox, eller be Fortnox om dem, innan du säger upp Fortnox.')
+      expect(page).toContain([
+        'Visa vilka kundfakturor och vad Fortnox svarade',
+        `Fortnox svarade för 400 fakturor: ${MOVED}`,
+        'Kundfaktura 1042, 2016-09-30',
+        'och 399 till',
+      ].join('\n'))
+      expect(page).toContain([T.ext_arcim_documents_last_run_failed_show, 'Verifikat B2, 2023-01-05'].join('\n'))
+    })
+
+    it('shows the names alone when the provider gave no sentence, and nothing it does not know', () => {
+      const silent = { ...REFUSED, failed: 1, refused: 1, refusedAnswers: [{ status: 400, code: 'operation-not-allowed', message: null, count: 1 }] }
+      const named = text(render({ ...status(true), latestDocumentImport: silent }))
+      expect(named).toContain('Kom inte med: 1 kundfaktura som Fortnox inte lämnar ut som PDF.')
+      expect(named).toContain('Fakturan finns här, men utan PDF, och det hjälper inte att hämta igen. Spara PDF:en från Fortnox')
+      expect(named).toContain([T.ext_arcim_documents_refused_copies_show, 'Kundfaktura 1042, 2016-09-30'].join('\n'))
+      // Refused before the names were marked: neither a name nor an answer to show.
+      const unnamed = text(render({ ...status(true), latestDocumentImport: { ...silent, failedSamples: undefined } }))
+      expect(unnamed).toContain('1 kundfaktura som Fortnox inte lämnar ut som PDF')
+      expect(unnamed).not.toContain(T.ext_arcim_documents_refused_copies_show)
+    })
+
+    it('says the same in English', () => {
+      const page = text(render({ ...status(true), latestDocumentImport: REFUSED }, 'en'))
+      expect(page).toContain('Not included: 400 customer invoices Fortnox will not hand out as PDF, 1 could not be fetched.')
+      expect(page).toContain(`Fortnox answered for 400 invoices: ${MOVED}`)
+    })
   })
 
   it('shows no list for a run that left nothing out', () => {

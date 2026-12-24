@@ -182,6 +182,9 @@ describe('redeemCompanyInvitation', () => {
   })
 })
 
+/** What `.single()` answers when no row matched. */
+const noRow = { data: null, error: { code: 'PGRST116', message: 'Cannot coerce the result to a single JSON object' } }
+
 describe('acceptPendingInviteByToken', () => {
   it('accepts a valid pending invite', async () => {
     enqueue({ data: pendingInvite() }) // invitation lookup
@@ -214,8 +217,21 @@ describe('acceptPendingInviteByToken', () => {
   })
 
   it('rejects when the invitation is not found', async () => {
-    enqueue({ data: null, error: { message: 'not found' } })
+    enqueue(noRow)
+    enqueue(noRow)
     await expect(acceptPendingInviteByToken(user, 'tok')).resolves.toBe(false)
+  })
+
+  it('accepts nothing when the invitation could not be read, and does not say there is none', async () => {
+    const failed = { data: null, error: { message: 'TypeError: fetch failed', code: '' } }
+    enqueue(failed)
+    await expect(acceptPendingInviteByToken(user, 'tok')).resolves.toBe('unread')
+    expect(findCalls('team_invitations', 'select')).toEqual([])
+
+    enqueue(noRow)
+    enqueue(failed) // the byrå-team invitation
+    await expect(acceptPendingInviteByToken(user, 'tok')).resolves.toBe('unread')
+    expect(writes()).toEqual([])
   })
 
   it('rejects a non-pending invitation', async () => {
@@ -259,7 +275,7 @@ describe('acceptPendingInviteByToken', () => {
   })
 
   it('falls back to the team invite when the token is not a company invite', async () => {
-    enqueue({ data: null, error: { message: 'not found' } }) // company lookup miss
+    enqueue(noRow) // company lookup miss
     enqueue({ data: teamInvite() }) // team invitation lookup
     enqueue(claimed('ti-1')) // team invitation claim
     enqueue({}) // team_members insert
@@ -411,6 +427,12 @@ describe('acceptPendingTeamInviteByToken', () => {
 
     enqueue({ data: teamInvite({ status: 'accepted' }) })
     await expect(acceptPendingTeamInviteByToken(user, 'tok')).resolves.toEqual({ status: 'invalid' })
+  })
+
+  it('reports unread, not invalid, when the invitation could not be read', async () => {
+    enqueue({ data: null, error: { message: 'TypeError: fetch failed', code: '' } })
+    await expect(acceptPendingTeamInviteByToken(user, 'tok')).resolves.toEqual({ status: 'unread' })
+    expect(writes()).toEqual([])
   })
 
   it('reports error on a non-duplicate membership insert failure, with the invitation pending again', async () => {

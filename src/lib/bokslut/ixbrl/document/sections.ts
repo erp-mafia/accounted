@@ -13,6 +13,7 @@ import {
   type FlerarsoversiktFigure,
 } from '@/lib/bokslut/arsredovisning/flerarsoversikt-table'
 import { currentConceptTexts } from '@/lib/bokslut/arsredovisning/note-concept-texts'
+import { shareCapitalMismatch } from '@/lib/bokslut/arsredovisning/share-capital-note'
 import { fiscalYearName } from '@/lib/bookkeeping/suggest-fiscal-period'
 import { roundOre } from '@/lib/money'
 import { certificateRole } from '../certificate-role'
@@ -509,16 +510,9 @@ export function renderNotes(
       // an identical value (TA §2.7.3). When the books disagree with the
       // registered amount the note stays untagged and the user is told.
       const { aktiekapital, antalAktier } = aktiekapitalNot
-      const brAktiekapital = input.br['Aktiekapital']?.current ?? null
-      const amount =
-        brAktiekapital === aktiekapital
-          ? writer.money('Aktiekapital', 'balans0', aktiekapital)
-          : escapeText(formatSekAbs(aktiekapital))
-      if (brAktiekapital !== aktiekapital) {
-        warnings.push(
-          `Aktiekapitalet i noten (${aktiekapital} kr) skiljer sig från aktiekapitalet i balansräkningen (${brAktiekapital ?? 0} kr): stäm av konto 2081 mot registrerat aktiekapital innan inlämning.`,
-        )
-      }
+      const mismatch = shareCapitalMismatch(aktiekapital, input.br['Aktiekapital']?.current ?? null)
+      const amount = mismatch ? escapeText(formatSekAbs(aktiekapital)) : writer.money('Aktiekapital', 'balans0', aktiekapital)
+      if (mismatch && !warnings.includes(mismatch)) warnings.push(mismatch)
       parts.push(
         el(
           'p',
@@ -533,7 +527,8 @@ export function renderNotes(
     } else if (isPrinciples && has('RedovisningsVarderingsprinciper')) {
       parts.push(taggedText('RedovisningsVarderingsprinciper', 'period0', note.body))
     } else if (isMedelantal) {
-      // Render the FTE figure as tagged facts (TA §2.14) for both years.
+      // Render the FTE figure as tagged facts (TA §2.14) for both years; one
+      // that is not known is an empty cell, never a 0.
       const medel = input.medelantalAnstallda
       parts.push(
         el(
@@ -557,7 +552,9 @@ export function renderNotes(
                 el(
                   'td',
                   { class: 'num' },
-                  writer.antalAnstallda('MedelantaletAnstallda', 'period0', medel.current),
+                  medel.current !== null
+                    ? writer.antalAnstallda('MedelantaletAnstallda', 'period0', medel.current)
+                    : '',
                 ) +
                 el(
                   'td',

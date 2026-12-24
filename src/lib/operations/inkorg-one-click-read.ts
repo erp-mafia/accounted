@@ -36,6 +36,8 @@ import { inkorgCompany } from '@/lib/inkorg/startable'
 import { ISO_DATE_RE } from '@/lib/invariants/iso-date'
 import { readInboxPairings } from './inbox-pairings'
 import { accrualLimitForDate } from '@/lib/bokslut/accruals/materiality'
+import { listFiscalYears } from '@/lib/company/accounting-framework'
+import { CAPITALISABLE_CATEGORIES } from '@/lib/vat/purchase-category-vat-nature'
 import { statedServicePeriod } from '@/lib/bookkeeping/accruals/stated-period'
 import type { OneClickBankRow, OneClickInput, OneClickSupplier } from './inkorg-one-click'
 
@@ -283,6 +285,13 @@ export async function readOneClickInput(
       ? await accrualLimitForDate(supabase, companyId, isoDate(reading?.invoice?.invoiceDate) ?? bank?.date ?? null, settings?.entity_type)
       : undefined
 
+  // The räkenskapsår say which limit equipment is held against. Unread, the
+  // plan takes the lowest its dates can have, so it asks rather than books.
+  const fiscalYears =
+    category && CAPITALISABLE_CATEGORIES.has(category)
+      ? await hint(log, 'the fiscal years', () => listFiscalYears(supabase, companyId), [])
+      : undefined
+
   return {
     ok: true,
     item: {
@@ -321,6 +330,7 @@ export async function readOneClickInput(
       sellerRegionAnswer: answers.sellerRegion ?? null,
       invoiceRate: null,
       ...(accrualLimitSek !== undefined ? { accrualLimitSek } : {}),
+      ...(fiscalYears ? { fiscalYears } : {}),
     },
   }
 }

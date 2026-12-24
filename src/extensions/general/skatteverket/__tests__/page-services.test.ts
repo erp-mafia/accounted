@@ -7,13 +7,13 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 const lib = vi.hoisted(() => ({
   isSystemReadActive: vi.fn(),
-  hasOmbudReadAccess: vi.fn(),
+  hasOmbudReadAccessOrThrow: vi.fn(),
   getConnection: vi.fn(),
 }))
 vi.mock('../lib/resolve-auth', () => ({
   currentSkvEnvironment: () => 'production',
   isSystemReadActive: lib.isSystemReadActive,
-  hasOmbudReadAccess: lib.hasOmbudReadAccess,
+  hasOmbudReadAccessOrThrow: lib.hasOmbudReadAccessOrThrow,
 }))
 vi.mock('../lib/connection-store', () => ({ getConnection: lib.getConnection }))
 
@@ -30,9 +30,14 @@ describe('skatteverket page services', () => {
   })
 
   it.each([true, false])("says whether the company's reads run on the ombud grant (%s)", async (granted) => {
-    lib.hasOmbudReadAccess.mockResolvedValue(granted)
+    lib.hasOmbudReadAccessOrThrow.mockResolvedValue(granted)
     expect(await pageServices.hasOmbudReadAccess('company-1')).toBe(granted)
-    expect(lib.hasOmbudReadAccess).toHaveBeenCalledWith('company-1')
+    expect(lib.hasOmbudReadAccessOrThrow).toHaveBeenCalledWith('company-1')
+  })
+
+  it('hands a failed ombud lookup to core, which decides what it is', async () => {
+    lib.hasOmbudReadAccessOrThrow.mockRejectedValue(new Error('db down'))
+    await expect(pageServices.hasOmbudReadAccess('company-1')).rejects.toThrow('db down')
   })
 
   it("reads where the appointment stands from this environment's connection row", async () => {

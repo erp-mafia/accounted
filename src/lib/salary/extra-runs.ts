@@ -246,7 +246,7 @@ export async function loadMonthAvgifterContext(
       supabase
         .from('salary_run_employees')
         .select(
-          'id, salary_run_id, employee_id, avgifter_basis, avgifter_basis_override, avgifter_amount_override, avgifter_rate, avgifter_category, removed_from_agi, employee:employees(f_skatt_status)',
+          'id, salary_run_id, employee_id, avgifter_basis, avgifter_basis_override, avgifter_amount_override, avgifter_rate, avgifter_category, removed_from_agi',
         )
         .eq('company_id', companyId)
         .in('salary_run_id', bookedIds)

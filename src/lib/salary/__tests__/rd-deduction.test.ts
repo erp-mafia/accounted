@@ -84,7 +84,7 @@ describe('rdDeductionForRun: who and how much', () => {
       row('senior', 50000, { avgifter_rate: 0.1021, avgifter_category: 'reduced_65plus' }),
       row('exempt', 50000, { avgifter_rate: 0, avgifter_category: 'exempt' }),
       row('manual', 50000, { avgifter_amount_override: 5710 }),
-      row('fskatt', 50000, { employee: { f_skatt_status: 'f_skatt' } }),
+      row('fskatt', 0, { avgifter_rate: 0, avgifter_category: 'exempt' }),
       row('removed', 50000, { removed_from_agi: true }),
       row('nopay', 0),
     ]

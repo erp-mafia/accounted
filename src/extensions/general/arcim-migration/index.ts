@@ -56,6 +56,7 @@ import {
   continuationCursor,
   documentImportContinuesOnServer,
   documentImportDrivenByServer,
+  documentImportRunCameToNothing,
   documentImportRunFacts,
   documentImportRunStatus,
   documentImportRunStillCurrent,
@@ -65,6 +66,7 @@ import {
   recordDocumentImportSlice,
   type DocumentImportRunSummary,
 } from './lib/document-import-run'
+import { withRefusedCopies } from './lib/customer-invoice-copy-refusals'
 import { holdDocumentImportSlice, releaseDocumentImportSlice } from './lib/document-import-slice-hold'
 import { fetchFortnoxAssetPreview } from './lib/import-assets'
 import { countUnderlagOnReplacedCopies } from './lib/replaced-copy-underlag'
@@ -491,8 +493,9 @@ export const arcimMigrationExtension: Extension = {
           // What the latest underlag run found, linked and left, so the
           // connections list can answer "did everything come in?" after a
           // reload (crm#1410). Display only: a failed read shows nothing.
-          const latestDocumentRun = ctx.settings
-            ? await readDocumentImportRun(ctx.settings).catch((error: unknown) => {
+          const { settings } = ctx
+          const latestDocumentRun = settings
+            ? await readDocumentImportRun(settings).then(run => run && withRefusedCopies(settings, run)).catch((error: unknown) => {
               moduleLog.warn('document import run unavailable', {
                 companyId,
                 error: error instanceof Error ? error.message : String(error),
@@ -530,10 +533,11 @@ export const arcimMigrationExtension: Extension = {
           // A ledger import whose underlag no run ever fetched: the
           // connection says how many verifikat came in without them and how
           // to get them, so the migration does not read as failed. Asked only
-          // where no run is kept for the connection's provider.
+          // where no run is kept for the connection's provider, or the one
+          // kept stopped before it had a file to fetch.
           const underlagConsent = latestCompletedSieImport
             ? consents.find(c => supportsUnderlagImport(c.provider as string)
-              && latestDocumentRun?.provider !== c.provider)
+              && (latestDocumentImport?.provider !== c.provider || documentImportRunCameToNothing(latestDocumentImport)))
             : undefined
           const vouchersWithoutUnderlag = underlagConsent
             ? await countImportedVouchersWithoutUnderlag(supabase, companyId)

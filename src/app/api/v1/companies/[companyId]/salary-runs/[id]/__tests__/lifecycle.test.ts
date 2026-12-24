@@ -671,6 +671,8 @@ describe('POST /salary-runs/:id/book', () => {
     gross_salary: 35000,
     tax_withheld: 9500,
     net_salary: 25500,
+    avgifter_basis: 35000,
+    avgifter_category: 'standard',
     avgifter_amount: 10997,
     avgifter_rate: 0.3142,
     vacation_accrual: 0,
@@ -743,16 +745,16 @@ describe('POST /salary-runs/:id/book', () => {
     const fSkattRow = {
       ...employeeRow,
       employee_id: 'emp_2',
-      employee: { employment_type: 'employee', f_skatt_status: 'f_skatt' },
+      employee: { employment_type: 'employee' },
       gross_salary: 15000,
       tax_withheld: 0,
       net_salary: 15000,
       avgifter_amount: 0,
-      // An avgifter override on an F-skatt row must be ignored (the AGI's
-      // isFSkattRow invariant), and the underlag zeroed.
+      // An avgifter override on an F-skatt row must be ignored, as the AGI
+      // ignores it (isFSkattPayslip).
       avgifter_amount_override: 500,
-      avgifter_basis: 15000,
-      avgifter_category: 'standard',
+      avgifter_basis: 0,
+      avgifter_category: 'exempt',
     }
     mockServiceClient.mockReturnValue(
       createTableMockSupabase({
@@ -1144,6 +1146,8 @@ describe('POST /salary-runs/:id/book: one booking per run at a time', () => {
     gross_salary: 35000,
     tax_withheld: 9500,
     net_salary: 25500,
+    avgifter_basis: 35000,
+    avgifter_category: 'standard',
     avgifter_amount: 10997,
     avgifter_rate: 0.3142,
     vacation_accrual: 0,

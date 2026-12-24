@@ -35,6 +35,7 @@ import { isInvoicerRole } from '@/lib/auth/invoicer-role'
 import { roleMayWrite } from '@/lib/auth/role-may-write'
 import { MIGRATION_PROVIDERS } from '@/lib/providers/catalog'
 import { FORTNOX_DOCUMENT_SCOPES_APPROVED } from '@/lib/providers/fortnox/oauth'
+import { readUnderlagFetch } from '@/lib/providers/underlag-fetch'
 import { underlagRunAwaitsReconnect, underlagRunLacksVoucherFiles, type UnderlagRunOutcome } from '@/lib/providers/underlag-import'
 import type { Notice, UnsettledNotice } from './types'
 
@@ -544,7 +545,7 @@ const MIGRATION_CONNECTIONS_HREF = '/import?mode=migration'
 
 /**
  * voucher_files_missing: the latest underlag run ended without access to the
- * files on the verifikat, or stopped because the connection was refused
+ * files on the verifikat, or stopped with files left to fetch
  * (definition in ./types.ts). Reads the migration extension's kept run
  * directly (core must not import from @/extensions/); the number is the one
  * stored on the run, and the connection and the role are read only for a
@@ -569,7 +570,9 @@ export async function detectVoucherFilesMissing(
     if (error) return logAndNull('voucher_files_missing', companyId, error)
     const run = (data as { value?: KeptUnderlagRun } | null)?.value
     if (!run) return null
-    const stopped = underlagRunAwaitsReconnect(run)
+    const awaitsReconnect = underlagRunAwaitsReconnect(run)
+    const stopped =
+      awaitsReconnect || (!run.complete && (await readUnderlagFetch(supabase, companyId))?.state === 'stopped')
     const count = run.vouchersWithoutFiles ?? -1
     if (!stopped) {
       if (!run.complete) return { unsettled: 'voucher_files_missing' }
@@ -600,7 +603,7 @@ export async function detectVoucherFilesMissing(
       category: 'voucher_files_missing',
       severity: 'info',
       // A run that stopped has no number of its own.
-      messageKey: stopped ? 'voucher_files_stopped' : 'voucher_files_missing',
+      messageKey: awaitsReconnect ? 'voucher_files_stopped' : stopped ? 'voucher_files_unfinished' : 'voucher_files_missing',
       messageParams: stopped ? { provider } : { count, provider },
       actionKey: 'voucher_files_missing_action',
       actionHref: MIGRATION_CONNECTIONS_HREF,

@@ -52,6 +52,7 @@ import {
   UNSCOPED_TOOLS,
   argumentScopeFor,
   type ApiKeyMode,
+  type ApiKeyRefusalAnswer,
   type ApiKeyScope,
 } from '@/lib/auth/api-keys'
 import { checkRateLimit, type RateLimitResult } from '@/lib/auth/rate-limit-http'
@@ -8626,7 +8627,7 @@ export const tools: McpTool[] = [
       // state and its records per resource. Undeclared like underlag.
       const job = await migrationJobStatus(supabase, companyId, provider)
       const underlagStep = underlag
-        ? ` Underlag are a separate step on the same page, after the bookkeeping import: the user clicks "Hämta underlag" on the ${info.name} row${provider === 'fortnox' ? ' (a Fortnox connection made before file access was part of the first login asks for it once)' : ''}; files already there are skipped.${provider === 'visma' ? ' From Visma that step fetches the PDF of each customer invoice the import brought in, nothing else: other underlag the user uploads ("Ladda upp underlag").' : ''} underlag.status says where that step stands (not_fetched, expected (on their way, nothing counted yet), incomplete, needs_reconnect or complete); call this tool again to check. underlag.unmatched_files names up to 20 of the files counted in unmatched, which were NOT saved here: the verifikat or supplier invoice each sits on in ${info.name}, date or fiscal_year_start (verifikat numbers start over each year), file_name when known (only to a connection with documents:read), and reason: no_verifikat (that verifikat did not come here, for example because it is voided in ${info.name}), no_fiscal_year, only_reversed (it is reversed here), several_posted (several verifikat here come from that number in ${info.name}; they can be numbered otherwise here), date_mismatch or no_voucher_ref. A file another verifikat needs, the user downloads from ${info.name} and uploads here. underlag.failed_files names up to 100 of the files counted in failed (the verifikat or invoice, its date, journal_entry_id when known), so it can hold fewer than failed and is absent on a run stored before it named them; refused: true means ${info.name} will not hand that file out as PDF, so the user keeps a copy from ${info.name}.`
+        ? ` Underlag are a separate step on the same page, after the bookkeeping import: the user clicks "Hämta underlag" on the ${info.name} row${provider === 'fortnox' ? ' (a Fortnox connection made before file access was part of the first login asks for it once)' : ''}; files already there are skipped.${provider === 'visma' ? ' From Visma that step fetches the PDF of each customer invoice the import brought in, nothing else: other underlag the user uploads ("Ladda upp underlag").' : ''} underlag.status says where that step stands (not_fetched, expected (on their way, nothing counted yet), incomplete (still going), stopped (nobody carries it on: the user clicks "Hämta underlag" again, after seeing to the licence in ${info.name} when underlag.license_missing is true), needs_reconnect or complete); call this tool again to check. underlag.unmatched_files names up to 20 of the files counted in unmatched, which were NOT saved here: the verifikat or supplier invoice each sits on in ${info.name}, date or fiscal_year_start (verifikat numbers start over each year), file_name when known (only to a connection with documents:read), and reason: no_verifikat (that verifikat did not come here, for example because it is voided in ${info.name}), no_fiscal_year, only_reversed (it is reversed here), several_posted (several verifikat here come from that number in ${info.name}; they can be numbered otherwise here), date_mismatch or no_voucher_ref. A file another verifikat needs, the user downloads from ${info.name} and uploads here. underlag.failed_files names the files counted in failed, up to 100 refused and 100 others (the verifikat or invoice, its date, journal_entry_id when known), so it can hold fewer than failed and is absent on a run stored before it named them; refused: true means ${info.name} will not hand that customer invoice out as PDF. underlag.refused, absent on an older run, counts all of those: fetching again does not bring them, so the user saves the PDFs from ${info.name} or asks ${info.name} for them before cancelling it; underlag.refused_answers is what ${info.name} answered, which can say whom to ask there.`
         : ` ${info.name} underlag are not fetched: the user uploads them ("Ladda upp underlag").`
       return {
         provider,
@@ -19455,7 +19456,7 @@ export const tools: McpTool[] = [
         through_date: { type: 'string', description: 'Inclusive YYYY-MM-DD the account is reconciled through (not in the future; not past the skattekonto snapshot).' },
         note: { type: 'string', description: 'Free text. Required with force.' },
         force: { type: 'boolean', description: 'Sign despite an unexplained difference or an unknown outside balance. Needs note.' },
-        external_balance: { type: 'number', description: 'Balance per underlag at the end of through_date, ledger sign (liabilities negative), judged against the booked balance. Manual accounts without a system specification, and bank accounts without a bank connection (the statement balance).' },
+        external_balance: { type: 'number', description: 'Balance per underlag at the end of through_date, ledger sign (liabilities negative), judged against the booked balance. Manual accounts without a system specification, and bank accounts without a bank connection kept in the currency of the books (the statement balance).' },
         ...STAGING_ARGS_PROPERTIES,
       },
       required: ['account_key', 'through_date'],
@@ -23504,9 +23505,9 @@ export const tools: McpTool[] = [
         .from('salary_run_employees')
         // The embed deliberately excludes personnummer_last4: the mask plus
         // last4 reconstructs the full personnummer (see maskEmployeeForResponse).
-        // f_skatt_status feeds the effective figures (an F-skatt row ignores
-        // an avgifter override); personnel_category is what an unbooked run
-        // books with.
+        // f_skatt_status is the employee card's, as it is today (the figures
+        // read the payslip's own, isFSkattPayslip); personnel_category is what
+        // an unbooked run books with.
         .select('*, employee:employees(first_name, last_name, personnummer, f_skatt_status, personnel_category)')
         .eq('salary_run_id', id)
       // Unread rows would answer a run with no employees and zero totals.
@@ -24697,7 +24698,7 @@ export const tools: McpTool[] = [
       const { data: sre, error } = await supabase
         .from('salary_run_employees')
         .select(
-          '*, employee:employees(first_name, last_name, personnummer, f_skatt_status), line_items:salary_line_items(id, item_type, description, quantity, unit_price, amount, is_taxable, is_avgift_basis, is_vacation_basis, is_gross_deduction, is_net_deduction, account_number, sort_order)',
+          '*, employee:employees(first_name, last_name, personnummer), line_items:salary_line_items(id, item_type, description, quantity, unit_price, amount, is_taxable, is_avgift_basis, is_vacation_basis, is_gross_deduction, is_net_deduction, account_number, sort_order)',
         )
         .eq('salary_run_id', salaryRunId)
         .eq('employee_id', employeeId)
@@ -33384,6 +33385,20 @@ function rateLimitedToolError(o: {
 }
 
 /**
+ * The tool result of a tools/call whose key could not be checked, because the
+ * database behind it did not answer: TRANSIENT_ERROR (retryable) with
+ * details.retry_after_seconds, so a program waits that long and repeats the
+ * same call with the key it has.
+ */
+function uncheckedKeyToolError(answer: ApiKeyRefusalAnswer, toolName: string): AgentToolError {
+  const { error } = toToolError(
+    Object.assign(codedRefusal('TRANSIENT_ERROR', answer.messageSv, answer.remediation), { messageEn: answer.messageEn }),
+    { toolName }
+  )
+  return { error: { ...error, details: { retry_after_seconds: getErrorEntry('TRANSIENT_ERROR')?.retryAfterSeconds } } }
+}
+
+/**
  * Handle an MCP JSON-RPC request.
  * Auth is done via Bearer API key (extension route has skipAuth: true).
  *
@@ -33535,6 +33550,20 @@ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promis
     const authResult = await validateApiKey(token, { count: countedCall })
     if ('error' in authResult) {
       const status = authResult.status
+      const refusedToolCall = (refusal: AgentToolError) => {
+        // A stateless-core client (spec 2026-07-28) gets resultType, as
+        // decorate() below gives every other result.
+        const meta = (body.params?._meta ?? {}) as Record<string, unknown>
+        const version = meta[META_PROTOCOL_VERSION]
+        const stateless = typeof version === 'string' && version >= STATELESS_PROTOCOL_VERSION
+        return NextResponse.json(
+          jsonRpc(body.id ?? null, {
+            ...(stateless ? { resultType: 'complete' } : {}),
+            content: [{ type: 'text', text: JSON.stringify(projectMcpPayload(refusal, toolNamespace), null, 2) }],
+            isError: true,
+          })
+        )
+      }
       if (status === 429) {
         // Over the key's per-minute limit (issue #225). Nothing was run. A
         // tools/call answers as a tool result a program can branch on
@@ -33585,18 +33614,7 @@ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promis
             userId: rateLimit?.userId ?? '',
             companyId: rateLimit?.companyId ?? null,
           })
-          // A stateless-core client (spec 2026-07-28) gets resultType, as
-          // decorate() below gives every other result.
-          const meta = (body.params?._meta ?? {}) as Record<string, unknown>
-          const version = meta[META_PROTOCOL_VERSION]
-          const stateless = typeof version === 'string' && version >= STATELESS_PROTOCOL_VERSION
-          return NextResponse.json(
-            jsonRpc(body.id ?? null, {
-              ...(stateless ? { resultType: 'complete' } : {}),
-              content: [{ type: 'text', text: JSON.stringify(projectMcpPayload(limited, toolNamespace), null, 2) }],
-              isError: true,
-            })
-          )
+          return refusedToolCall(limited)
         }
         return new Response(authResult.error, {
           status: 429,
@@ -33606,11 +33624,19 @@ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promis
           },
         })
       }
-      // A coded refusal (a paused agent, a suspended service account)
-      // answers its own structured error, the same 403 envelope v1 and
-      // /api/events give: the key itself is live, so a 401 challenge would
-      // only send the client into a sign-in that cannot fix it (a reconnect
-      // lands on the same paused agent). Everything else is the challenge.
+      // A key that could not be checked (the database did not answer) is told
+      // to a tools/call as a tool result, like the limit above. Whose call it
+      // was is not known, so no mcp.tool_called event counts it.
+      if (requestedTool !== null && authResult.code === 'TRANSIENT_ERROR' && authResult.answer) {
+        noteCompletionLog(request, { fields: { outcome: 'error', errorCode: authResult.code } })
+        return refusedToolCall(uncheckedKeyToolError(authResult.answer, requestedTool))
+      }
+      // A coded refusal (a paused agent, a suspended service account, a key
+      // that could not be checked) answers its own structured error, the same
+      // envelope v1 and /api/events give: the key itself is live, or nothing
+      // is known against it, so a 401 challenge would only make the client
+      // drop it for a sign-in that cannot fix it (a reconnect lands on the
+      // same paused agent). Everything else is the challenge.
       if (authResult.code) {
         return errorResponseFromCode(authResult.code, log, { reason: authResult.error, ...authResult.answer })
       }

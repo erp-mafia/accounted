@@ -69,6 +69,8 @@ function ixbrlInputFixture(orgNumber: string): IxbrlArsredovisningInput {
     },
     rr: [],
     br: [],
+    noter: [],
+    medelantalAnstallda: { current: 0, previous: 0 },
     warnings: [],
   } as unknown as IxbrlArsredovisningInput
 }

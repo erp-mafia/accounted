@@ -530,6 +530,35 @@ describe('auditRowToEvent: bypassed guards (issue #2366)', () => {
     )
   })
 
+  it('names the payment another one of the same amount and date was booked beside', () => {
+    const ev = auditRowToEvent(
+      bypassRow({
+        guard: 'payment_already_recorded',
+        reason: 'seen',
+        payment_amount: 400,
+        candidate_count: 1,
+        candidates: [
+          { transaction_id: null, date: '2026-05-12', amount: 400, match_reason: 'same_payment', match_confidence: 1, journal_entry_id: 'entry-2' },
+        ],
+      }),
+      ctxWithEntries([
+        { id: 'entry-1', voucher_series: 'E', voucher_number: 8 },
+        { id: 'entry-2', voucher_series: 'E', voucher_number: 7 },
+      ]),
+    )!
+    expect(ev).toMatchObject({
+      code: 'payment.already_recorded_guard_bypassed',
+      event: 'Dubbelbetalningskontroll förbikopplad',
+      object: 'E8',
+    })
+    expect(ev.details).toEqual([
+      'Kontroll: betalning på samma belopp och datum finns redan på faktura LF-7',
+      'Orsak: användaren hade sett den betalningen och bokförde en till',
+      'Betalning: 400,00 SEK, 2026-05-12, konto 1930',
+      'Möjliga dubbletter vid bokföringstillfället (1): 2026-05-12 400,00 (samma belopp och datum, verifikation E7)',
+    ])
+  })
+
   it('says so when the guard could not be re-run, rather than reading as "no duplicates"', () => {
     const ev = auditRowToEvent(bypassRow({ detector_failed: true }), ctxWithEntries([]))!
     expect(ev.object).toBe('Leverantörsfaktura LF-7')

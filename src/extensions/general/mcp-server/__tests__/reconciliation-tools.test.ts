@@ -22,7 +22,7 @@ const residualMock = vi.fn()
 
 vi.mock('@/lib/reconciliation/service', () => ({
   getAccountStatus: (...args: unknown[]) => statusMock(...args),
-  listReconciliationAccounts: vi.fn(),
+  readReconciliationAccounts: async () => ({ accounts: [], failed_reads: [] }),
 }))
 vi.mock('@/lib/reconciliation/items', async () => {
   const actual = await vi.importActual<typeof import('@/lib/reconciliation/items')>('@/lib/reconciliation/items')

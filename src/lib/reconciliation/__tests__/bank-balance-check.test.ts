@@ -5,7 +5,13 @@ vi.mock('@/lib/reports/trial-balance', () => ({
   generateTrialBalance: (...args: unknown[]) => trialBalanceMock(...args),
 }))
 
-import { bankBalanceDay, checkBankBalance, dayEndBalance, type BankBalanceCheckAccount } from '../bank-balance-check'
+import {
+  bankBalanceDay,
+  checkBankBalance,
+  dayEndBalance,
+  isKeptInForeignCurrency,
+  type BankBalanceCheckAccount,
+} from '../bank-balance-check'
 
 const COMPANY = 'company-1'
 const PERIODS = [
@@ -35,7 +41,14 @@ interface BankRow {
  * arguments and how many bank-row reads were made.
  */
 function client(
-  options: { ledgerCurrency?: string | null; periods?: typeof PERIODS; facts?: Facts; factsError?: string; rows?: BankRow[] } = {},
+  options: {
+    ledgerCurrency?: string | null
+    companyError?: string
+    periods?: typeof PERIODS
+    facts?: Facts
+    factsError?: string
+    rows?: BankRow[]
+  } = {},
 ) {
   const rpcCalls: Array<{ name: string; args: Record<string, unknown> }> = []
   const rowReads = { count: 0 }
@@ -74,6 +87,7 @@ function client(
         },
         maybeSingle: () => {
           if (table === 'companies') {
+            if (options.companyError) return answer(null, { message: options.companyError })
             return answer({ ledger_currency: options.ledgerCurrency === undefined ? 'SEK' : options.ledgerCurrency })
           }
           if (table === 'transactions') {
@@ -188,6 +202,24 @@ describe('checkBankBalance', () => {
     const result = await checkBankBalance(supabase, COMPANY, account({ currency: 'EUR' }))
     expect(result).toEqual({ check: null, refusal: 'FOREIGN_CURRENCY_ACCOUNT' })
     expect(trialBalanceMock).not.toHaveBeenCalled()
+  })
+
+  // NO_BANK_BALANCE has the sign-off hold a stated balance against the books:
+  // 700 EUR against 7 000 kronor.
+  it('refuses it for its currency also when the bank has no balance for it', async () => {
+    const { supabase } = client()
+    expect(await checkBankBalance(supabase, COMPANY, account({ currency: 'EUR', balance: null }))).toEqual({
+      check: null,
+      refusal: 'FOREIGN_CURRENCY_ACCOUNT',
+    })
+  })
+
+  it('a currency that could not be read, on the account or the company, is never the ledger\'s', async () => {
+    expect(await isKeptInForeignCurrency(client().supabase, COMPANY, 'SEK')).toBe(false)
+    expect(await isKeptInForeignCurrency(client().supabase, COMPANY, null)).toBe(false) // no currency on the row is SEK
+    expect(await isKeptInForeignCurrency(client({ ledgerCurrency: null }).supabase, COMPANY, 'SEK')).toBe(true)
+    await expect(isKeptInForeignCurrency(client({ companyError: 'statement timeout' }).supabase, COMPANY, 'SEK')).rejects.toThrow('statement timeout')
+    await expect(checkBankBalance(client({ companyError: 'statement timeout' }).supabase, COMPANY, account())).rejects.toThrow('statement timeout')
   })
 
   it('refuses when no fiscal year holds the bank day', async () => {

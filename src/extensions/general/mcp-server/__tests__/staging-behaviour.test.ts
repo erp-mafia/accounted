@@ -1578,6 +1578,15 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
     },
     empty: ['payment_signing_links'],
   },
+  // An open link, cancelled by an owner: the preview says what it covers and cancels nothing.
+  gnubok_cancel_payment_signing_link: {
+    rows: {
+      company_members: { role: 'owner' },
+      payment_signing_links: {
+        recipient_email: 'anna@example.se', order_ids: [SOME_UUID], total_amount: 737.5, currency: 'SEK', consumed_at: null, cancelled_at: null,
+      },
+    },
+  },
   // An invoice that states another bankgiro than the supplier card: the
   // preview reads the invoice, the card and the decisions, and writes nothing.
   gnubok_confirm_supplier_payee: {
@@ -2001,7 +2010,7 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
   gnubok_mark_salary_run_paid: { rows: { salary_runs: { status: 'approved' } } },
   // The review step's adjustment: a run in review, a tax adjustment with its reason.
   gnubok_set_payslip_adjustment: {
-    rows: { salary_runs: { status: 'review' } },
+    rows: { salary_runs: { status: 'review' }, salary_run_employees: { avgifter_basis: 30000, avgifter_category: 'standard' } },
     args: { tax_withheld_override: 6200, avgifter_amount_override: null, avgifter_basis_override: null, reason: 'Jämkning' },
   },
   // The month's FoU-avdrag answers: a draft run with the employee on it.

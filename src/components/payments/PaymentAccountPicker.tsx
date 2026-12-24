@@ -63,26 +63,29 @@ export function PaymentAccountPicker({
   const account = accounts.find((a) => a.id === accountId) ?? null
   const accountText = account ? `${account.ledger_account} ${account.name ?? ''}`.trim() : ''
   return (
-    <div className="flex items-center gap-2">
+    <div className="flex min-w-0 items-center gap-2">
       <span className="text-muted-foreground">{t('account_from')}</span>
       <BankMark bankName={account?.bank_name} />
-      {accounts.length > 1 ? (
-        <select
-          aria-label={t('account_label')}
-          className={cn(FIELD_CLASS, FIELD_LINE_CLASS, 'w-auto')}
-          value={accountId}
-          onChange={(e) => onChange(e.target.value)}
-        >
-          {accounts.map((a) => (
-            <option key={a.id} value={a.id}>
-              {`${a.ledger_account} ${a.name ?? ''}`.trim()}
-            </option>
-          ))}
-        </select>
-      ) : (
-        <span className="font-medium">{accountText}</span>
-      )}
-      {account?.iban && <span className="text-muted-foreground tabular-nums">{account.iban}</span>}
+      {/* On a phone the IBAN goes under the account: beside it, it ran out of the dialog. */}
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+        {accounts.length > 1 ? (
+          <select
+            aria-label={t('account_label')}
+            className={cn(FIELD_CLASS, FIELD_LINE_CLASS, 'w-auto max-w-full')}
+            value={accountId}
+            onChange={(e) => onChange(e.target.value)}
+          >
+            {accounts.map((a) => (
+              <option key={a.id} value={a.id}>
+                {`${a.ledger_account} ${a.name ?? ''}`.trim()}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <span className="font-medium">{accountText}</span>
+        )}
+        {account?.iban && <span className="text-muted-foreground tabular-nums">{account.iban}</span>}
+      </div>
     </div>
   )
 }
