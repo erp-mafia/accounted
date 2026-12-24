@@ -1029,6 +1029,18 @@ describe('POST /import-documents stops once on a refused connection (B11)', () =
     expect(log.error).not.toHaveBeenCalled()
   })
 
+  it('answers a slice that began in an outage with a 5xx the page retries, the run neither moved nor finished', async () => {
+    ;(importProviderDocuments as Mock).mockRejectedValue(
+      new Error('Failed to upload document: Too many connections issued to the database'),
+    )
+    const { ctx, set } = contextWithRun()
+
+    const response = await handler(slice('file-1200'), ctx)
+
+    expect(response.status).toBeGreaterThanOrEqual(500)
+    expect(set.mock.calls.filter(([key]) => key === 'document_import_run')).toEqual([])
+  })
+
   it('answers a refresh the provider failed transiently with a 5xx the page retries, the run untouched', async () => {
     ;(importProviderDocuments as Mock).mockRejectedValue(
       new ProviderCallError('PROVIDER_UPSTREAM_ERROR', 'fortnox', 'refresh 503', { status: 503 }),

@@ -45,6 +45,25 @@ describe('retryWhileLocked', () => {
     expect(stillWanted).not.toHaveBeenCalled()
   })
 
+  it('also waits out a failure the caller names, within the same bound', async () => {
+    const away = dbError({ message: 'TypeError: fetch failed' }, null)
+    const alsoWhile = (error: unknown) => error === away
+    const write = vi.fn().mockRejectedValueOnce(away).mockRejectedValueOnce(held()).mockResolvedValueOnce('written')
+
+    const running = retryWhileLocked(write, wanted, undefined, alsoWhile)
+    await vi.runAllTimersAsync()
+    await expect(running).resolves.toBe('written')
+    expect(write).toHaveBeenCalledTimes(3)
+
+    const never = vi.fn().mockRejectedValue(away)
+    const settled = expect(retryWhileLocked(never, wanted, undefined, alsoWhile)).rejects.toBe(away)
+    await vi.runAllTimersAsync()
+    await settled
+    expect(never).toHaveBeenCalledTimes(LOCKED_WRITE_RETRY_DELAYS_MS.length + 1)
+    // Only for the caller that named it: the bank sweep's write is not repeated on a lost answer.
+    await expect(retryWhileLocked(vi.fn().mockRejectedValue(away), wanted)).rejects.toBe(away)
+  })
+
   it('gives up with the lock\'s error after its waits, so a lock that never frees cannot hold the caller', async () => {
     const write = vi.fn().mockRejectedValue(held())
 

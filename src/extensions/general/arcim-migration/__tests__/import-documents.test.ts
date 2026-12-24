@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import type { SupabaseClient } from '@supabase/supabase-js'
+import { StorageApiError, type SupabaseClient } from '@supabase/supabase-js'
 
 import { resolveConsent } from '@/lib/providers/resolve-consent'
 import {
@@ -173,10 +173,19 @@ function refusedByInsertPolicy(): Error {
  * gives up at once (55P03), the code kept by dbError, as production logged it.
  */
 function refusedByHeldPeriodRow(): Error {
-  return dbError(
-    { code: '55P03', message: 'could not obtain lock on row in relation "fiscal_periods"' },
-    'Failed to create document record',
-  )
+  return dbError(HELD_PERIOD_ROW, 'Failed to create document record')
+}
+const HELD_PERIOD_ROW = { code: '55P03', message: 'could not obtain lock on row in relation "fiscal_periods"' }
+
+/** What uploadDocument throws while storage has no database connection left, as the production log recorded it. */
+function storageWithoutConnections(): Error {
+  const answer = new StorageApiError('Too many connections issued to the database', 429, '429')
+  return new Error(`Failed to upload document: ${answer.message}`, { cause: answer })
+}
+
+/** What uploadDocument throws when the insert got no answer: PostgREST's error without a code or a message. */
+function insertWithoutAnswer(): Error {
+  return dbError({ message: '' }, 'Failed to create document record')
 }
 
 const UPLOAD_CONFLICT = { data: null, error: { message: 'BOKIO_UPLOAD_IDENTITY_CONFLICT', code: 'P0001' } }
@@ -434,9 +443,9 @@ describe('importProviderDocuments', () => {
       expect(mockDownload).not.toHaveBeenCalled()
     })
 
-    it('is fetched when the recorded file is gone, and a failed download still counts as failed', async () => {
+    it('is fetched when the recorded file is gone, and a refused download still counts as failed', async () => {
       const supabase = wireRecorded({ existing: [] })
-      mockDownload.mockRejectedValue(rateLimited())
+      mockDownload.mockRejectedValue(new BokioApiError('Bokio API error: 404 Not Found', 404, ''))
 
       const result = await importProviderDocuments({ supabase, companyId: COMPANY, userId: USER, consentId: 'c1' })
 
@@ -1167,6 +1176,26 @@ describe('importProviderDocuments', () => {
         expect(result).toMatchObject({ linked: 1, locked: 1, failed: 0 })
       })
 
+      it('stops before a file whose content gets no answer, instead of saying that it waits for the year', async () => {
+        const supabase = wireFortnox({
+          ...TWO_YEARS,
+          // The open year's file first, so the slice has got through one.
+          connections: [
+            { ...FORTNOX_CONNECTION, fileId: 'file-a', number: 3, financialYearId: 8 },
+            { ...FORTNOX_CONNECTION, fileId: 'file-b', number: 12, financialYearId: 7 },
+          ],
+          periods: [LOCKED_BROKEN_YEAR, OPEN_YEAR],
+          existingAttachments: [OWN_FILE],
+        })
+        mockDownloadFortnoxArchiveFile
+          .mockResolvedValueOnce({ bytes: bytesOf('ANOTHER-PDF'), contentType: 'application/pdf' })
+          .mockRejectedValueOnce(new FortnoxApiError('Fortnox API error: 503 Service Unavailable', 503))
+
+        const result = await importProviderDocuments({ supabase, companyId: COMPANY, userId: USER, consentId: 'c1' })
+
+        expect(result).toMatchObject({ scanned: 1, linked: 1, locked: 0, lockedPeriods: [], failed: 0, partial: true, nextCursor: 'file-a' })
+      })
+
       it('takes them as already there in the dry run, without a download', async () => {
         const supabase = wireFortnox({
           ...TWO_YEARS,
@@ -1285,12 +1314,12 @@ describe('importProviderDocuments', () => {
       })
 
       // The file is on its verifikat: opening the year is not what it waits for.
-      it('counts a stored file whose record failed as failed, also when its year has closed since', async () => {
+      it('counts a stored file whose record was refused as failed, also when its year has closed since', async () => {
         const periods = [PERIODS[0]]
         const supabase = wireBokio({ periods })
         vi.mocked(supabase.rpc).mockImplementation((async () => {
           periods[0] = { ...PERIODS[0], ...CLOSED }
-          return { data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } }
+          return { data: null, error: { message: 'BOKIO_UPLOAD_INVALID', code: 'P0001' } }
         }) as never)
 
         const result = await sweep(supabase)
@@ -1299,6 +1328,26 @@ describe('importProviderDocuments', () => {
         expect(result).toMatchObject({ scanned: 1, linked: 0, locked: 0, failed: 1, lockedPeriods: [] })
         expect(result.failedSamples).toEqual([expect.objectContaining({ uploadId: 'up-1', journalEntryId: 'je-1' })])
       })
+    })
+  })
+
+  it('leaves a stored file whose record got no answer to the next try, which finds it and records it', async () => {
+    const documents: ExistingAttachment[] = []
+    const supabase = wireBokio({ existingAttachments: documents })
+    mockArchivedForOwnEntry.mockResolvedValue(true)
+    mockUpload.mockImplementation((async () => {
+      documents.push({ id: 'doc-1', sha256_hash: 'sha-PDFBYTES', journal_entry_id: 'je-1', upload_source: 'api' })
+      return { id: 'doc-1' }
+    }) as never)
+    vi.mocked(supabase.rpc).mockResolvedValueOnce({ data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } } as never)
+    const sweep = () => importProviderDocuments({ supabase, companyId: COMPANY, userId: USER, consentId: 'c1' })
+
+    await expect(sweep()).rejects.toThrow('BOKIO_UPLOAD_MAPPING_FAILED')
+
+    expect(await sweep()).toMatchObject({ scanned: 1, linked: 0, skipped: 1, failed: 0, partial: false })
+    expect(mockUpload).toHaveBeenCalledTimes(1)
+    expect(supabase.rpc).toHaveBeenLastCalledWith('record_bokio_upload', {
+      p_company_id: COMPANY, p_consent_id: 'c1', p_upload_id: 'up-1', p_document_id: 'doc-1',
     })
   })
 
@@ -2426,6 +2475,165 @@ describe('importProviderDocuments', () => {
         expect(mockUpload.mock.calls.map((call) => (call[3] as { name: string }).name)).toEqual(['a.pdf', 'b.pdf', 'b.pdf', 'c.pdf'])
       })
     })
+
+    describe('the storage, the database or Fortnox does not answer for a while', () => {
+      const nameOf = (call: unknown[]) => (call[3] as { name: string }).name
+      const uploads = (name: string) => mockUpload.mock.calls.filter((call) => nameOf(call) === name)
+      const stored: ExistingAttachment[] = []
+      /** The files of which each write fails, and with what; a write that goes through is there for the next run. */
+      let away: Record<string, (() => Error) | undefined> = {}
+
+      // Three files with bytes of their own, all on the verifikat je-1.
+      const wireBooks = () => {
+        const supabase = wireFortnox({ connections: THREE_CONNECTIONS, existingAttachments: stored })
+        mockDownloadFortnoxArchiveFile.mockImplementation(async (_client, _token, id) => ({
+          bytes: bytesOf('PDF-' + id),
+          contentType: 'application/pdf',
+        }))
+        mockArchivedForOwnEntry.mockResolvedValue(true)
+        mockUpload.mockImplementation((async (
+          _supabase: unknown, _user: unknown, _company: unknown,
+          file: { name: string; buffer: ArrayBuffer }, metadata: { journal_entry_id: string },
+        ) => {
+          const failure = away[file.name]
+          if (failure) throw failure()
+          const id = 'doc-' + file.name
+          stored.push({ id, sha256_hash: 'sha-' + Buffer.from(file.buffer).toString('utf8'), journal_entry_id: metadata.journal_entry_id, upload_source: 'api' })
+          return { id }
+        }) as never)
+        return supabase
+      }
+      const slice = async (supabase: SupabaseClient, opts: { cursor?: string | null; lastTry?: boolean } = {}) => {
+        const running = importProviderDocuments({ supabase, companyId: COMPANY, userId: USER, consentId: 'c1', timeBudgetMs: 10 * 60_000, ...opts })
+        // Handled before the timers run, so a slice that throws is no unhandled rejection.
+        const settled = running.then((result) => ({ result, error: null }), (error: unknown) => ({ result: null, error }))
+        await vi.runAllTimersAsync()
+        return settled
+      }
+
+      beforeEach(() => {
+        stored.length = 0
+        away = {}
+        vi.useFakeTimers()
+      })
+      afterEach(() => {
+        vi.useRealTimers()
+      })
+
+      const CASES: [string, () => Error][] = [
+        ['storage has no connection left', storageWithoutConnections],
+        ['the insert gets no answer', insertWithoutAnswer],
+        ['a gateway page answers for the database', () => dbError({ message: 'Supabase answered HTTP 522 without JSON: Connection timed out' }, 'Failed to create document record')],
+      ]
+
+      it.each(CASES)('writes the file once the service is back, instead of giving it up: %s', async (_case, failure) => {
+        const supabase = wireBooks()
+        let tries = 0
+        away = { get 'b.pdf'() { return ++tries <= 2 ? failure : undefined } }
+
+        const { result } = await slice(supabase)
+
+        expect(result).toMatchObject({ scanned: 3, linked: 3, failed: 0, failedSamples: [], partial: false, nextCursor: null })
+        // Fetched from Fortnox once, written on the third try.
+        expect(mockDownloadFortnoxArchiveFile).toHaveBeenCalledTimes(3)
+        expect(uploads('b.pdf')).toHaveLength(3)
+      })
+
+      it.each(CASES)('stops before the file when the service stays away, and the next slice begins with it: %s', async (_case, failure) => {
+        const supabase = wireBooks()
+        away = { 'b.pdf': failure, 'c.pdf': failure }
+
+        const { result } = await slice(supabase)
+
+        // Not a finished run with two failures: an unfinished one with none.
+        expect(result).toMatchObject({ scanned: 1, linked: 1, failed: 0, failedSamples: [], partial: true, nextCursor: 'file-a' })
+        // The file after it would have met the same: it is not asked for.
+        expect(mockDownloadFortnoxArchiveFile).toHaveBeenCalledTimes(2)
+
+        away = {}
+        const next = await slice(supabase, { cursor: result!.nextCursor })
+        expect(next.result).toMatchObject({ scanned: 2, linked: 2, failed: 0, partial: false, nextCursor: null })
+        expect(stored.map((row) => row.id)).toEqual(['doc-a.pdf', 'doc-b.pdf', 'doc-c.pdf'])
+      })
+
+      it('stops before a file Fortnox does not hand out for now, and passes one it refuses', async () => {
+        const supabase = wireBooks()
+        const answers: Record<string, unknown> = {
+          'file-b': new FortnoxApiError('Fortnox API error: 404 Not Found', 404),
+          'file-c': new DOMException('The operation was aborted due to timeout', 'TimeoutError'),
+        }
+        mockDownloadFortnoxArchiveFile.mockImplementation(async (_client, _token, id) => {
+          if (answers[id]) throw answers[id]
+          return { bytes: bytesOf('PDF-' + id), contentType: 'application/pdf' }
+        })
+
+        const { result } = await slice(supabase)
+
+        expect(result).toMatchObject({ scanned: 2, linked: 1, failed: 1, partial: true, nextCursor: 'file-b' })
+        expect(result!.failedSamples).toEqual([expect.objectContaining({ uploadId: 'file-b' })])
+      })
+
+      it('ends in the error when the slice began with the file, so whoever drives the run tries it again', async () => {
+        const supabase = wireBooks()
+        away = { 'b.pdf': storageWithoutConnections }
+
+        const { result, error } = await slice(supabase, { cursor: 'file-a' })
+
+        expect(result).toBeNull()
+        expect((error as Error).message).toBe('Failed to upload document: Too many connections issued to the database')
+        expect(uploads('c.pdf')).toHaveLength(0)
+      })
+
+      describe("on the server's last try", () => {
+        it('passes the one file that never gets an answer, when the files after it do', async () => {
+          const supabase = wireBooks()
+          away = { 'b.pdf': storageWithoutConnections }
+
+          const { result } = await slice(supabase, { cursor: 'file-a', lastTry: true })
+
+          expect(result).toMatchObject({ scanned: 2, linked: 1, failed: 1, partial: false, nextCursor: null })
+          expect(result!.failedSamples).toEqual([expect.objectContaining({ uploadId: 'file-b' })])
+        })
+
+        it('passes none while the outage lasts: the run stays unfinished', async () => {
+          const supabase = wireBooks()
+          away = { 'b.pdf': storageWithoutConnections, 'c.pdf': insertWithoutAnswer }
+
+          const { result, error } = await slice(supabase, { cursor: 'file-a', lastTry: true })
+
+          expect(result).toBeNull()
+          expect((error as Error).message).toBe('Failed to upload document: Too many connections issued to the database')
+          expect(stored).toEqual([])
+        })
+
+        it('stops before a file that meets an outage of its own later in the slice', async () => {
+          const supabase = wireBooks()
+          away = { 'a.pdf': storageWithoutConnections, 'c.pdf': insertWithoutAnswer }
+
+          const { result } = await slice(supabase, { lastTry: true })
+
+          expect(result).toMatchObject({ scanned: 2, linked: 1, failed: 1, partial: true, nextCursor: 'file-b' })
+        })
+      })
+
+      // What an outage left behind while it still counted as the file's own
+      // failure: the run is complete, and the files have no document at all.
+      it('a new run brings in the files an earlier run gave up, and only those', async () => {
+        const refused = () => dbError({ code: 'P0001', message: 'refused' }, 'Failed to create document record')
+        const supabase = wireBooks()
+        away = { 'b.pdf': refused, 'c.pdf': refused }
+        expect((await slice(supabase)).result).toMatchObject({ linked: 1, failed: 2, partial: false, nextCursor: null })
+
+        away = {}
+        mockUpload.mockClear()
+        const { result } = await slice(supabase)
+
+        // From the top: the file that is there is recognised by its content, and not stored again.
+        expect(result).toMatchObject({ scanned: 3, linked: 2, skipped: 1, failed: 0, partial: false, nextCursor: null })
+        expect(mockUpload.mock.calls.map(nameOf)).toEqual(['b.pdf', 'c.pdf'])
+        expect(stored.map((row) => row.id)).toEqual(['doc-a.pdf', 'doc-b.pdf', 'doc-c.pdf'])
+      })
+    })
   })
 })
 
@@ -2451,8 +2659,9 @@ describe('Fortnox customer invoice copies (#165)', () => {
       documentNumbers?: Record<string, string>
       existingAttachments?: ExistingAttachment[]
       anchorRefused?: boolean
-      /** The first tries of the anchoring update meet a held fiscal year row (55P03). */
+      /** The first tries of the anchoring update meet a held fiscal year row (55P03), or anchorAwayWith. */
       anchorLockedTries?: number
+      anchorAwayWith?: { code?: string; message: string }
       /** The stored customer_invoice_copy_refusals value, as an earlier run left it. */
       copyRefusals?: unknown
     } = {},
@@ -2513,13 +2722,15 @@ describe('Fortnox customer invoice copies (#165)', () => {
           const node = {
             select: (): unknown => {
               if (!updating) return node
-              if (opts.anchorRefused) return Promise.resolve({ data: null, error: { message: 'period is locked' } })
-              if (lockedTriesLeft > 0) {
-                lockedTriesLeft--
+              if (opts.anchorRefused) {
                 return Promise.resolve({
                   data: null,
-                  error: { code: '55P03', message: 'could not obtain lock on row in relation "fiscal_periods"' },
+                  error: { code: 'P0001', message: 'Cannot attach documents to entries in a locked/closed fiscal period' },
                 })
+              }
+              if (lockedTriesLeft > 0) {
+                lockedTriesLeft--
+                return Promise.resolve({ data: null, error: opts.anchorAwayWith ?? HELD_PERIOD_ROW })
               }
               anchors.push({ id: documentId, values: updating })
               return Promise.resolve({ data: [{ id: documentId }], error: null })
@@ -2880,6 +3091,50 @@ describe('Fortnox customer invoice copies (#165)', () => {
     }
   })
 
+  it('anchors the copy on its verifikat once the database answers again', async () => {
+    vi.useFakeTimers()
+    try {
+      const { supabase, anchors } = withCustomerInvoices(wireCustomerInvoices(), [PAID], {
+        anchorLockedTries: 2,
+        anchorAwayWith: { message: 'TypeError: fetch failed' },
+      })
+
+      const running = run(supabase)
+      await vi.runAllTimersAsync()
+      const result = await running
+
+      expect(result.customerInvoicePdfs).toMatchObject({ linked: 1, invoiceOnly: 0, failed: 0 })
+      expect(anchors).toHaveLength(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it.each([
+    ['stored', () => mockUpload.mockResolvedValueOnce({ id: 'doc-1' } as never).mockRejectedValueOnce(storageWithoutConnections())],
+    ['recorded on its invoice', () => mockRecordImportedDelivery
+      .mockResolvedValueOnce('delivery-1')
+      .mockRejectedValueOnce(new Error('Failed to persist imported invoice delivery', { cause: dbError({ message: 'TypeError: fetch failed' }, null) }))],
+  ])('leaves a copy that could not be %s for lack of an answer next in line, and keeps none unheld', async (_step, away) => {
+    mockInvoicePreview
+      .mockResolvedValueOnce({ bytes: bytesOf('FORTNOX-PREVIEW-1'), contentType: 'application/pdf' })
+      .mockResolvedValueOnce({ bytes: bytesOf('FORTNOX-PREVIEW-2'), contentType: 'application/pdf' })
+    away()
+    const { supabase } = withCustomerInvoices(
+      wireCustomerInvoices(),
+      [PAID, { id: 'inv-2', status: 'paid', journal_entry_id: 'je-b7' }],
+      { documentNumbers: { 'inv-1': '1001', 'inv-2': '1002' } },
+    )
+
+    const result = await run(supabase)
+
+    expect(result).toMatchObject({ scanned: 1, linked: 1, failed: 0, failedSamples: [], partial: true })
+    expect(result.nextCursor).toMatch(/1001$/)
+    expect(result.customerInvoicePdfs).toMatchObject({ scanned: 1, linked: 1, failed: 0, refused: 0 })
+    // Stored without a delivery to hold it: taken off again, as before.
+    expect(mockDeleteDocument).toHaveBeenCalledTimes(mockRecordImportedDelivery.mock.calls.length - 1)
+  })
+
   it('stores nothing when Fortnox answers with something other than a PDF', async () => {
     mockDetectMagic.mockReturnValue(null)
     const { supabase } = withCustomerInvoices(wireCustomerInvoices(), [PAID])
@@ -2989,18 +3244,19 @@ describe('Fortnox customer invoice copies (#165)', () => {
       expect(result.customerInvoicePdfs).toMatchObject({ linked: 1, failed: 0, refused: 0 })
     })
 
-    it('keeps nothing for an answer a retry may cure: a 429 and a 500 are failures, logged, and asked again next run', async () => {
+    it.each([429, 500])('keeps nothing for an answer a retry may cure, and leaves the copy next in line: %i', async (status) => {
       mockInvoicePreview
-        .mockRejectedValueOnce(new FortnoxApiError('Fortnox API error: 429 Too Many Requests', 429))
-        .mockRejectedValueOnce(new FortnoxApiError('Fortnox API error: 500 Internal Server Error', 500))
+        .mockResolvedValueOnce({ bytes: bytesOf('FORTNOX-PREVIEW-1'), contentType: 'application/pdf' })
+        .mockRejectedValueOnce(new FortnoxApiError(`Fortnox API error: ${status}`, status))
       const { supabase, kept } = withCustomerInvoices(wire(), TWO, NUMBERS)
 
       const result = await run(supabase)
 
-      expect(result.customerInvoicePdfs).toMatchObject({ failed: 2, refused: 0 })
+      expect(result).toMatchObject({ scanned: 1, linked: 1, failed: 0, failedSamples: [], partial: true })
+      expect(result.nextCursor).toMatch(/1001$/)
+      expect(result.customerInvoicePdfs).toMatchObject({ scanned: 1, linked: 1, failed: 0, refused: 0 })
       expect(kept.writes).toBe(0)
-      const logged = errorSpy.mock.calls.filter((call: unknown[]) => String(call[0]).includes('failed to import a customer invoice copy'))
-      expect(logged).toHaveLength(2)
+      expect(errorSpy).not.toHaveBeenCalled()
     })
 
     it('keeps nothing in a dry run', async () => {

@@ -602,6 +602,16 @@ describe('Fortnox supplier-invoice files (PH 176)', () => {
     expect(requested()).not.toContain(`/archive/${FILE_SI_115}`)
   })
 
+  it('stops before a supplier-invoice file whose invoice gets no answer, instead of counting it failed', async () => {
+    stubFortnox({ '/supplierinvoices/113': { timeout: true } })
+
+    const result = await importProviderDocuments({ supabase: supabaseWith(), companyId: COMPANY, userId: USER, consentId: 'c1' })
+
+    // 113 is the last of the three: the next slice begins with it.
+    expect(result).toMatchObject({ total: 3, scanned: 2, linked: 2, failed: 0, failedSamples: [], partial: true })
+    expect(linkedEntries()).toEqual(['je-a34', 'je-d17-2024'])
+  })
+
   it('stops supplier-invoice downloads Fortnox refuses (archive) without failing the voucher files', async () => {
     const { requested } = stubFortnox({
       [`/archive/${FILE_SI_112}`]: forbidden('Har inte behörighet för scope.', 2000663),

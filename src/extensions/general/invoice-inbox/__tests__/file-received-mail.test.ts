@@ -24,6 +24,7 @@ import { uploadAndExtract } from '@/extensions/general/invoice-inbox/lib/upload-
 import { checkInboxUploadRateLimit } from '@/lib/rate-limits/inbox'
 import { appendProcessingHistory } from '@/lib/processing-history/append'
 import { fetchLinkedDocument } from '@/extensions/general/invoice-inbox/lib/fetch-linked-document'
+import { isOutage } from '@/lib/errors/outage'
 import {
   FILE_RECEIVED_MAIL_SERVICE,
   receivedMailHistoryId,
@@ -261,6 +262,60 @@ describe('fileReceivedMail', () => {
     expect(historyEvents('InboundMailReceived')[0]).toMatchObject({ payload: { outcome: 'rate_limited' } })
     // Nothing entered: no arrival either.
     expect(tables()).toEqual([])
+  })
+
+  describe('when storage or the database does not answer while the mail is filed', () => {
+    const away = () =>
+      new Error('Failed to upload document: Too many connections issued to the database', {
+        cause: Object.assign(new Error('Too many connections issued to the database'), { status: 429, statusCode: '429' }),
+      })
+    const twoParts = () => mail({ attachments: [part({ id: 'part-1' }), part({ id: 'part-2', filename: 'kvitto.pdf' })] })
+    const bodyOnly = () => mail({ subject: 'Ditt kvitto', text: RECEIPT_TEXT, attachments: [] })
+
+    it.each([['a part', twoParts], ['the body', bodyOnly]])(
+      'fails the filing when %s met it and the door can deliver the mail again: no error row says that it was received',
+      async (_what, received) => {
+        vi.mocked(uploadAndExtract).mockRejectedValue(away())
+        const { client, payloads } = db()
+
+        await expect(fileReceivedMail(client, input({ mail: received(), mayHandBack: () => true }))).rejects.toThrow('Too many connections')
+        expect(payloads('invoice_inbox_items', 'insert')).toEqual([])
+        expect(historyEvents('InboundMailReceived')).toEqual([])
+      },
+    )
+
+    it('files only what is missing when the mail comes again', async () => {
+      vi.mocked(uploadAndExtract).mockResolvedValueOnce({ inbox_item_id: ITEM, document_id: DOC } as never).mockRejectedValueOnce(away())
+      await expect(fileReceivedMail(db().client, input({ mail: twoParts(), mayHandBack: () => true }))).rejects.toThrow()
+
+      vi.mocked(uploadAndExtract).mockClear()
+      const { client } = db({ attachmentId: 'part-1' })
+      const again = await fileReceivedMail(client, input({ mail: twoParts(), mayHandBack: () => true }))
+
+      expect(again).toMatchObject({
+        filings: [{ results: [{ attachment_id: 'part-1', inbox_item_id: EXISTING_ITEM, duplicate: true }, { attachment_id: 'part-2', inbox_item_id: ITEM }] }],
+      })
+      expect(vi.mocked(uploadAndExtract).mock.calls.map((call) => call[3].name)).toEqual(['kvitto.pdf'])
+    })
+
+    it.each([
+      ['an outage the door cannot come back after', away, false],
+      ['a failure of its own, whatever the door can', () => new Error('Bilagan kunde inte läsas'), true],
+    ])('leaves an error row for %s', async (_case, failure, mayHandBack) => {
+      vi.mocked(uploadAndExtract).mockRejectedValue(failure())
+      const { client, payloads } = db()
+
+      const result = await fileReceivedMail(client, input({ mayHandBack: () => mayHandBack }))
+
+      expect(result).toMatchObject({ handedBack: false, filings: [{ results: [{ attachment_id: 'part-1', error: failure().message }] }] })
+      expect(payloads('invoice_inbox_items', 'insert')).toEqual([expect.objectContaining({ status: 'error', resend_attachment_id: 'part-1' })])
+    })
+
+    it('says that the database was away when the body cannot be looked up, so the reader waits before its next try', async () => {
+      const mock = createTableMockSupabase({ invoice_inbox_items: { error: { message: 'TypeError: fetch failed' } } })
+      const failure = await fileReceivedMail(mock.supabase as never, input({ mail: bodyOnly() })).catch((error: unknown) => error)
+      expect(isOutage(failure)).toBe(true)
+    })
   })
 
   it('records the arrival under the record view when the door gives one, without an original when it has none', async () => {

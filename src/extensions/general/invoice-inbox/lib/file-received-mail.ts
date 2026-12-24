@@ -39,6 +39,7 @@ import type { InboxChannelContext } from '@/types'
 import { appendProcessingHistory } from '@/lib/processing-history/append'
 import { checkInboxUploadRateLimit, type InboxLimitResult } from '@/lib/rate-limits/inbox'
 import { NO_ATTACHMENTS_ERROR, rejectedTypeError } from '@/lib/documents/inbox-error-text'
+import { dbError } from '@/lib/errors/db-error'
 import { isOutage } from '@/lib/errors/outage'
 import { hasSIEFileExtension } from '@/lib/import/sie-file-extensions'
 import { declaredDocumentType } from '@/lib/documents/upload-types'
@@ -396,7 +397,7 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
         .in('raw_email_payload->>messageId', forms)
         .order('created_at', { ascending: true })
         .limit(5)
-      if (error) throw new Error(`Body dedupe lookup across doors failed: ${error.message}`)
+      if (error) throw dbError(error, 'Body dedupe lookup across doors failed')
       const rows = (data as Array<{ id: string; document_id: string; email_from: string | null }> | null) ?? []
       const same = rows.find((row) => senderAddressKey(row.email_from) === sender)
       return same ? { id: same.id, document_id: same.document_id } : null
@@ -468,7 +469,7 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
         .eq('resend_email_id', dedupeKey)
         .is('resend_attachment_id', null)
         .limit(1)
-      if (existingBodyError) throw new Error(`Body dedupe lookup failed: ${existingBodyError.message}`)
+      if (existingBodyError) throw dbError(existingBodyError, 'Body dedupe lookup failed')
       const existingBody = (existingBodies as Array<{ id: string }> | null)?.[0]
       if (existingBody) return { inbox_item_id: existingBody.id, duplicate: true }
       // The same mail through another door (a Gmail auto-forward to the

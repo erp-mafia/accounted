@@ -60,6 +60,7 @@ import { inboxQuotaLeft } from '@/lib/rate-limits/inbox'
 import { recordArrival } from '@/lib/intake/arrivals'
 import { MAIL_FETCH_MAX } from '@accounted/connect-contract'
 import {
+  DEFAULT_RATE_LIMIT_WAIT_SECONDS,
   KEY_LIMITED_AFTER,
   MAILBOX_READER_DOOR,
   MAX_ATTEMPTS,
@@ -722,6 +723,18 @@ describe('a mail that keeps failing', () => {
     expect(connect.acknowledged).toEqual([['m1', 'm2']])
     expect(failuresRecorded()[0][1]).toMatchObject({ code: READER_CODES.filingFailed, failures: { m1: 2 } })
     expect(summary).toMatchObject({ filed: 1, notFiled: 1 })
+  })
+
+  it('waits a while before the next try when storage or the database was away: a push would spend every try inside the outage', async () => {
+    fileMail.mockRejectedValueOnce(new Error('Failed to upload document: fetch failed', { cause: Object.assign(new Error('fetch failed'), { name: 'StorageUnknownError' }) }))
+    const { go } = setup([mailbox()], [page([message('m1', 'Faktura 1')])])
+    await go()
+    expect(saveReadPosition).not.toHaveBeenCalled()
+    expect(failuresRecorded()[0][1]).toMatchObject({
+      code: READER_CODES.filingFailed,
+      failures: { m1: 1 },
+      nextReadAt: NOW + DEFAULT_RATE_LIMIT_WAIT_SECONDS * 1000,
+    })
   })
 
   it('holds the cursor when the not-filed record cannot be written, rather than passing the mail silently', async () => {

@@ -1574,6 +1574,21 @@ describe('POST /inbound with several recipients (#2181)', () => {
     expect(events[1].payload).toMatchObject({ inbox_id: 'inbox-2', tags: [], kind_hint: null })
   })
 
+  it('asks for the mail again when one of its addresses cannot be looked up, instead of filing it for the other alone', async () => {
+    const to = ['acme-ab-x7f2@arcim.io', 'beta-ab-q9z1@arcim.io']
+    vi.mocked(verifyInboundWebhook).mockReturnValue(mockReceivedEvent({ to }) as never)
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'inbox-1', company_id: 'company-1', status: 'active' } })
+    enqueue({ data: null, error: { message: 'TypeError: fetch failed' } })
+    vi.mocked(createClient).mockReturnValue(supabase as never)
+
+    const res = await webhookRoute.handler(createMockRequest('/inbound', { method: 'POST', body: {} }))
+
+    expect(res.status).toBe(500)
+    expect(fetchReceivingEmail).not.toHaveBeenCalled()
+    expect(uploadAndExtract).not.toHaveBeenCalled()
+  })
+
   it('hands the whole mail back when one of its inboxes is over the minute cap, so the redelivery files it once per inbox', async () => {
     const to = ['acme-ab-x7f2@arcim.io', 'beta-ab-q9z1@arcim.io']
     vi.mocked(verifyInboundWebhook).mockReturnValue(mockReceivedEvent({ to, created_at: new Date().toISOString() }) as never)
@@ -2077,6 +2092,40 @@ describe('POST /inbound with several recipients (#2181)', () => {
     expect(fetchInboundAttachment).not.toHaveBeenCalled()
     expect(uploadAndExtract).not.toHaveBeenCalled()
     expect(calls.find((c) => c.table === 'invoice_inbox_items' && c.method === 'insert')).toBeUndefined()
+  })
+
+  // Storage had no connection left for four minutes: the mail was answered as
+  // handled, and its receipt was nowhere but in an error row.
+  describe('storage away while an attachment is filed', () => {
+    const deliver = async (created_at: string) => {
+      vi.mocked(verifyInboundWebhook).mockReturnValue(mockReceivedEvent({ created_at }) as never)
+      const { supabase, enqueue, calls } = createQueuedMockSupabase()
+      enqueue({ data: { id: 'inbox-1', company_id: 'company-1', status: 'active' } })
+      enqueue({ data: { created_by: 'user-owner-1' } })
+      enqueue({ data: null }) // dup check
+      vi.mocked(createClient).mockReturnValue(supabase as never)
+      vi.mocked(fetchReceivingEmail).mockResolvedValue(fullEmailFor(['acme-ab-x7f2@arcim.io'], [PDF_ATTACHMENT]) as never)
+      vi.mocked(fetchInboundAttachment).mockResolvedValue(PDF_DOWNLOAD)
+      vi.mocked(uploadAndExtract).mockRejectedValueOnce(
+        new Error('Failed to upload document: Too many connections issued to the database', {
+          cause: Object.assign(new Error('Too many connections issued to the database'), { status: 429, statusCode: '429' }),
+        }),
+      )
+      const answer = webhookRoute.handler(createMockRequest('/inbound', { method: 'POST', body: {} }))
+      return { answer, errorRows: () => calls.filter((c) => c.table === 'invoice_inbox_items' && c.method === 'insert') }
+    }
+
+    it('fails the delivery of a young mail, so Resend delivers it again, and leaves no error row', async () => {
+      const { answer, errorRows } = await deliver(new Date().toISOString())
+      await expect(answer).rejects.toThrow('Too many connections')
+      expect(errorRows()).toEqual([])
+    })
+
+    it('leaves an error row once the mail is too old to be delivered again soon', async () => {
+      const { answer, errorRows } = await deliver('2026-04-20T10:00:00Z')
+      expect((await answer).status).toBe(200)
+      expect(errorRows()[0]?.args[0]).toMatchObject({ status: 'error', raw_email_payload: { transient: true } })
+    })
   })
 
   it('keeps dropping a young mail over the day cap: the day cap is the flood backstop', async () => {

@@ -1,8 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { StorageApiError } from '@supabase/supabase-js'
 import { eventBus } from '@/lib/events/bus'
 import { makeDocumentAttachment } from '@/tests/helpers'
 import sharp from 'sharp'
 import { receiptImage, receiptImageFormats } from '@/tests/fixtures/receipt-images'
+import { RESOLVER_FAILURES } from '@/tests/fixtures/company-resolver-failures'
+import { isOutage } from '@/lib/errors/outage'
 import { classifyError, isPeriodLockRefusal } from '@/lib/errors/get-structured-error'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
@@ -769,7 +772,7 @@ describe('uploadDocument', () => {
     // The documents bucket is WORM (no DELETE policy): a caller-bound
     // remove() is silently blocked by RLS, so the failed-upload cleanup must
     // run on the service-role client or the object is orphaned forever.
-    results = [{ data: null, error: { message: 'insert exploded' } }]
+    results = [{ data: null, error: { code: '23514', message: 'insert exploded' } }]
 
     const serviceRemove = vi.fn().mockResolvedValue({ data: [], error: null })
     serviceClientOverride = makeClient({ remove: serviceRemove })
@@ -789,6 +792,76 @@ describe('uploadDocument', () => {
     const uploadedKey = upload.mock.calls[0]![0] as string
     expect(serviceRemove).toHaveBeenCalledWith([uploadedKey])
     expect(callerRemove).not.toHaveBeenCalled()
+  })
+
+  // A job that stores files must be able to tell this from a file that was refused (isOutage).
+  describe('when storage or the database does not answer', () => {
+    const file = () => ({ name: 'kvitto.pdf', buffer: pdfBuffer(), type: 'application/pdf' })
+    const METADATA = { journal_entry_id: 'je-1', idempotency_key: 'je-1' }
+    const failed = (supabase: ReturnType<typeof makeClient>, metadata: Parameters<typeof uploadDocument>[4] = METADATA) =>
+      uploadDocument(supabase as never, 'user-1', 'company-1', file(), metadata).then(
+        () => { throw new Error('stored') },
+        (error: unknown) => error as Error,
+      )
+
+    it.each([
+      ['is away', new StorageApiError('Too many connections issued to the database', 429, '429'), true],
+      ['refuses the key', new StorageApiError('Invalid key', 400, 'InvalidKey'), false],
+    ])('keeps storage\'s own error on the one it throws when storage %s, and writes no row', async (_case, error, away) => {
+      const supabase = makeClient({ upload: vi.fn().mockResolvedValue({ data: null, error }) })
+
+      const thrown = await failed(supabase)
+
+      expect(thrown.message).toBe(`Failed to upload document: ${error.message}`)
+      expect(isOutage(thrown)).toBe(away)
+      expect(supabase.from).not.toHaveBeenCalled()
+    })
+
+    it('keeps the code of a dedupe lookup that failed', async () => {
+      results = [{ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } }]
+      const thrown = await failed(makeClient(), { dedupeByContent: true })
+      expect(thrown).toMatchObject({ code: '57014', message: expect.stringMatching(/dedupe lookup failed/i) })
+    })
+
+    // The row may stand, its answer lost: taking the file away would leave a document without one.
+    it.each([...RESOLVER_FAILURES, ['an answer with an empty body', { message: '' }] as const])(
+      'keeps the stored file when the insert got no answer: %s',
+      async (_case, error) => {
+        results = [{ data: null, error }]
+        const serviceRemove = vi.fn().mockResolvedValue({ data: [], error: null })
+        serviceClientOverride = makeClient({ remove: serviceRemove })
+
+        expect(isOutage(await failed(makeClient()))).toBe(true)
+        expect(serviceRemove).not.toHaveBeenCalled()
+      },
+    )
+
+    it('finds that row on the next try, and takes away only the file no row names', async () => {
+      const row = makeDocumentAttachment({ id: 'doc-stands', sha256_hash: await computeSHA256(pdfBuffer()), journal_entry_id: 'je-1' })
+      results = [
+        { data: null, error: { message: 'TypeError: fetch failed' } }, // the insert, its answer lost
+        { data: null, error: { code: '23505', message: 'duplicate key' } }, // the same insert again
+        { data: row, error: null }, // the row the first one left
+      ]
+      const serviceRemove = vi.fn().mockResolvedValue({ data: [], error: null })
+      serviceClientOverride = makeClient({ remove: serviceRemove })
+      const upload = vi.fn().mockResolvedValue({ data: {}, error: null })
+      const supabase = makeClient({ upload })
+
+      await failed(supabase)
+      const document = await uploadDocument(supabase as never, 'user-1', 'company-1', file(), METADATA)
+
+      expect(document.id).toBe('doc-stands')
+      expect(serviceRemove.mock.calls).toEqual([[[upload.mock.calls[1]![0]]]])
+    })
+
+    it('says that the database is away when that row cannot be read back', async () => {
+      results = [
+        { data: null, error: { code: '23505', message: 'duplicate key' } },
+        { data: null, error: { message: 'TypeError: fetch failed' } },
+      ]
+      expect(isOutage(await failed(makeClient()))).toBe(true)
+    })
   })
 
   it('coalesces concurrent idempotent uploads on one immutable document row', async () => {
@@ -1529,10 +1602,28 @@ describe('createNewVersion', () => {
     expect(upload).not.toHaveBeenCalled()
   })
 
+  it('keeps the uploaded object when the version RPC got no answer: the version may stand', async () => {
+    results = [
+      { data: { company_id: 'company-1' }, error: null },  // resolve owning company
+      { data: null, error: { message: 'TypeError: fetch failed' } },  // create_document_version RPC
+    ]
+    const serviceRemove = vi.fn().mockResolvedValue({ data: [], error: null })
+    serviceClientOverride = makeClient({ remove: serviceRemove })
+
+    await expect(
+      createNewVersion(makeClient() as never, 'user-1', 'doc-1', {
+        name: 'test-v2.pdf',
+        buffer: pdfBuffer('new content'),
+        type: 'application/pdf',
+      }),
+    ).rejects.toThrow(/Failed to create new version/)
+    expect(serviceRemove).not.toHaveBeenCalled()
+  })
+
   it('cleans up the uploaded object via the service-role client when the version RPC fails', async () => {
     results = [
       { data: { company_id: 'company-1' }, error: null },  // resolve owning company
-      { data: null, error: { message: 'rpc exploded' } },  // create_document_version RPC
+      { data: null, error: { code: 'P0001', message: 'rpc exploded' } },  // create_document_version RPC
     ]
 
     const serviceRemove = vi.fn().mockResolvedValue({ data: [], error: null })

@@ -1102,6 +1102,7 @@ export async function uploadDocument(
     .single()
 
   if (error) {
+    let failure = error
     if (reservedDocumentId && error.code === '23505') {
       // The column list mirrors the DocumentAttachment interface one for one,
       // so the row this returns is the stored row and nothing else.
@@ -1135,6 +1136,8 @@ export async function uploadDocument(
 
         return existing
       }
+      // The row stands and could not be read: whether a new try helps is that read's answer.
+      if (concurrentError) failure = concurrentError
     }
 
     // Clean up the just-uploaded object on record creation failure. The
@@ -1155,7 +1158,7 @@ export async function uploadDocument(
     // With its SQLSTATE, as in completePendingDocumentUpload. A verifikat in a
     // locked or closed year is refused here by enforce_period_lock_documents;
     // classifyError reads that text as DOC_UPLOAD_PERIOD_LOCKED for every door.
-    throw dbError(error, 'Failed to create document record')
+    throw dbError(failure, 'Failed to create document record')
   }
 
   const result = data as DocumentAttachment
