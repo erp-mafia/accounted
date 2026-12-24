@@ -219,6 +219,10 @@ describe('listSalariesAfterFailedPayment', () => {
     const elsewhere = (id: string) => debit(id, 28291, '2026-10-24', { cash_account_id: 'acct-2' })
     expect(await names(orders, { debits: [elsewhere('tx-1'), elsewhere('tx-2')] })).toEqual([])
     expect(await names(orders, { debits: [elsewhere('tx-1')] })).toEqual(['Anna', 'Bertil'])
+    // The company's own transfer that brings the money to the paying account comes in there as it leaves.
+    const [left, cameIn] = [elsewhere('tx-1'), debit('tx-2', -28291, '2026-10-24')]
+    expect(await names([orders[0]], { debits: [left] })).toEqual([])
+    expect(await names([orders[0]], { debits: [left, cameIn] })).toEqual(['Anna'])
   })
 
   it('ends a week after payday, the payment\'s own day or the day it ended, whichever is last', async () => {
