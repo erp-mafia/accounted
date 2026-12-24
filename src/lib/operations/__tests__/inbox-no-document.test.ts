@@ -50,6 +50,7 @@ function supabaseWith(item: Row | null, error: { message: string } | null = null
   const mock = createTableMockSupabase()
   mock.setTable('invoice_inbox_items', { data: item, error })
   mock.setTable('document_attachments', { data: { file_name: fileName }, error: null })
+  mock.setTable('document_classifications', { data: [], error: null })
   return { supabase: mock.supabase as unknown as SupabaseClient, mock }
 }
 
@@ -77,6 +78,20 @@ describe('takeOutNoDocument', () => {
     const { supabase } = supabaseWith(row({ ...MAIL_TEXT, routed_to_arkiv_at: '2026-12-22T10:00:00.000Z' }), null, 'mail-Re_crm.pdf')
     expect(await takeOutNoDocument(supabase, COMPANY, ITEM, log)).toBe(true)
     expect(removeDocument).toHaveBeenCalled()
+  })
+
+  it('never deletes one a person has given a type in Dokument, nor one where that could not be read', async () => {
+    const filed = row({ ...MAIL_TEXT, routed_to_arkiv_at: '2026-12-22T10:00:00.000Z' })
+    const typed = supabaseWith(filed, null, 'mail-Avtal.pdf')
+    typed.mock.setTable('document_classifications', { data: [{ id: 'cl-1' }], error: null })
+    expect(await takeOutNoDocument(typed.supabase, COMPANY, ITEM, log)).toBe(false)
+    const asked = typed.mock.findCalls('document_classifications', 'eq')
+    expect(asked).toEqual(expect.arrayContaining([['document_id', 'doc-1'], ['company_id', COMPANY], ['decided_by', 'human']]))
+
+    const unread = supabaseWith(filed, null, 'mail-Avtal.pdf')
+    unread.mock.setTable('document_classifications', { data: null, error: { message: 'boom' } })
+    expect(await takeOutNoDocument(unread.supabase, COMPANY, ITEM, log)).toBe(false)
+    expect(removeDocument).not.toHaveBeenCalled()
   })
 
   it('takes a file attached to the mail out the restorable way, and only while it waits', async () => {
