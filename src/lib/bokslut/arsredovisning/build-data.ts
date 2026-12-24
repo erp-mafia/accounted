@@ -86,6 +86,7 @@ import {
 import {
   alignCarryingWithBalanceSheet,
   buildK2FixedAssetTables,
+  depreciationByPost,
   fixedAssetNoteBody,
   fixedAssetNoteCarryingTotal,
   normalizeFixedAssetNoteRows,
@@ -114,6 +115,7 @@ import {
   type FixedAssetNoteTable,
   type GrossOpening,
   type StatedTranslation,
+  type WriteDownsOutsideRegister,
 } from './k2-fixed-asset-note'
 import {
   componentsAsAssets,
@@ -140,9 +142,12 @@ import {
   type LeasedAssetsFact,
 } from './disclosures'
 import {
+  bookedDepreciation,
   buildFinancialFixedAssetsNote,
   buildTangibleImpairmentNote,
+  combinedAccountsInLedgerNoteWarnings,
   costDebitsByPost,
+  depreciationAccountsOf,
   financialAccountsMovedBothWays,
   financialMoveWithinPostWarnings,
   grossMovementsByPost,
@@ -150,8 +155,11 @@ import {
   hasBothWriteDownMovements,
   holdsFixedAssetImpairments,
   holdsShareImpairments,
+  sharedAccountWarnings,
   tangibleImpairmentBalance,
+  withoutDepreciation,
   withoutInternalMovements,
+  withoutSharedDepreciation,
   writeDownsOutsideRegisterByPost,
 } from './ledger-fixed-asset-notes'
 import { medelantalOfYear, MEDELANTAL_MISSING_NOTE, type YearMedelantal } from '@/lib/salary/medelantal'
@@ -791,6 +799,7 @@ export async function buildArsredovisningReport(
   let shareCapital: ShareCapital | null = null
   let k3Assets: Asset[] = []
   let k3FixedAssetNoteFromRegister = false
+  let k3FixedAssetImpairments = false
   let k3RevaluedInYear = false
   let k3FinanceLeases: FinanceLeaseFact | null = null
   let k3LeasedAssets: LeasedAssetsFact | undefined
@@ -831,6 +840,7 @@ export async function buildArsredovisningReport(
     shareCapital = noterResult.shareCapital
     k3Assets = noterResult.assets
     k3FixedAssetNoteFromRegister = noterResult.fixedAssetNoteFromRegister
+    k3FixedAssetImpairments = noterResult.fixedAssetImpairments
     k3RevaluedInYear = noterResult.revaluedInYear
     k3FinanceLeases = noterResult.financeLeases
     k3LeasedAssets = noterResult.leasedAssets
@@ -920,7 +930,7 @@ export async function buildArsredovisningReport(
       transition: k3Transition,
       developmentExpenditureModel,
       ownDevelopment: developmentAssetsOfYear(k3Assets, period).own.length > 0,
-      impairments: holdsFixedAssetImpairments(tbFull.rows),
+      impairments: k3FixedAssetImpairments,
       shareImpairments: holdsShareImpairments(tbFull.rows),
       publicGrantAccounts: [PUBLIC_GRANT_ACCOUNT_RANGE],
       isDividendAccount: isReceivedDividendAccount,
@@ -1460,8 +1470,8 @@ async function buildRollforwardAssets(
   assets: Asset[],
   allPeriods: PeriodRow[],
   fiscalPeriodId: string,
-  /** The year's full trial balance and the balance sheet post of an account. */
-  books: { rows: TrialBalanceRow[]; postOfAccount: (account: string) => string | null },
+  /** The year's books as moveInYearOpenings reads them. */
+  books: Pick<Parameters<typeof moveInYearOpenings>[0], 'rows' | 'postOfAccount' | 'shared' | 'yearsDepreciation'>,
   /** A K3 year (fixedAssetTablesNote's underK3). */
   underK3: boolean,
 ): Promise<{ assets: AnlaggningAsset[]; inYearOpenings: InYearOpeningOutcome[] }> {
@@ -1492,7 +1502,7 @@ async function buildRollforwardAssets(
     componentSplits,
   })
   const { figures, outcomes } = period
-    ? moveInYearOpenings({ assets: noteAssets, figures: computed, period, postOfAccount: books.postOfAccount, rows: books.rows })
+    ? moveInYearOpenings({ assets: noteAssets, figures: computed, period, ...books })
     : { figures: computed, outcomes: [] }
   return {
     inYearOpenings: outcomes,
@@ -1733,6 +1743,8 @@ async function fixedAssetTablesNote(
   /** The full trial balance less the write-down accounts of the posts with a table. */
   ledgerNoteRows: TrialBalanceRow[]
   registeredWriteDowns: ReturnType<typeof registerWriteDownsByAccount>
+  /** The books hold nedskrivningar of these assets (holdsFixedAssetImpairments). */
+  impairments: boolean
   errors: string[]
   warnings: string[]
 }> {
@@ -1740,17 +1752,33 @@ async function fixedAssetTablesNote(
   const { notePosts, postOfAccount, labelOfPost, postOrder } = posts
   const errors: string[] = []
   const warnings: string[] = []
+  const registeredWriteDowns = registerWriteDownsByAccount(assets, periodStart, periodEnd)
+  // What each of a post's accounts holds (ledger-fixed-asset-notes.ts).
+  const registerAccounts = {
+    // Mark is never depreciated: the account its row names holds no avskrivningar.
+    accumulated: new Set(assets.filter((asset) => asset.useful_life_months > 0).map((asset) => asset.bas_accumulated_account)),
+    writeDown: new Set(registeredWriteDowns.keys()),
+  }
+  const yearsVouchers = (accounts: readonly string[]) =>
+    loadEquityEntries(
+      supabase,
+      companyId,
+      { id: fiscalPeriodId, name: '', period_start: periodStart, period_end: periodEnd, opening_balance_entry_id: null },
+      accounts,
+    )
+  const rollforward = (accounts: Pick<Parameters<typeof moveInYearOpenings>[0], 'shared' | 'yearsDepreciation'> = {}) =>
+    buildRollforwardAssets(
+      supabase,
+      companyId,
+      assets,
+      allPeriods,
+      fiscalPeriodId,
+      { rows: tbFullRows, postOfAccount, ...accounts },
+      Boolean(year.underK3),
+    )
   // A post whose in-year opening amounts could not be placed is reported by
   // the per-post tie-out below.
-  const { assets: rollforwardAssets, inYearOpenings } = await buildRollforwardAssets(
-    supabase,
-    companyId,
-    assets,
-    allPeriods,
-    fiscalPeriodId,
-    { rows: tbFullRows, postOfAccount },
-    Boolean(year.underK3),
-  )
+  let { assets: rollforwardAssets, inYearOpenings } = await rollforward()
   // One table per balance sheet post (the taxonomy tags the note per post),
   // every figure from one source (k2-fixed-asset-note.ts): the register,
   // what the post's write-down accounts hold beyond the register, and the
@@ -1785,34 +1813,66 @@ async function fixedAssetTablesNote(
       notePosts,
     )
   }
-  const registeredWriteDowns = registerWriteDownsByAccount(assets, periodStart, periodEnd)
-  let outsideWriteDowns = writeDownsOutsideRegisterByPost(tbFullRows, registeredWriteDowns, postOfAccount)
+  const tablesWith = (outsideWriteDowns: ReadonlyMap<string, WriteDownsOutsideRegister>) =>
+    buildK2FixedAssetTables({
+      assets: rollforwardAssets,
+      periodStart,
+      periodEnd,
+      stated: statedRows,
+      postOfAccount,
+      labelOfPost,
+      postOrder,
+      outsideWriteDowns,
+      carried,
+      notePosts,
+    })
+  const postRowsOf = (post: string) => tbFullRows.filter((row) => postOfAccount(row.account_number) === post)
+  const onBooks = (post: string, at: 'opening' | 'closing') =>
+    postRowsOf(post).reduce(
+      (sum, row) =>
+        sum + (at === 'opening'
+          ? (row.opening_debit || 0) - (row.opening_credit || 0)
+          : (row.closing_debit || 0) - (row.closing_credit || 0)),
+      0,
+    )
+  // A write-down account that can hold avskrivningar too may hold what the
+  // table has already. A post that ties with all of it read as nedskrivningar
+  // is left so; in the others the year's verifikat, and then the table, say
+  // what is avskrivningar (one read, and only then).
+  const named = depreciationAccountsOf(tbFullRows, registerAccounts.accumulated)
+  const { untiedPosts } = fixedAssetPostTieOut(
+    named.shared.size > 0 ? tablesWith(writeDownsOutsideRegisterByPost(tbFullRows, registeredWriteDowns, postOfAccount)) : [],
+    new Set(),
+    { opening: (post) => onBooks(post, 'opening'), closing: (post) => onBooks(post, 'closing') },
+  )
+  const shared = new Set([...named.shared].filter((account) => untiedPosts.has(postOfAccount(account) ?? '')))
+  const depreciationAccounts = { own: named.own, shared }
+  const yearsDepreciation = shared.size > 0 ? bookedDepreciation(await yearsVouchers([...named.own, ...shared]), depreciationAccounts) : new Map()
+  if (shared.size > 0 && inYearOpenings.length > 0) {
+    const placed = await rollforward({ shared, yearsDepreciation })
+    rollforwardAssets = placed.assets
+    inYearOpenings = placed.inYearOpenings
+  }
+  const writeDownRows = withoutSharedDepreciation(tbFullRows, depreciationAccounts, {
+    yearsDepreciation,
+    note: depreciationByPost(tablesWith(new Map())),
+    registered: registeredWriteDowns,
+    postOfAccount,
+  })
+  let outsideWriteDowns = writeDownsOutsideRegisterByPost(writeDownRows, registeredWriteDowns, postOfAccount)
   // Write-down accounts that were both credited and debited beyond the
   // register may hold a movement between two accounts of the post, or a
   // verifikat with its storno: neither is a nedskrivning or an återföring.
   // The year's verifikat on those accounts say which (one read, and only then).
   const bothWays = [...outsideWriteDowns.values()].filter(hasBothWriteDownMovements)
   if (bothWays.length > 0) {
-    const vouchers = await loadEquityEntries(
-      supabase,
-      companyId,
-      { id: fiscalPeriodId, name: '', period_start: periodStart, period_end: periodEnd, opening_balance_entry_id: null },
-      bothWays.flatMap((sum) => sum.accounts),
+    const vouchers = await yearsVouchers(bothWays.flatMap((sum) => sum.accounts))
+    outsideWriteDowns = withoutInternalMovements(
+      outsideWriteDowns,
+      vouchers.map((voucher) => withoutDepreciation(voucher, depreciationAccounts)),
     )
-    outsideWriteDowns = withoutInternalMovements(outsideWriteDowns, vouchers)
   }
-  const fixedAssetTables = buildK2FixedAssetTables({
-    assets: rollforwardAssets,
-    periodStart,
-    periodEnd,
-    stated: statedRows,
-    postOfAccount,
-    labelOfPost,
-    postOrder,
-    outsideWriteDowns,
-    carried,
-    notePosts,
-  })
+  const fixedAssetTables = tablesWith(outsideWriteDowns)
   // A stated nedskrivning row must be booked on the post's write-down accounts.
   errors.push(...statedWriteDownIssues(statedRows, outsideWriteDowns, labelOfPost, notePosts))
   // One source per nedskrivning: a post with a table shows all of its own
@@ -1821,7 +1881,15 @@ async function fixedAssetTablesNote(
   const inTables = new Set(
     fixedAssetTables.flatMap((table) => (table.post ? (outsideWriteDowns.get(table.post)?.accounts ?? []) : [])),
   )
-  const ledgerNoteRows = tbFullRows.filter((row) => !inTables.has(row.account_number))
+  const ledgerNoteRows = writeDownRows.filter((row) => !inTables.has(row.account_number))
+  const labelOfTable = (account: string) => fixedAssetTables.find((table) => table.post !== null && table.post === postOfAccount(account))?.label
+  warnings.push(
+    ...sharedAccountWarnings(shared, tbFullRows, writeDownRows, labelOfTable),
+    ...combinedAccountsInLedgerNoteWarnings(
+      ledgerNoteRows.filter((row) => labelOfTable(row.account_number) === undefined),
+      registeredWriteDowns,
+    ),
+  )
   let note: NoteEntry | null = null
   if (fixedAssetTables.length > 0) {
     // Each post against the books of its own balance sheet post, at the end
@@ -1831,20 +1899,11 @@ async function fixedAssetTablesNote(
     // named for its closing only when the whole ties (the posts then offset
     // each other). An opening balance the books did not hold is a finding of
     // its own and is always reported.
-    const postRowsOf = (post: string) => tbFullRows.filter((row) => postOfAccount(row.account_number) === post)
-    const onBooks = (post: string, at: 'opening' | 'closing') =>
-      postRowsOf(post).reduce(
-        (sum, row) =>
-          sum + (at === 'opening'
-            ? (row.opening_debit || 0) - (row.opening_credit || 0)
-            : (row.closing_debit || 0) - (row.closing_credit || 0)),
-        0,
-      )
     // What the ledger note discloses for a post (net debit), when its
     // write-downs beyond the register could not go in the table.
     const inLedgerNote = (post: string, at: 'opening' | 'closing') =>
       tangibleImpairmentBalance(
-        postRowsOf(post).filter((row) => !inTables.has(row.account_number)),
+        ledgerNoteRows.filter((row) => postOfAccount(row.account_number) === post),
         registeredWriteDowns,
         at,
       )
@@ -1856,14 +1915,6 @@ async function fixedAssetTablesNote(
       closing: booked('closing'),
     })
     errors.push(...perPost.errors)
-    // What each of a post's accounts holds (ledger-fixed-asset-notes.ts).
-    const registerAccounts = {
-      // Mark is never depreciated: the account its row names holds no avskrivningar.
-      accumulated: new Set(
-        assets.filter((asset) => asset.useful_life_months > 0).map((asset) => asset.bas_accumulated_account),
-      ),
-      writeDown: new Set(registeredWriteDowns.keys()),
-    }
     // A stated omräkningsdifferens must be booked on the post's anskaffnings-
     // or avskrivningskonton. The tie of the post's value cannot see two rows
     // that cancel, so the posts that tie are checked block by block.
@@ -1952,7 +2003,8 @@ async function fixedAssetTablesNote(
   const revaluedInYear = fixedAssetTables.some((table) =>
     table.blocks.some((block) => block.rows.some((row) => row.key === 'revaluation.arets')),
   )
-  return { note, fromRegister, revaluedInYear, ledgerNoteRows, registeredWriteDowns, errors, warnings }
+  const impairments = holdsFixedAssetImpairments(writeDownRows, registeredWriteDowns)
+  return { note, fromRegister, revaluedInYear, ledgerNoteRows, registeredWriteDowns, impairments, errors, warnings }
 }
 
 /**
@@ -2298,6 +2350,8 @@ async function buildK3Noter(
   errors: string[]
   assets: Asset[]
   fixedAssetNoteFromRegister: boolean
+  /** The books hold nedskrivningar of immateriella or materiella anläggningstillgångar. */
+  fixedAssetImpairments: boolean
   revaluedInYear: boolean
   shareCapital: ShareCapital | null
   /** The register's capitalised finansiella leasingavtal per post, for the disclosure matrix; null when it holds none. */
@@ -2553,6 +2607,7 @@ async function buildK3Noter(
     warnings,
     errors,
     assets,
+    fixedAssetImpairments: fixedAssetNote.impairments,
     fixedAssetNoteFromRegister: fixedAssetNote.fromRegister,
     revaluedInYear: fixedAssetNote.revaluedInYear,
     shareCapital,

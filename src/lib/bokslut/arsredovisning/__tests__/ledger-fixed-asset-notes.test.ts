@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import {
+  bookedDepreciation,
   buildFinancialFixedAssetsNote,
   buildTangibleImpairmentNote,
+  combinedAccountsInLedgerNoteWarnings,
+  depreciationAccountsOf,
   financialAccountsMovedBothWays,
   financialMoveWithinPostWarnings,
   grossMovementsByPost,
@@ -9,9 +12,14 @@ import {
   hasBothWriteDownMovements,
   holdsFixedAssetImpairments,
   holdsShareImpairments,
+  sharedAccountWarnings,
   tangibleImpairmentBalance,
+  withoutDepreciation,
   withoutInternalMovements,
+  withoutSharedDepreciation,
   writeDownsOutsideRegisterByPost,
+  type NoteDepreciation,
+  type RegisteredWriteDowns,
   type WriteDownVoucher,
 } from '../ledger-fixed-asset-notes'
 
@@ -273,6 +281,12 @@ describe('holdsFixedAssetImpairments', () => {
     expect(holdsFixedAssetImpairments([])).toBe(false)
   })
 
+  it('sees what the register wrote down, whatever account it is on', () => {
+    const nothing = { opening: 0, writtenDown: 0, reversed: 0, disposed: 0, closing: 0 }
+    expect(holdsFixedAssetImpairments([], new Map([['1229', nothing]]))).toBe(false)
+    expect(holdsFixedAssetImpairments([], new Map([['1229', { ...nothing, writtenDown: 5_000, closing: 5_000 }]]))).toBe(true)
+  })
+
   it('does not read the finansiella anläggningstillgångar, which holdsShareImpairments reads', () => {
     expect(holdsFixedAssetImpairments([row('1318', 'Ackumulerade nedskrivningar av andelar i koncernföretag', -20000, 0, 10000)])).toBe(false)
   })
@@ -294,6 +308,112 @@ describe('holdsShareImpairments', () => {
     expect(holdsShareImpairments([row('1337', 'Ackumulerade nedskrivningar av andelar i övriga företag som det finns ett ägarintresse i', -5000, 0, 0)])).toBe(false)
     expect(holdsShareImpairments([row('1358', 'Ackumulerade nedskrivningar av andra långfristiga värdepappersinnehav', -5000, 0, 0)])).toBe(false)
     expect(holdsShareImpairments([row('1118', 'Ackumulerade nedskrivningar på byggnader', -40000, 0, 0)])).toBe(false)
+  })
+})
+
+describe('withoutSharedDepreciation', () => {
+  const postOf = (account: string) => (account >= '1100' && account < '1200' ? 'ByggnaderMark' : account >= '1200' && account < '1300' ? 'Inventarier' : null)
+  const BOTH = 'Ackumulerade av- och nedskrivningar på inventarier'
+  const WRITE_DOWNS = 'Ackumulerade nedskrivningar på inventarier'
+  const DEPRECIATION = 'Ackumulerade avskrivningar på inventarier'
+  const voucher = (...lines: Array<[string, number, number]>): WriteDownVoucher => ({
+    id: 'v', reverses_id: null, lines: lines.map(([account_number, debit, credit]) => ({ account_number, debit, credit })),
+  })
+
+  /** What the accounts hold beyond the avskrivningar in the post. */
+  function beyond(
+    rows: ReturnType<typeof row>[],
+    vouchers: WriteDownVoucher[],
+    note: Partial<NoteDepreciation>,
+    { accumulated = new Set(['1229']), registered = new Map() }: { accumulated?: Set<string>; registered?: RegisteredWriteDowns } = {},
+  ) {
+    const accounts = depreciationAccountsOf(rows, accumulated)
+    const without = withoutSharedDepreciation(rows, accounts, {
+      yearsDepreciation: bookedDepreciation(vouchers, accounts),
+      note: new Map([['Inventarier', { opening: 0, written: 0, released: 0, ...note }]]),
+      registered,
+      postOfAccount: postOf,
+    })
+    return writeDownsOutsideRegisterByPost(without, registered, postOf).get('Inventarier')
+  }
+
+  it('leaves nothing on an account that holds the avskrivningar only, a krona being rounding', () => {
+    const year = voucher(['7832', 10_000, 0], ['1229', 0, 10_000])
+    expect(beyond([row('1229', BOTH, -20_000, 4_000, 10_000)], [year], { opening: 20_000, released: 4_000 })).toBeUndefined()
+    expect(beyond([row('1229', BOTH, -20_000.6, 4_000.3, 10_000)], [year], { opening: 20_000, released: 4_000 })).toBeUndefined()
+    // What an asset taken over in a fusion had been depreciated is no cost of the year.
+    expect(beyond([row('1229', BOTH, -20_000, 0, 13_000)], [year, voucher(['1220', 9_000, 0], ['1229', 0, 3_000], ['2091', 0, 6_000])], { opening: 20_000, written: 3_000 })).toBeUndefined()
+  })
+
+  it('leaves what was written down by hand, in the year and before it', () => {
+    const rows = (opening: number) => [row('1229', BOTH, opening, 0, 12_000)]
+    const year = [voucher(['7832', 10_000, 0], ['1229', 0, 10_000]), voucher(['7730', 2_000, 0], ['1229', 0, 2_000])]
+    expect(beyond(rows(-20_000), year, { opening: 20_000 })).toEqual({ opening: 0, written: 2_000, released: 0, closing: 2_000, accounts: ['1229'] })
+    expect(beyond(rows(-25_000), year, { opening: 20_000 })).toEqual({ opening: 5_000, written: 2_000, released: 0, closing: 7_000, accounts: ['1229'] })
+  })
+
+  it('reads the year in the verifikat, not in the register: what is planned and not booked takes nothing', () => {
+    const rows = [row('1228', WRITE_DOWNS, 0, 0, 1_500), row('1229', DEPRECIATION, -20_000, 0, 0)]
+    expect(beyond(rows, [voucher(['7730', 1_500, 0], ['1228', 0, 1_500])], { opening: 20_000 }, { accumulated: new Set(['1228']) })).toMatchObject({ opening: 0, written: 1_500 })
+  })
+
+  it('takes first what the accounts of avskrivningar hold, by the register, the name or the number', () => {
+    for (const [account, name] of [['1229', 'Värdeminskning'], ['1227', DEPRECIATION], ['1226', 'Datorer, minskning']]) {
+      const rows = [row('1228', WRITE_DOWNS, -8_000, 0, 5_000), row(account, name, -20_000, 0, 10_000)]
+      const year = [voucher(['7832', 10_000, 0], [account, 0, 10_000]), voucher(['7730', 5_000, 0], ['1228', 0, 5_000])]
+      const accumulated = new Set(['1228', '1226'])
+      expect(beyond(rows, year, { opening: 20_000 }, { accumulated }), account).toMatchObject({ opening: 8_000, written: 5_000 })
+      // Here 6 000 of the note's are not there: they are on 1228.
+      expect(beyond(rows, year, { opening: 26_000 }, { accumulated }), account).toMatchObject({ opening: 2_000 })
+    }
+  })
+
+  it('takes nothing from an account named for nedskrivningar only, also when the note has more than the books', () => {
+    const rows = [row('1228', WRITE_DOWNS, -5_000, 0, 0), row('1229', BOTH, -20_000, 0, 0)]
+    expect(beyond(rows, [], { opening: 23_000 }, { accumulated: new Set() })).toMatchObject({ opening: 5_000 })
+  })
+
+  it('leaves the write-downs of the register to the register', () => {
+    const registered = new Map([['1229', { opening: 0, writtenDown: 6_000, reversed: 0, disposed: 0, closing: 6_000 }]])
+    const year = [voucher(['7832', 10_000, 0], ['1229', 0, 10_000]), voucher(['7730', 6_000, 0], ['1229', 0, 6_000])]
+    expect(beyond([row('1229', BOTH, -20_000, 0, 16_000)], year, { opening: 20_000 }, { registered })).toBeUndefined()
+  })
+
+  it('knows the accounts that can hold both by the register and by the name', () => {
+    const rows = [row('1228', WRITE_DOWNS, 0, 0, 5_000), row('1229', DEPRECIATION, 0, 0, 10_000), row('1249', 'Ack av- o nedskrivningar bilar', 0, 0, 1_000)]
+    expect([...depreciationAccountsOf(rows, new Set(['1229'])).shared]).toEqual(['1249'])
+    expect([...depreciationAccountsOf(rows, new Set(['1228'])).shared]).toEqual(['1228', '1249'])
+  })
+
+  it('says what it made of each of them, when it had an amount to tell apart', () => {
+    const rows = [row('1228', WRITE_DOWNS, -1_000, 0, 0), row('1229', BOTH, -20_000, 0, 12_000), row('1249', BOTH, 0, 0, 0)]
+    const without = [rows[0], row('1229', BOTH, -5_000, 0, 2_000), rows[2]]
+    const shared = new Set(['1229', '1249'])
+    expect(sharedAccountWarnings(shared, rows, without, () => 'Inventarier').map(plain)).toEqual([
+      'Anläggningsnoten för Inventarier: konto 1229 kan ha både avskrivningar och nedskrivningar. Av det som fanns där vid årets ingång räknar noten 15 000 kr som avskrivningar, efter anläggningsregistret, och 5 000 kr som nedskrivningar. Av det som bokförts där under året räknar den 2 000 kr som nedskrivningar. Stämmer det inte, rätta registret: en tillgång saknas där, eller så är redan avskrivet belopp fel. Har kontot bara avskrivningar, ge det ett namn utan ordet nedskrivningar.',
+    ])
+    expect(sharedAccountWarnings(shared, rows, without, () => undefined)).toEqual([])
+  })
+})
+
+describe('withoutDepreciation', () => {
+  const accounts = { own: new Set(['1219', '1239']), shared: new Set(['1229', '1228']) }
+  const left = (...lines: Array<[string, number, number]>) =>
+    withoutDepreciation({ id: 'v', reverses_id: null, lines: lines.map(([account_number, debit, credit]) => ({ account_number, debit, credit })) }, accounts)
+      .lines.filter((line) => line.account_number < '1300' && (line.debit || line.credit))
+      .map((line) => [line.account_number, line.debit, line.credit])
+
+  it.each<[string, Array<[string, number, number]>, Array<[string, number, number]>]>([
+    ['an avskrivning', [['7832', 1_000, 0], ['1229', 0, 1_000]], []],
+    ['its storno', [['1229', 1_000, 0], ['7832', 0, 1_000]], []],
+    ['the avskrivningar of two posts', [['7831', 400, 0], ['7832', 600, 0], ['1229', 0, 600], ['1219', 0, 400]], []],
+    ['one booked on the wrong account and moved', [['7832', 300, 0], ['7831', 0, 300], ['1219', 300, 0], ['1229', 0, 300]], []],
+    ['an avskrivning and a nedskrivning', [['7832', 1_000, 0], ['7730', 500, 0], ['1229', 0, 1_500]], [['1229', 0, 500]]],
+    ['the same on an account each', [['7832', 1_000, 0], ['7730', 500, 0], ['1228', 0, 500], ['1229', 0, 1_000]], [['1228', 0, 500]]],
+    ['the last avskrivning of an asset and its sale', [['7832', 200, 0], ['1229', 0, 200], ['1229', 1_200, 0], ['1220', 0, 5_000], ['1930', 3_800, 0]], [['1229', 1_200, 0], ['1220', 0, 5_000]]],
+    ['a nedskrivning', [['7730', 500, 0], ['1229', 0, 500]], [['1229', 0, 500]]],
+  ])('%s', (_what, lines, expected) => {
+    expect(left(...lines)).toEqual(expected)
   })
 })
 
@@ -380,6 +500,11 @@ describe('writeDownsOutsideRegisterByPost', () => {
     const rows = [row('1238', 'Ackumulerade avskrivningar, lånade inventarier', -90_000, 0, 30_000)]
     const own = new Map([['1238', { opening: 0, writtenDown: 30_000, reversed: 0, disposed: 0, closing: 30_000 }]])
     expect(writeDownsOutsideRegisterByPost(rows, own, postOf).size).toBe(0)
+  })
+
+  it('says what the ledger note cannot tell apart, by the name of the account', () => {
+    const rows = [row('1229', 'Ackumulerade av- och nedskrivningar på inventarier', -40_000, 0, 8_000), row('1118', 'Ackumulerade nedskrivningar på byggnader', -10_000, 0, 0)]
+    expect(combinedAccountsInLedgerNoteWarnings(rows, new Map())).toEqual([expect.stringContaining('konto 1229 har enligt sitt namn både avskrivningar och nedskrivningar')])
   })
 
   it('tells when a post was both credited and debited beyond the register', () => {
