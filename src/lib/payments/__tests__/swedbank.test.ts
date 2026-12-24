@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { PayeeAccountError } from '@/lib/payments/bank-account'
 import {
+  bankPaymentAccountProblem,
+  employeeAccountWarning,
   isSwedbankBic,
   isSwedbankCompany,
   normalizeSwedbankId,
@@ -159,5 +161,25 @@ describe('swedbankClearingMissesFifthDigit', () => {
     }
     // A fifth digit of 0 reads the same either way: the account is the same number with or without it.
     expect(swedbankClearingMissesFifthDigit('8303', '0123456782', 'SWEDSESS')).toBe(false)
+  })
+})
+
+describe('bankPaymentAccountProblem: what a payment is refused for when it is prepared', () => {
+  it('is the account itself first, then the clearing digit the paying bank needs, and nothing for an account it takes', () => {
+    expect(bankPaymentAccountProblem('123', '1234567', 'HANDSESS')).toBe('clearing_format')
+    expect(bankPaymentAccountProblem('8327', '123', 'HANDSESS')).toBe('account_format')
+    expect(bankPaymentAccountProblem('8327', '1234567890', 'HANDSESS')).toBe('clearing_fifth_digit')
+    expect(bankPaymentAccountProblem('83279', '1234567890', 'HANDSESS')).toBeNull()
+    // The same rule as the signing's: a payer that takes the first four digits is not refused.
+    expect(bankPaymentAccountProblem('8327', '1234567890', 'DABASESX')).toBeNull()
+  })
+})
+
+describe('employeeAccountWarning: what the employee forms say of an account they save', () => {
+  it('says the fifth digit is missing before it judges the check digit, whichever bank will pay', () => {
+    expect(employeeAccountWarning('8327', '1234567890')).toBe('fifth_digit')
+    expect(employeeAccountWarning('83279', '1234567891')).toBe('checksum')
+    expect(employeeAccountWarning('83279', '1234567897')).toBeNull()
+    expect(employeeAccountWarning('', '')).toBeNull()
   })
 })

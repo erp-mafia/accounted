@@ -67,14 +67,24 @@ type Chain = Array<{ method: string; args: unknown[] }>
 
 /**
  * payment_orders answers by what the chain asks: the run's own orders
- * ('id, employee_id, status') or the accounts already paid by an executed
- * salary payment ('employee_id, payee_clearing, payee_account').
+ * ('id, employee_id, status'), the ones of them that ended (with provider_payment_id)
+ * or the accounts already paid by an executed salary payment
+ * ('employee_id, payee_clearing, payee_account').
  */
-function paymentOrders(runOrders: Array<{ id: string; employee_id: string; status: string }>, paid: Array<Record<string, string>> = []) {
+function paymentOrders(
+  runOrders: Array<{ id: string; employee_id: string; status: string }>,
+  paid: Array<Record<string, string>> = [],
+  ended: Array<Record<string, string | null>> = [],
+) {
   return (calls: Chain) => {
-    const select = calls.find((c) => c.method === 'select')?.args[0]
+    const select = String(calls.find((c) => c.method === 'select')?.args[0])
     if (select === 'id, employee_id, status') return { data: runOrders }
-    return { data: paid }
+    if (!select.includes('provider_payment_id')) return { data: paid }
+    // The ended ones of this run and this company, and no others.
+    expect(calls.filter((c) => c.method === 'eq' || c.method === 'in').map((c) => c.args)).toEqual([
+      ['company_id', COMPANY], ['salary_run_id', RUN], ['purpose', 'salary'], ['status', ['rejected', 'failed', 'cancelled']],
+    ])
+    return { data: ended }
   }
 }
 
@@ -236,6 +246,25 @@ describe('prepareSalaryBankPayment', () => {
     expect(db.findCall('rpc:create_salary_payment_orders', 'rpc')).toBeUndefined()
   })
 
+  it('refuses an account the paying bank would refuse at the signing, before anybody has a BankID in hand', async () => {
+    db.setTable('salary_run_employees', { data: [{ ...ANNA, employee: { ...ANNA.employee, clearing_number: '8327' } }, BERTIL, CECILIA] })
+    const prepare = (dryRun: boolean) => prepareSalaryBankPayment(ctx, { salaryRunId: RUN, cashAccountId: 'acct-1', today: TODAY, dryRun })
+    for (const dryRun of [true, false]) {
+      expect(await prepare(dryRun)).toMatchObject({
+        ok: false,
+        code: 'SALARY_RUN_BANK_PAYMENT_EMPLOYEE_BANK_INVALID',
+        messageSv: expect.stringMatching(/^Anna Andersson: clearingnumret börjar med 8 men har bara fyra siffror/),
+        messageEn: expect.stringMatching(/^Anna Andersson: the clearing number starts with 8 but has only four digits/),
+        details: { employees: [{ employee_id: 'emp-anna', name: 'Anna Andersson', problem: 'clearing_fifth_digit' }] },
+      })
+    }
+    expect(db.findCall('rpc:create_salary_payment_orders', 'rpc')).toBeUndefined()
+
+    // Danske Bank takes the first four digits, so it pays the same account.
+    db.setTable('cash_accounts', { data: { ...ACCOUNT, bank_connection: { ...ACCOUNT.bank_connection, bic: 'DABASESX' } } })
+    expect((await prepare(false)).ok).toBe(true)
+  })
+
   it('refuses a run that is not approved, paid or booked', async () => {
     db.setTable('salary_runs', { data: { ...RUN_ROW, status: 'review' } })
     expect(await prepareSalaryBankPayment(ctx, { salaryRunId: RUN, cashAccountId: 'acct-1', today: TODAY })).toMatchObject({
@@ -275,6 +304,24 @@ describe('prepareSalaryBankPayment', () => {
         code: 'SALARY_RUN_BANK_PAYMENT_CONFIRMATION_REQUIRED',
         details: { status },
       })
+    }
+  })
+
+  it('asks for the confirmation when a payment to one of them ended unpaid, by the bank or by a person, for the pay may have left another way since', async () => {
+    const prepare = (input = {}) => prepareSalaryBankPayment(ctx, { salaryRunId: RUN, cashAccountId: 'acct-1', today: TODAY, ...input })
+    const refused = { employee_id: 'emp-anna', status: 'rejected', provider_payment_id: 'op-1' }
+    const details = { status: 'approved', payment_file_generated_at: null }
+    for (const ended of [refused, { ...refused, status: 'failed', provider_payment_id: null }, { ...refused, status: 'cancelled' }]) {
+      db.setTable('payment_orders', paymentOrders([], [], [ended]))
+      expect(await prepare()).toEqual({ ok: false, code: 'SALARY_RUN_BANK_PAYMENT_CONFIRMATION_REQUIRED', details })
+      expect(await prepare({ dryRun: true })).toMatchObject({ ok: true, preview: { confirmation_required: details } })
+      expect((await prepare({ confirmedUnpaid: true })).ok).toBe(true)
+    }
+
+    // Not for one cancelled before the bank had it, nor for a colleague who is not paid now.
+    for (const ended of [{ ...refused, status: 'cancelled', provider_payment_id: null }, { ...refused, employee_id: 'emp-cecilia' }]) {
+      db.setTable('payment_orders', paymentOrders([], [], [ended]))
+      expect((await prepare()).ok).toBe(true)
     }
   })
 

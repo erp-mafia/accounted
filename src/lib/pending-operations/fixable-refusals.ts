@@ -40,8 +40,9 @@ export const FIXABLE_REFUSALS: Readonly<Record<string, FixableRefusal>> = {
   // post_draft_entry: the same guard on a draft, also after reads only
   // (lib/operations/draft-posting.ts).
   VOUCHER_NEEDS_CONFIRMATION: { operationTypes: ['create_voucher', 'post_draft_entry'] },
-  // prepare_salary_payment_orders: a paid or booked run, or one with a
-  // payment file, may have been paid another way. The service refuses after
+  // prepare_salary_payment_orders: a paid or booked run, one with a payment
+  // file, or one with a payment that did not go through may have been paid
+  // another way. The service refuses after
   // reads only, before the draft payments are written. The person confirms
   // the pay has not left, and the approval is sent again with this code in
   // acknowledged_warnings (lib/operations/salary-run-bank-payment.ts).
