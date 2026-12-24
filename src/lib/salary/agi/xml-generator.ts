@@ -235,12 +235,17 @@ export interface AGICompanyData {
 export interface AGITotals {
   totalTax: number                // FK497 SummaSkatteavdr
   totalAvgifterBasis: number      // retained for compat (sum of IU underlag)
-  totalAvgifterAmount: number     // FK487 SummaArbAvgSlf (calculated avgifter across categories, less regionalSupport.deduction)
+  totalAvgifterAmount: number     // FK487 SummaArbAvgSlf (calculated avgifter across categories, less rdDeduction.deduction and regionalSupport.deduction)
   avgifterByCategory: {
     standard?: { basis: number; amount: number }
     reduced65plus?: { basis: number; amount: number }
     youth?: { basis: number; amount: number }
   }
+  /**
+   * FoU-avdrag (lib/salary/rd-deduction.ts): FK470 underlag and FK475 avdrag
+   * in HU, taken off totalAvgifterAmount like regionalSupport.
+   */
+  rdDeduction?: { underlag: number; deduction: number } | null
   /**
    * Regionalt stöd (lib/salary/regional-support.ts): FK471 underlag and
    * FK476 avdrag in HU. When present, totalAvgifterAmount is the category
@@ -629,6 +634,12 @@ export function generateAGIXml(
   // FK487: Summa arbetsgivaravgifter och SLF (calculated total, NOT basis)
   if (totals.totalAvgifterAmount > 0) {
     lines.push(`        <gem:SummaArbAvgSlf faltkod="487">${formatAmount(totals.totalAvgifterAmount)}</gem:SummaArbAvgSlf>`)
+  }
+
+  // FK470/FK475: FoU-avdrag, both or neither (kontroll S_102/S_104).
+  if (totals.rdDeduction && totals.rdDeduction.deduction > 0) {
+    lines.push(`        <gem:UlagFoU faltkod="470">${formatAmount(totals.rdDeduction.underlag)}</gem:UlagFoU>`)
+    lines.push(`        <gem:AvdragFoU faltkod="475">${formatAmount(totals.rdDeduction.deduction)}</gem:AvdragFoU>`)
   }
 
   // FK471/FK476: regionalt stöd, both or neither (kontroll S_106/S_108).

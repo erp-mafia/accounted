@@ -1578,7 +1578,7 @@ Example response `200`:
 **The year's declared arbetsgivaravgifter per month and sats.**
 `scope:payroll:read · risk:low · idempotent`
 
-Returns the arbetsgivaravgifter the booked salary runs of `year` declare, one row per AGI period and sats: `periodMonth`, `category`, the whole-krona `basis` and `amount`, computed as the AGI computes them (stored category, youth cap split, overrides, F-skatt and borttag). `totals.totalAmount` is the year's FK487, after any regional support. Reconciles to the monthly AGI filings.
+Returns the arbetsgivaravgifter the booked salary runs of `year` declare, one row per AGI period and sats: `periodMonth`, `category`, the whole-krona `basis` and `amount`, computed as the AGI computes them (stored category, youth cap split, overrides, F-skatt and borttag). `totals.totalAmount` is the year's FK487, after any R&D deduction (`totals.rdDeduction`, FK475) and regional support. Reconciles to the monthly AGI filings.
 
 **Use when:** Annual reconciliation between the AGI declarations and the bookkeeping (BAS 7510). Year-end audit prep.
 **Do not use for:** Real-time AGI generation (POST /salary-runs/{id}/generate-agi). Per-run breakdown (use /reports/salary-journal).
@@ -1630,6 +1630,7 @@ Example response `200`:
     "totals": {
       "totalBasis": 30000,
       "totalAmount": 9426,
+      "rdDeduction": 0,
       "regionalSupportDeduction": 0
     }
   },
@@ -3408,6 +3409,7 @@ Returns per-employee salary figures (gross / tax / net / avgifter / vacation acc
 - Only `booked` salary runs are included: `draft`/`review`/`approved`/`paid` runs are excluded as they aren't legally final.
 - `paid`-but-unbooked runs are EXCLUDED. This means the report reconciles cleanly against BAS 7xxx (the ledger), but an AGI-vs-ledger cross-check will show a gap until the run is booked. The AGI is filed at `approved`/`paid` (Phase 5 PR-2 allows it from `review`), so reconciling AGI against this report requires waiting until every paid run is also booked.
 - month_from/month_to are 1-12 inclusive.
+- Rows, totals and groupTotals state the avgifter and the cost before FoU-avdrag and regionalt stöd, which are made per run. avgifterDeductions sums them for the period (rdDeduction ruta 475, regionalSupportDeduction ruta 476) with the avgifter after them (avgifterAfterDeductions, what BAS 7510 holds) and the cost after them (employerCostAfterDeductions); null when no run has one.
 - Each row carries personnelCategory (arbetare or tjansteman; null for owners and board members), the category the run was booked with. groupTotals sums the period per group (arbetare, tjansteman, company_owner, board_member): the arbetare and tjänstemän totals the collective-agreement insurers ask for.
 
 | Parameter | In | Type | Required | Notes |

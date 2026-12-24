@@ -6,7 +6,9 @@ import {
   effectiveRunTotals,
   type EffectiveFiguresInput,
 } from '../effective-figures'
-import { declaredAvgifterForRun } from '../declared-avgifter'
+import { avgifterToPayForRun } from '../avgifter-to-pay'
+import { rdDeductionSnapshot } from '../rd-deduction'
+import { regionalSupportSnapshot } from '../regional-support'
 import { salaryRunDataFromRows } from '../salary-entries'
 
 function row(overrides: Partial<EffectiveFiguresInput> = {}): EffectiveFiguresInput {
@@ -202,6 +204,7 @@ describe('parity with the booking input (salaryRunDataFromRows)', () => {
 describe('declaredAvgifterNote (crm#1149)', () => {
   const runRow = (overrides: Record<string, unknown> = {}) => ({
     ...row({ gross_salary: 3456.78, avgifter_amount: 1086.12 }),
+    employee_id: 'emp-1',
     avgifter_basis: 3456.78,
     avgifter_rate: 0.3142,
     avgifter_category: 'standard',
@@ -211,8 +214,11 @@ describe('declaredAvgifterNote (crm#1149)', () => {
   it('pairs the öre-exact 1 086,12 with the declared 1 085 on whole-krona underlag 3 456', () => {
     expect(declaredAvgifterNote([runRow()], { avgifterTotal: 0.3142 })).toEqual({
       computed: 1086.12,
-      declared: 1085,
       declaredUnderlag: 3456,
+      beforeDeductions: 1085,
+      rdDeduction: 0,
+      regionalSupport: 0,
+      declared: 1085,
     })
   })
 
@@ -223,8 +229,37 @@ describe('declaredAvgifterNote (crm#1149)', () => {
       runRow({ avgifter_amount_override: 500.75 }),
     ]
     const note = declaredAvgifterNote(rows, { avgifterTotal: 0.3142 })
-    expect(note?.declared).toBe(declaredAvgifterForRun(rows, { avgifterTotal: 0.3142 }).totalAmount)
+    expect(note?.declared).toBe(avgifterToPayForRun(rows, { avgifterTotal: 0.3142 }).amount)
     expect(note?.computed).toBe(effectiveRunTotals(rows).total_avgifter)
+  })
+
+  it('declares what is left after the FoU-avdrag and regionalt stöd, and names both', () => {
+    // 50 000 × 31,42 % = 15 710 exactly. FoU: 20 % = 10 000. Regionalt stöd
+    // takes what is left above ålderspensionsavgiften: 15 710 - 10 000 - 5 105.
+    const rows = [runRow({ avgifter_basis: 50000, avgifter_amount: 15710 })]
+    const params = {
+      avgifterTotal: 0.3142,
+      avgifterAlderspension: 0.1021,
+      ...rdDeductionSnapshot('2026-12-23', ['emp-1']),
+    }
+    expect(declaredAvgifterNote(rows, params)).toEqual({
+      computed: 15710,
+      declaredUnderlag: 50000,
+      beforeDeductions: 15710,
+      rdDeduction: 10000,
+      regionalSupport: 0,
+      declared: 5710,
+    })
+    expect(declaredAvgifterNote(rows, { ...params, ...regionalSupportSnapshot(true, ['emp-1']) })).toMatchObject({
+      beforeDeductions: 15710,
+      rdDeduction: 10000,
+      regionalSupport: 605,
+      declared: 5105,
+    })
+    // Regionalt stöd alone was named beside the avgift before it.
+    expect(
+      declaredAvgifterNote(rows, { avgifterTotal: 0.3142, avgifterAlderspension: 0.1021, ...regionalSupportSnapshot(true, ['emp-1']) }),
+    ).toMatchObject({ rdDeduction: 0, regionalSupport: 5000, declared: 10710 })
   })
 
   it('is null when the computed avgift already is the declared whole-krona amount', () => {

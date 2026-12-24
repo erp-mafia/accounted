@@ -67,6 +67,38 @@ describe('loadMonthAvgifterContext', () => {
     expect(findCalls('salary_run_employees', 'order')).toContainEqual(['id', { ascending: true }])
   })
 
+  it("adds the other runs' FoU-avdrag back, so this run's share is of the avgift before it", async () => {
+    const { supabase, enqueueMany } = createQueuedMockSupabase()
+    enqueueMany([
+      {
+        data: [
+          { id: 'run-b', status: 'booked', period_year: 2026, period_month: 11, payment_date: '2026-11-25', corrects_run_id: null },
+        ],
+      },
+      {
+        data: [
+          {
+            id: 'run-b',
+            calculation_params: { salary_rd_deduction: { employee_ids: ['emp-1'], percent: 20, max_per_month: 3_000_000 } },
+            avgifter_entry_id: 'je-b',
+          },
+        ],
+      },
+      { data: [{ ...rosterRow(1), salary_run_id: 'run-b', employee_id: 'emp-1' }] },
+      // 10 000 at 31.42 % less 20 %.
+      { data: [{ debit_amount: 0, credit_amount: 1142 }] },
+    ])
+    const result = await loadMonthAvgifterContext(supabase as never, COMPANY_ID, {
+      id: 'run-a',
+      period_year: 2026,
+      period_month: 11,
+      payment_date: '2026-11-06',
+      corrects_run_id: null,
+      calculation_params: {},
+    })
+    expect(result).toMatchObject({ ok: true, context: { otherPostedLiability: 3142 } })
+  })
+
   it('answers the read error as before', async () => {
     const { supabase, enqueueMany } = createQueuedMockSupabase()
     enqueueMany([

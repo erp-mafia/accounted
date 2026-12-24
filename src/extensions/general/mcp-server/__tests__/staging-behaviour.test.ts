@@ -2004,6 +2004,14 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
     rows: { salary_runs: { status: 'review' } },
     args: { tax_withheld_override: 6200, avgifter_amount_override: null, avgifter_basis_override: null, reason: 'Jämkning' },
   },
+  // The month's FoU-avdrag answers: a draft run with the employee on it.
+  gnubok_set_rd_deduction_month: {
+    rows: {
+      salary_runs: { status: 'draft', period_year: 2026, period_month: 12, payment_date: '2026-12-23' },
+      salary_run_employees: { employee_id: SOME_UUID, rd_month: null, employee: { first_name: 'Test', last_name: 'Testsson' } },
+    },
+    args: { answers: [{ employee_id: SOME_UUID, answer: 'hours_met' }] },
+  },
   // Payroll over MCP, employee setup: valid hours, a car förmån with its
   // monthly value, a union fee deduction (recurring lines are deductions and
   // carry a negative amount), and one field to patch on each update.

@@ -5888,6 +5888,12 @@ export interface Employee {
    */
   regional_support?: boolean
   /**
+   * FoU-avdrag: works with research or development, so every salary run asks
+   * whether the month gives the avdrag (lib/salary/rd-month.ts, migration
+   * 20261223150507). Absent before the migration.
+   */
+  rd_deduction?: boolean
+  /**
    * Idrottsersättning from an ideell förening: no skatteavdrag and no
    * arbetsgivaravgifter (lib/salary/sports-compensation.ts, migration
    * 20261220180537). Absent before the migration.
@@ -6064,6 +6070,13 @@ export interface SalaryRunEmployee {
    *  (line-item-roles.ts pricedRateAndDegree). NULL degree: none saved. */
   priced_hourly_rate?: number | null
   priced_employment_degree?: number | null
+  /** The employer's FoU-avdrag answer for the payout month, with who gave it
+   *  and when (lib/salary/rd-month.ts). Null: not answered, no avdrag. */
+  rd_month?: 'hours_met' | 'four_months_before' | 'not_met' | null
+  /** The month the answer is about, YYYY-MM: read both through rdMonthAnswer (rd-month-answers.ts). */
+  rd_month_period?: string | null
+  rd_month_set_by?: string | null
+  rd_month_set_at?: string | null
   ytd_gross: number
   ytd_tax: number
   /** null = unknown: the cutover opening balance had no historical net

@@ -1964,6 +1964,93 @@ describe('salary entries: regionalt stöd avdrag (PH 208)', () => {
   })
 })
 
+describe('salary entries: FoU-avdrag (lag 2023:747)', () => {
+  const withRd = (employees: ReturnType<typeof makeEmployee>[], ids: string[], extra: Record<string, unknown> = {}) => ({
+    ...makeRun(employees),
+    calculation_params: {
+      slpRate: 0.2426,
+      avgifterTotal: 0.3142,
+      salary_rd_deduction: { employee_ids: ids, percent: 20, max_per_month: 3_000_000 },
+      ...extra,
+    },
+  })
+  const book = async (run: ReturnType<typeof withRd>) => {
+    await createSalaryRunEntries(makeSupabase(), 'company-1', 'user-1', run)
+    const avgifter = entryByDescription('Arbetsgivaravgifter')
+    assertBalanced(avgifter)
+    return avgifter
+  }
+
+  it('credits the FK475 avdrag on 7510 and books 2731 at the FK487 the AGI files', async () => {
+    // Two at 30 000: 18 852 declared, 20 % of the one confirmed is 6 000.
+    const avgifter = await book(withRd([makeEmployee({ employee_id: 'researcher' }), makeEmployee({ employee_id: 'other' })], ['researcher']))
+    expect(linesOn(avgifter, '7510')).toEqual([
+      expect.objectContaining({ debit_amount: 18852, credit_amount: 0 }),
+      expect.objectContaining({ debit_amount: 0, credit_amount: 6000, line_description: 'Lön 2026-06: FoU-avdrag' }),
+    ])
+    expect(linesOn(avgifter, '2731')).toEqual([expect.objectContaining({ credit_amount: 12852 })])
+  })
+
+  it("follows each person's own dimensions", async () => {
+    const avgifter = await book(
+      withRd(
+        [
+          makeEmployee({ employee_id: 'lab', default_dimensions: { '1': 'LAB' } }),
+          makeEmployee({ employee_id: 'dev', default_dimensions: { '1': 'DEV' } }),
+        ],
+        ['lab', 'dev'],
+      ),
+    )
+    const credits = linesOn(avgifter, '7510').filter((line) => line.credit_amount > 0)
+    expect(credits.map((line) => [line.dimensions, line.credit_amount])).toEqual([
+      [{ '1': 'LAB' }, 6000],
+      [{ '1': 'DEV' }, 6000],
+    ])
+  })
+
+  it("splits one person's avdrag like their wages, exact to the öre, against a whole-krona 2731", async () => {
+    // A third of the wages is P2: 6 001 x 1/3 = 2 000,33, the heaviest bag takes the rest.
+    const avgifter = await book(
+      withRd(
+        [
+          makeEmployee({
+            employee_id: 'a',
+            gross_salary: 30005,
+            avgifter_amount: 9427.57,
+            avgifter_basis: 30005,
+            default_dimensions: { '6': 'P1' },
+            line_items: [
+              { item_type: 'overtime', amount: 10001.67, account_number: null, is_net_deduction: false, is_gross_deduction: false, dimensions: { '6': 'P2' } },
+            ],
+          }),
+        ],
+        ['a'],
+      ),
+    )
+    const credits = linesOn(avgifter, '7510').filter((line) => line.credit_amount > 0)
+    expect(credits.map((line) => [line.dimensions?.['6'], line.credit_amount])).toEqual([
+      ['P2', 2000.33],
+      ['P1', 4000.67],
+    ])
+    // 30 005 x 31,42 % = 9 427 declared, less 6 001.
+    expect(linesOn(avgifter, '2731')).toEqual([expect.objectContaining({ credit_amount: 3426 })])
+  })
+
+  it('leaves regionalt stöd what is above the ålderspensionsavgift', async () => {
+    const avgifter = await book(withRd([makeEmployee({ employee_id: 'a' })], ['a'], { salary_regional_support: true }))
+    // 9 426 less 6 000 less 363 is 3 063, 10,21 % of 30 000.
+    expect(linesOn(avgifter, '2731')).toEqual([expect.objectContaining({ credit_amount: 3063 })])
+  })
+
+  it('books nothing extra when nobody the run names carries avgifter above the floor', async () => {
+    const avgifter = await book(
+      withRd([makeEmployee({ employee_id: 'a', avgifter_rate: 0.1021, avgifter_amount: 3063, avgifter_category: 'reduced_65plus' })], ['a']),
+    )
+    expect(linesOn(avgifter, '7510')).toHaveLength(1)
+    expect(linesOn(avgifter, '2731')).toEqual([expect.objectContaining({ credit_amount: 3063 })])
+  })
+})
+
 describe('salary entries under the remeasure method (semesterlöneskuld at its computed value)', () => {
   const REMEASURE_LINES = [
     { account_number: '7290', debit_amount: 2500, credit_amount: 0, line_description: 'Semesterlöneskuld, förändring' },

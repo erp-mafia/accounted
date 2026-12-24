@@ -1,6 +1,8 @@
 import { roundOre } from '@/lib/money'
-import { declaredAvgifterForRun, isFSkattStatus, type DeclaredAvgifterRunRow } from './declared-avgifter'
+import { avgifterToPayForRun, hasAvgifterDeductions, payslipsAsBooked } from './avgifter-to-pay'
+import { isFSkattStatus } from './declared-avgifter'
 import { effectiveNetPayout } from './payment/effective-net'
+import type { RegionalSupportRunRow } from './regional-support'
 
 /**
  * Effective per-employee payroll figures: what the booking, the AGI and the
@@ -121,10 +123,16 @@ export function effectiveRunTotals(rows: EffectiveFiguresInput[]): EffectiveRunT
 export interface DeclaredAvgifterNote {
   /** Öre-exact run avgifter, the total the run page shows (effectiveRunTotals). */
   computed: number
-  /** Whole kronor: what the AGI declares (FK487) and Skatteverket draws. */
-  declared: number
   /** The whole-krona underlag the declared amount is computed on. */
   declaredUnderlag: number
+  /** Whole kronor: the avgift on that underlag, before any avdrag. */
+  beforeDeductions: number
+  /** Whole kronor: the FoU-avdrag (FK475), 0 without one. */
+  rdDeduction: number
+  /** Whole kronor: the avdrag for regionalt stöd (FK476), 0 without one. */
+  regionalSupport: number
+  /** Whole kronor: what the AGI declares (FK487) and Skatteverket draws, after the avdrag. */
+  declared: number
 }
 
 /**
@@ -134,17 +142,53 @@ export interface DeclaredAvgifterNote {
  * dropped, so the declared amount is usually a krona or so below the sum of
  * the per-employee avgifter; without the line a reader compares 1 086,12 on
  * the run page with 1 085 on the AGI and the skattekonto and concludes the
- * rounding is wrong. The declared side is declaredAvgifterForRun, the call
- * the AGI generator files FK487 with, so the two cannot disagree.
+ * rounding is wrong. With a FoU-avdrag or regionalt stöd the declared amount
+ * is lower by the avdrag too, which the note carries apart from the rounding.
+ * The declared side is avgifterToPayForRun, the call the AGI generator files
+ * FK487 with, so the two cannot disagree.
  *
  * null when the two agree: nothing to explain.
  */
 export function declaredAvgifterNote(
-  rows: Array<EffectiveFiguresInput & DeclaredAvgifterRunRow>,
+  rows: Array<EffectiveFiguresInput & RegionalSupportRunRow>,
   calculationParams: Record<string, unknown> | null | undefined,
 ): DeclaredAvgifterNote | null {
   const computed = effectiveRunTotals(rows).total_avgifter
-  const declared = declaredAvgifterForRun(rows, calculationParams)
-  if (declared.totalAmount === computed) return null
-  return { computed, declared: declared.totalAmount, declaredUnderlag: declared.totalUnderlag }
+  const { beforeDeductions, rdDeduction, regionalSupport, amount } = avgifterToPayForRun(rows, calculationParams)
+  if (amount === computed && !rdDeduction && !regionalSupport) return null
+  return {
+    computed,
+    declaredUnderlag: beforeDeductions.totalUnderlag,
+    beforeDeductions: beforeDeductions.totalAmount,
+    rdDeduction: rdDeduction?.deduction ?? 0,
+    regionalSupport: regionalSupport?.deduction ?? 0,
+    declared: amount,
+  }
+}
+
+/** A payslip with the run it is on, as a report over many runs reads it. */
+export interface PayslipWithRun extends RegionalSupportRunRow {
+  salary_run_id: string
+  salary_run: { calculation_params?: Record<string, unknown> | null }
+}
+
+/**
+ * The FoU-avdrag and the regionalt stöd the booked runs behind the payslips
+ * took off their arbetsgivaravgifter, whole kronor: each run from its own
+ * snapshot, as its verifikat was (payslipsAsBooked). The payslips are whole
+ * runs, never a part of one.
+ */
+export function avgifterDeductionsOfRuns(payslips: readonly PayslipWithRun[]): { rdDeduction: number; regionalSupport: number } {
+  const runs = new Map<string, PayslipWithRun[]>()
+  for (const payslip of payslips) {
+    if (!hasAvgifterDeductions(payslip.salary_run.calculation_params)) continue
+    runs.set(payslip.salary_run_id, [...(runs.get(payslip.salary_run_id) ?? []), payslip])
+  }
+  const sum = { rdDeduction: 0, regionalSupport: 0 }
+  for (const roster of runs.values()) {
+    const { rdDeduction, regionalSupport } = avgifterToPayForRun(payslipsAsBooked(roster), roster[0].salary_run.calculation_params)
+    sum.rdDeduction += rdDeduction?.deduction ?? 0
+    sum.regionalSupport += regionalSupport?.deduction ?? 0
+  }
+  return sum
 }
