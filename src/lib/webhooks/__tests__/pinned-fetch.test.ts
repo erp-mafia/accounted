@@ -167,6 +167,27 @@ describe('pinnedHttpsFetch', () => {
     expect(spyRequest).not.toHaveBeenCalled()
   })
 
+  it.each(['dns_lookup_failed', 'no_dns_records'] as const)('answers transport_error, which is tried again, when no address is found (%s)', async (reason) => {
+    const { fakeRequest } = makeStubRequest({ status: 200 })
+    const spyRequest = vi.fn(fakeRequest)
+
+    const result = await pinnedHttpsFetch(
+      'https://receiver.example/hooks',
+      { method: 'POST', headers: {}, body: '', timeoutMs: 1000, maxResponseBytes: 1024 },
+      {
+        validateUrl: vi.fn(async () => ({ ok: false as const, reason, detail: 'DNS lookup failed for receiver.example: queryA ETIMEOUT' })),
+        httpsRequest: spyRequest,
+      },
+    )
+
+    expect(result).toEqual({
+      kind: 'transport_error',
+      detail: 'DNS lookup failed for receiver.example: queryA ETIMEOUT',
+      pinnedAddress: null,
+    })
+    expect(spyRequest).not.toHaveBeenCalled()
+  })
+
   it('treats 3xx responses as redirect_blocked', async () => {
     const { fakeRequest } = makeStubRequest({
       status: 302,
