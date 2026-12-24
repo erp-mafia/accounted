@@ -86,6 +86,7 @@ import { bankDayFor } from './lifecycle'
 import { dayTakenRefusal, isDayTakenError, skattekontoDayRefusal } from './skattekonto-day'
 import type { PaymentOrderEvent } from './types'
 import { todayIsoStockholm } from '@/lib/dates/iso'
+import { sleep } from '@/lib/utils'
 import { createServiceClient } from '@/lib/supabase/server'
 import { applyProviderState } from './apply-state'
 import { isBankConfirming } from './status'
@@ -215,6 +216,9 @@ const START_REFUSED_STAGE = 'start'
  * BankID's life.
  */
 const START_MAY_BE_OPEN_MS = 5 * 60_000
+
+/** How long a refused start looks for the BankID of the press that the bank refused it for: a bank answers a start in a few seconds. */
+const OTHER_PRESS_ANSWER_S = 10
 
 const CLAIM_CODES: Record<string, string> = {
   not_found: 'PAYMENT_ORDER_NOT_FOUND',
@@ -1445,11 +1449,7 @@ export async function restartPaymentSigning(
       details: { rebatch_code: moved.code, rebatch_details: moved.details as Record<string, unknown> | undefined },
     }
   }
-  // One was let go between those reads and the move: nothing is signed then
-  // either, and the ones that moved wait to be signed again in Betalningar.
-  if (!signsWholeLink(input, moved.orders)) return { ok: false, code: 'PAYMENT_SIGNING_LINK_ORDERS_CHANGED' }
   let next = moved.batch
-  await tellClaimed(ctx, input.onClaimed, next.id)
   // The payments keep the PSU-ID they were created with, and the signing the
   // IP address of the person restarting it, a new signing or the same one: a
   // signing started before the address was kept has none, and the status
@@ -1457,6 +1457,10 @@ export async function restartPaymentSigning(
   if (built.storedPsu) {
     await rememberBatchPsu({ batchId: next.id, companyId: ctx.companyId, personalNumber: party.ctx.signerPersonalNumber, ipAddress: party.ctx.psuIpAddress })
   }
+  // One was let go between those reads and the move: nothing is signed then
+  // either, and the ones that moved wait to be signed again in Betalningar.
+  if (!signsWholeLink(input, moved.orders)) return { ok: false, code: 'PAYMENT_SIGNING_LINK_ORDERS_CHANGED' }
+  await tellClaimed(ctx, input.onClaimed, next.id)
   if (!moved.same && next.signing_target === 'basket') {
     const withBasket = await createBasket(ctx, provider, party.ctx, next, moved.orders)
     if (!withBasket.ok) return withBasket.outcome
@@ -1473,7 +1477,24 @@ export async function restartPaymentSigning(
   // It refuses for one that is not made anew that way. While the start that
   // made it may still be under way, or its BankID open, it is waited out.
   if (await startMayBeOpen(writer, batch)) return { ...started, code: 'PAYMENT_ORDER_CREATE_IN_PROGRESS' }
+  // Older than that, it may still be another press's from a moment ago: the
+  // signing goes on with that one's BankID.
+  if (await openedByAnotherPress(writer, next)) return { ok: false, code: 'PAYMENT_SIGNING_NOT_ACTIVE' }
   return endUnrepeatableSigning(ctx, next, started)
+}
+
+/**
+ * Whether another press has opened its BankID on the signing. The bank
+ * refuses a second start as soon as it works on the first, whose answer, and
+ * with it the BankID here, comes a moment later: it is given time to arrive.
+ */
+async function openedByAnotherPress(writer: SupabaseClient, batch: PaymentOrderBatchRow): Promise<boolean> {
+  for (let second = 0; ; second += 1) {
+    const { data } = await writer.from('payment_order_batches').select('status').eq('id', batch.id).eq('company_id', batch.company_id).maybeSingle()
+    if (data && data.status !== 'created' && data.status !== 'failed') return true
+    if (second === OTHER_PRESS_ANSWER_S) return false
+    await sleep(1000)
+  }
 }
 
 /** The error events of a signing's history, newest first. */
@@ -1626,12 +1647,11 @@ async function recreateAfterExpiredSigning(
  * current-signing columns name this attempt (secondSignatureOpen), so the
  * poll follows it. Nothing is created or cancelled here, and a refusal leaves
  * the payments where they were: the first signature stands, and this or
- * another signatory signs again. For a payment signing link nothing is signed
- * once one of its payments no longer waits (linkOrderIds, as at a restart).
+ * another signatory signs again.
  */
 export async function startSecondSignature(
   ctx: OperationContext,
-  input: { batchId: string; method: SigningMethod; signer: SignerInput; returnOrigin?: string | null; returnPath?: string | null } & Pick<RestartCaller, 'linkOrderIds'>,
+  input: { batchId: string; method: SigningMethod; signer: SignerInput; returnOrigin?: string | null; returnPath?: string | null },
 ): Promise<OperationOutcome<SigningView>> {
   const provider = await getPaymentInitiationProvider(ctx.companyId)
   if (!provider) return { ok: false, code: 'PAYMENTS_UNAVAILABLE' }
@@ -1679,7 +1699,6 @@ export async function startSecondSignature(
     const statuses = current.orders.filter((o) => o.provider_payment_id).map((o) => o.status)
     return { ok: true, data: await endSecondSignature(writer, ctx, current, statuses, null) }
   }
-  if (!signsWholeLink(input, current.orders.filter(awaitsSecondSigner))) return { ok: false, code: 'PAYMENT_SIGNING_LINK_ORDERS_CHANGED' }
   const target = signingTargetOf(current.batch, current.orders)
   if (!target) return { ok: false, code: 'PAYMENT_SIGNING_NOT_ACTIVE' }
 

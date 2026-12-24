@@ -410,7 +410,6 @@ describe('POST /api/betala/:token/signing', () => {
       signer: { personalNumber: PN, ipAddress: '203.0.113.9', userAgent: 'Browser/1.0', lookupOnFile: false },
       returnOrigin: 'https://app.accounted.se',
       returnPath: `/betala/${token}`,
-      linkOrderIds: [O1, O2],
     })
     expect(db.payloads('payment_signing_links', 'update')).toEqual([])
   })

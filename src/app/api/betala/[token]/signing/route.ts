@@ -54,7 +54,6 @@ export const POST = withSigningLinkToken<{ token: string }>('payment_signing.sta
       signer: signer(personalNumber, validation.data.psu_authoriser_id),
       returnOrigin: await resolveRequestAppOrigin(request, { onLookupFailure: 'canonical' }),
       returnPath,
-      linkOrderIds: link.order_ids,
     })
     if (!second.ok) return sessionFailureResponse(second, log, requestId)
     if (second.dryRun) return NextResponse.json({ data: second.preview })

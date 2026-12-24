@@ -986,11 +986,12 @@ export function BankIdSigningFlow({
   const doneFailure = signing?.failure_code ?? null
   // A second signature that failed (a cancelled or expired BankID) ends here too: it can be given again.
   const retryableSecond = signing?.status === 'awaiting_second_signer' && doneFailure !== null && !PERMANENT_SIGNING_FAILURES.has(doneFailure)
-  const doneFailureText = doneFailure
-    ? (providerCodeText(t, doneFailure) ?? (retryableSecond ? t('signing_failed') : t('signing_failed_permanent', { code: doneFailure })))
-    : stage === 'stopped'
-      ? t('signing_poll_ended')
-      : null
+  const doneFailureText =
+    stage === 'stopped'
+      ? stoppedText(t, doneFailure)
+      : doneFailure
+        ? (providerCodeText(t, doneFailure) ?? (retryableSecond ? t('signing_failed') : t('signing_failed_permanent', { code: doneFailure })))
+        : null
   // The bank wants one more signature: another signatory's BankID here, or a signature in its online bank.
   const awaitingSecond = signing?.status === 'awaiting_second_signer'
   const secondHere = awaitingSecond && signing?.second_signature_here === true
