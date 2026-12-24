@@ -436,9 +436,12 @@ export function RegisterClient({ authSettings }: { authSettings: GoTrueAuthSetti
         console.error('[register] signUp error', error.message)
         const kind = classifyAuthError(error)
         if (kind === 'weak_password') {
-          // Server-side password policy rejection: same field, same message
-          // as the client-side check.
-          setPasswordError(t('password_error_requirements'))
+          // The auth server refused the password itself, and the answer says
+          // why (on a list of leaked ones, too long): under the same field as
+          // the client-side check, whose requirements may all be met.
+          setPasswordError(
+            getErrorMessage(json, { locale: errorLocale, fallback: t('password_error_requirements') }),
+          )
         } else {
           const messageByKind: Partial<Record<AuthErrorKind, string>> = {
             email_exists: t('account_exists_description'),

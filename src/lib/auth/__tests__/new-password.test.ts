@@ -18,6 +18,8 @@ describe('newPasswordProblem', () => {
     ['only a space for a special character', 'Sommar 2026'],
     ['only € for a special character', 'Sommar2026€'],
     ['only § for a special character', 'Sommar2026§'],
+    // Seven characters, though JavaScript's .length says nine.
+    ['two emoji that would make eight', 'Abc1!😀😀'],
   ])('calls a password weak when it has %s', (_why, password) => {
     expect(newPasswordProblem(password, password)).toBe('weak')
   })

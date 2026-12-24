@@ -11446,6 +11446,25 @@ const ACCOUNT_SECURITY: Record<string, StructuredErrorEntry> = {
       description: 'Choose a password that is not used anywhere else.',
     },
   },
+  AUTH_PASSWORD_UNCHANGED: {
+    httpStatus: 400,
+    message_sv: 'Det nya lösenordet är samma som det du redan har. Välj ett annat.',
+    message_en: 'The new password is the same as the one you already have. Choose another one.',
+    retryable: false,
+    remediation: {
+      description: 'Choose a password other than the current one.',
+    },
+  },
+  // The auth server reads at most 72 bytes of a password, and å takes two.
+  AUTH_PASSWORD_TOO_LONG: {
+    httpStatus: 400,
+    message_sv: 'Lösenordet är för långt. Det får vara högst 72 tecken, och å, ä och ö räknas som två.',
+    message_en: 'The password is too long. It can be at most 72 characters, and letters such as å, ä and ö count as two.',
+    retryable: false,
+    remediation: {
+      description: 'Choose a shorter password.',
+    },
+  },
   // The password WAS written, and the auth server did not confirm the logout
   // of the user's other sessions that follows it (CASA 2.2.2). A 500 and
   // never retryable: the same password sent again is refused as unchanged,

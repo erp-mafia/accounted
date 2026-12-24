@@ -6,9 +6,12 @@ import {
   evaluateBrandSignupGate,
   readInviteTokenFromCookieHeader,
 } from '@/lib/auth/brand-signup-gate'
+import { isStrongPassword } from '@/lib/auth/new-password'
+import { passwordRefusalCode } from '@/lib/auth/password-refusal'
 import { safeReturnTo } from '@/lib/auth/safe-return-to'
 import { resolveTrustedAppOrigin } from '@/lib/domains/trusted-app-origin'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
+import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { createLogger } from '@/lib/logger'
 import { recordSignupAcceptances } from '@/lib/legal/acceptance'
 
@@ -34,7 +37,9 @@ const log = createLogger('auth-signup')
 
 const SignupSchema = z.object({
   email: z.string().trim().toLowerCase().max(320).pipe(z.string().email()),
-  password: z.string().min(8).max(256),
+  // A cap on the request only. Which passwords are accepted is asked below,
+  // so that a refusal names the password.
+  password: z.string().max(256),
   captchaToken: z.string().max(4096).nullish(),
   /** Post-signup resume path (MCP OAuth consent); same-origin enforced. */
   next: z.string().max(2048).nullish(),
@@ -44,6 +49,7 @@ export async function POST(request: Request) {
   const validation = await validateBody(request, SignupSchema)
   if (!validation.success) return validation.response
   const { email, password, captchaToken } = validation.data
+  if (!isStrongPassword(password)) return errorResponseFromCode('AUTH_PASSWORD_WEAK', log)
 
   const host =
     request.headers.get('x-forwarded-host') ?? request.headers.get('host') ?? ''
@@ -105,7 +111,11 @@ export async function POST(request: Request) {
   })
 
   if (error) {
-    log.warn('signUp rejected', { status: error.status, code: error.code })
+    // The auth server refused the password itself: the page says why under
+    // the field, where every requirement in its list may be met.
+    const refusal = passwordRefusalCode(error, password)
+    log.warn('signUp rejected', { status: error.status, code: error.code, ...(refusal ? { refusal } : {}) })
+    if (refusal) return errorResponseFromCode(refusal, log)
     // The register page feeds this envelope to classifyAuthError, which
     // keys on the GoTrue code (and the HTTP status); the display message is
     // localized through getErrorMessage like every other auth surface.

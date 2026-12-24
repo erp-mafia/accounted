@@ -445,7 +445,7 @@ describe('POST /api/account/password', () => {
     })
   })
 
-  describe('a password the auth server would call weak', () => {
+  describe('a password the auth server refuses', () => {
     it('is refused before the auth server is asked when å, ä or ö is its only special character', async () => {
       mockUserClient({ user: { id: 'user-1', app_metadata: { has_password: false } } })
       const { updateUserById } = mockService({ priorAppMetadata: { has_password: false } })
@@ -459,11 +459,25 @@ describe('POST /api/account/password', () => {
       expect(updateUserById).not.toHaveBeenCalled()
     })
 
-    it.each([
-      ['characters', 'AUTH_PASSWORD_WEAK', 'Lösenordet är för svagt'],
-      ['pwned', 'AUTH_PASSWORD_LEAKED', 'känd läcka'],
-    ])('is answered with what is wrong when the server says %s, on a first-time set and on a change', async (reason, code, sentence) => {
-      const refusal: AuthErr = { message: 'Password should contain at least one character of each', status: 422, code: 'weak_password', reasons: [reason] }
+    it('says one thing about a password that is only too short', async () => {
+      mockUserClient({ user: { id: 'user-1', app_metadata: { has_password: true } } })
+      mockService({})
+
+      const { status, body } = await parseJsonResponse<{ errors: unknown[] }>(
+        await POST(createMockRequest('/api/account/password', { method: 'POST', body: { password: 'Abc12!' } })),
+      )
+
+      expect(status).toBe(400)
+      expect(body.errors).toHaveLength(1)
+      expect(JSON.stringify(body)).toContain('minst 8 tecken')
+    })
+
+    it.each<[string, AuthErr, string, string, string]>([
+      ['weak', { code: 'weak_password', status: 422, reasons: ['characters'], message: 'Password should contain at least one character of each' }, STRONG_PASSWORD, 'AUTH_PASSWORD_WEAK', 'Lösenordet är för svagt'],
+      ['leaked', { code: 'weak_password', status: 422, reasons: ['pwned'], message: 'Password is known to be weak and easy to guess, please choose a different one.' }, STRONG_PASSWORD, 'AUTH_PASSWORD_LEAKED', 'känd läcka'],
+      ['the one already in use', { code: 'same_password', status: 422, message: 'New password should be different from the old password.' }, STRONG_PASSWORD, 'AUTH_PASSWORD_UNCHANGED', 'samma som det du redan har'],
+      ['too long', { code: 'validation_failed', status: 400, message: 'Password cannot be longer than 72 characters' }, `${STRONG_PASSWORD}${'x'.repeat(72)}`, 'AUTH_PASSWORD_TOO_LONG', 'högst 72 tecken'],
+    ])('is answered with what is wrong when it is %s, on a first-time set and on a change', async (_why, refusal, password, code, sentence) => {
       for (const hasPassword of [false, true]) {
         mockUserClient({
           user: { id: 'user-1', app_metadata: { has_password: hasPassword } },
@@ -472,14 +486,14 @@ describe('POST /api/account/password', () => {
         const { updateUserById } = mockService({ passwordSetError: hasPassword ? null : refusal })
 
         const { status, body } = await parseJsonResponse<{ error?: { code?: string; message?: string } }>(
-          await POST(createMockRequest('/api/account/password', { method: 'POST', body: { password: STRONG_PASSWORD } })),
+          await POST(createMockRequest('/api/account/password', { method: 'POST', body: { password } })),
         )
 
         expect(status).toBe(400)
         expect(body.error?.code).toBe(code)
         // What the forms show: never the generic "try again later".
         expect(getErrorMessage(body, { fallback: 'generic' })).toContain(sentence)
-        expect(JSON.stringify(body)).not.toContain('Password should contain')
+        expect(JSON.stringify(body)).not.toContain(refusal.message)
         expect(flagFlipCall(updateUserById)).toBeUndefined()
       }
     })

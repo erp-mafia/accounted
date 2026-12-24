@@ -6,6 +6,7 @@ import { validateBody } from '@/lib/api/validate'
 import { createLogger } from '@/lib/logger'
 import { userHasPassword } from '@/lib/auth/has-password'
 import { isStrongPassword } from '@/lib/auth/new-password'
+import { passwordRefusalCode } from '@/lib/auth/password-refusal'
 import {
   PASSWORD_CHANGED_REVOCATION_UNCONFIRMED,
   type PasswordChangedDetails,
@@ -24,10 +25,9 @@ const REVOCATION_ATTEMPTS = REVOCATION_RETRY_DELAYS_MS.length + 1
 const SetPasswordSchema = z.object({
   password: z
     .string()
-    .min(8, 'Lösenordet måste vara minst 8 tecken')
     .refine(
       isStrongPassword,
-      'Lösenordet måste innehålla versaler, gemener, siffror och minst ett specialtecken, till exempel ! ? # eller %',
+      'Lösenordet måste vara minst 8 tecken och innehålla versaler, gemener, siffror och minst ett specialtecken, till exempel ! ? # eller %',
     ),
 })
 
@@ -144,14 +144,10 @@ export async function POST(request: Request) {
     if (needsSecondStep(updateError)) {
       return errorResponseFromCode(SECOND_STEP_REQUIRED, log.child({ userId: user.id }))
     }
-    // The auth server's own policy refused it. Say what is wrong with the
-    // password: "try again later" sends the person back with the same one.
-    if (updateError.code === 'weak_password') {
-      return errorResponseFromCode(
-        updateError.reasons?.includes('pwned') ? 'AUTH_PASSWORD_LEAKED' : 'AUTH_PASSWORD_WEAK',
-        log.child({ userId: user.id }),
-      )
-    }
+    // The auth server refused the password itself. Say what is wrong with it:
+    // "try again later" sends the person back with the same one.
+    const refusal = passwordRefusalCode(updateError, password)
+    if (refusal) return errorResponseFromCode(refusal, log.child({ userId: user.id }))
     return NextResponse.json(
       { error: userFacingFailure(updateError, getErrorMessage(null)) },
       { status: 400 },

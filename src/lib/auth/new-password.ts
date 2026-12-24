@@ -1,7 +1,10 @@
 /**
  * What a password a person chooses has to hold, and what counts as a special
- * character. Every form that takes a new password and the route that saves
- * one ask here, so none of them accepts what the auth server then refuses.
+ * character. Every form that takes a new password and both routes that save
+ * one ask here, so none of them accepts what the auth server's character
+ * policy then refuses. Signing in never asks: an older password that holds
+ * less keeps working. What only the auth server can say of a new password
+ * (it is on a list of leaked ones, say) is password-refusal.ts.
  *
  * No imports: the browser pages read this too.
  */
@@ -15,10 +18,14 @@
  */
 export const PASSWORD_SYMBOLS = '!@#$%^&*()_+-=[]{};\'\\:"|<>?,./`~'
 
-/** Which of the requirements a password meets, for the list under a field. */
+/**
+ * Which of the requirements a password meets, for the list under a field.
+ * The length is counted in characters, as the auth server counts it, not in
+ * the UTF-16 units of `.length`, where one emoji is two.
+ */
 export function passwordRequirements(password: string) {
   return {
-    length: password.length >= 8,
+    length: [...password].length >= 8,
     letterCase: /[a-z]/.test(password) && /[A-Z]/.test(password),
     number: /[0-9]/.test(password),
     special: [...password].some((character) => PASSWORD_SYMBOLS.includes(character)),

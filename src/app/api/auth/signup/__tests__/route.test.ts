@@ -27,6 +27,7 @@ vi.mock('@/lib/branding/resolve', () => ({
 
 import { POST } from '../route'
 import { ACCEPTED_DOCUMENTS, LEGAL_DOCUMENTS } from '@/lib/legal/documents'
+import { classifyAuthError } from '@/lib/auth/classify-auth-error'
 
 function makeRequest(
   body: unknown,
@@ -162,14 +163,43 @@ describe('POST /api/auth/signup', () => {
   it('maps a GoTrue error to the canonical envelope', async () => {
     signUpMock.mockResolvedValue({
       data: { user: null, session: null },
-      error: { code: 'weak_password', message: 'Password is too weak', status: 422 },
+      error: { code: 'signup_disabled', message: 'Signups not allowed for this instance', status: 422 },
     })
 
     const res = await POST(makeRequest(validBody, { host: 'app.accounted.se' }))
     const { body: json } = await parseJsonResponse<{ error: { code: string; message: string } }>(res)
 
     expect(res.status).toBe(422)
-    expect(json.error.code).toBe('weak_password')
+    expect(json.error.code).toBe('signup_disabled')
+  })
+
+  it.each(['Sommaräng1', 'Sommar 2026', 'sommar2026!', 'Abc12!', ''])(
+    'refuses %j itself, by the rule the form holds, and says the password is weak',
+    async (password) => {
+      const res = await POST(makeRequest({ ...validBody, password }, { host: 'app.accounted.se' }))
+      const { body: json } = await parseJsonResponse<{ error: { code: string } }>(res)
+
+      expect(res.status).toBe(400)
+      expect(json.error.code).toBe('AUTH_PASSWORD_WEAK')
+      expect(signUpMock).not.toHaveBeenCalled()
+    },
+  )
+
+  it.each([
+    ['on a list of leaked ones', { code: 'weak_password', message: 'Password is known to be weak and easy to guess, please choose a different one.', status: 422, reasons: ['pwned'] }, validBody.password, 'AUTH_PASSWORD_LEAKED', 'känd läcka'],
+    ['weak by a stricter policy', { code: 'weak_password', message: 'Password should be at least 20 characters.', status: 422, reasons: ['length'] }, validBody.password, 'AUTH_PASSWORD_WEAK', 'för svagt'],
+    ['too long', { code: 'validation_failed', message: 'Password cannot be longer than 72 characters', status: 400 }, `${validBody.password}${'x'.repeat(72)}`, 'AUTH_PASSWORD_TOO_LONG', 'högst 72 tecken'],
+  ])('says what is wrong with a password GoTrue refuses as %s, under the password field', async (_why, error, password, code, sentence) => {
+    signUpMock.mockResolvedValue({ data: { user: null, session: null }, error })
+
+    const res = await POST(makeRequest({ ...validBody, password }, { host: 'app.accounted.se' }))
+    const { body: json } = await parseJsonResponse<{ error: { code: string; message: string } }>(res)
+
+    expect(res.status).toBe(400)
+    expect(json.error.code).toBe(code)
+    expect(json.error.message).toContain(sentence)
+    // The kind the register page puts under the password field.
+    expect(classifyAuthError(json.error)).toBe('weak_password')
   })
 
   it('reports duplicate for the obfuscated existing-account response', async () => {
@@ -239,7 +269,7 @@ describe('POST /api/auth/signup: acceptance of the terms at signup', () => {
 
     const res = await POST(makeRequest(validBody, { host: 'app.accounted.se' }))
 
-    expect(res.status).toBe(422)
+    expect(res.status).toBe(400)
     expect(acceptanceUpsertMock).not.toHaveBeenCalled()
   })
 
