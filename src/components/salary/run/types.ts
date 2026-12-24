@@ -23,6 +23,7 @@ export interface PreviousRunDiff {
 export type RunDetail = SalaryRun & {
   arbetsgivare?: string | null
   previous_run?: PreviousRunDiff | null
+  /** The run that corrects this one: null when none does, left out when it could not be read. */
   corrected_by_run_id?: string | null
   payslip_deliveries_summary?: PayslipDeliveriesSummary
 }

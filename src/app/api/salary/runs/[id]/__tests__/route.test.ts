@@ -643,6 +643,21 @@ describe('GET /api/salary/runs/[id] — additive detail fields', () => {
     expect(JSON.stringify(body)).not.toContain(STORED_PNR)
   })
 
+  it('says that a corrected run has no correction only when that was read', async () => {
+    const correctedBy = async (lookup: { data: unknown; error?: unknown }) => {
+      const { supabase, enqueueMany } = createQueuedMockSupabase()
+      authed(supabase)
+      enqueueMany([{ data: { ...GET_RUN, status: 'corrected' } }, { data: [] }, { data: null }, { data: null }, lookup, { data: [] }])
+      const response = await GET(createMockRequest(`/api/salary/runs/${RUN_2}`), createMockRouteParams({ id: RUN_2 }))
+      const { status, body } = await parseJsonResponse<{ data: { corrected_by_run_id?: string | null } }>(response)
+      expect(status).toBe(200)
+      return body.data
+    }
+    // The draft that corrected it was deleted: the page offers to correct it again.
+    expect(await correctedBy({ data: null })).toHaveProperty('corrected_by_run_id', null)
+    expect(await correctedBy({ data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } })).not.toHaveProperty('corrected_by_run_id')
+  })
+
   it('exposes corrected_by_run_id on corrected originals and counts latest deliveries', async () => {
     const { supabase, enqueueMany } = createQueuedMockSupabase()
     authed(supabase)
