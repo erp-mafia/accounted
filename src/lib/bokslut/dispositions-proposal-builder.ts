@@ -13,10 +13,9 @@ import {
   proposeAvsattning,
   proposeAteforing,
   resolveSchablonintaktRate,
-  exceededAvsattningCap,
-  PFOND_AB_RATE_PCT,
   type ExistingFond,
 } from './reserves/periodiseringsfond-service'
+import { exceededAvsattningCap, PFOND_AB_RATE_PCT } from '@/lib/reports/ink2/avsattning-cap'
 import { calculateOveravskrivningar } from './reserves/overavskrivningar-calculator'
 import {
   buildDeferredTaxProposal,

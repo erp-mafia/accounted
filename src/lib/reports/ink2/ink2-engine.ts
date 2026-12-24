@@ -62,7 +62,7 @@ import {
 import { computeSarskildLoneskattUnderlag } from './sarskild-loneskatt-underlag'
 import { priorYearDeficit, priorYearDeficitWarning } from './prior-year-deficit'
 import { bolagsskattOn } from './corporate-tax'
-import { exceededAvsattningCap, PFOND_AB_RATE_PCT } from '@/lib/bokslut/reserves/periodiseringsfond-service'
+import { exceededAvsattningCap, PFOND_AB_RATE_PCT } from './avsattning-cap'
 
 import { isEntityType, keepsShareRegister, resultClosingAccounts, usesInk2 } from '@/lib/company/entity-type'
 import { arsredovisningUpplysningarFrom } from './arsredovisning-upplysningar'
