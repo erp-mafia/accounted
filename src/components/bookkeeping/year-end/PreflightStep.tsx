@@ -46,6 +46,7 @@ function SectionHead({ icon, children }: { icon?: React.ReactNode; children: Rea
 }
 
 export function PreflightStep({ report, isLoading, error, onRetry, onContinue, onOpenYear }: PreflightStepProps) {
+  const t = useTranslations('year_end_preflight')
   if (isLoading) {
     return (
       <LateReveal className="space-y-3">
@@ -80,16 +81,16 @@ export function PreflightStep({ report, isLoading, error, onRetry, onContinue, o
           itself is named by the picker in the top bar, so no second title. */}
       <div className="px-1">
         {report.ready ? (
-          <span className="text-xs text-muted-foreground">Redo för bokslut</span>
+          <span className="text-xs text-muted-foreground">{t('ready')}</span>
         ) : (
-          <Badge variant="destructive" className="font-normal">Inte redo</Badge>
+          <Badge variant="destructive" className="font-normal">{t('not_ready')}</Badge>
         )}
       </div>
 
       {blockerItems.length > 0 && (
         <section>
           <SectionHead icon={<XCircleIcon className="h-3.5 w-3.5 text-destructive" aria-hidden="true" />}>
-            Måste åtgärdas innan bokslut
+            {t('blockers_title')}
           </SectionHead>
           {blockerItems.map((blocker, i) => (
             <BlockerRow
@@ -115,7 +116,7 @@ export function PreflightStep({ report, isLoading, error, onRetry, onContinue, o
       {report.warnings.length > 0 && (
         <section>
           <SectionHead icon={<ExclamationTriangleIcon className="h-3.5 w-3.5 text-attn" aria-hidden="true" />}>
-            Varningar
+            {t('warnings_title')}
           </SectionHead>
           {report.warnings.map((warning, i) => (
             <p key={i} className="border-b-hairline px-1 py-3 text-[13px] leading-5 last:border-b-0">
@@ -132,7 +133,7 @@ export function PreflightStep({ report, isLoading, error, onRetry, onContinue, o
       {report.reminders.length > 0 && (
         <section>
           <SectionHead icon={<InformationCircleIcon className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />}>
-            Påminnelser
+            {t('reminders_title')}
           </SectionHead>
           {report.reminders.map((reminder) => (
             <div
@@ -142,7 +143,7 @@ export function PreflightStep({ report, isLoading, error, onRetry, onContinue, o
               <p className="flex-1">{reminder.message}</p>
               {reminder.href && (
                 <FiscalYearLink periodId={report.period.id} href={reminder.href} className={QUIET_LINK_CLASS}>
-                  Öppna
+                  {t('open')}
                 </FiscalYearLink>
               )}
             </div>
@@ -152,7 +153,7 @@ export function PreflightStep({ report, isLoading, error, onRetry, onContinue, o
 
       <StepBar>
         <Button onClick={onContinue} disabled={!report.ready}>
-          Nästa: Periodiseringar
+          {t('next')}
         </Button>
       </StepBar>
     </div>
@@ -190,25 +191,25 @@ function BlockerRow({
   if (blocker.code === 'DRAFT_ENTRIES') {
     // The verifikat list's Utkast view, which lists the drafts of every year.
     href = '/bookkeeping?status=draft'
-    actionLabel = 'Visa utkast'
+    actionLabel = t('show_drafts')
   } else if (blocker.code === 'UNBOOKED_TRANSACTIONS') {
     // Transaktionslistan is where an unbooked transaction is either booked or
     // marked private, the two remedies the message names.
     href = '/transactions'
-    actionLabel = 'Visa transaktioner'
+    actionLabel = t('show_transactions')
   } else if (blocker.code === 'TRIAL_BALANCE_UNBALANCED') {
     href = '/reports/trial-balance'
-    actionLabel = 'Öppna saldobalansen'
+    actionLabel = t('open_trial_balance')
   } else if (blocker.code === 'CONTINUITY_MISMATCH') {
     // Saldobalansen lists ingående och utgående saldo per konto: the closest
     // existing surface for reviewing IB against prior-year UB.
     href = '/reports/trial-balance'
-    actionLabel = 'Granska ingående balans'
+    actionLabel = t('review_opening_balance')
   } else if (blocker.code === 'UNEXPLAINED_VOUCHER_GAP') {
     // The verifikat list shows every gap of the year above the table with the
     // Förklara action; the param scopes the list to this räkenskapsår.
     href = `/bookkeeping?gaps=${periodId}`
-    actionLabel = 'Förklara luckan'
+    actionLabel = t('explain_gap')
   } else if (blocker.code === 'COMPANY_LOCK_DATE') {
     // Periodlåsning there holds both the lock date and automatic locking,
     // the two things the message says to change.
