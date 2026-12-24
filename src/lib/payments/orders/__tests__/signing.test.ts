@@ -1963,6 +1963,21 @@ describe('restartPaymentSigning', () => {
       expect(signing.status).toBe('awaiting_signature')
       expect(mock.sleep).toHaveBeenCalledTimes(seconds)
     })
+
+    it('ends nothing when the signing cannot be read while that answer is awaited', async () => {
+      const provider = fakeProvider({
+        startSigning: vi.fn().mockRejectedValue(refusedStart('FORMAT_ERROR', 'FORMAT_ERROR: A Payment Authorisation already exist for payment 0d1d0000-0000-4000-8000-000000000001.')),
+      })
+      registerPaymentInitiationProvider(provider)
+      const signing = batch({ signing_target: 'payment', order_count: 1 })
+      const held = [waitingOrder('o1', 1)]
+      holdSigning(db, signing, held)
+      db.setTable('rpc:rebatch_payment_orders_for_signing', { data: { ok: true, same: true, batch: { ...signing }, orders: [{ ...held[0] }] } })
+      mock.sleep.mockImplementation(async () => db.setTable('payment_order_batches', { error: { message: 'connection reset' } }))
+
+      await expect(restart()).rejects.toMatchObject({ message: 'connection reset' })
+      expect(db.payloads('payment_order_batches', 'update')).toEqual([])
+    })
   })
 
   it('refuses a signing that is still active, and one with nothing left to sign', async () => {

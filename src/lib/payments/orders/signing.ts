@@ -1490,7 +1490,9 @@ export async function restartPaymentSigning(
  */
 async function openedByAnotherPress(writer: SupabaseClient, batch: PaymentOrderBatchRow): Promise<boolean> {
   for (let second = 0; ; second += 1) {
-    const { data } = await writer.from('payment_order_batches').select('status').eq('id', batch.id).eq('company_id', batch.company_id).maybeSingle()
+    const { data, error } = await writer.from('payment_order_batches').select('status').eq('id', batch.id).eq('company_id', batch.company_id).maybeSingle()
+    // Not knowing ends nothing: the next press looks again.
+    if (error) throw error
     if (data && data.status !== 'created' && data.status !== 'failed') return true
     if (second === OTHER_PRESS_ANSWER_S) return false
     await sleep(1000)
