@@ -208,6 +208,13 @@ export function swedbankIso1LacksBankgiro(resolution: DebtorResolution | FileDeb
 export const SWEDBANK_ISO1_BANKGIRO_MISSING = 'swedbank_iso1_bankgiro_missing' as const
 
 /**
+ * Why an invoice to an 8xxx account is left out of a Swedbank ISO 1.0 file: it
+ * could be two accounts until its clearing number has all five digits
+ * (swedbankFifthDigitUnclear).
+ */
+export const SWEDBANK_ISO1_CLEARING_FIFTH_DIGIT = 'swedbank_iso1_clearing_fifth_digit' as const
+
+/**
  * Why an invoice is left out of an LB file: it pays to a bank account, which
  * an LB file reaches only through an utbetalningsnummer kept per supplier
  * (TK40), not built here. Every batch line so far paid a bankgiro or
@@ -218,22 +225,21 @@ export const LB_BANK_ACCOUNT_PAYEE = 'lb_bank_account_payee' as const
 type PayeeOutsideFile =
   | typeof SWEDBANK_ISO2_GIRO_PAYEE
   | typeof SWEDBANK_ISO1_BANKGIRO_MISSING
+  | typeof SWEDBANK_ISO1_CLEARING_FIFTH_DIGIT
   | typeof LB_BANK_ACCOUNT_PAYEE
-  | 'payee_invalid'
 
 /** Why the file this debtor's bank takes cannot carry the payee, or null when it can. */
 function payeeOutsideFile(resolution: FileDebtorResolution, payee: SupplierPayee): PayeeOutsideFile | null {
   if (paysThroughSwedbankIso2(resolution) && !swedbankIso2PaysPayee(payee.type)) return SWEDBANK_ISO2_GIRO_PAYEE
   if (payee.type !== 'bank_account' && swedbankIso1LacksBankgiro(resolution)) return SWEDBANK_ISO1_BANKGIRO_MISSING
   if (resolutionFormat(resolution) === 'bg_lb' && payee.type === 'bank_account') return LB_BANK_ACCOUNT_PAYEE
-  // An 8xxx account that could be two accounts: the clearing number has to be stored with all five digits.
   if (
     payee.type === 'bank_account' &&
     resolution.ok &&
     resolution.debtor.swedbank_iso1_agreement_id &&
     swedbankFifthDigitUnclear(payee.clearing, payee.account)
   ) {
-    return 'payee_invalid'
+    return SWEDBANK_ISO1_CLEARING_FIFTH_DIGIT
   }
   return null
 }
@@ -279,9 +285,13 @@ export async function resolveBatchDebtor(
   const orgNumber = orgNumberKey(effectiveOrgNumber(settings?.org_number, company?.org_number))
   if (!orgNumber) return { ok: false, missing: 'org_number' }
 
-  const fileIds = resolveSupplierFileIds(bic, settings)
+  const fileIds = resolveSupplierFileIds(bic, settings, orgNumber)
   if (!fileIds.ok) return { ok: false, missing: fileIds.missing }
   const { swedbank, swedbankIso1AgreementId, nordeaSignerId, nordeaAgreementId } = fileIds.ids
+  // This file debits the IBAN and the bankgiro, which must be one account's.
+  if (swedbankIso1AgreementId && paying.account.iban_of_other_account) {
+    return { ok: false, missing: 'iban', account: { ...payingAccountSummary(paying.account), iban_last4: null } }
+  }
 
   const bankgiroRaw = settings?.bankgiro ?? ''
   const settingsBankgiro = validateBankgiroNumber(bankgiroRaw) ? bankgiroRaw.replace(/\D/g, '') : null

@@ -30,11 +30,13 @@
  * with an account's own IBAN.
  *
  * Bankgiro. The number entered on the account itself, else company_settings
- * .bankgiro where that cannot be another account's: by the same rule as the
- * IBAN, and only while no other account carries the number. Settings mirror
- * the SEK customer-invoice payee, which may be a disabled account, and a
- * bankgiro is drawn from the account it is tied to. A Swedbank ISO 1.0 file debits it
- * (batch-service.ts).
+ * .bankgiro by the same rule as the IBAN. Either only while no other account
+ * carries it and the IBAN entered beside it is the one the file pays from: a
+ * bankgiro is drawn from the account it is tied to, and settings mirror the
+ * SEK customer-invoice payee, which may be a disabled account. A Swedbank ISO
+ * 1.0 file debits it beside the IBAN (batch-service.ts), so that file is also
+ * refused an IBAN borrowed from settings that describe another account
+ * (iban_of_other_account); every other file still pays from it.
  *
  * Out of scope here: a Bankgirot LB file and every other bank's bankgiro
  * debit use company_settings.bankgiro, and Swedbank's file ids stay
@@ -70,6 +72,8 @@ export interface PayingAccount extends PayingAccountSummary {
   bic_derived: boolean
   /** The account's bankgiro as digits; null when it has none, or none that is a valid number. */
   bankgiro: string | null
+  /** The IBAN was borrowed from settings that describe another account: a disabled one carries it, or the bankgiro beside it is not this account's. */
+  iban_of_other_account: boolean
 }
 
 /** What a payment file cannot be made without on the paying account. */
@@ -159,7 +163,8 @@ export async function resolvePayingAccount(
   const own = row ? ownIban(row) : null
   const enabledSek = rows.filter((r) => r.enabled && isKronorCurrency(r.currency))
   const mayBorrow = rows.length === 0 || (row !== null && enabledSek.length === 1 && enabledSek[0].id === row.id)
-  const borrowed = !own && mayBorrow ? normalizeIban(options.settings?.iban) : null
+  const settingsIban = normalizeIban(options.settings?.iban)
+  const borrowed = !own && mayBorrow ? settingsIban : null
   const iban = own ?? borrowed
 
   const summary: PayingAccountSummary = {
@@ -180,11 +185,15 @@ export async function resolvePayingAccount(
   const bic = named ?? derived
   if (!bic) return { ok: false, missing: 'bic', account: summary }
 
-  // A number entered on the account is the account's, also when it is not a
-  // valid one: the settings number never stands in for a mistyped one.
-  const settingsBankgiro = mayBorrow ? digitsOf(options.settings?.bankgiro) : ''
-  const anothers = rows.some((r) => r !== row && digitsOf(r.bankgiro) === settingsBankgiro)
-  const bankgiro = digitsOf(row?.bankgiro) || (anothers ? '' : settingsBankgiro)
+  // A number entered on the account goes first, also when it is not a valid
+  // one: the settings number never stands in for a mistyped one.
+  const others = rows.filter((r) => r !== row)
+  const ownBankgiro = row?.bankgiro?.trim() ?? ''
+  const settingsBankgiro = options.settings?.bankgiro?.trim() ?? ''
+  const bankgiro = ownBankgiro || (mayBorrow ? settingsBankgiro : '')
+  const ibanBesideIt = ownBankgiro ? normalizeIban(row?.payee_iban) : settingsIban
+  const bankgiroIsTheAccounts =
+    (!ibanBesideIt || ibanBesideIt === iban) && !others.some((r) => digitsOf(r.bankgiro) === digitsOf(bankgiro))
 
   return {
     ok: true,
@@ -193,7 +202,11 @@ export async function resolvePayingAccount(
       iban,
       bic,
       bic_derived: named === null,
-      bankgiro: validateBankgiroNumber(bankgiro) ? bankgiro : null,
+      bankgiro: bankgiroIsTheAccounts && validateBankgiroNumber(bankgiro) ? digitsOf(bankgiro) : null,
+      iban_of_other_account:
+        borrowed !== null &&
+        (others.some((r) => [r.iban, r.payee_iban].some((other) => normalizeIban(other) === borrowed)) ||
+          (ownBankgiro !== '' && settingsBankgiro !== '' && digitsOf(ownBankgiro) !== digitsOf(settingsBankgiro))),
     },
   }
 }

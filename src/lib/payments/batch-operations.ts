@@ -75,8 +75,8 @@ function createFailure(result: Exclude<CreateBatchResult, { ok: true }>): Failur
           ok: false,
           code: 'SI_BATCH_INELIGIBLE_INVOICE',
           messageSv:
-            'Swedbank betalar till bankgiro och plusgiro bara från företagets eget bankgiro, och det primära bankkontot har inget giltigt bankgiro ifyllt. ' +
-            `Fyll i kontots bankgiro under ${PAYING_ACCOUNT_SETTINGS_PATH_SV}, eller ta bort de fakturorna ur betalfilen.`,
+            'Swedbank betalar till bankgiro och plusgiro bara från företagets eget bankgiro, och det primära bankkontot har inget eget giltigt bankgiro ifyllt. ' +
+            `Fyll i kontots bankgiro, med kontots egen IBAN och inte på något annat konto, under ${PAYING_ACCOUNT_SETTINGS_PATH_SV}, eller ta bort de fakturorna ur betalfilen.`,
           details: { invoices: result.details },
         }
       }

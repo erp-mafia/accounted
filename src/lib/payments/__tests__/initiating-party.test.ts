@@ -117,17 +117,26 @@ describe('resolveSupplierFileIds: Swedbank ISO 1.0 for supplier and tax files', 
     ids: { swedbank: null, swedbankIso1AgreementId: '065566778899B001', nordeaSignerId: null, nordeaAgreementId: null },
   }
 
+  const ORG = '5566778899'
+
   it('takes the ISO 1.0 agreement number alone, and before the 2.0 ids when both are saved', () => {
-    expect(resolveSupplierFileIds('SWEDSESS', ISO1)).toEqual(iso1Ids)
-    expect(resolveSupplierFileIds('swedsessxxx', { ...ISO1, ...SWEDBANK })).toEqual(iso1Ids)
+    expect(resolveSupplierFileIds('SWEDSESS', ISO1, ORG)).toEqual(iso1Ids)
+    expect(resolveSupplierFileIds('swedsessxxx', { ...ISO1, ...SWEDBANK }, ORG)).toEqual(iso1Ids)
+  })
+
+  it('takes a number issued to another organisation number as not saved', () => {
+    expect(resolveSupplierFileIds('SWEDSESS', ISO1, '5560125790')).toMatchObject({ ok: false, missing: 'swedbank_ids' })
+    expect(resolveSupplierFileIds('SWEDSESS', { ...ISO1, ...SWEDBANK }, '5560125790')).toEqual(
+      resolveBankFileIds('SWEDSESS', SWEDBANK),
+    )
   })
 
   it('answers as resolveBankFileIds without the number, and at any other bank with it', () => {
     for (const settings of [null, {}, SWEDBANK, { ...SWEDBANK, swedbank_iso1_agreement_id: '  ' }]) {
-      expect(resolveSupplierFileIds('SWEDSESS', settings)).toEqual(resolveBankFileIds('SWEDSESS', settings))
+      expect(resolveSupplierFileIds('SWEDSESS', settings, ORG)).toEqual(resolveBankFileIds('SWEDSESS', settings))
     }
     for (const bic of ['HANDSESS', 'NDEASESS', null]) {
-      expect(resolveSupplierFileIds(bic, ISO1)).toEqual(resolveBankFileIds(bic, ISO1))
+      expect(resolveSupplierFileIds(bic, ISO1, ORG)).toEqual(resolveBankFileIds(bic, ISO1))
     }
   })
 

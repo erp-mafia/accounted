@@ -79,7 +79,8 @@ export function resolveBankFileIds(
 /**
  * The ids of a supplier or tax payment file: resolveBankFileIds, except that a
  * Swedbank debtor with its ISO 1.0 agreement number saved is paid under that
- * agreement and needs no 2.0 ids. The salary file asks resolveBankFileIds.
+ * agreement and needs no 2.0 ids. `orgNumber` is the ten digits the file names
+ * the company by. The salary file asks resolveBankFileIds.
  */
 export function resolveSupplierFileIds(
   bic: string | null | undefined,
@@ -87,8 +88,9 @@ export function resolveSupplierFileIds(
     | (Partial<Record<BankFileIdField, string | null>> & { swedbank_iso1_agreement_id?: string | null })
     | null
     | undefined,
+  orgNumber: string,
 ): BankFileIdsResolution {
-  const iso1 = swedbankIso1AgreementId(bic, settings)
+  const iso1 = swedbankIso1AgreementId(bic, settings, orgNumber)
   if (!iso1) return resolveBankFileIds(bic, settings)
   return { ok: true, ids: { swedbank: null, swedbankIso1AgreementId: iso1, nordeaSignerId: null, nordeaAgreementId: null } }
 }

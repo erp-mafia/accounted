@@ -212,8 +212,8 @@ export const GET = withRouteContext<{ params: Promise<{ period: string }> }>(
       return NextResponse.json(
         {
           error:
-            'Swedbank betalar till Skatteverkets bankgiro bara från företagets eget bankgiro, och det primära bankkontot har inget giltigt bankgiro ifyllt. ' +
-            `Fyll i kontots bankgiro under ${PAYING_ACCOUNT_SETTINGS_PATH_SV}.`,
+            'Swedbank betalar till Skatteverkets bankgiro bara från företagets eget bankgiro, och det primära bankkontot har inget eget giltigt bankgiro ifyllt. ' +
+            `Fyll i kontots bankgiro, med kontots egen IBAN och inte på något annat konto, under ${PAYING_ACCOUNT_SETTINGS_PATH_SV}.`,
         },
         { status: 400 },
       )

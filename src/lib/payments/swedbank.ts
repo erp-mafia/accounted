@@ -83,16 +83,16 @@ export function swedbankFifthDigitMissing(clearingInput: string | null | undefin
 }
 
 /**
- * Whether nothing tells if a Swedbank account stored with a four-digit
- * clearing leads with the clearing's fifth digit or with a digit of its own:
- * it starts with that digit, and no reading passes its check digit. The two
- * readings are two accounts, so a file that must write one of them leaves the
- * payee out. Never for a fifth digit of 0: zero fill makes both one account.
+ * Whether a Swedbank account stored with a four-digit clearing could be two
+ * accounts: it starts with the clearing's fifth digit, which is then either
+ * that digit or the account's own first one. The check digit is no proof of
+ * which, since not every 8xxx account has one (swedbankFifthDigitMissing), so
+ * a file that must write one of the two leaves the payee out. Never for a
+ * fifth digit of 0: zero fill makes both one account.
  */
 export function swedbankFifthDigitUnclear(clearingInput: string | null | undefined, accountInput: string | null | undefined): boolean {
   const pair = fourDigitSwedbankPair(clearingInput, accountInput)
-  if (!pair || pair.fifthDigit === '0' || !pair.account.startsWith(pair.fifthDigit)) return false
-  return !luhnValidate(pair.account) && !luhnValidate(pair.account.slice(1))
+  return pair !== null && pair.fifthDigit !== '0' && pair.account.startsWith(pair.fifthDigit)
 }
 
 /** An 8xxx account stored with a four-digit clearing, and the fifth digit that clearing lacks; null for any other pair. */
@@ -224,14 +224,18 @@ export function resolveSwedbankFileIds(
  * is made under, or null: another bank, or none saved, and the file then takes
  * the 2.0 form (resolveSwedbankFileIds). Saving the number is the company's
  * statement of which agreement it uploads under, so it wins over 2.0 ids saved
- * beside it, which the salary file still reads.
+ * beside it, which the salary file still reads. One issued to another
+ * organisationsnummer than the file's (`orgNumber`, ten digits) counts as not
+ * saved: the save refuses it, and a number changed since must not go to the bank.
  */
 export function swedbankIso1AgreementId(
   bic: string | null | undefined,
   settings: { swedbank_iso1_agreement_id?: string | null } | null | undefined,
+  orgNumber: string,
 ): string | null {
-  if (!isSwedbankBic(bic)) return null
-  return settings?.swedbank_iso1_agreement_id?.trim() || null
+  const agreementId = settings?.swedbank_iso1_agreement_id?.trim()
+  if (!agreementId || !isSwedbankBic(bic)) return null
+  return agreementId.slice(2, 12) === orgNumber ? agreementId : null
 }
 
 /**

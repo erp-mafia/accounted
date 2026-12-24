@@ -1444,8 +1444,10 @@ describe('createSupplierPaymentBatch', () => {
       })
       return preview.excluded[0]?.reason ?? null
     }
-    // 8327-9 123456789 or 8327-9 9123456789: neither passes its check digit.
-    expect(await reasonFor('8327', '9123456789')).toBe('payee_invalid')
+    // 8327-9 123456789 or 8327-9 9123456789. A check digit that fits one reading settles nothing.
+    for (const account of ['9123456789', '9123456783', '9123456782']) {
+      expect(await reasonFor('8327', account), account).toBe('swedbank_iso1_clearing_fifth_digit')
+    }
     expect(await reasonFor('83279', '123456789')).toBeNull()
     expect(await reasonFor('8327', '1234567897')).toBeNull()
   })
@@ -1469,6 +1471,41 @@ describe('createSupplierPaymentBatch', () => {
 
     expect(resolution).toMatchObject({ ok: true, debtor: { iban: SWEDBANK_PRIMARY_IBAN, bankgiro: null } })
     expect(swedbankIso1LacksBankgiro(resolution)).toBe(true)
+  })
+
+  it("refuses a Swedbank ISO 1.0 file whose IBAN is a disabled account's, and no other bank's", async () => {
+    const resolveWith = async (settings: Record<string, unknown>) => {
+      payingAccountsAre([
+        cashAccount({ payee_iban: null, bankgiro: '987-6541' }),
+        { ...invoiceAccount, enabled: false },
+      ])
+      const mock = createQueuedMockSupabase()
+      mock.enqueueMany([{ data: companyRow }, { data: settings }])
+      return resolveBatchDebtor(mock.supabase as unknown as SupabaseClient, COMPANY_ID)
+    }
+
+    expect(await resolveWith({ ...settingsRow, bic: 'SWEDSESS', ...SWEDBANK_ISO1 })).toMatchObject({
+      ok: false,
+      missing: 'iban',
+      account: { ledger_account: '1930', iban_last4: null },
+    })
+    expect(await resolveWith({ ...settingsRow, bic: 'ESSESESS' })).toMatchObject({
+      ok: true,
+      debtor: { iban: settingsRow.iban },
+    })
+  })
+
+  it('never sends an ISO 1.0 agreement number issued to another organisation number', async () => {
+    payingAccountsAre([swedbankPrimary('987-6541')])
+    const mock = createQueuedMockSupabase()
+    mock.enqueueMany([
+      { data: companyRow },
+      { data: { ...settingsRow, swedbank_iso1_agreement_id: '065560125790B001' } },
+    ])
+
+    const resolution = await resolveBatchDebtor(mock.supabase as unknown as SupabaseClient, COMPANY_ID)
+
+    expect(resolution).toEqual({ ok: false, missing: 'swedbank_ids' })
   })
 
   it('keeps the company bankgiro of settings at every other bank, also with the ISO 1.0 number saved, which stays out of the snapshot', async () => {

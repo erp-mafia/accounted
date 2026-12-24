@@ -71,6 +71,7 @@ describe('resolvePayingAccount', () => {
         bic: 'ESSESESS',
         bic_derived: false,
         bankgiro: null,
+        iban_of_other_account: false,
       },
     })
   })
@@ -119,6 +120,7 @@ describe('resolvePayingAccount', () => {
         bic: 'ESSESESS',
         bic_derived: false,
         bankgiro: null,
+        iban_of_other_account: false,
       },
     })
   })
@@ -143,6 +145,7 @@ describe('resolvePayingAccount', () => {
         bic: 'ESSESESS',
         bic_derived: true,
         bankgiro: null,
+        iban_of_other_account: false,
       },
     })
   })
@@ -167,6 +170,8 @@ describe('resolvePayingAccount', () => {
   describe('the bankgiro', () => {
     const savings = account({ id: 'ca-1931', name: 'Sparkonto', ledger_account: '1931', is_primary: false, payee_iban: IBAN_1931 })
     const settings = { iban: IBAN_1931, bic: 'ESSESESS', bankgiro: '991-2346' }
+    /** Settings that mirror the account that pays. */
+    const ours = { ...settings, iban: IBAN_1930 }
     const bankgiroOf = async (rows: Row[], from: PayingAccountSettings = settings) => {
       const resolution = await resolve(rows, from).result
       return resolution.ok ? resolution.account.bankgiro : 'refused'
@@ -178,21 +183,59 @@ describe('resolvePayingAccount', () => {
     })
 
     it('is the settings number when the account is the only SEK bank account, or the company has none', async () => {
-      expect(await bankgiroOf([account({ payee_iban: IBAN_1930 })])).toBe('9912346')
+      expect(await bankgiroOf([account({ payee_iban: IBAN_1930 })], ours)).toBe('9912346')
+      expect(await bankgiroOf([account({ payee_iban: IBAN_1930 })], { ...ours, iban: null })).toBe('9912346')
       expect(await bankgiroOf([])).toBe('9912346')
-      expect(await bankgiroOf([account({ payee_iban: IBAN_1930 })], { ...settings, bankgiro: null })).toBeNull()
+      expect(await bankgiroOf([account({ payee_iban: IBAN_1930 })], { ...ours, bankgiro: null })).toBeNull()
+    })
+
+    it('is none when the IBAN beside the number is another one than the file pays from, in settings and on the account', async () => {
+      expect(await bankgiroOf([account({ payee_iban: IBAN_1930 })])).toBeNull()
+      const connected = { bank_connection_id: 'bc-1', iban: IBAN_1930, bank_connection: { bank_name: 'SEB', bic: 'ESSESESS' } }
+      expect(await bankgiroOf([account({ ...connected, payee_iban: IBAN_1931, bankgiro: '987-6541' })])).toBeNull()
+      expect(await bankgiroOf([account({ ...connected, payee_iban: IBAN_1930, bankgiro: '987-6541' })])).toBe('9876541')
+      expect(await bankgiroOf([account({ ...connected, bankgiro: '987-6541' })])).toBe('9876541')
+    })
+
+    it('is none when another account carries the same number', async () => {
+      const both = { bankgiro: '987-6541' }
+      expect(await bankgiroOf([account({ payee_iban: IBAN_1930, ...both }), { ...savings, ...both }])).toBeNull()
     })
 
     it('is none when the settings number stands on another account, a disabled one too', async () => {
       const closed = account({ ...savings, enabled: false, bankgiro: '9912346' })
-      expect(await bankgiroOf([account({ payee_iban: IBAN_1930 }), closed])).toBeNull()
-      expect(await bankgiroOf([account({ payee_iban: IBAN_1930 }), { ...closed, bankgiro: null }])).toBe('9912346')
+      expect(await bankgiroOf([account({ payee_iban: IBAN_1930 }), closed], ours)).toBeNull()
+      expect(await bankgiroOf([account({ payee_iban: IBAN_1930 }), { ...closed, bankgiro: null }], ours)).toBe('9912346')
     })
 
     it('is none for an invalid number, and the settings number does not stand in for one mistyped on the account', async () => {
-      expect(await bankgiroOf([account({ payee_iban: IBAN_1930, bankgiro: '123-4567' })])).toBeNull()
-      expect(await bankgiroOf([account({ payee_iban: IBAN_1930 })], { ...settings, bankgiro: '123-4567' })).toBeNull()
+      for (const bankgiro of ['123-4567', 'saknas', '-', 'BG 991-2346']) {
+        expect(await bankgiroOf([account({ payee_iban: IBAN_1930, bankgiro })], ours), bankgiro).toBeNull()
+        expect(await bankgiroOf([account({ payee_iban: IBAN_1930 })], { ...ours, bankgiro }), bankgiro).toBeNull()
+      }
     })
+  })
+
+  it('says when the IBAN borrowed from settings stands on a disabled account, and still pays from it', async () => {
+    const closed = account({ id: 'ca-1931', ledger_account: '1931', is_primary: false, enabled: false, payee_iban: IBAN_1931 })
+    const settings = { iban: IBAN_1931, bic: 'ESSESESS' }
+    expect(await resolve([account(), closed], settings).result).toMatchObject({
+      ok: true,
+      account: { iban: IBAN_1931, iban_of_other_account: true },
+    })
+    expect(await resolve([account()], settings).result).toMatchObject({
+      ok: true,
+      account: { iban: IBAN_1931, iban_of_other_account: false },
+    })
+  })
+
+  it('says when the bankgiro beside the borrowed IBAN is not the one entered on the account', async () => {
+    const borrowing = async (bankgiro: string) => {
+      const resolution = await resolve([account({ bankgiro })], { iban: IBAN_1931, bic: 'ESSESESS', bankgiro: '991-2346' }).result
+      return resolution.ok && resolution.account.iban_of_other_account
+    }
+    expect(await borrowing('987-6541')).toBe(true)
+    expect(await borrowing('9912346')).toBe(false)
   })
 
   it('refuses a booked verifikat account that has no cash account row, naming the ledger account', async () => {

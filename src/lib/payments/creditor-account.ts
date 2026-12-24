@@ -33,8 +33,7 @@
  *    the digit in front, where 'split' already carries it from a clearing
  *    stored with all five. Swedbank asks for five digits, and both ways of
  *    storing one account then give one number. The batch service leaves out an
- *    account where nothing tells which way it is stored
- *    (swedbankFifthDigitUnclear). 'split' itself stays as it is: stored
+ *    account that could be stored either way (swedbankFifthDigitUnclear). 'split' itself stays as it is: stored
  *    batches regenerate through it.
  */
 

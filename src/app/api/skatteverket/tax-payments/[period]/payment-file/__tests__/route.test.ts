@@ -573,7 +573,7 @@ describe('GET /api/skatteverket/tax-payments/[period]/payment-file', () => {
     )
 
     expect(response.status).toBe(400)
-    expect((await response.json()).error).toContain('Fyll i kontots bankgiro under Inställningar → Fakturor, Bankkonton för kundfakturor')
+    expect((await response.json()).error).toContain('Fyll i kontots bankgiro, med kontots egen IBAN och inte på något annat konto, under Inställningar → Fakturor, Bankkonton för kundfakturor')
     expect(mockGeneratePain001).not.toHaveBeenCalled()
   })
 
