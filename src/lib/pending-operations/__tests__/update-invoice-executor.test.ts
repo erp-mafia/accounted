@@ -82,7 +82,7 @@ beforeEach(() => {
 })
 
 describe('commitPendingOperation: update_invoice', () => {
-  it('does not write the payment link back: a send can have given the draft another one since it was read', async () => {
+  it('does not write back what it cannot change: the payment link and the document type can be others since it was read', async () => {
     const { supabase, enqueue, findCall } = createQueuedMockSupabase()
     enqueue({ data: { id: 'op-invoice-1' } }) // claim pending -> committing
     enqueue({ data: existingDraft({ payment_link_url: 'https://buy.stripe.com/for_1250' }) })
@@ -105,6 +105,7 @@ describe('commitPendingOperation: update_invoice', () => {
     const written = findCall('invoices', 'update')![0] as Record<string, unknown>
     expect(written.total).toBe(2500)
     expect(written.payment_link_url).toBeUndefined()
+    expect(written.document_type).toBeUndefined()
   })
 
   it('replaces the items, recomputes VAT/totals, and returns qualified ids', async () => {

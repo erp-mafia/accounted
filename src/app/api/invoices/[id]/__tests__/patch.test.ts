@@ -159,6 +159,23 @@ describe('PATCH /api/invoices/[id]', () => {
     expect(body.error.details).toEqual({ from: 'invoice', to: 'proforma' })
   })
 
+  it('refuses it too when the number was taken after the draft was read', async () => {
+    enqueue({
+      data: { id: 'inv-1', status: 'draft', invoice_number: null, journal_entry_id: null, is_self_billed: false, document_type: 'invoice' },
+      error: null,
+    })
+    enqueue({ data: makeCustomer({ id: 'customer-1', customer_type: 'swedish_business' }), error: null }) // customer
+    enqueue({ data: { vat_registered: true }, error: null }) // company_settings.vat_registered
+    enqueue({ data: null, error: { code: 'PT409', message: 'INVOICE_UPDATE_DOCUMENT_TYPE_LOCKED' } }) // update
+
+    const { status, body } = await parseJsonResponse<{ error: { code: string; details: unknown } }>(
+      await patch('inv-1', { ...VALID_BODY, document_type: 'proforma' }),
+    )
+    expect(status).toBe(400)
+    expect(body.error.code).toBe('INVOICE_UPDATE_DOCUMENT_TYPE_LOCKED')
+    expect(body.error.details).toEqual({ from: 'invoice', to: 'proforma' })
+  })
+
   it('refuses to edit a draft that already carries a journal entry', async () => {
     enqueue({
       data: { id: 'inv-1', status: 'draft', invoice_number: 'F-1', journal_entry_id: 'je-1', is_self_billed: false },
