@@ -14,7 +14,7 @@ import type { CreateJournalEntryInput } from '@/types'
 import { seedCompany } from '@/tests/pg/fixtures'
 import { getPool } from '@/tests/pg/setup'
 import { createToolPgClient } from './client'
-import { clientLosing } from './lost-answer'
+import { clientHeldAt, clientLosing } from './lost-answer'
 
 const supabase = createToolPgClient()
 const committing = (_method: string, url: string) => url.includes('/rpc/commit_journal_entry')
@@ -68,6 +68,19 @@ describe('the commit of a draft whose answer is lost', () => {
 
     expect(set.map((entry) => entry.voucher_number)).toEqual([1, 2])
     expect((await books(c)).map((entry) => entry.status)).toEqual(['posted', 'posted'])
+  })
+
+  it('is answered as the same verifikat when another call posted the draft meanwhile', async () => {
+    const c = await company()
+    const { id } = await createDraftEntry(supabase, c.companyId, c.userId, input(c, 'Licens'))
+    const second = clientHeldAt(committing)
+    const pressed = commitEntry(second.client, c.companyId, c.userId, id)
+    await second.reached
+    await commitEntry(supabase, c.companyId, c.userId, id)
+    second.release()
+
+    expect(await pressed).toMatchObject({ id, status: 'posted', voucher_number: 1 })
+    expect(await books(c)).toEqual([{ id, status: 'posted', voucher_number: 1 }])
   })
 
   it('is a failure when the database never got it: the draft is a draft, and can be posted', async () => {

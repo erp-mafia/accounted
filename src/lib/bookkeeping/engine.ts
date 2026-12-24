@@ -1071,6 +1071,12 @@ export async function detachDraftFromSource(
  * points at, and the next run would book the month again. A draft of a month
  * end's currency revaluation or its återföring is refused the same way: the
  * pair is posted only together, by commitMonthlyCurrencyRevaluation.
+ *
+ * A commit that answers an error is asked for what it did (postedOrThrow). A
+ * draft that stands posted is answered as posted: only the answer was lost, or
+ * another call posted the same draft meanwhile. Told that it failed, a person
+ * books it again. Only an entry that was read as a draft here: one that was
+ * posted before is refused as it was.
  */
 export async function commitEntry(
   supabase: SupabaseClient,
@@ -1101,7 +1107,13 @@ export async function commitEntry(
   if (sourceType === 'currency_revaluation' && (await isMonthEndRevaluationDraft(supabase, companyId, entryId))) {
     throw new MonthlyRevaluationPostedInPairError(entryId)
   }
-  return postDraftEntry(supabase, companyId, userId, entryId, commitMethod, rubricVersion, header as JournalEntry)
+  const draft = header as JournalEntry
+  try {
+    return await postDraftEntry(supabase, companyId, userId, entryId, commitMethod, rubricVersion, draft)
+  } catch (commitError) {
+    if (draft.status !== 'draft') throw commitError
+    return postedOrThrow(supabase, companyId, userId, draft, commitError)
+  }
 }
 
 /**
@@ -1939,10 +1951,12 @@ async function reloadCommittedSqlEntry(
 
 /**
  * The verifikat a failed commit posted after all, reloaded and announced, or
- * null when it did not post. A commit's answer can be lost after the database
- * committed (a dropped connection, a timeout on the way back). The draft is
- * the call's own, so a posted one is its verifikat: answered as any commit,
- * never as a failure its caller would undo or book again (commit-recovery.ts).
+ * null when it is not posted (a commit the database is still working on reads
+ * as not posted). A commit's answer can be lost after the database committed
+ * (a dropped connection, a timeout on the way back). The draft is
+ * the call's own, or was read as a draft by it, so a posted one is its
+ * verifikat: answered as any commit, never as a failure its caller would undo
+ * or book again (commit-recovery.ts).
  */
 async function entryPostedDespiteError(
   supabase: SupabaseClient,
@@ -1975,6 +1989,30 @@ async function entryPostedDespiteError(
     ...context,
     standIn: { ...draft, status: 'posted', voucher_series: posted.voucher_series, voucher_number: posted.voucher_number },
   })
+}
+
+/**
+ * What postDraftEntry's error comes to: the verifikat, when the commit posted
+ * the draft after all (entryPostedDespiteError), or else the error itself. An
+ * error from before the commit is thrown as it is.
+ */
+async function postedOrThrow(
+  supabase: SupabaseClient,
+  companyId: string,
+  userId: string,
+  draft: JournalEntry,
+  commitError: unknown,
+): Promise<JournalEntry> {
+  const posted =
+    commitError instanceof BookkeepingDatabaseError && commitError.operation === 'commit_entry'
+      ? await entryPostedDespiteError(supabase, companyId, userId, draft, commitError, {
+          operation: 'commit_entry',
+          fetchOperation: 'fetch_committed_entry',
+          what: 'journal entry',
+        })
+      : null
+  if (posted) return posted
+  throw commitError
 }
 
 export interface AssetValueAdjustmentInput {
@@ -2618,16 +2656,7 @@ export async function createJournalEntry(
         entityId: draft.id,
       })
     }
-    const posted =
-      commitError instanceof BookkeepingDatabaseError && commitError.operation === 'commit_entry'
-        ? await entryPostedDespiteError(supabase, companyId, userId, draft, commitError, {
-            operation: 'commit_entry',
-            fetchOperation: 'fetch_committed_entry',
-            what: 'journal entry',
-          })
-        : null
-    if (posted) return posted
-    throw commitError
+    return postedOrThrow(supabase, companyId, userId, draft, commitError)
   }
 }
 
