@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { readUnderlagFetch } from '@/lib/providers/underlag-fetch'
 import { createLogger } from '@/lib/logger'
 
 const log = createLogger('mcp-server/migration-underlag-status')
@@ -15,6 +16,11 @@ const log = createLogger('mcp-server/migration-underlag-status')
  * depend on the migration extension being enabled.
  *
  *   not_fetched      no run for this provider yet
+ *   expected         on their way, nothing counted yet: a run has just begun,
+ *                    or the server starts one by itself after the register
+ *                    import. A year is not locked or closed meanwhile
+ *                    (underlag-fetch-hold.ts), and the refusal sends the agent
+ *                    here
  *   incomplete       a run that has not reached the end of the provider's list
  *                    (running, continuing on the server, or stopped)
  *   needs_reconnect  a run stopped until the provider connection is renewed
@@ -23,7 +29,7 @@ const log = createLogger('mcp-server/migration-underlag-status')
  *   unknown          the summary could not be read
  */
 export type MigrationUnderlagStatus =
-  | { status: 'not_fetched' | 'unknown' }
+  | { status: 'not_fetched' | 'expected' | 'unknown' }
   | {
       status: 'incomplete' | 'needs_reconnect' | 'complete'
       updated_at: string | null
@@ -87,17 +93,21 @@ export async function migrationUnderlagStatus(
   provider: string,
 ): Promise<MigrationUnderlagStatus> {
   try {
-    const { data, error } = await supabase
-      .from('extension_data')
-      .select('value')
-      .eq('company_id', companyId)
-      .eq('extension_id', 'arcim-migration')
-      .eq('key', 'document_import_run')
-      .maybeSingle()
+    const [{ data, error }, fetch] = await Promise.all([
+      supabase
+        .from('extension_data')
+        .select('value')
+        .eq('company_id', companyId)
+        .eq('extension_id', 'arcim-migration')
+        .eq('key', 'document_import_run')
+        .maybeSingle(),
+      readUnderlagFetch(supabase, companyId),
+    ])
     if (error) {
       log.warn('underlag run not read', { companyId, code: error.code })
       return { status: 'unknown' }
     }
+    if (fetch?.provider === provider && fetch.state !== 'stopped' && fetch.total === 0) return { status: 'expected' }
     const run = (data as { value?: Record<string, unknown> } | null)?.value
     if (!run || typeof run !== 'object' || run.provider !== provider) return { status: 'not_fetched' }
 

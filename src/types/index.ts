@@ -4550,11 +4550,15 @@ export type YearEndBlockerCode =
   | 'VOUCHER_GAP_CHECK_FAILED'
   | 'COMPANY_LOCK_DATE'
   | 'COMPANY_LOCK_DATE_CHECK_FAILED'
+  | 'UNDERLAG_FETCH_UNFINISHED'
+  | 'UNDERLAG_FETCH_CHECK_FAILED'
 
 export interface YearEndBlocker {
   code: YearEndBlockerCode
   /** Swedish, user-facing: bokslut is a stays-Swedish surface. */
   message: string
+  /** UNDERLAG_FETCH_UNFINISHED: the program the underlag come from, by its id. */
+  provider?: string
 }
 
 export interface YearEndValidation {
