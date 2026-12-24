@@ -34,7 +34,7 @@ describe("a row opens as Inkommande opens an item", () => {
     expect(FOCUS).toContain('keysHint={false}')
     // The keys step through the shown place's rows: "3 av 20" counts the group, not the whole list,
     // and an unfolded fold's rows in its place (a fold itself never opens).
-    expect(PAGE).toContain('const keys = useMemo(() => openableKeys(placeRows(shownList, shown), unfolded), [shownList, shown, unfolded])')
+    expect(PAGE).toContain('const keys = useMemo(() => openableKeys(placeRows(found, shown), unfolded), [found, shown, unfolded])')
     expect(PAGE).toContain(') : openRow && openKey ? (')
     expect(PAGE).toContain("const DecisionFocus = dynamic(() => import('./DecisionFocus'), { ssr: false })")
   })
@@ -158,7 +158,7 @@ describe('the writes', () => {
   })
 
   it('back from the booking screen, a booked row is followed by the next one', () => {
-    expect(PAGE).toContain('backHref: decisionInboxHref(row.key, neighbour(keys, row.key, 1) ?? neighbour(keys, row.key, -1)),')
+    expect(PAGE).toContain('backHref: decisionInboxHref(row.key, neighbour(keys, row.key, 1) ?? neighbour(keys, row.key, -1), search),')
     expect(PAGE).toContain('if (next && byKey.has(next)) {')
   })
 
@@ -238,7 +238,7 @@ describe('the list, one place at a time', () => {
   it("is headed by its group, switched from the menu's rows under Inkorg, or a picker on a phone", () => {
     expect(LIST).toContain('<PageHeader')
     expect(LIST).toContain('{groupLabel(shown)}')
-    expect(LIST).toContain("{placePicker('mx-2 mb-3 md:hidden')}")
+    expect(LIST).toContain("{placePicker('md:hidden')}")
     expect(LIST).not.toContain('SegmentedControl')
     // A group's row in the menu (?grupp=) shows that group.
     expect(PAGE).toContain('const place = parsePlace(new URL(href, window.location.origin).searchParams.get(DECISION_INBOX_PLACE_PARAM))')
@@ -258,6 +258,32 @@ describe('the list, one place at a time', () => {
     expect(PAGE).not.toContain("t('incoming_link')")
     expect(PAGE).toContain("<PageHeader title={t('title')} help={help} />")
     expect(LIST).not.toContain('incoming_link')
+  })
+})
+
+describe('the search over the shown group', () => {
+  it('cuts what is listed, stepped through, removed and approved together to the rows it found', () => {
+    expect(PAGE).toContain('const found = useMemo(() => searchPlace(shownList, shown, search, faceSources), [shownList, shown, search, faceSources])')
+    expect(PAGE).toContain('rows={placeRows(found, shown)}')
+    // Removing several at once, and Godkänn's bulk approval.
+    expect(PAGE).toContain('return placeRows(found, shown).flatMap((row) => {')
+    expect(PAGE).toContain("return placeRows(found, 'godkann').flatMap((row) => {")
+    expect(PAGE).toContain('exactTransactionIds(searching ? found : list)')
+  })
+
+  it('offers no press that marks every row of the previous system beside the ones it found', () => {
+    expect(PAGE).toContain('onMarkPreviousSystem={searching ? undefined : () => openPreviousConfirm.current?.()}')
+  })
+
+  it('is let go of when a row it does not find is opened, and kept in the address', () => {
+    expect(PAGE).toContain("if (!openFound) setSearch('')")
+    expect(PAGE).toContain('useListViewAddress(DECISION_INBOX_PATH, { [LIST_SEARCH_KEY]: search })')
+  })
+
+  it("says Att bokföra's words, and one line with the way out when nothing is found", () => {
+    expect(LIST).toContain("placeholder={tList('search_placeholder')}")
+    expect(LIST).toContain("<span>{tList('no_hits')}</span>")
+    expect(LIST).toContain('<Button variant="link" onClick={clearSearch}>')
   })
 })
 
