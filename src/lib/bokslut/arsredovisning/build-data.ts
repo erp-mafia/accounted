@@ -224,7 +224,14 @@ export interface AnnualReportStatements {
    * pickPreviousFiscalPeriod), null when there is none. `loaded` is false when its trial balances could not be built:
    * the statements then carry no comparison column.
    */
-  comparison: { id: string; period_start: string; period_end: string; loaded: boolean } | null
+  comparison: {
+    id: string
+    period_start: string
+    period_end: string
+    loaded: boolean
+    /** Whether it has bookkeeping in Accounted beyond its ingående balans, or an SIE file's sums for the year. */
+    booked: boolean
+  } | null
   /** Medelantal anställda of the year and of the comparison year, null without a comparison year in the statements. */
   medelantal: { current: YearMedelantal; previous: YearMedelantal | null }
 }
@@ -1090,6 +1097,9 @@ export async function buildArsredovisningReport(
             period_start: prevPeriodRow.period_start,
             period_end: prevPeriodRow.period_end,
             loaded: previousTb !== null,
+            booked:
+              previousTb !== null &&
+              (balanceFileYears.get(prevPeriodRow.id)?.kind === 'read' || !holdsOnlyOpeningBalances(previousTb.full as TrialBalanceRow[])),
           }
         : null,
       medelantal: { current: medelantal, previous: previousMedelantal },

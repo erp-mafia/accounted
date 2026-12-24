@@ -474,7 +474,9 @@ describe('the K3 scope checks (fail closed)', () => {
   })
 
   it('blocks an unknown size, an unanswered listing and an unanswered publikt question', () => {
-    const unknown = { current: { ...metrics.current, employees: null }, previous: metrics.previous }
+    // One known limit exceeded in both years: the medelantal that is not known decides.
+    const year = { employees: 60, balance_sheet_total: 50_000_000, net_revenue: 10_000_000 }
+    const unknown = { current: { ...year, employees: null }, previous: year }
     expect(codes(evaluate({ metrics: unknown }))).toContain('AR-K3-SIZE-UNKNOWN')
     const unanswered = { ...k3Profile(), securities_traded_on_regulated_market: null, is_public_limited_company: null }
     expect(codes(evaluate({ profile: unanswered }))).toEqual(
@@ -945,7 +947,7 @@ describe('the K3 scope checks (fail closed)', () => {
 
     it('leaves a year with its previous year in Accounted classified from both years', () => {
       expect(evaluate().size_classification).toBe('smaller')
-      const missingFigure = evaluate({ metrics: { current: metrics.current, previous: { ...metrics.previous, net_revenue: null } } })
+      const missingFigure = evaluate({ metrics: { current: large, previous: { ...large, balance_sheet_total: 10_000_000, net_revenue: null } } })
       expect(missingFigure.issues.find((issue) => issue.code === 'AR-K3-SIZE-UNKNOWN')?.message).toMatch(
         /^Storleksklassificeringen kan inte avgöras eftersom ett eller flera jämförelsetal saknas/,
       )
@@ -1041,11 +1043,42 @@ describe("K2's moderföretag and size checks", () => {
     expect(result.k2_eligible).toBe(true)
   })
 
-  it('reads a previous year without bookkeeping from its figures, 0 kr', () => {
+  it('leaves the size open for a year over the limits when the previous year has no figures', () => {
     const large = { employees: 60, balance_sheet_total: 50_000_000, net_revenue: 90_000_000 }
-    const result = k2(completeProfile(), { current: large, previous: { employees: 0, balance_sheet_total: 0, net_revenue: 0 } })
-    expect(result.size_classification).toBe('smaller')
-    expect(result.k2_relief_rule).toBe('eligible')
-    expect(result.issues).toEqual([])
+    const result = k2(completeProfile(), { current: large, previous: { employees: null, balance_sheet_total: null, net_revenue: null } })
+    expect(result.size_classification).toBe('unknown')
+    expect(result.k2_relief_rule).toBe('unknown')
+    expect(result.issues).toEqual([
+      scope(
+        'AR-K2-SIZE-UNKNOWN',
+        'Storleksklassificeringen kan inte avgöras eftersom föregående räkenskapsårs siffror saknas, och större företag får inte tillämpa K2.',
+        'Bokför eller SIE-importera föregående räkenskapsår i Accounted, eller ange jämförelsetalen för det.',
+      ),
+    ])
+  })
+
+  // More than one limit in each of the two years (ÅRL 1 kap. 3 § första
+  // stycket 4, K2 punkt 1.1C): a figure that is not known may be over its own.
+  describe('reads a figure that is not known as neither over nor under its limit', () => {
+    const year = (employees: number | null, balance_sheet_total: number | null, net_revenue: number | null) => ({ employees, balance_sheet_total, net_revenue })
+    it.each([
+      ['it decides last year', year(60, 45e6, 10e6), year(null, 45e6, 10e6), 'unknown'],
+      ['it decides this year', year(null, 45e6, 10e6), year(60, 45e6, 10e6), 'unknown'],
+      ['it decides both years', year(null, 45e6, 10e6), year(null, 45e6, 10e6), 'unknown'],
+      ['two other limits are exceeded in both years', year(null, 45e6, 90e6), year(null, 45e6, 90e6), 'larger'],
+      ['no other limit is exceeded last year', year(60, 45e6, 90e6), year(null, 39e6, 10e6), 'smaller'],
+      ['no more than one limit is exceeded this year', year(4, 45e6, 10e6), year(null, null, null), 'smaller'],
+    ] as const)('the size class: %s', (_when, current, previous, expected) => {
+      expect(k2(completeProfile(), { current, previous }).size_classification).toBe(expected)
+    })
+
+    it.each([
+      ['it decides last year', year(4, 2e6, 1e6), year(null, 2e6, 1e6), 'unknown'],
+      ['two other limits are exceeded in both years', year(null, 2e6, 4e6), year(null, 2e6, 4e6), 'not_eligible'],
+      ['no other limit is exceeded last year', year(4, 2e6, 4e6), year(null, 1e6, 1e6), 'eligible'],
+      ['no more than one limit is exceeded this year', year(1, 2e6, 1e6), year(null, null, null), 'eligible'],
+    ] as const)('the relief rule: %s', (_when, current, previous, expected) => {
+      expect(k2(completeProfile(), { current, previous }).k2_relief_rule).toBe(expected)
+    })
   })
 })

@@ -140,7 +140,7 @@ async function build(previous: TrialBalancePair, noter: ArsredovisningData['note
       data: { ...REPORT, noter, equity_specification: equitySpecification(previous, mapping) },
       statements: {
         mapping,
-        comparison: { id: 'fp0', period_start: '2024-01-01', period_end: '2024-12-31', loaded: true },
+        comparison: { id: 'fp0', period_start: '2024-01-01', period_end: '2024-12-31', loaded: true, booked: true },
         medelantal: NOBODY,
       },
     },
@@ -298,7 +298,7 @@ describe('buildIxbrlInput: a K3 year', () => {
           mapping,
           // What buildArsredovisningReport adds for a K3 year.
           ...(presentation ? { k3Presentation: toK3Presentation(mapping, current, PREVIOUS) } : {}),
-          comparison: { id: 'fp0', period_start: '2024-01-01', period_end: '2024-12-31', loaded: true },
+          comparison: { id: 'fp0', period_start: '2024-01-01', period_end: '2024-12-31', loaded: true, booked: true },
           medelantal: NOBODY,
         },
       },

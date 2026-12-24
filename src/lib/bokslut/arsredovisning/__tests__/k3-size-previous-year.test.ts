@@ -3,7 +3,8 @@
  * in-memory ledger: build-data.ts finds a previous year that holds no
  * bookkeeping or whose figures cannot be read, and eligibility.ts asks
  * instead of reading its 0 kr as the year's figures (ÅRL 1 kap. 3 §: each of
- * the two latest räkenskapsår). K2 reads the figures as before.
+ * the two latest räkenskapsår). K2 asks only when they decide the class
+ * (size-class-unknown-figures.test.ts).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createLedgerFakeDb, type LedgerRow } from '@/tests/ledger-fake-db'
@@ -86,7 +87,7 @@ describe("K3's size class and the previous year in the books", () => {
     expect(model.report.k3_previous_year?.figures_gap).toBe('unreadable')
   })
 
-  it('leaves K2 reading an empty 2024 from its figures', async () => {
+  it('leaves a small K2 year with an empty 2024 a mindre företag', async () => {
     const model = await build(empty2024(reportBooks('aktiebolag')))
     expect(model.report.accounting_framework).toBe('k2')
     expect(model.eligibility.size_classification).toBe('smaller')

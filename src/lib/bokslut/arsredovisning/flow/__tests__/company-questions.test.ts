@@ -106,7 +106,7 @@ describe('companyQuestions', () => {
     expect(companyQuestionOpen(eligibility('k3', YEAR_2026, SMALL, emptyAnnualReportProfile('c', 'p')).issues, 'is_parent_company')).toBe(true)
   })
 
-  it("leaves a K2 year's size classification to be listed: it is not an answer", () => {
+  it("does not answer a K2 year's size classification", () => {
     const codes = companyQuestionCodes(questionsFor('k2', YEAR_2026, SMALL).questions)
     expect(codes.has('AR-K2-SIZE-UNKNOWN')).toBe(false)
     expect(codes.has('AR-K3-SIZE-UNKNOWN')).toBe(false)
@@ -184,7 +184,8 @@ describe("the size of a K3 year without the previous year's figures", () => {
   })
 
   it('is a deviation for a comparative figure missing from a year Accounted holds, and when that is not known', () => {
-    const missingFigure = sizeIssues('not_first', { current: SMALL.current, previous: { ...SMALL.current, net_revenue: null } })
+    const large = { employees: 60, balance_sheet_total: 45_000_000, net_revenue: 10_000_000 }
+    const missingFigure = sizeIssues('not_first', { current: large, previous: { ...large, employees: null } })
     expect(codes(issuesByFlowStep(missingFigure, earlierYear).company.deviations)).toEqual(['AR-K3-SIZE-UNKNOWN'])
     // Not knowing whether Accounted holds the year reads as holding it: shown, never behind an answer.
     expect(codes(issuesByFlowStep(missingFigure).company.deviations)).toEqual(['AR-K3-SIZE-UNKNOWN'])

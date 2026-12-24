@@ -53,11 +53,13 @@ export interface BuildCanonicalAnnualReportOptions extends BuildIxbrlOptions {
  * figure is the same one the note and the iXBRL fact disclose
  * (medelantalOfYear), so the eligibility verdict and the document cannot
  * disagree about how many people the company employs. A figure Accounted does
- * not know is 0 here.
+ * not know is null, never 0: the medelantal nobody has given, and every
+ * figure of a year before that has nothing booked and no comparison figures
+ * stated, though its column prints 0 kr.
  */
 export function reportMetrics(
   report: Awaited<ReturnType<typeof buildArsredovisningData>>,
-  medelantal: AnnualReportStatements['medelantal'],
+  { medelantal, comparison }: Pick<AnnualReportStatements, 'medelantal' | 'comparison'>,
 ): AnnualReportSizeMetrics {
   const currentOverview = report.forvaltningsberattelse.flerarsoversikt.find(
     (row) => row.year === report.fiscal_period.name,
@@ -67,17 +69,18 @@ export function reportMetrics(
         (row) => row.year === report.previous_period?.name,
       )
     : null
+  const previousKnown = comparison?.booked === true || report.disclosures.comparison_figures !== undefined
   return {
     current: {
-      employees: medelantal.current.figure ?? 0,
+      employees: medelantal.current.figure,
       balance_sheet_total: report.balansrakning.total_assets,
       net_revenue: currentOverview?.net_revenue ?? null,
     },
-    previous: report.previous_period
+    previous: comparison
       ? {
-          employees: medelantal.previous?.figure ?? 0,
-          balance_sheet_total: report.balansrakning.total_assets_previous,
-          net_revenue: previousOverview?.net_revenue ?? null,
+          employees: medelantal.previous?.figure ?? null,
+          balance_sheet_total: previousKnown ? report.balansrakning.total_assets_previous : null,
+          net_revenue: previousKnown ? previousOverview?.net_revenue ?? null : null,
         }
       : null,
   }
@@ -236,7 +239,7 @@ export async function buildCanonicalAnnualReport(
         )
       : null
   const { medelantal } = built.statements
-  const metrics = reportMetrics(report, medelantal)
+  const metrics = reportMetrics(report, built.statements)
   // K3 gets its iXBRL input only while the K3 document is switched on for
   // the company, and for a form it is built for
   // (lib/bokslut/ixbrl/k3-release.ts); otherwise a K3 version freezes no

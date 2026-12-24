@@ -87,9 +87,18 @@ const QUESTION_CODES: ReadonlySet<string> = new Set([
  */
 const K3_SIZE_UNKNOWN_CODE = 'AR-K3-SIZE-UNKNOWN'
 
+/**
+ * A K2 year whose size rests on a figure that is not known (eligibility.ts):
+ * this year's medelantal, asked for in Noter, or a figure of the year before,
+ * given on that year. No answer on Steg 1 settles it, so it is shown there
+ * without holding the step.
+ */
+const K2_SIZE_UNKNOWN_CODE = 'AR-K2-SIZE-UNKNOWN'
+
 export function flowIssueKind(issue: Pick<AnnualReportComplianceIssue, 'code'>, report?: FlowIssueReport): FlowIssueKind {
   if (Object.hasOwn(APPROVAL_CONFIRMATIONS, issue.code)) return 'approval'
   if (issue.code === K3_SIZE_UNKNOWN_CODE) return report?.k3_previous_year?.held === false ? 'question' : 'deviation'
+  if (issue.code === K2_SIZE_UNKNOWN_CODE) return 'deviation'
   // The K3 disclosure matrix's open questions, texts and equity
   // classifications are answers too (K3_EDITOR_CODES), asked in the step
   // that prints them (flowStepAnswering).

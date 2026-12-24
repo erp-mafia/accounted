@@ -13,6 +13,7 @@ import type {
   AnnualReportComplianceIssue,
   AnnualReportEligibilityResult,
   AnnualReportIssueWayOut,
+  AnnualReportMetricsYear,
   AnnualReportProfile,
   AnnualReportSizeMetrics,
 } from './compliance-types'
@@ -47,26 +48,30 @@ function issue(
   return { code, severity: 'error', section: 'scope', message, remediation }
 }
 
-function exceededCount(
-  metrics: AnnualReportSizeMetrics['current'],
-  thresholds: {
-    employees: number
-    balanceSheetTotal: number
-    netRevenue: number
-  },
-): number | null {
-  if (
-    metrics.employees === null ||
-    metrics.balance_sheet_total === null ||
-    metrics.net_revenue === null
-  ) {
-    return null
+interface SizeThresholds {
+  employees: number
+  balanceSheetTotal: number
+  netRevenue: number
+}
+
+/** How many limits the year exceeded, at least and at most: a figure that is not known may be over its limit. */
+function exceededCount(year: AnnualReportMetricsYear, thresholds: SizeThresholds): { atLeast: number; atMost: number } {
+  const figures: Array<[figure: number | null, limit: number]> = [
+    [year.employees, thresholds.employees],
+    [year.balance_sheet_total, thresholds.balanceSheetTotal],
+    [year.net_revenue, thresholds.netRevenue],
+  ]
+  return {
+    atLeast: figures.filter(([figure, limit]) => figure !== null && figure > limit).length,
+    atMost: figures.filter(([figure, limit]) => figure === null || figure > limit).length,
   }
-  return [
-    metrics.employees > thresholds.employees,
-    metrics.balance_sheet_total > thresholds.balanceSheetTotal,
-    metrics.net_revenue > thresholds.netRevenue,
-  ].filter(Boolean).length
+}
+
+/** Whether more than one limit was exceeded in each year; null when it rests on a figure that is not known. */
+function exceedsInEachYear(years: AnnualReportMetricsYear[], thresholds: SizeThresholds): boolean | null {
+  const counts = years.map((year) => exceededCount(year, thresholds))
+  if (counts.some(({ atMost }) => atMost <= 1)) return false
+  return counts.every(({ atLeast }) => atLeast > 1) ? true : null
 }
 
 /**
@@ -83,20 +88,55 @@ function sizeClassification(
   firstYear: boolean,
 ): AnnualReportEligibilityResult['size_classification'] {
   if (!metrics.previous) return firstYear ? 'smaller' : 'unknown'
-  const current = exceededCount(metrics.current, LARGE_COMPANY_THRESHOLDS)
-  const previous = exceededCount(metrics.previous, LARGE_COMPANY_THRESHOLDS)
-  if (current === null || previous === null) return 'unknown'
-  return current > 1 && previous > 1 ? 'larger' : 'smaller'
+  const larger = exceedsInEachYear([metrics.current, metrics.previous], LARGE_COMPANY_THRESHOLDS)
+  if (larger === null) return 'unknown'
+  return larger ? 'larger' : 'smaller'
 }
 
 function reliefClassification(
   metrics: AnnualReportSizeMetrics,
 ): AnnualReportEligibilityResult['k2_relief_rule'] {
   if (!metrics.previous) return 'eligible'
-  const current = exceededCount(metrics.current, K2_RELIEF_THRESHOLDS)
-  const previous = exceededCount(metrics.previous, K2_RELIEF_THRESHOLDS)
-  if (current === null || previous === null) return 'unknown'
-  return current <= 1 || previous <= 1 ? 'eligible' : 'not_eligible'
+  const exceeds = exceedsInEachYear([metrics.current, metrics.previous], K2_RELIEF_THRESHOLDS)
+  if (exceeds === null) return 'unknown'
+  return exceeds ? 'not_eligible' : 'eligible'
+}
+
+/**
+ * The figures an open size class lacks (sizeClassification 'unknown'), and
+ * what gives each: the medelantal is typed or counted from Löner, last year's
+ * balansomslutning and nettoomsättning come with that year's books or, in K2,
+ * with the comparison figures the person states. Only a year whose own count
+ * is open is named.
+ */
+function missingSizeFigures(metrics: AnnualReportSizeMetrics, framework: 'k2' | 'k3'): { reason: string; remediation: string } {
+  const isOpen = (year: AnnualReportMetricsYear) => exceedsInEachYear([year], LARGE_COMPANY_THRESHOLDS) === null
+  const missing: Array<{ reason: string; remediation: string }> = []
+  if (isOpen(metrics.current) && metrics.current.employees === null) {
+    missing.push({
+      reason: 'medelantalet anställda för räkenskapsåret inte är angivet',
+      remediation: 'Ange antalet under Medelantal anställda i noterna, eller lägg in alla som var anställda under året i Löner.',
+    })
+  }
+  const previous = metrics.previous && isOpen(metrics.previous) ? metrics.previous : null
+  if (previous?.balance_sheet_total === null && previous.net_revenue === null) {
+    missing.push({
+      reason: 'föregående räkenskapsårs siffror saknas',
+      remediation: `Bokför eller SIE-importera föregående räkenskapsår i Accounted${framework === 'k2' ? ', eller ange jämförelsetalen för det' : ''}.`,
+    })
+  } else if (previous?.employees === null) {
+    missing.push({
+      reason: 'medelantalet anställda för föregående räkenskapsår inte är angivet',
+      remediation:
+        'Ange antalet under Medelantal anställda i årsredovisningen för föregående räkenskapsår, eller lägg in alla som var anställda då i Löner.',
+    })
+  }
+  return {
+    reason: missing.map((figure) => figure.reason).join(' och ') || 'ett eller flera jämförelsetal saknas',
+    remediation:
+      missing.map((figure) => figure.remediation).join(' ')
+      || 'Kontrollera jämförelseårets balansomslutning, nettoomsättning och medelantal anställda.',
+  }
 }
 
 const ANSWER_IN_SCOPE = 'Besvara frågan i avsnittet Omfattning och regelverk.'
@@ -295,6 +335,7 @@ function k3ScopeIssues(
   profile: AnnualReportProfile,
   size: AnnualReportEligibilityResult['size_classification'],
   k3: K3ScopeInput | undefined,
+  metrics: AnnualReportSizeMetrics,
   previousYearWithoutFigures: 'missing' | PreviousYearGap | null,
 ): void {
   requireAnswer(
@@ -315,6 +356,7 @@ function k3ScopeIssues(
     )
   } else if (size === 'unknown') {
     const without = previousYearWithoutFigures ? PREVIOUS_YEAR_WITHOUT_FIGURES[previousYearWithoutFigures] : null
+    const missing = missingSizeFigures(metrics, 'k3')
     issues.push(
       without
         ? issue(
@@ -324,8 +366,8 @@ function k3ScopeIssues(
           )
         : issue(
             'AR-K3-SIZE-UNKNOWN',
-            'Storleksklassificeringen kan inte avgöras eftersom ett eller flera jämförelsetal saknas, och Accounteds K3-dokument omfattar bara mindre företag.',
-            'Kontrollera jämförelseårets balansomslutning, nettoomsättning och medelantal anställda.',
+            `Storleksklassificeringen kan inte avgöras eftersom ${missing.reason}, och Accounteds K3-dokument omfattar bara mindre företag.`,
+            missing.remediation,
           ),
     )
   }
@@ -628,9 +670,8 @@ export function evaluateAnnualReportEligibility(
 ): AnnualReportEligibilityResult {
   const issues: AnnualReportComplianceIssue[] = []
   const profile = input.profile
-  // K3 reads a previous year that holds no bookkeeping (its figures read
-  // 0 kr) or whose figures could not be read as a year without figures; K2
-  // reads the figures as they come.
+  // K3 asks about every previous year that holds no bookkeeping or whose
+  // figures could not be read; K2 only where its figures decide the class.
   const previousYearGap = input.framework === 'k3' ? (input.k3?.previousYearGap ?? null) : null
   const sizeMetrics = previousYearGap ? { current: input.metrics.current, previous: null } : input.metrics
   // K3 asks whether a year with no previous year in Accounted is the
@@ -728,11 +769,12 @@ export function evaluateAnnualReportEligibility(
       issues.push(issue('AR-K2-LARGE', 'Bolaget klassificeras som ett större företag enligt ÅRL.', 'Välj K3.'))
     }
     if (size === 'unknown') {
+      const missing = missingSizeFigures(input.metrics, 'k2')
       issues.push(
         issue(
           'AR-K2-SIZE-UNKNOWN',
-          'Storleksklassificeringen kan inte avgöras eftersom ett eller flera jämförelsetal saknas.',
-          'Kontrollera jämförelseårets balansomslutning, nettoomsättning och medelantal anställda.',
+          `Storleksklassificeringen kan inte avgöras eftersom ${missing.reason}, och större företag får inte tillämpa K2.`,
+          missing.remediation,
         ),
       )
     }
@@ -838,7 +880,7 @@ export function evaluateAnnualReportEligibility(
   }
 
   if (input.framework === 'k3') {
-    k3ScopeIssues(issues, profile, size, input.k3, previousYearGap ?? (input.metrics.previous === null ? 'missing' : null))
+    k3ScopeIssues(issues, profile, size, input.k3, input.metrics, previousYearGap ?? (input.metrics.previous === null ? 'missing' : null))
   }
 
   if (profile.reporting_currency !== 'SEK') {
