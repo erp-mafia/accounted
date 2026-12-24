@@ -15,6 +15,7 @@
   },
   "common": {
     "unknown_error": "Okänt fel",
+    "save_no_answer": "Vi fick inget svar, så det kan ha sparats. Titta i listan innan du sparar igen.",
     "skip_to_content": "Hoppa till innehåll",
     "viewer_disabled_tooltip": "Du har endast läsbehörighet i detta företag",
     "page_not_found": "Sidan finns inte",
@@ -11153,6 +11154,7 @@
     "invoice_registered_and_matched_description": "Ankomstnummer: {number}. Markerad som betald.",
     "invoice_registered_match_failed_title": "Faktura registrerad: kunde inte matcha",
     "register_invoice_failed_title": "Kunde inte registrera faktura",
+    "register_no_answer": "Vi fick inget svar, så fakturan kan ha registrerats. Titta bland leverantörsfakturorna innan du registrerar den igen.",
     "uncredit_failed_title": "Kunde inte ångra kreditering",
     "uncredit_and_register_success_title": "Kreditering ångrad och faktura registrerad",
     "uncredit_but_register_failed_title": "Kreditering ångrad, men nya fakturan kunde inte registreras",

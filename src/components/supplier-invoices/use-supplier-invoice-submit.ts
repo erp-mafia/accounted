@@ -57,15 +57,20 @@ interface RegisterAndSettleResult extends Omit<CreateResult, 'data'> {
   }
 }
 
-/**
- * What a request answered. One that never got through answers like a refusal
- * without a reason (status 0), so the registration always ends: the review
- * dialog stays open for as long as it runs.
- */
-async function answerOf<T = unknown>(request: Promise<Response>): Promise<{ ok: boolean; status: number; result: Partial<T> }> {
-  const res = await request.catch(() => null) // no connection: ok is false, said by the caller
-  const result = ((await res?.json().catch(() => null)) ?? {}) as Partial<T>
-  return { ok: res?.ok === true, status: res?.status ?? 0, result }
+/** What a request answered. `lost`: nothing that can be read came back, and the server may have done its work. */
+interface Answer<T> {
+  ok: boolean
+  status: number
+  result: Partial<T>
+  lost: boolean
+}
+
+/** Every request ends with an answer: the review dialog stays open for as long as the registration runs. */
+async function answerOf<T = unknown>(request: Promise<Response>): Promise<Answer<T>> {
+  const res = await request.catch(() => null) // no connection: lost, said by the caller
+  const body = (await res?.json().catch(() => null)) as Partial<T> | null | undefined
+  const lost = !body && (!res || res.ok || res.status >= 500)
+  return { ok: res?.ok === true && !lost, status: res?.status ?? 0, result: body ?? {}, lost }
 }
 
 interface UseSupplierInvoiceSubmitParams {
@@ -216,20 +221,17 @@ export function useSupplierInvoiceSubmit({
   // only the core route books). Both endpoints validate the same CreateSupplierInvoiceSchema
   // and return the same canonical error envelope ({ error: { code, message,
   // details } }): including the recoverable duplicate-number 409.
-  async function postCreate(data: SupplierInvoiceFormData): Promise<{
-    ok: boolean
-    status: number
-    result: CreateResult
-  }> {
+  async function postCreate(data: SupplierInvoiceFormData): Promise<Answer<CreateResult>> {
     const url = supplierInvoiceCreateUrl(data.payer, inboxItemId)
 
-    const { ok, status, result } = await answerOf<CreateResult>(
+    const created = await answerOf<CreateResult>(
       fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(buildPayload(data)),
       }),
     )
+    const { ok, result } = created
     if (ok && result.warnings?.some((warning) => warning.code === 'DOCUMENT_LINK_FAILED')) {
       toast({
         title: t('document_link_warning_title'),
@@ -245,7 +247,7 @@ export function useSupplierInvoiceSubmit({
     ) {
       toast({ title: t('payee_alert_toast_title'), description: t('payee_alert_toast_description') })
     }
-    return { ok, status, result }
+    return created
   }
 
   // Whether the review dialog comes first (registrationPassesReview). Asked
@@ -378,18 +380,17 @@ export function useSupplierInvoiceSubmit({
   async function handleDirectSubmit(data: SupplierInvoiceFormData) {
     setIsSubmitting(true)
     await patchInboxFieldsIfChanged(data)
-    const { ok, status, result } = await postCreate(data)
+    const created = await postCreate(data)
 
-    if (!ok) {
+    if (!created.ok) {
       // EF/direct path also hits the duplicate-number 409 (e.g. converting an
       // inbox receipt whose number was already registered): offer recovery
       // instead of a dead-end toast.
-      if (!tryHandleDuplicateConflict(status, result)) {
-        handleCreateError(status, result)
-      }
+      if (!tryHandleDuplicateConflict(created)) handleCreateError(created)
       setIsSubmitting(false)
       return
     }
+    const { result } = created
     if (!result.data) {
       setIsSubmitting(false)
       return
@@ -442,17 +443,18 @@ export function useSupplierInvoiceSubmit({
     if (!inboxItemId) return
     setIsSubmitting(true)
     await patchInboxFieldsIfChanged(data)
-    const { ok, status, result } = await answerOf<RegisterAndSettleResult>(
+    const answered = await answerOf<RegisterAndSettleResult>(
       fetch(`/api/inkorg/items/${inboxItemId}/register-and-settle`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ transaction_id: transactionId, invoice: buildPayload(data) }),
       }),
     )
-    if (!ok || !result.data) {
+    const { result } = answered
+    if (!answered.ok || !result.data) {
       setShowReview(false)
-      const failure: CreateResult = { error: result.error }
-      if (!tryHandleDuplicateConflict(status, failure)) handleCreateError(status, failure)
+      const failure: Answer<CreateResult> = { ...answered, result: { error: result.error } }
+      if (!tryHandleDuplicateConflict(failure)) handleCreateError(failure)
       setIsSubmitting(false)
       return
     }
@@ -506,7 +508,8 @@ export function useSupplierInvoiceSubmit({
     }
     setIsSubmitting(true)
     await patchInboxFieldsIfChanged(pendingData)
-    const { ok, status, result } = await postCreate(pendingData)
+    const created = await postCreate(pendingData)
+    const { ok, result } = created
 
     if (ok && result.data) {
       const invoiceId = result.data.id
@@ -544,9 +547,7 @@ export function useSupplierInvoiceSubmit({
     } else {
       // Treat duplicate-number as a recoverable conflict; everything else as a hard error,
       // said in the review dialog, which stays open on it.
-      if (!tryHandleDuplicateConflict(status, result)) {
-        handleCreateError(status, result, 'review')
-      }
+      if (!tryHandleDuplicateConflict(created)) handleCreateError(created, 'review')
     }
     setIsSubmitting(false)
   }
@@ -555,7 +556,7 @@ export function useSupplierInvoiceSubmit({
   // the resolution dialog. Both the inbox `convert` route and the plain create
   // route return the same structured 409 envelope, so this works for every
   // submit path. Returns true when handled (caller should skip the error toast).
-  function tryHandleDuplicateConflict(status: number, result: CreateResult): boolean {
+  function tryHandleDuplicateConflict({ status, result }: Answer<CreateResult>): boolean {
     const err = result.error
     if (
       status !== 409 ||
@@ -577,9 +578,13 @@ export function useSupplierInvoiceSubmit({
   }
 
   // A refusal that is not a duplicate number: said in the action bar, or in
-  // the review dialog's footer when that dialog is still open.
-  function handleCreateError(status: number, result: CreateResult, where: 'bar' | 'review' = 'bar') {
-    const text = `${t('register_invoice_failed_title')}: ${getErrorMessage(result, { context: 'supplier_invoice', statusCode: status })}`
+  // the review dialog's footer when that dialog is still open. After a lost
+  // answer the invoice may be registered, and a självfaktura has no number
+  // that would stop a second one: said, so the person looks before pressing again.
+  function handleCreateError({ status, result, lost }: Answer<CreateResult>, where: 'bar' | 'review' = 'bar') {
+    const text = lost
+      ? t('register_no_answer')
+      : `${t('register_invoice_failed_title')}: ${getErrorMessage(result, { context: 'supplier_invoice', statusCode: status })}`
     if (where === 'review') setReviewFailure(text)
     else setSubmitFailure(text)
   }
@@ -605,7 +610,7 @@ export function useSupplierInvoiceSubmit({
       return
     }
 
-    const { ok, status, result } = await postCreate(pendingData)
+    const { ok, status, result, lost } = await postCreate(pendingData)
     setIsResolvingConflict(false)
 
     if (ok && result.data) {
@@ -622,7 +627,7 @@ export function useSupplierInvoiceSubmit({
       title: t('uncredit_but_register_failed_title'),
       description: t('uncredit_but_register_failed_description', {
         number: existingNumber,
-        reason: getErrorMessage(result, { context: 'supplier_invoice', statusCode: status }),
+        reason: lost ? t('register_no_answer') : getErrorMessage(result, { context: 'supplier_invoice', statusCode: status }),
       }),
       variant: 'destructive',
     })
@@ -653,12 +658,11 @@ export function useSupplierInvoiceSubmit({
   async function registerAndMatchUnreviewed(pendingData: SupplierInvoiceFormData, transactionId: string) {
     setIsSubmitting(true)
     await patchInboxFieldsIfChanged(pendingData)
-    const { ok, status, result } = await postCreate(pendingData)
+    const created = await postCreate(pendingData)
+    const { result } = created
 
-    if (!ok || !result.data) {
-      if (!tryHandleDuplicateConflict(status, result)) {
-        handleCreateError(status, result)
-      }
+    if (!created.ok || !result.data) {
+      if (!tryHandleDuplicateConflict(created)) handleCreateError(created)
       setIsSubmitting(false)
       return
     }

@@ -37,6 +37,7 @@ async function loadRules(): Promise<ShiftPremiumRule[] | null> {
  */
 export function ShiftPremiumRulesPanel() {
   const t = useTranslations('premium_rules')
+  const tCommon = useTranslations('common')
   const locale = useLocale() === 'en' ? 'en' : 'sv'
   const { toast } = useToast()
   const { role } = useCompany()
@@ -89,23 +90,19 @@ export function ShiftPremiumRulesPanel() {
     if (!editing) return
     setSaving(true)
     setServerError(null)
-    try {
-      const res = await fetch(editing.id ? `/api/salary/premium-rules/${editing.id}` : '/api/salary/premium-rules', {
-        method: editing.id ? 'PATCH' : 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(premiumRuleRequestBody(editing.draft)),
-      })
-      if (res.ok) {
-        setEditing(null)
-        await reload()
-      } else {
-        setServerError(await failureText(res))
-      }
-    } catch (err) {
-      setServerError(getErrorMessage(err, { locale }))
-    } finally {
-      setSaving(false)
+    const res = await fetch(editing.id ? `/api/salary/premium-rules/${editing.id}` : '/api/salary/premium-rules', {
+      method: editing.id ? 'PATCH' : 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(premiumRuleRequestBody(editing.draft)),
+    }).catch(() => null) // no answer: it may be saved, which the list then says
+    if (res && !res.ok) {
+      setServerError(await failureText(res))
+    } else {
+      if (res) setEditing(null)
+      else setServerError(tCommon('save_no_answer'))
+      await reload().catch(() => applyLoaded(null))
     }
+    setSaving(false)
   }
 
   async function handleToggleActive(rule: ShiftPremiumRule) {

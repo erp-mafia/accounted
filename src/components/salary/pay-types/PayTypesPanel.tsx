@@ -52,6 +52,7 @@ function displayOrder(payTypes: SalaryPayType[]): SalaryPayType[] {
  */
 export function PayTypesPanel() {
   const t = useTranslations('pay_types')
+  const tCommon = useTranslations('common')
   const tLine = useTranslations('salary_run_employee')
   const locale = useLocale() === 'en' ? 'en' : 'sv'
   const { role } = useCompany()
@@ -96,23 +97,19 @@ export function PayTypesPanel() {
     if (!editing) return
     setSaving(true)
     setServerError(null)
-    try {
-      const res = await fetch(editing.id ? `/api/salary/pay-types/${editing.id}` : '/api/salary/pay-types', {
-        method: editing.id ? 'PATCH' : 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payTypeRequestBody(editing.draft, editing.id === null)),
-      })
-      if (res.ok) {
-        setEditing(null)
-        await reload()
-      } else {
-        setServerError(await failureText(res))
-      }
-    } catch (err) {
-      setServerError(getErrorMessage(err, { locale }))
-    } finally {
-      setSaving(false)
+    const res = await fetch(editing.id ? `/api/salary/pay-types/${editing.id}` : '/api/salary/pay-types', {
+      method: editing.id ? 'PATCH' : 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payTypeRequestBody(editing.draft, editing.id === null)),
+    }).catch(() => null) // no answer: it may be saved, which the list then says
+    if (res && !res.ok) {
+      setServerError(await failureText(res))
+    } else {
+      if (res) setEditing(null)
+      else setServerError(tCommon('save_no_answer'))
+      await reload().catch(() => applyLoaded(null))
     }
+    setSaving(false)
   }
 
   async function handleToggleActive(payType: SalaryPayType) {

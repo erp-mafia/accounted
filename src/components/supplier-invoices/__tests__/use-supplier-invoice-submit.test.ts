@@ -191,27 +191,53 @@ describe('useSupplierInvoiceSubmit: a bank row belongs to the submit it was pick
 })
 
 /**
- * The review dialog stays open while the registration runs. A request that
- * never got through used to leave it running for good, with no reason given.
+ * The review dialog stays open while the registration runs. A request without
+ * an answer used to leave it running for good, with no reason given. The
+ * server may have registered the invoice all the same, and a självfaktura has
+ * no number that would stop a second one: the person is told to look first.
  */
-describe('useSupplierInvoiceSubmit: a registration without a connection ends, and says so', () => {
-  const lostOn = (path: RegExp) => {
+describe('useSupplierInvoiceSubmit: a registration without an answer ends, and says so', () => {
+  const noJson = async () => {
+    throw new SyntaxError('Unexpected token <')
+  }
+  /** The ways an answer is lost: no connection, the platform's own page after too long, a body cut off. */
+  const LOST: Array<[string, () => Promise<unknown>]> = [
+    ['no connection', () => Promise.reject(new TypeError('Failed to fetch'))],
+    ['a 504 page', async () => ({ ok: false, status: 504, json: noJson })],
+    ['a 200 that cannot be read', async () => ({ ok: true, status: 200, json: noJson })],
+  ]
+  const lostOn = (path: RegExp, answer = LOST[0][1]) => {
     const answers = fetchMock.getMockImplementation()!
-    fetchMock.mockImplementation(async (url: string) => {
-      if (path.test(url)) throw new TypeError('Failed to fetch')
-      return answers(url)
-    })
+    fetchMock.mockImplementation(async (url: string) => (path.test(url) ? answer() : answers(url)))
   }
 
-  it('in the review, which stays open to be confirmed again', async () => {
-    lostOn(/\/api\/supplier-invoices$/)
+  it.each(LOST)('%s: in the review, which stays open', async (_name, answer) => {
+    lostOn(/\/api\/supplier-invoices$/, answer)
     const hook = () => render()
     await hook().onSubmit(form('unpaid'))
     await hook().handleConfirm()
 
-    expect(hook()).toMatchObject({ isSubmitting: false, showReview: true })
-    expect(hook().reviewFailure).toMatch(/^register_invoice_failed_title: .*Försök igen/)
+    expect(hook()).toMatchObject({ isSubmitting: false, showReview: true, reviewFailure: 'register_no_answer' })
     expect(finishCreate).not.toHaveBeenCalled()
+  })
+
+  it.each(LOST)('%s: in the form, for an enskild firma', async (_name, answer) => {
+    lostOn(/\/api\/supplier-invoices$/, answer)
+    const hook = () => render({ isEF: true })
+    await hook().onSubmit(form('unpaid'))
+    await hook().handleConfirm()
+
+    expect(hook()).toMatchObject({ isSubmitting: false, submitFailure: 'register_no_answer' })
+    expect(finishCreate).not.toHaveBeenCalled()
+  })
+
+  it('a refusal without JSON is a refusal', async () => {
+    lostOn(/\/api\/supplier-invoices$/, async () => ({ ok: false, status: 413, json: noJson }))
+    const hook = () => render()
+    await hook().onSubmit(form('unpaid'))
+    await hook().handleConfirm()
+
+    expect(hook().reviewFailure).toMatch(/^register_invoice_failed_title: /)
   })
 
   it('in the form, when it was to settle against a bank row', async () => {
@@ -220,8 +246,7 @@ describe('useSupplierInvoiceSubmit: a registration without a connection ends, an
     await hook().onSubmit(form('company'))
     await hook().handleConfirm()
 
-    expect(hook()).toMatchObject({ isSubmitting: false, showReview: false })
-    expect(hook().submitFailure).toMatch(/^register_invoice_failed_title: /)
+    expect(hook()).toMatchObject({ isSubmitting: false, showReview: false, submitFailure: 'register_no_answer' })
     expect(finishCreate).not.toHaveBeenCalled()
   })
 

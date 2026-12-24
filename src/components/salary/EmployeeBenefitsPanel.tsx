@@ -58,6 +58,7 @@ const ROW_ACTION_CLASS =
 
 export function EmployeeBenefitsPanel({ employeeId, canWrite }: { employeeId: string; canWrite: boolean }) {
   const t = useTranslations('salary_employee')
+  const tCommon = useTranslations('common')
   const { toast } = useToast()
   const [benefits, setBenefits] = useState<EmployeeBenefit[]>([])
   const [loading, setLoading] = useState(true)
@@ -133,8 +134,10 @@ export function EmployeeBenefitsPanel({ employeeId, canWrite }: { employeeId: st
         const result = await res.json()
         setAddFailure(`${t('benefits_save_failed')}: ${getErrorMessage(result, { statusCode: res.status })}`)
       }
-    } catch (err) {
-      setAddFailure(`${t('benefits_save_failed')}: ${getErrorMessage(err)}`)
+    } catch {
+      // No answer: the benefit may be saved, and a second one is taxed twice. The list says which.
+      setAddFailure(tCommon('save_no_answer'))
+      void load()
     } finally {
       setSubmitting(false)
     }
