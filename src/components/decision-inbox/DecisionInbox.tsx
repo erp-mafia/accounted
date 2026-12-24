@@ -485,20 +485,32 @@ function DecisionInboxInner({
     if (url.href !== window.location.href) window.history.replaceState(null, '', url)
   }, [openKey, wantedPlace, wantedSource])
 
+  // A decided row leaves the list: the next one opens by itself (the one after it, else the
+  // one before), arriving as a finished one leaves; with none left, back to the list.
+  // Before the effect that settles: a row that is gone when the list has loaded was not decided
+  // here, and only what the address asks for opens.
+  const settled = useRef(false)
+  const previousKeys = useRef<string[]>(keys)
+  useEffect(() => {
+    const previous = previousKeys.current
+    previousKeys.current = keys
+    if (!settled.current || !openKey || byKey.has(openKey) || previous.length === 0) return
+    setMotion({ direction: 1, completed: true })
+    openVia.current = 'next'
+    setOpenKey(focusAfterChange(previous, keys, openKey))
+    // Only the list drives this; the open row it reads is the one the list changed under.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [keys])
+
   // Once the list has loaded, the row the address asked for. Where it waits no more: the row
   // after it when the address names one (back from the booking screen, booked: the next one
   // opens, as Inkommande steps on), the proposal's or the question's own page, else the list.
-  const settled = useRef(false)
-  // The keys as they were before the last change (the effect after this one).
-  const previousKeys = useRef<string[]>(keys)
   const askedNext = useRef(parseRowKey(searchParams.get(DECISION_INBOX_NEXT_PARAM)))
   // An inbox item the address named (an Inkommande link, ?dokument=): the row it stands in opens.
   const askedItem = useRef(parseItemId(searchParams.get(DECISION_INBOX_ITEM_PARAM)))
   useEffect(() => {
     if (loading || failed || settled.current) return
     settled.current = true
-    // What the list held while it loaded is no row that was decided here: only what is asked for opens.
-    previousKeys.current = []
     const asked = openKey
     if (!asked) {
       const key = askedItem.current ? rowKeyOfItem(list, askedItem.current) : null
@@ -529,19 +541,6 @@ function DecisionInboxInner({
     }
     setOpenKey(null)
   }, [loading, failed, openKey, byKey, list, search, faceSources, router, questionsEnabled])
-
-  // A decided row leaves the list: the next one opens by itself (the one after it, else the
-  // one before), arriving as a finished one leaves; with none left, back to the list.
-  useEffect(() => {
-    const previous = previousKeys.current
-    previousKeys.current = keys
-    if (!settled.current || !openKey || byKey.has(openKey) || previous.length === 0) return
-    setMotion({ direction: 1, completed: true })
-    openVia.current = 'next'
-    setOpenKey(focusAfterChange(previous, keys, openKey))
-    // Only the list drives this; the open row it reads is the one the list changed under.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [keys])
 
   const open = useCallback((key: string) => {
     setMotion({ direction: 0, completed: false })

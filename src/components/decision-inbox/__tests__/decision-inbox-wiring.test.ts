@@ -159,8 +159,13 @@ describe('the writes', () => {
 
   it('back from the booking screen, a booked row is followed by the next one', () => {
     expect(PAGE).toContain('backHref: decisionInboxHref(row.key, neighbour(keys, row.key, 1) ?? neighbour(keys, row.key, -1), search),')
-    // The rows listed while the page loaded open nothing over it.
-    expect(PAGE).toMatch(/settled\.current = true\n.*\n\s+previousKeys\.current = \[\]\n/)
+    // The rows listed while the page loaded open nothing over it: stepping on runs before the list
+    // settles. It keeps the keys it last saw, so the first row decided is followed by the next one
+    // also when the last read left the list as it was.
+    const stepsOn = PAGE.indexOf('previousKeys.current = keys')
+    expect(stepsOn).toBeGreaterThan(-1)
+    expect(stepsOn).toBeLessThan(PAGE.indexOf('settled.current = true'))
+    expect(PAGE.match(/previousKeys\.current = /g)).toHaveLength(1)
     // One the search no longer finds is not opened: the search would be let go of.
     expect(PAGE).toContain('if (next && rowsByKey(searchPlace(list, next.place, search, faceSources)).has(next.key)) {')
   })
