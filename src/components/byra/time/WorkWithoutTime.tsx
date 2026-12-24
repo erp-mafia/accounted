@@ -25,6 +25,8 @@ interface WorkWithoutTimeProps {
   /** The days without hours; null when they could not be read. */
   days: WorkedDay[] | null
   register: Pick<TimeRegister, 'create'>
+  /** Out of sight but kept, in the team's view: a row being saved must not come back empty and take its hours twice. */
+  hidden: boolean
   /** Opens the whole form on the row, to choose another activity or write a note. */
   onOpen: (draft: WorkedDraft, hours: string) => void
 }
@@ -35,13 +37,13 @@ interface WorkWithoutTimeProps {
  * activity it is logged as; how long it took is for them to write. Shown to
  * the person alone.
  */
-export function WorkWithoutTime({ days, register, onOpen }: WorkWithoutTimeProps) {
+export function WorkWithoutTime({ days, register, hidden, onOpen }: WorkWithoutTimeProps) {
   const t = useTranslations('byra_time')
   const [all, setAll] = useState(false)
-  if (days === null) return <p className="text-sm text-muted-foreground">{t('worked_unread')}</p>
+  if (days === null) return <p hidden={hidden} className="text-sm text-muted-foreground">{t('worked_unread')}</p>
   if (days.length === 0) return null
   return (
-    <section className="space-y-1">
+    <section hidden={hidden} className="space-y-1">
       <div className="flex items-center gap-2">
         <h2 className="text-base font-medium text-foreground">{t('worked_title')}</h2>
         <HelpPopover>{t('worked_help')}</HelpPopover>
@@ -60,7 +62,7 @@ export function WorkWithoutTime({ days, register, onOpen }: WorkWithoutTimeProps
   )
 }
 
-function WorkedRow({ day, register, onOpen }: { day: WorkedDay } & Omit<WorkWithoutTimeProps, 'days'>) {
+function WorkedRow({ day, register, onOpen }: { day: WorkedDay } & Pick<WorkWithoutTimeProps, 'register' | 'onOpen'>) {
   const t = useTranslations('byra_time')
   const locale = useLocale()
   const [text, setText] = useState('')
@@ -98,8 +100,8 @@ function WorkedRow({ day, register, onOpen }: { day: WorkedDay } & Omit<WorkWith
           </span>
           <span className="block text-xs text-muted-foreground sm:truncate">{what.filter(Boolean).join(' · ')}</span>
         </span>
-        <span className={cn('hidden shrink-0 sm:block', HOVER_REVEAL_CLASS)}>
-          <Button type="button" size="icon" variant="ghost" aria-label={t('worked_open', { line })} onClick={() => onOpen(draft, text)}>
+        <span className={cn('shrink-0', HOVER_REVEAL_CLASS)}>
+          <Button type="button" size="icon" variant="ghost" disabled={saving} aria-label={t('worked_open', { line })} onClick={() => onOpen(draft, text)}>
             <PencilIcon className="h-4 w-4" aria-hidden="true" />
           </Button>
         </span>

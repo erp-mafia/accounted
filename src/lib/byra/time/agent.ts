@@ -142,8 +142,10 @@ async function clientNames(service: SupabaseClient, ids: readonly string[]): Pro
  */
 export function agentListWorkWithoutTime(caller: TimeCaller, range: { from: string; to: string }) {
   return withScope(caller, async (scope) => {
-    const [clients, entries, locked] = await Promise.all([
-      keyClients(caller.service, scope),
+    const records = await loadWorkedRecords(caller.service, await keyClients(caller.service, scope), scope.userId, range)
+    // Read after the work, so hours logged meanwhile count.
+    const [names, entries, locked] = await Promise.all([
+      clientNames(caller.service, [...new Set(records.map((record) => record.company_id))]),
       fetchAllRows<TimeEntryRow>(({ from, to }) =>
         timeEntriesOf(caller.service, scope.teamId)
           .eq('user_id', scope.userId)
@@ -163,8 +165,6 @@ export function agentListWorkWithoutTime(caller: TimeCaller, range: { from: stri
     ])
     if (locked.error) throw locked.error
     const lockedWeeks = new Set(((locked.data ?? []) as Array<{ week_start: string }>).map((week) => week.week_start))
-    const records = await loadWorkedRecords(caller.service, clients, scope.userId, range)
-    const days = workedDays(records, await clientNames(caller.service, [...new Set(records.map((record) => record.company_id))]))
-    return { ok: true, data: { days: withoutTime(days, entries).filter((day) => !lockedWeeks.has(startOfIsoWeek(day.date))).map(workedDayWire) } }
+    return { ok: true, data: { days: withoutTime(workedDays(records, names), entries).filter((day) => !lockedWeeks.has(startOfIsoWeek(day.date))).map(workedDayWire) } }
   })
 }

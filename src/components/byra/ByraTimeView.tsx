@@ -238,8 +238,13 @@ export default function ByraTimeView({ data }: { data: ByraTimePageData }) {
           </div>
         )}
 
-        {view !== 'team' && canWrite && (
-          <WorkWithoutTime days={data.worked && withoutTime(data.worked, entries)} register={register} onOpen={(draft, hours) => openDialog(undefined, { draft, hours })} />
+        {canWrite && (
+          <WorkWithoutTime
+            hidden={view === 'team'}
+            days={data.worked && withoutTime(data.worked, entries)}
+            register={register}
+            onOpen={(draft, hours) => openDialog(undefined, { draft, hours })}
+          />
         )}
 
         {view !== 'team' && data.available && !emptyWeek && (
