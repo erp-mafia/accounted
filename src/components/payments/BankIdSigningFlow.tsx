@@ -17,6 +17,7 @@ import { BankMark } from '@/components/banks/BankMark'
 import { PsuAuthoriserField } from '@/components/bankid/PsuAuthoriserField'
 import { normalizePsuAuthoriserId, takesPsuAuthoriserId } from '@/lib/bank-feed/psu-authoriser'
 import type { PaymentSigningReturn } from '@/lib/payments/orders/return-url'
+import { SIGNED_PAYMENT_ORDER_STATUSES } from '@/lib/payments/orders/status'
 import { asksForPersonalNumber, followUpDelayMs, keepsAccountHolderSigns, PAYMENT_ORDER_STATUS_BADGE, PERMANENT_SIGNING_FAILURES, refusalAsksForNumber, saysAccountHolderSigns, signsAnew } from './payment-order-status'
 import { VerificationStateText } from './VerificationStateText'
 import { verificationStep } from '@/lib/payments/orders/readiness'
@@ -254,6 +255,18 @@ export function refusedPaymentTexts(
     return payee ? [{ id, text: t('signing_refused_payment', { payee, reason: providerCodeText(t, code) ?? t('signing_refused_reason', { code }) }) }] : []
   })
   return named.length > 0 ? named : null
+}
+
+/**
+ * Whether the bank took a payment of a signing it refused for another: a bank
+ * may refuse a part of a basket (BASKET_PAYMENTS_PARTIALLY_REJECTED). The
+ * payments it did not refuse are then not all unsigned, and one of them may
+ * be paid already.
+ */
+export function bankTookAnother(signing: Pick<SigningView, 'orders' | 'refused_payments'> | null): boolean {
+  const refused = new Set((signing?.refused_payments ?? []).map((r) => r.id))
+  const taken = (signing?.orders ?? []).filter((o) => o.status === 'executed' || SIGNED_PAYMENT_ORDER_STATUSES.has(o.status as PaymentOrderStatus))
+  return refused.size > 0 && taken.some((o) => !refused.has(o.id))
 }
 
 /** The view a return from the bank's page starts from: the signing waits, and the first poll tells the truth. */
@@ -772,18 +785,20 @@ export function BankIdSigningFlow({
   }
 
   // Why the bank refused the whole signing, when it was for one of its payments, and how the others are paid.
+  // When it took one of them all the same, the list says where that one stands instead.
   const refusedTexts = refusedPaymentTexts(t, signing, orders)
+  const tookAnother = refusedTexts !== null && bankTookAnother(signing)
   const refusedLines = refusedTexts && (
     <div className="space-y-2 text-left">
       {refusedTexts.map(({ id, text }) => (
         <AttnLine key={id}>{text}</AttnLine>
       ))}
-      {orders.length > refusedTexts.length && <p className="text-[13px] text-muted-foreground">{t(client.ordersFixed ? 'signing_refused_rest_link' : 'signing_refused_rest')}</p>}
+      {orders.length > refusedTexts.length && !tookAnother && <p className="text-[13px] text-muted-foreground">{t(client.ordersFixed ? 'signing_refused_rest_link' : 'signing_refused_rest')}</p>}
     </div>
   )
 
   // Nothing was signed, but the bank kept a payment: those it kept are listed, as the payments are when they are signed.
-  const listsKept = !refusedLines && !stopped && !client.ordersFixed && (signing?.orders.length ?? 0) > 0
+  const listsKept = tookAnother || (!refusedLines && !stopped && !client.ordersFixed && (signing?.orders.length ?? 0) > 0)
   if (stage === 'stopped' && !listsKept) {
     return (
       <div className="space-y-4">
@@ -1003,7 +1018,7 @@ export function BankIdSigningFlow({
   const confirming = (signing?.orders ?? []).filter((o) => o.bank_confirming).length
   return (
     <div className="space-y-4">
-      {doneFailureText && <AttnLine>{doneFailureText}</AttnLine>}
+      {refusedLines ?? (doneFailureText && <AttnLine>{doneFailureText}</AttnLine>)}
       <ul className="space-y-2 text-[13px]">
         {(signing?.orders ?? []).map((o) => {
           const order = orders.find((p) => p.id === o.id)
