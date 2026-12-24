@@ -740,6 +740,33 @@ describe('invoice_deliveries.pg: immutable delivery evidence', () => {
       )
     })
 
+    // A credit note is emailed again by the same send, which then changes no
+    // status. So its change from draft to sent does not keep a second send out.
+    it('unlike a credit note: a colleague waits from the draft until its email is captured', async () => {
+      const { userId, companyId } = await seedCompany()
+      const colleagueId = await insertAuthUser()
+      await insertCompanyMember({ companyId, userId: colleagueId, role: 'admin' })
+      const originalId = await insertInvoice(userId, companyId)
+      const documentId = await insertDocument(userId, companyId)
+      const { rows } = await getPool().query<{ id: string }>(
+        `INSERT INTO public.invoices
+           (user_id, company_id, customer_id, invoice_date, due_date, currency, subtotal, vat_amount, total,
+            vat_treatment, vat_rate, moms_ruta, status, credited_invoice_id)
+         SELECT user_id, company_id, customer_id, invoice_date, due_date, currency, -100, -25, -125,
+                vat_treatment, vat_rate, moms_ruta, 'draft', id
+           FROM public.invoices WHERE id = $1
+         RETURNING id::text`,
+        [originalId],
+      )
+      const creditNoteId = rows[0].id
+      const deliveryId = await reserve(companyId, creditNoteId, userId)
+      await issue(creditNoteId)
+
+      await expect(reserve(companyId, creditNoteId, colleagueId)).rejects.toThrow(/already being prepared/i)
+      await capture(deliveryId, companyId, creditNoteId, userId, documentId)
+      await expect(reserve(companyId, creditNoteId, colleagueId)).resolves.toEqual(expect.any(String))
+    })
+
     it('unlike an issued invoice: there the copy under way keeps a colleague waiting', async () => {
       const { userId, companyId } = await seedCompany()
       const colleagueId = await insertAuthUser()
