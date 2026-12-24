@@ -24,9 +24,14 @@
 --      of idx_journal_entry_lines_account_id, the company's verifikat one
 --      range of its date index, and the two are joined by hash.
 --   2. bank_account_candidate_lines drops, from a long list, the verifikat
---      its links settle in full, before it reads any of them, and reads the
---      rest through 1. What it asks of each verifikat after that is
---      unchanged.
+--      the company's links settle in full, before it reads any of them, and
+--      reads the rest through 1. It does so for a company with more than 500
+--      links whose sums in ledger_account_entries are filled
+--      (ledger_entry_sums_ready). What it asks of each verifikat after that
+--      is unchanged. Its tenant guard also stands first, so that nothing is
+--      read for a company the caller is not a member of. And lines of one
+--      date and voucher number come in the order of their ids; which of them
+--      came first was open before.
 --   3. get_unexplained_bank_legs leaves out the verifikat a link names before
 --      it reads them, not after, and reads the rest through 1.
 --   4. get_bank_reconciliation_facts and get_bank_reconciliation_items plan
@@ -81,8 +86,11 @@ SET enable_nestloop TO 'off'
 AS $$
 #variable_conflict use_column
 DECLARE
-  -- One verifikat read by its id costs about what 20 lines or headers cost
-  -- read together, when both are in memory (and far more when they are not).
+  -- Read by its id, a verifikat takes index and table pages of its own, two to
+  -- four of them; read together, ten or more rows share a page. From disk the
+  -- two cost the same at about 20 lines or headers to each verifikat asked
+  -- for. In memory reading together is the slower one well before that, by
+  -- some hundredths of a second at most.
   v_most bigint := 20 * coalesce(cardinality(p_entry_ids), 0);
   v_account_id uuid;
   v_periods uuid[];
@@ -128,7 +136,10 @@ BEGIN
   WITH asked AS MATERIALIZED (
     SELECT a.journal_entry_id AS id, a.entry_date, a.line_count
     FROM public.ledger_account_entries a
-    JOIN unnest(p_entry_ids) AS c(id) ON c.id = a.journal_entry_id
+    -- One named twice is answered twice: that is left to the read by id.
+    JOIN (
+      SELECT n.id FROM unnest(p_entry_ids) AS n(id) GROUP BY n.id HAVING count(*) = 1
+    ) c ON c.id = a.journal_entry_id
     WHERE a.company_id = p_company_id
       AND a.fiscal_period_id = ANY (v_periods)
       AND a.account_number = p_account_number
@@ -169,6 +180,9 @@ BEGIN
   WHERE l.account_number = p_account_number;
 END;
 $$;
+
+-- Called only inside the function below, as its owner.
+REVOKE ALL ON FUNCTION public.bank_account_lines_read_together(uuid, text, uuid[]) FROM PUBLIC, anon, authenticated, service_role;
 
 COMMENT ON FUNCTION public.bank_account_lines_read_together(uuid, text, uuid[]) IS
   'The long-list read of bank_account_lines_of_entries, called only by it: the verifikat it can answer from the account''s lines read as one range. The caller reads the rest by id.';
@@ -228,18 +242,24 @@ BEGIN
       AND x.account_number = p_account_number
     OFFSET 0
   ) l
+  -- By its id alone, the company checked after. Asked for with the company, a
+  -- verifikat of one the planner has no statistics for yet is looked for among
+  -- all of that company's, once for each.
   CROSS JOIN LATERAL (
-    SELECT x.entry_date, x.voucher_number, x.voucher_series, x.description, x.source_type, x.status,
-           x.correction_of_id
+    SELECT x.company_id, x.entry_date, x.voucher_number, x.voucher_series, x.description, x.source_type,
+           x.status, x.correction_of_id
     FROM public.journal_entries x
     WHERE x.id = c.id
-      AND x.company_id = p_company_id
     OFFSET 0
   ) e
-  -- A hashed lookup; together holds no NULL, so NOT IN is NOT EXISTS.
-  WHERE c.id NOT IN (SELECT t.journal_entry_id FROM together t);
+  WHERE e.company_id = p_company_id
+    -- A hashed lookup; together holds no NULL, so NOT IN is NOT EXISTS.
+    AND c.id NOT IN (SELECT t.journal_entry_id FROM together t);
 END;
 $$;
+
+REVOKE ALL ON FUNCTION public.bank_account_lines_of_entries(uuid, text, uuid[]) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.bank_account_lines_of_entries(uuid, text, uuid[]) TO authenticated, service_role;
 
 COMMENT ON FUNCTION public.bank_account_lines_of_entries(uuid, text, uuid[]) IS
   'The lines of these verifikat on the account, each with the header of its verifikat. Reads a long list as sets and a short one by id; the rows are the same.';
@@ -277,17 +297,30 @@ AS $$
 DECLARE
   v_entry_ids uuid[] := p_entry_ids;
 BEGIN
+  -- The tenant guard below, up front too: the pass over the links must not
+  -- run, or take its time, for a company the caller is not a member of.
+  IF coalesce(nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'role', '')
+       IN ('anon', 'authenticated')
+     AND NOT public.caller_is_company_member(p_company_id)
+  THEN
+    RETURN;
+  END IF;
+
   -- A verifikat its bank rows settle in full through links is no candidate:
   -- every link is a bank_line row of this account in SEK, and what they
-  -- allocate is the verifikat's net on it (r.remaining_amount below, 0). For
-  -- a long list those are dropped together first, from the links and the
-  -- sums of ledger_account_entries, one pass over each: judged one at a time
-  -- below, each costs its own index pages. One whose sums are not filled in
-  -- (NULL) stays, and is judged below as every other is.
+  -- allocate is the verifikat's net on it (r.remaining_amount below, 0). From
+  -- a long list those are dropped together first, by one pass over the links
+  -- and the sums of ledger_account_entries: judged one at a time below, each
+  -- costs its own index pages. One whose sums are missing (NULL) stays, and
+  -- is judged below as every other is. A company with few links has few to
+  -- drop, and does without the pass.
   IF NOT p_include_matched
      AND cardinality(p_entry_ids) > 500
-     AND public.ledger_account_days_ready(p_company_id)
-     AND EXISTS (SELECT 1 FROM public.transaction_voucher_links l WHERE l.company_id = p_company_id)
+     AND public.ledger_entry_sums_ready(p_company_id)
+     AND (
+       SELECT count(*)
+       FROM (SELECT 1 FROM public.transaction_voucher_links l WHERE l.company_id = p_company_id LIMIT 501) k
+     ) > 500
   THEN
     SELECT array_agg(c.id) INTO v_entry_ids
     FROM unnest(p_entry_ids) AS c(id)
@@ -298,10 +331,14 @@ BEGIN
         SELECT l.journal_entry_id AS id, true AS link, -l.allocated_amount AS amount,
                l.role = 'bank_line' AND l.transaction_id IN (
                  SELECT t.id
-                 FROM public.transactions t
+                 FROM (
+                   SELECT DISTINCT k.transaction_id AS id
+                   FROM public.transaction_voucher_links k
+                   WHERE k.company_id = p_company_id
+                 ) k
+                 JOIN public.transactions t ON t.id = k.id
                  JOIN public.cash_accounts ca ON ca.id = t.cash_account_id
-                 WHERE t.company_id = p_company_id
-                   AND ca.ledger_account = p_account_number
+                 WHERE ca.ledger_account = p_account_number
                    AND ca.currency = 'SEK'
                ) AS here
         FROM public.transaction_voucher_links l
@@ -601,7 +638,8 @@ BEGIN
         NOT IN ('anon', 'authenticated')
       OR je.company_id IN (SELECT public.user_company_ids())
     )
-  ORDER BY je.entry_date, je.voucher_number;
+  -- The line last, so the order is one and the same however they were read.
+  ORDER BY je.entry_date, je.voucher_number, jel.line_id;
 END;
 $$;
 
@@ -678,11 +716,12 @@ BEGIN
                    ELSE l.account_number >= '1910' AND l.account_number <= '1949' END
       )
   ),
+  -- As sets, so it is never one compared with every other, whatever the
+  -- planner knows of the company. A verifikat is one candidate.
   unexplained AS MATERIALIZED (
-    SELECT c.id
-    FROM candidates c
-    -- A hashed lookup; explained holds no NULL, so NOT IN is NOT EXISTS.
-    WHERE c.id NOT IN (SELECT x.id FROM explained x)
+    SELECT c.id FROM candidates c
+    EXCEPT
+    SELECT x.id FROM explained x
   )
   SELECT array_agg(c.id) INTO v_ids
   FROM unexplained c
@@ -729,9 +768,6 @@ ALTER FUNCTION public.get_bank_reconciliation_facts(uuid, text, text, uuid, bool
 ALTER FUNCTION public.get_bank_reconciliation_items(uuid, text, text, uuid, boolean, date, date, boolean, boolean, integer, integer, boolean)
   SET plan_cache_mode TO force_custom_plan;
 
-REVOKE ALL ON FUNCTION public.bank_account_lines_read_together(uuid, text, uuid[]) FROM PUBLIC, anon, authenticated, service_role;
-REVOKE ALL ON FUNCTION public.bank_account_lines_of_entries(uuid, text, uuid[]) FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.bank_account_lines_of_entries(uuid, text, uuid[]) TO authenticated, service_role;
 REVOKE ALL ON FUNCTION public.bank_account_candidate_lines(uuid, text, date, date, boolean, uuid[]) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.bank_account_candidate_lines(uuid, text, date, date, boolean, uuid[]) TO authenticated, service_role;
 REVOKE EXECUTE ON FUNCTION public.get_unexplained_bank_legs(uuid, text, date, date, uuid[]) FROM PUBLIC, anon;

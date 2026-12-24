@@ -1,5 +1,5 @@
 /**
- * pg-real coverage for 20261224020000_bank_reconciliation_reads_long_lists_together.sql:
+ * pg-real coverage for 20261224030000_bank_reconciliation_reads_long_lists_together.sql:
  * the bank reconciliation of a company whose bank rows settle very many
  * verifikat through transaction_voucher_links (one payout row covers a
  * hundred of them).
@@ -78,6 +78,7 @@ async function seed(): Promise<Books> {
                 ELSE '2024-01-01'::date + (g * 37) % 1000
               END AS d,
               (100.25 + g % 250) * CASE WHEN g % 3 = 0 THEN -1 ELSE 1 END AS amount,
+              CASE s.shape WHEN 'two_lines' THEN 40 WHEN 'half_account_id' THEN 40 WHEN 'undone' THEN -300 END AS second,
               NULL::uuid AS reverses, NULL::uuid AS corrects
        FROM (VALUES
          ('settled', ${SETTLED}, '1930', 'manual'),
@@ -90,6 +91,11 @@ async function seed(): Promise<Books> {
          ('clearing', 20, '1930', 'manual'),
          ('pointed', 20, '1930', 'manual'),
          ('no_account_id', 20, '1930', 'manual'),
+         ('half_account_id', 5, '1930', 'manual'),
+         ('short', 5, '1930', 'manual'),
+         ('undone', 5, '1930', 'manual'),
+         ('other_leg', 5, '1930', 'manual'),
+         ('nets_to_zero', 5, '1930', 'manual'),
          ('draft', 5, '1930', 'manual'),
          ('ib', 4, '1930', 'opening_balance'),
          ('ib_midyear', 5, '1930', 'opening_balance'),
@@ -119,17 +125,24 @@ async function seed(): Promise<Books> {
     )
     // Every line carries its account's id but the ones that say they do not:
     // the column is nullable, and a line without it is still on the account.
+    // Some have a second line on 1930 (part of the amount, or against it),
+    // one its counter line there, and one a line on the other bank account.
     await client.query(
       `INSERT INTO public.journal_entry_lines
          (journal_entry_id, account_number, account_id, debit_amount, credit_amount, currency, amount_in_currency, sort_order)
-       SELECT l.id, l.account, CASE WHEN l.shape <> 'no_account_id' THEN c.id END, greatest(l.amount, 0), greatest(-l.amount, 0),
+       SELECT l.id, l.account, CASE WHEN l.shape <> 'no_account_id' AND (l.shape <> 'half_account_id' OR l.sort_order <> 1) THEN c.id END,
+              greatest(l.amount, 0), greatest(-l.amount, 0),
               CASE l.account WHEN '1932' THEN 'EUR' ELSE 'SEK' END, CASE l.account WHEN '1932' THEN round(abs(l.amount) / 10, 2) END, l.sort_order
        FROM (
-         SELECT p.id, p.shape, p.account, CASE p.shape WHEN 'two_lines' THEN p.amount - 40 ELSE p.amount END AS amount, 0 AS sort_order FROM plan p
+         SELECT p.id, p.shape, p.account, p.amount - coalesce(p.second, 0) AS amount, 0 AS sort_order FROM plan p
          UNION ALL
-         SELECT p.id, p.shape, p.account, 40, 1 FROM plan p WHERE p.shape = 'two_lines'
+         SELECT p.id, p.shape, p.account, p.second, 1 FROM plan p WHERE p.second IS NOT NULL
          UNION ALL
-         SELECT p.id, p.shape, CASE p.shape WHEN 'transfer' THEN '1940' ELSE '3001' END, -p.amount, 2 FROM plan p
+         SELECT p.id, p.shape, '1940', p.amount, 1 FROM plan p WHERE p.shape = 'other_leg'
+         UNION ALL
+         SELECT p.id, p.shape, CASE p.shape WHEN 'transfer' THEN '1940' WHEN 'nets_to_zero' THEN p.account ELSE '3001' END,
+                CASE p.shape WHEN 'other_leg' THEN -2 ELSE -1 END * p.amount, 2
+         FROM plan p
        ) l
        LEFT JOIN public.chart_of_accounts c ON c.company_id = $1 AND c.account_number = l.account`,
       [companyId],
@@ -144,7 +157,9 @@ async function seed(): Promise<Books> {
     )
     // The bank rows: a payout for every hundred settled verifikat; one or two
     // rows for each of the other shapes, linked (role) or pointing (no role),
-    // on the account, on another one, or on none; and rows nothing books.
+    // on the account, on another one, or on none; and rows nothing books. A
+    // krona short, links that undo each other and a link from the other bank
+    // account settle nothing here.
     await client.query(
       `CREATE TEMP TABLE bank ON COMMIT DROP AS
        SELECT gen_random_uuid() AS id, 'settled' AS shape, (p.n - 1) / 100 AS n, max(p.d) AS d, sum(p.amount) AS amount, '1930' AS cash, NULL::uuid AS entry, 'bank_line' AS role
@@ -156,6 +171,10 @@ async function seed(): Promise<Books> {
          ('split', 0.4, '1930', 'bank_line'),
          ('split', 0.6, '1930', 'bank_line'),
          ('two_lines', 1, '1930', 'bank_line'),
+         ('short', 0.99, '1930', 'bank_line'),
+         ('undone', 1, '1930', 'bank_line'),
+         ('undone', -1, '1930', 'bank_line'),
+         ('other_leg', 1, '1940', 'bank_line'),
          ('transfer', -1, '1940', 'bank_line'),
          ('unassigned', 1, NULL, 'bank_line'),
          ('clearing', 1, '1930', 'clearing'),
@@ -360,6 +379,7 @@ describe('the bank reconciliation of a company with very many linked verifikat',
       const open = await compare('owner', owner, whole)
       expect(shapes(open['matching'] as never)).toEqual({
         open: OPEN, no_account_id: 20, part: 20, transfer: 20, moved: 20, corrected: 10, ib_midyear: 5,
+        half_account_id: 5, short: 5, undone: 5, other_leg: 5, nets_to_zero: 5,
       })
       expect(shapes(open['unlinked'] as never)).toEqual(shapes(open['matching'] as never))
       expect((open['matching with matched'] as unknown[]).length).toBeGreaterThan(SETTLED + OPEN)
@@ -374,9 +394,19 @@ describe('the bank reconciliation of a company with very many linked verifikat',
       expect([nothing['open lines'], nothing['all lines'], nothing['matching'], nothing['legs']]).toEqual([null, null, null, null])
 
       // Sums the fill has not reached yet are NULL: nothing is known to be
-      // settled by them. And a company whose summaries are not built.
+      // settled by them. Until the company is listed as filled they are not
+      // trusted at all, here the ones that would call every link in full.
+      // And a company whose summaries are not built.
       await client.query('UPDATE public.ledger_account_entries SET debit = NULL, credit = NULL WHERE company_id = $1', [b.companyId])
       await compare('no sums', owner, whole)
+      await client.query('DELETE FROM public.ledger_entry_sums_companies WHERE company_id = $1', [b.companyId])
+      await client.query(
+        `UPDATE public.ledger_account_entries a SET debit = l.amount, credit = 0
+         FROM (SELECT k.journal_entry_id AS id, sum(k.allocated_amount) AS amount FROM public.transaction_voucher_links k WHERE k.company_id = $1 GROUP BY 1) l
+         WHERE a.company_id = $1 AND a.journal_entry_id = l.id`,
+        [b.companyId],
+      )
+      await compare('sums not filled', owner, whole)
       await client.query('DELETE FROM public.ledger_account_days_companies WHERE company_id = $1', [b.companyId])
       await compare('no summaries', owner, whole)
     })
@@ -412,8 +442,13 @@ describe('the bank reconciliation of a company with very many linked verifikat',
       )
       return rows as Array<{ line_id: string }>
     }
-    // One verifikat asked for twice is answered twice, however it is read.
-    const asked = [...ids, ids[0]]
+    // One verifikat asked for twice is answered twice, however it is read:
+    // here also one with half of its lines found by the account's id.
+    const { rows: half } = await getPool().query<{ id: string }>(
+      `SELECT id FROM public.journal_entries WHERE company_id = $1 AND description = 'half_account_id 1'`,
+      [b.companyId],
+    )
+    const asked = [...ids, ids[0], half[0].id]
     const slices: Array<{ line_id: string }> = []
     for (let i = 0; i < asked.length; i += 500) slices.push(...(await lines(asked.slice(i, i + 500))))
     const long = await lines(asked)
