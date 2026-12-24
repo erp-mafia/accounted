@@ -28,6 +28,8 @@ beforeAll(() => {
   process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||= 'test-anon-key'
 })
 
+// No payment of the same amount and date in these tests: same-payment.test.ts covers the question itself.
+vi.mock('@/lib/invoices/same-payment', () => ({ askSamePayment: vi.fn(async () => ({ ok: true, beside: null })) }))
 vi.mock('@/lib/auth/api-keys', async () => {
   const actual = await vi.importActual<typeof import('@/lib/auth/api-keys')>('@/lib/auth/api-keys')
   return {
@@ -72,6 +74,7 @@ vi.mock('@/lib/invoices/clear-settled-invoice-suggestions', () => ({
 // lib/invoices/__tests__/duplicate-guard-history.test.ts.
 const { mockRecordGuardBypass } = vi.hoisted(() => ({ mockRecordGuardBypass: vi.fn() }))
 vi.mock('@/lib/invoices/duplicate-guard-history', () => ({
+  recordSamePaymentOverride: vi.fn(),
   recordSupplierInvoiceDuplicateGuardBypass: mockRecordGuardBypass,
 }))
 
@@ -97,6 +100,7 @@ import {
   createSupplierInvoicePaymentEntry,
 } from '@/lib/bookkeeping/supplier-invoice-entries'
 import { AccountsNotInChartError } from '@/lib/bookkeeping/errors'
+import { askSamePayment } from '@/lib/invoices/same-payment'
 import { POST as markPaid } from '../route'
 import { eventBus } from '@/lib/events'
 import { createTableMockSupabase } from '@/tests/helpers'
@@ -223,6 +227,37 @@ describe('POST /api/v1/companies/:companyId/supplier-invoices/:id/mark-paid', ()
       'supplier_invoice',
       SI_ID,
     )
+  })
+
+  describe('the same part payment sent again', () => {
+    const SEEN = '11111111-1111-4111-8111-111111111111'
+    const post = (body: Record<string, unknown>, opts: { dryRun?: boolean } = {}) => {
+      mockServiceClient.mockReturnValue(
+        createTableMockSupabase({
+          company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
+          supplier_invoices: { data: { ...APPROVED_SI, status: 'partially_paid', paid_amount: 400, remaining_amount: 600 }, error: null },
+          company_settings: { data: { accounting_method: 'accrual' }, error: null },
+          supplier_invoice_payments: { data: { id: 'pay-1' }, error: null },
+        }).supabase,
+      )
+      return markPaid(makeRequest({ amount: 400, payment_date: '2026-05-12', ...body }, opts), detailParams())
+    }
+
+    it.each([false, true])('answers 409 with the payment that is on the invoice (dry run: %s)', async (dryRun) => {
+      const details = { journal_entry_id: SEEN, voucher: 'E7', payment_date: '2026-05-12', amount: 400, currency: 'SEK', recorded_at: '2026-05-12T09:00:00Z', invoice_id: SI_ID, remaining_amount: 600 }
+      vi.mocked(askSamePayment).mockResolvedValueOnce({ ok: false, code: 'PAYMENT_ALREADY_RECORDED', details })
+      const res = await post({ force: true }, { dryRun })
+      expect(res.status).toBe(409)
+      expect((await res.json()).error).toMatchObject({ code: 'PAYMENT_ALREADY_RECORDED', details })
+      expect(mockPaymentEntry).not.toHaveBeenCalled()
+    })
+
+    it('hands on the payment the caller saw, and refuses one that is not a verifikat id', async () => {
+      await post({ expected_journal_entry_id: SEEN }, { dryRun: true })
+      expect(vi.mocked(askSamePayment).mock.calls[0][3]).toBe(SEEN)
+      expect((await post({ expected_journal_entry_id: 'E7' })).status).toBe(400)
+      expect(askSamePayment).toHaveBeenCalledTimes(1)
+    })
   })
 
   it('leaves the suggestions alone on a partial payment: the invoice is still matchable', async () => {

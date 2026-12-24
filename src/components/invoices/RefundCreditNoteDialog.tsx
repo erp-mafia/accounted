@@ -17,6 +17,12 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { AttnLine } from '@/components/ui/attn-line'
+import {
+  paymentOnFile,
+  RecordedPaymentDialog,
+  type PaymentAnswers,
+  type PaymentOnFile,
+} from '@/components/invoices/RecordedPaymentDialog'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { useCashAccounts } from '@/lib/reference-data/hooks'
 import { cashAccountBankName } from '@/lib/cash-accounts/labels'
@@ -46,6 +52,8 @@ interface RefundCreditNoteDialogProps {
   /** What the customer has tillgodo (planCreditNoteRefund), in kronor, and whether paying it settles the credit. */
   plan: { owed: number; settlesCredit: boolean }
   onSuccess: () => void
+  /** The refund was on the credit note already, and the page does not show it yet. */
+  onAlreadyRecorded: () => void
 }
 
 /**
@@ -62,6 +70,7 @@ export default function RefundCreditNoteDialog({
   creditNote,
   plan,
   onSuccess,
+  onAlreadyRecorded,
 }: RefundCreditNoteDialogProps) {
   const t = useTranslations('credit_note_refund_dialog')
   const { company } = useCompany()
@@ -71,6 +80,10 @@ export default function RefundCreditNoteDialog({
   const [refundDate, setRefundDate] = useState(() => todayIsoStockholm())
   const [cashAccountId, setCashAccountId] = useState<string>('')
   const [booked, setBooked] = useState<BookedCandidate[] | null>(null)
+  // The refund the credit note holds already, asked about in this dialog's
+  // place, and what the person has answered so far: both questions can come.
+  const [recorded, setRecorded] = useState<PaymentOnFile | null>(null)
+  const [answered, setAnswered] = useState<PaymentAnswers>({})
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [failure, setFailure] = useDialogFailure(open)
 
@@ -86,7 +99,9 @@ export default function RefundCreditNoteDialog({
   }, [open, cashAccountId, cashAccounts, creditNote.payment_cash_account_id])
 
   useEffect(() => {
-    if (!open) setBooked(null)
+    if (open) return
+    setBooked(null)
+    setRecorded(null)
   }, [open])
 
   // The öresavrundning the credit note's own verifikat booked: the door
@@ -116,10 +131,11 @@ export default function RefundCreditNoteDialog({
 
   const account = useMemo(() => cashAccounts.find((a) => a.id === cashAccountId) ?? null, [cashAccounts, cashAccountId])
 
-  const submit = async (force: boolean) => {
+  const submit = async (answers: PaymentAnswers) => {
     setFailure(null)
     if (!account || owed === null) return
     setIsSubmitting(true)
+    setAnswered(answers)
     try {
       const response = await fetch(`/api/invoices/${creditNote.id}/mark-paid`, {
         method: 'POST',
@@ -130,7 +146,7 @@ export default function RefundCreditNoteDialog({
             { account_number: RECEIVABLE_ACCOUNT, debit_amount: owed, credit_amount: 0 },
             { account_number: account.ledger_account, debit_amount: 0, credit_amount: owed },
           ],
-          ...(force ? { force: true } : {}),
+          ...answers,
         }),
       })
       if (!response.ok) {
@@ -138,6 +154,12 @@ export default function RefundCreditNoteDialog({
         const error = (data as { error?: { code?: string; details?: { candidates?: BookedCandidate[] } } } | null)?.error
         if (error?.code === 'CREDIT_NOTE_REFUND_LIKELY_BOOKED') {
           setBooked(error.details?.candidates ?? [])
+          setRecorded(null)
+          return
+        }
+        const onFile = paymentOnFile(data)
+        if (onFile) {
+          setRecorded(onFile)
           return
         }
         setFailure(`${t('failed_title')}: ${getErrorMessage(data, { context: 'invoice', statusCode: response.status })}`)
@@ -153,7 +175,8 @@ export default function RefundCreditNoteDialog({
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <>
+    <Dialog open={open && !recorded} onOpenChange={onOpenChange}>
       <DialogContent size="form">
         <DialogHeader>
           <DialogTitle>
@@ -228,7 +251,7 @@ export default function RefundCreditNoteDialog({
             {t('cancel')}
           </Button>
           <Button
-            onClick={() => submit(booked !== null)}
+            onClick={() => submit(booked ? { ...answered, force: true } : {})}
             disabled={!account || !refundDate || owed === null || owed <= 0}
             loading={isSubmitting}
           >
@@ -237,5 +260,16 @@ export default function RefundCreditNoteDialog({
         </DialogFooter>
       </DialogContent>
     </Dialog>
+    <RecordedPaymentDialog
+      payment={open ? recorded : null}
+      busy={isSubmitting}
+      failure={failure}
+      onSame={() => {
+        onOpenChange(false)
+        onAlreadyRecorded()
+      }}
+      onAnother={() => recorded && void submit({ ...answered, expected_journal_entry_id: recorded.journal_entry_id })}
+    />
+    </>
   )
 }

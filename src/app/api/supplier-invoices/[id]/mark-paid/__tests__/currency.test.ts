@@ -16,6 +16,8 @@ vi.mock('@/lib/invoices/unlinked-verifikat', () => ({
   unlinkedVerifikatRefusal: vi.fn(async () => null),
   unlinkedVerifikat: vi.fn(async () => new Map()),
 }))
+// No payment of the same amount and date in these tests: same-payment.test.ts covers the question itself.
+vi.mock('@/lib/invoices/same-payment', () => ({ askSamePayment: vi.fn(async () => ({ ok: true, beside: null })) }))
 // The payment date's lock: mocked so it consumes no slot in the Supabase mock;
 // pinned by lib/api/v1/__tests__/check-period-lock.test.ts.
 vi.mock('@/lib/api/v1/check-period-lock', () => ({
@@ -91,6 +93,7 @@ vi.mock('@/lib/invoices/clear-settled-invoice-suggestions', () => ({
   clearSettledInvoiceSuggestions: vi.fn().mockResolvedValue(undefined),
 }))
 vi.mock('@/lib/invoices/duplicate-guard-history', () => ({
+  recordSamePaymentOverride: vi.fn(),
   recordSupplierInvoiceDuplicateGuardBypass: vi.fn().mockResolvedValue(undefined),
 }))
 // Mocked so it consumes no slot in the queued Supabase mock: edited rows'

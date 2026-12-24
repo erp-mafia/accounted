@@ -2,6 +2,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
 // Nothing stands unlinked in these tests: unlinked-verifikat.test.ts covers the check itself.
 vi.mock('@/lib/invoices/unlinked-verifikat', () => ({ unlinkedVerifikatRefusal: vi.fn(async () => null) }))
+// No payment of the same amount and date in these tests: same-payment.test.ts covers the question itself.
+vi.mock('@/lib/invoices/same-payment', () => ({ askSamePayment: vi.fn(async () => ({ ok: true, beside: null })) }))
 
 // Whether a credit note is active: mocked so it takes no slot in the Supabase
 // mock; the read is pinned by lib/invoices/__tests__/active-credit-note.test.ts.
@@ -26,6 +28,8 @@ import {
   makeCustomer,
 } from '@/tests/helpers'
 import { eventBus } from '@/lib/events'
+import { askSamePayment } from '@/lib/invoices/same-payment'
+import type { Invoice } from '@/types'
 
 const { supabase: mockSupabase, enqueue, reset, findCalls } = createQueuedMockSupabase()
 vi.mock('@/lib/supabase/server', () => ({
@@ -897,6 +901,46 @@ describe('POST /api/invoices/[id]/mark-paid', () => {
     expect(body.paid_amount).toBe(5000)
     expect(body.remaining_amount).toBe(7500)
     expect(body.paid_at).toBeNull()
+  })
+
+  describe('the same part payment sent again', () => {
+    const SEEN = '11111111-1111-4111-8111-111111111111'
+    const lines = [
+      { account_number: '1930', debit_amount: 5000, credit_amount: 0 },
+      { account_number: '1510', debit_amount: 0, credit_amount: 5000 },
+    ]
+    const post = async (body: Record<string, unknown>, over: Partial<Invoice> = {}) => {
+      enqueue({ data: makeInvoice({ id: 'inv-1', status: 'partially_paid', total: 12500, paid_amount: 5000, remaining_amount: 7500, customer: makeCustomer(), ...over }), error: null })
+      enqueue({ data: { accounting_method: 'accrual', entity_type: 'enskild_firma' }, error: null })
+      const response = await POST(createMockRequest('/api/invoices/inv-1/mark-paid', { method: 'POST', body }), createMockRouteParams({ id: 'inv-1' }))
+      return parseJsonResponse<{ error: { code: string; details: Record<string, unknown> } }>(response)
+    }
+
+    it('answers 409 with the payment that is on the invoice, and books nothing', async () => {
+      const details = { journal_entry_id: SEEN, voucher: 'B7', payment_date: '2026-03-10', amount: 5000, currency: 'SEK', recorded_at: '2026-03-10T09:00:00Z', invoice_id: 'inv-1', remaining_amount: 7500 }
+      vi.mocked(askSamePayment).mockResolvedValueOnce({ ok: false, code: 'PAYMENT_ALREADY_RECORDED', details })
+      const { status, body } = await post({ lines, payment_date: '2026-03-10', force: true })
+      expect(status).toBe(409)
+      expect(body.error).toMatchObject({ code: 'PAYMENT_ALREADY_RECORDED', details })
+      expect(mockCreateJournalEntry).not.toHaveBeenCalled()
+    })
+
+    it('hands on the payment the person saw, on an invoice and on a credit note', async () => {
+      await post({ lines, payment_date: '2026-03-10', expected_journal_entry_id: SEEN })
+      expect(vi.mocked(askSamePayment).mock.calls[0][3]).toBe(SEEN)
+
+      reset()
+      mockRefundCreditNote.mockResolvedValue({ ok: false, code: 'CREDIT_NOTE_REFUND_RACE' })
+      await post({ lines, payment_date: '2026-03-10', expected_journal_entry_id: SEEN }, { credited_invoice_id: 'inv-0' })
+      expect(mockRefundCreditNote.mock.calls[0][3]).toMatchObject({
+        beside: { journalEntryId: SEEN, actor: { user_id: 'user-1', actor_type: 'user' } },
+      })
+    })
+
+    it('answers 400 when what the person saw is not a verifikat id', async () => {
+      expect((await post({ lines, expected_journal_entry_id: 'B7' })).status).toBe(400)
+      expect(askSamePayment).not.toHaveBeenCalled()
+    })
   })
 
   it('accepts an öresavrundning overshoot: rounded "Att betala" settles the invoice in full', async () => {

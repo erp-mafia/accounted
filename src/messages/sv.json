@@ -10935,6 +10935,13 @@
     "failed_title": "Återbetalningen kunde inte registreras",
     "ore_read_failed": "Verifikatet för kreditfakturan kunde inte läsas, så beloppet att betala tillbaka är inte känt. Stäng och försök igen."
   },
+  "recorded_payment": {
+    "title": "Samma betalning igen?",
+    "body": "Betalningen på {amount} med datum {date} är redan bokförd som <link>{voucher}</link>, registrerad {time}. Är det samma betalning är du klar.",
+    "another_hint": "Registrera en till bara om samma belopp har betalats två gånger den dagen.",
+    "another": "Registrera en till",
+    "same": "Klar"
+  },
   "invoice_payment_dialog": {
     "consequence_sale_first": "Bokför först fakturans försäljning, sedan betalningen mot fakturan.",
     "consequence": "Skapar ett verifikat: betalningen bokförs mot fakturan.",

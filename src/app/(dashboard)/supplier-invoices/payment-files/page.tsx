@@ -214,7 +214,9 @@ export default function PaymentFilesPage() {
   // Sequential mark-paid per item, reusing the existing per-invoice route with
   // its duplicate-payment guard intact. Never force: a 409 duplicate means a
   // matching bank transaction is already in the feed and bank matching is the
-  // right way to settle that invoice.
+  // right way to settle that invoice. A payment of the file's amount and date
+  // that is on the invoice already is this file's, booked by an earlier press:
+  // an invoice paid in part keeps its line open.
   async function handleMarkAllPaid() {
     if (!detail || markingAll) return
     setMarkingAll(true)
@@ -231,28 +233,36 @@ export default function PaymentFilesPage() {
           continue
         }
         const label = `${item.payee_name} · ${invoice.supplier_invoice_number ?? item.reference}`
-        try {
+        /** Null when it was booked, else the server's refusal. */
+        const book = async (amount: number) => {
           const res = await fetch(`/api/supplier-invoices/${item.supplier_invoice_id}/mark-paid`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              amount: Math.min(item.amount, invoice.remaining_amount),
-              payment_date: item.payment_date,
-            }),
+            body: JSON.stringify({ amount, payment_date: item.payment_date }),
           })
-          if (res.ok) {
+          return res.ok ? null : { status: res.status, body: await res.json().catch(() => null) }
+        }
+        try {
+          // What the file paid, the amount an earlier press booked. Only when
+          // less is left than that (credited since): what is left.
+          let refused = await book(item.amount)
+          if (refused?.body?.error?.code === 'MATCH_SI_AMOUNT_EXCEEDS_REMAINING') {
+            refused = await book(invoice.remaining_amount)
+          }
+          if (!refused) {
             booked += 1
             continue
           }
-          const body = await res.json().catch(() => null)
-          if (body?.error?.code === 'SI_PAID_LIKELY_DUPLICATE') skippedDuplicate += 1
+          const code = refused.body?.error?.code
+          if (code === 'SI_PAID_LIKELY_DUPLICATE') skippedDuplicate += 1
+          else if (code === 'PAYMENT_ALREADY_RECORDED') skippedSettled += 1
           else {
             failures.push({
               id: item.id,
               label,
-              reason: getErrorMessage(body, {
+              reason: getErrorMessage(refused.body, {
                 locale,
-                statusCode: res.status,
+                statusCode: refused.status,
                 context: 'supplier_invoice',
               }),
             })

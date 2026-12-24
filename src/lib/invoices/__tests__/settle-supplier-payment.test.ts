@@ -37,6 +37,8 @@ vi.mock('@/lib/invoices/unlinked-verifikat', () => ({
   unlinkedVerifikatRefusal: vi.fn(async () => null),
   unlinkedVerifikat: vi.fn(async () => new Map()),
 }))
+// No payment of the same amount and date in these tests: same-payment.test.ts covers the question itself.
+vi.mock('@/lib/invoices/same-payment', () => ({ askSamePayment: vi.fn(async () => ({ ok: true, beside: null })) }))
 vi.mock('@/lib/payments/orders/signed-payment', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/payments/orders/signed-payment')>()),
   findSignedBankPayment: (...args: unknown[]) => mocks.signed(...args),
@@ -51,6 +53,7 @@ vi.mock('@/lib/invoices/duplicate-payment-candidates', () => ({
   findDuplicatePaymentCandidatesForSupplierInvoice: (...args: unknown[]) => mocks.duplicates(...args),
 }))
 vi.mock('@/lib/invoices/duplicate-guard-history', () => ({
+  recordSamePaymentOverride: vi.fn(),
   recordSupplierInvoiceDuplicateGuardBypass: (...args: unknown[]) => mocks.bypass(...args),
 }))
 vi.mock('@/lib/bookkeeping/supplier-invoice-entries', () => ({
@@ -82,6 +85,8 @@ vi.mock('@/lib/supplier-invoices/registration-first', () => ({
 
 import { postingPort } from '@/lib/posting/port'
 import { unlinkedVerifikatRefusal } from '@/lib/invoices/unlinked-verifikat'
+import { askSamePayment } from '@/lib/invoices/same-payment'
+import { recordSamePaymentOverride } from '@/lib/invoices/duplicate-guard-history'
 import {
   bookSupplierSettlement,
   planSupplierSettlement,
@@ -92,6 +97,15 @@ import {
 
 const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), child: () => log } as unknown as Logger
 const USER_ACTOR = { user_id: 'user-1', actor_type: 'user' as const }
+/** A payment the invoice holds, as askSamePayment names it. */
+const RECORDED = {
+  journal_entry_id: 'je-1',
+  voucher: 'E7',
+  payment_date: '2026-05-12',
+  amount: 400,
+  currency: 'SEK',
+  recorded_at: '2026-05-12T09:00:00Z',
+}
 
 function invoice(overrides: Record<string, unknown> = {}): SettleableSupplierInvoice {
   return makeSupplierInvoice({
@@ -157,6 +171,24 @@ describe('planSupplierSettlement: what every door refuses', () => {
   it('a payment while the books cannot be read', async () => {
     vi.mocked(unlinkedVerifikatRefusal).mockRejectedValueOnce(new Error('timeout'))
     const { outcome } = await plan(invoice(), { paymentDate: '2026-05-12' })
+    expect(outcome).toMatchObject({ ok: false, code: 'SI_PAID_FAILED' })
+  })
+
+  it('a payment of the same amount and date the invoice holds, whatever force says, and before the remainder is asked', async () => {
+    const refusal = { code: 'PAYMENT_ALREADY_RECORDED' as const, details: { ...RECORDED, invoice_id: 'si-1', remaining_amount: 1000 } }
+    vi.mocked(askSamePayment).mockResolvedValueOnce({ ok: false, ...refusal })
+    const { outcome } = await plan(invoice(), { amount: 1500, force: true, expectedJournalEntryId: 'je-seen', paymentDate: '2026-05-12' })
+    expect(outcome).toEqual({ ok: false, ...refusal })
+    expect(vi.mocked(askSamePayment).mock.calls[0].slice(1)).toEqual([
+      'company-1',
+      { side: 'supplier', invoiceId: 'si-1', currency: 'SEK', amount: 1500, paymentDate: '2026-05-12', remaining: 1000 },
+      'je-seen',
+    ])
+  })
+
+  it('a stated amount while the payments the invoice holds cannot be read', async () => {
+    vi.mocked(askSamePayment).mockRejectedValueOnce(new Error('timeout'))
+    const { outcome } = await plan(invoice(), { amount: 400, paymentDate: '2026-05-12' })
     expect(outcome).toMatchObject({ ok: false, code: 'SI_PAID_FAILED' })
   })
 
@@ -447,6 +479,16 @@ describe('planSupplierSettlement: the plan', () => {
     expect((await planned(invoice(), { force: true, amount: 400, paymentDate: '2026-05-12' })).plan.overridesDuplicateGuard).toBe(false)
   })
 
+  it('neither question is asked of rows that are only shown, nor the same payment of all that is left', async () => {
+    await planned(invoice(), { amount: 400, rowsOnly: true, paymentDate: '2026-05-12' })
+    await planned(invoice(), { rowsOnly: true, paymentDate: '2026-05-12' })
+    expect(mocks.duplicates).not.toHaveBeenCalled()
+    mocks.duplicates.mockResolvedValueOnce([])
+    await planned(invoice(), { paymentDate: '2026-05-12' })
+    expect(mocks.duplicates).toHaveBeenCalledTimes(1)
+    expect(askSamePayment).not.toHaveBeenCalled()
+  })
+
   it('writes nothing', async () => {
     const { db } = await planned(invoice(), { paymentDate: '2026-05-12' })
     for (const method of ['insert', 'update', 'delete']) expect(db.findCalls('supplier_invoices', method)).toEqual([])
@@ -660,6 +702,33 @@ describe('bookSupplierSettlement: one write path', () => {
     const partial = await book({ paymentDate: '2026-05-12', force: true, amount: 400 })
     await partial.book([{ data: { id: 'pay-1' } }, { data: [{ id: 'si-1' }] }])
     expect(mocks.bypass).not.toHaveBeenCalled()
+  })
+
+  it('a payment booked beside one of the same amount and date is recorded with the verifikat that was seen', async () => {
+    vi.mocked(askSamePayment).mockResolvedValueOnce({ ok: true, beside: RECORDED })
+    const another = await book({ paymentDate: '2026-05-12', amount: 400, paymentAccount: '1931', expectedJournalEntryId: 'je-1' })
+    await another.book([{ data: { id: 'pay-2' } }, { data: [{ id: 'si-1' }] }])
+    expect(vi.mocked(recordSamePaymentOverride).mock.calls).toEqual([
+      [
+        expect.objectContaining({
+          side: 'supplier',
+          companyId: 'company-1',
+          invoice: expect.objectContaining({ id: 'si-1', currency: 'SEK' }),
+          paymentAmount: 400,
+          paymentDate: '2026-05-12',
+          paymentAccount: '1931',
+          journalEntryId: 'je-pay',
+          actor: USER_ACTOR,
+          beside: RECORDED,
+        }),
+      ],
+    ])
+
+    vi.clearAllMocks()
+    mocks.paymentEntry.mockResolvedValue({ id: 'je-pay' })
+    const alone = await book({ paymentDate: '2026-05-12', amount: 400 })
+    await alone.book([{ data: { id: 'pay-1' } }, { data: [{ id: 'si-1' }] }])
+    expect(recordSamePaymentOverride).not.toHaveBeenCalled()
   })
 })
 

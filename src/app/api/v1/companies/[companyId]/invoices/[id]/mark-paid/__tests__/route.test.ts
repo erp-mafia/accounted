@@ -7,6 +7,8 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 // mock; the read is pinned by lib/invoices/__tests__/active-credit-note.test.ts.
 const { mockHasActiveCreditNote } = vi.hoisted(() => ({ mockHasActiveCreditNote: vi.fn(async (..._args: unknown[]) => false) }))
 vi.mock('@/lib/invoices/active-credit-note', () => ({ invoiceCreditedInFull: mockHasActiveCreditNote }))
+// No payment of the same amount and date in these tests: same-payment.test.ts covers the question itself.
+vi.mock('@/lib/invoices/same-payment', () => ({ askSamePayment: vi.fn(async () => ({ ok: true, beside: null })) }))
 
 beforeAll(() => {
   if (process.env.NODE_ENV !== 'test') {
@@ -72,6 +74,7 @@ import {
   createInvoiceCashEntry as mockedCash,
 } from '@/lib/bookkeeping/invoice-entries'
 import { createJournalEntry as mockedCreateJournalEntry } from '@/lib/bookkeeping/engine'
+import { askSamePayment } from '@/lib/invoices/same-payment'
 import { POST as markPaid } from '../route'
 import { eventBus } from '@/lib/events'
 import { createTableMockSupabase } from '@/tests/helpers'
@@ -399,6 +402,71 @@ describe('POST /api/v1/companies/:companyId/invoices/:id/mark-paid', () => {
     expect(res.status).toBe(400)
     const body = await res.json()
     expect(body.error.code).toBe('INVOICE_PAID_LINES_UNBALANCED')
+  })
+
+  describe('the same part payment sent again', () => {
+    const SEEN = '11111111-1111-4111-8111-111111111111'
+    const PART_PAID = { ...SENT_INVOICE, status: 'partially_paid', paid_amount: 8000, remaining_amount: 4500 }
+    const details = { journal_entry_id: SEEN, voucher: 'B7', payment_date: '2026-05-12', amount: 8000, currency: 'SEK', recorded_at: '2026-05-12T09:00:00Z', invoice_id: INVOICE_ID, remaining_amount: 4500 }
+    const post = (body: Record<string, unknown>, opts: { dryRun?: boolean; invoice?: Record<string, unknown> } = {}) => {
+      mockServiceClient.mockReturnValue(
+        createTableMockSupabase({
+          company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
+          invoices: { data: opts.invoice ?? PART_PAID, error: null },
+          company_settings: { data: { accounting_method: 'accrual', entity_type: 'enskild_firma' }, error: null },
+          invoice_payments: { data: { id: 'ip-1' }, error: null },
+        }).supabase,
+      )
+      return markPaid(
+        makeRequest(`https://x.test/api/v1/companies/${COMPANY_ID}/invoices/${INVOICE_ID}/mark-paid${opts.dryRun ? '?dry_run=true' : ''}`, {
+          payment_date: '2026-05-12',
+          lines: [
+            { account_number: '1930', debit_amount: 8000, credit_amount: 0 },
+            { account_number: '1510', debit_amount: 0, credit_amount: 8000 },
+          ],
+          ...body,
+        }),
+        detailParams(COMPANY_ID, INVOICE_ID),
+      )
+    }
+
+    // 8 000 is more than the 4 500 left: the answer is still the payment on the invoice.
+    it.each([false, true])('answers 409 with the payment that is on the invoice (dry run: %s)', async (dryRun) => {
+      vi.mocked(askSamePayment).mockResolvedValueOnce({ ok: false, code: 'PAYMENT_ALREADY_RECORDED', details })
+      const res = await post({ force: true }, { dryRun })
+      expect(res.status).toBe(409)
+      const { error } = await res.json()
+      expect(error).toMatchObject({ code: 'PAYMENT_ALREADY_RECORDED', details })
+      expect(vi.mocked(askSamePayment).mock.calls[0].slice(1)).toEqual([
+        COMPANY_ID,
+        { side: 'customer', invoiceId: INVOICE_ID, currency: 'SEK', amount: 8000, paymentDate: '2026-05-12', remaining: 4500 },
+        undefined,
+      ])
+      expect(mockedCreateJournalEntry).not.toHaveBeenCalled()
+    })
+
+    it('hands on the payment the caller saw, on an invoice and on a credit note', async () => {
+      await post({ expected_journal_entry_id: SEEN }, { dryRun: true })
+      expect(vi.mocked(askSamePayment).mock.calls[0][3]).toBe(SEEN)
+
+      mockRefundCreditNote.mockResolvedValue({ ok: false, code: 'CREDIT_NOTE_REFUND_RACE' })
+      await post({ expected_journal_entry_id: SEEN }, { invoice: { ...PART_PAID, credited_invoice_id: 'inv-0' } })
+      expect(mockRefundCreditNote.mock.calls[0][3]).toMatchObject({
+        beside: { journalEntryId: SEEN, actor: { user_id: USER_ID, actor_id: 'ak_1', actor_type: 'api_key', actor_label: 'CI key' } },
+      })
+    })
+
+    it('refuses while the payments the invoice holds cannot be read', async () => {
+      vi.mocked(askSamePayment).mockRejectedValueOnce(new Error('statement timeout'))
+      const res = await post({}, { dryRun: true })
+      expect(res.status).toBe(500)
+      expect(mockedCreateJournalEntry).not.toHaveBeenCalled()
+    })
+
+    it('answers 400 when what the caller saw is not a verifikat id', async () => {
+      expect((await post({ expected_journal_entry_id: 'B7' })).status).toBe(400)
+      expect(askSamePayment).not.toHaveBeenCalled()
+    })
   })
 
   it('returns 400 MATCH_AMOUNT_EXCEEDS_REMAINING when custom lines overpay the invoice', async () => {

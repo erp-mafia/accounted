@@ -31,6 +31,11 @@ vi.mock('@/lib/bookkeeping/cancel-orphaned-entry', () => ({
 // What it reads is tested in unlinked-verifikat.test.ts.
 const mockStanding = vi.hoisted(() => vi.fn(async (): Promise<unknown> => null))
 vi.mock('@/lib/invoices/unlinked-verifikat', () => ({ unlinkedVerifikatRefusal: mockStanding }))
+// No refund of the same amount and date unless a test says so: same-payment.test.ts covers the question itself.
+const mockAskSamePayment = vi.hoisted(() => vi.fn(async (..._args: unknown[]): Promise<unknown> => ({ ok: true, beside: null })))
+vi.mock('@/lib/invoices/same-payment', () => ({ askSamePayment: mockAskSamePayment }))
+const mockRecordOverride = vi.hoisted(() => vi.fn())
+vi.mock('@/lib/invoices/duplicate-guard-history', () => ({ recordSamePaymentOverride: mockRecordOverride }))
 
 import { buildCreditNoteRefundLines, describeRefundFailure, refundCreditNote, type RefundCreditNoteRow } from '../refund-credit-note'
 
@@ -264,6 +269,69 @@ describe('refundCreditNote', () => {
     expect(mockPostJournalEntry).not.toHaveBeenCalled()
   })
 
+  describe('part of the credit, paid back by the person\'s own rows', () => {
+    const RECORDED = { journal_entry_id: 'je-1', voucher: 'A7', payment_date: '2026-10-26', amount: 4000, currency: 'SEK', recorded_at: '2026-10-26T09:00:00Z' }
+    const part = {
+      creditNote: { ...CREDIT_NOTE, paid_amount: -4000 },
+      refundDate: '2026-10-26',
+      settlementAccountNumber: '1930',
+      customLines: [
+        { account_number: '1510', debit_amount: 4000, credit_amount: 0 },
+        { account_number: '1930', debit_amount: 0, credit_amount: 4000 },
+      ],
+    }
+
+    it('refuses the same rows sent again, the dry run and force included, and writes nothing', async () => {
+      const refusal = { ok: false, code: 'PAYMENT_ALREADY_RECORDED', details: { ...RECORDED, invoice_id: 'cn-1', remaining_amount: 6500 } }
+      for (const over of [{}, { dryRun: true }, { force: true }]) {
+        reset()
+        enqueueReads()
+        mockAskSamePayment.mockResolvedValueOnce(refusal)
+        expect(await refundCreditNote(supabase as never, 'company-1', 'user-1', { ...part, ...over })).toEqual(refusal)
+      }
+      expect(mockAskSamePayment.mock.calls[0].slice(1)).toEqual([
+        'company-1',
+        { side: 'customer', invoiceId: 'cn-1', currency: 'SEK', amount: 4000, paymentDate: '2026-10-26', remaining: 6500 },
+        undefined,
+      ])
+      expect(mockPostJournalEntry).not.toHaveBeenCalled()
+    })
+
+    it('refuses while the refunds the credit note holds cannot be read', async () => {
+      enqueueReads()
+      mockAskSamePayment.mockRejectedValueOnce(new Error('statement timeout'))
+      expect(await refundCreditNote(supabase as never, 'company-1', 'user-1', part)).toMatchObject({ ok: false, code: 'DB_ERROR' })
+      expect(mockPostJournalEntry).not.toHaveBeenCalled()
+    })
+
+    it('books another one beside the refund that was seen, and records who and which', async () => {
+      const actor = { user_id: 'user-1', actor_type: 'user' as const }
+      enqueueReads()
+      enqueue({ data: [] }) // already-booked guard: nothing
+      enqueue({ data: [{ id: 'cn-1' }] }) // compare-and-set
+      mockAskSamePayment.mockResolvedValueOnce({ ok: true, beside: RECORDED })
+
+      const result = await refundCreditNote(supabase as never, 'company-1', 'user-1', { ...part, beside: { journalEntryId: 'je-1', actor } })
+
+      expect(result).toMatchObject({ ok: true, amount: 4000, owedAfter: 2500, journalEntryId: 'je-refund' })
+      expect(mockAskSamePayment.mock.calls[0][3]).toBe('je-1')
+      expect(mockRecordOverride.mock.calls).toEqual([
+        [
+          {
+            side: 'customer',
+            companyId: 'company-1',
+            invoice: { id: 'cn-1', number: 'KR-7', currency: 'SEK' },
+            paymentAmount: 4000,
+            paymentDate: '2026-10-26',
+            journalEntryId: 'je-refund',
+            actor,
+            beside: RECORDED,
+          },
+        ],
+      ])
+    })
+  })
+
   it('refuses a locked refund date before anything is written', async () => {
     enqueueReads()
     enqueue({ data: [] })
@@ -439,6 +507,9 @@ describe('refundCreditNote when the credit note\'s verifikat booked the öresavr
     })
     // 400 + 600 = the 1 000 1510 carries; 400 + 599,75 = the credit's 999,75.
     expect(last).toMatchObject({ ok: true, amount: 600, owedAfter: 0, paidAmount: -999.75 })
+    // The compare-and-set lets in the -400 the plan read: a bound on the amount itself matches nothing.
+    expect(findCalls('invoices', 'gt')).toEqual([['paid_amount', -400.005]])
+    expect(findCalls('invoices', 'lt')).toEqual([['paid_amount', -399.995]])
   })
 
   it('takes the person\'s own rows for what 1510 carries, and no more', async () => {

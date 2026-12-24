@@ -35,6 +35,11 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
+### Payments: a part payment sent twice (2026-12)
+
+- **Changed: \`POST /invoices/{id}/mark-paid\` with custom \`lines\`, and \`POST /supplier-invoices/{id}/mark-paid\` with an \`amount\`, ask before they book a payment of the same amount and \`payment_date\` as one already on the document** (2026-12-24). The answer is \`409 PAYMENT_ALREADY_RECORDED\`, under dry-run too, with the payment on file in \`details\` (\`journal_entry_id\`, \`voucher\`, \`amount\`, \`recorded_at\`) and \`remaining_amount\`. When an earlier call got no answer, that is the payment it booked: stop there. When this is another payment, resend with the new optional \`expected_journal_entry_id\` set to \`details.journal_entry_id\` and a new Idempotency-Key; \`force\` does not answer it. A payment of all that is left states no amount and is not asked about.
+- **Fix: a credit note can be refunded in more than one part** (2026-12-24). Every refund after the first answered \`409 CREDIT_NOTE_REFUND_RACE\`. The API version date is unchanged.
+
 ### Accrual schedules: finishing the credit of an invoice (2026-12)
 
 - **Changed: \`POST /accrual-schedules/{id}/cancel\` also takes an invoice's schedule when the credit of the invoice did not reverse every posted month** (2026-12-24), because its year is locked for instance. It answered \`400 ACCRUAL_CANCEL_NOT_MANUAL\`. The months still standing are reversed and the schedule is cancelled; a month already reversed is left as it is. An invoice's schedule that no credit has touched is still refused: credit the invoice.

@@ -25,12 +25,14 @@ import { planSupplierPayment } from '@/lib/invoices/apply-supplier-payment'
 import { clearSettledInvoiceSuggestions } from '@/lib/invoices/clear-settled-invoice-suggestions'
 import { findDuplicatePaymentCandidatesForSupplierInvoice } from '@/lib/invoices/duplicate-payment-candidates'
 import {
+  recordSamePaymentOverride,
   recordSupplierInvoiceDuplicateGuardBypass,
   type DuplicateGuardBypassActor,
 } from '@/lib/invoices/duplicate-guard-history'
 import { paidAtFromDate } from '@/lib/invoices/paid-at'
 import { emitSupplierInvoicePaidIfSettled } from '@/lib/invoices/paid-events'
 import { futurePaymentDateRefusal } from '@/lib/invoices/payment-date'
+import { askSamePayment, type RecordedPayment } from '@/lib/invoices/same-payment'
 import {
   recordSupplierInvoicePaymentRow,
   removeSupplierInvoicePaymentRow,
@@ -64,7 +66,8 @@ import type { CreateJournalEntryInput, CreateJournalEntryLineInput, Supplier, Su
  *
  *   planSupplierSettlement   every refusal and every read, no write: a payable
  *     document, a date not ahead of today, no signed bank payment, an open
- *     period, the ledger plan (planSupplierPayment, the only payment math), the
+ *     period, no payment of the same amount and date that the caller has not
+ *     seen, the ledger plan (planSupplierPayment, the only payment math), the
  *     kontantmetoden refusals, the registration a deferring company books
  *     first, the SEK of a foreign payment, edited rows, the duplicate guard.
  *     The dry run of every door. A door that shows or refuses more (v1's
@@ -106,6 +109,10 @@ export interface SupplierSettlementInput {
   notes?: string
   /** Book past the duplicate warning. Never past any other refusal. */
   force?: boolean
+  /** The verifikat of a payment of this amount and date the caller has seen on the invoice: this is another one (same-payment.ts). */
+  expectedJournalEntryId?: string
+  /** Only the rows are shown, nothing is booked: neither question a person can answer is asked. */
+  rowsOnly?: boolean
 }
 
 /** A mark-paid request body (MarkSupplierInvoicePaidSchema) as settlement input. */
@@ -119,6 +126,7 @@ export function supplierSettlementInput(body: z.infer<typeof MarkSupplierInvoice
     lines: body.lines,
     notes: body.notes,
     force: body.force,
+    expectedJournalEntryId: body.expected_journal_entry_id,
   }
 }
 
@@ -148,6 +156,8 @@ export interface SupplierSettlementPlan {
   linesPeriodId: string | null
   /** The duplicate guard applied and the caller overrode it: the voucher records that. */
   overridesDuplicateGuard: boolean
+  /** The payment of the same amount and date the caller has seen and books this one beside: recorded too. */
+  beside: RecordedPayment | null
   lastPaymentAccount: string | null
 }
 
@@ -240,6 +250,26 @@ export async function planSupplierSettlement(
     return { ok: false, code: 'VALIDATION_ERROR', details: { field: 'amount', message: 'amount must be positive.' } }
   }
 
+  // The same payment sent again, its first answer lost. Asked before the
+  // remainder is, so a repeat hears which payment is booked rather than that
+  // the amount is too large. No force: the way on is naming that payment.
+  let beside: RecordedPayment | null = null
+  if (input.amount !== undefined && !input.rowsOnly) {
+    try {
+      const asked = await askSamePayment(
+        supabase,
+        companyId,
+        { side: 'supplier', invoiceId: invoice.id, currency: invoice.currency, amount: paymentAmount, paymentDate, remaining: owed },
+        input.expectedJournalEntryId,
+      )
+      if (!asked.ok) return { ok: false, code: asked.code, details: { ...asked.details } }
+      beside = asked.beside
+    } catch (err) {
+      log.error('supplier payment stopped: the payments the invoice holds could not be read', err as Error)
+      return { ok: false, code: 'SI_PAID_FAILED', details: { reason: getErrorMessage(err, { context: 'invoice' }) } }
+    }
+  }
+
   const ledger = planSupplierPayment(invoice, paymentAmount)
   if (!ledger.ok) return { ok: false, code: ledger.code, details: ledger.details }
   const { newPaidAmount, newRemaining, newStatus, isFullyPaid } = ledger.plan
@@ -326,11 +356,12 @@ export async function planSupplierSettlement(
 
   // Duplicate guard: last, so a warning never hides a refusal. A bank row that
   // already looks like this payment is surfaced before a new payment entry is
-  // booked; a partial is an explicit, deliberate action and is not asked about.
+  // booked; a partial is an explicit, deliberate action and is not asked about
+  // a bank row.
   // match_reason `already_booked` is a row that is already a verifikat: the
   // remedy is a rättelse, not a link, and the UI words it that way.
   const force = input.force === true
-  if (isFullyPaid && !force) {
+  if (isFullyPaid && !force && !input.rowsOnly) {
     const candidates = await findDuplicatePaymentCandidatesForSupplierInvoice(supabase, {
       companyId,
       invoice: {
@@ -370,6 +401,7 @@ export async function planSupplierSettlement(
       registration,
       linesPeriodId,
       overridesDuplicateGuard: force && isFullyPaid,
+      beside,
       lastPaymentAccount: (settingsRead.data as { last_supplier_payment_account?: string | null } | null)?.last_supplier_payment_account ?? null,
     },
   }
@@ -502,6 +534,19 @@ export async function bookSupplierSettlement(
       paymentAccount: input.paymentAccount ?? null,
       journalEntryId,
       actor,
+    })
+  }
+  if (plan.beside) {
+    await recordSamePaymentOverride({
+      side: 'supplier',
+      companyId,
+      invoice: { id: invoice.id, number: invoice.supplier_invoice_number ?? null, currency: invoice.currency ?? null },
+      paymentAmount,
+      paymentDate,
+      paymentAccount: input.paymentAccount ?? null,
+      journalEntryId,
+      actor,
+      beside: plan.beside,
     })
   }
 

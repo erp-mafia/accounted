@@ -25,6 +25,12 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs'
 import { useToast } from '@/components/ui/use-toast'
 import { KonteringLinesEditor } from '@/components/bookkeeping/KonteringLinesEditor'
 import LinkVoucherPicker from '@/components/invoices/LinkVoucherPicker'
+import {
+  paymentOnFile,
+  RecordedPaymentDialog,
+  type PaymentAnswers,
+  type PaymentOnFile,
+} from '@/components/invoices/RecordedPaymentDialog'
 import { carriedSekOf } from '@/lib/bookkeeping/ledger-carried-sek'
 import { proposePaymentLines, resolveInvoicePaymentSourceType } from '@/lib/bookkeeping/propose-payment-lines'
 import { getAmountToPay } from '@/lib/bookkeeping/invoice-rounding'
@@ -67,6 +73,8 @@ interface PaymentBookingDialogProps {
   onOpenChange: (open: boolean) => void
   invoice: InvoiceWithRelations
   onSuccess: () => void
+  /** The payment was on the invoice already, and the page does not show it yet. */
+  onAlreadyRecorded: () => void
 }
 
 const BLANK_LINE: FormLine = { account_number: '', debit_amount: '', credit_amount: '', line_description: '' }
@@ -84,6 +92,7 @@ export default function PaymentBookingDialog({
   onOpenChange,
   invoice,
   onSuccess,
+  onAlreadyRecorded,
 }: PaymentBookingDialogProps) {
   const { toast } = useToast()
   const router = useRouter()
@@ -120,6 +129,10 @@ export default function PaymentBookingDialog({
   const [failure, setFailure] = useDialogFailure(open)
   const [isInitialized, setIsInitialized] = useState(false)
   const [duplicateCandidates, setDuplicateCandidates] = useState<DuplicateCandidate[] | null>(null)
+  // The payment the invoice holds already, asked about in this dialog's place,
+  // and what the person has answered so far: both questions can come.
+  const [recorded, setRecorded] = useState<PaymentOnFile | null>(null)
+  const [answered, setAnswered] = useState<PaymentAnswers>({})
   const [tab, setTab] = useState<'new' | 'existing'>('new')
   // Drives the "Befintlig verifikation" picker copy: cash links against a 19xx
   // debit, accrual against a 1510 credit.
@@ -151,6 +164,7 @@ export default function PaymentBookingDialog({
     if (!open) {
       setIsInitialized(false)
       setDuplicateCandidates(null)
+      setRecorded(null)
       setTab('new')
       setSourceType(null)
       setNextVoucher(null)
@@ -310,11 +324,12 @@ export default function PaymentBookingDialog({
     setLines((prev) => prev.filter((_, i) => i !== index))
   }
 
-  const submit = async (force: boolean) => {
+  const submit = async (answers: PaymentAnswers) => {
     setFailure(null)
     if (!isBalanced) return
 
     setIsSubmitting(true)
+    setAnswered(answers)
 
     try {
       const apiLines = lines
@@ -338,7 +353,7 @@ export default function PaymentBookingDialog({
         body: JSON.stringify({
           payment_date: paymentDate,
           lines: apiLines,
-          ...(force ? { force: true } : {}),
+          ...answers,
         }),
       })
 
@@ -349,6 +364,13 @@ export default function PaymentBookingDialog({
           const details = (data as { error?: { details?: { candidates?: DuplicateCandidate[] } } })
             ?.error?.details
           setDuplicateCandidates(details?.candidates ?? [])
+          setRecorded(null)
+          setIsSubmitting(false)
+          return
+        }
+        const onFile = paymentOnFile(data)
+        if (onFile) {
+          setRecorded(onFile)
           setIsSubmitting(false)
           return
         }
@@ -368,8 +390,8 @@ export default function PaymentBookingDialog({
     setIsSubmitting(false)
   }
 
-  const handleSubmit = () => submit(false)
-  const handleForceSubmit = () => submit(true)
+  const handleSubmit = () => submit({})
+  const handleForceSubmit = () => submit({ ...answered, force: true })
   // Enter presses the primary (submitOnEnter); past the duplicate warning
   // only a press of "Bokför ändå" books.
   const showsDuplicates = !!duplicateCandidates && duplicateCandidates.length > 0
@@ -381,7 +403,8 @@ export default function PaymentBookingDialog({
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <>
+    <Dialog open={open && !recorded} onOpenChange={onOpenChange}>
       <DialogContent size="wide" onKeyDown={(e) => submitOnEnter(e, handleSubmit, canSubmit)}>
         <DialogHeader>
           <DialogTitle>
@@ -605,5 +628,16 @@ export default function PaymentBookingDialog({
         ) : null}
       </DialogContent>
     </Dialog>
+    <RecordedPaymentDialog
+      payment={open ? recorded : null}
+      busy={isSubmitting}
+      failure={failure}
+      onSame={() => {
+        onOpenChange(false)
+        onAlreadyRecorded()
+      }}
+      onAnother={() => recorded && void submit({ ...answered, expected_journal_entry_id: recorded.journal_entry_id })}
+    />
+    </>
   )
 }

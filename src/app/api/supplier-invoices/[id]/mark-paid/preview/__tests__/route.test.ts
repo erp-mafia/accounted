@@ -12,6 +12,7 @@ vi.mock('@/lib/invoices/unlinked-verifikat', () => ({
   unlinkedVerifikatRefusal: vi.fn(async () => null),
   unlinkedVerifikat: vi.fn(async () => new Map()),
 }))
+vi.mock('@/lib/invoices/same-payment', () => ({ askSamePayment: vi.fn() }))
 // The payment date's lock: mocked so it consumes no slot in the Supabase mock;
 // pinned by lib/api/v1/__tests__/check-period-lock.test.ts.
 vi.mock('@/lib/api/v1/check-period-lock', () => ({
@@ -60,6 +61,7 @@ vi.mock('@/lib/supplier-invoices/registration-first', () => ({
 }))
 
 import { createJournalEntry } from '@/lib/bookkeeping/engine'
+import { askSamePayment } from '@/lib/invoices/same-payment'
 import { planRegistrationBeforeSettlement } from '@/lib/supplier-invoices/registration-first'
 import {
   createSupplierInvoiceCashEntry,
@@ -172,6 +174,14 @@ describe('GET /api/supplier-invoices/[id]/mark-paid/preview', () => {
     const res = await GET(makeReq(), createMockRouteParams({ id: 'si-1' }))
     expect(res.status).toBe(200)
     expect(mockSupabase.from).not.toHaveBeenCalledWith('transactions')
+  })
+
+  it('shows the rows of a part payment whatever the invoice holds: whether it is the same one again is the POST\'s to ask', async () => {
+    enqueue({ data: roundedInvoice({ registration_journal_entry_id: 'je-reg', status: 'partially_paid', paid_amount: 400, remaining_amount: 834.56 }) })
+    enqueue({ data: { accounting_method: 'accrual' } })
+    const res = await GET(makeReq('amount=400&payment_account=1930'), createMockRouteParams({ id: 'si-1' }))
+    expect(res.status).toBe(200)
+    expect(askSamePayment).not.toHaveBeenCalled()
   })
 
   it('kontantmetod + öresavrundning: previews the whole-krona payment and the 3740 residual', async () => {
