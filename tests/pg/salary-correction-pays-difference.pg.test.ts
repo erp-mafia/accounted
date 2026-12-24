@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
-import { earlierPayUnknown, paidBeforeFromChain, payableAmount, type EarlierPayAnswer } from '@/lib/salary/payment/payable'
+import type { EarlierPayAnswer } from '@/lib/payments/orders/status'
+import { earlierPayUnknown, paidBeforeFromChain, payableAmount } from '@/lib/salary/payment/payable'
 import { getPool, withUserContext } from './setup'
 import { insertAuthUser, insertCashAccount, insertCompanyMember, seedCompany } from './fixtures'
 
@@ -303,14 +304,12 @@ describe('salary_run_payable_amounts', () => {
     const paysOf = (...amounts: number[]): Pay[] => [null, ...amounts.flatMap((amount) => endings.map((ending) => ({ ...ending, amount })))]
     const NETS = { original: 30000, first: 31000, second: 32000 }
     // One employee for each pair: the whole net on the first run, the difference or the whole net on its correction.
-    const cases = await Promise.all(
-      paysOf(NETS.original).flatMap((original) =>
-        paysOf(NETS.first - NETS.original, NETS.first).map(async (first) => ({
-          employeeId: await insertEmployee(c.companyId, c.userId, 'Anna', 'Andersson'),
-          pays: { original, first },
-        })),
-      ),
-    )
+    const cases: Array<{ employeeId: string; pays: { original: Pay; first: Pay } }> = []
+    for (const original of paysOf(NETS.original)) {
+      for (const first of paysOf(NETS.first - NETS.original, NETS.first)) {
+        cases.push({ employeeId: await insertEmployee(c.companyId, c.userId, 'Anna', 'Andersson'), pays: { original, first } })
+      }
+    }
     const rosterOf = (net: number) => Object.fromEntries(cases.map(({ employeeId }) => [employeeId, { net, tax: 9000 }]))
     const original = await insertRun(c, 'approved', rosterOf(NETS.original))
     const first = await insertRun(c, 'approved', rosterOf(NETS.first), original)

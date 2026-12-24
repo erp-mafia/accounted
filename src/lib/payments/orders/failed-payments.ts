@@ -27,13 +27,12 @@ import { addDaysIso, todayIsoStockholm } from '@/lib/dates/iso'
 import { sumOre } from '@/lib/money'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { readInSlices } from '@/lib/supabase/read-in-slices'
-import { EARLIER_PAY_ANSWERS } from '@/lib/salary/payment/payable'
 import { SALARY_PAYOUT_WINDOW_DAYS } from '@/lib/transactions/salary-run-payouts'
 import type { InvoicePaymentFailedDue, PaymentsInStoppedSigningDue, SalaryPaymentsFailedDue } from '@/lib/worklist/types'
 import { PAYABLE_SUPPLIER_INVOICE_STATUSES } from '../batch-eligibility'
 import { PAYMENT_REFUSAL_CODES } from './failed-payment-reason'
 import { payKey, salariesThatLeft, type SalaryPayment } from './salary-looks-paid'
-import { embeddedStatusOf, endedAtBank, isKeptInStoppedSigning, type EmbeddedStatus, type PaymentOrderStatus } from './status'
+import { EARLIER_PAY_ANSWERS, embeddedStatusOf, endedAtBank, isKeptInStoppedSigning, type EmbeddedStatus, type PaymentOrderStatus } from './status'
 
 export const FAILED_PAYMENT_ORDER_STATUSES = ['rejected', 'failed'] as const satisfies readonly PaymentOrderStatus[]
 

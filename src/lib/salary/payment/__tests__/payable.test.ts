@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { createRowsMockSupabase, createTableMockSupabase } from '@/tests/helpers'
-import type { PaymentOrderStatus } from '@/lib/payments/orders/status'
+import type { EarlierPayAnswer, PaymentOrderStatus } from '@/lib/payments/orders/status'
 import { effectiveNetPayout } from '../effective-net'
 import {
   earlierPayUnknown,
@@ -11,7 +11,6 @@ import {
   paidBeforeFromChain,
   payableAmount,
   type CorrectionPaidBefore,
-  type EarlierPayAnswer,
   type EarlierPayRow,
 } from '../payable'
 

@@ -64,7 +64,16 @@ export const SIGNED_PAYMENT_ORDER_STATUSES: ReadonlySet<PaymentOrderStatus> = ne
 export const BANK_HELD_PAYMENT_ORDER_STATUSES: readonly PaymentOrderStatus[] = ['submitted', ...SIGNED_PAYMENT_ORDER_STATUSES]
 
 /** Ended without the bank paying it. */
-const ENDED_UNPAID_PAYMENT_ORDER_STATUSES: ReadonlySet<string> = new Set(['rejected', 'cancelled', 'failed'])
+export const ENDED_UNPAID_PAYMENT_ORDER_STATUSES: ReadonlySet<string> = new Set(['rejected', 'cancelled', 'failed'])
+
+/**
+ * What a person says of a salary whose payment ended without paying it, on the
+ * correction that has to know (lib/salary/payment/earlier-pay.ts): the employee
+ * has got the money another way, or has not got it. Kept as an event of these
+ * types on the payment's own log.
+ */
+export const EARLIER_PAY_ANSWERS = ['paid_elsewhere', 'not_paid'] as const
+export type EarlierPayAnswer = (typeof EARLIER_PAY_ANSWERS)[number]
 
 /**
  * Whether an order that reached the provider counts as a bank payment the

@@ -21,10 +21,11 @@ import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { bankRefusedStatus } from '@/lib/payments/orders/failed-payments'
 import { salariesLookingPaid } from '@/lib/payments/orders/salary-looks-paid'
+import type { EarlierPayAnswer } from '@/lib/payments/orders/status'
 import type { PaymentOrderRow } from '@/lib/payments/orders/types'
 import { readInSlices } from '@/lib/supabase/read-in-slices'
 import { createServiceClient } from '@/lib/supabase/server'
-import { loadCorrectionPaidBefore, type EarlierPay, type EarlierPayAnswer, type PayableRunRef } from './payable'
+import { loadCorrectionPaidBefore, type EarlierPay, type PayableRunRef } from './payable'
 
 /** One earlier pay to answer for. */
 export interface EndedEarlierPay extends EarlierPay {

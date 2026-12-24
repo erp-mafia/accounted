@@ -52,7 +52,12 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { roundOre } from '@/lib/money'
-import { FINAL_PAYMENT_ORDER_STATUSES, type PaymentOrderStatus } from '@/lib/payments/orders/status'
+import {
+  EARLIER_PAY_ANSWERS,
+  ENDED_UNPAID_PAYMENT_ORDER_STATUSES,
+  type EarlierPayAnswer,
+  type PaymentOrderStatus,
+} from '@/lib/payments/orders/status'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { readInSlices } from '@/lib/supabase/read-in-slices'
 import { effectiveNetPayout, type EffectiveNetInput } from './effective-net'
@@ -69,15 +74,6 @@ export interface PaidBeforeEntry {
   /** The employee's name as the chain's roster names it, for an employee no longer on the correction. */
   name: string
 }
-
-/**
- * What a person says of an earlier pay whose bank payment ended without
- * paying it, on the correction that has to know: the employee has got the
- * money another way, or has not got it. Kept as an event of these types on the
- * payment's own log (earlier-pay.ts).
- */
-export const EARLIER_PAY_ANSWERS = ['paid_elsewhere', 'not_paid'] as const
-export type EarlierPayAnswer = (typeof EARLIER_PAY_ANSWERS)[number]
 
 /** One employee's pay on one run of the chain. */
 export interface EarlierPayRow extends EffectiveNetInput {
@@ -119,9 +115,6 @@ export interface OverpaidEmployee {
 /** Corrections of corrections deeper than this are refused as a broken chain rather than walked forever. */
 const MAX_CHAIN_DEPTH = 50
 
-/** Whether a bank payment is over without having paid. */
-const endedUnpaid = (status: PaymentOrderStatus) => status !== 'executed' && FINAL_PAYMENT_ORDER_STATUSES.has(status)
-
 /** The effective net rounded to öre: what an ordinary run pays. */
 export function effectiveNetOre(row: EffectiveNetInput): number {
   return roundOre(effectiveNetPayout(row))
@@ -154,7 +147,7 @@ function withRun(before: PaidSoFar, row: EarlierPayRow): PaidSoFar {
   const net = Math.max(0, effectiveNetOre(row))
   const name = row.name || before.name
   const payment = row.payment ?? null
-  const ended = payment !== null && endedUnpaid(payment.status)
+  const ended = payment !== null && ENDED_UNPAID_PAYMENT_ORDER_STATUSES.has(payment.status)
   const known = payment && !ended && payment.amount >= net ? NOTHING_PAID : before
   const pay = payment && { payment_order_id: payment.id, employee_id: row.employee_id, name, amount: payment.amount }
   const missing = ended && payment.answer === 'not_paid'
@@ -292,19 +285,19 @@ async function readChainPayments(
         .order('id', { ascending: false })
         .range(from, to) as unknown as PromiseLike<{ data: ChainPaymentRow[] | null; error: { message: string } | null }>,
   )
+  const ended = (payment: ChainPaymentRow) => ENDED_UNPAID_PAYMENT_ORDER_STATUSES.has(payment.status)
   const speaking = new Map<string, ChainPaymentRow>()
   for (const payment of newestFirst) {
     const pay = `${payment.salary_run_id}:${payment.employee_id}`
     const other = speaking.get(pay)
-    if (!other || (endedUnpaid(other.status) && !endedUnpaid(payment.status))) speaking.set(pay, payment)
+    if (!other || (ended(other) && !ended(payment))) speaking.set(pay, payment)
   }
   for (const [pay, payment] of speaking) {
     const fileMadeAt = runs.get(payment.salary_run_id)?.payment_file_generated_at
-    if (endedUnpaid(payment.status) && fileMadeAt && Date.parse(fileMadeAt) > Date.parse(payment.created_at)) speaking.delete(pay)
+    if (ended(payment) && fileMadeAt && Date.parse(fileMadeAt) > Date.parse(payment.created_at)) speaking.delete(pay)
   }
 
-  const ended = [...speaking.values()].filter((payment) => endedUnpaid(payment.status)).map((payment) => payment.id)
-  const said = await readInSlices<AnswerRow>(ended, (slice) =>
+  const said = await readInSlices<AnswerRow>([...speaking.values()].filter(ended).map((payment) => payment.id), (slice) =>
     supabase
       .from('payment_order_events')
       .select('payment_order_id, event_type, detail')
