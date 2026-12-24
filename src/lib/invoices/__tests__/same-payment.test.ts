@@ -81,7 +81,7 @@ describe('askSamePayment', () => {
     expect([amount, again]).toEqual([260.87, 259.34])
 
     const held = { ...first, invoice_id: 'inv-1', amount, journal_entry: { ...(first.journal_entry as Row), lines: rows } }
-    const sent = { side: 'customer', invoiceId: 'inv-1', currency: 'EUR', amount: again, lines: rows } as const
+    const sent: Partial<Asked> = { side: 'customer', invoiceId: 'inv-1', currency: 'EUR', amount: again, lines: rows }
     expect(await ask([held], sent)).toMatchObject({ ok: false, details: { journal_entry_id: 'je-1', amount: 260.87, currency: 'EUR' } })
     // Other kronor is another payment, whatever amount they come out as.
     expect(await ask([held], { ...sent, amount, lines: [{ debit_amount: 3000.01, credit_amount: 0 }] })).toEqual({ ok: true, beside: null })
@@ -89,7 +89,7 @@ describe('askSamePayment', () => {
 
   it('goes by the amount when the rows are in the invoice\'s own kronor', async () => {
     const held = { ...first, invoice_id: 'inv-1', journal_entry: { ...(first.journal_entry as Row), lines: [{ debit_amount: 1000 }] } }
-    const sent = { side: 'customer', invoiceId: 'inv-1', lines: [{ debit_amount: 400 }] } as const
+    const sent: Partial<Asked> = { side: 'customer', invoiceId: 'inv-1', lines: [{ debit_amount: 400 }] }
     expect(await ask([held], sent)).toMatchObject({ ok: false, details: { amount: 400 } })
   })
 
