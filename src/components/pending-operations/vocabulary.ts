@@ -452,30 +452,28 @@ export function registerBookedSupplierInvoiceBulkLine(count: number): string {
 }
 
 // Structured rejection categories. One canonical list: /pending's reject
-// dialog and the chat approval card's reject form render the same options
-// and store the same values (surfaced back to the agent via
-// gnubok_get_recent_rejections).
-export const REJECTION_CATEGORY_LABELS: Record<PendingOperationRejectionCategory, string> = {
-  wrong_category: 'Fel kategori / konto',
-  wrong_amount: 'Fel belopp',
-  duplicate: 'Dubblett',
-  wrong_period: 'Fel period',
-  other: 'Annat',
-}
+// dialog, the review chips and the chat approval card's reject form offer the
+// same options in this order and store the same values (surfaced back to the
+// agent via gnubok_get_recent_rejections).
+export const REJECTION_CATEGORIES: readonly PendingOperationRejectionCategory[] = [
+  'wrong_category',
+  'wrong_amount',
+  'duplicate',
+  'wrong_period',
+  'other',
+]
 
-// Rejections nobody made: shown on a resolved operation, never offered in a picker.
-const SYSTEM_REJECTION_LABELS: Record<PendingOperationSystemRejectionCategory, string> = {
-  expired: 'Utgick automatiskt',
-  superseded: 'Ersatt',
-  failed: 'Misslyckades vid godkännandet',
-}
-
-export function rejectionCategoryLabel(
+/**
+ * The pending.* message key that names a rejection category: a person's (the
+ * list above) or one nobody made (expired, superseded, failed: shown on a
+ * resolved operation, never offered in a picker). The words live in the
+ * catalogue so they follow the reader's language; this module is also read by
+ * the server, so it hands out the key and the screen translates it.
+ */
+export function rejectionCategoryKey(
   category: PendingOperationRejectionCategory | PendingOperationSystemRejectionCategory,
 ): string {
-  return category in REJECTION_CATEGORY_LABELS
-    ? REJECTION_CATEGORY_LABELS[category as PendingOperationRejectionCategory]
-    : SYSTEM_REJECTION_LABELS[category as PendingOperationSystemRejectionCategory]
+  return `rejection_${category}`
 }
 
 /**
