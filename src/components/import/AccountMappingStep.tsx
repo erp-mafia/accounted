@@ -40,7 +40,6 @@ import type { ImportNotice } from '@/lib/import/notices'
 import { isAccountNumber } from '@/lib/invariants/account-number'
 import type { BASAccount } from '@/types'
 import {
-  defaultRateForVatTreatment,
   vatTreatmentsForAccountClass,
   type AccountVatTreatment,
 } from '@/lib/vat/account-vat-treatment'
@@ -50,6 +49,7 @@ import {
   needsMomskodChoice,
   rcBasisPairFindings,
   rcMomskodSetAside,
+  vatRateForPickedMomskod,
 } from '@/lib/import/account-vat-treatment'
 import type { RcBasisPairFinding } from '@/lib/import/rc-basis-pairs'
 import {
@@ -588,18 +588,18 @@ export default function AccountMappingStep({
                         <>
                         <div className="flex gap-2">
                           <Select
+                            // A VAT registration abroad decides the code of its accounts.
+                            disabled={mapping.defaultVatTreatment === 'foreign_registration'}
                             value={mapping.defaultVatTreatment ?? 'none'}
                             onValueChange={(value) => {
                               const treatment = value === 'none'
                                 ? null
                                 : value as AccountVatTreatment
-                              const accountClass = Number(mapping.sourceAccount.charAt(0))
-                              const rate = treatment
-                                ? mapping.defaultVatRate == null || mapping.vatTreatmentSuggested
-                                  ? defaultRateForVatTreatment(treatment, accountClass)
-                                  : mapping.defaultVatRate
-                                : mapping.defaultVatRate ?? null
-                              handleVatTreatmentChange(mapping.sourceAccount, treatment, rate)
+                              handleVatTreatmentChange(
+                                mapping.sourceAccount,
+                                treatment,
+                                vatRateForPickedMomskod(mapping, treatment),
+                              )
                             }}
                           >
                             <SelectTrigger
@@ -625,9 +625,15 @@ export default function AccountMappingStep({
                                   {t(`vat_treatment_${treatment}`)}
                                 </SelectItem>
                               ))}
+                              {mapping.defaultVatTreatment === 'foreign_registration' && (
+                                <SelectItem value="foreign_registration">
+                                  {t('vat_treatment_foreign_registration')}
+                                </SelectItem>
+                              )}
                             </SelectContent>
                           </Select>
                           <Select
+                            disabled={mapping.defaultVatTreatment === 'foreign_registration'}
                             value={mapping.defaultVatRate === null || mapping.defaultVatRate === undefined
                               ? 'none'
                               : String(mapping.defaultVatRate)}

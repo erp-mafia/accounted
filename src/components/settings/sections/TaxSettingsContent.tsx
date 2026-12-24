@@ -5,6 +5,7 @@ import { useTranslations } from 'next-intl'
 import { useSearchParams, useRouter } from 'next/navigation'
 import { TaxSettingsForm } from '@/components/settings/TaxSettingsForm'
 import { TaxAssessmentNoticesPanel } from '@/components/settings/TaxAssessmentNoticesPanel'
+import { VatRegistrationsPanel } from '@/components/settings/VatRegistrationsPanel'
 import { SettingsFormWrapper } from '@/components/settings/SettingsFormWrapper'
 import { SettingsLoadError } from '@/components/settings/SettingsLoadError'
 import { SettingsLoadingSkeleton } from '@/components/settings/SettingsLoadingSkeleton'
@@ -266,6 +267,8 @@ export function TaxSettingsContent() {
       <SettingsViewerScope>
         <TaxAssessmentNoticesPanel />
       </SettingsViewerScope>
+
+      <VatRegistrationsPanel />
     </div>
   )
 }

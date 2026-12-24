@@ -11,7 +11,7 @@ import { HelpPopover } from '@/components/ui/help-popover'
 import { StatusGlyph } from '@/components/ui/status-glyph'
 import { formatWholeKronor, RutaCode } from '@/components/reports/DeclarationRutaRow'
 import { DeclarationSection } from '@/components/reports/declaration-parts'
-import { awaitsConfirmation, type Ink2ConfirmedFigure } from '@/lib/reports/ink2/confirmed-figures'
+import { awaitsConfirmation, booksGiveAnother, confirmFigurePatch, type Ink2ConfirmedFigure } from '@/lib/reports/ink2/confirmed-figures'
 
 /**
  * The INK2S figures the user confirms or changes (4.21 Pensionskostnader):
@@ -46,9 +46,11 @@ export function Ink2ConfirmedFigures({
   const [saving, setSaving] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
+  /** An amount is typed for the bookings behind the figure: when they are others, the field shows what the books give. */
+  const draftKey = ({ code, basis = '' }: Ink2ConfirmedFigure) => `${code} ${basis}`
   const savedAmount = (figure: Ink2ConfirmedFigure) => figure.confirmed ?? figure.proposal
   /** What the field holds, without the spaces between thousands. */
-  const typed = (figure: Ink2ConfirmedFigure) => (drafts[figure.code] ?? String(savedAmount(figure) ?? '')).replace(/\s/g, '')
+  const typed = (figure: Ink2ConfirmedFigure) => (drafts[draftKey(figure)] ?? String(savedAmount(figure) ?? '')).replace(/\s/g, '')
   /** The field holds another amount than the one that applies. */
   const changed = (figure: Ink2ConfirmedFigure) => (typed(figure) === '' ? null : Number(typed(figure))) !== savedAmount(figure)
   const unsaved = figures.some(changed)
@@ -91,7 +93,7 @@ export function Ink2ConfirmedFigures({
       const res = await fetch(`/api/reports/ink2/inputs?period_id=${periodId}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ field_values: { [figure.code]: amount } }),
+        body: JSON.stringify(confirmFigurePatch(figure, amount)),
       })
       if (!res.ok) {
         const json = await res.json().catch(() => null)
@@ -120,12 +122,13 @@ export function Ink2ConfirmedFigures({
                   <span>{figure.label}</span>
                   <HelpPopover>{figure.guidance}</HelpPopover>
                 </div>
-                {confirmedAsShown ? (
+                {confirmedAsShown && (
                   <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
                     <StatusGlyph tone="ok" />
                     {t('ink2_confirm_confirmed', { amount: formatWholeKronor(figure.confirmed ?? 0) })}
                   </p>
-                ) : (
+                )}
+                {(!confirmedAsShown || booksGiveAnother(figure)) && (
                   <p className="text-xs text-muted-foreground">{proposal(figure)}</p>
                 )}
                 {figure.withoutPlan.length > 0 && (
@@ -141,16 +144,16 @@ export function Ink2ConfirmedFigures({
                 // back, but not on the way to the button, which would confirm it.
                 onBlur={({ currentTarget, relatedTarget }) => {
                   if (typed(figure) !== '' || currentTarget.contains(relatedTarget)) return
-                  setDrafts((prev) => ({ ...prev, [figure.code]: undefined }))
+                  setDrafts((prev) => ({ ...prev, [draftKey(figure)]: undefined }))
                 }}
               >
                 <Input
                   inputMode="numeric"
                   className="w-32 text-right tabular-nums"
                   aria-label={`${figure.ruta} ${figure.label}`}
-                  value={drafts[figure.code] ?? String(savedAmount(figure) ?? '')}
+                  value={drafts[draftKey(figure)] ?? String(savedAmount(figure) ?? '')}
                   disabled={!canWrite || saving !== null}
-                  onChange={(event) => setDrafts((prev) => ({ ...prev, [figure.code]: event.target.value }))}
+                  onChange={(event) => setDrafts((prev) => ({ ...prev, [draftKey(figure)]: event.target.value }))}
                 />
                 {!confirmedAsShown && (
                   <Button

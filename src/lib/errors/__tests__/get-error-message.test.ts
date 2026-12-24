@@ -367,6 +367,21 @@ describe('getErrorMessage: the paying account of a payment file (crm#1483)', () 
   })
 })
 
+describe('getErrorMessage: an employee account the bank would not pay', () => {
+  it('names the employee and what to correct, in the language of the screen', () => {
+    const body = {
+      error: {
+        code: 'SALARY_RUN_BANK_PAYMENT_EMPLOYEE_BANK_INVALID',
+        message: 'Anna Berg: clearingnumret börjar med 8 men har bara fyra siffror.',
+        message_en: 'Anna Berg: the clearing number starts with 8 but has only four digits.',
+        details: { employees: [{ employee_id: 'emp-1', name: 'Anna Berg', problem: 'clearing_fifth_digit' }] },
+      },
+    }
+    expect(getErrorMessage(body, { locale: 'sv' })).toBe(body.error.message)
+    expect(getErrorMessage(body, { locale: 'en' })).toBe(body.error.message_en)
+  })
+})
+
 describe('getErrorMessage: a mailbox send refused while sending is not active', () => {
   const body = {
     error: {
@@ -412,6 +427,18 @@ describe('getErrorMessage: a finance lease the register refuses, by name', () =>
     expect(getErrorMessage(bare, { locale: 'en', statusCode: 409 })).toBe(
       getErrorEntry('FINANCE_LEASE_STARTED_BEFORE_K3')?.message_en,
     )
+  })
+})
+
+describe('getErrorMessage: a VAT registration that refuses an account, by name', () => {
+  it.each([
+    ['ACCOUNT_IN_VAT_REGISTRATION', 'Konto 3110 hör redan till momsregistreringen i Nederländerna.', 'Account 3110 already belongs to the VAT registration in Netherlands.'],
+    ['ACCOUNT_HAS_VAT_CODE', 'Konto 3001 hör till den svenska momsdeklarationen eller OSS.', 'Account 3001 belongs to the Swedish VAT return or OSS.'],
+    ['VAT_REGISTRATION_EXISTS', 'Bolaget har redan en momsregistrering i Nederländerna: NL123456789B01.', 'The company already has a VAT registration in Netherlands: NL123456789B01.'],
+  ] as const)('shows the sentence of %s in either language', (code, message, message_en) => {
+    const body = { error: { code, message, message_en } }
+    expect(getErrorMessage(body, { locale: 'sv', statusCode: 409 })).toBe(message)
+    expect(getErrorMessage(body, { locale: 'en', statusCode: 409 })).toBe(message_en)
   })
 })
 
@@ -483,7 +510,7 @@ describe('getErrorMessage: API response body vs new Error(body.error)', () => {
     error: {
       code: 'TARGET_PERIOD_LOCKED',
       message:
-        'Räkenskapsperioden för det valda datumet är låst (t.o.m. 2026-03-31). Lås upp perioden för att flytta verifikationen dit.',
+        'Räkenskapsperioden för det valda datumet är låst (t.o.m. 2026-03-31). Lås upp perioden och försök igen.',
       message_en: 'The fiscal period for the selected date is locked.',
       requestId: 'req_00000000-0000-4000-8000-000000000000',
       details: { lockDate: '2026-03-31' },
@@ -495,6 +522,11 @@ describe('getErrorMessage: API response body vs new Error(body.error)', () => {
     expect(msg).toContain('låst')
     expect(msg).toContain('2026-03-31')
     expect(msg).not.toBe('Något gick fel. Försök igen, och kontakta support om det fortsätter.')
+  })
+
+  it('a year locked on its own carries the moment it was locked, which is no "t.o.m." date', () => {
+    const msg = getErrorMessage({ error: { ...envelope.error, details: { lockDate: '2026-01-20T10:00:00.123456+00:00' } } }, { statusCode: 409 })
+    expect(msg).toBe('Räkenskapsperioden för det valda datumet är låst. Lås upp perioden och försök igen.')
   })
 
   it('the inner error object alone also resolves (forwarded body.error)', () => {

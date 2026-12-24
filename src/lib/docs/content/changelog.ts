@@ -35,9 +35,23 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
+### Accrual schedules: finishing the credit of an invoice (2026-12)
+
+- **Changed: \`POST /accrual-schedules/{id}/cancel\` also takes an invoice's schedule when the credit of the invoice did not reverse every posted month** (2026-12-24), because its year is locked for instance. It answered \`400 ACCRUAL_CANCEL_NOT_MANUAL\`. The months still standing are reversed and the schedule is cancelled; a month already reversed is left as it is. An invoice's schedule that no credit has touched is still refused: credit the invoice.
+- **Fix: a schedule whose undo left a month standing stays \`active\`** (2026-12-24), with the reason in the month's \`last_error\`, until that month is reversed. It could end as \`completed\`. A dry run of the next cancel lists only the months left to reverse. \`gnubok_cancel_accrual_schedule\` does the same. The API version date is unchanged.
+
+### Payroll: FoU-avdrag, and the avgifter after it (2026-12)
+
+- **New: \`rd_deduction\` on \`POST /employees\` and \`PATCH /employees/{id}\`** (2026-12-24). The employee works with research or development (lag 2023:747). Every salary run then asks whether the month it is paid out in met the conditions, and a yes takes 20 % of the pay off the arbetsgivaravgifter, never below the ålderspensionsavgift: 7510 and 2731 are booked after it, and the AGI carries ruta 470 and 475 with a lower ruta 487. The answer is given per payslip in the app or with the MCP tool \`gnubok_set_rd_deduction_month\`. The tick alone makes no avdrag: \`:calculate\` warns about each employee nobody has answered for. Employee responses do not return the field. Default \`false\`.
+- **New: \`avgifterDeductions\` on \`GET /reports/salary-journal\`, and \`rdDeduction\` in the \`totals\` of \`GET /reports/avgifter-basis\`** (2026-12-24). The period's FoU-avdrag and regionalt stöd, with the avgifter and the employer cost after them; \`null\` on the salary journal when no run has one. A run's \`total_avgifter\` and \`total_employer_cost\` stay before both. Additive; the API version date is unchanged.
+
 ### Bank payments: who cancelled one, and why its BankID ended unsigned (2026-12)
 
 - **New: \`cancelled_by\` and \`last_signing_failure\` on \`GET /payment-orders\` and \`GET /payment-orders/{id}\`** (2026-12-23). \`cancelled_by\` says who cancelled a cancelled payment. \`person\`: a user of the company asked for it, in Accounted or through an API key or agent. \`at_bank\`: the bank refused the payment (\`provider_error_code\` says why), or it was closed at the bank, by the bank or by someone in the online bank, and not on a cancel made in Accounted: ask before paying it again. \`accounted\`: Accounted by itself, for instance because its invoice closed. \`provider_status\` alone does not say, since the bank answers \`CANC\` to a cancel made in Accounted too. \`last_signing_failure\` is the code and the time of the latest signing, when its BankID ended without a signature, or the bank refused to start it, and no new one is known to have started since. Both are \`null\` when there is nothing to say, or when it is not on record. \`gnubok_get_payment_order\` and \`gnubok_list_payment_orders\` answer the same. Additive; the API version date is unchanged.
+
+### Fiscal years: a year waits for the underlag being fetched to it (2026-12)
+
+- **Behaviour change: a fiscal year whose underlag are still being fetched from the previous system is not locked or closed** (2026-12-23). \`POST /fiscal-periods/{id}/lock\` and \`POST /fiscal-periods/{id}/close-external\` answer \`409 PERIOD_UNDERLAG_FETCH_UNFINISHED\`, and \`GET /compliance/check?type=year_end_readiness\` and \`POST /fiscal-periods/{id}/year-end\` stop on it before anything is posted. A locked or closed year takes no documents, so a receipt fetched after that stays off its verifikat. The message says how far the fetch has come. It goes on by itself: retry when it is done, with a new Idempotency-Key (the refusal is stored under the old one). Only years with verifikat from the previous system wait, and a fetch that has stopped (it waits for a person, or has been silent for two hours) holds nothing. The MCP tool \`gnubok_year_end_readiness\` reports it as \`underlag_fetch_unfinished\`, and \`gnubok_lock_period\`, \`gnubok_close_fiscal_period_external\` and \`gnubok_run_year_end\` refuse to stage. The API version date is unchanged.
 
 ### Vouchers: a partner's purchase that is already booked (2026-12)
 

@@ -2,6 +2,11 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 // Nothing stands unlinked in these tests: unlinked-verifikat.test.ts covers the check itself.
 vi.mock('@/lib/invoices/unlinked-verifikat', () => ({ unlinkedVerifikatRefusal: vi.fn(async () => null) }))
+// The draft was not saved again in these tests: invoice-as-read.test.ts covers the check itself.
+vi.mock('@/lib/invoices/invoice-as-read', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/invoices/invoice-as-read')>()),
+  invoiceLinesAsRead: vi.fn(async () => true),
+}))
 
 // Every plan emails; the month's free emails have their own tests (lib/usage).
 const freeEmailLimitRefusal = vi.hoisted(() => vi.fn(async (): Promise<unknown> => null))
@@ -784,6 +789,22 @@ describe('executeRecurringSchedule auto-send', () => {
     expect(mockSendTrackedInvoiceEmail).not.toHaveBeenCalled()
     expect(findCalls('invoices', 'update')).toEqual([[{ status: 'sent' }], [{ status: 'draft' }]])
     expect(sentEvents).toEqual([])
+  })
+
+  it('a draft changed while it was being issued stops the send, and the schedule says so', async () => {
+    enqueueUntilSendPath()
+    enqueue({ data: [], error: null }) // status flip: the row no longer says what was read
+    enqueue({ data: { status: 'draft' }, error: null }) // and it is still a draft
+
+    const result = await executeRecurringSchedule(client, makeSchedule(), today)
+
+    expect(result.autoSent).toBe(false)
+    expect(result.warning).toBe(
+      'Auto-utskick stoppades: faktura F-1 har inte skickats till kunden. Fakturan ändrades medan den ställdes ut. Inget har skickats eller bokförts. Ladda om, kontrollera fakturan och försök igen.',
+    )
+    expect(mockSendEmail).not.toHaveBeenCalled()
+    expect(mockSendTrackedInvoiceEmail).not.toHaveBeenCalled()
+    expect(mockCreateJE).not.toHaveBeenCalled()
   })
 
   it('no fiscal year for the invoice date stops the send the same way, the date and what to do on the schedule', async () => {

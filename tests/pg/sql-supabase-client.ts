@@ -117,6 +117,11 @@ export function sqlClient(role: SqlClientRole, userId: string | null): SupabaseC
         return builder
       },
       eq: (column: string, value: unknown) => filter(column, '=', value),
+      match(query: Record<string, unknown>) {
+        // As postgrest-js: an undefined value is no filter.
+        for (const [column, value] of Object.entries(query)) if (value !== undefined) filter(column, '=', value)
+        return builder
+      },
       neq: (column: string, value: unknown) => filter(column, '<>', value),
       gte: (column: string, value: unknown) => filter(column, '>=', value),
       lte: (column: string, value: unknown) => filter(column, '<=', value),

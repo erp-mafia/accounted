@@ -115,7 +115,7 @@ export interface BookRunArgs {
 }
 
 const ROSTER_SELECT =
-  '*, employee:employees(first_name, last_name, employment_type, personnel_category, default_dimensions, f_skatt_status, clearing_number, bank_account_number, email)'
+  '*, employee:employees(first_name, last_name, employment_type, personnel_category, default_dimensions, f_skatt_status, clearing_number, bank_account_number, email, rd_deduction)'
 
 type RosterRow = SalaryRosterRow & Record<string, unknown> & {
   tax_withheld_override: number | null

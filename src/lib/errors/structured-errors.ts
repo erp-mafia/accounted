@@ -3355,6 +3355,11 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
     message_sv: 'Fakturan ändrades av en annan begäran. Ladda om och försök igen.',
     message_en: 'The invoice was changed by another request. Reload and retry.',
   },
+  INVOICE_CHANGED_DURING_ISSUE: {
+    httpStatus: 409,
+    message_sv: 'Fakturan ändrades medan den ställdes ut. Inget har skickats eller bokförts. Ladda om, kontrollera fakturan och försök igen.',
+    message_en: 'The invoice was changed while it was being issued. Nothing was sent or booked. Reload, check the invoice and try again.',
+  },
   INVOICE_MARK_SENT_LINES_UNBALANCED: {
     httpStatus: 400,
     message_sv: 'Verifikationsraderna är inte balanserade (debet ≠ kredit).',
@@ -5292,6 +5297,24 @@ const PERIOD: Record<string, StructuredErrorEntry> = {
     },
     thrown_message_sv: true,
   },
+  // Lock, bokslut or klarmarkera of a year whose underlag are still being
+  // fetched from the previous program (assertUnderlagFetched in
+  // lib/bookkeeping/underlag-fetch-hold.ts). The thrower names the year
+  // and how far the fetch has come. Not retryable: it can go on for hours.
+  PERIOD_UNDERLAG_FETCH_UNFINISHED: {
+    httpStatus: 409,
+    message_sv:
+      'Underlagen till räkenskapsåret hämtas fortfarande från det tidigare programmet, och ett låst eller stängt år tar inte emot fler underlag. Försök igen när hämtningen är klar.',
+    message_en:
+      'The underlag (receipts and invoices) of this fiscal year are still being fetched from the previous accounting program, and a locked or closed year takes no more of them. Retry when the fetch is done.',
+    retryable: false,
+    remediation: {
+      description:
+        'Nothing to fix: the fetch goes on by itself and can take hours. Call gnubok_connect_migration for the same provider later; underlag.status answers complete when it is done, then retry. A fetch that stops for good holds the year no longer.',
+      tool: 'gnubok_connect_migration',
+    },
+    thrown_message_sv: true,
+  },
   PERIOD_ALREADY_CLOSED: {
     httpStatus: 409,
     message_sv: 'Perioden är redan stängd: bokslutet är genomfört och perioden kan inte öppnas igen.',
@@ -6090,6 +6113,56 @@ const VAT_REPORT: Record<string, StructuredErrorEntry> = {
       'The account the basis goes on does not report in boxes 20-24 at the rate of the reverse-charge VAT ' +
       'according to the chart of accounts, so it would not cover that VAT. Check its VAT code and "Standard moms" ' +
       'in the chart of accounts and reload the page.',
+  },
+}
+
+// VAT registrations in other countries and the accounts that belong to them
+// (lib/vat/vat-registrations.ts, operations vat-registrations.*). The guards in
+// 20261223161507_vat_registrations answer the two account codes at every door
+// that writes the kontoplan (HINTED_REFUSALS, get-structured-error.ts).
+const VAT_REGISTRATION: Record<string, StructuredErrorEntry> = {
+  VAT_REGISTRATION_NOT_FOUND: {
+    httpStatus: 404,
+    message_sv: 'Momsregistreringen finns inte.',
+    message_en: 'The company has no such VAT registration.',
+    remediation: {
+      description: 'List the registrations with GET /vat/registrations or gnubok_list_vat_registrations.',
+      tool: 'gnubok_list_vat_registrations',
+    },
+  },
+  VAT_REGISTRATION_EXISTS: {
+    httpStatus: 409,
+    message_sv: 'Bolaget har redan en momsregistrering i det landet.',
+    message_en: 'The company already has a VAT registration in that country: change that one, or archive it first.',
+    remediation: {
+      description: 'Change the registration with PATCH /vat/registrations/{id} or gnubok_update_vat_registration.',
+      tool: 'gnubok_update_vat_registration',
+    },
+  },
+  VAT_REGISTRATION_NO_FREE_ACCOUNTS: {
+    httpStatus: 409,
+    message_sv:
+      'Kontoplanen har inte tillräckligt många lediga kontonummer för registreringen. Välj befintliga konton i stället.',
+    message_en:
+      'The chart of accounts has too few free numbers in 3110-3199 and 2671-2699 for the new accounts. Pass accounts already in the chart, or create_accounts false.',
+  },
+  ACCOUNT_IN_VAT_REGISTRATION: {
+    httpStatus: 409,
+    message_sv:
+      'Kontot hör till en momsregistrering i ett annat land. Ta bort det därifrån först, under Inställningar, Moms och skatt.',
+    message_en:
+      'The account belongs to a VAT registration in another country. Take it out of the registration first.',
+    remediation: {
+      description:
+        'Take the account out with PATCH /vat/registrations/{id} or gnubok_update_vat_registration: accounts with purpose null.',
+      tool: 'gnubok_update_vat_registration',
+    },
+  },
+  ACCOUNT_HAS_VAT_CODE: {
+    httpStatus: 409,
+    message_sv: 'Kontot hör redan till den svenska momsdeklarationen eller OSS. Välj ett annat konto.',
+    message_en:
+      'The account already has a VAT code for the Swedish return or OSS. Pick another account, or clear its VAT code first.',
   },
 }
 
@@ -10752,6 +10825,26 @@ const SALARY: Record<string, StructuredErrorEntry> = {
     httpStatus: 400,
     message_sv: 'Lönekörningen måste vara i granskningsstatus för att återställas till utkast.',
     message_en: 'The salary run must be in review status to revert it to draft.',
+  },
+  SALARY_RUN_RD_MONTH_NOT_OPEN: {
+    httpStatus: 400,
+    message_sv: 'FoU-avdraget kan bara besvaras innan lönekörningen är godkänd.',
+    message_en: 'The R&D deduction can only be answered before the salary run is approved.',
+    remediation: {
+      description:
+        'An approved run goes back to review with gnubok_unapprove_salary_run; a paid or booked run is changed with a correction run (gnubok_correct_salary_run), which keeps the answers and lets you change them.',
+    },
+  },
+  SALARY_RUN_RD_MONTH_MOVED: {
+    httpStatus: 409,
+    message_sv:
+      'Lönekörningen betalas ut i en annan månad än svaret om FoU-avdrag gällde. Svaret sparades inte. Svara på nytt för månaden körningen betalas ut i.',
+    message_en:
+      'The salary run is paid out in another month than the R&D deduction answer was about. The answer was not saved. Answer again for the month the run is paid out in.',
+    remediation: {
+      description:
+        'details.current_month is the payout month now. Ask the user about that month, then stage the answers again with gnubok_set_rd_deduction_month.',
+    },
   },
   SALARY_RUN_ADJUSTMENT_NOT_REVIEW: {
     httpStatus: 400,
@@ -18662,6 +18755,7 @@ const REGISTRY: Record<string, StructuredErrorEntry> = {
   ...MEASURE,
   ...UNEXPLAINED,
   ...VAT_REPORT,
+  ...VAT_REGISTRATION,
   ...VAT_FILING,
   ...PS_REPORT,
   ...SIE_EXPORT,

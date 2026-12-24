@@ -2141,8 +2141,32 @@ describe('generateAgiDeclaration: regionalt stöd (PH 208)', () => {
     const result = await generate({ avgifterTotal: 0.3142 }, [REGULAR_ROW, YOUTH_ROW, SENIOR_ROW])
     expect(result.totals.regionalSupport).toBeUndefined()
     expect(result.totals.totalAvgifterAmount).toBe(19793)
-    expect(result.xml).not.toContain('faltkod="471"')
-    expect(result.xml).not.toContain('faltkod="476"')
+    for (const box of ['470', '471', '475', '476']) expect(result.xml).not.toContain(`faltkod="${box}"`)
+  })
+
+  const rd = (...employee_ids: string[]) => ({ salary_rd_deduction: { employee_ids, percent: 20, max_per_month: 3_000_000 } })
+
+  it('declares the FoU-avdrag in FK470/FK475 and files FK487 after it', async () => {
+    const result = await generate({ avgifterTotal: 0.3142, ...rd(REGULAR_ROW.employee_id) }, [REGULAR_ROW, YOUTH_ROW, SENIOR_ROW])
+    // 20 % of 40 000 is 8 000, off 19 793.
+    expect(result.totals.rdDeduction).toEqual({ underlag: 40000, deduction: 8000 })
+    expect(result.totals.totalAvgifterAmount).toBe(11793)
+    const hu = result.xml.match(/<gem:HU>[\s\S]*?<\/gem:HU>/)![0]
+    expect(hu).toContain('<gem:UlagFoU faltkod="470">40000</gem:UlagFoU>')
+    expect(hu).toContain('<gem:AvdragFoU faltkod="475">8000</gem:AvdragFoU>')
+    expect(hu).toContain('<gem:SummaArbAvgSlf faltkod="487">11793</gem:SummaArbAvgSlf>')
+    // Pay and tax are declared as before.
+    expect(iuBlockFor(result.xml, '199001011234')).toContain(
+      '<gem:KontantErsattningUlagAG faltkod="011">40000</gem:KontantErsattningUlagAG>',
+    )
+  })
+
+  it('declares both avdrag, the FoU-avdrag first', async () => {
+    const result = await generate({ avgifterTotal: 0.3142, salary_regional_support: true, ...rd(REGULAR_ROW.employee_id) }, [REGULAR_ROW, YOUTH_ROW])
+    // Regionalt stöd: 484 is left on the 40 000 (12 568 less 8 000 less 4 084), and 2 000 on the youth row.
+    expect(result.totals.rdDeduction).toEqual({ underlag: 40000, deduction: 8000 })
+    expect(result.totals.regionalSupport).toEqual({ underlag: 60000, deduction: 2484 })
+    expect(result.totals.totalAvgifterAmount).toBe(12568 + 4162 - 8000 - 2484)
   })
 })
 

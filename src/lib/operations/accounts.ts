@@ -22,7 +22,7 @@ import {
   updateAccount,
 } from '@/lib/bookkeeping/chart-of-accounts-service'
 import { SetOssAccountCountriesSchema } from '@/lib/api/schemas'
-import { ACCOUNT_VAT_TREATMENTS } from '@/lib/vat/account-vat-treatment'
+import { ACCOUNT_VAT_TREATMENTS, ASSIGNABLE_VAT_TREATMENTS } from '@/lib/vat/account-vat-treatment'
 import { ACCOUNT_VAT_BOXES } from '@/lib/vat/account-vat-box'
 import { ossAccountCountriesTitle, setOssAccountCountries } from '@/lib/vat/oss-account-countries'
 import { FILED_VAT_DECLARATION_CHECK } from '@/lib/vat/account-vat-change-filed'
@@ -58,7 +58,7 @@ const Account = z.object({
  * fields take '' to clear rather than null for the same reason.
  */
 const VAT_RATE = z.literal([0, 0.06, 0.12, 0.25, null]).optional()
-const VAT_TREATMENT = z.literal([...ACCOUNT_VAT_TREATMENTS, null]).optional()
+const VAT_TREATMENT = z.literal([...ASSIGNABLE_VAT_TREATMENTS, null]).optional()
 const VAT_BOX = z.literal([...ACCOUNT_VAT_BOXES, null]).optional()
 const TEXT = z.string().optional()
 const NUMBERS = z.array(z.string().min(1).max(10)).min(1).max(2000)
@@ -316,7 +316,7 @@ export const accountsDeactivate = defineOperation({
   docs: {
     summary: 'Deactivate accounts in bulk.',
     description:
-      'Deactivates each listed account so it stops being offered for new bookings; history and balances stay. System accounts are always skipped, and accounts with journal lines are skipped unless include_used=true (deactivating a used account hides its balance from the kontoplan). Already inactive numbers are counted, numbers not in the chart reported in `unknown`. Idempotent. Dry-runnable.',
+      'Deactivates each listed account so it stops being offered for new bookings; history and balances stay. System accounts are always skipped, and accounts with journal lines, or in a VAT registration in another country, are skipped unless include_used=true (deactivating a used account hides its balance from the kontoplan). Already inactive numbers are counted, numbers not in the chart reported in `unknown`. Idempotent. Dry-runnable.',
     useWhen: 'Tidying a chart imported from a previous system, where hundreds of accounts were never posted to.',
     doNotUseFor: 'Removing accounts for good (DELETE /accounts/{number}, unused accounts only).',
     pitfalls: [
@@ -341,7 +341,7 @@ export const accountsDeactivate = defineOperation({
   },
   input: z.object({
     account_numbers: NUMBERS,
-    include_used: z.boolean().optional().describe('Also deactivate accounts with journal lines. Default false.'),
+    include_used: z.boolean().optional().describe('Also deactivate accounts with journal lines or in a VAT registration in another country. Default false.'),
   }),
   output: z.object({
     accounts: z.array(z.object({ account_number: z.string() })),

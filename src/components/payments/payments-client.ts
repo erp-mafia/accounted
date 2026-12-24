@@ -16,10 +16,11 @@ import type { DocumentChecks, InvoiceDocumentFacts, InvoiceDocumentSource } from
 import type { PaymentOrderCancelledBy, PaymentOrderSigningFailure } from '@/lib/payments/orders/order-ending'
 // A warning on a payment in to the skattekonto: the shape the route answers with, one definition.
 import type { SkattekontoPaymentWarning } from '@/lib/payments/orders/prepare-skattekonto'
+import type { SalaryPaidSign } from '@/lib/payments/orders/salary-looks-paid'
 import type { PaymentPacksView, ScheduledPacks } from '@/lib/stripe/payment-packs'
 import type { OpenSupplierCredit } from '@/lib/supplier-invoices/open-credits'
 
-export type { PaymentOrderStatus, VerificationState, PaymentsReadiness, PaymentPacksView, ScheduledPacks, SkattekontoPaymentWarning }
+export type { PaymentOrderStatus, VerificationState, PaymentsReadiness, PaymentPacksView, SalaryPaidSign, ScheduledPacks, SkattekontoPaymentWarning }
 
 export interface PayableAccount {
   id: string
@@ -162,6 +163,8 @@ export interface PaymentOrder {
   sign_again?: boolean
   /** Unsigned at the bank in a signing that stopped (the bank did not confirm its cancel, or takes no more BankID on it): not on its way, Avbryt lets it go (isKeptInStoppedSigning). Absent from servers before it. */
   signing_stopped?: boolean
+  /** Refused or closed at the bank with what it was to pay still to pay (endedAtBank). Absent from servers before it. */
+  ended_at_bank?: boolean
   /** The bank waits for another signatory and takes that signature through the API: Kontrasignera signs it here (lib/payments/orders/second-signature). Absent from servers before it. */
   sign_second?: boolean
   /**
@@ -171,6 +174,13 @@ export interface PaymentOrder {
    * Absent on other payments and from servers before it.
    */
   possible_duplicates?: SkattekontoPaymentWarning[]
+  /**
+   * A salary payment that can still be signed: why the salary looks paid
+   * already, said on its row and before it is signed
+   * (lib/payments/orders/salary-looks-paid). Absent when nothing speaks for it,
+   * on other payments and from servers before it.
+   */
+  looks_paid?: SalaryPaidSign[]
   /** Approved through the API on behalf of a person in the caller's own system: who, as the call named them (lib/payments/orders/approval-note). Absent otherwise. */
   approval_note?: string
   /** On a cancelled order, who cancelled it (lib/payments/orders/order-ending). Absent when the history does not say. */
@@ -700,7 +710,15 @@ export interface SalaryBankPaymentPreview {
   date_moved_from: string | null
   /** The message each employee sees on the payment. */
   reference: string
-  payees: Array<{ employee_id: string; name: string; masked_account: string; amount: number; known_account: boolean }>
+  payees: Array<{
+    employee_id: string
+    name: string
+    masked_account: string
+    amount: number
+    known_account: boolean
+    /** The day the same amount left the paying account around payday: the salary may be paid already. Absent from servers before it. */
+    left_account_on?: string | null
+  }>
   total: number
   zero_payouts: number
   /** Employees whose payment is already approved, at the bank or executed: left out. */

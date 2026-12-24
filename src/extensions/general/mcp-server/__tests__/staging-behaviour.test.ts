@@ -1646,8 +1646,24 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
   // Account dimension rules: the account has no rule for the dimension yet;
   // the update pauses a required rule, which carries no value.
   gnubok_create_dimension_rule: { empty: ['account_dimension_rules'] },
-  // An account a budget uses is not deleted as unused (accounted#134).
-  gnubok_delete_account: { empty: ['budget_lines'] },
+  // An account a budget uses is not deleted as unused (accounted#134), nor
+  // one a VAT registration in another country books on.
+  gnubok_delete_account: { empty: ['budget_lines', 'vat_registration_accounts'] },
+  // VAT registrations in other countries: none in the Netherlands yet for the
+  // new one; the update ends one that is there.
+  gnubok_create_vat_registration: {
+    args: { country: 'NL', vat_number: 'NL123456789B01', rates: [21, 9] },
+    empty: ['vat_registrations'],
+  },
+  gnubok_update_vat_registration: {
+    args: { valid_to: '2026-12-31' },
+    rows: {
+      vat_registrations: {
+        country: 'NL', vat_number: 'NL123456789B01', currency: 'EUR', rates: [21, 9], valid_from: '2026-01-01', valid_to: null,
+        archived_at: null, accounts: [],
+      },
+    },
+  },
   // A posted EU service sale booked by hand on 3308 (ruta 39), no invoice
   // behind it and counted by the declaration; the buyer a customer in
   // Germany with a VAT number, and no buyer named yet.
@@ -1987,6 +2003,14 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
   gnubok_set_payslip_adjustment: {
     rows: { salary_runs: { status: 'review' } },
     args: { tax_withheld_override: 6200, avgifter_amount_override: null, avgifter_basis_override: null, reason: 'Jämkning' },
+  },
+  // The month's FoU-avdrag answers: a draft run with the employee on it.
+  gnubok_set_rd_deduction_month: {
+    rows: {
+      salary_runs: { status: 'draft', period_year: 2026, period_month: 12, payment_date: '2026-12-23' },
+      salary_run_employees: { employee_id: SOME_UUID, rd_month: null, employee: { first_name: 'Test', last_name: 'Testsson' } },
+    },
+    args: { answers: [{ employee_id: SOME_UUID, answer: 'hours_met' }] },
   },
   // Payroll over MCP, employee setup: valid hours, a car förmån with its
   // monthly value, a union fee deduction (recurring lines are deductions and

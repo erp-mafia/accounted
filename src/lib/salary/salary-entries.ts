@@ -42,9 +42,11 @@ import {
   declaredAvgifterRowsForRun,
   isFSkattStatus,
   resolveDeclaredAvgifterParams,
+  type DeclaredAvgifterHybridRow,
   type DeclaredAvgifterRunRow,
 } from './declared-avgifter'
 import { calculateLoneVaxlingPensionProvision } from './lonevaxling'
+import { rdDeductionOf, type RdDeduction } from './rd-deduction'
 import { regionalSupportEnabled, regionalSupportOf } from './regional-support'
 import {
   linkRunRemeasurement,
@@ -151,7 +153,7 @@ export interface SalaryRunData {
 export interface MonthAvgifterContext {
   /** Roster rows of the month's other booked runs, as stored. */
   otherRows: DeclaredAvgifterRunRow[]
-  /** What those runs' avgifter verifikat posted on 2731 (credit less debit). */
+  /** What those runs' avgifter verifikat posted on 2731 (credit less debit), before their FoU-avdrag. */
   otherPostedLiability: number
 }
 
@@ -1161,15 +1163,32 @@ export function regionalSupportDeduction(
   if (!run.employees.every((e) => e.avgifter_amount_overridden === true || typeof e.avgifter_basis === 'number')) {
     return 0
   }
-  const support = regionalSupportOf(run.employees, run.calculation_params, (employees) =>
-    employees.map((e) => ({
-      basis: e.avgifter_basis ?? 0,
-      rate: e.avgifter_rate,
-      category: e.avgifter_category ?? null,
-      overrideAmount: e.avgifter_amount_overridden === true ? e.avgifter_amount : null,
-    })),
-  )
-  return support?.deduction ?? 0
+  return regionalSupportOf(run.employees, run.calculation_params, bookedAvgifterRow)?.deduction ?? 0
+}
+
+/** A booking roster row as the declared avgifter read it. */
+function bookedAvgifterRow(
+  e: Pick<SalaryRunEmployee, 'avgifter_amount' | 'avgifter_basis' | 'avgifter_rate' | 'avgifter_category' | 'avgifter_amount_overridden'>,
+): DeclaredAvgifterHybridRow {
+  return {
+    basis: e.avgifter_basis ?? 0,
+    rate: e.avgifter_rate,
+    category: e.avgifter_category ?? null,
+    overrideAmount: e.avgifter_amount_overridden === true ? e.avgifter_amount : null,
+  }
+}
+
+/**
+ * The FoU-avdrag (FK475) of a run from the booking's own roster rows, per
+ * employee; null when nobody has it, or when the roster lacks the underlag
+ * columns (legacy callers). The AGI generator computes the same figure from
+ * the same snapshot and rows (rd-deduction.ts).
+ */
+export function rdDeductionOfRoster(run: Parameters<typeof regionalSupportDeduction>[0]): RdDeduction | null {
+  if (!run.employees.every((e) => e.avgifter_amount_overridden === true || typeof e.avgifter_basis === 'number')) {
+    return null
+  }
+  return rdDeductionOf(run.employees, run.calculation_params, bookedAvgifterRow)
 }
 
 /**
@@ -1179,8 +1198,9 @@ export function regionalSupportDeduction(
  * Credit: 2731 Avräkning sociala avgifter (whole kronor: the amount
  *         Skatteverket computes from the declared underlag and draws)
  * Credit: 3740 Öres- och kronutjämning (the remainder)
- * Credit: 7510 Avdrag regionalt stöd (whole kronor, PH 208): the FK476
- *         avdrag lowers both the avgift cost and the 2731 liability, so
+ * Credit: 7510 FoU-avdrag (whole kronor, on each person's own dimensions) and
+ *         7510 Avdrag regionalt stöd (whole kronor, PH 208): the FK475 and
+ *         FK476 avdrag lower both the avgift cost and the 2731 liability, so
  *         2731 still equals the FK487 the AGI files and Skatteverket draws
  *
  * 2731 holds the declared amount (computeDeclaredAvgifter: per-sats on
@@ -1201,10 +1221,16 @@ function buildAvgifterLines(run: SalaryRunData, desc: string): CreateJournalEntr
   if (buckets.length === 0) return []
   const roundedAvgifter = roundOre(buckets.reduce((sum, b) => sum + b.amount, 0))
   const { liabilityAvgifter: grossLiability, oresutjamning } = splitAvgifterLiability(run, roundedAvgifter)
-  // Never more than the liability it reduces (it cannot be: 10 % of the
-  // underlag stays below the avgift on it), so the entry always balances.
-  const regionalDeduction = Math.min(regionalSupportDeduction(run), Math.max(grossLiability, 0))
-  const liabilityAvgifter = roundOre(grossLiability - regionalDeduction)
+  // Neither is ever more than the liability it reduces (it cannot be: both
+  // leave the ålderspensionsavgift), so the entry always balances. The
+  // FoU-avdrag comes first (lag 2001:1170, 7 §).
+  const rdDeduction = rdDeductionOfRoster(run)
+  const rdBuckets = rdDeduction
+    ? bucketByEmployeeDimensions(run.employees, (e) => rdDeduction.byEmployee.get(e.employee_id) ?? 0)
+    : []
+  const afterRd = roundOre(grossLiability - (rdDeduction?.deduction ?? 0))
+  const regionalDeduction = Math.min(regionalSupportDeduction(run), Math.max(afterRd, 0))
+  const liabilityAvgifter = roundOre(afterRd - regionalDeduction)
 
   const lines: CreateJournalEntryLineInput[] = [
     ...buckets.map((bucket): CreateJournalEntryLineInput => ({
@@ -1246,6 +1272,13 @@ function buildAvgifterLines(run: SalaryRunData, desc: string): CreateJournalEntr
             } satisfies CreateJournalEntryLineInput,
           ]
         : []),
+    ...rdBuckets.map((bucket): CreateJournalEntryLineInput => ({
+      account_number: SALARY_ACCOUNTS.AVGIFTER_EXPENSE,
+      debit_amount: 0,
+      credit_amount: bucket.amount,
+      line_description: `${desc}: FoU-avdrag`,
+      dimensions: bucket.dimensions,
+    })),
     ...(regionalDeduction > 0
       ? [
           {

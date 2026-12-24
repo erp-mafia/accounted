@@ -17,21 +17,28 @@
  *
  * Per-file count ratchet, same rules as swedish-ui-literal: a file's count
  * may only go down, a new file may not introduce one.
+ *
+ * LOST_FAILURE_HOME is left out: it says in a toast only what the page did not
+ * get to show, for the hooks the hint names.
  */
 import fs from 'node:fs'
 import path from 'node:path'
 
 export const FAILURE_TOAST_HINT = [
   'Say the failure where the action is, not in a toast (design.md convention 17):',
-  'in a dialog, keep the reason in state and render it in the footer with DialogFailure',
+  'in a dialog, hold the reason with useDialogFailure and render it in the footer with DialogFailure',
   '(components/ui/dialog.tsx), cleared when the primary is pressed again; in a drawer,',
-  "CreateDrawer's `error`; on a page, in the row or section that was acted on.",
+  "CreateDrawer's `error`; on a page, in the row or section that was acted on, with",
+  'useRowFailure and RowFailure (components/ui/row-failure.tsx). The hooks say the reason in a toast',
+  'when its place has left the page.',
 ]
 
 const IGNORE_DIRS = new Set(['node_modules', '.next', '.git', 'dist', 'build', 'coverage', '__tests__', '__fixtures__', '_generated'])
 const GENERATED_HEADER = /AUTO-GENERATED|@generated|DO NOT EDIT/
 const PATTERN = /\bvariant:\s*['"]destructive['"]/g
 const TOAST_CALL = /\btoast\s*(?:\?\.)?\(/g
+/** Relative to the scanned root (src). */
+const LOST_FAILURE_HOME = 'components/ui/lost-failure.ts'
 
 /** The [start, end) spans of every `toast(...)` call's arguments, strings skipped when matching parentheses. */
 function toastCallSpans(src) {
@@ -82,6 +89,7 @@ export function findFailureToasts(root) {
     if (!src.includes('destructive')) continue
     if (GENERATED_HEADER.test(src.slice(0, 600))) continue
     const file = path.relative(root, full).split(path.sep).join('/')
+    if (file === LOST_FAILURE_HOME) continue
     for (const f of findFailureToastsInSource(src)) findings.push({ file, ...f })
   }
   return findings

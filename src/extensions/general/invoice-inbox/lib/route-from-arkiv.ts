@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { arkivSectionRollout, isArkivSectionEnabled } from '@/lib/arkiv/flag'
 import { resolveInboxKind, type InboxKindSource } from '@/lib/documents/inbox-kind'
+import { placedByAPerson, type SortedItemFields } from '@/lib/intake/sorted-place'
 import { inboxSawABill, leavesForDokument, putInUnderlagByAPerson } from '@/lib/intake/sorter'
 import { inboxSourceForIntake, intakeSourceFromUploadSource } from '@/lib/intake/sources'
 import { isInboxItemTaken, isOpenInboxItem, whereInboxItemFree, whereInboxItemOpen } from '@/lib/documents/inbox-item-state'
@@ -36,6 +37,15 @@ export const VOUCHER_TYPES: ReadonlySet<string> = new Set(UNDERLAG_DOC_TYPES)
  * item to Dokument (leavesForDokument): this routing asks it, and the sorter's content stage decides by it.
  */
 export { inboxSawABill, putInUnderlagByAPerson }
+
+/**
+ * A person decided it is handled in Underlag: filed it there by hand (putInUnderlagByAPerson), or put it back there
+ * or marked its task Klar (placedByAPerson). The model's type never takes it out; the person's own in Dokument may
+ * (leavesForDokument).
+ */
+function keptByAPerson(item: Parameters<typeof putInUnderlagByAPerson>[0] & SortedItemFields, documentUploadSource: string | null | undefined): boolean {
+  return putInUnderlagByAPerson(item, documentUploadSource) || placedByAPerson(item)
+}
 
 export type RouteOutcome =
   | 'queued'
@@ -106,6 +116,8 @@ interface ItemRow {
   created_supplier_invoice_id: string | null
   created_journal_entry_id: string | null
   matched_transaction_id: string | null
+  sort_reason?: string | null
+  handled_at?: string | null
 }
 
 export async function routeClassifiedDocument(
@@ -123,7 +135,7 @@ export async function routeClassifiedDocument(
   const d = doc as DocumentRow
   const { data: rows, error: itemsError } = await supabase
     .from('invoice_inbox_items')
-    .select('id, source, channel_context, kind_hint, extracted_data, routed_to_arkiv_at, created_supplier_invoice_id, created_journal_entry_id, matched_transaction_id')
+    .select('id, source, channel_context, kind_hint, extracted_data, routed_to_arkiv_at, created_supplier_invoice_id, created_journal_entry_id, matched_transaction_id, sort_reason, handled_at')
     .eq('company_id', input.companyId)
     .eq('document_id', input.documentId)
   if (itemsError) throw new Error(`inbox items fetch failed: ${itemsError.message}`)
@@ -177,8 +189,9 @@ export async function routeClassifiedDocument(
     if (input.decidedBy !== 'human' && (await isIssuedInvoiceCopy(supabase, input.companyId, input.documentId))) return 'left'
     // Its inbox item was taken out (a person's "Ta bort ur Inkorgen", or the inflow sorter's for a copy of a booked
     // purchase or a private purchase): the model's type that lands after it never files it again, which undid the
-    // removal seconds after it was made. Senast borttagna puts it back; a person's type in Dokument still queues it.
-    if (input.decidedBy !== 'human' && (await wasTakenOutOfInbox(supabase, input.companyId, input.documentId))) return 'taken_out'
+    // removal seconds after it was made. Senast borttagna puts it back, and so does a person's type in Dokument.
+    const takenOut = await wasTakenOutOfInbox(supabase, input.companyId, input.documentId)
+    if (takenOut && input.decidedBy !== 'human') return 'taken_out'
     // The door the document came through, not 'upload' for all of them: the source column keeps the closest value
     // its CHECK allows, and the canonical door rides beside it in channel_context (lib/intake/sources.ts).
     const intakeSource = intakeSourceFromUploadSource(d.upload_source, { fileName: d.file_name }) ?? 'upload'
@@ -198,6 +211,11 @@ export async function routeClassifiedDocument(
           ? { ...d.extracted_data, documentKind: 'credit_note' }
           : (d.extracted_data ?? null),
       extraction_skipped: d.extracted_data == null,
+      // Put back by a person: it stays (placedByAPerson), as from Senast borttagna. undefined is dropped by supabase-js.
+      sorted_as: takenOut ? 'inkommande' : undefined,
+      sort_reason: takenOut ? 'person_returned' : undefined,
+      sort_confidence: takenOut ? 'exact' : undefined,
+      sorted_at: takenOut ? now : undefined,
     })
     if (error) throw new Error(`inbox item insert failed: ${error.message}`)
     if (d.extracted_data == null) await fillIfReadSince(supabase, input.companyId, input.documentId)
@@ -213,7 +231,7 @@ export async function routeClassifiedDocument(
         reading: i.extracted_data ?? d.extracted_data,
         docType: input.docType,
         decidedBy: input.decidedBy ?? 'model',
-        personUpload: putInUnderlagByAPerson(i, d.upload_source),
+        personUpload: keptByAPerson(i, d.upload_source),
         dokumentSectionOpen,
       }) !== null,
   )
@@ -264,7 +282,7 @@ export async function routeStaleQueueItems(supabase: SupabaseClient): Promise<nu
   let query = whereInboxItemOpen(
     supabase
       .from('invoice_inbox_items')
-      .select('id, document_id, source, channel_context, extracted_data, document_attachments!inner(doc_type, admission_state, upload_source)')
+      .select('id, document_id, source, channel_context, extracted_data, sort_reason, handled_at, document_attachments!inner(doc_type, admission_state, upload_source)')
       .not('document_id', 'is', null),
   )
   if (section !== 'all') query = query.in('company_id', section)
@@ -276,19 +294,21 @@ export async function routeStaleQueueItems(supabase: SupabaseClient): Promise<nu
     source?: string | null
     channel_context?: { intake_source?: unknown; channel?: unknown } | null
     extracted_data?: Record<string, unknown> | null
+    sort_reason?: string | null
+    handled_at?: string | null
     document_attachments: StaleDocument | StaleDocument[]
   }>
   const byType = new Map<string, string[]>()
   for (const r of rows) {
     const doc = Array.isArray(r.document_attachments) ? r.document_attachments[0] : r.document_attachments
     if (!doc?.doc_type || doc.admission_state !== 'admitted' || VOUCHER_TYPES.has(doc.doc_type)) continue
-    // The catch-up cannot tell who typed the document: read as the model's, so a person's own upload is left to the
-    // live route, which moves it on a person's type only. The query holds the companies that see the section.
+    // The catch-up cannot tell who typed the document: read as the model's, so what a person decided the place of is
+    // left to the live route, which moves it on a person's type only. The query holds the companies that see the section.
     const leaves = leavesForDokument({
       reading: r.extracted_data,
       docType: doc.doc_type,
       decidedBy: 'model',
-      personUpload: putInUnderlagByAPerson(r, doc.upload_source),
+      personUpload: keptByAPerson(r, doc.upload_source),
       dokumentSectionOpen: true,
     })
     if (!leaves) continue

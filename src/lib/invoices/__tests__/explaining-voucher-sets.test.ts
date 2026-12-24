@@ -9,7 +9,7 @@
  * per call; anything that cannot be judged fails open (no proposal).
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { detectExplainingVoucherSets } from '../duplicate-payment-detection'
+import { detectExplainingVoucherSets, type ExplainingSetBatchRow } from '../duplicate-payment-detection'
 import { createQueuedMockSupabase } from '@/tests/helpers'
 
 const { supabase, enqueue, reset } = createQueuedMockSupabase()
@@ -84,7 +84,7 @@ function enqueueScan(legs: Leg[], explained: string[] = []) {
 const COMPANY = 'company-1'
 const row = (id: string, date: string, amount: number) => ({ id, date, amount, currency: 'SEK' })
 
-async function run(transactions: ReturnType<typeof row>[]) {
+async function run(transactions: ExplainingSetBatchRow[]) {
   return detectExplainingVoucherSets(supabase as never, {
     companyId: COMPANY,
     bankAccountNumber: '1930',
@@ -187,6 +187,59 @@ describe('detectExplainingVoucherSets', () => {
 
     expect(sets.size).toBe(1)
     expect(sets.get('tx-a')!.vouchers.map((v) => v.journal_entry_id)).toEqual(['A1'])
+  })
+
+  it('holds every voucher a row set aside may have taken, not only its best set, and gives that row none', async () => {
+    enqueueScan([
+      leg({ id: 'A1', date: '2026-07-30', debit: 1000 }),
+      leg({ id: 'A2', date: '2026-07-29', debit: 600 }),
+      leg({ id: 'A3', date: '2026-07-29', debit: 400 }),
+      leg({ id: 'A4', date: '2026-07-29', debit: 250 }),
+    ])
+
+    const sets = await run([
+      { ...row('tx-aside', '2026-07-30', 1000), set_aside: true },
+      row('tx-same', '2026-07-30', 1000),
+      row('tx-part', '2026-07-30', 400),
+      row('tx-free', '2026-07-30', 250),
+    ])
+
+    expect([...sets.keys()]).toEqual(['tx-free'])
+  })
+
+  it('holds the vouchers of a row set aside also on a day with more of them than one search reads', async () => {
+    const busy = Array.from({ length: 45 }, (_, i) => leg({ id: `B${i}`, date: '2026-07-30', debit: 3000 + i * 7 }))
+    enqueueScan([
+      ...busy,
+      leg({ id: 'A1', date: '2026-07-30', debit: 3100.5 }),
+      leg({ id: 'A2', date: '2026-07-30', debit: 1500 }),
+      leg({ id: 'A3', date: '2026-07-30', debit: 1400 }),
+    ])
+
+    const sets = await run([{ ...row('tx-aside', '2026-07-30', 6000.5), set_aside: true }, row('tx-new', '2026-07-30', 2900)])
+
+    expect(sets.size).toBe(0)
+  })
+
+  it('takes only vouchers of one day near the row when asked to, the smallest set first', async () => {
+    const legs = [
+      leg({ id: 'A1', date: '2026-07-30', debit: 900 }),
+      leg({ id: 'A2', date: '2026-07-29', debit: 100 }),
+      leg({ id: 'A3', date: '2026-07-28', debit: 500 }),
+      leg({ id: 'A4', date: '2026-07-28', debit: 300 }),
+      leg({ id: 'A5', date: '2026-07-28', debit: 200 }),
+    ]
+    const search = async (oneDayWithin: number, more: Leg[] = []) => {
+      enqueueScan([...legs, ...more])
+      const sets = await detectExplainingVoucherSets(supabase as never, {
+        companyId: 'company-1', bankAccountNumber: '1930', transactions: [row('tx-1', '2026-07-30', 1000)], oneDayWithin,
+      })
+      return sets.get('tx-1')?.vouchers.map((v) => v.journal_entry_id).sort()
+    }
+
+    expect(await search(5)).toEqual(['A3', 'A4', 'A5'])
+    expect(await search(1)).toBeUndefined()
+    expect(await search(5, [leg({ id: 'A6', date: '2026-07-26', debit: 1000 })])).toEqual(['A6'])
   })
 
   it('searches only what the read leaves unexplained, naming the rows being explained', async () => {

@@ -40,6 +40,7 @@ import { AGIPanel } from '@/components/salary/AGIPanel'
 import { AgiWorkplaceNotice } from '@/components/salary/AgiWorkplaceNotice'
 import { PaymentFilePanel } from '@/components/salary/PaymentFilePanel'
 import {
+  hasPaymentToMakeAgain,
   SalaryBankPaymentDialog,
   SalaryBankPaymentSection,
   useSalaryBankPayments,
@@ -48,6 +49,7 @@ import { TaxPaymentPanel } from '@/components/salary/TaxPaymentPanel'
 import { RunHeader } from '@/components/salary/run/RunHeader'
 import { RunProgressBar } from '@/components/salary/run/RunProgressBar'
 import { RunEmployeesTable } from '@/components/salary/run/RunEmployeesTable'
+import { RunRdDeduction } from '@/components/salary/run/RunRdDeduction'
 import { RunCalculationDetails } from '@/components/salary/run/RunCalculationDetails'
 import { RunJournalPreview, type PreviewData } from '@/components/salary/run/RunJournalPreview'
 import { RunFoldSection } from '@/components/salary/run/RunFoldSection'
@@ -74,6 +76,7 @@ import {
   formatAgiPeriodDashed,
 } from '@/lib/salary/agi/reporting-period'
 import { runCalculationState } from '@/lib/salary/calculation-state'
+import { avgifterToPayForRun } from '@/lib/salary/avgifter-to-pay'
 import { calculationWarningsIn } from '@/lib/salary/calculation-warnings'
 import { calculationWarningsDescription } from '@/components/salary/calculation-warnings-description'
 import { parseAmountInput, roundOre } from '@/lib/money'
@@ -1198,11 +1201,16 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
   // Betala via banken is the way to pay an approved run where bank payments
   // are on and none is live yet: the header's button, the payment file folded
   // under the section as the other way. Markera som betald moves to the menu.
-  // A booked run may not have paid out yet either (booked before payday): the
-  // section offers it there, and the dialog asks the person to confirm the
-  // pay has not left another way.
+  // A booked run may not have paid out yet either (booked before payday), nor
+  // one marked paid whose payment ended at the bank unpaid: the section offers
+  // it there, and the dialog asks the person to confirm the pay has not left
+  // another way.
+  const endedAtBank = bankPayments.orders?.filter((order) => order.ended_at_bank) ?? null
   const canPayViaBank =
-    canWrite && bankPayments.available === true && (run.status === 'approved' || run.status === 'booked') && !noPayout
+    canWrite &&
+    bankPayments.available === true &&
+    (run.status === 'approved' || run.status === 'booked' || (run.status === 'paid' && hasPaymentToMakeAgain({ orders: endedAtBank, live: bankPayments.live }))) &&
+    !noPayout
   // Until both answers are in, the way to pay is unknown: no pay button and no
   // payment panels yet, rather than the file first and then folded away.
   const bankPaymentsKnown = bankPayments.available !== null && bankPayments.orders !== null
@@ -1246,9 +1254,14 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
 
   // ...and says what follows: the day the bank executes the run's payments,
   // after which the run is paid by itself, booked and declared; and the day
-  // the period's tax must be on the skattekonto (getAgiPaymentDueDate).
+  // the period's tax must be on the skattekonto (getAgiPaymentDueDate). Not
+  // while one waits for a signature, for the bank pays out nothing unsigned,
+  // nor while one is to be made again, for the run is not paid without it.
   const bankPayoutDate =
-    run.status === 'approved' && inBankPayment
+    run.status === 'approved' &&
+    inBankPayment &&
+    bankPayments.live.every((order) => order.status === 'accepted' || order.status === 'executed') &&
+    !hasPaymentToMakeAgain(bankPayments)
       ? (bankPayments.live
           .map((order) => order.requested_execution_date)
           .filter(Boolean)
@@ -1316,6 +1329,7 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
         periodYear={run.period_year}
         employees={employees}
         calculationParams={run.calculation_params}
+        isCalculated={isCalculated}
       />
       {preview && (
         <RunJournalPreview
@@ -1357,8 +1371,8 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
       <SalaryBankPaymentSection
         payments={bankPayments}
         canPay={canPayViaBank}
-        // A booked run's header button is the AGI: the section carries the pay button.
-        payButton={run.status === 'booked'}
+        // The next step of a paid or booked run is another one: the section carries the pay button.
+        payButton={run.status !== 'approved'}
         onPay={() => setPayDialogOpen(true)}
       >
         {payViaBankFirst && paymentFile}
@@ -1405,10 +1419,11 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
             // lön i efterskott, so the file and mark-paid hit the wrong period.
             period={formatAgiPeriodDashed(agiReportingPeriod(run))}
             // Prefer the AGI declaration's stored totals (whole kronor, and
-            // they honor review overrides/corrections); the run totals are
-            // the pre-AGI fallback and get truncated inside the panel.
+            // they honor review overrides/corrections); the run's own are
+            // the pre-AGI fallback, the avgifter after a FoU-avdrag or
+            // regionalt stöd as the AGI declares them.
             totalTax={taxPayment?.total_tax ?? run.total_tax}
-            totalAvgifter={taxPayment?.total_avgifter ?? run.total_avgifter}
+            totalAvgifter={taxPayment?.total_avgifter ?? avgifterToPayForRun(employees, run.calculation_params).amount}
             paymentFileFormat={taxPayment?.tax_payment_file_format ?? null}
             paymentFileGeneratedAt={taxPayment?.tax_payment_file_generated_at ?? null}
             taxPaidAt={taxPayment?.tax_paid_at ?? null}
@@ -1504,6 +1519,16 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
         onSalaryEdit={handleSalaryEdit}
         openExpenseClaims={openExpenseClaims}
         onAddExpenseClaims={handleAddExpenseClaims}
+      />
+
+      {/* The month's FoU-avdrag question, only when somebody on the run is asked. */}
+      <RunRdDeduction
+        run={run}
+        employees={employees}
+        canWrite={canWrite}
+        isCalculated={isCalculated}
+        busy={!!actionLoading}
+        onSaved={loadRun}
       />
 
       {/* The pay inputs other systems sent for the run's avvikelseperiod,

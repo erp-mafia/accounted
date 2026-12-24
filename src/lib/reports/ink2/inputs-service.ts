@@ -68,11 +68,19 @@ export async function patchInk2DeclarationInputs(
   const issues = validateInk2InputsPatch(fieldValues)
   if (issues.length > 0) return invalid(issues)
 
-  const result = await patchInk2Inputs(ctx.supabase, ctx.companyId, periodId, ctx.userId, fieldValues, body.share_sales ?? {})
+  const result = await patchInk2Inputs(
+    ctx.supabase,
+    ctx.companyId,
+    periodId,
+    ctx.userId,
+    fieldValues,
+    body.share_sales ?? {},
+    body.confirmed_against ?? {},
+  )
   if (result.ok) return { ok: true, data: result.inputs }
   if (result.reason === 'invalid') return invalid(result.issues)
   if (result.reason === 'not_ready') {
-    return { ok: false, code: 'CONFLICT', messageSv: 'Svaren om försäljningar av aktier och andelar kan inte sparas just nu. Försök igen om en stund.' }
+    return { ok: false, code: 'CONFLICT', messageSv: 'Uppgifterna om försäljningar av aktier och andelar kan inte sparas just nu. Försök igen om en stund.' }
   }
   return { ok: false, code: 'CONFLICT', messageSv: 'Uppgifterna ändrades samtidigt på annat håll. Läs in sidan igen och försök på nytt.' }
 }

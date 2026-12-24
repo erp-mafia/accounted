@@ -263,6 +263,30 @@ describe('startPaymentSigning', () => {
     expect(db.findCall('company_payment_verifications', 'upsert')?.[0]).toMatchObject({ company_id: ctx.companyId, status: 'invalid', valid_until: null })
   })
 
+  it('a refused read of the verification says so, and never that the bank refused the payment', async () => {
+    const start = async (error: PaymentProviderError) => {
+      const provider = fakeProvider({ getCompanyVerification: vi.fn().mockRejectedValue(error) })
+      registerPaymentInitiationProvider(provider)
+      db.setTable('payment_orders', { data: [order('o1')] })
+      const outcome = await startPaymentSigning(ctx, { orderIds: ['o1'], method: 'qr', signer: SIGNER })
+      expect(db.supabase.rpc).not.toHaveBeenCalled()
+      expect(provider.createPayment).not.toHaveBeenCalled()
+      resetPaymentInitiationProviders()
+      return outcome
+    }
+
+    expect(await start(new PaymentProviderError('no', 'NOT_FOUND', false, 404))).toEqual({
+      ok: false,
+      code: 'PAYMENT_PROVIDER_REFUSED',
+      details: { provider_code: 'NOT_FOUND' },
+      messageSv: expect.stringMatching(/företagets verifiering/),
+      messageEn: expect.stringMatching(/company's verification/),
+    })
+    // One that did not answer keeps the registry's text: try again in a moment.
+    expect(await start(new PaymentProviderError('down', 'TIMEOUT', true, 504))).toEqual({ ok: false, code: 'PAYMENT_PROVIDER_UNAVAILABLE', details: { provider_code: 'TIMEOUT' } })
+    expect(await start(new PaymentProviderError('lost', 'LOST', false, null, true))).toEqual({ ok: false, code: 'PAYMENT_PROVIDER_UNAVAILABLE', details: { provider_code: 'LOST' } })
+  })
+
   it('signs on when storing the verification answer fails', async () => {
     registerPaymentInitiationProvider(fakeProvider())
     db.setTable('company_payment_verifications', { error: { message: 'boom' } })

@@ -269,6 +269,8 @@ export const OPERATION_DOORS: Readonly<Record<string, DoorSpec>> = Object.freeze
   'accounts.deactivate': BOOK_RECORD,
   'accounts.delete': BOOK_RECORD,
   'accounts.update': BOOK_RECORD,
+  'vat-registrations.create': BOOK_RECORD,
+  'vat-registrations.update': BOOK_RECORD,
   'dimensions.create': BOOK_RECORD,
   'dimensions.update': BOOK_RECORD,
   'dimensions.delete': BOOK_RECORD,
@@ -731,6 +733,9 @@ export const SESSION_DOOR_RULES: Readonly<Record<string, DoorSpec | StagingSpec 
     // The IB review's SIE file: requireAdmin today.
     'POST /api/bookkeeping/fiscal-periods/:id/opening-balance-review/sie-file': SETTINGS_LEDGER,
     '/api/dimensions': BOOK_RECORD,
+    // VAT registrations in other countries: a register over the kontoplan,
+    // like vat-registrations.* (OPERATION_DOORS).
+    '/api/vat/registrations': BOOK_RECORD,
     // Budgets (accounted#134): planning data, a register write like
     // budgets.* (OPERATION_DOORS); the import's preview only reads.
     '/api/budgets': BOOK_RECORD,

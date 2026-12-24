@@ -7,9 +7,10 @@
  * on Betalningar, like supplier payments.
  *
  * Whether the net pay already left another way (a run that is paid or
- * booked, or one with a payment file) is never the agent's to answer: the
- * input has no field for it. The person answers it when they approve the
- * proposal in the app, where the approval is refused with
+ * booked, one with a payment file, or one with a payment that did not go
+ * through) is never the agent's to answer: the input has no field for it. The
+ * person answers it when they approve the proposal in the app, where the
+ * approval is refused with
  * SALARY_RUN_BANK_PAYMENT_CONFIRMATION_REQUIRED, kept pending
  * (fixable-refusals.ts), and sent again with that code confirmed. The
  * confirmation is read from the approval (OperationContext.acknowledgedWarnings),
@@ -71,14 +72,14 @@ export const salaryRunsPrepareBankPayment = defineOperation({
       'accounts, on the banking day before payday unless execution_date is given. Nothing reaches the bank: a person approves the ' +
       'drafts and signs them with BankID on the Betalningar page, like supplier payments, and the run moves to paid once the bank ' +
       'has executed every payment. Employees whose payment is approved, at the bank or executed are left out; drafts nobody approved ' +
-      'are replaced. For a run that is paid or booked, or has a payment file, the person who approves the proposal in Accounted ' +
+      'are replaced. For a run that is paid or booked, has a payment file or had a payment that did not go through, the person who approves the proposal in Accounted ' +
       'confirms that the net pay has not already left another way; an agent never answers that.',
     useWhen: 'The user wants the salaries of an approved or booked salary run paid from the bank in Accounted instead of a payment file.',
     doNotUseFor:
       'Supplier invoices or the skattekonto (gnubok_prepare_payments). A payment file. Signing: no API or MCP door signs.',
     pitfalls: [
       'SALARY_RUN_BANK_PAYMENT_NOT_READY: the run is not approved, paid or booked yet (details.current_status).',
-      'SALARY_RUN_BANK_PAYMENT_CONFIRMATION_REQUIRED at approval: the run is paid or booked, or has a payment file. Only the person approving in Accounted (Att göra) can confirm the net pay has not left another way; an approval by API key is refused. The preview\'s confirmation_required says so before staging.',
+      'SALARY_RUN_BANK_PAYMENT_CONFIRMATION_REQUIRED at approval: the run is paid or booked, has a payment file or had a payment that did not go through. Only the person approving in Accounted (Att göra) can confirm the net pay has not left another way; an approval by API key is refused. The preview\'s confirmation_required says so before staging.',
       'SALARY_RUN_BANK_PAYMENT_EMPLOYEE_BANK_MISSING or _INVALID: an employee card lacks a usable clearing and account number (details.employees by name).',
       'SALARY_RUN_BANK_PAYMENT_NOTHING_TO_PAY: every employee with a payout already has a bank payment.',
       'PAYMENTS_UNAVAILABLE: bank payments are not switched on for the company. PAYMENT_ORDERS_ACCOUNT_NOT_PAYABLE: the account cannot pay (details.reason).',
@@ -159,7 +160,7 @@ export const salaryRunsPrepareBankPayment = defineOperation({
         ...(preview.confirmation_required
           ? {
               complianceNote:
-                'Lönekörningen är betald eller bokförd, eller har en betalfil: den som godkänner förslaget i Accounted bekräftar att lönen inte redan har betalats ut på annat sätt. Ingen API-nyckel kan godkänna det.',
+                'Lönekörningen är betald eller bokförd, har en betalfil eller en betalning som inte gick igenom: den som godkänner förslaget i Accounted bekräftar att lönen inte redan har betalats ut på annat sätt. Ingen API-nyckel kan godkänna det.',
             }
           : {}),
       }),
@@ -186,9 +187,9 @@ export const salaryRunsPrepareBankPayment = defineOperation({
         // answer it: an approval at any other door leaves the proposal for them.
         returnToPending: true,
         messageSv:
-          'Lönekörningen är betald eller bokförd, eller har en betalfil: personen som godkänner förslaget i Accounted bekräftar att lönen inte redan har betalats ut på annat sätt.',
+          'Lönekörningen är betald eller bokförd, har en betalfil eller en betalning som inte gick igenom: personen som godkänner förslaget i Accounted bekräftar att lönen inte redan har betalats ut på annat sätt.',
         messageEn:
-          'The run is paid or booked, or has a payment file: the person approving the proposal in Accounted confirms that the salaries have not already been paid another way.',
+          'The run is paid or booked, has a payment file or a payment that did not go through: the person approving the proposal in Accounted confirms that the salaries have not already been paid another way.',
       }
     }
     if (outcome.dryRun) return outcome

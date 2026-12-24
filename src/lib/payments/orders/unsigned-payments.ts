@@ -1,7 +1,8 @@
 /**
  * Bank payments that wait for a person: prepared and not approved, or
- * approved and not signed (paymentOrderWaitsFor in status.ts). Nothing has
- * gone to the bank, and nothing is paid until someone signs with BankID.
+ * approved and not signed (paymentOrderWaitsFor in status.ts), or left at the
+ * bank unsigned for Signera igen (isSignableAgain). Nothing is paid until
+ * someone signs with BankID.
  *
  * A payment prepared by an agent or through the API stops here until a person
  * approves and signs it, and so does every payment whose BankID ended
@@ -10,25 +11,47 @@
  * and nothing asked for the signature: the payment was found only by opening
  * Betalningar (crm#1925). The Att göra row "Signera N betalningar" is derived
  * here on every read, nothing written.
+ *
+ * A salary the bank shows as paid another way is not asked for: signed, it is
+ * paid twice (salary-looks-paid.ts, settled). Its payment stays on Betalningar,
+ * where the row says why.
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { PaymentsToSignDue } from '@/lib/worklist/types'
 import { sumOre } from '@/lib/money'
-import { paymentOrderWaitsFor, UNSIGNED_PAYMENT_ORDER_STATUSES } from './status'
-
-/**
- * How many unsigned orders one read considers, earliest payment day first.
- * A company with more than this many payments waiting for a signature has a
- * row that says so already; the count clamps there.
- */
-const SCAN_CAP = 1000
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { salariesThatLeft, type SalaryPayment } from './salary-looks-paid'
+import {
+  embeddedStatusOf,
+  isSignableAgain,
+  paymentOrderWaitsFor,
+  UNSIGNED_PAYMENT_ORDER_STATUSES,
+  type EmbeddedStatus,
+  type PaymentOrderWaitsFor,
+} from './status'
 
 export interface UnsignedOrderRow {
   status: string
   amount: number | string
   currency: string
   requested_execution_date: string
+  /** What tells a submitted order that waits for Signera igen from one the bank works on (isSignableAgain). */
+  purpose?: string
+  provider_payment_id?: string | null
+  outcome_unknown_at?: string | null
+  batch_id?: string | null
+  signing?: EmbeddedStatus
+}
+
+/**
+ * What the row asks for. A skattekonto payment left at the bank unsigned is
+ * not asked for here: it covers no charge any more, and "Betala in till
+ * Skatteverket" asks for the money again (skattekonto-underway.ts).
+ */
+function askedFor(row: UnsignedOrderRow): PaymentOrderWaitsFor | null {
+  if (row.purpose !== 'skattekonto' && isSignableAgain(row, embeddedStatusOf(row.signing))) return 'signature'
+  return paymentOrderWaitsFor(row)
 }
 
 /**
@@ -40,7 +63,7 @@ export interface UnsignedOrderRow {
  */
 export function summarizeUnsignedPayments(rows: readonly UnsignedOrderRow[]): PaymentsToSignDue | null {
   const waiting = rows.flatMap((row) => {
-    const waitsFor = paymentOrderWaitsFor(row)
+    const waitsFor = askedFor(row)
     return waitsFor ? [{ row, waitsFor }] : []
   })
   if (waiting.length === 0) return null
@@ -59,18 +82,25 @@ export function summarizeUnsignedPayments(rows: readonly UnsignedOrderRow[]): Pa
  * The company's bank payments that wait for a person's approval or BankID
  * signature (lib/worklist payments_to_sign): every purpose (a supplier
  * invoice, the skattekonto, a salary), the same orders the Betalningar page
- * lists under Att godkänna and Att signera. Null when there are none.
+ * lists under Att godkänna and Att signera or offers Signera igen for, less
+ * the salaries that have left the bank another way. Every one is read: a page
+ * of salaries that have left must not hide the payment after them. Null when
+ * there are none.
  *
  * Throws on a failed read; the worklist soft-fails it.
  */
 export async function readUnsignedPayments(supabase: SupabaseClient, companyId: string): Promise<PaymentsToSignDue | null> {
-  const { data, error } = await supabase
-    .from('payment_orders')
-    .select('id, status, amount, currency, requested_execution_date')
-    .eq('company_id', companyId)
-    .in('status', [...UNSIGNED_PAYMENT_ORDER_STATUSES])
-    .order('requested_execution_date', { ascending: true })
-    .limit(SCAN_CAP)
-  if (error) throw error
-  return summarizeUnsignedPayments((data ?? []) as UnsignedOrderRow[])
+  const rows = await fetchAllRows<UnsignedOrderRow & SalaryPayment>(({ from, to }) =>
+    supabase
+      .from('payment_orders')
+      .select(
+        'id, purpose, status, amount, currency, requested_execution_date, salary_run_id, employee_id, cash_account_id, created_at, provider_payment_id, outcome_unknown_at, batch_id, signing:payment_order_batches!fk_payment_orders_batch(status)',
+      )
+      .eq('company_id', companyId)
+      .in('status', [...UNSIGNED_PAYMENT_ORDER_STATUSES, 'submitted'])
+      .order('id', { ascending: true })
+      .range(from, to),
+  )
+  const left = await salariesThatLeft(supabase, companyId, rows.filter(askedFor))
+  return summarizeUnsignedPayments(rows.filter((row) => !left.has(row.id)))
 }
