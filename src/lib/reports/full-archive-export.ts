@@ -1481,6 +1481,10 @@ export const MASTER_DATA_DUMP_TABLES: MasterDataTableSpec[] = [
   { name: 'dimensions', file: 'dimensions.json', orderBy: 'created_at' },
   { name: 'dimension_values', file: 'dimension_values.json', orderBy: 'created_at' },
   { name: 'account_dimension_rules', file: 'account_dimension_rules.json' },
+  // VAT registrations in other countries, and the accounts that belong to
+  // each: what says which country a verifikat's sales and VAT were declared in.
+  { name: 'vat_registrations', file: 'vat_registrations.json', orderBy: 'created_at' },
+  { name: 'vat_registration_accounts', file: 'vat_registration_accounts.json', orderBy: 'created_at' },
   // Budgets (accounted#134): planning data, not räkenskapsinformation, kept
   // in the backup because it is the company's own data.
   { name: 'budgets', file: 'budgets.json', orderBy: 'created_at' },

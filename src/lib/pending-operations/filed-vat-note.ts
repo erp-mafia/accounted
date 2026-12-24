@@ -1164,7 +1164,8 @@ async function sieImportWarnings(ctx: FiledVatNoteContext, params: Bag, preview:
  * reviewed momskod of an account mapped to itself on the account already
  * there (`reviewed`: buildSIEVatDefaults, the vat_defaults step) and the
  * file's names (`names`: buildSIEAccountNames, the account_names step),
- * which the declaration reads for an account without a momskod.
+ * which the declaration reads for an account without a momskod. An account
+ * in a VAT registration abroad keeps its momskod, as the job leaves it.
  */
 async function importedKontoplan(
   ctx: FiledVatNoteContext,
@@ -1192,7 +1193,7 @@ async function importedKontoplan(
           vat_box: null,
         })),
     ].map((row): DynamicVatAccountRow => {
-      const set = reviewed.get(row.account_number)
+      const set = row.default_vat_treatment === 'foreign_registration' ? undefined : reviewed.get(row.account_number)
       const name = names.get(row.account_number)
       return {
         ...row,

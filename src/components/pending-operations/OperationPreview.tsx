@@ -27,6 +27,7 @@ import { BulkSendInvoicesPreview } from './BulkSendInvoicesPreview'
 import { ReadySupplierPaymentsPreview } from './ReadySupplierPaymentsPreview'
 import { ReconciliationMatchPreview, hasReconciliationMatchDetails } from './ReconciliationMatchPreview'
 import { PurchaseCategoryPreview } from './PurchaseCategoryPreview'
+import { VatRegistrationPreview } from './VatRegistrationPreview'
 import { SalaryPayeeList, stagedSalaryPayees } from '@/components/salary/SalaryPayeeList'
 import { SupplierPayeeList, stagedOrderPayees, stagedSupplierPayees } from '@/components/payments/SupplierPayeeList'
 import { PersonApprovalPayeeList, stagedPersonApproval } from '@/components/payments/PersonApprovalPayeeList'
@@ -1567,6 +1568,9 @@ export function OperationPreview({
           : <GenericPreview data={op.preview_data} detail={detail} />
       case 'set_inbox_purchase_category':
         return <PurchaseCategoryPreview data={op.preview_data} />
+      case 'create_vat_registration':
+      case 'update_vat_registration':
+        return <VatRegistrationPreview data={op.preview_data} />
       case 'prepare_salary_payment_orders': {
         // Each payment as the run page's Betala via banken lists it: the
         // staged preview is that dialog's dry run.

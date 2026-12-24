@@ -543,6 +543,41 @@ describe('classifyOssBookings + finalizeOssUnderlag', () => {
     expect(result.totals.vat_sek).toBe(result.ledger_vat_sek)
   })
 
+  it('leaves the orders a verifikat books under a VAT registration in their own country out, without a warning', () => {
+    // The company is registered in the Netherlands: a country rule books the
+    // Dutch orders on its accounts (3110/2680), beside the day's German OSS order.
+    const day = { journal_entry_id: 'e1' }
+    const dutch = { customer_country: 'NL', vat_breakdown: [{ rate: 21, net: 840, tax: 176.4 }], total: 1016.4, total_tax: 176.4 }
+    const books = (registrationCountries?: ReadonlyMap<string, ReadonlySet<string>>) =>
+      underlag(input({
+        entries: [entry('e1')],
+        orders: [order('de', day), order('nl', { ...day, ...dutch })],
+        quarterOrders: [order('own', { ...dutch, journal_entry_id: 'dutch-day' })],
+        ...(registrationCountries ? { registrationCountries } : {}),
+      }))
+
+    const result = books(new Map([['e1', new Set(['NL'])], ['dutch-day', new Set(['NL'])]]))
+    expect(result.rows.map((row) => [row.country, row.vat_sek])).toEqual([['DE', 190]])
+    expect(result.warnings).toEqual([])
+    expect(result.totals.vat_sek).toBe(result.ledger_vat_sek)
+
+    // Corrected onto a registration in another country: the rättelse says where it is declared.
+    const corrected = underlag(input({
+      entries: [entry('e1')],
+      orders: [order('de', day)],
+      quarterOrders: [order('own', { ...dutch, journal_entry_id: 'dutch-day' })],
+      registrationCountries: new Map([['dutch-day', new Set(['NL'])], ['redone', new Set(['FR'])]]),
+      replacedBy: new Map([['dutch-day', 'redone']]),
+    }))
+    expect(corrected.warnings.map((w) => [w.code, w.order_numbers])).toEqual([['foreign_vat_not_oss', ['#own']]])
+
+    // Booked under a registration in another country than the order's, it is an OSS matter still.
+    const elsewhere = books(new Map([['e1', new Set(['FR'])], ['dutch-day', new Set(['FR'])]]))
+    expect(elsewhere.rows.map((row) => row.country)).toEqual(['DE', 'NL'])
+    expect(elsewhere.warnings.map((w) => [w.code, w.order_numbers])).toEqual([['foreign_vat_not_oss', ['#own']]])
+    expect(books().rows).toEqual(elsewhere.rows)
+  })
+
   it('leaves a day verifikat whose OSS order has no VAT split to its accounts, not to its Swedish order', () => {
     // The Swedish order does not explain the OSS lines, so the verifikat is
     // listed rather than taken as accounted for by it.

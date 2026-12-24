@@ -273,6 +273,9 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'POST /api/bookkeeping/accounts/activate': covered([`POST ${V}/accounts/activate`, 'gnubok_activate_accounts']),
   'POST /api/bookkeeping/accounts/deactivate': covered([`POST ${V}/accounts/deactivate`, 'gnubok_deactivate_accounts']),
   'POST /api/bookkeeping/accounts/oss-countries': covered([`POST ${V}/accounts/oss-countries`, 'gnubok_set_oss_account_countries']),
+  // VAT registrations in other countries, and the accounts that belong to each.
+  'POST /api/vat/registrations': covered([`POST ${V}/vat/registrations`, 'gnubok_create_vat_registration']),
+  'PATCH /api/vat/registrations/:id': covered([`PATCH ${V}/vat/registrations/:id`, 'gnubok_update_vat_registration']),
   'POST /api/bookkeeping/accounts/prune': gap('P3', 'bulk-delete unused accounts; DELETE /accounts/:number does it one at a time'),
 
   // ── Journal entries (verifikat) ────────────────────────────────────

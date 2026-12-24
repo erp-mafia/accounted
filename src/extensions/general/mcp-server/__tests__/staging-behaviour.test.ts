@@ -1646,8 +1646,24 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
   // Account dimension rules: the account has no rule for the dimension yet;
   // the update pauses a required rule, which carries no value.
   gnubok_create_dimension_rule: { empty: ['account_dimension_rules'] },
-  // An account a budget uses is not deleted as unused (accounted#134).
-  gnubok_delete_account: { empty: ['budget_lines'] },
+  // An account a budget uses is not deleted as unused (accounted#134), nor
+  // one a VAT registration in another country books on.
+  gnubok_delete_account: { empty: ['budget_lines', 'vat_registration_accounts'] },
+  // VAT registrations in other countries: none in the Netherlands yet for the
+  // new one; the update ends one that is there.
+  gnubok_create_vat_registration: {
+    args: { country: 'NL', vat_number: 'NL123456789B01', rates: [21, 9] },
+    empty: ['vat_registrations'],
+  },
+  gnubok_update_vat_registration: {
+    args: { valid_to: '2026-12-31' },
+    rows: {
+      vat_registrations: {
+        country: 'NL', vat_number: 'NL123456789B01', currency: 'EUR', rates: [21, 9], valid_from: '2026-01-01', valid_to: null,
+        archived_at: null, accounts: [],
+      },
+    },
+  },
   // A posted EU service sale booked by hand on 3308 (ruta 39), no invoice
   // behind it and counted by the declaration; the buyer a customer in
   // Germany with a VAT number, and no buyer named yet.
