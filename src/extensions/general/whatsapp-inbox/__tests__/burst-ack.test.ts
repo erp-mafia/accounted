@@ -122,6 +122,24 @@ describe('finalizeBurst', () => {
     expect(claimLte).toBeTruthy()
   })
 
+  it.each([
+    ['the receipts', [{ error: { message: 'statement timeout' } }]],
+    ['the reply address', [{ data: [makeDoneRow(1, { raw_payload: {} })] }, { error: { message: 'statement timeout' } }]],
+    ['their items', [{ data: [makeDoneRow(1)] }, { error: { message: 'statement timeout' } }]],
+    ['the file sizes', [{ data: [makeDoneRow(1)] }, { data: [makeItem(1, CLEAN_RECEIPT)] }, { error: { message: 'statement timeout' } }]],
+  ])('leaves the ack to the sweep when %s cannot be read', async (_what, answers) => {
+    const { supabase, enqueue, enqueueMany, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: [{ id: 'conv-1' }] }) // claim won
+    enqueue({ data: makeConversation() })
+    enqueueMany(answers)
+
+    await finalizeBurst(supabase as unknown as SupabaseClient, 'conv-1')
+
+    expect(sendTextMock).not.toHaveBeenCalled()
+    // No row is stamped acked: the sweep finds them again.
+    expect(findCalls('whatsapp_messages', 'update')).toEqual([])
+  })
+
   it('winner sends ONE numbered M5 for >=2 receipts and stamps acked_at on all rows', async () => {
     const { supabase, enqueue, findCalls, calls } = createQueuedMockSupabase()
     enqueue({ data: [{ id: 'conv-1' }] }) // claim won

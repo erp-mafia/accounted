@@ -2412,6 +2412,24 @@ describe('pollPaymentSigning', () => {
         expect(result).toMatchObject({ ok: true, data: { status: 'failed', sign_anew: ['o1', 'o2'], refused_payments: [] } })
       })
 
+      it('answers where the other payment stands when the bank took it all the same, and offers nothing to sign anew', async () => {
+        const provider = fakeProvider({
+          pollSigning: failedWith('BASKET_PAYMENTS_PARTIALLY_REJECTED'),
+          cancelPayment: vi.fn().mockImplementation(async (_party: unknown, id: string) => (id === 'pay-1' ? { outcome: 'too_late', providerStatus: 'ACSP' } : { outcome: 'cancelled', providerStatus: 'CANC' })),
+          getPaymentState: vi.fn().mockImplementation(async (_party: unknown, id: string) => (id === 'pay-1' ? { providerStatus: 'ACSP', status: 'accepted', messages: [] } : REFUSED)),
+        })
+        registerPaymentInitiationProvider(provider)
+        const orders = basket()
+        holdSigning(db, { ...signing }, orders)
+
+        const result = await pollPaymentSigning(ctx, { batchId: 'batch-1', signer: SIGNER })
+
+        expect(result).toMatchObject({
+          ok: true,
+          data: { status: 'failed', orders: [{ id: 'o1', status: 'accepted' }], sign_anew: [], refused_payments: [{ id: 'o2', code: 'FORMAT_ERROR' }] },
+        })
+      })
+
       it('leaves an order whose cancel the bank did not confirm for a person, while its payment still waits there', async () => {
         const getPaymentState = vi.fn().mockResolvedValue({ providerStatus: 'RCVD', status: 'submitted', messages: [] })
         registerPaymentInitiationProvider(fakeProvider({ pollSigning: failedWith('PAYMENT_FAILED'), cancelPayment: vi.fn().mockResolvedValue({ outcome: 'not_cancelled', providerStatus: null }), getPaymentState }))

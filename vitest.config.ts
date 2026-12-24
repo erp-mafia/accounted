@@ -49,6 +49,9 @@ const unitProject = {
     // runner is many times slower than the rest. A test it cuts off also goes
     // on running, beside the files its worker runs next.
     testTimeout: 30000,
+    // SWR keeps its cache and the reads on their way in its own module. Run
+    // through Vite it is evaluated again for every file, like the app's own.
+    server: { deps: { inline: ['swr'] } },
     setupFiles: ['tests/unit/isolate-modules.ts', 'tests/unit/setup.ts'],
   },
 }

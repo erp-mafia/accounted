@@ -35,11 +35,13 @@ import {
   type BankMatchItemRow,
   type ProposableBankRow,
 } from '@/lib/documents/inbox-bank-match'
+import { prepaidDeduction } from '@/lib/documents/reading/assemble'
 import { loadDocumentReading, type PeppolReader } from '@/lib/documents/reading/load'
 import type { ReadingItemRow } from '@/lib/documents/reading/resolve'
 import { underlagPaymentFacts } from '@/lib/documents/underlag-bank-candidates'
 import { fetchExchangeRate } from '@/lib/currency/riksbanken'
 import { isKronorCurrency, sekOfForeign } from '@/lib/bookkeeping/currency-utils'
+import { roundOre } from '@/lib/money'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import type { BankMatchNoMatchReason } from '@/lib/documents/inbox-bank-match'
 import type { InvoiceExtractionResult } from '@/types'
@@ -466,20 +468,23 @@ export interface ArrivedBankRow {
 }
 
 /**
- * Whether one of the arrived rows could be this item's payment: the same
- * amount in the same currency, or, in another currency, a row naming its
- * supplier (the amount is then compared through the rate by the refresh).
+ * Whether one of the arrived rows could be this item's payment: the amount
+ * due (the total less what was settled before, prepaidDeduction) in the same
+ * currency, or, in another currency, a row naming its supplier (the amount is
+ * then compared through the rate by the refresh).
  * A cheap superset of what the refresh can propose, read off the item's own
  * extracted_data (lib/documents/underlag-bank-candidates.ts).
  */
 export function mayBePaidBy(extracted: unknown, rows: readonly ArrivedBankRow[]): boolean {
   const read = (extracted ?? null) as InvoiceExtractionResult | null
   const total = read?.totals?.total
-  if (typeof total !== 'number' || !Number.isFinite(total) || total === 0) return false
+  if (typeof total !== 'number' || !Number.isFinite(total)) return false
+  const due = roundOre(total - prepaidDeduction(read?.totals))
+  if (due === 0) return false
   const facts = underlagPaymentFacts(read)
   return rows.some((row) => {
     const currency = (row.currency ?? 'SEK').toUpperCase()
-    if (currency === facts.currency) return Math.abs(Math.abs(Number(row.amount)) - Math.abs(total)) <= 0.01
+    if (currency === facts.currency) return Math.abs(Math.abs(Number(row.amount)) - Math.abs(due)) <= 0.01
     if (!facts.supplier) return false
     return [row.merchant_name, row.description].some((t) => !!t && calculateMerchantSimilarity(facts.supplier as string, t) >= NAME_AGREEMENT)
   })

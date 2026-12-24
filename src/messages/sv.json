@@ -23474,6 +23474,8 @@
     "signing_refused_reason": "Banken godtog den inte. Kontrollera mottagarens namn och kontouppgifter. Bankens kod: {code}.",
     "signing_refused_rest": "De andra betalningarna är inte heller signerade. Rätta betalningen som banken nekade, eller betala de andra utan den.",
     "signing_refused_rest_link": "De andra betalningarna är inte heller signerade. Be den som skickade länken om en ny utan den betalningen.",
+    "signing_refused_unsigned": "{count, plural, one {Inte signerad} other {Inte signerade}}: {payments}. Rätta betalningen som banken nekade, eller betala utan den.",
+    "signing_refused_unsigned_link": "{count, plural, one {Inte signerad} other {Inte signerade}}: {payments}. Be den som skickade länken om en ny utan betalningen som banken nekade.",
     "signing_redirect_unsupported": "Den här banken kan inte signera betalningar via Accounted ännu. Betala med betalfil tills vidare.",
     "signing_returned_error": "Signeringen hos banken gick inte igenom.",
     "redirect_intro": "Du skickas till {bank}. Signera där och kom tillbaka hit.",

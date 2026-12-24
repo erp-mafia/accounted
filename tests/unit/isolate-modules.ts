@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import path from 'node:path'
 import { beforeEach, vi } from 'vitest'
+import { timersOfTheirOwnFile } from './own-timers'
 
 // The unit project runs with `isolate: false`: one worker process runs many
 // test files in turn instead of starting a new process for each. Most of a
@@ -26,6 +27,9 @@ import { beforeEach, vi } from 'vitest'
 //   * Globals a previous file changed or stubbed, environment variables,
 //     console methods and fake timers are put back to what the worker's first
 //     file started with.
+//   * A timer an earlier file left waiting never fires (own-timers.ts). A read
+//     nobody waited for is tried again seconds later (supabase-js, SWR), and
+//     its call took an answer a later file's fetch stub had ready.
 //   * Registries the app fills inside a package (@react-pdf's Font, which
 //     src/lib/invoices/pdf-fonts.ts and src/lib/pdf/bundled-fonts.ts register
 //     into) go back to what the package itself put there, once the worker
@@ -54,6 +58,7 @@ type ModuleNode = {
 
 type Baseline = {
   files: string[]
+  turn: number
   mocks: Set<unknown>
   envObject: NodeJS.ProcessEnv
   env: Record<string, string | undefined>
@@ -173,8 +178,13 @@ if (!g.__unitIsolationBaseline) {
   // whether they work.
   if (typeof g.AsyncLocalStorage !== 'function') g.AsyncLocalStorage = AsyncLocalStorage
 
+  // Vitest took its own timers when the worker started, so its time limits
+  // are not among these.
+  timersOfTheirOwnFile(() => (g.__unitIsolationBaseline as Baseline | undefined)?.turn ?? 0)
+
   const baseline: Baseline = {
     files: [],
+    turn: 0,
     mocks: findRegisteredMocks(),
     envObject: process.env,
     env: { ...process.env },
@@ -184,6 +194,7 @@ if (!g.__unitIsolationBaseline) {
   Object.defineProperty(globalThis, '__unitIsolationBaseline', { value: baseline, enumerable: false })
 } else {
   const baseline = g.__unitIsolationBaseline
+  baseline.turn += 1
   // Vitest restored the previous file's spies after it ran; the mocks
   // themselves go now.
   baseline.mocks.clear()

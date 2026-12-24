@@ -11,9 +11,10 @@ import { bankMatchFacts } from '@/lib/documents/bank-match/facts'
 import { mergeInboxItemFields } from '@/lib/documents/inbox-item-actions'
 import { keepPersonCorrections } from '@/lib/documents/person-corrections'
 import { AgentExtractionSchema, ExtractionSchema } from '@/lib/documents/inbox-extraction/extract-invoice-fields'
+import { parseUblJsonDocument } from '@/lib/invoices/peppol-inbound-ubl'
 import { peppolDocumentToExtraction } from '@/lib/invoices/peppol-inbox-delivery'
 import type { InvoiceExtractionResult } from '@/types'
-import { receiptExtraction } from './fixtures'
+import { peppolInvoiceJson, receiptExtraction } from './fixtures'
 
 const ITEM_ID = '11111111-1111-4111-8111-111111111111'
 const DOC_ID = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'
@@ -29,30 +30,34 @@ function appliedBalanceReceipt(totals: Partial<InvoiceExtractionResult['totals']
   })
 }
 
+const ITEM: ReadingItemRow = {
+  id: ITEM_ID,
+  document_id: DOC_ID,
+  source: 'upload',
+  extracted_data: null,
+  extraction_skipped: false,
+  kind_hint: null,
+  channel_context: null,
+  email_from: null,
+  email_received_at: null,
+  matched_supplier_id: null,
+}
+
+const DOCUMENT: ReadingDocumentRow = {
+  id: DOC_ID,
+  mime_type: 'application/pdf',
+  file_name: 'receipt.pdf',
+  upload_source: 'file_upload',
+  doc_type: null,
+  extracted_data: null,
+  extraction_model: 'claude-sonnet-4-6',
+  extracted_at: '2026-10-02T10:00:00.000Z',
+  model_reading: null,
+}
+
 function readingOf(extraction: InvoiceExtractionResult) {
-  const item: ReadingItemRow = {
-    id: ITEM_ID,
-    document_id: DOC_ID,
-    source: 'upload',
-    extracted_data: JSON.parse(JSON.stringify(extraction)),
-    extraction_skipped: false,
-    kind_hint: null,
-    channel_context: null,
-    email_from: null,
-    email_received_at: null,
-    matched_supplier_id: null,
-  }
-  const document: ReadingDocumentRow = {
-    id: DOC_ID,
-    mime_type: 'application/pdf',
-    file_name: 'receipt.pdf',
-    upload_source: 'file_upload',
-    doc_type: null,
-    extracted_data: extraction as unknown as Record<string, unknown>,
-    extraction_model: 'claude-sonnet-4-6',
-    extracted_at: '2026-10-02T10:00:00.000Z',
-    model_reading: null,
-  }
+  const item: ReadingItemRow = { ...ITEM, extracted_data: JSON.parse(JSON.stringify(extraction)) }
+  const document: ReadingDocumentRow = { ...DOCUMENT, extracted_data: extraction as unknown as Record<string, unknown> }
   return resolveDocumentReading({ item, document, peppol: null, peppolToExtraction: peppolDocumentToExtraction, arkiv: null, supplier: null })
 }
 
@@ -99,6 +104,31 @@ describe('the amount due of a document that deducts a prepaid amount (crm#1518)'
     const reading = readingOf(extraction)
     expect(reading.fields.amount_due_for_payment).toMatchObject({ value: 100, evidence: 'stark', corroborated_by: ['vat_breakdown'] })
     expect(reading.fields.vat_breakdown).toMatchObject({ evidence: 'stark' })
+  })
+})
+
+describe('an e-invoice that states a prepaid amount', () => {
+  // 1 250 billed, 250 settled before, 1 000 to pay.
+  const invoice = parseUblJsonDocument(peppolInvoiceJson())!
+  const document = { ...invoice, totals: { ...invoice.totals, prepaid: 250, payable: 1000 } }
+  const amountDue = (filed: InvoiceExtractionResult) =>
+    resolveDocumentReading({
+      item: { ...ITEM, source: 'peppol', extracted_data: JSON.parse(JSON.stringify(filed)) },
+      document: { ...DOCUMENT, upload_source: 'e_invoice', extraction_model: null },
+      peppol: document,
+      peppolToExtraction: peppolDocumentToExtraction,
+      arkiv: null,
+      supplier: null,
+    }).fields.amount_due_for_payment
+
+  it('is due what the invoice asks for, read from the invoice itself', () => {
+    expect(amountDue(peppolDocumentToExtraction(document))).toMatchObject({ value: 1000, source: 'xml', evidence: 'exakt' })
+  })
+
+  it('keeps an item filed with the payable amount as its total as it was, never as a person\'s choice', () => {
+    const filed = peppolDocumentToExtraction({ ...document, totals: { ...document.totals, prepaid: null } })
+    expect(filed.totals.total).toBe(1000)
+    expect(amountDue(filed)).toMatchObject({ value: 1000, source: 'xml', evidence: 'exakt' })
   })
 })
 

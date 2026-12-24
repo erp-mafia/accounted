@@ -125,6 +125,7 @@ import {
   type ConversationContext,
 } from './conversation'
 import { resolveRoutedCompany } from './routing'
+import { UnansweredError, readFailed } from './unanswered'
 
 const log = createLogger('whatsapp-inbox/list-question')
 
@@ -485,11 +486,12 @@ async function loadConversationWithLink(
 ): Promise<{ conversation: WhatsAppConversation; link: WhatsAppPhoneLink } | null> {
   const conversation = await loadConversation(supabase, conversationId)
   if (!conversation) return null
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from('whatsapp_phone_links')
     .select('*')
     .eq('id', conversation.phone_link_id)
     .maybeSingle()
+  if (error) throw readFailed('phone link', error)
   const link = (data as WhatsAppPhoneLink | null) ?? null
   return link ? { conversation, link } : null
 }
@@ -974,7 +976,7 @@ function isOwnAnswer(row: EndedQuestionRow, tap: QuestionTap, userId: string | n
  * company's question, a missing one or an option the question does not have
  * is dropped without a reply. A second delivery of a tap that was already
  * applied gets the same line again. Throws what the core path throws beyond
- * its refusals.
+ * its refusals, and when the membership or the question cannot be read.
  */
 export async function applyListQuestionTap(
   supabase: SupabaseClient,
@@ -988,7 +990,9 @@ export async function applyListQuestionTap(
 ): Promise<void> {
   const { link, tap } = args
   if (!isCompanyQuestionsEnabled(tap.companyId)) return
-  if ((await keepsTheBooks(supabase, link.user_id, tap.companyId)) !== true) return
+  const keeps = await keepsTheBooks(supabase, link.user_id, tap.companyId)
+  if (keeps === null) throw new UnansweredError('the membership behind a tap could not be read')
+  if (!keeps) return
 
   const { data, error } = await supabase
     .from('company_questions')
@@ -996,10 +1000,7 @@ export async function applyListQuestionTap(
     .eq('id', tap.questionId)
     .eq('company_id', tap.companyId)
     .maybeSingle()
-  if (error) {
-    log.warn('tapped question could not be read', { questionId: tap.questionId, error: error.message })
-    return
-  }
+  if (error) throw readFailed('tapped question', error)
   const row = data as EndedQuestionRow | null
   if (!row) return
 

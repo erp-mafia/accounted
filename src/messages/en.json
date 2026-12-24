@@ -23474,6 +23474,8 @@
     "signing_refused_reason": "The bank did not accept it. Check the payee's name and account details. The bank's code: {code}.",
     "signing_refused_rest": "The other payments are not signed either. Correct the payment the bank refused, or pay the others without it.",
     "signing_refused_rest_link": "The other payments are not signed either. Ask the person who sent the link for a new one without that payment.",
+    "signing_refused_unsigned": "Not signed: {payments}. Correct the payment the bank refused, or pay without it.",
+    "signing_refused_unsigned_link": "Not signed: {payments}. Ask the person who sent the link for a new one without the payment the bank refused.",
     "signing_redirect_unsupported": "This bank cannot sign payments through Accounted yet. Pay by payment file for now.",
     "signing_returned_error": "The signing at the bank did not go through.",
     "redirect_intro": "You will be sent to {bank}. Sign there and come back here.",

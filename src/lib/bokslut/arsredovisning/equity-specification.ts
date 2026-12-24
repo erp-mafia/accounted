@@ -266,6 +266,13 @@ export interface EquitySpecificationYear {
    */
   loss_cover_transfers?: LossCoverTransfer[]
   /**
+   * K3 only: an uppskrivning was set aside to the uppskrivningsfond by a
+   * verifikat no storno of the year undoes. The movements show the net of it
+   * and of what was taken back beside it, which can be nothing (ÅRL 5 kap.
+   * 11 §). Absent when none was.
+   */
+  revaluation_set_aside?: true
+  /**
    * K3, a year read from an SIE balance file: the posts whose change the
    * file does not show in full, or that have stated rows
    * (previous_year_equity_movements). Absent on any other year.
@@ -952,6 +959,15 @@ export function computeEquitySpecificationYear(
     })
   }
 
+  // A storno of the year and the verifikat it undoes set nothing aside.
+  const undone = new Set(
+    input.entries.flatMap((entry) => (entry.reverses_id && partsByEntry.has(entry.reverses_id) ? [entry.id, entry.reverses_id] : [])),
+  )
+  const setAside = [...partsByEntry].some(
+    ([id, parts]) =>
+      !undone.has(id) && parts.some((part) => part.concept === 'Uppskrivningsfond' && part.kind === 'uppskrivning' && part.amount > 0),
+  )
+
   const totalMovements: Partial<Record<EquityMovementKind, number>> = {}
   for (const post of postYears) {
     for (const [kind, amount] of Object.entries(post.movements) as Array<[EquityMovementKind, number]>) {
@@ -978,6 +994,7 @@ export function computeEquitySpecificationYear(
     unclassified,
     ...(userClassified.length > 0 ? { user_classified: userClassified } : {}),
     ...(lossCoverTransfers.length > 0 ? { loss_cover_transfers: lossCoverTransfers } : {}),
+    ...(k3 && setAside ? { revaluation_set_aside: true } : {}),
   }
 }
 

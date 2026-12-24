@@ -369,7 +369,7 @@ async function applyToKept(
     .eq('status', 'submitted')
     .maybeSingle()
   if (error) throw error
-  if (data) await applyProviderState(writer, { id: payment.id, company_id: actor.companyId, status: 'submitted' }, state, actor.userId, actor.log)
+  if (data) await applyProviderState(writer, { id: payment.id, company_id: actor.companyId, status: 'submitted', provider_payment_id: payment.providerPaymentId }, state, actor.userId, actor.log)
 }
 
 /**

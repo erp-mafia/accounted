@@ -111,6 +111,23 @@ describe('runSweep', () => {
     expect(errorPatch.error_message).toBe('Max attempts exceeded')
   })
 
+  it('leaves a receipt out of attempts for the next run when its phone link cannot be read, so the sender is told', async () => {
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: [{ id: 'm-dead', attempts: 3, conversation_id: 'conv-1', phone_link_id: 'link-1', message_type: 'image' }] })
+    enqueue({ error: { message: 'statement timeout' } }) // phone link
+    enqueue({ data: [] }) // stuck processing
+    enqueue({ data: [] }) // stale pending_ack
+    enqueue({ data: [] }) // unacked re-arm
+    enqueue({ data: [] }) // TTL scan
+    enqueue({ data: [] }) // pin scan
+
+    const summary = await runSweep(supabase as unknown as SupabaseClient)
+
+    // A parked row is never read again: this one is not parked.
+    expect(findCalls('whatsapp_messages', 'update')).toEqual([])
+    expect(summary.failedPasses).toEqual(['received'])
+  })
+
   it('resets stuck processing rows back to received before re-running them', async () => {
     const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
     enqueue({ data: [] }) // stuck received
