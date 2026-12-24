@@ -18,6 +18,7 @@ import { listAttachmentRowsInRange } from '@/lib/reconciliation/attachments-stor
 import { generateBokslutsbilagor } from './bokslutsbilagor'
 import { generateSystemdokumentation } from './systemdokumentation'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { isOutage } from '@/lib/errors/outage'
 import { getBranding } from '@/lib/branding/service'
 import {
   trialBalanceToCsv,
@@ -50,10 +51,30 @@ import { requireFiscalPeriod } from '@/lib/bookkeeping/fiscal-period-row'
 
 const log = createLogger('reports/full-archive-export')
 
+interface OutageOption {
+  /**
+   * Called when a stored file, or the list of them, was left out because the
+   * storage or the database was away (isOutage), and not because the file is
+   * gone. The archive is made all the same, the files that failed named in
+   * their manifest: a caller that keeps it (the cloud backup) has it to make
+   * again.
+   */
+  on_outage?: () => void
+}
+
+/** Told what a file, or the list of them, was left out for. */
+type LeftOut = (...errors: unknown[]) => void
+
+function tellOutage(options: OutageOption): LeftOut {
+  return (...errors) => {
+    if (errors.some(isOutage)) options.on_outage?.()
+  }
+}
+
 export type FullArchiveOptions = (
   | { scope: 'period'; period_id: string; include_documents?: boolean }
   | { scope: 'all'; include_documents?: boolean }
-) & {
+) & OutageOption & {
   /**
    * generateFullArchive only: the most the caller can keep. Past it the build
    * stops with ArchiveTooLargeError, before the behandlingshistorik or the
@@ -75,17 +96,20 @@ const STORAGE_READ_AHEAD = 6
 /**
  * A storage object that goes into the archive when the writer reaches it. A
  * failed read leaves the file out and is reported to `failed` for the
- * manifest; it never aborts the archive.
+ * manifest, and to `leftOut`; it never aborts the archive. `errors` holds the
+ * answer for every key the file was looked for under.
  */
 function storageRead(
-  download: () => Promise<{ data: Blob | null; error: { message?: string } | null }>,
+  download: () => Promise<{ data: Blob | null; error: { message?: string } | null; errors?: unknown[] }>,
   failed: (message: string) => void,
+  leftOut: LeftOut,
   verify?: (bytes: ArrayBuffer) => void,
 ): ArchiveRead {
   return async () => {
     try {
-      const { data, error } = await download()
+      const { data, error, errors } = await download()
       if (error || !data) {
+        leftOut(...(errors ?? [error]))
         failed(error?.message || 'Download returned no data')
         return null
       }
@@ -93,6 +117,7 @@ function storageRead(
       verify?.(bytes)
       return bytes
     } catch (err) {
+      leftOut(err)
       failed(err instanceof Error ? err.message : 'Unknown error')
       return null
     }
@@ -238,6 +263,7 @@ async function buildFullArchive(
   // fiscal year. An all-company archive must keep that material accessible too.
 
   const zip = ArchiveFolder.root()
+  const leftOut = tellOutage(options)
 
   if (options.scope === 'all') {
     const sieFolder = zip.folder('sie')
@@ -277,12 +303,12 @@ async function buildFullArchive(
   }
 
   if (options.include_documents !== false) {
-    await writeDocuments(zip, supabase, companyId, periods, options.scope)
-    if (periods.length) await writeReconciliationAttachments(zip, supabase, companyId, periods)
+    await writeDocuments(zip, supabase, companyId, periods, options.scope, leftOut)
+    if (periods.length) await writeReconciliationAttachments(zip, supabase, companyId, periods, leftOut)
   }
 
   if (options.scope === 'all') {
-    await writeSieSourceFiles(zip, supabase, companyId, options.include_documents !== false)
+    await writeSieSourceFiles(zip, supabase, companyId, options.include_documents !== false, leftOut)
     await writeMasterData(zip, supabase, companyId)
   }
 
@@ -336,7 +362,7 @@ async function buildFullArchive(
 export async function* streamBaseDataArchive(
   supabase: SupabaseClient,
   companyId: string,
-  options: { include_documents?: boolean } = {}
+  options: { include_documents?: boolean } & OutageOption = {}
 ): AsyncGenerator<Uint8Array> {
   const archive = await withSIEPeriodRead(supabase, companyId, 'report_export', () =>
     buildBaseDataArchive(supabase, companyId, options))
@@ -346,18 +372,19 @@ export async function* streamBaseDataArchive(
 async function buildBaseDataArchive(
   supabase: SupabaseClient,
   companyId: string,
-  options: { include_documents?: boolean }
+  options: { include_documents?: boolean } & OutageOption
 ): Promise<ArchiveFolder> {
   const company = await fetchCompany(supabase, companyId)
   const periods = await fetchAllPeriods(supabase, companyId)
   const includeDocuments = options.include_documents !== false
+  const leftOut = tellOutage(options)
 
   const zip = ArchiveFolder.root()
 
   if (includeDocuments) {
-    await writeDocuments(zip, supabase, companyId, periods, 'unlinked')
+    await writeDocuments(zip, supabase, companyId, periods, 'unlinked', leftOut)
   }
-  await writeSieSourceFiles(zip, supabase, companyId, includeDocuments)
+  await writeSieSourceFiles(zip, supabase, companyId, includeDocuments, leftOut)
   await writeMasterData(zip, supabase, companyId)
 
   const revision = zip.folder('revision')
@@ -566,7 +593,8 @@ async function writeDocuments(
   supabase: SupabaseClient,
   companyId: string,
   periods: FiscalPeriodRow[],
-  scope: DocumentMode
+  scope: DocumentMode,
+  leftOut: LeftOut
 ): Promise<void> {
   const dokument = zip.folder('dokument')
   const manifest: DocumentManifestEntry[] = []
@@ -657,16 +685,18 @@ async function writeDocuments(
           // healthy document never lands in the manifest as an error.
           read: storageRead(
             async () => {
-              const { blob, error } = await downloadDocumentObject(supabase, doc.storage_path, companyId)
-              return { data: blob, error }
+              const { blob, error, errors } = await downloadDocumentObject(supabase, doc.storage_path, companyId)
+              return { data: blob, error, errors }
             },
             (error) => { manifest[index] = { ...baseManifest, status: 'error', error } },
+            leftOut,
           ),
         })
       }
     }
-  } catch {
+  } catch (err) {
     // Document fetch failed: archive will still contain reports and audit trail
+    leftOut(err)
   }
 
   addStorageFiles(zip, files)
@@ -766,7 +796,8 @@ async function writeReconciliationAttachments(
   zip: ArchiveFolder,
   supabase: SupabaseClient,
   companyId: string,
-  periods: FiscalPeriodRow[]
+  periods: FiscalPeriodRow[],
+  leftOut: LeftOut
 ): Promise<void> {
   const manifest: ReconciliationAttachmentManifestEntry[] = []
   const files: { path: string; read: ArchiveRead }[] = []
@@ -811,13 +842,15 @@ async function writeReconciliationAttachments(
         path: zipPath,
         read: storageRead(
           // Only the company's own folder of the documents bucket, where the attachments are stored (storage-key.ts).
-          () => downloadCompanyFolderObject(supabase, row.storage_bucket, row.storage_path, companyId).then(({ blob, error }) => ({ data: blob, error })),
+          () => downloadCompanyFolderObject(supabase, row.storage_bucket, row.storage_path, companyId).then(({ blob, error, errors }) => ({ data: blob, error, errors })),
           (error) => { manifest[index] = { ...base, zip_path: null, status: 'error', error } },
+          leftOut,
         ),
       })
     }
-  } catch {
+  } catch (err) {
     // Attachment listing failed: the archive still carries everything else.
+    leftOut(err)
   }
 
   addStorageFiles(zip, files)
@@ -929,7 +962,8 @@ async function writeSieSourceFiles(
   zip: ArchiveFolder,
   supabase: SupabaseClient,
   companyId: string,
-  includeFiles: boolean
+  includeFiles: boolean,
+  leftOut: LeftOut
 ): Promise<void> {
   const sieFolder = zip.folder('sie')
 
@@ -1015,6 +1049,7 @@ async function writeSieSourceFiles(
           read: storageRead(
             () => supabase.storage.from('sie-files').download(storagePath!),
             (error) => { manifest[index] = missing(error) },
+            leftOut,
             original?.format === 'original_bytes'
               ? (bytes) => {
                 if (createHash('sha256').update(Buffer.from(bytes)).digest('hex') !== sourceHash) {
@@ -1042,8 +1077,9 @@ async function writeSieSourceFiles(
         .range(from, to)
     )
     sieFolder.file('account_mappings.json', JSON.stringify(mappings, null, 2))
-  } catch {
+  } catch (err) {
     // SIE metadata fetch failed: archive will still contain the re-generated SIE files
+    leftOut(err)
   }
 }
 

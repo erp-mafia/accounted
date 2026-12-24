@@ -115,6 +115,8 @@ interface MockData {
   auditAt?: string
   rattelser?: { journal_entry_id: string; created_at: string }[]
   retags?: { journal_entry_id: string; created_at: string }[]
+  /** The stored record whose read gets no answer. */
+  unanswered?: string
 }
 
 /**
@@ -130,6 +132,9 @@ function makeSupabase(data: MockData) {
       upsert,
       maybeSingle: vi.fn().mockImplementation(() => {
         if (table === 'extension_data') {
+          if (data.unanswered && key === data.unanswered) {
+            return Promise.resolve({ data: null, error: { message: 'TypeError: fetch failed', code: '' } })
+          }
           if (key === 'google_drive_last_sync') {
             return Promise.resolve({
               data: data.lastSync ? { value: data.lastSync } : null,
@@ -684,6 +689,81 @@ describe('performSync per-fiscal-year layout', () => {
     expect(lastSyncSaves.length).toBe(1)
     // A record from before the account was stored is trusted, then stamped.
     expect(lastSyncSaves[0][0].value.account_email).toBe('user@example.com')
+  })
+
+  describe('while the storage or the database is away', () => {
+    /** Makes the year's archive, telling as often as `outages` says that a file was left out of it. */
+    const yearWith = (...outages: boolean[]) => {
+      for (const outage of outages) {
+        mockStreamFullArchive.mockImplementationOnce(async function* (_client, _company, options) {
+          yield new Uint8Array(4)
+          if (outage) options.on_outage?.()
+          yield new Uint8Array(4)
+        })
+      }
+    }
+    const lastSaved = (upsert: ReturnType<typeof vi.fn>) =>
+      upsert.mock.calls.filter(([p]) => p.key === LAST_SYNC_KEY).at(-1)![0].value as CloudLastSync
+    const fingerprintOf = (sync: CloudLastSync, kind: string) => sync.files!.find((f) => f.kind === kind)!.fingerprint
+
+    it('uploads a year that a file was left out of, and makes it again on the next run though nothing changed', async () => {
+      yearWith(true)
+      const first = makeSupabase({ connection: makeConnection() })
+
+      expect(await performSync(syncParams(first.supabase))).toMatchObject({ ok: true, uploadedCount: 3 })
+      const afterOutage = lastSaved(first.upsert)
+      expect(fingerprintOf(afterOutage, 'period')).not.toBe(PERIOD_FP)
+      expect(fingerprintOf(afterOutage, 'base')).toBe(BASE_FP)
+
+      // The night after: only that year, in place, and then it is done.
+      yearWith(false)
+      const second = makeSupabase({ connection: makeConnection(), lastSync: afterOutage })
+
+      expect(await performSync(syncParams(second.supabase))).toMatchObject({ ok: true, uploadedCount: 1, skippedCount: 2 })
+      expect(mockUpdateFile.mock.calls.map((c) => c[1])).toEqual(['created-Arkiv 2024.zip'])
+      expect(fingerprintOf(lastSaved(second.upsert), 'period')).toBe(PERIOD_FP)
+    })
+
+    it('makes Grunddata again too', async () => {
+      mockStreamBaseDataArchive.mockImplementationOnce(async function* (_client, _company, options) {
+        options?.on_outage?.()
+        yield new Uint8Array(16)
+      })
+      const { supabase, upsert } = makeSupabase({ connection: makeConnection() })
+
+      await performSync(syncParams(supabase))
+
+      expect(fingerprintOf(lastSaved(upsert), 'base')).not.toBe(BASE_FP)
+      expect(fingerprintOf(lastSaved(upsert), 'period')).toBe(PERIOD_FP)
+    })
+
+    it('goes by the read that was stored when the provider reads the file twice', async () => {
+      yearWith(true, false)
+      mockUploadFile.mockImplementationOnce(async (_t, _folder, name, data) => {
+        await readAll(data)
+        return { id: `created-${name}`, name, size_bytes: (await readAll(data)).length, web_view_link: '' }
+      })
+      const { supabase, upsert } = makeSupabase({ connection: makeConnection() })
+
+      await performSync(syncParams(supabase))
+
+      expect(fingerprintOf(lastSaved(upsert), 'period')).toBe(PERIOD_FP)
+    })
+
+    it.each([
+      ['the connection', CONNECTION_KEY],
+      ['what is uploaded already', LAST_SYNC_KEY],
+    ])('stops when it cannot read %s: not a missing one, and nothing is uploaded beside the old files', async (_what, unanswered) => {
+      const { supabase, upsert } = makeSupabase({
+        connection: makeConnection(),
+        lastSync: upToDateLastSync(),
+        unanswered,
+      })
+
+      await expect(performSync(syncParams(supabase))).rejects.toThrow(/fetch failed/)
+      expect(mockUploadFile).not.toHaveBeenCalled()
+      expect(upsert.mock.calls.filter(([p]) => p.key === LAST_SYNC_KEY)).toHaveLength(0)
+    })
   })
 
   it('uploads everything again after reconnecting another account to the same path', async () => {
