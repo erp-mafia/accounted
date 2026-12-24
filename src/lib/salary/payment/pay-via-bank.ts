@@ -15,8 +15,8 @@
  * (salary_run_payable_amounts), and this service reads the same rows first
  * to name every problem by employee before anything is written. An employee
  * a correction overpaid is never paid or deducted: the preview names the
- * amount so the person handles it. A correction where a bank payment before it
- * ended without paying is not paid until a person has said how much the
+ * amount so the person handles it. A correction where the bank payments before
+ * it have not paid it all is not paid until a person has said how much the
  * employee has got (earlier-pay.ts). An
  * employee whose payment is approved, at the bank or executed is
  * left out, so a payment the bank rejected is paid again by preparing the run

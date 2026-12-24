@@ -14,6 +14,7 @@ import type { OperationContext } from '@/lib/operations/types'
 const mock = vi.hoisted(() => ({ supabase: null as unknown }))
 vi.mock('@/lib/supabase/server', () => ({ createServiceClient: () => mock.supabase }))
 
+import { effectiveNetOre } from '../payable'
 import { prepareSalaryBankPayment, salaryPaymentReference } from '../pay-via-bank'
 
 const COMPANY = 'company-1'
@@ -401,6 +402,27 @@ describe('prepareSalaryBankPayment on a correction run', () => {
     }
   }
 
+  /** The rosters, with what the bank paid on the earlier runs, the first of them first: each brought its employees to their net. */
+  function paidThroughBank(byRun: Record<string, Array<typeof ANNA | typeof BERTIL | typeof CECILIA>>) {
+    db.setTable('salary_run_employees', rosters(byRun))
+    const had = new Map<string, number>()
+    const paid = [ORIGINAL, FIRST_CORRECTION].flatMap((salary_run_id) =>
+      (byRun[salary_run_id] ?? []).flatMap((row) => {
+        const amount = effectiveNetOre(row) - (had.get(row.employee_id) ?? 0)
+        if (amount <= 0) return []
+        had.set(row.employee_id, effectiveNetOre(row))
+        return [{ id: `${salary_run_id}-${row.employee_id}`, salary_run_id, employee_id: row.employee_id, status: 'executed', amount }]
+      }),
+    )
+    chainPayments(paid)
+  }
+  /** What became of the bank payments of the earlier runs, beside the run's own. */
+  function chainPayments(ofChain: Array<Record<string, unknown>>, runOrders: Parameters<typeof paymentOrders>[0] = []) {
+    db.setTable('payment_orders', (calls: Chain) =>
+      String(calls.find((c) => c.method === 'select')?.args[0]).startsWith('id, salary_run_id,') ? { data: ofChain } : paymentOrders(runOrders)(calls),
+    )
+  }
+
   /** salary_runs answers by id: the correction itself and every run of its chain. */
   function runs(byId: Record<string, Record<string, unknown>>) {
     return (calls: Chain) => {
@@ -427,15 +449,12 @@ describe('prepareSalaryBankPayment on a correction run', () => {
       tax_withheld_override: null,
       employee: { first_name: 'David', last_name: 'Dahl', clearing_number: '6000', bank_account_number: '987654321' },
     }
-    db.setTable(
-      'salary_run_employees',
-      rosters({
-        // The original paid Anna 28 291 and Bertil 28 000 (his override).
-        [ORIGINAL]: [ANNA, BERTIL, CECILIA],
-        // The correction raises Anna by 1 200, leaves Bertil as he was and adds David.
-        [RUN]: [{ ...ANNA, net_salary: 29491 }, BERTIL, CECILIA, DAVID],
-      }),
-    )
+    paidThroughBank({
+      // The original paid Anna 28 291 and Bertil 28 000 (his override).
+      [ORIGINAL]: [ANNA, BERTIL, CECILIA],
+      // The correction raises Anna by 1 200, leaves Bertil as he was and adds David.
+      [RUN]: [{ ...ANNA, net_salary: 29491 }, BERTIL, CECILIA, DAVID],
+    })
 
     const preview = await prepareSalaryBankPayment(ctx, { salaryRunId: RUN, cashAccountId: 'acct-1', today: TODAY, dryRun: true })
     expect(preview).toMatchObject({
@@ -461,14 +480,11 @@ describe('prepareSalaryBankPayment on a correction run', () => {
   })
 
   it('leaves out an overpaid employee and one removed from the correction, and names both with the amount', async () => {
-    db.setTable(
-      'salary_run_employees',
-      rosters({
-        [ORIGINAL]: [ANNA, BERTIL, CECILIA],
-        // Anna's net drops by 500,25; Bertil is no longer on the run; Cecilia now gets 1 000.
-        [RUN]: [{ ...ANNA, net_salary: 27790.75 }, { ...CECILIA, net_salary: 1000, employee: { ...CECILIA.employee, clearing_number: '6000', bank_account_number: '111222333' } }],
-      }),
-    )
+    paidThroughBank({
+      [ORIGINAL]: [ANNA, BERTIL, CECILIA],
+      // Anna's net drops by 500,25; Bertil is no longer on the run; Cecilia now gets 1 000.
+      [RUN]: [{ ...ANNA, net_salary: 27790.75 }, { ...CECILIA, net_salary: 1000, employee: { ...CECILIA.employee, clearing_number: '6000', bank_account_number: '111222333' } }],
+    })
     const preview = await prepareSalaryBankPayment(ctx, { salaryRunId: RUN, cashAccountId: 'acct-1', today: TODAY, dryRun: true })
     expect(preview).toMatchObject({
       ok: true,
@@ -496,16 +512,13 @@ describe('prepareSalaryBankPayment on a correction run', () => {
         [ORIGINAL]: { id: ORIGINAL, corrects_run_id: null },
       }),
     )
-    db.setTable(
-      'salary_run_employees',
-      rosters({
-        [ORIGINAL]: [ANNA, BERTIL],
-        // The first correction raised Anna to 29 000 (paid 709) and lowered Bertil to 27 000 (nothing paid back).
-        [FIRST_CORRECTION]: [{ ...ANNA, net_salary: 29000 }, { ...BERTIL, net_salary: 26866 }],
-        // The second raises Anna to 29 500 and Bertil back to 28 100.
-        [RUN]: [{ ...ANNA, net_salary: 29500 }, { ...BERTIL, net_salary: 27966 }],
-      }),
-    )
+    paidThroughBank({
+      [ORIGINAL]: [ANNA, BERTIL],
+      // The first correction raised Anna to 29 000 (paid 709) and lowered Bertil to 27 000 (nothing paid back).
+      [FIRST_CORRECTION]: [{ ...ANNA, net_salary: 29000 }, { ...BERTIL, net_salary: 26866 }],
+      // The second raises Anna to 29 500 and Bertil back to 28 100.
+      [RUN]: [{ ...ANNA, net_salary: 29500 }, { ...BERTIL, net_salary: 27966 }],
+    })
     const preview = await prepareSalaryBankPayment(ctx, { salaryRunId: RUN, cashAccountId: 'acct-1', today: TODAY, dryRun: true })
     expect(preview).toMatchObject({
       ok: true,
@@ -523,10 +536,7 @@ describe('prepareSalaryBankPayment on a correction run', () => {
   })
 
   it('says there is nothing to pay when the correction raises nobody, naming the overpaid', async () => {
-    db.setTable(
-      'salary_run_employees',
-      rosters({ [ORIGINAL]: [ANNA, BERTIL], [RUN]: [{ ...ANNA, net_salary: 28000 }, BERTIL] }),
-    )
+    paidThroughBank({ [ORIGINAL]: [ANNA, BERTIL], [RUN]: [{ ...ANNA, net_salary: 28000 }, BERTIL] })
     const result = await prepareSalaryBankPayment(ctx, { salaryRunId: RUN, cashAccountId: 'acct-1', today: TODAY })
     expect(result).toEqual({
       ok: false,
@@ -548,9 +558,7 @@ describe('prepareSalaryBankPayment on a correction run', () => {
         { id: 'o-anna', employee_id: 'emp-anna', status, amount: '28291.00' },
         { id: 'o-bertil', employee_id: 'emp-bertil', status: 'executed', amount: '28000.00' },
       ].map((order) => ({ ...order, salary_run_id: ORIGINAL, created_at: '2026-10-08T08:00:00Z' }))
-      db.setTable('payment_orders', (calls: Chain) =>
-        String(calls.find((c) => c.method === 'select')?.args[0]).startsWith('id, salary_run_id,') ? { data: paidBefore } : paymentOrders(runOrders)(calls),
-      )
+      chainPayments(paidBefore, runOrders)
     }
     const prepare = (dryRun = true) => prepareSalaryBankPayment(ctx, { salaryRunId: RUN, cashAccountId: 'acct-1', today: TODAY, dryRun })
 
@@ -568,6 +576,18 @@ describe('prepareSalaryBankPayment on a correction run', () => {
           preview: { payees: [{ employee_id: 'emp-anna', amount }, { employee_id: 'emp-bertil', amount: 1000 }], correction: { overpaid: [], open: [] } },
         })
       }
+    })
+
+    it('pays nobody on a guess when no bank payment was made of the corrected run, then what the person\'s answers leave', async () => {
+      annasPayment('executed')
+      chainPayments([])
+      const employees = [{ employee_id: 'emp-anna', name: 'Anna Andersson' }, { employee_id: 'emp-bertil', name: 'Bertil Berg' }]
+      for (const dryRun of [true, false]) expect(await prepare(dryRun)).toEqual({ ok: false, code: 'SALARY_RUN_EARLIER_PAY_UNKNOWN', details: { employees } })
+      expect(db.findCall('rpc:create_salary_payment_orders', 'rpc')).toBeUndefined()
+
+      const said = (employee_id: string, amount: number) => ({ payment_order_id: null, detail: { salary_run_id: RUN, employee_id, amount }, occurred_at: '2026-10-09T08:00:00Z' })
+      db.setTable('payment_order_events', { data: [said('emp-anna', 0), said('emp-bertil', 28000)] })
+      expect(await prepare()).toMatchObject({ ok: true, preview: { payees: [{ employee_id: 'emp-anna', amount: 29491 }, { employee_id: 'emp-bertil', amount: 1000 }] } })
     })
 
     it('counts a payment the bank has not made yet, or whose outcome is not known, and says so', async () => {

@@ -2,25 +2,27 @@
  * What a correction asks a person of the salaries on the runs it replaces.
  *
  * A correction pays only the difference against what was paid before it
- * (payable.ts). When a bank payment of an earlier run ended without paying
- * (refused, failed or cancelled), nothing in the books says how much the
- * employee has got since. So the correction's page asks, and no payment of the
- * correction is made to them until somebody has said.
+ * (payable.ts). Unless the bank payments of the earlier runs have paid it all,
+ * or still may, nothing in the books says how much the employee has got: one
+ * ended without paying (refused, failed or cancelled), or there was none, and
+ * the salary came by hand or by a payment file, or never did. So the
+ * correction's page asks, and no payment of the correction is made to them
+ * until somebody has said.
  *
  * The answer is one amount per employee: everything they have got of this
  * salary, through the bank, by a payment file or by hand, but for the
  * correction's own bank payment, which is counted by itself. It is written by
- * answer_earlier_salary_pay (migration 20261224063700) on the log of each
- * payment that ended, with who and when, and can be changed for as long as the
- * correction is not itself corrected.
+ * answer_earlier_salary_pay (migration 20261224120000) on the log of each
+ * payment that ended, or of the employee where none did, with who and when, and
+ * can be changed for as long as the correction is not itself corrected.
  *
  * What is left follows from it: the correction's net less the answer less its
  * own bank payment. The correction pays that. Where it cannot, because it has a
  * payment to the employee already or would pay a colleague again (pays_others),
- * the person pays it and changes the amount. Att göra keeps a row until the
- * question is answered and nothing is left (correctedSalariesToSettle). One
- * whom nothing can be left to pay may have got too much: the page asks of them
- * too, and nothing waits for the answer.
+ * the person pays it and changes the amount. Att göra keeps a row for one whose
+ * payment ended, until the question is answered and nothing is left
+ * (correctedSalariesToSettle). One whom nothing can be left to pay may have got
+ * too much: the page asks of them too, and nothing waits for the answer.
  *
  * Only a person answers: no MCP tool and no API endpoint does. The answer is
  * taken on what they saw: not when somebody has answered since, or made a
@@ -116,7 +118,7 @@ interface Asked extends Pick<CorrectionEarlierPay, 'pays_others' | 'for_all'> {
   asked: EmployeeAsked[]
 }
 
-/** The employees the correction asks about, by name: a bank payment to them ended without paying before it. */
+/** The employees the correction asks about, by name: the bank payments before it have not paid them all of it. */
 async function readAsked(supabase: SupabaseClient, companyId: string, run: CorrectionRun, paidBefore: CorrectionPaidBefore): Promise<Asked> {
   if (![...paidBefore.byEmployee.values()].some(({ asked }) => asked)) return { asked: [], pays_others: false, for_all: null }
   const [roster, payments] = await Promise.all([
@@ -285,9 +287,10 @@ async function daysTheyLeft({ supabase, companyId, log }: Reader, orders: readon
 
 /**
  * The salaries of corrected runs that still wait for a person, for Att göra
- * (listSalariesAfterFailedPayment): the last correction asks how much the
- * employee has got, or has something left to pay them. Not of a run whose
- * correction was deleted before it was made, which nothing can ask of yet.
+ * (listSalariesAfterFailedPayment): a payment of them ended, and the last
+ * correction asks how much the employee has got, or has something left to pay
+ * them. Not of a run whose correction was deleted before it was made, which
+ * nothing can ask of yet.
  */
 export async function correctedSalariesToSettle(supabase: SupabaseClient, companyId: string, correctedRunIds: readonly string[]): Promise<CorrectedSalaries> {
   const correctionOf = await readCorrections(supabase, companyId, correctedRunIds)
@@ -304,7 +307,8 @@ export async function correctedSalariesToSettle(supabase: SupabaseClient, compan
     const chain = await loadCorrectionPaidBefore(supabase, companyId, run)
     if (!chain.ok) throw chain.error
     if (!chain.paidBefore) continue
-    for (const { employee_id, name, net, own, by_bank, left } of (await readAsked(supabase, companyId, run, chain.paidBefore)).asked) {
+    for (const { employee_id, name, net, own, by_bank, left, ended } of (await readAsked(supabase, companyId, run, chain.paidBefore)).asked) {
+      if (ended.length === 0) continue
       settled.asked.add(payKey({ salary_run_id: run.id, employee_id }))
       // Until somebody has said, the most that can be left.
       const amount = left ?? roundOre(net - by_bank - (own?.amount ?? 0))
@@ -339,9 +343,9 @@ async function readCorrections(supabase: SupabaseClient, companyId: string, runI
   return correctionOf
 }
 
-/** How much one employee has got, said of every payment to them that had ended when the person was asked. */
+/** How much one employee has got, said of every payment to them that had ended when the person was asked, or of the employee when none had. */
 export interface EarlierPayAnswer {
-  payments: ReadonlyArray<Pick<EndedEarlierPay, 'payment_order_id' | 'answered_at'>>
+  payments: ReadonlyArray<{ answered_at: string | null } & ({ payment_order_id: string } | { employee_id: string })>
   amount: number
 }
 
@@ -369,11 +373,11 @@ export async function answerEarlierPay(
 ): Promise<OperationOutcome<CorrectionEarlierPay>> {
   const known = await readEarlierPay(ctx, input.salaryRunId)
   if (!known) return { ok: false, code: 'SALARY_RUN_NOT_FOUND' }
-  const keyOf = (payments: EarlierPayAnswer['payments']) => payments.map((pay) => pay.payment_order_id).sort().join()
-  const askedBy = new Map(known.asked.map((employee) => [keyOf(employee.ended), employee]))
+  const keyOf = (payments: EarlierPayAnswer['payments']) => payments.map((pay) => ('payment_order_id' in pay ? pay.payment_order_id : pay.employee_id)).sort().join()
+  const askedBy = new Map(known.asked.map((employee) => [employee.ended.length > 0 ? keyOf(employee.ended) : employee.employee_id, employee]))
   for (const { payments, amount } of input.answers) {
     const employee = askedBy.get(keyOf(payments))
-    // Another payment to them has ended since.
+    // A payment to them has ended since.
     if (!employee) return NOT_TAKEN.changed
     // The bank has paid that much, or still may.
     if (amount < employee.by_bank) return { ok: false, code: 'VALIDATION_ERROR' }
@@ -384,7 +388,11 @@ export async function answerEarlierPay(
     p_salary_run_id: input.salaryRunId,
     p_file_made_at: input.fileMadeAt,
     p_answers: input.answers.flatMap(({ payments, amount }) =>
-      payments.map(({ payment_order_id, answered_at }) => ({ payment_order_id, answered_at, amount: roundOre(amount) })),
+      payments.map((pay) => ({
+        ...('payment_order_id' in pay ? { payment_order_id: pay.payment_order_id } : { employee_id: pay.employee_id }),
+        answered_at: pay.answered_at,
+        amount: roundOre(amount),
+      })),
     ),
     p_user_id: ctx.userId,
   })
