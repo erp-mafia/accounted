@@ -15,10 +15,12 @@ const AnswersSchema = z.object({
         payment_order_ids: z.array(z.uuid()).min(1).max(100),
         /** All they have got of the salary, but for the correction's own bank payment. */
         amount: z.number().min(0).refine(atMostTwoDecimals),
+        /** The answer the page showed, null when there was none. */
+        was: z.number().nullable(),
       }),
     )
     .min(1)
-    .max(1000),
+    .max(10_000),
 })
 
 /**
@@ -50,7 +52,7 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
     const { id } = await params
     const validation = await validateBody(request, AnswersSchema)
     if (!validation.success) return validation.response
-    const answers = validation.data.answers.map(({ payment_order_ids, amount }) => ({ paymentOrderIds: payment_order_ids, amount }))
+    const answers = validation.data.answers.map(({ payment_order_ids, amount, was }) => ({ paymentOrderIds: payment_order_ids, amount, was }))
 
     const outcome = await answerEarlierPay({ supabase, companyId, userId: user.id, log }, { salaryRunId: id, answers })
     if (!outcome.ok) return sessionFailureResponse(outcome, log, requestId)

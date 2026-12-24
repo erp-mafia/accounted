@@ -166,7 +166,7 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
   // the header's button (Betala via banken before any payment) and, while one
   // is live, keep the payment file away (it would pay the month twice).
   const earlierPay = useEarlierPay(run)
-  const bankPayments = useSalaryBankPayments(id, !!run && ['approved', 'paid', 'booked'].includes(run.status), earlierPay.toPay)
+  const bankPayments = useSalaryBankPayments(id, !!run && ['approved', 'paid', 'booked'].includes(run.status), earlierPay)
   const inBankPayment = bankPayments.live.length > 0
   // A payment the server counts as paying the run (a draft does not): Ångra
   // betald is not offered while one exists, as the server refuses it then.
@@ -227,6 +227,8 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
       setRunError(null)
       const { data } = await res.json()
       setRun(data)
+      // What a correction leaves to pay follows its salaries and its payment file.
+      void earlierPay.reload()
       if (data?.status === 'draft') {
         void fetch('/api/expense-claims?status=registered')
           .then(async (claimsRes) => (claimsRes.ok ? claimsRes.json() : null))
@@ -1623,7 +1625,6 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
         onClose={() => setPayDialogOpen(false)}
         onDone={() => {
           bankPayments.reload()
-          void earlierPay.reload()
           loadRun()
         }}
       />

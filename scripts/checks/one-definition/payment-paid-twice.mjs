@@ -6,8 +6,8 @@ export default {
   match: [
     // ['CANC', 'RJCT']: the codes with which the bank ends a payment, listed again.
     /\[\s*['"](?:CANC|RJCT)['"]\s*,\s*['"](?:CANC|RJCT)['"]\s*\]/,
-    // A second read of what the bank has not ended.
+    // A second read of what the bank has not ended (isCancelledWithoutTheBank).
     /\bBANK_ENDED_PROVIDER_STATUSES\b/,
   ],
-  sanctioned: ['lib/worklist/paid-twice.ts', 'lib/payments/orders/status.ts'],
+  sanctioned: ['lib/payments/orders/status.ts'],
 }

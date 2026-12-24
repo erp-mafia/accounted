@@ -30,6 +30,8 @@ export function useEarlierPay(run: Pick<RunDetail, 'id' | 'corrects_run_id' | 's
     error,
     /** The employees, by id, whom it leaves something to pay. */
     toPay: data?.asked.filter(({ left }) => left !== null && left > 0).map(({ employee_id }) => employee_id),
+    /** Those it leaves nothing to pay, whatever became of a payment to them. */
+    settled: data?.asked.filter(({ left }) => left !== null && left <= 0).map(({ employee_id }) => employee_id),
     /** Reads it again, with what the run's payment file and its list pay, which rests on the answers. */
     reload: () => mutate((key) => typeof key === 'string' && payment !== null && key.startsWith(payment)),
   }

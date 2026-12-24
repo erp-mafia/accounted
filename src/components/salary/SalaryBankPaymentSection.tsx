@@ -37,6 +37,8 @@ export interface SalaryBankPayments {
   live: PaymentOrder[]
   /** The employees, by id, with something left to pay of a salary on a run this one corrects (useEarlierPay, toPay). */
   earlierToPay: readonly string[]
+  /** And those a person has said have got all of it (useEarlierPay, settled). */
+  earlierSettled: readonly string[]
   reload: () => void
 }
 
@@ -46,7 +48,11 @@ export interface SalaryBankPayments {
  * banken before any payment) and hands them to the section below. Nothing is
  * read until the run can have payments (enabled: approved, paid or booked).
  */
-export function useSalaryBankPayments(salaryRunId: string, enabled: boolean, earlierToPay: readonly string[] = NOBODY): SalaryBankPayments {
+export function useSalaryBankPayments(
+  salaryRunId: string,
+  enabled: boolean,
+  { toPay: earlierToPay = NOBODY, settled: earlierSettled = NOBODY }: { toPay?: readonly string[]; settled?: readonly string[] } = {},
+): SalaryBankPayments {
   const [available, setAvailable] = useState<boolean | null>(null)
   const [orders, setOrders] = useState<PaymentOrder[] | null>(null)
   const [generation, setGeneration] = useState(0)
@@ -85,19 +91,24 @@ export function useSalaryBankPayments(salaryRunId: string, enabled: boolean, ear
 
   const reload = useCallback(() => setGeneration((g) => g + 1), [])
   const live = useMemo(() => (orders ?? []).filter((o) => LIVE_STATUSES.has(o.status)), [orders])
-  return { available, orders, live, earlierToPay, reload }
+  return { available, orders, live, earlierToPay, earlierSettled, reload }
 }
 
 /**
  * Whether an employee is still to pay after a payment that paid nothing: it
  * was rejected, failed or cancelled and no live one replaced it, on this run
- * or on one it corrects. A new preparation pays only them.
+ * or on one it corrects, and nobody has said that they have got it all. A new
+ * preparation pays only them.
  */
-export function hasPaymentToMakeAgain({ orders, live, earlierToPay }: Pick<SalaryBankPayments, 'orders' | 'live' | 'earlierToPay'>): boolean {
-  const paying = new Set(live.map((o) => o.employee_id))
-  return (
-    (orders ?? []).some((o) => !LIVE_STATUSES.has(o.status) && !paying.has(o.employee_id)) || earlierToPay.some((employeeId) => !paying.has(employeeId))
-  )
+export function hasPaymentToMakeAgain({
+  orders,
+  live,
+  earlierToPay,
+  earlierSettled,
+}: Pick<SalaryBankPayments, 'orders' | 'live' | 'earlierToPay' | 'earlierSettled'>): boolean {
+  const notToPay = new Set([...live.map((o) => o.employee_id), ...earlierSettled])
+  const ended = (orders ?? []).filter((o) => !LIVE_STATUSES.has(o.status))
+  return [...ended.map((o) => o.employee_id), ...earlierToPay].some((employeeId) => !notToPay.has(employeeId))
 }
 
 /** PaySalaryViaBankDialog, loaded when opened: from the header's Betala via banken or the section's Betala igen. */

@@ -5,6 +5,7 @@ import {
   BANK_ENDED_PROVIDER_STATUSES,
   countsAsUsedBankPayment,
   canMovePaymentOrder,
+  isCancelledWithoutTheBank,
   isBankConfirming,
   isKeptInStoppedSigning,
   isOpenPaymentOrder,
@@ -134,6 +135,17 @@ describe('isKeptInStoppedSigning', () => {
     expect(isKeptInStoppedSigning({ ...kept, provider_payment_id: null }, 'failed')).toBe(false)
     expect(isKeptInStoppedSigning({ ...kept, outcome_unknown_at: '2026-12-08T12:35:08Z' }, 'failed')).toBe(false)
     expect(isKeptInStoppedSigning({ ...kept, batch_id: null }, 'failed')).toBe(false)
+  })
+})
+
+describe('isCancelledWithoutTheBank', () => {
+  it('is a payment the bank had, cancelled here, that the bank has not said it ended', () => {
+    const cancelled = { status: 'cancelled', provider_payment_id: 'op-1', provider_status: 'RCVD' }
+    expect(isCancelledWithoutTheBank(cancelled)).toBe(true)
+    expect(isCancelledWithoutTheBank({ ...cancelled, provider_status: null })).toBe(true)
+    for (const provider_status of BANK_ENDED_PROVIDER_STATUSES) expect(isCancelledWithoutTheBank({ ...cancelled, provider_status })).toBe(false)
+    expect(isCancelledWithoutTheBank({ ...cancelled, provider_payment_id: null })).toBe(false)
+    for (const status of ['rejected', 'failed', 'submitted', 'accepted']) expect(isCancelledWithoutTheBank({ ...cancelled, status })).toBe(false)
   })
 })
 

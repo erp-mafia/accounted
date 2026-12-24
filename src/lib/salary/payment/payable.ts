@@ -30,12 +30,12 @@
  *   but still may be counts too, and the person is told of it (open);
  * - what a person says, once a bank payment of the chain has ended without
  *   paying (refused, failed or cancelled). Nothing in the books says whether
- *   that money came another way since, nor what a later run without a bank
- *   payment then paid: a booked run is marked paid whatever became of its
- *   payments. So the correction asks how much the employee has got
- *   (earlier-pay.ts), and until somebody has said, no payment of it is made to
- *   them (earlierPayUnknown). The answer holds for the correction it is given
- *   on: one that corrects it asks anew.
+ *   that money came another way since: by hand, by a payment file (nobody knows
+ *   whether the bank got it), or on a later run, which is marked paid whatever
+ *   became of its payments. So the correction asks how much the employee has
+ *   got (earlier-pay.ts), and until somebody has said, no payment of it is made
+ *   to them (earlierPayUnknown). The answer holds for the correction it is
+ *   given on: one that corrects it asks anew.
  *
  * An employee new on the correction has paidBefore 0 and gets the full net.
  *
@@ -71,10 +71,13 @@ interface EarlierPayment {
   salary_run_id: string
   status: PaymentOrderStatus
   amount: number
+  created_at: string
   /** The bank's answer was lost when it was sent (outcome_unknown_at). */
   answer_lost: boolean
   /** Of one that ended: what a person has said since, on the correction. */
   said: SaidPaid | null
+  /** And what was last said of it on another correction. */
+  said_before: SaidPaid | null
 }
 
 /** One employee's pay on one run of the chain. */
@@ -83,6 +86,8 @@ export interface EarlierPayRow extends EffectiveNetInput {
   name: string
   /** Without one the pay is taken as paid by hand or by a payment file. */
   payment?: EarlierPayment | null
+  /** When the run's payment file was made. */
+  file_made_at?: string | null
 }
 
 /** A pay of an earlier run whose bank payment has not paid it, as the person is told or asked of it. */
@@ -111,6 +116,10 @@ export interface AskedPay {
   likely: number[]
   /** The answer; null while nobody has given one, or a payment has ended since. */
   said: SaidPaid | null
+  /** What was last said on a correction before this one: they may have got more since. */
+  said_before: SaidPaid | null
+  /** When each payment file that may have paid them was made: one of a run they were on, unless a bank payment to them was made on it since. */
+  files: string[]
 }
 
 /** What the chain of runs a correction replaces paid one employee. */
@@ -164,6 +173,11 @@ export function payableAmount(row: EffectiveNetInput, employeeId: string, paidBe
 
 const hasEnded = (payment: { status: string }) => ENDED_UNPAID_PAYMENT_ORDER_STATUSES.has(payment.status)
 
+/** The amounts to choose an answer from, the least first: none below what the bank has paid or still may. */
+export function likelyAmounts(amounts: readonly number[], byBank: number): number[] {
+  return [...new Set(amounts.map((amount) => Math.max(roundOre(amount), byBank)))].sort((a, b) => a - b)
+}
+
 /** What one employee was paid by the runs they are on: the rule of this module's header. */
 function paidToEmployee(rows: ReadonlyArray<EarlierPayRow>): PaidBeforeEntry {
   const name = rows.find((row) => row.name)?.name ?? ''
@@ -172,21 +186,25 @@ function paidToEmployee(rows: ReadonlyArray<EarlierPayRow>): PaidBeforeEntry {
   if (ended.length === 0) return { amount: largestNet, name, asked: null }
 
   const by_bank = sumOre(rows.flatMap(({ payment }) => (payment && !hasEnded(payment) ? [payment.amount] : [])))
-  // Nothing more than that, what each payment that ended was to be added to, or all of it.
-  const likely = [by_bank, ...ended.map(({ net, amount }) => roundOre(net - amount)), largestNet]
   // An answer is written on every payment that had ended. One without it ended
   // since, and two that differ were given on different knowledge: it is asked again.
   const answers = ended.flatMap(({ said }) => said ?? [])
   const agreed = answers.length === ended.length && answers.every(({ amount }) => amount === answers[0].amount)
   const said = agreed ? { amount: answers[0].amount, at: answers.map(({ at }) => at).sort().at(-1)! } : null
+  const said_before = ended.flatMap(({ said_before }) => said_before ?? []).sort((a, b) => a.at.localeCompare(b.at)).at(-1) ?? null
   return {
     amount: said?.amount ?? by_bank,
     name,
     asked: {
       ended: ended.map(({ id, salary_run_id, amount }) => ({ payment_order_id: id, salary_run_id, employee_id: rows[0].employee_id, name, amount })),
       by_bank,
-      likely: [...new Set(likely.map((amount) => Math.max(amount, by_bank)))].sort((x, y) => x - y),
+      // Nothing more than that, what each payment that ended was to be added to, what was said before, or all of it.
+      likely: likelyAmounts([by_bank, ...ended.map(({ net, amount }) => net - amount), said_before?.amount ?? by_bank, largestNet], by_bank),
       said,
+      said_before,
+      files: rows.flatMap(({ payment, file_made_at }) =>
+        file_made_at && (!payment || (hasEnded(payment) && Date.parse(payment.created_at) < Date.parse(file_made_at))) ? [file_made_at] : [],
+      ),
     },
   }
 }
@@ -297,15 +315,15 @@ interface AnswerRow {
 /**
  * The bank payment that speaks for each pay of the chain, by run and
  * employee: the one that paid it or still may (there is at most one), else the
- * newest that ended, unless a payment file of the run was made since. One that
- * ended carries what a person has said since on the correction, which
- * answer_earlier_salary_pay keeps on the payment's own log.
+ * newest that ended. One that ended carries what a person has said since on
+ * the correction, which answer_earlier_salary_pay keeps on the payment's own
+ * log.
  */
 async function readChainPayments(
   supabase: SupabaseDataClient,
   companyId: string,
   correctionId: string,
-  runs: ReadonlyMap<string, ChainRunRow>,
+  chainRunIds: readonly string[],
 ): Promise<Map<string, EarlierPayment>> {
   const newestFirst = await fetchAllRows<ChainPaymentRow>(
     ({ from, to }) =>
@@ -314,7 +332,7 @@ async function readChainPayments(
         .select('id, salary_run_id, employee_id, status, amount, outcome_unknown_at, created_at')
         .eq('company_id', companyId)
         .eq('purpose', 'salary')
-        .in('salary_run_id', [...runs.keys()])
+        .in('salary_run_id', chainRunIds)
         .order('created_at', { ascending: false })
         .order('id', { ascending: false })
         .range(from, to) as unknown as PromiseLike<{ data: ChainPaymentRow[] | null; error: { message: string } | null }>,
@@ -325,33 +343,41 @@ async function readChainPayments(
     const other = speaking.get(pay)
     if (!other || (hasEnded(other) && !hasEnded(payment))) speaking.set(pay, payment)
   }
-  for (const [pay, payment] of speaking) {
-    const fileMadeAt = runs.get(payment.salary_run_id)?.payment_file_generated_at
-    if (hasEnded(payment) && fileMadeAt && Date.parse(fileMadeAt) > Date.parse(payment.created_at)) speaking.delete(pay)
-  }
 
-  const answers = await readInSlices<AnswerRow>([...speaking.values()].filter(hasEnded).map((payment) => payment.id), (slice) =>
-    supabase
-      .from('payment_order_events')
-      .select('payment_order_id, detail, occurred_at')
-      .eq('company_id', companyId)
-      .in('payment_order_id', slice)
-      .eq('event_type', 'earlier_pay_answered')
-      .order('occurred_at', { ascending: false })
-      .order('id', { ascending: false }),
-  )
+  const answers = await readInSlices<AnswerRow>([...speaking.values()].filter(hasEnded).map((payment) => payment.id), async (slice) => ({
+    data: await fetchAllRows<AnswerRow>(({ from, to }) =>
+      supabase
+        .from('payment_order_events')
+        .select('payment_order_id, detail, occurred_at')
+        .eq('company_id', companyId)
+        .in('payment_order_id', slice)
+        .eq('event_type', 'earlier_pay_answered')
+        .order('occurred_at', { ascending: false })
+        .order('id', { ascending: false })
+        .range(from, to),
+    ),
+    error: null,
+  }))
   if (answers.error) throw answers.error
   // Read newest first: the first of each payment is the answer that holds.
-  const said = new Map<string, SaidPaid>()
+  const [said, saidBefore] = [new Map<string, SaidPaid>(), new Map<string, SaidPaid>()]
   for (const { payment_order_id, detail, occurred_at } of answers.data) {
-    if (detail?.salary_run_id === correctionId && !said.has(payment_order_id)) {
-      said.set(payment_order_id, { amount: roundOre(Number(detail.amount)), at: occurred_at })
-    }
+    const holds = detail?.salary_run_id === correctionId ? said : saidBefore
+    if (!holds.has(payment_order_id)) holds.set(payment_order_id, { amount: roundOre(Number(detail?.amount)), at: occurred_at })
   }
   return new Map(
-    [...speaking].map(([pay, { id, salary_run_id, status, amount, outcome_unknown_at }]) => [
+    [...speaking].map(([pay, { id, salary_run_id, status, amount, outcome_unknown_at, created_at }]) => [
       pay,
-      { id, salary_run_id, status, amount: roundOre(Number(amount)), answer_lost: Boolean(outcome_unknown_at), said: said.get(id) ?? null },
+      {
+        id,
+        salary_run_id,
+        status,
+        amount: roundOre(Number(amount)),
+        created_at,
+        answer_lost: Boolean(outcome_unknown_at),
+        said: said.get(id) ?? null,
+        said_before: saidBefore.get(id) ?? null,
+      },
     ]),
   )
 }
@@ -407,7 +433,7 @@ export async function loadCorrectionPaidBefore(
           .order('id')
           .range(range.from, range.to) as unknown as PromiseLike<{ data: ChainEmployeeRow[] | null; error: { message: string } | null }>,
       ),
-      readChainPayments(supabase, companyId, run.id, runs),
+      readChainPayments(supabase, companyId, run.id, chainRunIds),
     ])
     const rosterOf = (runId: string): EarlierPayRow[] =>
       rows
@@ -419,6 +445,7 @@ export async function loadCorrectionPaidBefore(
           tax_withheld_override: row.tax_withheld_override === null ? null : Number(row.tax_withheld_override),
           name: `${row.employee?.first_name ?? ''} ${row.employee?.last_name ?? ''}`.trim(),
           payment: payments.get(`${runId}:${row.employee_id}`) ?? null,
+          file_made_at: runs.get(runId)!.payment_file_generated_at,
         }))
     return { ok: true, paidBefore: { correctsRunId, chainRunIds, ...paidBeforeFromChain(chainRunIds.map(rosterOf)) } }
   } catch (error) {

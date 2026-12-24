@@ -62,7 +62,11 @@ function legacyError(result: SalaryPaymentFileError): NextResponse {
       return NextResponse.json({ error: result.details.message as string }, { status: 400 })
     case 'NEW_VERSION_UNCONFIRMED':
       return NextResponse.json(
-        { error: 'Bekräfta att den tidigare betalfilen inte har godkänts i banken innan du skapar en ny version.' },
+        {
+          error: result.details.answered_since
+            ? 'Svaret om den tidigare lönen har ändrats sedan betalfilen skapades. Skapa en ny version av filen om den tidigare inte har godkänts i banken. Har den godkänts, betala resten i internetbanken.'
+            : 'Bekräfta att den tidigare betalfilen inte har godkänts i banken innan du skapar en ny version.',
+        },
         { status: 400 },
       )
     case 'NEW_VERSION_UNSUPPORTED':

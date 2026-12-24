@@ -14,6 +14,7 @@ import { rememberPaymentAccount } from '@/components/payments/PaymentAccountPick
 import { SalaryPayeeList } from '@/components/salary/SalaryPayeeList'
 import {
   approvePaymentOrders,
+  madeAsShown,
   PaymentsClientError,
   prepareSalaryBankPayment,
   previewSalaryBankPayment,
@@ -50,7 +51,9 @@ import { formatCurrency, formatDate } from '@/lib/utils'
  *   sign:    one button creates the drafts, approves them and starts one
  *            BankID signing for them all (a basket where the bank takes
  *            one). Unsigned, the payments stay under Betalningar for another
- *            signer.
+ *            signer. Drafts that are not what the preview showed (somebody
+ *            changed what an earlier salary paid) are not approved: the
+ *            preview is read again.
  * The run moves to paid when the bank has executed every payment.
  */
 
@@ -131,6 +134,8 @@ export default function PaySalaryViaBankDialog({ open, onOpenChange, salaryRunId
   const [executionDate, setExecutionDate] = useState('')
   const [confirmedUnpaid, setConfirmedUnpaid] = useState(false)
   const [preview, setPreview] = useState<SalaryBankPaymentPreview | null>(null)
+  /** How many times the payments made were not the ones shown: the preview is read again after each. */
+  const [outdated, setOutdated] = useState(0)
   const [refusal, setRefusal] = useState<Refusal | null>(null)
   const [previewing, setPreviewing] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -163,7 +168,7 @@ export default function PaySalaryViaBankDialog({ open, onOpenChange, salaryRunId
     return () => {
       cancelled = true
     }
-  }, [open, accountId, executionDate, phase, salaryRunId, fail, tb, locale])
+  }, [open, accountId, executionDate, phase, salaryRunId, outdated, fail, tb, locale])
 
   const count = preview?.payees.length ?? 0
   const overCap = usage !== null && remainingBankPayments(usage) < count
@@ -186,6 +191,11 @@ export default function PaySalaryViaBankDialog({ open, onOpenChange, salaryRunId
         confirmedUnpaid,
       })
       changed.current = true
+      if (!madeAsShown(preview.payees, prepared.orders)) {
+        setConfirmedUnpaid(false)
+        setOutdated((times) => times + 1)
+        return
+      }
       setOrders(prepared.orders)
       // The employee cards are the employer's own record: the signature is the approval.
       await approvePaymentOrders({ orderIds: prepared.orders.map((o) => o.id), confirmedPayeeInvoiceIds: [] })
@@ -277,6 +287,7 @@ export default function PaySalaryViaBankDialog({ open, onOpenChange, salaryRunId
         </LateReveal>
       ) : null}
 
+      {preview && outdated > 0 && <AttnLine>{t('amounts_changed')}</AttnLine>}
       {preview?.date_moved_from && (
         <p className="text-xs text-muted-foreground">{t('date_moved', { from: formatDate(preview.date_moved_from) })}</p>
       )}

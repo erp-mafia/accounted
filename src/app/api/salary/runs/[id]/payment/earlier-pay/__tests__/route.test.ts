@@ -27,7 +27,7 @@ const post = (body: unknown) => POST(createMockRequest(URL, { method: 'POST', bo
 
 type ErrorBody = { error: { code: string; message: string } }
 const KNOWN = { asked: [{ employee_id: 'emp-1', left: null }], open: [], file_made_on: null }
-const answersOf = (answer: Record<string, unknown>) => ({ answers: [{ payment_order_ids: [ORDER], amount: 0, ...answer }] })
+const answersOf = (answer: Record<string, unknown>) => ({ answers: [{ payment_order_ids: [ORDER], amount: 0, was: null, ...answer }] })
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -55,7 +55,7 @@ describe('/api/salary/runs/[id]/payment/earlier-pay', () => {
   })
 
   it('answers 400 without an answer or a payment, for an id that is none and for an amount that is no amount of money', async () => {
-    const wrong = [{ payment_order_ids: [] }, { payment_order_ids: ['o-1'] }, { amount: undefined }, { amount: null }, { amount: '100' }, { amount: -1 }, { amount: 0.001 }]
+    const wrong = [{ payment_order_ids: [] }, { payment_order_ids: ['o-1'] }, { amount: undefined }, { amount: null }, { amount: '100' }, { amount: -1 }, { amount: 0.001 }, { was: undefined }]
     for (const body of [{}, { answers: [] }, ...wrong.map(answersOf)]) {
       expect((await post(body)).status).toBe(400)
     }
@@ -70,11 +70,11 @@ describe('/api/salary/runs/[id]/payment/earlier-pay', () => {
 
   it('takes the answers as the person\'s own', async () => {
     earlier.answer.mockResolvedValue({ ok: true, data: KNOWN })
-    for (const amount of [0, 28000, 12345.67]) {
-      expect(await parseJsonResponse(await post(answersOf({ amount })))).toMatchObject({ status: 200, body: { data: KNOWN } })
+    for (const [amount, was] of [[0, null], [28000, 0], [12345.67, 28000]]) {
+      expect(await parseJsonResponse(await post(answersOf({ amount, was })))).toMatchObject({ status: 200, body: { data: KNOWN } })
       expect(earlier.answer).toHaveBeenLastCalledWith(
         expect.objectContaining({ companyId: 'company-1', userId: 'user-1' }),
-        { salaryRunId: RUN, answers: [{ paymentOrderIds: [ORDER], amount }] },
+        { salaryRunId: RUN, answers: [{ paymentOrderIds: [ORDER], amount, was }] },
       )
     }
   })

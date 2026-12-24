@@ -213,6 +213,8 @@ export interface CorrectedSalaries {
   salaries: CorrectedSalary[]
   /** The runs that have a correction to ask, by id: `salaries` holds all that is left to settle of them. */
   of: Set<string>
+  /** The pays (payKey) on the corrections that they ask about. A payment to one that ended on the correction itself is a part of what `salaries` says is left. */
+  asked: Set<string>
 }
 
 /**
@@ -260,8 +262,7 @@ interface EndedSalaryRow {
  * A corrected run takes no payments. Its salaries wait on the last correction,
  * which asks how much each employee has got and pays the rest: one row for
  * those it asks about, one for those it has something left to pay, until it has
- * neither. An employee whose payment on the correction itself has a row above
- * is told there.
+ * neither, whatever became of its own payment to them.
  *
  * Throws on a failed read; the worklist soft-fails it.
  */
@@ -300,7 +301,8 @@ export async function listSalariesAfterFailedPayment(
   // Read newest first: the first of each pay is its newest, older ones are history.
   const newest = new Map<string, EndedSalaryRow>()
   for (const order of ended) {
-    if (endedAtBank(order) && !corrected?.of.has(order.salary_run_id) && !newest.has(payKey(order))) newest.set(payKey(order), order)
+    const pay = payKey(order)
+    if (endedAtBank(order) && !corrected?.of.has(order.salary_run_id) && !corrected?.asked.has(pay) && !newest.has(pay)) newest.set(pay, order)
   }
   const since = addDaysIso(today, -SALARY_PAYOUT_WINDOW_DAYS)
   const stopped = [...newest.values()].filter((order) => {
@@ -345,9 +347,7 @@ export async function listSalariesAfterFailedPayment(
       ...told,
     }),
   )
-  const toldAbove = new Set(due.map(payKey))
-  const waiting = (corrected?.salaries ?? []).filter((salary) => !toldAbove.has(payKey(salary)))
-  const onCorrections = toldTogether(waiting, (salary) => `${salary.salary_run_id}:${salary.answered}`).map(
+  const onCorrections = toldTogether(corrected?.salaries ?? [], (salary) => `${salary.salary_run_id}:${salary.answered}`).map(
     ({ group: [{ salary_run_id, answered, due_date }], told }): CorrectedSalariesDue => ({ kind: 'corrected_salary', salary_run_id, answered, due_date, ...told }),
   )
   return [...failed, ...onCorrections].sort((a, b) => a.due_date.localeCompare(b.due_date) || a.payee_names[0].localeCompare(b.payee_names[0], 'sv'))

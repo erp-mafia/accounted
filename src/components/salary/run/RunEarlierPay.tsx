@@ -61,7 +61,11 @@ export function RunEarlierPay({
     setSaving(true)
     setFailure(null)
     try {
-      const answers = employees.map((employee) => ({ payment_order_ids: employee.ended.map((pay) => pay.payment_order_id), amount: amountOf(employee) }))
+      const answers = employees.map((employee) => ({
+        payment_order_ids: employee.ended.map((pay) => pay.payment_order_id),
+        amount: amountOf(employee),
+        was: employee.said?.amount ?? null,
+      }))
       const res = await fetch(answersAt, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ answers }) })
       if (res.ok) {
         setTyped(null)
@@ -79,19 +83,26 @@ export function RunEarlierPay({
   }
 
   /** What to count, and what not, in how much the employee has got. */
-  const known = ({ ended, by_bank, own, by_file }: AskedEmployee) => [
+  const known = ({ ended, by_bank, own, files, said_before }: AskedEmployee) => [
     ...ended.flatMap((pay) => [
-      t(pay.refused ? 'earlier_refused' : 'earlier_cancelled', { amount: formatRunAmount(pay.amount), date: formatDate(pay.ended_on) }),
+      t(pay.refused ? 'earlier_refused' : pay.unconfirmed ? 'earlier_unconfirmed' : 'earlier_cancelled', {
+        amount: formatRunAmount(pay.amount),
+        date: formatDate(pay.ended_on),
+      }),
       ...(pay.left_account_on ? [t('earlier_left_account', { amount: formatRunAmount(pay.amount), date: formatDate(pay.left_account_on) })] : []),
     ]),
     ...(by_bank > 0 ? [t('earlier_by_bank', { amount: formatRunAmount(by_bank) })] : []),
+    ...(files.length > 0 ? [t('earlier_files', { count: files.length, dates: files.map((day) => formatDate(day)).join(', ') })] : []),
+    ...(said_before ? [t('earlier_said_before', { amount: formatRunAmount(said_before.amount), date: formatDate(said_before.at) })] : []),
     ...(own ? [t('earlier_own', { amount: formatRunAmount(own.amount) })] : []),
-    ...(data.file_made_on && by_file === 0 ? [t('earlier_own_file', { date: formatDate(data.file_made_on) })] : []),
   ]
 
   const outcome = ({ name, own, by_file, left }: AskedEmployee): string | null => {
     if (left === null) return null
-    if (left > 0) return [t('earlier_left', { amount: formatRunAmount(left) }), ...(own ? [t('earlier_left_by_hand', { name })] : [])].join(' ')
+    if (left > 0) {
+      const byHand = own ? 'earlier_left_by_hand' : data.pays_others ? 'earlier_left_pays_others' : null
+      return [t('earlier_left', { amount: formatRunAmount(left) }), ...(byHand ? [t(byHand, { name })] : [])].join(' ')
+    }
     if (left < 0) return t(own && !own.executed ? 'earlier_too_much_own' : 'earlier_too_much', { amount: formatRunAmount(-left) })
     if (data.file_made_on && by_file > 0) return t('earlier_by_file', { date: formatDate(data.file_made_on), amount: formatRunAmount(by_file) })
     return t('earlier_settled')
@@ -190,7 +201,8 @@ export function RunEarlierPay({
               )
             })}
           </ul>
-          {canWrite && unanswered.length > 1 && (
+          {/* Where the correction may have paid them too, neither amount is what they have all got. */}
+          {canWrite && unanswered.length > 1 && !unanswered.some(({ paid_here }) => paid_here) && (
             <div className="mt-2 flex flex-wrap gap-2">
               <Button variant="outline" disabled={saving} onClick={() => void save(url, unanswered, ({ likely }) => likely[likely.length - 1])}>
                 {t('earlier_all_paid')}

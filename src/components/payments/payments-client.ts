@@ -7,6 +7,7 @@
  * person signing and is rendered, never printed.
  */
 
+import { equalOre } from '@/lib/money'
 import type { BankPaymentsAllowanceDetails } from '@/lib/payments/allowance'
 import type { BankPaymentsTranslator } from '@/lib/payments/orders/failed-payment-reason'
 import type { PaymentOrderStatus } from '@/lib/payments/orders/status'
@@ -775,6 +776,12 @@ export function prepareSalaryBankPayment(input: SalaryBankPaymentInput): Promise
     method: 'POST',
     body: salaryBankPaymentBody(input, false),
   })
+}
+
+/** Whether the payments prepared are the ones the person was shown: the same employees, with the same amounts. */
+export function madeAsShown(shown: SalaryBankPaymentPreview['payees'], made: ReadonlyArray<Pick<PaymentOrder, 'employee_id' | 'amount'>>): boolean {
+  const amounts = new Map(shown.map((payee) => [payee.employee_id, payee.amount]))
+  return made.length === amounts.size && made.every((order) => order.employee_id && equalOre(Number(order.amount), amounts.get(order.employee_id) ?? NaN))
 }
 
 export function approvePaymentOrders(input: {

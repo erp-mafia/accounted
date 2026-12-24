@@ -144,9 +144,10 @@ const books = (orders: Row[], { runs = [run('run-1')], debits = [] }: { runs?: R
 
 describe('listSalariesAfterFailedPayment', () => {
   /** What payroll says of the corrected runs that have a correction (correctedSalariesToSettle, tested in lib/salary/payment). */
-  const corrections = (of: string[] = [], salaries: CorrectedSalary[] = []): ReadCorrectedSalaries => async (_supabase, _companyId, runIds) => ({
+  const corrections = (of: string[] = [], salaries: CorrectedSalary[] = [], asked: string[] = []): ReadCorrectedSalaries => async (_supabase, _companyId, runIds) => ({
     salaries,
     of: new Set(of.filter((id) => runIds.includes(id))),
+    asked: new Set(asked.map((name) => `run-c:emp-${name}`)),
   })
   /** What Att göra lists on `today`. */
   const listed = (
@@ -186,13 +187,14 @@ describe('listSalariesAfterFailedPayment', () => {
     expect(await listed(orders, { ...correctedRun, corrected: corrections(['run-1']) })).toEqual([])
   })
 
-  it('tells an employee once whose payment on the correction ended too: as that payment, and as waiting when it no longer is', async () => {
-    const corrected = vi.fn(corrections(['run-1'], [waiting('Anna', { answered: true }), waiting('Bertil', { answered: true })]))
-    const orders = [refused('o-1', 'Anna'), refused('o-2', 'Bertil'), refused('o-3', 'Anna', { salary_run_id: 'run-c', requested_execution_date: '2026-11-25' })]
-    const told = async (today: string) => (await listed(orders, { ...correctedRun, corrected, today })).map((row) => [row.kind, row.payee_names])
-    expect(await told('2026-11-25')).toEqual([['salary', ['Anna']], ['corrected_salary', ['Bertil']]])
-    expect(await told('2027-03-01')).toEqual([['corrected_salary', ['Anna', 'Bertil']]])
-    expect(corrected.mock.calls.map(([, ...asked]) => asked)).toEqual([[COMPANY, ['run-1']], [COMPANY, ['run-1']]])
+  it('tells an employee the correction asks about by what it leaves to pay, never by a payment of its own that ended', async () => {
+    const onCorrection = (id: string, name: string) => refused(id, name, { salary_run_id: 'run-c', requested_execution_date: '2026-11-25', amount: 1000 })
+    const orders = [refused('o-1', 'Anna'), refused('o-2', 'Bertil'), onCorrection('o-3', 'Anna'), onCorrection('o-4', 'Bertil'), onCorrection('o-5', 'Cecilia')]
+    const corrected = vi.fn(corrections(['run-1'], [waiting('Anna', { answered: true })], ['Anna', 'Bertil']))
+    const told = (await listed(orders, { ...correctedRun, corrected, today: '2026-11-25' })).map((row) => [row.kind, row.payee_names, row.amount])
+    // Bertil has got all of it. Nothing on the run it corrects ended for Cecilia.
+    expect(told).toEqual([['corrected_salary', ['Anna'], 31000], ['salary', ['Cecilia'], 1000]])
+    expect(corrected.mock.calls.map(([, ...asked]) => asked)).toEqual([[COMPANY, ['run-1']]])
   })
 
   it('gathers the salaries of a run that ended for the same reason in one row, the earliest payday first', async () => {

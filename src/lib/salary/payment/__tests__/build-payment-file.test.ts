@@ -1167,6 +1167,57 @@ describe('payment file of a correction run', () => {
       const { result } = await build({ data: [answer] }, { data: null }, { data: null })
       expect(result.ok && result.payees.map((p) => [p.name, p.amount])).toEqual([['Anna A', 1500], ['Bertil B', amount]])
     }
+
+    // An answer changed while the file is made is newer than the file, which does not pay by it.
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-04-24T09:00:00Z') })
+    try {
+      const { supabase, enqueueMany } = client()
+      const answer = { payment_order_id: 'o-2', detail: { salary_run_id: RUN_ID, amount: 0 }, occurred_at: '2026-04-24T08:00:00Z' }
+      enqueueMany(reads({ data: [answer] }, { data: null }, { data: null }))
+      const read = supabase.from
+      supabase.from = ((table: string) => {
+        if (table === 'payment_order_events') vi.setSystemTime(new Date('2026-04-24T09:00:01Z'))
+        return read(table)
+      }) as typeof read
+      const result = await buildSalaryPaymentFile(supabase, { companyId: COMPANY_ID, runId: RUN_ID, userId: USER_ID, format: 'pain001' })
+      expect([result.ok && result.generatedAt, new Date().toISOString()]).toEqual(['2026-04-24T09:00:00.000Z', '2026-04-24T09:00:01.000Z'])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('makes no second bank file under the ids of the one made before an answer: the bank would refuse it as a duplicate', async () => {
+    const build = async (made: { payment_file_format: string; payment_file_generated_at: string }, input: Partial<Parameters<typeof buildSalaryPaymentFile>[1]> = {}) => {
+      const { supabase, enqueueMany, calls } = client()
+      enqueueMany([
+        { data: { ...correctionRun, payment_file_version: 1, ...made } },
+        { data: company },
+        { data: settings },
+        ...ONLY_1930,
+        { data: [{ ...anna, net_salary: 21500 }, { ...bertil, net_salary: 19000 }] },
+        { data: { id: 'run-0', corrects_run_id: null } },
+        { data: chainRows(anna, bertil) },
+        { data: [bertilsPayment('rejected')] },
+        { data: [{ payment_order_id: 'o-2', detail: { salary_run_id: RUN_ID, amount: 0 }, occurred_at: '2026-04-24T08:00:00Z' }] },
+        { data: null },
+        { data: null },
+      ])
+      const result = await buildSalaryPaymentFile(supabase, { companyId: COMPANY_ID, runId: RUN_ID, userId: USER_ID, format: 'pain001', ...input })
+      return { result, wrote: calls.filter((c) => c.method === 'insert' || c.method === 'update').length }
+    }
+    const before = { payment_file_format: 'pain001', payment_file_generated_at: '2026-04-24T07:00:00Z' }
+
+    for (const dryRun of [false, true]) {
+      const { result, wrote } = await build(before, { dryRun })
+      expect(result).toEqual({ ok: false, code: 'NEW_VERSION_UNCONFIRMED', format: 'pain001', details: { answered_since: true } })
+      expect(wrote).toBe(0)
+    }
+    const next = await build(before, { newVersion: true, confirmPreviousNotApproved: true })
+    expect(next.result).toMatchObject({ ok: true, version: 2 })
+    // The same file again, and the ones that carry no ids the bank knows a duplicate by.
+    expect((await build({ ...before, payment_file_generated_at: '2026-04-24T09:00:00Z' })).result).toMatchObject({ ok: true, version: 1 })
+    expect((await build({ ...before, payment_file_format: 'bg_lb' })).result).toMatchObject({ ok: true })
+    expect((await build(before, { format: 'bg_lb' })).result).not.toMatchObject({ code: 'NEW_VERSION_UNCONFIRMED' })
   })
 
   it('counts a payment the bank has not made yet as paid, and names it in the warnings', async () => {

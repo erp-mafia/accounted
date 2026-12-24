@@ -289,6 +289,9 @@ interface RunRow {
   payment_date: string
   /** The run's pain.001 version (20261015230000); absent before the column existed. */
   payment_file_version?: number | null
+  /** The run's latest payment file. */
+  payment_file_format?: string | null
+  payment_file_generated_at?: string | null
   /** The posted salary verifikat of a booked run: its net pay credit names the paying account. */
   salary_entry_id?: string | null
   /** The run a correction run corrects (salary_runs.corrects_run_id); null for an ordinary run. */
@@ -599,6 +602,9 @@ export async function buildSalaryPaymentFile(
   const runEmployees = (runEmployeesData as RunEmployeeRow[] | null) ?? []
   if (runEmployees.length === 0) return fail('NO_EMPLOYEES', format)
 
+  // The file is as old as what it pays by: an answer given on a correction
+  // while it is made (earlier-pay.ts) is newer.
+  const generatedAt = new Date().toISOString()
   // A correction pays only the difference against what the run it corrects
   // already paid (payable.ts). An ordinary run reads nothing more.
   const chain = await loadCorrectionPaidBefore(supabase, companyId, { id: runRow.id, corrects_run_id: runRow.corrects_run_id })
@@ -606,6 +612,11 @@ export async function buildSalaryPaymentFile(
   const paidBefore = chain.paidBefore
   const unknown = earlierPayUnknown(runEmployees, paidBefore)
   if (unknown.length > 0) return fail('EARLIER_PAY_UNKNOWN', format, { employees: unknown })
+  // An answer changes what the file pays. Under the ids of the file made before
+  // it the bank may refuse this one as a duplicate, and nothing would say so.
+  const fileMadeAt = runRow.payment_file_format === 'pain001' ? runRow.payment_file_generated_at : null
+  const answeredSince = fileMadeAt && [...(paidBefore?.byEmployee.values() ?? [])].some(({ asked }) => asked?.said && Date.parse(asked.said.at) > Date.parse(fileMadeAt))
+  if (answeredSince && format === 'pain001' && !input.newVersion) return fail('NEW_VERSION_UNCONFIRMED', format, { answered_since: true })
 
   // 7. Bank details, but only for employees who actually appear in the file
   // (positive payout). A zero-net employee is filtered out below, so missing
@@ -806,7 +817,6 @@ export async function buildSalaryPaymentFile(
   // must never be handed out unarchived, so a failed INSERT is a hard error.
   // The id is minted here (no returning select needed) and the row's
   // generated_at is the same instant the run is stamped with.
-  const generatedAt = new Date().toISOString()
   const paymentFileId = randomUUID()
   const { error: archiveErr } = await supabase.from('salary_payment_files').insert({
     id: paymentFileId,

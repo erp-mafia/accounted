@@ -24,7 +24,7 @@ function row(employee_id: string, net: number, name = employee_id, tax = 0, over
 function paidBy(
   status: PaymentOrderStatus,
   of: ReturnType<typeof row>,
-  { said = null, amount = of.net_salary, answer_lost = false }: { said?: number | null; amount?: number; answer_lost?: boolean } = {},
+  { said = null, amount = of.net_salary, answer_lost = false, said_before = null }: { said?: number | null; amount?: number; answer_lost?: boolean; said_before?: number | null } = {},
 ): EarlierPayRow {
   return {
     ...of,
@@ -33,8 +33,10 @@ function paidBy(
       salary_run_id: 'run-0',
       status,
       amount,
+      created_at: '2026-10-22T08:00:00Z',
       answer_lost,
       said: said === null ? null : { amount: said, at: '2026-10-24T08:00:00Z' },
+      said_before: said_before === null ? null : { amount: said_before, at: '2026-10-23T08:00:00Z' },
     },
   }
 }
@@ -138,6 +140,8 @@ describe('paidBeforeFromChain', () => {
           by_bank: 0,
           likely: [0, 30000],
           said: null,
+          said_before: null,
+          files: [],
         },
       })
       for (const said of [0, 12000.5, 30000, 45000]) {
@@ -164,6 +168,31 @@ describe('paidBeforeFromChain', () => {
     for (const [runs, expected] of cases) {
       expect(paidTo(...runs)).toMatchObject({ amount: expected.by_bank, asked: { ...expected, said: null } })
     }
+  })
+
+  it('offers what was said on an earlier correction, and tells it: they may have got more since', () => {
+    expect(paidTo(raised, paidBy('rejected', anna, { said_before: 5000 }))).toMatchObject({
+      amount: 0,
+      asked: { said: null, said_before: { amount: 5000, at: '2026-10-23T08:00:00Z' }, likely: [0, 5000, 31000] },
+    })
+    // Never less than the bank has paid since.
+    expect(paidTo(paidBy('executed', raised, { amount: 26000 }), paidBy('rejected', anna, { said_before: 5000 })).asked!.likely).toEqual([26000, 31000])
+    // The newest of them.
+    const saidOn = (of: EarlierPayRow, at: string) => ({ ...of, payment: { ...of.payment!, said_before: { amount: Number(at.slice(8, 10)), at } } })
+    const [older, newer] = [saidOn(paidBy('rejected', anna), '2026-10-23T08:00:00Z'), saidOn(paidBy('rejected', raised), '2026-10-24T08:00:00Z')]
+    for (const runs of [[older, newer], [newer, older]]) expect(paidTo(...runs).asked!.said_before!.amount).toBe(24)
+  })
+
+  it('tells each payment file that may have paid them: one of a run without a bank payment to them, or made since it', () => {
+    const filesOf = (...runs: EarlierPayRow[]) => paidTo(...runs).asked!.files
+    const [before, since] = ['2026-10-22T07:00:00+00:00', '2026-10-22T09:00:00+00:00']
+    const refused = paidBy('rejected', anna)
+    expect(filesOf({ ...refused, file_made_at: since })).toEqual([since])
+    expect(filesOf({ ...refused, file_made_at: before })).toEqual([])
+    expect(filesOf({ ...raised, file_made_at: before }, { ...refused, file_made_at: since })).toEqual([before, since])
+    expect(filesOf({ ...paidBy('rejected', raised, { amount: 1000 }), file_made_at: before }, { ...anna, file_made_at: before })).toEqual([before])
+    // What the bank paid, or still may, is counted by itself.
+    for (const status of ['executed', 'accepted'] as const) expect(filesOf({ ...paidBy(status, raised), file_made_at: since }, refused)).toEqual([])
   })
 
   it('asks again when a payment has ended since the answer, and when two answers differ', () => {
@@ -372,10 +401,11 @@ describe('loadCorrectionPaidBefore', () => {
     expect(await endedOf(others)).toEqual([])
   })
 
-  it('takes a payment file made after a refused payment as what paid the salary, and one made before it not', async () => {
+  it('asks about a refused payment whatever payment file was made since, and tells the file: nobody knows whether the bank got it', async () => {
     const refused = [order('o1', 'rejected', '2026-10-22T08:00:00Z')]
-    expect(await endedOf(refused, [], { payment_file_generated_at: '2026-10-22T09:00:00+00:00' })).toEqual([])
-    expect(await endedOf(refused, [], { payment_file_generated_at: '2026-10-22T07:00:00+00:00' })).toEqual(['o1'])
+    const askedWith = async (payment_file_generated_at: string) => (await paidBeforeOf(books(refused, [], { payment_file_generated_at }))).byEmployee.get('anna')
+    expect(await askedWith('2026-10-22T09:00:00+00:00')).toMatchObject({ amount: 0, asked: { ended: [{ payment_order_id: 'o1' }], files: ['2026-10-22T09:00:00+00:00'] } })
+    expect(await askedWith('2026-10-22T07:00:00+00:00')).toMatchObject({ amount: 0, asked: { ended: [{ payment_order_id: 'o1' }], files: [] } })
     // A live payment speaks whatever file there is.
     const live = [order('o1', 'accepted', '2026-10-22T08:00:00Z')]
     expect((await paidBeforeOf(books(live, [], { payment_file_generated_at: '2026-10-22T09:00:00+00:00' }))).open).toHaveLength(1)
@@ -395,8 +425,11 @@ describe('loadCorrectionPaidBefore', () => {
     expect(await answerOn([])).toBeNull()
     expect(await answerOn([first])).toEqual({ amount: 0, at: '2026-10-24T08:00:00Z' })
     expect(await answerOn([first, said('e2', 'o1', 12500.5, '2026-10-25T08:00:00Z')])).toEqual({ amount: 12500.5, at: '2026-10-25T08:00:00Z' })
-    // The correction of the correction asks anew: money may have come since, by hand.
-    expect(await answerOn([first], { id: 'run-c2', corrects_run_id: 'run-c1' })).toBeNull()
+    // The correction of the correction asks anew: money may have come since, by hand. It tells the newest answer before it.
+    const again = { id: 'run-c2', corrects_run_id: 'run-c1' }
+    expect(await answerOn([first], again)).toBeNull()
+    const before = (await paidBeforeOf(books(refused, [first, said('e2', 'o1', 12500.5, '2026-10-25T08:00:00Z')]), again)).byEmployee.get('anna')!.asked!
+    expect(before.said_before).toEqual({ amount: 12500.5, at: '2026-10-25T08:00:00Z' })
     // Any other event of the payment is no answer, nor is another company's.
     expect(await answerOn([said('e1', 'o1', 0, '2026-10-24T08:00:00Z', { event_type: 'status_changed' })])).toBeNull()
     expect(await answerOn([said('e1', 'o1', 0, '2026-10-24T08:00:00Z', { company_id: 'company-2' })])).toBeNull()

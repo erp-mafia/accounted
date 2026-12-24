@@ -15,9 +15,10 @@
  * correction is not itself corrected.
  *
  * What is left follows from it: the correction's net less the answer less its
- * own bank payment. The correction pays that, or, once it has a payment to the
- * employee, the person does and changes the amount. Att göra keeps a row until
- * the question is answered and nothing is left (correctedSalariesToSettle).
+ * own bank payment. The correction pays that. Where it cannot, because it has a
+ * payment to the employee already or would pay a colleague again (paysOthers),
+ * the person pays it and changes the amount. Att göra keeps a row until the
+ * question is answered and nothing is left (correctedSalariesToSettle).
  *
  * Only a person answers: no MCP tool and no API endpoint does.
  */
@@ -27,15 +28,17 @@ import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { roundOre } from '@/lib/money'
 import { bankRefusedStatus, type CorrectedSalaries } from '@/lib/payments/orders/failed-payments'
-import { salariesLookingPaid } from '@/lib/payments/orders/salary-looks-paid'
-import { ENDED_UNPAID_PAYMENT_ORDER_STATUSES } from '@/lib/payments/orders/status'
+import { payKey, salariesLookingPaid } from '@/lib/payments/orders/salary-looks-paid'
+import { ENDED_UNPAID_PAYMENT_ORDER_STATUSES, isCancelledWithoutTheBank } from '@/lib/payments/orders/status'
 import type { PaymentOrderRow } from '@/lib/payments/orders/types'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { readInSlices } from '@/lib/supabase/read-in-slices'
 import { createServiceClient } from '@/lib/supabase/server'
 import {
   effectiveNetOre,
+  likelyAmounts,
   loadCorrectionPaidBefore,
+  payableAmount,
   type AskedPay,
   type CorrectionPaidBefore,
   type EarlierPay,
@@ -51,6 +54,10 @@ interface EmployeeAsked extends AskedPay {
   net: number
   /** The correction's own bank payment to them, once approved: no part of the answer. */
   own: { amount: number; executed: boolean } | null
+  /** The correction may have paid them already, by its payment file or by hand. */
+  paid_here: boolean
+  /** The days the payment files were made that may have paid them: what they paid is part of the answer. */
+  files: string[]
   /** What the correction's payment file pays them: what the answer left, when it was made since and no bank payment to them after it. */
   by_file: number
   /** What is left to pay them, below zero when they have got too much; null until somebody has said. */
@@ -61,6 +68,8 @@ interface EmployeeAsked extends AskedPay {
 export interface EndedPayment extends EarlierPay {
   /** The bank refused the payment; otherwise it was cancelled. */
   refused: boolean
+  /** It was cancelled here, and the bank has not said that it is: it may have gone out. */
+  unconfirmed: boolean
   ended_on: string
   /** The day the salary left the bank another way, when the bank rows show that it has (salary-looks-paid.ts, settled). */
   left_account_on: string | null
@@ -76,6 +85,8 @@ export interface CorrectionEarlierPay {
   open: OpenEarlierPay[]
   /** The day the correction's payment file was made: an answer given since counts it. */
   file_made_on: string | null
+  /** A new payment of the correction pays colleagues it may have paid already, by its payment file or by hand. */
+  pays_others: boolean
 }
 
 type Reader = Pick<OperationContext, 'supabase' | 'companyId' | 'log'>
@@ -92,13 +103,17 @@ type RosterRow = Record<'net_salary' | 'tax_withheld', number | string> & { empl
 
 const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name, 'sv')
 
+interface Asked extends Pick<CorrectionEarlierPay, 'pays_others'> {
+  asked: EmployeeAsked[]
+}
+
 /**
  * The employees the correction asks about, by name: a bank payment to them
  * ended without paying before it, and somebody has said what they have got, or
  * the correction may have something left to pay them.
  */
-async function readAsked(supabase: SupabaseClient, companyId: string, run: CorrectionRun, { byEmployee }: CorrectionPaidBefore): Promise<EmployeeAsked[]> {
-  if (![...byEmployee.values()].some(({ asked }) => asked)) return []
+async function readAsked(supabase: SupabaseClient, companyId: string, run: CorrectionRun, paidBefore: CorrectionPaidBefore): Promise<Asked> {
+  if (![...paidBefore.byEmployee.values()].some(({ asked }) => asked)) return { asked: [], pays_others: false }
   const [roster, payments] = await Promise.all([
     fetchAllRows<RosterRow>(({ from, to }) =>
       supabase
@@ -120,35 +135,65 @@ async function readAsked(supabase: SupabaseClient, companyId: string, run: Corre
         .range(from, to),
     ),
   ])
-  return [...byEmployee]
+  const pays = new Map(
+    roster.map((row) => [
+      row.employee_id,
+      {
+        net_salary: Number(row.net_salary),
+        tax_withheld: Number(row.tax_withheld),
+        tax_withheld_override: row.tax_withheld_override === null ? null : Number(row.tax_withheld_override),
+      },
+    ]),
+  )
+  // At most one is under way or made (uq_payment_orders_live_salary_per_employee). A draft is replaced when the correction is paid (pay-via-bank.ts).
+  const own = new Map(
+    payments
+      .filter(({ status }) => status !== 'draft' && !ENDED_UNPAID_PAYMENT_ORDER_STATUSES.has(status))
+      .map(({ employee_id, amount, status }) => [employee_id, { amount: roundOre(Number(amount)), executed: status === 'executed' }]),
+  )
+  const file = run.payment_file_generated_at
+  // Booking a run marks it paid, whether it is or not.
+  const mayBePaid = Boolean(file) || run.status === 'paid' || run.status === 'booked'
+
+  const asked = [...paidBefore.byEmployee]
     .flatMap(([employee_id, { name, asked }]): EmployeeAsked[] => {
       if (!asked) return []
-      const row = roster.find((employee) => employee.employee_id === employee_id)
-      const net = row
-        ? effectiveNetOre({
-            net_salary: Number(row.net_salary),
-            tax_withheld: Number(row.tax_withheld),
-            tax_withheld_override: row.tax_withheld_override === null ? null : Number(row.tax_withheld_override),
-          })
-        : 0
-      const paidHere = payments.filter((order) => order.employee_id === employee_id)
-      // At most one is under way or made (uq_payment_orders_live_salary_per_employee). A draft is replaced when the correction is paid (pay-via-bank.ts).
-      const payment = paidHere.find(({ status }) => status !== 'draft' && !ENDED_UNPAID_PAYMENT_ORDER_STATUSES.has(status))
-      const own = payment ? { amount: roundOre(Number(payment.amount)), executed: payment.status === 'executed' } : null
-      const toPay = roundOre(net - (own?.amount ?? 0))
-      const employee = { ...asked, employee_id, name, net, own }
-      if (!asked.said) return toPay > asked.by_bank ? [{ ...employee, by_file: 0, left: null }] : []
+      const pay = pays.get(employee_id)
+      const net = pay ? effectiveNetOre(pay) : 0
+      const ownPayment = own.get(employee_id) ?? null
+      const paid_here = mayBePaid && !ownPayment
+      const toPay = roundOre(net - (ownPayment?.amount ?? 0))
+      if (!asked.said && toPay <= asked.by_bank) return []
 
-      const rest = roundOre(toPay - asked.said.amount)
+      const rest = asked.said && roundOre(toPay - asked.said.amount)
+      // A bank payment made after the file says that it was not used.
+      const usedFile = payments.some((order) => order.employee_id === employee_id && file && Date.parse(order.created_at) >= Date.parse(file)) ? null : file
       // A payment file is archived only when it pays what the answers leave (refuse_salary_payment_file_in_bank_payment).
-      // A bank payment made after it says that it was not used.
-      const fileMadeAt = run.payment_file_generated_at && Date.parse(run.payment_file_generated_at)
-      const byFile = fileMadeAt && [asked.said.at, ...paidHere.map(({ created_at }) => created_at)].every((at) => fileMadeAt > Date.parse(at))
-      const by_file = byFile ? Math.max(rest, 0) : 0
-      return [{ ...employee, by_file, left: roundOre(rest - by_file) }]
+      const paysRest = asked.said && usedFile && Date.parse(asked.said.at) < Date.parse(usedFile)
+      const by_file = paysRest ? Math.max(rest ?? 0, 0) : 0
+      return [
+        {
+          ...asked,
+          employee_id,
+          name,
+          net,
+          own: ownPayment,
+          paid_here,
+          // The correction may have paid them its difference, or the whole salary.
+          likely: paid_here ? likelyAmounts([...asked.likely, ...asked.ended.map(({ amount }) => net - amount), net], asked.by_bank) : asked.likely,
+          files: daysOf([...asked.files, ...(usedFile && !paysRest ? [usedFile] : [])]),
+          by_file,
+          left: rest === null ? null : roundOre(rest - by_file),
+        },
+      ]
     })
     .sort(byName)
+  const toBePaid = new Set(asked.flatMap(({ employee_id, left }) => (left !== null && left > 0 ? [employee_id] : [])))
+  const pays_others = [...pays].some(([employeeId, pay]) => !toBePaid.has(employeeId) && !own.has(employeeId) && payableAmount(pay, employeeId, paidBefore) > 0)
+  return { asked, pays_others: mayBePaid && pays_others }
 }
+
+const daysOf = (times: readonly string[]) => [...new Set(times.map((at) => todayIsoStockholm(new Date(at))))].sort()
 
 type EndedOrder = Pick<
   PaymentOrderRow,
@@ -160,6 +205,7 @@ type EndedOrder = Pick<
   | 'requested_execution_date'
   | 'cancelled_by'
   | 'provider_payment_id'
+  | 'provider_status'
   | 'provider_error_code'
   | 'created_at'
   | 'updated_at'
@@ -173,17 +219,17 @@ export async function readEarlierPay({ supabase, companyId, log }: Reader, salar
   if (!run) return null
   const chain = await loadCorrectionPaidBefore(supabase, companyId, run)
   if (!chain.ok) throw chain.error
-  if (!chain.paidBefore) return { asked: [], open: [], file_made_on: null }
+  if (!chain.paidBefore) return { asked: [], open: [], file_made_on: null, pays_others: false }
   const file_made_on = run.payment_file_generated_at && todayIsoStockholm(new Date(run.payment_file_generated_at))
-  const told = { open: [...chain.paidBefore.open].sort(byName), file_made_on }
-  const asked = await readAsked(supabase, companyId, run, chain.paidBefore)
+  const { asked, pays_others } = await readAsked(supabase, companyId, run, chain.paidBefore)
+  const told = { open: [...chain.paidBefore.open].sort(byName), file_made_on, pays_others }
   if (asked.length === 0) return { asked: [], ...told }
 
   const { data: orders, error } = await readInSlices<EndedOrder>(asked.flatMap(({ ended }) => ended.map((pay) => pay.payment_order_id)), (slice) =>
     supabase
       .from('payment_orders')
       .select(
-        'id, status, amount, salary_run_id, employee_id, requested_execution_date, cancelled_by, provider_payment_id, provider_error_code, created_at, updated_at',
+        'id, status, amount, salary_run_id, employee_id, requested_execution_date, cancelled_by, provider_payment_id, provider_status, provider_error_code, created_at, updated_at',
       )
       .eq('company_id', companyId)
       .in('id', slice),
@@ -195,7 +241,15 @@ export async function readEarlierPay({ supabase, companyId, log }: Reader, salar
     const order = orderOf.get(pay.payment_order_id)
     if (!order) return []
     const ended_on = todayIsoStockholm(new Date(order.updated_at))
-    return [{ ...pay, refused: bankRefusedStatus(order) !== null, ended_on, left_account_on: leftOn.get(order.id) ?? null }]
+    return [
+      {
+        ...pay,
+        refused: bankRefusedStatus(order) !== null,
+        unconfirmed: isCancelledWithoutTheBank(order),
+        ended_on,
+        left_account_on: leftOn.get(order.id) ?? null,
+      },
+    ]
   }
   return { asked: asked.map((employee) => ({ ...employee, ended: employee.ended.flatMap(withHow) })), ...told }
 }
@@ -227,7 +281,7 @@ async function daysTheyLeft({ supabase, companyId, log }: Reader, orders: readon
  */
 export async function correctedSalariesToSettle(supabase: SupabaseClient, companyId: string, correctedRunIds: readonly string[]): Promise<CorrectedSalaries> {
   const correctionOf = await readCorrections(supabase, companyId, correctedRunIds)
-  const settled: CorrectedSalaries = { salaries: [], of: new Set() }
+  const settled: CorrectedSalaries = { salaries: [], of: new Set(), asked: new Set() }
   const last = new Map<string, CorrectionRun>()
   for (const runId of correctedRunIds) {
     let run = correctionOf.get(runId)
@@ -240,7 +294,8 @@ export async function correctedSalariesToSettle(supabase: SupabaseClient, compan
     const chain = await loadCorrectionPaidBefore(supabase, companyId, run)
     if (!chain.ok) throw chain.error
     if (!chain.paidBefore) continue
-    for (const { employee_id, name, net, own, by_bank, left } of await readAsked(supabase, companyId, run, chain.paidBefore)) {
+    for (const { employee_id, name, net, own, by_bank, left } of (await readAsked(supabase, companyId, run, chain.paidBefore)).asked) {
+      settled.asked.add(payKey({ salary_run_id: run.id, employee_id }))
       if (left !== null && left <= 0) continue
       settled.salaries.push({
         salary_run_id: run.id,
@@ -277,6 +332,8 @@ async function readCorrections(supabase: SupabaseClient, companyId: string, runI
 export interface EarlierPayAnswer {
   paymentOrderIds: readonly string[]
   amount: number
+  /** The answer the person saw and now changes; null when there was none. */
+  was: number | null
 }
 
 /** A person's answers, on the correction. */
@@ -288,9 +345,9 @@ export async function answerEarlierPay(
   if (!known) return { ok: false, code: 'SALARY_RUN_NOT_FOUND' }
   const keyOf = (paymentOrderIds: readonly string[]) => [...paymentOrderIds].sort().join()
   const askedBy = new Map(known.asked.map((employee) => [keyOf(employee.ended.map((pay) => pay.payment_order_id)), employee]))
-  for (const { paymentOrderIds, amount } of input.answers) {
+  for (const { paymentOrderIds, amount, was } of input.answers) {
     const employee = askedBy.get(keyOf(paymentOrderIds))
-    if (!employee) {
+    if (!employee || was !== (employee.said?.amount ?? null)) {
       return {
         ok: false,
         code: 'CONFLICT',
@@ -305,7 +362,7 @@ export async function answerEarlierPay(
   const { data, error } = await createServiceClient().rpc('answer_earlier_salary_pay', {
     p_company_id: ctx.companyId,
     p_salary_run_id: input.salaryRunId,
-    p_answers: input.answers.flatMap(({ paymentOrderIds, amount }) => paymentOrderIds.map((payment_order_id) => ({ payment_order_id, amount }))),
+    p_answers: input.answers.flatMap(({ paymentOrderIds, amount }) => paymentOrderIds.map((payment_order_id) => ({ payment_order_id, amount: roundOre(amount) }))),
     p_user_id: ctx.userId,
   })
   if (error) throw error
