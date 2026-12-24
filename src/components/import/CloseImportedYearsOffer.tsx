@@ -9,6 +9,7 @@ import { DestructiveConfirmDialog, useDestructiveConfirm } from '@/components/ui
 import { useToast } from '@/components/ui/use-toast'
 import { useCompany } from '@/contexts/CompanyContext'
 import { useCompanySettings } from '@/components/settings/useSettings'
+import type { UnderlagFetch } from '@/lib/providers/underlag-fetch'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { useFiscalPeriods } from '@/lib/reference-data/hooks'
 import { invalidateReferenceData } from '@/lib/reference-data/invalidate'
@@ -16,13 +17,23 @@ import { closableImportedYears, closeYearsInOrder, latestEndedYearToProve } from
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { cn } from '@/lib/utils'
 
-/** The years the server lets one press close; no answer offers none. */
-async function readClosableYears(): Promise<string[]> {
+/** GET closable-earlier-years. */
+interface ClosableYears {
+  /** The years the server lets one press close. */
+  fiscal_period_ids: string[]
+  /** The fetch of the previous program's underlag, when one has not reached its end. */
+  underlag_fetch: UnderlagFetch | null
+}
+
+async function readClosableYears(): Promise<ClosableYears> {
   const res = await fetch('/api/bookkeeping/fiscal-periods/closable-earlier-years')
-  if (!res.ok) return []
-  const body = await res.json()
-  const ids = body?.data?.fiscal_period_ids
-  return Array.isArray(ids) ? ids : []
+  if (!res.ok) throw new Error(`HTTP ${res.status} for closable-earlier-years`)
+  return (await res.json()).data
+}
+
+/** The years are not offered while files are on their way to them; a fetch that stopped waits for a person. */
+function waitsForUnderlag(closable: ClosableYears | undefined): boolean {
+  return closable?.underlag_fetch != null && closable.underlag_fetch.state !== 'stopped'
 }
 
 /**
@@ -30,7 +41,9 @@ async function readClosableYears(): Promise<string[]> {
  * historical years, offered after a migration instead of closing them
  * automatically. A klarmarkerat year is closed and locked, and the
  * period-lock triggers then refuse linking further underlag to its
- * verifikat, so the offer says to link the old system's underlag first.
+ * verifikat, so the offer says to link the old system's underlag first. While
+ * they are being fetched it says how far that has come and has no button: the
+ * close is refused then anyway (lib/bookkeeping/underlag-fetch-hold.ts).
  *
  * Reuses the existing klarmarkera path (close-external, the same route the
  * Årsbokslut page calls) one year at a time, oldest first, and stops at the
@@ -76,12 +89,15 @@ export function CloseImportedYearsOffer({
   }, [periods, today])
   // Asked only when there are years enough to offer, and again when they change.
   const asks = role !== 'member' && candidates.length > 0 && candidates.length >= minYears
-  const { data: closableIds } = useSWR(
+  const { data: closable, mutate: askAgain } = useSWR(
     asks ? ['closable-earlier-years', company?.id, candidates.map((p) => p.id).join()] : null,
     readClosableYears,
-    { revalidateOnFocus: false, shouldRetryOnError: false },
+    // Asked again while the underlag are on their way, so the button is there when they are in.
+    { revalidateOnFocus: false, refreshInterval: (latest) => (waitsForUnderlag(latest) ? 60_000 : 0) },
   )
-  const targets = asks ? candidates.filter((p) => closableIds?.includes(p.id)) : []
+  const targets = asks ? candidates.filter((p) => closable?.fiscal_period_ids.includes(p.id)) : []
+  const underlag = closable?.underlag_fetch ?? null
+  const waits = waitsForUnderlag(closable)
 
   if (targets.length === 0 || targets.length < minYears) return null
 
@@ -117,6 +133,7 @@ export function CloseImportedYearsOffer({
         onClosed?.()
       }
       if (result.failed) {
+        void askAgain()
         toast({
           title: t('close_years_failed_title', { name: result.failed.name }),
           description: result.failed.message,
@@ -133,12 +150,26 @@ export function CloseImportedYearsOffer({
   return (
     <div className={cn('space-y-2 rounded-lg bg-control p-4 text-sm shadow-raised', className)}>
       <p className="font-medium">{t('close_years_title', { count: targets.length, years: names })}</p>
-      <p className="text-muted-foreground">{t('close_years_body')}</p>
-      <div className="flex flex-wrap items-center gap-3 pt-1">
-        <Button variant="outline" loading={running} onClick={() => void run()}>
-          {t('close_years_action')}
-        </Button>
-        {showUnderlagLink ? (
+      <p className="text-muted-foreground">
+        {underlag
+          ? t(`close_years_fetch_${underlag.state}`, {
+              provider: underlag.providerName,
+              scanned: underlag.scanned,
+              total: underlag.total,
+            })
+          : t('close_years_body')}
+      </p>
+      <div className="flex flex-wrap items-center gap-3 pt-1 empty:hidden">
+        {waits ? null : (
+          <Button variant="outline" loading={running} onClick={() => void run()}>
+            {t('close_years_action')}
+          </Button>
+        )}
+        {underlag?.state === 'stopped' ? (
+          <a href="/import?mode=migration" onClick={followed} className="text-muted-foreground underline underline-offset-[3px] hover:text-foreground">
+            {t('close_years_fetch_link')}
+          </a>
+        ) : showUnderlagLink && !waits ? (
           <a href="/import?mode=underlag" onClick={followed} className="text-muted-foreground underline underline-offset-[3px] hover:text-foreground">
             {t('close_years_underlag_link')}
           </a>

@@ -719,6 +719,55 @@ describe('a year an SIE import still holds', () => {
   })
 })
 
+// A locked or closed year takes no documents, so the receipts the previous
+// system still sends would never reach their verifikat.
+describe('a year whose underlag are still being fetched from the previous system', () => {
+  const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString()
+  const RUN = { provider: 'fortnox', complete: false, startedAt: minutesAgo(60), scanned: 4120, total: 6916, nextCursor: 'file-4120' }
+  const books = (tables: Record<string, TableResp>) =>
+    makeClient({
+      company_members: MEMBER,
+      fiscal_periods: { data: periodRow({ period_start: '2024-01-01', period_end: '2024-12-31', name: 'Räkenskapsår 2024' }), error: null },
+      imported_entries: { count: 3, data: null, error: null },
+      open_bank_rows: { count: 0, data: null, error: null },
+      extension_data: { data: { value: RUN, updated_at: minutesAgo(1) }, error: null },
+      ...tables,
+    })
+  const lock = async (client: ReturnType<typeof makeClient>) => {
+    mockServiceClient.mockReturnValue(client)
+    const res = await lockPeriodRoute(request(`${BASE}/${PERIOD_ID}/lock`, { method: 'POST' }), periodParams)
+    return { status: res.status, error: (await res.json()).error }
+  }
+
+  it('POST /lock answers 409 PERIOD_UNDERLAG_FETCH_UNFINISHED with how far it has come, and writes nothing', async () => {
+    const client = books({})
+    const { status, error } = await lock(client)
+    expect(status).toBe(409)
+    expect(error.code).toBe('PERIOD_UNDERLAG_FETCH_UNFINISHED')
+    expect(error.message).toMatch(/Räkenskapsår 2024 kan inte låsas än\. Underlagen från Fortnox hämtas just nu, 4\s120 av 6\s916 filer/)
+    expect(error.recovery_hint).toMatch(/gnubok_connect_migration/)
+    expect(writesTo(client, ['fiscal_periods', 'audit_log'])).toHaveLength(0)
+  })
+
+  it('a close-external dry run answers the same code', async () => {
+    const client = books({})
+    mockServiceClient.mockReturnValue(client)
+    const res = await closeExternal(request(`${BASE}/${PERIOD_ID}/close-external?dry_run=true`, { method: 'POST' }), periodParams)
+    expect(res.status).toBe(409)
+    expect((await res.json()).error.code).toBe('PERIOD_UNDERLAG_FETCH_UNFINISHED')
+    expect(writesTo(client, ['fiscal_periods', 'audit_log'])).toHaveLength(0)
+  })
+
+  it.each<[string, Record<string, TableResp>]>([
+    ['a year with no verifikat from that system', { imported_entries: { count: 0, data: null, error: null } }],
+    ['a year whose fetch has gone silent', { extension_data: { data: { value: RUN, updated_at: minutesAgo(121) }, error: null } }],
+  ])('%s is locked', async (_name, tables) => {
+    const client = books(tables)
+    expect((await lock(client)).status).toBe(200)
+    expect(writesTo(client, ['fiscal_periods'])).toHaveLength(1)
+  })
+})
+
 // F1 (one classifyError): lock and close answer the code period-service
 // throws, the same one the dashboard and MCP answer. Before, each route matched
 // the service's message text and mapped it to CONFLICT or its own choice.

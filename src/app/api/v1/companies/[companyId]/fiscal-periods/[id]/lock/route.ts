@@ -35,6 +35,7 @@ registerEndpoint({
     'A period with uncategorised business transactions cannot be locked: 400 PERIOD_HAS_UNBOOKED_TRANSACTIONS, the message names the count.',
     'An already locked period returns 409 PERIOD_LOCK_ALREADY_LOCKED; a closed one 409 PERIOD_ALREADY_CLOSED.',
     'A year that an SIE import, or its undo, still holds returns 409 PERIOD_HAS_UNFINISHED_SIE_IMPORT: resume it (POST /imports/sie/{id}/resume) or undo it (POST /imports/sie/{id}/undo) first, then lock.',
+    'A year whose underlag (receipts and invoices) are still being fetched from the previous system returns 409 PERIOD_UNDERLAG_FETCH_UNFINISHED: a locked year takes no more of them. The fetch goes on by itself; retry when it is done, with a new Idempotency-Key (this refusal is stored under the old one).',
     'Locking is reversible until /close: POST /fiscal-periods/{id}/unlock lifts it.',
   ],
   example: {

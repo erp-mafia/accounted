@@ -153,9 +153,13 @@ export const POST = withRouteContext(
     }
 
     const linesResult = parseCustomIssuanceLines(
-      bodyResult.data.lines ? { lines: bodyResult.data.lines } : undefined,
+      bodyResult.data.lines ? { lines: bodyResult.data.lines, made_from: bodyResult.data.made_from } : undefined,
+      invoice,
     )
     if (!linesResult.ok) {
+      if (linesResult.error === 'invoice_changed') {
+        return errorResponseFromCode('INVOICE_CHANGED_DURING_ISSUE', opLog, { requestId })
+      }
       if (linesResult.error === 'invalid_body') {
         opLog.warn('send validation failed')
         return NextResponse.json(

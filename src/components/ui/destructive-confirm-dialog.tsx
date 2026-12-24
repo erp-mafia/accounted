@@ -10,6 +10,7 @@ import {
   DialogDescription,
   DialogFailure,
   DialogFooter,
+  useDialogFailure,
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 
@@ -168,7 +169,7 @@ export function useDestructiveConfirm(): UseDestructiveConfirmReturn {
   const resolveRef = useRef<((value: boolean) => void) | null>(null)
   const actionRef = useRef<(() => ConfirmActionResult | Promise<ConfirmActionResult>) | null>(null)
   const runningRef = useRef(false)
-  const [failure, setFailure] = useState<string | null>(null)
+  const [failure, setFailure] = useDialogFailure()
 
   const confirm = useCallback(
     (opts: ConfirmOptions, action?: () => ConfirmActionResult | Promise<ConfirmActionResult>): Promise<boolean> => {
@@ -180,7 +181,7 @@ export function useDestructiveConfirm(): UseDestructiveConfirmReturn {
         resolveRef.current = resolve
       })
     },
-    [],
+    [setFailure],
   )
 
   const handleOpenChange = useCallback((v: boolean) => {
@@ -193,7 +194,7 @@ export function useDestructiveConfirm(): UseDestructiveConfirmReturn {
         resolveRef.current = null
       }
     }
-  }, [])
+  }, [setFailure])
 
   const handleConfirm = useCallback(async () => {
     // Re-entry guard: a second confirm firing while the action is still in
@@ -229,7 +230,7 @@ export function useDestructiveConfirm(): UseDestructiveConfirmReturn {
       resolveRef.current = null
     }
     runningRef.current = false
-  }, [])
+  }, [setFailure])
 
   return {
     dialogProps: {

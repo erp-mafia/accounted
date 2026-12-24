@@ -1167,9 +1167,8 @@ async function refuseMonthEndHalfStorno(
 
 /**
  * The commit itself, for a draft whose source type is already known to be
- * allowed: commitEntry's after its check, createJournalEntry's for the draft
- * it just made, and the accrual doors' when the database does not have their
- * function yet. Not exported: no other code may skip commitEntry's check.
+ * allowed: commitEntry's after its check, and createJournalEntry's for the
+ * draft it just made. Not exported: no other code may skip commitEntry's check.
  *
  * `draft` is the draft as it was read or made. It stands in for the posted
  * verifikat, with its number, when that cannot be read back: the commit went
@@ -1938,6 +1937,46 @@ async function reloadCommittedSqlEntry(
   return completeEntry
 }
 
+/**
+ * The verifikat a failed commit posted after all, reloaded and announced, or
+ * null when it did not post. A commit's answer can be lost after the database
+ * committed (a dropped connection, a timeout on the way back). The draft is
+ * the call's own, so a posted one is its verifikat: answered as any commit,
+ * never as a failure its caller would undo or book again (commit-recovery.ts).
+ */
+async function entryPostedDespiteError(
+  supabase: SupabaseClient,
+  companyId: string,
+  userId: string,
+  draft: JournalEntry,
+  commitError: { message: string },
+  context: { operation: string; fetchOperation: BookkeepingOperation; what: string },
+): Promise<JournalEntry | null> {
+  // A read that fails is no answer either way: the commit's own error stands.
+  const posted = await postedDespiteCommitError(supabase, draft.id).catch((readError: unknown) => {
+    log.warn('whether a failed commit posted could not be read', {
+      operation: context.operation,
+      companyId,
+      entityType: 'journal_entry',
+      entityId: draft.id,
+      error: readError instanceof Error ? readError.message : String(readError),
+    })
+    return null
+  })
+  if (!posted) return null
+  log.warn('the commit answered an error but the verifikat stands', {
+    operation: context.operation,
+    companyId,
+    entityType: 'journal_entry',
+    entityId: draft.id,
+    error: commitError.message,
+  })
+  return reloadCommittedSqlEntry(supabase, companyId, userId, draft.id, {
+    ...context,
+    standIn: { ...draft, status: 'posted', voucher_series: posted.voucher_series, voucher_number: posted.voucher_number },
+  })
+}
+
 export interface AssetValueAdjustmentInput {
   asset_id: string
   kind: 'impairment' | 'impairment_reversal'
@@ -2257,24 +2296,6 @@ export type AccrualCommit =
   | { outcome: 'posted'; entry: JournalEntry }
   /** Nothing was waiting for this draft any more; it is cancelled, no number drawn. */
   | { outcome: 'not_pending' }
-  /**
-   * The database does not have the function yet (PGRST202): the verifikat is
-   * posted the way it was before the function, and the month (or months) are
-   * the caller's to claim, in a second statement.
-   */
-  | { outcome: 'posted_unclaimed'; entry: JournalEntry }
-
-/**
- * PostgREST's answer for a function its schema cache does not hold: the
- * migration has not run yet. Only this code means "not deployed". 42883 is
- * also what Postgres raises for any function or operator it cannot resolve
- * inside the body or a trigger it fires, which is a failure, not a missing
- * deploy, and is treated as one.
- */
-const FUNCTION_NOT_DEPLOYED_CODE = 'PGRST202'
-
-/** The accrual functions whose absence was already reported by this process. */
-const reportedMissingAccrualFunctions = new Set<string>()
 
 type AccrualCommitFunction = 'commit_accrual_installment' | 'commit_accrual_dissolution'
 
@@ -2282,17 +2303,25 @@ type AccrualCommitFunction = 'commit_accrual_installment' | 'commit_accrual_diss
  * Commit an accrual draft through one of the two functions that post the
  * verifikat and mark what it dissolves in one database transaction. Shared
  * by commitAccrualInstallment and commitAccrualDissolution: the same
- * unattended ceiling, the same draft cleanup, the same answers.
+ * unattended ceiling, the same draft cleanup, the same answers. A database
+ * without the function refuses like any other error: nothing is posted, and
+ * the months wait.
  */
 async function commitAccrualDraft(
   supabase: SupabaseClient,
   companyId: string,
   userId: string,
-  draftId: string,
+  draft: JournalEntry,
   fn: AccrualCommitFunction,
   subject: { entityType: string; entityId: string; params: Record<string, unknown> },
 ): Promise<AccrualCommit> {
   const actor = getActor()
+  const draftId = draft.id
+  const context = {
+    operation: fn,
+    fetchOperation: fn === 'commit_accrual_installment' ? 'fetch_accrual_installment_entry' : 'fetch_accrual_dissolution_entry',
+    what: fn === 'commit_accrual_installment' ? 'accrual installment' : 'accrual dissolution',
+  } as const
 
   const overCeiling = await entryUnattendedCeilingRefusal(supabase, { companyId, entryId: draftId }, actor)
   if (overCeiling) {
@@ -2311,32 +2340,12 @@ async function commitAccrualDraft(
 
   if (error) {
     const pgCode = (error as { code?: string }).code
-    if (pgCode === FUNCTION_NOT_DEPLOYED_CODE) {
-      // Posted the old way, which is not safe against a second run. That is
-      // acceptable for the minutes between a deploy and its migration and not
-      // a day longer, so it is an error, said once per process: a fallback
-      // that keeps happening must be seen.
-      if (!reportedMissingAccrualFunctions.has(fn)) {
-        reportedMissingAccrualFunctions.add(fn)
-        log.error(`${fn} is not in the database; posting falls back to separate statements`, error, {
-          operation: fn,
-          companyId,
-          pgCode,
-        })
-      }
-      // The accrual door's own commit: the one path besides the functions
-      // that may post a periodisering draft (commitEntry refuses it).
-      try {
-        const entry = await postDraftEntry(supabase, companyId, userId, draftId)
-        return { outcome: 'posted_unclaimed', entry }
-      } catch (commitError) {
-        // The commit is atomic: the draft is still a draft and has no number.
-        await cancelRefusedSqlDraft(supabase, companyId, draftId, fn)
-        throw commitError
-      }
-    }
-    // One transaction, so on any error the draft is still a draft.
+    // One transaction: the draft is still a draft, or the verifikat and its
+    // months are booked and only the answer was lost. The cancel settles
+    // which: it takes only a draft, and waits for a commit still running.
     await cancelRefusedSqlDraft(supabase, companyId, draftId, fn)
+    const booked = await entryPostedDespiteError(supabase, companyId, userId, draft, error, context)
+    if (booked) return { outcome: 'posted', entry: booked }
     log.error(`${fn} RPC failed`, error, {
       operation: fn,
       companyId,
@@ -2349,7 +2358,7 @@ async function commitAccrualDraft(
     throw new BookkeepingDatabaseError(fn, error.message, error.code)
   }
 
-  const row = (Array.isArray(data) ? data[0] : data) as { outcome?: string } | null | undefined
+  const row = (Array.isArray(data) ? data[0] : data) as { outcome?: string; voucher_number: number } | null | undefined
   if (row?.outcome === 'not_pending') {
     await cancelRefusedSqlDraft(supabase, companyId, draftId, fn)
     return { outcome: 'not_pending' }
@@ -2359,9 +2368,8 @@ async function commitAccrualDraft(
   }
 
   const entry = await reloadCommittedSqlEntry(supabase, companyId, userId, draftId, {
-    operation: fn,
-    fetchOperation: fn === 'commit_accrual_installment' ? 'fetch_accrual_installment_entry' : 'fetch_accrual_dissolution_entry',
-    what: fn === 'commit_accrual_installment' ? 'accrual installment' : 'accrual dissolution',
+    ...context,
+    standIn: { ...draft, status: 'posted', voucher_number: row.voucher_number },
   })
   return { outcome: 'posted', entry }
 }
@@ -2379,20 +2387,15 @@ async function commitAccrualDraft(
  * cancelled it, a re-plan removed it) is an answer, not an error: the draft,
  * which has no voucher number, is cancelled and nothing is posted. Any other
  * refusal leaves the draft cancelled too and throws.
- *
- * `posted_unclaimed` is the window right after a deploy, before the
- * migration has run: the verifikat is posted the way it was before, and the
- * caller claims the month in a second statement. It is reported as an
- * error.
  */
 export async function commitAccrualInstallment(
   supabase: SupabaseClient,
   companyId: string,
   userId: string,
-  draft: Pick<JournalEntry, 'id'>,
+  draft: JournalEntry,
   installmentId: string,
 ): Promise<AccrualCommit> {
-  return commitAccrualDraft(supabase, companyId, userId, draft.id, 'commit_accrual_installment', {
+  return commitAccrualDraft(supabase, companyId, userId, draft, 'commit_accrual_installment', {
     entityType: 'accrual_schedule_installment',
     entityId: installmentId,
     params: { p_installment_id: installmentId },
@@ -2420,10 +2423,10 @@ export async function commitAccrualDissolution(
   supabase: SupabaseClient,
   companyId: string,
   userId: string,
-  draft: Pick<JournalEntry, 'id'>,
+  draft: JournalEntry,
   link: AccrualDissolutionLink,
 ): Promise<AccrualCommit> {
-  return commitAccrualDraft(supabase, companyId, userId, draft.id, 'commit_accrual_dissolution', {
+  return commitAccrualDraft(supabase, companyId, userId, draft, 'commit_accrual_dissolution', {
     entityType: 'accrual_schedule',
     entityId: link.scheduleId,
     params: { p_schedule_id: link.scheduleId, p_installment_ids: link.installmentIds },
@@ -2615,40 +2618,15 @@ export async function createJournalEntry(
         entityId: draft.id,
       })
     }
-    // The commit's answer can be lost after the database committed (a
-    // dropped connection, a timeout on the way back). The draft is this
-    // call's own, so a posted one is this call's verifikat: answered and
-    // announced as any commit, never as a failure its caller would undo or
-    // book again (commit-recovery.ts).
-    const lostAnswer = commitError instanceof BookkeepingDatabaseError && commitError.operation === 'commit_entry'
-    // A read that fails is no answer either way: the commit's own error stands.
-    const posted = lostAnswer
-      ? await postedDespiteCommitError(supabase, draft.id).catch((readError: unknown) => {
-          log.warn('whether a failed commit posted could not be read', {
-            operation: 'create_journal_entry',
-            companyId,
-            entityType: 'journal_entry',
-            entityId: draft.id,
-            error: readError instanceof Error ? readError.message : String(readError),
+    const posted =
+      commitError instanceof BookkeepingDatabaseError && commitError.operation === 'commit_entry'
+        ? await entryPostedDespiteError(supabase, companyId, userId, draft, commitError, {
+            operation: 'commit_entry',
+            fetchOperation: 'fetch_committed_entry',
+            what: 'journal entry',
           })
-          return null
-        })
-      : null
-    if (posted) {
-      log.warn('the commit answered an error but the verifikat stands', {
-        operation: 'create_journal_entry',
-        companyId,
-        entityType: 'journal_entry',
-        entityId: draft.id,
-        error: commitError instanceof Error ? commitError.message : String(commitError),
-      })
-      return reloadCommittedSqlEntry(supabase, companyId, userId, draft.id, {
-        operation: 'commit_entry',
-        fetchOperation: 'fetch_committed_entry',
-        what: 'journal entry',
-        standIn: { ...draft, status: 'posted', voucher_series: posted.voucher_series, voucher_number: posted.voucher_number },
-      })
-    }
+        : null
+    if (posted) return posted
     throw commitError
   }
 }

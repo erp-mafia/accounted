@@ -3355,6 +3355,11 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
     message_sv: 'Fakturan ändrades av en annan begäran. Ladda om och försök igen.',
     message_en: 'The invoice was changed by another request. Reload and retry.',
   },
+  INVOICE_CHANGED_DURING_ISSUE: {
+    httpStatus: 409,
+    message_sv: 'Fakturan ändrades medan den ställdes ut. Inget har skickats eller bokförts. Ladda om, kontrollera fakturan och försök igen.',
+    message_en: 'The invoice was changed while it was being issued. Nothing was sent or booked. Reload, check the invoice and try again.',
+  },
   INVOICE_MARK_SENT_LINES_UNBALANCED: {
     httpStatus: 400,
     message_sv: 'Verifikationsraderna är inte balanserade (debet ≠ kredit).',
@@ -5289,6 +5294,24 @@ const PERIOD: Record<string, StructuredErrorEntry> = {
       description:
         'Read the import\'s state with gnubok_sie_import_status; resuming or undoing it is the user\'s decision. Retry once it is completed or undone. Never lock first: a lock stops the import\'s own writes.',
       tool: 'gnubok_sie_import_status',
+    },
+    thrown_message_sv: true,
+  },
+  // Lock, bokslut or klarmarkera of a year whose underlag are still being
+  // fetched from the previous program (assertUnderlagFetched in
+  // lib/bookkeeping/underlag-fetch-hold.ts). The thrower names the year
+  // and how far the fetch has come. Not retryable: it can go on for hours.
+  PERIOD_UNDERLAG_FETCH_UNFINISHED: {
+    httpStatus: 409,
+    message_sv:
+      'Underlagen till räkenskapsåret hämtas fortfarande från det tidigare programmet, och ett låst eller stängt år tar inte emot fler underlag. Försök igen när hämtningen är klar.',
+    message_en:
+      'The underlag (receipts and invoices) of this fiscal year are still being fetched from the previous accounting program, and a locked or closed year takes no more of them. Retry when the fetch is done.',
+    retryable: false,
+    remediation: {
+      description:
+        'Nothing to fix: the fetch goes on by itself and can take hours. Call gnubok_connect_migration for the same provider later; underlag.status answers complete when it is done, then retry. A fetch that stops for good holds the year no longer.',
+      tool: 'gnubok_connect_migration',
     },
     thrown_message_sv: true,
   },

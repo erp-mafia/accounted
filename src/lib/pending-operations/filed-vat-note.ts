@@ -1052,14 +1052,24 @@ async function readAsSale(
  * stornoed on the day of the approval when that day lies in the month's own
  * fiscal year, else on the month's own date, and only where a storno can
  * post (monthStornos). The day of the approval lies in no filed period, so
- * the cheap question is asked of the months' own dates first.
+ * the cheap question is asked of the months' own dates first. An invoice's
+ * plan is taken too, to finish its credit: a customer invoice's with moms
+ * moves nothing (readAsSale).
  */
-async function scheduleUndoWarnings(ctx: FiledVatNoteContext, entryIds: readonly string[]): Promise<VoucherWarning[]> {
+async function scheduleUndoWarnings(ctx: FiledVatNoteContext, scheduleId: string, entryIds: readonly string[]): Promise<VoucherWarning[]> {
   const months = await liveMonths(ctx, entryIds)
   // A storno lies on its month's own date or on the day of the approval,
   // which no filed period holds: the record read for the own dates answers both.
   const filed = await filedVatPeriodsOfDates(ctx.supabase, ctx.companyId, months.map((month) => month.entry_date))
   if (filed.size === 0) return []
+  const { data: schedule, error } = await ctx.supabase
+    .from('accrual_schedules')
+    .select('direction, invoice_id')
+    .eq('id', scheduleId)
+    .eq('company_id', ctx.companyId)
+    .maybeSingle()
+  if (error) throw new Error(error.message)
+  if (schedule && (await readAsSale(ctx, scheduleId, schedule))) return []
   return plainWarnings(ctx, await monthStornos(ctx, months, todayIsoStockholm(), filed), filed)
 }
 
@@ -1566,15 +1576,18 @@ const PLANS: Readonly<Record<string, (op: StagedOperation) => Plan | BuiltPlan |
     const scheduleId = idOf(preview?.accrual_schedule_id) ?? idOf(op.params?.accrual_schedule_id)
     return preview && scheduleId ? { what: 'periodiseringen', build: (ctx) => replanWarnings(ctx, scheduleId, preview) } : null
   },
-  // A manual periodisering undone: the storno of each month it posted.
+  // A periodisering undone: the storno of each month it posted.
   cancel_accrual_schedule: (op) => {
+    const scheduleId = idOf(op.preview_data?.accrual_schedule_id) ?? idOf(op.params?.accrual_schedule_id)
     const entryIds = (Array.isArray(op.preview_data?.reverse_months) ? (op.preview_data.reverse_months as unknown[]) : []).flatMap(
       (month) => {
         const entryId = idOf(bag(month)?.journal_entry_id)
         return entryId ? [entryId] : []
       },
     )
-    return entryIds.length > 0 ? { what: 'ångrandet av periodiseringen', build: (ctx) => scheduleUndoWarnings(ctx, entryIds) } : null
+    return scheduleId && entryIds.length > 0
+      ? { what: 'ångrandet av periodiseringen', build: (ctx) => scheduleUndoWarnings(ctx, scheduleId, entryIds) }
+      : null
   },
   // A received självfaktura under faktureringsmetoden (posts_on_approval):
   // its verifikat on the invoice date, built from the staged invoice.
