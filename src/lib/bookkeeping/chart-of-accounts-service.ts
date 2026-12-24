@@ -18,6 +18,8 @@
  *   - an account with journal lines in this company (any status) is never
  *     deleted, and a system account never: deactivate instead. Its verifikat
  *     are immutable under BFL and their lines must keep resolving;
+ *   - an account of a VAT registration in another country has the VAT code the
+ *     registration gave it, and leaves the registration before it is deleted;
  *   - bulk deactivation skips system accounts, and used accounts unless the
  *     caller opts in.
  *
@@ -37,6 +39,7 @@ import type { OperationContext, OperationOutcome, OperationWarning } from '@/lib
 import type { z } from 'zod'
 import type { UpdateAccountSchema } from '@/lib/api/schemas'
 import { ACCOUNT_NUMBER_RE } from '@/lib/invariants/account-number'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
 
 export const ACCOUNT_TYPES = ['asset', 'equity', 'liability', 'revenue', 'expense', 'untaxed_reserves'] as const
 export type ChartAccountType = (typeof ACCOUNT_TYPES)[number]
@@ -403,7 +406,7 @@ export async function updateAccount(
   const touchesDeclaration = check ? check.touches(accountNumber, input) : false
 
   let current: Record<string, unknown> | null = null
-  if (options.dryRun || needsStoredRate || touchesDeclaration) {
+  if (options.dryRun || needsStoredRate || touchesDeclaration || treatment === 'foreign_registration') {
     const { data, error } = await supabase
       .from('chart_of_accounts')
       .select('account_number, account_name, description, default_vat_code, default_vat_rate, default_vat_treatment, vat_box, sru_code, is_active')
@@ -417,6 +420,21 @@ export async function updateAccount(
     }
     if (!data) return { ok: false, code: 'ACCOUNT_NOT_FOUND', details: { account_number: accountNumber } }
     current = data as Record<string, unknown>
+  }
+
+  // The code comes with a VAT registration in another country: an edit may
+  // send back the one the account has, never give it one.
+  if (treatment === 'foreign_registration' && current?.default_vat_treatment !== treatment) {
+    return {
+      ok: false,
+      code: 'VALIDATION_ERROR',
+      details: {
+        field: 'default_vat_treatment',
+        account_number: accountNumber,
+        message: 'foreign_registration is set by a VAT registration in another country (PATCH /vat/registrations/{id} accounts).',
+      },
+      messageSv: 'Den momskoden får kontot av en momsregistrering i ett annat land, under Inställningar, Moms och skatt.',
+    }
   }
 
   // A treatment without a rate derives the booking rate only when none is
@@ -443,6 +461,18 @@ export async function updateAccount(
   const warnings = filedWarning ? [filedWarning] : []
 
   if (options.dryRun) {
+    // The database refuses to take the code off a registration's account, or to
+    // give the account a momsruta. A dry run has to ask.
+    const losesCode =
+      treatment !== undefined
+      && treatment !== 'foreign_registration'
+      && current?.default_vat_treatment === 'foreign_registration'
+    if (losesCode || input.vat_box) {
+      const registrations = await registrationsHolding(ctx, [accountNumber])
+      if ('failure' in registrations) return registrations.failure
+      const holder = registrations.held.get(accountNumber)
+      if (holder) return heldFailure(accountNumber, holder)
+    }
     return {
       ok: true,
       dryRun: true,
@@ -466,6 +496,39 @@ export async function updateAccount(
     return { ok: false, code: 'UNKNOWN_ERROR', error }
   }
   return { ok: true, data: data as ChartAccountRow, ...(warnings.length > 0 ? { warnings } : {}) }
+}
+
+/**
+ * The VAT registration in another country (vat_registration_accounts) that
+ * holds each of the accounts. One it does not hold is absent.
+ */
+async function registrationsHolding(
+  ctx: OperationContext,
+  accountNumbers: string[],
+): Promise<{ held: Map<string, string> } | { failure: Failure }> {
+  try {
+    const rows = await fetchAllRows<{ account_number: string; vat_registration_id: string }>(({ from, to }) =>
+      ctx.supabase
+        .from('vat_registration_accounts')
+        .select('account_number, vat_registration_id')
+        .eq('company_id', ctx.companyId)
+        .in('account_number', accountNumbers)
+        .order('account_number', { ascending: true })
+        .range(from, to),
+    )
+    return { held: new Map(rows.map((row) => [row.account_number, row.vat_registration_id])) }
+  } catch (error) {
+    ctx.log.error('account VAT registration lookup failed', error as Error)
+    return { failure: { ok: false, code: 'UNKNOWN_ERROR', error } }
+  }
+}
+
+function heldFailure(accountNumber: string, vatRegistrationId: string): Failure {
+  return {
+    ok: false,
+    code: 'ACCOUNT_IN_VAT_REGISTRATION',
+    details: { account_number: accountNumber, vat_registration_id: vatRegistrationId },
+  }
 }
 
 /** This company's journal-line count per account (all entry statuses). */
@@ -542,6 +605,11 @@ export async function deleteAccount(
       details: { account_number: accountNumber, usage_count: 0, budget_id: (budgetLines as { budget_id: string }[])[0]!.budget_id },
     }
   }
+
+  const registrations = await registrationsHolding(ctx, [accountNumber])
+  if ('failure' in registrations) return registrations.failure
+  const holder = registrations.held.get(accountNumber)
+  if (holder) return heldFailure(accountNumber, holder)
 
   if (options.dryRun) {
     return {
@@ -698,8 +766,10 @@ export interface DeactivateAccountsResult {
  * Batch-deactivate accounts (the post-migration sweep, #2186). System
  * accounts are never deactivated here; accounts with postings are skipped
  * unless includeUsed, because deactivating a used account hides its balances
- * from the kontoplan. Already-inactive numbers are counted, numbers not in
- * the chart reported in `unknown`.
+ * from the kontoplan. An account of a VAT registration in another country
+ * counts as used before anything is posted on it: the country's documents
+ * book on it. Already-inactive numbers are counted, numbers not in the chart
+ * reported in `unknown`.
  */
 export async function deactivateAccounts(
   ctx: OperationContext,
@@ -722,6 +792,8 @@ export async function deactivateAccounts(
 
   const usage = await usageCounts(ctx)
   if ('failure' in usage) return usage.failure
+  const registrations = await registrationsHolding(ctx, uniqueNumbers)
+  if ('failure' in registrations) return registrations.failure
 
   const byNumber = new Map(
     ((existing ?? []) as { account_number: string; is_active: boolean; is_system_account: boolean }[]).map((a) => [
@@ -749,7 +821,7 @@ export async function deactivateAccounts(
       continue
     }
     // Accounts never posted to are absent from the usage result.
-    if (usage.counts.has(num) && !includeUsed) {
+    if ((usage.counts.has(num) || registrations.held.has(num)) && !includeUsed) {
       skippedUsed.push(num)
       continue
     }

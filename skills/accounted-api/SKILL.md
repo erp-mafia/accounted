@@ -8,7 +8,7 @@ description: >-
   transactions and reconciliation, payroll (lön), VAT/moms and financial
   reports, SIE import/export, documents, webhooks. Covers auth with
   gnubok_sk_ API keys, conventions (dry-run, idempotency, cursor
-  pagination, scopes), and all 551 endpoints.
+  pagination, scopes), and all 554 endpoints.
 ---
 
 <!-- GENERATED FILE, do not edit. Source: lib/api/v1 registry + scripts/api-skill/overlays. Regenerate with `npm run apiskill:generate`. -->
@@ -225,7 +225,7 @@ call can undo it, e.g. invoice credit).
 
 ## Endpoint index
 
-API version `2026-05-12`, 551 operations. Paths are shown without
+API version `2026-05-12`, 554 operations. Paths are shown without
 their `/api/v1` prefix (full base URL: `https://app.accounted.se/api/v1`).
 
 ### Core (25)
@@ -768,7 +768,7 @@ POST /companies/{companyId}/salary-runs/{id}/send-payslips : Send the employees 
 POST /companies/{companyId}/salary-runs/{id}/unapprove : Recall the approval of a salary run (approved back to review) [scope:payroll:write risk:medium idempotent dry-run reversible]
 ```
 
-### Reports (59)
+### Reports (62)
 
 Full detail: [references/reports.md](references/reports.md)
 
@@ -831,6 +831,9 @@ GET /companies/{companyId}/reports/vat-declaration/settlement-proposal : The pro
 GET /companies/{companyId}/unexplained : The unexplained queue: every expected-zero check run for the company, differences first [scope:reports:read risk:low idempotent]
 GET /companies/{companyId}/unexplained/{checkId} : One expected-zero check: its definition and basis, the figures it compares, and every result [scope:reports:read risk:low idempotent]
 GET /companies/{companyId}/unexplained/{checkId}/explain : What a difference in the queue consists of: its parts and the items behind them, with typed handles [scope:reports:read risk:low idempotent]
+GET /companies/{companyId}/vat/registrations : List the company's VAT registrations in other countries [scope:reports:read risk:low idempotent]
+POST /companies/{companyId}/vat/registrations : Add a VAT registration in another country, with its accounts [scope:bookkeeping:write risk:low idempotent dry-run reversible]
+PATCH /companies/{companyId}/vat/registrations/{id} : Change a VAT registration in another country, or what its accounts are for [scope:bookkeeping:write risk:low idempotent dry-run reversible]
 POST /companies/{companyId}/vat/settlement : Book the momsredovisning verifikat for a VAT period, exactly as the proposal gives it [scope:bookkeeping:write risk:high idempotent dry-run]
 ```
 

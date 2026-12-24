@@ -238,6 +238,25 @@ describe('advanceAndBookSalaryRun', () => {
     )
   })
 
+  it('reminds of a month nobody answered for FoU-avdraget, which the roster is read with', async () => {
+    const { supabase, enqueueMany, findCall } = createQueuedMockSupabase()
+    enqueueMany([
+      { data: makeRun() },
+      { data: [makeSre({ rd_month: null, rd_month_period: null, employee: { ...makeSre().employee, rd_deduction: true } })] },
+      { data: { id: 'run-1' } }, // review → approved (approve_salary_run)
+      { data: { id: 'run-1' } }, // approved → paid
+      { data: BOOKING_CLAIM }, // claim_salary_run_booking
+      { data: null }, // personnel category stamp
+      { data: { id: 'run-1', status: 'booked' } }, // paid → booked
+    ])
+
+    const result = await advanceAndBookSalaryRun(supabase as never, ARGS)
+
+    expect(result.ok && result.data.warnings).toEqual(['Anna Svensson: Ingen har svarat om FoU-avdrag för 2026-06, så inget avdrag görs'])
+    // The answer and its month come with the row's own `*`; the tick is the employee's.
+    expect(findCall('salary_run_employees', 'select')?.[0]).toMatch(/^\*, employee:employees\(.*\brd_deduction\b/)
+  })
+
   it('warns by name when stored bank details name no payable account, without the number', async () => {
     const { supabase, enqueueMany } = createQueuedMockSupabase()
     enqueueMany([

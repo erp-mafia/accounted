@@ -19,7 +19,7 @@ import {
 import { ReportExportMenu } from '@/components/reports/ReportExportMenu'
 import { cn, formatCurrency, formatRowAmount, intlDateLocale } from '@/lib/utils'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
-import type { SalaryJournalReport, SalaryJournalRow } from '@/lib/reports/salary-journal'
+import type { SalaryJournalDeductions, SalaryJournalReport, SalaryJournalRow } from '@/lib/reports/salary-journal'
 import { stockholmYearMonth } from '@/lib/dates/iso'
 
 /**
@@ -34,6 +34,19 @@ const MONTHS = Array.from({ length: 12 }, (_, i) => i + 1)
 function categoryKey(row: Pick<SalaryJournalRow, 'employmentType' | 'personnelCategory'>): string {
   if (row.personnelCategory) return `category_${row.personnelCategory}`
   return row.employmentType === 'board_member' ? 'category_board_member' : 'category_company_owner'
+}
+
+/** The rows under the sums when a run in the period has an avdrag: each avdrag, then what is left. */
+function deductionRows(deductions: SalaryJournalDeductions | null | undefined) {
+  if (!deductions) return []
+  const { rdDeduction, regionalSupportDeduction, avgifterAfterDeductions, employerCostAfterDeductions } = deductions
+  return [
+    ...(rdDeduction > 0 ? [{ key: 'rd_deduction', avgifter: -rdDeduction, cost: -rdDeduction }] : []),
+    ...(regionalSupportDeduction > 0
+      ? [{ key: 'regional_support', avgifter: -regionalSupportDeduction, cost: -regionalSupportDeduction }]
+      : []),
+    { key: 'total_after_deductions', avgifter: avgifterAfterDeductions, cost: employerCostAfterDeductions },
+  ]
 }
 
 export function LonejournalView() {
@@ -192,6 +205,16 @@ export function LonejournalView() {
                   <TableCell className="text-right tabular-nums font-medium">{formatCurrency(report.totals.vacationAccrual)}</TableCell>
                   <TableCell className="text-right tabular-nums font-medium">{formatCurrency(report.totals.totalEmployerCost)}</TableCell>
                 </TableRow>
+                {/* The avdrag are made per run, not per person: they come off
+                    the sums, and the last row is what the ledger holds. */}
+                {deductionRows(report.avgifterDeductions).map((row) => (
+                  <TableRow key={row.key}>
+                    <TableCell colSpan={6}>{t(row.key)}</TableCell>
+                    <TableCell className="text-right tabular-nums">{formatCurrency(row.avgifter)}</TableCell>
+                    <TableCell />
+                    <TableCell className="text-right tabular-nums">{formatCurrency(row.cost)}</TableCell>
+                  </TableRow>
+                ))}
               </TableFooter>
             </Table>
           </CardContent>

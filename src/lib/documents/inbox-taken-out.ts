@@ -7,9 +7,10 @@ import type { SupabaseClient } from '@supabase/supabase-js'
  * (deleteInboxItem). Each removal keeps the item on its decision row
  * (suggestion_log.removed_item); a put-back item is an inbox item again, so a
  * caller that asks this has found none for the document. A background job
- * does not queue such a document again: the way back is Senast borttagna
- * (restoreInboxItem, lib/operations/inbox-restore.ts). A read that fails
- * throws, so the caller files nothing rather than undo a removal.
+ * does not queue such a document again: only a person puts it back, from
+ * Senast borttagna (restoreInboxItem, lib/operations/inbox-restore.ts) or by
+ * its type in Dokument. A read that fails throws, so the caller files
+ * nothing rather than undo a removal.
  */
 export async function wasTakenOutOfInbox(supabase: SupabaseClient, companyId: string, documentId: string): Promise<boolean> {
   const { data, error } = await supabase

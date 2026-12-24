@@ -12,7 +12,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { createQueuedMockSupabase } from '@/tests/helpers'
 import { errorResponse, type ErrorEnvelope } from '@/lib/errors/get-structured-error'
 import { K3_FIXED_ASSET_NOTE_POSTS } from '../k2-fixed-asset-note'
-import { getNarrative, listFixedAssetNoteRows, saveMergedNarrative, upsertNarrative, type NarrativeRow } from '../narrative-service'
+import { getMedelantalOverride, getNarrative, listFixedAssetNoteRows, saveMergedNarrative, upsertNarrative, type NarrativeRow } from '../narrative-service'
 
 const noopLogger = { error: () => {}, warn: () => {} }
 
@@ -260,6 +260,25 @@ describe('getNarrative', () => {
     ).catch((e: unknown) => e)
     expect(err).toMatchObject({ code: '42501' })
     expect((await envelopeFor(err)).status).toBe(403)
+  })
+})
+
+describe('getMedelantalOverride', () => {
+  const read = (result: { data?: unknown; error?: unknown }) => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue(result)
+    return getMedelantalOverride(supabase as unknown as SupabaseClient, 'company-1', 'period-1')
+  }
+
+  it('is the figure the user gave, 0 included, and null without one', async () => {
+    expect(await read({ data: { medelantal_anstallda_override: 3 } })).toBe(3)
+    expect(await read({ data: { medelantal_anstallda_override: 0 } })).toBe(0)
+    expect(await read({ data: { medelantal_anstallda_override: null } })).toBeNull()
+    expect(await read({ data: null })).toBeNull()
+  })
+
+  it('throws on a read failure: the figure would be left out as if nobody gave it', async () => {
+    await expect(read({ error: { code: '57014', message: 'canceling statement due to statement timeout' } })).rejects.toMatchObject({ code: '57014' })
   })
 })
 

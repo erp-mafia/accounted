@@ -40,6 +40,8 @@ function buildCapturingSupabase(opts?: {
   conflictAccounts?: string[]
   updateError?: { message: string } | null
   selectError?: { message: string } | null
+  /** Accounts in a VAT registration in another country. */
+  registeredAccounts?: string[]
 }) {
   const existing = opts?.existingAccounts ?? []
   const inserts: Array<Record<string, unknown>> = []
@@ -52,6 +54,10 @@ function buildCapturingSupabase(opts?: {
 
   const supabase = {
     from: vi.fn((table: string) => {
+      if (table === 'vat_registration_accounts') {
+        const rows = (opts?.registeredAccounts ?? []).map((account_number) => ({ account_number }))
+        return { select: () => ({ eq: () => ({ order: () => ({ range: async () => ({ data: rows, error: null }) }) }) }) }
+      }
       if (table !== 'chart_of_accounts') throw new Error(`Unexpected table: ${table}`)
       return {
         select: () => ({
@@ -376,6 +382,53 @@ describe('syncMappedAccounts: create pass', () => {
       error: null,
     })
     expect(supabase.from).not.toHaveBeenCalled()
+  })
+})
+
+describe('syncMappedAccounts: VAT codes on accounts already there', () => {
+  it('never writes the code of a VAT registration abroad: the mapping can be older than the registration', async () => {
+    const { supabase, inserts, updates } = buildCapturingSupabase({
+      existingAccounts: [{ account_number: '3001', account_name: 'Försäljning' }],
+    })
+    const result = await run(
+      supabase,
+      ['3001', '3115'].map((account) =>
+        mapping({
+          sourceAccount: account,
+          targetAccount: account,
+          sourceName: 'Försäljning',
+          defaultVatTreatment: 'foreign_registration',
+          vatTreatmentReviewed: true,
+        }),
+      ),
+    )
+    expect(result.error).toBeNull()
+    expect(updates).toEqual([])
+    expect(inserts.flat()).toEqual([expect.objectContaining({ account_number: '3115', default_vat_treatment: null })])
+  })
+
+  it('leaves an account of a VAT registration abroad with the code it got there', async () => {
+    const reviewed = (account: string) =>
+      mapping({
+        sourceAccount: account,
+        targetAccount: account,
+        sourceName: `Försäljning ${account}`,
+        defaultVatTreatment: 'export_goods',
+        defaultVatRate: 0,
+        vatTreatmentReviewed: true,
+      })
+    const { supabase, updates } = buildCapturingSupabase({
+      existingAccounts: ['3110', '3120'].map((account_number) => ({ account_number, account_name: `Försäljning ${account_number}` })),
+      registeredAccounts: ['3110'],
+    })
+    const result = await run(supabase, [reviewed('3110'), reviewed('3120')])
+    expect(result.error).toBeNull()
+    expect(updates).toEqual([
+      {
+        payload: { default_vat_treatment: 'export_goods', default_vat_rate: 0 },
+        filters: { company_id: 'company-1', account_number: '3120' },
+      },
+    ])
   })
 })
 

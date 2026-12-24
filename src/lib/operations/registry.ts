@@ -72,6 +72,7 @@ import {
   salaryRunsMarkPaid,
 } from './salary-run-structure'
 import { salaryRunsEmployeesAdjust } from './salary-run-adjustment'
+import { salaryRunsRdDeductionSet } from './salary-run-rd-deduction'
 import {
   employeesBenefitsCreate,
   employeesBenefitsDelete,
@@ -271,6 +272,11 @@ import {
   vatFilingsUnmark,
 } from './vat-filings'
 import { vatCheckReviewsMark } from './vat-check-reviews'
+import {
+  vatRegistrationsCreate,
+  vatRegistrationsList,
+  vatRegistrationsUpdate,
+} from './vat-registrations'
 import { vatMomsredovisningMarksMark, vatMomsredovisningMarksWithdraw } from './vat-momsredovisning-marks'
 import { agiFilingsMark } from './agi-filings'
 import { deadlinesComplete, deadlinesCreate, deadlinesDelete, deadlinesFyllnadsinbetalningEstimate, deadlinesList } from './deadlines'
@@ -405,6 +411,8 @@ const CORE_OPERATIONS: readonly AnyOperation[] = [
   salaryRunsMarkPaid,
   // salary-run-adjustment (MCP only: the app's review-step adjustment, on the same service)
   salaryRunsEmployeesAdjust,
+  // salary-run-rd-deduction (MCP only: the run page's FoU-avdrag answers, on the same service)
+  salaryRunsRdDeductionSet,
   // salary-payment-files (MCP only, metadata only: no door builds or hands over a file)
   salaryRunsPaymentFilesList,
   // salary-run-bank-payment (MCP only, staged: the run page has its own route over the same service)
@@ -628,6 +636,10 @@ const CORE_OPERATIONS: readonly AnyOperation[] = [
   // vat-settlement
   reportsVatSettlementProposal,
   vatBookSettlement,
+  // vat-registrations
+  vatRegistrationsList,
+  vatRegistrationsCreate,
+  vatRegistrationsUpdate,
   // vat-filings (MCP only: the v1 doors are the hand-written filings route)
   vatFilingsList,
   vatFilingsMark,
