@@ -281,7 +281,7 @@ export default function TransactionInboxCard({
     !transaction.journal_entry_id && !transaction.invoice_id && !transaction.supplier_invoice_id
   const originalName = transaction.original_description
 
-  const skvCounterpartLabel = 'Möjlig bank↔skattekonto'
+  const skvCounterpartLabel = t('skv_counterpart')
 
   const matchLabel = hasInvoiceMatch
     ? t('match_invoice_btn', { number: transaction.potential_invoice!.invoice_number ?? '' })
@@ -344,12 +344,12 @@ export default function TransactionInboxCard({
     isUnbooked && !hasInvoiceMatch && !hasSupplierInvoiceMatch && !hasRotRutPayoutMatch && !hasExpensePayoutMatch
 
   const invoiceMatchLabel = isIncome
-    ? 'Matcha mot kundfaktura'
-    : 'Matcha mot leverantörsfaktura'
+    ? t('match_customer_invoice')
+    : t('match_supplier_invoice')
 
   const splitMatchLabel = isIncome
-    ? 'Dela inbetalningen på flera fakturor'
-    : 'Dela utbetalningen på flera leverantörsfakturor'
+    ? t('split_income')
+    : t('split_expense')
 
   // Secondary row actions live twice, deliberately: in the drawer and in the
   // row's ⋯ overflow menu for one-click use.
@@ -466,7 +466,7 @@ export default function TransactionInboxCard({
                 shiftHeld.current = e.shiftKey
               }}
               onCheckedChange={() => onToggleSelect(transaction.id, shiftHeld.current)}
-              aria-label="Välj transaktion"
+              aria-label={t('select_aria')}
               className="block"
             />
           )}

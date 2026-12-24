@@ -7477,6 +7477,12 @@
     "invoices_help": "Förfallodatum för obetalda fakturor"
   },
   "tx_inbox_card": {
+    "select_aria": "Välj transaktion",
+    "split_expense": "Dela utbetalningen på flera leverantörsfakturor",
+    "split_income": "Dela inbetalningen på flera fakturor",
+    "match_supplier_invoice": "Matcha mot leverantörsfaktura",
+    "match_customer_invoice": "Matcha mot kundfaktura",
+    "skv_counterpart": "Möjlig bank↔skattekonto",
     "book": "Bokför",
     "review_and_book": "Granska och bokför",
     "review": "Granska",
@@ -30182,5 +30188,30 @@
     "ink3_file_yourself": "Lämna in själv",
     "ink3_pdf": "Ladda ner underlaget (PDF)",
     "ink3_amounts_title": "Belopp att ange"
+  },
+  "tx_match_voucher": {
+    "consequence": "Inget nytt verifikat skapas: bankhändelsen kopplas till {count, plural, one {det valda verifikatet} other {de # valda verifikaten}}.",
+    "submit": "Matcha",
+    "submit_many": "Matcha {count} verifikat",
+    "matching": "Matchar…",
+    "show_all_dates": "Visa alla datum",
+    "show_matched": "Visa även matchade",
+    "hide_matched": "Dölj matchade",
+    "must_balance": "Verifikaten måste tillsammans motsvara bankhändelsens belopp. Lägg till eller ta bort tills differensen är 0.",
+    "difference": "Differens {amount}",
+    "selected_sum": "{count} verifikat valda: {amount}",
+    "proposal": "Förslag: de här {count} verifikaten summerar exakt till bankhändelsen. Kontrollera och klicka {submit}.",
+    "differs": "Verifikatet skiljer sig {amount} från bankhändelsen. Täcker raden flera verifikat, t.ex. dagens bankgiroinbetalningar? Välj dem också i listan.",
+    "already_matched": "Redan matchad mot {count, plural, one {# transaktion} other {# transaktioner}}; den här läggs till.",
+    "none_unmatched": "Inga omatchade verifikat på {account} i perioden.",
+    "none_all": "Inga verifikat på {account} i perioden.",
+    "load_failed": "Kunde inte hämta verifikaten",
+    "account_fallback": "Avstämning mot {account}. Hör transaktionen till ett annat bankkonto? Stäm av det under Konton.",
+    "help_matched": "Med ”{show_matched}” kan flera bankhändelser kopplas till samma verifikat, t.ex. en lön utbetald i flera överföringar.",
+    "help_several": "Täcker bankhändelsen flera verifikat, t.ex. en bankgirorad som klumpar ihop dagens inbetalningar? Välj alla som ingår. Beloppen måste tillsammans bli bankhändelsens belopp; raden delas inte, den kopplas till flera.",
+    "help_link": "Kopplar bankhändelsen till ett verifikat som redan är bokfört, t.ex. en lön eller en post importerad från Fortnox. Ingen ny bokföring skapas.",
+    "title": "Matcha mot befintligt verifikat",
+    "failed_unreachable": "Kunde inte koppla: Ett fel uppstod. Försök igen.",
+    "failed_match": "Kunde inte matcha"
   }
 }
