@@ -2606,6 +2606,16 @@ describe('importProviderDocuments', () => {
           expect(stored).toEqual([])
         })
 
+        it('does not pass the last file of the list: nothing after it shows that the outage is over', async () => {
+          const supabase = wireBooks()
+          away = { 'c.pdf': insertWithoutAnswer }
+
+          const { result, error } = await slice(supabase, { cursor: 'file-b', lastTry: true })
+
+          expect(result).toBeNull()
+          expect((error as Error).message).toBe('Failed to create document record: no message from the database driver')
+        })
+
         it('stops before a file that meets an outage of its own later in the slice', async () => {
           const supabase = wireBooks()
           away = { 'a.pdf': storageWithoutConnections, 'c.pdf': insertWithoutAnswer }

@@ -319,9 +319,11 @@ export interface ImportDocumentsOptions {
   /**
    * The server's last try in a row at the file this slice begins with
    * (DOCUMENT_IMPORT_SERVER_MAX_FAILURES, over an hour of tries). When that
-   * file gets no answer again it is counted failed and passed, provided a file
-   * after it gets through: one that never gets an answer cannot hold the run
-   * for good, and an outage still in progress costs no file.
+   * file gets no answer again it is counted failed and passed, so that one that
+   * never gets an answer cannot hold the files after it for good. Not while the
+   * outage may still go on: when the next file that needs the service meets it
+   * too, or the list ends before any file got through, the slice fails and the
+   * run stays unfinished.
    */
   lastTry?: boolean
   /** Clock, injectable for tests. */
@@ -2174,6 +2176,9 @@ export async function importProviderDocuments(
       })
     }
   }
+
+  // The list ended with nothing to show that the service is back (lastTry).
+  if (passedOver !== null && result.linked === 0 && !result.partial) throw passedOver
 
   // A source that failed for now (not refused: a timeout, a 5xx) left its
   // files out of this listing, so the end of the listing is not the end of
