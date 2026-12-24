@@ -103,7 +103,7 @@ export interface DisclosureFacts {
   fixedAssetNoteFromRegister: boolean
   /** Fond för verkligt värde (2096) held or moved. */
   fairValueReserve: boolean
-  /** Uppskrivningsfond (2085) changed during the year. */
+  /** Uppskrivningsfond (2085) changed during the year in size or sammansättning (ÅRL 5 kap. 11 §). */
   revaluationReserveChanged: boolean
   /** The note on anläggningstillgångar states an uppskrivning of the year; absent when not read. */
   revaluedInYear?: boolean
@@ -265,6 +265,13 @@ function bookedInYear(rows: readonly TbRow[], ranges: readonly Range[]): boolean
   return bookedInYearOn(rows, (account) => inRanges(account, ranges))
 }
 
+/** What the year's verifikat leave on the ranges, net debit positive. */
+function netInYear(rows: readonly TbRow[], ranges: readonly Range[]): number {
+  return rows
+    .filter((row) => inRanges(row.account_number, ranges))
+    .reduce((sum, row) => sum + (row.period_debit || 0) - (row.period_credit || 0), 0)
+}
+
 /**
  * Income booked in the year on an account the predicate names: one whose
  * movements in the year are a net credit. A cost among them is not income
@@ -337,7 +344,14 @@ export function collectDisclosureFacts(input: CollectDisclosureFactsInput): Disc
     ),
     fixedAssetNoteFromRegister: input.fixedAssetNoteFromRegister,
     fairValueReserve: anyActivity(rows, [r('2096', '2096')]),
-    revaluationReserveChanged: Boolean(revaluation) && revaluation!.opening !== revaluation!.closing,
+    // ÅRL 5 kap. 11 § asks when the fund's "storlek eller sammansättning" has
+    // changed. Its size: a krona on a fund the year's verifikat leave as it was
+    // is only the rounding of the two balance sheets. Its sammansättning: an
+    // uppskrivning was set aside, also when as much was used or taken back.
+    revaluationReserveChanged:
+      Boolean(spec?.current.revaluation_set_aside)
+      || (Boolean(revaluation)
+        && Math.abs(revaluation!.closing - revaluation!.opening) > (Math.abs(netInYear(rows, [r('2085', '2085')])) < 0.005 ? 1 : 0)),
     ...(input.revaluedInYear ? { revaluedInYear: true } : {}),
     // The year's own movements, not the comparison year's: a change of
     // principle there was disclosed in that year's report (K3 10.6-10.7
