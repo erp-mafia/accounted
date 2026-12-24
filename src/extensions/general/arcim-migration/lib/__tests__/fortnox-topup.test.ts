@@ -144,7 +144,7 @@ beforeEach(() => {
   clock = NOW
   vi.mocked(acceptsSIEJobs).mockReturnValue(true)
   vi.mocked(runsSIEJobs).mockReturnValue(true)
-  vi.mocked(readLiveMembership).mockResolvedValue({ role: 'owner', companyName: null })
+  vi.mocked(readLiveMembership).mockResolvedValue({ role: 'owner', companyName: null, orgNumber: null })
   vi.mocked(appendableSIEYears).mockResolvedValue([YEAR_2026])
   vi.mocked(resolveConsent).mockResolvedValue({ consent: { provider: 'fortnox' }, accessToken: 'token-1' })
   vi.mocked(fetchProviderSieFiles).mockResolvedValue({
@@ -252,7 +252,7 @@ describe('a night of the top-up', () => {
   })
 
   it('stops before Fortnox is asked when the member who turned it on can no longer book', async () => {
-    vi.mocked(readLiveMembership).mockResolvedValue({ role: 'viewer', companyName: null })
+    vi.mocked(readLiveMembership).mockResolvedValue({ role: 'viewer', companyName: null, orgNumber: null })
     const { supabase, payloads } = books([settingRow('company-1')])
     await sweep(supabase)
     expect(readLiveMembership).toHaveBeenCalledWith(supabase, 'user-1', 'company-1')

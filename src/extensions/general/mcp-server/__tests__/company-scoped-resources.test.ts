@@ -147,7 +147,7 @@ describe('MCP resources for a company (crm#1637)', () => {
   ])('reads Accounted://company/{id}/%s for that company, with the company first', async (path, resourceUri) => {
     const result = await payload(await handleMcpRequest(readResource(`Accounted://company/${OTHER_COMPANY_ID}/${path}`)))
     expect(result).toEqual({
-      company: { company_id: OTHER_COMPANY_ID, name: 'Demo AB', is_default: false },
+      company: { company_id: OTHER_COMPANY_ID, name: 'Demo AB', org_number: null, is_default: false },
       read_for: OTHER_COMPANY_ID,
     })
     expect(mocks.reads).toEqual([{ uri: resourceUri, companyId: OTHER_COMPANY_ID, query: null }])
@@ -174,7 +174,7 @@ describe('MCP resources for a company (crm#1637)', () => {
   it('names the default company on an unscoped resource of a multi-company key', async () => {
     const result = await payload(await handleMcpRequest(readResource('Accounted://attention')))
     expect(result).toEqual({
-      company: { company_id: DEFAULT_COMPANY_ID, name: 'Default AB', is_default: true },
+      company: { company_id: DEFAULT_COMPANY_ID, name: 'Default AB', org_number: null, is_default: true },
       read_for: DEFAULT_COMPANY_ID,
     })
   })

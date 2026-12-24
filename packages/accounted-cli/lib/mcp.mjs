@@ -99,8 +99,8 @@ function rpcError(error) {
  * Sort a tools/call (or completed task) result into what the CLI does next.
  *
  * Tool failures arrive as HTTP 200 with isError and the error object only in
- * content[0].text; successes carry structuredContent. A multi-company key also
- * gets _meta.company, outside structuredContent.
+ * content[0].text; successes carry structuredContent. A multi-company key, and a
+ * write on any key, also gets _meta.company, outside structuredContent.
  *
  * @param {Record<string, any>} result
  * @returns {{ kind: 'task', task: Record<string, any> }
