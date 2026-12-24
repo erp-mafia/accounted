@@ -1551,9 +1551,10 @@ export const MarkInvoicePaidSchema = z.object({
 
 export const MarkInvoiceSentSchema = z.object({
   // Optional user-edited issuance lines ("Markera som skickad och bokför").
-  // When present they replace the generated invoice entry verbatim: the route
-  // validates balance and books exactly these lines, and accrual schedules
-  // are NOT created (what the user reviewed is what books). Only honored on
+  // When present they replace the generated invoice entry: the route validates
+  // balance and books these lines, with the invoice's number where they name
+  // it by its draft tag (withInvoiceNumber), and accrual schedules are NOT
+  // created (what the user reviewed is what books). Only honored on
   // the accrual book-at-issue path; ignored for credit notes, cash-method
   // and deferred-booking companies, which don't book at mark-sent.
   //

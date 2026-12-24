@@ -72,6 +72,8 @@ describe('buildVerifikatPdf', () => {
       { type: 'supplier_invoice', id: 'si-1', number: 'F-88' },
       { type: 'invoice', id: 'inv-1', number: '1043' },
       { type: 'salary_run', id: 'run-1', number: '2026-02' },
+      { type: 'mileage', id: 'je-1', number: '1' },
+      { type: 'mileage', id: 'je-1', number: '2' },
     ])
     const { supabase, findCalls } = createPagedMockSupabase({
       journal_entries: [ENTRY],
@@ -169,7 +171,13 @@ describe('buildVerifikatPdf', () => {
       { fileName: 'fel-kvitto.pdf', struck: { at: '2026-03-05T10:00:00Z', by: 'Bo Ek', reason: 'Fel kvitto' } },
     ])
     expect(userLabels).toHaveBeenCalledWith(['user-2'])
-    expect(data.references).toEqual(['Leverantörsfaktura F-88', 'Kundfaktura 1043', 'Lönekörning 2026-02'])
+    expect(data.references).toEqual([
+      'Leverantörsfaktura F-88',
+      'Kundfaktura 1043',
+      'Lönekörning 2026-02',
+      'Körjournal, 1 resa',
+      'Körjournal, 2 resor',
+    ])
 
     expect(data.rattelser).toHaveLength(2)
     expect(data.rattelser[0]).toMatchObject({

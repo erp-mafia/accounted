@@ -533,7 +533,8 @@ export function renderNotes(
     } else if (isPrinciples && has('RedovisningsVarderingsprinciper')) {
       parts.push(taggedText('RedovisningsVarderingsprinciper', 'period0', note.body))
     } else if (isMedelantal) {
-      // Render the FTE figure as tagged facts (TA §2.14) for both years.
+      // Render the FTE figure as tagged facts (TA §2.14) for both years; one
+      // that is not known is an empty cell, never a 0.
       const medel = input.medelantalAnstallda
       parts.push(
         el(
@@ -557,7 +558,9 @@ export function renderNotes(
                 el(
                   'td',
                   { class: 'num' },
-                  writer.antalAnstallda('MedelantaletAnstallda', 'period0', medel.current),
+                  medel.current !== null
+                    ? writer.antalAnstallda('MedelantaletAnstallda', 'period0', medel.current)
+                    : '',
                 ) +
                 el(
                   'td',

@@ -102,7 +102,7 @@ async function rewriteEnvelope(
         request_id: ctx.requestId,
       },
     }
-    return finalize(NextResponse.json(fallback, { status }), ctx)
+    return finalize(NextResponse.json(fallback, { status }), ctx, legacyResponse)
   }
 
   const { code, message, message_en, remediation, details } = body.error
@@ -120,18 +120,18 @@ async function rewriteEnvelope(
     },
   }
 
-  return finalize(NextResponse.json(v1Body, { status }), ctx)
+  return finalize(NextResponse.json(v1Body, { status }), ctx, legacyResponse)
 }
 
-function finalize(res: NextResponse, ctx: V1ErrorContext): NextResponse {
+function finalize(res: NextResponse, ctx: V1ErrorContext, legacyResponse: NextResponse): NextResponse {
   res.headers.set('X-Request-Id', ctx.requestId)
   res.headers.set(API_V1_VERSION_HEADER, API_V1_VERSION)
   // The published skill tells agents to honor Retry-After on a 429. Until
   // this landed, /api/v1 never sent one, so that instruction pointed at a
-  // header that did not exist.
-  if (ctx.retryAfterSeconds !== undefined) {
-    res.headers.set('Retry-After', String(ctx.retryAfterSeconds))
-  }
+  // header that did not exist. The wait the route knows, else the one the
+  // code's registry entry holds, which the legacy response carries.
+  const retryAfter = ctx.retryAfterSeconds ?? legacyResponse.headers.get('Retry-After')
+  if (retryAfter !== null) res.headers.set('Retry-After', String(retryAfter))
   return res
 }
 

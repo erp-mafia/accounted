@@ -51,12 +51,12 @@ export interface CheckFixtureOptions {
   supplierInvoices?: Row[]
 }
 
-/** The two declared quarters as the deadline rows the filing store reads. */
+/** The declared periods as the deadline rows the filing store reads: a quarter, or helårsmoms under its räkenskapsår's label. */
 function deadlineRows(labels: string[]): Row[] {
   return labels.map((label, i) => ({
     id: `dd000000-0000-4000-8000-00000000000${i + 1}`,
     company_id: CO,
-    tax_deadline_type: 'moms_quarterly',
+    tax_deadline_type: label.includes('Q') ? 'moms_quarterly' : 'moms_yearly',
     tax_period: label,
     is_completed: true,
     completed_at: '2026-08-10T12:00:00.000Z',

@@ -1,6 +1,7 @@
 import { createHash } from 'crypto'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { createQueuedMockSupabase } from '@/tests/helpers'
+import { RESOLVER_FAILURES } from '@/tests/fixtures/company-resolver-failures'
 
 const mocks = vi.hoisted(() => ({
   supabaseFactory: vi.fn(),
@@ -155,6 +156,89 @@ describe('POST /api/mcp-oauth/token', () => {
       // RFC 6749 section 5.1: a response that carries tokens is never cached.
       expect(res.headers.get('Cache-Control')).toBe('no-store')
       expect(res.headers.get('Pragma')).toBe('no-cache')
+    })
+
+    describe('spending the code', () => {
+      beforeEach(() => {
+        vi.mocked(decryptAuthCode).mockReturnValue({
+          userId: 'user-1',
+          codeChallenge: 'challenge',
+          redirectUri: 'https://claude.ai/api/cb',
+          companyId: 'company-1',
+          exp: Date.now() + 60_000,
+        })
+        vi.mocked(verifyPkce).mockReturnValue(true)
+      })
+
+      // Whether it was used is not known: no key is minted, and the client is
+      // not told that its fresh code is used up.
+      it.each(RESOLVER_FAILURES)('answers temporarily_unavailable and mints no key when the database does not answer: %s', async (_case, error) => {
+        const { supabase, enqueue } = createQueuedMockSupabase()
+        mocks.supabaseFactory.mockReturnValue(supabase)
+        enqueue({ error })
+
+        const res = await POST(formRequest(codeExchange))
+        expect(res.status).toBe(503)
+        expect(res.headers.get('Retry-After')).toBe('5')
+        expect(res.headers.get('Cache-Control')).toBe('no-store')
+        const body = await res.json()
+        expect(body.error).toBe('temporarily_unavailable')
+        expect(body).not.toHaveProperty('access_token')
+        expect(body.error_description).toMatch(/^[\x20-\x21\x23-\x5B\x5D-\x7E]+$/)
+        expect(supabase.rpc).not.toHaveBeenCalled()
+      })
+
+      it.each(['42501', '42P01'])('answers server_error, and no wait, for a fault that stays (%s)', async (code) => {
+        const { supabase, enqueue } = createQueuedMockSupabase()
+        mocks.supabaseFactory.mockReturnValue(supabase)
+        enqueue({ error: { code, message: 'x' } })
+
+        const res = await POST(formRequest(codeExchange))
+        expect(res.status).toBe(500)
+        expect(res.headers.get('Retry-After')).toBeNull()
+        expect(await res.json()).toEqual({ error: 'server_error', error_description: 'The authorization code could not be checked' })
+        expect(supabase.rpc).not.toHaveBeenCalled()
+      })
+
+      it('answers an OAuth error, uncached, when a read after the code was spent throws', async () => {
+        vi.mocked(decryptAuthCode).mockReturnValue({
+          userId: 'user-1',
+          codeChallenge: 'challenge',
+          redirectUri: 'https://claude.ai/api/cb',
+          exp: Date.now() + 60_000,
+        })
+        mocks.getActiveCompanyId.mockRejectedValue(new Error('company not resolved'))
+        const { supabase, enqueueMany } = createQueuedMockSupabase()
+        mocks.supabaseFactory.mockReturnValue(supabase)
+        enqueueMany([{}, {}])
+
+        const res = await POST(formRequest(codeExchange))
+        expect(res.status).toBe(500)
+        expect(res.headers.get('Cache-Control')).toBe('no-store')
+        expect(await res.json()).toEqual({ error: 'server_error', error_description: 'The request could not be completed' })
+        expect(supabase.rpc).not.toHaveBeenCalled()
+      })
+
+      it('mints no key when the client behind the redirect URI could not be read', async () => {
+        // Read as "no client" it would skip the client's own authentication.
+        vi.mocked(decryptAuthCode).mockReturnValue({
+          userId: 'user-1',
+          codeChallenge: 'challenge',
+          redirectUri: 'https://tool.example/cb',
+          companyId: 'company-1',
+          exp: Date.now() + 60_000,
+        })
+        const { supabase, enqueueMany } = createQueuedMockSupabase()
+        mocks.supabaseFactory.mockReturnValue(supabase)
+        const down = { error: RESOLVER_FAILURES[0][1] }
+        enqueueMany([{}, {}, { data: { role: 'owner' } }, down, down, down, down])
+
+        const res = await POST(formRequest({ ...codeExchange, redirect_uri: 'https://tool.example/cb' }))
+        expect(res.status).toBe(500)
+        // The code is spent by now, so repeating cannot help.
+        expect((await res.json()).error).toBe('server_error')
+        expect(supabase.rpc).not.toHaveBeenCalled()
+      })
     })
 
     it('mints an unbound key (company_id null) when the user has no company yet', async () => {
@@ -389,7 +473,7 @@ describe('POST /api/mcp-oauth/token', () => {
 
       const { supabase, enqueue } = createQueuedMockSupabase()
       mocks.supabaseFactory.mockReturnValue(supabase)
-      enqueue({ data: null, error: { message: 'unique violation' } })
+      enqueue({ data: null, error: { code: '23505', message: 'duplicate key value violates unique constraint "oauth_used_codes_pkey"' } })
 
       const res = await POST(formRequest(codeExchange))
       expect(res.status).toBe(400)
@@ -1121,15 +1205,34 @@ describe('POST /api/mcp-oauth/token', () => {
       expect(mocks.logInfo).toHaveBeenCalledWith('refresh refused: agent paused', { apiKeyId: 'key-1', outcome: 'paused' })
     })
 
-    it('returns 500 when the rotation RPC fails with a DB error', async () => {
+    // invalid_grant makes a client drop the grant, and server_error makes the
+    // MCP clients start a new sign-in beside it. The grant is still good.
+    it.each(RESOLVER_FAILURES)('answers temporarily_unavailable when the database does not answer: %s', async (_case, error) => {
       const { supabase, enqueue } = createQueuedMockSupabase()
       mocks.supabaseFactory.mockReturnValue(supabase)
-      enqueue({ data: null, error: { message: 'connection reset' } })
+      enqueue({ data: null, error })
+
+      const res = await POST(refreshRequest('gnubok_rt_anything'))
+      expect(res.status).toBe(503)
+      expect(res.headers.get('Retry-After')).toBe('5')
+      expect(res.headers.get('Cache-Control')).toBe('no-store')
+      const body = await res.json()
+      expect(body.error).toBe('temporarily_unavailable')
+      expect(body).not.toHaveProperty('access_token')
+      expect(body).not.toHaveProperty('refresh_token')
+      expect(body.error_description).toMatch(/^[\x20-\x21\x23-\x5B\x5D-\x7E]+$/)
+    })
+
+    // Told to wait, a client would wait for as long as the fault lasts.
+    it.each(['42883', 'PGRST202'])('answers server_error, and no wait, for a fault that stays (%s)', async (code) => {
+      const { supabase, enqueue } = createQueuedMockSupabase()
+      mocks.supabaseFactory.mockReturnValue(supabase)
+      enqueue({ data: null, error: { code, message: 'x' } })
 
       const res = await POST(refreshRequest('gnubok_rt_anything'))
       expect(res.status).toBe(500)
-      const body = await res.json()
-      expect(body.error).toBe('server_error')
+      expect(res.headers.get('Retry-After')).toBeNull()
+      expect(await res.json()).toEqual({ error: 'server_error', error_description: 'The refresh token could not be checked' })
     })
   })
 

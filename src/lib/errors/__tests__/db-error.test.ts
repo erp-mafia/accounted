@@ -14,7 +14,7 @@
  * the wrapper ever stops preserving the code.
  */
 import { describe, it, expect } from 'vitest'
-import { dbError, errorCauseTag } from '../db-error'
+import { dbError, errorCauseTag, isLastingFault } from '../db-error'
 import { getStructuredError } from '../get-structured-error'
 
 /** What supabase-js hands back when Postgres cancels on statement_timeout. */
@@ -106,5 +106,24 @@ describe('classification: the regression this prevents', () => {
     // extractCode() only accepts /^[A-Z_]+$/. Every SQLSTATE contains digits,
     // so attaching one cannot hijack the application error registry.
     expect(getStructuredError(dbError({ message: 'x', code: '23505' })).code).not.toBe('23505')
+  })
+})
+
+describe('isLastingFault', () => {
+  it.each(['42501', '42P01', '42883', '42703', 'PGRST202', 'PGRST204', 'PGRST205'])('%s stays until somebody repairs it', (code) => {
+    expect(isLastingFault({ code, message: 'x' })).toBe(true)
+    expect(isLastingFault(dbError({ code, message: 'x' }))).toBe(true)
+  })
+
+  it.each([
+    ['a timeout', { code: '57014', message: 'x' }],
+    ['a database that is starting', { code: '57P03', message: 'x' }],
+    ['a schema cache that is not loaded', { code: 'PGRST002', message: 'x' }],
+    ['a refused row', { code: '23505', message: 'x' }],
+    ['no answer', { code: '', message: 'TypeError: fetch failed' }],
+    ['an error of our own', new Error('x')],
+    ['nothing', null],
+  ])('%s does not', (_case, error) => {
+    expect(isLastingFault(error)).toBe(false)
   })
 })

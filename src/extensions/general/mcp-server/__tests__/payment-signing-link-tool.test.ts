@@ -3,7 +3,8 @@
  * src/lib/operations/payment-signing-links.ts: an agent that prepared bank
  * payments (and had a person approve them) stages a request that someone
  * without an Accounted login signs them with BankID. The tool stages; the
- * link, a credential, is minted at approval only. No tool signs.
+ * link, a credential, is minted at approval only. No tool signs. A second
+ * tool stages cancelling an open link, so a lost one can be replaced.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 vi.mock('@/lib/entitlements/has-capability', async (importOriginal) => ({
@@ -120,5 +121,40 @@ describe('gnubok_request_payment_signature', () => {
     const dark = recordingClient({ company_members: { role: 'owner' }, payment_orders: [approved(O1)] })
     await expect(tool(TOOL).execute({ payment_order_ids: [O1] }, COMPANY_ID, USER_ID, dark.client)).rejects.toMatchObject({ code: 'PAYMENTS_UNAVAILABLE' })
     expect(dark.writes()).toEqual([])
+  })
+})
+
+describe('gnubok_cancel_payment_signing_link', () => {
+  const CANCEL = 'gnubok_cancel_payment_signing_link'
+  const LINK = '44444444-4444-4444-8444-444444444444'
+  const link = (overrides: Record<string, unknown> = {}) => ({
+    id: LINK, created_by: 'someone-else', recipient_email: 'anna@example.se', order_ids: [O1, O2], total_amount: 1475, currency: 'SEK', consumed_at: null, cancelled_at: null, ...overrides,
+  })
+
+  it('is search-only under suppliers:write, stages and rides the stage bridge', () => {
+    expect(tool(CANCEL).catalogVisibility).toBe('search')
+    expect(TOOL_SCOPE_MAP[CANCEL]).toBe('suppliers:write')
+    expect(isStagingTool(tool(CANCEL))).toBe(true)
+    expect(STAGE_BRIDGE_TARGETS.map((t) => t.name)).toContain(CANCEL)
+  })
+
+  it('stages for an owner, says whose link it is, and leaves the link open until the approval', async () => {
+    const { client, writes } = recordingClient({
+      company_members: { role: 'owner' },
+      payment_signing_links: link(),
+      pending_operations: { id: 'pending-2', status: 'pending', operation_type: 'cancel_payment_signing_link', created_at: '2026-10-14T09:00:00Z' },
+    })
+    const result = (await tool(CANCEL).execute({ signing_link_id: LINK }, COMPANY_ID, USER_ID, client, { type: 'api_key', id: 'key-1' })) as Record<string, unknown>
+    expect(result).toMatchObject({ staged: true, risk_level: 'low' })
+    expect(result.preview).toMatchObject({ signing_link_id: LINK, email: 'anna@example.se', order_count: 2, total_amount: 1475, currency: 'SEK' })
+    expect(writes()).toEqual(['pending_operations'])
+  })
+
+  it('is refused before anything is staged for a link already signed, and for a member who did not send it', async () => {
+    const signed = recordingClient({ company_members: { role: 'owner' }, payment_signing_links: link({ consumed_at: '2026-10-15T09:00:00Z' }) })
+    await expect(tool(CANCEL).execute({ signing_link_id: LINK }, COMPANY_ID, USER_ID, signed.client)).rejects.toMatchObject({ code: 'PAYMENT_SIGNING_LINK_NOT_OPEN' })
+    const member = recordingClient({ company_members: { role: 'member' }, payment_signing_links: link() })
+    await expect(tool(CANCEL).execute({ signing_link_id: LINK }, COMPANY_ID, USER_ID, member.client)).rejects.toMatchObject({ code: 'FORBIDDEN' })
+    expect([...signed.writes(), ...member.writes()]).toEqual([])
   })
 })

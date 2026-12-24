@@ -48,11 +48,14 @@ import { formatDate, formatRowAmount, listMixesCurrencies, intlDateLocale } from
 import { cn } from '@/lib/utils'
 import { invoiceDisplayNumber } from '@/lib/invoices/display'
 import { getDisplayTotal } from '@/lib/bookkeeping/invoice-rounding'
+import { invoiceBookingMoment } from '@/lib/bookkeeping/booking-mode'
+import { invoiceAwaitsBooking } from '@/lib/invoices/awaits-booking'
 import { matchesInvoiceSearch } from '@/lib/invoices/invoice-search'
 import {
   INVOICE_LIST_TABS,
   QUOTE_LIST_TABS,
   isQuoteRow,
+  isUnbookedInList,
   matchesInvoiceListTab,
   matchesQuoteListTab,
   parseInvoiceListTab,
@@ -232,6 +235,7 @@ const TAB_LABEL_KEYS: Record<ListTab, string> = {
   cancelled: 'tab_cancelled',
   collections: 'tab_collections',
   written_off: 'tab_written_off',
+  unbooked: 'tab_unbooked',
   // Quote views (/quotes): the decision states share the row chip labels.
   open: 'quote_status_open',
   accepted: 'quote_status_accepted',
@@ -332,6 +336,7 @@ export default function InvoicesPage() {
           inCollection: inCollectionIds,
           collectionAttention: collectionAttention.all,
           today,
+          booksLater,
         })
   // Bokför och skicka emails the customers: never from a sandbox, and only with the plan's email sending.
   const canEmail = useEmailSending() && !isSandbox
@@ -360,6 +365,10 @@ export default function InvoicesPage() {
   // Booking mode drives which rows are bulk-bookable (kontantmetoden: none).
   const accountingMethod: string = companySettings?.accounting_method ?? 'accrual'
   const deferInvoiceBooking: boolean = companySettings?.defer_invoice_booking ?? false
+  // Sent invoices wait for a separate Bokför step: the list then marks the
+  // ones still without a verifikat and has a view of them. False until the
+  // settings are read, so nothing is called unbooked on a guess.
+  const booksLater = invoiceBookingMoment(companySettings) === 'manual'
   // Radix' onCheckedChange carries no mouse event: the preceding click records
   // whether shift was held, for range selection.
   const shiftHeld = useRef(false)
@@ -846,8 +855,8 @@ export default function InvoicesPage() {
   )
   const filteredInvoices = useMemo(
     () => scopedInvoices.filter((invoice) => matchesTab(invoice, activeTab)),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- matchesTab only varies with isQuotesList, the collection ids and today
-    [activeTab, isQuotesList, scopedInvoices, inCollectionIds, collectionAttention, today],
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- matchesTab only varies with isQuotesList, the collection ids, today and booksLater
+    [activeTab, isQuotesList, scopedInvoices, inCollectionIds, collectionAttention, today, booksLater],
   )
   const sortedInvoices = useMemo(
     () => (sort ? sortInvoiceList(filteredInvoices, sort, oreRounding) : filteredInvoices),
@@ -1010,8 +1019,8 @@ export default function InvoicesPage() {
       }
     }
     return counts
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- listTabs/matchesTab only vary with isQuotesList, the collection ids and today
-  }, [isQuotesList, scopedInvoices, inCollectionIds, collectionAttention, today])
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- listTabs/matchesTab only vary with isQuotesList, the collection ids, today and booksLater
+  }, [isQuotesList, scopedInvoices, inCollectionIds, collectionAttention, today, booksLater])
 
   const rotRutCounts = useMemo(() => {
     const counts = Object.fromEntries(ROT_RUT_LIST_FILTERS.map((f) => [f, 0])) as Record<
@@ -1068,8 +1077,7 @@ export default function InvoicesPage() {
   // Bulk Bokför eligibility. Kontantmetoden books at payment, so no row is
   // bookable. Accrual companies that book at issue book drafts ("Bokför och
   // markera som skickade"); deferred companies (#967) book sent/overdue
-  // invoices that lack a verifikat (worklist-canonical predicate:
-  // journal_entry_id IS NULL).
+  // invoices that lack a verifikat (lib/invoices/awaits-booking.ts).
   const bulkMode: 'issue' | 'deferred' | null =
     accountingMethod !== 'accrual' ? null : deferInvoiceBooking ? 'deferred' : 'issue'
   // Förfallna, collections ready: the checkboxes pick invoices to send to
@@ -1084,7 +1092,7 @@ export default function InvoicesPage() {
     const docType = invoice.document_type || 'invoice'
     if (docType !== 'invoice' || isCreditNoteDocument(invoice)) return false
     if (bulkMode === 'issue') return invoice.status === 'draft'
-    return ['sent', 'overdue'].includes(invoice.status) && !invoice.journal_entry_id
+    return invoiceAwaitsBooking(invoice)
   }
   // The list's send ("Bokför och skicka", "Skicka"), in every booking mode: a
   // draft of a faktura, or an unpaid one, which may have been only marked
@@ -1235,7 +1243,7 @@ export default function InvoicesPage() {
   // The toolbar's views: segments first, the rest behind the Status picker.
   const segmentTabs: readonly ListTab[] = isQuotesList
     ? QUOTE_LIST_SEGMENT_TABS
-    : invoiceListSegmentTabs(collectionsShown)
+    : invoiceListSegmentTabs(collectionsShown, booksLater)
   const pickerTabs: ListTab[] = isQuotesList
     ? statusPickerTabs(listTabs, segmentTabs)
     : statusPickerTabs<ListTab>(
@@ -1246,6 +1254,8 @@ export default function InvoicesPage() {
         .filter((tab) => tab !== 'collections' || inCollectionIds.size > 0 || collectionAttention.all.size > 0 || activeTab === 'collections')
         // "Kundförlust" likewise only once an invoice is written off.
         .filter((tab) => tab !== 'written_off' || tabCounts.written_off > 0 || activeTab === 'written_off')
+        // "Ej bokförda" only where invoices are booked in a separate step.
+        .filter((tab) => tab !== 'unbooked' || booksLater || activeTab === 'unbooked')
 
   const createOptions: SplitButtonOption[] = [
     {
@@ -1667,7 +1677,9 @@ export default function InvoicesPage() {
                 ? 'no_quotes_title'
                 : activeTab === 'unsent'
                   ? 'no_unsent_title'
-                  : 'no_category_title',
+                  : activeTab === 'unbooked'
+                    ? 'no_unbooked_title'
+                    : 'no_category_title',
             )}
             // "Byt vy" only means something from a view narrower than Alla.
             description={
@@ -1678,7 +1690,9 @@ export default function InvoicesPage() {
                       ? 'no_quotes_description'
                       : activeTab === 'unsent'
                         ? 'no_unsent_description'
-                        : 'no_category_description',
+                        : activeTab === 'unbooked'
+                          ? 'no_unbooked_description'
+                          : 'no_category_description',
                   )
             }
           />
@@ -1880,6 +1894,9 @@ export default function InvoicesPage() {
                           ? t('badge_self_billed')
                           : null
                     : null
+                // Beside the status, not in its place: an overdue invoice can
+                // be unbooked too. Not where the view already says it.
+                const unbookedMark = activeTab !== 'unbooked' && isUnbookedInList(invoice, { booksLater })
                 return (
                   <tr
                     key={invoice.id}
@@ -1976,12 +1993,19 @@ export default function InvoicesPage() {
                       </td>
                     )}
                     <td className={cn(TD_CLASS, 'whitespace-nowrap')}>
-                      <span className="inline-flex items-center gap-1.5">
+                      <span
+                        className={cn(
+                          'inline-flex items-center gap-1.5',
+                          // A phone has no room for both side by side: the overdue chip would be cut.
+                          unbookedMark && 'max-sm:flex-col max-sm:items-start max-sm:gap-0.5',
+                        )}
+                      >
                         {typeMarker && (
                           <Badge variant="outline" className="font-normal">
                             {typeMarker}
                           </Badge>
                         )}
+                        {unbookedMark && <Badge variant="warning">{t('badge_unbooked')}</Badge>}
                         <RowStatus status={status} />
                       </span>
                     </td>

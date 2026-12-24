@@ -35,6 +35,10 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
+### API keys: a key that could not be checked (2026-12)
+
+- **Behaviour change: a key that could not be looked up answers \`503 TRANSIENT_ERROR\`, no longer \`401 UNAUTHORIZED\`** (2026-12-24). It says nothing about the key and nothing was run: keep the key, wait the seconds in \`Retry-After\` and send the same request again. \`401\` now means that the key itself is not accepted. \`GET /api/events\` answers the same, an MCP tool call gets a retryable tool error with \`details.retry_after_seconds\`, and the OAuth token endpoint answers \`503 temporarily_unavailable\`: keep the refresh token and try again. Every \`503 TRANSIENT_ERROR\` carries \`Retry-After\`. The API version date is unchanged.
+
 ### Payments: a part payment sent twice (2026-12)
 
 - **Changed: \`POST /invoices/{id}/mark-paid\` with custom \`lines\`, and \`POST /supplier-invoices/{id}/mark-paid\` with an \`amount\`, ask before they book a payment of the same amount and \`payment_date\` as one already on the document** (2026-12-24). The answer is \`409 PAYMENT_ALREADY_RECORDED\`, under dry-run too, with the payment on file in \`details\` (\`journal_entry_id\`, \`voucher\`, \`amount\`, \`recorded_at\`). When an earlier call got no answer, that is the payment it booked: stop there. When this is another payment, resend with the new optional \`expected_journal_entry_id\` set to \`details.journal_entry_id\` and a new Idempotency-Key; \`force\` does not answer it. A payment of all that is left states no amount and is not asked about.
@@ -66,6 +70,10 @@ The first stable release of the public REST API. Six phases of development cover
 ### Vouchers: a partner's purchase that is already booked (2026-12)
 
 - **Changed: \`POST /journal-entries/{id}/commit\` of a draft a partner connection wrote is compared with what others already booked** (2026-12-23). A posted verifikat with the same amount on the same bank or card account within 3 days answers \`409 VOUCHER_NEEDS_CONFIRMATION\` with \`POSSIBLE_DUPLICATE_VOUCHER\`, whatever its text says; before, the date and the text had to match too. \`details\` names the verifikat (\`journal_entry_id\`, \`voucher\`, \`entry_date\`), the \`account\`, the \`amount\` and the \`partner\`. The draft stays, with its documents, and the person who posts it in the app meets the same warning. The partner's own verifikat never count, so two equal purchases in one export both go through. Other keys are unaffected; the API version date is unchanged.
+
+### Bank payments: an open signing link can be cancelled (2026-12)
+
+- **New: \`POST /payments/signing-links/{id}/cancel\`** (2026-12-24), scope \`suppliers:write\`. The link stops working and the payments stay as they were, so a signer who lost the mail gets a new link without anyone opening Accounted: cancel, then \`POST /payments/signing-links\` for the same payments. The id is \`signing_link_id\` from the answer that made the link, or \`details.signing_link_ids\` of \`409 PAYMENT_SIGNING_LINK_ALREADY_OPEN\`. The person who made the link, an owner or an admin. Cancelling twice answers the same; a link known to be signed through answers \`409 PAYMENT_SIGNING_LINK_NOT_OPEN\`. \`cancelled\` does not mean unsigned: a BankID already started from the link is not stopped at the bank, and unless it was for the second signature its payments cannot go in a new link until they are approved again. Read \`GET /payment-orders/{id}\` before paying one another way. \`gnubok_cancel_payment_signing_link\` stages the same thing. Additive; the API version date is unchanged.
 
 ### Firm time: the hours an accounting firm's team works (2026-12)
 

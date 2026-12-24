@@ -39,6 +39,14 @@ export type MigrationUnderlagStatus =
       total: number
       unmatched: number
       failed: number
+      /**
+       * Among `failed`: customer invoices the provider will not hand out as
+       * PDF. Fetching again does not bring them. Absent on a run stored before
+       * it counted them.
+       */
+      refused?: number
+      /** What the provider answered about them, when it said something. It can say whom to ask there. */
+      refused_answers?: { message: string; invoices: number }[]
       locked: number
       /** Sources the provider did not let through, as "scope:reason". */
       left_out: string[]
@@ -66,7 +74,8 @@ export type MigrationUnderlagStatus =
  *   date              the verifikat's date, '' when not known
  *   journal_entry_id  the verifikat here the file was meant for, when known
  *   refused           the provider will not hand this customer invoice out
- *                     as PDF: asking again does not bring it
+ *                     as PDF: asking again does not bring it (all of them are
+ *                     counted in the run's `refused`)
  */
 export interface MigrationUnderlagFailedFile {
   kind: string
@@ -101,6 +110,14 @@ function unmatchedFiles(provider: string, samples: unknown, nameFiles: boolean):
     ...(file.date ? { [file.dateIsYearStart ? 'fiscal_year_start' : 'date']: file.date } : {}),
     reason: file.reason,
   }))
+}
+
+function refusedCopies(run: Record<string, unknown>): { refused?: number; refused_answers?: { message: string; invoices: number }[] } {
+  if (typeof run.refused !== 'number') return {}
+  const answers = (Array.isArray(run.refusedAnswers) ? run.refusedAnswers : [])
+    .filter((a): a is { message: string; count: number } => typeof a?.message === 'string' && typeof a?.count === 'number')
+    .map((a) => ({ message: a.message, invoices: a.count }))
+  return { refused: run.refused, ...(answers.length > 0 ? { refused_answers: answers } : {}) }
 }
 
 function count(value: unknown): number {
@@ -157,6 +174,7 @@ export async function migrationUnderlagStatus(
       total: count(run.total),
       unmatched: count(run.unmatched),
       failed: count(run.failed),
+      ...refusedCopies(run),
       locked: count(run.locked),
       left_out: unreachable
         .filter((entry): entry is { scope: string; reason: string } =>

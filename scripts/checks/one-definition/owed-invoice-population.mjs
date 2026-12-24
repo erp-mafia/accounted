@@ -16,16 +16,16 @@ export default {
   sanctioned: ['lib/bookkeeping/matchable-statuses.ts', 'lib/invoices/overdue.ts'],
   allowed: {
     'app/(dashboard)/invoices/page.tsx':
-      'The kinds of a row status line, not stored statuses: a kind says overdue from the due date. And the bulk Bokför selection: the statuses a sale is booked afterwards in (INVOICE_BOOKABLE_STATUSES).',
+      'The kinds of a row status line, not stored statuses: a kind says overdue from the due date.',
     'app/(dashboard)/invoices/[id]/page.tsx':
-      'canBookAfterwards: the statuses a sale is booked afterwards in (INVOICE_BOOKABLE_STATUSES), before any payment reached the invoice.',
+      'Which invoices can have a credit note to link to: every issued status, paid and credited included.',
     'app/api/v1/companies/[companyId]/invoices/[id]/mark-paid/route.ts': 'The response schema: it lists the statuses a payment can leave, paid first, in published order.',
     'extensions/general/mcp-server/server.ts': 'The schema of a status filter: every status a caller can ask for.',
     'lib/bookkeeping/payment-sync.ts':
       'The compare-and-set of a refund reversal on a credit note: the statuses an issued credit note rests in (REFUNDABLE_CREDIT_NOTE_STATUSES), never an owed invoice.',
     'lib/invoices/book-customer-bank-match.ts':
       'The double-booking guard: an invoice that reads unpaid yet carries a payment voucher is refused, while a partly paid one takes further payments.',
-    'lib/invoices/book-invoice-deferred.ts':
+    'lib/invoices/awaits-booking.ts':
       'INVOICE_BOOKABLE_STATUSES: the sale is booked afterwards only before any payment; a paid or partly paid invoice without a verifikat is corrected, never booked here.',
     'lib/invoices/credit-note-refund-plan.ts': 'REFUNDABLE_CREDIT_NOTE_STATUSES: the statuses an issued credit note rests in. A credit note is never partly paid.',
     'lib/invoices/invoice-matching.ts':
