@@ -2133,15 +2133,18 @@ export function isUnlinkableBankLink(row: { reconciliation_method?: string | nul
 }
 
 /**
- * Remove a reconciliation link (isUnlinkableBankLink).
- * A row with no pointer but junction rows (a 1:N split) is unlinkable too.
+ * What a bank row is linked to, when the link may be undone: every refusal
+ * of unlinkReconciliation, read before anything is written. A door that
+ * stages an unlink asks it too (unmatchRefusal, ./actions.ts).
  */
-export async function unlinkReconciliation(
+export async function readUnlinkableBankRow(
   supabase: SupabaseClient,
   companyId: string,
   transactionId: string,
-  userId: string,
-): Promise<UnlinkReconciliationResult> {
+): Promise<
+  | { success: true; reconciliationMethod: string | null; previousJournalEntryIds: string[] }
+  | (UnlinkReconciliationResult & { success: false })
+> {
   // Fetch transaction
   const { data: tx, error: txError } = await supabase
     .from('transactions')
@@ -2184,6 +2187,22 @@ export async function unlinkReconciliation(
       error: 'Cannot unlink a categorization-created entry. Use storno to reverse it instead.',
     }
   }
+  return { success: true, reconciliationMethod: tx.reconciliation_method as string | null, previousJournalEntryIds }
+}
+
+/**
+ * Remove a reconciliation link (isUnlinkableBankLink).
+ * A row with no pointer but junction rows (a 1:N split) is unlinkable too.
+ */
+export async function unlinkReconciliation(
+  supabase: SupabaseClient,
+  companyId: string,
+  transactionId: string,
+  userId: string,
+): Promise<UnlinkReconciliationResult> {
+  const link = await readUnlinkableBankRow(supabase, companyId, transactionId)
+  if (!link.success) return link
+  const { reconciliationMethod, previousJournalEntryIds } = link
 
   const { error: updateError } = await supabase
     .from('transactions')
@@ -2212,7 +2231,7 @@ export async function unlinkReconciliation(
     previousState: {
       journal_entry_id: previousJournalEntryIds[0] ?? null,
       journal_entry_ids: previousJournalEntryIds,
-      reconciliation_method: tx.reconciliation_method,
+      reconciliation_method: reconciliationMethod,
     },
   })
 
