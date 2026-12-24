@@ -4,16 +4,20 @@ import { useCallback, useRef, useState } from 'react'
 import { toast } from '@/components/ui/use-toast'
 
 /** How often the page is asked whether it shows a reason. */
-const LOOK_MS = 250
-/** A reason that has stood on the page for this long has been said. */
-const READ_MS = 2000
+const LOOK_MS = 50
+/** A reason that has stood on the page for this long has been seen. */
+const SEEN_MS = 1000
 /** It may be off the page for this long: a list that is read again shows a skeleton in between. */
-const AWAY_MS = 1000
+const AWAY_MS = 2000
 
-/** Whether one of the page's red lines (DialogFailure, RowFailure, PageHeaderFailure) says `reason` now. */
-function isOnPage(reason: string) {
-  const lines = Array.from(document.querySelectorAll('[role="alert"]'))
-  return lines.some((line) => line.textContent?.includes(reason) && line.getClientRects().length > 0)
+/**
+ * The page's red line (DialogFailure, RowFailure, PageHeaderFailure) that says
+ * `reason` now. The line it stood in at the last look still says it when the
+ * words differ: a browser that translates the page puts its own in.
+ */
+function lineSaying(reason: string, last: Element | undefined) {
+  const lines = Array.from(document.querySelectorAll('[role="alert"]')).filter((line) => line.getClientRects().length > 0)
+  return lines.find((line) => line === last || line.textContent?.includes(reason))
 }
 
 /**
@@ -21,29 +25,29 @@ function isOnPage(reason: string) {
  * that place can be gone when the answer comes, or go with it: the dialog was
  * closed or the page left while the request ran, the row went when the list
  * was read again, the section is folded. A reason the page has not shown for
- * long enough to read is said in a toast instead, so a refusal is never
+ * long enough to be seen is said in a toast instead, so a refusal is never
  * dropped.
  *
  * The page is asked, not the caller: well over a hundred places draw a reason,
  * each on conditions of its own. The hooks that hold one (useFailure below,
- * useRowFailure) hand it here. Returns how to call it off, for when the action
- * is pressed again.
+ * useRowFailure) hand it here. Returns how to call it off, for when the reason
+ * is cleared: one that is off the page by then is still said.
  */
 export function sayUnlessShown(reason: string): () => void {
+  let line: Element | undefined
   let stood = 0
   let away = 0
   const timer = setInterval(() => {
-    if (isOnPage(reason)) {
-      stood += LOOK_MS
-      away = 0
-    } else {
-      away += LOOK_MS
-    }
-    if (stood < READ_MS && away < AWAY_MS) return
+    line = lineSaying(reason, line)
+    if (line) stood += LOOK_MS
+    away = line ? 0 : away + LOOK_MS
+    if (stood < SEEN_MS && away < AWAY_MS) return
     clearInterval(timer)
     if (away) toast({ title: reason, variant: 'destructive' })
   }, LOOK_MS)
-  return () => clearInterval(timer)
+  return () => {
+    if (!away) clearInterval(timer)
+  }
 }
 
 /**
