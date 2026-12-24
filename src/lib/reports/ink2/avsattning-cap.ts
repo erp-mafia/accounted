@@ -1,4 +1,5 @@
-import { roundOre } from '@/lib/money'
+import { roundOre, sumOre } from '@/lib/money'
+import type { TrialBalanceRow } from '@/types'
 
 /**
  * The most a company may set aside to a periodiseringsfond: "Juridiska
@@ -12,6 +13,19 @@ import { roundOre } from '@/lib/money'
 
 export const PFOND_AB_RATE = 0.25
 export const PFOND_AB_RATE_PCT = '25 %'
+
+/**
+ * What the year has set aside, from its trial balance rows: the cost on 8811,
+ * or on the group account 8810, the accounts INK2R 3.22 files. The cap is on
+ * the avdrag, not on a fond account: the fond can stand on another account
+ * than the year's, and one taken over (IL 30 kap. 11-14 §§) was never an avdrag
+ * here.
+ */
+export function yearsAvsattning(rows: readonly TrialBalanceRow[]): number {
+  const cost = (account: string) =>
+    sumOre(rows.filter((row) => row.account_number === account).map((row) => row.closing_debit - row.closing_credit))
+  return sumOre([Math.max(0, cost('8811')), Math.max(0, cost('8810'))])
+}
 
 /** The cap in whole kronor, never above the 25 %; 0 without an överskott. */
 export function maxAvsattning(overskottBeforeAvdrag: number): number {

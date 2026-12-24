@@ -63,6 +63,7 @@ import {
 import { priorYearDeficit } from '@/lib/reports/ink2/prior-year-deficit'
 import { computePeriodiseringsfondSchablonintakt } from '@/lib/reports/ink2/schablonintakt'
 import {
+  avsattningAboveCap,
   avsattningDisposition,
   bolagsskattDisposition,
   bookedDispositionCorrections,
@@ -725,12 +726,13 @@ describe('buildDispositionsProposal: the tax follows the choices on the cards', 
     vi.mocked(readYearResult).mockResolvedValue({ beforeDispositions: 100_000, beforeTax: 100_000 })
   })
 
-  /** The ledger once the avsättning is booked: the result lowered, this year's cohort holding it. */
+  /** The ledger once the avsättning is booked: the cost on 8811 in the result. */
   function avsattningBooked(amount: number) {
-    vi.mocked(readYearResult).mockResolvedValue({ beforeDispositions: 100_000, beforeTax: 100_000 - amount })
-    vi.mocked(listExistingPeriodiseringsfonder).mockResolvedValue([
-      { account_number: '2125', cohort_year: 2025, balance: amount, opening_balance: 0, must_return_this_year: false },
-    ])
+    vi.mocked(readYearResult).mockResolvedValue({
+      beforeDispositions: 100_000,
+      beforeTax: 100_000 - amount,
+      rows: [{ account_number: '8811', closing_debit: amount, closing_credit: 0 } as TrialBalanceRow],
+    })
   }
 
   const taxOf = (result: Awaited<ReturnType<typeof buildDispositionsProposal>>) =>
@@ -822,23 +824,42 @@ describe('buildDispositionsProposal: the tax follows the choices on the cards', 
     expect(skipped.taxBasis?.pending.map((p) => p.kind)).toEqual(['periodiseringsfond_avsattning'])
   })
 
-  it('takes a typed överavskrivning up to the proposed maximum, and none when skipped', async () => {
+  function overavskrivningProposed(amount: number) {
     vi.mocked(calculateOveravskrivningar).mockResolvedValue({
       status: 'ready',
       proposal: {
         kind: 'overavskrivningar',
         label: 'Förändring av överavskrivningar',
         description: 'Överavskrivning enligt 30-regeln.',
-        amount: 20_000,
-        signedAmount: 20_000,
+        amount,
+        signedAmount: amount,
         lines: [],
         warnings: [],
       },
       currentReserve: 0,
       currentPeriodChange: 0,
-      targetReserve: 20_000,
-      maximumSignedChange: 20_000,
+      targetReserve: amount,
+      maximumSignedChange: amount,
     })
+  }
+
+  it('holds a booked avsättning against the result the choices leave, and says which of them it does not fit with', async () => {
+    avsattningBooked(25_000)
+    overavskrivningProposed(20_000)
+    const card = async (choices: Parameters<typeof buildDispositionsProposal>[3]) =>
+      (await buildDispositionsProposal(supabaseFor(period), 'company-1', 'period-1', choices)).completedDispositions
+        ?.find((d) => d.kind === 'periodiseringsfond_avsattning')
+
+    const proposed = await card({})
+    expect(proposed).toMatchObject({ amount: 25_000, status: 'needs_correction' })
+    expect(proposed?.warnings.join().replace(/\s/g, ' ')).toContain(
+      'men högst 20 000 kr får dras av om de föreslagna dispositionerna bokförs (Förändring av överavskrivningar (-20 000 kr)): 25 % av överskottet före avdraget (IL 30 kap. 5 §). Utan de dispositioner som sänker resultatet ryms den: hoppa över dem, eller återför avsättningen med ett storno, så föreslås en ny',
+    )
+    expect(await card({ skip: ['overavskrivningar'] })).toMatchObject({ status: 'booked', warnings: [] })
+  })
+
+  it('takes a typed överavskrivning up to the proposed maximum, and none when skipped', async () => {
+    overavskrivningProposed(20_000)
     const choose = (choices: Parameters<typeof buildDispositionsProposal>[3]) =>
       buildDispositionsProposal(supabaseFor(period), 'company-1', 'period-1', {
         skip: ['periodiseringsfond_avsattning'],
@@ -852,6 +873,43 @@ describe('buildDispositionsProposal: the tax follows the choices on the cards', 
     expect(await overavskrivningEffect({ overavskrivningarAmount: 90_000 })).toBe(-20_000)
     expect(taxOf(await choose({ overavskrivningarAmount: 5_000 }))).toBe(19_570)
     expect(taxOf(await choose({ skip: ['overavskrivningar', 'periodiseringsfond_avsattning'] }))).toBe(20_600)
+  })
+})
+
+describe('avsattningAboveCap: the överskott the 25 % is taken on (IL 30 kap. 5 §)', () => {
+  const BOOKED = 200_000
+  const none = { items: [], nonDeductibleExpenses: 0, nonTaxableIncome: 0, deficitCarryforward: 0 }
+  // 400 000 before the avsättning, which is in the result.
+  const capWith = (state: Partial<DispositionState>, options: Partial<Parameters<typeof avsattningAboveCap>[1]> = {}) =>
+    avsattningAboveCap(
+      {
+        result: {
+          beforeDispositions: 400_000,
+          beforeTax: 400_000 - BOOKED,
+          rows: [{ account_number: '8811', closing_debit: BOOKED, closing_credit: 0 } as TrialBalanceRow],
+        },
+        taxAdjustments: none,
+        buildingTaxAdjustment: 0,
+        ...state,
+      } as DispositionState,
+      { pendingResultEffect: 0, schablonintaktAmount: 0, ...options },
+    )?.max
+
+  it('is the result before the avsättning', () => {
+    expect(capWith({})).toBe(100_000)
+  })
+
+  it.each<[string, Partial<DispositionState>, Partial<Parameters<typeof avsattningAboveCap>[1]>, number]>([
+    ['non-deductible costs (4.3c)', { taxAdjustments: { ...none, nonDeductibleExpenses: 40_000 } }, {}, 110_000],
+    ['non-taxable income (4.5c)', { taxAdjustments: { ...none, nonTaxableIncome: 40_000 } }, {}, 90_000],
+    ['the underskott of earlier years (4.14a)', { taxAdjustments: { ...none, deficitCarryforward: 40_000 } }, {}, 90_000],
+    ['the depreciation of buildings (4.9)', { buildingTaxAdjustment: 40_000 }, {}, 110_000],
+    ['the share sales (4.7)', { shareSaleTaxEffect: -40_000 }, {}, 90_000],
+    ['the schablonintäkt (4.6a)', {}, { schablonintaktAmount: 40_000 }, 110_000],
+    ['the uppräkning (4.6d)', {}, { uppraekningAmount: 40_000 }, 110_000],
+    ['what is proposed and not booked yet', {}, { pendingResultEffect: -40_000 }, 90_000],
+  ])('counts %s', (_what, state, options, max) => {
+    expect(capWith(state, options)).toBe(max)
   })
 })
 

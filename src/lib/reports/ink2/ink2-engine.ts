@@ -63,6 +63,7 @@ import { computeSarskildLoneskattUnderlag } from './sarskild-loneskatt-underlag'
 import { priorYearDeficit, priorYearDeficitWarning } from './prior-year-deficit'
 import { bolagsskattOn } from './corporate-tax'
 import { exceededAvsattningCap, PFOND_AB_RATE_PCT } from './avsattning-cap'
+import { fileInEtjanstInstead } from './filing-path'
 
 import { isEntityType, keepsShareRegister, resultClosingAccounts, usesInk2 } from '@/lib/company/entity-type'
 import { arsredovisningUpplysningarFrom } from './arsredovisning-upplysningar'
@@ -735,11 +736,20 @@ export async function generateINK2Declaration(
 
   // 3.22 against what the överskott this form declares allows. The bokslut
   // holds the tax until it is corrected; a year that went past the step, or
-  // came in closed, is told here.
+  // came in closed, is told here. Books that can no longer be changed keep the
+  // avsättning, and what is not deducted is added back on 4.3c.
   const avsattningCap = exceededAvsattningCap(ink2r['7525'], taxableResult + ink2r['7525'])
   if (avsattningCap !== null) {
+    const notDeducted = ink2r['7525'] - avsattningCap
+    const addedBack = Math.trunc(manualNonDeductible?.amount ?? 0)
     warnings.push(
-      `Avsättningen till periodiseringsfond (punkt 3.22) är ${ink2r['7525']} kr, men högst ${avsattningCap} kr får dras av: ${PFOND_AB_RATE_PCT} av överskottet före avdraget (IL 30 kap. 5 §). Rätta avsättningen i bokslutet (Dispositioner) eller de skattemässiga justeringarna innan deklarationen och årsredovisningen lämnas in.`,
+      `Avsättningen till periodiseringsfond (punkt 3.22) är ${ink2r['7525']} kr, men högst ${avsattningCap} kr får dras av: ${PFOND_AB_RATE_PCT} av överskottet före avdraget (IL 30 kap. 5 §).`
+      + (addedBack > 0
+        ? ` I överskottet ingår ${addedBack} kr som ytterligare ej avdragsgilla kostnader (punkt 4.3c): är det den del av avsättningen som inte får dras av stämmer avdraget.`
+        : '')
+      + ((period as FiscalPeriod).is_closed
+        ? ` Kan räkenskapsåret öppnas igen (Inställningar > Bokföring och skatt > Räkenskapsår), rätta avsättningen i bokslutet (Dispositioner). Är årsredovisningen redan undertecknad eller fastställd läggs i stället ${notDeducted} kr till vid punkt 4.3c. ${fileInEtjanstInstead(`de ${notDeducted} kronorna i punkt 4.3c`)}`
+        : ' Rätta avsättningen i bokslutet (Dispositioner) innan deklarationen och årsredovisningen lämnas in.'),
     )
   }
 

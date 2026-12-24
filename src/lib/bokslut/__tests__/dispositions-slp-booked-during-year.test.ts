@@ -9,6 +9,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
+import type { TrialBalanceRow } from '@/types'
 
 vi.mock('@/lib/bokslut/framework-for-year', () => ({
   frameworkForYear: vi.fn(async () => 'k2'),
@@ -44,13 +45,9 @@ vi.mock('@/lib/reports/ink2/prior-year-deficit', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/reports/ink2/prior-year-deficit')>()),
   priorYearDeficit: vi.fn(async () => null),
 }))
-// The year's avsättning to periodiseringsfond is booked already (2125), so
-// no avsättning is pending and the tax is on the result as it stands.
 vi.mock('@/lib/bokslut/reserves/periodiseringsfond-service', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/bokslut/reserves/periodiseringsfond-service')>()),
-  listExistingPeriodiseringsfonder: vi.fn(async () => [
-    { account_number: '2125', cohort_year: 2025, balance: 20_000, opening_balance: 0, must_return_this_year: false },
-  ]),
+  listExistingPeriodiseringsfonder: vi.fn(async () => []),
 }))
 
 import { getBookedBolagsskatt } from '@/lib/bokslut/tax-provision/bolagsskatt-calculator'
@@ -130,8 +127,14 @@ function supabaseWith(entries: Array<{ id: string; lines: Line[]; source_type?: 
 
 beforeEach(() => {
   vi.clearAllMocks()
-  // The result already carries the premiums and the tax booked on them.
-  vi.mocked(readYearResult).mockResolvedValue({ beforeDispositions: 100_000, beforeTax: 100_000 })
+  // The result already carries the premiums and the tax booked on them, and
+  // the year's avsättning to periodiseringsfond (8811), so no avsättning is
+  // pending and the tax is on the result as it stands.
+  vi.mocked(readYearResult).mockResolvedValue({
+    beforeDispositions: 120_000,
+    beforeTax: 100_000,
+    rows: [{ account_number: '8811', closing_debit: 20_000, closing_credit: 0 } as TrialBalanceRow],
+  })
   vi.mocked(getBookedBolagsskatt).mockResolvedValue(0)
 })
 

@@ -8,14 +8,13 @@ import { loadBuildingTaxAdjustment, loadTaxAdjustmentSnapshot } from './tax-prov
 import type { TaxAdjustmentSnapshot } from './types'
 import { assessSarskildLoneskatt } from './tax-provision/sarskild-loneskatt-calculator'
 import {
-  getPeriodiseringsfondCohortAccount,
   listExistingPeriodiseringsfonder,
   proposeAvsattning,
   proposeAteforing,
   resolveSchablonintaktRate,
   type ExistingFond,
 } from './reserves/periodiseringsfond-service'
-import { exceededAvsattningCap, PFOND_AB_RATE_PCT } from '@/lib/reports/ink2/avsattning-cap'
+import { exceededAvsattningCap, PFOND_AB_RATE_PCT, yearsAvsattning } from '@/lib/reports/ink2/avsattning-cap'
 import { calculateOveravskrivningar } from './reserves/overavskrivningar-calculator'
 import {
   buildDeferredTaxProposal,
@@ -233,12 +232,9 @@ export function ateforingDispositions(
   }
 }
 
-/** This year's avsättning already booked on its cohort account (it consumes the 25 % cap). */
+/** This year's avsättning already booked (it consumes the 25 % cap). */
 export function alreadyProvisionedAvsattning(state: DispositionState): number {
-  const currentCohort = state.existingFonder.find(
-    (f) => f.account_number === getPeriodiseringsfondCohortAccount(state.fiscalYear),
-  )
-  return currentCohort ? Math.max(0, currentCohort.balance - Math.max(0, currentCohort.opening_balance)) : 0
+  return yearsAvsattning(state.result.rows ?? [])
 }
 
 /** What the överskott the 25 % cap is taken on holds besides the ledger. */
@@ -285,17 +281,27 @@ export function avsattningDisposition(
   })
 }
 
+export interface AvsattningAboveCap {
+  booked: number
+  max: number
+  /**
+   * The manual "Ytterligare ej avdragsgilla kostnader" (4.3c) in the
+   * överskott. They can be the very part of the avsättning that is not
+   * deducted: nothing says which, so the text asks.
+   */
+  addedBack: number
+}
+
 /**
  * This year's booked avsättning when more of it is deducted than the year's
  * överskott allows (exceededAvsattningCap), null when it is within the cap.
  */
-export function avsattningAboveCap(
-  state: DispositionState,
-  options: AvsattningCapBase,
-): { booked: number; max: number } | null {
+export function avsattningAboveCap(state: DispositionState, options: AvsattningCapBase): AvsattningAboveCap | null {
   const booked = alreadyProvisionedAvsattning(state)
   const max = booked > 0 ? exceededAvsattningCap(booked, resultBeforeAvsattning(state, options)) : null
-  return max === null ? null : { booked, max }
+  if (max === null) return null
+  const typed = state.taxAdjustments.items.find((item) => item.sourceKey === 'manual:non_deductible_expenses')
+  return { booked, max, addedBack: typed?.amount ?? 0 }
 }
 
 /**
@@ -644,6 +650,17 @@ export async function buildDispositionsProposal(
     // The result can have fallen since it was booked, and one booked by hand
     // was never held to the cap: the tax waits until it is corrected.
     const aboveCap = avsattningAboveCap(state, chosenCapBase)
+    const proposed = {
+      pending: pendingTaxBaseDispositions({
+        ateforing: ateforing.proposals,
+        overavskrivningar: overavskrivningar.proposal,
+        overavskrivningarResultEffect: chosenOveravskrivningarEffect,
+        slp: chosenSlp,
+        avsattning: null,
+      }),
+      // What lowers the result can be skipped; an återföring may be mandatory, and raises the cap.
+      fitsWhenSkipped: avsattningAboveCap(state, { ...chosenCapBase, pendingResultEffect: ateforingTotal }) === null,
+    }
     const reversibleVoucher = aboveCap
       ? await bokslutAvsattningVoucher(supabase, companyId, period.id, alreadyProvisioned)
       : null
@@ -652,7 +669,7 @@ export async function buildDispositionsProposal(
       label: 'Avsättning till periodiseringsfond',
       amount: alreadyProvisioned,
       status: aboveCap ? 'needs_correction' : 'booked',
-      warnings: aboveCap ? [avsattningAboveCapWarning(aboveCap)] : [],
+      warnings: aboveCap ? [avsattningAboveCapWarning(aboveCap, proposed)] : [],
       ...(reversibleVoucher ? { reversibleVoucher } : {}),
     })
   }
@@ -856,10 +873,24 @@ function dispositionList(items: BolagsskattBasis['pending']): string {
     .join(', ')
 }
 
-/** A booked avsättning above the cap: what may be deducted, and the way to line them up. */
-export function avsattningAboveCapWarning({ booked, max }: { booked: number; max: number }): string {
-  return `Avsättningen till periodiseringsfond är ${kr(booked)}, men högst ${kr(max)} får dras av: ${PFOND_AB_RATE_PCT} av överskottet före avdraget (IL 30 kap. 5 §). `
-    + 'Återför den med ett storno och bokför den på nytt, eller fyll i den skattemässiga justering som saknas.'
+/**
+ * A booked avsättning above the cap: what may be deducted, with the proposals
+ * the cap is taken with, and the way to line them up.
+ */
+export function avsattningAboveCapWarning(
+  { booked, max, addedBack }: AvsattningAboveCap,
+  proposed: { pending: BolagsskattBasis['pending']; fitsWhenSkipped: boolean } = { pending: [], fitsWhenSkipped: false },
+): string {
+  return `Avsättningen till periodiseringsfond är ${kr(booked)}, men högst ${kr(max)} får dras av`
+    + (proposed.pending.length > 0 ? ` om de föreslagna dispositionerna bokförs (${dispositionList(proposed.pending)})` : '')
+    + `: ${PFOND_AB_RATE_PCT} av överskottet före avdraget (IL 30 kap. 5 §). `
+    + (proposed.fitsWhenSkipped
+      ? 'Utan de dispositioner som sänker resultatet ryms den: hoppa över dem, eller återför avsättningen med ett storno'
+      : 'Återför den med ett storno')
+    + (max > 0 ? ', så föreslås en ny i steget Dispositioner.' : '.')
+    + (addedBack > 0
+      ? ` I överskottet ingår ${kr(addedBack)} som ytterligare ej avdragsgilla kostnader: är det den för höga delen av avsättningen, ta bort beloppet innan avsättningen bokförs på nytt.`
+      : '')
 }
 
 /**

@@ -31,6 +31,7 @@ import {
   loadDispositionShareSales,
   loadDispositionState,
   requireClosingRatesForDeferredTax,
+  type AvsattningAboveCap,
   type DispositionShareSales,
 } from '@/lib/bokslut/dispositions-proposal-builder'
 import { TAX_BASE_CHOICE_KINDS, type ProposedDisposition } from '@/lib/bokslut/types'
@@ -391,9 +392,9 @@ export const POST = withRouteContext(
       if (err instanceof AvsattningAboveCapError) {
         return errorResponseFromCode('CONFLICT', opLog, {
           requestId,
-          messageSv: avsattningAboveCapWarning(err),
-          messageEn: `The allocation to periodiseringsfond is ${formatCurrency(err.booked)}, but at most ${formatCurrency(err.max)} may be deducted: 25 % of the surplus before the deduction (IL 30 kap. 5 §). Reverse it and post it again, or enter the tax adjustment that is missing.`,
-          details: { booked: err.booked, max: err.max },
+          messageSv: avsattningAboveCapWarning(err.aboveCap),
+          messageEn: `The allocation to periodiseringsfond is ${formatCurrency(err.aboveCap.booked)}, but at most ${formatCurrency(err.aboveCap.max)} may be deducted: 25 % of the surplus before the deduction (IL 30 kap. 5 §). Reverse it with a storno, and what may still be allocated is proposed in the step Dispositioner.`,
+          details: { booked: err.aboveCap.booked, max: err.aboveCap.max },
         })
       }
       if (
@@ -484,12 +485,8 @@ class TaxProvisionConflictError extends Error {
 
 /** The tax is not booked on an avdrag the year does not allow (IL 30 kap. 5 §). */
 class AvsattningAboveCapError extends Error {
-  readonly booked: number
-  readonly max: number
-  constructor({ booked, max }: { booked: number; max: number }) {
+  constructor(readonly aboveCap: AvsattningAboveCap) {
     super('The booked avsättning to periodiseringsfond is above the cap')
-    this.booked = booked
-    this.max = max
   }
 }
 
