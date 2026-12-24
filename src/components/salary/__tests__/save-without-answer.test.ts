@@ -22,6 +22,8 @@ let requests: string[]
 const the = (page: Page, prop: string) => drawn(page.current).find((el) => el.props[prop])!.props
 
 beforeEach(() => {
+  // The watch a red line starts (lost-failure.ts) must not outlive its test.
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
   requests = []
   vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
     requests.push(`${init?.method ?? 'GET'} ${url.split('?')[0]}`)
@@ -30,6 +32,7 @@ beforeEach(() => {
   })
 })
 afterEach(() => {
+  vi.useRealTimers()
   vi.unstubAllGlobals()
 })
 
