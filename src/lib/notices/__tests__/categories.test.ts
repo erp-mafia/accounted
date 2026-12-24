@@ -15,6 +15,8 @@ vi.mock('@/lib/notices/other-account-hint', () => ({
 }))
 vi.mock('@/lib/skatteverket/ombud-access', () => ({
   hasSkatteverketOmbudReadAccess: ombudReadAccessMock,
+  // What the connection state asks: the same answer, or the failure itself.
+  skatteverketOmbudReadAccessOrThrow: ombudReadAccessMock,
 }))
 const switchStateMock = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/bank-feed/switch-campaign', () => ({
