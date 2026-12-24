@@ -185,12 +185,39 @@ describe('commitPendingOperation: reconciliation_match with a bank 1:N pair (#15
     expect(result.error).toBe(
       'Ingen koppling kunde göras. Transaktionen är redan kopplad till en verifikation. ' +
         'Verifikat A12 är makulerat och kan inte kopplas. 7 händelser är kopplade till det, sammanlagt 100,00 kr. ' +
-        'Verifikationen saknar rad på 1930. Kunde inte koppla.',
+        'Verifikationen saknar rad på 1930. Kopplingen stannade på ett tekniskt fel.',
     )
     // The approvals page shows it whole.
     expect(personRefusalText(result.error)).toBe(result.error)
     // An agent still has the code, and every pair with its own.
     expect(result.code).toBe('ALREADY_LINKED')
+    expect(result.data).toMatchObject({ skipped })
+  })
+
+  it.each([
+    ['a database error', 'canceling statement due to statement timeout', 'Kopplingen stannade på ett tekniskt fel.'],
+    [
+      'a database error behind a Swedish label',
+      'Kunde inte läsa skattekonto-transaktionen: canceling statement due to statement timeout',
+      'Kopplingen stannade på ett tekniskt fel.',
+    ],
+    ["a refusal of the database's own in Swedish", 'Kunde inte koppla: Perioden är låst', 'Kunde inte koppla: Perioden är låst.'],
+    [
+      'a reason with a colon in it',
+      'Beloppet för verifikat A12 har fel riktning: verifikatet bokför -100 på 1930.',
+      'Beloppet för verifikat A12 har fel riktning: verifikatet bokför -100 på 1930.',
+    ],
+  ])('gives a reason when the only skip holds %s', async (_kind, message, reason) => {
+    const skipped = [{ pair: { external_ids: ['row-1'], journal_entry_ids: ['entry-1'] }, code: 'UNKNOWN', message }]
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
+    enqueue({ data: null, error: null }) // dispatcher's rejected update
+    matchMock.mockResolvedValue({ dry_run: false, considered: 1, applied: [], settled: [], skipped })
+
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', makePendingOp({}))
+
+    expect(result.error).toBe(`Ingen koppling kunde göras. ${reason}`)
+    expect(personRefusalText(result.error)).toBe(result.error)
     expect(result.data).toMatchObject({ skipped })
   })
 })

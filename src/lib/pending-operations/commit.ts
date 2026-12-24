@@ -7119,10 +7119,14 @@ const UUID_IN_TEXT = UUID_RE.source.slice(1, -1) // without its anchors
 /** An id in a skip's sentence: bare, or first in brackets that list several. */
 const SKIPPED_ID = new RegExp(`\\s*\\(${UUID_IN_TEXT}[^)]*\\)|\\s+${UUID_IN_TEXT}`, 'gi')
 
-/** "Kunde inte koppla: canceling statement ...": what failed, without the database's own text. */
-function withoutDatabaseText(message: string): string {
-  const [failed, ...text] = message.split(': ')
-  return text.length > 0 && !isSwedishUserMessage(text.join(': ')) ? failed : message
+/** A read or a write that failed: a Swedish label, then the database's own text. */
+const FAILED_CALL = /^Kunde inte [^:]+: ([^]+)$/
+
+/** Why one pair was skipped, for a person: its own sentence, never the database's English. */
+function skipReason(message: string): string {
+  const reason = message.replace(SKIPPED_ID, '')
+  const own = FAILED_CALL.exec(reason)?.[1] ?? reason
+  return isSwedishUserMessage(own) ? sentence(reason) : 'Kopplingen stannade på ett tekniskt fel.'
 }
 
 /**
@@ -7131,10 +7135,7 @@ function withoutDatabaseText(message: string): string {
  * every pair with its code, its ids and its full message for a client.
  */
 function nothingLinked(skipped: SkippedPair[]): string {
-  const reasons = skipped
-    .map((pair) => sentence(withoutDatabaseText(pair.message.replace(SKIPPED_ID, ''))))
-    .filter(isSwedishUserMessage)
-  return ['Ingen koppling kunde göras.', ...new Set(reasons)].join(' ')
+  return ['Ingen koppling kunde göras.', ...new Set(skipped.map((pair) => skipReason(pair.message)))].join(' ')
 }
 
 /**
