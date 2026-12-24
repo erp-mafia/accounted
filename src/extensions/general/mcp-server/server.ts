@@ -635,11 +635,10 @@ import {
   OPENING_BALANCE_LEAVES_ACCOUNTS_OUT_CODE,
 } from '@/lib/import/opening-balance/existing'
 import { assertNoOpeningBalance } from '@/lib/import/opening-balance/existing'
-import { assertStornoTarget, movedCorrectionDescription } from '@/lib/core/bookkeeping/storno-target'
+import { movedCorrectionDescription } from '@/lib/core/bookkeeping/storno-target'
+import { prepareCorrection } from '@/lib/core/bookkeeping/storno-service'
 import { correctionLanding } from '@/lib/vat/moved-correction-vat'
-import { assertNoOwnCorrectionFlow } from '@/lib/core/bookkeeping/own-correction-flow'
 import { rcBasisTwiceVoucherWarning } from '@/lib/vat/voucher-rc-basis-twice-warning'
-import { assertCorrectedImportVatBase } from '@/lib/bookkeeping/import-vat-base'
 import {
   checkVoucherGapExplanation,
   listVoucherGaps,
@@ -755,7 +754,7 @@ import {
 } from '@/lib/invoices/supplier-voucher-matching'
 import { resolveSupplierSettlementSide } from '@/lib/invoices/supplier-settlement-side'
 import { fiscalPeriodForPreview } from '@/lib/bookkeeping/booking-period'
-import { validateBalance } from '@/lib/bookkeeping/engine'
+import { prepareReversal, validateBalance } from '@/lib/bookkeeping/engine'
 import { fiscalYearToOpen } from '@/lib/bookkeeping/next-fiscal-year'
 import { EXTEND_FIRST_FISCAL_YEAR_EN } from '@/lib/errors/missing-fiscal-year'
 import { fiscalPeriodOrNull } from '@/lib/bookkeeping/fiscal-period-row'
@@ -783,11 +782,7 @@ import { buildReportDataStatus } from '@/lib/reports/data-status'
 import { generateSIEExport } from '@/lib/reports/sie-export'
 import { generateFullArchive, estimateArchiveSize } from '@/lib/reports/full-archive-export'
 import { ArchiveTooLargeError } from '@/lib/reports/archive-folder'
-import { CannotReverseStornoError, CorrectionChainTooDeepError, MeaninglessCorrectionError } from '@/lib/bookkeeping/errors'
-import { assertPaymentStornoTakesBackItsOwn } from '@/lib/bookkeeping/payment-sync'
-import { correctionChainDepth, CORRECTION_CHAIN_GUARD_DEPTH } from '@/lib/core/bookkeeping/correction-chain'
 import { voucherOwnerOrNull } from '@/lib/core/bookkeeping/voucher-owner'
-import { negatesOriginal } from '@/lib/core/bookkeeping/correction-shape'
 import { getSuggestedCategories, buildMerchantHistory, merchantHistoryFor, type SuggestedCategory } from '@/lib/transactions/category-suggestions'
 import { proposeForTransactions, proposeOwnTransfers } from '@/lib/transactions/propose'
 import { ownSkattekontoOcrFor } from '@/lib/bookkeeping/own-skattekonto-ocr'
@@ -991,7 +986,7 @@ import { getUserCompanies } from '@/lib/company/context'
 import { CURRENCIES, INVOICE_QR_MODES, SUPPLIER_INVOICE_REVERSE_CHARGE_KINDS } from '@/types'
 import { InvoiceDeliveryAddressSchema, type InvoiceDeliveryAddress } from '@/lib/invoices/delivery-address'
 import type { Transaction, TransactionCategory, EntityType, VatTreatment, CategorizationTemplate, MappingRule, Invoice, InvoiceQrMode, Currency, Customer, PendingOperation, YearEndBlockerCode, SalesOrder, SalesOrderItem, SalesOrderStatus } from '@/types'
-import type { ArticleType, InvoiceExtractionResult, JournalEntrySourceType, SupplierInvoiceReverseChargeKind } from '@/types'
+import type { ArticleType, InvoiceExtractionResult, SupplierInvoiceReverseChargeKind } from '@/types'
 import { isMatchableInvoiceStatus, isMatchableSupplierInvoiceStatus } from '@/lib/bookkeeping/matchable-statuses'
 import { creditNoteRefusal } from '@/lib/invoices/credit-invoice'
 import { readCreditDeductionNotice } from '@/lib/invoices/credit-deduction-notice'
@@ -30563,25 +30558,16 @@ export const tools: McpTool[] = [
       // momsperiod the error belongs to (lib/vat/moved-correction-vat.ts).
       const { target: stornoTarget, vatWarning } = await correctionLanding(supabase, companyId, original, lines)
 
-      // Importmoms keeps its ruta 50 base in the corrected lines (#94): the
-      // rule correctEntry runs at commit, refused here before staging.
-      await assertCorrectedImportVatBase(supabase, companyId, original.source_type, lines)
-
-      // The year's opening balance, a booked payroll run's verifikat, a
-      // planenlig avskrivning and the K3 transition's verifikat go through
-      // their register's own flow while it can act: the rule correctEntry
-      // runs at commit, refused here before staging
-      // (lib/core/bookkeeping/own-correction-flow.ts).
-      await assertNoOwnCorrectionFlow(supabase, companyId, original, stornoTarget)
-
-      // Chain-depth guard at staging time so the agent reconsiders NOW, not at
-      // approval. The executor (commitCorrectEntry → correctEntry) re-checks.
-      if (!allowDeepChain) {
-        const chain = await correctionChainDepth(supabase, companyId, original)
-        if (chain.depth >= CORRECTION_CHAIN_GUARD_DEPTH) {
-          throw new CorrectionChainTooDeepError(chain.depth, chain.rootVoucher)
-        }
-      }
+      // Every refusal correctEntry has at approval, asked by its own function
+      // before anything is staged: lines that change nothing or reverse the
+      // original twice, a bank row's money moved to another account, importmoms
+      // without its ruta 50 base (#94), a verifikat its register corrects
+      // itself, a rättelse chain already deep.
+      await prepareCorrection(supabase, companyId, entryId, lines, {
+        allowDeepChain,
+        sidesSwapped,
+        inFirstOpenPeriodWhenLocked: true,
+      })
 
       const originalLines = original.lines || []
       // The object the verifikat books, if any (advice, never a refusal): the
@@ -30592,12 +30578,6 @@ export const tools: McpTool[] = [
         source_type: original.source_type ?? null,
         source_id: original.source_id ?? null,
       })
-
-      // A second reversal is refused at staging, not at approval: the storno
-      // already reverses the original (crm#1397). correctEntry re-checks.
-      if (!sidesSwapped && negatesOriginal(lines, originalLines)) {
-        throw new MeaninglessCorrectionError('negates_original')
-      }
 
       // A basis pair beside an account that reports ruta 20-24 itself counts
       // the purchase twice in the momsdeklaration: the booking-time warning
@@ -30745,10 +30725,8 @@ export const tools: McpTool[] = [
 
       const entryId = await resolveJournalEntryRef(supabase, companyId, entryRef)
 
-      // Pre-flight mirrors commitReverseEntry and the engine: posted, and the
-      // storno target (assertStornoTarget: date inside the original's year,
-      // year neither closed nor locked, after the company lock date). Failing
-      // fast gives a clearer error than waiting until commit-time.
+      // Read here for the preview, and so that a missing or unposted verifikat
+      // is answered in words an agent can act on.
       type OriginalRow = {
         id: string
         status: string
@@ -30793,34 +30771,14 @@ export const tools: McpTool[] = [
       if (original.status !== 'posted') {
         throw codedRefusal('CANNOT_REVERSE_NON_POSTED', `Only posted entries can be reversed. Current status: ${original.status}.`)
       }
-      // A storno is never reversed itself (reverseEntry refuses it at
-      // approval, every time): refused here with the engine's own error, whose
-      // text says to book the original again when a makulering was a mistake.
-      if (original.source_type === 'storno') throw new CannotReverseStornoError(original.source_type)
-      // Where the storno lands: inside the original's fiscal year (it is
-      // numbered and booked there), which must be open and after the company
-      // lock date. The engine's own check, run before approval: an outside
-      // date used to stage and post a storno dated in another year.
-      const stornoDate = (await assertStornoTarget(supabase, companyId, original, reversalDate)).date
-
-      // Chain-depth guard at staging time (mirrors gnubok_correct_entry): a
-      // storno on an entry already deep in a rättelse chain is almost always
-      // an agent reflexively cancelling its own correction.
-      if (!allowDeepChain) {
-        const chain = await correctionChainDepth(supabase, companyId, original)
-        if (chain.depth >= CORRECTION_CHAIN_GUARD_DEPTH) {
-          throw new CorrectionChainTooDeepError(chain.depth, chain.rootVoucher)
-        }
-      }
-
-      // The storno's refusal of a payment verifikat no payment row names, on
-      // an invoice migrated with a paid amount no row records (the payment
-      // reversal hook runs it at approval): refused here with the same error,
-      // so nothing is staged that the approval refuses.
-      await assertPaymentStornoTakesBackItsOwn(supabase, companyId, {
-        id: original.id,
-        source_type: original.source_type as JournalEntrySourceType,
-        source_id: original.source_id,
+      // Every refusal reverseEntry has at approval, asked by its own function
+      // before anything is staged: a storno of a storno, a date outside the
+      // original's open year (the storno is numbered and booked there), a
+      // rättelse chain already deep, and what the register behind the
+      // verifikat says: a sent invoice, a booked payroll run or an expense
+      // claim is taken back through its own action.
+      const { entryDate: stornoDate } = await prepareReversal(supabase, companyId, userId, entryId, reversalDate, {
+        allowDeepChain,
       })
 
       const originalLines =
