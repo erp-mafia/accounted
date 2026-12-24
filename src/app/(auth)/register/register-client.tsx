@@ -795,9 +795,9 @@ export function RegisterClient({ authSettings }: { authSettings: GoTrueAuthSetti
                   value={password}
                   onChange={(e) => {
                     setPassword(e.target.value)
-                    if (passwordError && isStrongPassword(e.target.value)) {
-                      setPasswordError(null)
-                    }
+                    // The text can be about the password as it was (leaked, too
+                    // long); what the new one lacks is in the list below.
+                    if (passwordError) setPasswordError(null)
                   }}
                   required
                   minLength={PASSWORD_MIN_LENGTH}
