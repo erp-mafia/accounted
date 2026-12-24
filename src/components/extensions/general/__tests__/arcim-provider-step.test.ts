@@ -496,8 +496,8 @@ describe('ProviderStep, a finished underlag run that left files out', () => {
     nextCursor: null,
     stalled: false,
   }
-  /** The page's text, without markup or the comments React puts between values. */
-  const text = (html: string) => html.replace(/<!--.*?-->/g, '').replace(/<[^>]+>/g, '\n').replace(/\n+/g, '\n')
+  /** The page's text, without markup or the empty comments React puts between values. */
+  const text = (html: string) => html.replace(/<!-- -->/g, '').replace(/<[^>]+>/g, '\n').replace(/\n+/g, '\n')
 
   it('names each file by its verifikat and year, under the reason it was left out', () => {
     const page = text(render({ ...status(true), latestDocumentImport: RUN }))
