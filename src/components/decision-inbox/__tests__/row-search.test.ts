@@ -137,6 +137,13 @@ describe('the rest of the list under a search', () => {
     expect(placeRows(found, 'hitta')).toEqual([])
   })
 
+  it('keeps the open row it found, in its place, whatever it says now', () => {
+    const three = hitta(bank('a', 'hitta', { name: 'Molntjanst AB' }), bank('b', 'hitta'), bank('c', 'hitta', { name: 'Molntjanst AB' }))
+    const keys = (held: string | null) => placeRows(searchPlace(three, 'hitta', 'molntjanst', NOTHING_READ, held), 'hitta').map((found) => found.key)
+    expect(keys('tx:b')).toEqual(['tx:a', 'tx:b', 'tx:c'])
+    expect(keys(null)).toEqual(['tx:a', 'tx:c'])
+  })
+
   it('searches På väg too', () => {
     expect(keysFound(list, 'pa_vag', 'molntjanst')).toEqual(['tx:v'])
   })
@@ -164,6 +171,11 @@ describe('a fold under a search', () => {
     expect(membersFound('7719')).toEqual(['tx:m2'])
     expect(placeRows(searchPlace(list, 'hitta', '7719', NOTHING_READ), 'hitta')[0].date).toBe('2026-11-05')
     expect(membersFound('annons*')).toEqual(['tx:m1', 'tx:m2'])
+  })
+
+  it('keeps the open row found in it', () => {
+    const found = searchPlace(list, 'hitta', 'hyra', NOTHING_READ, 'tx:m1')
+    expect(placeRows(found, 'hitta').flatMap(foldMembers).map((member) => member.key)).toEqual(['tx:m1'])
   })
 
   it('is left out when none of its rows is found', () => {

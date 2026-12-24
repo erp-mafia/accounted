@@ -159,7 +159,10 @@ describe('the writes', () => {
 
   it('back from the booking screen, a booked row is followed by the next one', () => {
     expect(PAGE).toContain('backHref: decisionInboxHref(row.key, neighbour(keys, row.key, 1) ?? neighbour(keys, row.key, -1), search),')
-    expect(PAGE).toContain('if (next && byKey.has(next)) {')
+    // The rows listed while the page loaded open nothing over it.
+    expect(PAGE).toMatch(/settled\.current = true\n.*\n\s+previousKeys\.current = \[\]\n/)
+    // One the search no longer finds is not opened: the search would be let go of.
+    expect(PAGE).toContain('if (next && rowsByKey(searchPlace(list, next.place, search, faceSources)).has(next.key)) {')
   })
 
   it("the menu's Inkorg row says what the list says", () => {
@@ -263,7 +266,7 @@ describe('the list, one place at a time', () => {
 
 describe('the search over the shown group', () => {
   it('cuts what is listed, stepped through, removed and approved together to the rows it found', () => {
-    expect(PAGE).toContain('const found = useMemo(() => searchPlace(shownList, shown, search, faceSources), [shownList, shown, search, faceSources])')
+    expect(PAGE).toContain('const found = useMemo(() => searchPlace(shownList, shown, search, faceSources, held), [shownList, shown, search, faceSources, held])')
     expect(PAGE).toContain('rows={placeRows(found, shown)}')
     // Removing several at once, and Godkänn's bulk approval.
     expect(PAGE).toContain('return placeRows(found, shown).flatMap((row) => {')
@@ -275,8 +278,17 @@ describe('the search over the shown group', () => {
     expect(PAGE).toContain('onMarkPreviousSystem={searching ? undefined : () => openPreviousConfirm.current?.()}')
   })
 
+  it('reviews the exact matches of what the field says, also while the list still follows it', () => {
+    expect(PAGE).toContain('typedSearch.current = text')
+    expect(PAGE).toContain("const pressed = typed === search ? exact : exactTransactionIds(typed.trim() === '' ? list : searchPlace(shownList, shown, typed, faceSources))")
+    expect(PAGE).toContain('const chosen = new Set(pressed)')
+  })
+
   it('is let go of when a row it does not find is opened, and kept in the address', () => {
-    expect(PAGE).toContain("if (!openFound) setSearch('')")
+    // A row only the chosen way in hides lists every way in again first: the search is asked after that.
+    expect(PAGE).toMatch(/if \(!openListed\) setWantedSource\(null\)\n.*\n\s+else if \(!openFound\) \{\n\s+typedSearch\.current = ''\n\s+setSearch\(''\)/)
+    // The open row it found stays found while it is open, whatever a refresh makes it say.
+    expect(PAGE).toContain('setHeldKey(openRow && openFound ? openRow.key : null)')
     expect(PAGE).toContain('useListViewAddress(DECISION_INBOX_PATH, { [LIST_SEARCH_KEY]: search })')
   })
 

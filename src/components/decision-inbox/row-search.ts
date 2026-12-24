@@ -28,11 +28,12 @@ function rowMatches(row: NextStepRow, query: string, sources: RowFaceSources): b
  * portal's purchases, a feed's rows) found by its own name is whole; else it
  * holds the rows the search found in it, and counts those.
  */
-function foundRow(row: NextStepRow, query: string, sources: RowFaceSources): NextStepRow | null {
-  if (row.subject.kind !== 'fold') return rowMatches(row, query, sources) ? row : null
+function foundRow(row: NextStepRow, query: string, sources: RowFaceSources, held: string | null): NextStepRow | null {
+  const matches = (one: NextStepRow) => one.key === held || rowMatches(one, query, sources)
+  if (row.subject.kind !== 'fold') return matches(row) ? row : null
   if (bankRowMatchesSearch({ description: row.name, date: null, amount: null }, query)) return row
   const { fold } = row.subject
-  const members = fold.members.filter((member) => rowMatches(member, query, sources))
+  const members = fold.members.filter(matches)
   if (members.length === 0) return null
   return { ...row, date: members[0].date, subject: { kind: 'fold', fold: { ...fold, members } } }
 }
@@ -40,17 +41,19 @@ function foundRow(row: NextStepRow, query: string, sources: RowFaceSources): Nex
 /**
  * The list with the shown place cut to the rows the search finds, every
  * other place as it was. The place stays when nothing is found (its list is
- * empty, never another group's). An empty search is the list itself.
+ * empty, never another group's). An empty search is the list itself. The
+ * `held` row stays whatever it says: the open one, found when it opened.
  */
 export function searchPlace(
   list: NextStepList,
   place: NextStepPlace | null,
   search: string,
   sources: RowFaceSources,
+  held: string | null = null,
 ): NextStepList {
   const query = rowSearchQuery(search)
   if (!query || place === null) return list
-  const found = (rows: readonly NextStepRow[]) => rows.flatMap((row) => foundRow(row, query, sources) ?? [])
+  const found = (rows: readonly NextStepRow[]) => rows.flatMap((row) => foundRow(row, query, sources, held) ?? [])
   if (place === 'pa_vag') return { ...list, onTheWay: found(list.onTheWay) }
   return { ...list, groups: list.groups.map((entry) => (entry.group === place ? { ...entry, rows: found(entry.rows) } : entry)) }
 }

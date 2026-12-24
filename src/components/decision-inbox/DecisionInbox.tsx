@@ -246,8 +246,16 @@ function DecisionInboxInner({
   // tabs: a purchase that gets its receipt moves from Hitta to Bokför. The address follows it.
   const [search, setSearch] = useState(() => readListSearch(searchParams))
   useListViewAddress(DECISION_INBOX_PATH, { [LIST_SEARCH_KEY]: search })
+  // What the field says now, for a press made while the list still follows it.
+  const typedSearch = useRef(search)
   // Every row of the group is drawn: as a transition, a long list never holds up the next key.
-  const searchFor = (text: string) => startTransition(() => setSearch(text))
+  const searchFor = (text: string) => {
+    typedSearch.current = text
+    startTransition(() => setSearch(text))
+  }
+  // The open row the search found when it opened: it keeps its place while it is open, also when
+  // what it says changes under it (a document that has now been read).
+  const [heldKey, setHeldKey] = useState<string | null>(null)
   // A filing approved here that is filed only once it is signed: the dialog outlives its row.
   const [signingPrompt, setSigningPrompt] = useState<SigningPrompt | null>(null)
   // Godkänn's spot check before approving all (SpotCheckSample), in place of its list while open.
@@ -335,7 +343,8 @@ function DecisionInboxInner({
   // An open row shows its own place: the keys step through its group, and back lands on its tab.
   const shown = shownPlace(shownList, openRow?.place ?? wantedPlace)
   // The shown group as the search leaves it: what is listed, stepped through and picked. The counts stay the whole group's.
-  const found = useMemo(() => searchPlace(shownList, shown, search, faceSources), [shownList, shown, search, faceSources])
+  const held = openKey === heldKey ? heldKey : null
+  const found = useMemo(() => searchPlace(shownList, shown, search, faceSources, held), [shownList, shown, search, faceSources, held])
   const openFound = openRow === null || rowsByKey(found).has(openRow.key)
   const keys = useMemo(() => openableKeys(placeRows(found, shown), unfolded), [found, shown, unfolded])
   // A row opened out of a fold keeps its fold unfolded, so the keys step through its neighbours and back lands beside it.
@@ -347,8 +356,12 @@ function DecisionInboxInner({
     if (openRow && openRow.place !== wantedPlace) setWantedPlace(openRow.place)
     // A row opened from an address that the chosen way in does not list: every row is listed again.
     if (!openListed) setWantedSource(null)
-    // The same for a row the search does not find.
-    if (!openFound) setSearch('')
+    // The same for a row the search does not find, asked once the way in lists it.
+    else if (!openFound) {
+      typedSearch.current = ''
+      setSearch('')
+    }
+    setHeldKey(openRow && openFound ? openRow.key : null)
   }, [openRow, wantedPlace, openListed, openFound])
   const empty = list.groups.length === 0 && list.onTheWay.length === 0
   useInkorgTracking({ list, byKey, openKey, shown, loading, failed, proposalCount, entered, viaRef: openVia })
@@ -476,12 +489,16 @@ function DecisionInboxInner({
   // after it when the address names one (back from the booking screen, booked: the next one
   // opens, as Inkommande steps on), the proposal's or the question's own page, else the list.
   const settled = useRef(false)
+  // The keys as they were before the last change (the effect after this one).
+  const previousKeys = useRef<string[]>(keys)
   const askedNext = useRef(parseRowKey(searchParams.get(DECISION_INBOX_NEXT_PARAM)))
   // An inbox item the address named (an Inkommande link, ?dokument=): the row it stands in opens.
   const askedItem = useRef(parseItemId(searchParams.get(DECISION_INBOX_ITEM_PARAM)))
   useEffect(() => {
     if (loading || failed || settled.current) return
     settled.current = true
+    // What the list held while it loaded is no row that was decided here: only what is asked for opens.
+    previousKeys.current = []
     const asked = openKey
     if (!asked) {
       const key = askedItem.current ? rowKeyOfItem(list, askedItem.current) : null
@@ -496,23 +513,25 @@ function DecisionInboxInner({
       router.replace(proposalReviewHref(asked.slice(3)))
       return
     }
-    const next = askedNext.current
-    if (next && byKey.has(next)) {
+    const next = askedNext.current ? byKey.get(askedNext.current) : undefined
+    // Only one the search still finds opens by itself: any other would let go of the search.
+    if (next && rowsByKey(searchPlace(list, next.place, search, faceSources)).has(next.key)) {
       setMotion({ direction: 1, completed: true })
       openVia.current = 'next'
-      setOpenKey(next)
+      setOpenKey(next.key)
       return
     }
+    // Its group is listed instead, with the search kept.
+    if (next) setWantedPlace(next.place)
     if (asked.startsWith('q:') && questionsEnabled) {
       router.replace('/questions')
       return
     }
     setOpenKey(null)
-  }, [loading, failed, openKey, byKey, list, router, questionsEnabled])
+  }, [loading, failed, openKey, byKey, list, search, faceSources, router, questionsEnabled])
 
   // A decided row leaves the list: the next one opens by itself (the one after it, else the
   // one before), arriving as a finished one leaves; with none left, back to the list.
-  const previousKeys = useRef<string[]>(keys)
   useEffect(() => {
     const previous = previousKeys.current
     previousKeys.current = keys
@@ -624,8 +643,12 @@ function DecisionInboxInner({
   const exact = useMemo(() => exactTransactionIds(searching ? found : list), [searching, found, list])
   const [reviewing, setReviewing] = useState<readonly ReadyMatch[] | null>(null)
   const pressExact = () => {
-    trackInkorg('inkorg_exact_pressed', { count: exact.length })
-    const chosen = new Set(exact)
+    // The review takes what the field says, also while the list still follows it.
+    const typed = typedSearch.current
+    const pressed = typed === search ? exact : exactTransactionIds(typed.trim() === '' ? list : searchPlace(shownList, shown, typed, faceSources))
+    if (pressed.length === 0) return
+    trackInkorg('inkorg_exact_pressed', { count: pressed.length })
+    const chosen = new Set(pressed)
     setReviewing(toBook.readyMatches.filter((m) => chosen.has(m.transactionId)))
   }
 
