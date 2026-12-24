@@ -64,14 +64,20 @@ function setup(options: { roles?: EnrichmentCompanyRole[]; memberships?: Array<{
       return { data: { personal_number_hash: hashPersonalNumber(ownNumber), email_verified_at: '2026-01-01T00:00:00Z' }, error: null }
     }
     if (table === 'company_members') {
-      return { data: (options.memberships ?? []).map((c) => ({ company: { ...c, archived_at: null } })), error: null }
+      // Two reads of the page: the companies it has under a number, and the picker's leftovers (firstQuestionBackHref).
+      const rows = (options.memberships ?? []).map((c) => ({
+        role: 'owner',
+        company: { ...c, archived_at: null },
+        companies: { ...c, name: 'Exempel', created_at: null, company_settings: null },
+      }))
+      return { data: rows, error: null }
     }
     return { data: null, error: null }
   }
   const from = vi.fn((table: string) => {
     const result = tableResult(table)
     const builder: Record<string, unknown> = {}
-    for (const method of ['select', 'eq']) builder[method] = vi.fn(() => builder)
+    for (const method of ['select', 'eq', 'is', 'order', 'range']) builder[method] = vi.fn(() => builder)
     builder.maybeSingle = vi.fn(async () => result)
     builder.then = (resolve: (value: unknown) => void) => resolve(result)
     return builder
