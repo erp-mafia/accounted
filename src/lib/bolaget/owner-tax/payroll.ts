@@ -28,8 +28,9 @@
  * pay paid while a share was owned. An opening balance is spread evenly
  * over the days from 1 January to its cutover date.
  *
- * Read straight from the payroll tables: owner tax does not depend on the
- * payroll module, it only reads what it booked.
+ * Read straight from the payroll tables, whether or not the payroll package
+ * is on. The one thing taken from the payroll module is its own answer to
+ * whether a payslip was calculated with F-skatt.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { daysBetweenIso } from '@/lib/dates/iso'
