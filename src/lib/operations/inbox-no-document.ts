@@ -19,7 +19,8 @@
  * anything a verifikat, a registered invoice or a bank row holds): a
  * conversation or a notification is no räkenskapsinformation, the mail itself
  * stays in the mailbox, and the arrival keeps its sender and subject. That
- * holds for one Arkiv's routing has moved to Dokument too. A file attached to
+ * holds for one Arkiv's routing has moved to Dokument too, but never for one a
+ * person has given a type there: deleting it is theirs. A file attached to
  * the mail that reads so (a contract, a report) is taken out the Inkorg's own
  * way, "Ta bort ur Inkorgen" (deleteInboxItem): the document stays in the
  * archive and the item can be put back from Senast borttagna, which says why.
@@ -90,6 +91,7 @@ export async function takeOutNoDocument(
 
     const ctx = { supabase, companyId, userId: item.user_id, log: defaultLog }
     if (await isMailText(supabase, companyId, item)) {
+      if (await typedByAPerson(supabase, companyId, item.document_id as string)) return false
       const removed = await runWithActor({ type: 'system', label: INBOX_COPY_ACTOR_LABEL }, () => removeDocument(ctx, item.document_id as string))
       if (!removed.ok) {
         log.warn('mail text with no document not deleted', { inboxItemId, code: removed.code })
@@ -126,4 +128,11 @@ async function isMailText(supabase: SupabaseClient, companyId: string, item: Ite
   if (error) throw new Error(error.message)
   const name = (data as { file_name?: string | null } | null)?.file_name ?? ''
   return name.startsWith('mail-')
+}
+
+/** Whether a person has said in Dokument what the document is (recordHumanClassification). */
+async function typedByAPerson(supabase: SupabaseClient, companyId: string, documentId: string): Promise<boolean> {
+  const { data, error } = await supabase.from('document_classifications').select('id').eq('document_id', documentId).eq('company_id', companyId).eq('decided_by', 'human').limit(1)
+  if (error) throw new Error(error.message)
+  return ((data as Array<{ id: string }> | null) ?? []).length > 0
 }
