@@ -294,9 +294,11 @@ export async function setPayslipAdjustment(
         details: { field: 'avgifter_amount_override', message: SPORTS_COMPENSATION_AVGIFT_ERROR },
       }
     }
-    // Only an avgift sent now: one left on the row from before a calculation
-    // with F-skatt is ignored everywhere, and does not stop a tax adjustment.
-    if (isFSkattPayslip(read) && (patch.avgifter_amount_override ?? 0) > 0) {
+    // Only a new avgift: one left on the row from before a calculation with
+    // F-skatt is ignored everywhere, and the app sends it back with every
+    // field, so it does not stop a tax adjustment.
+    const sentAvgift = patch.avgifter_amount_override ?? 0
+    if (isFSkattPayslip(read) && sentAvgift > 0 && !sameValue(sentAvgift, read.avgifter_amount_override ?? null)) {
       return {
         ok: false,
         code: 'VALIDATION_ERROR',

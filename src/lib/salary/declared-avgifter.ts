@@ -48,8 +48,9 @@ export interface PayslipFSkattColumns {
  * Read from the payslip, never from the employee card. The card says what
  * the person has today; an approved month is booked, declared and reported as
  * it was calculated, and somebody who quits and starts to invoice is switched
- * on the same card. A card changed before the approval clears the calculation
- * (invalidate-calculation.ts), so the run is calculated again with it.
+ * on the same card. A card changed while the run is a draft or in review
+ * clears the calculation (invalidate-calculation.ts), so the run is calculated
+ * again with it; one changed after the approval clears nothing.
  *
  * The engine stores F-skatt as category 'exempt' with no underlag
  * (calculation-engine.ts, step 8; before 2026-08-03 it gave F-skatt pay an
