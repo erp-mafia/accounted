@@ -18,6 +18,7 @@ import {
 import { LoadError } from '@/components/ui/empty-state'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 import { useToast } from '@/components/ui/use-toast'
+import { answerOf } from '@/lib/browser/answer'
 import { getErrorMessage, getResponseErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import type { BookedVoucherCandidate } from '@/lib/bookkeeping/booked-voucher-candidates'
 import { cn, formatCurrency, formatDate } from '@/lib/utils'
@@ -44,7 +45,8 @@ export function LinkBookedVoucherDialog({
   amount: number
   currency: string
   onOpenChange: (open: boolean) => void
-  onLinked: () => Promise<void> | void
+  /** Reads the invoice on the page again. */
+  onLinked: () => Promise<void>
 }) {
   const t = useTranslations('link_booked_voucher')
   const tCommon = useTranslations('common')
@@ -78,24 +80,19 @@ export function LinkBookedVoucherDialog({
     if (!chosen) return
     setFailure(null)
     setLinking(true)
-    try {
-      const response = await fetch(url, {
+    const { ok, status, result, lost } = await answerOf(
+      fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ journal_entry_id: chosen.journal_entry_id }),
-      })
-      if (!response.ok) {
-        setFailure(`${t('failed')}: ${await getResponseErrorMessage(response, context, locale)}`)
-        return
-      }
-      toast({ title: t('done', { voucher: chosen.label }) })
-      await onLinked()
-      onOpenChange(false)
-    } catch (error) {
-      setFailure(`${t('failed')}: ${getErrorMessage(error, { context, locale })}`)
-    } finally {
-      setLinking(false)
-    }
+      }),
+    )
+    if (ok) toast({ title: t('done', { voucher: chosen.label }) })
+    else setFailure(lost ? t('no_answer') : `${t('failed')}: ${getErrorMessage(result, { context, statusCode: status, locale })}`)
+    // Lost: it may be linked, which the page behind then says.
+    if (ok || lost) await onLinked().catch(() => undefined) // the page keeps what it showed; the link has its own answer above
+    setLinking(false)
+    if (ok) onOpenChange(false)
   }
 
   return (

@@ -10997,7 +10997,8 @@
     "consequence": "Inget nytt verifikat skapas. Kan inte ångras.",
     "confirm": "Koppla",
     "done": "Fakturan är kopplad till verifikat {voucher}",
-    "failed": "Fakturan kunde inte kopplas"
+    "failed": "Fakturan kunde inte kopplas",
+    "no_answer": "Vi fick inget svar, så fakturan kan ha kopplats. Stäng rutan och se om den är bokförd innan du kopplar den igen."
   },
   "invoice_link_voucher": {
     "intro": "Välj ett befintligt verifikat som krediterar kundfordran (1510). Inget nytt verifikat skapas: du länkar bara den befintliga som betalning.",

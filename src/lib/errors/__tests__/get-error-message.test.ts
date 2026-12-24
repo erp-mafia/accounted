@@ -442,6 +442,24 @@ describe('getErrorMessage: a VAT registration that refuses an account, by name',
   })
 })
 
+describe('getErrorMessage: an invoice that cannot be linked to a verifikat', () => {
+  it.each(['SI_BOOK_NOT_BOOKABLE', 'SI_BOOK_CONFLICT', 'INVOICE_BOOK_NOT_BOOKABLE', 'INVOICE_REGISTER_VOUCHER_NOT_SALE'] as const)(
+    'shows the sentence written with %s in either language, and the registry\'s when none was',
+    (code) => {
+      const body = {
+        error: {
+          code,
+          message: 'Fakturan har periodiserade rader. Den kan inte kopplas till ett verifikat än.',
+          message_en: 'The invoice has accrued rows. It cannot be linked to a voucher yet.',
+        },
+      }
+      expect(getErrorMessage(body, { locale: 'sv', statusCode: 400 })).toBe(body.error.message)
+      expect(getErrorMessage(body, { locale: 'en', statusCode: 400 })).toBe(body.error.message_en)
+      expect(getErrorMessage({ error: { code, message: 'x' } }, { locale: 'en', statusCode: 400 })).toBe(getErrorEntry(code)?.message_en)
+    },
+  )
+})
+
 describe('getErrorMessage: existing patterns still work', () => {
   it('regex match for "Entry date ... outside fiscal period" on plain string', () => {
     const msg = getErrorMessage('Entry date 2024-06-15 is outside fiscal period "FY 2025"')

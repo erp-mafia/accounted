@@ -10997,7 +10997,8 @@
     "consequence": "No new voucher is created. Cannot be undone.",
     "confirm": "Link",
     "done": "The invoice is linked to voucher {voucher}",
-    "failed": "Could not link the invoice"
+    "failed": "Could not link the invoice",
+    "no_answer": "We got no answer, so the invoice may have been linked. Close this and see whether it is booked before you link it again."
   },
   "invoice_link_voucher": {
     "intro": "Pick an existing posted journal entry that credits accounts receivable (1510). No new entry is created: you only link the existing one as the payment.",

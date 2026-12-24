@@ -366,6 +366,19 @@ const KONTANTMETOD_CUTOFF_NAMED_REFUSALS: ReadonlySet<string> = new Set([
 ])
 
 /**
+ * Linking an unbooked invoice to the verifikat that already books it, each
+ * refusal written where it is refused with what stands in the way
+ * (link-booked.ts, link-booked-invoice.ts). The registry's sentence for the
+ * code is Bokför's, or the agent registration's.
+ */
+const LINK_BOOKED_NAMED_REFUSALS: ReadonlySet<string> = new Set([
+  'SI_BOOK_NOT_BOOKABLE',
+  'SI_BOOK_CONFLICT',
+  'INVOICE_BOOK_NOT_BOOKABLE',
+  'INVOICE_REGISTER_VOUCHER_NOT_SALE',
+])
+
+/**
  * Whether `code` is registered but its entry is not in this runtime yet: in
  * the browser, a code outside FIRST_LOAD_ERROR_CODES in the moment before
  * the registry's sentences have arrived. The caller then answers with the
@@ -928,13 +941,15 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
       // account switched on or off on a connection that changed (it has no
       // account picker to open again, as the registry's says), and a salary to
       // an account the bank would not pay (it names the employees and what to
-      // correct). A conflict says which one it is; the registry's English for
-      // it is the one word.
+      // correct), and an invoice that cannot be linked to a verifikat (it
+      // says what stands in the way). A conflict says which one it is; the
+      // registry's English for it is the one word.
       if (
         locale === 'en' &&
         (FINANCE_LEASE_NAMED_REFUSALS.has(structured.code as string) ||
           KONTANTMETOD_CUTOFF_NAMED_REFUSALS.has(structured.code as string) ||
           VAT_REGISTRATION_NAMED_REFUSALS.has(structured.code as string) ||
+          LINK_BOOKED_NAMED_REFUSALS.has(structured.code as string) ||
           structured.code === 'SALARY_RUN_VACATION_PAY_UNDETERMINED' ||
           structured.code === 'SALARY_RUN_PAYMENT_FILE_MISSING_BANK_DETAILS' ||
           structured.code === 'SALARY_RUN_BANK_PAYMENT_EMPLOYEE_BANK_INVALID' ||
