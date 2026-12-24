@@ -267,6 +267,45 @@ describe('POST /inbound', () => {
     expect(emailMeta?.kindHint).toBe('supplier_invoice')
   })
 
+  describe('an address no inbox has as it is written', () => {
+    const MISSPELT = '"x7f2+lev"@arcim.io'
+    const deliver = async (lookup: { data?: unknown; error?: unknown }) => {
+      vi.mocked(verifyInboundWebhook).mockReturnValue(mockReceivedEvent({ to: [MISSPELT] }) as never)
+      const { supabase, enqueue } = createQueuedMockSupabase()
+      enqueue({ data: null }) // no inbox of that address
+      enqueue(lookup) // the inboxes with its ending
+      enqueue({ data: { created_by: 'user-owner-1' } })
+      enqueue({ data: null }) // per-attachment dup check finds nothing
+      vi.mocked(createClient).mockReturnValue(supabase as never)
+      vi.mocked(uploadAndExtract).mockResolvedValue({ inbox_item_id: 'item-1' } as never)
+      vi.mocked(fetchReceivingEmail).mockResolvedValue({
+        object: 'email', id: 'em_123', to: [MISSPELT], from: 'billing@supplier.com', created_at: '2026-04-20T10:00:00Z',
+        subject: 'Faktura', bcc: null, cc: null, reply_to: null, html: null, text: 'Se bifogad faktura', headers: {},
+        message_id: '<msg@x>', raw: null,
+        attachments: [{ id: 'att_1', filename: 'faktura.pdf', size: 100, content_type: 'application/pdf', content_id: 'cid', content_disposition: 'attachment' }],
+      } as never)
+      vi.mocked(fetchInboundAttachment).mockResolvedValue({
+        id: 'att_1', filename: 'faktura.pdf', contentType: 'application/pdf', buffer: new Uint8Array([0x25, 0x50, 0x44, 0x46]).buffer as ArrayBuffer,
+      })
+      return webhookRoute.handler(createMockRequest('/inbound', { method: 'POST', body: {} }))
+    }
+
+    it('is filed for the one company it can mean, with its tag', async () => {
+      const res = await deliver({ data: [{ id: 'inbox-1', company_id: 'company-1', status: 'active', local_part: 'acme-ab-x7f2' }] })
+      expect(res.status).toBe(200)
+      expect(vi.mocked(uploadAndExtract).mock.calls[0][2]).toBe('company-1')
+      expect(vi.mocked(uploadAndExtract).mock.calls[0][5]?.kindHint).toBe('supplier_invoice')
+    })
+
+    it('answers 410 when that address is stopped, and asks for the mail again when it cannot be read', async () => {
+      const stopped = await deliver({ data: [{ id: 'inbox-1', company_id: 'company-1', status: 'deprecated', local_part: 'acme-ab-x7f2' }] })
+      expect(stopped.status).toBe(410)
+      const unread = await deliver({ error: { message: 'connection reset' } })
+      expect(unread.status).toBe(500)
+      expect(uploadAndExtract).not.toHaveBeenCalled()
+    })
+  })
+
   it('routes an unknown plus-tag with no kind hint instead of dropping the mail (#2129)', async () => {
     vi.mocked(verifyInboundWebhook).mockReturnValue(
       mockReceivedEvent({ to: ['acme-ab-x7f2+faktura@arcim.io'], attachments: [] }) as never,
@@ -1763,8 +1802,10 @@ describe('POST /inbound with several recipients (#2181)', () => {
     ]
     vi.mocked(verifyInboundWebhook).mockReturnValue(mockReceivedEvent({ to, attachments: [] }) as never)
     const { supabase, enqueue, calls } = createQueuedMockSupabase()
-    enqueue({ data: null }) // unknown-a
-    enqueue({ data: null }) // unknown-b
+    for (const _unknown of ['a', 'b']) {
+      enqueue({ data: null }) // no inbox of that address
+      enqueue({ data: [] }) // and none it could mean
+    }
     for (let i = 0; i < 7; i++) {
       enqueue({ data: { id: `inbox-${i}`, company_id: `company-${i}`, status: 'active' } })
     }

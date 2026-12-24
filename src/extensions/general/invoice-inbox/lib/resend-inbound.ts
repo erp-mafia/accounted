@@ -116,11 +116,12 @@ export function extractSharedRecipientsForDomain(
   for (const addr of recipients) {
     // A header or a Received clause may write the address as `Name <a@b>` or `<a@b>`.
     const bare = addr.match(/<([^<>]*)>\s*$/)?.[1] ?? addr
-    const match = bare.match(/^\s*([^@\s]+)@([^@\s]+?)\s*$/)
+    // The part before the @ may stand in quotes (RFC 5321), and hold a space there.
+    const match = bare.match(/^\s*(?:"([^"@]+)"|([^@\s]+))@([^@\s]+?)\s*$/)
     if (!match) continue
-    const [, rawLocal, addrDomain] = match
+    const [, quotedLocal, plainLocal, addrDomain] = match
     if (addrDomain.toLowerCase() !== normalized) continue
-    const lower = rawLocal.toLowerCase()
+    const lower = (quotedLocal ?? plainLocal).toLowerCase()
     if (seen.has(lower)) continue
     seen.add(lower)
     const plus = lower.indexOf('+')
