@@ -164,6 +164,20 @@ export const TimeWeekLockSchema = z.object({
   user_id: z.uuid().optional().describe("Whose week. Omitted: the key's user. Another member of the team only for an owner or admin."),
 })
 
+/** Days one read of the work without hours may span. */
+export const MAX_WORKED_RANGE_DAYS = 31
+
+export const WorkedRangeSchema = z
+  .object({
+    from: saneIsoDateSchema.describe('The first day, YYYY-MM-DD.'),
+    to: saneIsoDateSchema.describe('The last day, YYYY-MM-DD, at most 31 days in all.'),
+  })
+  .superRefine((range, ctx) => {
+    const days = daysBetweenIso(range.from, range.to)
+    if (days < 0) ctx.addIssue({ code: 'custom', path: ['to'], message: 'to is before from' })
+    if (days >= MAX_WORKED_RANGE_DAYS) ctx.addIssue({ code: 'custom', path: ['to'], message: `at most ${MAX_WORKED_RANGE_DAYS} days in all` })
+  })
+
 /** Days a range of weekly sums may span: a year and the days its first and last week reach into. */
 const MAX_RANGE_DAYS = 380
 

@@ -19,11 +19,16 @@ import { fetchCompanySettingsNames } from '@/lib/company/settings-names'
 import { addDaysIso, todayIsoStockholm } from '@/lib/dates/iso'
 import { isoWeekLabel, startOfIsoWeek } from '@/lib/forecast/calendar'
 import { isSaneDateString } from '@/lib/invariants/iso-date'
+import { createLogger } from '@/lib/logger'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { managesByra } from '../access-model'
+import { loadWorkedRecords } from './load-worked'
 import type { TimeKind, TimeListFilterSchema } from './schemas'
 import { lineKey, type TimeLine } from './week'
+import { workedDays, type WorkedDay } from './worked'
 import { timeEntriesOf, withinKey, type TimeEntryRow, type TimeScope } from './write'
+
+const log = createLogger('byra/time')
 
 /** How far back the page looks for what the person usually works on. */
 const RECENT_DAYS = 90
@@ -69,6 +74,12 @@ export interface ByraTimePageData {
   /** Activities they have used lately, most recent first. */
   usedActivities: { client: string[]; internal: string[] }
   clients: TimeClient[]
+  /**
+   * What the person did at the clients this week, a row per client and day.
+   * The page shows the days without hours (withoutTime). Empty for a locked
+   * week. Null when it could not be read.
+   */
+  worked: WorkedDay[] | null
   /** The team's hours of the week, one sum per person: for owners and admins of a team of several, else null. */
   people: TimePerson[] | null
   /** False while the database has no time tables yet (the code shipped before its migration). */
@@ -147,12 +158,28 @@ export async function loadByraTimePage(
   const totals = (register?.totals ?? []).filter((row) => row.team_id === membership.teamId)
   const showsTeam = managesByra(membership.role) && memberIds.length > 1
 
-  const [settingsNames, names] = await Promise.all([
+  const lockedAt = totals.find((row) => row.user_id === userId)?.locked_at ?? null
+  // A week that takes no hours, locked or not yet begun, asks for none.
+  const asksForHours = register !== null && lockedAt === null && weekStart <= today
+
+  const [settingsNames, names, records] = await Promise.all([
     fetchCompanySettingsNames(
       supabase,
       companies.map((company) => company.id),
     ),
     resolvePersonNames(service, showsTeam ? [...memberIds, ...totals.map((row) => row.user_id)] : [userId]),
+    asksForHours
+      ? loadWorkedRecords(
+          supabase,
+          companies.map((company) => company.id),
+          userId,
+          { from: weekStart, to: weekEnd },
+        ).catch((error: unknown) => {
+          // A help to fill the week in: a read that fails costs the page only that.
+          log.error('the work of the week could not be read', error)
+          return null
+        })
+      : [],
   ])
   const displayNames = new Map(settingsNames.map((row) => [row.company_id, row.company_name]))
   const clients = companies
@@ -190,7 +217,7 @@ export async function loadByraTimePage(
     weekEnd,
     weekLabel: isoWeekLabel(weekStart),
     isCurrentWeek: weekStart === startOfIsoWeek(today),
-    lockedAt: byPerson.get(userId)?.locked_at ?? null,
+    lockedAt,
     entries: register?.entries ?? [],
     // A client the person no longer reaches takes no new hours, and absence is not a habit.
     carried: distinctLines(
@@ -198,6 +225,7 @@ export async function loadByraTimePage(
     ).map(({ kind, company_id, client_name, activity }) => ({ kind, company_id, client_name, activity })),
     usedActivities: { client: used('client'), internal: used('internal') },
     clients,
+    worked: records && workedDays(records, new Map(clients.map((client) => [client.id, client.name]))),
     people,
     available: register !== null,
   }

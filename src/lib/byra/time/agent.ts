@@ -7,11 +7,18 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { resolvePersonNames } from '@/lib/attribution/person-names'
 import { getByraMembership } from '@/lib/clients/fetch-client-overview'
+import { fetchCompanySettingsNames } from '@/lib/company/settings-names'
+import { addDaysIso } from '@/lib/dates/iso'
+import { startOfIsoWeek } from '@/lib/forecast/calendar'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { readInSlices } from '@/lib/supabase/read-in-slices'
 import { managesByra } from '../access-model'
 import { isTimeRegisterMissing, listTimeEntries, listTimeWeeks, type TimeListFilter } from './load'
+import { loadWorkedRecords } from './load-worked'
 import type { TimeEntryInput, TimeEntryUpdateInput } from './schemas'
-import { timeEntryWire, timeWeekWire, type TimeEntryWireRow } from './wire'
-import { deleteTimeEntry, setTimeWeekLock, timeRefusal, updateTimeEntry, writeTimeEntries, type TimeEntryRow, type TimeResult, type TimeScope } from './write'
+import { timeEntryWire, timeWeekWire, workedDayWire, type TimeEntryWireRow } from './wire'
+import { withoutTime, workedDays } from './worked'
+import { deleteTimeEntry, setTimeWeekLock, timeEntriesOf, timeRefusal, updateTimeEntry, withinKey, writeTimeEntries, type TimeEntryRow, type TimeResult, type TimeScope } from './write'
 
 export interface TimeCaller {
   service: SupabaseClient
@@ -103,4 +110,61 @@ export function agentListTimeWeeks(caller: TimeCaller, range: { from: string; to
 
 export function agentLockTimeWeek(caller: TimeCaller, input: { day: string; userId?: string; locked: boolean }) {
   return withScope(caller, (scope) => setTimeWeekLock(caller.service, scope, input))
+}
+
+/** The clients the key's user reaches in the team, within the key. */
+async function keyClients(service: SupabaseClient, scope: TimeScope): Promise<string[]> {
+  const pairs = await fetchAllRows<{ company_id: string }>(({ from, to }) =>
+    service
+      .rpc('byra_task_clients_for', { p_user_id: scope.userId, p_for_write: false })
+      .eq('team_id', scope.teamId)
+      .order('company_id', { ascending: true })
+      .range(from, to),
+  )
+  return pairs.map((pair) => pair.company_id).filter((id) => withinKey(scope, id))
+}
+
+/** The clients' names as the app shows them. */
+async function clientNames(service: SupabaseClient, ids: readonly string[]): Promise<Map<string, string>> {
+  const [companies, settingsNames] = await Promise.all([
+    readInSlices<{ id: string; name: string }>(ids, (slice) => service.from('companies').select('id, name').in('id', slice)),
+    fetchCompanySettingsNames(service, ids),
+  ])
+  if (companies.error) throw companies.error
+  const displayNames = new Map(settingsNames.map((row) => [row.company_id, row.company_name]))
+  return new Map(companies.data.map(({ id, name }) => [id, displayNames.get(id) || name]))
+}
+
+/**
+ * The days the key's user worked at a client and has no hours on it. Only
+ * ever the user's own, also for who runs the firm: when in the day someone
+ * worked is theirs alone. A locked week is settled, and has none.
+ */
+export function agentListWorkWithoutTime(caller: TimeCaller, range: { from: string; to: string }) {
+  return withScope(caller, async (scope) => {
+    const [clients, entries, locked] = await Promise.all([
+      keyClients(caller.service, scope),
+      fetchAllRows<TimeEntryRow>(({ from, to }) =>
+        timeEntriesOf(caller.service, scope.teamId)
+          .eq('user_id', scope.userId)
+          .eq('kind', 'client')
+          .gte('worked_on', range.from)
+          .lte('worked_on', range.to)
+          .order('id', { ascending: true })
+          .range(from, to),
+      ),
+      caller.service
+        .from('byra_time_weeks')
+        .select('week_start')
+        .eq('team_id', scope.teamId)
+        .eq('user_id', scope.userId)
+        .gte('week_start', addDaysIso(range.from, -6))
+        .lte('week_start', range.to),
+    ])
+    if (locked.error) throw locked.error
+    const lockedWeeks = new Set(((locked.data ?? []) as Array<{ week_start: string }>).map((week) => week.week_start))
+    const records = await loadWorkedRecords(caller.service, clients, scope.userId, range)
+    const days = workedDays(records, await clientNames(caller.service, [...new Set(records.map((record) => record.company_id))]))
+    return { ok: true, data: { days: withoutTime(days, entries).filter((day) => !lockedWeeks.has(startOfIsoWeek(day.date))).map(workedDayWire) } }
+  })
 }

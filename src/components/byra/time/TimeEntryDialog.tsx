@@ -24,6 +24,7 @@ import type { ByraTimePageData } from '@/lib/byra/time/load'
 import type { TimeEntryRow } from '@/lib/byra/time/write'
 import { TimeLineFields, type DraftLine } from './TimeLineFields'
 import type { TimeEntryBody, TimeRegister } from './use-time-register'
+import type { WorkedDraft } from './WorkWithoutTime'
 
 /** The lengths most entries have, one press away. */
 const QUICK_HOURS = [0.25, 0.5, 1, 1.5, 2]
@@ -35,6 +36,8 @@ interface TimeEntryDialogProps {
   session: number
   /** Change this entry; without it the dialog adds one on `date`. */
   entry?: TimeEntryRow
+  /** What a new entry starts with, and the hours typed so far. */
+  start?: { draft: WorkedDraft; hours: string }
   date: string
   clients: ByraTimePageData['clients']
   usedActivities: ByraTimePageData['usedActivities']
@@ -62,14 +65,14 @@ export function TimeEntryDialog(props: TimeEntryDialogProps) {
   )
 }
 
-function TimeEntryForm({ entry, date: defaultDate, clients, usedActivities, register, session, onOpenChange, onSaved }: TimeEntryDialogProps) {
+function TimeEntryForm({ entry, start, date: defaultDate, clients, usedActivities, register, session, onOpenChange, onSaved }: TimeEntryDialogProps) {
   const t = useTranslations('byra_time')
   const locale = useLocale()
   const [line, setLine] = useState<DraftLine>(
-    entry ? { kind: entry.kind, company_id: entry.company_id, client_name: entry.client_name, activity: entry.activity } : null,
+    entry ? { kind: entry.kind, company_id: entry.company_id, client_name: entry.client_name, activity: entry.activity } : (start?.draft ?? null),
   )
-  const [hoursText, setHoursText] = useState(entry ? formatHours(entry.hours, locale) : '')
-  const [date, setDate] = useState(entry?.worked_on ?? defaultDate)
+  const [hoursText, setHoursText] = useState(entry ? formatHours(entry.hours, locale) : (start?.hours ?? ''))
+  const [date, setDate] = useState(entry?.worked_on ?? start?.draft.date ?? defaultDate)
   const [note, setNote] = useState(entry?.note ?? '')
   const [billed, setBilled] = useState(entry?.kind === 'client' ? entry.billable_hours > 0 : true)
   // Hours to bill follow the hours worked until the person writes another number.

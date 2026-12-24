@@ -1,6 +1,6 @@
 /**
- * The accounting firm's time register as MCP tools: read the hours and the
- * week sums, log, change and remove hours, and lock a week.
+ * The accounting firm's time register as MCP tools: read the hours, the week
+ * sums and the days worked without hours, log, change and remove hours, and lock a week.
  *
  * Company-less, like gnubok_list_byra_tasks: the register is the firm's, the
  * key's user is who the call is for, and a key limited to some companies
@@ -18,6 +18,7 @@ import {
   agentDeleteTimeEntry,
   agentListTimeEntries,
   agentListTimeWeeks,
+  agentListWorkWithoutTime,
   agentLockTimeWeek,
   agentUpdateTimeEntry,
   agentWriteTimeEntries,
@@ -31,8 +32,9 @@ import {
   TimeListFilterSchema,
   TimeWeekLockSchema,
   TimeWeeksRangeSchema,
+  WorkedRangeSchema,
 } from '@/lib/byra/time/schemas'
-import { TimeEntryWire, TimeWeekLockWire, TimeWeekWire } from '@/lib/byra/time/wire'
+import { TimeEntryWire, TimeWeekLockWire, TimeWeekWire, WorkedDayWire } from '@/lib/byra/time/wire'
 import type { TimeResult } from '@/lib/byra/time/write'
 import { saneIsoDateSchema } from '@/lib/invariants/zod'
 import { effectiveCompanyRestriction } from './company-routing'
@@ -115,6 +117,20 @@ export function createByraTimeTools(annotations: { readOnly: McpToolAnnotations;
       catalogVisibility: 'search',
       async execute(args, _companyId, userId, supabase, actor) {
         return dataOf(await agentListTimeWeeks(callerOf(supabase, userId, actor), parse(TimeWeeksRangeSchema, args)))
+      },
+    },
+    {
+      name: 'gnubok_byra_work_without_time',
+      keywords: ['tid', 'glömd tid', 'tid saknas', 'föreslå tid', 'fyll i veckan', 'vad har jag gjort', 'missing hours', 'unlogged work'],
+      title: 'Work Without Hours',
+      description:
+        "Days the key's user worked at a client of the accounting firm and logged no hours on it: verifikat booked by hand, accounts signed off, invoices approved, payroll, VAT, year-end. Only their own. No durations: ask the person how long each took before logging it.",
+      inputSchema: toolInputSchema(WorkedRangeSchema),
+      outputSchema: toolOutputSchema(z.object({ days: z.array(WorkedDayWire) })),
+      annotations: annotations.readOnly,
+      catalogVisibility: 'search',
+      async execute(args, _companyId, userId, supabase, actor) {
+        return dataOf(await agentListWorkWithoutTime(callerOf(supabase, userId, actor), parse(WorkedRangeSchema, args)))
       },
     },
     {

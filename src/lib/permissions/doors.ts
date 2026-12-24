@@ -429,6 +429,7 @@ export const V1_DOORS: Readonly<Record<string, DoorSpec | OutsideDoor>> = Object
   'PATCH /api/v1/byra/time-entries/:id': OUTSIDE.team,
   'DELETE /api/v1/byra/time-entries/:id': OUTSIDE.team,
   'GET /api/v1/byra/time-weeks': OUTSIDE.team,
+  'GET /api/v1/byra/work-without-time': OUTSIDE.team,
   'PUT /api/v1/byra/time-weeks/:week': OUTSIDE.team,
   [`POST ${V1}/pending-operations/:id/approve`]: OUTSIDE.approval,
   [`POST ${V1}/pending-operations/:id/reject`]: OUTSIDE.approval,
