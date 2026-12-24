@@ -77,6 +77,7 @@ import {
   mayRedeliverOverMinuteCap,
   ResendSignatureError,
 } from './lib/resend-inbound'
+import { findAddressedInbox, type AddressedInbox } from './lib/addressed-inbox'
 import {
   rotateCompanyInbox,
   renameCompanyInbox,
@@ -1534,19 +1535,21 @@ export const invoiceInboxExtension: Extension = {
         const sharedRecipients = extractSharedRecipientsForDomain(inboundRecipients(event.data), domain)
         for (const group of groupSharedRecipientsByInbox(sharedRecipients)) {
           localPart ??= group.localPart
-          const { data: inbox, error: inboxError } = await serviceSupabase
-            .from('company_inboxes')
-            .select('id, company_id, status')
-            .eq('local_part', group.localPart)
-            .maybeSingle()
-          // Nothing is known of the address: read as unknown, a mail to two
-          // inboxes was filed for the one and lost for the other. Resend
-          // delivers it again.
-          if (inboxError) {
-            console.error('[invoice-inbox/inbound] Inbox lookup failed:', inboxError.message)
+          let addressed: AddressedInbox | null
+          try {
+            addressed = await findAddressedInbox(serviceSupabase, group)
+          } catch (err) {
+            // Nothing is known of the address: read as unknown, a mail to two
+            // inboxes was filed for the one and lost for the other. Resend
+            // delivers it again.
+            console.error('[invoice-inbox/inbound] Inbox lookup failed:', err instanceof Error ? err.message : String(err))
             return NextResponse.json({ error: 'Inbox lookup failed' }, { status: 500 })
           }
-          if (!inbox) continue
+          if (!addressed) continue
+          const { inbox, tags } = addressed
+          if (addressed.misspelt) {
+            console.warn('[invoice-inbox/inbound] Misspelt address read as the inbox it can only mean', { inboxId: inbox.id })
+          }
           // The active address, or an earlier one a rename kept (crm#1334).
           if (!inboxReceivesMail(inbox.status)) {
             sharedInboxStatus ??= inbox.status
@@ -1559,8 +1562,8 @@ export const invoiceInboxExtension: Extension = {
           // addresses that resolved this company: a tag on an unknown or
           // retired shared address must not ride along. Contradicting tags on
           // one mail resolve to no hint.
-          const { kindHint, conflict } = resolveKindHintForTags(group.tags)
-          const { known, unknownCount } = splitKnownInboxTags(group.tags)
+          const { kindHint, conflict } = resolveKindHintForTags(tags)
+          const { known, unknownCount } = splitKnownInboxTags(tags)
           targets.push({
             companyId: inbox.company_id,
             inboxId: inbox.id,

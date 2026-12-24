@@ -230,6 +230,13 @@ describe('extractSharedRecipientsForDomain (#2181)', () => {
     ).toEqual([])
   })
 
+  it('reads a local part in quotes, also one with a space in it', () => {
+    expect(extractSharedRecipientsForDomain(['"x7f2+lev"@arcim.io', '<"acme-ab x7f2"@arcim.io>'], 'arcim.io')).toEqual([
+      { localPart: 'x7f2', tag: 'lev' },
+      { localPart: 'acme-ab x7f2', tag: null },
+    ])
+  })
+
   it('keeps extractLocalPartForDomain as the first entry', () => {
     const to = ['second-efgh+ver@arcim.io', 'first-abcd@arcim.io']
     expect(extractLocalPartForDomain(to, 'arcim.io')).toEqual(extractSharedRecipientsForDomain(to, 'arcim.io')[0])
