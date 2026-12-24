@@ -44,7 +44,6 @@ import {
 import { loadDebtor } from '@/lib/payments/orders/debtor'
 import { BANK_REFUSED_END_STATUSES } from '@/lib/payments/orders/failed-payments'
 import { salariesLookingPaid } from '@/lib/payments/orders/salary-looks-paid'
-import { endedAtBank } from '@/lib/payments/orders/status'
 import { openPaymentsDoor } from '@/lib/payments/orders/switched-on'
 import type { PaymentOrderRow } from '@/lib/payments/orders/types'
 import { bankPaymentAccountProblem } from '@/lib/payments/swedbank'
@@ -132,7 +131,7 @@ export type SalaryBankPaymentPreview = {
   /**
    * Set when the person must confirm the net pay has not left another way: the
    * run is paid or booked, has a payment file, or had a payment to one of them
-   * that ended at the bank unpaid (an approved run without a file).
+   * that ended unpaid (an approved run without a file).
    */
   confirmation_required: { status: string; payment_file_generated_at: string | null } | null
   /**
@@ -210,18 +209,22 @@ async function salariesThatLeftAccount(
   }
 }
 
-/** Whether an earlier payment of the run to one of them ended at the bank unpaid: the pay may have left another way since. */
-async function anyEndedAtBank({ supabase, companyId }: OperationContext, salaryRunId: string, employeeIds: readonly string[]): Promise<boolean> {
+/**
+ * Whether an earlier payment of the run to one of them ended unpaid, by the
+ * bank or by a person: the pay may have left another way since. One a person
+ * cancelled before the bank had it is as if it was never made.
+ */
+async function anyEndedUnpaid({ supabase, companyId }: OperationContext, salaryRunId: string, employeeIds: readonly string[]): Promise<boolean> {
   const { data, error } = await supabase
     .from('payment_orders')
-    .select('employee_id, status, provider_payment_id, cancelled_by, signed_at')
+    .select('employee_id, status, provider_payment_id')
     .eq('company_id', companyId)
     .eq('salary_run_id', salaryRunId)
     .eq('purpose', 'salary')
     .in('status', BANK_REFUSED_END_STATUSES)
   if (error) throw error
-  const ended = (data ?? []) as Array<Pick<PaymentOrderRow, 'status' | 'provider_payment_id' | 'cancelled_by' | 'signed_at'> & { employee_id: string }>
-  return ended.some((order) => employeeIds.includes(order.employee_id) && endedAtBank(order))
+  const ended = (data ?? []) as Array<Pick<PaymentOrderRow, 'status' | 'provider_payment_id'> & { employee_id: string }>
+  return ended.some((order) => employeeIds.includes(order.employee_id) && (order.status !== 'cancelled' || order.provider_payment_id !== null))
 }
 
 export async function prepareSalaryBankPayment(
@@ -337,7 +340,7 @@ export async function prepareSalaryBankPayment(
   }
 
   const confirmationRequired =
-    run.status !== 'approved' || run.payment_file_generated_at || (await anyEndedAtBank(ctx, run.id, toPay.map((p) => p.row.employee_id)))
+    run.status !== 'approved' || run.payment_file_generated_at || (await anyEndedUnpaid(ctx, run.id, toPay.map((p) => p.row.employee_id)))
       ? { status: run.status, payment_file_generated_at: run.payment_file_generated_at }
       : null
   if (confirmationRequired && !input.confirmedUnpaid && !input.dryRun) {
