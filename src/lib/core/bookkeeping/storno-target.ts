@@ -10,6 +10,7 @@ import {
 } from '@/lib/bookkeeping/errors'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { todayIsoStockholm } from '@/lib/dates/iso'
+import { postedStornosOf } from './correction-chain'
 import { DATE_FIXED_SOURCE_TYPES } from './date-fixed-source-types'
 import { firstBookableDate, type BookableFiscalPeriod } from './period-status'
 import { resolvePeriodStatusForDate } from './period-service'
@@ -191,13 +192,7 @@ export async function standingStornoOf(
   companyId: string,
   originalId: string,
 ): Promise<{ id: string } | null> {
-  const { data, error } = await supabase
-    .from('journal_entries')
-    .select('id')
-    .eq('company_id', companyId)
-    .eq('reverses_id', originalId)
-    .eq('status', 'posted')
-    .limit(1)
+  const { data, error } = await postedStornosOf(supabase, companyId, originalId)
   if (error) throw new BookkeepingDatabaseError('load_stornos_of_original', error.message, error.code)
   return Array.isArray(data) && data.length > 0 ? (data[0] as { id: string }) : null
 }

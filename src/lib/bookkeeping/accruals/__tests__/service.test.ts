@@ -9,6 +9,7 @@ import {
   postDueInstallments,
   replanRemainingInstallments,
 } from '@/lib/bookkeeping/accruals/service'
+import { MAX_CHAIN_WALK } from '@/lib/core/bookkeeping/correction-chain'
 import type { OperationContext } from '@/lib/operations/types'
 import {
   cancelDraftEntry,
@@ -65,6 +66,13 @@ const mockReverseEntry = vi.mocked(reverseEntry)
 
 const COMPANY = 'company-1'
 const USER = 'user-1'
+
+/** The reads of liveEntryOf along a verifikat corrected more times than the walk follows. */
+const chainTooLongToFollow = () =>
+  Array.from({ length: MAX_CHAIN_WALK + 1 }, (_, hop) => [
+    { data: { id: `je-${hop}`, status: 'reversed' } },
+    { data: [{ id: `je-${hop + 1}` }] },
+  ]).flat()
 
 function makeSchedule(overrides: Record<string, unknown> = {}) {
   return {
@@ -936,6 +944,7 @@ describe('cancelSchedulesForSource', () => {
       { data: { id: 'je-sep', status: 'reversed' } }, // live walk: the original
       { data: [{ id: 'je-sep-corr' }] }, // its correction
       { data: { id: 'je-sep-corr', status: 'posted' } }, // live
+      { data: [] }, // no storno stands against it
       { data: { fiscal_period: { period_start: '2026-01-01', period_end: '2026-12-31' } } }, // correction's year
       { data: null }, // schedule -> cancelled
     ])
@@ -966,6 +975,7 @@ describe('cancelSchedulesForSource', () => {
       { data: { id: 'je-sep', status: 'reversed' } },
       { data: [{ id: 'je-sep-corr' }] },
       { data: { id: 'je-sep-corr', status: 'posted' } },
+      { data: [] }, // no storno stands against it
       { data: { fiscal_period: null } },
       { data: null }, // last_error update on the stuck installment
       // No schedule -> cancelled: the correction still carries the month.
@@ -979,6 +989,30 @@ describe('cancelSchedulesForSource', () => {
     )
 
     expect(result).toEqual({ cancelledSchedules: 0, reversedEntries: 0, failedReversals: 1 })
+  })
+
+  it('leaves the schedule active when the chain of corrections is too long to follow', async () => {
+    mockReverseEntry.mockRejectedValueOnce(new EntryAlreadyReversedError())
+    const { supabase, enqueueMany, findCalls } = createQueuedMockSupabase()
+    enqueueMany([
+      { data: [makeSchedule()] },
+      { data: null }, // posted months marked as not reversed
+      { data: null }, // pending -> cancelled
+      { data: null }, // completed -> active
+      { data: [{ id: 'inst-sep', journal_entry_id: 'je-0' }] },
+      ...chainTooLongToFollow(),
+      { data: null }, // last_error update on the stuck installment
+    ])
+
+    const result = await cancelSchedulesForSource(
+      supabase as unknown as SupabaseClient,
+      COMPANY,
+      USER,
+      { supplierInvoiceId: 'si-1' },
+    )
+
+    expect(result).toEqual({ cancelledSchedules: 0, reversedEntries: 0, failedReversals: 1 })
+    expect(findCalls('accrual_schedules', 'update')).not.toContainEqual([expect.objectContaining({ status: 'cancelled' })])
   })
 
   it('requires a source id', async () => {
@@ -1520,6 +1554,7 @@ describe('postDueInstallments: a manual plan follows its origin verifikat', () =
       { data: [makeInstallment({ schedule: manualSchedule })] }, // due installments
       { data: { bookkeeping_locked_through: null } }, // company_settings
       { data: { id: 'je-origin', status: 'posted' } }, // liveEntryOf: the origin
+      { data: [] }, // no storno stands against it
       { count: 1 }, // still pending months
     ])
 
@@ -1547,6 +1582,23 @@ describe('postDueInstallments: a manual plan follows its origin verifikat', () =
     expect(findCalls('accrual_schedule_installments', 'update')[0][0]).toMatchObject({
       last_error: expect.stringMatching(/Ångra periodiseringen/),
     })
+  })
+})
+
+describe('postDueInstallments: an origin corrected more times than the walk follows', () => {
+  it('books no month', async () => {
+    const { supabase, enqueueMany } = createQueuedMockSupabase()
+    enqueueMany([
+      { data: [makeInstallment({ schedule: makeSchedule({ source_kind: 'manual', supplier_invoice_id: null, supplier_invoice_item_id: null }) })] },
+      { data: { bookkeeping_locked_through: null } },
+      ...chainTooLongToFollow(),
+      { data: null }, // last_error on the installment
+    ])
+
+    const result = await postDueInstallments(supabase as unknown as SupabaseClient, COMPANY, { userId: USER, today: '2026-01-20' })
+
+    expect(result).toMatchObject({ posted: 0, failed: 1 })
+    expect(mockCreateDraftEntry).not.toHaveBeenCalled()
   })
 })
 
