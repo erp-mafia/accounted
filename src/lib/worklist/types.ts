@@ -376,6 +376,22 @@ export const WORKLIST_CATEGORIES = [
    */
   'documents_to_sign',
   /**
+   * Declarations that lie at Skatteverket and wait for a BankID signature
+   * ("Signera momsdeklarationen Q3 2026"), one item per period,
+   * opening the page with the signing link. Skatteverket counts none of them
+   * as filed before it is signed.
+   * Pending:  a momsdeklaration locked for signing or an
+   *           arbetsgivardeklaration with a signing link, on a period not
+   *           known to be filed, that Accounted has seen unsigned lately:
+   *           readReturnsToSign of lib/worklist/returns-to-sign.ts.
+   * Done:     signed, deleted by Skatteverket or by a person, replaced by a new
+   *           upload, or the period is marked as filed.
+   * The item stands in for the period's own deadline_action item, which is
+   * then left out of that count (lib/worklist/aggregate.ts): one thing to do,
+   * told once.
+   */
+  'return_to_sign',
+  /**
    * Bank payments that did not go through. Shown in the Nu band: the supplier,
    * or the employee, is not paid. Three kinds, all in
    * lib/payments/orders/failed-payments.ts:
@@ -587,6 +603,37 @@ export interface DocumentToSignDue {
   role_label: string | null
   /** When the request stops taking signatures (ISO timestamp). */
   expires_at: string
+}
+
+/**
+ * One declaration that lies at Skatteverket unsigned: the Att göra row "Signera
+ * momsdeklarationen {period}" or "Signera AGI {period}", which opens the page
+ * with the signing link (return_to_sign).
+ */
+export interface ReturnToSignDue {
+  kind: 'vat' | 'agi'
+  period_type: 'monthly' | 'quarterly' | 'yearly'
+  /** Calendar year of the period; for a yearly one, the year the räkenskapsår ends. */
+  year: number
+  /** 1-12 monthly, 1-4 quarterly, 1 yearly. */
+  period: number
+  /** The period as the deadline list writes it: `2026-10`, `2026-Q3`, `2026` or `2025/2026`. */
+  tax_period: string
+  /** It corrects a return Skatteverket already has for the period. */
+  correction: boolean
+  /** The last day to file it (ISO yyyy-MM-dd). Null for a correction, and when no day can be placed. */
+  due_date: string | null
+  /**
+   * The day Skatteverket deletes it if nobody signs (ISO yyyy-MM-dd). Null for
+   * an arbetsgivardeklaration: Skatteverket names no day for one.
+   */
+  deleted_on: string | null
+  /** The day to sign it by: the first of the two above. Null when neither is known. */
+  sign_by: string | null
+  /** The period's rows in deadline_action that this one stands in for. */
+  deadline_ids: string[]
+  /** The page with the signing link. */
+  href: string
 }
 
 /**

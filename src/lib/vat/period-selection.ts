@@ -24,6 +24,7 @@ import {
   mostRecentEndedVatPeriod,
   nextVatPeriod,
 } from './period-defaults'
+import { vatFilingPeriodFromTaxPeriod } from './filing-record'
 import type { MomsPeriod, VatPeriodType } from '@/types'
 
 export interface VatPeriodSelection {
@@ -32,6 +33,22 @@ export interface VatPeriodSelection {
   year: number
   /** 1-12 for monthly, 1-4 for quarterly, always 1 for yearly. */
   period: number
+}
+
+/**
+ * The Moms page on a period whose declaration waits for its signature at
+ * Skatteverket (?sign=2026-Q3, the period's deadline label). The most recently
+ * ended period, which the page otherwise opens on, is a later one as soon as
+ * the next period has ended.
+ */
+export function vatReturnToSignHref(taxPeriod: string): string {
+  return `/reports/vat-declaration?sign=${encodeURIComponent(taxPeriod)}`
+}
+
+/** The period such an address names, or null. */
+export function vatReturnToSignFrom(sign: string | null): VatPeriodSelection | null {
+  const named = vatFilingPeriodFromTaxPeriod(sign)
+  return named && { periodType: named.period_type, year: named.year, period: named.period }
 }
 
 /**

@@ -2207,7 +2207,7 @@ export const skatteverketExtension: Extension = {
             `submission_${redovisningsperiod}`,
             await lockedSubmissionState(
               ctx,
-              { redovisare, redovisningsperiod, signeringsLank: data.signeringsLank },
+              { redovisare, redovisningsperiod, ...vatPeriodFromRequest(request), signeringsLank: data.signeringsLank },
               lockedAt,
             )
           )
@@ -3734,17 +3734,8 @@ async function parseQueryParams(
   return { redovisare, redovisningsperiod }
 }
 
-/**
- * Complete the moms deadline for the period identified by the request's
- * optional periodType/year/period query params. Every moms deadline type is
- * passed: the cadences' tax_period formats never overlap, so the label alone
- * picks the row. Best-effort by design (completeTaxDeadline never throws).
- */
-async function completeVatDeadlineFromRequest(
-  request: Request,
-  ctx: ExtensionContext,
-  newStatus: 'submitted' | 'confirmed'
-): Promise<void> {
+/** The period named by the request's optional periodType/year/period query params; null without them. */
+function vatPeriodFromRequest(request: Request): { periodType: VatPeriodType; year: number; period: number } | null {
   const url = new URL(request.url)
   const periodType = url.searchParams.get('periodType') as VatPeriodType | null
   const year = Number(url.searchParams.get('year'))
@@ -3756,13 +3747,29 @@ async function completeVatDeadlineFromRequest(
     !year ||
     !period
   ) {
-    return
+    return null
   }
+  return { periodType, year, period }
+}
+
+/**
+ * Complete the moms deadline for the period the request names
+ * (vatPeriodFromRequest). Every moms deadline type is
+ * passed: the cadences' tax_period formats never overlap, so the label alone
+ * picks the row. Best-effort by design (completeTaxDeadline never throws).
+ */
+async function completeVatDeadlineFromRequest(
+  request: Request,
+  ctx: ExtensionContext,
+  newStatus: 'submitted' | 'confirmed'
+): Promise<void> {
+  const named = vatPeriodFromRequest(request)
+  if (!named) return
   await completeTaxDeadline(
     ctx.supabase,
     ctx.companyId,
     [...VAT_FILING_DEADLINE_TYPES],
-    await vatPeriodTaxLabel(ctx.supabase, ctx.companyId, { periodType, year, period }),
+    await vatPeriodTaxLabel(ctx.supabase, ctx.companyId, named),
     newStatus
   )
 }

@@ -6,6 +6,7 @@ import { completeTaxDeadline } from '@/lib/deadlines/complete-tax-deadline'
 import { agiReportingPeriod, formatAgiPeriodDashed } from '@/lib/deadlines/agi-reporting-period'
 import { addMonthsIso, previousMonthEndIso } from '@/lib/dates/iso'
 import { isSalaryExtraRunsEnabled } from '@/lib/env/salary-extra-runs-switch'
+import { isSandboxCompanyOrThrow } from '@/lib/sandbox/guard'
 import { agiGetKvittenser } from './agi-client'
 import { isApigwClientRefusal } from './api-client'
 import { auditUserIdFor } from './audit'
@@ -63,6 +64,8 @@ export type AgiReconcileOutcome =
   | { status: 'no_token' }
   | { status: 'expired_token'; error: string }
   | { status: 'no_company_settings' }
+  /** A sandbox company: Skatteverket was not asked. */
+  | { status: 'sandbox' }
   /**
    * Skatteverket's gateway refused the APIGW client, see above. `route` is the
    * client that was (or would have been) refused; `asked` is false when the
@@ -243,6 +246,8 @@ export async function reconcileAgiDeclaration(
   if (opts.refusedRoutes?.has(route)) {
     return { status: 'gateway_refused', route, asked: false }
   }
+
+  if (await isSandboxCompanyOrThrow(supabase, companyId)) return { status: 'sandbox' }
 
   let kvittRes: Awaited<ReturnType<typeof agiGetKvittenser>>
   try {

@@ -89,6 +89,7 @@ import { listInvoicesAfterFailedPayment, listPaymentsInStoppedSignings, listSala
 import { readUnsignedPayments } from '@/lib/payments/orders/unsigned-payments'
 import { signingSwitchedOn } from '@/lib/signing/switched-on'
 import { filterOpenDeadlines } from '@/lib/deadlines/open'
+import { readReturnsToSign } from './returns-to-sign'
 import type {
   AttestedToPayDue,
   BankSwitchDue,
@@ -100,6 +101,7 @@ import type {
   PaymentPaidTwiceDue,
   PaymentsToSignDue,
   PaymentsVerificationDue,
+  ReturnToSignDue,
   SkattekontoPaymentDue,
   SuggestedMatch,
   SupplierInvoiceAttestDue,
@@ -876,19 +878,22 @@ export async function getOverdueInvoicesDue(
 /**
  * Deadlines needing attention: same predicate as
  * lib/deadlines/status-engine.ts getDeadlinesNeedingAttention(), as a
- * head-count so badges don't fetch rows.
+ * head-count so badges don't fetch rows. `except`: the ids of those another
+ * row of Att göra stands in for (ReturnToSignDue.deadline_ids).
  */
 export async function countDeadlinesNeedingAction(
   supabase: SupabaseClient,
   companyId: string,
+  except: readonly string[] = [],
 ): Promise<number> {
-  const { count, error } = await filterOpenDeadlines(
+  const needing = filterOpenDeadlines(
     supabase
       .from('deadlines')
       .select('id', { count: 'exact', head: true })
       .eq('company_id', companyId),
   )
     .in('status', ['action_needed', 'overdue'])
+  const { count, error } = await (except.length > 0 ? needing.not('id', 'in', `(${except.join(',')})`) : needing)
   if (error) return logAndZero('deadline_action', companyId, error)
   return count ?? 0
 }
@@ -1900,6 +1905,24 @@ export async function countDocumentsToSign(
   now: Date = new Date(),
 ): Promise<number> {
   return (await listDocumentsToSign(supabase, companyId, userId, now)).length
+}
+
+/**
+ * The declarations that lie at Skatteverket and wait for a signature
+ * (lib/worklist/types.ts return_to_sign), the most pressing first. Soft-fails
+ * to an empty list, like every count here.
+ */
+export async function listReturnsToSign(
+  supabase: SupabaseClient,
+  companyId: string,
+  now: Date = new Date(),
+): Promise<ReturnToSignDue[]> {
+  try {
+    return await readReturnsToSign(supabase, companyId, now)
+  } catch (err) {
+    logAndZero('return_to_sign', companyId, err)
+    return []
+  }
 }
 
 /** 1 when the payments verification is due to start or renew, else 0 (see listPaymentsVerificationDue). */

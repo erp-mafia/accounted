@@ -9,6 +9,7 @@ import {
   bookedDeclarationFor,
   bookedDeclarations,
   parseDeclaredPeriod,
+  readAgiMonthsOnSkattekonto,
   readBookedDeclarations,
 } from '../skattekonto-declared-periods'
 
@@ -187,6 +188,38 @@ describe('bookedDeclarationFor', () => {
     ['moms_monthly', null, 'Moms okt 2026'],
   ])('%s %s is not answered by "%s"', (type, period, text) => {
     expect(find(type, period, text)).toBeNull()
+  })
+})
+
+describe('readAgiMonthsOnSkattekonto', () => {
+  it('has every month an AGI shows for: booked, still to be booked, or as a beslut', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({
+      data: [
+        row('Arbetsgivaravgift aug 2026'),
+        row('Avdragen skatt sept 2026'),
+        row('Arbetsgivaravgift nov 2026', '2026-12-14', -1000, 'upcoming'),
+        row('Beslut 261215 avdragen skatt dec 2026', '2026-12-15'),
+        // None of these is a filed AGI.
+        row('Moms okt 2026'),
+        row('Beslut 261103 moms juli 2026 - sept 2026'),
+        row('Skönsbeskattning arbetsgivaravgift juni 2026'),
+        row('Arbetsgivaravgift maj 2026', '2026-06-12', -1000, 'kronofogden'),
+      ].map((r, index) => ({ id: `r${index}`, ...r })),
+    })
+    await expect(readAgiMonthsOnSkattekonto(supabase as never, 'company-1')).resolves.toEqual(
+      new Set(['2026-08', '2026-09', '2026-11', '2026-12']),
+    )
+  })
+
+  it('a beslut on an AGI is still no booked declaration', () => {
+    expect(bookedDeclarations([row('Beslut 261215 arbetsgivaravgift nov 2026', '2026-12-15')])).toEqual([])
+  })
+
+  it('throws when the rows cannot be read', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: null, error: { message: 'boom' } })
+    await expect(readAgiMonthsOnSkattekonto(supabase as never, 'company-1')).rejects.toThrow()
   })
 })
 
