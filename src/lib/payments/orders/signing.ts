@@ -1107,6 +1107,23 @@ async function sendAndSign(
  */
 type OnClaimed = (batchId: string) => Promise<void>
 
+/**
+ * What the caller of a restart brings besides the signer. linkOrderIds: the
+ * payments of the payment signing link it comes from (order_ids), signed
+ * together or not at all, since the link's page shows them all and their total,
+ * also when it says that they are signed. Betalningar names none, and signs
+ * what is left.
+ */
+interface RestartCaller {
+  onClaimed?: OnClaimed
+  linkOrderIds?: readonly string[]
+}
+
+/** Whether these are all the payments the signing link asks for; always, for a caller without one. */
+function signsWholeLink({ linkOrderIds = [] }: RestartCaller, toSign: ReadonlyArray<Pick<PaymentOrderRow, 'id'>>): boolean {
+  return linkOrderIds.every((id) => toSign.some((order) => order.id === id))
+}
+
 /** The payments are claimed: a caller that cannot take note of it stops nothing, or they would wait claimed and unsent. */
 async function tellClaimed(ctx: OperationContext, onClaimed: OnClaimed | undefined, batchId: string): Promise<void> {
   if (!onClaimed) return
@@ -1326,10 +1343,11 @@ async function rememberTypedSigner(ctx: OperationContext, signer: SignerInput): 
  * What still waits is signed through rebatch_payment_orders_for_signing,
  * which re-checks every invoice under lock: the same signing when nothing
  * dropped out, otherwise a new one over the same payments, never new ones.
+ * For a payment signing link nothing is signed when one dropped out.
  */
 export async function restartPaymentSigning(
   ctx: OperationContext,
-  input: { batchId: string; method: SigningMethod; signer: SignerInput; returnOrigin?: string | null; returnPath?: string | null; onClaimed?: OnClaimed },
+  input: { batchId: string; method: SigningMethod; signer: SignerInput; returnOrigin?: string | null; returnPath?: string | null } & RestartCaller,
 ): Promise<OperationOutcome<SigningView>> {
   const provider = await getPaymentInitiationProvider(ctx.companyId)
   if (!provider) return { ok: false, code: 'PAYMENTS_UNAVAILABLE' }
@@ -1377,7 +1395,7 @@ export async function restartPaymentSigning(
   // it is cancelled at the bank and created again under a new quote, as after
   // an expired signing (a cancel the bank does not confirm holds it for a person).
   if (waiting.some((order) => abroadQuoteLapsed(order, Date.now()))) {
-    return sayingWhoSigns(await recreateAfterExpiredSigning(ctx, provider, party.ctx, batch, plan.method, ret, { ok: false, code: 'PAYMENT_ABROAD_QUOTE_EXPIRED' }, input.onClaimed), built)
+    return sayingWhoSigns(await recreateAfterExpiredSigning(ctx, provider, party.ctx, batch, plan.method, ret, { ok: false, code: 'PAYMENT_ABROAD_QUOTE_EXPIRED' }, input), built)
   }
 
   const unpayable = await unpayableOrders(writer, waiting)
@@ -1407,6 +1425,7 @@ export async function restartPaymentSigning(
 
   const still = ((await loadBatch(writer, ctx.companyId, batch.id))?.orders ?? []).filter(isWaiting)
   if (still.length === 0) return { ok: false, code: 'PAYMENT_SIGNING_NOTHING_TO_SIGN' }
+  if (!signsWholeLink(input, still)) return { ok: false, code: 'PAYMENT_SIGNING_LINK_ORDERS_CHANGED' }
   if (still.length !== waiting.length) {
     // Fewer payments than planned for: the basket rules are checked again for what is left.
     plan = await planSigning(provider, party.ctx, still.length, input.method, abroad)
@@ -1445,7 +1464,7 @@ export async function restartPaymentSigning(
   // The payments had an authorisation before (this signing started once) and
   // the bank refuses to start another on them: they are recreated.
   if (batch.provider_authorisation_id && isStaleAuthorisationRefusal(started)) {
-    return sayingWhoSigns(await recreateAfterExpiredSigning(ctx, provider, party.ctx, next, plan.method, ret, started, input.onClaimed), built)
+    return sayingWhoSigns(await recreateAfterExpiredSigning(ctx, provider, party.ctx, next, plan.method, ret, started, input), built)
   }
   if (started.details?.authorisation_exists !== true) return started
   // It refuses for one that is not made anew that way. While the start that
@@ -1545,7 +1564,7 @@ async function recreateAfterExpiredSigning(
   method: SigningMethod,
   ret: SigningReturnOrigin | null,
   refusal: SigningRefusal,
-  onClaimed: OnClaimed | undefined,
+  caller: RestartCaller,
 ): Promise<OperationOutcome<SigningView>> {
   const providerCode = refusal.details?.provider_code
   ctx.log.warn('bank refused a new authorisation on signed-before payments; recreating them', { batchId: expired.id, code: providerCode })
@@ -1556,6 +1575,8 @@ async function recreateAfterExpiredSigning(
     const code = stopped.kept.length > 0 && isStaleAuthorisationRefusal(refusal) ? SIGNING_NOT_REPEATABLE : refusal.code
     return withSigningAsItStands(ctx, expired.id, { ...refusal, code, details: { ...(refusal.details ?? {}), held_for_person: stopped.kept, recreated: false } })
   }
+  // One of them was let go for good (its invoice is paid): the others are back to approved, at no bank.
+  if (!signsWholeLink(caller, stopped.released.map((r) => r.order))) return { ok: false, code: 'PAYMENT_SIGNING_LINK_ORDERS_CHANGED' }
 
   const writer = createServiceClient()
   const { data: claim, error: claimError } = await writer.rpc('claim_payment_orders_for_signing', {
@@ -1573,7 +1594,7 @@ async function recreateAfterExpiredSigning(
       details: { claim_code: claimed.code, claim_details: claimed.details as Record<string, unknown> | undefined, recreated: false },
     }
   }
-  await tellClaimed(ctx, onClaimed, claimed.batch.id)
+  await tellClaimed(ctx, caller.onClaimed, claimed.batch.id)
   const previous = new Map(stopped.released.map((r) => [r.order.id, r.providerPaymentId]))
   await logPaymentOrderEvents(
     writer,

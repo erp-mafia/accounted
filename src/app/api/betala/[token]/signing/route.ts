@@ -5,8 +5,8 @@ import { resolveRequestAppOrigin } from '@/lib/domains/trusted-app-origin'
 import { sessionFailureResponse } from '@/lib/operations/session'
 import { startPaymentSigning, startSecondSignature } from '@/lib/payments/orders/signing'
 import { typedPersonalNumber, withSigningLinkToken } from '@/lib/payments/orders/signing-link-route'
-import { answerLinkPoll, answerLinkRestart, linkSigningToContinue } from '@/lib/payments/orders/signing-link-signing'
-import { loadSigningLinkBasket, recordSigningLinkBatch } from '@/lib/payments/orders/signing-links'
+import { answerLinkPoll, answerLinkRestart, linkSigningNote, linkSigningToContinue } from '@/lib/payments/orders/signing-link-signing'
+import { loadSigningLinkBasket } from '@/lib/payments/orders/signing-links'
 
 // One bank call per payment (up to 100), a basket and BankID, as the session
 // route: a function cut off mid-signing leaves its orders in payment with an
@@ -69,6 +69,7 @@ export const POST = withSigningLinkToken<{ token: string }>('payment_signing.sta
   if (basket.state !== 'ready') {
     return sessionFailureResponse({ ok: false, code: 'PAYMENT_SIGNING_LINK_ORDERS_CHANGED', details: { state: basket.state } }, log, requestId)
   }
+  const note = linkSigningNote(ctx)
   const outcome = await startPaymentSigning(op, {
     orderIds: link.order_ids,
     method: validation.data.method,
@@ -78,9 +79,10 @@ export const POST = withSigningLinkToken<{ token: string }>('payment_signing.sta
     // The signing is the link's as soon as the payments are in it, before the
     // bank answers: a press or a reload meanwhile, or after a start the bank
     // refused, continues it instead of reading as payments changed elsewhere.
-    onClaimed: (batchId) => recordSigningLinkBatch(service, link.id, batchId),
+    onClaimed: note,
   })
   if (!outcome.ok) return sessionFailureResponse(outcome, log, requestId)
   if (outcome.dryRun) return NextResponse.json({ data: outcome.preview })
+  await note(outcome.data.batch_id)
   return NextResponse.json({ data: outcome.data })
 })

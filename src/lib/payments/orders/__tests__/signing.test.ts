@@ -1520,6 +1520,60 @@ describe('restartPaymentSigning', () => {
     expect(provider.startSigning).toHaveBeenCalledWith(expect.anything(), { kind: 'payment', providerPaymentId: 'pay-1', product: 'swedish-giro' }, 'qr', null)
   })
 
+  describe('from a payment signing link, whose page shows all of its payments and their total', () => {
+    const fromLink = () => restartPaymentSigning(ctx, { batchId: 'batch-1', method: 'qr', signer: SIGNER, onClaimed, linkOrderIds: ['o2', 'o1'] })
+    const both = [waitingOrder('o1', 1), waitingOrder('o2', 2)]
+    const basket = (overrides: Parameters<typeof batch>[0] = {}) => batch({ provider_batch_id: 'basket-old', ...overrides })
+    const changed = { ok: false, code: 'PAYMENT_SIGNING_LINK_ORDERS_CHANGED' }
+
+    it('signs them all while the bank holds them all', async () => {
+      const provider = fakeProvider()
+      registerPaymentInitiationProvider(provider)
+      db.setTable('payment_order_batches', [{ data: basket() }, { data: basket() }, { data: basket() }, { data: basket({ status: 'awaiting_signature', provider_authorisation_id: 'auth-1' }) }])
+      db.setTable('payment_orders', [{ data: both }, { data: both }, { data: both }, { data: [{ id: 'o1' }, { id: 'o2' }] }, { data: both }])
+      db.setTable('rpc:rebatch_payment_orders_for_signing', { data: { ok: true, same: true, batch: basket(), orders: both } })
+
+      expect(await fromLink()).toMatchObject({ ok: true, data: { batch_id: 'batch-1', status: 'awaiting_signature' } })
+      expect(provider.startSigning).toHaveBeenCalledTimes(1)
+    })
+
+    it.each([
+      [
+        'the bank has let one of them go',
+        fakeProvider({ getPaymentState: vi.fn().mockResolvedValueOnce({ providerStatus: 'RCVD', status: 'submitted', messages: [] }).mockResolvedValueOnce({ providerStatus: 'CANC', status: 'cancelled', messages: [] }) }),
+        invoiceFor('o2'),
+        [{ data: both }, { data: [both[0]] }],
+      ],
+      ['the invoice of one was paid another way', fakeProvider(), invoiceFor('o2', { status: 'paid', remaining_amount: 0 }), [{ data: both }, { data: { id: 'o2' } }, { data: [both[0]] }]],
+    ])('signs none of them when %s', async (_, provider, invoice, orders) => {
+      registerPaymentInitiationProvider(provider)
+      db.setTable('supplier_invoices', { data: [invoiceFor('o1'), invoice] })
+      db.setTable('payment_order_batches', { data: basket() })
+      db.setTable('payment_orders', orders)
+
+      expect(await fromLink()).toEqual(changed)
+      expect(releases()).toEqual([expect.objectContaining({ p_order_id: 'o2' })])
+      expect(db.findCalls('rpc:rebatch_payment_orders_for_signing', 'rpc')).toEqual([])
+      expect(provider.startSigning).not.toHaveBeenCalled()
+      expect(onClaimed).not.toHaveBeenCalled()
+    })
+
+    it('makes none of them anew when the bank takes no second BankID on them and one is let go for good', async () => {
+      const provider = fakeProvider({ startSigning: vi.fn().mockRejectedValue(new PaymentProviderError('format', 'FORMAT_ERROR', false, 400)) })
+      registerPaymentInitiationProvider(provider)
+      const signedOnce = basket({ provider_authorisation_id: 'auth-old' })
+      db.setTable('payment_order_batches', { data: signedOnce })
+      db.setTable('payment_orders', [{ data: both }, { data: both }, { data: both }, { data: both }, { data: { id: 'o1', status: 'submitted', outcome_unknown_at: null } }, { data: { id: 'o2', status: 'submitted', outcome_unknown_at: null } }])
+      db.setTable('rpc:rebatch_payment_orders_for_signing', { data: { ok: true, same: true, batch: signedOnce, orders: both } })
+      db.setTable('rpc:release_payment_order', [{ data: { ok: true, status: 'approved' } }, { data: { ok: true, status: 'cancelled' } }])
+
+      expect(await fromLink()).toEqual(changed)
+      expect(provider.cancelPayment).toHaveBeenCalledTimes(2)
+      expect(db.findCalls('rpc:claim_payment_orders_for_signing', 'rpc')).toEqual([])
+      expect(provider.createPayment).not.toHaveBeenCalled()
+    })
+  })
+
   describe('after the bank let the BankID expire', () => {
     const signedOnce = batch({ signing_target: 'payment', order_count: 1, provider_authorisation_id: 'auth-old' })
     const fresh = batch({ id: 'batch-2', signing_target: 'payment', order_count: 1 })

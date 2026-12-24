@@ -26,6 +26,25 @@ export function linkSigningToContinue({ state, batch }: Pick<Awaited<ReturnType<
 }
 
 /**
+ * Notes on the link which signing its payments are in: as soon as they are
+ * claimed, before the bank is asked for anything, and again once the bank has
+ * answered should that note have been lost. A lost note costs nothing the
+ * poll cannot recover (signingBelongsToLink).
+ */
+export function linkSigningNote({ link, service, log }: SigningLinkRouteContext): (batchId: string) => Promise<void> {
+  let noted = link.batch_id
+  return async (batchId) => {
+    if (batchId === noted) return
+    try {
+      await recordSigningLinkBatch(service, link.id, batchId)
+      noted = batchId
+    } catch (error) {
+      log.warn('payment signing link batch not recorded', { message: error instanceof Error ? error.message : String(error) })
+    }
+  }
+}
+
+/**
  * Where the link's BankID stands, asked with the typed signer: for a screen
  * that shows it, or for a press that picks it up (pollPaymentSigning). A
  * finalised signing consumes the link (signingLinkDone: a failed second
@@ -45,11 +64,14 @@ export async function answerLinkPoll({ link, service, op, log, requestId }: Sign
 
 /**
  * BankID again on a signing of the link whose payments wait unsigned at the
- * bank. The payments may move to a new signing: the link follows them. A
- * payment that cannot be signed again is answered for the signer here, who has
- * no Betalningar to cancel it on (PAYMENT_SIGNING_LINK_NOT_REPEATABLE). When
- * the start this press came after has opened its BankID meanwhile, or got it
- * signed, nothing is left to start: the press gets where that signing stands.
+ * bank: on all of the link's payments, as the first press, or on none when the
+ * bank has let one of them go or its invoice was paid meanwhile
+ * (PAYMENT_SIGNING_LINK_ORDERS_CHANGED). The payments may move to a new
+ * signing: the link follows them. A payment that cannot be signed again is
+ * answered for the signer here, who has no Betalningar to cancel it on
+ * (PAYMENT_SIGNING_LINK_NOT_REPEATABLE). When the start this press came after
+ * has opened its BankID meanwhile, or got it signed, nothing is left to start:
+ * the press gets where that signing stands.
  */
 export async function answerLinkRestart(
   request: Request,
@@ -58,13 +80,15 @@ export async function answerLinkRestart(
   input: { method: SigningMethod; signer: SignerInput },
 ): Promise<NextResponse> {
   const { link, service, op, log, requestId, returnPath } = ctx
+  const note = linkSigningNote(ctx)
   const outcome = await restartPaymentSigning(op, {
     batchId,
     method: input.method,
     signer: input.signer,
     returnOrigin: await resolveRequestAppOrigin(request, { onLookupFailure: 'canonical' }),
     returnPath,
-    onClaimed: (claimedBatchId) => recordSigningLinkBatch(service, link.id, claimedBatchId),
+    linkOrderIds: link.order_ids,
+    onClaimed: note,
   })
   if (!outcome.ok) {
     if (outcome.code === 'PAYMENT_SIGNING_NOT_ACTIVE' || outcome.code === 'PAYMENT_SIGNING_NOTHING_TO_SIGN') {
@@ -75,5 +99,6 @@ export async function answerLinkRestart(
     return sessionFailureResponse({ ...outcome, code }, log, requestId)
   }
   if (outcome.dryRun) return NextResponse.json({ data: outcome.preview })
+  await note(outcome.data.batch_id)
   return NextResponse.json({ data: outcome.data })
 }

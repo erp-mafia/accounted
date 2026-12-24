@@ -239,6 +239,8 @@ describe('POST /api/betala/:token/signing', () => {
       returnPath: `/betala/${token}`,
       onClaimed: expect.any(Function),
     })
+    // The link remembers its signing, so a reopened link resumes it.
+    expect(db.payloads('payment_signing_links', 'update')).toEqual([{ batch_id: BATCH }])
   })
 
   it('remembers its signing as soon as the payments are in it, so a start that then fails can still be continued', async () => {
@@ -253,6 +255,20 @@ describe('POST /api/betala/:token/signing', () => {
     expect(status).toBe(503)
     expect(body.error.code).toBe('PAYMENT_PROVIDER_UNAVAILABLE')
     expect(db.payloads('payment_signing_links', 'update')).toEqual([{ batch_id: BATCH }])
+  })
+
+  it.each([
+    ['once, when the first note was kept', null, 1],
+    ['again when the bank has answered, when the first note was lost', { code: '08006', message: 'connection reset' }, 2],
+  ])('remembers its signing %s', async (_, lost, notes) => {
+    const token = freshToken()
+    db.setTable('payment_signing_links', [{ data: link() }, { data: null, error: lost }, { data: null }])
+    signing.startPaymentSigning.mockImplementation(async (_op, input) => {
+      await input.onClaimed(BATCH)
+      return { ok: true, data: view('awaiting_signature') }
+    })
+    expect((await start(post(`/api/betala/${token}/signing`, { method: 'qr', personal_number: PN }), tokenParams(token))).status).toBe(200)
+    expect(db.payloads('payment_signing_links', 'update')).toEqual(Array(notes).fill({ batch_id: BATCH }))
   })
 
   describe('pressed again once the first press moved the payments', () => {
@@ -293,8 +309,20 @@ describe('POST /api/betala/:token/signing', () => {
         signer,
         returnOrigin: 'https://app.accounted.se',
         returnPath: `/betala/${token}`,
+        linkOrderIds: [O1, O2],
         onClaimed: expect.any(Function),
       })
+      expect(signing.startPaymentSigning).not.toHaveBeenCalled()
+      // It is the link's already.
+      expect(db.payloads('payment_signing_links', 'update')).toEqual([])
+    })
+
+    it('is refused as changed when the bank turns out to have let one of the payments go: the page shows them all', async () => {
+      const token = freshToken()
+      inOwnSigning('created', 'submitted')
+      signing.restartPaymentSigning.mockResolvedValue({ ok: false, code: 'PAYMENT_SIGNING_LINK_ORDERS_CHANGED' })
+      expect(await press(token)).toMatchObject({ status: 409, body: { error: { code: 'PAYMENT_SIGNING_LINK_ORDERS_CHANGED' } } })
+      expect(signing.pollPaymentSigning).not.toHaveBeenCalled()
       expect(signing.startPaymentSigning).not.toHaveBeenCalled()
     })
 
@@ -461,9 +489,15 @@ describe('POST /api/betala/:token/signing/:id/restart', () => {
       signer: { personalNumber: PN, ipAddress: '203.0.113.9', userAgent: 'Browser/1.0', lookupOnFile: false },
       returnOrigin: 'https://app.accounted.se',
       returnPath: `/betala/${token}`,
+      linkOrderIds: [O1, O2],
       onClaimed: expect.any(Function),
     })
     expect(db.payloads('payment_signing_links', 'update')).toEqual([{ batch_id: NEW_BATCH }])
+
+    // Also when the first note of the move was lost.
+    db.setTable('payment_signing_links', [{ data: link({ batch_id: BATCH }) }, { data: null, error: { code: '08006', message: 'connection reset' } }, { data: null }])
+    expect((await restart(post(`/api/betala/${token}/signing/${BATCH}/restart`, { method: 'qr', personal_number: PN }), idParams(token, BATCH))).status).toBe(200)
+    expect(db.payloads('payment_signing_links', 'update')).toEqual(Array(3).fill({ batch_id: NEW_BATCH }))
   })
 
   it('goes on with the BankID a page loaded while the first press was sending knows nothing of, and says it is over once it is', async () => {

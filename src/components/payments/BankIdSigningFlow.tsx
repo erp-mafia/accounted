@@ -782,7 +782,7 @@ export function BankIdSigningFlow({
     </div>
   )
 
-  // Nothing was signed, but the bank kept a payment: where each stands is listed, as when they are signed.
+  // Nothing was signed, but the bank kept a payment: those it kept are listed, as the payments are when they are signed.
   const listsKept = !refusedLines && !stopped && !client.ordersFixed && (signing?.orders.length ?? 0) > 0
   if (stage === 'stopped' && !listsKept) {
     return (
