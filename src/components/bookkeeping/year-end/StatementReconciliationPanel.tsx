@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
+import { useTranslations } from 'next-intl'
 import { CheckCircleIcon, ExclamationTriangleIcon } from '@/components/icons'
 import { Badge } from '@/components/ui/badge'
 import { Skeleton, LateReveal } from '@/components/ui/skeleton'
@@ -23,10 +24,11 @@ type LoadState =
  * side by side, right after the bokslut is executed: the moment a mismatch
  * between the årsredovisning and INK2/NE can still be fixed before filing.
  * The figures, notes and disagreement texts come from
- * lib/reports/statement-reconciliation.ts; this panel only lays them out.
- * Swedish like the rest of the year-end wizard.
+ * lib/reports/statement-reconciliation.ts; this panel only lays them out,
+ * its own words in the reader's language (statement_reconciliation.*).
  */
 export function StatementReconciliationPanel({ periodId }: StatementReconciliationPanelProps) {
+  const t = useTranslations('statement_reconciliation')
   const [state, setState] = useState<LoadState>({ kind: 'loading' })
   // Bumped by "Försök igen" to fetch the same period again.
   const [attempt, setAttempt] = useState(0)
@@ -40,42 +42,40 @@ export function StatementReconciliationPanel({ periodId }: StatementReconciliati
         if (!res.ok || !body) {
           setState({
             kind: 'error',
-            message: getErrorMessage(body?.error) ?? 'Avstämningen kunde inte hämtas.',
+            message: getErrorMessage(body?.error) ?? t('load_failed'),
           })
           return
         }
         setState({ kind: 'ready', data: body as StatementReconciliation })
       })
       .catch(() => {
-        if (!cancelled) setState({ kind: 'error', message: 'Avstämningen kunde inte hämtas.' })
+        if (!cancelled) setState({ kind: 'error', message: t('load_failed') })
       })
     return () => {
       cancelled = true
     }
-  }, [periodId, attempt])
+  }, [periodId, attempt, t])
 
   return (
     <section>
       <div className="mb-3 flex items-center justify-between gap-2 px-1">
-        <h3 className="font-sans text-xs font-medium text-muted-foreground">
-          Årets resultat i rapporterna
-        </h3>
+        <h3 className="font-sans text-xs font-medium text-muted-foreground">{t('title')}</h3>
         {state.kind === 'ready' &&
           (state.data.isReconciled ? (
             <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
               <CheckCircleIcon className="h-3.5 w-3.5" />
-              Stämmer
+              {t('matches')}
             </span>
           ) : (
             <Badge variant="destructive" className="gap-1">
               <ExclamationTriangleIcon className="h-3 w-3" />
-              Avvikelser
+              {t('deviations')}
             </Badge>
           ))}
       </div>
 
       {state.kind === 'loading' && (
-        <LateReveal className="space-y-2 px-1" role="status" aria-label="Hämtar avstämningen">
+        <LateReveal className="space-y-2 px-1" role="status" aria-label={t('loading')}>
           <Skeleton className="h-5 w-full" />
           <Skeleton className="h-5 w-full" />
           <Skeleton className="h-5 w-full" />
@@ -107,7 +107,7 @@ export function StatementReconciliationPanel({ periodId }: StatementReconciliati
                   )}
                 </div>
                 <span className="shrink-0 font-medium tabular-nums">
-                  {figure.aretsResultat === null ? 'Saknas' : formatCurrency(figure.aretsResultat)}
+                  {figure.aretsResultat === null ? t('missing') : formatCurrency(figure.aretsResultat)}
                 </span>
               </div>
             ))}
