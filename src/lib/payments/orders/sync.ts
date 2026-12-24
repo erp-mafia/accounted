@@ -65,6 +65,7 @@ import { DEBIT_WINDOW_DAYS_AFTER, DEBIT_WINDOW_DAYS_BEFORE } from '@/lib/dates/d
 import { addDaysIso, todayIsoStockholm } from '@/lib/dates/iso'
 import { UNLIMITED_RUN, type RunBudget } from '@/lib/api/run-budget'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { BANKGIRO_SPLIT_METHOD } from '@/lib/transactions/part-suggestions'
 import type { Transaction } from '@/types'
 import { EXPENSE_PAYOUT_DEBIT } from '@/lib/composition/expense-payout-debit'
 import { applyProviderState } from './apply-state'
@@ -861,7 +862,8 @@ async function forgetIpsOfClosedSignings(writer: SupabaseClient, log: Logger, re
  * The one unbooked debit in the feed that is this order's: the order's amount
  * from its account in its execution window (findOrderForDebit decides, with
  * the same rules ingest applies). Two such debits and neither carrying the
- * order's end-to-end id is left for a person.
+ * order's end-to-end id is left for a person, and so is a row whose split
+ * names the payments it holds (suggestDayDebits, or the bank).
  */
 async function unbookedDebitFor(
   writer: SupabaseClient,
@@ -869,6 +871,7 @@ async function unbookedDebitFor(
 ): Promise<{ transaction: Transaction; confidence: number; basis: DebitMatchBasis } | null> {
   const rows = await unbookedDebits(writer, order, orderDebitAmount(order))
   const matches = rows.flatMap((row) => {
+    if (row.potential_match_method === BANKGIRO_SPLIT_METHOD) return []
     const match = findOrderForDebit(debitOfTransaction(row), [order])
     return match ? [{ transaction: row, confidence: match.confidence, basis: match.basis }] : []
   })

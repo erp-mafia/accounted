@@ -86,6 +86,32 @@ describe('suggestDayDebits', () => {
     expect(writes.find((w) => w.table === 'bank_transaction_parts' && w.method === 'insert')?.row).toHaveLength(3)
   })
 
+  it('payments of the days around it with other amounts do not hold it back', async () => {
+    const { run } = day([...PAYMENTS, executed('d', 5066.25, { requested_execution_date: '2026-12-07' }), executed('e', 930, { requested_execution_date: '2026-12-10', status: 'accepted' })])
+
+    await expect(run()).resolves.toMatchObject({ suggested: 1 })
+  })
+
+  it.each<[string, PaymentOrderRow[]]>([
+    ['another payment of the day is signed and not reported paid yet', [...PAYMENTS, executed('d', 100, { status: 'accepted' })]],
+    ['one of the payments of the day after has the same amount', [...PAYMENTS, ...[6724, 100].map((amount, i) => executed(`d${i}`, amount, { requested_execution_date: '2026-12-09', status: 'accepted' }))]],
+    ['the payments of the day before add up to the same', [...PAYMENTS, ...['d', 'e'].map((id) => executed(id, 3362, { requested_execution_date: '2026-12-07' }))]],
+  ])('the row may be other payments: %s', async (_when, orders) => {
+    const { run, writes } = day(orders)
+
+    await expect(run()).resolves.toEqual({ suggested: 0, deferred: 0, errors: 0 })
+    expect(writes).toEqual([])
+  })
+
+  it('parts a run stored without marking the row are stored again, and the row marked', async () => {
+    const { run, writes } = day(PAYMENTS, {
+      bank_transaction_parts: PAYMENTS.map((o) => ({ id: `part-${o.id}`, company_id: COMPANY, transaction_id: 'tx-day', provider_part_id: o.end_to_end_id })),
+    })
+
+    await expect(run()).resolves.toMatchObject({ suggested: 1 })
+    expect(writes.find((w) => w.table === 'transactions')?.row).toMatchObject({ potential_match_method: 'bankgiro_split' })
+  })
+
   it.each<[string, PaymentOrderRow[]]>([
     ['a salary is one of them', [executed('a', 388), executed('b', 6000), executed('lon', 336, { purpose: 'salary', supplier_invoice_id: null })]],
     ['one is not in kronor', [executed('a', 388), executed('b', 6336, { currency: 'EUR' })]],
@@ -101,7 +127,10 @@ describe('suggestDayDebits', () => {
   it.each<[string, Tables]>([
     ['two rows have the sum', { open_bank_rows: [dayRow(), dayRow({ id: 'tx-twin' })] }],
     ['the row is of another day', { open_bank_rows: [dayRow({ date: '2026-12-13' })] }],
-    ['the row has parts already', { bank_transaction_parts: [{ id: 'part-1', company_id: COMPANY, transaction_id: 'tx-day' }] }],
+    ['the row carries the id of another payment of ours', { open_bank_rows: [dayRow({ end_to_end_id: `ACC${'f'.repeat(32)}` })] }],
+    ['the row was given its parts before', { open_bank_rows: [dayRow({ potential_match_method: 'bankgiro_split' })] }],
+    ['a verifikat is suggested for the row', { open_bank_rows: [dayRow({ potential_journal_entry_id: 'je-9' })] }],
+    ['the bank split the row itself', { bank_transaction_parts: [{ id: 'part-1', company_id: COMPANY, transaction_id: 'tx-day', provider_part_id: 'bank-1' }] }],
     ['a person turned one of the invoices down for the row', { payment_match_log: [{ id: 'log-1', company_id: COMPANY, transaction_id: 'tx-day', action: 'suggestion_cleared', supplier_invoice_id: 'inv-b' }] }],
     ['one invoice is paid another way', { supplier_invoices: invoicesOf(PAYMENTS, { b: { status: 'paid', remaining_amount: 0 } }) }],
     ['one invoice is not in the books yet under kontantmetoden', { company_settings: [{ company_id: COMPANY, accounting_method: 'cash' }], supplier_invoices: invoicesOf(PAYMENTS, { b: { registration_journal_entry_id: null } }) }],

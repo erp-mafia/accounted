@@ -14,17 +14,19 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { RunBudget } from '@/lib/api/run-budget'
 import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
-import { debitInExecutionWindow } from '@/lib/dates/debit-window'
+import { DEBIT_WINDOW_DAYS_AFTER, DEBIT_WINDOW_DAYS_BEFORE, debitInExecutionWindow } from '@/lib/dates/debit-window'
+import { addDaysIso } from '@/lib/dates/iso'
 import { dbError } from '@/lib/errors/db-error'
 import type { Logger } from '@/lib/logger'
 import { roundOre, sumOre } from '@/lib/money'
 import { readRejectedSupplierInvoices } from '@/lib/reconciliation/rejected-pairs'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { matchTransactionBatch, type MatchBatchInput } from '@/lib/transactions/match-batch'
+import { BANKGIRO_SPLIT_METHOD } from '@/lib/transactions/part-suggestions'
 import { applyTransactionSplit } from '@/lib/transactions/parts-apply'
 import type { Transaction } from '@/types'
 import { OPEN_ORDER_LOOKBACK_DAYS, unbookedDebits } from './auto-settle'
-import { debitOfTransaction } from './debit-match'
+import { carriesOwnEndToEndId, DEBIT_LINKABLE_ORDER_STATUSES, debitOfTransaction, orderDebitAmount } from './debit-match'
 import { unpayableOrders } from './release'
 import type { PaymentOrderRow } from './types'
 
@@ -40,24 +42,65 @@ function dayDebitAmount(orders: readonly PaymentOrderRow[]): number | null {
 }
 
 /**
+ * Whether the debit can only be these payments: no other payment of the
+ * account waits for its debit on their day (their sum is then not the day's),
+ * and no other payment near it, nor another day's together, moves the same
+ * amount. A payment settled already is no rival: it had its own debit, and
+ * the bank may take some of a day's payments one by one and the rest as one
+ * row.
+ */
+async function onlyTheseFit(writer: SupabaseClient, orders: readonly PaymentOrderRow[], debit: Transaction): Promise<boolean> {
+  const { company_id: companyId, cash_account_id: accountId, requested_execution_date: day } = orders[0]
+  const reach = DEBIT_WINDOW_DAYS_BEFORE + DEBIT_WINDOW_DAYS_AFTER
+  const waiting = await fetchAllRows<PaymentOrderRow>(({ from, to }) =>
+    writer
+      .from('payment_orders')
+      .select('*')
+      .eq('company_id', companyId)
+      .eq('cash_account_id', accountId)
+      .in('status', [...DEBIT_LINKABLE_ORDER_STATUSES])
+      .is('supplier_invoice_payment_id', null)
+      .is('matched_transaction_id', null)
+      .gte('requested_execution_date', addDaysIso(day, -reach))
+      .lte('requested_execution_date', addDaysIso(day, reach))
+      .order('id', { ascending: true })
+      .range(from, to),
+  )
+  const own = new Set(orders.map((order) => order.id))
+  const rivals = waiting.filter((order) => !own.has(order.id))
+  if (rivals.some((order) => order.requested_execution_date === day)) return false
+  const amounts = new Map<string, number[]>()
+  for (const order of rivals) {
+    if (!debitInExecutionWindow(debitOfTransaction(debit), order)) continue
+    const date = order.requested_execution_date
+    amounts.set(date, [...(amounts.get(date) ?? []), orderDebitAmount(order).amount])
+  }
+  const moved = roundOre(Math.abs(debit.amount))
+  return ![...amounts.values()].some((ofDay) => ofDay.includes(moved) || sumOre(ofDay) === moved)
+}
+
+/**
  * Store the payments as the debit's parts. False, and nothing stored, when the
- * row has parts already (the bank's own, or these from an earlier run,
- * whatever a person made of them since), when a person turned one of the
- * invoices down for it, when one is no longer owed, or when the batch a person
- * would book them with refuses them: one with no verifikat to clear under
- * kontantmetoden, a row the books explain already. Throws on a failed read or
- * write.
+ * row carries a suggestion already (these parts from an earlier run, or a
+ * verifikat), when the bank split it itself, when it may be other payments
+ * (onlyTheseFit), when a person turned one of the invoices down for it, when
+ * one is no longer owed, or when the batch a person would book them with
+ * refuses them: one with no verifikat to clear under kontantmetoden, a row the
+ * books explain already. Throws on a failed read or write.
  */
 async function suggestDayDebit(writer: SupabaseClient, log: Logger, orders: PaymentOrderRow[], debit: Transaction): Promise<boolean> {
   const { company_id: companyId, user_id: userId } = orders[0]
+  if (debit.potential_match_method === BANKGIRO_SPLIT_METHOD || debit.potential_journal_entry_id) return false
   const { data: stored, error } = await writer
     .from('bank_transaction_parts')
-    .select('id')
+    .select('provider_part_id')
     .eq('company_id', companyId)
     .eq('transaction_id', debit.id)
-    .limit(1)
   if (error) throw dbError(error, null)
-  if ((stored ?? []).length > 0) return false
+  // These very payments on an unmarked row: a run that ended between the two writes. Written again.
+  const ownIds = new Set<string | null>(orders.map((order) => order.end_to_end_id))
+  if (((stored ?? []) as Array<{ provider_part_id: string | null }>).some((part) => !ownIds.has(part.provider_part_id))) return false
+  if (!(await onlyTheseFit(writer, orders, debit))) return false
 
   const turnedDown = (await readRejectedSupplierInvoices(writer, companyId, [debit.id])).get(debit.id)
   if (orders.some((order) => turnedDown?.has(order.supplier_invoice_id as string))) return false
@@ -152,7 +195,7 @@ export async function suggestDayDebits(
     }
     try {
       const rows = await unbookedDebits(writer, orders[0], { amount, currency: orders[0].currency })
-      const debits = rows.filter((row) => debitInExecutionWindow(debitOfTransaction(row), orders[0]))
+      const debits = rows.filter((row) => debitInExecutionWindow(debitOfTransaction(row), orders[0]) && !carriesOwnEndToEndId(debitOfTransaction(row)))
       if (debits.length !== 1 || !(await suggestDayDebit(writer, log, orders, debits[0]))) continue
       result.suggested += 1
       log.info('payments the bank debited as one row suggested as its parts', { transactionId: debits[0].id, payments: orders.length })

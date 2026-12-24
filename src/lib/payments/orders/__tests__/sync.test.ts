@@ -876,6 +876,15 @@ describe('syncPaymentOrderStatuses: the debit sweep', () => {
     expect(mockCreateJournalEntry).not.toHaveBeenCalled()
   })
 
+  it('leaves an executed order alone when the split of its one debit names the payments it holds', async () => {
+    seedArcim({ debits: [arcimDebit({ potential_match_method: 'bankgiro_split' })] })
+
+    const result = await run()
+
+    expect(result).toMatchObject({ settledByDebit: 0, errors: 0 })
+    expect(mockCreateJournalEntry).not.toHaveBeenCalled()
+  })
+
   it('leaves an executed order alone when its debit was booked meanwhile', async () => {
     seedArcim()
     db.setTable('transactions', [{ data: arcimDebit({ journal_entry_id: 'je-by-hand' }) }])
