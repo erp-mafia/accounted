@@ -958,6 +958,7 @@ describe('importProviderDocuments', () => {
       voucher: '(unresolved)',
       date: '',
       reason: 'no_voucher_ref',
+      fileName: 'kvitto.pdf',
     })
     expect(mockDownloadFortnoxArchiveFile).not.toHaveBeenCalled()
   })
@@ -1712,7 +1713,7 @@ describe('importProviderDocuments', () => {
 
       expect(result).toMatchObject({ scanned: 1, linked: 0, unmatched: 1, failed: 0 })
       expect(result.unmatchedSamples).toEqual([
-        { uploadId: 'fortnox-file-1', voucher: 'A12', date: '2021-02-04', reason: 'only_reversed' },
+        { uploadId: 'fortnox-file-1', voucher: 'A12', date: '2021-02-04', reason: 'only_reversed', fileName: 'kvitto.pdf' },
       ])
       expect(mockDownloadFortnoxArchiveFile).not.toHaveBeenCalled()
       expect(mockUpload).not.toHaveBeenCalled()

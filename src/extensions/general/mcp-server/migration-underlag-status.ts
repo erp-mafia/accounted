@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { readUnderlagFetch } from '@/lib/providers/underlag-fetch'
+import { unmatchedUnderlagFiles, type UnmatchedUnderlagFile } from '@/lib/providers/underlag-unmatched'
 import { createLogger } from '@/lib/logger'
 
 const log = createLogger('mcp-server/migration-underlag-status')
@@ -25,6 +26,7 @@ const log = createLogger('mcp-server/migration-underlag-status')
  *                    (running, continuing on the server, or stopped)
  *   needs_reconnect  a run stopped until the provider connection is renewed
  *   complete         a run reached the end; left_out names what did not come,
+ *                    unmatched_files the files no verifikat was found for,
  *                    failed_files the files that failed
  *   unknown          the summary could not be read
  */
@@ -40,6 +42,11 @@ export type MigrationUnderlagStatus =
       locked: number
       /** Sources the provider did not let through, as "scope:reason". */
       left_out: string[]
+      /**
+       * Files behind `unmatched`, up to 20 the run saved (the import page lists
+       * the same). Absent when the run never named them.
+       */
+      unmatched_files?: MigrationUnderlagUnmatchedFile[]
       /**
        * Files behind `failed`, up to 100 the run saved (the import page lists
        * the same under "Visa vilka"). Can hold fewer than `failed`: a run
@@ -67,6 +74,31 @@ export interface MigrationUnderlagFailedFile {
   date: string
   journal_entry_id: string | null
   refused?: true
+}
+
+/**
+ * One file counted in `unmatched` (lib/providers/underlag-unmatched.ts).
+ *
+ *   label              the verifikat's series and number, or the supplier
+ *                      invoice's number, in the provider; '' when unknown
+ *   date               the verifikat's date, when the provider dates it
+ *   fiscal_year_start  instead of date when the provider names only the year
+ */
+export type MigrationUnderlagUnmatchedFile = Pick<UnmatchedUnderlagFile, 'kind' | 'label' | 'reason'> & {
+  file_name: string | null
+  date?: string
+  fiscal_year_start?: string
+}
+
+function unmatchedFiles(provider: string, samples: unknown): MigrationUnderlagUnmatchedFile[] | undefined {
+  if (!Array.isArray(samples)) return undefined
+  return unmatchedUnderlagFiles(provider, samples).map((file) => ({
+    kind: file.kind,
+    label: file.label,
+    file_name: file.fileName,
+    ...(file.date ? { [file.dateIsYearStart ? 'fiscal_year_start' : 'date']: file.date } : {}),
+    reason: file.reason,
+  }))
 }
 
 function count(value: unknown): number {
@@ -112,6 +144,7 @@ export async function migrationUnderlagStatus(
     if (!run || typeof run !== 'object' || run.provider !== provider) return { status: 'not_fetched' }
 
     const unreachable = Array.isArray(run.unreachableSources) ? run.unreachableSources : []
+    const unmatched = unmatchedFiles(provider, run.unmatchedSamples)
     const failed = failedFiles(run.failedSamples)
     return {
       status: run.needsReconnect === true ? 'needs_reconnect' : run.complete === true ? 'complete' : 'incomplete',
@@ -125,6 +158,7 @@ export async function migrationUnderlagStatus(
         .filter((entry): entry is { scope: string; reason: string } =>
           typeof entry?.scope === 'string' && typeof entry?.reason === 'string')
         .map((entry) => `${entry.scope}:${entry.reason}`),
+      ...(unmatched ? { unmatched_files: unmatched } : {}),
       ...(failed ? { failed_files: failed } : {}),
     }
   } catch (error) {

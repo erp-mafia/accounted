@@ -949,6 +949,7 @@ describe('the latest run under its connection (crm#1410)', () => {
       present: 2971,
       total: 3003,
       unmatched: 27,
+      unmatchedFiles: [],
       locked: 5,
       lockedYears: '2020/2021',
       failed: 0,

@@ -469,3 +469,77 @@ describe('ProviderStep, underlag no run fetched', () => {
     expect(render(status(true))).not.toContain('har inte hämtats')
   })
 })
+
+// The run saved which files had no verifikat here, but the page only said how
+// many, and each one had to be looked up by hand in Fortnox.
+describe('ProviderStep, a finished underlag run that left files out', () => {
+  const T = sv.extensions
+  const RUN = {
+    provider: 'fortnox',
+    startedAt: '2026-10-22T17:30:00Z',
+    updatedAt: '2026-10-22T17:50:20Z',
+    complete: true,
+    total: 40,
+    scanned: 40,
+    linked: 37,
+    skipped: 0,
+    unmatched: 3,
+    failed: 0,
+    locked: 0,
+    lockedPeriods: [],
+    unmatchedSamples: [
+      { uploadId: 'file-2', voucher: 'C32', date: '2022-09-01', reason: 'no_verifikat' as const, fileName: 'hotell.pdf' },
+      { uploadId: 'file-1', voucher: 'C31', date: '2022-09-01', reason: 'no_verifikat' as const },
+      { uploadId: 'si:112:file-3', voucher: '(supplier invoice 112)', date: '', reason: 'no_voucher_ref' as const },
+    ],
+    unreachableSources: [],
+    nextCursor: null,
+    stalled: false,
+  }
+  /** The page's text, without markup or the comments React puts between values. */
+  const text = (html: string) => html.replace(/<!--.*?-->/g, '').replace(/<[^>]+>/g, '\n').replace(/\n+/g, '\n')
+
+  it('names each file by its verifikat and year, under the reason it was left out', () => {
+    const page = text(render({ ...status(true), latestDocumentImport: RUN }))
+    expect(page).toContain(T.ext_arcim_documents_last_run_unmatched_show)
+    expect(page).toContain([
+      T.ext_arcim_documents_unmatched_no_verifikat.replace('{provider}', 'Fortnox'),
+      'Verifikat C31, året från 2022-09-01',
+      'Verifikat C32, året från 2022-09-01, hotell.pdf',
+    ].join('\n'))
+    expect(page).toContain([
+      T.ext_arcim_documents_unmatched_no_voucher_ref.replace('{provider}', 'Fortnox'),
+      'Leverantörsfaktura 112 i Fortnox',
+    ].join('\n'))
+    expect(page).not.toContain('supplier invoice')
+    expect(page).not.toContain(T.ext_arcim_documents_last_run_failed_show)
+  })
+
+  it('says how many more there are than the run saved', () => {
+    const page = text(render({ ...status(true), latestDocumentImport: { ...RUN, unmatched: 27 } }))
+    expect(page).toContain(T.ext_arcim_documents_failed_more.replace('{count}', '24'))
+  })
+
+  it('names the unmatched and the failed files apart', () => {
+    const page = text(render({
+      ...status(true),
+      latestDocumentImport: {
+        ...RUN,
+        failed: 1,
+        failedSamples: [{ uploadId: 'file-9', kind: 'voucher' as const, label: 'B2', date: '2023-01-05', journalEntryId: 'je-2' }],
+      },
+    }))
+    expect(page).toContain(T.ext_arcim_documents_last_run_unmatched_show)
+    expect(page).toContain(T.ext_arcim_documents_last_run_failed_show)
+  })
+
+  it('shows no list for a run that left nothing out', () => {
+    const page = text(render({ ...status(true), latestDocumentImport: { ...RUN, unmatched: 0, unmatchedSamples: [] } }))
+    expect(page).not.toContain(T.ext_arcim_documents_last_run_unmatched_show)
+  })
+
+  it('says the same in English', () => {
+    const page = text(render({ ...status(true), latestDocumentImport: RUN }, 'en'))
+    expect(page).toContain('Voucher C31, the year from 2022-09-01')
+  })
+})
