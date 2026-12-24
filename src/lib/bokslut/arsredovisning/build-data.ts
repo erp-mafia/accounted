@@ -222,9 +222,11 @@ export interface AnnualReportStatements {
   /**
    * The comparison year (the year ending the day before this one starts,
    * pickPreviousFiscalPeriod), null when there is none. `loaded` is false when its trial balances could not be built:
-   * the statements then carry no comparison column.
+   * the statements then carry no comparison column. `salaries` is what it
+   * paid (salariesOf), or the Personalkostnader stated for it, whose split
+   * is not known.
    */
-  comparison: { id: string; period_start: string; period_end: string; loaded: boolean } | null
+  comparison: { id: string; period_start: string; period_end: string; loaded: boolean; salaries: number } | null
 }
 
 /** Registered share capital behind the Aktiekapital note (ÅRL 5 kap. 14 §). */
@@ -1059,6 +1061,7 @@ export async function buildArsredovisningReport(
             period_start: prevPeriodRow.period_start,
             period_end: prevPeriodRow.period_end,
             loaded: previousTb !== null,
+            salaries: statedFigures['Personalkostnader'] ?? salariesOf(previousTb?.preClosing ?? []),
           }
         : null,
     },
@@ -1106,6 +1109,22 @@ interface PeriodRow {
 }
 
 /**
+ * Löner och ersättningar (BAS 7000-7399). With nobody in the register they
+ * tell a year with employees from one without; pensions, courses and coffee
+ * (74xx-76xx) do not.
+ */
+function isSalaryAccount(accountNumber: string): boolean {
+  return accountNumber >= '7000' && accountNumber <= '7399'
+}
+
+/** The year's salaries, net of what was reversed, from its trial balance before the closing entry. */
+function salariesOf(preClosing: TrialBalancePair['preClosing']): number {
+  return roundOre(
+    preClosing.reduce((sum, row) => (isSalaryAccount(row.account_number) ? sum + row.closing_debit - row.closing_credit : sum), 0),
+  )
+}
+
+/**
  * Medelantal anställda note body, plus a warning when the figure is missing
  * rather than zero. The FTE average is computed from Löner employee records
  * only; a company whose salary is booked without them (hand-booked, SIE
@@ -1139,8 +1158,7 @@ export function resolveMedelantalNote(args: {
   // every 7xxx account nets to zero after bokslut.
   const salaryPosted = args.tbFullRows.some(
     (r) =>
-      r.account_number >= '7000' &&
-      r.account_number <= '7399' &&
+      isSalaryAccount(r.account_number) &&
       ((r.period_debit || 0) !== 0 || (r.period_credit || 0) !== 0),
   )
   if (!args.hasOverride && salaryPosted) {
