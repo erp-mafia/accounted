@@ -45,7 +45,7 @@
  * exactly the queries it made before. An employee a correction overpaid is
  * left out of the file and named (`correction.overpaid` and a warning); a
  * correction with no positive difference has no file (NOTHING_TO_PAY). One
- * where a bank payment before it ended without paying has none until a person
+ * where the bank payments before it have not paid it all has none until a person
  * has said how much the employee has got (EARLIER_PAY_UNKNOWN, earlier-pay.ts).
  *
  * Versions (crm#1219). A pain.001 carries the run's payment file version in

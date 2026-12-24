@@ -1214,7 +1214,7 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
   const canPayViaBank =
     canWrite &&
     bankPayments.available === true &&
-    (run.status === 'approved' || run.status === 'booked' || (run.status === 'paid' && hasPaymentToMakeAgain({ ...bankPayments, orders: endedAtBank }))) &&
+    (run.status === 'approved' || run.status === 'booked' || (run.status === 'paid' && hasPaymentToMakeAgain({ ...bankPayments, orders: endedAtBank, earlierToPay: earlierPay.toPayAgain ?? [] }))) &&
     !noPayout
   // Until both answers are in, the way to pay is unknown: no pay button and no
   // payment panels yet, rather than the file first and then folded away.

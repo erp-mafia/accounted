@@ -1,6 +1,6 @@
 /**
- * What a correction pays after bank payments of the earlier salary that ended
- * without paying, over a real PostgREST and Postgres: the amounts the
+ * What a correction pays when the bank payments of the earlier salary did not
+ * pay all of it, over a real PostgREST and Postgres: the amounts the
  * application shows and writes to a payment file (lib/salary/payment/payable.ts)
  * are the ones the database prepares bank payments by
  * (salary_run_payable_amounts), before and after what a person says
@@ -100,9 +100,9 @@ it('leaves the same amounts to pay in the application and in the database, befor
   }
   const ctx = { supabase, companyId, userId, log: createLogger('tool-pg') } as unknown as OperationContext
 
-  // Asked of each whose payment on either run ended: 5 x 5 pairs but the 3 x 3 where none did.
+  // Asked of each but those whom the bank has paid both, or still may: 5 x 5 pairs but the 2 x 2.
   const unknown = (await leftToPay()).flatMap(([id, amount]) => (amount === null ? [id] : []))
-  expect(unknown).toHaveLength(16)
+  expect(unknown).toHaveLength(21)
   const { asked } = (await readEarlierPay(ctx, second))!
   expect(asked.map((employee) => employee.employee_id).sort()).toEqual([...unknown].sort())
 
@@ -111,7 +111,9 @@ it('leaves the same amounts to pay in the application and in the database, befor
   // The page they answer on tells of a payment file, and of nobody's answer.
   await getPool().query(`UPDATE public.salary_runs SET payment_file_generated_at = now() - interval '1 minute' WHERE id = $1`, [second])
   const { file_made_at: fileMadeAt } = (await readEarlierPay(ctx, second))!
-  const answersOn = (page: typeof asked) => page.map(({ ended }, i) => ({ payments: ended, amount: said[i]! }))
+  // Of each payment that ended, or of the employee where none did.
+  const answersOn = (page: typeof asked) =>
+    page.map(({ employee_id, ended, said: before }, i) => ({ payments: ended.length > 0 ? ended : [{ employee_id, answered_at: before?.at ?? null }], amount: said[i]! }))
   const answer = (page: typeof asked) => answerEarlierPay(ctx, { salaryRunId: second, fileMadeAt, answers: answersOn(page) })
   expect(await answer(asked)).toMatchObject({ ok: true })
   // On the page as it was before that, no answer is taken; as it is now, to the microsecond, one is.
@@ -120,8 +122,9 @@ it('leaves the same amounts to pay in the application and in the database, befor
   if (!answered.ok || answered.dryRun) throw new Error('the answers were not taken')
 
   const left = new Map(await leftToPay())
-  const told = answered.data.asked.map(({ employee_id, said: given, left: rest }) => ({ employee_id, given: given!.amount, rest }))
-  expect(told).toEqual(asked.map(({ employee_id }, i) => ({ employee_id, given: said[i], rest: left.get(employee_id) })))
+  const told = answered.data.asked.map(({ employee_id, ended, said: given, left: rest }) => ({ employee_id, ended: ended.length > 0, given: given!.amount, rest }))
+  expect(told).toEqual(asked.map(({ employee_id, ended }, i) => ({ employee_id, ended: ended.length > 0, given: said[i], rest: left.get(employee_id) })))
+  // Att göra names those of them whose payment ended.
   const { salaries } = await correctedSalariesToSettle(supabase, companyId, [original, first])
-  expect(salaries.map(({ employee_id, amount }) => [employee_id, amount]).sort()).toEqual(told.flatMap(({ employee_id, rest }) => (rest! > 0 ? [[employee_id, rest]] : [])).sort())
+  expect(salaries.map(({ employee_id, amount }) => [employee_id, amount]).sort()).toEqual(told.flatMap(({ employee_id, ended, rest }) => (ended && rest! > 0 ? [[employee_id, rest]] : [])).sort())
 })

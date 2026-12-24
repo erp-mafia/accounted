@@ -65,7 +65,7 @@ describe('payableAmount', () => {
   })
 
   it('pays a correction the difference against what the corrected run paid', () => {
-    const paid = chainOf([row('anna', 28291)])
+    const paid = chainOf([paidBy('executed', row('anna', 28291))])
     expect(payableAmount(row('anna', 29291.5), 'anna', paid)).toBe(1000.5)
     // Unchanged: nothing to pay.
     expect(payableAmount(row('anna', 28291), 'anna', paid)).toBe(0)
@@ -75,48 +75,69 @@ describe('payableAmount', () => {
 
   it('reads the effective net on both sides, a tax override included', () => {
     // Original paid 27 866 + (7 134 - 7 000) = 28 000; the correction drops the override.
-    const paid = chainOf([row('bertil', 27866, 'Bertil', 7134, 7000)])
+    const paid = chainOf([paidBy('executed', row('bertil', 27866, 'Bertil', 7134, 7000), { amount: 28000 })])
     expect(payableAmount(row('bertil', 28500, 'Bertil', 7134, null), 'bertil', paid)).toBe(500)
   })
 
   it('pays an employee new on the correction the full net', () => {
-    const paid = chainOf([row('anna', 28291)])
+    const paid = chainOf([paidBy('executed', row('anna', 28291))])
     expect(payableAmount(row('david', 21000), 'david', paid)).toBe(21000)
   })
 
   it('over a chain of two corrections pays only what neither earlier run paid', () => {
     // R0 paid 30 000; C1 raised it to 31 000 (paid 1 000); C2 is 31 500.
-    const paid = chainOf([row('anna', 31000)], [row('anna', 30000)])
+    const paid = chainOf([paidBy('executed', row('anna', 31000), { amount: 1000 })], [paidBy('executed', row('anna', 30000))])
     expect(payableAmount(row('anna', 31500), 'anna', paid)).toBe(500)
   })
 
   it('never pays back what an earlier correction lowered: the employee still holds the higher amount', () => {
     // R0 paid 30 000; C1 lowered it to 29 000 and paid nothing back; C2 is 30 000 again.
-    const paid = chainOf([row('anna', 29000)], [row('anna', 30000)])
+    const paid = chainOf([row('anna', 29000)], [paidBy('executed', row('anna', 30000))])
     expect(payableAmount(row('anna', 30000), 'anna', paid)).toBe(0)
     expect(payableAmount(row('anna', 30200), 'anna', paid)).toBe(200)
   })
 })
 
 describe('paidBeforeFromChain', () => {
-  it('takes the largest effective net per employee, never below zero, when no bank payment says otherwise', () => {
-    const paid = paidBeforeFromChain([
-      [row('anna', 100, 'Anna'), row('cecilia', -50, 'Cecilia')],
-      [row('anna', 300, 'Anna')],
-      [row('anna', 200, 'Anna')],
-    ])
-    expect(Object.fromEntries(paid.byEmployee)).toEqual({
-      anna: { amount: 300, name: 'Anna', asked: null },
-      cecilia: { amount: 0, name: 'Cecilia', asked: null },
-    })
-    expect(paid.open).toEqual([])
-  })
-
   const anna = row('anna', 30000, 'Anna Andersson')
   const raised = row('anna', 31000, 'Anna Andersson')
   const lowered = row('anna', 28000, 'Anna Andersson')
   /** What Anna was paid by the runs, the corrected run first. */
   const paidTo = (...runs: EarlierPayRow[]) => paidBeforeFromChain(runs.map((run) => [run])).byEmployee.get('anna')!
+
+  it('counts nothing of a pay that no bank payment has made, and asks: the run was perhaps never paid', () => {
+    const nothing = { ended: [], by_bank: 0, said: null, files: [] }
+    expect(paidTo(anna)).toEqual({ amount: 0, name: 'Anna Andersson', asked: { ...nothing, likely: [0, 30000], salary: 30000 } })
+    // A payment file is no proof: nobody knows whether the bank got it.
+    expect(paidTo({ ...anna, file_made_at: '2026-10-22T07:00:00+00:00' })).toMatchObject({ amount: 0, asked: { files: ['2026-10-22T07:00:00+00:00'] } })
+    // Nor is a correction, whatever it did to the salary.
+    expect(paidTo(raised, anna)).toMatchObject({ amount: 0, asked: { ...nothing, likely: [0, 30000, 31000], salary: null } })
+    // The bank made part of it, and nobody knows of the rest.
+    expect(paidTo(raised, paidBy('executed', anna))).toMatchObject({ amount: 30000, asked: { ...nothing, by_bank: 30000, likely: [30000, 31000] } })
+    expect(paidTo(paidBy('accepted', raised, { amount: 1000 }), anna)).toMatchObject({ amount: 1000, asked: { ...nothing, by_bank: 1000, likely: [1000, 31000] } })
+  })
+
+  it('asks nothing where the bank has paid all that the runs were to bring them to, or there was nothing to pay', () => {
+    const covered: Array<[EarlierPayRow[], number]> = [
+      [[lowered, paidBy('executed', anna)], 30000],
+      [[anna, paidBy('accepted', anna)], 30000],
+      [[paidBy('executed', raised, { amount: 1000 }), paidBy('accepted', anna)], 31000],
+      // Paid twice: what the bank has paid, not what the runs were to pay.
+      [[paidBy('executed', raised), paidBy('executed', anna)], 61000],
+      [[row('anna', 0, 'Anna Andersson')], 0],
+      [[row('anna', -50, 'Anna Andersson')], 0],
+    ]
+    for (const [runs, amount] of covered) expect(paidTo(...runs)).toEqual({ amount, name: 'Anna Andersson', asked: null })
+  })
+
+  it('takes a person\'s word of a pay without a bank payment, until a payment that was still on its way ends too', () => {
+    const at = '2026-10-24T08:00:00Z'
+    const word = (amount: number, ...runs: EarlierPayRow[]) => paidBeforeFromChain(runs.map((run) => [run]), new Map([['anna', { amount, at }]])).byEmployee.get('anna')
+    for (const amount of [0, 12000.5, 30000, 45000]) expect(word(amount, anna)).toMatchObject({ amount, asked: { ended: [], said: { amount, at } } })
+    const onItsWay = (status: PaymentOrderStatus) => paidBy(status, raised, { amount: 1000 })
+    expect(word(31000, onItsWay('accepted'), anna)).toMatchObject({ amount: 31000, asked: { said: { amount: 31000 } } })
+    expect(word(31000, onItsWay('rejected'), anna)).toMatchObject({ amount: 0, asked: { said: null, ended: [{ amount: 1000 }] } })
+  })
 
   it('counts a payment the bank made or still may make, and names the ones it has not made yet', () => {
     expect(paidBeforeFromChain([[paidBy('executed', anna)]]).open).toEqual([])
@@ -213,12 +234,13 @@ describe('earlierPayUnknown', () => {
   const anna = row('anna', 30000, 'Anna Andersson')
   const bertil = row('bertil', 20000, 'Bertil Berg')
 
-  it('names by name each employee whose earlier bank payment did not pay and nobody has answered for', () => {
-    const paid = chainOf([paidBy('failed', bertil), paidBy('rejected', anna)], [paidBy('cancelled', anna)])
-    expect(earlierPayUnknown([bertil, anna], paid)).toEqual([
-      { employee_id: 'anna', name: 'Anna Andersson' },
-      { employee_id: 'bertil', name: 'Bertil Berg' },
-    ])
+  it('names by name each employee whose earlier pay the bank has not made and nobody has answered for', () => {
+    for (const paid of [chainOf([paidBy('failed', bertil), paidBy('rejected', anna)], [paidBy('cancelled', anna)]), chainOf([bertil, anna])]) {
+      expect(earlierPayUnknown([bertil, anna], paid)).toEqual([
+        { employee_id: 'anna', name: 'Anna Andersson' },
+        { employee_id: 'bertil', name: 'Bertil Berg' },
+      ])
+    }
   })
 
   it('names nobody once it is answered, nor an employee the correction has nothing to pay whatever the answer', () => {
@@ -239,7 +261,7 @@ describe('overpaidEmployees', () => {
   })
 
   it('names an employee whose corrected net is lower and one removed from the correction, by name', () => {
-    const paid = chainOf([row('anna', 28291, 'Anna Andersson'), row('bertil', 28000, 'Bertil Berg'), row('cecilia', 0, 'Cecilia Ceder')])
+    const paid = chainOf([paidBy('executed', row('anna', 28291, 'Anna Andersson')), paidBy('executed', row('bertil', 28000, 'Bertil Berg')), row('cecilia', 0, 'Cecilia Ceder')])
     const onCorrection = [row('anna', 27000.25, 'Anna Andersson'), row('david', 100, 'David Dahl')]
     expect(overpaidEmployees(onCorrection, paid)).toEqual([
       { employee_id: 'anna', name: 'Anna Andersson', amount: 1290.75 },
@@ -251,6 +273,7 @@ describe('overpaidEmployees', () => {
   it('names nobody for a salary that may never have come, but what the bank did pay and what somebody has said', () => {
     const [anna, bertil] = [row('anna', 28291, 'Anna Andersson'), row('bertil', 28000, 'Bertil Berg')]
     const lowered = [row('anna', 27000, 'Anna Andersson')]
+    expect(overpaidEmployees(lowered, chainOf([anna, bertil]))).toEqual([])
     expect(overpaidEmployees(lowered, chainOf([paidBy('rejected', anna), paidBy('rejected', bertil)]))).toEqual([])
     expect(overpaidEmployees(lowered, chainOf([paidBy('rejected', anna, { said: 0 }), paidBy('rejected', bertil, { said: 0 })]))).toEqual([])
     expect(overpaidEmployees(lowered, chainOf([paidBy('rejected', anna, { said: 28291 })], [paidBy('executed', bertil)]))).toEqual([
@@ -332,9 +355,9 @@ describe('loadCorrectionPaidBefore', () => {
     if (!result.ok) return
     expect(result.paidBefore?.correctsRunId).toBe('run-c1')
     expect(result.paidBefore?.chainRunIds).toEqual(['run-c1', 'run-0'])
-    expect(Object.fromEntries(result.paidBefore!.byEmployee)).toEqual({
-      anna: { amount: 31000, name: 'Anna Andersson', asked: null },
-      bertil: { amount: 21000, name: 'Bertil Berg', asked: null },
+    expect(Object.fromEntries(result.paidBefore!.byEmployee)).toMatchObject({
+      anna: { amount: 0, name: 'Anna Andersson', asked: { likely: [0, 30000, 31000] } },
+      bertil: { amount: 0, name: 'Bertil Berg', asked: { likely: [0, 21000] } },
     })
     expect(db.findCalls('salary_runs', 'eq')).toContainEqual(['company_id', COMPANY])
     expect(db.findCall('salary_run_employees', 'in')).toEqual(['salary_run_id', ['run-c1', 'run-0']])
@@ -437,11 +460,30 @@ describe('loadCorrectionPaidBefore', () => {
     expect(await answerOn([said('e1', 'o1', 0, '2026-10-24T08:00:00Z', { company_id: 'company-2' })])).toBeNull()
   })
 
+  it('reads the newest answer about an employee without a bank payment, given on the correction itself', async () => {
+    const saidOf = (id: string, amount: number, occurred_at: string, { salary_run_id = 'run-c1', employee_id = 'anna', ...overrides }: Record<string, unknown> = {}) =>
+      said(id, null as never, amount, occurred_at, { detail: { salary_run_id, employee_id, amount }, ...overrides })
+    const answerOn = async (events: Array<Record<string, unknown>>, orders: Array<Record<string, unknown>> = []) => (await paidBeforeOf(books(orders, events))).byEmployee.get('anna')!.asked!.said
+    const first = saidOf('e1', 0, '2026-10-24T08:00:00Z')
+
+    expect(await answerOn([])).toBeNull()
+    expect(await answerOn([first])).toEqual({ amount: 0, at: '2026-10-24T08:00:00Z' })
+    expect(await answerOn([first, saidOf('e2', 12500.5, '2026-10-25T08:00:00Z')])).toEqual({ amount: 12500.5, at: '2026-10-25T08:00:00Z' })
+    // Given on another correction, of a colleague or in another company, or no answer at all.
+    for (const other of [{ salary_run_id: 'run-c2' }, { employee_id: 'bertil' }, { company_id: 'company-2' }, { event_type: 'status_changed' }]) {
+      expect(await answerOn([saidOf('e1', 0, '2026-10-24T08:00:00Z', other)])).toBeNull()
+    }
+    // A payment has ended since.
+    expect(await answerOn([first], [order('o1', 'rejected', '2026-10-22T08:00:00Z')])).toBeNull()
+  })
+
   it('refuses rather than guesses when the payments or the answers cannot be read', async () => {
-    for (const table of ['payment_orders', 'payment_order_events']) {
-      const db = books([order('o1', 'rejected', '2026-10-22T08:00:00Z')])
-      db.setTable(table, { data: null, error: { message: 'timeout', code: '57014' } })
-      expect((await loadCorrectionPaidBefore(db.supabase as never, COMPANY, { id: 'run-c1', corrects_run_id: 'run-0' })).ok).toBe(false)
+    for (const orders of [[], [order('o1', 'rejected', '2026-10-22T08:00:00Z')]]) {
+      for (const table of ['payment_orders', 'payment_order_events']) {
+        const db = books(orders)
+        db.setTable(table, { data: null, error: { message: 'timeout', code: '57014' } })
+        expect((await loadCorrectionPaidBefore(db.supabase as never, COMPANY, { id: 'run-c1', corrects_run_id: 'run-0' })).ok).toBe(false)
+      }
     }
   })
 })

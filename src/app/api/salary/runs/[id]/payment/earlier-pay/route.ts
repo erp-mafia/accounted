@@ -15,8 +15,11 @@ const AnswersSchema = z.object({
   answers: z
     .array(
       z.object({
-        /** Every payment to the employee that had ended when the question was read, and when it was last answered. */
-        payments: z.array(z.object({ payment_order_id: z.uuid(), answered_at: seenAt })).min(1).max(100),
+        /** Every payment to the employee that had ended when the question was read, or the employee when none had, and when it was last answered. */
+        payments: z
+          .array(z.union([z.object({ payment_order_id: z.uuid(), answered_at: seenAt }), z.object({ employee_id: z.uuid(), answered_at: seenAt })]))
+          .min(1)
+          .max(100),
         /** All they have got of the salary, but for the correction's own bank payment. */
         amount: z.number().min(0).refine(atMostTwoDecimals),
       }),
@@ -26,10 +29,10 @@ const AnswersSchema = z.object({
 })
 
 /**
- * GET /api/salary/runs/[id]/payment/earlier-pay: the employees whose bank
- * payment on a run the correction replaces ended without paying them, with what
- * is known, the answer given and what it leaves, and the payments the bank has
- * not carried out yet. Empty for an ordinary run
+ * GET /api/salary/runs/[id]/payment/earlier-pay: the employees whom the bank
+ * payments on the runs the correction replaces have not paid all of it, with
+ * what is known, the answer given and what it leaves, and the payments the bank
+ * has not carried out yet. Empty for an ordinary run
  * (lib/salary/payment/earlier-pay.ts).
  */
 export const GET = withRouteContext<{ params: Promise<{ id: string }> }>(

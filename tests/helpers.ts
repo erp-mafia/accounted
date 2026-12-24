@@ -1052,6 +1052,10 @@ export function createRowsMockSupabase(
         // carries the embed as a nested object.
         const [embed, field] = column.split('.') as [string, string]
         out = out.filter((row) => (row[embed] as Row | null | undefined)?.[field] === value)
+      } else if (method === 'eq' && column.includes('->>')) {
+        // A filter on a key of a JSON column ('detail->>salary_run_id'): its text.
+        const [json, key] = column.split('->>') as [string, string]
+        out = out.filter((row) => String((row[json] as Row | null | undefined)?.[key]) === value)
       } else if (method === 'eq') out = out.filter((row) => row[column] === value)
       else if (method === 'neq') out = out.filter((row) => row[column] !== value)
       else if (method === 'in') out = out.filter((row) => (value as unknown[]).includes(row[column]))

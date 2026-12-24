@@ -47,7 +47,7 @@ import { BANK_HELD_PAYMENT_ORDER_STATUSES, isCancelledWithoutTheBank, type Payme
 import type { PaymentOrderRow } from '@/lib/payments/orders/types'
 import { paymentOrderPayeeKey } from '@/lib/payments/payee-change'
 import type { EffectiveNetInput } from '@/lib/salary/payment/effective-net'
-import { loadCorrectionPaidBefore, payableAmount, type PayableRunRef } from '@/lib/salary/payment/payable'
+import { likelyPayableAmounts, loadCorrectionPaidBefore, type PayableRunRef } from '@/lib/salary/payment/payable'
 import type { SupabaseDataClient } from '@/lib/supabase/data-client'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { ID_READ_CHUNK } from '@/lib/supabase/read-in-slices'
@@ -320,7 +320,7 @@ async function readByAmount<Row>(amounts: readonly number[], read: (slice: numbe
   return (await Promise.all(chunk(amounts, ID_READ_CHUNK).map(read))).flat()
 }
 
-/** What the salary runs paid from this day on pay each employee (payable.ts: a correction pays the difference). */
+/** What the salary runs paid from this day on may pay each employee (payable.ts: a correction pays the difference, or the whole salary until somebody has said that the run before it was paid). */
 async function readSalaries(supabase: SupabaseDataClient, companyId: string, since: string): Promise<RunSalary[]> {
   const { data, error } = await supabase
     .from('salary_runs')
@@ -343,8 +343,9 @@ async function readSalaries(supabase: SupabaseDataClient, companyId: string, sin
     const before = await loadCorrectionPaidBefore(supabase, companyId, run)
     if (!before.ok) throw before.error
     for (const row of rows.filter((row) => row.salary_run_id === run.id)) {
-      const amount = payableAmount(row, row.employee_id, before.paidBefore)
-      salaries.push({ salary_run_id: run.id, employee_id: row.employee_id, amount, payment_date: run.payment_date })
+      for (const amount of likelyPayableAmounts(row, row.employee_id, before.paidBefore)) {
+        salaries.push({ salary_run_id: run.id, employee_id: row.employee_id, amount, payment_date: run.payment_date })
+      }
     }
   }
   return salaries

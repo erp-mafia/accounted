@@ -20,6 +20,7 @@ import { GET, POST } from '../route'
 
 const RUN = '11111111-1111-4111-8111-111111111111'
 const ORDER = '22222222-2222-4222-8222-222222222222'
+const EMPLOYEE = '33333333-3333-4333-8333-333333333333'
 const URL = `/api/salary/runs/${RUN}/payment/earlier-pay`
 const params = { params: Promise.resolve({ id: RUN }) }
 const get = () => GET(createMockRequest(URL), params)
@@ -59,7 +60,10 @@ describe('/api/salary/runs/[id]/payment/earlier-pay', () => {
   })
 
   it('answers 400 without an answer, a payment or what the person saw, for an id that is none and for an amount that is no amount of money', async () => {
-    const wrongPayments = [[], [ORDER], [{ payment_order_id: 'o-1', answered_at: null }], [{ payment_order_id: ORDER }], [{ payment_order_id: ORDER, answered_at: 'yesterday' }]]
+    const wrongPayments = [
+      [], [ORDER], [{ answered_at: null }],
+      ...['payment_order_id', 'employee_id'].flatMap((id) => [[{ [id]: 'o-1', answered_at: null }], [{ [id]: ORDER }], [{ [id]: ORDER, answered_at: 'yesterday' }]]),
+    ]
     const wrongAmounts = [undefined, null, '100', -1, 0.001]
     const { answers } = answersOf({})
     const wrong = [{}, { answers }, { file_made_at: null }, { file_made_at: null, answers: [] }, { file_made_at: '2026-10-26', answers }]
@@ -77,8 +81,8 @@ describe('/api/salary/runs/[id]/payment/earlier-pay', () => {
 
   it('takes the answers as the person\'s own, with what they saw to the microsecond', async () => {
     earlier.answer.mockResolvedValue({ ok: true, data: KNOWN })
-    for (const [amount, answered_at, fileMadeAt] of [[0, null, null], [28000, SEEN, null], [12345.67, SEEN, SEEN]]) {
-      const payments = [{ payment_order_id: ORDER, answered_at }]
+    for (const [amount, answered_at, fileMadeAt, about = { payment_order_id: ORDER }] of [[0, null, null], [28000, SEEN, null], [12345.67, SEEN, SEEN], [30000, SEEN, null, { employee_id: EMPLOYEE }]] as const) {
+      const payments = [{ ...about, answered_at }]
       expect(await parseJsonResponse(await post(answersOf({ payments, amount }, fileMadeAt)))).toMatchObject({ status: 200, body: { data: KNOWN } })
       expect(earlier.answer).toHaveBeenLastCalledWith(
         expect.objectContaining({ companyId: 'company-1', userId: 'user-1' }),
