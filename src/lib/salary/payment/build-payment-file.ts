@@ -44,7 +44,9 @@
  * replaces is read after the run's employees, so an ordinary run makes
  * exactly the queries it made before. An employee a correction overpaid is
  * left out of the file and named (`correction.overpaid` and a warning); a
- * correction with no positive difference has no file (NOTHING_TO_PAY).
+ * correction with no positive difference has no file (NOTHING_TO_PAY). One
+ * where a bank payment before it ended without paying has none until a person
+ * has said how much the employee has got (EARLIER_PAY_UNKNOWN, earlier-pay.ts).
  *
  * Versions (crm#1219). A pain.001 carries the run's payment file version in
  * its ids (salaryPaymentMessageId). Every download returns the run's current
@@ -78,10 +80,13 @@ import { generateBgLb, utbetalningsnummer } from './bg-lb-generator'
 import type { BgLbCompanyData, BgLbEmployee } from './bg-lb-generator'
 import {
   CORRECTION_DIFFERENCE_ONLY_SV,
+  earlierPayUnknown,
   loadCorrectionPaidBefore,
+  openEarlierPaySentencesSv,
   overpaidEmployees,
   overpaidSentenceSv,
   payableAmount,
+  type OpenEarlierPay,
   type OverpaidEmployee,
 } from './payable'
 import { isSalaryInBankPaymentError } from './in-bank-payment'
@@ -171,6 +176,7 @@ export type SalaryPaymentFileErrorCode =
   | 'NEW_VERSION_UNCONFIRMED'
   | 'NEW_VERSION_UNSUPPORTED'
   | 'IN_BANK_PAYMENT'
+  | 'EARLIER_PAY_UNKNOWN'
   | 'NOTHING_TO_PAY'
 
 export type SalaryPaymentFileLoadStage = 'run' | 'company' | 'settings' | 'account' | 'employees' | 'correction'
@@ -263,10 +269,14 @@ export interface SalaryPaymentFileOk {
   correction: SalaryPaymentFileCorrection | null
 }
 
-/** A correction run's file: what it corrects and whom it overpaid. */
+/**
+ * A correction run's file: what it corrects, whom it overpaid, and the earlier
+ * payments the bank has not carried out yet, which it counts as paid.
+ */
 export interface SalaryPaymentFileCorrection {
   correctsRunId: string
   overpaid: OverpaidEmployee[]
+  open: OpenEarlierPay[]
 }
 
 export type SalaryPaymentFileResult = SalaryPaymentFileOk | SalaryPaymentFileError
@@ -279,6 +289,8 @@ interface RunRow {
   payment_date: string
   /** The run's pain.001 version (20261015230000); absent before the column existed. */
   payment_file_version?: number | null
+  /** When the run's latest payment file was made. */
+  payment_file_generated_at?: string | null
   /** The posted salary verifikat of a booked run: its net pay credit names the paying account. */
   salary_entry_id?: string | null
   /** The run a correction run corrects (salary_runs.corrects_run_id); null for an ordinary run. */
@@ -396,6 +408,8 @@ export function salaryPaymentFileRefusal(result: SalaryPaymentFileError): Salary
       return { code: 'SALARY_RUN_PAYMENT_FILE_NEW_VERSION_UNSUPPORTED', details: { format: result.format } }
     case 'IN_BANK_PAYMENT':
       return { code: 'SALARY_RUN_IN_BANK_PAYMENT', details: { format: result.format } }
+    case 'EARLIER_PAY_UNKNOWN':
+      return { code: 'SALARY_RUN_EARLIER_PAY_UNKNOWN', details: { format: result.format, ...result.details } }
     case 'NOTHING_TO_PAY':
       return { code: 'SALARY_RUN_PAYMENT_FILE_NOTHING_TO_PAY', details: { format: result.format, ...result.details } }
     case 'ARCHIVE_FAILED':
@@ -587,11 +601,16 @@ export async function buildSalaryPaymentFile(
   const runEmployees = (runEmployeesData as RunEmployeeRow[] | null) ?? []
   if (runEmployees.length === 0) return fail('NO_EMPLOYEES', format)
 
+  // The file is as old as what it pays by: an answer given on a correction
+  // while it is made (earlier-pay.ts) is newer.
+  const generatedAt = new Date().toISOString()
   // A correction pays only the difference against what the run it corrects
   // already paid (payable.ts). An ordinary run reads nothing more.
   const chain = await loadCorrectionPaidBefore(supabase, companyId, { id: runRow.id, corrects_run_id: runRow.corrects_run_id })
   if (!chain.ok) return fail('DB_ERROR', format, {}, { stage: 'correction', cause: chain.error })
   const paidBefore = chain.paidBefore
+  const unknown = earlierPayUnknown(runEmployees, paidBefore)
+  if (unknown.length > 0) return fail('EARLIER_PAY_UNKNOWN', format, { employees: unknown })
 
   // 7. Bank details, but only for employees who actually appear in the file
   // (positive payout). A zero-net employee is filtered out below, so missing
@@ -616,14 +635,21 @@ export async function buildSalaryPaymentFile(
           })),
           paidBefore,
         ),
+        open: paidBefore.open,
       }
     : null
   // A correction that raises nobody's net has nothing for a file to pay.
   if (correction && paid.length === 0) {
     return fail('NOTHING_TO_PAY', format, {
-      correction: { corrects_run_id: correction.correctsRunId, overpaid: correction.overpaid },
+      correction: { corrects_run_id: correction.correctsRunId, overpaid: correction.overpaid, open: correction.open },
     })
   }
+  // An answer changes what is left to pay, and a file made after it pays
+  // everybody on the correction again, also those the file before it has paid.
+  // So only a new version is made then: it asks whether that file was approved.
+  const fileMadeAt = runRow.payment_file_generated_at
+  const answeredSince = fileMadeAt && [...(paidBefore?.byEmployee.values() ?? [])].some(({ asked }) => asked?.said && Date.parse(asked.said.at) > Date.parse(fileMadeAt))
+  if (answeredSince && !input.newVersion) return fail('NEW_VERSION_UNCONFIRMED', format, { answered_since: true })
 
   const missingBank = paid.filter(({ sre }) => !sre.employee?.clearing_number || !sre.employee?.bank_account_number)
   if (missingBank.length > 0) {
@@ -658,8 +684,9 @@ export async function buildSalaryPaymentFile(
   if (correction) {
     warnings.push(CORRECTION_DIFFERENCE_ONLY_SV)
     if (skipped > 0) {
-      warnings.push(`${skipped} anställd(a) utan skillnad mot den tidigare körningen ingår inte i filen.`)
+      warnings.push(`${skipped} anställd(a) utan något kvar att betala ingår inte i filen.`)
     }
+    warnings.push(...openEarlierPaySentencesSv(correction.open, (amount) => formatCurrency(amount)))
     const overpaidSentence = overpaidSentenceSv(correction.overpaid, (amount) => formatCurrency(amount))
     if (overpaidSentence) warnings.push(overpaidSentence)
   } else if (skipped > 0) {
@@ -790,7 +817,6 @@ export async function buildSalaryPaymentFile(
   // must never be handed out unarchived, so a failed INSERT is a hard error.
   // The id is minted here (no returning select needed) and the row's
   // generated_at is the same instant the run is stamped with.
-  const generatedAt = new Date().toISOString()
   const paymentFileId = randomUUID()
   const { error: archiveErr } = await supabase.from('salary_payment_files').insert({
     id: paymentFileId,

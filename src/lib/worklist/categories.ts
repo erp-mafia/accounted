@@ -87,6 +87,7 @@ import { isAttestRole } from '@/lib/auth/invoicer-role'
 import { listSupplierPayeeAlerts } from '@/lib/payments/payee-alerts'
 import { listInvoicesAfterFailedPayment, listPaymentsInStoppedSignings, listSalariesAfterFailedPayment } from '@/lib/payments/orders/failed-payments'
 import { listUnheardPayments } from '@/lib/payments/orders/unheard-payments'
+import { correctedSalariesToSettle } from '@/lib/salary/payment/earlier-pay'
 import { readUnsignedPayments } from '@/lib/payments/orders/unsigned-payments'
 import { signingSwitchedOn } from '@/lib/signing/switched-on'
 import { filterOpenDeadlines } from '@/lib/deadlines/open'
@@ -1790,7 +1791,7 @@ export async function listPaymentsFailedDue(supabase: SupabaseClient, companyId:
       return []
     })
   const kinds: PaymentFailedDue[][] = await Promise.all([
-    softly(listSalariesAfterFailedPayment(supabase, companyId)),
+    softly(listSalariesAfterFailedPayment(supabase, companyId, correctedSalariesToSettle)),
     softly(listPaymentsInStoppedSignings(supabase, companyId)),
     softly(listUnheardPayments(supabase, companyId)),
     softly(listInvoicesAfterFailedPayment(supabase, companyId)),

@@ -26,6 +26,8 @@ const LIVE_STATUSES: ReadonlySet<string> = new Set([
   'executed',
 ])
 
+const NOBODY: readonly string[] = []
+
 export interface SalaryBankPayments {
   /** Bank payments are switched on for the company (GET /api/payments/availability); null until the first answer. */
   available: boolean | null
@@ -33,6 +35,12 @@ export interface SalaryBankPayments {
   orders: PaymentOrder[] | null
   /** The payments that still pay or paid the run. While any is live the payment file is left out: it would pay the month twice. */
   live: PaymentOrder[]
+  /** The employees, by id, with something left to pay of a salary on a run this one corrects (useEarlierPay, toPay). */
+  earlierToPay: readonly string[]
+  /** And those a person has said have got all of it (useEarlierPay, settled). */
+  earlierSettled: readonly string[]
+  /** An earlier salary waits for an answer or for what is left of it, so the payments do not make the run paid by themselves (useEarlierPay, unsettled). */
+  earlierUnsettled: boolean
   reload: () => void
 }
 
@@ -42,7 +50,15 @@ export interface SalaryBankPayments {
  * banken before any payment) and hands them to the section below. Nothing is
  * read until the run can have payments (enabled: approved, paid or booked).
  */
-export function useSalaryBankPayments(salaryRunId: string, enabled: boolean): SalaryBankPayments {
+export function useSalaryBankPayments(
+  salaryRunId: string,
+  enabled: boolean,
+  {
+    toPay: earlierToPay = NOBODY,
+    settled: earlierSettled = NOBODY,
+    unsettled: earlierUnsettled = false,
+  }: { toPay?: readonly string[]; settled?: readonly string[]; unsettled?: boolean } = {},
+): SalaryBankPayments {
   const [available, setAvailable] = useState<boolean | null>(null)
   const [orders, setOrders] = useState<PaymentOrder[] | null>(null)
   const [generation, setGeneration] = useState(0)
@@ -81,17 +97,24 @@ export function useSalaryBankPayments(salaryRunId: string, enabled: boolean): Sa
 
   const reload = useCallback(() => setGeneration((g) => g + 1), [])
   const live = useMemo(() => (orders ?? []).filter((o) => LIVE_STATUSES.has(o.status)), [orders])
-  return { available, orders, live, reload }
+  return { available, orders, live, earlierToPay, earlierSettled, earlierUnsettled, reload }
 }
 
 /**
  * Whether an employee is still to pay after a payment that paid nothing: it
- * was rejected, failed or cancelled and no live one replaced it. A new
+ * was rejected, failed or cancelled and no live one replaced it, on this run
+ * or on one it corrects, and nobody has said that they have got it all. A new
  * preparation pays only them.
  */
-export function hasPaymentToMakeAgain({ orders, live }: Pick<SalaryBankPayments, 'orders' | 'live'>): boolean {
-  const paying = new Set(live.map((o) => o.employee_id))
-  return (orders ?? []).some((o) => !LIVE_STATUSES.has(o.status) && !paying.has(o.employee_id))
+export function hasPaymentToMakeAgain({
+  orders,
+  live,
+  earlierToPay,
+  earlierSettled,
+}: Pick<SalaryBankPayments, 'orders' | 'live' | 'earlierToPay' | 'earlierSettled'>): boolean {
+  const notToPay = new Set([...live.map((o) => o.employee_id), ...earlierSettled])
+  const ended = (orders ?? []).filter((o) => !LIVE_STATUSES.has(o.status))
+  return [...ended.map((o) => o.employee_id), ...earlierToPay].some((employeeId) => !notToPay.has(employeeId))
 }
 
 /** PaySalaryViaBankDialog, loaded when opened: from the header's Betala via banken or the section's Betala igen. */
@@ -176,7 +199,10 @@ export function SalaryBankPaymentSection({ payments, canPay, payButton = false, 
         </Link>
       }
     >
-      <p className="text-[13px] text-muted-foreground">{t('section_progress', { executed, count: live.length })}</p>
+      <p className="text-[13px] text-muted-foreground">
+        {t('section_progress', { executed, count: live.length })}
+        {!payments.earlierUnsettled && ` ${t('section_marks_paid')}`}
+      </p>
       <ul className="mt-2 divide-y-hairline text-[13px]">
         {live.map((order) => (
           <li key={order.id} className="flex items-baseline justify-between gap-4 py-2">

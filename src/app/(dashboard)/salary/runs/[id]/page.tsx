@@ -47,6 +47,8 @@ import {
 } from '@/components/salary/SalaryBankPaymentSection'
 import { TaxPaymentPanel } from '@/components/salary/TaxPaymentPanel'
 import { RunHeader } from '@/components/salary/run/RunHeader'
+import { RunEarlierPay } from '@/components/salary/run/RunEarlierPay'
+import { useEarlierPay } from '@/components/salary/run/use-earlier-pay'
 import { RunProgressBar } from '@/components/salary/run/RunProgressBar'
 import { RunEmployeesTable } from '@/components/salary/run/RunEmployeesTable'
 import { RunRdDeduction } from '@/components/salary/run/RunRdDeduction'
@@ -163,7 +165,8 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
   // The run's bank payments and whether the company can make them: they pick
   // the header's button (Betala via banken before any payment) and, while one
   // is live, keep the payment file away (it would pay the month twice).
-  const bankPayments = useSalaryBankPayments(id, !!run && ['approved', 'paid', 'booked'].includes(run.status))
+  const earlierPay = useEarlierPay(run)
+  const bankPayments = useSalaryBankPayments(id, !!run && ['approved', 'paid', 'booked'].includes(run.status), earlierPay)
   const inBankPayment = bankPayments.live.length > 0
   // A payment the server counts as paying the run (a draft does not): Ångra
   // betald is not offered while one exists, as the server refuses it then.
@@ -224,6 +227,8 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
       setRunError(null)
       const { data } = await res.json()
       setRun(data)
+      // What a correction leaves to pay follows its salaries and its payment file.
+      void earlierPay.reload()
       if (data?.status === 'draft') {
         void fetch('/api/expense-claims?status=registered')
           .then(async (claimsRes) => (claimsRes.ok ? claimsRes.json() : null))
@@ -1202,14 +1207,14 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
   // are on and none is live yet: the header's button, the payment file folded
   // under the section as the other way. Markera som betald moves to the menu.
   // A booked run may not have paid out yet either (booked before payday), nor
-  // one marked paid whose payment ended at the bank unpaid: the section offers
-  // it there, and the dialog asks the person to confirm the pay has not left
-  // another way.
+  // one marked paid whose payment ended at the bank unpaid, its own or that of
+  // a run it corrects: the section offers it there, and the dialog asks the
+  // person to confirm the pay has not left another way.
   const endedAtBank = bankPayments.orders?.filter((order) => order.ended_at_bank) ?? null
   const canPayViaBank =
     canWrite &&
     bankPayments.available === true &&
-    (run.status === 'approved' || run.status === 'booked' || (run.status === 'paid' && hasPaymentToMakeAgain({ orders: endedAtBank, live: bankPayments.live }))) &&
+    (run.status === 'approved' || run.status === 'booked' || (run.status === 'paid' && hasPaymentToMakeAgain({ ...bankPayments, orders: endedAtBank }))) &&
     !noPayout
   // Until both answers are in, the way to pay is unknown: no pay button and no
   // payment panels yet, rather than the file first and then folded away.
@@ -1256,12 +1261,15 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
   // after which the run is paid by itself, booked and declared; and the day
   // the period's tax must be on the skattekonto (getAgiPaymentDueDate). Not
   // while one waits for a signature, for the bank pays out nothing unsigned,
-  // nor while one is to be made again, for the run is not paid without it.
+  // nor while one is to be made again, or an earlier salary waits for an answer
+  // or for what is left of it (RunEarlierPay), for the run is not paid without
+  // them.
   const bankPayoutDate =
     run.status === 'approved' &&
     inBankPayment &&
     bankPayments.live.every((order) => order.status === 'accepted' || order.status === 'executed') &&
-    !hasPaymentToMakeAgain(bankPayments)
+    !hasPaymentToMakeAgain(bankPayments) &&
+    !earlierPay.unsettled
       ? (bankPayments.live
           .map((order) => order.requested_execution_date)
           .filter(Boolean)
@@ -1498,6 +1506,17 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
       {/* The month's steps as a flat rail: where the run stands and what the
           stage means. Actions live in the header. */}
       <RunProgressBar run={run} isCalculated={isCalculated} agiState={agiState} payslipsFirst={payslipsFirst} />
+
+      {/* A correction is paid by what the runs before it paid: asked here when
+          their bank payments do not say. */}
+      <RunEarlierPay
+        earlier={earlierPay}
+        canWrite={canWrite}
+        onAnswered={() => {
+          bankPayments.reload()
+          loadRun()
+        }}
+      />
 
       {/* The step the run is in comes first, right under the rail: paying an
           approved run, the AGI and the tax payment of a booked one. Paid, the

@@ -704,6 +704,8 @@ const PAYROLL: PackageDoors = {
     'DELETE /api/salary/runs/:id/lines/:lineId',
     'PATCH /api/salary/runs/:id/lines/:lineId',
     'POST /api/salary/runs/:id/paid',
+    // A person's word on how much an employee has got of a salary the bank did not pay, which a correction waits for (lib/salary/payment/earlier-pay.ts).
+    'POST /api/salary/runs/:id/payment/earlier-pay',
     'POST /api/salary/runs/:id/payment/pain001',
     'POST /api/salary/runs/:id/payment/pay-via-bank',
     'POST /api/salary/runs/:id/payslips/send',

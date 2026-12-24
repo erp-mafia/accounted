@@ -151,6 +151,8 @@ export type PaymentOrderEventType =
   | 'recreated_after_expired_signing'
   /** An owner or admin let an executed utlägg payment's claims go (release_expense_payout_claims, migration 20261213235400). */
   | 'claims_released'
+  /** What a person said that an employee has got of a salary this payment ended without paying (answer_earlier_salary_pay, migration 20261224063700). */
+  | 'earlier_pay_answered'
 
 export interface PaymentOrderEvent {
   company_id: string

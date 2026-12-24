@@ -15,6 +15,7 @@ vi.mock('@/lib/payments/orders/failed-payments', () => ({
 }))
 vi.mock('@/lib/payments/orders/unheard-payments', () => ({ listUnheardPayments: reads.unheard }))
 
+import { correctedSalariesToSettle } from '@/lib/salary/payment/earlier-pay'
 import { countPaymentsFailedDue, listPaymentsFailedDue } from '../categories'
 
 const supabase = {} as SupabaseClient
@@ -35,7 +36,9 @@ describe('listPaymentsFailedDue', () => {
   it('lists the salaries first, then the payments nobody signed, the unheard ones and the supplier invoices, and counts them all', async () => {
     expect(await listPaymentsFailedDue(supabase, 'c1')).toEqual([SALARY, UNSIGNED, UNHEARD, INVOICE])
     expect(await countPaymentsFailedDue(supabase, 'c1')).toBe(4)
-    for (const read of Object.values(reads)) expect(read).toHaveBeenCalledWith(supabase, 'c1')
+    // The corrections of the salaries' runs are payroll's to read.
+    expect(reads.salaries).toHaveBeenCalledWith(supabase, 'c1', correctedSalariesToSettle)
+    for (const read of [reads.unsigned, reads.unheard, reads.invoices]) expect(read).toHaveBeenCalledWith(supabase, 'c1')
   })
 
   it('keeps the other kinds when one cannot be read', async () => {

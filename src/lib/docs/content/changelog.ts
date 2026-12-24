@@ -35,6 +35,10 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
+### Payroll: a correction after a salary the bank did not pay (2026-12)
+
+- **Changed: \`POST /salary-runs/{id}/payment-file\` of a correction run no longer counts a refused, failed or cancelled bank payment of the earlier run as paid** (2026-12-24). It counted every salary on the corrected run as paid and wrote only the difference. It now answers \`409 SALARY_RUN_EARLIER_PAY_UNKNOWN\`, with the employees in \`details.employees\`, until a person has answered in Accounted how much of the salary each of them has received; the file then carries the rest. An earlier payment the bank has not carried out yet still counts as paid and is named in \`warnings\`. \`gnubok_prepare_salary_payments\` does the same. Corrections of runs without such a payment are unchanged, and so is the API version date.
+
 ### Journal entries: a year an SIE import holds (2026-12)
 
 - **Fix: a journal write to a fiscal year that an SIE import, or the undo of one, still holds answers \`409 SIE_IMPORT_UNFINISHED\`** (2026-12-24) on the endpoints that post through the bookkeeping engine; \`message\` and \`recovery_hint\` are the code's own. **Before**, it answered \`500 BOOKKEEPING_DATABASE_ERROR\`, which is retryable, so a retry met the same import. Wait until the import is completed or undone, then send the request again with a new \`Idempotency-Key\`. A staged storno that a person approves in the app meanwhile stays open for a new approval; an approval through the API or an assistant closes it, as before, now with this code. The API version date is unchanged.

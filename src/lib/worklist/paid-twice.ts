@@ -43,7 +43,7 @@ import {
   type OrderDebit,
 } from '@/lib/payments/orders/debit-match'
 import { readRowBookings } from '@/lib/payments/orders/own-debits'
-import { BANK_ENDED_PROVIDER_STATUSES, BANK_HELD_PAYMENT_ORDER_STATUSES, type PaymentOrderStatus } from '@/lib/payments/orders/status'
+import { BANK_HELD_PAYMENT_ORDER_STATUSES, isCancelledWithoutTheBank, type PaymentOrderStatus } from '@/lib/payments/orders/status'
 import type { PaymentOrderRow } from '@/lib/payments/orders/types'
 import { paymentOrderPayeeKey } from '@/lib/payments/payee-change'
 import type { EffectiveNetInput } from '@/lib/salary/payment/effective-net'
@@ -378,8 +378,7 @@ export async function listPaymentsPaidTwice(supabase: SupabaseDataClient, compan
         .order('id', { ascending: true })
         .range(from, to),
     )
-  const endedByBank: ReadonlySet<string | null> = new Set(BANK_ENDED_PROVIDER_STATUSES)
-  const cancelled = (await readOrders(['cancelled'])).filter((order) => order.provider_payment_id && !endedByBank.has(order.provider_status))
+  const cancelled = (await readOrders(['cancelled'])).filter(isCancelledWithoutTheBank)
   if (cancelled.length === 0) return []
 
   const orders = [...cancelled, ...(await readOrders([...BANK_HELD_PAYMENT_ORDER_STATUSES, 'executed']))].sort((a, b) => a.created_at.localeCompare(b.created_at))

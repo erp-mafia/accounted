@@ -64,7 +64,7 @@ export const SIGNED_PAYMENT_ORDER_STATUSES: ReadonlySet<PaymentOrderStatus> = ne
 export const BANK_HELD_PAYMENT_ORDER_STATUSES: readonly PaymentOrderStatus[] = ['submitted', ...SIGNED_PAYMENT_ORDER_STATUSES]
 
 /** Ended without the bank paying it. */
-const ENDED_UNPAID_PAYMENT_ORDER_STATUSES: ReadonlySet<string> = new Set(['rejected', 'cancelled', 'failed'])
+export const ENDED_UNPAID_PAYMENT_ORDER_STATUSES: ReadonlySet<string> = new Set(['rejected', 'cancelled', 'failed'])
 
 /**
  * Whether an order that reached the provider counts as a bank payment the
@@ -164,6 +164,15 @@ export const SIGNING_FINISHED_BATCH_STATUSES: ReadonlySet<string> = new Set(['si
  * two.
  */
 export const BANK_ENDED_PROVIDER_STATUSES = ['CANC', 'RJCT'] as const
+
+/**
+ * The payment was cancelled here while the bank has not said that it ended it
+ * (one it held unsigned and would not cancel, lifecycle.ts): it may have gone
+ * out all the same.
+ */
+export function isCancelledWithoutTheBank(order: { status: PaymentOrderStatus | string; provider_payment_id: string | null; provider_status: string | null }): boolean {
+  return order.status === 'cancelled' && Boolean(order.provider_payment_id) && !(BANK_ENDED_PROVIDER_STATUSES as readonly (string | null)[]).includes(order.provider_status)
+}
 
 /**
  * How long the status sync keeps asking about a BankID the bank still reports

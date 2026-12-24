@@ -158,6 +158,7 @@ describe('who cancelled a cancelled payment, and how its latest BankID ended', (
     [{ reason: 'invoice_missing' }, 'accounted'],
     [{ reason: 'amount_exceeds_remaining' }, 'accounted'],
     [{ reason: 'salary_run_recalled' }, 'accounted'],
+    [{ reason: 'earlier_pay_answered' }, 'accounted'],
     [{ replaced_by_new_draft: true }, 'accounted'],
     [{ reason: 'UNSIGNED_AT_BANK_NOT_CANCELLABLE', released_unsigned: true }, 'person'],
     [{ resolution: 'not_at_bank', by: 'person' }, 'person'],

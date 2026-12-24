@@ -720,8 +720,23 @@ export default function AttGoraSection({
       })
       continue
     }
-    const reason = failedPaymentReasonText(tBankPayments as unknown as BankPaymentsTranslator, item.status, item.reason_code)
     const failed = { group: 'pay', urgent: true, icon: ExclamationTriangleIcon, due: item.due_date, amount: { value: item.amount, currency: item.currency } } as const
+    if (item.kind === 'corrected_salary') {
+      const to = { count: item.payee_names.length, payee: item.payee_names[0] }
+      const label = t(item.answered ? 'row_corrected_salary_left' : 'row_corrected_salary_asked', to)
+      rows.push({
+        ...failed,
+        key: `corrected-salary-${item.salary_run_id}-${item.answered}`,
+        name: to.count === 1 ? to.payee : label,
+        label,
+        hint: t(item.answered ? 'row_corrected_salary_left_hint' : 'row_corrected_salary_asked_hint'),
+        href: `/salary/runs/${item.salary_run_id}`,
+        stepGo: { label: tHem('step_open') },
+        facts: fact('payee', item.payee_names.join(', ')),
+      })
+      continue
+    }
+    const reason = failedPaymentReasonText(tBankPayments as unknown as BankPaymentsTranslator, item.status, item.reason_code)
     if (item.kind !== 'supplier_invoice') {
       const to = { count: item.payee_names.length, payee: item.payee_names[0] }
       const row =
