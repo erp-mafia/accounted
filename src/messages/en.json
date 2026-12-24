@@ -19373,6 +19373,7 @@
       "average_employees": {
         "question": "Your own number of employees",
         "help": "Leave empty to count from Payroll. An owner who takes a salary counts as an employee.",
+        "help_unknown": "The books hold salaries for a time when nobody in Payroll was employed. Enter the average number of employees in the year, converted to full-time.",
         "placeholder": "From Payroll",
         "invalid": "Enter a whole number, for example 2."
       },

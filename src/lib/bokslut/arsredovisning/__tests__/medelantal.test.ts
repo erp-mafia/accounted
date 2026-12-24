@@ -1,15 +1,18 @@
 /**
- * Last year's medelantal anställda in the iXBRL document, over three years of
- * books in the in-memory ledger: 2025 is reported, 2024 is the year before.
- * The note gives both years side by side. Accounted has last year's figure
- * from the employees in Löner or from what was typed on that year's
- * årsredovisning. A year that paid salaries and has neither of them, as one
- * imported from a SIE file, is not a year without employees.
+ * Medelantal anställda (ÅRL 5 kap. 20 §) in the årsredovisning, over three
+ * years of books in the in-memory ledger: 2025 is reported, 2024 is the year
+ * before. The note gives both years side by side in the iXBRL document.
+ * Accounted has a year's figure from the employees in Löner or from what was
+ * typed on that year's årsredovisning. A year that paid salaries and has
+ * neither of them, as one imported from a SIE file, is not a year without
+ * employees: last year's cell is then empty, and this year's figure, which
+ * the note owes, is asked for before the report can be locked.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createLedgerFakeDb, type LedgerRow } from '@/tests/ledger-fake-db'
 import { BOOKS_COMPANY_ID, reportBooks, type BooksForm } from '@/tests/fixtures/report-books'
 import { generateIxbrlDocument } from '@/lib/bokslut/ixbrl/document/generate'
+import { runPreflightChecks } from '@/lib/bokslut/ixbrl/validate/rules'
 import { buildCanonicalAnnualReport } from '../model'
 
 const OPTIONS = { generatedAt: '2026-02-01T10:00:00.000Z', todayIso: '2026-02-01' }
@@ -42,6 +45,8 @@ interface Case {
   booked2024?: Voucher[]
   /** The figure typed on 2024's årsredovisning. */
   typed2024?: number
+  /** The figure typed on 2025's årsredovisning: 2 unless said, null for none. */
+  typed2025?: number | null
   /** The comparison column's posts, typed on 2025's årsredovisning (K2). */
   statedColumn?: Record<string, number>
   employees?: Array<{ employment_start: string; employment_end: string | null; employment_degree: number }>
@@ -66,7 +71,7 @@ function tables(options: Case): Record<string, LedgerRow[]> {
     arsredovisning_narratives: [
       ...books.arsredovisning_narratives.map((row) => ({
         ...row,
-        medelantal_anstallda_override: 2,
+        medelantal_anstallda_override: options.typed2025 === undefined ? 2 : options.typed2025,
         ...(options.statedColumn ? { comparison_figures: options.statedColumn } : {}),
       })),
       ...(options.typed2024 === undefined
@@ -84,7 +89,7 @@ function tables(options: Case): Record<string, LedgerRow[]> {
   }
 }
 
-/** The figures the document tags, by context, and what the report says about last year's. */
+/** The figures the document tags, by context, and what the report says about each year's. */
 async function report(options: Case) {
   const db = createLedgerFakeDb({ companyId: BOOKS_COMPANY_ID, tables: tables(options) })
   const model = await buildCanonicalAnnualReport(db.supabase as never, BOOKS_COMPANY_ID, 'fp-2025', OPTIONS)
@@ -95,6 +100,11 @@ async function report(options: Case) {
     input: model.ixbrl?.medelantalAnstallda,
     tagged: Object.fromEntries(facts.map(([, period, figure]) => [period, figure])),
     told: model.validation.issues.filter((issue) => /medelantal anställda för räkenskapsåret 2024/i.test(issue.message)),
+    note: model.report.noter.find((note) => note.title === 'Medelantal anställda')?.body,
+    /** What asks for this year's figure: its severity is what keeps the report from being locked. */
+    asked: model.validation.issues.filter((issue) => issue.code === 'AR-NOTE-EMPLOYEES-UNKNOWN').map((issue) => issue.severity),
+    issues: model.validation.issues,
+    ixbrl: model.ixbrl,
   }
 }
 
@@ -171,5 +181,67 @@ describe("last year's medelantal anställda outside the iXBRL document", () => {
     expect(told).toEqual([])
     // Not shown anywhere: kept as it was, so a signed version's content hash stands.
     expect(input).toEqual({ current: 2, previous: 0 })
+  })
+})
+
+describe.each(['k2', 'k3'] as const)("this year's medelantal anställda, %s", (framework) => {
+  const MISSING = 'Uppgift om medelantal anställda saknas: ange antalet under Årsredovisning (not Medelantal anställda).'
+  const NOBODY = 'Bolaget har inte haft några anställda under räkenskapsåret.'
+  const states = (figure: number) => `Under räkenskapsåret har medeltalet anställda uppgått till ${figure}.`
+  const employed = (employment_start: string, employment_degree = 100) => [{ employment_start, employment_end: null, employment_degree }]
+
+  beforeEach(() => {
+    if (framework === 'k3') vi.stubEnv('K3_ARSREDOVISNING_COMPANY_IDS', BOOKS_COMPANY_ID)
+  })
+
+  it('is asked for, and not tagged as 0, when 2025 paid salaries and nobody is known to have been employed', async () => {
+    const { tagged, note, asked, issues } = await report({ framework, typed2025: null, typed2024: 1 })
+    expect(note).toBe(MISSING)
+    expect(tagged).toEqual({ period1: '1' })
+    expect(asked).toEqual(['error'])
+    // Said once, as the question, not beside it as a warning too.
+    expect(issues.filter((issue) => /medelantal/i.test(issue.message))).toHaveLength(1)
+  })
+
+  it('is refused in a document that would be filed without it', async () => {
+    const { ixbrl } = await report({ framework, typed2025: null })
+    const refusals = (input: NonNullable<typeof ixbrl>) =>
+      runPreflightChecks(input, OPTIONS.todayIso).errors.filter((issue) => issue.code === 'ACC-MEDELANTAL')
+    expect(refusals(ixbrl!)).toHaveLength(1)
+    // A version locked before the figure was asked for holds a 0 beside the note that says it is missing.
+    expect(refusals({ ...ixbrl!, medelantalAnstallda: { current: 0, previous: null } })).toHaveLength(1)
+    expect(refusals((await report({ framework, typed2025: 0 })).ixbrl!)).toEqual([])
+  })
+
+  it.each([2, 0])('is the figure typed: %i', async (typed2025) => {
+    const { tagged, note, asked } = await report({ framework, typed2025, typed2024: 1 })
+    expect(note).toBe(states(typed2025))
+    expect(tagged).toEqual({ period0: String(typed2025), period1: '1' })
+    expect(asked).toEqual([])
+  })
+
+  it.each([
+    ['1 for an employee of the whole year', 100, 1],
+    ['0 for an employee of a day a week, who was employed all the same', 20, 0],
+  ])('is the average of the employees in Löner: %s', async (_what, degree, figure) => {
+    const { tagged, note, asked } = await report({ framework, typed2025: null, typed2024: 1, employees: employed('2025-01-01', degree) })
+    expect(note).toBe(states(figure))
+    expect(tagged).toEqual({ period0: String(figure), period1: '1' })
+    expect(asked).toEqual([])
+  })
+
+  it('is 0, and the note says nobody was employed, when 2025 paid no salaries', async () => {
+    const { tagged, note, asked } = await report({ framework, typed2025: null, typed2024: 1, salaryYears: ['2024'] })
+    expect(note).toBe(NOBODY)
+    expect(tagged).toEqual({ period0: '0', period1: '1' })
+    expect(asked).toEqual([])
+  })
+})
+
+describe("this year's medelantal anställda in a form without an iXBRL document", () => {
+  it('is asked for too: its årsredovisning has the note', async () => {
+    const { note, asked } = await report({ form: 'ekonomisk_forening', typed2025: null })
+    expect(note).toContain('saknas')
+    expect(asked).toEqual(['error'])
   })
 })

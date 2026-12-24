@@ -10,11 +10,6 @@
 import { emptyAnnualReportProfile } from '@/lib/bokslut/arsredovisning/compliance-types'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-vi.mock('@/lib/bokslut/arsredovisning/narrative-service', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@/lib/bokslut/arsredovisning/narrative-service')>()),
-  getMedelantalOverride: vi.fn().mockResolvedValue(null),
-}))
-
 import { buildIxbrlInput } from '../build-input'
 import { generateK2IxbrlDocument } from '../document/k2-document'
 import { generateIxbrlDocument } from '../document/generate'
@@ -38,26 +33,24 @@ const PERIODS = [
 
 function makeSupabase(periods: Array<(typeof PERIODS)[number]> = PERIODS) {
   return {
-    from: (table: string) => {
-      if (table !== 'fiscal_periods') {
-        // employees: one filter, awaited directly.
-        return { select: () => ({ eq: () => Promise.resolve({ data: [], error: null }) }) }
-      }
-      return {
-        select: () => ({
-          eq: (_column: string, value: string) => ({
-            eq: () => ({
-              single: () => Promise.resolve({ data: periods.find((p) => p.id === value), error: null }),
-              maybeSingle: () =>
-                Promise.resolve({ data: periods.find((p) => p.id === value), error: null }),
-            }),
-            order: () => Promise.resolve({ data: periods, error: null }),
+    // fiscal_periods, the only table read beside the report.
+    from: () => ({
+      select: () => ({
+        eq: (_column: string, value: string) => ({
+          eq: () => ({
+            single: () => Promise.resolve({ data: periods.find((p) => p.id === value), error: null }),
+            maybeSingle: () =>
+              Promise.resolve({ data: periods.find((p) => p.id === value), error: null }),
           }),
+          order: () => Promise.resolve({ data: periods, error: null }),
         }),
-      }
-    },
+      }),
+    }),
   }
 }
+
+/** The report's medelantal anställda: nobody employed in either year. */
+const NOBODY = { current: { figure: 0, employed: false }, previous: { figure: 0, employed: false } }
 
 /** Only what buildIxbrlInput reads from the PDF model. */
 const REPORT = {
@@ -147,7 +140,8 @@ async function build(previous: TrialBalancePair, noter: ArsredovisningData['note
       data: { ...REPORT, noter, equity_specification: equitySpecification(previous, mapping) },
       statements: {
         mapping,
-        comparison: { id: 'fp0', period_start: '2024-01-01', period_end: '2024-12-31', loaded: true, salaries: 0 },
+        comparison: { id: 'fp0', period_start: '2024-01-01', period_end: '2024-12-31', loaded: true },
+        medelantal: NOBODY,
       },
     },
     signatureRequests: [],
@@ -223,7 +217,7 @@ describe('buildIxbrlInput: which year is the first', () => {
     PERIODS[0],
     { id: 'fp-1', name: '2023', period_start: '2023-01-01', period_end: '2023-12-31', previous_period_id: null },
   ]
-  const report = (comparison: { id: string; period_start: string; period_end: string; loaded: boolean; salaries: number } | null) => {
+  const report = (comparison: { id: string; period_start: string; period_end: string; loaded: boolean } | null) => {
     const mapping = mapTrialBalancesToK2(CURRENT, null)
     return {
       data: {
@@ -242,7 +236,7 @@ describe('buildIxbrlInput: which year is the first', () => {
           balanceSheet: mapping,
         }),
       },
-      statements: { mapping, comparison },
+      statements: { mapping, comparison, medelantal: { ...NOBODY, previous: null } },
     }
   }
 
@@ -265,7 +259,7 @@ describe('buildIxbrlInput: which year is the first', () => {
   it('asks for comparatives when the year before failed to load', async () => {
     const input = await firstYearAnswer(
       PERIODS,
-      report({ id: 'fp0', period_start: '2024-01-01', period_end: '2024-12-31', loaded: false, salaries: 0 }),
+      report({ id: 'fp0', period_start: '2024-01-01', period_end: '2024-12-31', loaded: false }),
     )
     expect(input.isFirstFiscalYear).toBe(false)
   })
@@ -304,7 +298,8 @@ describe('buildIxbrlInput: a K3 year', () => {
           mapping,
           // What buildArsredovisningReport adds for a K3 year.
           ...(presentation ? { k3Presentation: toK3Presentation(mapping, current, PREVIOUS) } : {}),
-          comparison: { id: 'fp0', period_start: '2024-01-01', period_end: '2024-12-31', loaded: true, salaries: 0 },
+          comparison: { id: 'fp0', period_start: '2024-01-01', period_end: '2024-12-31', loaded: true },
+          medelantal: NOBODY,
         },
       },
       signatureRequests: [],

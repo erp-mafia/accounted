@@ -17,6 +17,7 @@ import type { IxbrlArsredovisningInput } from '../types'
 import { isOrgNumberShaped, hasInvalidOrgNumberCheckDigit } from '@/lib/invariants/org-number'
 import { exceedsFiscalYearCap } from '@/lib/bookkeeping/validate-period-duration'
 import { addDaysIso, hasEnded, todayIsoStockholm } from '@/lib/dates/iso'
+import { holdsMissingMedelantal } from '@/lib/salary/medelantal'
 import { pateckningDatum } from '../revisorspateckning'
 import { runK3PreflightChecks } from './k3-rules'
 
@@ -353,6 +354,18 @@ const RULES: Rule[] = [
         )
       : null
   },
+
+  // ---- medelantal anställda (ÅRL 5 kap. 20 §) ------------------------------
+  // A version locked while the figure was missing holds the note that says so,
+  // beside a figure of 0.
+  (input) =>
+    input.medelantalAnstallda.current === null || holdsMissingMedelantal(input.noter)
+      ? issue(
+          'ACC-MEDELANTAL',
+          'error',
+          'Uppgift om medelantal anställda saknas i noten (ÅRL 5 kap. 20 §): ange antalet under Medelantal anställda i årsredovisningen.',
+        )
+      : null,
 
   // ---- resultatdisposition ------------------------------------------------
   (input) => {

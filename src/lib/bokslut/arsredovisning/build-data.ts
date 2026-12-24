@@ -32,7 +32,7 @@ import { printedLongTermDebtPosts } from './note-references'
 import { holdsOnlyOpeningBalances, loadBalanceFileYears } from './balance-file-year'
 import { loadResultBeforeDisposition, type ComparisonPair, type ResultBeforeDisposition } from './result-before-disposition'
 import { normalizePreviousYearEquityMovements } from './balance-file-equity'
-import { getNarrative, listFixedAssetNoteRows, type NarrativeRow } from './narrative-service'
+import { getMedelantalOverride, getNarrative, listFixedAssetNoteRows, type NarrativeRow } from './narrative-service'
 import { formatPdfKronor } from './pdf-format'
 import { dispositionText } from './disposition-text'
 import { loadRegisterNotes, type RegisterNotes } from '@/lib/commitments/disclosures'
@@ -149,7 +149,7 @@ import {
   withoutInternalMovements,
   writeDownsOutsideRegisterByPost,
 } from './ledger-fixed-asset-notes'
-import { hadEmployeeInPeriod, hasMedelantalOverride, resolveMedelantalAnstallda } from '@/lib/salary/medelantal'
+import { medelantalOfYear, MEDELANTAL_MISSING_NOTE, type YearMedelantal } from '@/lib/salary/medelantal'
 import type { PreviousYearGap } from './eligibility'
 import { ANNUAL_MEETING_MONTHS, deadlineAfterYearEnd } from '@/lib/tax/annual-report-deadlines'
 import type {
@@ -222,11 +222,11 @@ export interface AnnualReportStatements {
   /**
    * The comparison year (the year ending the day before this one starts,
    * pickPreviousFiscalPeriod), null when there is none. `loaded` is false when its trial balances could not be built:
-   * the statements then carry no comparison column. `salaries` is what it
-   * paid (salariesOf), or the Personalkostnader stated for it, whose split
-   * is not known.
+   * the statements then carry no comparison column.
    */
-  comparison: { id: string; period_start: string; period_end: string; loaded: boolean; salaries: number } | null
+  comparison: { id: string; period_start: string; period_end: string; loaded: boolean } | null
+  /** Medelantal anställda of the year and of the comparison year, null without a comparison year in the statements. */
+  medelantal: { current: YearMedelantal; previous: YearMedelantal | null }
 }
 
 /** Registered share capital behind the Aktiekapital note (ÅRL 5 kap. 14 §). */
@@ -314,7 +314,7 @@ export async function buildArsredovisningReport(
   // One chart read for every trial balance below; the read runs alongside
   // the first wave, as each balance's own read did.
   const chart = fetchTrialBalanceChart(supabase, companyId)
-  const [periodResult, settingsResult, companyResult, periodList, tbFull, tbPreClosing, narrative, yearFramework] = await Promise.all([
+  const [periodResult, settingsResult, companyResult, periodList, tbFull, tbPreClosing, narrative, yearFramework, employeesResult] = await Promise.all([
     supabase
       .from('fiscal_periods')
       .select('id, name, period_start, period_end, previous_period_id, closing_entry_id, is_closed')
@@ -354,12 +354,16 @@ export async function buildArsredovisningReport(
     // The framework of THIS räkenskapsår (BFNAR 2012:4), never the company's
     // current choice: a later switch must not rebuild an earlier year.
     getFiscalPeriodFramework(supabase, companyId, fiscalPeriodId),
+    // The employment windows of everyone in Löner, for medelantal anställda.
+    supabase.from('employees').select('employment_start, employment_end, employment_degree').eq('company_id', companyId),
   ])
 
   const period = requireFiscalPeriod(periodResult)
   // Without them the document would carry no company name, organisationsnummer or legal form.
   if (settingsResult.error) throw dbError(settingsResult.error)
   if (companyResult.error) throw dbError(companyResult.error)
+  // A failed read is not "nobody employed".
+  if (employeesResult.error) throw dbError(employeesResult.error)
   const accountingFramework = yearFramework.framework
   const settings = settingsResult.data
   // Avtal och åtaganden (Bolaget rollout): the registers write the
@@ -587,6 +591,29 @@ export async function buildArsredovisningReport(
         }
       : null
 
+  // Medelantal anställda of the two years (medelantalOfYear), read once: the
+  // note, the iXBRL document and the size limits take the figures from here.
+  // Last year's typed figure is on that year's own narrative. A stated
+  // Personalkostnader stands for last year's salaries: its split is not known.
+  const employees = employeesResult.data ?? []
+  const medelantal = medelantalOfYear({
+    override: narrative?.medelantal_anstallda_override,
+    employees,
+    periodStart: period.period_start,
+    periodEnd: period.period_end,
+    salaries: salariesOf(tbPreClosing.rows),
+  })
+  const previousMedelantal =
+    previousPeriod && previousTb
+      ? medelantalOfYear({
+          override: await getMedelantalOverride(supabase, companyId, previousPeriod.id),
+          employees,
+          periodStart: previousPeriod.period_start,
+          periodEnd: previousPeriod.period_end,
+          salaries: statedFigures['Personalkostnader'] ?? salariesOf(previousTb.preClosing),
+        })
+      : null
+
   // Merge precedence: caller overrides → persisted narrative → boilerplate
   const persistedDescription = narrative?.description ?? undefined
   const persistedEvents = narrative?.important_events ?? undefined
@@ -730,6 +757,7 @@ export async function buildArsredovisningReport(
         fiscalPeriodId,
         (periodList ?? []) as PeriodRow[],
         registerNotes,
+        medelantal,
         k3Presentation?.br ?? null,
         longTermDebtPrinted,
       ),
@@ -792,6 +820,7 @@ export async function buildArsredovisningReport(
       tbFull.rows,
       fiscalPeriodId,
       (periodList ?? []) as PeriodRow[],
+      medelantal,
       yearFramework.change_reason,
       registerTexts,
       mapping.br,
@@ -1061,9 +1090,9 @@ export async function buildArsredovisningReport(
             period_start: prevPeriodRow.period_start,
             period_end: prevPeriodRow.period_end,
             loaded: previousTb !== null,
-            salaries: statedFigures['Personalkostnader'] ?? salariesOf(previousTb?.preClosing ?? []),
           }
         : null,
+      medelantal: { current: medelantal, previous: previousMedelantal },
     },
     shareCapital,
     k3,
@@ -1125,53 +1154,25 @@ function salariesOf(preClosing: TrialBalancePair['preClosing']): number {
 }
 
 /**
- * Medelantal anställda note body, plus a warning when the figure is missing
- * rather than zero. The FTE average is computed from Löner employee records
- * only; a company whose salary is booked without them (hand-booked, SIE
- * import, a migrated year) computes 0 and used to read "Bolaget har inte
- * haft några anställda" while 7xxx carried a full year of löner (feedback
- * seq 366434). Posted activity on 7000-7399 in the period with no manual
- * figure is the signal that the roster, not the payroll, is empty: the note
- * then says the figure is missing and the preview flags it. An explicit
- * override (0 included) is the user's figure and wins. An average of 0 is
- * not "no employees": someone employed for less than half a year's full time
- * rounds to 0. So with salary booked and 0 entered, or an employee in the
- * year and no salary booked, the note gives the figure (ÅRL 5 kap. 20 §) and
- * does not deny the employment. Pure; shared by the K2 and K3 noter builders
- * so the two frameworks cannot disagree.
+ * The note Medelantal anställda (ÅRL 5 kap. 20 §): the figure, or that
+ * Accounted does not know it (completeness then asks for it and holds the
+ * lock). A figure of 0 beside an employee in the year is given as a figure:
+ * the note denies the employment only when nobody was employed. A form that
+ * prepares no årsredovisning has the note only with a figure to give. Shared
+ * by the K2 and K3 noter builders so the two frameworks cannot disagree.
  */
-export function resolveMedelantalNote(args: {
-  medelantal: number
-  hasOverride: boolean
-  /** An employee in Löner was employed on some day of the year (hadEmployeeInPeriod). */
-  employedInYear?: boolean
-  tbFullRows: Array<Pick<TrialBalanceRow, 'account_number' | 'period_debit' | 'period_credit'>>
-  /** "Bolaget" for an aktiebolag, "Föreningen" for an ekonomisk förening. */
-  subject?: string
-}): { body: string; warning: string | null } {
-  const figure = {
-    body: `Under räkenskapsåret har medeltalet anställda uppgått till ${args.medelantal}.`,
-    warning: null,
-  }
-  if (args.medelantal > 0) return figure
-  // Period activity, not the closing net: with the closing entry included
-  // every 7xxx account nets to zero after bokslut.
-  const salaryPosted = args.tbFullRows.some(
-    (r) =>
-      isSalaryAccount(r.account_number) &&
-      ((r.period_debit || 0) !== 0 || (r.period_credit || 0) !== 0),
-  )
-  if (!args.hasOverride && salaryPosted) {
-    return {
-      body: 'Uppgift om medelantal anställda saknas: ange antalet under Årsredovisning (not Medelantal anställda).',
-      warning:
-        'Löner är bokförda på konto 7000-7399 men medelantal anställda kunde inte beräknas (inga anställda registrerade under Löner): ange antalet under Årsredovisning (not Medelantal anställda).',
-    }
-  }
-  if (salaryPosted || args.employedInYear) return figure
+export function medelantalNote(medelantal: YearMedelantal, entityType: string): Pick<NoteEntry, 'title' | 'body'> | null {
+  const { figure, employed } = medelantal
+  if (!figure && !(isEntityType(entityType) && preparesArsredovisning(entityType))) return null
+  const subject = writesArsredovisningUnderEfl(entityType) ? 'Föreningen' : 'Bolaget'
   return {
-    body: `${args.subject ?? 'Bolaget'} har inte haft några anställda under räkenskapsåret.`,
-    warning: null,
+    title: 'Medelantal anställda',
+    body:
+      figure === null
+        ? MEDELANTAL_MISSING_NOTE
+        : figure === 0 && !employed
+          ? `${subject} har inte haft några anställda under räkenskapsåret.`
+          : `Under räkenskapsåret har medeltalet anställda uppgått till ${figure}.`,
   }
 }
 
@@ -1852,6 +1853,7 @@ async function buildK2Noter(
   tbFullRows: TrialBalanceRow[],
   fiscalPeriodId: string,
   allPeriods: PeriodRow[],
+  medelantal: YearMedelantal,
   /** BFNAR 2012:4 punkt 3: the stated reasons when the year switched from K3 to K2. */
   frameworkSwitchReason: string | null = null,
   registerTexts: RegisterDisclosureTexts | null = null,
@@ -1896,11 +1898,11 @@ async function buildK2Noter(
   // them download an incomplete K2 ÅR without realising.
   const maybeAb = isAbK2 || entityType === 'unknown'
 
-  // The three reads feeding the notes below (aktiekapital settings, asset
-  // register, employee windows) are independent, so they share one parallel
-  // round trip instead of three sequential ones. Note bodies, push order,
-  // and numbering (notes.length + 1) are unchanged.
-  const [settingsResult, assets, employeesResult] = await Promise.all([
+  // The two reads feeding the notes below (aktiekapital settings, asset
+  // register) are independent, so they share one parallel round trip instead
+  // of two sequential ones. Note bodies, push order, and numbering
+  // (notes.length + 1) are unchanged.
+  const [settingsResult, assets] = await Promise.all([
     maybeAb
       ? supabase
           .from('company_settings')
@@ -1909,15 +1911,10 @@ async function buildK2Noter(
           .maybeSingle()
       : Promise.resolve({ data: null, error: null }),
     listAssets(supabase, companyId),
-    supabase
-      .from('employees')
-      .select('employment_start, employment_end, employment_degree')
-      .eq('company_id', companyId),
   ])
 
-  // A failed read is neither "no share capital on file" nor "nobody employed".
+  // A failed read is not "no share capital on file".
   if (settingsResult.error) throw dbError(settingsResult.error)
-  if (employeesResult.error) throw dbError(employeesResult.error)
 
   if (maybeAb) {
     type AktiekapitalShape = { aktiekapital?: number | null; antal_aktier?: number | null }
@@ -2011,40 +2008,8 @@ async function buildK2Noter(
   warnings.push(...financialNote.warnings)
   if (financialNote.note) notes.push(financialNote.note)
 
-  // Medelantal anställda: FTE-weighted average per ÅRL 5:20 §. We fetch the
-  // full employment-window data because the column 'is_active' doesn't exist
-  // on the employees table; a count() filtered by it would always return 0.
-  // ÅRL 5:20 § requires the note for AB regardless of value: "0" must be
-  // disclosed as "Inga anställda". For enskild firma the disclosure is
-  // discretionary, so we still skip when medelantal === 0 there.
-  // A manual figure on arsredovisning_narratives wins over the FTE average:
-  // salary booked without a Löner employee record (hand-booked, SIE import)
-  // otherwise reads as "inga anställda" although the owner drew salary.
-  const medelantal = resolveMedelantalAnstallda(
-    narrative?.medelantal_anstallda_override,
-    (employeesResult.data ?? []) as Array<{
-      employment_start: string
-      employment_end: string | null
-      employment_degree: number
-    }>,
-    periodStart,
-    periodEnd,
-  )
-  if (medelantal > 0 || (isEntityType(entityType) && preparesArsredovisning(entityType))) {
-    const medelantalNote = resolveMedelantalNote({
-      subject: writesArsredovisningUnderEfl(entityType) ? 'Föreningen' : 'Bolaget',
-      medelantal,
-      hasOverride: hasMedelantalOverride(narrative?.medelantal_anstallda_override),
-      employedInYear: hadEmployeeInPeriod(employeesResult.data ?? [], periodStart, periodEnd),
-      tbFullRows,
-    })
-    notes.push({
-      number: notes.length + 1,
-      title: 'Medelantal anställda',
-      body: medelantalNote.body,
-    })
-    if (medelantalNote.warning) warnings.push(medelantalNote.warning)
-  }
+  const averageEmployees = medelantalNote(medelantal, entityType)
+  if (averageEmployees) notes.push({ number: notes.length + 1, ...averageEmployees })
 
   // Långfristiga skulder förfallande efter mer än fem år (ÅRL 5:13 §).
   // Disclosed amount lives on arsredovisning_narratives as a manual entry;
@@ -2172,7 +2137,8 @@ async function buildK3Noter(
   tbFullRows: TrialBalanceRow[],
   fiscalPeriodId: string,
   allPeriods: PeriodRow[],
-  registerNotes: RegisterNotes | null = null,
+  registerNotes: RegisterNotes | null,
+  medelantal: YearMedelantal,
   /** The K3 balance sheet posts as the document prints them (the K3 presentation's br): the notes repeat them. */
   balanceSheet: K2MappingResult['br'] | null = null,
   /** The balansräkning prints posts under the rubrik Långfristiga skulder (longTermDebtNote). */
@@ -2201,11 +2167,10 @@ async function buildK3Noter(
   const maybeAb = isAb || entityType === 'unknown'
 
   // The reads feeding the notes below (asset register, aktiekapital
-  // settings, employee windows, the registers of finansiella leasingavtal and
-  // of pågående arbeten) are independent, so they share one parallel round
-  // trip. Note bodies, push order, and numbering (notes.length + 1) are
-  // unchanged.
-  const [assetsResult, settingsResult, employeesResult, financeLeases, contractRevenue] = await Promise.all([
+  // settings, the registers of finansiella leasingavtal and of pågående
+  // arbeten) are independent, so they share one parallel round trip. Note
+  // bodies, push order, and numbering (notes.length + 1) are unchanged.
+  const [assetsResult, settingsResult, financeLeases, contractRevenue] = await Promise.all([
     listAssets(supabase, companyId),
     maybeAb
       ? supabase
@@ -2214,17 +2179,12 @@ async function buildK3Noter(
           .eq('company_id', companyId)
           .maybeSingle()
       : Promise.resolve({ data: null, error: null }),
-    supabase
-      .from('employees')
-      .select('employment_start, employment_end, employment_degree')
-      .eq('company_id', companyId),
     capitalisedFinanceLeasesOfYear(supabase, companyId, { id: fiscalPeriodId, start: periodStartIso, end: periodEndIso }, tbFullRows),
     contractRevenueOfYear(supabase, companyId, { id: fiscalPeriodId, end: periodEndIso }),
   ])
 
-  // A failed read is neither "no share capital on file" nor "nobody employed".
+  // A failed read is not "no share capital on file".
   if (settingsResult.error) throw dbError(settingsResult.error)
-  if (employeesResult.error) throw dbError(employeesResult.error)
 
   // 1. Redovisningsprinciper. The paragraph on komponentavskrivning is there
   // only when an asset is depreciated per component (K3 17.4) in the year,
@@ -2373,35 +2333,9 @@ async function buildK3Noter(
   // 5 kap. 36 §, K3 29.34-29.36; k3-deferred-tax.ts). The balance sheet
   // carries the posts and note 1 the principle.
 
-  // 5. Medelantal anställda: FTE-weighted average per ÅRL 5:20 §, or the
-  // manual figure on arsredovisning_narratives when set. The note is
-  // statutory for AB regardless of value (disclose "0" explicitly); for non-AB
-  // entities we still skip when there are no employees.
-  const medelantal = resolveMedelantalAnstallda(
-    narrative?.medelantal_anstallda_override,
-    (employeesResult.data ?? []) as Array<{
-      employment_start: string
-      employment_end: string | null
-      employment_degree: number
-    }>,
-    periodStartIso,
-    periodEndIso,
-  )
-  if (medelantal > 0 || (isEntityType(entityType) && preparesArsredovisning(entityType))) {
-    const medelantalNote = resolveMedelantalNote({
-      subject: writesArsredovisningUnderEfl(entityType) ? 'Föreningen' : 'Bolaget',
-      medelantal,
-      hasOverride: hasMedelantalOverride(narrative?.medelantal_anstallda_override),
-      employedInYear: hadEmployeeInPeriod(employeesResult.data ?? [], periodStartIso, periodEndIso),
-      tbFullRows,
-    })
-    notes.push({
-      number: notes.length + 1,
-      title: 'Medelantal anställda',
-      body: medelantalNote.body,
-    })
-    if (medelantalNote.warning) warnings.push(medelantalNote.warning)
-  }
+  // 5. Medelantal anställda (ÅRL 5:20 §).
+  const averageEmployees = medelantalNote(medelantal, entityType)
+  if (averageEmployees) notes.push({ number: notes.length + 1, ...averageEmployees })
 
   // 6. Långfristiga skulder förfallande efter mer än fem år (ÅRL 5:13 §).
   const longTermDebt = longTermDebtNote(narrative?.long_term_debt_over_five_years ?? null, longTermDebtPrinted)
