@@ -241,12 +241,11 @@ describe('sie_append_plan reads the year once', () => {
       'auto_explain.log_analyze = on', 'auto_explain.log_format = json', 'auto_explain.log_level = notice']) {
       await client.query(`SET LOCAL ${setting}`)
     }
-    type Measured = PlanNode & { 'Actual Rows'?: number; 'Actual Loops'?: number; 'Rows Removed by Filter'?: number }
-    const read = (node: Measured): number =>
-      (node['Relation Name'] === 'journal_entries'
-        ? ((node['Actual Rows'] ?? 0) + (node['Rows Removed by Filter'] ?? 0)) * (node['Actual Loops'] ?? 0) : 0)
-      + (node.Plans ?? []).reduce((sum, child) => sum + read(child as Measured), 0)
-    const rowsRead = async (fn: 'sie_append_plan' | 'sie_append_plan_previous') => {
+    // Times and not rows: one read of the table also meets what other test files left in it.
+    type Measured = PlanNode & { 'Actual Loops'?: number }
+    const reads = (node: Measured): number => (node['Relation Name'] === 'journal_entries' ? node['Actual Loops'] ?? 0 : 0)
+      + (node.Plans ?? []).reduce((sum, child) => sum + reads(child as Measured), 0)
+    const timesRead = async (fn: 'sie_append_plan' | 'sie_append_plan_previous') => {
       const notices: string[] = []
       const onNotice = (notice: { message?: string }) => { if (notice.message?.includes('{')) notices.push(notice.message) }
       client.on('notice', onNotice)
@@ -255,11 +254,11 @@ describe('sie_append_plan reads the year once', () => {
       } finally {
         client.off('notice', onNotice)
       }
-      return Math.max(...notices.map((n) => read((JSON.parse(n.slice(n.indexOf('{'))) as { Plan: Measured }).Plan)))
+      return Math.max(...notices.map((n) => reads((JSON.parse(n.slice(n.indexOf('{'))) as { Plan: Measured }).Plan)))
     }
 
     // The previous body is measured too: the way of measuring sees the fault.
-    expect(await rowsRead('sie_append_plan_previous')).toBeGreaterThan(50 * rows.length)
-    expect(await rowsRead('sie_append_plan')).toBeLessThan(10 * rows.length)
+    expect(await timesRead('sie_append_plan_previous')).toBeGreaterThanOrEqual(vouchers)
+    expect(await timesRead('sie_append_plan')).toBeLessThan(10)
   }, 60_000)
 })

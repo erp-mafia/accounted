@@ -9,9 +9,8 @@
  * pick by itself for a company with many entries, since it expects one or a few
  * rows for any company's year. Counted is every row a step of the plan returns,
  * or looks at and drops. The body before is measured too: the way of measuring
- * sees the fault. It holds each voucher asked for against each one booked in
- * whatever order the planner joins them, so neither bound depends on what
- * earlier test files left in the database.
+ * sees the fault. Both bounds hold in whatever order the planner joins, and
+ * leave room for the rows that earlier test files left in the tables.
  *
  * That the verdicts are the same is held on generated years by
  * sie-append-plan-reads-year-once.pg.test.ts. The rows are written with
