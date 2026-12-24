@@ -50,17 +50,23 @@ export const LOCKED_WRITE_RETRY_DELAYS_MS: readonly number[] = [1_000, 2_000, 4_
  * `mayWait`, asked before each wait, lets a caller that shares one budget of
  * tries across many writes (the bank sweep) refuse a wait it has no try left
  * for, instead of sleeping first and finding out after.
+ *
+ * `alsoWhile` names another failure that passes by itself, for a write that
+ * may be repeated after one whose answer was lost: the underlag import finds
+ * its own row again, so it also waits while a service is away (isOutage).
  */
 export async function retryWhileLocked<T>(
   write: () => Promise<T>,
   stillWanted: () => Promise<boolean>,
   mayWait: () => boolean = () => true,
+  alsoWhile: (error: unknown) => boolean = () => false,
 ): Promise<T> {
   for (let attempt = 0; ; attempt++) {
     try {
       return await write()
     } catch (error) {
-      if (!isLockNotAvailable(error) || attempt >= LOCKED_WRITE_RETRY_DELAYS_MS.length || !mayWait()) throw error
+      const passes = isLockNotAvailable(error) || alsoWhile(error)
+      if (!passes || attempt >= LOCKED_WRITE_RETRY_DELAYS_MS.length || !mayWait()) throw error
       await waitInExecutionBudget(LOCKED_WRITE_RETRY_DELAYS_MS[attempt])
       if (!(await stillWanted())) throw error
       // The read behind stillWanted may itself have run past the hard stop.

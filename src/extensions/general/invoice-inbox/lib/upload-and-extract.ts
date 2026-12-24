@@ -5,6 +5,7 @@ import { extractInvoiceFields, emptyResult, fetchOwnCompanyIdentity } from '@/li
 import type { ExtractionEmailContext } from '@/lib/documents/inbox-extraction/email-date-context'
 import { mirrorExtractionToDocument } from '@/lib/documents/inbox-extraction/mirror-extraction'
 import type { ExtractionFailure } from '@/lib/documents/inbox-extraction/extraction-failure'
+import { dbError } from '@/lib/errors/db-error'
 import { keepStoredPersonChoices } from '@/lib/documents/person-corrections'
 import { mirrorCorrectedReadingToDocument } from '@/lib/documents/reading-correction'
 import type { InboxKindHint } from './resend-inbound'
@@ -339,7 +340,7 @@ async function insertDeliveryItem(
     }
     if (inserted.error) {
       if (met && !isErrorRowWithoutDocument(met)) return { inbox: null, filed: met, replacedItemId }
-      throw new Error(`Failed to create inbox item: ${inserted.error.message}`)
+      throw dbError(inserted.error, 'Failed to create inbox item')
     }
   }
   return { inbox: inserted.data as InsertedInboxItem, filed: null, replacedItemId }
@@ -490,7 +491,7 @@ async function processArchivedDocumentInner(
     if (itemLookupError) {
       // Fail closed: falling through would file a second item for a document
       // that may already carry one. The delivering channel retries.
-      throw new Error(`Duplicate-item lookup failed: ${itemLookupError.message}`)
+      throw dbError(itemLookupError, 'Duplicate-item lookup failed')
     }
     const adopted = (existingItem as Array<{
       id: string

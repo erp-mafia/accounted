@@ -3,6 +3,7 @@ import type { EmailService, SendEmailOptions, SendEmailResult } from '@/lib/emai
 import { sendOutcome } from '@/lib/email/send-outcome'
 import { getSenderForCompany } from '@/lib/email/brand-sender'
 import { deleteDocument, uploadDocument } from '@/lib/core/documents/document-service'
+import { dbError } from '@/lib/errors/db-error'
 import { createServiceClient } from '@/lib/supabase/server'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import type { InvoiceDelivery } from '@/types'
@@ -11,8 +12,8 @@ import { claimFreeEmails, releaseFreeEmails } from '@/lib/usage/free-email'
 const PDF_CONTENT_TYPE = 'application/pdf'
 
 export class InvoiceDeliverySnapshotError extends Error {
-  constructor(message: string) {
-    super(message)
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options)
     this.name = 'InvoiceDeliverySnapshotError'
   }
 }
@@ -338,6 +339,8 @@ export async function recordImportedInvoiceDelivery(args: {
   if (error) {
     throw new InvoiceDeliverySnapshotError(
       `Failed to persist imported invoice delivery: ${error.message || 'unknown error'}`,
+      // The import tells a database that is away from one that refuses (isOutage).
+      { cause: dbError(error, null) },
     )
   }
 

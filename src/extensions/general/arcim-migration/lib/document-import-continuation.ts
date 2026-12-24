@@ -546,6 +546,8 @@ async function continueRun(worker: Worker, row: RunRow, run: DocumentImportRunSu
           // The sweep runs to the deadline, not for a fixed budget.
           timeBudgetMs: deadline - now(),
           sweepDeadline: deadline,
+          // No try follows this one if it fails too.
+          lastTry: (current.serverFailures ?? 0) >= DOCUMENT_IMPORT_SERVER_MAX_FAILURES - 1,
           shouldContinue: async () => {
             if (now() - contextCheckedAt < 60_000) return true
             contextCheckedAt = now()

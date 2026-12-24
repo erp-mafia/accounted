@@ -39,6 +39,7 @@ import type { InboxChannelContext } from '@/types'
 import { appendProcessingHistory } from '@/lib/processing-history/append'
 import { checkInboxUploadRateLimit, type InboxLimitResult } from '@/lib/rate-limits/inbox'
 import { NO_ATTACHMENTS_ERROR, rejectedTypeError } from '@/lib/documents/inbox-error-text'
+import { isOutage } from '@/lib/errors/outage'
 import { hasSIEFileExtension } from '@/lib/import/sie-file-extensions'
 import { declaredDocumentType } from '@/lib/documents/upload-types'
 import {
@@ -272,6 +273,12 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
   )
   if (handBack) return { handedBack: true, retryAfterSec: handBack.retryAfterSec ?? 60 }
 
+  // Storage or the database was away while a part or the body was filed:
+  // nothing is wrong with the mail. Read as a failed part it left an error
+  // row, the door took the mail as handled and the receipt was gone. Thrown,
+  // the door has the mail delivered again while it can (mayHandBack).
+  const triesAgain = (err: unknown): boolean => isOutage(err) && (input.mayHandBack?.() ?? false)
+
   const processForTarget = async (target: ReceivedMailTarget): Promise<TargetOutcome> => {
     const { companyId, kindHint, userId } = target
     const attachmentOutcomes: ReceivedMailPartOutcome[] = []
@@ -367,7 +374,8 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
     // received parts embedded and run through the normal extract
     // pipeline. Null when there is nothing to file (an empty body, a
     // mail-client note next to signature images, a render or upload
-    // failure): the caller decides what stays behind then.
+    // failure): the caller decides what stays behind then. An outage is
+    // thrown instead (triesAgain).
     // The body item another door filed for this mail in this company: one
     // with no attachment id, a document, the mail's Message-ID and the same
     // sender (a Message-ID alone is the sender's word). Null for a mail
@@ -486,6 +494,7 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
         return { inbox_item_id: result.inbox_item_id, duplicate: false }
       } catch (err) {
         console.error('[invoice-inbox/inbound] Email-body document failed:', err)
+        if (triesAgain(err)) throw err
         return null
       }
     }
@@ -1019,6 +1028,7 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
         recordUpload(att.id, result, replacedItemId)
       } catch (err) {
         console.error('[invoice-inbox/inbound] Attachment processing failed:', err)
+        if (triesAgain(err)) throw err
         const message = err instanceof Error ? err.message : 'Unknown error'
         results.push({ attachment_id: att.id, error: message })
         // The failure used to leave nothing behind: the webhook answered

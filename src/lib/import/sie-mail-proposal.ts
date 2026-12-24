@@ -35,6 +35,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { BAS_REFERENCE } from '@/lib/bookkeeping/bas-data'
 import { toEntryPreview } from '@/lib/bookkeeping/entry-preview'
 import { resolvePeriodLockForDate } from '@/lib/core/bookkeeping/period-status'
+import { dbError } from '@/lib/errors/db-error'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { createLogger } from '@/lib/logger'
 import { APPEND_IF_IMPORTED, INBOX_MAIL_ACTOR_LABEL } from '@/lib/pending-operations/inbox-proposal-actor'
@@ -253,7 +254,7 @@ async function refuseClosedYear(supabase: SupabaseClient, companyId: string, day
     .lte('period_start', day)
     .gte('period_end', day)
     .maybeSingle()
-  if (error) throw new Error(`mailed SIE file: the fiscal year could not be read: ${error.message}`)
+  if (error) throw dbError(error, 'mailed SIE file: the fiscal year could not be read')
   const year = period as ({ id: string } & Parameters<typeof closedPeriodRefusal>[0]) | null
   const closed = year ? closedPeriodRefusal(year) : null
   if (year && closed) {
@@ -392,7 +393,7 @@ async function openProposal(
     .contains('params', params)
   if (statuses) query = query.in('status', [...statuses])
   const { data, error } = await query.limit(1)
-  if (error) throw new Error(`mailed SIE file: the proposal lookup failed: ${error.message}`)
+  if (error) throw dbError(error, 'mailed SIE file: the proposal lookup failed')
   return (data as Array<{ id: string }> | null)?.[0]?.id ?? null
 }
 
@@ -405,7 +406,7 @@ async function waitingMailedFiles(supabase: SupabaseClient, companyId: string): 
     .eq('operation_type', 'import_sie')
     .eq('actor_label', INBOX_MAIL_ACTOR_LABEL)
     .eq('status', 'pending')
-  if (error) throw new Error(`mailed SIE file: the waiting proposals could not be counted: ${error.message}`)
+  if (error) throw dbError(error, 'mailed SIE file: the waiting proposals could not be counted')
   return count ?? 0
 }
 

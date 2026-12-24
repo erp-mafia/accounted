@@ -61,12 +61,13 @@ export async function fetchInboundAttachment(
   const resend = getResendClient()
   const { data, error } = await resend.emails.receiving.attachments.get({ emailId, id: attachmentId })
   if (error || !data) {
-    throw new Error(`Failed to fetch attachment ${attachmentId}: ${error?.message ?? 'no data'}`)
+    // With Resend's own answer, or the download's status below, so the door can tell Resend being away from a refusal (isOutage).
+    throw new Error(`Failed to fetch attachment ${attachmentId}: ${error?.message ?? 'no data'}`, { cause: error })
   }
 
   const response = await fetch(data.download_url)
   if (!response.ok) {
-    throw new Error(`Download URL returned ${response.status} for attachment ${attachmentId}`)
+    throw Object.assign(new Error(`Download URL returned ${response.status} for attachment ${attachmentId}`), { status: response.status })
   }
   const buffer = await response.arrayBuffer()
 
