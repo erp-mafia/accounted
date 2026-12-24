@@ -65,10 +65,27 @@ describe('a failed read stops the supplier invoice actions', () => {
     expect(mock.calls.filter((c) => c.table === 'journal_entries')).toEqual([])
   })
 
+  // Which verifikat stands for the credit (liveEntryOf): unread, or at the end
+  // of a longer chain of rättelser than the walk follows, it is not "none".
+  it.each([
+    ['unread', { data: null, error: TIMEOUT }],
+    ['past the end of the walk', Array.from({ length: 12 }, (_, i) => [{ data: { id: `je-${i}`, status: 'reversed' } }, { data: [{ id: `je-${i + 1}` }] }]).flat()],
+  ])('uncredit: what stands for the credit %s stops the undo, a proposal stays pending, and nothing is written', async (_case, entries) => {
+    const mock = createTableMockSupabase({
+      supplier_invoices: [{ data: credited() }, { data: { id: 'credit-1', registration_journal_entry_id: 'je-0' } }],
+      journal_entries: entries,
+    })
+
+    const outcome = await uncreditSupplierInvoice(ctx(mock.supabase), 'inv-1')
+
+    expect(outcome).toMatchObject({ ok: false, code: 'UNKNOWN_ERROR', returnToPending: true })
+    expect(mock.calls.filter((c) => WRITES.has(c.method))).toEqual([])
+  })
+
   it('uncredit dry run: the credit verifikat unread is UNKNOWN_ERROR, not a preview without its storno', async () => {
     const mock = createTableMockSupabase({
       supplier_invoices: [{ data: credited() }, { data: { id: 'credit-1', registration_journal_entry_id: 'je-credit' } }],
-      journal_entries: { data: null, error: TIMEOUT },
+      journal_entries: [{ data: { id: 'je-credit', status: 'posted' } }, { data: [] }, { data: null, error: TIMEOUT }],
     })
 
     const outcome = await uncreditSupplierInvoice(ctx(mock.supabase), 'inv-1', { dryRun: true })
