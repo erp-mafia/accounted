@@ -150,9 +150,11 @@ function sameAccount(debit: OrderDebit, order: Pick<PaymentOrderRow, 'cash_accou
   return debit.cash_account_id == null || debit.cash_account_id === order.cash_account_id
 }
 
-/** Without its hyphens and in lower case: how an id is compared with a bank's text. */
-function bareId(text: string | null | undefined): string {
-  return text?.replace(/-/g, '').toLowerCase() ?? ''
+/** Whether `text` carries the bank's id of a payment, a UUID: whole, with its hyphens or without them, no letter or digit touching it. */
+function containsBankId(text: string | null | undefined, id: string | null): boolean {
+  const hex = id?.replace(/-/g, '') ?? ''
+  if (!text || !/^[0-9a-f]{32}$/i.test(hex)) return false
+  return new RegExp(`(?:^|[^0-9a-z])${hex.split('').join('-?')}(?:[^0-9a-z]|$)`, 'i').test(text)
 }
 
 /**
@@ -170,8 +172,7 @@ export function carriesIdOf(
   if (debit.end_to_end_id?.trim().toLowerCase() === order.end_to_end_id.toLowerCase()) return true
   // One of ours that names another payment decides: the text cannot hand its debit to this one.
   if (carriesOwnEndToEndId(debit)) return false
-  const bankId = bareId(order.provider_payment_id)
-  return /^[0-9a-f]{32}$/.test(bankId) && [debit.end_to_end_id, debit.description, debit.reference].some((text) => bareId(text).includes(bankId))
+  return [debit.end_to_end_id, debit.description, debit.reference].some((text) => containsBankId(text, order.provider_payment_id))
 }
 
 /**
