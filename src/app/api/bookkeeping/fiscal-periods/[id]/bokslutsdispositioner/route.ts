@@ -10,7 +10,12 @@ import { BookkeepingDatabaseError } from '@/lib/bookkeeping/errors'
 import { yearEndDispositionBusinessEvent } from '@/lib/bokslut/dispositions-business-event'
 import { linkBasisColumns } from '@/lib/links/stamp'
 import { postingPort } from '@/lib/posting/port'
-import { saveTaxAdjustments } from '@/lib/bokslut/tax-provision/tax-adjustment-service'
+import { createTaxAdjustmentDraft, taxAdjustmentInput, taxAdjustmentsDiffer } from '@/lib/bokslut/tax-provision/tax-adjustment-draft'
+import {
+  loadTaxAdjustmentSnapshot,
+  saveTaxAdjustments,
+  type SaveTaxAdjustmentsInput,
+} from '@/lib/bokslut/tax-provision/tax-adjustment-service'
 import { calculateSarskildLoneskatt } from '@/lib/bokslut/tax-provision/sarskild-loneskatt-calculator'
 import { proposeOveravskrivningar } from '@/lib/bokslut/reserves/overavskrivningar-service'
 import { calculateOveravskrivningar } from '@/lib/bokslut/reserves/overavskrivningar-calculator'
@@ -136,7 +141,7 @@ export const GET = withRouteContext(
   },
 )
 
-const PutBodySchema = z.object({
+const AdjustmentsSchema = z.object({
   manualAdjustments: z.object({
     nonDeductibleExpenses: z.number().nonnegative().max(1_000_000_000_000),
     nonTaxableIncome: z.number().nonnegative().max(1_000_000_000_000),
@@ -149,6 +154,25 @@ const PutBodySchema = z.object({
   // accounts it does not detect for this company.
   detectedAccounts: z.record(z.string().regex(ACCOUNT_NUMBER_RE), z.boolean()),
 })
+
+const PutBodySchema = AdjustmentsSchema.extend({ shownAdjustments: AdjustmentsSchema.optional() })
+
+/**
+ * Whether the adjustments the page showed as saved (shownAdjustments) no
+ * longer are: a colleague or another tab has saved since it was loaded. Its
+ * save would put the old ticks back, and its booking would post a tax on
+ * adjustments it never showed, so both are refused before anything is written.
+ */
+async function adjustmentsChanged(
+  supabase: SupabaseClient,
+  companyId: string,
+  periodId: string,
+  form: EntityType,
+  shown: SaveTaxAdjustmentsInput,
+): Promise<boolean> {
+  const saved = await loadTaxAdjustmentSnapshot(supabase, companyId, periodId, form)
+  return taxAdjustmentsDiffer(shown, taxAdjustmentInput(createTaxAdjustmentDraft(saved)))
+}
 
 export const PUT = withRouteContext(
   'period.bokslutsdispositioner_adjustments',
@@ -178,12 +202,17 @@ export const PUT = withRouteContext(
         return errorResponseFromCode('PERIOD_LOCKED', opLog, { requestId })
       }
 
+      const { shownAdjustments, ...input } = validation.data
+      if (shownAdjustments && (await adjustmentsChanged(supabase, companyId, id, form, shownAdjustments))) {
+        return errorResponseFromCode('TAX_ADJUSTMENTS_CHANGED', opLog, { requestId })
+      }
+
       await saveTaxAdjustments(
         supabase,
         companyId,
         id,
         user.id,
-        validation.data,
+        input,
       )
       const data = await buildDispositionsProposal(supabase, companyId, id)
       return NextResponse.json({ data })
@@ -245,6 +274,7 @@ const ItemSchema = z.discriminatedUnion('kind', [
 
 const PostBodySchema = z.object({
   items: z.array(ItemSchema).min(1),
+  shownAdjustments: AdjustmentsSchema.optional(),
 })
 
 export const POST = withRouteContext(
@@ -273,6 +303,11 @@ export const POST = withRouteContext(
       }
       if (period.is_closed || period.closing_entry_id || period.locked_at) {
         return errorResponseFromCode('PERIOD_LOCKED', opLog, { requestId })
+      }
+
+      const { shownAdjustments } = validation.data
+      if (shownAdjustments && (await adjustmentsChanged(supabase, companyId, id, form, shownAdjustments))) {
+        return errorResponseFromCode('TAX_ADJUSTMENTS_CHANGED', opLog, { requestId })
       }
 
       const created: { kind: string; entry: JournalEntry }[] = []

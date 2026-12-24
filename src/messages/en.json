@@ -26870,7 +26870,8 @@
     "zeroed_by": "The tax is 0 kr if these proposed dispositions are booked: {list}.",
     "zeroed_without": "Without them the tax is {amount}.",
     "zeroed_skip": "Excess depreciation and an allocation to a tax allocation reserve are optional. To pay tax this year instead, untick them (Hoppa över) and the tax is recalculated on what is booked.",
-    "recompute_failed": "Could not recalculate the tax on your choices."
+    "recompute_failed": "Could not recalculate the tax on your choices.",
+    "unsaved_first": "{card, select, adjustments {The tax adjustments are not saved. Choose Spara och räkna om before you post, so that the tax is computed on them.} share_sales {The details of the share sales are not saved. Save them before you post, so that the tax is computed on them.} other {The basis for deferred tax is not saved. Save it before you post, so that the deferred tax is computed on it.}}"
   },
   "deferred_tax": {
     "title": "Deferred tax",
