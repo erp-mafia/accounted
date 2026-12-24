@@ -22,7 +22,7 @@ export function RowFailure({ children, className }: { children?: React.ReactNode
   )
 }
 
-const NONE: Record<string, string> = {}
+const NONE: Partial<Record<string, string>> = {}
 
 /**
  * The failed rows of a list and why: `fail(key, reason)` where a row's action
