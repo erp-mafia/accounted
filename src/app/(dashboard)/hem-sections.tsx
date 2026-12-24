@@ -39,6 +39,7 @@ import {
   listPaymentsFailedDue,
   listPaymentsToSignDue,
   listPaymentsVerificationDue,
+  listReturnsToSign,
   listSkattekontoPaymentDue,
   listSuggestedMatches,
   listSupplierInvoiceAttestsDue,
@@ -389,6 +390,9 @@ export async function HemPanesSection({
   // And the documents waiting for this person's BankID signature: one row
   // each, the count is the list's length.
   const documentsToSignPromise = listDocumentsToSign(supabase, companyId, userId, now)
+  // And the declarations nobody has signed at Skatteverket: one row each, in
+  // place of the period's deadline row; both counts come from the list.
+  const returnsToSignPromise = listReturnsToSign(supabase, companyId, now)
   // And for supplier invoices with bank details nobody approved: one row per
   // invoice, the count is the list's length.
   const supplierPayeeChangesPromise = listSupplierPayeeChangesDue(supabase, companyId)
@@ -434,6 +438,7 @@ export async function HemPanesSection({
     attestsDue,
     suggestedMatches,
     documentsToSign,
+    returnsToSign,
     paymentsFailed,
     attestedToPay,
     paymentsToSign,
@@ -461,6 +466,7 @@ export async function HemPanesSection({
         paymentsFailedDue: paymentsFailedPromise,
         openSuggestions: openSuggestionsPromise,
         documentsToSign: documentsToSignPromise,
+        returnsToSign: returnsToSignPromise,
         attestedToPayDue: attestedToPayPromise,
         paymentsToSignDue: paymentsToSignPromise,
       }),
@@ -483,6 +489,7 @@ export async function HemPanesSection({
       // The several-invoice payments among them get rows of their own.
       suggestedMatchesPromise,
       documentsToSignPromise,
+      returnsToSignPromise,
       paymentsFailedPromise,
       attestedToPayPromise,
       paymentsToSignPromise,
@@ -612,6 +619,7 @@ export async function HemPanesSection({
       expensePayouts={expensePayouts}
       attestsDue={attestsDue}
       documentsToSign={documentsToSign}
+      returnsToSign={returnsToSign}
       skattekontoPayment={skattekontoPayment}
       attestedToPay={attestedToPay}
       paymentsToSign={paymentsToSign}

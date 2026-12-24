@@ -16029,7 +16029,16 @@
     "payments_verification_expired_badge": "Utgången",
     "row_document_to_sign": "Signera {title}",
     "row_document_to_sign_detail": "Öppen till {date}",
-    "row_document_to_sign_detail_role": "Som {role}, öppen till {date}"
+    "row_document_to_sign_detail_role": "Som {role}, öppen till {date}",
+    "row_return_to_sign_vat": "Signera momsdeklarationen för {period}",
+    "row_return_to_sign_vat_correction": "Signera rättelsen av momsdeklarationen för {period}",
+    "row_return_to_sign_agi": "Signera arbetsgivardeklarationen för {period}",
+    "row_return_to_sign_quarter": "kvartal {quarter} {year}",
+    "row_return_to_sign_due": "Ska lämnas senast {date}",
+    "row_return_to_sign_overdue": "Skulle ha lämnats {date}",
+    "row_return_to_sign_deleted": "Skatteverket tar bort den {date}",
+    "row_return_to_sign_vat_hint": "Den ligger hos Skatteverket men räknas inte som inlämnad förrän någon signerar den med BankID.",
+    "row_return_to_sign_agi_hint": "Den ligger hos Skatteverket men räknas inte som inlämnad förrän någon signerar den med BankID. Är det redan gjort försvinner raden när Skatteverket har fört in den på skattekontot, oftast inom två dagar."
   },
   "cash_forecast": {
     "title": "Likviditetsprognos",
@@ -28476,6 +28485,9 @@
     "fact_bank": "Bank",
     "fact_to_approve": "Att godkänna",
     "fact_payment_day": "Första betalningsdag",
+    "fact_period": "Period",
+    "fact_file_by": "Ska lämnas senast",
+    "fact_deleted_on": "Tas bort av Skatteverket",
     "done_title": "Hanterat",
     "done_headline": "{count, plural, one {Det senaste förslaget som är avgjort.} other {De # senaste förslagen som är avgjorda.}}",
     "done_empty": "Inget är avgjort än. Förslag du godkänner eller avvisar hamnar här.",

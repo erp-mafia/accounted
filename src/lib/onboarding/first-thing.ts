@@ -109,8 +109,9 @@ export function pickFirstThing(input: FirstThingInput): FirstThing | null {
   const hasBankRows = input.hasBankFeed || input.hasTransactions
   const count = (category: AiTaskCategory) => input.counts[category] ?? 0
 
-  // A deadline that needs attention is what Hem is for that day: the usual Hem names it.
-  if (count('deadline_action') > 0) return null
+  // A deadline that needs attention is what Hem is for that day: the usual Hem
+  // names it, and a declaration nobody has signed is one told in its own row.
+  if (count('deadline_action') > 0 || (input.counts.return_to_sign ?? 0) > 0) return null
 
   let kind: FirstThingKind | null = null
   if ((input.counts.pending_operations ?? 0) > 0) kind = 'approve_proposals'

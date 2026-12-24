@@ -38,6 +38,7 @@ vi.mock('../categories', () => ({
   countPaymentsVerificationDue: vi.fn().mockResolvedValue(0),
   countSupplierPayeeChangesDue: vi.fn().mockResolvedValue(0),
   countDocumentsToSign: vi.fn().mockResolvedValue(0),
+  listReturnsToSign: vi.fn().mockResolvedValue([]),
   countPaymentsFailedDue: vi.fn().mockResolvedValue(0),
   countAttestedToPayDue: vi.fn().mockResolvedValue(0),
   countPaymentsToSignDue: vi.fn().mockResolvedValue(0),
@@ -158,10 +159,31 @@ describe('getWorklistCounts', () => {
       payments_verification_renewal: 0,
       supplier_payee_change: 0,
       documents_to_sign: 0,
+      return_to_sign: 0,
       payment_failed: 0,
       attested_to_pay: 0,
       payments_to_sign: 0,
     })
+  })
+
+  it('counts a return that waits for its signature once: its own deadline leaves the deadline count', async () => {
+    const { countDeadlinesNeedingAction, listReturnsToSign } = await import('../categories')
+    const vat = { kind: 'vat', deadline_ids: ['d-1'] }
+    const correction = { kind: 'vat', deadline_ids: [] }
+    vi.mocked(countDeadlinesNeedingAction).mockResolvedValueOnce(3)
+    vi.mocked(listReturnsToSign).mockResolvedValueOnce([vat, correction] as never[])
+    const read = await getWorklistCounts(supabase, 'company-1')
+    expect(read.counts).toMatchObject({ return_to_sign: 2, deadline_action: 2 })
+    // 31 with one deadline: one more deadline left, and the two returns.
+    expect(read.total).toBe(34)
+    expect(listReturnsToSign).toHaveBeenCalledWith(supabase, 'company-1')
+
+    // The list the caller has is used, and a deadline completed between the two reads never counts below zero.
+    vi.mocked(listReturnsToSign).mockClear()
+    vi.mocked(countDeadlinesNeedingAction).mockResolvedValueOnce(0)
+    const given = await getWorklistCounts(supabase, 'company-1', { returnsToSign: Promise.resolve([vat] as never[]) })
+    expect(given.counts).toMatchObject({ return_to_sign: 1, deadline_action: 0 })
+    expect(listReturnsToSign).not.toHaveBeenCalled()
   })
 
   it('counts the invoices whose bank payment did not go through into the total, and takes the count from a caller-supplied list', async () => {

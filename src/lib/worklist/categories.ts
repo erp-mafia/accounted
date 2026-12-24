@@ -88,6 +88,7 @@ import { listInvoicesAfterFailedPayment, listPaymentsInStoppedSignings, listSala
 import { readUnsignedPayments } from '@/lib/payments/orders/unsigned-payments'
 import { signingSwitchedOn } from '@/lib/signing/switched-on'
 import { filterOpenDeadlines } from '@/lib/deadlines/open'
+import { readReturnsToSign } from './returns-to-sign'
 import type {
   AttestedToPayDue,
   BankSwitchDue,
@@ -98,6 +99,7 @@ import type {
   PaymentFailedDue,
   PaymentsToSignDue,
   PaymentsVerificationDue,
+  ReturnToSignDue,
   SkattekontoPaymentDue,
   SuggestedMatch,
   SupplierInvoiceAttestDue,
@@ -1877,6 +1879,24 @@ export async function countDocumentsToSign(
   now: Date = new Date(),
 ): Promise<number> {
   return (await listDocumentsToSign(supabase, companyId, userId, now)).length
+}
+
+/**
+ * The declarations that lie at Skatteverket and wait for a signature
+ * (lib/worklist/types.ts return_to_sign), the most pressing first. Soft-fails
+ * to an empty list, like every count here.
+ */
+export async function listReturnsToSign(
+  supabase: SupabaseClient,
+  companyId: string,
+  now: Date = new Date(),
+): Promise<ReturnToSignDue[]> {
+  try {
+    return await readReturnsToSign(supabase, companyId, now)
+  } catch (err) {
+    logAndZero('return_to_sign', companyId, err)
+    return []
+  }
 }
 
 /** 1 when the payments verification is due to start or renew, else 0 (see listPaymentsVerificationDue). */

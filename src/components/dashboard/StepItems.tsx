@@ -602,6 +602,7 @@ export function StepItems({
   total,
   href,
   items: given,
+  exceptIds,
   onActed,
 }: {
   kind: StepItemsKind
@@ -609,6 +610,8 @@ export function StepItems({
   href: string
   /** kind 'given': the rows, which the page already holds. */
   items?: StepItem[]
+  /** Items another row already tells of: left out here, as they are of `total`. */
+  exceptIds?: readonly string[]
   /** An item was dealt with here: the page's counts are read again. */
   onActed?: () => void
 }) {
@@ -670,6 +673,8 @@ export function StepItems({
     }
   }
 
+  // One string, so a new array with the same ids does not read the list again.
+  const except = exceptIds?.join(' ') ?? ''
   useEffect(() => {
     if (kind === 'given') return
     let live = true
@@ -688,7 +693,7 @@ export function StepItems({
               : Promise.reject(new Error('no company'))
     load
       .then((items) => {
-        if (live) setState({ status: 'ready', items })
+        if (live) setState({ status: 'ready', items: items.filter((item) => !except.split(' ').includes(item.id)) })
       })
       .catch(() => {
         if (live) setState({ status: 'error' })
@@ -696,7 +701,7 @@ export function StepItems({
     return () => {
       live = false
     }
-  }, [kind, companyId, attempt, href])
+  }, [kind, companyId, attempt, href, except])
 
   const ready = kind === 'given' ? (given ?? []) : state.status === 'ready' ? state.items : null
   // The step's fields say the earliest date and, when every item is listed, the sum.
