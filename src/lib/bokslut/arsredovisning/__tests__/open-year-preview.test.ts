@@ -3,13 +3,15 @@
  * in-memory ledger: the same books as the closed year with the resultatavslut
  * left out. The preview shows the statements as the close books them and says
  * the year is not closed; it cannot be locked for signing until it is. Also:
- * where the framework comes from, and the aktiebok against the share count
- * the aktiekapital note prints.
+ * where the framework comes from, and the balance sheet and the aktiebok
+ * against what the aktiekapital note prints.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createLedgerFakeDb, type LedgerRow } from '@/tests/ledger-fake-db'
 import { BOOKS_COMPANY_ID, reportBooks } from '@/tests/fixtures/report-books'
+import { flowStepForIssue } from '../flow/issues'
 import { buildCanonicalAnnualReport } from '../model'
+import { generateIxbrlDocument } from '@/lib/bokslut/ixbrl/document/generate'
 import { runPreflightChecks } from '@/lib/bokslut/ixbrl/validate/rules'
 
 const OPTIONS = { generatedAt: '2026-02-01T10:00:00.000Z', todayIso: '2026-02-01' }
@@ -41,6 +43,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   vi.useRealTimers()
+  vi.unstubAllEnvs()
 })
 
 describe('årsredovisning of a year not closed yet', () => {
@@ -118,6 +121,38 @@ describe('the framework the report is built under', () => {
     })
     expect(model.framework_source).toBe('election')
     expect(model.framework_confirmed).toBe(true)
+  })
+})
+
+describe('the aktiekapital note against the balance sheet', () => {
+  /** The books hold 25 000 kr on 2081; the settings, which the note prints, `aktiekapital`. */
+  const buildWith = (framework: 'k2' | 'k3', aktiekapital: number | null) => {
+    const tables = reportBooks('aktiebolag')
+    return build({
+      ...tables,
+      companies: tables.companies.map((row) => ({ ...row, accounting_framework: framework })),
+      company_settings: tables.company_settings.map((row) => ({ ...row, aktiekapital })),
+    })
+  }
+
+  const said = (warnings: string[]) => warnings.filter((warning) => warning.startsWith('Aktiekapitalet i noten')).map((warning) => warning.replace(/\s/g, ' '))
+
+  it.each(['k2', 'k3'] as const)('%s: says so among the warnings of the report, under Noter, and once when the document is made', async (framework) => {
+    vi.stubEnv('NEXT_PUBLIC_K3_ARSREDOVISNING_ENABLED', 'true')
+    vi.stubEnv('NEXT_PUBLIC_K3_IXBRL_ENABLED', 'true')
+    vi.stubEnv('K3_ARSREDOVISNING_COMPANY_IDS', '')
+    const model = await buildWith(framework, 50_000)
+    expect(model.report.accounting_framework).toBe(framework)
+    const sentence = expect.stringContaining('Aktiekapitalet i noten (50 000 kr) skiljer sig från aktiekapitalet i balansräkningen (25 000 kr).')
+    expect(said(model.report.warnings)).toEqual([sentence])
+    expect(said(generateIxbrlDocument(model.ixbrl!).warnings)).toEqual([sentence])
+    const issues = model.validation.issues.filter((i) => said([i.message]).length > 0)
+    expect(issues.map((i) => [i.severity, flowStepForIssue(i)])).toEqual([['warning', 'notes']])
+  })
+
+  it('says nothing when they agree, or when the settings hold no aktiekapital and there is no note', async () => {
+    expect(said((await buildWith('k2', 25_000)).report.warnings)).toEqual([])
+    expect(said((await buildWith('k2', null)).report.warnings)).toEqual([])
   })
 })
 

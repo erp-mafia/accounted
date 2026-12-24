@@ -15,6 +15,8 @@ vi.mock('@/lib/notices/other-account-hint', () => ({
 }))
 vi.mock('@/lib/skatteverket/ombud-access', () => ({
   hasSkatteverketOmbudReadAccess: ombudReadAccessMock,
+  // What the connection state asks: the same answer, or the failure itself.
+  skatteverketOmbudReadAccessOrThrow: ombudReadAccessMock,
 }))
 const switchStateMock = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/bank-feed/switch-campaign', () => ({
@@ -685,8 +687,46 @@ describe('detectVoucherFilesMissing', () => {
     expect(findCalls('provider_consents', 'select')).toEqual([])
   })
 
+  /** An unfinished run, and the rows that say whether anybody carries it on (readUnderlagFetch). */
+  const unfinished = (overrides: Record<string, unknown> = {}, silentHours = 0) => {
+    const kept = run({
+      complete: false, scanned: 40, total: 100, nextCursor: 'file-40', unreachableSources: [], vouchersWithoutFiles: undefined,
+      ...overrides,
+    })
+    enqueue(kept)
+    enqueue({ data: { ...kept.data, updated_at: new Date(Date.now() - silentHours * 60 * 60_000).toISOString() } })
+    enqueue({ data: null })
+    enqueue({ data: [] })
+    enqueue({ data: [{ id: 'consent-1' }] })
+  }
+
+  it('cannot tell while a new run is going: nothing to show, and a dismissal is kept', async () => {
+    unfinished()
+    await expect(detect()).resolves.toEqual({ unsettled: 'voucher_files_missing' })
+    expect(findCalls('company_members', 'select')).toEqual([])
+  })
+
+  // The migration page was the only place that said such a run had stopped.
   it.each([
-    ['a new run is going', run({ complete: false, vouchersWithoutFiles: undefined })],
+    ['the server gave up, before the first file', { scanned: 0, total: 0, nextCursor: null, driver: 'server', serverFailures: 5 }, 0],
+    ['the server gave up midway', { serverFailures: 5 }, 0],
+    ['has gone silent', {}, 3],
+  ])('says there is more to fetch when a run nobody carries on %s', async (_label, overrides, silentHours) => {
+    unfinished(overrides, silentHours)
+    enqueue({ data: { id: 'consent-1' } })
+    enqueue({ data: { role: 'owner' } })
+    await expect(detect()).resolves.toEqual({
+      id: 'voucher_files_missing:consent-1',
+      category: 'voucher_files_missing',
+      severity: 'info',
+      messageKey: 'voucher_files_unfinished',
+      messageParams: { provider: 'Fortnox' },
+      actionKey: 'voucher_files_missing_action',
+      actionHref: '/import?mode=migration',
+    })
+  })
+
+  it.each([
     ['the number is not counted yet', run({ vouchersWithoutFiles: undefined })],
     ['the number could not be counted', run({ vouchersWithoutFiles: -1 })],
   ])('cannot tell while %s: nothing to show, and a dismissal is kept', async (_label, kept) => {

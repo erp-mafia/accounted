@@ -20,6 +20,7 @@ import {
 } from '@/components/ui/destructive-confirm-dialog'
 import { useToast } from '@/components/ui/use-toast'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
+import { answerOf } from '@/lib/browser/answer'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { formatDate } from '@/lib/utils'
 import {
@@ -172,36 +173,34 @@ export default function RecurringInvoicesPage() {
     )
   }
 
-  /** Runs the schedule once; answers why it failed, or nothing when done. */
+  /**
+   * Runs the schedule once; answers why it failed, or nothing when done. The
+   * confirm that asked stays open on a failure and presses with the row as it
+   * was: naming its last run, a press after a lost answer makes no second invoice.
+   */
   async function runSchedule(s: ScheduleRow): Promise<string | undefined> {
     setRunningId(s.id)
-    try {
-      const res = await fetch(`/api/invoices/recurring/${s.id}/run`, { method: 'POST' })
-      if (res.ok) {
-        const json = await res.json().catch(() => ({}))
-        const warning = (json?.data?.warning as string | null | undefined) ?? undefined
-        toast({
-          title: t('run_now_success_title'),
-          description: warning,
-          variant: warning ? 'destructive' : undefined,
-        })
-        fetchSchedules()
-      } else {
-        // The server's sentence when it gave one: a run already in progress
-        // (another tab, the hourly cron) created nothing, and says so; a run
-        // that may have left an invoice asks the person to check first.
-        const json = await res.json().catch(() => null)
-        // The schedule's own warning says what to do next (accounted#213).
-        fetchSchedules()
-        return json?.error ? `${t('run_now_failed_title')}: ${getErrorMessage(json, { locale })}` : t('run_now_failed_title')
-      }
-    } catch (err) {
-      fetchSchedules()
-      // Not swallowed: the confirm stays open and says it in its footer.
-      return `${t('run_now_failed_title')}: ${getErrorMessage(err, { locale })}`
-    } finally {
-      setRunningId(null)
-    }
+    const { ok, status, result, lost } = await answerOf<{ data: { warning?: string | null } }>(
+      fetch(`/api/invoices/recurring/${s.id}/run`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ expected_last_run_at: s.last_run_at }),
+      }),
+    )
+    setRunningId(null)
+    // Also after a failure: the schedule's own warning says what to do next (accounted#213).
+    fetchSchedules()
+    if (lost) return t('run_now_no_answer')
+    // The server's sentence: a run already made or in progress (another tab,
+    // the hourly cron) created nothing, and says so; a run that may have left
+    // an invoice asks the person to check first.
+    if (!ok) return `${t('run_now_failed_title')}: ${getErrorMessage(result, { locale, statusCode: status })}`
+    const warning = result.data?.warning ?? undefined
+    toast({
+      title: t('run_now_success_title'),
+      description: warning,
+      variant: warning ? 'destructive' : undefined,
+    })
   }
 
   async function deleteSchedule(s: ScheduleRow) {

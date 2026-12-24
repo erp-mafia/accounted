@@ -511,7 +511,8 @@ describe('runDocumentImportContinuation (crm#1581)', () => {
 
     const outcome = await run(db, importDocuments)
 
-    expect(db.stored()).toMatchObject({ serverFailures: DOCUMENT_IMPORT_SERVER_MAX_FAILURES, scanned: 2740 })
+    // With the reason, so the page can say what comes before another try.
+    expect(db.stored()).toMatchObject({ serverFailures: DOCUMENT_IMPORT_SERVER_MAX_FAILURES, licenseMissing: true, scanned: 2740 })
     expect(db.stored()).not.toHaveProperty('lease')
     expect(outcome).toMatchObject({ released: 1, failed: 0, reconnect: 0 })
     expect(documentImportServerMayClaim(db.stored(), clock + MINUTE)).toBe(false)

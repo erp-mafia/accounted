@@ -22,8 +22,10 @@ const log = createLogger('mcp-server/migration-underlag-status')
  *                    import. A year is not locked or closed meanwhile
  *                    (underlag-fetch-hold.ts), and the refusal sends the agent
  *                    here
- *   incomplete       a run that has not reached the end of the provider's list
- *                    (running, continuing on the server, or stopped)
+ *   incomplete       a run on its way to the end of the provider's list
+ *                    (running, or continuing on the server)
+ *   stopped          a run that did not get there and that nobody carries on:
+ *                    it waits for the user ("Hämta underlag" again)
  *   needs_reconnect  a run stopped until the provider connection is renewed
  *   complete         a run reached the end; left_out names what did not come,
  *                    unmatched_files the files no verifikat was found for,
@@ -33,7 +35,9 @@ const log = createLogger('mcp-server/migration-underlag-status')
 export type MigrationUnderlagStatus =
   | { status: 'not_fetched' | 'expected' | 'unknown' }
   | {
-      status: 'incomplete' | 'needs_reconnect' | 'complete'
+      status: 'incomplete' | 'stopped' | 'needs_reconnect' | 'complete'
+      /** The provider refuses a stopped run for want of a licence: that comes before another try. */
+      license_missing?: true
       updated_at: string | null
       on_verifikat: number
       total: number
@@ -167,8 +171,13 @@ export async function migrationUnderlagStatus(
     const unreachable = Array.isArray(run.unreachableSources) ? run.unreachableSources : []
     const unmatched = unmatchedFiles(provider, run.unmatchedSamples, nameFiles)
     const failed = failedFiles(run.failedSamples)
+    const status =
+      run.needsReconnect === true ? 'needs_reconnect'
+        : run.complete === true ? 'complete'
+          : fetch?.state === 'stopped' ? 'stopped' : 'incomplete'
     return {
-      status: run.needsReconnect === true ? 'needs_reconnect' : run.complete === true ? 'complete' : 'incomplete',
+      status,
+      ...(status === 'stopped' && run.licenseMissing === true ? { license_missing: true as const } : {}),
       updated_at: typeof run.updatedAt === 'string' ? run.updatedAt : null,
       on_verifikat: count(run.linked) + count(run.skipped),
       total: count(run.total),

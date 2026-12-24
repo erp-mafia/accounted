@@ -110,7 +110,7 @@ export async function generateSalaryJournal(
       .from('salary_run_employees')
       .select(`
         *,
-        employee:employees(id, first_name, last_name, personnummer_last4, employment_type, personnel_category, f_skatt_status),
+        employee:employees(id, first_name, last_name, personnummer_last4, employment_type, personnel_category),
         salary_run:salary_runs!inner(period_year, period_month, payment_date, status, calculation_params)
       `)
       .eq('company_id', companyId)
@@ -184,8 +184,8 @@ export function runRowPersonnelCategory(
 
 /**
  * One salary_run_employees row (joined with `employee:employees(first_name,
- * last_name, personnummer_last4, employment_type, personnel_category,
- * f_skatt_status)`) as a lönejournal row. The per-run bokföringsunderlag reads the same mapping, so
+ * last_name, personnummer_last4, employment_type, personnel_category)`) as a
+ * lönejournal row. The per-run bokföringsunderlag reads the same mapping, so
  * the underlag and the lönejournal cannot disagree on what a figure means.
  *
  * Tax, net, avgifter and employer cost are the EFFECTIVE figures (review-step

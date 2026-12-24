@@ -179,7 +179,6 @@ export async function splitSkattekontoRow(
   const status = await getSkattekontoReconciliationStatus(supabase, companyId, { account })
   const openLedger = status ? skattekontoOpenLedger(status) : null
   if (!status || !openLedger) return refuse('NOT_FOUND', 'Skattekontot är inte hämtat för företaget.')
-  if (status.ledger_read_failed) throw new Error(`Kunde inte läsa bokföringen på ${account}. Försök igen.`)
 
   const slices: SkattekontoSplitSlice[] = []
   let totalOre = 0

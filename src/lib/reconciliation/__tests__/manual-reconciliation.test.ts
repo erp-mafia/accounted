@@ -171,13 +171,19 @@ describe('getManualReconciliationStatus', () => {
     expect(await getManualReconciliationStatus(supabase as never, COMPANY, '3001', { asOf: '2026-07-31' })).toBeNull()
   })
 
-  it('falls back to an unknown outside side when a specification source fails', async () => {
-    const { supabase, enqueue } = createQueuedMockSupabase()
-    enqueue({ data: PERIOD })
-    vacationMock.mockRejectedValue(new Error('salary module down'))
-    const s = await getManualReconciliationStatus(supabase as never, COMPANY, '2920', { asOf: '2026-07-31' })
-    expect(s).toMatchObject({ external_balance: null, unexplained_difference: null })
-    expect(s?.manual?.specification).toBeNull()
+  // Answered as an account without a specification, it took any balance the
+  // signer stated and was signed off against that.
+  it('has no answer when the specification could not be read', async () => {
+    for (const [account, source] of [['1510', arMock], ['2440', apMock], ['2920', vacationMock], ['2940', vacationMock]] as const) {
+      trialBalanceMock.mockResolvedValue({ rows: [...TB_ROWS, tbRow('2940', 'Upplupna avgifter', 2, -10000, 0)] })
+      source.mockRejectedValue(new Error('statement timeout'))
+      const { supabase, enqueue } = createQueuedMockSupabase()
+      enqueue({ data: PERIOD })
+      await expect(getManualReconciliationStatus(supabase as never, COMPANY, account, { asOf: '2026-07-31' })).rejects.toThrow(
+        // The cause is kept: a timeout is worth asking again.
+        new RegExp(`${account}.*: statement timeout$`),
+      )
+    }
   })
 })
 
@@ -213,6 +219,32 @@ describe('listManualAccounts', () => {
     expect(arMock).toHaveBeenCalledTimes(1)
     expect(apMock).toHaveBeenCalledTimes(1)
     expect(vacationMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('has no state for an account whose specification or sign-offs could not be read, unless the other settles it', async () => {
+    const list = async (signoffs: ReadonlyMap<string, { through_date: string }> | null) => {
+      const { supabase, enqueue } = createQueuedMockSupabase()
+      enqueue({ data: PERIOD })
+      const accounts = await listManualAccounts(supabase as never, COMPANY, {
+        asOf: '2026-07-31',
+        exclude: new Set(['1930', '1630']),
+        signoffs: signoffs as never,
+      })
+      return Object.fromEntries(accounts.map((a) => [a.account_number, a.status?.state ?? null]))
+    }
+
+    // Sign-offs unread: 1510 and 2920 agree with their specification, the rest may be signed or not.
+    expect(await list(null)).toEqual({ '1510': 'reconciled', '2350': null, '2440': null, '2920': 'reconciled' })
+
+    // Specifications unread: 2920 is signed through the date, 1510 may agree or not, 2350 never had one.
+    arMock.mockRejectedValue(new Error('statement timeout'))
+    vacationMock.mockRejectedValue(new Error('statement timeout'))
+    expect(await list(new Map([['manual:2920', { through_date: '2026-07-31' }]]))).toEqual({
+      '1510': null,
+      '2350': 'open',
+      '2440': 'open',
+      '2920': 'reconciled',
+    })
   })
 
   it('skips the specification reads when statuses are not wanted', async () => {

@@ -1232,11 +1232,18 @@ describe('countReconciliationDue', () => {
     })
   })
 
-  it('names no account before the first sign-off, nor when a read fails', async () => {
+  it('names no account before the first sign-off', async () => {
     enqueue({ data: [] })
     await expect(listReconciliationDue(supabase, COMPANY, TODAY)).resolves.toEqual({ through: '2026-07-31', account_keys: [] })
-    enqueue({ error: { message: 'boom' } })
-    await expect(listReconciliationDue(supabase, COMPANY, TODAY)).resolves.toEqual({ through: '2026-07-31', account_keys: [] })
+  })
+
+  it('throws when a read fails: an empty list would say nothing is due', async () => {
+    const boom = { error: { message: 'boom' } }
+    const signoffs = { data: [{ account_key: 'skattekonto', through_date: '2026-06-30', reopened_at: null }] }
+    for (const reads of [[boom], [signoffs, boom], [signoffs, { data: [] }, boom]]) {
+      for (const read of reads) enqueue(read)
+      await expect(listReconciliationDue(supabase, COMPANY, TODAY)).rejects.toMatchObject({ message: 'Database error: boom' })
+    }
   })
 })
 

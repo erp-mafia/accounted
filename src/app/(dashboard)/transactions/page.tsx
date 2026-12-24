@@ -80,6 +80,7 @@ import {
 } from '@/lib/transactions/batch-duplicates'
 import type { BatchDuplicateRow } from '@/components/transactions/BatchDuplicateDialog'
 import type { ConfirmOpts, MatchAlreadyBooked } from '@/components/transactions/InvoiceMatchDialog'
+import { invoiceMatchBody } from '@/components/transactions/invoice-match-body'
 
 import { DialogLoadingSkeleton } from '@/components/ui/dialog-loading-skeleton'
 import type { BookingTemplate } from '@/lib/bookkeeping/booking-templates'
@@ -2406,7 +2407,7 @@ export default function TransactionsPage() {
                   void invalidateReferenceData('ref:accounts')
                   const activateBody = await activateRes.json()
                   // unknown[] = numbers not in BAS reference at all. Those
-                  // can't be auto-created; tell the user to add them manually.
+                  // cannot be auto-created; tell the user to add them manually.
                   if (Array.isArray(activateBody.unknown) && activateBody.unknown.length > 0) {
                     toast({
                       title: 'Kunde inte hitta alla konton',
@@ -2728,42 +2729,9 @@ export default function TransactionsPage() {
       const url = isSupplier
         ? `/api/transactions/${selectedTransaction.id}/match-supplier-invoice`
         : `/api/transactions/${selectedTransaction.id}/match-invoice`
-      const body: Record<string, unknown> = isSupplier
-        ? { supplier_invoice_id: selectedTransaction.potential_supplier_invoice!.id }
-        : { invoice_id: selectedTransaction.potential_invoice!.id }
-      if (opts?.force) {
-        body.force = true
-        // Bind the override to the candidate the user saw in the dialog.
-        // The server re-detects the candidate and rejects the bypass if
-        // the id doesn't match, so an empty value here surfaces as a
-        // clean validation error instead of silently widening the guard.
-        if (opts.expected_journal_entry_id) {
-          body.expected_journal_entry_id = opts.expected_journal_entry_id
-        }
-      }
-      // User-edited journal entry rows from the match dialog. Forwarded
-      // verbatim; the server validates balance and posts via
-      // createJournalEntry directly. Default routing applies when omitted.
-      if (opts?.lines && opts.lines.length >= 2) {
-        body.lines = opts.lines
-      }
-      // Where a customer's excess goes, with the excess the dialog showed:
-      // the route books exactly that or refuses (crm#1045).
-      if (!isSupplier && opts?.overpayment_account && opts.overpayment_amount !== undefined) {
-        body.overpayment_account = opts.overpayment_account
-        body.overpayment_amount = opts.overpayment_amount
-      }
-      // The payment provider's fee on 6570, with the fee the dialog showed
-      // (crm#1364): booked exactly or refused, like the overpayment.
-      if (!isSupplier && opts?.fee_account && opts.fee_amount !== undefined) {
-        body.fee_account = opts.fee_account
-        body.fee_amount = opts.fee_amount
-      }
-      // Reverse the row's own categorization and match: only from the soft
-      // block's button, after the refusal named the verifikat.
-      if (isSupplier && opts?.storno_existing) {
-        body.storno_existing = true
-      }
+      const body = isSupplier
+        ? invoiceMatchBody('supplier', selectedTransaction.potential_supplier_invoice!.id, opts)
+        : invoiceMatchBody('customer', selectedTransaction.potential_invoice!.id, opts)
 
       const response = await fetch(url, {
         method: 'POST',

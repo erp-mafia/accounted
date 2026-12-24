@@ -5,6 +5,7 @@ import * as DialogPrimitive from "@radix-ui/react-dialog"
 import { useTranslations } from "next-intl"
 import { XMarkIcon } from '@/components/icons'
 import { Button } from "@/components/ui/button"
+import { dropPressWhileClosing } from "@/components/ui/closing-press"
 import { focusPastHelpTrigger } from "@/components/ui/dialog-keyboard"
 import { useFailure } from "@/components/ui/lost-failure"
 import { useKeyboardFit } from "@/components/ui/visual-viewport"
@@ -164,6 +165,7 @@ const DialogPanel = React.forwardRef<
         className
       )}
       {...props}
+      onClickCapture={dropPressWhileClosing}
     >
       {movable && <span ref={place} hidden />}
       {children}

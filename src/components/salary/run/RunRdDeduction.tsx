@@ -10,7 +10,6 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { agiReportingPeriod, formatAgiPeriodDashed } from '@/lib/deadlines/agi-reporting-period'
 import { PRE_APPROVAL_STATUSES } from '@/lib/salary/calculation-state'
-import { payslipsAsBooked } from '@/lib/salary/avgifter-to-pay'
 import { rdDeductionForRun } from '@/lib/salary/rd-deduction'
 import {
   asksRdMonth,
@@ -65,9 +64,8 @@ export function RunRdDeduction({
 
   const editable = canWrite && (PRE_APPROVAL_STATUSES as readonly string[]).includes(run.status)
   const unanswered = asked.filter((sre) => rdMonthUnanswered(sre, month))
-  const payslips = run.status === 'booked' || run.status === 'corrected' ? payslipsAsBooked(employees) : employees
-  const deduction = isCalculated ? rdDeductionForRun(payslips, run.calculation_params) : null
-  const without = isCalculated ? rdMonthWithoutAvdrag(payslips, month, run.calculation_params) : []
+  const deduction = isCalculated ? rdDeductionForRun(employees, run.calculation_params) : null
+  const without = isCalculated ? rdMonthWithoutAvdrag(employees, month, run.calculation_params) : []
 
   async function save(rows: SalaryRunEmployee[], answer: RdMonthAnswer) {
     setSaving(true)

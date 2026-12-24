@@ -6,6 +6,7 @@ import { useTranslations } from 'next-intl'
 import { XMarkIcon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
+import { dropPressWhileClosing } from './closing-press'
 import { useDashShellInert } from './dialog'
 import { useKeyboardFit } from './visual-viewport'
 
@@ -103,6 +104,7 @@ const SlideOverPanel = React.forwardRef<
         className,
       )}
       {...props}
+      onClickCapture={dropPressWhileClosing}
     >
       <DashShellInert />
       {children}

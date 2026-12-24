@@ -62,8 +62,13 @@ function addresses(value?: string | string[]): string[] {
 }
 
 /**
- * Persist a reusable delivery attempt before allocating an invoice number.
- * The unique preparing row is also the concurrency lock for one invoice send.
+ * The first step of every email send, before a number is allocated: who sends
+ * is checked, and the delivery gets its id. For a draft invoice nothing is
+ * written: the change from draft to sent decides which of two senders emails
+ * it, so a send that is refused keeps nobody out. An issued document can be
+ * emailed again without such a change, and a credit note by this same send, so
+ * there the id is a row that holds other senders out until the email is
+ * captured, or for 15 minutes.
  * The stateless service-role client is only transport for the service-only RPC:
  * the RPC re-authorizes userId as a writable member of companyId and scopes the
  * invoice row to the same company before it can write anything.
@@ -129,8 +134,8 @@ export async function sendTrackedInvoiceEmail(
         { upload_source: 'system' },
       )
 
-  // These service-only RPCs re-authorize userId against companyId and bind
-  // every transition to the reserved invoice, so no caller-supplied tenant or
+  // These service-only RPCs re-authorize userId against companyId and write
+  // only deliveries of that company's invoices, so no caller-supplied tenant or
   // actor identifier is trusted merely because this client bypasses RLS.
   const deliveryWriter = createServiceClient()
   const { data: capturedDeliveryId, error: deliveryError } = await deliveryWriter.rpc(
