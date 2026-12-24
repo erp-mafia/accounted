@@ -206,6 +206,12 @@ export interface DocumentImportRunSummary {
   /** The server tries again no earlier than this after a failed attempt. */
   serverRetryAt?: string
   /**
+   * The server gave the run up because the provider refuses it for want of a
+   * licence: another try is refused until the customer has one. Absent on runs
+   * given up before it was kept.
+   */
+  licenseMissing?: boolean
+  /**
    * Imported verifikat without a file, counted once after a run that finished
    * without access to them (vouchers-without-files.ts); negative when the
    * count failed. A slice's fold leaves it out, so a new run starts without one.
@@ -226,7 +232,7 @@ export interface DocumentImportSliceSource {
  * slice that answered, or a refusal, starts the server's count over.
  */
 export function withoutServerHold(summary: DocumentImportRunSummary): DocumentImportRunSummary {
-  const { lease: _lease, serverFailures: _failures, serverRetryAt: _retryAt, ...rest } = summary
+  const { lease: _lease, serverFailures: _failures, serverRetryAt: _retryAt, licenseMissing: _license, ...rest } = summary
   return rest
 }
 
@@ -419,6 +425,7 @@ function isDocumentImportRunSummary(value: unknown): value is DocumentImportRunS
     optional(summary.consentId, 'string') &&
     (summary.lease === undefined || isLease(summary.lease)) &&
     optional(summary.serverFailures, 'number') &&
+    optional(summary.licenseMissing, 'boolean') &&
     optional(summary.serverRetryAt, 'string') &&
     optional(summary.vouchersWithoutFiles, 'number')
   )
@@ -640,8 +647,9 @@ export function documentImportDrivenByServer(summary: DocumentImportRunSummary, 
 
 export interface DocumentImportRunStatus extends DocumentImportRunSummary {
   /**
-   * Unfinished, silent past DOCUMENT_IMPORT_RUN_STALL_MS, and no worker holds
-   * it: a held run is moving, and the server folds its slice only at the end.
+   * Unfinished, silent past DOCUMENT_IMPORT_RUN_STALL_MS or given up by the
+   * server, and no worker holds it: a held run is moving, and the server folds
+   * its slice only at the end.
    */
   stalled: boolean
   /**
@@ -667,11 +675,24 @@ export function documentImportRunStatus(
   now: number = Date.now(),
   facts: DocumentImportRunFacts | null = null,
 ): DocumentImportRunStatus {
+  const givenUp = (summary.serverFailures ?? 0) >= DOCUMENT_IMPORT_SERVER_MAX_FAILURES
   return {
     ...summary,
-    stalled: !summary.complete && !leaseHeld(summary, now) && silentFor(summary, now) > DOCUMENT_IMPORT_RUN_STALL_MS,
+    stalled:
+      !summary.complete &&
+      !leaseHeld(summary, now) &&
+      (givenUp || silentFor(summary, now) > DOCUMENT_IMPORT_RUN_STALL_MS),
     continuesOnServer: facts !== null && documentImportContinuesOnServer(summary, now, facts),
   }
+}
+
+/**
+ * A run that stopped before it had the provider's list, and that nobody
+ * carries on: it brought no file. One that waits for a reconnect is not meant,
+ * its line and its button say what to do.
+ */
+export function documentImportRunCameToNothing(run: DocumentImportRunStatus): boolean {
+  return run.stalled && run.continuesOnServer !== true && run.needsReconnect !== true && run.total === 0
 }
 
 /** The stored summary, or null when there is none (or it is not one). */

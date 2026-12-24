@@ -621,6 +621,7 @@ async function continueRun(worker: Worker, row: RunRow, run: DocumentImportRunSu
       const released = await compareAndSet(supabase, row.id, version, {
         ...withoutServerHold(current),
         serverFailures: DOCUMENT_IMPORT_SERVER_MAX_FAILURES,
+        licenseMissing: true,
       })
       if (released) outcome.released++
       log.info('underlag run on the server stopped: the Fortnox license is missing', {
