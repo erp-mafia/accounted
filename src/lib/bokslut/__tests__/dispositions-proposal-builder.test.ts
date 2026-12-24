@@ -75,7 +75,7 @@ import {
 import type { TaxAdjustmentItem, TaxAdjustmentSnapshot } from '../types'
 import type { Asset, TrialBalanceRow } from '@/types'
 
-function supabaseFor(period: { period_start: string; period_end: string }, entityType = 'aktiebolag') {
+function supabaseFor(period: { period_start: string; period_end: string; is_closed?: boolean }, entityType = 'aktiebolag') {
   const periodBuilder = {
     select: vi.fn(),
     eq: vi.fn(),
@@ -85,6 +85,7 @@ function supabaseFor(period: { period_start: string; period_end: string }, entit
         name: `Räkenskapsår ${period.period_end.slice(0, 4)}`,
         period_start: period.period_start,
         period_end: period.period_end,
+        is_closed: period.is_closed ?? false,
         opening_balance_entry_id: null,
       },
       error: null,
@@ -1044,6 +1045,19 @@ describe('buildDispositionsProposal: a cost typed by hand and booked on its acco
       supabaseFor({ period_start: '2025-01-01', period_end: '2025-12-31' }), 'company-1', 'period-1',
     )
     expect(result.warnings?.some((w) => w.includes('på konto 6072 var inte med när'))).toBe(asks)
+  })
+
+  it.each([
+    [false, 'frågan försvinner när justeringarna sparas igen.'],
+    [true, 'inget behöver ändras.'],
+  ])('sends nobody to a save that is refused: closed %s', async (isClosed, ends) => {
+    vi.mocked(loadTaxAdjustmentSnapshot).mockResolvedValue({
+      items: [cost({ sinceSaved: 5_000 }), typed], nonDeductibleExpenses: 10_000, nonTaxableIncome: 0, deficitCarryforward: 0,
+    })
+    const result = await buildDispositionsProposal(
+      supabaseFor({ period_start: '2025-01-01', period_end: '2025-12-31', is_closed: isClosed }), 'company-1', 'period-1',
+    )
+    expect(result.warnings?.filter((w) => w.includes('på konto 6072 var inte med när'))).toEqual([expect.stringMatching(new RegExp(`${ends}$`))])
   })
 })
 

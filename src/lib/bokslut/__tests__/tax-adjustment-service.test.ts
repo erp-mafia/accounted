@@ -553,6 +553,21 @@ describe('a saved choice, and an account the user was never asked about', () => 
     expect(item(await load(client), '8210')).toMatchObject({ amount: 50_000, included: true })
   })
 
+  it('keeps a tick through a save that did not show its account, and never makes one of an untick', async () => {
+    const { client, saved } = makeSavingClient()
+    booked({ '6072': 5_000, '8210': -50_000 })
+    await save(client, await load(client), { '6072': false, '8210': true })
+    booked({})
+    await save(client, await load(client))
+    expect(saved.get('account:6072')).toMatchObject({ amount: 5_000, included: false })
+    expect(saved.get('account:8210')).toMatchObject({ amount: 0, included: true })
+
+    booked({ '6072': 5_000, '8210': -80_000 })
+    const snapshot = await load(client)
+    expect(item(snapshot, '6072')).toMatchObject({ amount: 5_000, included: false })
+    expect(item(snapshot, '8210')).toMatchObject({ amount: 80_000, included: true })
+  })
+
   it('offers a dividend nobody has answered for unticked', async () => {
     const { client } = makeSavingClient(everyAccountStored({ '6992': 1_000 }))
     booked({ '6992': 1_000, '8210': -50_000 })
@@ -619,6 +634,40 @@ describe('a saved choice, and an account the user was never asked about', () => 
       expect(typedAndBookedWarnings((await load(client)).items, true)).toEqual([
         expect.stringContaining('eller dra av den från punkt 4.5c i deklarationen'),
       ])
+    })
+
+    describe('when 6072 was reversed, and booked again after a save that did not show it', () => {
+      const typed = { nonDeductibleExpenses: 5_000 }
+      const asked = [expect.stringMatching(/^5 000 kr på konto 6072 var inte med när 5 000 kr sparades/)]
+
+      it.each([
+        ['before the step was opened', false],
+        ['while the step was open', true],
+      ])('asks about it: reversed %s', async (_when, whileOpen) => {
+        const { client } = makeSavingClient()
+        booked({ '6072': 5_000 })
+        await save(client, await load(client))
+        const opened = await load(client)
+        booked({})
+        await save(client, whileOpen ? opened : await load(client), {}, typed)
+        booked({ '6072': 5_000 })
+
+        const snapshot = await load(client)
+        expect(snapshot.nonDeductibleExpenses).toBe(10_000)
+        expect(questions(snapshot)).toEqual(asked)
+      })
+
+      it('asks about all of it when it was booked while the step was open', async () => {
+        const { client } = makeSavingClient()
+        booked({ '6072': 3_000 })
+        await save(client, await load(client))
+        booked({})
+        const opened = await load(client)
+        booked({ '6072': 5_000 })
+        await save(client, opened, {}, typed)
+
+        expect(questions(await load(client))).toEqual(asked)
+      })
     })
 
     it('asks nothing about an account the user unticked, or that lost some of its balance', async () => {

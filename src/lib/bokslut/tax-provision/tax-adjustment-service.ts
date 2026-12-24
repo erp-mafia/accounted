@@ -89,16 +89,20 @@ export async function saveTaxAdjustments(
       ? 0
       : input.manualAdjustments.deficitCarryforward
 
-  // An account can lose its balance while the step is open (its voucher is
-  // reversed in another tab). The answer about it is then stored with the
-  // amount saved for it before, or 0 kr. At 0 kr a tick counts once something
-  // is booked there again, and an untick does not (isSavedChoice).
-  const savedAmounts = new Map(saved.map((row) => [row.source_key, Number(row.amount) || 0]))
+  // The step shows the accounts with a balance, and a row is saved at the
+  // amount its account had: what is booked there later is new to the person
+  // (sinceSaved). An account without one, reversed before or while the step
+  // was open, keeps its answer: a tick at 0 kr, an untick with the amount
+  // saved for it before, for an untick at 0 kr is no choice (isSavedChoice).
+  const savedRows = new Map(saved.map((row) => [row.source_key, row]))
 
   const rows = [
     ...current.items.flatMap((item) => {
-      const included = item.source === 'detected' && item.accountNumber ? input.detectedAccounts[item.accountNumber] : undefined
-      if (included === undefined) return []
+      if (item.source !== 'detected' || !item.accountNumber) return []
+      const before = savedRows.get(item.sourceKey)
+      const answer = input.detectedAccounts[item.accountNumber]
+      if (answer === undefined && !before?.included) return []
+      const amount = answer === undefined ? 0 : item.amount
       return [{
         company_id: companyId,
         user_id: userId,
@@ -108,8 +112,8 @@ export async function saveTaxAdjustments(
         source_key: item.sourceKey,
         description: item.description,
         account_number: item.accountNumber,
-        amount: item.amount > 0 ? item.amount : (savedAmounts.get(item.sourceKey) ?? 0),
-        included,
+        amount: amount === 0 && answer === false ? Number(before?.amount) || 0 : amount,
+        included: answer ?? true,
       }]
     }),
     {
