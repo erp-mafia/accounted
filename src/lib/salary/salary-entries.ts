@@ -40,10 +40,11 @@ import { isBenefitItemType } from './benefit-payments'
 import {
   computeDeclaredAvgifterWithOverrides,
   declaredAvgifterRowsForRun,
-  isFSkattStatus,
+  isFSkattPayslip,
   resolveDeclaredAvgifterParams,
   type DeclaredAvgifterHybridRow,
   type DeclaredAvgifterRunRow,
+  type PayslipFSkattColumns,
 } from './declared-avgifter'
 import { calculateLoneVaxlingPensionProvision } from './lonevaxling'
 import { rdDeductionOf, type RdDeduction } from './rd-deduction'
@@ -178,7 +179,7 @@ export interface SalaryRunRow {
  * items the booking reads. Structural: the book runner's wider roster row
  * and the preview route's narrower select both satisfy it.
  */
-export interface SalaryRosterRow {
+export interface SalaryRosterRow extends PayslipFSkattColumns {
   employee_id: string
   gross_salary: number
   tax_withheld: number
@@ -186,16 +187,13 @@ export interface SalaryRosterRow {
   net_salary: number
   avgifter_amount: number
   avgifter_amount_override?: number | null
-  avgifter_basis?: number | null
   avgifter_rate: number
-  avgifter_category?: string | null
   vacation_accrual: number
   vacation_accrual_avgifter: number
   employee?: {
     employment_type?: string | null
     personnel_category?: string | null
     default_dimensions?: Record<string, string> | null
-    f_skatt_status?: string | null
   } | null
   line_items?: Array<Record<string, unknown>> | null
 }
@@ -210,7 +208,7 @@ export interface SalaryRosterRow {
  * Per-employee overrides (advanced mode) flow into the ledger: the tax
  * override replaces tax_withheld and the net moves by the same amount.
  * F-skatt payees form no underlag for arbetsgivaravgifter: the AGI
- * hard-ignores avgifter overrides on such rows (isFSkattRow), so the booking
+ * hard-ignores avgifter overrides on such rows (isFSkattPayslip), so the booking
  * must too, or the ledger would carry social charges the declaration
  * provably excludes. The avgifter basis is deliberately the UN-overridden
  * one (a basis override never reaches the filed IU fields, so Skatteverket
@@ -238,7 +236,7 @@ export function salaryRunDataFromRows(run: SalaryRunRow, roster: SalaryRosterRow
     calculation_params: run.calculation_params ?? null,
     ...(run.run_number != null && run.run_number > 1 ? { run_number: run.run_number } : {}),
     employees: roster.map((sre) => {
-      const fSkatt = isFSkattStatus(sre.employee?.f_skatt_status)
+      const fSkatt = isFSkattPayslip(sre)
       const taxWithheld = sre.tax_withheld_override ?? sre.tax_withheld
       return {
         employee_id: sre.employee_id,
@@ -252,7 +250,7 @@ export function salaryRunDataFromRows(run: SalaryRunRow, roster: SalaryRosterRow
           : sre.avgifter_amount_override ?? sre.avgifter_amount,
         avgifter_rate: sre.avgifter_rate,
         avgifter_basis: fSkatt ? 0 : (sre.avgifter_basis as number),
-        avgifter_category: sre.avgifter_category ?? null,
+        avgifter_category: sre.avgifter_category,
         avgifter_amount_overridden: !fSkatt && sre.avgifter_amount_override != null,
         vacation_accrual: sre.vacation_accrual,
         vacation_accrual_avgifter: sre.vacation_accrual_avgifter,

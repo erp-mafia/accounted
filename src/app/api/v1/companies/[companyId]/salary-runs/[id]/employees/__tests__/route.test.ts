@@ -185,8 +185,10 @@ describe('GET /api/v1/companies/:companyId/salary-runs/:id/employees', () => {
       ...SAMPLE_SRE,
       id: 'ffffffff-ffff-4fff-8fff-ffffffffffff',
       employee_id: '99999999-9999-4999-8999-999999999999',
+      avgifter_basis: 0,
+      avgifter_category: 'exempt',
+      avgifter_amount: 0,
       avgifter_amount_override: 5000,
-      employee: { ...SAMPLE_SRE.employee, f_skatt_status: 'f_skatt' },
     }
     mockServiceClient.mockReturnValue(
       createTableMockSupabase({
@@ -213,9 +215,9 @@ describe('GET /api/v1/companies/:companyId/salary-runs/:id/employees', () => {
     })
     // An F-skatt payee forms no avgifter underlag: the override is ignored.
     expect(body.data[1].effective).toMatchObject({
-      avgifter_amount: 10997,
+      avgifter_amount: 0,
       avgifter_overridden: false,
-      employer_cost: 51516.64,
+      employer_cost: 40519.64,
     })
   })
 

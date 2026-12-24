@@ -34,7 +34,7 @@ export async function refreshRunTotals(
     supabase
       .from('salary_run_employees')
       .select(
-        'id, gross_salary, tax_withheld, tax_withheld_override, net_salary, avgifter_amount, avgifter_amount_override, vacation_accrual, vacation_accrual_avgifter, employee:employees(f_skatt_status)',
+        'id, gross_salary, tax_withheld, tax_withheld_override, net_salary, avgifter_basis, avgifter_category, avgifter_amount, avgifter_amount_override, vacation_accrual, vacation_accrual_avgifter',
       )
       .eq('salary_run_id', salaryRunId)
       .eq('company_id', companyId)

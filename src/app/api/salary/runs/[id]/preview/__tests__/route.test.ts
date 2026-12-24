@@ -365,7 +365,7 @@ describe('GET /api/salary/runs/[id]/preview: previews the booking builder (feedb
   it('drops the zero-shaped avgifter entry for a run without avgifter, like the booking', async () => {
     enqueue({ data: CALCULATED_RUN }) // salary_runs
     enqueue({
-      data: [{ ...EMPLOYEE_ROW, avgifter_amount: 0, avgifter_basis: 0, employee: { employment_type: 'employee', f_skatt_status: 'f_skatt' } }],
+      data: [{ ...EMPLOYEE_ROW, avgifter_amount: 0, avgifter_basis: 0, avgifter_category: 'exempt', employee: { employment_type: 'employee' } }],
     }) // salary_run_employees
 
     const response = await GET(

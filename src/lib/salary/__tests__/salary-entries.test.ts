@@ -1239,7 +1239,7 @@ describe('salary entries: one line builder for booking and preview (feedback seq
       avgifter_category: 'standard',
       vacation_accrual: 0,
       vacation_accrual_avgifter: 0,
-      employee: { employment_type: 'company_owner', default_dimensions: { '1': 'HQ' }, f_skatt_status: null },
+      employee: { employment_type: 'company_owner', default_dimensions: { '1': 'HQ' } },
       line_items: [benefitCar],
     }
     const run = salaryRunDataFromRows(runRow, [
@@ -1248,9 +1248,11 @@ describe('salary entries: one line builder for booking and preview (feedback seq
         ...rosterRow,
         employee_id: 'emp-2',
         tax_withheld_override: null,
+        avgifter_basis: 0,
+        avgifter_category: 'exempt',
         avgifter_amount: 100,
         avgifter_amount_override: 0,
-        employee: { employment_type: 'employee', default_dimensions: null, f_skatt_status: 'f_skatt' },
+        employee: { employment_type: 'employee', default_dimensions: null },
         line_items: [],
       },
     ])
@@ -1274,6 +1276,28 @@ describe('salary entries: one line builder for booking and preview (feedback seq
       avgifter_amount_overridden: false,
       default_dimensions: undefined,
     })
+  })
+
+  it('books a payslip with the F-skatt it was calculated with, whatever the employee card says today', () => {
+    const runRow = {
+      id: 'run-1', period_year: 2026, period_month: 6, payment_date: '2026-06-25', voucher_series: 'L',
+      total_gross: 30000, total_tax: 7000, total_net: 23000, total_avgifter: 9426, total_vacation_accrual: 0,
+      // Regionalt stöd: 10 % of the underlag, 3 000 kr off the avgifter.
+      calculation_params: { avgifterTotal: 0.3142, salary_regional_support: true },
+    }
+    const calculated = {
+      employee_id: 'emp-1', gross_salary: 30000, tax_withheld: 7000, net_salary: 23000,
+      avgifter_amount: 9426, avgifter_basis: 30000, avgifter_rate: 0.3142, avgifter_category: 'standard',
+      vacation_accrual: 0, vacation_accrual_avgifter: 0, line_items: [],
+    }
+    const avgifterLines = (f_skatt_status: string) =>
+      buildSalaryRunEntryLines(
+        salaryRunDataFromRows(runRow, [{ ...calculated, employee: { employment_type: 'employee', f_skatt_status } } as never]),
+        'Lön 2026-06',
+        '1930',
+      ).avgifterLines
+    expect(avgifterLines('a_skatt').find((line) => line.account_number === '2731')).toMatchObject({ credit_amount: 6426 })
+    expect(avgifterLines('f_skatt')).toEqual(avgifterLines('a_skatt'))
   })
 })
 
@@ -2317,6 +2341,8 @@ describe('salary entries: dimensions on payslip lines', () => {
           gross_salary: 0,
           tax_withheld: 0,
           net_salary: 0,
+          avgifter_basis: 0,
+          avgifter_category: 'standard',
           avgifter_amount: 0,
           avgifter_rate: 0,
           vacation_accrual: 0,
