@@ -182,6 +182,8 @@ export const ReconciliationAccountSchema = z.object({
   balance: z.number().nullable().optional(),
   /** ISO timestamp of that balance; null when unknown. */
   balance_at: z.string().nullable().optional(),
+  /** The account's balance in the books through today (debit positive); absent when the books could not be read. */
+  booked_balance: z.number().nullable().optional(),
 })
 export type ReconciliationAccount = z.infer<typeof ReconciliationAccountSchema>
 

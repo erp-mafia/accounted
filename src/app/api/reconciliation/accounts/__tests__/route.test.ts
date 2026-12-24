@@ -23,6 +23,10 @@ vi.mock('@/lib/auth/require-write', () => ({
   requireWritePermission: (...args: unknown[]) => requireWriteMock(...args),
 }))
 vi.mock('@/lib/init', () => ({ ensureInitialized: vi.fn() }))
+const rateLimitMock = vi.fn()
+vi.mock('@/lib/auth/rate-limit-http', () => ({
+  checkRateLimit: (...args: unknown[]) => rateLimitMock(...args),
+}))
 
 const listAccountsMock = vi.fn()
 const statusMock = vi.fn()
@@ -70,6 +74,7 @@ describe('dashboard reconciliation routes', () => {
     reset()
     requireAuthMock.mockResolvedValue({ user: { id: 'user-1' }, supabase })
     requireWriteMock.mockResolvedValue({ ok: true })
+    rateLimitMock.mockResolvedValue({ ok: true })
     listAccountsMock.mockResolvedValue([{ account_key: 'skattekonto' }])
     statusMock.mockResolvedValue({ account_key: 'skattekonto', bridge: [] })
     itemsMock.mockResolvedValue({ items: [], count: 0, total_count: 0, has_more: false, older_unmatched_count: 0 })
@@ -100,7 +105,16 @@ describe('dashboard reconciliation routes', () => {
       windowFrom: '2026-01-01',
       windowTo: '2026-08-20',
       withStatus: false,
+      includeManual: true,
     })
+    expect(rateLimitMock).toHaveBeenCalledWith(expect.objectContaining({ prefix: 'reconciliation:accounts', identifier: 'company-1:user-1' }))
+  })
+
+  it('list: answers the limiter\'s 429 without reading the accounts', async () => {
+    rateLimitMock.mockResolvedValueOnce({ ok: false, response: NextResponse.json({ error: 'slow down' }, { status: 429 }) })
+    const res = await listGET(createMockRequest('/api/reconciliation/accounts'), { params: Promise.resolve({}) })
+    expect(res.status).toBe(429)
+    expect(listAccountsMock).not.toHaveBeenCalled()
   })
 
   it('names the accounts to sign off only when asked: the ones the Hem row counts', async () => {
