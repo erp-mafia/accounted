@@ -1097,7 +1097,7 @@ export const K3_MINDRE_REQUIREMENTS: readonly DisclosureRequirement[] = [
     missingMessage: 'Ange om väsentliga händelser har inträffat efter räkenskapsårets slut (ÅRL 5 kap. 22 §).',
   },
   {
-    // The tables of the note on anläggningstillgångar give the amounts; what
+    // The notes on anläggningstillgångar give the amounts; what
     // the uppskrivning was used for is in no row, and an uppskrivning used
     // for a fondemission never touches the uppskrivningsfond (ÅRL 4 kap. 6 §).
     id: 'not.uppskrivningar',

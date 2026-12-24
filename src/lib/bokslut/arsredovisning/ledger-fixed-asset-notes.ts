@@ -3,7 +3,8 @@
  * reach (ÅRL 5 kap. 8 §):
  *   - finansiella anläggningstillgångar (BAS 13xx): per balance sheet post,
  *     the anskaffningsvärde at the start of the year, what came in and went
- *     out, and the accumulated nedskrivningar with the year's change;
+ *     out, the accumulated nedskrivningar with the year's change, and under
+ *     K3 the uppskrivningar (financial-asset-revaluations.ts);
  *   - nedskrivningar of immateriella and materiella anläggningstillgångar
  *     (the "Ackumulerade nedskrivningar" accounts 10x8-12x8) that were
  *     booked OUTSIDE the anläggningsregister: by hand, or before Accounted.
@@ -22,10 +23,11 @@ import { isAccumulatedContraAccount } from '@/lib/bookkeeping/accumulated-contra
 import { K2_BR_MAPPINGS, k2BrSectionForAccount } from '@/lib/bokslut/ixbrl/k2-mapper'
 import { roundWhole } from '@/lib/bokslut/ixbrl/whole-kronor'
 import type { WriteDownMovement } from '@/lib/bokslut/assets/value-adjustments'
-import { roundOre } from '@/lib/money'
+import { isZeroOre, roundOre, sumOre } from '@/lib/money'
 import type { TrialBalanceRow } from '@/types'
 import type { NoteEntry } from './types'
 import { formatNoteKronor } from './pdf-format'
+import type { HoldingRevaluations, RevaluationChange } from './financial-asset-revaluations'
 
 type Row = Pick<
   TrialBalanceRow,
@@ -179,8 +181,111 @@ export function financialMoveWithinPostWarnings(
   })
 }
 
-const isZero = (movement: Movement) =>
-  [movement.opening, movement.increase, movement.decrease, movement.closing].every((value) => Math.abs(value) < 0.005)
+const isZero = (amounts: Movement | PostRevaluation) => Object.values(amounts).every((value: number) => Math.abs(value) < 0.005)
+
+/** The uppskrivningar on a post's accounts of anskaffningsvärden over the year. */
+interface PostRevaluation {
+  opening: number
+  written: number
+  /** Moved with a holding from another post, and to one. */
+  came: number
+  went: number
+  /** Taken back or gone with what was sold, and back again by a storno. */
+  released: number
+  restored: number
+  closing: number
+}
+
+function revaluationOf(cost: readonly Row[], revaluations: HoldingRevaluations | undefined): PostRevaluation {
+  const accounts = accountsOf(cost)
+  const isIn = (account: string | undefined) => account !== undefined && accounts.has(account)
+  const sum = (isOne: (change: RevaluationChange) => boolean) => sumOre((revaluations?.changes ?? []).filter(isOne).map(({ amount }) => amount))
+  const opening = sumOre([...accounts].map((account) => revaluations?.opening.get(account) ?? 0))
+  const written = sum(({ from, to }) => from === undefined && isIn(to))
+  const came = sum(({ from, to }) => from !== undefined && !isIn(from) && isIn(to))
+  const went = sum(({ from, to }) => isIn(from) && to !== undefined && !isIn(to))
+  const released = sum(({ from, to, amount }) => isIn(from) && to === undefined && amount > 0)
+  const restored = -sum(({ from, to, amount }) => isIn(from) && to === undefined && amount < 0)
+  return { opening, written, came, went, released, restored, closing: roundOre(opening + written + came + restored - went - released) }
+}
+
+/**
+ * A post's anskaffningsvärden, without the uppskrivningar booked on the same
+ * accounts. A purchase and a sale netted on one line can leave less than the
+ * uppskrivning that came or went with them: the difference then belongs to
+ * the other row.
+ */
+function withoutRevaluation(cost: Movement, { opening, written, came, went, released, restored, closing }: PostRevaluation): Movement {
+  const increase = cost.increase - written - came - restored
+  const decrease = cost.decrease + went + released
+  return {
+    opening: roundOre(cost.opening - opening),
+    increase: roundOre(Math.max(0, increase) + Math.max(0, decrease)),
+    decrease: roundOre(Math.min(0, increase) + Math.min(0, decrease)),
+    closing: roundOre(cost.closing - closing),
+  }
+}
+
+/** Whether the year's ledger has finansiella anläggningstillgångar the note shows. */
+export function holdsFinancialFixedAssets(rows: readonly Row[], underK3: boolean): boolean {
+  return financialPosts(rows, underK3).length > 0
+}
+
+/** Whether a holding was written up in the year (ÅRL 5 kap. 8 § första stycket 6). */
+export function holdingsRevaluedInYear(rows: readonly Row[], revaluations: HoldingRevaluations): boolean {
+  return financialPosts(rows, true).some(({ cost }) => revaluationOf(cost, revaluations).written >= 0.005)
+}
+
+/**
+ * What the note on uppskrivna holdings cannot read from the books, for the
+ * user to judge (HoldingRevaluations). An uppskrivningsfond from before the
+ * books is told of when it is more than the uppskrivningar the tables of the
+ * other anläggningstillgångar open on (`statedElsewhere`).
+ */
+export function holdingRevaluationWarnings(
+  rows: readonly Row[],
+  revaluations: HoldingRevaluations,
+  statedElsewhere: number,
+): string[] {
+  const posts = financialPosts(rows, true)
+  const held = accountsOf(posts.flatMap(({ cost }) => cost))
+  const postOf = (account: string) => K2_BR_MAPPINGS.find(({ ranges }) => ranges.some((range) => account >= range.start && account <= range.end))?.concept ?? ''
+  const verifikat = (numbers: readonly string[]) => `verifikat ${[...new Set(numbers)].join(', ')}`
+  const parts = revaluations.unexplained.filter((part) => [part.account, ...part.movedTo].some((account) => held.has(account)))
+  const warnings = [...new Set(parts.map((part) => postOf(part.account)))].flatMap((post) => {
+    const ofPost = parts.filter((part) => postOf(part.account) === post)
+    const told = (of: typeof parts, did: string, advice = '') =>
+      of.length === 0
+        ? []
+        : [
+            `Noten ${FINANCIAL_ASSETS_NOTE_TITLE}: i posten ${FINANCIAL_POST_LABELS[post]} fanns en uppskrivning på upp till ${fmt(Math.max(...of.map((part) => part.revalued)))} när ${verifikat(of.map((part) => part.voucher))} ${did}. Bokföringen visar inte säkert hur mycket av den som gick med, och noten räknar med ${fmt(sumOre(of.map((part) => part.leaves)))}. Stäm av det mot innehavet (ÅRL 5 kap. 8 §).${advice}`,
+          ]
+    return [
+      ...told(
+        ofPost.filter((part) => part.movedTo.length === 0),
+        'minskade innehaven',
+        ' Såldes den uppskrivna tillgången ska uppskrivningsfonden minskas i motsvarande utsträckning (ÅRL 4 kap. 8 §), och noten läser beloppet där när bokföringen visar vilken försäljning det gäller.',
+      ),
+      ...told(
+        ofPost.filter((part) => part.movedTo.some((account) => postOf(account) !== post)),
+        'flyttade innehav till en annan post',
+      ),
+    ]
+  })
+  const unread = revaluations.unread.filter(({ accounts }) => accounts.some((account) => held.has(account)))
+  if (unread.length > 0) {
+    warnings.push(
+      `Noten ${FINANCIAL_ASSETS_NOTE_TITLE}: ${verifikat(unread.map(({ voucher }) => voucher))} sätter av till uppskrivningsfonden och ökar flera anläggningstillgångar. Bokföringen visar inte vilken av dem som skrevs upp, så noten räknar uppskrivningen som anskaffningsvärde. Bokförs uppskrivningen i ett eget verifikat visar noten den för sig (ÅRL 5 kap. 8 §).`,
+    )
+  }
+  const heldBefore = posts.some(({ cost }) => sumMovement(cost).opening >= 0.005)
+  if (revaluations.reserveBroughtIn > statedElsewhere + 1 && heldBefore) {
+    warnings.push(
+      `Uppskrivningsfonden har ${fmt(revaluations.reserveBroughtIn)} från en ingående balans, utan ett verifikat som visar vilken tillgång som skrevs upp. Var det en finansiell anläggningstillgång räknar noten ${FINANCIAL_ASSETS_NOTE_TITLE} uppskrivningen som anskaffningsvärde, fast den ska stå för sig (ÅRL 5 kap. 8 §).`,
+    )
+  }
+  return warnings
+}
 
 /** The note on finansiella anläggningstillgångar, K2 and K3 alike, or null when the year has none. */
 export function buildFinancialFixedAssetsNote(
@@ -190,6 +295,8 @@ export function buildFinancialFixedAssetsNote(
     underK3: boolean
     /** The year's verifikat on financialAccountsMovedBothWays; none when it names no account. */
     vouchers?: readonly WriteDownVoucher[]
+    /** K3: the uppskrivningar on the accounts, which are no anskaffningsvärden. */
+    revaluations?: HoldingRevaluations
     /** The post as the balance sheet prints it, in whole kronor. */
     balanceSheetPost?: (post: string) => number | null | undefined
   },
@@ -198,9 +305,10 @@ export function buildFinancialFixedAssetsNote(
   const posts: string[] = []
   for (const { post, label, cost: costRows, impairment: impairmentRows } of financialPosts(rows, opts.underK3)) {
     const inPost = accountsOf([...costRows, ...impairmentRows])
-    const cost = yearsMovement(costRows, opts.vouchers ?? [], holdingsMovedWithin(inPost))
+    const revaluation = revaluationOf(costRows, opts.revaluations)
+    const cost = withoutRevaluation(yearsMovement(costRows, opts.vouchers ?? [], holdingsMovedWithin(inPost)), revaluation)
     const impairment = yearsMovement(impairmentRows, opts.vouchers ?? [], holdingsWriteDownsMovedWithin(inPost))
-    if (isZero(cost) && isZero(impairment)) continue
+    if (isZero(cost) && isZero(revaluation) && isZero(impairment)) continue
     const lines = [
       label,
       `  Ingående anskaffningsvärde: ${fmt(cost.opening)}`,
@@ -208,6 +316,15 @@ export function buildFinancialFixedAssetsNote(
       `  Avgående: ${fmt(cost.decrease)}`,
       `  Utgående anskaffningsvärde: ${fmt(cost.closing)}`,
     ]
+    if (!isZero(revaluation)) {
+      lines.push(
+        `  Ingående uppskrivningar: ${fmt(revaluation.opening)}`,
+        `  Årets uppskrivningar: ${fmt(revaluation.written)}`,
+        ...(isZeroOre(revaluation.came - revaluation.went) ? [] : [`  Omklassificerade uppskrivningar: ${fmt(revaluation.came - revaluation.went)}`]),
+        `  Återförda och avgående uppskrivningar: ${fmt(revaluation.restored - revaluation.released)}`,
+        `  Utgående uppskrivningar: ${fmt(revaluation.closing)}`,
+      )
+    }
     if (!isZero(impairment)) {
       lines.push(
         `  Ingående nedskrivningar: ${fmt(impairment.opening)}`,
@@ -218,7 +335,7 @@ export function buildFinancialFixedAssetsNote(
     }
     // The redovisat värde is the balance sheet post, so it prints that
     // figure: the balance sheet may put a krona of rounding on a post.
-    const carrying = cost.closing + impairment.closing
+    const carrying = cost.closing + revaluation.closing + impairment.closing
     const printed = opts.balanceSheetPost?.(post)
     const tied = typeof printed === 'number' && Math.abs(printed - carrying) <= 1.5
     lines.push(`  ${FINANCIAL_CARRYING_LABEL}: ${fmt(tied ? printed : carrying)}`)

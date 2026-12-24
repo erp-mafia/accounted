@@ -10,6 +10,7 @@ import {
   grossMovementsByPost,
   grossOpeningsByPost,
   hasBothWriteDownMovements,
+  holdingRevaluationWarnings,
   holdsFixedAssetImpairments,
   holdsShareImpairments,
   sharedAccountWarnings,
@@ -73,6 +74,16 @@ describe('buildFinancialFixedAssetsNote', () => {
     const rows = [row('1370', 'Uppskjuten skattefordran', 4000, 0, 0), row('1385', 'Kapitalförsäkring', 6000, 0, 0)]
     expect(plain(buildFinancialFixedAssetsNote(rows, 3, { underK3: false })?.body)).toContain('  Utgående redovisat värde: 10 000 kr')
     expect(plain(buildFinancialFixedAssetsNote(rows, 3, { underK3: true })?.body)).toContain('  Utgående redovisat värde: 6 000 kr')
+  })
+})
+
+describe('holdingRevaluationWarnings', () => {
+  it('asks about a fund from an ingående balans until the uppskrivningar of the other assets explain it', () => {
+    const revaluations = { opening: new Map<string, number>(), changes: [], unexplained: [], unread: [], reserveBroughtIn: 300_000 }
+    const asked = (statedElsewhere: number) =>
+      holdingRevaluationWarnings([row('1310', 'Andelar i koncernföretag', 800_000, 0, 0)], revaluations, statedElsewhere)
+        .some((text) => plain(text)?.startsWith('Uppskrivningsfonden har 300 000 kr från en ingående balans'))
+    expect([0, 100_000, 300_000].map(asked)).toEqual([true, true, false])
   })
 })
 
