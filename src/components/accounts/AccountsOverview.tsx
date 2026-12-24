@@ -147,7 +147,7 @@ export default function AccountsOverview({ autorun = false }: { autorun?: boolea
     // not settled, just not yet explained.
     const tone =
       unexplained == null
-        ? ''
+        ? 'text-muted-foreground'
         : a.status?.state === 'reconciled'
           ? 'text-success'
           : Math.abs(unexplained) >= 0.005

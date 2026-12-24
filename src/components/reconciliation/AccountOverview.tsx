@@ -840,8 +840,8 @@ export function AccountOverview({ account, otherBankAccounts = [], window, onCha
         </p>
         {balanceUnread && (
           <p className="text-xs text-muted-foreground">
-            {t('balance_check_unread')}
-            <button type="button" onClick={() => void load()} className={cn(QUIET_LINK_CLASS, 'ml-3')}>
+            {t('balance_check_unread')}{' '}
+            <button type="button" onClick={() => void load()} className={QUIET_LINK_CLASS}>
               {tCommon('retry')}
             </button>
           </p>

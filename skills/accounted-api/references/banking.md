@@ -2579,7 +2579,7 @@ Returns one row per reconcilable account (bank:<cash_account_id> for each enable
 **Pitfalls:**
 - account_key is the identifier every other reconciliation endpoint takes: bank:<cash_account_id> or skattekonto. Do not pass the BAS number.
 - status.state = stale means the outside truth is older than 7 days; the numbers are still computed, but judge them accordingly.
-- failed_reads is empty when everything was read. bank_status: a bank account is listed with status null, because its status could not be read; do not take null for reconciled or for no open rows. skattekonto or manual: those accounts are missing from the list although the company may have them. signoffs: signed_off_through is left out on every account. Ask again before you say anything about all accounts.
+- failed_reads is empty when everything was read. bank_status: a bank account is listed with status null, because its status could not be read; do not take null for reconciled or for no open rows. skattekonto or manual: those accounts are missing from the list although the company may have them. signoffs: signed_off_through is left out on every account, and an account that only its sign-off makes reconciled reads open. Ask again before you say anything about all accounts.
 - superseded_by is set on an older cash account that shares IBAN + currency with a newer one (reconnect duplicate); it is kept in the list because it may still hold unlinked rows.
 - Computing status per account runs one reconciliation per account; with_status=false skips that when you only need the list.
 

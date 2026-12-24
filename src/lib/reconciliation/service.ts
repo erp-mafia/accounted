@@ -20,6 +20,7 @@ import { getLatestSignoff, getLatestSignoffs } from './signoff-store'
 import { bankLogoUrl } from '@/lib/cash-accounts/bank-logos'
 import { supersededTwins } from '@/lib/cash-accounts/twins'
 import { getManualReconciliationStatus, listManualAccounts, type BalanceSheetSnapshot } from './manual-reconciliation'
+import { isSkattekontoLedgerAccount } from '@/lib/skatteverket/skattekonto-account'
 
 const log = createLogger('reconciliation/service')
 
@@ -490,7 +491,11 @@ async function readAccounts(
   })
 
   const [bankAccounts, skattekonto, manual] = await Promise.all([bankAccountsRead, skattekontoRead, manualRead])
-  const manualAccounts = skattekonto ? manual.filter((a) => a.account_number !== skattekonto.account_number) : manual
+  // Which account the skattekonto is on is not known when its read failed, so
+  // neither of the two it can be on is listed as one nobody else keeps.
+  const manualAccounts = manual.filter((a) =>
+    failures.has('skattekonto') ? !isSkattekontoLedgerAccount(a.account_number) : a.account_number !== skattekonto?.account_number,
+  )
 
   const accounts = [...bankAccounts, ...(skattekonto ? [skattekonto] : []), ...manualAccounts]
   // Null says an account was never signed off, which is not known here.

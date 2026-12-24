@@ -198,7 +198,8 @@ export type ReconciliationAccount = z.infer<typeof ReconciliationAccountSchema>
  *   bank_status  a bank account is listed without its status
  *   skattekonto  the skattekonto is not listed
  *   manual       the other balance accounts are not listed
- *   signoffs     signed_off_through is left out on every account
+ *   signoffs     signed_off_through is left out on every account, and one
+ *                that only a sign-off makes reconciled reads open
  */
 export const ReconciliationFailedReadSchema = z.enum(['bank_status', 'skattekonto', 'manual', 'signoffs'])
 export type ReconciliationFailedRead = z.infer<typeof ReconciliationFailedReadSchema>

@@ -190,6 +190,9 @@ describe('listReconciliationAccounts', () => {
       const failed = () => {
         const supabase = company()
         skattekontoStatusMock.mockRejectedValue(new Error('rows timed out'))
+        // Its own account is not one nobody else keeps the figures for, whichever of the two it is on.
+        const manual = (n: string) => ({ account_key: `manual:${n}`, kind: 'manual', account_number: n, signed_off_through: null })
+        listManualMock.mockResolvedValue(['1510', '1630', '2012'].map(manual))
         return supabase
       }
       const read = await readReconciliationAccounts(failed(), COMPANY, options)
