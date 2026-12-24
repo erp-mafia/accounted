@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import {
   Dialog,
@@ -110,8 +110,10 @@ export default function PaymentFileDialog({
   // The page hands a new array each time it is drawn, and a toast is enough
   // for that: only other invoices are read again, or what was typed would go.
   const invoiceKey = invoiceIds.join(',')
+  const requestSeq = useRef(0)
 
   const loadPreview = useCallback(async () => {
+    const seq = ++requestSeq.current
     setLoading(true)
     setPreview(null)
     setPreviewError(null)
@@ -123,6 +125,8 @@ export default function PaymentFileDialog({
         body: JSON.stringify({ ids: invoiceKey.split(',') }),
       })
       const body = await res.json()
+      // The lines were read once more since, perhaps for other invoices: those stand.
+      if (seq !== requestSeq.current) return
       if (!res.ok) {
         setPreviewError(getErrorMessage(body, { locale }))
         return
@@ -134,9 +138,9 @@ export default function PaymentFileDialog({
         read.eligible.some((line) => line.id === id && (parseAmountInput(typed) ?? 0) > line.amount)
       setAmounts((typed) => Object.fromEntries(Object.entries(typed).filter((entry) => !tooMuch(entry))))
     } catch {
-      setPreviewError(getErrorMessage(null, { locale }))
+      if (seq === requestSeq.current) setPreviewError(getErrorMessage(null, { locale }))
     } finally {
-      setLoading(false)
+      if (seq === requestSeq.current) setLoading(false)
     }
   }, [invoiceKey, locale])
 

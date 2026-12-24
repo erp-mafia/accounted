@@ -60,6 +60,20 @@ it('keeps the amounts typed when the page behind it is drawn again, and reads ot
   await dialog.unmount()
 })
 
+it('the lines of invoices no longer asked about are not drawn when they come last', async () => {
+  const { answer, give } = held()
+  vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+    const { ids } = JSON.parse(String(init.body)) as { ids: string[] }
+    return ids.length === 2 ? answer : preview(ids)
+  })
+  const dialog = await open()
+  await dialog.render(['b'])
+  expect(amounts(dialog)).toEqual(['10000'])
+  await dialog.act(() => give(preview(['a', 'b'])))
+  expect(amounts(dialog)).toEqual(['10000'])
+  await dialog.unmount()
+})
+
 describe('when the file is asked for', () => {
   const refused = async () => json(409, { error: { code: 'SI_BATCH_DUPLICATE_INVOICE' } })
   /** The server's answers to the request for a file, in order; `now` is what the lines are after the first. */
