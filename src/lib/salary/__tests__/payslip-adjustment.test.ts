@@ -9,6 +9,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createQueuedMockSupabase } from '@/tests/helpers'
 import {
+  NO_AVGIFT_UNDERLAG_ERROR,
   setPayslipAdjustment,
   type PayslipAdjustmentExpected,
   type PayslipAdjustmentFields,
@@ -108,6 +109,29 @@ describe('setPayslipAdjustment: the rules', () => {
       })
     }
     expect(mock.findCalls('salary_run_employees', 'update')).toHaveLength(0)
+  })
+
+  it('refuses an avgift on a payslip calculated without underlag, which the booking and the AGI would ignore', async () => {
+    const noUnderlag = { ...PAYSLIP, avgifter_category: 'exempt', avgifter_basis: 0, avgifter_amount: 0 }
+    for (const dryRun of [true, false]) {
+      mock.enqueueMany([{ data: { id: RUN_ID, status: 'review' } }, { data: noUnderlag }])
+      expect(await adjust({ avgifter_amount_override: 500, reason: 'Avgift' }, dryRun)).toMatchObject({
+        ok: false,
+        code: 'VALIDATION_ERROR',
+        details: { field: 'avgifter_amount_override', message: NO_AVGIFT_UNDERLAG_ERROR },
+      })
+    }
+    expect(mock.findCalls('salary_run_employees', 'update')).toHaveLength(0)
+  })
+
+  it('still adjusts the tax on such a payslip, also with an avgift left on it from before', async () => {
+    mock.enqueueMany([
+      { data: { id: RUN_ID, status: 'review' } },
+      { data: { ...PAYSLIP, avgifter_category: 'exempt', avgifter_basis: 0, avgifter_amount: 0, avgifter_amount_override: 500 } },
+    ])
+    const result = await adjust({ tax_withheld_override: 6200, reason: 'Jämkning' }, true)
+    if (!result.ok || !result.data.dryRun) throw new Error('expected a preview')
+    expect(result.data.preview.after).toMatchObject({ tax_withheld: 6200, avgifter_amount: 0 })
   })
 
   it('refuses an empty adjustment', async () => {

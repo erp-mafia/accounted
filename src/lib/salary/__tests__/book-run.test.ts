@@ -257,6 +257,24 @@ describe('advanceAndBookSalaryRun', () => {
     expect(findCall('salary_run_employees', 'select')?.[0]).toMatch(/^\*, employee:employees\(.*\brd_deduction\b/)
   })
 
+  it('warns of an F-skatt nobody has verified, which the roster is read with', async () => {
+    const { supabase, enqueueMany, findCall } = createQueuedMockSupabase()
+    enqueueMany([
+      { data: makeRun() },
+      { data: [makeSre({ employee: { ...makeSre().employee, f_skatt_status: 'not_verified' } })] },
+      { data: { id: 'run-1' } }, // review → approved (approve_salary_run)
+      { data: { id: 'run-1' } }, // approved → paid
+      { data: BOOKING_CLAIM }, // claim_salary_run_booking
+      { data: null }, // personnel category stamp
+      { data: { id: 'run-1', status: 'booked' } }, // paid → booked
+    ])
+
+    const result = await advanceAndBookSalaryRun(supabase as never, ARGS)
+
+    expect(result.ok && result.data.warnings).toEqual([expect.stringMatching(/^Anna Svensson: F-skatt ej verifierad/)])
+    expect(findCall('salary_run_employees', 'select')?.[0]).toMatch(/^\*, employee:employees\(.*\bf_skatt_status\b/)
+  })
+
   it('warns by name when stored bank details name no payable account, without the number', async () => {
     const { supabase, enqueueMany } = createQueuedMockSupabase()
     enqueueMany([
