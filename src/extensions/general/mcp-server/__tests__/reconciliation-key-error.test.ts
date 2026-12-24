@@ -130,7 +130,9 @@ describe('unknownAccountKeyError', () => {
       tokenMock.mockResolvedValue(token)
       const error = await unknownAccountKeyError(supabase, COMPANY, 'skattekonto')
       expect(error.message).toBe(SKATTEKONTO_NOT_SYNCED_MESSAGE)
-      expect(envelope(error)).toMatchObject({ code: 'SKATTEKONTO_NOT_SYNCED', retryable: true })
+      const told = envelope(error)
+      expect(told).toMatchObject({ code: 'SKATTEKONTO_NOT_SYNCED', retryable: true, remediation: { description: expect.stringMatching(/nobody needs to sign in/) } })
+      expect(told.remediation).not.toHaveProperty('tool')
     }
     expect(ombudMock).toHaveBeenCalledWith(COMPANY)
   })
@@ -159,6 +161,12 @@ describe('unknownAccountKeyError', () => {
       retryable: false,
       remediation: { tool: 'gnubok_connect_skatteverket' },
     })
+
+    // Another person has connected since: Skatteverket has not been asked about that login.
+    tokenMock.mockResolvedValue({ userId: 'user-2', needsReconsent: false, createdAt: '2026-12-24T07:00:00.123456+00:00' })
+    expect((await unknownAccountKeyError(supabase, COMPANY, 'skattekonto')).message).toBe(SKATTEKONTO_NOT_SYNCED_MESSAGE)
+    tokenMock.mockResolvedValue({ userId: 'user-2', needsReconsent: false, createdAt: '2026-12-23T22:00:00.123456+00:00' })
+    expect((await unknownAccountKeyError(supabase, COMPANY, 'skattekonto')).message).toBe(SKATTEKONTO_NOT_AUTHORIZED_MESSAGE)
 
     // The ombud grant came after: the next fetch does not run on that login.
     ombudMock.mockResolvedValue(true)

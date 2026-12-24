@@ -5,7 +5,6 @@ import { codedRefusal } from '@/lib/errors/refusal'
 import { findCompanyTokenUserOrThrow } from '@/extensions/general/skatteverket/lib/resolve-auth'
 import {
   SKATTEKONTO_UNAVAILABLE_KEY,
-  type SkattekontoUnavailableReason,
   type SkattekontoUnavailableState,
 } from '@/extensions/general/skatteverket/lib/skattekonto-sync'
 import { skatteverketOmbudReadAccessOrThrow } from '@/lib/skatteverket/ombud-access'
@@ -30,7 +29,7 @@ export const SKATTEKONTO_NOT_AUTHORIZED_MESSAGE =
   'Skatteverket nekar den som anslöt med BankID att läsa företagets skattekonto (auktorisation saknas). En firmatecknare eller ett ombud för företaget hos Skatteverket behöver ansluta (gnubok_connect_skatteverket ger länken).'
 
 /** What Skatteverket answered the last fetch when it had nothing to hand over; null when no such answer is on file. */
-async function readUnavailableReason(supabase: SupabaseClient, companyId: string): Promise<SkattekontoUnavailableReason | null> {
+async function readUnavailable(supabase: SupabaseClient, companyId: string): Promise<SkattekontoUnavailableState | null> {
   const { data, error } = await supabase
     .from('extension_data')
     .select('value')
@@ -39,7 +38,7 @@ async function readUnavailableReason(supabase: SupabaseClient, companyId: string
     .eq('key', SKATTEKONTO_UNAVAILABLE_KEY)
     .maybeSingle()
   if (error) throw error
-  return (data?.value as SkattekontoUnavailableState | null | undefined)?.reason ?? null
+  return (data?.value as SkattekontoUnavailableState | null | undefined) ?? null
 }
 
 /**
@@ -70,12 +69,12 @@ export async function unknownAccountKeyError(
     if (!(await readSkattekontoInBooksOrDefault(supabase, companyId))) return skattekontoNotInBooksRefusal()
     let ombud: boolean
     let token: Awaited<ReturnType<typeof findCompanyTokenUserOrThrow>>
-    let unavailable: SkattekontoUnavailableReason | null
+    let unavailable: SkattekontoUnavailableState | null
     try {
       ;[ombud, token, unavailable] = await Promise.all([
         skatteverketOmbudReadAccessOrThrow(companyId),
         findCompanyTokenUserOrThrow(supabase, companyId),
-        readUnavailableReason(supabase, companyId),
+        readUnavailable(supabase, companyId),
       ])
     } catch (err) {
       log.warn('skatteverket connection lookup failed while explaining account_key', {
@@ -92,12 +91,20 @@ export async function unknownAccountKeyError(
     // to read. Without a live connection that answer may be old, so the
     // connection is named first, below.
     const login = !!token && !token.needsReconsent
-    if (unavailable === 'no_account' && (ombud || login)) {
+    if (unavailable?.reason === 'no_account' && (ombud || login)) {
       return codedRefusal('SKATTEKONTO_UNAVAILABLE', SKATTEKONTO_NO_ACCOUNT_MESSAGE)
     }
     // Accounted reads as the company's ombud: no person's login is needed.
-    if (ombud) return codedRefusal('SKATTEKONTO_NOT_SYNCED', SKATTEKONTO_NOT_SYNCED_MESSAGE)
-    if (unavailable === 'not_authorized' && login) {
+    if (ombud) {
+      return codedRefusal('SKATTEKONTO_NOT_SYNCED', SKATTEKONTO_NOT_SYNCED_MESSAGE, {
+        description:
+          "Skip the skattekonto for now and continue with the other accounts; ask again later. Accounted reads it as the company's ombud at Skatteverket: the scheduled sync fetches it, and nobody needs to sign in.",
+      })
+    }
+    // The refusal is about the person who was connected then. A login made
+    // after it has not been asked about yet: its first fetch is on its way.
+    const askedSinceLogin = !token?.createdAt || Date.parse(unavailable?.checkedAt ?? '') >= Date.parse(token.createdAt)
+    if (unavailable?.reason === 'not_authorized' && login && askedSinceLogin) {
       return codedRefusal('SKATTEKONTO_UNAVAILABLE', SKATTEKONTO_NOT_AUTHORIZED_MESSAGE, {
         description:
           'Skip the skattekonto and continue with the other accounts. Tell the user that the person who connected may not read it at Skatteverket: an authorised signatory or an ombud of the company must connect. gnubok_connect_skatteverket gives the link. Do not ask again until the user says that person has connected.',

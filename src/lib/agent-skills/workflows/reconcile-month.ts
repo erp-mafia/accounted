@@ -113,7 +113,7 @@ The bank bridge runs from the start of the fiscal period, so a wrong ingående b
 
 - SKATTEVERKET_NOT_CONNECTED: Skatteverket is not connected, or the connection expired before anything was fetched. \`gnubok_connect_skatteverket\` returns the link where the user authorises with BankID. Tell the user, skip the skattekonto for now and continue with the other accounts; do not ask again until they say they connected.
 - SKATTEKONTO_NOT_SYNCED: connected but the first fetch has not finished. Skip it, say so, and ask again later.
-- SKATTEKONTO_UNAVAILABLE: connected, and Skatteverket hands over no skattekonto: it has none for the company yet (common for a new one), or the person who connected may not read it. The message says which. Tell the user, skip the skattekonto and continue; do not ask again in the same conversation.
+- SKATTEKONTO_UNAVAILABLE: connected, and Skatteverket hands over no skattekonto: it has none for the company yet (common for a new one), or the person who connected may not read it. The message says which. Tell the user, skip the skattekonto and continue. Do not ask again in the same conversation, unless the user says that a person with the right to read it has now connected.
 - State \`stale\`, or NOT_FETCHED_THROUGH at sign-off: the snapshot is older than the month end. Ask the user to fetch in Accounted, then re-read. A skattekonto sign-off date can never pass the snapshot date.
 
 ### Other balance accounts (manual:BAS)
