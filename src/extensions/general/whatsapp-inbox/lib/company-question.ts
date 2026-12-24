@@ -172,6 +172,7 @@ export async function askCompanyQuestion(
     const noCompanyTemplate = args.link.user_id ? TEMPLATE.m19NoCompany : TEMPLATE.m19NoCompanyLink
     // One M19 per burst window (same idiom as the M17 rate-limit notice).
     const since = new Date(Date.now() - NO_OPTIONS_NOTICE_WINDOW_MS).toISOString()
+    // read-error-ignored: told twice is better than never told
     const { data: noticeSent } = await supabase
       .from('whatsapp_messages')
       .select('id')
@@ -573,6 +574,7 @@ export async function applyCompanyChoice(
   const known = options.find((o) => o.id === companyId)
   let companyName = known?.name ?? null
   if (!companyName) {
+    // read-error-ignored: the name only words the reply
     const { data: company } = await supabase
       .from('companies')
       .select('name')

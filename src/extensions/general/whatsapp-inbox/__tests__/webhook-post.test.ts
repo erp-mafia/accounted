@@ -1511,6 +1511,164 @@ describe('POST /webhook', () => {
     })
   })
 
+  describe('when the database does not answer', () => {
+    const failed = { error: { message: 'canceling statement due to statement timeout' } }
+    const conversation = { id: 'conv-1', state: 'idle', context: {} }
+    const templates = () => sendTextMock.mock.calls.map((call) => call[1].template)
+    const send = (...messages: Record<string, unknown>[]) => route.handler(signedRequest(envelope({ messages })))
+
+    it('asks for a receipt again when its row could not be kept', async () => {
+      const mock = mockSupabase()
+      mock.enqueue({ data: makeLink() })
+      mock.enqueue({ data: conversation })
+      mock.enqueue(failed) // message insert
+
+      const response = await send(imageMessage())
+
+      expect(response.status).toBe(200)
+      expect(templates()).toEqual([TEMPLATE.m22LookupRetry])
+      // No checkmark on a receipt that was not kept.
+      expect(sendReactionMock).not.toHaveBeenCalled()
+      expect(kickMock).toHaveBeenCalledWith([])
+    })
+
+    it('still takes the next message of the batch', async () => {
+      const mock = mockSupabase()
+      mock.enqueue({ data: makeLink() })
+      mock.enqueue({ data: conversation })
+      mock.enqueue(failed) // the first message's insert
+      mock.enqueue({ data: makeLink() })
+      mock.enqueue({ data: conversation })
+      mock.enqueue({ data: { id: 'msg-row-2' } })
+
+      await send(imageMessage(), imageMessage({ id: 'wamid.IN2' }))
+
+      expect(templates()).toEqual([TEMPLATE.m22LookupRetry])
+      expect(kickMock).toHaveBeenCalledWith(['msg-row-2'])
+    })
+
+    it('says nothing to a paused number whose message could not be kept', async () => {
+      const mock = mockSupabase()
+      mock.enqueue({ data: makeLink({ muted_at: '2026-08-01T10:00:00Z' }) })
+      mock.enqueue({ data: conversation })
+      mock.enqueue(failed)
+
+      await send(imageMessage())
+
+      expect(sendTextMock).not.toHaveBeenCalled()
+    })
+
+    it('keeps a receipt whose conversation could not be read, for the worker to place', async () => {
+      const mock = mockSupabase()
+      mock.enqueue({ data: makeLink() })
+      mock.enqueue(failed) // conversation
+      mock.enqueue({ data: { id: 'msg-row-1' } }) // message insert
+
+      await send(imageMessage())
+
+      const [row] = mock.findCall('whatsapp_messages', 'insert') as [Record<string, unknown>]
+      expect(row).toMatchObject({ processing_status: 'received', media_id: 'media-1', conversation_id: null })
+      expect(kickMock).toHaveBeenCalledWith(['msg-row-1'])
+      expect(sendTextMock).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      ['a written answer', textMessage('Anna Ek, kundlunch')],
+      ['byt', textMessage('byt')],
+      [
+        'a tapped company',
+        {
+          from: '46701234567',
+          id: 'wamid.IN1',
+          type: 'interactive',
+          interactive: { type: 'button_reply', button_reply: { id: 'company-1', title: 'Bolag A AB' } },
+        },
+      ],
+    ])('asks for %s again when the conversation it belongs to could not be read', async (_what, message) => {
+      const mock = mockSupabase()
+      mock.enqueue({ data: makeLink() })
+      mock.enqueue(failed) // conversation
+
+      await send(message)
+
+      expect(templates()).toEqual([TEMPLATE.m22LookupRetry])
+      expect(mock.findCalls('whatsapp_messages', 'insert')).toHaveLength(0)
+    })
+
+    it('asks for a reply again when the message it quotes could not be read', async () => {
+      const mock = mockSupabase()
+      mock.enqueue({ data: makeLink() })
+      mock.enqueue({ data: conversation })
+      mock.enqueue(failed) // quoted message
+
+      await send(textMessage('taxi till kundmöte', { context: { id: 'wamid.QUOTED' } }))
+
+      expect(templates()).toEqual([TEMPLATE.m22LookupRetry])
+      expect(mock.findCalls('whatsapp_messages', 'insert')).toHaveLength(0)
+    })
+
+    it('asks for a company choice again when the membership behind it could not be read', async () => {
+      const mock = mockSupabase()
+      mock.enqueue({ data: makeLink() })
+      mock.enqueue({
+        data: {
+          id: 'conv-1',
+          state: 'awaiting_company',
+          context: {
+            company_options: [
+              { id: 'company-1', name: 'Bolag A AB' },
+              { id: 'company-2', name: 'Bolag B AB' },
+            ],
+          },
+          company_id: null,
+        },
+      })
+      mock.enqueue({ data: null }) // wamid dedupe pre-check
+      mock.enqueue({ data: null }) // link last_message_at
+      mock.enqueue({ data: null }) // conversation window
+      mock.enqueue(failed) // membership
+
+      await send(textMessage('2'))
+
+      expect(templates()).toEqual([TEMPLATE.m22LookupRetry])
+      // No row says the choice was handled.
+      expect(mock.findCalls('whatsapp_messages', 'insert')).toHaveLength(0)
+    })
+
+    it('stopp mutes although the conversation could not be read', async () => {
+      const mock = mockSupabase()
+      mock.enqueue({ data: makeLink() })
+      mock.enqueue(failed) // conversation
+
+      await send(textMessage('stopp'))
+
+      const muted = mock
+        .findCalls('whatsapp_phone_links', 'update')
+        .find((args) => (args[0] as Record<string, unknown>).muted_at != null)
+      expect(muted).toBeTruthy()
+      expect(templates()).toEqual([TEMPLATE.m11Stop])
+    })
+
+    it.each([
+      ['Stopp', {}],
+      ['Start', { muted_at: '2026-08-01T10:00:00Z' }],
+    ])('does not confirm a %s that was not saved', async (word, link) => {
+      const mock = mockSupabase()
+      mock.enqueue({ data: makeLink(link) })
+      mock.enqueue({ data: conversation })
+      mock.enqueue({ data: null }) // wamid dedupe pre-check
+      mock.enqueue({ data: null }) // link last_message_at
+      mock.enqueue({ data: null }) // conversation window
+      mock.enqueue(failed) // muted_at
+
+      await send(textMessage(word))
+
+      expect(templates()).toEqual([TEMPLATE.m22LookupRetry])
+      const [row] = mock.findCall('whatsapp_messages', 'insert') as [Record<string, unknown>]
+      expect(row).toMatchObject({ processing_status: 'error', error_message: `${word} not saved` })
+    })
+  })
+
   it('acks signed-but-unparseable bodies without redelivery bait', async () => {
     mockSupabase()
     const raw = 'not json'
