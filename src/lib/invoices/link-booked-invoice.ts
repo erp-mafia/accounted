@@ -18,6 +18,7 @@ import { findBookedVouchers, rankBookedVouchers, type BookedVoucherCandidate } f
 import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
 import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
 import { CUSTOMER_RECEIVABLE_DEFAULT_ACCOUNT, isCustomerReceivableAccount } from '@/lib/bookkeeping/customer-receivable-lines'
+import { coerceDimensionsBag, dimensionsBagKey } from '@/lib/bookkeeping/dimension-resolver'
 import { buildInvoiceRegistrationLines } from '@/lib/bookkeeping/invoice-lines'
 import { isBasRevenueAccount } from '@/lib/bookkeeping/result-account-ranges'
 import { resolveCompanyEntityType } from '@/lib/company/entity-type'
@@ -104,7 +105,7 @@ async function readLinkableInvoice(
 /** BAS 26xx: every VAT account. */
 const VAT_PREFIX = '26'
 
-type SaleLine = Pick<BookedInvoiceVoucherLine, 'account_number' | 'debit_amount' | 'credit_amount'>
+type SaleLine = Pick<BookedInvoiceVoucherLine, 'account_number' | 'debit_amount' | 'credit_amount'> & { dimensions?: unknown }
 
 /**
  * What a line says of a sale: the customer's part of the receivable or
@@ -120,14 +121,18 @@ function partOf(account: string): string {
 }
 
 /** The net credit of the lines per key; lines whose key is null are left out. */
-function netCreditBy(lines: readonly SaleLine[], keyOf: (account: string) => string | null): Map<string, number> {
+function netCreditBy(lines: readonly SaleLine[], keyOf: (account: string, line: SaleLine) => string | null): Map<string, number> {
   const nets = new Map<string, number>()
   for (const line of lines) {
-    const key = keyOf(String(line.account_number))
+    const key = keyOf(String(line.account_number), line)
     if (key !== null) nets.set(key, roundOre((nets.get(key) ?? 0) + Number(line.credit_amount ?? 0) - Number(line.debit_amount ?? 0)))
   }
   return nets
 }
+
+/** Whether any key's net differs by more than the slack. */
+const netsDiffer = (ours: ReadonlyMap<string, number>, theirs: ReadonlyMap<string, number>, slack: number): boolean =>
+  [...new Set([...ours.keys(), ...theirs.keys()])].some((key) => Math.abs(roundOre((ours.get(key) ?? 0) - (theirs.get(key) ?? 0))) > slack)
 
 const UNSTATED = 'unstated'
 /** The kind of sale a revenue account states by its ruta (05 with moms, 35 to 42 without); an account of the company's own states none. */
@@ -135,6 +140,9 @@ const kindOf = (account: string) => (partOf(account) === 'revenue' ? (ACCOUNT_TO
 
 /** The lines Bokför would post for the invoice, at its exact total (no accrued rows: readLinkableInvoice). */
 const bokforLines = (invoice: LinkableInvoice, entityType: EntityType) => buildInvoiceRegistrationLines(invoice, entityType)
+
+/** At most half an öre for each row, and half for the sum. */
+const roundingSlackOf = (invoice: LinkableInvoice) => (invoice.items.length + 1) * ORE_TOLERANCE
 
 /**
  * Whether the verifikat books something else than Bokför would for the
@@ -145,8 +153,7 @@ const bokforLines = (invoice: LinkableInvoice, entityType: EntityType) => buildI
  * and so may the öre between moms rounded per row, as here, and on the sum.
  */
 function differsFromBokfor(invoice: LinkableInvoice, expected: readonly SaleLine[], booked: readonly SaleLine[]): boolean {
-  // At most half an öre for each row, and half for the sum.
-  const roundingSlack = (invoice.items.length + 1) * ORE_TOLERANCE
+  const roundingSlack = roundingSlackOf(invoice)
   const differ = (keyOf: (account: string) => string | null, slackKey?: string) => {
     const [ours, theirs] = [netCreditBy(expected, keyOf), netCreditBy(booked, keyOf)]
     return [...new Set([...ours.keys(), ...theirs.keys()])].some((key) => {
@@ -203,7 +210,7 @@ export async function invoiceBookedVouchers(
             texts: [entry.description, ...lines.map((line) => line.line_description)],
             references: [invoice.invoice_number],
           }),
-          ...accountWarnings(label, expected, lines),
+          ...accountWarnings(label, expected, lines, roundingSlackOf(invoice)),
         ],
       }
     })
@@ -213,12 +220,14 @@ export async function invoiceBookedVouchers(
 /**
  * What stays behind once the invoice is paid or credited here, said before the
  * link: both clear 1510 whatever 151x account the sale stands on, and a
- * kreditfaktura reverses the invoice's own revenue account and moms.
+ * kreditfaktura reverses the invoice's own revenue account, moms, and projects
+ * and kostnadsställen.
  */
 function accountWarnings(
   label: string,
   expected: readonly SaleLine[],
   booked: readonly SaleLine[],
+  roundingSlack: number,
 ): BookedVoucherCandidate['warnings'] {
   const warnings: BookedVoucherCandidate['warnings'] = []
   const netByReceivable = netCreditBy(booked, (account) =>
@@ -237,10 +246,16 @@ function accountWarnings(
     })
   }
 
-  const revenueOf = (lines: readonly SaleLine[]) =>
-    [...new Set(lines.map((line) => String(line.account_number)).filter((account) => partOf(account) === 'revenue'))].sort().join(', ')
-  const [ours, theirs] = [revenueOf(expected), revenueOf(booked)]
-  if (ours !== theirs) {
+  const revenueBy = (keyOf: (account: string, line: SaleLine) => string) =>
+    [expected, booked].map((lines) => netCreditBy(lines, (account, line) => (partOf(account) === 'revenue' ? keyOf(account, line) : null)))
+  const [ourRevenue, theirRevenue] = revenueBy((account) => account)
+  if (netsDiffer(ourRevenue, theirRevenue, roundingSlack)) {
+    const accountsOf = (nets: ReadonlyMap<string, number>) => [...nets.keys()].sort().join(', ')
+    // The same accounts with other amounts: the amounts are what tells them apart.
+    const sameAccounts = accountsOf(ourRevenue) === accountsOf(theirRevenue)
+    const stated = (nets: ReadonlyMap<string, number>) =>
+      sameAccounts ? [...nets.keys()].sort().map((account) => `${account} (${formatCurrency(nets.get(account) ?? 0)})`).join(', ') : accountsOf(nets)
+    const [ours, theirs] = [stated(ourRevenue), stated(theirRevenue)]
     warnings.push({
       code: 'LINK_REVENUE_ACCOUNT',
       message_sv: `Verifikation ${label} bokför försäljningen på ${theirs}, men fakturans rader står på ${ours}: krediterar du fakturan i Accounted vänds ${ours}.`,
@@ -256,6 +271,17 @@ function accountWarnings(
       code: 'LINK_VAT_AMOUNT',
       message_sv: `Verifikation ${label} bokför ${formatCurrency(theirVat)} i moms, men fakturan har ${formatCurrency(ourVat)}: krediterar du fakturan i Accounted vänds ${formatCurrency(ourVat)}.`,
       message_en: `Verifikat ${label} books ${formatCurrency(theirVat)} of VAT, but the invoice has ${formatCurrency(ourVat)}: a credit note in Accounted reverses ${formatCurrency(ourVat)}.`,
+    })
+  }
+
+  // The revenue only: it is what a report per project or kostnadsställe reads,
+  // and an SIE file often leaves the receivable and the moms untagged.
+  const [ourSplit, theirSplit] = revenueBy((_account, line) => dimensionsBagKey(coerceDimensionsBag(line.dimensions)))
+  if (netsDiffer(ourSplit, theirSplit, roundingSlack)) {
+    warnings.push({
+      code: 'LINK_DIMENSIONS',
+      message_sv: `Verifikation ${label} bokför inte försäljningen på samma projekt eller kostnadsställe som fakturans rader: krediterar du fakturan i Accounted vänds det som står på fakturan.`,
+      message_en: `Verifikat ${label} does not book the sale on the same project or cost centre as the invoice's rows: a credit note in Accounted reverses what the invoice says.`,
     })
   }
   return warnings

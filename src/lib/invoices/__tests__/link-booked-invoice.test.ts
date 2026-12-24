@@ -403,6 +403,33 @@ describe('invoiceBookedVouchers', () => {
     expect(await link(books({ lines }))).toMatchObject({ ok: true })
   })
 
+  it("says that the same accounts of the company's own share the sale differently, with the amounts", async () => {
+    const items = [saleItem({ unit_price: 600, line_total: 600, vat_amount: 150, revenue_account: '3041' }), saleItem({ id: 'item-2', unit_price: 400, line_total: 400, vat_amount: 100, revenue_account: '3051' })]
+    const lines = saleLines(VOUCHER_ID, [['1510', 1250]], [['3041', 400], ['3051', 600], ['2611', 250]])
+    expect(await find(books({ invoices: [invoice({ items })], lines }))).toMatchObject({
+      candidates: [{ warnings: [{ code: 'LINK_REVENUE_ACCOUNT', message_sv: expect.stringMatching(/på 3041 \(400\skr\), 3051 \(600\skr\), men fakturans rader står på 3041 \(600\skr\), 3051 \(400\skr\)/) }] }],
+    })
+  })
+
+  it('takes an öre between the net and the moms for rounding, not for another account or project', async () => {
+    const small = invoice({ total: 125, subtotal: 100, vat_amount: 25, items: [saleItem({ unit_price: 100, line_total: 100, vat_amount: 25 })] })
+    const lines = saleLines(VOUCHER_ID, [['1510', 125]], [['3001', 100.01], ['2611', 24.99]])
+    const found = await find(books({ invoices: [small], lines }))
+    expect(found.ok && found.candidates.map((candidate) => candidate.warnings.map((warning) => warning.code))).toEqual([['LINK_VAT_AMOUNT']])
+  })
+
+  it("says that a sale on another project than the invoice's rows is reversed on the invoice's own", async () => {
+    const onProject = { invoices: [invoice({ items: [saleItem({ dimensions: { '6': 'P1' } })] })] }
+    expect(await find(books(onProject))).toMatchObject({
+      candidates: [{ warnings: [{ code: 'LINK_DIMENSIONS', message_sv: expect.stringContaining('projekt eller kostnadsställe'), message_en: expect.any(String) }] }],
+    })
+    expect(await link(books(onProject))).toMatchObject({ ok: true })
+    // An SIE file tags the revenue and leaves 1510 and the moms without.
+    const lines = saleLines().map((line) => (line.account_number === '3001' ? { ...line, dimensions: { '6': 'P1' } } : line))
+    expect(await find(books({ ...onProject, lines }))).toMatchObject({ candidates: [{ warnings: [] }] })
+    expect(await find(books({ lines }))).toMatchObject({ candidates: [{ warnings: [{ code: 'LINK_DIMENSIONS' }] }] })
+  })
+
   it('leaves out a verifikat of a locked year that a storno in a later period reverses', async () => {
     const storno = entry({ id: 'je-storno', source_type: 'storno', reverses_id: VOUCHER_ID, entry_date: '2027-01-02' })
     expect(ids(await find(books({ entries: [entry(), storno] })))).toEqual([])

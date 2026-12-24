@@ -16,8 +16,9 @@
 -- dimensions they had (retag_line_dimensions changes them in place), that no
 -- other supplier invoice has taken it (idx_supplier_invoices_registration_je is
 -- not unique),
--- and that the invoice is still unbooked, at the same total and in a status
--- Bokför takes.
+-- and that the invoice is still unbooked, in a status Bokför takes, and the row
+-- that was read (updated_at): Byt leverantör moves it to another supplier at the
+-- same total, and the verifikat was judged against the one before.
 --
 -- The lock is FOR UPDATE, which everything that changes the verifikat or takes
 -- it meets: a storno, a radrättelse, the undo of an SIE import (it locks the
@@ -36,7 +37,7 @@ CREATE FUNCTION public.link_supplier_invoice_registration_voucher(
   p_supplier_invoice_id uuid,
   p_journal_entry_id uuid,
   p_lines jsonb,
-  p_total numeric,
+  p_updated_at timestamptz,
   p_statuses text[],
   p_subtotal numeric,
   p_vat_amount numeric,
@@ -89,7 +90,7 @@ BEGIN
          default_dimensions = p_default_dimensions
    WHERE id = p_supplier_invoice_id
      AND company_id = p_company_id
-     AND total = p_total
+     AND updated_at = p_updated_at
      AND registration_journal_entry_id IS NULL
      AND status = ANY (p_statuses);
   IF NOT FOUND THEN
@@ -112,8 +113,8 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.link_supplier_invoice_registration_voucher(uuid, uuid, uuid, jsonb, numeric, text[], numeric, numeric, text, jsonb, jsonb) FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.link_supplier_invoice_registration_voucher(uuid, uuid, uuid, jsonb, numeric, text[], numeric, numeric, text, jsonb, jsonb) TO authenticated, service_role;
+REVOKE ALL ON FUNCTION public.link_supplier_invoice_registration_voucher(uuid, uuid, uuid, jsonb, timestamptz, text[], numeric, numeric, text, jsonb, jsonb) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.link_supplier_invoice_registration_voucher(uuid, uuid, uuid, jsonb, timestamptz, text[], numeric, numeric, text, jsonb, jsonb) TO authenticated, service_role;
 
-COMMENT ON FUNCTION public.link_supplier_invoice_registration_voucher(uuid, uuid, uuid, jsonb, numeric, text[], numeric, numeric, text, jsonb, jsonb) IS
+COMMENT ON FUNCTION public.link_supplier_invoice_registration_voucher(uuid, uuid, uuid, jsonb, timestamptz, text[], numeric, numeric, text, jsonb, jsonb) IS
   'Links an unbooked supplier invoice to the posted verifikat that already booked it and replaces its rows, net, moms and dimensions with the verifikat''s, in one transaction. NULL when linked, else a refusal code: SI_REGISTER_VOUCHER_NOT_POSTED, SI_REGISTER_VOUCHER_TAKEN, SI_BOOK_CONFLICT. Writes no journal table. Called by src/lib/supplier-invoices/link-booked.ts, which judges the verifikat.';

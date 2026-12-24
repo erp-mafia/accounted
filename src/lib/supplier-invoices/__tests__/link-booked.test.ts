@@ -37,6 +37,7 @@ const invoice = (overrides: Row = {}): Row => ({
   registration_journal_entry_id: null,
   approved_at: null,
   default_dimensions: {},
+  updated_at: '2026-03-02T09:00:00.123456+00:00',
   items: [{ dimensions: {} }],
   ...overrides,
 })
@@ -147,7 +148,7 @@ describe('linkSupplierInvoiceToBookedVoucher', () => {
       p_supplier_invoice_id: INVOICE_ID,
       p_journal_entry_id: VOUCHER_ID,
       p_lines: { [`${VOUCHER_ID}-0`]: {}, [`${VOUCHER_ID}-1`]: {}, [`${VOUCHER_ID}-2`]: {} },
-      p_total: 10000,
+      p_updated_at: '2026-03-02T09:00:00.123456+00:00',
       p_statuses: ['registered', 'approved', 'overdue'],
       p_subtotal: 8000,
       p_vat_amount: 2000,
@@ -202,7 +203,17 @@ describe('linkSupplierInvoiceToBookedVoucher', () => {
     expect(written(state)).toBeUndefined()
   })
 
-  it.each(['SI_BOOK_CONFLICT', 'SI_REGISTER_VOUCHER_TAKEN', 'SI_REGISTER_VOUCHER_NOT_POSTED'])(
+  it('says that the invoice or the verifikat was changed, not that it was booked', async () => {
+    expect(await link(books({ linked: { data: 'SI_BOOK_CONFLICT' } }))).toMatchObject({
+      ok: false,
+      code: 'SI_BOOK_CONFLICT',
+      messageSv: expect.stringContaining('ändrades samtidigt'),
+      messageEn: expect.any(String),
+    })
+    expect(anchor).not.toHaveBeenCalled()
+  })
+
+  it.each(['SI_REGISTER_VOUCHER_TAKEN', 'SI_REGISTER_VOUCHER_NOT_POSTED'])(
     'passes on %s when something changed since the read',
     async (code) => {
       expect(await link(books({ linked: { data: code } }))).toEqual({ ok: false, code })
@@ -323,6 +334,23 @@ describe('supplierInvoiceBookedVouchers', () => {
       }),
     )
     expect(ids(found)).toEqual([VOUCHER_ID])
+  })
+
+  it('says that the invoice has to be attested first when the link would take its förattest away', async () => {
+    loadPolicy.mockResolvedValue(policy({ project_attesters: { P1: ['user-1'] } }))
+    const items = [{ dimensions: { '6': 'P1' } }]
+    const tables = {
+      entries: [entry(), entry({ id: 'je-on-project' })],
+      lines: [...purchaseLines(), ...purchaseLines('je-on-project', { cost: { dimensions: { '6': 'P1' } } })],
+    }
+    // The one that keeps the förattest is offered first.
+    expect(await find(books({ ...tables, invoices: [invoice({ items })] }))).toMatchObject({
+      candidates: [
+        { journal_entry_id: 'je-on-project', warnings: [] },
+        { journal_entry_id: VOUCHER_ID, warnings: [{ code: 'LINK_PRE_ATTEST', message_sv: expect.stringContaining('Attestera fakturan först'), message_en: expect.any(String) }] },
+      ],
+    })
+    expect(await find(books({ invoices: [invoice({ items, approved_at: '2026-03-03T10:00:00Z' })] }))).toMatchObject({ candidates: [{ warnings: [] }] })
   })
 
   it('answers an empty list when no verifikat carries the amount', async () => {

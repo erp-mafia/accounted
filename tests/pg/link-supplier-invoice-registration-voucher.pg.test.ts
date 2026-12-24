@@ -78,6 +78,12 @@ async function linesOf(voucherId: string): Promise<Record<string, unknown>> {
   return Object.fromEntries(rows.map((row) => [row.id, row.dimensions]))
 }
 
+/** When the invoice was last changed, as text: a Date would lose the microseconds. */
+async function updatedAtOf(invoiceId: string): Promise<string> {
+  const { rows } = await getPool().query<{ at: string }>(`SELECT updated_at::text AS at FROM public.supplier_invoices WHERE id = $1`, [invoiceId])
+  return rows[0]!.at
+}
+
 /** Two sessions, each in a transaction of its own; both are rolled back if the test did not end them. */
 async function twoSessions(run: (a: PoolClient, b: PoolClient) => Promise<void>): Promise<void> {
   const [a, b] = [await getPool().connect(), await getPool().connect()]
@@ -101,12 +107,13 @@ async function link(
   db: Queryable,
   s: Pick<Seed, 'companyId' | 'voucherId'>,
   invoiceId: string,
-  overrides: { total?: number; statuses?: string[]; lines?: Record<string, unknown> } = {},
+  overrides: { updatedAt?: string; statuses?: string[]; lines?: Record<string, unknown> } = {},
 ): Promise<unknown> {
   const lines = overrides.lines ?? (await linesOf(s.voucherId))
+  const updatedAt = overrides.updatedAt ?? (await updatedAtOf(invoiceId))
   const { rows } = await db.query(
-    `SELECT public.link_supplier_invoice_registration_voucher($1, $2, $3, $4::jsonb, $5, $6, 800, 200, 'standard_25', '{"6":"P1"}'::jsonb, $7::jsonb) AS refusal`,
-    [s.companyId, invoiceId, s.voucherId, JSON.stringify(lines), overrides.total ?? 1000, overrides.statuses ?? STATUSES, JSON.stringify(ROWS)],
+    `SELECT public.link_supplier_invoice_registration_voucher($1, $2, $3, $4::jsonb, $5::timestamptz, $6, 800, 200, 'standard_25', '{"6":"P1"}'::jsonb, $7::jsonb) AS refusal`,
+    [s.companyId, invoiceId, s.voucherId, JSON.stringify(lines), updatedAt, overrides.statuses ?? STATUSES, JSON.stringify(ROWS)],
   )
   return rows[0]!.refusal
 }
@@ -160,8 +167,18 @@ describe('link_supplier_invoice_registration_voucher', () => {
     const s = await seed()
     const invoiceId = await unbookedInvoice(s, '7781', 1)
     const before = await stateOf(getPool(), invoiceId)
-    expect(await link(getPool(), s, invoiceId, { total: 999 })).toBe('SI_BOOK_CONFLICT')
     expect(await link(getPool(), s, invoiceId, { statuses: ['approved'] })).toBe('SI_BOOK_CONFLICT')
+
+    // Byt leverantör: another supplier, the same total and status.
+    const read = await updatedAtOf(invoiceId)
+    await getPool().query(
+      `WITH other AS (
+         INSERT INTO public.suppliers (user_id, company_id, name, supplier_type, default_currency)
+         VALUES ($1, $2, 'En annan leverantör AB', 'swedish_business', 'SEK') RETURNING id
+       ) UPDATE public.supplier_invoices SET supplier_id = other.id FROM other WHERE supplier_invoices.id = $3`,
+      [s.userId, s.companyId, invoiceId],
+    )
+    expect(await link(getPool(), s, invoiceId, { updatedAt: read })).toBe('SI_BOOK_CONFLICT')
     expect(await stateOf(getPool(), invoiceId)).toEqual(before)
 
     expect(await link(getPool(), s, invoiceId)).toBeNull()

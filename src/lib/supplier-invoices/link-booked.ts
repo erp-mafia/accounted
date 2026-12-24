@@ -65,6 +65,7 @@ type LinkableInvoice = Pick<
   | 'registration_journal_entry_id'
   | 'approved_at'
   | 'default_dimensions'
+  | 'updated_at'
 > & { items: Array<Pick<SupplierInvoiceItem, 'dimensions' | 'accrual_period_start' | 'accrual_period_end'>> | null }
 
 async function readLinkableInvoice(
@@ -76,7 +77,7 @@ async function readLinkableInvoice(
     supabase
       .from('supplier_invoices')
       .select(
-        'id, user_id, supplier_id, status, is_credit_note, is_self_billed, currency, total, total_sek, exchange_rate, supplier_invoice_number, payment_reference, invoice_date, registration_journal_entry_id, approved_at, default_dimensions, items:supplier_invoice_items(dimensions, accrual_period_start, accrual_period_end)',
+        'id, user_id, supplier_id, status, is_credit_note, is_self_billed, currency, total, total_sek, exchange_rate, supplier_invoice_number, payment_reference, invoice_date, registration_journal_entry_id, approved_at, default_dimensions, updated_at, items:supplier_invoice_items(dimensions, accrual_period_start, accrual_period_end)',
       )
       .eq('id', supplierInvoiceId)
       .eq('company_id', companyId)
@@ -166,7 +167,10 @@ export async function supplierInvoiceBookedVouchers(
     invoiceDate: match.invoiceDate,
   })
   if (found.length === 0) return { ok: true, candidates: [] }
-  const holders = await holdersOf(supabase, companyId, found.map(({ entry }) => entry.id))
+  const [holders, dropsPreAttest] = await Promise.all([
+    holdersOf(supabase, companyId, found.map(({ entry }) => entry.id)),
+    preAttestCheck(supabase, companyId, read),
+  ])
 
   const candidates: BookedVoucherCandidate[] = []
   for (const { entry, lines } of found) {
@@ -178,26 +182,37 @@ export async function supplierInvoiceBookedVouchers(
       label: voucher.label,
       entry_date: voucher.entryDate,
       description: voucher.description,
-      warnings,
+      // Offered all the same: left out, the dialog would say that no verifikat fits.
+      warnings: dropsPreAttest(verdict.judged)
+        ? [...warnings, { code: 'LINK_PRE_ATTEST', message_sv: PRE_ATTEST_REFUSAL.messageSv, message_en: PRE_ATTEST_REFUSAL.messageEn }]
+        : warnings,
     })
   }
   return { ok: true, candidates: rankBookedVouchers(candidates, match.invoiceDate) }
 }
 
-/** Whether a förattest that the projects on the invoice's own rows ask for falls away with the verifikat's rows. */
-async function dropsPreAttest(
+/** Said in the dialog before the click, and the link's refusal. */
+const PRE_ATTEST_REFUSAL = {
+  messageSv: 'Verifikatet bokför inte fakturan på samma projekt som fakturans rader, och projektet avgör vem som ska förattestera den. Attestera fakturan först och koppla den sedan.',
+  messageEn: 'The voucher does not book the invoice on the same project as its own rows, and the project decides who must pre-approve it. Approve the invoice first, then link it.',
+}
+
+/** Tells whether a förattest that the projects on the invoice's own rows ask for falls away with a verifikat's rows. */
+async function preAttestCheck(
   supabase: SupabaseClient,
   companyId: string,
   { invoice, accountingMethod }: { invoice: LinkableInvoice; accountingMethod: string | null },
-  judged: JudgedSupplierVoucher,
-): Promise<boolean> {
-  if (invoice.approved_at) return false
+): Promise<(judged: JudgedSupplierVoucher) => boolean> {
+  if (invoice.approved_at) return () => false
   const policy = await loadAttestPolicy(supabase, companyId)
-  if (!policyRoutesProjects(policy) || !invoiceNeedsAttest(policy, accountingMethod, { ...invoice, total: Number(invoice.total) })) return false
+  if (!policyRoutesProjects(policy) || !invoiceNeedsAttest(policy, accountingMethod, { ...invoice, total: Number(invoice.total) })) return () => false
   const groups = (dimensions: unknown, rows: ReadonlyArray<{ dimensions?: unknown }>) =>
     preAttestGroups(policy, { projects: invoiceProjects(dimensions, rows) }).map((group) => JSON.stringify(group))
-  const kept = new Set(groups(judged.defaultDimensions, judged.rows))
-  return groups(invoice.default_dimensions, invoice.items ?? []).some((group) => !kept.has(group))
+  const needed = groups(invoice.default_dimensions, invoice.items ?? [])
+  return (judged) => {
+    const kept = new Set(groups(judged.defaultDimensions, judged.rows))
+    return needed.some((group) => !kept.has(group))
+  }
 }
 
 export async function linkSupplierInvoiceToBookedVoucher(
@@ -245,14 +260,8 @@ export async function linkSupplierInvoiceToBookedVoucher(
   if (!verdict.ok) return { ok: false, code: verdict.code, details: verdict.details }
   const { judged } = verdict
 
-  if (await dropsPreAttest(supabase, companyId, read, judged)) {
-    return {
-      ok: false,
-      code: 'SI_REGISTER_VOUCHER_UNSUPPORTED',
-      messageSv: 'Verifikatet bokför inte fakturan på samma projekt som fakturans rader, och projektet avgör vem som ska förattestera den. Attestera fakturan först och koppla den sedan.',
-      messageEn: 'The voucher does not book the invoice on the same project as its own rows, and the project decides who must pre-approve it. Approve the invoice first, then link it.',
-    }
-  }
+  const dropsPreAttest = await preAttestCheck(supabase, companyId, read)
+  if (dropsPreAttest(judged)) return { ok: false, code: 'SI_REGISTER_VOUCHER_UNSUPPORTED', ...PRE_ATTEST_REFUSAL }
 
   const { data: refusal, error } = await supabase.rpc('link_supplier_invoice_registration_voucher', {
     p_company_id: companyId,
@@ -261,7 +270,9 @@ export async function linkSupplierInvoiceToBookedVoucher(
     // The lines judged above, each with its dimensions: a radrättelse or a
     // changed dimension since then is refused.
     p_lines: Object.fromEntries(lines.map((line) => [line.id, line.dimensions ?? {}])),
-    p_total: invoice.total,
+    // The invoice judged above: one that changed since, as when it was moved to
+    // another supplier, is refused.
+    p_updated_at: invoice.updated_at,
     p_statuses: SUPPLIER_INVOICE_BOOKABLE_STATUSES,
     p_subtotal: judged.subtotal,
     p_vat_amount: judged.vatAmount,
@@ -275,6 +286,14 @@ export async function linkSupplierInvoiceToBookedVoucher(
     })),
   })
   if (error) throw dbError(error)
+  if (refusal === 'SI_BOOK_CONFLICT') {
+    return {
+      ok: false,
+      code: refusal,
+      messageSv: 'Fakturan eller verifikatet ändrades samtidigt av någon annan. Ladda om sidan och försök igen.',
+      messageEn: 'The invoice or the voucher was changed at the same time by someone else. Reload the page and try again.',
+    }
+  }
   if (refusal) return { ok: false, code: refusal as string }
 
   // The supplier's document becomes the verifikat's underlag, as after Bokför.
