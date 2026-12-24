@@ -166,11 +166,12 @@ export async function executeMigration(options: MigrationOptions): Promise<Migra
           // which is decided before any request goes out.
           runState.grantProven = true
           const mapped = mapCompanyInfo(companyInfo)
-          const { data: existing } = await supabase
+          const { data: existing, error: existingError } = await supabase
             .from('company_settings')
             .select('company_name, org_number, vat_number, entity_type')
             .eq('company_id', companyId)
-            .single()
+            .maybeSingle()
+          if (existingError) log.error('company settings unread; the company information is not filled in', existingError, { companyId })
 
           const updates: Partial<CompanySettings> = {}
           if (!existing?.company_name && mapped.company_name) updates.company_name = mapped.company_name
@@ -206,9 +207,11 @@ export async function executeMigration(options: MigrationOptions): Promise<Migra
 
           // Any writer may run the import; the company's own settings are an
           // owner's or admin's. A fill that did not land is a step that says
-          // so, never `imported: true`.
-          const written =
-            Object.keys(updates).length > 0
+          // so, never `imported: true`. Without the company's own values
+          // nothing is known to be missing, and a fill would replace them.
+          const written = existingError
+            ? { ok: false as const, code: null, messageSv: undefined }
+            : Object.keys(updates).length > 0
               ? await writeCompanySettings({ supabase, companyId, userId, log }, updates)
               : null
           if (written && !written.ok) {

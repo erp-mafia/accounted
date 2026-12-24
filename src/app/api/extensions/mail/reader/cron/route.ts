@@ -33,8 +33,9 @@ import { gmailPushEnabled, PUSH_FALLBACK, renewWatches } from '@/extensions/gene
  * While mail push is on (GMAIL_PUSH_ENABLED, lib/mail-push.ts) the run first
  * makes or renews the consented mailboxes' watches, then leaves a mailbox to
  * its announcements, reading it at most hourly, only while they demonstrably
- * arrive and none waits uncovered (mail-reader.ts, leftToPush); its claims
- * clear the push marks they cover. Off, the run is exactly as before.
+ * arrive, none waits uncovered and the last read ended well (mail-reader.ts,
+ * leftToPush); its claims clear the push marks they cover. Off, the run is
+ * exactly as before.
  */
 
 // The Inkorg reads each filed document before the filing returns, so the

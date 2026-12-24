@@ -136,6 +136,23 @@ describe('POST /connect clicked again', () => {
     expect(body).toMatchObject({ consentId: 'consent-new', authType: 'oauth' })
   })
 
+  it('deletes no earlier attempt when it could not be read whether one holds tokens', async () => {
+    // Read as "no tokens", a connection whose key had been submitted was
+    // deleted as an abandoned login, key and all.
+    vi.mocked(listConsents).mockResolvedValue([pendingConsent('consent-with-tokens')])
+    svc.current = createTableMockSupabase({
+      provider_consent_tokens: { error: { message: 'TypeError: fetch failed', code: '' } },
+    }).supabase
+
+    const response = await connect()
+
+    expect(response.status).toBe(500)
+    expect((await response.json()).error.code).toBe('PROVIDER_CONNECT_FAILED')
+    expect(createConsent).not.toHaveBeenCalled()
+    expect(moveOpenLogins).not.toHaveBeenCalled()
+    expect(deleteConsent).not.toHaveBeenCalled()
+  })
+
   it('moves nothing on a first connect', async () => {
     vi.mocked(listConsents).mockResolvedValue([])
 

@@ -165,6 +165,19 @@ describe('exchangeAuthToken: provider company must match the consent company', (
     expect(db.findCall('provider_consent_tokens', 'upsert')).toBeDefined()
   })
 
+  it('stores nothing when it could not be read which company the connection belongs to', async () => {
+    // Nothing is known about a match, and these tokens may open another
+    // company. A read that failed is not a company without an org number.
+    serviceClient = createQueuedMockSupabase()
+    serviceClient.enqueue({ error: { message: 'TypeError: fetch failed', code: '' } })
+    ;(fetchCompanyInfoDirect as Mock).mockResolvedValue({ companyName: 'Annat Bolag AB', organizationNumber: OTHER_ORG })
+
+    await expect(exchangeAuthToken('consent-1', 'fortnox', 'code', 'https://cb')).rejects.toMatchObject({ code: 'TRANSIENT_ERROR' })
+
+    expect(serviceClient.findCall('provider_consent_tokens', 'upsert')).toBeUndefined()
+    expect(serviceClient.findCall('provider_consents', 'update')).toBeUndefined()
+  })
+
   it('does not block when the company-information call fails', async () => {
     // A scope the app registration lacks, or a provider hiccup, is not a
     // verdict on identity. The tokens are valid (the exchange succeeded).

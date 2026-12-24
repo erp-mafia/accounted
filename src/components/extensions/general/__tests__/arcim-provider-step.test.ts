@@ -53,7 +53,7 @@ function status(imported: boolean, consents: ConnectionStatus['consents'] = [FOR
   }
 }
 
-function render(connectionStatus: ConnectionStatus, locale: 'sv' | 'en' = 'sv'): string {
+function render(connectionStatus: ConnectionStatus | null, locale: 'sv' | 'en' = 'sv'): string {
   const step = createElement(ProviderStep, {
     onSelect: () => {},
     onResync: () => {},
@@ -124,6 +124,23 @@ describe('ProviderStep, a company without a completed ledger import (crm#1118)',
     const html = render(status(false), 'en')
     expect(html).toContain(en.extensions.ext_arcim_documents_fetch_action)
     expect(html).toContain(en.extensions.ext_arcim_documents_fetch_after_ledger)
+  })
+})
+
+describe('ProviderStep, a status that could not be read', () => {
+  // The page keeps no status then (null). It said that Visma and Bokio need a
+  // SIE file first, also to a company whose ledger was imported long ago.
+  it('asks for no SIE file and closes no provider: the server still refuses one that comes too early', () => {
+    const html = render(null)
+    expect(html).toContain('Bokio')
+    expect(html).not.toContain('SIE krävs först')
+    expect(html).not.toContain('Ladda upp SIE-fil')
+  })
+
+  it('still asks for it when the company has no imported ledger', () => {
+    const html = render(status(false, []))
+    expect(html).toContain('SIE krävs först')
+    expect(html).toContain('Ladda upp SIE-fil')
   })
 })
 

@@ -366,6 +366,7 @@ describe('the doors the role is refused inside its scopes', () => {
     })
     expect(INVOICER_MCP_PREVIEW_ROUTES).toEqual({
       gnubok_link_invoice_to_voucher: 'POST /api/invoices/[id]/link-to-voucher',
+      gnubok_register_booked_invoice: 'POST /api/invoices/[id]/registration-voucher',
       gnubok_attach_invoice_underlag: 'POST /api/invoices/[id]/underlag',
       gnubok_detach_invoice_underlag: 'DELETE /api/invoices/[id]/underlag/[documentId]',
     })
@@ -479,6 +480,7 @@ describe('roleAllowsMcpTool', () => {
   it('refuses the invoicer a staging tool whose preview shows a verifikat or an archived file, and no other role', () => {
     const preview = [
       { name: 'gnubok_link_invoice_to_voucher', stages: true },
+      { name: 'gnubok_register_booked_invoice', stages: true },
       { name: 'gnubok_attach_invoice_underlag', operation: 'invoices.underlag.attach', stages: true },
       { name: 'gnubok_detach_invoice_underlag', operation: 'invoices.underlag.detach', stages: true },
     ]

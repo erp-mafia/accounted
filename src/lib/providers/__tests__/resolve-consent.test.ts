@@ -481,3 +481,52 @@ describe('resolveConsent: Briox token refresh concurrency', () => {
     });
   });
 });
+
+// supabase-js does not throw: a database that is away answers { data: null,
+// error }. Read as "no such row", that told a customer that a connection that
+// works was gone, or had to be made again, and it parked the import.
+describe('resolveConsent: a connection that could not be read', () => {
+  let mock: ReturnType<typeof createQueuedMockSupabase>;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.stubEnv('PERSONNUMMER_ENCRYPTION_KEY', 'test-personnummer-key');
+    mock = createQueuedMockSupabase();
+    vi.mocked(createServiceClient).mockReturnValue(mock.supabase as never);
+  });
+
+  afterEach(() => vi.unstubAllEnvs());
+
+  it.each([
+    ['the database did not answer', { message: 'TypeError: fetch failed', code: '' }, { outage: true }],
+    ['the statement was too slow', { message: 'canceling statement due to statement timeout', code: '57014' }, { code: '57014' }],
+    ['a column is missing', { message: 'column does not exist', code: '42703' }, { code: '42703' }],
+  ])('is neither gone nor signed out when %s', async (_why, error, kept) => {
+    for (const answers of [[{ error }], [{ data: [consentRow] }, { error }]]) {
+      mock.reset();
+      mock.enqueueMany(answers);
+
+      const failure = await resolveConsent('co1', 'c1').catch((e: unknown) => e);
+
+      expect(failure).toBeInstanceOf(Error);
+      // The doors and the jobs read a status of 404 as gone and 401 as "connect again".
+      expect(failure).not.toHaveProperty('status');
+      expect(isProviderRefusal(failure)).toBe(false);
+      expect(failure).toMatchObject(kept);
+    }
+  });
+
+  it('is gone when there is no such row, or the id is no id at all', async () => {
+    for (const answer of [{ data: [] }, { error: { message: 'invalid input syntax for type uuid: "c1"', code: '22P02' } }]) {
+      mock.reset();
+      mock.enqueue(answer);
+      await expect(resolveConsent('co1', 'c1')).rejects.toEqual({ status: 404, message: 'Consent not found' });
+    }
+  });
+
+  it('still asks for a connect when it holds no tokens', async () => {
+    mock.enqueue({ data: [consentRow] });
+    mock.enqueue({ data: [] });
+    await expect(resolveConsent('co1', 'c1')).rejects.toMatchObject({ status: 401 });
+  });
+});

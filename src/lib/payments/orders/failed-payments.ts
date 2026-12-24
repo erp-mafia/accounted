@@ -23,11 +23,11 @@
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { SALARY_PAYOUT_WINDOW_DAYS } from '@/lib/dates/debit-window'
 import { addDaysIso, todayIsoStockholm } from '@/lib/dates/iso'
 import { sumOre } from '@/lib/money'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { readInSlices } from '@/lib/supabase/read-in-slices'
-import { SALARY_PAYOUT_WINDOW_DAYS } from '@/lib/transactions/salary-run-payouts'
 import type { InvoicePaymentFailedDue, PaymentsInStoppedSigningDue, SalaryPaymentsFailedDue } from '@/lib/worklist/types'
 import { PAYABLE_SUPPLIER_INVOICE_STATUSES } from '../batch-eligibility'
 import { PAYMENT_REFUSAL_CODES } from './failed-payment-reason'

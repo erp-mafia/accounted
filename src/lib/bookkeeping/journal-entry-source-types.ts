@@ -44,3 +44,6 @@ export const JOURNAL_ENTRY_SOURCE_TYPES = [
   'rot_rut_reclassification',
   'spend_item',
 ] as const satisfies readonly JournalEntrySourceType[]
+
+/** Entries that never book an invoice, on either ledger. */
+export const NOT_AN_INVOICE_SOURCE_TYPES: ReadonlySet<string> = new Set<JournalEntrySourceType>(['year_end', 'storno'])
