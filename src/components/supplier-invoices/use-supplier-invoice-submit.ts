@@ -1,6 +1,6 @@
 'use client'
 
-import { useReducer, useState, type RefObject } from 'react'
+import { useEffect, useReducer, useRef, useState, type RefObject } from 'react'
 import { useTranslations } from 'next-intl'
 import { useFailure } from '@/components/ui/lost-failure'
 import { useToast } from '@/components/ui/use-toast'
@@ -161,6 +161,13 @@ export function useSupplierInvoiceSubmit({
   } | null>(null)
   const [conflictFailure, setConflictFailure] = useFailure(conflict !== null)
   const [isResolvingConflict, setIsResolvingConflict] = useState(false)
+  const mounted = useRef(true)
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+    }
+  }, [])
 
   // Persist user edits back into the inbox item's extracted_data so the
   // inbox stays in sync with what was actually booked. Best-effort: a
@@ -541,10 +548,12 @@ export function useSupplierInvoiceSubmit({
   // Detect the recoverable duplicate-supplier-invoice-number conflict and open
   // the resolution dialog. Both the inbox `convert` route and the plain create
   // route return the same structured 409 envelope, so this works for every
-  // submit path. Returns true when handled (caller should skip the error toast).
+  // submit path. Returns true when handled (caller should skip the error toast):
+  // not when the form was left meanwhile, since the dialog went with it.
   function tryHandleDuplicateConflict({ status, result }: Answer<CreateResult>): boolean {
     const err = result.error
     if (
+      !mounted.current ||
       status !== 409 ||
       typeof err !== 'object' ||
       err === null ||

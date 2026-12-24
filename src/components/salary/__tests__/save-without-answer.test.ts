@@ -20,10 +20,11 @@ import { ShiftPremiumRulesPanel } from '../premium-rules/ShiftPremiumRulesPanel'
 
 /** The requests, in order: "GET /api/...". */
 let requests: string[]
-/** What the list holds, or null when it cannot be read. */
+/** What the list holds, or null when the connection is gone. */
 let list: unknown[] | null
 /** What a write gets for an answer. */
 let answer: () => Promise<Response>
+const noConnection = () => Promise.reject(new TypeError('Failed to fetch'))
 const the = (page: Page, prop: string) => drawn(page.current).find((el) => el.props[prop])!.props
 
 beforeEach(() => {
@@ -34,7 +35,7 @@ beforeEach(() => {
   vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
     requests.push(`${init?.method ?? 'GET'} ${url.split('?')[0]}`)
     if (init?.method) return answer()
-    return list ? json(200, { data: list }) : json(500, {})
+    return list ? json(200, { data: list }) : noConnection()
   })
 })
 afterEach(() => {
@@ -44,7 +45,7 @@ afterEach(() => {
 
 // What was saved after all is in the list: a second benefit would be taxed twice.
 describe.each([
-  ['no connection', () => Promise.reject(new TypeError('Failed to fetch'))],
+  ['no connection', noConnection],
   ['the platform gave up waiting', async () => new Response('<html>Gateway</html>', { status: 504 })],
 ])('%s: says that it may be saved, and reads the list again', (_what, lost) => {
   beforeEach(() => {
@@ -75,15 +76,42 @@ describe.each([
 })
 
 // The list on screen is then the one from before the save.
-it('a benefit: a list that could not be read again says so', async () => {
-  answer = () => Promise.reject(new TypeError('Failed to fetch'))
-  list = [{ id: 'b', benefit_type: 'meals', description: '', valid_from: '2026-01-01', valid_to: null, monthly_value: 100 }]
-  const page = await renderHook(() => EmployeeBenefitsPanel({ employeeId: 'e', canWrite: true }), undefined)
-  const stale = () => drawn(page.current).filter((el) => el.type === AttnLine).map((el) => textOf(el.props.children))
-  expect(stale()).toEqual([])
-  await press(page, 'benefits_add')
-  list = null
-  await press(page, 'form_save')
-  expect(stale()).toEqual(['refresh_failed'])
-  await page.unmount()
+describe('a list that could not be read again says so', () => {
+  const stale = (page: Page) => drawn(page.current).filter((el) => el.type === AttnLine).map((el) => textOf(el.props.children))
+
+  it('the benefits', async () => {
+    answer = noConnection
+    list = [{ id: 'b', benefit_type: 'meals', description: '', valid_from: '2026-01-01', valid_to: null, monthly_value: 100 }]
+    const page = await renderHook(() => EmployeeBenefitsPanel({ employeeId: 'e', canWrite: true }), undefined)
+    await press(page, 'benefits_add')
+    expect(stale(page)).toEqual([])
+    list = null
+    await press(page, 'form_save')
+    expect(stale(page)).toEqual(['refresh_failed'])
+    await page.unmount()
+  })
+
+  it('the pay types', async () => {
+    answer = noConnection
+    list = [{ id: 'p', code: '010', name: 'Månadslön', item_type: 'other', account_number: null, default_unit_price: null, employee_reportable: false, is_active: true }]
+    const page = await renderHook(() => PayTypesPanel(), undefined)
+    await press(page, 'new')
+    expect(stale(page)).toEqual([])
+    list = null
+    await page.act(() => the(page, 'onSave').onSave())
+    expect(stale(page)).toEqual(['load_failed'])
+    await page.unmount()
+  })
+
+  it('the OB rules', async () => {
+    answer = noConnection
+    list = [{ id: 'r', name: 'Kväll' }]
+    const page = await renderHook(() => ShiftPremiumRulesPanel(), undefined)
+    await page.act(() => the(page, 'onNew').onNew())
+    expect(stale(page)).toEqual([])
+    list = null
+    await page.act(() => the(page, 'onSave').onSave())
+    expect(stale(page)).toEqual(['load_failed'])
+    await page.unmount()
+  })
 })
