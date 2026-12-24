@@ -96,7 +96,7 @@ import { supplierInvoiceBankAppQr } from '@/lib/payments/bank-app-qr'
 import { PaymentReferenceDialog } from '@/components/supplier-invoices/PaymentReferenceDialog'
 import { SupplierInvoiceNoteDialog } from '@/components/supplier-invoices/SupplierInvoiceNoteDialog'
 import { ChangeSupplierDialog } from '@/components/supplier-invoices/ChangeSupplierDialog'
-import { isStandaloneSupplierCredit } from '@/lib/invoices/supplier-credit-setoff/plan'
+import { creditWaitsForRefund, isStandaloneSupplierCredit } from '@/lib/invoices/supplier-credit-setoff/plan'
 import { supplierChangeRowRefusal } from '@/lib/supplier-invoices/change-supplier-rules'
 import { DueDateDialog } from '@/components/supplier-invoices/DueDateDialog'
 import { SupplierInvoiceAttestPanel, useSupplierInvoiceAttest } from '@/components/supplier-invoices/SupplierInvoiceAttestPanel'
@@ -847,11 +847,18 @@ export default function SupplierInvoiceDetailPage() {
       setoffOnArrivalHandled.current = false
       return
     }
-    if (setoffOnArrivalHandled.current || !invoice || invoice.id !== params.id) return
+    // The accounting method decides whether the credit waits for its refund
+    // instead: wait for the settings before deciding.
+    if (setoffOnArrivalHandled.current || !invoice || invoice.id !== params.id || !companySettings) return
     setoffOnArrivalHandled.current = true
     router.replace(`/supplier-invoices/${invoice.id}`, { scroll: false })
-    if (canWrite && isStandaloneSupplierCredit(invoice) && isMatchableSupplierInvoiceStatus(invoice.status)) setIsSetoffOpen(true)
-  }, [setoffOnArrival, invoice, params.id, canWrite, router])
+    if (
+      canWrite &&
+      isStandaloneSupplierCredit(invoice) &&
+      !creditWaitsForRefund(invoice, companySettings.accounting_method) &&
+      isMatchableSupplierInvoiceStatus(invoice.status)
+    ) setIsSetoffOpen(true)
+  }, [setoffOnArrival, invoice, params.id, canWrite, router, companySettings])
 
   if (isLoading) {
     return <DetailPageSkeleton layout="document" />
@@ -928,6 +935,10 @@ export default function SupplierInvoiceDetailPage() {
   // A credit from the supplier registered on its own, below zero: set off
   // against the supplier's open invoices, never paid.
   const standaloneCredit = isStandaloneSupplierCredit(invoice)
+  // Under kontantmetoden such a credit books nothing until the supplier pays
+  // it back (ownCreditRegistration 'waits_for_refund'): it waits for the
+  // refund, which is linked as its payment. It is not set off here.
+  const waitsForRefund = creditWaitsForRefund(invoice, companySettings?.accounting_method)
   // A självfaktura (crm#1367) is titled as one: the number is the company's.
   const title = !docNumber
     ? t('arrival_header', { number: invoice.arrival_number })
@@ -1105,7 +1116,10 @@ export default function SupplierInvoiceDetailPage() {
       : []),
   ].map((option) => ({ ...option, disabled: isProcessing || !canWrite, disabledTitle: payDisabledTitle }))
   // "Kvitta mot fakturor": a supplier's credit against its open invoices.
-  const canSetOff = standaloneCredit && isMatchableSupplierInvoiceStatus(invoice.status)
+  const canSetOff = standaloneCredit && !waitsForRefund && isMatchableSupplierInvoiceStatus(invoice.status)
+  const refundText = t('awaiting_refund', {
+    amount: formatCurrency(Math.abs(Number(invoice.remaining_amount ?? 0)), invoice.currency),
+  })
   // A bank row that looks like its payment (the state's "Ser betald ut?"): the
   // next step is to confirm that row, from the state's chip, not to pay again.
   const looksPaid = paymentState?.code === 'looks_paid' || paymentState?.code === 'looks_booked'
@@ -1141,7 +1155,11 @@ export default function SupplierInvoiceDetailPage() {
 
   const statusChips = (
     <>
-      {paymentState !== undefined && <PaymentStateChips invoice={stateFacts} state={paymentState} attests={attests} size="sm" />}
+      {waitsForRefund ? (
+        <span className="text-sm text-muted-foreground">{refundText}</span>
+      ) : (
+        paymentState !== undefined && <PaymentStateChips invoice={stateFacts} state={paymentState} attests={attests} size="sm" />
+      )}
       {items.some(itemHasAccrual) && (
         <Badge variant="outline" className="gap-1">
           <CalendarDaysIcon className="h-3 w-3" />
@@ -1568,10 +1586,14 @@ export default function SupplierInvoiceDetailPage() {
               exist, so a partly paid invoice exposes what is still open. */}
           <DetailSection kicker={t('payment_section')}>
             {/* Paid or not, as the header says it: the section's first line. */}
-            {paymentState !== undefined && (
-              <div className="py-2">
-                <PaymentStateChips invoice={stateFacts} state={paymentState} attests={attests} size="sm" />
-              </div>
+            {waitsForRefund ? (
+              <div className="py-2 text-sm text-muted-foreground">{refundText}</div>
+            ) : (
+              paymentState !== undefined && (
+                <div className="py-2">
+                  <PaymentStateChips invoice={stateFacts} state={paymentState} attests={attests} size="sm" />
+                </div>
+              )
             )}
             {lifecycle?.batch && (
               <DefRow label={t('payment_file_label')}>
@@ -1892,6 +1914,7 @@ export default function SupplierInvoiceDetailPage() {
         defaultPaymentAccount={companySettings?.last_supplier_payment_account}
         bankAppQr={bankAppQr}
         linkTo={linkTo}
+        linkOnly={waitsForRefund}
         onPaid={async () => {
           await fetchInvoice()
         }}

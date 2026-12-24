@@ -58,6 +58,8 @@ import {
   supplierInvoiceLinePostingAccounts,
   voucherBooksPurchase,
   vouchersBookingPurchase,
+  voucherRefundsPurchase,
+  vouchersRefundingPurchase,
   type PurchaseCheckLine,
   type SupplierSettlementSide,
   type SupplierSettlementSideName,
@@ -85,6 +87,7 @@ import {
 import type { VoucherNumber } from './voucher-label'
 import { roundOre } from '@/lib/money'
 import { chunk } from '@/lib/utils'
+import { bankRefundInvoiceIds, cutoffCovers, latestPayableCutoffEnd } from './supplier-link-guards'
 
 /**
  * The invoice's amounts as a link on `side` reads them: on ap_credit (an
@@ -113,6 +116,19 @@ function rowUseOnSide(amount: number | string | null | undefined, side: Supplier
   const value = Number(amount) || 0
   const sign = settlementSign(side)
   return Math.sign(value) === sign ? sign * value : 0
+}
+
+/** The rows that use the side: on ap_credit, never another invoice's 19xx refund. */
+async function rowsUsingSide<R extends { supplier_invoice_id: string; amount: number | string | null }>(
+  supabase: SupabaseClient,
+  companyId: string,
+  settlement: SupplierSettlementSide,
+  rows: R[],
+): Promise<R[]> {
+  if (settlement.side !== 'ap_credit') return rows
+  const negative = rows.filter((r) => Number(r.amount) < 0).map((r) => r.supplier_invoice_id)
+  const refunds = await bankRefundInvoiceIds(supabase, companyId, negative)
+  return refunds.size === 0 ? rows : rows.filter((r) => !refunds.has(r.supplier_invoice_id))
 }
 
 /** The source type of a supplier invoice's registration verifikat. */
@@ -149,6 +165,7 @@ async function registrationVerifikatIds(
 /** The refusal code for a verifikat with nothing on the invoice's side. */
 function noSideCodeFor(side: SupplierSettlementSide): SupplierVoucherLinkErrorCode {
   if (side.side === 'bank_credit') return 'LINK_SI_VOUCHER_NO_BANK_CREDIT'
+  if (side.side === 'bank_debit') return 'LINK_SI_VOUCHER_NO_BANK_DEBIT'
   if (side.side === 'ap_credit') return 'LINK_SI_VOUCHER_NO_AP_CREDIT'
   return 'LINK_SI_VOUCHER_NO_AP_DEBIT'
 }
@@ -263,12 +280,12 @@ export async function findMatchingVouchersForSupplierInvoice(
       accountPrefix: settlement.accountPrefix,
       alsoAccounts: SUPPLIER_SETTLEMENT_ACCOUNTS_BEYOND_PREFIX[settlement.side],
       entrySide: settlement.entrySide,
-      bankSide: settlement.side === 'bank_credit',
+      bankSide: settlement.side === 'bank_credit' || settlement.side === 'bank_debit',
     },
     windowDays,
-    // The RPC refuses the SEK-booked fallback on ap_credit: the kursdifferens
-    // verifikat is written for a skuld only.
-    sekBookedAllowed: settlement.side !== 'ap_credit',
+    // The RPC refuses the SEK-booked fallback on ap_credit and bank_debit:
+    // the kursdifferens verifikat is written for a skuld only.
+    sekBookedAllowed: settlement.side !== 'ap_credit' && settlement.side !== 'bank_debit',
     voucher: options.voucher,
     log,
     logContext,
@@ -288,6 +305,46 @@ export async function findMatchingVouchersForSupplierInvoice(
       return []
     }
     for (const entryId of registrations) byEntry.delete(entryId)
+    if (byEntry.size === 0) return []
+  }
+
+  // On 19xx a voucher a posted payable cut-off covers is refused by the RPC
+  // (LINK_SI_VOUCHER_CUTOFF_ALREADY_POSTED): not offered. A failed read offers none.
+  if (settlement.side === 'bank_credit' || settlement.side === 'bank_debit') {
+    let cutoffEnd: string | null
+    try {
+      cutoffEnd = await latestPayableCutoffEnd(supabase, companyId)
+    } catch (error) {
+      log.warn('cut-off read failed; no 19xx voucher candidates', {
+        ...logContext,
+        message: error instanceof Error ? error.message : String(error),
+      })
+      return []
+    }
+    for (const [entryId, { entry }] of byEntry) {
+      if (cutoffCovers(cutoffEnd, entry.entry_date, invoice.invoice_date)) byEntry.delete(entryId)
+    }
+    if (byEntry.size === 0) return []
+  }
+
+  // On bank_debit (a kontantmetod credit note) money in on 19xx is a refund
+  // only on a verifikat that credits one of the credit note's own cost
+  // accounts, as the RPC judges it (20261222120000): never a customer
+  // payment or an owner's deposit that happens to fit the amount. A failed
+  // read offers none.
+  if (settlement.side === 'bank_debit') {
+    let refunds = new Set<string>()
+    try {
+      refunds = await vouchersRefundingPurchase(supabase, invoice.id, Array.from(byEntry.keys()))
+    } catch (error) {
+      log.warn('refund guard read failed; no bank_debit voucher candidates', {
+        ...logContext,
+        message: error instanceof Error ? error.message : String(error),
+      })
+    }
+    for (const entryId of Array.from(byEntry.keys())) {
+      if (!refunds.has(entryId)) byEntry.delete(entryId)
+    }
     if (byEntry.size === 0) return []
   }
 
@@ -333,7 +390,8 @@ export async function findMatchingVouchersForSupplierInvoice(
   // A failed read offers none: unread, a voucher another invoice used up looks free.
   let rows: VoucherPaymentRow[]
   try {
-    rows = await fetchVoucherPaymentRows(supabase, companyId, Array.from(byEntry.keys()))
+    rows = await rowsUsingSide(supabase, companyId, settlement,
+      await fetchVoucherPaymentRows(supabase, companyId, Array.from(byEntry.keys())))
   } catch (error) {
     log.warn('payment rows read failed; no voucher candidates', {
       ...logContext,
@@ -413,6 +471,7 @@ export type SupplierVoucherLinkErrorCode =
   | 'LINK_SI_VOUCHER_NO_AP_DEBIT'
   | 'LINK_SI_VOUCHER_NO_AP_CREDIT'
   | 'LINK_SI_VOUCHER_NO_BANK_CREDIT'
+  | 'LINK_SI_VOUCHER_NO_BANK_DEBIT'
   | 'LINK_SI_VOUCHER_FULLY_ALLOCATED'
   | 'LINK_SI_VOUCHER_CUTOFF_ALREADY_POSTED'
   | 'LINK_SI_VOUCHER_ALREADY_LINKED'
@@ -507,6 +566,24 @@ export async function validateVoucherForSupplierInvoiceLink(
   const onBankCredit = settlement.side === 'bank_credit'
   const noSideCode = noSideCodeFor(settlement)
 
+  // The RPC's cut-off refusal on 19xx, judged here so no preview or approval
+  // offers a link the commit refuses.
+  if (settlement.side === 'bank_credit' || settlement.side === 'bank_debit') {
+    let cutoffEnd: string | null
+    try {
+      cutoffEnd = await latestPayableCutoffEnd(supabase, companyId)
+    } catch (error) {
+      return { ok: false, code: 'LINK_SI_VOUCHER_DB_ERROR', details: { reason: error instanceof Error ? error.message : String(error) } }
+    }
+    if (cutoffCovers(cutoffEnd, v.entry_date, invoice.invoice_date)) {
+      return {
+        ok: false,
+        code: 'LINK_SI_VOUCHER_CUTOFF_ALREADY_POSTED',
+        details: { voucher_date: v.entry_date, invoice_date: invoice.invoice_date },
+      }
+    }
+  }
+
   if (EXCLUDED_SOURCE_TYPES.includes(v.source_type ?? '')) {
     return {
       ok: false,
@@ -574,6 +651,22 @@ export async function validateVoucherForSupplierInvoiceLink(
     }
   }
 
+  if (settlement.side === 'bank_debit') {
+    let refunds: boolean
+    try {
+      refunds = voucherRefundsPurchase(purchaseLines, await supplierInvoiceLinePostingAccounts(supabase, invoice.id))
+    } catch (error) {
+      return {
+        ok: false,
+        code: 'LINK_SI_VOUCHER_DB_ERROR',
+        details: { reason: error instanceof Error ? error.message : String(error) },
+      }
+    }
+    if (!refunds) {
+      return { ok: false, code: noSideCode, details: { reason: 'no_refund_of_the_purchase' } }
+    }
+  }
+
   let apDebitTotal = 0
   let lineCurrency: string | null = null
   // A settlement-side line that carries no amount in the invoice's currency.
@@ -624,7 +717,7 @@ export async function validateVoucherForSupplierInvoiceLink(
       },
     }
   }
-  if (unconvertibleLineCurrency !== undefined && settlement.side === 'ap_credit') {
+  if (unconvertibleLineCurrency !== undefined && (settlement.side === 'ap_credit' || settlement.side === 'bank_debit')) {
     // An invoice below zero: a kronor-only 244x credit is not read as the
     // return of its whole remainder (the kursdifferens verifikat is written
     // for a skuld only), as in the RPC.
@@ -697,9 +790,10 @@ export async function validateVoucherForSupplierInvoiceLink(
   // Unread, what other invoices took of the voucher counts as nothing.
   let rows: VoucherPaymentRow[]
   try {
-    rows = (await fetchVoucherPaymentRows(supabase, companyId, [journalEntryId])).filter(
-      (r) => r.supplier_invoice_id !== invoice.id,
-    )
+    rows = await rowsUsingSide(supabase, companyId, settlement,
+      (await fetchVoucherPaymentRows(supabase, companyId, [journalEntryId])).filter(
+        (r) => r.supplier_invoice_id !== invoice.id,
+      ))
   } catch (error) {
     return {
       ok: false,

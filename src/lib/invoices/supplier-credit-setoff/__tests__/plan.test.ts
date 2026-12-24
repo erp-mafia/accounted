@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   creditSetoffIneligibility,
+  creditWaitsForRefund,
   isStandaloneSupplierCredit,
   planCreditSetoff,
   referencedFirst,
@@ -188,5 +189,25 @@ describe('suggestReferencedSetoff', () => {
 
   it('suggests nothing when the named invoice cannot take it now, rather than another invoice', () => {
     expect(suggestReferencedSetoff(500, eligible, 'inv-blocked')).toEqual([])
+  })
+})
+
+describe('creditWaitsForRefund', () => {
+  const credit = (over: Record<string, unknown> = {}) => ({
+    total: -2234, is_credit_note: false, registration_journal_entry_id: null, status: 'registered', remaining_amount: -2234, ...over,
+  })
+
+  it('keeps a kontantmetod credit waiting until the whole refund is linked', () => {
+    expect(creditWaitsForRefund(credit(), 'cash')).toBe(true)
+    // After a 1 000 refund the credit is partially_paid with 1 234 still to come back.
+    expect(creditWaitsForRefund(credit({ status: 'partially_paid', remaining_amount: -1234 }), 'cash')).toBe(true)
+    expect(creditWaitsForRefund(credit({ status: 'paid', remaining_amount: 0 }), 'cash')).toBe(false)
+  })
+
+  it('never waits under faktureringsmetoden, once booked, or for Kreditera\'s own credit note', () => {
+    expect(creditWaitsForRefund(credit(), 'accrual')).toBe(false)
+    expect(creditWaitsForRefund(credit(), undefined)).toBe(false)
+    expect(creditWaitsForRefund(credit({ registration_journal_entry_id: 'je-1' }), 'cash')).toBe(false)
+    expect(creditWaitsForRefund(credit({ is_credit_note: true }), 'cash')).toBe(false)
   })
 })

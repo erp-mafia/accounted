@@ -1,5 +1,7 @@
 'use client'
 
+import { creditWaitsForRefund } from '@/lib/invoices/supplier-credit-setoff/plan'
+
 import { useEffect, useId, useState, type ReactNode } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
@@ -275,7 +277,13 @@ export default function InvoiceMatchDialog({
   // their open-status CAS lists, so there is no "match anyway" that could
   // succeed. Distinguish a paid or zero-balance target from a different
   // non-open status so the blocking copy explains the actual problem.
-  const targetMatchState = isSupplierInvoice
+  // A credit note waiting for its refund is open while it is below zero; the
+  // row is money in, and the match books the refund.
+  const isRefund =
+    isSupplierInvoice && transaction!.amount > 0 && creditWaitsForRefund(transaction!.potential_supplier_invoice!, 'cash')
+  const targetMatchState = isRefund
+    ? 'matchable'
+    : isSupplierInvoice
     ? getSupplierInvoiceMatchTargetState(transaction!.potential_supplier_invoice)
     : isCustomerInvoice
       ? getInvoiceMatchTargetState(transaction!.potential_invoice)
@@ -496,7 +504,7 @@ export default function InvoiceMatchDialog({
   // contradict the comparison under it.
   const txAbs = transaction ? Math.abs(transaction.amount) : 0
   const invRemaining = isSupplierInvoice
-    ? (transaction!.potential_supplier_invoice!.remaining_amount ?? transaction!.potential_supplier_invoice!.total)
+    ? Math.abs(transaction!.potential_supplier_invoice!.remaining_amount ?? transaction!.potential_supplier_invoice!.total)
     : isCustomerInvoice
       ? (transaction!.potential_invoice!.remaining_amount ?? transaction!.potential_invoice!.total)
       : 0

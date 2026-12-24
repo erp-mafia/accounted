@@ -17,6 +17,8 @@ import {
   MATCHABLE_INVOICE_STATUSES,
   MATCHABLE_SUPPLIER_INVOICE_STATUSES,
 } from '@/lib/bookkeeping/matchable-statuses'
+import { creditWaitsForRefund } from '@/lib/invoices/supplier-credit-setoff/plan'
+import { suggestSupplierCreditRefunds } from '@/lib/invoices/supplier-credit-refund-match'
 import type { ExpensePayoutDue } from '@/lib/worklist/types'
 import type { Invoice, Customer, SupplierInvoice, Supplier } from '@/types'
 import type {
@@ -89,6 +91,52 @@ export async function fetchExpensePayoutMatches(
   return { byTransaction: out, people }
 }
 
+// Non-fatal like the reads below: an unread credit note is no suggestion.
+async function fetchSupplierCreditRefunds(
+  supabase: SupabaseDataClient,
+  companyId: string | null,
+  rows: Parameters<typeof fetchPotentialMatches>[2],
+): Promise<Map<string, SupplierInvoiceWithSupplier>> {
+  // An ignored row is passed over by suggestSupplierCreditRefunds.
+  const incoming = rows.filter((r) => r.amount > 0 && !r.journal_entry_id)
+  if (!companyId || incoming.length === 0) return new Map()
+  const { data: credits, error } = await supabase
+    .from('supplier_invoices')
+    .select('*, supplier:suppliers(*)')
+    .eq('company_id', companyId)
+    .in('status', [...MATCHABLE_SUPPLIER_INVOICE_STATUSES])
+    .lt('remaining_amount', 0)
+    .eq('is_credit_note', false)
+    .is('registration_journal_entry_id', null)
+  if (error) console.error('[fetchPotentialMatches] supplier credit notes query failed', error)
+  if (!credits?.length) return new Map()
+  const { data: settings, error: settingsError } = await supabase
+    .from('company_settings')
+    .select('accounting_method')
+    .eq('company_id', companyId)
+    .maybeSingle()
+  if (settingsError) console.error('[fetchPotentialMatches] company_settings query failed', settingsError)
+  const waiting = (credits as SupplierInvoiceWithSupplier[]).filter((c) =>
+    creditWaitsForRefund(c, (settings as { accounting_method?: string } | null)?.accounting_method),
+  )
+  return suggestSupplierCreditRefunds(
+    incoming.map((r) => ({
+      id: r.id,
+      amount: r.amount,
+      currency: r.currency,
+      journal_entry_id: r.journal_entry_id,
+      invoice_id: r.potential_invoice_id ?? r.invoice_id ?? null,
+      supplier_invoice_id: r.supplier_invoice_id ?? null,
+      description: r.description ?? '',
+      original_description: r.original_description ?? null,
+      merchant_name: r.merchant_name ?? null,
+      reference: r.reference ?? null,
+      is_ignored: r.is_ignored ?? false,
+    })),
+    waiting,
+  ) as Map<string, SupplierInvoiceWithSupplier>
+}
+
 // Fetch the potential invoice/supplier-invoice matches referenced by a page
 // of transactions in one parallel round trip. A single-query PostgREST embed
 // on potential_supplier_invoice_id is blocked until that FK exists in the
@@ -108,6 +156,11 @@ export async function fetchPotentialMatches(
     potential_supplier_invoice_id: string | null
     potential_rot_rut_payout_request_id?: string | null
     potential_journal_entry_id?: string | null
+    invoice_id?: string | null
+    supplier_invoice_id?: string | null
+    original_description?: string | null
+    reference?: string | null
+    is_ignored?: boolean | null
   }[],
 ) {
   const potentialInvoiceIds = Array.from(
@@ -227,7 +280,12 @@ export async function fetchPotentialMatches(
     }
   }
 
+  // Money in that repays a kontantmetod supplier credit note waiting for it.
+  // No pointer is stored for these: they are read off the open credit notes.
+  const supplierRefundByTransaction = await fetchSupplierCreditRefunds(supabase, companyId, rows)
+
   return {
+    supplierRefundByTransaction,
     invoiceMap: buildInvoiceMap(invoiceResults.flatMap((r) => r.data ?? [])),
     supplierInvoiceMap: buildSupplierInvoiceMap(supplierInvoiceResults.flatMap((r) => r.data ?? [])),
     voucherMap,

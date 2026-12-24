@@ -20,6 +20,7 @@ import { coerceDimensionsBag } from '@/lib/bookkeeping/dimension-resolver'
 import { resolveSettlementAccount } from '@/lib/bookkeeping/settlement-account'
 import { planSupplierBankMatch } from '@/lib/invoices/apply-supplier-payment'
 import { supplierBankMatchFx } from '@/lib/invoices/book-supplier-bank-match'
+import { planSupplierCreditRefund } from '@/lib/invoices/book-supplier-credit-refund'
 import { unlinkedVerifikatRefusal } from '@/lib/invoices/unlinked-verifikat'
 import { sessionFailureResponse } from '@/lib/operations/session'
 import { planRegistrationBeforeSettlement } from '@/lib/supplier-invoices/registration-first'
@@ -64,7 +65,7 @@ export const GET = withRouteContext(
       // the bank), mirroring the committed verifikat from the POST handler.
       // cash_account_id resolves which BAS account this bank line actually
       // settles from, mirroring the POST handler's settlement-account lookup.
-      .select('id, date, amount, currency, amount_sek, cash_account_id')
+      .select('id, date, amount, currency, amount_sek, cash_account_id, journal_entry_id')
       .eq('id', transactionId)
       .eq('company_id', companyId)
       .single()
@@ -76,12 +77,41 @@ export const GET = withRouteContext(
       .from('supplier_invoices')
       // supplier_type drives the reverse-charge lines of the cash entry, as in
       // the POST handler.
-      .select('*, supplier:suppliers(supplier_type), items:supplier_invoice_items(*)')
+      .select('*, supplier:suppliers(name, supplier_type), items:supplier_invoice_items(*)')
       .eq('id', supplier_invoice_id)
       .eq('company_id', companyId)
       .single()
     if (invErr || !invoice) {
       return errorResponseFromCode('MATCH_INVOICE_NOT_FOUND', log, { requestId })
+    }
+
+    // Money in: the refund of a waiting credit note, as the POST books it.
+    if (transaction.amount > 0) {
+      const refund = await planSupplierCreditRefund(supabase, {
+        transaction,
+        invoice: invoice as SupplierInvoice,
+        companyId: companyId!,
+        log,
+      })
+      if (!refund.ok) return errorResponseFromCode(refund.code, log, { requestId, details: refund.details })
+      return NextResponse.json({
+        entry_type: 'cash',
+        lines: refund.lines.map((l) => ({
+          account_number: l.account_number,
+          debit_amount: l.debit_amount,
+          credit_amount: l.credit_amount,
+          description: l.line_description ?? '',
+          ...(l.dimensions && Object.keys(l.dimensions).length > 0 ? { dimensions: l.dimensions } : {}),
+        })),
+        invoice_already_booked: false,
+        accounting_method: 'cash',
+        books_registration_first: false,
+        registration_entry: null,
+        is_fully_paid: true,
+        ore_rounding: false,
+        bank_fee_sek: 0,
+        document_dimensions: coerceDimensionsBag((invoice as SupplierInvoice).default_dimensions),
+      })
     }
 
     // Refused as the POST refuses it, before the dialog shows a second payment.

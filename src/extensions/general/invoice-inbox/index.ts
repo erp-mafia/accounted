@@ -129,7 +129,7 @@ import { carriedPersonFields, keepPersonChoices } from '@/lib/documents/person-c
 import { mirrorCorrectedReadingToDocument } from '@/lib/documents/reading-correction'
 import { resolveInboxKind, type InboxKindSource } from '@/lib/documents/inbox-kind'
 import { resolveInboxCreditTarget } from '@/lib/supplier-invoices/credit-target'
-import { canRegisterOwnCredit } from '@/lib/invoices/supplier-credit-setoff/book'
+import { ownCreditRegistration } from '@/lib/invoices/supplier-credit-setoff/book'
 import { releasedEntries } from '@/lib/supplier-invoices/released-underlag'
 import { resolvePortal } from '@/lib/receipt-hunt/company-portals'
 import { readCompanyPortals } from '@/lib/receipt-hunt/company-portals-read'
@@ -875,8 +875,15 @@ export const invoiceInboxExtension: Extension = {
           return NextResponse.json({ data: { is_credit_note: false, credit_target: null } })
         }
         const creditTarget = await resolveInboxCreditTarget(ctx.supabase, ctx.companyId, row)
-        const registersOwn = await canRegisterOwnCredit(ctx.supabase, ctx.companyId, row.extracted_data)
-        return NextResponse.json({ data: { is_credit_note: true, credit_target: creditTarget, registers_own: registersOwn } })
+        const own = await ownCreditRegistration(ctx.supabase, ctx.companyId, row.extracted_data, row.matched_supplier_id)
+        return NextResponse.json({
+          data: {
+            is_credit_note: true,
+            credit_target: creditTarget,
+            registers_own: own !== 'none',
+            own_waits_for_refund: own === 'waits_for_refund',
+          },
+        })
       },
     },
 

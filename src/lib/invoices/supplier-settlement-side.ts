@@ -18,6 +18,14 @@
  *                settles it (20261210002000). Its remainder is read above
  *                zero and what the link writes carries its sign
  *                (settlementSign).
+ *   bank_debit   the 19xx debit. A kontantmetod company's invoice with no
+ *                registration verifikat whose total is below zero: a
+ *                leverantörskreditfaktura registered under kontantmetoden,
+ *                booked only when the supplier pays the money back
+ *                (Dr 19xx / Cr cost, Cr 2641). Its remainder is read above
+ *                zero like ap_credit's, and only a verifikat that credits one
+ *                of its own cost accounts settles it (voucherRefundsPurchase,
+ *                20261222120000).
  *   bank_credit  the 19xx credit. A kontantmetod company's invoice with no
  *                registration verifikat: the voucher that moved the money,
  *                Dr cost, Dr 2641 / Cr 19xx, IS the whole booking. The owner
@@ -47,7 +55,7 @@ import { fetchAllRows } from '@/lib/supabase/fetch-all'
 
 const log = createLogger('supplier-settlement-side')
 
-export type SupplierSettlementSideName = 'ap_debit' | 'ap_credit' | 'bank_credit'
+export type SupplierSettlementSideName = 'ap_debit' | 'ap_credit' | 'bank_credit' | 'bank_debit'
 
 export interface SupplierSettlementSide {
   side: SupplierSettlementSideName
@@ -88,7 +96,8 @@ export async function resolveSupplierSettlementSide(
   const known =
     (row?.settlement_side === 'ap_debit' ||
       row?.settlement_side === 'ap_credit' ||
-      row?.settlement_side === 'bank_credit') &&
+      row?.settlement_side === 'bank_credit' ||
+      row?.settlement_side === 'bank_debit') &&
     typeof row.account_prefix === 'string' &&
     row.account_prefix.length > 0 &&
     (row.entry_side === 'debit' || row.entry_side === 'credit')
@@ -131,19 +140,20 @@ export const SUPPLIER_SETTLEMENT_ACCOUNTS_BEYOND_PREFIX: Readonly<
   Record<SupplierSettlementSideName, readonly string[]>
 > = {
   bank_credit: OWNER_PRIVATE_FUNDS_ACCOUNTS,
+  bank_debit: [],
   ap_debit: [],
   ap_credit: [],
 }
 
 /**
- * The sign of what a link on this side writes: -1 on ap_credit, where the
- * invoice is below zero and its payment rows, paid_amount and
- * remaining_amount are too; 1 on the other sides. The guards and sums read
+ * The sign of what a link on this side writes: -1 on ap_credit and
+ * bank_debit, where the invoice is below zero and its payment rows,
+ * paid_amount and remaining_amount are too; 1 on the other sides. The guards and sums read
  * magnitudes (sign * stored value). The twin of v_sign in
  * link_supplier_invoice_to_voucher (20261210002000).
  */
 export function settlementSign(side: SupplierSettlementSide): 1 | -1 {
-  return side.side === 'ap_credit' ? -1 : 1
+  return side.side === 'ap_credit' || side.side === 'bank_debit' ? -1 : 1
 }
 
 /**
@@ -264,4 +274,56 @@ export async function vouchersBookingPurchase(
     }
   }
   return purchases
+}
+
+/**
+ * Whether a verifikat takes a purchase back (bank_debit, a kontantmetod
+ * credit note): a credit on one of the credit note's own cost accounts
+ * (`invoiceLineAccounts`, supplier_invoice_items.account_number). Money in on
+ * 19xx is a refund only then; a customer payment or an owner's deposit also
+ * debits 19xx. The TypeScript twin of the guard in
+ * link_supplier_invoice_to_voucher (20261222120000).
+ */
+export function voucherRefundsPurchase(
+  lines: readonly PurchaseCheckLine[],
+  invoiceLineAccounts: readonly string[],
+): boolean {
+  if (invoiceLineAccounts.length === 0) return false
+  return lines.some(
+    (line) =>
+      (Number(line.credit_amount) || 0) > 0 &&
+      line.account_number != null &&
+      invoiceLineAccounts.includes(line.account_number),
+  )
+}
+
+/**
+ * The vouchers among `entryIds` that take a purchase of `supplierInvoiceId`
+ * back (voucherRefundsPurchase), for the bank_debit candidate search. Throws
+ * on a failed read.
+ */
+export async function vouchersRefundingPurchase(
+  supabase: SupabaseClient,
+  supplierInvoiceId: string,
+  entryIds: readonly string[],
+): Promise<Set<string>> {
+  if (entryIds.length === 0) return new Set()
+  const lineAccounts = await supplierInvoiceLinePostingAccounts(supabase, supplierInvoiceId)
+  if (lineAccounts.length === 0) return new Set()
+  const lines = await fetchLinesByEntryIds<PurchaseCheckLine & { id: string; journal_entry_id: string }>(
+    supabase,
+    [...entryIds],
+    'id, journal_entry_id, account_number, debit_amount, credit_amount',
+  )
+  const linesByEntry = new Map<string, PurchaseCheckLine[]>()
+  for (const line of lines) {
+    const list = linesByEntry.get(line.journal_entry_id) ?? []
+    list.push(line)
+    linesByEntry.set(line.journal_entry_id, list)
+  }
+  const refunds = new Set<string>()
+  for (const [entryId, entryLines] of linesByEntry) {
+    if (voucherRefundsPurchase(entryLines, lineAccounts)) refunds.add(entryId)
+  }
+  return refunds
 }

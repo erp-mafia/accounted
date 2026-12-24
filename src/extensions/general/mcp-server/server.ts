@@ -18445,7 +18445,7 @@ export const tools: McpTool[] = [
     name: 'gnubok_find_voucher_candidates_for_supplier_invoice',
     keywords: ['verifikat', 'koppla'],
     title: 'Find Voucher Candidates (Supplier Invoice)',
-    description: "List posted verifikat that could be this supplier invoice's payment (debit 244x; unbooked kontantmetod invoice: credit 19xx, or 2018/2893 when the owner paid privately). Call before gnubok_link_supplier_invoice_to_voucher to mark it paid (no new bokföring).",
+    description: "List posted verifikat that could be this supplier invoice's payment (debit 244x; unbooked kontantmetod invoice: credit 19xx, or 2018/2893 when the owner paid privately). Call before gnubok_link_supplier_invoice_to_voucher (no new bokföring).",
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -18460,7 +18460,7 @@ export const tools: McpTool[] = [
       properties: {
         supplier_invoice_id: { type: 'string' },
         invoice_status: { type: 'string' },
-        settlement_side: { type: 'string', enum: ['ap_debit', 'ap_credit', 'bank_credit'] },
+        settlement_side: { type: 'string', enum: ['ap_debit', 'ap_credit', 'bank_credit', 'bank_debit'] },
         candidates: { type: 'array', items: { type: 'object' } },
       },
       required: ['supplier_invoice_id', 'candidates'],

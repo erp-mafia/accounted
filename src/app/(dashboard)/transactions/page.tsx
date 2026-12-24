@@ -1381,7 +1381,7 @@ export default function TransactionsPage() {
       // Never pending (the backlog excludes ignored rows), so no overlap there.
       const olderIgnored = (ignoredRows ?? []).filter((r) => !windowIds.has(r.id))
       const allRows = [...rows, ...olderPending, ...olderIgnored].sort((a, b) => b.date.localeCompare(a.date))
-      const [{ invoiceMap, supplierInvoiceMap, voucherMap, rotRutByTransaction }, expensePayouts] = await Promise.all([
+      const [{ invoiceMap, supplierInvoiceMap, supplierRefundByTransaction, voucherMap, rotRutByTransaction }, expensePayouts] = await Promise.all([
         fetchPotentialMatches(supabase, companyId, allRows),
         fetchExpensePayoutMatches(supabase, companyId, allRows),
       ])
@@ -1398,7 +1398,7 @@ export default function TransactionsPage() {
         potential_invoice: t.potential_invoice_id ? invoiceMap[t.potential_invoice_id] : undefined,
         potential_supplier_invoice: t.potential_supplier_invoice_id
           ? supplierInvoiceMap[t.potential_supplier_invoice_id]
-          : undefined,
+          : supplierRefundByTransaction.get(t.id),
         potential_rot_rut_payout: rotRutByTransaction.get(t.id),
         potential_voucher: t.potential_journal_entry_id
           ? voucherMap[t.potential_journal_entry_id]
@@ -1491,7 +1491,7 @@ export default function TransactionsPage() {
 
       const pageRows = (txData as TransactionWithInvoice[]).map(withLivePointer)
 
-      const [{ invoiceMap, supplierInvoiceMap, voucherMap, rotRutByTransaction }, expensePayouts] = await Promise.all([
+      const [{ invoiceMap, supplierInvoiceMap, supplierRefundByTransaction, voucherMap, rotRutByTransaction }, expensePayouts] = await Promise.all([
         fetchPotentialMatches(supabase, companyId, pageRows),
         fetchExpensePayoutMatches(supabase, companyId, pageRows),
       ])
@@ -1513,7 +1513,7 @@ export default function TransactionsPage() {
         potential_invoice: t.potential_invoice_id ? invoiceMap[t.potential_invoice_id] : undefined,
         potential_supplier_invoice: t.potential_supplier_invoice_id
           ? supplierInvoiceMap[t.potential_supplier_invoice_id]
-          : undefined,
+          : supplierRefundByTransaction.get(t.id),
         potential_rot_rut_payout: rotRutByTransaction.get(t.id),
         potential_voucher: t.potential_journal_entry_id
           ? voucherMap[t.potential_journal_entry_id]

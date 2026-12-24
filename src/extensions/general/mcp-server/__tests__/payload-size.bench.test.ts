@@ -1164,6 +1164,11 @@ describe('tools/list payload size guard', () => {
     // own copy of a document several rows share), paid for on the same tool
     // (shorter account_override and dimensions). Measured 63 143 (main
     // 63 148), the full catalog 67 552 (main 67 557). Ceilings unchanged.
+    // 2026-12-21: bank_debit in the settlement_side enum of
+    // gnubok_find_voucher_candidates_for_supplier_invoice (a kontantmetod
+    // credit note settles on the 19xx debit), paid for in its own
+    // description ("to mark it paid": the link tool says it). Ceiling
+    // unchanged.
     // 2026-12-19: sports_compensation on the two employee tools, paid for on
     // the update tool (see the full catalog case). Ceiling unchanged.
     expect(simple).toBeLessThan(SIMPLE_CATALOG_CEILING)

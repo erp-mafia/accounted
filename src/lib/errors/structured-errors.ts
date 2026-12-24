@@ -2146,6 +2146,11 @@ const MATCH_SI: Record<string, StructuredErrorEntry> = {
     message_sv: 'Endast utgiftstransaktioner kan matchas mot leverantörsfakturor.',
     message_en: 'Only expense transactions can be matched to supplier invoices.',
   },
+  MATCH_SI_REFUND_AMOUNT: {
+    httpStatus: 400,
+    message_sv: 'Återbetalningen är inte lika stor som det som återstår på kreditfakturan. Bokför återbetalningen för hand och koppla verifikatet till kreditfakturan.',
+    message_en: 'The refund does not equal what is left of the credit note. Book the refund by hand and link the verifikat to the credit note.',
+  },
   MATCH_SI_TX_ALREADY_LINKED: {
     httpStatus: 400,
     message_sv: 'Transaktionen är redan kopplad till en leverantörsfaktura.',
@@ -12239,6 +12244,16 @@ const LINK_SI_VOUCHER: Record<string, StructuredErrorEntry> = {
       'Fakturan är en kredit, och verifikationen krediterar inget leverantörsskuldskonto (244x). Välj verifikationen där leverantören betalade tillbaka (debet bank, kredit 2440) eller där krediten räknades av mot en annan betalning.',
     message_en:
       'The invoice is a credit, and the journal entry does not credit any accounts-payable account in the 244x range. Pick the entry where the supplier paid the money back (Dr bank / Cr 2440) or where the credit was set off against another payment.',
+  },
+  // A kontantmetod invoice below zero (a credit note registered without a
+  // verifikat) settles on the 19xx debit (bank_debit, 20261222120000): the
+  // money the supplier pays back, booked Dr 19xx / Cr cost, Cr 2641.
+  LINK_SI_VOUCHER_NO_BANK_DEBIT: {
+    httpStatus: 400,
+    message_sv:
+      'Fakturan är en kreditfaktura som med kontantmetoden bokförs när pengarna kommer tillbaka, och verifikatet debiterar inget kassa- eller bankkonto (19xx) med en kredit på kreditfakturans kostnadskonto. Välj verifikatet där leverantören betalade tillbaka (debet bank, kredit kostnaden och ingående moms).',
+    message_en:
+      'The invoice is a credit note that kontantmetoden books when the money comes back, and the journal entry does not debit a cash or bank account (19xx) with a credit to the credit note\'s cost account. Pick the entry where the supplier paid the money back (Dr bank / Cr the cost and the input VAT).',
   },
   // NO_BANK_CREDIT and CUTOFF_ALREADY_POSTED only arise on the kontantmetod
   // side (19xx credit): see supplier_invoice_settlement_side, migration
