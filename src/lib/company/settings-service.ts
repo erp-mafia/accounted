@@ -75,7 +75,9 @@ import { requireSettingsAdmin } from '@/lib/company/settings-writer'
 import { fiscalYearLockedToCalendar, isEntityType } from '@/lib/company/entity-type'
 import { invoiceSeriesBehindMessages, readInvoiceSeries } from '@/lib/company/invoice-number-series'
 import { quoteSeriesBehindMessages, readHighestQuoteNumber } from '@/lib/company/quote-number-series'
-import { resolveOrgNumberChange } from '@/lib/company/org-number'
+import { companyOrgNumber, resolveOrgNumberChange } from '@/lib/company/org-number'
+import { orgNumberKey } from '@/lib/invariants/org-number'
+import { swedbankIso1AgreementOrgNumber } from '@/lib/payments/swedbank'
 import { registeredOfficeUnlikeRegister } from '@/lib/company/registered-office'
 import {
   REGISTER_NOTES_PREVIEW_KEY,
@@ -506,6 +508,22 @@ export async function updateCompanySettings(
     } else {
       body.org_number = change.value
       orgNumberFill = change.value
+    }
+  }
+
+  // Swedbank's ISO 1.0 agreement number carries the organisationsnummer: one
+  // naming another company (a byrå with several clients open) is refused here,
+  // before a file goes to the bank under it. No number known: nothing to compare.
+  if (body.swedbank_iso1_agreement_id) {
+    let known: string | null
+    try {
+      known = orgNumberKey(orgNumberFill ?? oldSettings?.org_number) ?? (await companyOrgNumber(supabase, companyId))
+    } catch (error) {
+      log.error('failed to read the org number before saving a Swedbank agreement number', error as Error)
+      return { ok: false, code: 'UNKNOWN_ERROR', error }
+    }
+    if (known && swedbankIso1AgreementOrgNumber(body.swedbank_iso1_agreement_id) !== known) {
+      return refuse('SETTINGS_SWEDBANK_AGREEMENT_OTHER_COMPANY')
     }
   }
 

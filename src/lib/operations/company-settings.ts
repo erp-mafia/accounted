@@ -442,7 +442,7 @@ const GeneralSettingsInput = z
       'Swedbank Corporate Pay agreement id, format 123456789CPO0001, assigned by Swedbank. Written as the debtor id of the ISO 2.0 pain.001 payment files of a Swedbank company; required together with swedbank_signer_id. Null or empty string clears it.',
     ),
     swedbank_iso1_agreement_id: S.swedbank_iso1_agreement_id.describe(
-      'Swedbank ISO 20022 1.0 payment agreement number: 06, the 10-digit organisationsnummer and B001 (not the R001 reporting number), assigned by Swedbank. With it, the supplier and tax payment files of a company whose bank is Swedbank or a savings bank follow ISO 1.0, which pays to bankgiro and plusgiro as well as bank accounts; bankgiro payees also need the company\'s own bankgiro. Without it those files follow ISO 2.0 and pay to bank accounts only. Salary files always use swedbank_signer_id and swedbank_corporate_pay_id. Set it only when the company has that agreement: Swedbank refuses the file otherwise. Null or empty string clears it.',
+      'Swedbank ISO 20022 1.0 payment agreement number: 06, the 10-digit organisationsnummer and B001 (not the R001 reporting number), assigned by Swedbank. With it, the supplier and tax payment files of a company whose bank is Swedbank or a savings bank follow ISO 1.0, which pays to bankgiro and plusgiro as well as bank accounts; those payments are drawn from the bankgiro of the paying account, which must have one. The digits after 06 must be this company\'s own organisationsnummer. Without it those files follow ISO 2.0 and pay to bank accounts only. Salary files always use swedbank_signer_id and swedbank_corporate_pay_id. Set it only when the company has that agreement: Swedbank refuses the file otherwise. Null or empty string clears it.',
     ),
     nordea_signer_id: S.nordea_signer_id.describe(
       'Nordea Signer ID, letters and digits (for example NB10000123456), agreed with or assigned by Nordea; Nordea shows it when it refuses a file for the wrong Signer ID. Written as the initiating party (SchmeNm CUST) of the pain.001 payment files (supplier payments, tax payments, salaries) of a company whose bank is Nordea; Nordea refuses such a file without it. Spaces and hyphens are dropped and letters upper-cased. Null or empty string clears it.',
@@ -507,6 +507,7 @@ export const settingsUpdate = defineOperation({
     'FORBIDDEN',
     'NOT_FOUND',
     'SETTINGS_REMINDER_DAYS_ORDER',
+    'SETTINGS_SWEDBANK_AGREEMENT_OTHER_COMPANY',
     'SETTINGS_VACATION_BASIS_OPEN_BALANCES',
   ],
   http: { method: 'PATCH', path: SETTINGS_PATH },

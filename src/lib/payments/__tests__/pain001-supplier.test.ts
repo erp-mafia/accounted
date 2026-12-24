@@ -786,8 +786,11 @@ describe('Swedbank ISO 2.0: a Swedbank debtor with its SignerID and Corporate Pa
 
 /**
  * Swedbank's ISO 1.0 file service, the one that pays to bankgiro and plusgiro.
- * The form is the MIG 1.0 one Swedbank's Validex accepted on 2026-08-10, with
- * the agreement number (06 + org number + B001) as the initiating party.
+ * The form is the MIG 1.0 one, corrected after three Validex rounds on
+ * 2026-08-10 (no clean run is recorded), with the agreement number (06 + org
+ * number + B001) as the initiating party and the company bankgiro as the
+ * debtor account of every bankgiro and plusgiro payment. No file with an
+ * agreement number has been uploaded.
  */
 describe('Swedbank ISO 1.0: a Swedbank debtor with its agreement number', () => {
   const form = {
@@ -800,23 +803,51 @@ describe('Swedbank ISO 1.0: a Swedbank debtor with its agreement number', () => 
   }
   const swedbankIso1 = { ...form, swedbankIso1AgreementId: '065566778899B001' }
 
-  it('is the validated MIG 1.0 file with nothing changed but the initiating party', () => {
-    const xml = generateSupplierPain001(swedbankIso1, mixedBatch(), options)
+  it('writes a bankgiro payment as the MIG 1.0 form does, but for the initiating party', () => {
+    const payments = [bgPayment(), bgPayment({ paymentDate: '2026-08-20' })]
+    const xml = generateSupplierPain001(swedbankIso1, payments, options)
     const initgPty = findAll(parseXml(xml), 'InitgPty')[0]
     expect(shape(initgPty)).toBe('InitgPty(Nm,Id(OrgId(Othr(Id,SchmeNm(Cd)))))')
     expect(findAll(initgPty, 'Othr')[0].children[0].text).toBe('065566778899B001')
     expect(findAll(initgPty, 'Cd')[0].text).toBe('BANK')
 
     const withoutInitiator = (file: string) => file.replace(/<InitgPty>[\s\S]*?<\/InitgPty>/, '')
-    expect(withoutInitiator(xml)).toBe(withoutInitiator(generateSupplierPain001(form, mixedBatch(), options)))
+    expect(withoutInitiator(xml)).toBe(withoutInitiator(generateSupplierPain001(form, payments, options)))
   })
 
-  it('pays every payee type: a bankgiro from the company bankgiro, plusgiro and bank account from the IBAN', () => {
-    const groups = findAll(parseXml(generateSupplierPain001(swedbankIso1, mixedBatch(), options)), 'PmtInf')
+  it('pays every payee type: bankgiro and plusgiro from the company bankgiro, a bank account from the IBAN', () => {
+    const doc = parseXml(generateSupplierPain001(swedbankIso1, mixedBatch(), options))
+    const groups = findAll(doc, 'PmtInf')
     expect(groups.map((g) => shape(findAll(g, 'DbtrAcct')[0]))).toEqual([IBAN_DEBIT, BANKGIRO_DEBIT, BANKGIRO_DEBIT])
-    expect(groups.map((g) => findAll(g, 'MmbId').map((n) => n.text))).toEqual([['9960', '8327'], ['9900'], ['9900']])
+    expect(groups.map((g) => findAll(g, 'MmbId').map((n) => n.text))).toEqual([['8327'], ['9900', '9960'], ['9900']])
+    expect(groups.map((g) => g.children.find((c) => c.name === 'CtrlSum')!.text)).toEqual(['300.00', '300.00', '400.00'])
+    expect(findAll(groups[1], 'DbtrAcct')[0].children[0].children[0].children[0].text).toBe('9912346')
     // 1.0 carries none of the ISO 2.0 form.
     expect(groups.flatMap((g) => findAll(g, 'PmtTpInf'))).toEqual([])
+  })
+
+  it('carries an OCR as a structured reference to a bankgiro or plusgiro, and as the message to a bank account', () => {
+    const remittance = (payment: SupplierPain001Payment) =>
+      findAll(parseXml(generateSupplierPain001(swedbankIso1, [payment], options)), 'RmtInf')[0]
+    expect(shape(remittance(bgPayment()))).toBe('RmtInf(Strd(RfrdDocAmt(RmtdAmt),CdtrRefInf(Tp(CdOrPrtry(Cd)),Ref)))')
+    expect(shape(remittance(bgPayment({ payee: plusgiroPayee })))).toBe(shape(remittance(bgPayment())))
+    const toAccount = remittance(bgPayment({ payee: bankAccountPayee }))
+    expect(shape(toAccount)).toBe('RmtInf(Ustrd)')
+    expect(toAccount.children[0].text).toBe('12345678')
+  })
+
+  it('writes one account the same whether its 8xxx clearing is stored with four digits or five', () => {
+    const account = (clearing: string) =>
+      findAll(
+        parseXml(
+          generateSupplierPain001(swedbankIso1, [bgPayment({ payee: { ...bankAccountPayee, clearing } })], options),
+        ),
+        'CdtTrfTxInf',
+      )[0]
+    for (const clearing of ['83279', '8327']) {
+      expect(findAll(account(clearing), 'MmbId')[0].text).toBe('8327')
+      expect(findAll(account(clearing), 'CdtrAcct')[0].children[0].children[0].children[0].text).toBe('9123456789')
+    }
   })
 
   it('names the debtor by the org number, and the bank as SWEDSESS however the BIC is written', () => {

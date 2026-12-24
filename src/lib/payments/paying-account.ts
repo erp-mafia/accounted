@@ -29,15 +29,22 @@
  * beside it there first, as it always has; company_settings.bic never pairs
  * with an account's own IBAN.
  *
- * Out of scope here: a Bankgirot LB file is sent from company_settings
- * .bankgiro, and Swedbank's SignerID and Corporate Pay id stay company-level
- * (lib/payments/swedbank.ts). The bank-API payments resolve their own debtor
+ * Bankgiro. The number entered on the account itself, else company_settings
+ * .bankgiro where that cannot be another account's, by the same rule as the
+ * IBAN: settings mirror the SEK customer-invoice payee, and a bankgiro is
+ * drawn from the account it is tied to. A Swedbank ISO 1.0 file debits it
+ * (batch-service.ts).
+ *
+ * Out of scope here: a Bankgirot LB file and every other bank's bankgiro
+ * debit use company_settings.bankgiro, and Swedbank's file ids stay
+ * company-level (lib/payments/swedbank.ts). The bank-API payments resolve their own debtor
  * from the account the person picks (lib/payments/orders/debtor.ts), whose
  * BIC pieces this reuses.
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Logger } from '@/lib/logger'
+import { validateBankgiroNumber } from '@/lib/bankgiro/luhn'
 import { isKronorCurrency } from '@/lib/bookkeeping/currency-utils'
 import { BookkeepingDatabaseError } from '@/lib/bookkeeping/errors'
 import { resolvePrimaryBankAccountRow } from '@/lib/bookkeeping/settlement-account'
@@ -60,6 +67,8 @@ export interface PayingAccount extends PayingAccountSummary {
   bic: string
   /** The BIC was looked up (IBAN bank code, clearing number, bank name), not saved or named by the bank connection. */
   bic_derived: boolean
+  /** The account's bankgiro as digits; null when it has none, or none that is a valid number. */
+  bankgiro: string | null
 }
 
 /** What a payment file cannot be made without on the paying account. */
@@ -73,6 +82,7 @@ export type PayingAccountResolution =
 export interface PayingAccountSettings {
   iban?: string | null
   bic?: string | null
+  bankgiro?: string | null
 }
 
 export interface ResolvePayingAccountOptions {
@@ -95,6 +105,7 @@ interface CashAccountRow {
   payee_iban: string | null
   bic: string | null
   clearing_number: string | null
+  bankgiro: string | null
   bank_name: string | null
   bank_connection_id: string | null
   bank_connection: DebtorConnectionSource | null
@@ -127,7 +138,7 @@ export async function resolvePayingAccount(
   const { data, error } = await supabase
     .from('cash_accounts')
     .select(
-      'id, name, ledger_account, currency, enabled, iban, payee_iban, bic, clearing_number, bank_name, bank_connection_id, bank_connection:bank_connections(bank_name, bic)',
+      'id, name, ledger_account, currency, enabled, iban, payee_iban, bic, clearing_number, bankgiro, bank_name, bank_connection_id, bank_connection:bank_connections(bank_name, bic)',
     )
     .eq('company_id', companyId)
     // Banks only: a company card pays no file, and counting one would stop
@@ -163,9 +174,19 @@ export async function resolvePayingAccount(
   const bic = named ?? derived
   if (!bic) return { ok: false, missing: 'bic', account: summary }
 
+  // A number entered on the account is the account's, also when it is not a
+  // valid one: the settings number never stands in for a mistyped one.
+  const bankgiro = row?.bankgiro?.trim() || (mayBorrow ? options.settings?.bankgiro?.trim() : null) || ''
+
   return {
     ok: true,
-    account: { ...summary, iban, bic, bic_derived: named === null },
+    account: {
+      ...summary,
+      iban,
+      bic,
+      bic_derived: named === null,
+      bankgiro: validateBankgiroNumber(bankgiro) ? bankgiro.replace(/\D/g, '') : null,
+    },
   }
 }
 

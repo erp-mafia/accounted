@@ -15642,6 +15642,13 @@ const COMPANY_SETTINGS: Record<string, StructuredErrorEntry> = {
     message_sv: 'Påminnelsedagarna måste ligga i stigande ordning.',
     message_en: 'reminder_days_level_1 < reminder_days_level_2 < reminder_days_level_3 must hold (stored values fill in the ones not sent).',
   },
+  SETTINGS_SWEDBANK_AGREEMENT_OTHER_COMPANY: {
+    httpStatus: 400,
+    message_sv:
+      'Avtalsnumret för ISO 1.0 hör till ett annat organisationsnummer än företagets. Siffrorna mellan 06 och B001 ska vara företagets eget organisationsnummer.',
+    message_en:
+      "The ISO 1.0 agreement number belongs to another organisation number than the company's. The digits between 06 and B001 must be the company's own organisation number.",
+  },
   SETTINGS_EF_CALENDAR_YEAR: {
     httpStatus: 400,
     message_sv: 'Enskild firma måste använda kalenderår (BFL 3 kap.)',

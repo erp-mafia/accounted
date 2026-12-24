@@ -12,8 +12,7 @@
  *
  * Every form carries the same routing parts (resolveDomesticBankAccount), so
  * a pair accepted at entry is carried by every form and no form can name a
- * different account than another. Three forms, each from the debtor bank's
- * own guide:
+ * different account than another. Four forms, by the debtor's bank:
  *
  *  - 'split', every bank not named below: the 4-digit clearing as CdtrAgt
  *    ClrSysMmbId SESBA, the account without it as CdtrAcct Othr/Id, SchmeNm
@@ -29,12 +28,19 @@
  *    the length Nordea gives it.
  *  - 'swedbank_iso2', a Swedbank debtor with its file ids: Swedbank's MIG 2.0
  *    (lib/payments/swedbank.ts).
+ *  - 'swedbank_iso1', a Swedbank debtor under its ISO 1.0 agreement: 'split',
+ *    but an account whose 8xxx clearing is stored without its fifth digit gets
+ *    the digit in front, where 'split' already carries it from a clearing
+ *    stored with all five. Swedbank asks for five digits, and both ways of
+ *    storing one account then give one number. 'split' itself stays as it is:
+ *    stored batches regenerate through it.
  */
 
+import { luhnCheckDigit } from '@/lib/bankgiro/luhn'
 import { payeeAccountParts } from '@/lib/payments/bank-account'
-import { swedbankCreditorAccount, type SwedbankFileIds } from './swedbank'
+import { swedbankCreditorAccount, swedbankFifthDigitMissing, type SwedbankFileIds } from './swedbank'
 
-export type CreditorAccountForm = 'split' | 'full_bban' | 'swedbank_iso2'
+export type CreditorAccountForm = 'split' | 'full_bban' | 'swedbank_iso2' | 'swedbank_iso1'
 
 /**
  * Debtor banks, by 8-character BIC, that read a domestic bank-account payee
@@ -67,8 +73,13 @@ const FULL_BBAN_DEBTOR_BANKS: ReadonlySet<string> = new Set(['DABASESX', 'NDEASE
  * bank part: whitespace removed, upper case, first 8 characters, so
  * 'dabasesx' and 'DABASESXXXX' name the same bank.
  */
-export function creditorAccountForm(debtorBic: string, swedbank: SwedbankFileIds | null | undefined): CreditorAccountForm {
+export function creditorAccountForm(
+  debtorBic: string,
+  swedbank: SwedbankFileIds | null | undefined,
+  swedbankIso1 = false,
+): CreditorAccountForm {
   if (swedbank) return 'swedbank_iso2'
+  if (swedbankIso1) return 'swedbank_iso1'
   const bank = debtorBic.replace(/\s/g, '').toUpperCase().slice(0, 8)
   return FULL_BBAN_DEBTOR_BANKS.has(bank) ? 'full_bban' : 'split'
 }
@@ -88,6 +99,10 @@ export function domesticCreditorAccount(
 
   const { clearing4, accountDigits } = payeeAccountParts(payeeName, clearingInput, accountInput)
   if (form === 'split') return { memberId: clearing4, accountId: accountDigits }
+  if (form === 'swedbank_iso1') {
+    const fifthDigit = swedbankFifthDigitMissing(clearingInput, accountInput) ? luhnCheckDigit(clearing4) : ''
+    return { memberId: clearing4, accountId: `${fifthDigit}${accountDigits}` }
+  }
 
   // full_bban. A clearing starting with 8 is five digits inside the number:
   // the same 15 digits Swedbank's own guide states for the account.

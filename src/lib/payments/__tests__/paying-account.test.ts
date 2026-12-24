@@ -70,6 +70,7 @@ describe('resolvePayingAccount', () => {
         iban: IBAN_1930,
         bic: 'ESSESESS',
         bic_derived: false,
+        bankgiro: null,
       },
     })
   })
@@ -117,6 +118,7 @@ describe('resolvePayingAccount', () => {
         // The BIC saved beside that IBAN, as before: no lookup, no warning.
         bic: 'ESSESESS',
         bic_derived: false,
+        bankgiro: null,
       },
     })
   })
@@ -140,6 +142,7 @@ describe('resolvePayingAccount', () => {
         iban: IBAN_1930,
         bic: 'ESSESESS',
         bic_derived: true,
+        bankgiro: null,
       },
     })
   })
@@ -159,6 +162,31 @@ describe('resolvePayingAccount', () => {
     expect(payingAccountMissingSv(resolution.missing, resolution.account)).toBe(
       'Betalfilen betalar från Företagskonto (1930), men kontot saknar IBAN. Fyll i kontots IBAN under Inställningar → Fakturor, Bankkonton för kundfakturor.',
     )
+  })
+
+  describe('the bankgiro', () => {
+    const savings = account({ id: 'ca-1931', name: 'Sparkonto', ledger_account: '1931', is_primary: false, payee_iban: IBAN_1931 })
+    const settings = { iban: IBAN_1931, bic: 'ESSESESS', bankgiro: '991-2346' }
+    const bankgiroOf = async (rows: Row[], from: PayingAccountSettings = settings) => {
+      const resolution = await resolve(rows, from).result
+      return resolution.ok ? resolution.account.bankgiro : 'refused'
+    }
+
+    it('is the number entered on the account, never the one settings carry for another account', async () => {
+      expect(await bankgiroOf([account({ payee_iban: IBAN_1930, bankgiro: '987-6541' }), savings])).toBe('9876541')
+      expect(await bankgiroOf([account({ payee_iban: IBAN_1930 }), savings])).toBeNull()
+    })
+
+    it('is the settings number when the account is the only SEK bank account, or the company has none', async () => {
+      expect(await bankgiroOf([account({ payee_iban: IBAN_1930 })])).toBe('9912346')
+      expect(await bankgiroOf([])).toBe('9912346')
+      expect(await bankgiroOf([account({ payee_iban: IBAN_1930 })], { ...settings, bankgiro: null })).toBeNull()
+    })
+
+    it('is none for an invalid number, and the settings number does not stand in for one mistyped on the account', async () => {
+      expect(await bankgiroOf([account({ payee_iban: IBAN_1930, bankgiro: '123-4567' })])).toBeNull()
+      expect(await bankgiroOf([account({ payee_iban: IBAN_1930 })], { ...settings, bankgiro: '123-4567' })).toBeNull()
+    })
   })
 
   it('refuses a booked verifikat account that has no cash account row, naming the ledger account', async () => {

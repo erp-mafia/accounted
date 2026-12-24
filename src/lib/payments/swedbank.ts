@@ -15,8 +15,9 @@
  * One file cannot satisfy both services (crm#1117), so a company that has
  * saved its ISO 1.0 agreement number (06<orgnr>Bnnn, swedbankIso1AgreementId)
  * gets MIG 1.0's form for supplier and tax payments: Swedbank's MIG page lists
- * "Leverantörsbetalningar" and "Bank/Plusgiro betalningar" under 1.0. Salaries
- * are listed under 2.0 only and never take the 1.0 form.
+ * "Leverantörsbetalningar" and "Bank/Plusgiro betalningar" under 1.0. Such a
+ * file debits the company bankgiro for both (debitedBankgiro). Salaries are
+ * listed under 2.0 only and never take the 1.0 form.
  *
  * Also here: the clearing a bank API payment to a Swedbank account needs
  * from the bank it leaves (swedbankClearingMissesFifthDigit), asked when the
@@ -167,6 +168,11 @@ export const SWEDBANK_ISO1_PAYMENT_AGREEMENT_PATTERN = /^06\d{10}B\d{3}$/
 
 /** The reporting agreement the bank hands out beside it, refused by name: it pays nothing. */
 export const SWEDBANK_ISO1_REPORTING_AGREEMENT_PATTERN = /^06\d{10}R\d{3}$/
+
+/** The organisationsnummer an ISO 1.0 agreement number is issued to: its ten digits after 06. */
+export function swedbankIso1AgreementOrgNumber(agreementId: string): string {
+  return agreementId.slice(2, 12)
+}
 
 /** An id as typed, spaces and hyphens removed, upper case: "123456789-ori-0001" is "123456789ORI0001". */
 export function normalizeSwedbankId(raw: string): string {

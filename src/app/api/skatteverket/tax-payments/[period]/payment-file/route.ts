@@ -10,7 +10,7 @@ import {
   swedbankIso1LacksBankgiro,
 } from '@/lib/payments/batch-service'
 import { NORDEA_AGREEMENT_ID_MISSING_SV, NORDEA_SIGNER_ID_MISSING_SV } from '@/lib/payments/nordea'
-import { payingAccountMissingSv } from '@/lib/payments/paying-account'
+import { PAYING_ACCOUNT_SETTINGS_PATH_SV, payingAccountMissingSv } from '@/lib/payments/paying-account'
 import { ReportedOcrUnreadError, resolveSkattekontoOcr, SKATTEKONTO_BANKGIRO } from '@/lib/skatteverket/skattekonto-ocr'
 import { parseEntityType } from '@/lib/company/entity-type'
 import { bankFileIdOrg, readCompanyOrgNumber } from '@/lib/company/org-number'
@@ -212,7 +212,8 @@ export const GET = withRouteContext<{ params: Promise<{ period: string }> }>(
       return NextResponse.json(
         {
           error:
-            'Swedbank betalar till Skatteverkets bankgiro bara från företagets eget bankgiro, och inget är ifyllt. Fyll i företagets bankgiro under Inställningar → Fakturor för att skapa betalfilen.',
+            'Swedbank betalar till Skatteverkets bankgiro bara från företagets eget bankgiro, och det primära bankkontot har inget giltigt bankgiro ifyllt. ' +
+            `Fyll i kontots bankgiro under ${PAYING_ACCOUNT_SETTINGS_PATH_SV}.`,
         },
         { status: 400 },
       )

@@ -4380,12 +4380,12 @@ function swedbankIso1Agreement(notSv: string, notEn: string) {
     pattern: SWEDBANK_ISO1_AGREEMENT_PATTERN,
     sv:
       `Det här är Swedbanks avtalsnummer för ISO 20022 1.0 (06 + organisationsnummer + B001 eller R001), inte ${notSv}. ` +
-      'Numret som slutar på B001 fyller du i under Avtalsnummer för ISO 1.0 (leverantörer och skatt). ' +
+      'Numret som slutar på B001 fyller du i under Inställningar → Källor → Betalningar via banken, Avtalsnummer för ISO 1.0 (leverantörer och skatt). ' +
       'Löner kräver SignerID och avtals-id för Corporate Pay: be Swedbank om dem. ' +
       'Betalar du med Betala via banken behövs inget filavtal.',
     en:
       `This is Swedbank's ISO 20022 1.0 agreement number (06 + organisation number + B001 or R001), not ${notEn}. ` +
-      'Enter the number that ends in B001 under Agreement number for ISO 1.0 (suppliers and tax). ' +
+      'Enter the number that ends in B001 under Settings → Sources → Bank payments, Agreement number for ISO 1.0 (suppliers and tax). ' +
       'Salaries need the SignerID and the Corporate Pay agreement id: ask Swedbank for them. ' +
       'Paying with Pay through the bank needs no file agreement.',
   }

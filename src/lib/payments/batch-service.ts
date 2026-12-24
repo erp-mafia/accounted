@@ -46,7 +46,12 @@ import { holdFor, loadPayeeHolds, type PayeeAlertState } from './payee-alerts'
 import type { StatedPayeeSource } from './payee-change'
 import { isOpenPaymentOrder, OPEN_PAYMENT_ORDER_CANDIDATE_STATUSES } from './orders/status'
 import { loadOpenProviderHandoffs, type OpenProviderHandoff } from './provider-handoffs'
-import { generateSupplierPain001, type SupplierPain001Debtor, type SupplierPain001Payment } from './pain001-supplier'
+import {
+  debitedBankgiro,
+  generateSupplierPain001,
+  type SupplierPain001Debtor,
+  type SupplierPain001Payment,
+} from './pain001-supplier'
 import { resolveSupplierFileIds } from './initiating-party'
 import { tolerateMissingSettingsColumn } from './settings-column-read'
 import { swedbankIso2PaysPayee } from './swedbank'
@@ -100,7 +105,11 @@ export interface BatchDebtor {
   org_number: string
   iban: string
   bic: string
-  /** Company bankgiro digits; a debit account only where the debtor's bank takes one, and the sender of an LB file. */
+  /**
+   * Company bankgiro digits; a debit account only where the debtor's bank takes
+   * one, and the sender of an LB file. Under Swedbank's ISO 1.0 agreement the
+   * paying account's own.
+   */
   bankgiro: string | null
   /** Company town; Dbtr/PstlAdr/TwnNm (mandatory from Nov 2026 when present). */
   city: string | null
@@ -187,15 +196,15 @@ export function paysThroughSwedbankIso2(resolution: DebtorResolution | FileDebto
 export const SWEDBANK_ISO2_GIRO_PAYEE = 'swedbank_iso2_giro_payee' as const
 
 /**
- * Whether a Swedbank ISO 1.0 file for this debtor cannot pay to a bankgiro:
- * Swedbank takes such a payment from the company's own bankgiro only (Validex
- * rule 219), and the company has none saved.
+ * Whether a Swedbank ISO 1.0 file for this debtor cannot pay to a bankgiro or
+ * plusgiro: Swedbank takes such a payment from the company's own bankgiro only
+ * (debitedBankgiro), and the paying account has no valid one.
  */
 export function swedbankIso1LacksBankgiro(resolution: DebtorResolution | FileDebtorResolution): boolean {
   return resolution.ok && Boolean(resolution.debtor.swedbank_iso1_agreement_id) && !resolution.debtor.bankgiro
 }
 
-/** Why an invoice to a bankgiro is left out of a Swedbank ISO 1.0 file (swedbankIso1LacksBankgiro). */
+/** Why an invoice to a bankgiro or plusgiro is left out of a Swedbank ISO 1.0 file (swedbankIso1LacksBankgiro). */
 export const SWEDBANK_ISO1_BANKGIRO_MISSING = 'swedbank_iso1_bankgiro_missing' as const
 
 /**
@@ -217,7 +226,7 @@ function payeeOutsideFile(
   payeeType: SupplierPayee['type'],
 ): PayeeOutsideFile | null {
   if (paysThroughSwedbankIso2(resolution) && !swedbankIso2PaysPayee(payeeType)) return SWEDBANK_ISO2_GIRO_PAYEE
-  if (payeeType === 'bankgiro' && swedbankIso1LacksBankgiro(resolution)) return SWEDBANK_ISO1_BANKGIRO_MISSING
+  if (payeeType !== 'bank_account' && swedbankIso1LacksBankgiro(resolution)) return SWEDBANK_ISO1_BANKGIRO_MISSING
   if (resolutionFormat(resolution) === 'bg_lb' && payeeType === 'bank_account') return LB_BANK_ACCOUNT_PAYEE
   return null
 }
@@ -229,7 +238,8 @@ function payeeOutsideFile(
  * customer-invoice IBAN (crm#1483). The org number is required: InitgPty
  * must carry an OrgId (Swedbank Validex PFH_002). The bankgiro rides along
  * when valid so bankgiro payees can be debited BGNR-to-BGNR where the
- * debtor's bank takes that. A Swedbank or Nordea debtor also needs the ids
+ * debtor's bank takes that; a Swedbank ISO 1.0 file takes the paying account's
+ * own, so the IBAN and the bankgiro it debits are one account's. A Swedbank or Nordea debtor also needs the ids
  * its bank assigns (initiating-party.ts); without them no file is made,
  * because the bank would refuse it.
  */
@@ -267,7 +277,8 @@ export async function resolveBatchDebtor(
   const { swedbank, swedbankIso1AgreementId, nordeaSignerId, nordeaAgreementId } = fileIds.ids
 
   const bankgiroRaw = settings?.bankgiro ?? ''
-  const bankgiro = validateBankgiroNumber(bankgiroRaw) ? bankgiroRaw.replace(/\D/g, '') : null
+  const settingsBankgiro = validateBankgiroNumber(bankgiroRaw) ? bankgiroRaw.replace(/\D/g, '') : null
+  const bankgiro = swedbankIso1AgreementId ? paying.account.bankgiro : settingsBankgiro
 
   return {
     ok: true,
@@ -983,6 +994,21 @@ export function supplierPain001Debtor(debtor: SupplierPaymentBatchDebtor): Suppl
     nordeaSignerId: debtor.nordea_signer_id || null,
     nordeaAgreementId: debtor.nordea_agreement_id || null,
   }
+}
+
+/**
+ * The company bankgiro a batch file draws money from, or null when every line
+ * is drawn from the IBAN: the sender of an LB file, and in a pain.001 file the
+ * number debitedBankgiro gives any of its payees.
+ */
+export function batchDebitBankgiro(
+  debtor: SupplierPaymentBatchDebtor,
+  format: SupplierPaymentBatchFormat,
+  payeeTypes: ReadonlyArray<SupplierPayee['type']>,
+): string | null {
+  if (format === 'bg_lb') return debtor.bankgiro ?? null
+  const pain001Debtor = supplierPain001Debtor(debtor)
+  return payeeTypes.map((type) => debitedBankgiro(pain001Debtor, type)).find((bankgiro) => bankgiro !== null) ?? null
 }
 
 /**

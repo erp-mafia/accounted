@@ -42,6 +42,9 @@ describe('the payment-file ids have one home', () => {
   it('are found by the settings search under Betalningar via banken, in both languages', () => {
     expect(sv.settings_nav.keywords_bank_payments).toContain('SignerID')
     expect(en.settings_nav.keywords_bank_payments).toContain('SignerID')
+    for (const messages of [sv, en]) {
+      expect(messages.settings_nav.keywords_bank_payments).toContain('ISO 1.0, B001')
+    }
     expect(sv.settings_nav.keywords_invoicing).not.toContain('SignerID')
     expect(en.settings_nav.keywords_invoicing).not.toContain('SignerID')
     const navItems = readFileSync(join(__dirname, '..', 'useSettingsNavItems.ts'), 'utf8')

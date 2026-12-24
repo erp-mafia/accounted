@@ -13,8 +13,7 @@
  *    Dbtr the Corporate Pay agreement id, both SchmeNm/Cd BANK (swedbank.ts,
  *    crm#1117). A supplier or tax file under the ISO 1.0 agreement: InitgPty
  *    the agreement number with SchmeNm/Cd BANK (MIG 1.0 v1.0.0) and Dbtr the
- *    organisationsnummer. The rest of that form passed Swedbank's Validex
- *    (2026-08-10); the agreement number's place has not been uploaded yet
+ *    organisationsnummer. No file with these ids has been uploaded yet
  *    (2026-12-24), so a refusal naming an id is corrected here.
  *  - Nordea (NDEASESS): InitgPty the Signer ID with SchmeNm/Cd CUST and Dbtr
  *    the CCM agreement id with SchmeNm/Cd BANK (nordea.ts, crm#1530).

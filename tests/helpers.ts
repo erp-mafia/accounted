@@ -1448,7 +1448,7 @@ export function makeSwedishIban(bankCode: string, accountNumber = '1234567890'):
 /**
  * A cash account as the payment-file rule reads it (lib/payments/
  * paying-account.ts: id, name, ledger, currency, enabled, both IBANs, BIC,
- * clearing, bank name and the bank connection). Defaults to the seeded
+ * clearing, bankgiro, bank name and the bank connection). Defaults to the seeded
  * primary 1930 without an IBAN of its own.
  */
 export function makePayingCashAccount(overrides: Record<string, unknown> = {}) {
@@ -1464,6 +1464,7 @@ export function makePayingCashAccount(overrides: Record<string, unknown> = {}) {
     payee_iban: null as string | null,
     bic: null as string | null,
     clearing_number: null as string | null,
+    bankgiro: null as string | null,
     bank_name: null as string | null,
     bank_connection_id: null as string | null,
     bank_connection: null as { bank_name: string | null; bic: string | null } | null,

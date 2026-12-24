@@ -24,6 +24,7 @@ import { decodeDefaultCursor, nextCursorFromPage } from '@/lib/api/v1/pagination
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import type { SupplierPaymentBatch, SupplierPaymentBatchItem } from '@/types'
 import {
+  batchDebitBankgiro,
   batchFileBytes,
   createSupplierPaymentBatch,
   LB_BANK_ACCOUNT_PAYEE,
@@ -37,7 +38,7 @@ import {
   type SupplierPaymentBatchPlan,
 } from './batch-service'
 import { formatPayeeLabel, type SupplierPayee } from './supplier-payee'
-import { payingAccountMissingSv } from './paying-account'
+import { PAYING_ACCOUNT_SETTINGS_PATH_SV, payingAccountMissingSv } from './paying-account'
 
 type Failure = Extract<OperationOutcome<never>, { ok: false }>
 
@@ -74,8 +75,8 @@ function createFailure(result: Exclude<CreateBatchResult, { ok: true }>): Failur
           ok: false,
           code: 'SI_BATCH_INELIGIBLE_INVOICE',
           messageSv:
-            'Swedbank betalar till bankgiro bara från företagets eget bankgiro, och inget är ifyllt. ' +
-            'Fyll i företagets bankgiro under Inställningar → Fakturor, eller ta bort fakturorna till bankgiro ur betalfilen.',
+            'Swedbank betalar till bankgiro och plusgiro bara från företagets eget bankgiro, och det primära bankkontot har inget giltigt bankgiro ifyllt. ' +
+            `Fyll i kontots bankgiro under ${PAYING_ACCOUNT_SETTINGS_PATH_SV}, eller ta bort de fakturorna ur betalfilen.`,
           details: { invoices: result.details },
         }
       }
@@ -130,7 +131,12 @@ function planPreview(plan: SupplierPaymentBatchPlan): Record<string, unknown> {
     currency: 'SEK',
     item_count: plan.items.length,
     total_amount: plan.total_amount,
-    debtor: { name: plan.debtor.name, iban: plan.debtor.iban, bic: plan.debtor.bic },
+    debtor: {
+      name: plan.debtor.name,
+      iban: plan.debtor.iban,
+      bic: plan.debtor.bic,
+      bankgiro: batchDebitBankgiro(plan.debtor, plan.format, plan.items.map((item) => item.payee_type)),
+    },
     items: plan.items.map((item, index) => ({
       supplier_invoice_id: item.supplier_invoice_id,
       amount: item.amount,

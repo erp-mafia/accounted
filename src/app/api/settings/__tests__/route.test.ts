@@ -1008,7 +1008,7 @@ describe('PUT /api/settings', () => {
 
   it('saves the ISO 1.0 agreement number normalised, for an admin', async () => {
     enqueueMany([
-      { data: { entity_type: 'aktiebolag', onboarding_complete: true } },
+      { data: { entity_type: 'aktiebolag', onboarding_complete: true, org_number: '556677-8899' } },
       { data: { role: 'admin' } },
       { data: { id: 's1', swedbank_iso1_agreement_id: '065566778899B001' } },
       { data: null, count: 5 },
@@ -1021,6 +1021,23 @@ describe('PUT /api/settings', () => {
 
     expect((await parseJsonResponse(response)).status).toBe(200)
     expect(findCall('company_settings', 'update')?.[0]).toEqual({ swedbank_iso1_agreement_id: '065566778899B001' })
+  })
+
+  it('refuses an ISO 1.0 agreement number that belongs to another company', async () => {
+    enqueueMany([
+      { data: { entity_type: 'aktiebolag', onboarding_complete: true, org_number: '556036-0793' } },
+      { data: { role: 'admin' } },
+    ])
+
+    const response = await PUT(createMockRequest('/api/settings', {
+      method: 'PUT',
+      body: { swedbank_iso1_agreement_id: '065566778899B001' },
+    }), { params: Promise.resolve({}) })
+    const { status, body } = await parseJsonResponse<{ error: string }>(response)
+
+    expect(status).toBe(400)
+    expect(body.error).toContain('hör till ett annat organisationsnummer')
+    expect(findCall('company_settings', 'update')).toBeUndefined()
   })
 
   it.each([
