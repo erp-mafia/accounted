@@ -50,7 +50,7 @@ import { readLiveMembership } from '@/lib/company/company-access'
 import { isBookkeepingWriterRole } from '@/lib/auth/invoicer-role'
 import { resolveConsent } from '@/lib/providers/resolve-consent'
 import { classifyProviderError, isProviderRefusal, ProviderCallError } from '@/lib/providers/with-provider-call'
-import { ExecutionBudgetExceeded, withExecutionDeadline } from '@/lib/http/execution-budget'
+import { ExecutionBudgetExceeded, ResponseByteLimitExceeded, withExecutionDeadline } from '@/lib/http/execution-budget'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { userFacingCode } from '@/lib/errors/user-facing'
 import { todayIsoStockholm } from '@/lib/dates/iso'
@@ -71,6 +71,7 @@ import {
 } from '@/lib/import/sie-jobs'
 import type { ParsedSIEFile, SIEVoucher } from '@/lib/import/types'
 import { FiscalYearSelectionError, fetchProviderSieFiles, type ProviderSieFile } from './sie-fetcher'
+import { SieRequestLimitError } from './sie-request-limits'
 
 const log = createLogger('extensions/arcim-migration/fortnox-topup')
 
@@ -168,6 +169,11 @@ const OWN_REASONS = {
     code: 'FORTNOX_TOPUP_IMPORT_FAILED',
     message: 'Importen av de nya verifikaten misslyckades. Den finns i importhistoriken.',
     message_en: 'The import of the new vouchers failed. It is in the import history.',
+  },
+  tooLarge: {
+    code: 'FORTNOX_TOPUP_SIE_TOO_LARGE',
+    message: 'Fortnox SIE-export för ett räkenskapsår är större än en hämtning tar. Importera året som SIE-fil i stället.',
+    message_en: 'Fortnox\'s SIE export for one fiscal year is larger than one fetch takes. Import the year as a SIE file instead.',
   },
   unexpected: {
     code: 'FORTNOX_TOPUP_UNEXPECTED',
@@ -267,6 +273,9 @@ export function fortnoxTopupErrorVerdict(error: unknown): { stop: boolean; reaso
   const providerCode = classifyProviderError(error)
   if (providerCode && isProviderRefusal(error)) return { stop: true, reason: registryReason(providerCode) }
   if (error instanceof ExecutionBudgetExceeded) return { stop: false, reason: OWN_REASONS.unfinished }
+  // One year's export alone passes the SIE request limit (the top-up fetches
+  // a year per request): it will not shrink by the next night.
+  if (error instanceof SieRequestLimitError || error instanceof ResponseByteLimitExceeded) return { stop: true, reason: OWN_REASONS.tooLarge }
   if (providerCode) return { stop: false, reason: OWN_REASONS.providerDown }
   return { stop: false, reason: OWN_REASONS.unexpected }
 }
@@ -403,17 +412,55 @@ function sourceSelectionYear(year: SIEAppendYear): number {
  * expiry stamped on it, so a refusal of the token asks once for a new one and
  * tries again, as the register import does.
  */
-async function fetchFortnoxYears(companyId: string, consentId: string, years: number[]): Promise<ProviderSieFile[]> {
+/** The fetched exports; a year that ends the fetch after earlier years were fetched is named. */
+interface FortnoxYearFiles {
+  files: ProviderSieFile[]
+  /**
+   * The first (source) year the fetch stopped on, and why: its export alone
+   * passed the limit, or its listing, export or deadline failed after earlier
+   * years were in. Later years were not fetched.
+   */
+  stoppedAt?: { year: number; error: unknown }
+}
+
+async function fetchFortnoxYears(companyId: string, consentId: string, years: number[]): Promise<FortnoxYearFiles> {
   const attempt = async (accessToken: string, providerCompanyId: string | undefined) => {
-    const fetched = await fetchProviderSieFiles('fortnox', accessToken, providerCompanyId, { years })
-    // A refused token first: it is the failure a new token can cure.
-    const failure = fetched.failedYears.find((year) => year.code === 'PROVIDER_AUTH_EXPIRED') ?? fetched.failedYears[0]
-    if (failure) {
-      throw failure.code === 'PROVIDER_SIE_FETCH_FAILED'
-        ? new Error(`Fortnox SIE export failed for ${failure.year}: ${failure.error}`)
-        : new ProviderCallError(failure.code, 'fortnox', `Fortnox SIE export failed for ${failure.year}: ${failure.error}`)
+    // One request per year: each export stays within one SIE request's byte
+    // limit on its own, so open years that are valid one by one never fail
+    // together night after night (two 40 MiB years exceed the 64 MiB batch).
+    // A year that fails ends the fetch but keeps the years before it: each
+    // request lists the years again, so a later listing, export or deadline
+    // must not cost the exports already in. Those are appended first and the
+    // year's error ends the run when it reaches that year, as a refusal at
+    // submit did before the per-year fetch. A year over the limit stops it
+    // the same way. Only a refused token throws at once, with nothing kept:
+    // the one replacement fetches every year again.
+    const files: ProviderSieFile[] = []
+    let stoppedAt: FortnoxYearFiles['stoppedAt']
+    const stopsHere = (error: unknown) => error instanceof SieRequestLimitError || error instanceof ResponseByteLimitExceeded ||
+      (files.length > 0 && classifyProviderError(error) !== 'PROVIDER_AUTH_EXPIRED')
+    for (const year of years) {
+      let fetched: Awaited<ReturnType<typeof fetchProviderSieFiles>>
+      try {
+        fetched = await fetchProviderSieFiles('fortnox', accessToken, providerCompanyId, { years: [year], fileLimitAtSubmit: true })
+      } catch (error) {
+        if (!stopsHere(error)) throw error
+        stoppedAt = { year, error }
+        break
+      }
+      // A refused token first: it is the failure a new token can cure.
+      const failure = fetched.failedYears.find((y) => y.code === 'PROVIDER_AUTH_EXPIRED') ?? fetched.failedYears[0]
+      if (failure) {
+        const error = failure.code === 'PROVIDER_SIE_FETCH_FAILED'
+          ? new Error(`Fortnox SIE export failed for ${failure.year}: ${failure.error}`)
+          : new ProviderCallError(failure.code, 'fortnox', `Fortnox SIE export failed for ${failure.year}: ${failure.error}`)
+        if (!stopsHere(error)) throw error
+        stoppedAt = { year, error }
+        break
+      }
+      files.push(...fetched.files)
     }
-    return fetched.files
+    return { files, ...(stoppedAt ? { stoppedAt } : {}) }
   }
   const connection = await resolveConsent(companyId, consentId)
   if (connection.consent.provider !== 'fortnox') throw new TopupStop(registryReason('PROVIDER_CONSENT_NOT_FOUND'))
@@ -601,10 +648,23 @@ async function topUpCompany(worker: Worker, candidate: Candidate, startedAt: str
     // deadline on the clock the execution budget keeps.
     const fetched = await withExecutionDeadline(Date.now() + (until - now()) - IMPORT_RESERVE_MS, 'fortnox-topup',
       () => fetchFortnoxYears(companyId, setting.consentId, selection))
-    const files = fetched.map((file) => ({ raw: file.rawContent, parsed: parseSIEFile(file.rawContent) }))
+    // Parsed one source year at a time, when the run reaches it: a parsed
+    // ledger is many times its file, and several open years must not be
+    // resident together. Local periods sharing a source year share the parse.
+    let parsedSource: { year: number; files: { raw: string; parsed: ReturnType<typeof parseSIEFile> }[] } | null = null
+    const filesFor = (sourceYear: number) => {
+      if (parsedSource?.year !== sourceYear) {
+        parsedSource = null // the previous year's parse can go before the next is built
+        parsedSource = { year: sourceYear, files: fetched.files.filter((file) => file.fiscalYear === sourceYear)
+          .map((file) => ({ raw: file.rawContent, parsed: parseSIEFile(file.rawContent) })) }
+      }
+      return parsedSource.files
+    }
     const stored = await loadMappings(supabase, companyId)
     for (const year of years) {
-      const found = fileForYear(year, files)
+      // The years before the one the fetch stopped on are in; from it on nothing was fetched.
+      if (fetched.stoppedAt && sourceSelectionYear(year) >= fetched.stoppedAt.year) throw fetched.stoppedAt.error
+      const found = fileForYear(year, filesFor(sourceSelectionYear(year)))
       const file = withoutSourceVouchers(found.raw, found.parsed, await reversedFortnoxVouchers(supabase, companyId, year), year.name)
       skippedReversed += file.dropped
       // Switched off or changed since the run began: nothing more is booked.

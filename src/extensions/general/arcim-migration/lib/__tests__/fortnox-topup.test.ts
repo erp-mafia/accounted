@@ -27,6 +27,16 @@ vi.mock('@/lib/import/sie-jobs', async (importOriginal) => ({
   runsSIEJobs: vi.fn(),
 }))
 vi.mock('@/lib/import/sie-job-worker', () => ({ runSIEWorker: vi.fn() }))
+// A plain wrapper (not a vi.fn, which resetAllMocks would empty) that records
+// which exports were parsed, in order with the submits.
+const events: string[] = []
+vi.mock('@/lib/import/sie-parser', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/import/sie-parser')>()
+  return { ...actual, parseSIEFile: (...args: Parameters<typeof actual.parseSIEFile>) => {
+    events.push(`parse ${args[0]}`)
+    return actual.parseSIEFile(...args)
+  } }
+})
 vi.mock('@/lib/import/sie-import', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/import/sie-import')>()),
   loadMappings: vi.fn(),
@@ -35,7 +45,7 @@ vi.mock('@/lib/import/sie-import', async (importOriginal) => ({
 import { readLiveMembership } from '@/lib/company/company-access'
 import { resolveConsent } from '@/lib/providers/resolve-consent'
 import { ProviderCallError } from '@/lib/providers/with-provider-call'
-import { ExecutionBudgetExceeded } from '@/lib/http/execution-budget'
+import { ExecutionBudgetExceeded, ResponseByteLimitExceeded } from '@/lib/http/execution-budget'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { appendableSIEYears, appendConflictRefusal, appendNothingNewRefusal } from '@/lib/import/sie-append'
 import {
@@ -44,6 +54,7 @@ import {
 import { runSIEWorker } from '@/lib/import/sie-job-worker'
 import { loadMappings } from '@/lib/import/sie-import'
 import { FiscalYearSelectionError, fetchProviderSieFiles } from '../sie-fetcher'
+import { SIE_REQUEST_LIMITS, SieRequestLimitError } from '../sie-request-limits'
 import { parseSIEFile } from '@/lib/import/sie-parser'
 import {
   FORTNOX_TOPUP_KEY,
@@ -140,6 +151,7 @@ const sweep = (supabase: SupabaseClient) => runFortnoxTopups({
 
 beforeEach(() => {
   vi.resetAllMocks()
+  events.length = 0
   clock = NOW
   vi.mocked(acceptsSIEJobs).mockReturnValue(true)
   vi.mocked(runsSIEJobs).mockReturnValue(true)
@@ -162,7 +174,7 @@ describe('a night of the top-up', () => {
     const { supabase, payloads } = books([settingRow('company-1')])
     const result = await sweep(supabase)
 
-    expect(fetchProviderSieFiles).toHaveBeenCalledWith('fortnox', 'token-1', undefined, { years: [2026] })
+    expect(fetchProviderSieFiles).toHaveBeenCalledWith('fortnox', 'token-1', undefined, { years: [2026], fileLimitAtSubmit: true })
     expect(submitSIEJob).toHaveBeenCalledWith(supabase, 'company-1', 'user-1', SIE_2026, expect.any(Array),
       { filename: 'fortnox-2026-11-26.se', createFiscalPeriod: false, importOpeningBalances: false,
         importTransactions: true, onExistingPeriod: 'append' },
@@ -178,6 +190,169 @@ describe('a night of the top-up', () => {
       outcome: 'added', added: 3, skippedDuplicates: 1, skippedReversed: 0, failures: 0, reason: null })
     expect(result).toEqual({ due: 1, ran: 1, added: 1, nothingNew: 0, failed: 0, stopped: 0, running: 0 })
   })
+
+  it('fetches each open year in its own request, so two years too large together both import', async () => {
+    const year2025 = { ...YEAR_2026, fiscalPeriodId: 'p-2025', name: '2025', start: '2025-01-01', end: '2025-12-31', baseImportId: 'base-2025',
+      sourceYear: { start: '2025-01-01', end: '2025-12-31' } }
+    const sie2025 = SIE_2026.replaceAll('2026', '2025')
+    vi.mocked(appendableSIEYears).mockResolvedValue([year2025, YEAR_2026])
+    // Each year fits one request; both together pass the request's byte limit.
+    vi.mocked(fetchProviderSieFiles).mockImplementation(async (_provider, _token, _company, opts) => {
+      if ((opts?.years?.length ?? 0) > 1) throw new SieRequestLimitError('bytes', 64 * 1024 * 1024)
+      const year = opts!.years![0]
+      return { files: [{ fiscalYear: year, rawContent: year === 2025 ? sie2025 : SIE_2026 }], failedYears: [], sourceYears: [], omittedYears: [] }
+    })
+    const { supabase, payloads } = books([settingRow('company-1')])
+    await sweep(supabase)
+
+    expect(vi.mocked(fetchProviderSieFiles).mock.calls.map((call) => call[3])).toEqual([{ years: [2025], fileLimitAtSubmit: true }, { years: [2026], fileLimitAtSubmit: true }])
+    expect(vi.mocked(submitSIEJob).mock.calls.map((call) => call[3])).toEqual([sie2025, SIE_2026])
+    expect(finalRun(payloads)).toMatchObject({ outcome: 'added' })
+  })
+
+  it('parses each source year when the run reaches it, not every open year up front', async () => {
+    const year2025 = { ...YEAR_2026, fiscalPeriodId: 'p-2025', name: '2025', start: '2025-01-01', end: '2025-12-31', baseImportId: 'base-2025',
+      sourceYear: { start: '2025-01-01', end: '2025-12-31' } }
+    const sie2025 = SIE_2026.replaceAll('2026', '2025')
+    vi.mocked(appendableSIEYears).mockResolvedValue([year2025, YEAR_2026])
+    vi.mocked(fetchProviderSieFiles).mockImplementation(async (_provider, _token, _company, opts) => {
+      const year = opts!.years![0]
+      return { files: [{ fiscalYear: year, rawContent: year === 2025 ? sie2025 : SIE_2026 }], failedYears: [], sourceYears: [], omittedYears: [] }
+    })
+    vi.mocked(submitSIEJob).mockImplementation(async (_supabase, _company, _user, raw) => {
+      events.push(`submit ${raw}`)
+      return { id: 'import-1', job_state: 'queued' } as never
+    })
+    const { supabase } = books([settingRow('company-1')])
+    await sweep(supabase)
+
+    const at = (event: string) => events.indexOf(event)
+    expect(at(`submit ${sie2025}`)).toBeGreaterThan(-1)
+    // 2026 is parsed only after 2025 went to the import: one parsed ledger at a time.
+    expect(at(`parse ${SIE_2026}`)).toBeGreaterThan(at(`submit ${sie2025}`))
+    expect(events.filter((event) => event === `parse ${sie2025}`)).toHaveLength(1)
+  })
+
+  it('appends the years before one too large for a fetch, then stops on that year without fetching the rest', async () => {
+    const year = (y: number) => ({ ...YEAR_2026, fiscalPeriodId: `p-${y}`, name: String(y), start: `${y}-01-01`, end: `${y}-12-31`,
+      baseImportId: `base-${y}`, sourceYear: { start: `${y}-01-01`, end: `${y}-12-31` } })
+    const sie2024 = SIE_2026.replaceAll('2026', '2024')
+    vi.mocked(appendableSIEYears).mockResolvedValue([year(2024), year(2025), YEAR_2026])
+    // 2025 alone passes the limit; 2026 is never asked for.
+    vi.mocked(fetchProviderSieFiles).mockImplementation(async (_provider, _token, _company, opts) => {
+      const y = opts!.years![0]
+      if (y === 2025) throw new SieRequestLimitError('bytes', 64 * 1024 * 1024)
+      return { files: [{ fiscalYear: y, rawContent: sie2024 }], failedYears: [], sourceYears: [], omittedYears: [] }
+    })
+    const { supabase, payloads } = books([settingRow('company-1')])
+    await sweep(supabase)
+
+    expect(vi.mocked(fetchProviderSieFiles).mock.calls.map((call) => call[3])).toEqual([{ years: [2024], fileLimitAtSubmit: true }, { years: [2025], fileLimitAtSubmit: true }])
+    expect(vi.mocked(submitSIEJob).mock.calls.map((call) => call[3])).toEqual([sie2024])
+    expect(finalRun(payloads)).toMatchObject({ outcome: 'stopped', added: 3, reason: expect.objectContaining({ code: 'FORTNOX_TOPUP_SIE_TOO_LARGE' }) })
+  })
+
+  it('appends the years fetched before a later listing fails, then fails the night on that year', async () => {
+    const year2025 = { ...YEAR_2026, fiscalPeriodId: 'p-2025', name: '2025', start: '2025-01-01', end: '2025-12-31', baseImportId: 'base-2025',
+      sourceYear: { start: '2025-01-01', end: '2025-12-31' } }
+    const sie2025 = SIE_2026.replaceAll('2026', '2025')
+    vi.mocked(appendableSIEYears).mockResolvedValue([year2025, YEAR_2026])
+    // Each request lists the years again; the second listing fails.
+    vi.mocked(fetchProviderSieFiles).mockImplementation(async (_provider, _token, _company, opts) => {
+      if (opts!.years![0] === 2026) throw new ProviderCallError('PROVIDER_UPSTREAM_ERROR', 'fortnox', 'HTTP 502')
+      return { files: [{ fiscalYear: 2025, rawContent: sie2025 }], failedYears: [], sourceYears: [], omittedYears: [] }
+    })
+    const { supabase, payloads } = books([settingRow('company-1')])
+    await sweep(supabase)
+
+    expect(vi.mocked(submitSIEJob).mock.calls.map((call) => call[3])).toEqual([sie2025])
+    expect(finalRun(payloads)).toMatchObject({ outcome: 'failed', added: 3, failures: 1, reason: { code: 'FORTNOX_TOPUP_PROVIDER_UNAVAILABLE' } })
+  })
+
+  it('appends the years before a later export Fortnox could not serve, then fails the night on it', async () => {
+    const year2025 = { ...YEAR_2026, fiscalPeriodId: 'p-2025', name: '2025', start: '2025-01-01', end: '2025-12-31', baseImportId: 'base-2025',
+      sourceYear: { start: '2025-01-01', end: '2025-12-31' } }
+    const sie2025 = SIE_2026.replaceAll('2026', '2025')
+    vi.mocked(appendableSIEYears).mockResolvedValue([year2025, YEAR_2026])
+    vi.mocked(fetchProviderSieFiles).mockImplementation(async (_provider, _token, _company, opts) => opts!.years![0] === 2026
+      ? { files: [], failedYears: [{ year: 2026, error: 'HTTP 500', code: 'PROVIDER_SIE_FETCH_FAILED' }], sourceYears: [], omittedYears: [] }
+      : { files: [{ fiscalYear: 2025, rawContent: sie2025 }], failedYears: [], sourceYears: [], omittedYears: [] })
+    const { supabase, payloads } = books([settingRow('company-1')])
+    await sweep(supabase)
+
+    expect(vi.mocked(submitSIEJob).mock.calls.map((call) => call[3])).toEqual([sie2025])
+    expect(finalRun(payloads)).toMatchObject({ outcome: 'failed', added: 3, failures: 1 })
+  })
+
+  it('fetches every year again with the new token when Fortnox ends the token on a later year', async () => {
+    const year2025 = { ...YEAR_2026, fiscalPeriodId: 'p-2025', name: '2025', start: '2025-01-01', end: '2025-12-31', baseImportId: 'base-2025',
+      sourceYear: { start: '2025-01-01', end: '2025-12-31' } }
+    const sie2025 = SIE_2026.replaceAll('2026', '2025')
+    vi.mocked(appendableSIEYears).mockResolvedValue([year2025, YEAR_2026])
+    vi.mocked(resolveConsent)
+      .mockResolvedValueOnce({ consent: { provider: 'fortnox' }, accessToken: 'old' })
+      .mockResolvedValueOnce({ consent: { provider: 'fortnox' }, accessToken: 'new' })
+    vi.mocked(fetchProviderSieFiles).mockImplementation(async (_provider, token, _company, opts) => {
+      const year = opts!.years![0]
+      if (token === 'old' && year === 2026) return { files: [], failedYears: [{ year, error: 'HTTP 401', code: 'PROVIDER_AUTH_EXPIRED' }], sourceYears: [], omittedYears: [] }
+      return { files: [{ fiscalYear: year, rawContent: year === 2025 ? sie2025 : SIE_2026 }], failedYears: [], sourceYears: [], omittedYears: [] }
+    })
+    const { supabase, payloads } = books([settingRow('company-1')])
+    await sweep(supabase)
+
+    expect(vi.mocked(fetchProviderSieFiles).mock.calls.map((call) => [call[1], call[3]!.years![0]]))
+      .toEqual([['old', 2025], ['old', 2026], ['new', 2025], ['new', 2026]])
+    expect(vi.mocked(submitSIEJob).mock.calls.map((call) => call[3])).toEqual([sie2025, SIE_2026])
+    expect(finalRun(payloads)).toMatchObject({ outcome: 'added' })
+  })
+
+  it('passes the real byte checks with two years that only together exceed one request', async () => {
+    const year2025 = { ...YEAR_2026, fiscalPeriodId: 'p-2025', name: '2025', start: '2025-01-01', end: '2025-12-31', baseImportId: 'base-2025',
+      sourceYear: { start: '2025-01-01', end: '2025-12-31' } }
+    vi.mocked(appendableSIEYears).mockResolvedValue([year2025, YEAR_2026])
+    // The fetcher here is the real one, down to the Fortnox client; only the
+    // HTTP answers are canned. Each export is 40 MiB: under the per-file limit,
+    // and twice that is over the 64 MiB a request may carry.
+    const actual = await vi.importActual<typeof import('../sie-fetcher')>('../sie-fetcher')
+    vi.mocked(fetchProviderSieFiles).mockImplementation(actual.fetchProviderSieFiles)
+    const exportBytes = 40 * 1024 * 1024
+    expect(exportBytes).toBeLessThan(SIE_REQUEST_LIMITS.fileBytes)
+    expect(2 * exportBytes).toBeGreaterThan(SIE_REQUEST_LIMITS.bytes)
+    const padded = (sie: string) => {
+      const filler = `#KONTO 9999 "${'x'.repeat(1000)}"\n`
+      return sie + '\n' + filler.repeat(Math.ceil((exportBytes - sie.length) / filler.length))
+    }
+    const exports = new Map([['1', padded(SIE_2026.replaceAll('2026', '2025'))], ['2', padded(SIE_2026)]])
+    const requested: string[] = []
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation((async (input: RequestInfo | URL) => {
+      const url = String(input)
+      requested.push(url.replace(/^https?:\/\/[^/]+/, ''))
+      if (url.includes('/financialyears')) {
+        return new Response(JSON.stringify({ FinancialYears: [
+          { Id: 1, FromDate: '2025-01-01', ToDate: '2025-12-31' },
+          { Id: 2, FromDate: '2026-01-01', ToDate: '2026-12-31' },
+        ] }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      }
+      const id = /financialyear=(\d+)/.exec(url)?.[1]
+      const body = id ? exports.get(id) : undefined
+      if (!body) return new Response('not found', { status: 404 })
+      return new Response(new TextEncoder().encode(body), { status: 200, headers: { 'Content-Type': 'application/octet-stream' } })
+    }) as typeof fetch)
+    try {
+      const { supabase, payloads } = books([settingRow('company-1')])
+      await sweep(supabase)
+
+      expect(requested.filter((path) => path.includes('/sie/4'))).toEqual([
+        expect.stringContaining('financialyear=1'), expect.stringContaining('financialyear=2'),
+      ])
+      const submitted = vi.mocked(submitSIEJob).mock.calls.map((call) => call[3] as string)
+      expect(submitted).toHaveLength(2)
+      expect(submitted.map((content) => Buffer.byteLength(content, 'utf8') > 39 * 1024 * 1024)).toEqual([true, true])
+      expect(finalRun(payloads)).toMatchObject({ outcome: 'added' })
+    } finally {
+      fetchSpy.mockRestore()
+    }
+  }, 120_000)
 
   it('records a night with nothing new, and the possible duplicates it left out', async () => {
     vi.mocked(submitSIEJob).mockRejectedValue(sieAppendRefusalError(appendNothingNewRefusal(40, 2)))
@@ -246,7 +421,7 @@ describe('a night of the top-up', () => {
     const { supabase, payloads } = books([settingRow('company-1')])
     await sweep(supabase)
     expect(resolveConsent).toHaveBeenLastCalledWith('company-1', 'consent-1', { rejectedAccessToken: 'old' })
-    expect(fetchProviderSieFiles).toHaveBeenLastCalledWith('fortnox', 'new', undefined, { years: [2026] })
+    expect(fetchProviderSieFiles).toHaveBeenLastCalledWith('fortnox', 'new', undefined, { years: [2026], fileLimitAtSubmit: true })
     expect(finalRun(payloads)).toMatchObject({ outcome: 'added', added: 3 })
   })
 
@@ -469,9 +644,16 @@ describe('fortnoxTopupErrorVerdict', () => {
     ['a register Fortnox closed', new ProviderCallError('PROVIDER_RESOURCE_FORBIDDEN', 'fortnox', 'Saknar behörighet'), true],
     ['a year Fortnox no longer has', new FiscalYearSelectionError([2025]), true],
     ['a run out of time', new ExecutionBudgetExceeded('fortnox-topup'), false],
+    // One year alone passes the SIE request limit: it will not shrink by the next night.
+    ['a year too large for one fetch', new SieRequestLimitError('bytes', 64 * 1024 * 1024), true],
+    ['a year whose response passed the byte quota', new ResponseByteLimitExceeded(64 * 1024 * 1024), true],
     ['an error nobody expected', new Error('boom'), false],
   ])('%s: stop %s', (_label, error, stop) => {
     expect(fortnoxTopupErrorVerdict(error).stop).toBe(stop)
+  })
+
+  it('names a year too large for one fetch instead of an unexpected error', () => {
+    expect(fortnoxTopupErrorVerdict(new SieRequestLimitError('bytes', 1)).reason.code).toBe('FORTNOX_TOPUP_SIE_TOO_LARGE')
   })
 
   it('names the year Fortnox no longer has', () => {
