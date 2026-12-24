@@ -229,7 +229,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
     const { data: invoice, error: fetchErr } = await ctx.supabase
       .from('invoices')
       .select(
-        `${INVOICE_MARK_PAID_RESPONSE_COLUMNS}, journal_entry_id, deduction_total, is_self_billed, customer:customers(id, name, customer_type), items:invoice_items(${INVOICE_ITEM_FULL_COLUMNS})`,
+        `${INVOICE_MARK_PAID_RESPONSE_COLUMNS}, journal_entry_id, deduction_total, is_self_billed, external_invoice_number, customer:customers(id, name, customer_type), items:invoice_items(${INVOICE_ITEM_FULL_COLUMNS})`,
       )
       .eq('company_id', ctx.companyId!)
       .eq('id', invoiceId)
@@ -246,6 +246,9 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
     }
 
     const typed = invoice as unknown as Invoice & { customer?: { name?: string } }
+    // The customer's number on a self-billed invoice is read for the verifikat's
+    // text: the answers built from this row leave it out, as the stored row does.
+    const { external_invoice_number: _customersNumber, ...shown } = typed
 
     // The account the entry debits (a refund credits): the one the caller
     // names, else the invoice's payee, else the primary bank account. Asked
@@ -289,7 +292,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
         })
       }
       const { items: _refundItems, customer: _refundCustomer, journal_entry_id: _creditVoucher, deduction_total: _refundDeduction, ...refundHeader } =
-        typed as Invoice & { deduction_total?: number | null }
+        shown as typeof shown & { deduction_total?: number | null }
       if (refund.dryRun) {
         return dryRunPreview(
           {
@@ -615,7 +618,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
       if (typeof previewAccount !== 'string') return previewAccount
       return dryRunPreview(
         {
-          ...typed,
+          ...shown,
           status: newStatus,
           paid_amount: newPaidAmount,
           remaining_amount: newRemaining,
@@ -718,7 +721,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
       .eq('id', invoiceId)
       .maybeSingle()
     const { items: _items, customer: _customer, journal_entry_id: _registration, deduction_total: _deduction, ...header } =
-      typed as Invoice & { deduction_total?: number | null }
+      shown as typeof shown & { deduction_total?: number | null }
     const updated = stored ?? {
       ...header,
       status: settledStatus,

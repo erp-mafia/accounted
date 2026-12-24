@@ -293,6 +293,7 @@ import {
   type InvoiceWriteItemInput,
 } from '@/lib/invoices/build-invoice-write'
 import { deleteDraftInvoice } from '@/lib/invoices/delete-draft-invoice'
+import { invoiceDisplayNumber } from '@/lib/invoices/display'
 import { isEditableInvoiceDraft } from '@/lib/invoices/is-editable-draft'
 import { replaceInvoiceItems } from '@/lib/invoices/replace-invoice-items'
 import {
@@ -2812,11 +2813,11 @@ async function commitMarkInvoicePaid(
         return {
           error: alreadyBooked
             ? `Möjlig dubbelbokning: banktransaktionen som ser ut att vara betalningen för faktura ` +
-              `${invoice.invoice_number} är redan bokförd som en egen verifikation. Bokför inte betalningen ` +
+              `${invoiceDisplayNumber(invoice)} är redan bokförd som en egen verifikation. Bokför inte betalningen ` +
               `igen: rätta dubbelbokföringen i stället (vänd en av verifikationerna med storno och koppla underlaget ` +
               `till den som blir kvar). Kör om med allow_duplicate=true bara om det verkligen är en separat betalning.`
             : `Möjlig dubbelbetalning: en obokförd banktransaktion ser ut att vara betalningen för faktura ` +
-              `${invoice.invoice_number}. Matcha banktransaktionen mot fakturan (gnubok_match_transaction_to_invoice) ` +
+              `${invoiceDisplayNumber(invoice)}. Matcha banktransaktionen mot fakturan (gnubok_match_transaction_to_invoice) ` +
               `i stället för att bokföra en separat betalning. Om det verkligen rör sig om en annan betalning, ` +
               `kör om med allow_duplicate=true.`,
           status: 409,

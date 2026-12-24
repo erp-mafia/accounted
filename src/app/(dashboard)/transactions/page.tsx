@@ -142,6 +142,7 @@ import { ACTIVE_COMPANY_CHANGED, noteActiveCompanyChanged } from '@/lib/company/
 import { getCountryName } from '@/lib/vat/country-codes'
 import { resolveDetachErrorMessage } from '@/components/transactions/detach-underlag'
 import { cn, formatCurrency, formatDate } from '@/lib/utils'
+import { invoiceNumberOf } from '@/lib/bookkeeping/invoice-number'
 import { roundOre } from '@/lib/money'
 import type { TransactionCategory, CreateTransactionInput, Invoice, Customer, SupplierInvoice, Supplier, VatTreatment, EntityType, BookingTemplateLibrary } from '@/types'
 import type { ReverseChargeKind } from '@/lib/bookkeeping/vat-entries'
@@ -762,7 +763,7 @@ export default function TransactionsPage() {
   }
   const categoryLabelFor = (tx: TransactionWithInvoice): string | null => {
     if (tx.potential_invoice && !tx.invoice_id)
-      return t('cat_hint_invoice', { number: tx.potential_invoice.invoice_number ?? '' })
+      return t('cat_hint_invoice', { number: invoiceNumberOf(tx.potential_invoice) ?? '' })
     if (tx.potential_supplier_invoice) return t('cat_hint_supplier_invoice')
     if (tx.potential_rot_rut_payout) return t('cat_hint_rot_rut')
     if (tx.potential_expense_payout) return t('cat_hint_expense')
@@ -2780,7 +2781,7 @@ export default function TransactionsPage() {
             selectedTransaction.potential_supplier_invoice!.supplier_invoice_number,
             selectedTransaction.potential_supplier_invoice!.arrival_number,
           )} markerad som betald`
-        : `Faktura ${selectedTransaction.potential_invoice!.invoice_number} markerad som betald`
+        : `Faktura ${invoiceNumberOf(selectedTransaction.potential_invoice!) ?? ''} markerad som betald`
       toast({ title: isSupplier ? 'Leverantörsfaktura matchad' : 'Faktura matchad', description: label })
       setMatchDialogOpen(false)
       setMatchAlreadyBooked(null)

@@ -7,6 +7,7 @@ import {
   createInvoicePaymentJournalEntry,
 } from '@/lib/bookkeeping/invoice-entries'
 import { buildInvoiceCashPartialLines } from '@/lib/bookkeeping/invoice-lines'
+import { invoiceMatchPaymentDescription } from '@/lib/bookkeeping/invoice-payment-lines'
 import { fiscalPeriodForBooking } from '@/lib/bookkeeping/booking-period'
 import { findFiscalPeriod } from '@/lib/bookkeeping/engine'
 import { invoicePaymentBusinessEvent, type InvoicePaymentPostingContext } from '@/lib/bookkeeping/invoice-business-events'
@@ -519,9 +520,7 @@ export async function settleInvoicePayment(
         const input: CreateJournalEntryInput = {
           fiscal_period_id: fiscalPeriodId,
           entry_date: paymentDate,
-          description: invoice.customer?.name
-            ? `Inbetalning kundfaktura ${invoice.invoice_number}, ${invoice.customer.name}`
-            : `Inbetalning kundfaktura ${invoice.invoice_number}`,
+          description: invoiceMatchPaymentDescription(invoice),
           source_type: sourceType,
           source_id: invoice.id,
           lines: customLines,

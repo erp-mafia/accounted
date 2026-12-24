@@ -4,7 +4,7 @@ import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { chunk } from '@/lib/utils'
 import { MATCHABLE_SUPPLIER_INVOICE_STATUSES } from '@/lib/bookkeeping/matchable-statuses'
 import { filterOwedInvoices } from './overdue'
-import { invoiceNumberOf } from './display'
+import { invoiceNumberOf } from '@/lib/bookkeeping/invoice-number'
 import {
   closedLookupNumbers,
   resolvePastedReferences,
@@ -98,7 +98,7 @@ export async function searchOpenInvoices<T extends PickerRow>(
 
   // A received self-billing invoice has no number of ours (invoice_number is
   // null): the number on it is the customer's, in external_invoice_number
-  // (invoiceNumberOf, lib/invoices/display).
+  // (invoiceNumberOf, lib/bookkeeping/invoice-number).
   const byExternalNumber = rowsOf<T>(
     filterOwedInvoices(
       supabase.from('invoices').select('*, customer:customers(*)').eq('company_id', companyId),

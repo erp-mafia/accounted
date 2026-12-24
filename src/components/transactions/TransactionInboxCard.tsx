@@ -9,6 +9,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { useViewerLock } from '@/components/ui/viewer-lock'
 import { TD_CLASS, RowSelectCheckbox, HOVER_REVEAL_CLASS } from '@/components/ui/dry-table'
+import { invoiceNumberOf } from '@/lib/bookkeeping/invoice-number'
 import { cn, formatDate, formatRowAmount } from '@/lib/utils'
 import { isImportedTransaction } from '@/lib/transactions/origin'
 import { canOfferSplitMatch } from '@/lib/transactions/split-match'
@@ -284,7 +285,7 @@ export default function TransactionInboxCard({
   const skvCounterpartLabel = t('skv_counterpart')
 
   const matchLabel = hasInvoiceMatch
-    ? t('match_invoice_btn', { number: transaction.potential_invoice!.invoice_number ?? '' })
+    ? t('match_invoice_btn', { number: invoiceNumberOf(transaction.potential_invoice!) ?? '' })
     : hasSupplierInvoiceMatch
       ? t('match_supplier_invoice_btn', {
           number: transaction.potential_supplier_invoice!.supplier_invoice_number ?? '',

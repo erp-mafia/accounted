@@ -9,6 +9,7 @@ import { getDisplayTotal, hasOreToRound } from './invoice-rounding'
 import { dbError } from '@/lib/errors/db-error'
 import { createLogger } from '@/lib/logger'
 import { ORE_TOLERANCE, equalOre, roundOre, sumOre } from '@/lib/money'
+import { invoiceNumberOf } from './invoice-number'
 import { postingPort } from '@/lib/posting/port'
 import { assertAccruedIncomeLinesBookable } from './accruals/accrued-cost-guard'
 import {
@@ -283,7 +284,7 @@ export function buildInvoicePaymentLines(
   const isPartial = paymentAmount != null
   const desc = buildInvoiceDescription(
     isPartial ? 'Delbetalning kundfaktura' : 'Inbetalning kundfaktura',
-    invoice.invoice_number,
+    invoiceNumberOf(invoice),
     customerName,
     invoice.id,
   )

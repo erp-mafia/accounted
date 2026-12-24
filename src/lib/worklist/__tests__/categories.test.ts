@@ -904,6 +904,19 @@ describe('listSuggestedMatches', () => {
     expect(findCalls('transactions', 'select')).toEqual([])
   })
 
+  it("names a self-billed invoice by the customer's number", async () => {
+    enqueue({
+      data: [{
+        id: 'tx-1', date: '2026-06-01', description: 'KUND AB', amount: 423, currency: 'SEK',
+        potential_invoice_id: 'inv-1', potential_supplier_invoice_id: null,
+      }],
+    })
+    enqueue({ data: [{ id: 'inv-1', invoice_number: null, external_invoice_number: 'S2263', total: 423, customer: { name: 'Kund AB' } }] })
+
+    const matches = await listSuggestedMatches(supabase, COMPANY)
+    expect(matches).toMatchObject([{ kind: 'invoice', candidate_id: 'inv-1', candidate_number: 'S2263' }])
+  })
+
   it('maps invoice and supplier-invoice hints to confirmable rows', async () => {
     enqueue({
       data: [

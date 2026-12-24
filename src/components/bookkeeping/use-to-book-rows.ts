@@ -18,6 +18,7 @@ import {
   type ToBookRow,
   type ToBookSuggestionSources,
 } from '@/lib/bookkeeping/to-book'
+import { invoiceNumberOf } from '@/lib/bookkeeping/invoice-number'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { findSalaryRunPayouts, salaryRunHref } from '@/lib/transactions/salary-run-payouts'
 import { createClient } from '@/lib/supabase/client'
@@ -142,7 +143,7 @@ async function readSuggestions(companyId: string, rows: readonly ToBookBankRow[]
     for (const invoice of Object.values(matches.invoiceMap)) {
       counterparts.invoices.set(invoice.id, {
         id: invoice.id,
-        number: invoice.invoice_number ?? null,
+        number: invoiceNumberOf(invoice),
         counterparty: invoice.customer?.name ?? null,
         date: invoice.invoice_date ?? null,
         remaining: Number(invoice.remaining_amount),
@@ -168,7 +169,7 @@ async function readSuggestions(companyId: string, rows: readonly ToBookBankRow[]
     }
     for (const row of asked) {
       const invoice = row.potential_invoice_id ? matches.invoiceMap[row.potential_invoice_id] : undefined
-      if (invoice) invoices.set(row.id, { number: invoice.invoice_number ?? null })
+      if (invoice) invoices.set(row.id, { number: invoiceNumberOf(invoice) })
       const supplierInvoice = row.potential_supplier_invoice_id
         ? matches.supplierInvoiceMap[row.potential_supplier_invoice_id]
         : undefined

@@ -28,6 +28,7 @@ import {
 } from '@/lib/bookkeeping/matchable-statuses'
 import type { LineDimensions } from '@/components/bookkeeping/payment-line-dimensions'
 import type { PaymentLinePayload, PaymentPreviewLine } from '@/components/bookkeeping/payment-preview-lines'
+import { invoiceNumberOf } from '@/lib/bookkeeping/invoice-number'
 import { ORE_ROUNDING_ACCOUNT, parseDecimalInput } from '@/lib/money'
 import { PAYMENT_FEE_ACCOUNT } from '@/lib/bookkeeping/payment-fee'
 import { BankHeldPaymentNotes, useBankHeldPaymentWarnings } from '@/components/payments/BankHeldPaymentNotes'
@@ -872,7 +873,7 @@ export default function InvoiceMatchDialog({
                 <div className="min-w-0">
                   <div className="text-[12px] font-medium leading-4 text-muted-foreground">{t('invoice_label')}</div>
                   <div className="mt-1 truncate text-[15px] font-medium leading-7 text-strong">
-                    {t('invoice_number', { number: transaction.potential_invoice!.invoice_number ?? '' })}
+                    {t('invoice_number', { number: invoiceNumberOf(transaction.potential_invoice!) ?? '' })}
                     {' · '}
                     {transaction.potential_invoice!.customer?.name || t('unknown_customer')}
                   </div>
