@@ -66,4 +66,9 @@ describe('failure-toast guard', () => {
       { file: 'components/SaveDialog.tsx', line: 4 },
     ])
   })
+
+  it('leaves out the one file that says a reason the page did not get to show', () => {
+    const root = fixture({ 'components/ui/lost-failure.ts': TOASTS, 'components/invoices/lost-failure.ts': TOASTS.split('\n')[0] })
+    expect(findFailureToasts(root)).toEqual([{ file: 'components/invoices/lost-failure.ts', line: 1 }])
+  })
 })

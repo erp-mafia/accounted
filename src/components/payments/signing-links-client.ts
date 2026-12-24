@@ -10,15 +10,8 @@
 
 import type { SigningClient } from './BankIdSigningFlow'
 import { failureEndsPolling } from '@/lib/http/failed-request'
-import {
-  PaymentsClientError,
-  psuAuthoriserBody,
-  type PaymentOrderStatus,
-  type SigningBatchStatus,
-  type SigningMethod,
-  type SigningView,
-  type SkattekontoPaymentWarning,
-} from './payments-client'
+import type { SigningLinkPageData as ServedSigningLinkPage } from '@/lib/payments/orders/signing-links'
+import { PaymentsClientError, psuAuthoriserBody, type SigningMethod, type SigningView } from './payments-client'
 
 async function send<T>(input: string, init?: RequestInit): Promise<T> {
   const res = await fetch(input, {
@@ -86,37 +79,11 @@ export function openLinksByOrder(links: readonly OpenSigningLink[]): Map<string,
 // Token: the page at /betala/<token>
 // ---------------------------------------------------------------------------
 
-export type SigningLinkState = 'ready' | 'in_signing' | 'second_signature' | 'done' | 'changed'
+/** What a server from before these leaves out. */
+type AbsentFromOlderServers = 'second_signature_here' | 'possible_duplicates'
 
-/** GET /api/betala/:token, and what the page is rendered with on the server. */
-export interface SigningLinkPageData {
-  state: SigningLinkState
-  company_name: string
-  requester: string
-  note: string | null
-  expires_at: string
-  bank_name: string | null
-  account: { name: string | null; iban: string | null }
-  order_count: number
-  total_amount: number
-  currency: string
-  orders: Array<{
-    payment_order_id: string
-    payee_name: string
-    payee_label: string
-    amount: number
-    currency: string
-    requested_execution_date: string
-    reference_type: 'ocr' | 'message'
-    reference: string
-    status: PaymentOrderStatus
-  }>
-  signing: { batch_id: string; status: SigningBatchStatus } | null
-  /** The bank waits for another signatory and takes that signature through the API, not in its online bank. Absent from servers before it. */
-  second_signature_here?: boolean
-  /** A payment to the skattekonto in the basket: the payments of the same amount that may already pay what it pays. Absent from servers before it. */
-  possible_duplicates?: SkattekontoPaymentWarning[]
-}
+/** GET /api/betala/:token, and what the page is rendered with on the server: the shape the route answers with, one definition. */
+export type SigningLinkPageData = Omit<ServedSigningLinkPage, AbsentFromOlderServers> & Partial<Pick<ServedSigningLinkPage, AbsentFromOlderServers>>
 
 export function signingLinkBase(token: string): string {
   return `/api/betala/${encodeURIComponent(token)}`

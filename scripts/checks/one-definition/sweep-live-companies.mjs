@@ -19,7 +19,6 @@ export default {
   sanctioned: ['lib/company/live-company.ts'],
   allowed: {
     'app/api/account/delete/route.ts': BEFORE_HOME,
-    'app/api/company/check-org-number/route.ts': BEFORE_HOME,
     'app/api/company/route.ts': BEFORE_HOME,
     'app/api/v1/api-key/route.ts': BEFORE_HOME,
     'app/api/v1/companies/route.ts': BEFORE_HOME,

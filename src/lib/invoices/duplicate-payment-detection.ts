@@ -569,6 +569,19 @@ function pickExplainingSet(
 }
 
 /**
+ * Pure: whether some set of the pool that explains the row contains the voucher, not only the best set.
+ * Reads the whole pool: the set a row got may lie past the search's cap once other rows had theirs.
+ */
+function isInSomeSet(voucherId: string, pool: SetCandidate[], targetSek: number): boolean {
+  const voucher = pool.find((c) => c.id === voucherId)
+  if (!voucher) return false
+  const rest = roundOre(targetSek - voucher.amount)
+  if (rest <= 0) return rest === 0
+  const others = pool.filter((c) => c.id !== voucherId && c.bank_account_number === voucher.bank_account_number)
+  return findExactCoveringSet(rest, others, { maxSize: EXPLAINING_SET_MAX_VOUCHERS - 1, maxCandidates: others.length }) !== null
+}
+
+/**
  * Find the vouchers that already book this bank row, allowing the row to be
  * explained by SEVERAL of them.
  *
@@ -641,6 +654,8 @@ export interface ExplainingSetBatchRow {
   currency: string | null
   amount_sek?: number | null
   exchange_rate?: number | null
+  /** A row set aside: it gets no set, and no other row gets a voucher that some set explaining it contains. */
+  set_aside?: boolean
 }
 
 /**
@@ -650,7 +665,8 @@ export interface ExplainingSetBatchRow {
  * detector per row would cost five queries a row. This fetches the account's
  * legs once over the union of the rows' windows and the link anchors once,
  * then evaluates each row exactly as detectExplainingVoucherSet does (same
- * candidates, same anchors, same search).
+ * candidates, same anchors, same search), unless a caller asks for one of the
+ * two narrower readings below.
  *
  * A voucher explains at most ONE row per call. The 1:N link that confirms a
  * proposal does not refuse a voucher another row already settles (manualLink
@@ -659,13 +675,28 @@ export interface ExplainingSetBatchRow {
  * same-date sets first, then smaller sets, then older rows; a row whose set
  * was partly consumed is searched again against what is left.
  *
+ * A row with `set_aside` was judged in an earlier call, which stored nothing of
+ * what it took. It holds every voucher some set explaining it contains, as the
+ * unexplained legs of `bankAccountNumber` stand now, whichever rows are in the
+ * call and in whatever order.
+ *
+ * `oneDayWithin` takes only sets whose vouchers share one day, at most that many
+ * days from the row: amounts picked from two weeks add up to a row by chance.
+ *
  * Rows that cannot be stated in SEK or carry no amount are skipped. Fails
  * open (empty map) when the scan or a link lookup fails, like the single
- * detector; callers log the miss.
+ * detector; callers log the miss. With `throwOnFailure` it throws instead, for
+ * a caller that hides rows on the answer.
  */
 export async function detectExplainingVoucherSets(
   supabase: SupabaseClient,
-  args: { companyId: string; bankAccountNumber: string | null; transactions: ExplainingSetBatchRow[] },
+  args: {
+    companyId: string
+    bankAccountNumber: string | null
+    transactions: ExplainingSetBatchRow[]
+    oneDayWithin?: number
+    throwOnFailure?: boolean
+  },
 ): Promise<Map<string, ExplainingVoucherSet>> {
   const result = new Map<string, ExplainingVoucherSet>()
 
@@ -725,6 +756,7 @@ export async function detectExplainingVoucherSets(
       throw new Error(error.message)
     }
   } catch (err) {
+    if (args.throwOnFailure) throw err
     // Fails open (see above): no row is proposed as explained, so nothing is settled on it.
     log.warn('unexplained bank legs could not be read; no explaining set is proposed', {
       companyId: args.companyId,
@@ -750,16 +782,57 @@ export async function detectExplainingVoucherSets(
   const linkedIds = new Set<string>()
 
   const consumed = new Set<string>()
-  const search = ({ row, target }: { row: ExplainingSetBatchRow; target: SetTarget }) => {
-    const pool = Array.from(collectSetCandidates(legs, target).values()).filter(
-      (c) => !linkedIds.has(c.journal_entry_id) && !consumed.has(c.journal_entry_id),
-    )
-    return pool.length === 0 ? null : pickExplainingSet(pool, target.targetSek, row.date)
+  // By day: a row reads the days of its own window, not every leg of the batch.
+  const legsOfDay = new Map<string, BankLegRow[]>()
+  for (const leg of legs) {
+    const day = legsOfDay.get(leg.journal_entry.entry_date)
+    if (day) day.push(leg)
+    else legsOfDay.set(leg.journal_entry.entry_date, [leg])
+  }
+  const reach = Math.min(args.oneDayWithin ?? SET_DATE_WINDOW_DAYS, SET_DATE_WINDOW_DAYS)
+  const offsets = Array.from({ length: 2 * reach + 1 }, (_, i) => (i % 2 ? -1 : 1) * Math.ceil(i / 2))
+  const poolOfDay = (target: SetTarget, day: string): SetCandidate[] =>
+    Array.from(collectSetCandidates(legsOfDay.get(day) ?? [], target).values())
+  /** The candidates a set may be picked from: the row's window, or with `oneDayWithin` each day by itself, nearest first. */
+  const poolsOf = (target: SetTarget): SetCandidate[][] => {
+    const days = offsets.map((offset) => poolOfDay(target, isoDateOffset(target.dateMs, offset)))
+    return args.oneDayWithin === undefined ? [days.flat()] : days
+  }
+
+  const setAside = prepared.filter(({ row }) => row.set_aside)
+  const free = new Set<string>()
+  /** Whether a row set aside may have taken the voucher. Asked only of a voucher another row would get. */
+  const isHeld = ({ journal_entry_id: id, entry_date }: ExplainingVoucher): boolean => {
+    if (free.has(id)) return false
+    const dateMs = new Date(entry_date).getTime()
+    const held = setAside.some(({ target }) => {
+      if (Math.abs(dateMs - target.dateMs) > reach * DAY_MS) return false
+      const pool = args.oneDayWithin === undefined ? poolsOf(target).flat() : poolOfDay(target, entry_date)
+      return isInSomeSet(id, pool, target.targetSek)
+    })
+    if (!held) free.add(id)
+    return held
+  }
+
+  const search = ({ row, target }: { row: ExplainingSetBatchRow; target: SetTarget }): ExplainingVoucherSet | null => {
+    const pools = poolsOf(target)
+    for (;;) {
+      const [set] = pools
+        .flatMap((pool) => {
+          const left = pool.filter((c) => !linkedIds.has(c.journal_entry_id) && !consumed.has(c.journal_entry_id))
+          return pickExplainingSet(left, target.targetSek, row.date) ?? []
+        })
+        .sort((a, b) => a.vouchers.length - b.vouchers.length)
+      const held = set?.vouchers.filter(isHeld) ?? []
+      if (held.length === 0) return set ?? null
+      for (const { journal_entry_id } of held) consumed.add(journal_entry_id)
+    }
   }
 
   // Every row against the whole pool first, then the strongest claims settle first.
   const claims: Array<{ row: ExplainingSetBatchRow; target: SetTarget; set: ExplainingVoucherSet }> = []
   for (const p of prepared) {
+    if (p.row.set_aside) continue
     const set = search(p)
     if (set) claims.push({ ...p, set })
   }

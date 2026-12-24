@@ -3,6 +3,7 @@ import { getStructuredError } from '@/lib/errors/get-structured-error'
 import { HouseworkTypeSchema } from '../schemas'
 import { STANDARD_VOUCHER_SERIES_MAP } from '@/lib/bookkeeping/voucher-series-resolver'
 import { parseCustomIssuanceLines } from '@/lib/invoices/issuance-custom-lines'
+import { makeInvoice } from '@/tests/helpers'
 import {
   // Enums
   EntityTypeSchema,
@@ -1641,7 +1642,7 @@ describe('single-side line rule (#2551)', () => {
           { account_number: '1510', debit_amount: 125, credit_amount: 125 },
           { account_number: '3001', debit_amount: 0, credit_amount: 100 },
         ],
-      })
+      }, makeInvoice())
     ).toMatchObject({ ok: false, error: 'invalid_lines', details: { reason: 'both_sides', index: 0 } })
   })
 

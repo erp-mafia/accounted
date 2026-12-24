@@ -69,6 +69,7 @@ import { holdDocumentImportSlice, releaseDocumentImportSlice } from './lib/docum
 import { fetchFortnoxAssetPreview } from './lib/import-assets'
 import { countUnderlagOnReplacedCopies } from './lib/replaced-copy-underlag'
 import { countImportedVouchersWithoutUnderlag } from './lib/underlag-not-fetched'
+import { UNDERLAG_SLICE_STARTED_KEY } from '@/lib/providers/underlag-fetch'
 import { supportsUnderlagImport, underlagRunLacksVoucherFiles } from '@/lib/providers/underlag-import'
 import { reconcileSupplierInvoiceVouchers } from '@/lib/invoices/bulk-reconcile-supplier-vouchers'
 import { relinkRegistrationVouchers } from './lib/relink-registration-vouchers'
@@ -2444,6 +2445,15 @@ export const arcimMigrationExtension: Extension = {
         const latest = hold?.run ?? kept
         const ownRun = cursor !== null && run !== null && latest?.startedAt === run ? latest : null
 
+        // The run tells of this slice only when it answers, and a company's
+        // first fetch keeps no run to hold. This row says from the start that
+        // underlag are on their way, so no year is closed under them
+        // (lib/providers/underlag-fetch.ts). A slice that cannot say so stops
+        // before anything is asked of the provider, and the page tries again.
+        const onStart = async (provider: string) => {
+          if (!dryRun) await ctx.settings?.set(UNDERLAG_SLICE_STARTED_KEY, { provider })
+        }
+
         try {
           const result = await importProviderDocuments({
             supabase,
@@ -2453,6 +2463,7 @@ export const arcimMigrationExtension: Extension = {
             dryRun,
             cursor,
             savedRun: ownRun,
+            onStart,
           })
           // Where this slice really started: the same rule the import applied.
           const startCursor = continuationCursor(ownRun, result.provider, cursor)

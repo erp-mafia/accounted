@@ -27,7 +27,7 @@
     "payments -> invoicing": 4,
     "supplier-invoices -> invoicing": 4,
     "transactions -> collections": 1,
-    "transactions -> invoicing": 23,
+    "transactions -> invoicing": 24,
     "transactions -> skatteverket": 10,
     "transactions -> supplier-invoices": 1
   },
@@ -37,6 +37,7 @@
   "compositionSeams": {
     "importers": [
       "lib/bookkeeping/engine.ts -> lib/composition/reversal-hooks",
+      "lib/bookkeeping/underlag-fetch-hold.ts -> lib/composition/underlag-fetch",
       "lib/bookkeeping/voucher-warnings-guard.ts -> lib/composition/voucher-block-warnings",
       "lib/cash-accounts/ledger-change.ts -> lib/composition/ledger-move-twins",
       "lib/events/outbox-dispatcher.ts -> lib/composition/async-event-consumers",
@@ -125,6 +126,7 @@
       "lib/composition/reversal-hooks.ts -> lib/supplier-invoices/registration-reversal",
       "lib/composition/saved-facts.ts -> lib/agent-context/remembered-facts",
       "lib/composition/unbooked-bank-lines.ts -> lib/transactions/unbooked",
+      "lib/composition/underlag-fetch.ts -> lib/providers/underlag-fetch",
       "lib/composition/voucher-block-warnings.ts -> lib/invoices/voucher-open-invoice-warning",
       "lib/composition/voucher-block-warnings.ts -> lib/vat/voucher-filed-period-warning",
       "lib/composition/voucher-block-warnings.ts -> lib/vat/voucher-rc-basis-twice-warning"

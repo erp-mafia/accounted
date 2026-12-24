@@ -809,13 +809,13 @@ Example response `200`:
 **Undo a periodisering set up by hand: cancel its months not yet posted and storno the months it posted.**
 `scope:bookkeeping:write · risk:medium · idempotent · dry-run`
 
-Ångra periodisering. The months not yet posted are cancelled and every month the plan posted is stornoed (dated today when today lies in that month's fiscal year, else on the month's own date), so the whole amount is back on the balance account. Only a manual plan: an invoice's plan is cancelled by crediting the invoice. Dry-runnable: the dry run lists the months it would cancel and reverse.
+Ångra periodisering. The months not yet posted are cancelled and every month the plan posted is stornoed (dated today when today lies in that month's fiscal year, else on the month's own date), so the whole amount is back on the balance account. Only a manual plan: an invoice's plan is cancelled by crediting the invoice, and is taken here only to finish a credit that left a month unreversed. Dry-runnable: the dry run lists the months it would cancel and reverse.
 
 **Use when:** A manual periodisering was set up wrong (amount, accounts, months), or the item it spreads no longer exists.
 **Do not use for:** Booking the rest now (Lös upp nu), moving the end or the booking day (replan it), or an invoice's plan (credit the invoice).
 
 **Pitfalls:**
-- A month whose storno fails (a locked or closed year) keeps the plan active with failed_reversals > 0 and a last_error on the month: unlock and cancel again.
+- A month whose storno fails (a locked or closed year) keeps the plan active with failed_reversals > 0 and a last_error on the month that says what to do. Then cancel again: only the months still standing are reversed.
 - Reversing the origin verifikat runs the same undo on its own.
 
 | Parameter | In | Type | Required | Notes |
@@ -4251,6 +4251,7 @@ Closes and locks an imported historical räkenskapsår whose bokslut was done in
 - A running year answers 409 FISCAL_PERIOD_CLOSE_EXTERNAL_NOT_ENDED.
 - Unbooked bank transactions answer 400 PERIOD_HAS_UNBOOKED_TRANSACTIONS with the count in details.reason.
 - A year that an SIE import, or its undo, still holds answers 409 PERIOD_HAS_UNFINISHED_SIE_IMPORT: resume or undo the import first.
+- A year whose underlag (receipts and invoices) are still being fetched from the previous system answers 409 PERIOD_UNDERLAG_FETCH_UNFINISHED: a closed year takes no more of them. The fetch goes on by itself; retry when it is done, on /api/v1 with a new Idempotency-Key (this refusal is stored under the old one).
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -4477,6 +4478,7 @@ Sets locked_at on the period. Refuses if uncategorised business transactions rem
 - A period with uncategorised business transactions cannot be locked: 400 PERIOD_HAS_UNBOOKED_TRANSACTIONS, the message names the count.
 - An already locked period returns 409 PERIOD_LOCK_ALREADY_LOCKED; a closed one 409 PERIOD_ALREADY_CLOSED.
 - A year that an SIE import, or its undo, still holds returns 409 PERIOD_HAS_UNFINISHED_SIE_IMPORT: resume it (POST /imports/sie/{id}/resume) or undo it (POST /imports/sie/{id}/undo) first, then lock.
+- A year whose underlag (receipts and invoices) are still being fetched from the previous system returns 409 PERIOD_UNDERLAG_FETCH_UNFINISHED: a locked year takes no more of them. The fetch goes on by itself; retry when it is done, with a new Idempotency-Key (this refusal is stored under the old one).
 - Locking is reversible until /close: POST /fiscal-periods/{id}/unlock lifts it.
 
 | Parameter | In | Type | Required | Notes |

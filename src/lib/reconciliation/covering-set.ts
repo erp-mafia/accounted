@@ -71,6 +71,7 @@ export function findExactCoveringSet<T extends CoveringCandidate>(
       return a.candidate.id < b.candidate.id ? -1 : a.candidate.id > b.candidate.id ? 1 : 0
     })
     .slice(0, maxCandidates)
+  const amounts = new Set(pool.map((c) => c.ore))
 
   for (let size = 1; size <= Math.min(maxSize, pool.length); size++) {
     let best: { indices: number[]; distance: number } | null = null
@@ -84,6 +85,8 @@ export function findExactCoveringSet<T extends CoveringCandidate>(
         return
       }
       const slotsLeft = size - chosen.length
+      // The last slot takes exactly what is left: without a candidate of that amount there is nothing to walk.
+      if (slotsLeft === 1 && !amounts.has(remaining)) return
       for (let i = start; i <= pool.length - slotsLeft; i++) {
         const entry = pool[i]
         if (entry.ore > remaining) continue

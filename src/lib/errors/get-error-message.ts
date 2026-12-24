@@ -38,6 +38,7 @@ import {
   siCreateInvalidInputMessages,
 } from './structured-errors'
 import { EXTEND_FIRST_FISCAL_YEAR_SV } from './missing-fiscal-year'
+import { isIsoDateShaped } from '@/lib/invariants/iso-date'
 import { bankRowAlreadyBookedMessages } from './match-si-tx-already-booked'
 import { FOREIGN_KEY_REFUSAL_CODES, foreignKeyRefusal } from './foreign-key-refusal'
 import { DOCUMENT_PERIOD_LOCK_REFUSAL } from './document-period-lock-refusal'
@@ -1081,10 +1082,11 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
       // into a dead end (crm#1290).
 
       if (structured.code === 'TARGET_PERIOD_LOCKED') {
-        const details = structured.details as { lockDate?: string } | undefined
-        return details?.lockDate
-          ? `Räkenskapsperioden för det valda datumet är låst (t.o.m. ${details.lockDate}). Lås upp perioden för att flytta verifikationen dit.`
-          : 'Räkenskapsperioden för det valda datumet är låst. Lås upp perioden för att flytta verifikationen dit.'
+        // A year locked on its own carries the moment it was locked, no "t.o.m." date.
+        const lockDate = (structured.details as { lockDate?: string } | undefined)?.lockDate
+        return isIsoDateShaped(lockDate)
+          ? `Räkenskapsperioden för det valda datumet är låst (t.o.m. ${lockDate}). Lås upp perioden och försök igen.`
+          : 'Räkenskapsperioden för det valda datumet är låst. Lås upp perioden och försök igen.'
       }
 
       // Name each month-end an upplupen kostnad or intäkt cannot book on, and

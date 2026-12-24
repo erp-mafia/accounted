@@ -42,7 +42,8 @@ import { formatCurrency, formatDate } from '@/lib/utils'
  *            account masked. Nothing is written: it is the server's dry run
  *            (lib/salary/payment/pay-via-bank.ts). A run with a payment file,
  *            or one already marked paid, asks the person to confirm the
- *            salaries have not left another way. A correction run
+ *            salaries have not left another way, and a salary whose exact
+ *            amount has left the account around payday is named. A correction run
  *            (rättelsekörning) pays only the difference against the run it
  *            corrects: one muted line says so, and an employee it overpaid
  *            is left out and named in one attention sentence.

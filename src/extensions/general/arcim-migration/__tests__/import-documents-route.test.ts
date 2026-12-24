@@ -317,13 +317,49 @@ describe('POST /import-documents keeps the run outcome (crm#1410)', () => {
     )
   })
 
+  // The answer comes after the provider's whole listing, and a year closed in
+  // those minutes takes none of the files (lib/providers/underlag-fetch.ts).
+  it('says that a slice has begun before it answers, and leaves the kept run alone until then', async () => {
+    let atStart: unknown[] = []
+    const { ctx, set } = contextWithSettings()
+    ;(importProviderDocuments as Mock).mockImplementation(async (options) => {
+      await options.onStart('fortnox')
+      atStart = [...set.mock.calls]
+      return realSlice
+    })
+
+    await handler(request(false), ctx)
+
+    expect(atStart).toEqual([['document_import_slice_started', { provider: 'fortnox' }]])
+    expect(set).toHaveBeenLastCalledWith('document_import_run', expect.objectContaining({ scanned: 40, total: 3003 }))
+  })
+
   it('stores nothing for discovery', async () => {
-    ;(importProviderDocuments as Mock).mockResolvedValue({ ...realSlice, dryRun: true })
+    ;(importProviderDocuments as Mock).mockImplementation(async (options) => {
+      await options.onStart('fortnox')
+      return { ...realSlice, dryRun: true }
+    })
     const { ctx, set } = contextWithSettings()
 
     await handler(request(true), ctx)
 
     expect(set).not.toHaveBeenCalled()
+  })
+
+  // A year closed under a fetch nobody knows of takes none of its files.
+  it('fetches nothing when it cannot say that the slice has begun', async () => {
+    const fetched = vi.fn(() => realSlice)
+    ;(importProviderDocuments as Mock).mockImplementation(async (options) => {
+      await options.onStart('fortnox')
+      return fetched()
+    })
+    const { ctx } = contextWithSettings(vi.fn().mockRejectedValue(new Error('extension_data set failed')))
+
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(await handler(request(false), ctx))
+
+    expect(status).toBe(500)
+    expect(body.error.code).toBe('PROVIDER_IMPORT_DOCUMENTS_FAILED')
+    expect(fetched).not.toHaveBeenCalled()
   })
 
   it('answers the slice even when the summary cannot be stored', async () => {

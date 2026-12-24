@@ -25,6 +25,7 @@ import { parsePaymentSigningReturn, stripPaymentSigningReturn, type PaymentSigni
 import { formatCurrency } from '@/lib/utils'
 import { BankIdSigningFlow, type SigningFlowStage } from './BankIdSigningFlow'
 import { PaymentBasketList } from './PaymentBasketList'
+import { SalaryPaidLines } from './SalaryPaidLines'
 import { SkattekontoDuplicateLines } from './SkattekontoDuplicateLines'
 import {
   createSigningLinkClient,
@@ -87,7 +88,7 @@ export function PaymentSigningLinkPage({ token, initial }: PaymentSigningLinkPag
     if (stage === 'done' || stage === 'stopped') forgetSigningLinkPersonalNumber(token)
   }, [stage, token])
 
-  const orders = data.orders.map((o) => ({ id: o.payment_order_id, payee_name: o.payee_name, amount: o.amount, currency: o.currency }))
+  const orders = data.orders.map((o) => ({ id: o.payment_order_id, payee_name: o.payee_name, amount: o.amount, currency: o.currency, looks_paid: o.looks_paid }))
   const account = [data.account.name, data.account.iban].filter(Boolean).join(' ')
 
   // A signing of this link waits at the bank: poll it (BankID may be open, or
@@ -143,6 +144,12 @@ export function PaymentSigningLinkPage({ token, initial }: PaymentSigningLinkPag
       {signable && stage !== 'done' && (data.possible_duplicates ?? []).length > 0 && (
         <div className="mt-3 space-y-2">
           <SkattekontoDuplicateLines warnings={data.possible_duplicates ?? []} paymentsLink={false} />
+        </div>
+      )}
+      {/* So does a salary that looks paid already. */}
+      {signable && stage !== 'done' && orders.some((o) => o.looks_paid) && (
+        <div className="mt-3 space-y-2">
+          <SalaryPaidLines salaries={orders} />
         </div>
       )}
     </>

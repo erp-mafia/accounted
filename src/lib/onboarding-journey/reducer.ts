@@ -201,7 +201,7 @@ export type JourneyAction =
   | { type: 'MOMS_PERIOD_PICKED'; period: MomsPeriod }
   | { type: 'METHOD_PICKED'; method: 'accrual' | 'cash' }
   | { type: 'SUBMIT_SUCCEEDED' }
-  | { type: 'SUBMIT_FAILED'; code: 'org_number_invalid' | 'period_invalid' | 'generic' }
+  | { type: 'SUBMIT_FAILED'; code: 'org_number_invalid' | 'period_invalid' | 'company_exists' | 'generic' }
   | { type: 'BACK' }
   | { type: 'STATION_JUMP'; station: 0 | 1 | 2 | 3 }
 
@@ -983,6 +983,8 @@ export function journeyReducer(state: JourneyState, action: JourneyAction): Jour
       if (action.code === 'period_invalid') {
         return go(cleared, 'fy', { serverError: 'period_invalid' })
       }
+      // The duplicate stop says it, in front of the question; nothing failed.
+      if (action.code === 'company_exists') return cleared
       return stay(cleared, { serverError: 'generic' })
     }
 

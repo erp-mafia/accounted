@@ -107,6 +107,9 @@ export default function PaymentFileDialog({
   // strings so partially-typed numbers do not fight the user.
   const [amounts, setAmounts] = useState<Record<string, string>>({})
   const [dates, setDates] = useState<Record<string, string>>({})
+  // The page hands a new array each time it is drawn, and a toast is enough
+  // for that: only other invoices are read again, or what was typed would go.
+  const invoiceKey = invoiceIds.join(',')
 
   const loadPreview = useCallback(async () => {
     setLoading(true)
@@ -119,7 +122,7 @@ export default function PaymentFileDialog({
       const res = await fetch('/api/supplier-invoices/payment-batches/preview', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ids: invoiceIds }),
+        body: JSON.stringify({ ids: invoiceKey.split(',') }),
       })
       const body = await res.json()
       if (!res.ok) {
@@ -132,7 +135,7 @@ export default function PaymentFileDialog({
     } finally {
       setLoading(false)
     }
-  }, [invoiceIds, locale])
+  }, [invoiceKey, locale])
 
   useEffect(() => {
     if (open) loadPreview()
