@@ -29,6 +29,7 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { addDaysIso, todayIsoStockholm } from '@/lib/dates/iso'
+import { dbError } from '@/lib/errors/db-error'
 import { isSaneDateString } from '@/lib/invariants/iso-date'
 import { equalOre, roundOre } from '@/lib/money'
 import { generateTrialBalance } from '@/lib/reports/trial-balance'
@@ -71,7 +72,8 @@ export interface BankBalanceCheck {
   rest: number
 }
 
-export type BankBalanceCheckRefusal = 'NO_BANK_BALANCE' | 'FOREIGN_CURRENCY_ACCOUNT' | 'NO_FISCAL_PERIOD'
+/** Why there is no check. READ_FAILED: it could not be read (the callers' word for a check that threw), so nothing is known about the balance. */
+export type BankBalanceCheckRefusal = 'NO_BANK_BALANCE' | 'FOREIGN_CURRENCY_ACCOUNT' | 'NO_FISCAL_PERIOD' | 'READ_FAILED'
 
 export type BankBalanceCheckResult =
   | { check: BankBalanceCheck; refusal: null }
@@ -401,14 +403,33 @@ export async function bookedBalanceOnDay(
   date: string,
 ): Promise<number | null> {
   const { data, error } = await supabase.from('fiscal_periods').select('id, period_start, period_end').eq('company_id', companyId)
-  if (error) throw new Error(`Kunde inte läsa räkenskapsår: ${error.message}`)
+  if (error) throw dbError(error, 'Kunde inte läsa räkenskapsår')
   return bookedBalanceOn(supabase, companyId, (data ?? []) as unknown as FiscalPeriodRow[], accountNumber, date)
 }
 
 /**
+ * Whether a bank account is kept in another currency than the ledger. Its
+ * booked balance is in the ledger's currency, so neither the bank's balance
+ * nor one read off a statement can be held against it. Throws on a failed
+ * read: a currency that is not known is not the ledger's.
+ */
+export async function isKeptInForeignCurrency(
+  supabase: SupabaseClient,
+  companyId: string,
+  currency: string | null,
+): Promise<boolean> {
+  const { data, error } = await supabase.from('companies').select('ledger_currency').eq('id', companyId).maybeSingle()
+  if (error) throw dbError(error, 'Kunde inte läsa bolaget')
+  const ledgerCurrency = (data as { ledger_currency?: string | null } | null)?.ledger_currency ?? null
+  return !ledgerCurrency || (currency ?? 'SEK') !== ledgerCurrency
+}
+
+/**
  * The balance check for one bank cash account. Refuses, rather than guesses,
- * when there is no balance from the bank, when the account is kept in another
- * currency than the ledger, or when no fiscal year holds the bank's day.
+ * when the account is kept in another currency than the ledger, when there is
+ * no balance from the bank, or when no fiscal year holds the bank's day. The
+ * currency is judged first: NO_BANK_BALANCE is then an account whose booked
+ * balance can be held against a statement instead.
  * Throws on a failed read: a balance read that failed is no balance claim.
  *
  * With `on`, both sides are read at the end of that day instead of the bank's
@@ -422,6 +443,9 @@ export async function checkBankBalance(
   account: BankBalanceCheckAccount,
   options: { on?: string } = {},
 ): Promise<BankBalanceCheckResult> {
+  if (await isKeptInForeignCurrency(supabase, companyId, account.currency)) {
+    return { check: null, refusal: 'FOREIGN_CURRENCY_ACCOUNT' }
+  }
   const reported = await reportedBalance(supabase, companyId, account)
   // How far the bank's history reaches: the day the balance was read for
   // (its own day, else the fetch), even when its rows date it earlier.
@@ -438,27 +462,20 @@ export async function checkBankBalance(
   }
   const bankBalance = claim.balance
   const asOf = claim.date
-  const currency = account.currency ?? 'SEK'
 
-  const [companyRead, periodsRead, factsRead] = await Promise.all([
-    supabase.from('companies').select('ledger_currency').eq('id', companyId).maybeSingle(),
+  const [periodsRead, factsRead] = await Promise.all([
     supabase.from('fiscal_periods').select('id, period_start, period_end').eq('company_id', companyId),
     supabase.rpc('get_bank_balance_facts', {
       p_company_id: companyId,
       p_cash_account_id: account.id,
       p_include_unassigned: Boolean(account.is_primary),
-      p_currency: currency,
+      p_currency: account.currency ?? 'SEK',
       p_through: asOf,
     }),
   ])
-  if (companyRead.error) throw new Error(`Kunde inte läsa bolaget: ${companyRead.error.message}`)
   if (periodsRead.error) throw new Error(`Kunde inte läsa räkenskapsår: ${periodsRead.error.message}`)
   if (factsRead.error) throw new Error(`Kunde inte läsa bankens transaktioner: ${factsRead.error.message}`)
 
-  const ledgerCurrency = (companyRead.data as { ledger_currency?: string | null } | null)?.ledger_currency ?? null
-  if (!ledgerCurrency || currency !== ledgerCurrency) {
-    return { check: null, refusal: 'FOREIGN_CURRENCY_ACCOUNT' }
-  }
   const periods = (periodsRead.data ?? []) as FiscalPeriodRow[]
   if (!periods.some((p) => p.period_start <= asOf && asOf <= p.period_end)) {
     return { check: null, refusal: 'NO_FISCAL_PERIOD' }

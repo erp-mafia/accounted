@@ -276,7 +276,7 @@ describe('rdMonthWithoutAvdrag', () => {
         answered('a', 'hours_met', adjusted),
         answered('b', 'hours_met', { ...PENSION_ONLY, ...adjusted }),
         answered('c', 'hours_met', { ...adjusted, avgifter_basis: 0 }),
-        answered('d', 'hours_met', { ...adjusted, employee: { f_skatt_status: 'f_skatt' } }),
+        answered('d', 'hours_met', { ...adjusted, avgifter_basis: 0, avgifter_rate: 0, avgifter_category: 'exempt' }),
       ]),
     ).toEqual(['a adjusted', 'b', 'c', 'd'])
   })
@@ -298,7 +298,7 @@ describe('rdMonthWarnings', () => {
     avgifter_basis: 40000,
     avgifter_rate: 0.3142,
     avgifter_category: 'standard',
-    employee: { first_name: id, last_name: 'Test', rd_deduction: true, f_skatt_status: 'a_skatt' },
+    employee: { first_name: id, last_name: 'Test', rd_deduction: true },
     ...over,
   })
   const warn = (rows: RdMonthPayslip[], missing = new Map<string, string[]>()) =>

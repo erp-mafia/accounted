@@ -36,6 +36,8 @@ function sre(overrides: Record<string, unknown> = {}) {
     tax_withheld: 8000,
     tax_withheld_override: null,
     avgifter_rate: 0.3142,
+    avgifter_basis: 35000,
+    avgifter_category: 'standard',
     avgifter_amount: 10997,
     avgifter_amount_override: null,
     avgifter_basis_override: null,
@@ -122,8 +124,8 @@ describe('buildPayslipData', () => {
     // print it anyway.
     const data = buildPayslipData({
       run,
-      sre: sre({ avgifter_amount: 0, avgifter_amount_override: 5000, override_reason: 'fel' }),
-      employee: { ...employee, f_skatt_status: 'f_skatt' },
+      sre: sre({ avgifter_basis: 0, avgifter_category: 'exempt', avgifter_amount: 0, avgifter_amount_override: 5000, override_reason: 'fel' }),
+      employee,
       company: { name: 'Bolaget AB', org_number: '5560000000' },
       audience: EMPLOYER,
     })

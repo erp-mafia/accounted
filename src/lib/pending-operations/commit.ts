@@ -34,7 +34,7 @@ import {
 } from '@/lib/transactions/categorize-core'
 import { fetchExchangeRate, isExchangeRateTemporarilyUnavailable } from '@/lib/currency/riksbanken'
 import { matchPairs, setItemIgnored, unmatchLink } from '@/lib/reconciliation/actions'
-import { signOffAccount } from '@/lib/reconciliation/signoff'
+import { ReconciliationSignoffError, signOffAccount } from '@/lib/reconciliation/signoff'
 import { bookResidualAndLink, ReconciliationResidualError } from '@/lib/reconciliation/residual'
 import { SKATTEKONTO_ACCOUNT_KEY } from '@/lib/reconciliation/schemas'
 import { SkattekontoLinkError } from '@/lib/skatteverket/skattekonto-link'
@@ -7200,9 +7200,13 @@ async function commitReconciliationSignoff(
       data: { account_key: accountKey, signoff: result.signoff, bank_balance: result.bank_balance, warning: result.warning },
     }
   } catch (err) {
-    const code = (err as { code?: string }).code
+    // The policy refuses with its own error. Anything else is a read that
+    // failed, or the sign-off itself: nothing is signed, and nothing is wrong
+    // with the proposal.
+    if (!(err instanceof ReconciliationSignoffError)) return readFailureKeepsPending(err, companyId, 'reconciliation_signoff')
+    const code = err.code
     return {
-      error: err instanceof Error ? err.message : String(err),
+      error: err.message,
       errorCode: code,
       status: code === 'SIGNOFF_NOT_FOUND' ? 404 : code === 'ALREADY_SIGNED_OFF' || code === 'SIGNOFF_RACE' ? 409 : 400,
     }

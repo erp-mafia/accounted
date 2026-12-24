@@ -463,6 +463,31 @@ describe('ProviderStep, underlag no run fetched', () => {
     expect(html).toContain('the imported voucher is in the books but has no document')
   })
 
+  // "Stannade vid 0 av 0" read as nothing to fetch, and gave no reason.
+  it('says why a run stopped before it had a file, beside the count and the ways in', () => {
+    const stopped = {
+      provider: 'fortnox', startedAt: '2026-10-22T08:50:00Z', updatedAt: '2026-10-22T09:20:11Z', complete: false,
+      total: 0, scanned: 0, linked: 0, skipped: 0, unmatched: 0, failed: 0, locked: 0, lockedPeriods: [], unmatchedSamples: [],
+      unreachableSources: [], nextCursor: null, driver: 'server' as const, serverFailures: 5, stalled: true, continuesOnServer: false,
+    }
+    const page = (latestDocumentImport: ConnectionStatus['latestDocumentImport'], locale?: 'en') =>
+      render({ ...status(true), latestDocumentImport, underlagNotFetched: { provider: 'fortnox', vouchers: 12 } }, locale)
+
+    const early = page(stopped)
+    expect(early).toContain('Hämtningen av underlag stannade 2026-10-22 innan något hann hämtas. Hämta underlag igen.')
+    expect(early).toContain('de 12 importerade verifikaten finns i bokföringen men saknar underlag')
+    const licence = page({ ...stopped, licenseMissing: true })
+    expect(licence).toContain('Hämtningen av underlag stannade 2026-10-22: Fortnox nekade åtkomst eftersom en licens saknas eller inte är aktiv. Kontrollera integrations- eller applicensen i Fortnox och hämta sedan underlag igen.')
+    expect(licence).toContain('kan du lägga underlagen på verifikaten som filer')
+    expect(licence).not.toContain('0 av 0')
+    expect(page({ ...stopped, licenseMissing: true }, 'en')).toContain('Fortnox refused access because a licence is missing or inactive.')
+    // Midway it still says how far it got.
+    const midway = { ...stopped, scanned: 40, total: 100, nextCursor: 'file-40' }
+    expect(page(midway)).toContain('stannade 2026-10-22 vid 40 av 100.')
+    expect(page({ ...midway, licenseMissing: true })).toContain('stannade 2026-10-22 vid 40 av 100: Fortnox nekade åtkomst')
+    expect(page({ ...midway, licenseMissing: true }, 'en')).toContain('stopped 2026-10-22 at 40 of 100: Fortnox refused access')
+  })
+
   it('says nothing for another provider\'s connection, or without the field', () => {
     expect(render({ ...status(true, [BOKIO_CONSENT]), underlagNotFetched: { provider: 'fortnox', vouchers: 1240 } }))
       .not.toContain('har inte hämtats')

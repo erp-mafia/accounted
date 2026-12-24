@@ -517,18 +517,25 @@ describe('gnubok_connect_migration', () => {
       expect(await fileName(['companies:read', 'documents:read'])).toBe('kvitto.pdf')
     })
 
-    it('tells an unfinished run, and one waiting for a reconnect, apart from a finished one', async () => {
-      const open = (await migrationTool.execute(
-        { provider: 'fortnox' }, COMPANY_ID, 'user-1',
-        run({ provider: 'fortnox', complete: false, total: 50, linked: 10, skipped: 0 }) as never
-      )) as { underlag: { status: string } }
-      const refused = (await migrationTool.execute(
-        { provider: 'fortnox' }, COMPANY_ID, 'user-1',
-        run({ provider: 'fortnox', complete: false, needsReconnect: true, total: 50, linked: 10, skipped: 0 }) as never
-      )) as { underlag: { status: string } }
+    // "incomplete" of a run nobody carries on had the agent wait for it.
+    it('tells a run that is going, one that stopped and one waiting for a reconnect apart', async () => {
+      const underlag = async (overrides: Record<string, unknown>, hoursSilent = 0) => {
+        const kept = { provider: 'fortnox', complete: false, scanned: 10, total: 50, linked: 10, skipped: 0, nextCursor: 'file-10', ...overrides }
+        const updated_at = new Date(Date.now() - hoursSilent * 60 * 60_000).toISOString()
+        const { supabase } = createTableMockSupabase({
+          extension_data: (calls) =>
+            calls.some((call) => call.args[1] === 'document_import_run') ? { data: { value: kept, updated_at } } : { data: null },
+        })
+        return ((await migrationTool.execute({ provider: 'fortnox' }, COMPANY_ID, 'user-1', supabase as never)) as {
+          underlag: { status: string; license_missing?: true }
+        }).underlag
+      }
 
-      expect(open.underlag.status).toBe('incomplete')
-      expect(refused.underlag.status).toBe('needs_reconnect')
+      expect((await underlag({})).status).toBe('incomplete')
+      expect((await underlag({}, 3)).status).toBe('stopped')
+      expect(await underlag({ serverFailures: 5 })).not.toHaveProperty('license_missing')
+      expect(await underlag({ serverFailures: 5, licenseMissing: true })).toMatchObject({ status: 'stopped', license_missing: true })
+      expect((await underlag({ needsReconnect: true })).status).toBe('needs_reconnect')
     })
 
     // Lock, bokslut and klarmarkera wait for a run that has not begun or not

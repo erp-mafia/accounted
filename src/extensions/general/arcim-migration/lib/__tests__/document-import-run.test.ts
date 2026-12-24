@@ -8,6 +8,7 @@ import {
   continuationCursor,
   documentImportContinuesOnServer,
   documentImportDrivenByServer,
+  documentImportRunCameToNothing,
   documentImportRunConnection,
   documentImportRunFacts,
   documentImportRunStatus,
@@ -520,6 +521,35 @@ describe('documentImportRunStatus', () => {
     expect(documentImportRunStatus(held, at('2026-10-15T07:41:00Z')).stalled).toBe(false)
     // A lease that ran out holds nothing.
     expect(documentImportRunStatus(held, at('2026-10-15T07:51:00Z')).stalled).toBe(true)
+  })
+
+  it('calls a run the server gave up stopped at once, until a slice takes it on', () => {
+    const now = at('2026-10-15T05:53:00Z')
+    const givenUp = { ...unfinished, serverFailures: DOCUMENT_IMPORT_SERVER_MAX_FAILURES, licenseMissing: true }
+    expect(documentImportRunStatus(givenUp, now).stalled).toBe(true)
+    expect(documentImportRunStatus({ ...givenUp, lease: { owner: 'browser:1', until: '2026-10-15T06:10:00Z' } }, now).stalled).toBe(false)
+
+    const answered = foldDocumentImportSlice(givenUp, slice({ nextCursor: 'file-80' }), givenUp.nextCursor, '2026-10-15T05:55:00Z')
+    expect(answered).toMatchObject({ nextCursor: 'file-80' })
+    expect(answered).not.toHaveProperty('licenseMissing')
+    expect(documentImportRunStatus(answered!, at('2026-10-15T05:56:00Z')).stalled).toBe(false)
+  })
+
+  it('tells a run that stopped before the list was read from one that got somewhere, waits or moves', () => {
+    const cameToNothing = (overrides: Partial<DocumentImportRunSummary>, now = at('2026-10-15T07:41:00Z')) =>
+      documentImportRunCameToNothing(documentImportRunStatus(
+        { ...queuedDocumentImportRun('fortnox', 'consent-1', '2026-10-15T05:52:50Z'), ...overrides },
+        now,
+        { connection: { id: 'consent-1', createdAt: '2026-10-15T05:00:00Z' }, ledgerImportedAt: null },
+      ))
+    expect(cameToNothing({ serverFailures: DOCUMENT_IMPORT_SERVER_MAX_FAILURES })).toBe(true)
+    // Left past the server's window.
+    expect(cameToNothing({}, at('2026-11-15T07:41:00Z'))).toBe(true)
+    // The server takes it on by itself.
+    expect(cameToNothing({})).toBe(false)
+    expect(cameToNothing({ serverFailures: DOCUMENT_IMPORT_SERVER_MAX_FAILURES, scanned: 40, total: 100, nextCursor: 'file-40' })).toBe(false)
+    expect(cameToNothing({ needsReconnect: true }, at('2026-11-15T07:41:00Z'))).toBe(false)
+    expect(cameToNothing({ complete: true }, at('2026-11-15T07:41:00Z'))).toBe(false)
   })
 })
 

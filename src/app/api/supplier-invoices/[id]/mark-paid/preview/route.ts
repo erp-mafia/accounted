@@ -91,13 +91,13 @@ export const GET = withRouteContext(
       return errorResponseFromCode('MATCH_INVOICE_NOT_FOUND', log, { requestId })
     }
 
-    // The duplicate warning is the POST's alone: it has a dialog of its own, and
-    // the rows stay worth showing beside a bank row that may be this payment.
-    // Force past it here books nothing.
+    // The two questions a person can answer (a bank row that may be this
+    // payment, one of the same amount and date on the invoice) are the POST's
+    // alone: it shows them, and the rows stay worth showing beside them.
     const planned = await planSupplierSettlement(
       { supabase, companyId: companyId!, userId: user.id, log },
       invoice as SettleableSupplierInvoice,
-      { amount, amountSek: amount_sek, paymentDate: payment_date, paymentAccount: payment_account || undefined, force: true },
+      { amount, amountSek: amount_sek, paymentDate: payment_date, paymentAccount: payment_account || undefined, rowsOnly: true },
     )
     if (!planned.ok) return sessionFailureResponse(planned, log, requestId)
     const { plan } = planned

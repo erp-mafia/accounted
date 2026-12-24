@@ -511,6 +511,93 @@ describe('GET /api/transactions/[id]/match-invoice/preview: a customer overpayme
 })
 
 // crm#1364: a SEK payout short of the invoice by the payment provider's fee.
+describe('GET /api/transactions/[id]/match-invoice/preview: a rate the person types', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    reset()
+    mockSupabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'user-1', email: 'test@test.se' } } })
+    mockFetchExchangeRate.mockResolvedValue(null)
+  })
+
+  async function preview(manualRate?: string) {
+    const response = await GET(
+      createMockRequest('/api/transactions/tx-1/match-invoice/preview', {
+        searchParams: { invoice_id: VALID_UUID, ...(manualRate === undefined ? {} : { manual_exchange_rate: manualRate }) },
+      }),
+      createMockRouteParams({ id: 'tx-1' }),
+    )
+    return parseJsonResponse<{
+      lines: Array<{ account_number: string; debit_amount: number; credit_amount: number }>
+      is_fully_paid: boolean
+      fx_conversion: Record<string, unknown>
+      error: { code: string; details?: Record<string, unknown> }
+    }>(response)
+  }
+
+  function enqueueEurInvoice(sek: number, invoice: Record<string, unknown> = {}) {
+    enqueue({ data: makeTransaction({ id: 'tx-1', amount: sek, currency: 'SEK', date: '2026-10-26', invoice_id: null }), error: null })
+    enqueue({
+      data: makeInvoice({ id: VALID_UUID, status: 'sent', currency: 'EUR', exchange_rate: 11, total: 1000, remaining_amount: 1000, paid_amount: 0, journal_entry_id: 'je-sent', ...invoice }),
+      error: null,
+    })
+    enqueue({ data: { accounting_method: 'accrual', entity_type: 'aktiebolag' }, error: null })
+    enqueue({ data: [], error: null }) // cash accounts -> 1930
+  }
+
+  // The POST books with the typed rate and asks nobody else for one
+  // (planTransactionInvoiceMatch): 5 500 kr / 11,5 = 478,2609 EUR, which leaves
+  // 1510 at the booking rate 11,00 and the rest as a kursvinst.
+  it('previews the rows the match books with that rate, without a lookup', async () => {
+    enqueueEurInvoice(5500)
+    const { status, body } = await preview('11.5')
+    expect(status).toBe(200)
+    expect(mockFetchExchangeRate).not.toHaveBeenCalled()
+    expect(body.fx_conversion).toEqual({
+      required: true,
+      source: 'manual',
+      tx_currency: 'SEK',
+      invoice_currency: 'EUR',
+      rate: 11.5,
+      rate_date: '2026-10-26',
+      paid_in_invoice_currency: 478.2609,
+    })
+    expect(body.is_fully_paid).toBe(false)
+    expect(body.lines.map((l) => [l.account_number, l.debit_amount, l.credit_amount])).toEqual([
+      ['1930', 5500, 0],
+      ['1510', 0, 5260.87],
+      ['3960', 0, 239.13],
+    ])
+  })
+
+  it('refuses a rate that pays more than the invoice owes, as the POST does', async () => {
+    enqueueEurInvoice(5500)
+    const { status, body } = await preview('1.15')
+    expect(status).toBe(400)
+    expect(body.error.code).toBe('MATCH_AMOUNT_EXCEEDS_REMAINING')
+  })
+
+  it('asks for a rate when there is none and none was typed', async () => {
+    enqueueEurInvoice(5500)
+    const { status, body } = await preview()
+    expect(status).toBe(200)
+    expect(body.fx_conversion).toMatchObject({ required: true, error: 'rate_unavailable' })
+  })
+
+  it('is not used for a payment in the invoice\'s own currency', async () => {
+    enqueueEurInvoice(5500, { currency: 'SEK', exchange_rate: null, total: 5500, remaining_amount: 5500 })
+    const { status, body } = await preview('11.5')
+    expect(status).toBe(200)
+    expect(body.fx_conversion).toEqual({ required: false })
+    expect(body.is_fully_paid).toBe(true)
+  })
+
+  it.each(['0', '-11.5', '100000', 'elva', ''])('answers 400 for the rate %j', async (rate) => {
+    const { status, body } = await preview(rate)
+    expect(status).toBe(400)
+    expect(body.error).toMatchObject({ code: 'VALIDATION_ERROR', details: { field: 'manual_exchange_rate' } })
+  })
+})
+
 describe('GET /api/transactions/[id]/match-invoice/preview: a payment provider fee (crm#1364)', () => {
   beforeEach(() => {
     vi.clearAllMocks()

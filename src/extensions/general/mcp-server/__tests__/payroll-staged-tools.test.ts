@@ -590,6 +590,8 @@ describe('gnubok_book_salary_run', () => {
     tax_withheld: 7000,
     tax_withheld_override: null,
     net_salary: 23000,
+    avgifter_basis: 30000,
+    avgifter_category: 'standard',
     avgifter_amount: 9426,
     avgifter_amount_override: null,
     vacation_accrual: 0,

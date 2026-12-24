@@ -4084,6 +4084,19 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
         'Match the candidate transaction via POST /api/transactions/{id}/match-invoice, or resend mark-paid with force: true to create the payment entry anyway. When using the v1 endpoint, the force retry requires a fresh Idempotency-Key (the original key is bound to the body hash).',
     },
   },
+  // The invoice, or supplier invoice, holds a payment of the same amount and
+  // date (lib/invoices/same-payment.ts): the same one sent again, or another.
+  PAYMENT_ALREADY_RECORDED: {
+    httpStatus: 409,
+    message_sv:
+      'Fakturan har redan en betalning på samma belopp och datum, så ingenting har bokförts nu. Är det samma betalning är du klar.',
+    message_en:
+      'The invoice already has a payment of the same amount and date, so nothing was booked now. If it is the same payment, you are done.',
+    remediation: {
+      description:
+        'details names the payment on file: journal_entry_id, voucher, payment_date, amount, currency and recorded_at (when it was registered). When an earlier call got no answer, that is the payment it booked: do not send it again. Only when another payment of the same amount was made on the same date, resend with expected_journal_entry_id set to details.journal_entry_id. force does not answer this. On the v1 endpoint the retry needs a fresh Idempotency-Key.',
+    },
+  },
   // Refund of a kreditfaktura through the mark-paid doors (lib/invoices/refund-credit-note.ts).
   CREDIT_NOTE_REFUND_NOTHING_OWED: {
     httpStatus: 409,
@@ -4371,13 +4384,14 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
     },
   },
   // "Skapa faktura nu" lost the run claim to another run of the same schedule
-  // (another tab, or the hourly cron): nothing was created by this request.
+  // (another tab, the hourly cron, or the same press whose answer was lost):
+  // nothing was created by this request.
   RECURRING_RUN_IN_PROGRESS: {
     httpStatus: 409,
     message_sv:
-      'En faktura skapas redan från det här schemat. Ingen ny faktura skapades. Ladda om sidan och se om fakturan finns innan du försöker igen.',
+      'En faktura har redan skapats från det här schemat, eller skapas just nu. Ingen ny faktura skapades. Stäng rutan och titta bland fakturorna innan du försöker igen.',
     message_en:
-      'An invoice is already being created from this schedule. No new invoice was created. Reload and check for the invoice before trying again.',
+      'An invoice has already been created from this schedule, or is being created now. No new invoice was created. Close this and check your invoices before trying again.',
   },
   // "Skapa faktura nu" stopped with its invoice in place, or possibly in
   // place (lib/invoices/recurring-schedule-run.ts): a retry could bill the

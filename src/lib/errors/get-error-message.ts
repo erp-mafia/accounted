@@ -873,9 +873,10 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
       const booked = typeof structured.code === 'string' ? bankRowAlreadyBookedMessages(structured.code, structured.details) : null
       if (booked) return locale === 'en' ? booked.message_en : booked.message_sv
 
-      // A verifikat that stands unlinked: the sentence says to open it, so it
-      // names which, unless the route already did.
-      if (structured.code === 'VOUCHER_POSTED_NOT_LINKED') {
+      // A verifikat that stands unlinked, or the payment already on the
+      // invoice: the sentence is about that verifikat, so it names which,
+      // unless the route already did.
+      if (structured.code === 'VOUCHER_POSTED_NOT_LINKED' || structured.code === 'PAYMENT_ALREADY_RECORDED') {
         const voucher = (structured.details as { voucher?: unknown } | undefined)?.voucher
         const sentence = locale === 'en' ? structured.message_en : structured.message
         if (typeof voucher === 'string' && typeof sentence === 'string' && !sentence.includes(voucher)) {

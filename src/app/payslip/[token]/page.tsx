@@ -104,10 +104,7 @@ export default async function PayslipPage({
   }
 
   const { run, sre, employee: emp, company } = loaded.payslip
-  const figures = effectiveRow({
-    ...(sre as unknown as EffectiveFiguresInput),
-    employee: { f_skatt_status: emp.f_skatt_status ?? null },
-  })
+  const figures = effectiveRow(sre as unknown as EffectiveFiguresInput)
   const monthName = MONTH_NAMES[run.period_month - 1]
   // The semestersaldo the PDF prints, frozen with the run.
   const vacationBalance = payslipVacationBalance(run.status, sre.vacation_balance)

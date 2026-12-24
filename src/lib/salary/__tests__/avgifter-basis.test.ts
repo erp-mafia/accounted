@@ -27,7 +27,6 @@ const row = (fields: Record<string, unknown>) => ({
   avgifter_basis_override: null,
   avgifter_amount_override: null,
   removed_from_agi: false,
-  employee: { f_skatt_status: 'a_skatt' },
   salary_run: RUN,
   ...fields,
 })
@@ -70,10 +69,15 @@ describe('generateAvgifterBasis', () => {
 
   it('leaves an F-skatt payee and a borttag out, as the AGI does', async () => {
     h.rows = [
-      row({ id: 'f', employee: { f_skatt_status: 'f_skatt' } }),
+      row({ id: 'f', avgifter_basis: 0, avgifter_rate: 0, avgifter_category: 'exempt' }),
       row({ id: 'gone', removed_from_agi: true }),
     ]
     expect((await report()).totals).toMatchObject({ totalBasis: 0, totalAmount: 0 })
+  })
+
+  it('keeps the avgifter of a booked month whose employee is switched to F-skatt afterwards', async () => {
+    h.rows = [row({ employee: { f_skatt_status: 'f_skatt' } })]
+    expect((await report()).totals).toMatchObject({ totalBasis: 30000, totalAmount: 9426 })
   })
 
   it('files pay in the month it was paid: December paid in January belongs to the next year', async () => {

@@ -9,7 +9,7 @@ import { createQueuedMockSupabase } from '@/tests/helpers'
 
 const hasOmbudReadAccess = vi.hoisted(() => vi.fn(async (): Promise<boolean> => false))
 vi.mock('../ombud-access', () => ({
-  hasSkatteverketOmbudReadAccess: (...args: unknown[]) => hasOmbudReadAccess(...(args as [])),
+  skatteverketOmbudReadAccessOrThrow: (...args: unknown[]) => hasOmbudReadAccess(...(args as [])),
 }))
 
 import { readSkatteverketConnection } from '../connection-state'
@@ -54,5 +54,14 @@ describe('readSkatteverketConnection', () => {
 
     expect(await readSkatteverketConnection(supabase as never, COMPANY)).toBe('unknown')
     expect(hasOmbudReadAccess).not.toHaveBeenCalled()
+  })
+
+  it('a failed ombud read is unknown too', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: [] })
+    hasOmbudReadAccess.mockRejectedValueOnce(new Error('boom'))
+
+    expect(await readSkatteverketConnection(supabase as never, COMPANY)).toBe('unknown')
   })
 })

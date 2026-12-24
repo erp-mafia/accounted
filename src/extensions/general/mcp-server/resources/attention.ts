@@ -7,10 +7,10 @@ import {
 } from '@/lib/documents/unlinked-documents'
 import {
   countPendingOperations,
-  countReconciliationDue,
   countSupplierInvoicesAwaitingApproval,
   listExpensePayoutsDue,
   listOverdueInvoiceRows,
+  listReconciliationDue,
   summarizeOverdueInvoices,
   type OverdueInvoiceRow,
 } from '@/lib/worklist/categories'
@@ -476,9 +476,14 @@ export const attentionResource: McpResource = {
     }
 
     // ── Accounts not signed off through the previous month end ──────
-    // Cheap by construction (lib/worklist countReconciliationDue: no bridge
+    // Cheap by construction (lib/worklist listReconciliationDue: no bridge
     // computation) and zero until the company has signed anything off.
-    const reconciliationDue = await countReconciliationDue(supabase, companyId, now)
+    let reconciliationDue = 0
+    try {
+      reconciliationDue = (await listReconciliationDue(supabase, companyId, now)).account_keys.length
+    } catch (err) {
+      readFailed('reconciliation_due', err as { message?: string })
+    }
     if (reconciliationDue > 0) {
       categories.push({
         key: 'reconciliation_due',

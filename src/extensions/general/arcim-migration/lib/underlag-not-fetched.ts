@@ -17,12 +17,13 @@ const log = createLogger('extensions/arcim-migration/underlag-not-fetched')
  * having come over at all. The connection now says how many verifikat wait
  * for their underlag and what to do.
  *
- * Asked only where no underlag run is kept for the provider. A run from
- * before runs were kept leaves no summary but does leave documents, so the
- * answer is a count only when not one imported verifikat has a document:
- * then no run can have brought any, and the count is exactly the verifikat
- * without underlag. Otherwise, and on any failed read, null: the line stays
- * away rather than claim something the books do not show.
+ * Asked only where no underlag run is kept for the provider, or the one kept
+ * stopped before it had a file to fetch (documentImportRunCameToNothing). A
+ * run from before runs were kept leaves no summary but does leave documents,
+ * so the answer is a count only when not one imported verifikat has a
+ * document: then no run can have brought any, and the count is exactly the
+ * verifikat without underlag. Otherwise, and on any failed read, null: the
+ * line stays away rather than claim something the books do not show.
  */
 export async function countImportedVouchersWithoutUnderlag(
   supabase: SupabaseClient,

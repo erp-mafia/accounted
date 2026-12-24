@@ -930,16 +930,25 @@ export function DocumentImportRunLine({ run }: { run: DocumentImportRunStatus })
   const note = documentImportRunNote(run)
   if (!note) return null
   const line = 'mt-0.5 text-xs text-muted-foreground tabular-nums'
+  const provider = ARCIM_PROVIDERS.find(p => p.id === run.provider)?.name ?? run.provider
   if (note.kind === 'reconnect') {
-    const provider = ARCIM_PROVIDERS.find(p => p.id === note.provider)?.name ?? note.provider
     return <p className={line}>{t('ext_arcim_documents_last_run_reconnect', { date: formatDate(note.date), provider })}</p>
+  }
+  if (note.kind === 'license') {
+    return (
+      <p className={line}>
+        {t('ext_arcim_documents_last_run_license', { date: formatDate(note.date), scanned: note.scanned, total: note.total, provider })}
+      </p>
+    )
   }
   if (note.kind === 'queued') return <p className={line}>{t('ext_arcim_documents_last_run_queued')}</p>
   if (note.kind !== 'complete') {
     return (
       <p className={line}>
         {note.kind === 'stopped'
-          ? t('ext_arcim_documents_last_run_stopped', { date: formatDate(note.date), scanned: note.scanned, total: note.total })
+          ? note.total === 0
+            ? t('ext_arcim_documents_last_run_stopped_early', { date: formatDate(note.date) })
+            : t('ext_arcim_documents_last_run_stopped', { date: formatDate(note.date), scanned: note.scanned, total: note.total })
           : note.kind === 'resuming'
             ? t('ext_arcim_documents_last_run_resuming', { scanned: note.scanned, total: note.total })
             : t('ext_arcim_documents_last_run_running', { scanned: note.scanned, total: note.total })}
@@ -949,7 +958,6 @@ export function DocumentImportRunLine({ run }: { run: DocumentImportRunStatus })
   // The files on the verifikat get a line of their own when the reconnect on
   // the row brings them: what is missing, and what the button does.
   const filesNeedReconnect = run.voucherFilesNeedReconnect === true
-  const provider = ARCIM_PROVIDERS.find(p => p.id === run.provider)?.name ?? run.provider
   const left = documentRunLeftOut(
     filesNeedReconnect ? { ...note, unreachable: note.unreachable.filter(source => source !== 'voucher_files') } : note,
     provider,
