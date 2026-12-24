@@ -272,3 +272,27 @@ describe('proposeSendLines proposes what the server books', () => {
     expect(accounts(proposed)).toEqual(['1510', '3001', '2611'])
   })
 })
+
+describe('rows edited in the dialog before the invoice had its number', () => {
+  // Its confirm can create the invoice too: the rows were made before that.
+  const draft = invoice({ id: '7c9e6679-7425-40de-944b-e07fc1f90ae7', invoice_number: null })
+
+  async function bookedAs(numbered: Invoice, edit: (line: CreateJournalEntryLineInput) => CreateJournalEntryLineInput) {
+    const customLines = propose(draft).map((line) =>
+      edit({ ...line, debit_amount: Number(line.debit_amount) || 0, credit_amount: Number(line.credit_amount) || 0 }),
+    )
+    const input = await buildInvoiceJournalEntryInput(supabase, 'company-1', numbered, 'aktiebolag', undefined, { customLines })
+    return input!.lines
+  }
+
+  it.each(['2026-042', 'A$&7'])('are booked with the number the confirm gave it: %s', async (invoice_number) => {
+    const numbered = { ...draft, invoice_number }
+    expect(signature(await bookedAs(numbered, (line) => line))).toEqual(signature(await booked(numbered)))
+  })
+
+  it('keep every text a person wrote', async () => {
+    const own = ['Konsultation, etapp 1', 'Enligt utkast 2', '']
+    const lines = await bookedAs({ ...draft, invoice_number: '2026-042' }, (line) => ({ ...line, line_description: own[['1510', '3001', '2611'].indexOf(line.account_number)] }))
+    expect(lines.map((line) => line.line_description)).toEqual(own)
+  })
+})
