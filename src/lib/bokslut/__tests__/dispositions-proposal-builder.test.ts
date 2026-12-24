@@ -75,7 +75,7 @@ import {
 import type { TaxAdjustmentItem, TaxAdjustmentSnapshot } from '../types'
 import type { Asset, TrialBalanceRow } from '@/types'
 
-function supabaseFor(period: { period_start: string; period_end: string }, entityType = 'aktiebolag') {
+function supabaseFor(period: { period_start: string; period_end: string; is_closed?: boolean }, entityType = 'aktiebolag') {
   const periodBuilder = {
     select: vi.fn(),
     eq: vi.fn(),
@@ -85,6 +85,7 @@ function supabaseFor(period: { period_start: string; period_end: string }, entit
         name: `Räkenskapsår ${period.period_end.slice(0, 4)}`,
         period_start: period.period_start,
         period_end: period.period_end,
+        is_closed: period.is_closed ?? false,
         opening_balance_entry_id: null,
       },
       error: null,
@@ -1015,6 +1016,48 @@ describe('buildDispositionsProposal: dividends on shares (crm#1726)', () => {
     expect(result.proposals.map((p) => p.kind)).not.toContain('periodiseringsfond_avsattning')
     expect(result.proposals.map((p) => p.kind)).not.toContain('bolagsskatt')
     expect(result.taxBasis?.taxAsBooked).toBe(0)
+  })
+})
+
+describe('buildDispositionsProposal: a cost typed by hand and booked on its account afterwards', () => {
+  const cost = (fields: Partial<TaxAdjustmentItem>): TaxAdjustmentItem => ({
+    sourceKey: 'account:6072',
+    source: 'detected',
+    adjustmentType: 'non_deductible_expense',
+    description: 'Representation, ej avdragsgill',
+    accountNumber: '6072',
+    amount: 5_000,
+    included: true,
+    ...fields,
+  })
+  const typed = cost({
+    sourceKey: 'manual:non_deductible_expenses', source: 'manual', description: 'Ytterligare ej avdragsgilla kostnader', accountNumber: null,
+  })
+
+  it.each([
+    ['asks whether it is the same cost', { sinceSaved: 5_000 }, true],
+    ['asks nothing once both are saved', {}, false],
+  ])('%s', async (_what, fields, asks) => {
+    vi.mocked(loadTaxAdjustmentSnapshot).mockResolvedValue({
+      items: [cost(fields), typed], nonDeductibleExpenses: 10_000, nonTaxableIncome: 0, deficitCarryforward: 0,
+    })
+    const result = await buildDispositionsProposal(
+      supabaseFor({ period_start: '2025-01-01', period_end: '2025-12-31' }), 'company-1', 'period-1',
+    )
+    expect(result.warnings?.some((w) => w.includes('på konto 6072 var inte med när'))).toBe(asks)
+  })
+
+  it.each([
+    [false, 'frågan försvinner när justeringarna sparas igen.'],
+    [true, 'inget behöver ändras.'],
+  ])('sends nobody to a save that is refused: closed %s', async (isClosed, ends) => {
+    vi.mocked(loadTaxAdjustmentSnapshot).mockResolvedValue({
+      items: [cost({ sinceSaved: 5_000 }), typed], nonDeductibleExpenses: 10_000, nonTaxableIncome: 0, deficitCarryforward: 0,
+    })
+    const result = await buildDispositionsProposal(
+      supabaseFor({ period_start: '2025-01-01', period_end: '2025-12-31', is_closed: isClosed }), 'company-1', 'period-1',
+    )
+    expect(result.warnings?.filter((w) => w.includes('på konto 6072 var inte med när'))).toEqual([expect.stringMatching(new RegExp(`${ends}$`))])
   })
 })
 

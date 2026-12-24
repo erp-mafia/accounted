@@ -5,7 +5,7 @@ vi.mock('@/lib/reports/trial-balance', () => ({
 }))
 
 import { generateTrialBalance } from '@/lib/reports/trial-balance'
-import { detectedTaxAdjustmentAccounts } from '@/lib/reports/tax-adjustments'
+import { detectedTaxAdjustmentAccounts, typedAndBookedWarnings } from '@/lib/reports/tax-adjustments'
 import { createTaxAdjustmentDraft } from '../tax-provision/tax-adjustment-draft'
 import { loadTaxAdjustmentSnapshot, saveTaxAdjustments } from '../tax-provision/tax-adjustment-service'
 
@@ -435,15 +435,20 @@ describe('a saved choice, and an account the user was never asked about', () => 
   const load = (client: Client) => loadTaxAdjustmentSnapshot(client, 'company-1', 'period-1', 'aktiebolag')
   const item = (snapshot: Snapshot, account: string) => snapshot.items.find((i) => i.accountNumber === account)
 
-  /** "Spara och räkna om" on the step as it was opened, after the user's `ticks`. */
-  const save = (client: Client, opened: Snapshot, ticks: Record<string, boolean> = {}) =>
+  /** "Spara och räkna om" on the step as it was opened, after the user's `ticks` and what they `typed`. */
+  const save = (
+    client: Client,
+    opened: Snapshot,
+    ticks: Record<string, boolean> = {},
+    typed: { nonDeductibleExpenses?: number; nonTaxableIncome?: number } = {},
+  ) =>
     saveTaxAdjustments(
       client,
       'company-1',
       'period-1',
       'user-1',
       {
-        manualAdjustments: { nonDeductibleExpenses: 0, nonTaxableIncome: 0, deficitCarryforward: 40_000 },
+        manualAdjustments: { nonDeductibleExpenses: 0, nonTaxableIncome: 0, deficitCarryforward: 40_000, ...typed },
         detectedAccounts: { ...createTaxAdjustmentDraft(opened).detectedAccounts, ...ticks },
       },
       'aktiebolag',
@@ -548,6 +553,38 @@ describe('a saved choice, and an account the user was never asked about', () => 
     expect(item(await load(client), '8210')).toMatchObject({ amount: 50_000, included: true })
   })
 
+  it.each([
+    ['no row saved', []],
+    ['a row saved unticked at 0 kr', everyAccountStored({ '6992': 1_000 })],
+    ['a tick saved at 0 kr', everyAccountStored({ '6072': 0 })],
+  ])('takes an untick given while the voucher is reversed, with %s', async (_stored, rows) => {
+    const { client } = makeSavingClient(rows)
+    booked({ '6072': 5_000 })
+    const opened = await load(client)
+    expect(item(opened, '6072')).toMatchObject({ included: true })
+
+    booked({})
+    await save(client, opened, { '6072': false })
+    booked({ '6072': 5_000 })
+
+    expect(item(await load(client), '6072')).toMatchObject({ amount: 5_000, included: false })
+  })
+
+  it('keeps a tick through a save that did not show its account, and never makes one of an untick', async () => {
+    const { client, saved } = makeSavingClient()
+    booked({ '6072': 5_000, '8210': -50_000 })
+    await save(client, await load(client), { '6072': false, '8210': true })
+    booked({})
+    await save(client, await load(client))
+    expect(saved.get('account:6072')).toMatchObject({ amount: 5_000, included: false })
+    expect(saved.get('account:8210')).toMatchObject({ amount: 0, included: true })
+
+    booked({ '6072': 5_000, '8210': -80_000 })
+    const snapshot = await load(client)
+    expect(item(snapshot, '6072')).toMatchObject({ amount: 5_000, included: false })
+    expect(item(snapshot, '8210')).toMatchObject({ amount: 80_000, included: true })
+  })
+
   it('offers a dividend nobody has answered for unticked', async () => {
     const { client } = makeSavingClient(everyAccountStored({ '6992': 1_000 }))
     booked({ '6992': 1_000, '8210': -50_000 })
@@ -555,5 +592,127 @@ describe('a saved choice, and an account the user was never asked about', () => 
 
     expect(item(snapshot, '8210')).toMatchObject({ amount: 50_000, included: false, needsConfirmation: true })
     expect(snapshot.nonTaxableIncome).toBe(0)
+  })
+
+  describe('beside a figure typed by hand', () => {
+    /** The questions, with ordinary spaces where an amount has no-break ones. */
+    const questions = (snapshot: Snapshot) => typedAndBookedWarnings(snapshot.items).map((text) => text.replace(/\s/g, ' '))
+
+    it('asks whether representation booked after the save is the cost that was typed, and counts both until then', async () => {
+      const { client } = makeSavingClient()
+      booked({ '6071': 5_000 })
+      await save(client, await load(client), {}, { nonDeductibleExpenses: 5_000 })
+      expect(questions(await load(client))).toEqual([])
+
+      // The meal is moved to the account for what may not be deducted.
+      booked({ '6072': 5_000 })
+      const snapshot = await load(client)
+      expect(snapshot.nonDeductibleExpenses).toBe(10_000)
+      expect(questions(snapshot)).toEqual([
+        '5 000 kr på konto 6072 var inte med när 5 000 kr sparades under Ytterligare ej avdragsgilla kostnader, och nu räknas båda (INK2S punkt 4.3). Är det samma kostnad räknas den dubbelt: dra då av den från det inskrivna beloppet under Skattemässiga justeringar i bokslutets steg Dispositioner. Annars stämmer det, och frågan försvinner när justeringarna sparas igen.',
+      ])
+    })
+
+    it.each([
+      ['the same cost, taken off the typed figure', 0, 5_000],
+      ['another cost, which stays', 5_000, 10_000],
+    ])('has its answer when the adjustments are saved again: %s', async (_what, typed, counted) => {
+      const { client } = makeSavingClient()
+      booked({})
+      await save(client, await load(client), {}, { nonDeductibleExpenses: 5_000 })
+      booked({ '6072': 5_000 })
+      await save(client, await load(client), {}, { nonDeductibleExpenses: typed })
+
+      const snapshot = await load(client)
+      expect(snapshot.nonDeductibleExpenses).toBe(counted)
+      expect(questions(snapshot)).toEqual([])
+    })
+
+    it('names what came after the save on each account, not what was there', async () => {
+      const { client } = makeSavingClient()
+      booked({ '6072': 1_000, '6992': 700 })
+      await save(client, await load(client), {}, { nonDeductibleExpenses: 5_000 })
+      booked({ '6072': 5_800.5, '6992': 700, '8423': 240 })
+
+      expect(questions(await load(client))).toEqual([
+        expect.stringMatching(/^4 800,50 kr på konto 6072 och 240 kr på konto 8423 var inte med när 5 000 kr sparades/),
+      ])
+    })
+
+    it('asks about an income beside a typed income, and not beside a typed cost', async () => {
+      const { client } = makeSavingClient()
+      booked({})
+      await save(client, await load(client), {}, { nonTaxableIncome: 300 })
+      booked({ '8314': -300, '6072': 5_000 })
+
+      expect(questions(await load(client))).toEqual([
+        expect.stringMatching(/^300 kr på konto 8314 .*Ej skattepliktiga intäkter.*\(INK2S punkt 4\.5\)\. Är det samma intäkt räknas den dubbelt/),
+      ])
+      expect(typedAndBookedWarnings((await load(client)).items, true)).toEqual([
+        expect.stringContaining('eller dra av den från punkt 4.5c i deklarationen'),
+      ])
+    })
+
+    describe('when 6072 was reversed, and booked again after a save that did not show it', () => {
+      const typed = { nonDeductibleExpenses: 5_000 }
+      const asked = [expect.stringMatching(/^5 000 kr på konto 6072 var inte med när 5 000 kr sparades/)]
+
+      it.each([
+        ['before the step was opened', false],
+        ['while the step was open', true],
+      ])('asks about it: reversed %s', async (_when, whileOpen) => {
+        const { client } = makeSavingClient()
+        booked({ '6072': 5_000 })
+        await save(client, await load(client))
+        const opened = await load(client)
+        booked({})
+        await save(client, whileOpen ? opened : await load(client), {}, typed)
+        booked({ '6072': 5_000 })
+
+        const snapshot = await load(client)
+        expect(snapshot.nonDeductibleExpenses).toBe(10_000)
+        expect(questions(snapshot)).toEqual(asked)
+      })
+
+      it('asks about all of it when it was booked while the step was open', async () => {
+        const { client } = makeSavingClient()
+        booked({ '6072': 3_000 })
+        await save(client, await load(client))
+        booked({})
+        const opened = await load(client)
+        booked({ '6072': 5_000 })
+        await save(client, opened, {}, typed)
+
+        expect(questions(await load(client))).toEqual(asked)
+      })
+    })
+
+    it('asks nothing about an account the user unticked, or that lost some of its balance', async () => {
+      const { client } = makeSavingClient()
+      booked({ '6072': 5_000, '8370': 12_500 })
+      await save(client, await load(client), { '8370': false }, { nonDeductibleExpenses: 5_000 })
+      booked({ '6072': 4_000, '8370': 20_000 })
+
+      expect(questions(await load(client))).toEqual([])
+    })
+
+    it('asks nothing when nothing is typed', async () => {
+      const { client } = makeSavingClient()
+      booked({})
+      await save(client, await load(client))
+      booked({ '6072': 5_000 })
+
+      expect(questions(await load(client))).toEqual([])
+    })
+
+    it('asks about an account an old save stored unticked at 0 kr', async () => {
+      const typed = {
+        source_key: 'manual:non_deductible_expenses', adjustment_type: 'non_deductible_expense', source: 'manual', amount: 5_000, included: true,
+      }
+      const { client } = makeSavingClient([...everyAccountStored({}), typed])
+      booked({ '6072': 5_000 })
+
+      expect(questions(await load(client))).toHaveLength(1)
+    })
   })
 })

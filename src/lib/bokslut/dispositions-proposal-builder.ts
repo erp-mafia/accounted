@@ -5,6 +5,7 @@ import { bokslutAvsattningVoucher, bokslutTaxVoucher } from './tax-provision/bok
 import { calculateBolagsskatt, getBookedBolagsskatt } from './tax-provision/bolagsskatt-calculator'
 import { readYearResult, type YearResult } from './tax-provision/result-before-tax'
 import { loadBuildingTaxAdjustment, loadTaxAdjustmentSnapshot } from './tax-provision/tax-adjustment-service'
+import { typedAndBookedWarnings } from '@/lib/reports/tax-adjustments'
 import type { TaxAdjustmentSnapshot } from './types'
 import { assessSarskildLoneskatt } from './tax-provision/sarskild-loneskatt-calculator'
 import {
@@ -514,7 +515,7 @@ export async function buildDispositionsProposal(
 ): Promise<DispositionsProposal> {
   const periodRead = await supabase
     .from('fiscal_periods')
-    .select('id, name, period_start, period_end, opening_balance_entry_id, previous_period_id')
+    .select('id, name, period_start, period_end, is_closed, opening_balance_entry_id, previous_period_id')
     .eq('id', fiscalPeriodId)
     .eq('company_id', companyId)
     .single()
@@ -559,6 +560,7 @@ export async function buildDispositionsProposal(
   const { taxAdjustments, bookedTax } = state
   const dividendQuestion = dividendConfirmationWarning(taxAdjustments)
   if (dividendQuestion) warnings.push(dividendQuestion)
+  warnings.push(...typedAndBookedWarnings(taxAdjustments.items, period.is_closed))
   if (state.shareSalesUnanswered) {
     warnings.push(
       'Bokföringen visar försäljningar av aktier eller andelar där det inte är angivet vad som såldes (punkt 4.7). Bolagsskatten räknar med det bokförda resultatet för dem tills varje försäljning är besvarad under Försäljning av aktier och andelar: Skatteverket tar inte upp en vinst på näringsbetingade aktier, och en förlust på kapitalplaceringsaktier dras bara av mot vinster på delägarrätter (SKV 294).',

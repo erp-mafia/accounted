@@ -1765,6 +1765,38 @@ describe('generateINK2Declaration: guards', () => {
     expect(withAddBack.ink2s['7653']).toBe(4_000)
   })
 
+  it.each([
+    ['a closed year', true, 'rätta då det inskrivna beloppet i bokslutet (Dispositioner) om räkenskapsåret kan öppnas igen (Inställningar > Bokföring och skatt > Räkenskapsår), eller dra av den från punkt 4.3c i deklarationen. Vid filöverföring', 'med det lägre beloppet. Annars stämmer det, och inget behöver ändras.'],
+    ['an open year', false, 'dra då av den från det inskrivna beloppet under Skattemässiga justeringar i bokslutets steg Dispositioner. Annars', 'och frågan försvinner när justeringarna sparas igen.'],
+  ])('asks in %s whether a cost booked on 6072 after the save is the one typed by hand, which 4.3 c counts beside it', async (_year, isClosed, wayOut, otherwise) => {
+    const cost = {
+      sourceKey: 'account:6072',
+      source: 'detected' as const,
+      adjustmentType: 'non_deductible_expense' as const,
+      description: 'Representation, ej avdragsgill',
+      accountNumber: '6072',
+      amount: 5_000,
+      included: true,
+      sinceSaved: 5_000,
+    }
+    vi.mocked(loadTaxAdjustmentSnapshot).mockResolvedValue({
+      items: [
+        cost,
+        { ...cost, sourceKey: 'manual:non_deductible_expenses', source: 'manual', accountNumber: null, sinceSaved: undefined },
+      ],
+      nonDeductibleExpenses: 10_000,
+      nonTaxableIncome: 0,
+      deficitCarryforward: 0,
+    })
+    const declaration = await generateINK2Declaration(anySupabase(makeSupabase({ isClosed })), COMPANY_ID, PERIOD_ID)
+    expect(declaration.ink2s['7653']).toBe(10_000)
+    const [question, ...more] = plain(declaration.warnings).filter((w) => w.includes('på konto 6072 var inte med när'))
+    expect(more).toEqual([])
+    expect(question).toContain('5 000 kr på konto 6072 var inte med när 5 000 kr sparades under Ytterligare ej avdragsgilla kostnader')
+    expect(question).toContain(`Är det samma kostnad räknas den dubbelt: ${wayOut}`)
+    expect(question.endsWith(otherwise)).toBe(true)
+  })
+
   it('rejects an ideell förening (INK3, not modelled)', async () => {
     const supabase = {
       from: (table: string) => {
