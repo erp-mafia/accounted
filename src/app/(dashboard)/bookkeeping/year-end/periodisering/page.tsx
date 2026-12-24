@@ -716,6 +716,8 @@ function ReviewStep({
 }) {
   const t = useTranslations('year_end_accruals')
   const tCommon = useTranslations('common')
+  // A template is named by its kind, as in the editor (accrual_editor.template_<kind>).
+  const tEditor = useTranslations('accrual_editor')
   const auditAmount = parseAmountInput(auditState.amount) ?? NaN
   const auditValid = auditState.enabled && Number.isFinite(auditAmount) && auditAmount > 0
   const selectedSuggestions = suggestions.filter((s) => selections[suggestionKey(s)])
@@ -760,6 +762,7 @@ function ReviewStep({
           ))}
           {validManual.map((m) => {
             const tpl = templateOf(m.templateKind)
+            const tplName = tpl ? tEditor(`template_${tpl.kind}`) : null
             // The tags the result leg will carry, e.g. "KS01 · P001".
             const dims = Object.entries(m.dimensions ?? {})
               .filter(([, v]) => v)
@@ -769,9 +772,9 @@ function ReviewStep({
             return (
               <ReviewLine
                 key={m.id}
-                label={`${tpl?.name ?? t('review_manual_fallback')}: ${m.description}`}
+                label={`${tplName ?? t('review_manual_fallback')}: ${m.description}`}
                 amount={parseAmountInput(m.amount) ?? 0}
-                note={[tpl?.name, dims].filter(Boolean).join(' · ')}
+                note={[tplName, dims].filter(Boolean).join(' · ')}
               />
             )
           })}
