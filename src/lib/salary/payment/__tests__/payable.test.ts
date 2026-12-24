@@ -175,6 +175,7 @@ describe('paidBeforeFromChain', () => {
       amount: 0,
       asked: { said: null, said_before: { amount: 5000, at: '2026-10-23T08:00:00Z' }, likely: [0, 5000, 31000] },
     })
+    expect(paidTo(paidBy('rejected', raised, { amount: 1000, said_before: 5000 }), anna).asked!.likely).toEqual([0, 5000, 30000, 31000])
     // Never less than the bank has paid since.
     expect(paidTo(paidBy('executed', raised, { amount: 26000 }), paidBy('rejected', anna, { said_before: 5000 })).asked!.likely).toEqual([26000, 31000])
     // The newest of them.
@@ -200,7 +201,11 @@ describe('paidBeforeFromChain', () => {
     expect(notSaid).toMatchObject({ amount: 0, asked: { said: null } })
     expect(notSaid.asked?.ended.map((pay) => pay.amount)).toEqual([31000, 30000])
     expect(paidTo(paidBy('rejected', raised, { said: 500 }), paidBy('rejected', anna, { said: 1000 })).asked?.said).toBeNull()
-    expect(paidTo(paidBy('rejected', raised, { said: 1000 }), paidBy('rejected', anna, { said: 1000 }))).toMatchObject({ amount: 1000, asked: { said: { amount: 1000 } } })
+    const later = paidBy('rejected', raised, { said: 1000 })
+    later.payment!.said!.at = '2026-10-25T08:00:00Z'
+    for (const runs of [[later, paidBy('rejected', anna, { said: 1000 })], [paidBy('rejected', anna, { said: 1000 }), later]]) {
+      expect(paidTo(...runs)).toMatchObject({ amount: 1000, asked: { said: { amount: 1000, at: '2026-10-25T08:00:00Z' } } })
+    }
   })
 })
 

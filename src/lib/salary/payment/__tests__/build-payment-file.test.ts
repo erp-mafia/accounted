@@ -1193,7 +1193,7 @@ describe('payment file of a correction run', () => {
         { data: { ...correctionRun, payment_file_version: 1, ...made } },
         { data: company },
         { data: settings },
-        ...ONLY_1930,
+        ...(input.format === 'bg_lb' ? [] : ONLY_1930),
         { data: [{ ...anna, net_salary: 21500 }, { ...bertil, net_salary: 19000 }] },
         { data: { id: 'run-0', corrects_run_id: null } },
         { data: chainRows(anna, bertil) },
@@ -1217,7 +1217,7 @@ describe('payment file of a correction run', () => {
     // The same file again, and the ones that carry no ids the bank knows a duplicate by.
     expect((await build({ ...before, payment_file_generated_at: '2026-04-24T09:00:00Z' })).result).toMatchObject({ ok: true, version: 1 })
     expect((await build({ ...before, payment_file_format: 'bg_lb' })).result).toMatchObject({ ok: true })
-    expect((await build(before, { format: 'bg_lb' })).result).not.toMatchObject({ code: 'NEW_VERSION_UNCONFIRMED' })
+    expect((await build(before, { format: 'bg_lb' })).result).toMatchObject({ ok: true, format: 'bg_lb' })
   })
 
   it('counts a payment the bank has not made yet as paid, and names it in the warnings', async () => {

@@ -17,7 +17,8 @@ const run = (id: string, corrects_run_id: string | null, overrides: Row = {}): R
   id, company_id: COMPANY, status: 'corrected', corrects_run_id, payment_date: '2026-10-25', payment_file_generated_at: null, salary_entry_id: null, ...overrides,
 })
 const pay = (runId: string, name: string, net: number): Row => ({
-  id: `${runId}-${name}`, company_id: COMPANY, salary_run_id: runId, employee_id: `emp-${name}`, net_salary: net, tax_withheld: 9000, tax_withheld_override: null,
+  // Read in another order than by name.
+  id: `${runId}-${[...name].reverse().join('')}`, company_id: COMPANY, salary_run_id: runId, employee_id: `emp-${name}`, net_salary: net, tax_withheld: 9000, tax_withheld_override: null,
   employee: { first_name: name, last_name: 'Berg' },
 })
 const order = (id: string, name: string, status: string, overrides: Row = {}): Row => ({
@@ -424,6 +425,7 @@ describe('answerEarlierPay', () => {
     expect(await answer({ ...ctxOf(db), companyId: 'company-2' }, 'o-0', 'o-1')).toEqual({ ok: false, code: 'SALARY_RUN_NOT_FOUND' })
     expect(wrote()).toBeUndefined()
     expect(await answer(ctxOf(db), 'o-0', 'o-1')).toMatchObject({ ok: true })
+    expect(wrote()).toMatchObject({ p_answers: [{ payment_order_id: 'o-0', amount: 0 }, { payment_order_id: 'o-1', amount: 0 }] })
   })
 
   it('changes no answer but the one the person saw: a colleague may have given another since', async () => {
