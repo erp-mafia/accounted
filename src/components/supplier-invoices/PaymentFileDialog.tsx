@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import {
   Dialog,
@@ -110,13 +110,13 @@ export default function PaymentFileDialog({
   // The page hands a new array each time it is drawn, and a toast is enough
   // for that: only other invoices are read again, or what was typed would go.
   const invoiceKey = invoiceIds.join(',')
+  const requestSeq = useRef(0)
 
   const loadPreview = useCallback(async () => {
+    const seq = ++requestSeq.current
     setLoading(true)
     setPreview(null)
     setPreviewError(null)
-    setAmounts({})
-    setDates({})
     setConfirmAlreadyBatched(false)
     try {
       const res = await fetch('/api/supplier-invoices/payment-batches/preview', {
@@ -125,20 +125,31 @@ export default function PaymentFileDialog({
         body: JSON.stringify({ ids: invoiceKey.split(',') }),
       })
       const body = await res.json()
+      // The lines were read once more since, perhaps for other invoices: those stand.
+      if (seq !== requestSeq.current) return
       if (!res.ok) {
         setPreviewError(getErrorMessage(body, { locale }))
         return
       }
-      setPreview(body.data as Preview)
+      const read = body.data as Preview
+      setPreview(read)
+      // What was typed stays when the lines are read again, unless less than that is left to pay now.
+      const tooMuch = ([id, typed]: [string, string]) =>
+        read.eligible.some((line) => line.id === id && (parseAmountInput(typed) ?? 0) > line.amount)
+      setAmounts((typed) => Object.fromEntries(Object.entries(typed).filter((entry) => !tooMuch(entry))))
     } catch {
-      setPreviewError(getErrorMessage(null, { locale }))
+      if (seq === requestSeq.current) setPreviewError(getErrorMessage(null, { locale }))
     } finally {
-      setLoading(false)
+      if (seq === requestSeq.current) setLoading(false)
     }
   }, [invoiceKey, locale])
 
   useEffect(() => {
-    if (open) loadPreview()
+    if (!open) return
+    // Not in loadPreview: a refusal reads the lines again, and what was typed stays in them.
+    setAmounts({})
+    setDates({})
+    loadPreview()
   }, [open, loadPreview])
 
   const lineAmount = useCallback(
@@ -221,6 +232,8 @@ export default function PaymentFileDialog({
       }
       onCreated()
       onOpenChange(false)
+    } catch {
+      setFailure(t('create_no_answer'))
     } finally {
       setCreating(false)
     }
@@ -312,6 +325,7 @@ export default function PaymentFileDialog({
                             onChange={(e) =>
                               setDates((prev) => ({ ...prev, [line.id]: e.target.value }))
                             }
+                            disabled={creating}
                             className="h-8 w-[140px] text-xs tabular-nums"
                           />
                         </td>
@@ -322,6 +336,7 @@ export default function PaymentFileDialog({
                             onChange={(e) =>
                               setAmounts((prev) => ({ ...prev, [line.id]: e.target.value }))
                             }
+                            disabled={creating}
                             aria-invalid={lineAmount(line) <= 0 || lineAmount(line) > line.amount}
                             className="h-8 w-[110px] text-right text-xs tabular-nums"
                           />
