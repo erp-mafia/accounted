@@ -26354,6 +26354,10 @@
     "signed_waiting_named": "Väntar på {names}. Du behöver inte göra något mer. När alla har signerat kan du ladda ner den signerade kopian via den här länken.",
     "and": "och"
   },
+  "link_unread": {
+    "title": "Länken kunde inte öppnas just nu",
+    "body": "Vi kunde inte läsa vad länken gäller. Den kan fortfarande fungera: ladda om sidan om en stund."
+  },
   "bankid_link_page": {
     "meta_title": "Godkänn med BankID",
     "invalid_title": "Länken är inte längre giltig",

@@ -35,6 +35,10 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
+### API keys: a key that could not be checked (2026-12)
+
+- **Behaviour change: a key that could not be looked up answers \`503 TRANSIENT_ERROR\`, no longer \`401 UNAUTHORIZED\`** (2026-12-24). It says nothing about the key and nothing was run: keep the key, wait the seconds in \`Retry-After\` and send the same request again. \`401\` now means that the key itself is not accepted. \`GET /api/events\` answers the same, an MCP tool call gets a retryable tool error with \`details.retry_after_seconds\`, and the OAuth token endpoint answers \`503 temporarily_unavailable\`: keep the refresh token and try again. Every \`503 TRANSIENT_ERROR\` carries \`Retry-After\`. The API version date is unchanged.
+
 ### Accrual schedules: the booking day at creation, and a new name (2026-12)
 
 - **New: optional \`release_day\` on \`POST /accrual-schedules\`** (2026-12-24), the day of the month each month books on, the first month included: 1-31, where 31 is the last day of every month. Omitted or \`null\` it is the first, as before. Until now the day could only be set with \`replan\`, after the current month had booked. Only for a deferral: with an upplupen kostnad or intäkt, which always books on the last day, it answers \`400\`. The response carries \`release_day\`, and each month of the dry run its \`booking_date\` (\`null\` for a month already due that no open period can take).

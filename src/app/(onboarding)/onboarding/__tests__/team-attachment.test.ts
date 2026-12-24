@@ -19,6 +19,8 @@ vi.mock('@/lib/company/context', () => ({ setActiveCompany: vi.fn() }))
 vi.mock('@/lib/parties/scb/config', () => ({ isScbConfigured: () => false }))
 vi.mock('@/components/onboarding/journey/OnboardingJourney', () => ({ default: () => null }))
 
+import { cookies } from 'next/headers'
+import { acceptPendingInviteByToken } from '@/lib/company/pending-invites'
 import { createClient, createServiceClient } from '@/lib/supabase/server'
 import OnboardingPage from '../page'
 
@@ -53,6 +55,18 @@ describe('/onboarding team attachment', () => {
     expect(rpc).toHaveBeenCalledWith('ensure_user_team')
     expect(element.props.teamId).toBe('personal-team')
     expect(client.from).not.toHaveBeenCalledWith('team_members')
+  })
+
+  it.each([
+    ['unread', '/invite/gnubok_inv_x'],
+    [true, '/'],
+  ] as const)('sends an invitee whose invitation came to %s to %s, not into a company of their own', async (outcome, path) => {
+    const { rpc } = setup('personal-team')
+    vi.mocked(cookies).mockResolvedValueOnce({ get: () => ({ value: 'gnubok_inv_x' }) } as never)
+    vi.mocked(acceptPendingInviteByToken).mockResolvedValueOnce(outcome)
+
+    await expect(OnboardingPage({ searchParams: Promise.resolve({}) })).rejects.toThrow(`NEXT_REDIRECT:${path}`)
+    expect(rpc).not.toHaveBeenCalled()
   })
 
   it('sends the user to /login when no team can be ensured', async () => {

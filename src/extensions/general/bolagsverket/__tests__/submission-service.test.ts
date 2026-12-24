@@ -161,6 +161,9 @@ function message(overrides: Partial<HandelseMeddelande> = {}): HandelseMeddeland
   }
 }
 
+/** A read the database did not answer. */
+const UNREAD = { data: null, error: { message: 'TypeError: fetch failed', code: '' } }
+
 describe('ensureSubscription', () => {
   const HOOK = 'https://app.test/api/extensions/ext/bolagsverket/webhook'
 
@@ -217,6 +220,27 @@ describe('ensureSubscription', () => {
     }
     expect(inserted).toMatchObject({ company_id: 'company-1', user_id: 'user-1', orgnr: '5560001111', url: HOOK })
     expect(createSubscription).toHaveBeenCalledWith(HOOK, '5560001111', inserted.auth_secret)
+  })
+
+  // Taken for "no subscription", a new secret was registered over the stored
+  // one, and every delivery after that was refused.
+  it.each([
+    ["this company's subscription", [UNREAD]],
+    ["another company's subscription for the number", [{ data: null }, UNREAD]],
+  ] as const)('registers nothing when %s could not be read', async (_case, results) => {
+    const service = serviceReturning(...results)
+    const createSubscription = vi.fn(async (_url: string, _orgnr: string, _secret: string) => undefined)
+
+    await expect(
+      ensureSubscription(
+        { supabase: sessionThatMustNotBeUsed() as never, client: makeClientMock({ createSubscription }) as never, appUrl: 'https://app.test', log: makeLog() },
+        'company-1',
+        'user-1',
+        '5560001111',
+      ),
+    ).rejects.toMatchObject({ code: 'TRANSIENT_ERROR' })
+    expect(createSubscription).not.toHaveBeenCalled()
+    expect(service.findCall('bolagsverket_subscriptions', 'insert')).toBeUndefined()
   })
 
   it("renews this company's subscription with its stored secret, scoped to the company", async () => {
@@ -282,6 +306,12 @@ describe('handleWebhook', () => {
 
     const result = await handleWebhook(supabase as never, message(), 'wrong-secret')
     expect(result.status).toBe(401)
+  })
+
+  it('throws, and does not refuse the secret, when the subscriptions could not be read', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue(UNREAD)
+    await expect(handleWebhook(supabase as never, message(), 'right-secret')).rejects.toMatchObject({ code: 'TRANSIENT_ERROR' })
   })
 
   it('rejects messages for unknown orgnr (401)', async () => {
