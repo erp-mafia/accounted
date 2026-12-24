@@ -602,6 +602,8 @@ export const TOOL_SCOPE_MAP: Record<string, ApiKeyScope> = {
   gnubok_mark_salary_run_paid: 'payroll:write',
   // The review step's adjustment of skatt and avgifter (lib/operations/salary-run-adjustment.ts).
   gnubok_set_payslip_adjustment: 'payroll:write',
+  // The month's FoU-avdrag answers (lib/operations/salary-run-rd-deduction.ts).
+  gnubok_set_rd_deduction_month: 'payroll:write',
   // A salary run's net pay as draft bank payments (lib/operations/salary-run-bank-payment.ts).
   gnubok_prepare_salary_payments: 'payroll:write',
   gnubok_list_salary_payment_files: 'payroll:read',
