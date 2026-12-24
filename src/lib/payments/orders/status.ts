@@ -273,20 +273,13 @@ export function isKeptInStoppedSigning(
 
 /**
  * The order ended at the bank with what it was to pay still to pay: refused
- * there, or cancelled there by the bank, or by a person before anyone had
- * signed it (one in a stopped signing is cancelled before it can be made
- * again). A person who cancels a signed payment has decided, and one cancelled
- * before the bank had it was never on its way. A person's cancel that the bank
- * confirms only later names nobody on the order, and reads as the bank's own.
+ * there, or cancelled there, by the bank or by a person. A cancel settles
+ * nothing: a person cancels a payment to make it again or to pay another way,
+ * and each reader sees for itself what has been paid since. One that is in no
+ * signing was cancelled before the bank had it.
  */
-export function endedAtBank(order: {
-  status: PaymentOrderStatus | string
-  provider_payment_id: string | null
-  cancelled_by: string | null
-  signed_at: string | null
-}): boolean {
-  if (order.status !== 'cancelled') return order.status === 'rejected' || order.status === 'failed'
-  return order.provider_payment_id !== null && (!order.cancelled_by || !order.signed_at)
+export function endedAtBank(order: { status: PaymentOrderStatus | string; batch_id: string | null }): boolean {
+  return order.status === 'rejected' || order.status === 'failed' || (order.status === 'cancelled' && order.batch_id !== null)
 }
 
 /**

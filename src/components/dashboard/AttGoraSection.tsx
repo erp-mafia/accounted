@@ -176,7 +176,8 @@ interface AttGoraSectionProps {
    * at the top of the list: one row per supplier invoice and one for the
    * salaries of a run that ended for the same reason, opening the invoice or
    * the run, where they are paid again, and one for the payments nobody
-   * signed, opening Betalningar, where they are cancelled first.
+   * signed, opening Betalningar, where they are cancelled first. And those the
+   * bank has gone quiet about, opening a step that says what to check.
    */
   paymentsFailed?: PaymentFailedDue[]
   /**
@@ -690,6 +691,35 @@ export default function AttGoraSection({
 
   // Betala
   for (const item of paymentsFailed) {
+    // The bank has gone quiet: the row opens its step, which has room to say what to check on a phone too.
+    if (item.kind === 'unheard') {
+      const { state } = item
+      const words = `row_payment_unheard_${state === 'second_signature_in_bank' ? 'second_signature' : state}` as const
+      const to = { count: item.payee_names.length, payee: item.payee_names[0] }
+      const label = t(words, to)
+      const key = `payments-unheard-${state}-${item.currency}`
+      add({
+        key,
+        group: 'pay',
+        // Nobody has signed it, so no day of its own ever comes.
+        urgent: state === 'answer_lost',
+        icon: ExclamationTriangleIcon,
+        name: to.count === 1 ? to.payee : label,
+        label,
+        hint: t(`${words}_hint`, { ...to, where: state === 'second_signature' ? 'here' : 'bank' }),
+        detail: t(`${words}_detail`, { ...to, date: formatDate(state === 'no_answer' ? item.answered_at : item.due_date) }),
+        href: hemHref('borja', key),
+        stepGo: { label: t('row_payment_unheard_open'), href: PAYMENTS_PAGE_PATH },
+        due: item.due_date,
+        amount: { value: item.amount, currency: item.currency },
+        facts: [
+          ...fact('payee', item.payee_names.join(', ')),
+          ...fact('payment_day', formatDate(item.due_date)),
+          ...fact('bank_answered', state === 'answer_lost' ? null : formatDate(item.answered_at)),
+        ],
+      })
+      continue
+    }
     const reason = failedPaymentReasonText(tBankPayments as unknown as BankPaymentsTranslator, item.status, item.reason_code)
     const failed = { group: 'pay', urgent: true, icon: ExclamationTriangleIcon, due: item.due_date, amount: { value: item.amount, currency: item.currency } } as const
     if (item.kind !== 'supplier_invoice') {

@@ -171,7 +171,7 @@ describe('listSalariesAfterFailedPayment', () => {
     ])
   })
 
-  it('lists one cancelled at the bank with the salary still to pay, and none a person decided against', async () => {
+  it('lists one cancelled at the bank with the salary still to pay, whoever cancelled it, and none the bank never had', async () => {
     const cancelled = (id: string, name: string, overrides: Row = {}) => refused(id, name, { status: 'cancelled', provider_error_code: null, ...overrides })
     const rows = await listed([
       // The bank refused it in a signing, and closed the others of that signing with it.
@@ -181,19 +181,21 @@ describe('listSalariesAfterFailedPayment', () => {
       cancelled('o3', 'Cecilia', { provider_error_code: 'SIGNING_SESSION_EXPIRED' }),
       cancelled('o4', 'David', { cancelled_by: 'user-1', provider_error_code: 'FORMAT_ERROR' }),
       cancelled('o5', 'Eva', { signed_at: '2026-10-22T08:02:00Z' }),
-      // Signed and then cancelled by a person, and cancelled before the bank had it.
+      // Signed, and cancelled by a person all the same: that pays nobody.
       cancelled('o6', 'Filip', { cancelled_by: 'user-1', signed_at: '2026-10-22T08:02:00Z' }),
+      // Settled as not at the bank, which never answered when it was made: it has only its signing.
       cancelled('o7', 'Greta', { cancelled_by: 'user-1', provider_payment_id: null }),
+      cancelled('o8', 'Hanna', { cancelled_by: 'user-1', provider_payment_id: null, batch_id: null }),
     ])
     expect(rows.map((row) => [row.payee_names, row.status, row.reason_code])).toEqual([
       [['Anna'], 'rejected', 'FORMAT_ERROR'],
-      [['Bertil', 'Cecilia', 'David', 'Eva'], 'cancelled', null],
+      [['Bertil', 'Cecilia', 'David', 'Eva', 'Filip', 'Greta'], 'cancelled', null],
     ])
   })
 
   it('rests while another payment of the salary is open or paid, and comes back when that one is cancelled', async () => {
     const [anna, bertil] = [refused('o1', 'Anna'), refused('o2', 'Bertil')]
-    const again = (status: string, overrides: Row = {}) => ({ ...anna, id: 'o3', status, created_at: '2026-10-22T09:00:00Z', provider_payment_id: null, provider_error_code: null, ...overrides })
+    const again = (status: string, overrides: Row = {}) => ({ ...anna, id: 'o3', status, created_at: '2026-10-22T09:00:00Z', provider_payment_id: null, batch_id: null, provider_error_code: null, ...overrides })
     for (const status of ['draft', 'approved', 'submitted', 'awaiting_signature', 'awaiting_second_signer', 'accepted', 'executed']) {
       expect(await names([anna, bertil, again(status)])).toEqual(['Bertil'])
     }
