@@ -30,20 +30,21 @@ export function linkSigningToContinue({ state, batch }: Pick<Awaited<ReturnType<
  * claimed, before the bank is asked for anything, and again once the bank has
  * answered, should that note have been lost. After a refusal, which names no
  * signing, it is the one that was claimed: without the note the next press
- * would read the payments as changed elsewhere.
+ * would read the payments as changed elsewhere. Answers which signing it is.
  */
-export function linkSigningNote({ link, service, log }: SigningLinkRouteContext): (batchId?: string) => Promise<void> {
+export function linkSigningNote({ link, service, log }: SigningLinkRouteContext): (batchId?: string) => Promise<string | null> {
   let claimed = link.batch_id
   let noted = link.batch_id
   return async (batchId) => {
     claimed = batchId ?? claimed
-    if (claimed === null || claimed === noted) return
+    if (claimed === null || claimed === noted) return claimed
     try {
       await recordSigningLinkBatch(service, link.id, claimed)
       noted = claimed
     } catch (error) {
       log.warn('payment signing link batch not recorded', { message: error instanceof Error ? error.message : String(error) })
     }
+    return claimed
   }
 }
 
@@ -94,9 +95,9 @@ export async function answerLinkRestart(
     onClaimed: note,
   })
   if (!outcome.ok) {
-    await note()
+    const batch_id = await note()
     if (outcome.code === 'PAYMENT_SIGNING_NOT_ACTIVE' || outcome.code === 'PAYMENT_SIGNING_NOTHING_TO_SIGN') {
-      const signing = linkSigningToContinue(await loadSigningLinkBasket(service, link))
+      const signing = linkSigningToContinue(await loadSigningLinkBasket(service, { ...link, batch_id }))
       if (signing && signing.status !== 'created') return answerLinkPoll(ctx, signing.id, input.signer, true)
     }
     const code = outcome.code === 'PAYMENT_SIGNING_NOT_REPEATABLE' ? 'PAYMENT_SIGNING_LINK_NOT_REPEATABLE' : outcome.code

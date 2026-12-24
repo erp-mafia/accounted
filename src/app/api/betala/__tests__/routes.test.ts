@@ -533,6 +533,19 @@ describe('POST /api/betala/:token/signing/:id/restart', () => {
     expect(signing.pollPaymentSigning).not.toHaveBeenCalled()
   })
 
+  it('goes on with the BankID another press opened on the signing this one moved the payments to', async () => {
+    const token = freshToken()
+    db.setTable('payment_signing_links', [{ data: link({ batch_id: BATCH }) }, { data: null }])
+    db.setTable('payment_orders', { data: [orderRow(O1, { status: 'awaiting_signature', batch_id: NEW_BATCH }), orderRow(O2, { status: 'awaiting_signature', batch_id: NEW_BATCH })] })
+    db.setTable('payment_order_batches', { data: { id: NEW_BATCH, status: 'awaiting_signature' } })
+    signing.restartPaymentSigning.mockImplementation(async (_op, input) => {
+      await input.onClaimed(NEW_BATCH)
+      return { ok: false, code: 'PAYMENT_SIGNING_NOT_ACTIVE' }
+    })
+    expect((await restart(post(`/api/betala/${token}/signing/${BATCH}/restart`, { method: 'qr', personal_number: PN }), idParams(token, BATCH))).status).toBe(200)
+    expect(signing.pollPaymentSigning).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ batchId: NEW_BATCH, pickedUp: true }))
+  })
+
   it('tells the signer whom to ask when the payment cannot be signed again: they have no Betalningar to cancel it on', async () => {
     const token = freshToken()
     db.setTable('payment_signing_links', { data: link({ batch_id: BATCH }) })
