@@ -10020,6 +10020,23 @@ const SALARY: Record<string, StructuredErrorEntry> = {
         'Calculate the run: gnubok_calculate_salary_run or POST /salary-runs/{id}/calculate. Only a draft calculates, so a run in review goes back first: gnubok_revert_salary_run or POST /salary-runs/{id}/revert.',
     },
   },
+  // Every employee was taken off the run after its calculation
+  // (lib/salary/book-run.ts rosterRefusal): its amounts are of people no
+  // longer on it, and there is nothing to book them from. Calculated again it
+  // is a nollkörning, or a run of whoever is added to it.
+  SALARY_RUN_AMOUNTS_WITHOUT_EMPLOYEES: {
+    httpStatus: 409,
+    message_sv:
+      'Lönekörningen har belopp men inga anställda, så det finns inget att bokföra. Ta den tillbaka till utkast (Ångra betald, Ångra godkännande, Tillbaka till utkast), beräkna den igen och bokför den sedan.',
+    message_en:
+      'The salary run has amounts but no employees, so there is nothing to book. Take it back to draft, calculate it again, then book it.',
+    remediation: {
+      description:
+        'Take the run back to draft: on a paid run a person clicks Ångra betald on its page, then gnubok_unapprove_salary_run and gnubok_revert_salary_run (POST /salary-runs/{id}/unapprove and /revert). Add the employees it should pay, or none for a nollkörning, calculate it, then book it.',
+      tool: 'gnubok_revert_salary_run',
+    },
+    retryable: false,
+  },
   // An employee's net payout is below zero (lib/salary/approve-run.ts
   // negativeNetPayees): the nettolöneavdrag or a manual tax exceed the pay.
   // The salary verifikat credits the net to the bank, so it would not

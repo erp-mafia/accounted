@@ -238,6 +238,43 @@ describe('POST /api/salary/runs/[id]/book: posted vouchers of the run that do no
   })
 })
 
+describe('POST /api/salary/runs/[id]/book: why it could not be booked reaches the person', () => {
+  const withAmounts = { total_gross: 30000, total_tax: 7000, total_net: 23000, total_avgifter: 9426 }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  async function book(roster: unknown[]) {
+    const { supabase, enqueueMany } = createQueuedMockSupabase()
+    vi.mocked(requireAuth).mockResolvedValue({ user: mockUser as never, supabase: supabase as never, error: null })
+    enqueueMany([{ data: makePaidRun(withAmounts) }, { data: roster }, { data: 'booking-claim-1' }])
+    const response = await POST(createMockRequest('/api/salary/runs/run-1/book', { method: 'POST' }), createMockRouteParams({ id: 'run-1' }))
+    return parseJsonResponse<{ error: { code: string; message: string } }>(response)
+  }
+  const anna = { employee_id: 'e1', employee: { employment_type: 'employee' }, gross_salary: 30000, tax_withheld: 7000, net_salary: 23000, line_items: [] }
+
+  it('a run with amounts and nobody on it is a 409 that says what to do, not a failed booking', async () => {
+    const { status, body } = await book([])
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('SALARY_RUN_AMOUNTS_WITHOUT_EMPLOYEES')
+    expect(body.error.message).toContain('har belopp men inga anställda')
+    expect(body.error.message).toContain('beräkna den igen')
+    expect(createSalaryRunEntries).not.toHaveBeenCalled()
+  })
+
+  it('a failure the booking explains is shown with its explanation, and any other as before', async () => {
+    vi.mocked(createSalaryRunEntries).mockRejectedValueOnce(new Error('Semesterlöneskulden kunde inte räknas om. Försök igen.'))
+    const explained = await book([anna])
+    expect(explained.status).toBe(500)
+    expect(explained.body.error.code).toBe('SALARY_RUN_BOOK_FAILED')
+    expect(explained.body.error.message).toBe('Semesterlöneskulden kunde inte räknas om. Försök igen.')
+
+    vi.mocked(createSalaryRunEntries).mockRejectedValueOnce(new Error('relation does not exist'))
+    expect((await book([anna])).body.error.message).toBe('Lönekörningen kunde inte bokföras.')
+  })
+})
+
 // accounted#3251: two tabs (or the dashboard plus MCP) booking the same run
 // both used to get 200 while the vouchers were posted twice. The second call
 // now loses the database claim and is told the run is being booked.

@@ -52,9 +52,13 @@ export const POST = withRouteContext(
         })
       }
       opLog.error('salary booking failed', err as Error)
+      const reason = err instanceof Error ? getUserErrorMessage(err) : 'unknown'
       return errorResponseFromCode('SALARY_RUN_BOOK_FAILED', opLog, {
         requestId,
-        details: { reason: err instanceof Error ? getUserErrorMessage(err) : 'unknown' },
+        details: { reason },
+        // A reason the booking wrote for the person (salary-entries.ts) is
+        // what the page shows; only the details carried it.
+        ...(err instanceof Error && reason === err.message ? { messageSv: reason } : {}),
       })
     }
   },

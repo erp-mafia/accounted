@@ -288,7 +288,8 @@ describe('advanceAndBookSalaryRun', () => {
 
   it('refuses a draft that was never calculated, the review step it skips', async () => {
     const { supabase, enqueueMany, findCall } = createQueuedMockSupabase()
-    enqueueMany([{ data: makeRun({ status: 'draft', calculation_params: null }) }, { data: [] }])
+    const noAmounts = { total_gross: 0, total_tax: 0, total_net: 0, total_avgifter: 0 }
+    enqueueMany([{ data: makeRun({ status: 'draft', calculation_params: null, ...noAmounts }) }, { data: [] }])
 
     const result = await advanceAndBookSalaryRun(supabase as never, ARGS)
 
@@ -538,6 +539,33 @@ describe('advanceAndBookSalaryRun: a booking that does not complete', () => {
 
     expect(findCall('journal_entries', 'select')).toBeUndefined()
     expect(restoreCall(calls as Call[])).toBeNull()
+  })
+})
+
+// Every employee was taken off the run after its calculation: the amounts are
+// of people no longer on it. The booking used to throw this halfway, as a
+// failed booking with its reason in the log.
+describe('a run with amounts and nobody on it', () => {
+  it.each(['draft', 'review', 'approved', 'paid'])('is refused in %s before any status moves, when an approved staged booking walks it', async (status) => {
+    const { supabase, enqueueMany, findCall } = createQueuedMockSupabase()
+    enqueueMany([{ data: makeRun({ status }) }, { data: [] }])
+
+    expect(await advanceAndBookSalaryRun(supabase as never, ARGS)).toEqual({ ok: false, code: 'SALARY_RUN_AMOUNTS_WITHOUT_EMPLOYEES' })
+    expect(findCall('salary_runs', 'update')).toBeUndefined()
+    expect(createSalaryRunEntries).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['the booking', bookPaidSalaryRun],
+    ['its dry run', previewPaidSalaryRunBooking],
+  ])('is refused by %s of a paid run before it is claimed', async (_, book) => {
+    const { supabase, enqueueMany, findCall } = createQueuedMockSupabase()
+    enqueueMany([{ data: makeRun({ status: 'paid' }) }, { data: [] }])
+
+    expect(await book(supabase as never, ARGS)).toEqual({ ok: false, code: 'SALARY_RUN_AMOUNTS_WITHOUT_EMPLOYEES' })
+    expect(supabase.rpc).not.toHaveBeenCalled()
+    expect(findCall('salary_runs', 'update')).toBeUndefined()
+    expect(createSalaryRunEntries).not.toHaveBeenCalled()
   })
 })
 
