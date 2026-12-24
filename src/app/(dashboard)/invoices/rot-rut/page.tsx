@@ -8,6 +8,7 @@ import dynamic from 'next/dynamic'
 import {
   ArrowDownTrayIcon,
   ArrowTopRightOnSquareIcon,
+  EllipsisHorizontalIcon,
   ExclamationTriangleIcon,
   ReceiptRefundIcon,
   ArrowUpTrayIcon,
@@ -15,12 +16,18 @@ import {
 } from '@/components/icons'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { RowFailure, useHeaderFailure, useRowFailure } from '@/components/ui/row-failure'
 import { PageHeader } from '@/components/ui/page-header'
 import { TableSkeleton } from '@/components/ui/table-skeleton'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
 import { AttnLine } from '@/components/ui/attn-line'
-import { TH_CLASS, TD_CLASS, QUIET_LINK_CLASS, HOVER_REVEAL_CLASS } from '@/components/ui/dry-table'
+import { TH_CLASS, TD_CLASS, QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { HelpPopover } from '@/components/ui/help-popover'
 import {
   DestructiveConfirmDialog,
@@ -524,8 +531,10 @@ export default function RotRutOverviewPage() {
       {/* Summary line: what sits at Skatteverket, what waits, what came back
           refused. One facts line on the panel, not a strip of number cards
           (Stil v3: no KPI stat strips); the static definitions live behind
-          the "?" (convention 7), only figures stay here. */}
-      {loaded && (
+          the "?" (convention 7), only figures stay here. Without a begäran
+          and with nothing to ask for, the empty state says it all, and a
+          refused amount is a fact only when there is one. */}
+      {loaded && (requests.length > 0 || readyTile.ready > 0) && (
         <dl className="flex flex-wrap items-baseline gap-x-6 gap-y-1 text-[13px]">
           <div className="flex items-baseline gap-1.5">
             <dt className="text-muted-foreground">{t('tile_at_skv')}</dt>
@@ -535,13 +544,15 @@ export default function RotRutOverviewPage() {
             <dt className="text-muted-foreground">{t('tile_awaiting')}</dt>
             <dd className="font-medium tabular-nums text-strong">{summary.awaitingDecision}</dd>
           </div>
-          <div className="flex items-baseline gap-1.5">
-            <dt className="text-muted-foreground">{t('tile_refused')}</dt>
-            <dd className="font-medium tabular-nums text-strong">{formatCurrency(summary.refusedOpen)}</dd>
-            <dd className="text-xs text-muted-foreground">
-              {t('tile_refused_help', { count: summary.refusedOpenCount })}
-            </dd>
-          </div>
+          {summary.refusedOpenCount > 0 && (
+            <div className="flex items-baseline gap-1.5">
+              <dt className="text-muted-foreground">{t('tile_refused')}</dt>
+              <dd className="font-medium tabular-nums text-strong">{formatCurrency(summary.refusedOpen)}</dd>
+              <dd className="text-xs text-muted-foreground">
+                {t('tile_refused_help', { count: summary.refusedOpenCount })}
+              </dd>
+            </div>
+          )}
           {!eligibleFailed && (
             <div className="flex items-baseline gap-1.5">
               <dt className="text-muted-foreground">{t('tile_ready')}</dt>
@@ -602,6 +613,8 @@ export default function RotRutOverviewPage() {
               {requests.map((request) => {
                 const state = refusedState(request, requests)
                 const isBusy = busyId === request.id
+                // Made here and not uploaded yet: it can still be marked or cancelled.
+                const canCancel = request.status === 'generated' && canWrite
                 // Waiting = at Skatteverket without a beslut. A decided begäran
                 // (beslutsfil imported, status may still read submitted) is
                 // waiting for money, not for a decision: no counter.
@@ -620,7 +633,7 @@ export default function RotRutOverviewPage() {
                       <details>
                         <summary className="cursor-pointer list-none">
                           <span className="font-medium">{request.name}</span>
-                          <span className="ml-2 text-xs text-muted-foreground">
+                          <span className="ml-2 whitespace-nowrap text-xs text-muted-foreground">
                             {tInvoices(DEDUCTION_TYPE_LABEL_KEYS[request.deduction_type] ?? 'rot_rut_type_rot')} · {t('cases', { count: request.items.length })}
                           </span>
                         </summary>
@@ -702,26 +715,15 @@ export default function RotRutOverviewPage() {
                       {waitingSince ? t('waiting_days', { days: daysSince(waitingSince) }) : <span className="text-muted-foreground">-</span>}
                     </td>
                     <td className={`${TD_CLASS} text-right`}>
-                      <div className="flex flex-wrap justify-end gap-1.5">
+                      <div className="flex items-center justify-end gap-1.5">
                         {/* The next step (Markera uppladdad, Bokför nekat
-                            belopp) stays visible; download and cancel wait
-                            for hover so a long list is not a wall of
-                            buttons (touch keeps them visible). */}
-                        {request.file_document_id && (
-                          <Button type="button" variant="ghost" className={HOVER_REVEAL_CLASS} disabled={isBusy} onClick={() => void downloadArchivedFile(request)}>
-                            <ArrowDownTrayIcon className="h-4 w-4" />
-                            {t('download')}
+                            belopp) is the row's button; download and cancel
+                            sit in its menu, so the button stays on the row's
+                            own line. */}
+                        {canCancel && (
+                          <Button type="button" loading={isBusy} onClick={() => void markUploaded(request)}>
+                            {t('mark_uploaded')}
                           </Button>
-                        )}
-                        {request.status === 'generated' && canWrite && (
-                          <>
-                            <Button type="button" variant="outline" className={HOVER_REVEAL_CLASS} disabled={isBusy} onClick={() => void cancelRequest(request)}>
-                              {t('cancel_request')}
-                            </Button>
-                            <Button type="button" loading={isBusy} onClick={() => void markUploaded(request)}>
-                              {t('mark_uploaded')}
-                            </Button>
-                          </>
                         )}
                         {!request.settlement_journal_entry_id &&
                           request.status !== 'generated' &&
@@ -736,6 +738,26 @@ export default function RotRutOverviewPage() {
                           <Button type="button" loading={isBusy} onClick={() => void reclaim(request)}>
                             {t('book_refused')}
                           </Button>
+                        )}
+                        {(request.file_document_id || canCancel) && (
+                          <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                              <Button type="button" variant="ghost" size="icon" disabled={isBusy} aria-label={tCommon('more_options')}>
+                                <EllipsisHorizontalIcon className="h-4 w-4" />
+                              </Button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="end">
+                              {request.file_document_id && (
+                                <DropdownMenuItem onSelect={() => void downloadArchivedFile(request)}>
+                                  <ArrowDownTrayIcon className="h-4 w-4" />
+                                  {t('download')}
+                                </DropdownMenuItem>
+                              )}
+                              {canCancel && (
+                                <DropdownMenuItem onSelect={() => void cancelRequest(request)}>{t('cancel_request')}</DropdownMenuItem>
+                              )}
+                            </DropdownMenuContent>
+                          </DropdownMenu>
                         )}
                       </div>
                     </td>

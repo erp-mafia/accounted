@@ -49,6 +49,11 @@ const SCHEDULE_STATUS_KEY: Record<AccrualScheduleStatus, 'status_active' | 'stat
   cancelled: 'status_cancelled',
 }
 
+/** A month the nightly run could not book: still pending, with the reason. */
+function isBlockedInstallment(month: { status: string; last_error?: string | null }): boolean {
+  return month.status === 'pending' && !!month.last_error
+}
+
 function monthLabel(periodMonth: string): string {
   return periodMonth.slice(0, 7)
 }
@@ -178,7 +183,7 @@ export default function AccrualSchedulesPage() {
       schedules.reduce(
         (count, schedule) =>
           count +
-          schedule.installments.filter((i) => i.status === 'pending' && i.last_error).length,
+          schedule.installments.filter(isBlockedInstallment).length,
         0,
       ),
     [schedules],
@@ -271,6 +276,8 @@ export default function AccrualSchedulesPage() {
                 {visible.map((schedule) => {
                   const remaining = accrualRemaining(schedule)
                   const unfinishedUndo = hasUnfinishedUndo(schedule)
+                  // The notice above says to open the row that failed: this marks which one.
+                  const hasBlockedMonth = schedule.status !== 'cancelled' && schedule.installments.some(isBlockedInstallment)
                   const isOpen = expanded.has(schedule.id)
                   const sourceHref = schedule.supplier_invoice_id
                     ? `/supplier-invoices/${schedule.supplier_invoice_id}`
@@ -310,7 +317,7 @@ export default function AccrualSchedulesPage() {
                             <Badge variant="outline" className="font-normal">
                               {t(SCHEDULE_STATUS_KEY.cancelled)}
                             </Badge>
-                          ) : unfinishedUndo ? (
+                          ) : unfinishedUndo || hasBlockedMonth ? (
                             <Badge variant="destructive" className="font-normal">{t('installment_error')}</Badge>
                           ) : (
                             <span className="text-xs text-muted-foreground">

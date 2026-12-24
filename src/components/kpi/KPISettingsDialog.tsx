@@ -18,6 +18,7 @@ import {
   DialogDescription,
   DialogTrigger,
   DialogClose,
+  DialogFooter,
   DialogFailure,
   useDialogFailure,
 } from '@/components/ui/dialog'
@@ -262,7 +263,7 @@ export function KPISettingsDialog({ preferences, onSave, saving }: KPISettingsDi
           </div>
         </div>
 
-        <div className="flex items-center justify-between pt-2 border-t-hairline mt-2">
+        <DialogFooter className="flex-row flex-wrap items-center justify-between sm:justify-between">
           <button
             type="button"
             onClick={handleReset}
@@ -282,7 +283,7 @@ export function KPISettingsDialog({ preferences, onSave, saving }: KPISettingsDi
               {saving ? tCommon('saving') : tCommon('save')}
             </Button>
           </div>
-        </div>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   )
