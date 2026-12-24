@@ -86,6 +86,7 @@ import { loadToPayQueue } from '@/lib/supplier-invoices/attest-queues'
 import { isAttestRole } from '@/lib/auth/invoicer-role'
 import { listSupplierPayeeAlerts } from '@/lib/payments/payee-alerts'
 import { listInvoicesAfterFailedPayment, listPaymentsInStoppedSignings, listSalariesAfterFailedPayment } from '@/lib/payments/orders/failed-payments'
+import { listUnheardPayments } from '@/lib/payments/orders/unheard-payments'
 import { correctedSalariesToSettle } from '@/lib/salary/payment/earlier-pay'
 import { readUnsignedPayments } from '@/lib/payments/orders/unsigned-payments'
 import { signingSwitchedOn } from '@/lib/signing/switched-on'
@@ -1779,9 +1780,9 @@ export async function countSupplierPayeeChangesDue(supabase: SupabaseClient, com
 
 /**
  * The bank payments that did not go through (see lib/worklist/types.ts
- * payment_failed): the salaries first, then the payments nobody signed and the
- * supplier invoices, each kind by its most pressing day. Soft-fails to none,
- * one kind without the others.
+ * payment_failed): the salaries first, then the payments nobody signed, those
+ * the bank has gone quiet about and the supplier invoices, each kind by its
+ * most pressing day. Soft-fails to none, one kind without the others.
  */
 export async function listPaymentsFailedDue(supabase: SupabaseClient, companyId: string): Promise<PaymentFailedDue[]> {
   const softly = <T,>(read: Promise<T[]>): Promise<T[]> =>
@@ -1792,6 +1793,7 @@ export async function listPaymentsFailedDue(supabase: SupabaseClient, companyId:
   const kinds: PaymentFailedDue[][] = await Promise.all([
     softly(listSalariesAfterFailedPayment(supabase, companyId, correctedSalariesToSettle)),
     softly(listPaymentsInStoppedSignings(supabase, companyId)),
+    softly(listUnheardPayments(supabase, companyId)),
     softly(listInvoicesAfterFailedPayment(supabase, companyId)),
   ])
   return kinds.flat()

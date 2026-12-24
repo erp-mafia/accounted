@@ -42,6 +42,7 @@ import {
   type DebitLinkCandidate,
   type OrderDebit,
 } from '@/lib/payments/orders/debit-match'
+import { readRowBookings } from '@/lib/payments/orders/own-debits'
 import { BANK_HELD_PAYMENT_ORDER_STATUSES, isCancelledWithoutTheBank, type PaymentOrderStatus } from '@/lib/payments/orders/status'
 import type { PaymentOrderRow } from '@/lib/payments/orders/types'
 import { paymentOrderPayeeKey } from '@/lib/payments/payee-change'
@@ -49,7 +50,7 @@ import type { EffectiveNetInput } from '@/lib/salary/payment/effective-net'
 import { loadCorrectionPaidBefore, payableAmount, type PayableRunRef } from '@/lib/salary/payment/payable'
 import type { SupabaseDataClient } from '@/lib/supabase/data-client'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
-import { ID_READ_CHUNK, readInSlices } from '@/lib/supabase/read-in-slices'
+import { ID_READ_CHUNK } from '@/lib/supabase/read-in-slices'
 import { chunk } from '@/lib/utils'
 import type { Transaction } from '@/types'
 import type { PaymentPaidTwiceDue } from './types'
@@ -351,25 +352,8 @@ async function readSalaries(supabase: SupabaseDataClient, companyId: string, sin
 
 /** The rows whose verifikat books them as money to get back and nothing else, with the accounts it is booked on. */
 async function readClaimed(supabase: SupabaseDataClient, companyId: string, rowIds: readonly string[]): Promise<Map<string, string[]>> {
-  const anchors = await readInSlices<{ transaction_id: string; journal_entry_id: string }>(rowIds, (slice) =>
-    supabase.from('bank_row_anchors').select('transaction_id, journal_entry_id').eq('company_id', companyId).in('transaction_id', slice),
-  )
-  if (anchors.error) throw anchors.error
-  const entries = await readInSlices<{ id: string; lines: { account_number: string; debit_amount: number | string }[] }>(
-    [...new Set(anchors.data.map((anchor) => anchor.journal_entry_id))],
-    (slice) =>
-      supabase.from('journal_entries').select('id, lines:journal_entry_lines(account_number, debit_amount)').eq('company_id', companyId).in('id', slice),
-  )
-  if (entries.error) throw entries.error
-  const debited = new Map(
-    entries.data.map(({ id, lines }) => [id, lines.filter((line) => Number(line.debit_amount) > 0).map((line) => line.account_number)]),
-  )
-  return new Map(
-    anchors.data.flatMap(({ transaction_id, journal_entry_id }) => {
-      const accounts = debited.get(journal_entry_id)
-      return accounts?.every(isBasClaimAccount) ? [[transaction_id, accounts] as const] : []
-    }),
-  )
+  const bookings = [...(await readRowBookings(supabase, companyId, rowIds))].flatMap(([rowId, booked]) => booked.map(({ accounts }) => [rowId, accounts] as const))
+  return new Map(bookings.filter(([, accounts]) => accounts.length > 0 && accounts.every(isBasClaimAccount)))
 }
 
 /**

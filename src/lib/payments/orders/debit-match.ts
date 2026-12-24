@@ -138,15 +138,35 @@ export function isDebitSettleableOrder(order: DebitMatchCandidate): boolean {
   )
 }
 
-function sameAmount(debit: OrderDebit, order: DebitMatchCandidate): boolean {
+function sameAmount(debit: OrderDebit, order: Parameters<typeof orderDebitAmount>[0]): boolean {
   if (!(debit.amount < 0)) return false
   const expected = orderDebitAmount(order)
   if ((debit.currency ?? 'SEK') !== expected.currency) return false
   return roundOre(Math.abs(debit.amount)) === expected.amount
 }
 
-function sameAccount(debit: OrderDebit, order: DebitMatchCandidate): boolean {
+function sameAccount(debit: OrderDebit, order: Pick<PaymentOrderRow, 'cash_account_id'>): boolean {
   return debit.cash_account_id == null || debit.cash_account_id === order.cash_account_id
+}
+
+/** Whether the bank itself names the order on the debit, by its end-to-end id. */
+export function carriesIdOf(debit: Pick<OrderDebit, 'end_to_end_id'>, order: Pick<PaymentOrderRow, 'end_to_end_id'>): boolean {
+  return debit.end_to_end_id?.trim().toLowerCase() === order.end_to_end_id.toLowerCase()
+}
+
+/**
+ * Whether a debit that carries no end-to-end id of ours can be this order's
+ * all the same, whatever the order's status and purpose: it moves its amount
+ * from its account on a day of its execution window. Enough to say that the
+ * payment may have left (own-debits.ts), never to book it or to move the
+ * order: that takes findOrderForDebit or findLinkableOrderForDebit.
+ */
+export function canBeDebitOf(
+  debit: OrderDebit,
+  order: Parameters<typeof orderDebitAmount>[0] & Pick<PaymentOrderRow, 'cash_account_id' | 'requested_execution_date'>,
+): boolean {
+  if (carriesOwnEndToEndId(debit)) return false
+  return sameAmount(debit, order) && sameAccount(debit, order) && debitInExecutionWindow(debit, order)
 }
 
 /**
@@ -387,8 +407,14 @@ export function findLinkableOrderForDebit<T extends DebitLinkCandidate>(
   return byPayee.length === 1 ? { order: byPayee[0], basis: 'payee' } : null
 }
 
+/** The columns of a bank row that say whose debit it is. */
+export type DebitRow = Pick<
+  Transaction,
+  'amount' | 'currency' | 'date' | 'value_date' | 'cash_account_id' | 'description' | 'original_description' | 'reference' | 'counterparty_iban' | 'counterparty_account' | 'end_to_end_id'
+>
+
 /** A stored transactions row as the matchers read it. */
-export function debitOfTransaction(row: Transaction): OrderDebit {
+export function debitOfTransaction(row: DebitRow): OrderDebit {
   return {
     amount: row.amount,
     currency: row.currency,

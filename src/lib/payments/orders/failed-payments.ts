@@ -178,7 +178,7 @@ export async function listInvoicesAfterFailedPayment(supabase: SupabaseClient, c
 }
 
 /** Payments told in one Att göra row: whom they were to, by name, and what they come to. */
-function toldTogether<T extends { payee_name: string; amount: number | string; currency: string }>(orders: readonly T[], keyOf: (order: T) => string) {
+export function toldTogether<T extends { payee_name: string; amount: number | string; currency: string }>(orders: readonly T[], keyOf: (order: T) => string) {
   const groups = new Map<string, T[]>()
   for (const order of orders) groups.set(keyOf(order), [...(groups.get(keyOf(order)) ?? []), order])
   return [...groups.values()].map((group) => ({
@@ -235,8 +235,8 @@ interface EndedSalaryRow {
   requested_execution_date: string
   provider_payment_id: string | null
   provider_error_code: string | null
+  batch_id: string | null
   cancelled_by: string | null
-  signed_at: string | null
   created_at: string
   updated_at: string
 }
@@ -277,7 +277,7 @@ export async function listSalariesAfterFailedPayment(
       supabase
         .from('payment_orders')
         .select(
-          'id, salary_run_id, employee_id, status, amount, currency, payee_name, requested_execution_date, provider_payment_id, provider_error_code, cancelled_by, signed_at, created_at, updated_at',
+          'id, salary_run_id, employee_id, status, amount, currency, payee_name, requested_execution_date, provider_payment_id, provider_error_code, batch_id, cancelled_by, created_at, updated_at',
         )
         .eq('company_id', companyId)
         .eq('purpose', 'salary')
