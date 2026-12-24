@@ -7,7 +7,7 @@ import type {
 } from '@/lib/skatteverket/declaration-status'
 import { skvRequestWithAuth, SkatteverketAuthError, skvUnreachable, skvUnavailableAnswer } from './api-client'
 import { resolveReadAuth } from './resolve-auth'
-import { resolveRedovisare, resolveRedovisningsperiod } from './declaration-prep'
+import { resolveRedovisare, resolveRedovisningsperiodForStatus } from './declaration-prep'
 import { skvAuthCodeToStructured } from './error-map'
 import { isSkatteverketEnabled } from '@/lib/skatteverket/enabled'
 import { recordVatFilingConfirmed } from '@/lib/vat/filing-record-store'
@@ -84,7 +84,7 @@ export async function fetchVatDeclarationStatus(
   try {
     // Same räkenskapsår-aware resolution as buildMomsuppgift, so the period
     // identifier matches what was filed (helårsmoms: FY-end month).
-    const redovisningsperiod = await resolveRedovisningsperiod(supabase, companyId, {
+    const { redovisningsperiod, notInBooks } = await resolveRedovisningsperiodForStatus(supabase, companyId, {
       periodType: input.periodType, year: input.year, period: input.period,
     })
 
@@ -132,6 +132,10 @@ export async function fetchVatDeclarationStatus(
         return result.failure
       }
     }
+
+    // A year only the filing record holds may have been declared under another
+    // month: nothing on file under this one leaves it refused, never "not filed".
+    if (notInBooks && !vatDeclarationOnFile(submitted, decided)) throw notInBooks
 
     // A declaration this app locked for signing rides along with its lock, as
     // on /declaration/submitted: the answer lists every filing of the period,

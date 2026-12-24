@@ -1064,6 +1064,30 @@ describe('Skatteverket status tools: no live login, so the own record answers', 
       expect(findCalls('deadlines', 'eq')).toContainEqual(['company_id', 'company-1'])
     })
 
+    // Declared from another program before the company came here: no
+    // räkenskapsår here ends in that year, and the filing is on record.
+    it('answers a filed year the books have nothing on', async () => {
+      mockFetchVatDeclarationStatus.mockResolvedValue(NOT_CONNECTED)
+      const filedYear = filedQuarter({ tax_deadline_type: 'moms_yearly', tax_period: '2023', completed_at: '2024-02-20T12:00:00.000Z', status: 'submitted', notes: null })
+      const { supabase, findCalls } = createTableMockSupabase({
+        company_settings: { data: { org_number: '556000-0000', entity_type: 'aktiebolag' } },
+        fiscal_periods: { data: [{ period_start: '2026-01-01', period_end: '2026-12-31' }] },
+        skatteverket_tokens: { data: [] },
+        company_members: membersOf([]),
+        deadlines: { data: [filedYear] },
+      })
+
+      const result = (await vatStatus.execute(
+        { period_type: 'yearly', year: 2023, period: 1 }, 'company-1', 'user-1', supabase as never, { type: 'api_key' },
+      )) as OnRecord & Record<string, unknown>
+
+      expect(result).toMatchObject({
+        redovisningsperiod: '202312',
+        accounted_record: { filing: { filed_on: '2024-02-20', source: 'manual', reference: null }, waiting_for_signature: null },
+      })
+      expect(findCalls('extension_data', 'eq')).toContainEqual(['key', 'submission_202312'])
+    })
+
     // null under submitted otherwise means "nothing on file at Skatteverket",
     // and an agent that reads it so files the period a second time. The keys
     // stay (output-required-keys.test.ts): the reason stands before them.
