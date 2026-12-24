@@ -141,6 +141,24 @@ interface InboxOption {
   extracted: ExtractedReceipt | null
 }
 
+/** An inbox item as its list and its own read answer it. */
+interface InboxItemRow {
+  id: string
+  document_id: string | null
+  created_journal_entry_id: string | null
+  created_supplier_invoice_id: string | null
+  extracted_data?: ExtractedReceipt | null
+}
+
+const inboxOptionOf = (item: InboxItemRow): InboxOption => ({
+  id: item.id,
+  document_id: item.document_id,
+  label:
+    [item.extracted_data?.supplier?.name, item.extracted_data?.totals?.total].filter(Boolean).join(' · ') ||
+    item.id.slice(0, 8),
+  extracted: item.extracted_data ?? null,
+})
+
 interface PayoutBatch {
   id: string
   payout_date: string
@@ -162,7 +180,6 @@ function rateKey(rate: number): string {
 }
 
 const OWNER_VALUE = 'owner'
-const NO_RECEIPT_VALUE = 'none'
 type SellerCountry = 'se' | 'abroad' | 'eu' | 'noneu'
 
 interface BookingRow {
@@ -275,7 +292,10 @@ export default function ExpenseClaimsPage() {
   const [claimDims, setClaimDims] = useState<Record<string, string>>({})
   const [claimant, setClaimant] = useState(OWNER_VALUE)
   const [ownerName, setOwnerName] = useState('')
-  const [inboxChoice, setInboxChoice] = useState(NO_RECEIPT_VALUE)
+  // The receipt picked from the inbox, held whole: the picker offers items the
+  // page's own list (the newest hundred) does not hold, and a pick looked up
+  // there was sent without its receipt and with nothing said.
+  const [inboxPick, setInboxPick] = useState<InboxOption | null>(null)
   const [showInboxPicker, setShowInboxPicker] = useState(false)
   const [upload, setUpload] = useState<UploadState>({ phase: 'idle' })
   // Split view: show the attached receipt beside the form so the user can
@@ -331,26 +351,8 @@ export default function ExpenseClaimsPage() {
       const res = await fetch('/api/extensions/ext/invoice-inbox/items?limit=100')
       if (!res.ok) return
       const json = await res.json()
-      const items = (json?.data?.items ?? []) as Array<{
-        id: string
-        document_id: string | null
-        created_journal_entry_id: string | null
-        created_supplier_invoice_id: string | null
-        extracted_data?: ExtractedReceipt | null
-      }>
-      setInboxOptions(
-        items
-          .filter((i) => i.document_id && isInboxItemUnbooked(i))
-          .map((i) => ({
-            id: i.id,
-            document_id: i.document_id,
-            label:
-              [i.extracted_data?.supplier?.name, i.extracted_data?.totals?.total]
-                .filter(Boolean)
-                .join(' · ') || i.id.slice(0, 8),
-            extracted: (i.extracted_data as ExtractedReceipt | null) ?? null,
-          })),
-      )
+      const items = (json?.data?.items ?? []) as InboxItemRow[]
+      setInboxOptions(items.filter((i) => i.document_id && isInboxItemUnbooked(i)).map(inboxOptionOf))
     } catch {
       setInboxOptions([])
     } finally {
@@ -472,8 +474,8 @@ export default function ExpenseClaimsPage() {
   const receiptReading = useMemo<ExtractedReceipt | null>(() => {
     if (upload.phase === 'done') return upload.extracted
     if (upload.phase === 'extracting') return null
-    return inboxOptions.find((i) => i.id === inboxChoice)?.extracted ?? null
-  }, [upload, inboxChoice, inboxOptions])
+    return inboxPick?.extracted ?? null
+  }, [upload, inboxPick])
   // A receipt with goods at several moms satser opens with a cost row per
   // sats, each on the account picked for it, while its rows still fit
   // Belopp and Varav moms (readingRowsPerRate, receiptCostSplit). Otherwise one
@@ -783,15 +785,12 @@ export default function ExpenseClaimsPage() {
     if ((upload.phase === 'done' || upload.phase === 'extracting') && upload.documentId) {
       return { id: upload.documentId, fileName: upload.fileName }
     }
-    if (inboxChoice !== NO_RECEIPT_VALUE) {
-      const opt = inboxOptions.find((i) => i.id === inboxChoice)
-      if (opt?.document_id) return { id: opt.document_id, fileName: opt.label }
-    }
+    if (inboxPick?.document_id) return { id: inboxPick.document_id, fileName: inboxPick.label }
     return null
-  }, [upload, inboxChoice, inboxOptions])
+  }, [upload, inboxPick])
   /** No receipt from either path: the claim registers, but lacks its underlag. */
   const receiptMissing =
-    (upload.phase === 'idle' || upload.phase === 'error') && inboxChoice === NO_RECEIPT_VALUE
+    (upload.phase === 'idle' || upload.phase === 'error') && !inboxPick
 
   const claimantDisplay =
     claimant === OWNER_VALUE
@@ -818,7 +817,7 @@ export default function ExpenseClaimsPage() {
     setCurrency('SEK')
     setExpenseAccount('5410')
     setClaimant(OWNER_VALUE)
-    setInboxChoice(NO_RECEIPT_VALUE)
+    setInboxPick(null)
     setUpload({ phase: 'idle' })
     setShowReceipt(true)
     setExpenseDate(todayIsoStockholm())
@@ -847,10 +846,22 @@ export default function ExpenseClaimsPage() {
   }
 
   /** Prefill only fields the user has not already filled in. */
+  // What the form holds now, for a receipt whose reading comes later.
+  const formNow = useRef({ pickId: null as string | null, description, expenseDate, amount, vatAmount, currency })
+  useEffect(() => {
+    formNow.current = { pickId: inboxPick?.id ?? null, description, expenseDate, amount, vatAmount, currency }
+  })
+
+  /**
+   * Fill the form from a receipt's reading. Empty fields are filled, and so are
+   * those that still hold what they held in `over`: the form when the person
+   * picked this receipt, whose data replaces an earlier pick's prefill but
+   * nothing typed since. Without `over` (the AI-read-on-upload path,
+   * mid-typing) only empty fields are filled.
+   */
   const applyExtraction = useCallback(
-    (extracted: ExtractedReceipt | null, opts: { force?: boolean } = {}) => {
+    (extracted: ExtractedReceipt | null, over?: Omit<(typeof formNow)['current'], 'pickId'>) => {
       if (!extracted) return
-      const force = opts.force ?? false
       const total = extracted.totals?.total
       const vat = extracted.totals?.vatAmount
       const date = extracted.invoice?.invoiceDate
@@ -858,25 +869,53 @@ export default function ExpenseClaimsPage() {
       const supplier = extracted.supplier?.name
       const firstLine = extracted.lineItems?.[0]?.description
 
-      // force = the user actively picked this receipt, so its data replaces
-      // whatever an earlier pick prefilled. Without force only empty fields
-      // are filled (the AI-read-on-upload path, mid-typing).
-      setAmount((prev) => (total == null ? prev : force || !prev ? String(total) : prev))
-      setVatAmount((prev) => (vat == null ? prev : force || !prev ? String(vat) : prev))
+      setAmount((prev) => (total == null ? prev : !prev || prev === over?.amount ? String(total) : prev))
+      setVatAmount((prev) => (vat == null ? prev : !prev || prev === over?.vatAmount ? String(vat) : prev))
       if (date) {
         setExpenseDate((prev) =>
-          force || prev === todayIsoStockholm() ? date : prev,
+          prev === over?.expenseDate || prev === todayIsoStockholm() ? date : prev,
         )
       }
       if (curr && (CURRENCIES as readonly string[]).includes(curr)) {
-        setCurrency((prev) => (force || prev === 'SEK' ? curr : prev))
+        setCurrency((prev) => (prev === over?.currency || prev === 'SEK' ? curr : prev))
       }
       const suggested = [firstLine, supplier].filter(Boolean).join(', ')
-      setDescription((prev) => (suggested && (force || !prev) ? suggested : prev))
+      setDescription((prev) => (suggested && (!prev || prev === over?.description) ? suggested : prev))
       // Another receipt has other satser: its rows start on the cost account.
       setRateAccounts({})
     },
     [],
+  )
+
+  /**
+   * Attach an inbox item as the receipt and fill the form from its reading. An
+   * item older than the page's list is read on its own; `named` is what the
+   * picker already knows of it, so it is attached before that answer.
+   */
+  const pickInboxItem = useCallback(
+    async (itemId: string, named?: InboxOption) => {
+      const over = formNow.current
+      const listed = inboxOptions.find((i) => i.id === itemId)
+      if (listed) {
+        setInboxPick(listed)
+        applyExtraction(listed.extracted, over)
+        return
+      }
+      if (named) setInboxPick(named)
+      let read: InboxOption | null = null
+      try {
+        const res = await fetch(`/api/extensions/ext/invoice-inbox/items/${itemId}`)
+        const item = res.ok ? ((await res.json())?.data as InboxItemRow | undefined) : undefined
+        if (item?.document_id && isInboxItemUnbooked(item)) read = inboxOptionOf(item)
+      } catch {
+        // Unread: a named receipt stays attached, and the person fills in the fields.
+      }
+      // Another receipt was picked, or this one taken away, while it was read.
+      if (!read || formNow.current.pickId !== (named ? itemId : null)) return
+      setInboxPick(read)
+      applyExtraction(read.extracted, over)
+    },
+    [inboxOptions, applyExtraction],
   )
 
   // Deep link from the document inbox: /expenses?new=1&inbox_item=<id> opens
@@ -889,15 +928,9 @@ export default function ExpenseClaimsPage() {
     if (wanted && !inboxLoaded) return // wait for the inbox answer (may be empty)
     appliedDeepLink.current = true
     setCreating(true)
-    if (wanted) {
-      const picked = inboxOptions.find((i) => i.id === wanted)
-      if (picked) {
-        setInboxChoice(picked.id)
-        if (picked.extracted) applyExtraction(picked.extracted, { force: true })
-      }
-    }
+    if (wanted) void pickInboxItem(wanted)
     router.replace('/expenses')
-  }, [searchParams, inboxOptions, inboxLoaded, applyExtraction, router, canWrite])
+  }, [searchParams, inboxLoaded, pickInboxItem, router, canWrite])
 
   const startUpload = useCallback(
     async (file: File) => {
@@ -1045,7 +1078,6 @@ export default function ExpenseClaimsPage() {
   async function handleCreate() {
     setSubmitting(true)
     try {
-      const inbox = inboxOptions.find((i) => i.id === inboxChoice)
       const uploaded =
         upload.phase === 'done' || upload.phase === 'extracting'
           ? { inboxItemId: upload.inboxItemId, documentId: upload.documentId }
@@ -1076,9 +1108,9 @@ export default function ExpenseClaimsPage() {
       if (uploaded) {
         if (uploaded.inboxItemId) body.inbox_item_id = uploaded.inboxItemId
         if (uploaded.documentId) body.document_id = uploaded.documentId
-      } else if (inbox) {
-        body.inbox_item_id = inbox.id
-        body.document_id = inbox.document_id
+      } else if (inboxPick) {
+        body.inbox_item_id = inboxPick.id
+        body.document_id = inboxPick.document_id
       }
 
       const res = await fetch('/api/expense-claims', {
@@ -1512,7 +1544,8 @@ export default function ExpenseClaimsPage() {
                   )}
                 </td>
                 <td className={`${TD_CLASS} w-16 text-right`} onClick={(e) => e.stopPropagation()}>
-                  {c.status === 'registered' && canWrite && (
+                  {/* A claim a bank payment holds is refused until that payment is gone. */}
+                  {c.status === 'registered' && canWrite && !c.bank_payment && (
                     <button
                       type="button"
                       onClick={() => setDeleting(c)}
@@ -1605,10 +1638,10 @@ export default function ExpenseClaimsPage() {
               </DialogTitle>
               <HelpPopover className="shrink-0">{t('new_claim_help')}</HelpPopover>
             </div>
-            {step === 1 ? (
-              <DialogDescription className="sr-only">{t('new_claim_help')}</DialogDescription>
-            ) : (
+            {step === 2 && bookingMode === 'book' ? (
               <DialogDescription>{t('step_booking_help')}</DialogDescription>
+            ) : (
+              <DialogDescription className="sr-only">{t('new_claim_help')}</DialogDescription>
             )}
           </DialogHeader>
 
@@ -1643,18 +1676,18 @@ export default function ExpenseClaimsPage() {
               {/* Receipt drop zone with AI extraction */}
               <div className="space-y-2">
                 <Label>{t('form_receipt_upload')}</Label>
-                {upload.phase === 'idle' && inboxChoice !== NO_RECEIPT_VALUE ? (
+                {upload.phase === 'idle' && inboxPick ? (
                   // A receipt picked from the inbox: one line, like an upload.
                   <div className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm bg-control shadow-raised">
                     <DocumentTextIcon className="h-4 w-4 shrink-0 text-muted-foreground" />
-                    <span className="min-w-0 flex-1 truncate">
-                      {inboxOptions.find((i) => i.id === inboxChoice)?.label ?? inboxChoice}
+                    <span className="min-w-0 flex-1 truncate" data-ph-mask="">
+                      {inboxPick.label}
                     </span>
                     <span className="text-xs text-muted-foreground">{t('form_receipt')}</span>
                     <button
                       type="button"
                       aria-label={t('form_receipt_none')}
-                      onClick={() => setInboxChoice(NO_RECEIPT_VALUE)}
+                      onClick={() => setInboxPick(null)}
                       className="text-muted-foreground hover:text-foreground"
                     >
                       <XMarkIcon className="h-4 w-4" />
@@ -2263,14 +2296,14 @@ export default function ExpenseClaimsPage() {
               >
                 {t('form_next')}
               </Button>
-            ) : (
+            ) : bookingMode !== 'book' ? null : (
+              // While a template is being chosen, the choice is the way on.
               <Button
                 type="button"
                 onClick={handleCreate}
                 loading={submitting}
                 disabled={
                   upload.phase === 'uploading' ||
-                  bookingMode !== 'book' ||
                   regionUnanswered ||
                   !bookingBalanced ||
                   !bookingRowsValid
@@ -2286,10 +2319,12 @@ export default function ExpenseClaimsPage() {
             onClose={() => setShowInboxPicker(false)}
             onSelect={(doc: AvailableInboxDoc) => {
               setShowInboxPicker(false)
-              setInboxChoice(doc.inbox_item_id)
-              const picked = inboxOptions.find((i) => i.id === doc.inbox_item_id)
-              // An explicit pick wins: overwrite the previous receipt's prefill.
-              if (picked?.extracted) applyExtraction(picked.extracted, { force: true })
+              void pickInboxItem(doc.inbox_item_id, {
+                id: doc.inbox_item_id,
+                document_id: doc.document_id,
+                label: [doc.supplier_name, doc.amount].filter(Boolean).join(' · ') || doc.file_name,
+                extracted: null,
+              })
             }}
           />
 

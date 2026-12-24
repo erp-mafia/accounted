@@ -899,7 +899,7 @@
       "lib/core/documents/customer-invoice-underlag.ts <-> lib/core/documents/supplier-invoice-underlag.ts": 11,
       "lib/documents/read/types.ts <-> lib/documents/upload-types.ts": 12,
       "lib/email/community-templates.ts <-> lib/email/consent-notification-templates.ts": 10,
-      "lib/expenses/expense-claim-actions.ts <-> lib/expenses/expense-claims-service.ts": 15,
+      "lib/expenses/expense-claim-actions.ts <-> lib/expenses/expense-claims-service.ts": 12,
       "lib/import/articles/parser.ts <-> lib/import/customers/parser.ts": 11,
       "lib/import/articles/parser.ts <-> lib/import/suppliers/parser.ts": 11,
       "lib/import/bank-file/formats/handelsbanken.ts <-> lib/import/bank-file/formats/ica-banken.ts": 40,
