@@ -3,7 +3,7 @@
 import { useEffect, useState, Suspense } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { useTranslations, useLocale } from 'next-intl'
-import { fetchSessionUser, signOutEverywhereAndLeave, verifyOtp } from '@/lib/auth/session-client'
+import { authCallUnanswered, fetchSessionUser, signOutEverywhereAndLeave, verifyOtp, type AuthClientError } from '@/lib/auth/session-client'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -82,6 +82,11 @@ function ResetPasswordInner() {
     setFormError(description)
   }
 
+  // Not checked is not refused: the step stays as it is, to be tried again.
+  const verifyUnanswered = (error: AuthClientError) => {
+    setFormError(getErrorMessage(error, { context: 'auth', locale: errorLocale }))
+  }
+
   const handleConfirmLink = async () => {
     if (!tokenHash) return
     setIsLoading(true)
@@ -91,6 +96,10 @@ function ResetPasswordInner() {
       type: 'recovery',
     })
     setIsLoading(false)
+    if (error && authCallUnanswered(error)) {
+      verifyUnanswered(error)
+      return
+    }
     if (error) {
       // Burned or expired link: fall back to typing the code (a fresh
       // request may be needed, the hint says so).
@@ -111,6 +120,10 @@ function ResetPasswordInner() {
       type: 'recovery',
     })
     setIsLoading(false)
+    if (error && authCallUnanswered(error)) {
+      verifyUnanswered(error)
+      return
+    }
     if (error) {
       verifyFailed(t('code_invalid_description'))
       return

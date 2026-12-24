@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { NextRequest } from 'next/server'
+import { AuthRetryableFetchError } from '@supabase/supabase-js'
 
 // Stock (GoTrue-hosted) email-change links: the outcome comes back through
 // redirect_to as ?message= / ?error= / ?code= with flow=email_change stamped by
@@ -130,6 +131,15 @@ describe('GET /auth/callback flow=email_change (stock GoTrue links)', () => {
     const res = await GET(makeRequest({ flow: 'email_change' }))
 
     expect(res.headers.get('location')).toBe(`${STATUS_PAGE}failed`)
+  })
+
+  it('asks again, and reports nothing failed, when the pending state could not be read', async () => {
+    getUser.mockResolvedValue({ data: { user: null }, error: new AuthRetryableFetchError('fetch failed', 0) })
+
+    const res = await GET(makeRequest({ flow: 'email_change' }))
+
+    expect(res.status).toBe(503)
+    expect(await res.text()).toContain('http-equiv="refresh"')
   })
 
   it('leaves hook-style token_hash links to the verifyOtp branch', async () => {

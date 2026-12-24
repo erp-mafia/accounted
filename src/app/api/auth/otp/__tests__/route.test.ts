@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { AuthApiError, AuthRetryableFetchError } from '@supabase/supabase-js'
 import { parseJsonResponse } from '@/tests/helpers'
 
 const verifyOtpMock = vi.hoisted(() => vi.fn())
@@ -80,6 +81,26 @@ describe('POST /api/auth/otp', () => {
     const { body } = await parseJsonResponse<{ error: { code: string } }>(res)
     expect(res.status).toBe(403)
     expect(body.error.code).toBe('otp_expired')
+    expect(settleMock).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['was not reached', new AuthRetryableFetchError('fetch failed', 0)],
+    ['answered 500', new AuthRetryableFetchError('Internal Server Error', 500)],
+    ['was rate limited', new AuthApiError('Request rate limit reached', 429, 'over_request_rate_limit')],
+  ])('answers 503, never a refused link or code, when the auth service %s', async (_how, error) => {
+    verifyOtpMock.mockResolvedValue({ data: { user: null, session: null }, error })
+
+    const res = await POST(makeRequest({ type: 'recovery', token_hash: 'fresh' }))
+
+    const { body } = await parseJsonResponse<{ error: { code: string; message: string; message_en: string } }>(res)
+    expect(res.status).toBe(503)
+    expect(res.headers.get('Retry-After')).toBe('10')
+    expect(body.error).toEqual({
+      code: 'AUTH_UNAVAILABLE',
+      message: 'Inloggningstjänsten svarar inte just nu. Försök igen om en stund.',
+      message_en: 'The sign-in service is not answering right now. Try again in a moment.',
+    })
     expect(settleMock).not.toHaveBeenCalled()
   })
 

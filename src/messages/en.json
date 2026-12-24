@@ -4416,7 +4416,8 @@
     "other_subtitle": "Confirm to continue.",
     "other_button": "Continue",
     "verifying": "Verifying…",
-    "hint": "For security, the link is only used when you click the button."
+    "hint": "For security, the link is only used when you click the button.",
+    "unchecked": "The sign-in service is not answering right now. Try again in a moment."
   },
   "customer_detail": {
     "back": "Back to customers",
