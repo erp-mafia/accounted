@@ -64,9 +64,10 @@
  * Marking them is the ignore flag the one-row door sets
  * (lib/transactions/ignore.ts): no verifikat, nothing deleted, a locked
  * period does not block it, and each row comes back one by one under Alla,
- * Ignorerade. Like the bulk ignore (lib/transactions/bulk-ignore.ts) no
- * suggestion_log decision is written per row: the old system's booking is no
- * verdict on what the row was offered.
+ * Ignorerade. Like the bulk ignore (lib/transactions/bulk-ignore.ts) the
+ * press leaves one record in the behandlingshistorik
+ * (lib/transactions/bulk-ignore-record.ts) and no suggestion_log decision per
+ * row: the old system's booking is no verdict on what the row was offered.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { dbError } from '@/lib/errors/db-error'
@@ -82,6 +83,7 @@ import { mergeRejectedPairs, readRejectedPairs, readVouchersOfRejectedInvoices }
 import { addDaysIso } from '@/lib/dates/iso'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { readInSlices } from '@/lib/supabase/read-in-slices'
+import { sumBankRows, type BankRowSum } from '@/lib/transactions/bank-row-sums'
 import { findUnlinkedOpenRows, ignoreUnlinkedOpenRows, type UnlinkedOpenRow } from '@/lib/transactions/unlinked-open-rows'
 
 export interface PreviousSystemRows {
@@ -91,6 +93,8 @@ export interface PreviousSystemRows {
   ids: string[]
   first_date: string | null
   last_date: string | null
+  /** What the rows add up to, per currency: named before they are marked. */
+  sums: BankRowSum[]
   /** Set while the bank sweep after an import has still to pair rows: none are offered until it has run. */
   relink_pending?: true
   /** The same rows per bank account (cash_account_id; null for rows without one), most first. */
@@ -200,7 +204,7 @@ async function selectRows(
   companyId: string,
   cutoff: string,
   cashAccountId?: string,
-): Promise<Array<{ id: string; date: string; cash_account_id: string | null }>> {
+): Promise<UnlinkedOpenRow[]> {
   const unlinked = await findUnlinkedOpenRows(supabase, companyId, cutoff, { cashAccountId })
   return rowsTheImportedBooksExplain(supabase, companyId, unlinked)
 }
@@ -215,9 +219,9 @@ export async function findPreviousSystemRows(
   options: { cashAccountId?: string } = {},
 ): Promise<PreviousSystemRows> {
   const cutoff = await fetchMigrationCoverageEnd(supabase, companyId)
-  if (!cutoff) return { cutoff: null, ids: [], first_date: null, last_date: null, accounts: [] }
+  if (!cutoff) return { cutoff: null, ids: [], first_date: null, last_date: null, sums: [], accounts: [] }
   if (await hasPendingSIEBankSweep(supabase, companyId)) {
-    return { cutoff, ids: [], first_date: null, last_date: null, accounts: [], relink_pending: true }
+    return { cutoff, ids: [], first_date: null, last_date: null, sums: [], accounts: [], relink_pending: true }
   }
   const rows = await selectRows(supabase, companyId, cutoff, options.cashAccountId)
   const perAccount = new Map<string | null, number>()
@@ -230,6 +234,7 @@ export async function findPreviousSystemRows(
     ids: rows.map((row) => row.id),
     first_date: rows[0]?.date ?? null,
     last_date: rows[rows.length - 1]?.date ?? null,
+    sums: sumBankRows(rows),
     accounts: [...perAccount].map(([cash_account_id, count]) => ({ cash_account_id, count })).sort((a, b) => b.count - a.count),
   }
 }
@@ -308,7 +313,12 @@ export async function markPreviousSystemRows(
   if (cutoff !== seenCutoff) return { ok: false, reason: 'cutoff_changed', cutoff }
   if (relink_pending) return { ok: false, reason: 'relink_pending', cutoff }
 
-  const written = await ignoreUnlinkedOpenRows(supabase, companyId, cutoff, ids)
+  const written = await ignoreUnlinkedOpenRows(supabase, companyId, cutoff, ids, {
+    userId: options.userId,
+    reason: 'previous_system',
+    date: cutoff,
+    cashAccountId: options.cashAccountId,
+  })
   return { ok: true, cutoff, transaction_ids: written, linked, suggested }
 }
 

@@ -25,6 +25,7 @@ import {
   type SheetSpec,
 } from '@/lib/reports/xlsx-export'
 import { todayIsoStockholm } from '@/lib/dates/iso'
+import type { BulkIgnoreReason, BulkIgnoreState } from '@/lib/transactions/bulk-ignore-record'
 
 /**
  * Behandlingshistorik (BFL 5 kap. 11 §, BFNAR 2013:2 punkt 9.16).
@@ -936,6 +937,8 @@ interface NormaliseContext {
   markedBy?: Map<string, RawActor>
   /** The two rows of each period decision, read as one event (pairPeriodDecisionRows). */
   periodDecisionTwins?: PeriodDecisionTwins
+  /** The people the details name, by user id: whom an agent proposed a bulk ignore for. */
+  userLabels?: Map<string, string>
 }
 
 /**
@@ -2551,11 +2554,48 @@ export function auditRowToEvent(
     case 'skattekonto_transactions':
       return skattekontoLinkAuditEvent(row, ctx)
     case 'transactions':
+      return row.new_state?.bulk_reason ? bulkIgnoreAuditEvent(row, ctx?.userLabels) : bankAnchorAuditEvent(row, ctx)
     case 'transaction_voucher_links':
       return bankAnchorAuditEvent(row, ctx)
     default:
       return null
   }
+}
+
+/** Why the rows of a bulk ignore were picked, with the day the press went by. */
+const BULK_IGNORE_REASON_LABEL: Record<BulkIgnoreReason, (date: string) => string> = {
+  previous_system: (date) => `bokförda i tidigare system, till och med ${date}`,
+  books_start: (date) => `daterade före bokföringens start här ${date}`,
+  before_date: (date) => `daterade före ${date}`,
+}
+
+/**
+ * Bank rows ignored, or restored, many at a time: one event per press
+ * (lib/transactions/bulk-ignore-record.ts), with how many rows, what they add
+ * up to, why they were picked and which agent proposed it, when one did. The
+ * row ids stay in audit_log. One row ignored on its own is a decision of its own (decisionEvents).
+ */
+function bulkIgnoreAuditEvent(row: AuditLogEntry, userLabels: Map<string, string> = new Map()): RawBehandlingshistorikEvent {
+  const state = row.new_state as unknown as BulkIgnoreState
+  const details = [
+    `Urval: ${BULK_IGNORE_REASON_LABEL[state.bulk_reason]?.(state.bulk_date) ?? state.bulk_reason}`,
+    state.first_date === state.last_date ? `Daterade: ${state.first_date}` : `Daterade: ${state.first_date} till ${state.last_date}`,
+  ]
+  for (const sum of state.sums) {
+    if (sum.amount_out > 0) details.push(`Belopp ut: ${fmtAmount(sum.amount_out)} ${sum.currency}`)
+    if (sum.amount_in > 0) details.push(`Belopp in: ${fmtAmount(sum.amount_in)} ${sum.currency}`)
+  }
+  if (state.proposed_by) {
+    const { actor_type, actor_label, user_id } = state.proposed_by
+    details.push(`Föreslaget av: ${formatActorLabel({ type: normaliseActorType(actor_type), user_id, actor_label }, userLabels)}`)
+  }
+  return auditEvent(row, {
+    category: 'beslut',
+    code: state.is_ignored ? 'bank_rows.ignored' : 'bank_rows.restored',
+    event: state.is_ignored ? 'Bankrader ignorerade' : 'Ignorerade bankrader återställda',
+    object: state.row_count === 1 ? '1 bankrad' : `${state.row_count} bankrader`,
+    details,
+  })
 }
 
 const BANK_LINK_ROLE_LABEL: Record<string, string> = {
@@ -4301,7 +4341,14 @@ export async function generateBehandlingshistorik(
   const linkedEntryById = linkedIds.length > 0 ? await fetchLinkedEntries(supabase, companyId, linkedIds) : undefined
   const periodDecisionTwins = pairPeriodDecisionRows(auditRows)
   const markedBy = await fetchMarkedBy(supabase, companyId, auditRows)
-  const ctx: NormaliseContext = { rattelseMetadataAt, entryById, linkedEntryById, markedBy, periodDecisionTwins }
+  const userLabels = new Map<string, string>()
+  const bulkProposerIds = [
+    ...new Set(auditRows.map((row) => (row.new_state as Partial<BulkIgnoreState> | null)?.proposed_by?.user_id).filter((id): id is string => !!id)),
+  ]
+  if (options.resolveUserLabels && bulkProposerIds.length > 0) {
+    for (const [id, label] of await options.resolveUserLabels(bulkProposerIds)) userLabels.set(id, label)
+  }
+  const ctx: NormaliseContext = { rattelseMetadataAt, entryById, linkedEntryById, markedBy, periodDecisionTwins, userLabels }
   for (const row of auditRows) {
     const ev = auditRowToEvent(row, ctx)
     if (ev) raw.push(ev)
@@ -4337,7 +4384,6 @@ export async function generateBehandlingshistorik(
   // offer, the one taken, who decided, the agent proposal that carried it
   // and the person the agent staged it for, and the person an approving
   // agent acted for, named before the details are written).
-  const userLabels = new Map<string, string>()
   if (decisions.rows.length > 0) {
     const receipts = await withProposalSponsors(supabase, companyId, buildDecisionReceipts(decisions.rows, decisions.context))
     const sponsorIds = [

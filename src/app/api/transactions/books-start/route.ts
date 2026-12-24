@@ -39,11 +39,11 @@ export const GET = withRouteContext('transaction.books_start_step', async (_requ
 
 export const POST = withRouteContext(
   'transaction.books_start',
-  async (request, { supabase, companyId, log, requestId }) => {
+  async (request, { supabase, companyId, user, log, requestId }) => {
     const validation = await validateBody(request, BooksStartSchema)
     if (!validation.success) return validation.response
 
-    const outcome = await startBooksAt(supabase, companyId, validation.data.start_date)
+    const outcome = await startBooksAt(supabase, companyId, validation.data.start_date, user.id)
     if (!outcome.ok) {
       return errorResponseFromCode('CONFLICT', log, {
         requestId,

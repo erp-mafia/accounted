@@ -6,10 +6,18 @@
  * open_bank_rows seeded as the view holds them (not ignored, not private, no
  * live verifikat), so a test says what a real query would return.
  */
-import { describe, it, expect } from 'vitest'
+import { beforeEach, describe, it, expect, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createRowsMockSupabase, withImportedEntries, type TableMockResolver } from '@/tests/helpers'
 import { readStartStep, startBooksAt } from '@/lib/transactions/books-start-rows'
+import { recordBulkIgnore } from '@/lib/transactions/bulk-ignore-record'
+
+// The record of the press is covered in bulk-ignore-record.test.ts.
+vi.mock('@/lib/transactions/bulk-ignore-record', () => ({ recordBulkIgnore: vi.fn().mockResolvedValue(undefined) }))
+
+beforeEach(() => {
+  vi.clearAllMocks()
+})
 
 const COMPANY = 'company-1'
 const OTHER = 'company-2'
@@ -37,7 +45,7 @@ function tx(id: string, date: string, extra: Row = {}): Row {
   }
 }
 
-/** The update on transactions: applies the chain's filters, writes the rows and answers their ids. */
+/** The update on transactions: applies the chain's filters, writes the rows and answers them. */
 function writeTo(rows: Row[]): TableMockResolver {
   return (chain) => {
     let out = rows
@@ -51,7 +59,7 @@ function writeTo(rows: Row[]): TableMockResolver {
     const update = chain.find((c) => c.method === 'update')
     if (!update) return { data: out, error: null }
     for (const r of out) Object.assign(r, update.args[0] as Row)
-    return { data: out.map((r) => ({ id: r.id })), error: null }
+    return { data: out.map((r) => ({ ...r })), error: null }
   }
 }
 
@@ -164,7 +172,7 @@ describe('startBooksAt', () => {
     ]
     const { db, supabase } = seed(rows, { links: [{ company_id: COMPANY, transaction_id: 'voucher-link' }] })
 
-    const outcome = await startBooksAt(supabase, COMPANY, '2026-12-01')
+    const outcome = await startBooksAt(supabase, COMPANY, '2026-12-01', USER)
 
     expect(outcome.ok && [...outcome.transaction_ids].sort()).toEqual(['before', 'older'])
     const ignored = rows.filter((r) => r.is_ignored).map((r) => r.id)
@@ -177,23 +185,31 @@ describe('startBooksAt', () => {
       expect.objectContaining({ method: 'is', args: ['journal_entry_id', null] }),
       expect.objectContaining({ method: 'eq', args: ['is_ignored', false] }),
     ]))
+    // One record of the press, by the person, over the rows written.
+    expect(vi.mocked(recordBulkIgnore).mock.calls).toEqual([[
+      COMPANY,
+      { userId: USER, reason: 'books_start', date: '2026-12-01' },
+      true,
+      [expect.objectContaining({ id: 'before' }), expect.objectContaining({ id: 'older' })],
+    ]])
   })
 
   it('refuses while the company has a verifikat of its own or the previous system\'s books, and writes nothing', async () => {
     const own = seed(history(), { entries: [entry('e1', 'supplier_invoice_registered')] })
-    expect(await startBooksAt(own.supabase, COMPANY, '2026-12-01')).toEqual({ ok: false, reason: 'own_verifikat' })
+    expect(await startBooksAt(own.supabase, COMPANY, '2026-12-01', USER)).toEqual({ ok: false, reason: 'own_verifikat' })
     expect(own.db.calls.some((c) => c.table === 'transactions')).toBe(false)
 
     const imported = seed(history(), {
       imports: [{ id: 'imp-1', company_id: COMPANY, status: 'completed', job_state: null }],
       entries: [entry('i1', 'import', { import_batch_id: 'imp-1' })],
     })
-    expect(await startBooksAt(imported.supabase, COMPANY, '2026-12-01')).toEqual({ ok: false, reason: 'previous_system' })
+    expect(await startBooksAt(imported.supabase, COMPANY, '2026-12-01', USER)).toEqual({ ok: false, reason: 'previous_system' })
     expect(imported.db.calls.some((c) => c.table === 'transactions')).toBe(false)
+    expect(recordBulkIgnore).not.toHaveBeenCalled()
   })
 
   it('answers no rows when none is dated before the start', async () => {
     const { supabase } = seed([tx('after', '2026-12-18')])
-    expect(await startBooksAt(supabase, COMPANY, '2026-12-01')).toEqual({ ok: true, start_date: '2026-12-01', transaction_ids: [] })
+    expect(await startBooksAt(supabase, COMPANY, '2026-12-01', USER)).toEqual({ ok: true, start_date: '2026-12-01', transaction_ids: [] })
   })
 })

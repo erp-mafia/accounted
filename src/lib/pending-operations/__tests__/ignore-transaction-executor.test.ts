@@ -8,12 +8,16 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { createQueuedMockSupabase } from '@/tests/helpers'
 import { eventBus } from '@/lib/events'
+import { recordBulkIgnore } from '@/lib/transactions/bulk-ignore-record'
 import type { PendingOperation } from '@/types'
 
 vi.mock('@/lib/supabase/server', () => ({
   createClient: vi.fn(),
   createServiceClient: vi.fn(),
 }))
+
+// The record of the press is covered in lib/transactions/__tests__/bulk-ignore-record.test.ts.
+vi.mock('@/lib/transactions/bulk-ignore-record', () => ({ recordBulkIgnore: vi.fn().mockResolvedValue(undefined) }))
 
 import { commitPendingOperation } from '../commit'
 
@@ -236,6 +240,10 @@ describe('commitPendingOperation: ignore_transaction over pinned ids (crm#1647)'
     expect(result.data).toMatchObject({ is_ignored: true, changed_count: 1, skipped_count: 1 })
     expect(findCalls('open_bank_rows', 'in')).toEqual([['id', [A, B]]])
     expect(findCalls('transactions', 'update')[0]).toEqual([{ is_ignored: true }])
+    // Recorded once, by the approver, over the row that changed.
+    expect(vi.mocked(recordBulkIgnore).mock.calls).toEqual([
+      ['company-1', { userId: 'user-1', reason: 'before_date', date: '2026-01-01', cashAccountId: CASH }, true, [{ id: A }]],
+    ])
   })
 
   it('restores the pinned rows that are still ignored', async () => {
@@ -250,6 +258,24 @@ describe('commitPendingOperation: ignore_transaction over pinned ids (crm#1647)'
     expect(result.status).toBe('committed')
     expect(result.data).toMatchObject({ is_ignored: false, changed_count: 2, skipped_count: 0 })
     expect(findCalls('transactions', 'update')[0]).toEqual([{ is_ignored: false }])
+    expect(recordBulkIgnore).toHaveBeenCalledWith('company-1', expect.objectContaining({ userId: 'user-1' }), false, [{ id: A }, { id: B }])
+  })
+
+  it('records which agent proposed the press a person approved', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'op-1' } }) // CAS claim
+    enqueue({ data: [{ id: A }, { id: B }] }) // re-read
+    enqueue({ data: [{ id: A }, { id: B }] }) // update ... select
+    enqueue({ data: null }) // finalize
+
+    const staged = { ...bulkOp(), user_id: 'user-2', actor_type: 'mcp_oauth' as const, actor_label: 'Claude' }
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', staged)
+
+    expect(result.status).toBe('committed')
+    expect(vi.mocked(recordBulkIgnore).mock.calls[0][1]).toMatchObject({
+      userId: 'user-1',
+      proposedBy: { pending_operation_id: 'op-1', user_id: 'user-2', actor_type: 'mcp_oauth', actor_label: 'Claude' },
+    })
   })
 
   it('refuses pinned ids staged without the selection they came from', async () => {
