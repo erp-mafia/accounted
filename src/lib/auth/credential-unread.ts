@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { dbError } from '@/lib/errors/db-error'
+import { dbError, isLastingFault } from '@/lib/errors/db-error'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
 
 /**
@@ -17,17 +17,23 @@ import { getErrorEntry } from '@/lib/errors/structured-errors'
  * validateApiKey (./api-keys.ts keyUnread) and a public page by
  * StandaloneLinkUnread; the other doors use the forms below. All name the
  * same wait, the one TRANSIENT_ERROR holds in the error registry.
+ *
+ * A fault that stays (isLastingFault) lets nobody in either and blames no key,
+ * but it is ours: 500, and no wait is named.
  */
 
 const retryAfter = () => ({ 'Retry-After': String(getErrorEntry('TRANSIENT_ERROR')?.retryAfterSeconds) })
 
 /**
  * What the reader of a link or a token throws when the read failed.
- * errorResponse() answers it 503 TRANSIENT_ERROR with Retry-After, in the
- * registry's words; what was read and why it failed are for the log.
+ * errorResponse() answers it 503 TRANSIENT_ERROR with Retry-After (500
+ * INTERNAL_ERROR for a fault that stays), in the registry's words; what was
+ * read and why it failed are for the log.
  */
 export function credentialUnread(what: string, cause: unknown): Error {
-  return Object.assign(dbError(cause, `${what} could not be read`), { code: 'TRANSIENT_ERROR' })
+  return Object.assign(dbError(cause, `${what} could not be read`), {
+    code: isLastingFault(cause) ? 'INTERNAL_ERROR' : 'TRANSIENT_ERROR',
+  })
 }
 
 /**
@@ -44,7 +50,20 @@ export function temporarilyUnavailable(description: string): NextResponse {
   )
 }
 
-/** For a door whose errors are plain text: a calendar subscription, a file download. */
-export function unreadTextResponse(): NextResponse {
+/**
+ * The same for a read that failed, by its error. A fault that stays is
+ * server_error: a client told to wait would wait for as long as the fault
+ * lasts, and a new sign-in may take another way past it.
+ */
+export function oauthUnread(what: string, cause: unknown, next = 'Try again in a moment.'): NextResponse {
+  if (!isLastingFault(cause)) return temporarilyUnavailable(`${what} could not be checked just now. ${next}`)
+  return NextResponse.json({ error: 'server_error', error_description: `${what} could not be checked` }, { status: 500 })
+}
+
+/** For a door whose errors are plain text (a calendar subscription, a file download), by the read's error or credentialUnread's. */
+export function unreadTextResponse(error: unknown): NextResponse {
+  if (isLastingFault(error) || (error as { code?: unknown } | null)?.code === 'INTERNAL_ERROR') {
+    return new NextResponse('Internal error', { status: 500 })
+  }
   return new NextResponse('Temporarily unavailable, try again in a moment', { status: 503, headers: retryAfter() })
 }

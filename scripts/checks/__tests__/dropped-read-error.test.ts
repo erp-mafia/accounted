@@ -171,20 +171,32 @@ describe('dropped-read-error guard', () => {
       `.from('signers').select('id').contains('earlier_token_hashes', [hash]).maybeSingle()`,
       `.from('sittings').select('id').eq('link_id', id).eq('session_hash', hash).maybeSingle()`,
       `.from('calendar_feeds').select('*').eq('feed_token', token).single()`,
+      `.from('subscriptions').select('company_id, auth_secret').eq('orgnr', orgnr).maybeSingle()`,
     ]
     const body = [
       ...lookups.map((read, i) => `  const { data: a${i} } = await db${read}`),
       ...lookups.map((read, i) => `  const { data: b${i}, error: e${i} } = await db${read}`),
       `  const { data: other } = await db.from('companies').select('name').eq('id', id).maybeSingle()`,
     ]
-    for (const file of ['lib/wiki/links.ts', 'app/api/wiki/route.ts', 'extensions/general/wiki/links.ts', 'lib/wiki/__tests__/links.test.ts']) {
+    for (const file of [
+      'lib/wiki/links.ts',
+      'app/api/wiki/route.ts',
+      'app/(auth)/auth/callback/route.ts',
+      'app/wiki/[token]/page.tsx',
+      'extensions/general/wiki/links.ts',
+      'lib/wiki/__tests__/links.test.ts',
+    ]) {
       fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true })
       fs.writeFileSync(path.join(root, file), `export async function f() {\n${body.join('\n')}\n}\n`)
     }
     expect(findDroppedReadErrors(root)).toEqual(
-      ['app/api/wiki/route.ts', 'extensions/general/wiki/links.ts', 'lib/wiki/links.ts'].flatMap((file) =>
-        [2, 3, 4, 5].map((line) => ({ file, line })),
-      ),
+      [
+        'app/(auth)/auth/callback/route.ts',
+        'app/api/wiki/route.ts',
+        'app/wiki/[token]/page.tsx',
+        'extensions/general/wiki/links.ts',
+        'lib/wiki/links.ts',
+      ].flatMap((file) => [2, 3, 4, 5, 6].map((line) => ({ file, line }))),
     )
   })
 

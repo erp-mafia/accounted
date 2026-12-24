@@ -6,6 +6,7 @@ import { createLogger } from '@/lib/logger'
 // company cookie, and this file is reachable from bundles where that import
 // is a build error.
 import { getActiveCompanyId, liveCompanyIdsOfUser } from '@/lib/company/active-company'
+import { isLastingFault } from '@/lib/errors/db-error'
 import { getErrorEntry, type StructuredErrorRemediation } from '@/lib/errors/structured-errors'
 import { toError } from '@/lib/errors/to-error'
 import { parseLimitLevels, type ConnectionLimits, type LimitLevels } from '@/lib/permissions/connection-limits'
@@ -253,11 +254,12 @@ export interface ApiKeyServiceAccount {
 type LiveKeyRefusalCode = 'AGENT_PAUSED' | 'SERVICE_ACCOUNT_SUSPENDED'
 
 /**
- * The refusals with a code of their own: the two above, and TRANSIENT_ERROR
- * (503) for a key nothing is known of because a read behind it failed
- * (keyUnread). Every other refusal is the bare 401 or 429.
+ * The refusals with a code of their own: the two above, and those of a key
+ * nothing is known of because a read behind it failed (keyUnread):
+ * TRANSIENT_ERROR (503), or INTERNAL_ERROR (500) for a fault that stays.
+ * Every other refusal is the bare 401 or 429.
  */
-export type ApiKeyRefusalCode = LiveKeyRefusalCode | 'TRANSIENT_ERROR'
+export type ApiKeyRefusalCode = LiveKeyRefusalCode | 'TRANSIENT_ERROR' | 'INTERNAL_ERROR'
 
 /**
  * The sentences a door answers a coded refusal with when the registry entry's
@@ -620,7 +622,9 @@ export const KEY_UNREAD_ANSWER: ApiKeyRefusalAnswer = {
 /** The refusal of a key that could not be read. The cause is for the log only. */
 function keyUnread(cause: unknown): ApiKeyRefusal {
   createLogger('auth/api-keys').error('key not checked: a read behind it failed', toError(cause))
-  return { error: 'The key could not be read', status: 503, code: 'TRANSIENT_ERROR', answer: KEY_UNREAD_ANSWER }
+  const error = 'The key could not be read'
+  if (isLastingFault(cause)) return { error, status: 500, code: 'INTERNAL_ERROR' }
+  return { error, status: 503, code: 'TRANSIENT_ERROR', answer: KEY_UNREAD_ANSWER }
 }
 
 /**

@@ -20,9 +20,9 @@
  * collections, booking-review, posting, customer-loss, spend, the event
  * handlers and the v1 API helpers), the API routes that serve them (ROUTES,
  * also under v1/companies/[companyId]/), and the skatteverket and mcp-server
- * extensions. Everywhere else under lib/, app/api/ and extensions/, only the
- * reads that find a row by the hash of what somebody presented
- * (CREDENTIAL_LOOKUP).
+ * extensions. Everywhere else under lib/, app/ and extensions/, only the reads
+ * that find a row by what somebody presented, or take the stored secret it is
+ * compared with (CREDENTIAL_LOOKUP).
  *
  * Flagged, for a PostgREST read (`.from(...).select(...)`, `.rpc(...)` or
  * `readInSlices(...)`, which answers the same way):
@@ -85,10 +85,15 @@ const MONEY_PATH = new RegExp(
   `^(?:lib/(?:${AREAS})|app/api/(?:v1/companies/\\[companyId\\]/)?(?:${ROUTES})|extensions/general/(?:${EXTENSIONS}))/`,
 )
 
-/** A filter on the hash of a key, a link's token, a sitting or a code, or on the calendar feed's token. */
-const CREDENTIAL_LOOKUP = /\.(?:eq|contains)\(\s*['"](?:(?:\w+_)?(?:token|key|session|code)_hash(?:es)?|feed_token)['"]/
+/**
+ * A filter on the hash of a key, a link's token, a sitting or a code, or on
+ * the token of a calendar feed or a payment reminder; or a read of a secret
+ * column.
+ */
+const CREDENTIAL_LOOKUP =
+  /\.(?:eq|contains)\(\s*['"](?:(?:\w+_)?(?:token|key|session|code)_hash(?:es)?|(?:feed|action)_token)['"]|\.select\(\s*['"`][^'"`]*\b(?:\w+_)?secret\b/
 
-const SCANNED_DIRS = ['lib', 'app/api', 'extensions']
+const SCANNED_DIRS = ['lib', 'app', 'extensions']
 const IGNORE_DIRS = new Set(['node_modules', '__tests__', '__fixtures__', '_generated'])
 const GENERATED_HEADER = /AUTO-GENERATED|@generated|DO NOT EDIT/
 const MARKER = /(?:\/\/|\/\*|^\s*\*)\s*read-error-ignored:\s*[^\s*<]/

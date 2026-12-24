@@ -20,9 +20,10 @@ import {
   type PresentedClient,
 } from '@/lib/auth/oauth-client-auth'
 import { partnerByraRateLimit, partnerClientValue } from '@/lib/auth/oauth-partner-clients'
-import { temporarilyUnavailable } from '@/lib/auth/credential-unread'
+import { oauthUnread } from '@/lib/auth/credential-unread'
 import { getActiveCompanyId } from '@/lib/company/context'
 import { isUuid } from '@/lib/invariants/uuid'
+import { toError } from '@/lib/errors/to-error'
 import { createLogger } from '@/lib/logger'
 import { getByraMembership } from '@/lib/clients/fetch-client-overview'
 import { CREDENTIAL_NO_STORE_HEADERS } from '@/lib/api/v1/security-headers'
@@ -60,7 +61,12 @@ const AGENT_PAUSED_DESCRIPTION =
  * no credentials.
  */
 export async function POST(request: Request) {
-  const response = await exchange(request)
+  // A failure nobody foresaw answers as this endpoint's errors do (RFC 6749
+  // section 5.2), not as a 500 with no OAuth error in it.
+  const response = await exchange(request).catch((err: unknown) => {
+    log.error('token request failed', toError(err))
+    return NextResponse.json({ error: 'server_error', error_description: 'The request could not be completed' }, { status: 500 })
+  })
   // RFC 6749 section 5.1: no response of the token endpoint is cached, the
   // ones carrying an access and refresh token above all.
   for (const [name, value] of Object.entries(CREDENTIAL_NO_STORE_HEADERS)) {
@@ -184,11 +190,13 @@ async function handleAuthorizationCodeGrant(params: URLSearchParams, presented: 
     )
   }
   // Whether the code was used before could not be told: no key is minted, and
-  // the client may send the same exchange again. From here on the code is
-  // spent, so a later failure answers server_error: repeating cannot help.
+  // the client may send the same exchange again. The code may be spent all the
+  // same, when only the answer was lost, so the text names the way on from
+  // there too. From here on it is spent, and a later failure answers
+  // server_error: repeating cannot help.
   if (spendError) {
     log.error('authorization code not spent', { code: spendError.code, message: spendError.message })
-    return temporarilyUnavailable('The authorization code could not be checked just now. Try again in a moment.')
+    return oauthUnread('The authorization code', spendError, 'Try again in a moment, and sign in again if the code is refused then.')
   }
 
   // Clean up expired codes (non-blocking, best-effort)
@@ -526,7 +534,7 @@ async function handleRefreshTokenGrant(params: URLSearchParams, presented: Prese
   if (error) {
     console.error('[mcp-oauth/token] refresh rotation failed', { code: error.code, message: error.message })
     // The grant stands, and a repeat gets the same pair ('replayed' below).
-    return temporarilyUnavailable('The refresh token could not be checked just now. Keep it and try again in a moment.')
+    return oauthUnread('The refresh token', error, 'Keep it and try again in a moment.')
   }
 
   const result = (Array.isArray(data) ? data[0] : data) as

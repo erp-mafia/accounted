@@ -42,6 +42,14 @@ describe('POST /api/mcp-oauth/register', () => {
     expect(JSON.stringify(body)).not.toContain('tool.example')
   })
 
+  it('answers server_error, and no wait, for a fault that stays', async () => {
+    mock.enqueue({ error: { code: '42501', message: 'permission denied' } })
+    const response = await register(['https://tool.example/cb'])
+    expect(response.status).toBe(500)
+    expect(response.headers.get('Retry-After')).toBeNull()
+    expect((await response.json()).error).toBe('server_error')
+  })
+
   it('still refuses a URI no client holds with 400, and registers a built-in one without the database', async () => {
     mock.enqueueMany([{ data: [] }, { data: [] }])
     const refused = await register(['https://evil.example/cb'])

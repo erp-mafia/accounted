@@ -15,9 +15,16 @@ import { resolveAttestBatch } from '@/lib/supplier-invoices/attest-batches'
 import { resolveAttestLink } from '@/lib/supplier-invoices/attest-links'
 import { RESOLVER_FAILURES } from '@/tests/fixtures/company-resolver-failures'
 import { createQueuedMockSupabase } from '@/tests/helpers'
-import { credentialUnread, temporarilyUnavailable, unreadTextResponse } from '../credential-unread'
+import { credentialUnread, oauthUnread, temporarilyUnavailable, unreadTextResponse } from '../credential-unread'
 
 const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn() }
+
+/** Faults that stay until somebody repairs them. */
+const LASTING = [
+  ['a missing grant', { code: '42501', message: 'permission denied for table links' }],
+  ['a missing table', { code: '42P01', message: 'relation "links" does not exist' }],
+  ['a missing function', { code: 'PGRST202', message: 'Could not find the function' }],
+] as const
 
 /** A database whose every read fails with this error. */
 function down(error: unknown): SupabaseClient {
@@ -69,6 +76,16 @@ describe.each(READERS)('the token of %s', (_page, read) => {
     // What the database said stays in the log.
     expect(JSON.stringify(body)).not.toMatch(/fetch failed|<html|schema cache/i)
   })
+
+  it.each(LASTING)('is not told to try again on %s, nor that the token is unknown', async (_case, error) => {
+    const thrown = await read(down(error)).then(() => null, (err: unknown) => err)
+    const response = errorResponse(thrown, log)
+    expect(response.status).toBe(500)
+    expect(response.headers.get('Retry-After')).toBeNull()
+    const body = (await response.json()) as { error: { code: string } }
+    expect(body.error.code).toBe('INTERNAL_ERROR')
+    expect(JSON.stringify(body)).not.toMatch(/links|function/)
+  })
 })
 
 describe('a signer whose company could not be read', () => {
@@ -99,10 +116,38 @@ describe('the forms of the answer', () => {
     expect(await response.json()).toEqual({ error: 'temporarily_unavailable', error_description: 'Try again in a moment' })
   })
 
-  it('is plain text where the errors are plain text', async () => {
-    const response = unreadTextResponse()
+  it.each(RESOLVER_FAILURES)('names what was not checked and what to do next on OAuth: %s', async (_case, error) => {
+    const response = oauthUnread('The refresh token', error, 'Keep it and try again in a moment.')
     expect(response.status).toBe(503)
     expect(response.headers.get('Retry-After')).toBe('5')
-    expect(await response.text()).toBe('Temporarily unavailable, try again in a moment')
+    expect(await response.json()).toEqual({
+      error: 'temporarily_unavailable',
+      error_description: 'The refresh token could not be checked just now. Keep it and try again in a moment.',
+    })
+  })
+
+  it.each(LASTING)('is server_error on OAuth, without a wait, on %s', async (_case, error) => {
+    const response = oauthUnread('The refresh token', error, 'Keep it and try again in a moment.')
+    expect(response.status).toBe(500)
+    expect(response.headers.get('Retry-After')).toBeNull()
+    expect(await response.json()).toEqual({ error: 'server_error', error_description: 'The refresh token could not be checked' })
+  })
+
+  it.each(RESOLVER_FAILURES)('is plain text where the errors are plain text: %s', async (_case, error) => {
+    for (const cause of [error, credentialUnread('The payslip link', error)]) {
+      const response = unreadTextResponse(cause)
+      expect(response.status).toBe(503)
+      expect(response.headers.get('Retry-After')).toBe('5')
+      expect(await response.text()).toBe('Temporarily unavailable, try again in a moment')
+    }
+  })
+
+  it.each(LASTING)('names no wait in plain text either on %s', async (_case, error) => {
+    for (const cause of [error, credentialUnread('The payslip link', error)]) {
+      const response = unreadTextResponse(cause)
+      expect(response.status).toBe(500)
+      expect(response.headers.get('Retry-After')).toBeNull()
+      expect(await response.text()).toBe('Internal error')
+    }
   })
 })

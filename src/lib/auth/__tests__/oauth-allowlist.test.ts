@@ -339,11 +339,16 @@ describe('resolveRedirectUri', () => {
       expect(await resolveRedirectUri('https://gateway.example.com/upstream/../evil', sb)).toEqual({ allowed: false })
     })
 
-    it('fails closed for partners when the table cannot be read, and the registrations still answer', async () => {
+    // A member's registration of a partner's URI must not stand in for the
+    // partner: the secret its client authenticates with would not be asked for.
+    it('allows nothing but the built-in clients when the table cannot be read, a member registration included', async () => {
       const sb = fakeClient(WITH_PARTNERS, 'oauth_partner_clients')
-      expect(await resolveRedirectUri('https://gateway.example.com/upstream/b/callback', sb)).toEqual({ allowed: false, unavailable: true })
-      expect(await resolveRedirectUri('https://evil.example/cb', sb, { consentingUserId: 'user-1' })).toEqual({ allowed: false, unavailable: true })
-      expect(await resolveRedirectUri('https://mine.example/cb', sb, { consentingUserId: 'user-1' })).toMatchObject({ allowed: true, kind: 'registered', registrationId: 'reg-3' })
+      const unchecked = { allowed: false, unavailable: expect.any(Error) }
+      expect(await resolveRedirectUri('https://gateway.example.com/upstream/a/callback', sb, { consentingUserId: 'user-1' })).toEqual(unchecked)
+      expect(await resolveRedirectUri('https://gateway.example.com/upstream/b/callback', sb)).toEqual(unchecked)
+      expect(await resolveRedirectUri('https://mine.example/cb', sb, { consentingUserId: 'user-1' })).toEqual(unchecked)
+      expect(sb.from).not.toHaveBeenCalledWith('oauth_client_registrations')
+      expect(await resolveRedirectUri('https://claude.ai/api/cb', sb)).toMatchObject({ allowed: true, kind: 'built_in' })
     })
   })
 
@@ -448,14 +453,14 @@ describe('resolveRedirectUri', () => {
       fakeClient(DB, 'oauth_client_registrations'),
       { consentingUserId: 'user-1' },
     )
-    expect(result).toEqual({ allowed: false, unavailable: true })
+    expect(result).toEqual({ allowed: false, unavailable: expect.any(Error) })
   })
 
   it('fails closed when the shared-company check errors, and says that it could not check', async () => {
     const result = await resolveRedirectUri('https://app.example.com/cb', fakeClient(DB, 'company_members'), {
       consentingUserId: 'user-1',
     })
-    expect(result).toEqual({ allowed: false, unavailable: true })
+    expect(result).toEqual({ allowed: false, unavailable: expect.any(Error) })
   })
 
   it('fails closed when no client is given and none can be constructed', async () => {

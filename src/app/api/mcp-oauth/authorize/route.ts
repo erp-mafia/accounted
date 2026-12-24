@@ -23,7 +23,7 @@ import {
   type RedirectUriResolution,
 } from '@/lib/auth/oauth-allowlist'
 import { refuseForeignPartnerClientId } from '@/lib/auth/oauth-client-auth'
-import { temporarilyUnavailable } from '@/lib/auth/credential-unread'
+import { oauthUnread } from '@/lib/auth/credential-unread'
 import { resolveDiscoveryBaseUrl } from '@/lib/api/v1/base-url'
 import { requestCspNonce } from '@/lib/security/csp'
 import {
@@ -145,11 +145,6 @@ function refuseAnonymousConsent(user: { is_anonymous?: boolean }): Response | nu
     { error: 'access_denied', error_description: 'Create an account to connect an agent: a sandbox visit has none.' },
     { status: 403 },
   )
-}
-
-/** The allowlist could not be read. Never a redirect: the URI is not checked. */
-function redirectUriUnchecked(): Response {
-  return temporarilyUnavailable('The redirect_uri could not be checked just now. Try again in a moment.')
 }
 
 async function buildLoginRedirect(request: Request): Promise<Response> {
@@ -338,7 +333,8 @@ export async function GET(request: Request) {
   // instance (SOC 2 CC6.1).
   const resolution = await resolveRedirectUri(redirectUri, undefined, { consentingUserId: user.id })
   if (!resolution.allowed) {
-    if (resolution.unavailable) return redirectUriUnchecked()
+    // Never a redirect: the URI is not checked.
+    if (resolution.unavailable) return oauthUnread('The redirect_uri', resolution.unavailable)
     return NextResponse.json(
       { error: 'invalid_request', error_description: 'redirect_uri is not allowed' },
       { status: 400 }
@@ -1231,7 +1227,8 @@ export async function POST(request: Request) {
   // or a colleague's registration (SOC 2 CC6.1).
   const resolution = await resolveRedirectUri(redirectUri, undefined, { consentingUserId: user.id })
   if (!resolution.allowed) {
-    if (resolution.unavailable) return redirectUriUnchecked()
+    // Never a redirect: the URI is not checked.
+    if (resolution.unavailable) return oauthUnread('The redirect_uri', resolution.unavailable)
     return NextResponse.json(
       { error: 'invalid_request', error_description: 'redirect_uri is not allowed' },
       { status: 400 }

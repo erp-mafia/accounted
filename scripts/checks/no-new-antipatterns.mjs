@@ -286,8 +286,8 @@
  *      Implementation in identity-in-tests.mjs; per-file counts in
  *      IDENTITY_IN_TESTS_ALLOWED, may only shrink.
  *   37. dropped-read-error: on the paths that decide money, bookings and
- *      filings, and wherever a key, a link or a token is looked up by its
- *      hash, a Supabase read that takes `data` and lets `error` go
+ *      filings, and wherever a key, a link or a token is looked up or its
+ *      stored secret read, a Supabase read that takes `data` and lets `error` go
  *      (`const { data } = await supabase.from(...).select(...)`, or a kept
  *      `const read = await ...` whose `read.error` is never read), so a read
  *      that failed for a moment passes for "there is nothing". Per-file count

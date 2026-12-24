@@ -1,5 +1,6 @@
 import { cookies } from 'next/headers'
 import { redirect } from 'next/navigation'
+import { invitePagePath } from '@/lib/auth/consume-invite-cookie'
 import { createClient, createServiceClient } from '@/lib/supabase/server'
 import {
   acceptPendingInviteByToken,
@@ -43,9 +44,9 @@ export default async function SelectCompanyPage({
   // invite acceptance (e.g. a register flow that dropped the cookie handling)
   // gets retried before the user is funnelled into creating a company.
   const inviteToken = (await cookies()).get('gnubok-invite-token')?.value
-  if (inviteToken && (await acceptPendingInviteByToken(user, inviteToken))) {
-    redirect('/')
-  }
+  const joined = inviteToken ? await acceptPendingInviteByToken(user, inviteToken) : false
+  if (inviteToken && joined === 'unread') redirect(invitePagePath(inviteToken))
+  if (joined) redirect('/')
 
   // All lookups key only on user.id/email, one parallel batch instead of
   // serial round-trips on a landing page.

@@ -196,12 +196,14 @@ export async function redeemCompanyInvitation(
  * Returns true when the user is now a member of the invited company
  * (including the already-a-member case, which settles the invitation as
  * accepted). Never throws; failures, and a claim another request won, return
- * false and leave the normal onboarding flow to render.
+ * false and leave the normal onboarding flow to render. 'unread' when the
+ * invitation could not be read: the caller sends the person to its page
+ * (invitePagePath), not on as somebody without one.
  */
 export async function acceptPendingInviteByToken(
   user: AuthUserLike,
   token: string,
-): Promise<boolean> {
+): Promise<boolean | 'unread'> {
   if (!user.email) return false
 
   try {
@@ -215,7 +217,7 @@ export async function acceptPendingInviteByToken(
       .single()
     if (readError && readError.code !== NO_ROW) {
       log.error('company invitation not read', toError(readError))
-      return false
+      return 'unread'
     }
 
     if (
@@ -229,6 +231,7 @@ export async function acceptPendingInviteByToken(
       // /select-company heal a byrå invitee who reached them without
       // membership, instead of funneling them into creating a company.
       const teamOutcome = await acceptPendingTeamInviteByToken(user, token)
+      if (teamOutcome.status === 'unread') return 'unread'
       return teamOutcome.status === 'accepted' || teamOutcome.status === 'already_member'
     }
 

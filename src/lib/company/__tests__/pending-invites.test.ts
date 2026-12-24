@@ -222,10 +222,15 @@ describe('acceptPendingInviteByToken', () => {
     await expect(acceptPendingInviteByToken(user, 'tok')).resolves.toBe(false)
   })
 
-  it('accepts nothing when the invitation could not be read, and leaves the token for a later try', async () => {
-    enqueue({ data: null, error: { message: 'TypeError: fetch failed', code: '' } })
-    await expect(acceptPendingInviteByToken(user, 'tok')).resolves.toBe(false)
+  it('accepts nothing when the invitation could not be read, and does not say there is none', async () => {
+    const failed = { data: null, error: { message: 'TypeError: fetch failed', code: '' } }
+    enqueue(failed)
+    await expect(acceptPendingInviteByToken(user, 'tok')).resolves.toBe('unread')
     expect(findCalls('team_invitations', 'select')).toEqual([])
+
+    enqueue(noRow)
+    enqueue(failed) // the byrå-team invitation
+    await expect(acceptPendingInviteByToken(user, 'tok')).resolves.toBe('unread')
     expect(writes()).toEqual([])
   })
 

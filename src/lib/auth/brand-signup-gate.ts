@@ -26,6 +26,7 @@ import 'server-only'
 
 import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
 import { INVITE_COOKIE_NAME } from '@/lib/auth/consume-invite-cookie'
+import { credentialUnread } from '@/lib/auth/credential-unread'
 import { hashInviteToken } from '@/lib/auth/invite-tokens'
 import {
   normalizeHost,
@@ -33,6 +34,7 @@ import {
   resolveBrandResultByHost,
   type Brand,
 } from '@/lib/branding/resolve'
+import { toError } from '@/lib/errors/to-error'
 import { createLogger } from '@/lib/logger'
 
 const log = createLogger('brand-signup-gate')
@@ -45,15 +47,17 @@ export type BrandSignupGateResult =
       via: 'no_brand' | 'open' | 'allowlist' | 'invite'
     }
   | { allowed: false; brand: Brand }
-  // The brands lookup itself, or the read of the invite, failed (transient DB
-  // error). The caller must fail SAFE (retry / 503), never treat this as an
-  // unbranded host, or a blip would open invite-only signup.
+  // The brands lookup itself, or the read of the allowlist or the invite,
+  // failed (transient DB error). The caller must fail SAFE (retry / 503),
+  // never treat this as an unbranded host, or a blip would open invite-only
+  // signup.
   | { allowed: false; brand: null; lookupFailed: true }
 
 /**
  * Whether `email` is on the brand's signup allowlist. Case-insensitive: the
  * table stores lowercase (CHECK-enforced) and the lookup lowercases too.
- * Fail-closed: a query error reads as "not allowlisted".
+ * Throws when the table could not be read: nobody is let in on that, and
+ * nobody is told that they are not on the list.
  */
 export async function isEmailOnBrandAllowlist(
   brandId: string,
@@ -71,13 +75,7 @@ export async function isEmailOnBrandAllowlist(
     .limit(1)
     .maybeSingle()
 
-  if (error) {
-    log.error('allowlist lookup failed; treating as not allowlisted', {
-      brandId,
-      message: error.message,
-    })
-    return false
-  }
+  if (error) throw credentialUnread('The signup allowlist', error)
   return data !== null
 }
 
@@ -102,14 +100,13 @@ function isLiveInviteFor(row: InviteRow, email: string): boolean {
  * redeems from. The invite itself is the authorization, so it bypasses the
  * allowlist. Mirrors the acceptance checks in /api/team/accept and
  * /auth/callback, including the byrå-only kind gate on team invites;
- * acceptance re-validates everything, so this gate can stay a read.
- * 'unread' when a table could not be read: the signup is refused, and the
- * person is asked to try again instead of being told they are not invited.
+ * acceptance re-validates everything, so this gate can stay a read. Throws
+ * when a table could not be read, as isEmailOnBrandAllowlist does.
  */
 async function isValidInviteForEmail(
   inviteToken: string,
   email: string,
-): Promise<boolean | 'unread'> {
+): Promise<boolean> {
   const supabase = createServiceClientNoCookies()
   const tokenHash = hashInviteToken(inviteToken)
 
@@ -119,10 +116,7 @@ async function isValidInviteForEmail(
     .eq('token_hash', tokenHash)
     .maybeSingle()
 
-  if (companyError) {
-    log.error('invite lookup failed; refusing to decide signup gate', { message: companyError.message })
-    return 'unread'
-  }
+  if (companyError) throw credentialUnread('The company invitation', companyError)
   if (companyInvite) return isLiveInviteFor(companyInvite, email)
 
   const { data: teamInviteRaw, error: teamError } = await supabase
@@ -131,10 +125,7 @@ async function isValidInviteForEmail(
     .eq('token_hash', tokenHash)
     .maybeSingle()
 
-  if (teamError) {
-    log.error('team invite lookup failed; refusing to decide signup gate', { message: teamError.message })
-    return 'unread'
-  }
+  if (teamError) throw credentialUnread('The team invitation', teamError)
   const teamInvite = teamInviteRaw as unknown as
     | (InviteRow & { teams: { kind: string } | null })
     | null
@@ -167,13 +158,18 @@ export async function evaluateBrandSignupGate(opts: {
   if (!brand) return { allowed: true, brand: null, via: 'no_brand' }
   if (brand.signupMode !== 'invite_only') return { allowed: true, brand, via: 'open' }
 
-  if (await isEmailOnBrandAllowlist(brand.id, opts.email)) {
-    return { allowed: true, brand, via: 'allowlist' }
+  try {
+    if (await isEmailOnBrandAllowlist(brand.id, opts.email)) {
+      return { allowed: true, brand, via: 'allowlist' }
+    }
+    if (opts.inviteToken && (await isValidInviteForEmail(opts.inviteToken, opts.email))) {
+      return { allowed: true, brand, via: 'invite' }
+    }
+  } catch (err) {
+    // Refused, but not as somebody who is not invited: they may well be.
+    log.error('allowlist or invite not read; refusing to decide signup gate', toError(err), { brandId: brand.id })
+    return { allowed: false, brand: null, lookupFailed: true }
   }
-
-  const invited = opts.inviteToken ? await isValidInviteForEmail(opts.inviteToken, opts.email) : false
-  if (invited === 'unread') return { allowed: false, brand: null, lookupFailed: true }
-  if (invited) return { allowed: true, brand, via: 'invite' }
 
   // Observability, not enumeration: log the brand and outcome, never the
   // attempted address.
@@ -211,8 +207,14 @@ export async function resolveBrandDomainBounce(opts: {
   if (opts.companyTeamIds.some((teamId) => teamId === brand.teamId)) return null
   if (opts.hasPendingInviteCookie) return null
 
-  if (opts.userEmail && (await isEmailOnBrandAllowlist(brand.id, opts.userEmail))) {
-    return null
+  if (opts.userEmail) {
+    try {
+      if (await isEmailOnBrandAllowlist(brand.id, opts.userEmail)) return null
+    } catch (err) {
+      // Not known to be a stranger, so they stay until the next page load.
+      log.error('allowlist not read; nobody is bounced on that', toError(err), { brandId: brand.id })
+      return null
+    }
   }
 
   // Never bounce onto the same host (misconfigured canonical URL would

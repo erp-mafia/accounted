@@ -313,11 +313,11 @@ export type RedirectUriResolution =
   | {
       allowed: false
       /**
-       * A read behind the allowlist failed, so whether a client holds the URI
-       * is not known. Denied all the same, and the caller answers that it
-       * could not check, not that the URI is refused.
+       * What failed, when a read behind the allowlist did: whether a client
+       * holds the URI is then not known. Denied all the same, and the caller
+       * answers that it could not check, not that the URI is refused.
        */
-      unavailable?: true
+      unavailable?: Error
     }
 
 export interface RedirectUriOptions {
@@ -390,17 +390,13 @@ export async function resolveRedirectUri(
     return { allowed: false }
   }
 
-  let denied: RedirectUriResolution = { allowed: false }
   try {
+    // First, and never skipped: a partner may hold a secret its client has to
+    // authenticate with, and a member's registration of the same URI would
+    // answer without it.
     const partner = await findPartnerClient(uri, client)
     if (partner) return { allowed: true, kind: 'partner', partnerId: partner.id, slug: partner.slug, name: partner.name }
-  } catch (err) {
-    // An unreadable partner list denies every partner URI (fail closed) and
-    // leaves the member registrations below to answer for theirs.
-    denied = unread(err)
-  }
 
-  try {
     const registrations = await fetchAllRows<RegistrationRow>(({ from, to }) =>
       client
         .from('oauth_client_registrations')
@@ -411,7 +407,7 @@ export async function resolveRedirectUri(
         .order('id', { ascending: true })
         .range(from, to),
     )
-    if (registrations.length === 0) return denied
+    if (registrations.length === 0) return { allowed: false }
 
     const { consentingUserId } = options
     if (consentingUserId === undefined) return registered(registrations[0], false)
@@ -420,16 +416,13 @@ export async function resolveRedirectUri(
     if (own) return registered(own, true)
 
     const colleague = await firstColleagueRegistration(client, consentingUserId, registrations)
-    return colleague ? registered(colleague, false) : denied
+    return colleague ? registered(colleague, false) : { allowed: false }
   } catch (err) {
     // Fail closed: an allowlist that cannot be read denies the URI.
-    return unread(err)
+    const unavailable = toError(err)
+    createLogger('auth/oauth-allowlist').error('redirect URI not checked: a read behind the allowlist failed', unavailable)
+    return { allowed: false, unavailable }
   }
-}
-
-function unread(err: unknown): RedirectUriResolution {
-  createLogger('auth/oauth-allowlist').error('redirect URI not checked: a read behind the allowlist failed', toError(err))
-  return { allowed: false, unavailable: true }
 }
 
 /**

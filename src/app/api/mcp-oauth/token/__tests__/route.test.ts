@@ -188,6 +188,37 @@ describe('POST /api/mcp-oauth/token', () => {
         expect(supabase.rpc).not.toHaveBeenCalled()
       })
 
+      it.each(['42501', '42P01'])('answers server_error, and no wait, for a fault that stays (%s)', async (code) => {
+        const { supabase, enqueue } = createQueuedMockSupabase()
+        mocks.supabaseFactory.mockReturnValue(supabase)
+        enqueue({ error: { code, message: 'x' } })
+
+        const res = await POST(formRequest(codeExchange))
+        expect(res.status).toBe(500)
+        expect(res.headers.get('Retry-After')).toBeNull()
+        expect(await res.json()).toEqual({ error: 'server_error', error_description: 'The authorization code could not be checked' })
+        expect(supabase.rpc).not.toHaveBeenCalled()
+      })
+
+      it('answers an OAuth error, uncached, when a read after the code was spent throws', async () => {
+        vi.mocked(decryptAuthCode).mockReturnValue({
+          userId: 'user-1',
+          codeChallenge: 'challenge',
+          redirectUri: 'https://claude.ai/api/cb',
+          exp: Date.now() + 60_000,
+        })
+        mocks.getActiveCompanyId.mockRejectedValue(new Error('company not resolved'))
+        const { supabase, enqueueMany } = createQueuedMockSupabase()
+        mocks.supabaseFactory.mockReturnValue(supabase)
+        enqueueMany([{}, {}])
+
+        const res = await POST(formRequest(codeExchange))
+        expect(res.status).toBe(500)
+        expect(res.headers.get('Cache-Control')).toBe('no-store')
+        expect(await res.json()).toEqual({ error: 'server_error', error_description: 'The request could not be completed' })
+        expect(supabase.rpc).not.toHaveBeenCalled()
+      })
+
       it('mints no key when the client behind the redirect URI could not be read', async () => {
         // Read as "no client" it would skip the client's own authentication.
         vi.mocked(decryptAuthCode).mockReturnValue({
@@ -1190,6 +1221,18 @@ describe('POST /api/mcp-oauth/token', () => {
       expect(body).not.toHaveProperty('access_token')
       expect(body).not.toHaveProperty('refresh_token')
       expect(body.error_description).toMatch(/^[\x20-\x21\x23-\x5B\x5D-\x7E]+$/)
+    })
+
+    // Told to wait, a client would wait for as long as the fault lasts.
+    it.each(['42883', 'PGRST202'])('answers server_error, and no wait, for a fault that stays (%s)', async (code) => {
+      const { supabase, enqueue } = createQueuedMockSupabase()
+      mocks.supabaseFactory.mockReturnValue(supabase)
+      enqueue({ data: null, error: { code, message: 'x' } })
+
+      const res = await POST(refreshRequest('gnubok_rt_anything'))
+      expect(res.status).toBe(500)
+      expect(res.headers.get('Retry-After')).toBeNull()
+      expect(await res.json()).toEqual({ error: 'server_error', error_description: 'The refresh token could not be checked' })
     })
   })
 

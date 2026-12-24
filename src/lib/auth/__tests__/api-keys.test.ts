@@ -375,6 +375,15 @@ describe('validateApiKey', () => {
       expect(await validateApiKey('gnubok_sk_test-key-value', { count: false })).toEqual(UNREAD)
     })
 
+    it.each(['42501', '42P01', '42883', 'PGRST202'])('names no wait for a fault that stays (%s), and does not call the key invalid', async (code) => {
+      setupMockRpc({ data: null, error: { code, message: 'permission denied' } })
+      expect(await validateApiKey('gnubok_sk_test-key-value', { count: false })).toEqual({
+        error: 'The key could not be read',
+        status: 500,
+        code: 'INTERNAL_ERROR',
+      })
+    })
+
     it('answers a missing, a paused, a suspended, a limited and a working key alike, so it never tells whether a key exists', async () => {
       const keys: Array<[unknown[], string | null]> = [
         [[], null],

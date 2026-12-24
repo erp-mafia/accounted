@@ -36,11 +36,13 @@ export async function GET(
   }
 
   const serviceClient = createServiceClientNoCookies()
-  const resolved = await resolvePayslipToken(serviceClient, token).catch((error: unknown) => {
+  let resolved
+  try {
+    resolved = await resolvePayslipToken(serviceClient, token)
+  } catch (error) {
     log.error('payslip link not read', toError(error))
-    return null
-  })
-  if (!resolved) return unreadTextResponse()
+    return unreadTextResponse(error)
+  }
 
   if (!resolved.ok) {
     if (resolved.reason === 'expired' || resolved.reason === 'revoked') {

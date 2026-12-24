@@ -60,7 +60,7 @@ export async function GET(
   // Not a 404: that would say that the feed is gone.
   if (feedError) {
     log.error('Error reading the calendar feed', toError(feedError))
-    return unreadTextResponse()
+    return unreadTextResponse(feedError)
   }
   if (!feed) {
     return new NextResponse('Feed not found or inactive', { status: 404 })
