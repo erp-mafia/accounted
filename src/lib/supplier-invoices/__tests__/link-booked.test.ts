@@ -302,6 +302,29 @@ describe('linkSupplierInvoiceToBookedVoucher', () => {
       expect(written(state)).toBeUndefined()
     })
 
+    // The rest of the verifikat is no purchase on another project, or on none.
+    it.each<[string, Row[]]>([
+      ['the moms', []],
+      [
+        'an öresutjämning',
+        [
+          { account_number: '3740', debit_amount: 0.4 },
+          { account_number: '6110', credit_amount: 0.4, dimensions: { '6': 'P1' } },
+        ],
+      ],
+      [
+        'a beskattningsunderlag against its motkonto',
+        [
+          { account_number: '4535', debit_amount: 8000 },
+          { account_number: '4598', credit_amount: 8000 },
+        ],
+      ],
+    ])('links an attested invoice to one on its project that books %s on none', async (_what, rest) => {
+      loadPolicy.mockResolvedValue(everyProject)
+      const state = books({ invoices: [invoice({ items: onProject, ...attested })], lines: [...bookedOn('P1'), ...toLines(`${VOUCHER_ID}-rest`, rest).map((line) => ({ ...line, journal_entry_id: VOUCHER_ID }))] })
+      expect(await link(state)).toMatchObject({ ok: true })
+    })
+
     it('links an invoice that waits for its attest to one that also books another project, which is then asked too', async () => {
       loadPolicy.mockResolvedValue(everyProject)
       expect(await link(books({ invoices: [invoice({ items: onProject })], lines: bookedOn('P1', 'P2') }))).toMatchObject({ ok: true })

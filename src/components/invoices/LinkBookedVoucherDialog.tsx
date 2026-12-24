@@ -54,14 +54,17 @@ export function LinkBookedVoucherDialog({
   const { toast } = useToast()
   const url = `/api/${ledger === 'supplier' ? 'supplier-invoices' : 'invoices'}/${invoiceId}/registration-voucher`
   const context = ledger === 'supplier' ? 'supplier_invoice' : 'invoice'
+  // Asked anew for every opening: an SIE file imported since the last one may
+  // have brought the verifikat, or one that corrects it.
+  const [openedAt] = useState(() => Date.now())
   const [chosenId, setChosenId] = useState<string | null>(null)
   const [linking, setLinking] = useState(false)
   const [failure, setFailure] = useDialogFailure()
 
   const { data: offer, error: loadError, mutate, isValidating } = useSWR<BookedVoucherOffer, Error>(
-    url,
-    async (key: string) => {
-      const response = await fetch(key)
+    [url, openedAt],
+    async () => {
+      const response = await fetch(url)
       if (!response.ok) throw new Error(await getResponseErrorMessage(response, context, locale))
       return ((await response.json()) as { data: BookedVoucherOffer }).data
     },

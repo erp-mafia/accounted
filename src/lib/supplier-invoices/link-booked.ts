@@ -30,8 +30,9 @@ import { itemHasAccrual } from '@/lib/bookkeeping/accruals/account-suggestions'
 import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
 import { anchorSupplierInvoiceDocument } from '@/lib/core/documents/supplier-invoice-underlag'
 import { dbError } from '@/lib/errors/db-error'
-import { ORE_TOLERANCE } from '@/lib/money'
+import { ORE_ROUNDING_SETTLEMENT_MAX, ORE_TOLERANCE, roundOre } from '@/lib/money'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
+import { isMomsAccount } from '@/lib/reports/vat-declaration'
 import type { SupplierInvoice, SupplierInvoiceItem } from '@/types'
 import { invoiceNeedsAttest, invoiceProjects, policyRoutesProjects, preAttestGroups } from './attest-policy'
 import { loadAttestPolicy } from './attest-policy-read'
@@ -185,11 +186,26 @@ const PRE_ATTEST_REFUSALS = {
 }
 
 /**
+ * The projects (null: none) a verifikat books the purchase itself on. Moms is
+ * often booked on none, and so are an öresutjämning and a beskattningsunderlag
+ * with its motkonto: what comes to less than a krona there is no purchase.
+ */
+function purchaseProjects({ rows, defaultDimensions }: JudgedSupplierVoucher): Array<string | null> {
+  const booked = new Map<string | null, number>()
+  for (const row of rows) {
+    if (isMomsAccount(row.account_number)) continue
+    const [project] = invoiceProjects(defaultDimensions, [row])
+    booked.set(project, roundOre((booked.get(project) ?? 0) + row.amount))
+  }
+  return [...booked].filter(([, amount]) => Math.abs(amount) >= ORE_ROUNDING_SETTLEMENT_MAX).map(([project]) => project)
+}
+
+/**
  * Tells why a verifikat's rows cannot take the place of the invoice's own
  * where the project on them decides the förattest; null when they can. One the
- * invoice waits for does not fall away with its own rows. One the verifikat's
- * rows ask for has to be asked for still, and an attested invoice is asked
- * about no more.
+ * invoice waits for does not fall away with its own rows. One for a project the
+ * verifikat books the purchase on has to be asked for still, and an attested
+ * invoice is asked about no more.
  */
 async function preAttestCheck(
   supabase: SupabaseClient,
@@ -198,14 +214,13 @@ async function preAttestCheck(
 ): Promise<(judged: JudgedSupplierVoucher) => (typeof PRE_ATTEST_REFUSALS)[keyof typeof PRE_ATTEST_REFUSALS] | null> {
   const policy = await loadAttestPolicy(supabase, companyId)
   if (!policyRoutesProjects(policy) || !invoiceNeedsAttest(policy, accountingMethod, { ...invoice, total: Number(invoice.total) })) return () => null
-  const groups = (dimensions: unknown, rows: ReadonlyArray<{ dimensions?: unknown }>) =>
-    preAttestGroups(policy, { projects: invoiceProjects(dimensions, rows) }).map((group) => JSON.stringify(group))
-  const own = groups(invoice.default_dimensions, invoice.items ?? [])
+  const asksFor = (projects: Array<string | null>) => preAttestGroups(policy, { projects }).map((group) => JSON.stringify(group))
+  const own = asksFor(invoiceProjects(invoice.default_dimensions, invoice.items ?? []))
   const attested = !!invoice.approved_at
   return (judged) => {
-    const booked = groups(judged.defaultDimensions, judged.rows)
-    const fallsAway = !attested && own.some((group) => !booked.includes(group))
-    const isNew = booked.some((group) => !own.includes(group))
+    const kept = asksFor(invoiceProjects(judged.defaultDimensions, judged.rows))
+    const fallsAway = !attested && own.some((group) => !kept.includes(group))
+    const isNew = purchaseProjects(judged).some((project) => asksFor([project]).some((group) => !own.includes(group)))
     if (isNew && (attested || fallsAway)) return PRE_ATTEST_REFUSALS.sameProject
     return fallsAway ? PRE_ATTEST_REFUSALS.attestFirst : null
   }
