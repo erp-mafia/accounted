@@ -511,9 +511,11 @@ export async function cancelPaymentOrder(
   const writer = createServiceClient()
   const now = new Date().toISOString()
 
+  // bank: what the bank answered of the payment the order had when it was read.
+  // It ends the order only while that is still its payment: signed again
+  // meanwhile it has another one, which can still be signed and paid.
   // release: the detail of an unsigned payment let go here although the bank
-  // refused the cancel (isReleasableUnsigned); only while the order is still
-  // that payment.
+  // refused the cancel (isReleasableUnsigned).
   const markCancelled = async (
     from: string,
     bank: { providerStatus: string | null } | null,
@@ -534,7 +536,7 @@ export async function cancelPaymentOrder(
         .eq('id', order.id)
         .eq('company_id', ctx.companyId)
         .eq('status', from)
-      return (release ? update.eq('provider_payment_id', order.provider_payment_id as string) : update).select('id')
+      return (bank ? update.eq('provider_payment_id', order.provider_payment_id as string) : update).select('id')
     }
     let { data, error } = await attempt()
     // After the bank confirmed the cancel the order must follow: one more try.

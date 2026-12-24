@@ -6,6 +6,10 @@
  * Such a report updates provider_status for the record but never moves the
  * order backwards: the move must be one the lifecycle allows
  * (canMovePaymentOrder, the same list the database trigger enforces).
+ *
+ * What it reports is about one payment, order.provider_payment_id as the
+ * caller read it. An order whose payment was cancelled and made anew since
+ * (Signera igen) has another one, of which this says nothing.
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js'
@@ -19,7 +23,7 @@ const ENDS_REFUSED: ReadonlySet<PaymentOrderStatus> = new Set(FAILED_PAYMENT_ORD
 
 export async function applyProviderState(
   writer: SupabaseClient,
-  order: Pick<PaymentOrderRow, 'id' | 'company_id' | 'status'>,
+  order: Pick<PaymentOrderRow, 'id' | 'company_id' | 'status' | 'provider_payment_id'>,
   state: ProviderPaymentState,
   actorUserId: string | null,
   log: Logger,
@@ -50,7 +54,8 @@ export async function applyProviderState(
     })
     .eq('id', order.id)
     .eq('company_id', order.company_id)
-    // Compare-and-set on the status we read: a concurrent writer wins, we re-read next time.
+    // Compare-and-set on the payment asked about and the status we read: a concurrent writer wins, we re-read next time.
+    .eq('provider_payment_id', order.provider_payment_id as string)
     .eq('status', order.status)
     .select('id')
   if (error) throw error
