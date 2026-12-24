@@ -103,6 +103,8 @@ const makeSre = (overrides: Record<string, unknown> = {}) => ({
   tax_withheld: 7000,
   tax_withheld_override: null,
   net_salary: 23000,
+  avgifter_basis: 30000,
+  avgifter_category: 'standard',
   avgifter_amount: 9426,
   avgifter_amount_override: null,
   avgifter_rate: 0.3142,
@@ -255,6 +257,24 @@ describe('advanceAndBookSalaryRun', () => {
     expect(result.ok && result.data.warnings).toEqual(['Anna Svensson: Ingen har svarat om FoU-avdrag för 2026-06, så inget avdrag görs'])
     // The answer and its month come with the row's own `*`; the tick is the employee's.
     expect(findCall('salary_run_employees', 'select')?.[0]).toMatch(/^\*, employee:employees\(.*\brd_deduction\b/)
+  })
+
+  it('warns of an F-skatt nobody has verified, which the roster is read with', async () => {
+    const { supabase, enqueueMany, findCall } = createQueuedMockSupabase()
+    enqueueMany([
+      { data: makeRun() },
+      { data: [makeSre({ employee: { ...makeSre().employee, f_skatt_status: 'not_verified' } })] },
+      { data: { id: 'run-1' } }, // review → approved (approve_salary_run)
+      { data: { id: 'run-1' } }, // approved → paid
+      { data: BOOKING_CLAIM }, // claim_salary_run_booking
+      { data: null }, // personnel category stamp
+      { data: { id: 'run-1', status: 'booked' } }, // paid → booked
+    ])
+
+    const result = await advanceAndBookSalaryRun(supabase as never, ARGS)
+
+    expect(result.ok && result.data.warnings).toEqual([expect.stringMatching(/^Anna Svensson: F-skatt ej verifierad/)])
+    expect(findCall('salary_run_employees', 'select')?.[0]).toMatch(/^\*, employee:employees\(.*\bf_skatt_status\b/)
   })
 
   it('warns by name when stored bank details name no payable account, without the number', async () => {
@@ -848,6 +868,7 @@ describe('a run whose only amount is a förmånsvärde', () => {
       gross_salary: 0,
       tax_withheld: 0,
       net_salary: 0,
+      avgifter_basis: 299,
       avgifter_amount: 93.95,
       line_items: [
         { item_type: 'benefit_other', amount: 299, account_number: null, is_net_deduction: false, is_gross_deduction: false },
@@ -1003,6 +1024,7 @@ describe('bookPaidSalaryRun: utlägg repaid with the salary (#2331)', () => {
             gross_salary: 0,
             tax_withheld: 0,
             net_salary: 800,
+            avgifter_basis: 0,
             avgifter_amount: 0,
             line_items: [claimLine('claim-1', 800)],
           }),

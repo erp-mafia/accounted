@@ -28,7 +28,6 @@ const rosterRow = (n: number) => ({
   avgifter_rate: 0.3142,
   avgifter_category: 'standard',
   removed_from_agi: false,
-  employee: { f_skatt_status: 'a_skatt' },
 })
 
 describe('loadMonthAvgifterContext', () => {

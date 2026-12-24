@@ -281,6 +281,8 @@ describe('cutover parity: payslip data with a known net', () => {
         tax_withheld: 8000,
         tax_withheld_override: null,
         avgifter_rate: 0.3142,
+        avgifter_basis: 35000,
+        avgifter_category: 'standard',
         avgifter_amount: 10997,
         avgifter_amount_override: null,
         avgifter_basis_override: null,

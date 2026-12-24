@@ -214,7 +214,9 @@ export default function PaymentFilesPage() {
   // Sequential mark-paid per item, reusing the existing per-invoice route with
   // its duplicate-payment guard intact. Never force: a 409 duplicate means a
   // matching bank transaction is already in the feed and bank matching is the
-  // right way to settle that invoice.
+  // right way to settle that invoice. A payment of the file's amount and date
+  // that is on the invoice already is this file's, booked by an earlier press:
+  // an invoice paid in part keeps its line open.
   async function handleMarkAllPaid() {
     if (!detail || markingAll) return
     setMarkingAll(true)
@@ -235,26 +237,25 @@ export default function PaymentFilesPage() {
           const res = await fetch(`/api/supplier-invoices/${item.supplier_invoice_id}/mark-paid`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              amount: Math.min(item.amount, invoice.remaining_amount),
-              payment_date: item.payment_date,
-            }),
+            // What the file paid, whatever is left: less is left only when the
+            // payment is booked already, off its bank row say, or the invoice
+            // was credited since. The rest is then no payment, and the door
+            // refuses the file's.
+            body: JSON.stringify({ amount: item.amount, payment_date: item.payment_date }),
           })
           if (res.ok) {
             booked += 1
             continue
           }
           const body = await res.json().catch(() => null)
-          if (body?.error?.code === 'SI_PAID_LIKELY_DUPLICATE') skippedDuplicate += 1
+          const code = body?.error?.code
+          if (code === 'SI_PAID_LIKELY_DUPLICATE') skippedDuplicate += 1
+          else if (code === 'PAYMENT_ALREADY_RECORDED') skippedSettled += 1
           else {
             failures.push({
               id: item.id,
               label,
-              reason: getErrorMessage(body, {
-                locale,
-                statusCode: res.status,
-                context: 'supplier_invoice',
-              }),
+              reason: getErrorMessage(body, { locale, statusCode: res.status, context: 'supplier_invoice' }),
             })
           }
         } catch (err) {

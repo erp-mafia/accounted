@@ -396,7 +396,6 @@ describe('salary', () => {
       avgifter_basis: 42000,
       avgifter_rate: 0.3142,
       avgifter_category: 'standard',
-      employee: { f_skatt_status: 'a_skatt' },
     })
     const mock = createQueuedMockSupabase()
     mock.enqueueMany([

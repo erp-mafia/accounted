@@ -221,7 +221,7 @@ async function withAvgifterDeductions(supabase: SupabaseClient, companyId: strin
   const rows = (await fetchAllRows(({ from, to }) =>
     supabase
       .from('salary_run_employees')
-      .select('id, salary_run_id, employee_id, avgifter_basis, avgifter_basis_override, avgifter_amount_override, avgifter_rate, avgifter_category, removed_from_agi, employee:employees(f_skatt_status)')
+      .select('id, salary_run_id, employee_id, avgifter_basis, avgifter_basis_override, avgifter_amount_override, avgifter_rate, avgifter_category, removed_from_agi')
       .eq('company_id', companyId)
       .in('salary_run_id', ids)
       .order('id', { ascending: true })

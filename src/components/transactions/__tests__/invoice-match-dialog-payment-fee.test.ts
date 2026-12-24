@@ -10,6 +10,7 @@
 import { describe, it, expect } from 'vitest'
 import fs from 'fs'
 import path from 'path'
+import { invoiceMatchBody } from '../invoice-match-body'
 
 const SRC = fs.readFileSync(path.resolve(__dirname, '../InvoiceMatchDialog.tsx'), 'utf8')
 const PAGE = fs.readFileSync(
@@ -39,8 +40,12 @@ describe('InvoiceMatchDialog: a payment provider fee', () => {
 
   it('sends the fee the preview showed, and the page forwards it', () => {
     expect(SRC).toContain('fee_account: fee.account, fee_amount: fee.fee')
-    expect(PAGE).toContain('body.fee_account = opts.fee_account')
-    expect(PAGE).toContain('body.fee_amount = opts.fee_amount')
+    expect(PAGE).toContain("invoiceMatchBody('customer', selectedTransaction.potential_invoice!.id, opts)")
+    expect(invoiceMatchBody('customer', 'invoice', { fee_account: '6570', fee_amount: 3 })).toEqual({
+      invoice_id: 'invoice',
+      fee_account: '6570',
+      fee_amount: 3,
+    })
   })
 
   it('ships the strings in both locales, with the amount placeholder', () => {

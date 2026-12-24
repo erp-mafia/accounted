@@ -2010,7 +2010,7 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
   gnubok_mark_salary_run_paid: { rows: { salary_runs: { status: 'approved' } } },
   // The review step's adjustment: a run in review, a tax adjustment with its reason.
   gnubok_set_payslip_adjustment: {
-    rows: { salary_runs: { status: 'review' } },
+    rows: { salary_runs: { status: 'review' }, salary_run_employees: { avgifter_basis: 30000, avgifter_category: 'standard' } },
     args: { tax_withheld_override: 6200, avgifter_amount_override: null, avgifter_basis_override: null, reason: 'Jämkning' },
   },
   // The month's FoU-avdrag answers: a draft run with the employee on it.

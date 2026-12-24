@@ -96,7 +96,7 @@ const PAYSLIP_DETAIL_COLUMNS =
   'avgifter_amount_override, avgifter_category, override_reason, vacation_accrual, vacation_accrual_avgifter, ' +
   'tax_table_number, tax_column, tax_table_year, sick_days, vab_days, parental_days, vacation_days_taken, ' +
   'ytd_gross, ytd_tax, ytd_net, calculation_breakdown, created_at, updated_at, ' +
-  'employee:employees(first_name, last_name, personnummer, f_skatt_status), ' +
+  'employee:employees(first_name, last_name, personnummer), ' +
   'line_items:salary_line_items(id, item_type, description, quantity, unit_price, amount, is_taxable, is_avgift_basis, is_vacation_basis, is_gross_deduction, is_net_deduction, account_number, sort_order)'
 
 registerEndpoint({
@@ -203,7 +203,6 @@ export const GET = withApiV1<{ params: Promise<{ companyId: string; id: string; 
         first_name: string
         last_name: string
         personnummer: string
-        f_skatt_status: string | null
       } | null
       line_items: Array<{
         id: string
@@ -235,7 +234,7 @@ export const GET = withApiV1<{ params: Promise<{ companyId: string; id: string; 
         personnummer_masked: employee
           ? maskPersonnummer(decryptPersonnummer(employee.personnummer))
           : '',
-        effective: effectiveRow({ ...(rest as unknown as EffectiveFiguresInput), employee }),
+        effective: effectiveRow(rest as unknown as EffectiveFiguresInput),
         line_items: (lineItems ?? [])
           .slice()
           .sort((a, b) => a.sort_order - b.sort_order)

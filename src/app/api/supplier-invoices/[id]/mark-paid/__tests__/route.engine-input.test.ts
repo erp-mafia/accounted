@@ -24,6 +24,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+// No payment of the same amount and date in these tests: same-payment.test.ts covers the question itself.
+vi.mock('@/lib/invoices/same-payment', () => ({ askSamePayment: vi.fn(async () => ({ ok: true, beside: null })) }))
 // The payment date's lock: mocked so it consumes no slot in the Supabase mock;
 // pinned by lib/api/v1/__tests__/check-period-lock.test.ts.
 vi.mock('@/lib/api/v1/check-period-lock', () => ({
@@ -59,6 +61,7 @@ vi.mock('@/lib/invoices/clear-settled-invoice-suggestions', () => ({
   clearSettledInvoiceSuggestions: vi.fn().mockResolvedValue(undefined),
 }))
 vi.mock('@/lib/invoices/duplicate-guard-history', () => ({
+  recordSamePaymentOverride: vi.fn(),
   recordSupplierInvoiceDuplicateGuardBypass: vi.fn().mockResolvedValue(undefined),
 }))
 vi.mock('@/lib/invoices/duplicate-payment-candidates', () => ({

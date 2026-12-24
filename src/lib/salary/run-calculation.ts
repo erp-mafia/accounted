@@ -2052,11 +2052,12 @@ export async function runSalaryCalculation(
       tax_withheld: result.taxWithheld,
       tax_withheld_override: sre.tax_withheld_override,
       net_salary: result.netSalary,
+      avgifter_basis: result.avgifterBasis,
+      avgifter_category: result.avgifterCategory,
       avgifter_amount: result.avgifterAmount,
       avgifter_amount_override: sre.avgifter_amount_override,
       vacation_accrual: result.vacationAccrual,
       vacation_accrual_avgifter: result.vacationAccrualAvgifter,
-      employee: { f_skatt_status: emp.f_skatt_status },
     })
     const effectiveTax = effective.tax_withheld
     const effectiveNet = effective.net_salary

@@ -8170,6 +8170,8 @@
     "fx_rate_unavailable_description": "Riksbanken has not published a rate for {date}. Enter the rate from your bank statement (SEK per 1 {invoiceCurrency}).",
     "fx_manual_rate_label": "Manual rate",
     "fx_manual_rate_placeholder": "e.g. 10.4500",
+    "fx_manual_rate_first": "Enter the rate to see the booking.",
+    "fx_manual_rate_failed": "The booking could not be shown.",
     "fx_invoice_rate_missing_title": "The invoice has no exchange rate",
     "fx_invoice_rate_missing_description": "The invoice is issued in {invoiceCurrency} but carries no booked exchange rate, so no exchange gain or loss can be computed and the payment cannot be booked. Add the invoice's exchange rate and try again.",
     "fx_gain_note": "FX gain: {amount}",
@@ -10676,6 +10678,7 @@
     "run_now_confirm_title": "Create invoice now?",
     "run_now_success_title": "Invoice created",
     "run_now_failed_title": "Could not create invoice",
+    "run_now_no_answer": "We got no answer, so the invoice may have been created. Check your invoices before trying again.",
     "resume_autosend_confirm": "Reactivate \"{name}\"? This resumes automatic emails to the customer on the schedule's interval.",
     "resume_autosend_confirm_title": "Resume automatic sending?",
     "send_time": "at {time}",
@@ -10947,6 +10950,14 @@
     "failed_title": "The refund could not be recorded",
     "ore_read_failed": "The credit note's voucher could not be read, so the amount to pay back is not known. Close and try again."
   },
+  "recorded_payment": {
+    "title": "Same payment again?",
+    "body": "The payment of {amount} dated {date} is already booked as <link>{voucher}</link>, registered {time}. If it is the same payment, you are done.",
+    "another_hint": "Register one more only if the same amount was paid twice that day.",
+    "another": "Register one more",
+    "same": "Done",
+    "no_answer": "We got no answer, so the payment may have been booked. Reload the page and see what is paid before you register it again."
+  },
   "invoice_payment_dialog": {
     "consequence_sale_first": "Books the invoice's sale first, then the payment against it.",
     "consequence": "Creates a voucher: the payment is booked against the invoice.",
@@ -10982,7 +10993,6 @@
     "load_settings_failed": "Could not load company settings",
     "load_dialog_failed_title": "Could not load the bookkeeping dialog",
     "try_again": "Try again.",
-    "mark_paid_failed": "Could not mark as paid",
     "booking_failed_title": "Bookkeeping failed",
     "tab_new_payment": "Post new payment",
     "tab_existing_voucher": "Existing journal entry"
@@ -11357,7 +11367,6 @@
     "approved_title": "Approved",
     "approved_description": "The invoice has been approved",
     "payment_failed_title": "Payment failed",
-    "payment_no_answer": "We got no answer, so the payment may have been booked. Reload the page and see what is paid before you register it again.",
     "paid_title": "Paid",
     "partial_payment_title": "Partial payment registered",
     "amount_registered_description": "{amount} registered",

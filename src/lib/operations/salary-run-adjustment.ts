@@ -103,7 +103,7 @@ export const salaryRunsEmployeesAdjust = defineOperation({
       'Never on your own estimate: every figure comes from the user or a document they hold. reason is required with any adjustment (VALIDATION_ERROR otherwise) and is kept on the payslip row next to the figures it replaced.',
       'tax_withheld_override is the month\'s whole skatteavdrag in whole kronor (öretal bortfaller): öre are refused.',
       'avgifter_basis_override is a switch, not an amount: 0 means the pay is no underlag for arbetsgivaravgifter (declared in the AGI in fält 131-134) and goes with avgifter_amount_override 0; null keeps the calculated underlag. A partial underlag above 0 cannot be declared in the AGI and is refused.',
-      'An avgifter adjustment is ignored for an F-skatt payee, who forms no underlag for arbetsgivaravgifter.',
+      'On a payslip calculated with F-skatt the pay is no underlag for arbetsgivaravgifter: a new avgifter_amount_override above 0 is refused (VALIDATION_ERROR), together with everything sent with it. Adjust the tax with tax_withheld_override and reason only.',
       'The adjustment stays through a recalculation: it replaces whatever the engine calculates. Clear it (all three null) when it no longer applies.',
       'The approval holds to the payslip the preview showed: when the run was calculated again or adjusted in the app after staging, it is refused with SALARY_RUN_ADJUSTMENT_STALE (details.changed names the figures that moved) and nothing is saved. Read the payslip and stage again.',
       'The rules see the payslip as it would be after the change: an avgifter_amount_override sent alone next to an avgiftsunderlag of 0 kr already on the payslip is refused (VALIDATION_ERROR); send both.',

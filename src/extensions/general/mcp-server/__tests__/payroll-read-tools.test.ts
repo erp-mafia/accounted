@@ -231,6 +231,8 @@ describe('gnubok_get_salary_run: personnummer contract', () => {
           employee_id: 'emp-1',
           gross_salary: 35000,
           net_salary: 26800,
+          avgifter_basis: 35000,
+          avgifter_category: 'standard',
           // Fixture carries last4 on purpose: the helper must strip it even
           // if the embed projection ever regresses to include it.
           employee: {
@@ -260,7 +262,9 @@ describe('gnubok_get_salary_run: personnummer contract', () => {
   it('keeps a null employee embed as null', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: { id: 'run-1', status: 'draft' } })
-    enqueue({ data: [{ id: 'sre-1', salary_run_id: 'run-1', employee_id: 'emp-1', employee: null }] })
+    enqueue({
+      data: [{ id: 'sre-1', salary_run_id: 'run-1', employee_id: 'emp-1', avgifter_basis: 0, avgifter_category: null, employee: null }],
+    })
 
     const result = (await getSalaryRun.execute(
       { salary_run_id: 'run-1' }, 'company-1', 'user-1', supabase as never, { type: 'api_key' },
@@ -277,6 +281,8 @@ describe('gnubok_get_salary_run: personnel category', () => {
     id: 'sre-1',
     salary_run_id: 'run-1',
     employee_id: 'emp-1',
+    avgifter_basis: 0,
+    avgifter_category: null,
     personnel_category: stamped,
     employee: { first_name: 'Anna', last_name: 'Andersson', personnummer: SAMPLE_PERSONNUMMER, personnel_category: onCard },
   })
@@ -328,6 +334,8 @@ describe('gnubok_get_salary_run: effective figures', () => {
           tax_withheld: 7000,
           tax_withheld_override: 0,
           net_salary: 23000,
+          avgifter_basis: 30000,
+          avgifter_category: 'standard',
           avgifter_amount: 9426,
           avgifter_amount_override: 0,
           vacation_accrual: 0,
