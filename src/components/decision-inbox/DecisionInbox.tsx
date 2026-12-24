@@ -18,7 +18,15 @@ import { UnsavedArrivalsLine } from '@/components/inkorg/UnsavedArrivalsLine'
 import { useFocusActions } from '@/components/inkorg/use-focus-actions'
 import { KallorFirstRun } from '@/components/kallor/KallorFirstRun'
 import { SigningPromptDialog, type SigningPrompt } from '@/components/pending-operations/approval-outcome'
-import { NO_APPROVAL_RESULTS, failureSentence, recordFailures, type ApprovalResults } from '@/components/pending-operations/approval-results'
+import {
+  NO_APPROVAL_RESULTS,
+  clearFailure,
+  failureSentence,
+  recordFailure,
+  recordFailures,
+  type ApprovalFailure,
+  type ApprovalResults,
+} from '@/components/pending-operations/approval-results'
 import { useBulkApproval } from '@/components/pending-operations/bulk/use-bulk-approval'
 import { usePublishInboxCount } from '@/components/dashboard/need-count'
 import { usePublishInboxPlaces } from '@/components/dashboard/inbox-places'
@@ -235,8 +243,11 @@ function DecisionInboxInner({
   const [signingPrompt, setSigningPrompt] = useState<SigningPrompt | null>(null)
   // Godkänn's spot check before approving all (SpotCheckSample), in place of its list while open.
   const [spotCheck, setSpotCheck] = useState(false)
-  // Approvals of a bulk run that did not go through, per proposal: said under the proposal's row.
+  // Approvals that did not go through, of a bulk run or from the proposal's own stage, per proposal: said under its row.
   const [approvalResults, setApprovalResults] = useState<ApprovalResults>(NO_APPROVAL_RESULTS)
+  const setApprovalFailure = useCallback((id: string, failure: ApprovalFailure | null) => {
+    setApprovalResults((previous) => (failure ? recordFailure(previous, id, failure) : clearFailure(previous, id)))
+  }, [])
   // The folds shown unfolded (a feed's rows, a portal's purchases); the address may name one (an Inkommande portal link).
   const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(() => {
     const asked = parseFoldKey(searchParams.get(DECISION_INBOX_FOLD_PARAM))
@@ -627,6 +638,8 @@ function DecisionInboxInner({
     close: back,
     skip: () => (neighbour(keys, row.key, 1) ? step(1) : back()),
     promptSigning: setSigningPrompt,
+    approvalResults,
+    setApprovalFailure,
   })
 
   const help = <HelpPopover>{t('help')}</HelpPopover>

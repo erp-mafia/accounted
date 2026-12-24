@@ -68,7 +68,7 @@ export default function ProposalStage({ operationId, ctx }: { operationId: strin
   const op = ctx.read.proposals.get(operationId) ?? null
   const [rejecting, setRejecting] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [refused, setRefused] = useState<string | null>(null)
+  const refused = ctx.approvalResults[operationId]?.message ?? null
   // A rejection that failed says so under the reject chips (RowFailure), never in a toast.
   const [rejectFailure, setRejectFailure] = useState<string | null>(null)
 
@@ -81,7 +81,7 @@ export default function ProposalStage({ operationId, ctx }: { operationId: strin
   async function approve() {
     if (!op) return
     setBusy(true)
-    setRefused(null)
+    ctx.setApprovalFailure(op.id, null)
     try {
       // The approval is given: leaving the page must not drop it.
       const res = await fetch(`/api/pending-operations/${op.id}/commit`, { method: 'POST', keepalive: true })
@@ -104,7 +104,7 @@ export default function ProposalStage({ operationId, ctx }: { operationId: strin
           await ctx.handled('proposal')
           return
         }
-        setRefused(refusal.message)
+        ctx.setApprovalFailure(op.id, { kind: 'refused', message: refusal.message })
         return
       }
       // The row leaving the list is the confirmation. A batch send that left drafts unsent says
@@ -115,7 +115,7 @@ export default function ProposalStage({ operationId, ctx }: { operationId: strin
       if (signingUrl) ctx.promptSigning({ title: titleOf(op), url: signingUrl })
       await ctx.handled('proposal')
     } catch {
-      setRefused(tInbox('approve_no_answer'))
+      ctx.setApprovalFailure(op.id, { kind: 'network', message: tInbox('approve_no_answer') })
     } finally {
       setBusy(false)
     }
