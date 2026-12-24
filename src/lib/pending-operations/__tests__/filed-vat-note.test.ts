@@ -1615,6 +1615,26 @@ describe('stagedFiledVatNote: the rest of the types that post (#4191, #4655)', (
     ])
   })
 
+  it('a manual periodisering with a chosen day: each month on that day, and a month whose day is ahead not at all', async () => {
+    filed.dates = new Set(['2026-08-31', '2026-09-30'])
+    leaf.filedPeriodVouchersWarning.mockResolvedValue(q3Warning({ ruta05: 1000 }))
+    const { client } = tables({ company_settings: { bookkeeping_locked_through: null }, fiscal_periods: [OPEN_2026] })
+    const preview = {
+      direction: 'revenue', balanceAccount: '2970', targetAccount: '3001', posting_floor_date: '2026-07-01', releaseDay: 31,
+      installments: [
+        { period_month: '2026-08-01', amount: 1000 },
+        { period_month: '2026-09-01', amount: 1000 },
+        { period_month: '2099-01-01', amount: 1000 },
+      ],
+    }
+
+    expect(await stagedNote(client, 'c-1', { operation_type: 'create_accrual_schedule', params: {}, preview_data: preview }, log)).toBe(ONE_Q3('periodiseringen'))
+    expect(batchPostings()).toEqual([
+      { entry_date: '2026-08-31', lines: month(1000) },
+      { entry_date: '2026-09-30', lines: month(1000) },
+    ])
+  })
+
   it('a manual periodisering: a month of a closed year lands on the next open year\'s first day, one in a locked year nowhere', async () => {
     filed.dates = new Set(['2026-01-01'])
     leaf.filedPeriodVouchersWarning.mockResolvedValue(q3Warning({ ruta05: 1000 }))
@@ -1698,6 +1718,12 @@ describe('stagedFiledVatNote: the rest of the types that post (#4191, #4655)', (
     })
     expect(await stagedNote(withMoms.client, 'c-1', { operation_type: 'replan_accrual_schedule', params: {}, preview_data: preview }, log)).toBeNull()
     expect(leaf.filedPeriodVouchersWarning).not.toHaveBeenCalled()
+
+    // A new name alone moves no month, so its approval posts nothing.
+    const renamed = tables({ accrual_schedules: schedule, fiscal_periods: [OPEN_2026] })
+    const nameOnly = { ...preview, period_end_before: '2099-01-31', period_end_after: '2099-01-31', release_day_before: 14 }
+    expect(await stagedNote(renamed.client, 'c-1', { operation_type: 'replan_accrual_schedule', params: {}, preview_data: nameOnly }, log)).toBeNull()
+    expect(renamed.reads()).toEqual([])
 
     // No posting day in a filed period: the schedule is not read.
     filed.dates = new Set()

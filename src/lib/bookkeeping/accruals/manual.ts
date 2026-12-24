@@ -25,11 +25,20 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import type { OperationContext, OperationOutcome, OperationWarning } from '@/lib/operations/types'
 import type { AccrualDirection, AccrualSchedule } from '@/types'
 import { computeInstallments, countCalendarMonths, firstOfMonth, lastOfMonth } from './compute'
-import { cancelSchedules, createAccrualSchedule, type AccrualScheduleSpec, type CancelSchedulesResult } from './service'
+import {
+  cancelSchedules,
+  createAccrualSchedule,
+  installmentDueDate,
+  installmentEntryDate,
+  lockDateFloorOf,
+  type AccrualScheduleSpec,
+  type CancelSchedulesResult,
+} from './service'
 import { roundOre, sumOre } from '@/lib/money'
 import { fetchEntryLines, type EntryLinesQuery } from '@/lib/bookkeeping/entry-lines'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { isAccruedBalanceAccount, isInterimBalanceAccount } from './account-suggestions'
+import { monthLanding, readPostingCalendar } from './posting-calendar'
 import { isBasResultAccount } from '@/lib/bookkeeping/result-account-ranges'
 import { liveEntryOf } from '@/lib/core/bookkeeping/correction-chain'
 import { mapWithConcurrency } from '@/lib/concurrency'
@@ -43,6 +52,8 @@ export interface ManualAccrualInput {
   period_start: string
   months?: number
   period_end?: string
+  /** The day of the month each month books on (AccrualScheduleSpec.releaseDay). */
+  release_day?: number | null
   description: string
   dimensions?: Record<string, string>
   origin_journal_entry_id?: string
@@ -367,6 +378,7 @@ async function planManual(supabase: SupabaseClient, companyId: string, input: Ma
       totalAmountSek: roundOre(input.amount_sek),
       periodStart,
       periodEnd: lastOfMonth(end),
+      releaseDay: input.release_day ?? null,
       description: input.description,
       dimensions: input.dimensions,
     },
@@ -402,6 +414,22 @@ export async function createManualAccrualSchedule(
   try {
     const plan = await planManual(ctx.supabase, ctx.companyId, input)
     if (options.dryRun) {
+      const calendar = await readPostingCalendar(ctx.supabase, ctx.companyId)
+      const lockFloor = lockDateFloorOf(calendar.lockedThrough)
+      const today = todayIsoStockholm()
+      const schedule = {
+        direction: plan.spec.direction,
+        balance_account: plan.spec.balanceAccount,
+        posting_floor_date: plan.origin.postingFloorDate,
+        release_day: plan.spec.releaseDay ?? null,
+      }
+      const deferral = !isAccruedBalanceAccount(plan.spec.direction, plan.spec.balanceAccount)
+      // A month already due posts on creation, so it answers where that lands
+      // (null: no open period takes it); a later one, the day it is planned for.
+      const bookingDate = (periodMonth: string): string | null => {
+        const day = installmentEntryDate(schedule, periodMonth, lockFloor)
+        return installmentDueDate(schedule, periodMonth) <= today ? monthLanding(calendar, day, deferral) : day
+      }
       return {
         ok: true,
         dryRun: true,
@@ -412,7 +440,10 @@ export async function createManualAccrualSchedule(
           available_sek: plan.room?.available_sek ?? null,
           ledger_balance_sek: plan.room?.ledger_balance_sek ?? null,
           planned_sek: plan.room?.planned_sek ?? null,
-          installments: plan.installments,
+          installments: plan.installments.map((month) => ({
+            ...month,
+            booking_date: bookingDate(month.period_month),
+          })),
         },
       }
     }

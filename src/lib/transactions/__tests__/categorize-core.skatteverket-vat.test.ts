@@ -95,6 +95,36 @@ describe('categorizeMatchedTransaction: no moms on a payment to Skatteverket', (
     expect(mockCreateJE).not.toHaveBeenCalled()
   })
 
+  describe('on a line that carries only an OCR', () => {
+    const OWN_OCR = '1655446688087'
+    const book = (identity: { data?: unknown; error?: unknown }) => {
+      const { supabase, enqueue } = createQueuedMockSupabase()
+      enqueue({ data: txRow({ description: OWN_OCR, original_description: OWN_OCR }) })
+      enqueue({ data: [] }) // the gate
+      enqueue({ data: settingsRow })
+      enqueue({ data: [] }) // resolveSettlementAccount fallback -> 1930
+      enqueue({ data: null }) // no OCR reported by Skatteverket
+      enqueue(identity) // company_settings: the org number the OCR is derived from
+      return categorizeMatchedTransaction(
+        supabase as never, 'user-1', 'company-1', TX_ID,
+        { category: 'expense_travel', vatTreatment: 'standard_25' },
+      )
+    }
+
+    it("refuses the moms when the OCR is the company's own", async () => {
+      const result = await book({ data: { org_number: '554466-8808', entity_type: 'aktiebolag' } })
+      expect(result.status).toBe(400)
+      expect(result.error).toMatch(/Skatteverket har ingen moms/)
+      expect(mockCreateJE).not.toHaveBeenCalled()
+    })
+
+    it("books nothing while the company's own OCR cannot be read", async () => {
+      const result = await book({ error: { message: 'statement timeout', code: '57014' } })
+      expect(result.errorCode).toBe('TRANSIENT_ERROR')
+      expect(mockCreateJE).not.toHaveBeenCalled()
+    })
+  })
+
   it('books the same line on the skattekonto without moms', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: txRow() })

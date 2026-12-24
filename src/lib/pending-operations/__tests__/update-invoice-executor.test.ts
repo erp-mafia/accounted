@@ -286,6 +286,28 @@ describe('commitPendingOperation: update_invoice', () => {
     expect(supabase.from).toHaveBeenCalledTimes(3)
   })
 
+  it('is not saved over a draft that became another type of document while it was worked out', async () => {
+    const { supabase, enqueue, findCall, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'op-invoice-1' } }) // claim
+    enqueue({ data: existingDraft({ document_type: 'proforma' }) })
+    enqueue({ data: makeCustomer({ id: CUSTOMER_ID }) })
+    enqueue({ data: { vat_registered: true } })
+    enqueue({ data: [] }) // invoices update: no proforma draft there any more
+    enqueue({ data: null }) // final status update (auto-reject)
+
+    const result = await commitPendingOperation(
+      supabase as never,
+      'user-1',
+      'company-1',
+      makePendingOp({ invoice_id: INVOICE_ID, changes: { items: NEW_ITEMS } }),
+    )
+
+    expect(findCalls('invoices', 'eq')).toContainEqual(['document_type', 'proforma'])
+    expect(result).toMatchObject({ status: 'rejected', auto_rejected: true, http_status: 409 })
+    expect(result.error).toContain('gjorts om till en annan sorts dokument')
+    expect(findCall('invoice_items', 'delete')).toBeUndefined()
+  })
+
   it('re-checks the gate for a draft that gained a verifikat', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: { id: 'op-invoice-1' } })
