@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { sizeMetrics } from '@/tests/fixtures/size-metrics'
 import { getAnnualReportCapabilities } from '../capabilities'
 import { emptyAnnualReportProfile, type AnnualReportProfile } from '../compliance-types'
 import { evaluateAnnualReportEligibility, k3DeferredTaxIssues, k3TransitionIssue } from '../eligibility'
@@ -21,10 +22,10 @@ const NO_DEFERRED_TAX: K3DeferredTaxState = {
   laterTaxPlan: [],
 }
 
-const metrics = {
-  current: { employees: 2, balance_sheet_total: 1_000_000, net_revenue: 2_000_000 },
-  previous: { employees: 2, balance_sheet_total: 900_000, net_revenue: 1_800_000 },
-}
+const metrics = sizeMetrics([2, 1_000_000, 2_000_000], [2, 900_000, 1_800_000])
+
+/** Over all three limits in ÅRL 1 kap. 3 §. */
+const LARGE = [60, 50_000_000, 90_000_000] as const
 
 function completeProfile() {
   return {
@@ -221,10 +222,7 @@ describe('evaluateAnnualReportEligibility', () => {
       periodStart: '2025-01-01',
       periodEnd: '2025-12-31',
       profile: completeProfile(),
-      metrics: {
-        current: { employees: 51, balance_sheet_total: 41_000_000, net_revenue: 10_000_000 },
-        previous: { employees: 52, balance_sheet_total: 42_000_000, net_revenue: 10_000_000 },
-      },
+      metrics: sizeMetrics([51, 41_000_000, 10_000_000], [52, 42_000_000, 10_000_000]),
     })
     expect(result.size_classification).toBe('larger')
     expect(result.issues.some((item) => item.code === 'AR-K2-LARGE')).toBe(true)
@@ -467,14 +465,14 @@ describe('the K3 scope checks (fail closed)', () => {
   })
 
   it('blocks a större företag, by size or by listed securities', () => {
-    const large = { employees: 60, balance_sheet_total: 50_000_000, net_revenue: 90_000_000 }
-    expect(codes(evaluate({ metrics: { current: large, previous: large } }))).toContain('AR-K3-STORRE-UNSUPPORTED')
+    expect(codes(evaluate({ metrics: sizeMetrics(LARGE, LARGE) }))).toContain('AR-K3-STORRE-UNSUPPORTED')
     const listed = { ...k3Profile(), securities_traded_on_regulated_market: true }
     expect(codes(evaluate({ profile: listed }))).toContain('AR-K3-STORRE-UNSUPPORTED')
   })
 
   it('blocks an unknown size, an unanswered listing and an unanswered publikt question', () => {
-    const unknown = { current: { ...metrics.current, employees: null }, previous: metrics.previous }
+    // One limit exceeded in both years: the medelantal that is not known decides.
+    const unknown = sizeMetrics([null, 50_000_000, 10_000_000], [60, 50_000_000, 10_000_000])
     expect(codes(evaluate({ metrics: unknown }))).toContain('AR-K3-SIZE-UNKNOWN')
     const unanswered = { ...k3Profile(), securities_traded_on_regulated_market: null, is_public_limited_company: null }
     expect(codes(evaluate({ profile: unanswered }))).toEqual(
@@ -851,18 +849,14 @@ describe('the K3 scope checks (fail closed)', () => {
   })
 
   // ÅRL 1 kap. 3 § första stycket 4: the limits must be exceeded in each of
-  // the two latest räkenskapsår.
+  // the two räkenskapsår before the report's.
   describe('a year with no previous year in Accounted', () => {
-    const noPrevious = { current: metrics.current, previous: null }
+    const noPrevious = sizeMetrics(null, null)
 
-    it('is a mindre företag in the company\'s first räkenskapsår, whatever its figures', () => {
+    it("is a mindre företag in the company's first räkenskapsår", () => {
       const first = evaluate({ metrics: noPrevious, k3: { ...k3, firstYear: 'new_company' } })
       expect(first.size_classification).toBe('smaller')
       expect(first.issues).toEqual([])
-      const large = { employees: 60, balance_sheet_total: 50_000_000, net_revenue: 90_000_000 }
-      const largeFirst = evaluate({ metrics: { current: large, previous: null }, k3: { ...k3, firstYear: 'new_company' } })
-      expect(largeFirst.size_classification).toBe('smaller')
-      expect(codes(largeFirst)).toEqual([])
       // Listed securities make a större företag from the first year.
       const listed = evaluate({
         metrics: noPrevious,
@@ -897,19 +891,13 @@ describe('the K3 scope checks (fail closed)', () => {
       ])
     })
 
-    // A previous year that Accounted holds but that gives no figures of its
-    // own (build-data.ts): its 0 kr are not the year's figures.
-    const large = { employees: 60, balance_sheet_total: 50_000_000, net_revenue: 90_000_000 }
-    const zero = { employees: 0, balance_sheet_total: 0, net_revenue: 0 }
-
+    // A year that Accounted holds but whose books give no figures of its own
+    // (build-data.ts): its 0 kr are not the year's figures.
     it('is asked about when the previous year holds no bookkeeping, and the first-year answer does not clear it', () => {
-      const empty = evaluate({
-        metrics: { current: large, previous: zero },
-        k3: { ...k3, firstYear: 'not_first', previousYearGap: 'empty' },
-      })
+      const empty = evaluate({ metrics: sizeMetrics('empty', null) })
       expect(empty.size_classification).toBe('unknown')
       expect(codes(empty)).toEqual(['AR-K3-SIZE-UNKNOWN'])
-      expect(empty.issues[0].message).toMatch(/^Föregående räkenskapsår saknar bokföring i Accounted/)
+      expect(empty.issues[0].message).toMatch(/^Räkenskapsåret 2025 saknar bokföring i Accounted, så/)
       expect(empty.issues[0].remediation).not.toContain('första räkenskapsår')
       // No answer reaches it: step 1 shows it as a deviation, with what to do (flow/issues.ts).
       const step = issuesByFlowStep(empty.issues, { k3_previous_year: { held: true, recorded_framework: null } }).company
@@ -917,38 +905,31 @@ describe('the K3 scope checks (fail closed)', () => {
       expect(step.deviations.map((issue) => issue.code)).toEqual(['AR-K3-SIZE-UNKNOWN'])
       // "No earlier årsredovisning" against a year Accounted holds is not a first year (k3FirstYearStatus).
       expect(
-        codes(evaluate({ metrics: { current: large, previous: zero }, k3: { ...k3, firstYear: 'unknown', previousYearGap: 'empty' } })),
+        codes(evaluate({ metrics: sizeMetrics('empty', null), k3: { ...k3, firstYear: 'unknown' } })),
       ).toEqual(['AR-K3-SIZE-UNKNOWN', 'AR-K3-FIRST-YEAR-UNKNOWN'])
     })
 
     it('is asked about when the previous year holds only its ingående balans from an SIE balance file', () => {
-      // Read as it stands, the year began with 10 MSEK and moved nothing: a mindre företag.
-      const openingOnly = { employees: 0, balance_sheet_total: 10_000_000, net_revenue: 0 }
-      const result = evaluate({
-        metrics: { current: large, previous: openingOnly },
-        k3: { ...k3, firstYear: 'not_first', previousYearGap: 'opening_balances' },
-      })
+      const result = evaluate({ metrics: sizeMetrics('opening_balances', LARGE) })
       expect(result.size_classification).toBe('unknown')
       expect(codes(result)).toEqual(['AR-K3-SIZE-UNKNOWN'])
-      expect(result.issues[0].message).toMatch(/^Föregående räkenskapsår har bara ingående balanser i Accounted/)
+      expect(result.issues[0].message).toMatch(/^Räkenskapsåret 2025 har bara ingående balanser i Accounted, så/)
       expect(result.issues[0].remediation).not.toContain('första räkenskapsår')
     })
 
     it('says that figures which could not be read are read again, not answered', () => {
-      const unreadable = evaluate({ metrics: noPrevious, k3: { ...k3, firstYear: 'unknown', previousYearGap: 'unreadable' } })
+      const unreadable = evaluate({ metrics: sizeMetrics('unreadable', null), k3: { ...k3, firstYear: 'unknown' } })
       expect(unreadable.size_classification).toBe('unknown')
       const size = unreadable.issues.find((issue) => issue.code === 'AR-K3-SIZE-UNKNOWN')
-      expect(size?.message).toMatch(/^Föregående räkenskapsårs siffror kunde inte läsas/)
+      expect(size?.message).toMatch(/^Siffrorna för räkenskapsåret 2025 kunde inte läsas, så/)
       // No action brings them but a page load, which reads them again.
       expect(size?.remediation).toBe('Ladda om sidan så läses siffrorna igen. Kontakta supporten om felet kvarstår.')
     })
 
-    it('leaves a year with its previous year in Accounted classified from both years', () => {
-      expect(evaluate().size_classification).toBe('smaller')
-      const missingFigure = evaluate({ metrics: { current: metrics.current, previous: { ...metrics.previous, net_revenue: null } } })
-      expect(missingFigure.issues.find((issue) => issue.code === 'AR-K3-SIZE-UNKNOWN')?.message).toMatch(
-        /^Storleksklassificeringen kan inte avgöras eftersom ett eller flera jämförelsetal saknas/,
-      )
+    it('is not asked about once the year before that one settles it', () => {
+      const settled = evaluate({ metrics: sizeMetrics('empty', [2, 900_000, 1_800_000]) })
+      expect(settled.size_classification).toBe('smaller')
+      expect(settled.issues).toEqual([])
     })
   })
 
@@ -1010,7 +991,6 @@ describe("K2's moderföretag and size checks", () => {
   })
 
   it('keeps the order of the K2 issues', () => {
-    const large = { employees: 60, balance_sheet_total: 50_000_000, net_revenue: 90_000_000 }
     const result = k2(
       {
         ...completeProfile(),
@@ -1021,7 +1001,7 @@ describe("K2's moderföretag and size checks", () => {
         prepares_consolidated_accounts: null,
         has_crypto_assets: true,
       },
-      { current: large, previous: large },
+      sizeMetrics(LARGE, LARGE),
     )
     expect(result.issues.map((issue) => issue.code)).toEqual([
       'AR-K2-PUBLIC',
@@ -1034,18 +1014,155 @@ describe("K2's moderföretag and size checks", () => {
   })
 
   it('reads a year with no previous year as a mindre företag within the relief rule', () => {
-    const result = k2(completeProfile(), { current: metrics.current, previous: null })
+    const result = k2(completeProfile(), sizeMetrics(null, null))
     expect(result.size_classification).toBe('smaller')
     expect(result.k2_relief_rule).toBe('eligible')
     expect(result.issues).toEqual([])
     expect(result.k2_eligible).toBe(true)
   })
 
-  it('reads a previous year without bookkeeping from its figures, 0 kr', () => {
-    const large = { employees: 60, balance_sheet_total: 50_000_000, net_revenue: 90_000_000 }
-    const result = k2(completeProfile(), { current: large, previous: { employees: 0, balance_sheet_total: 0, net_revenue: 0 } })
-    expect(result.size_classification).toBe('smaller')
-    expect(result.k2_relief_rule).toBe('eligible')
-    expect(result.issues).toEqual([])
+  // BFNAR 2006:11 punkt 6 and exempel 1 and 2, and K2 punkt 1.1C with its
+  // comment: more than one limit exceeded, the same ones, in both of the two
+  // räkenskapsår before the report's. In each case 2025 stands before 2024.
+  describe('the two years before the report', () => {
+    const M = 1_000_000
+    it.each([
+      ['exempel 1: the same two limits in both years', [57, 20 * M, 90 * M], [55, 19 * M, 85 * M], 'larger'],
+      ['exempel 2: two limits each year, only one of them the same', [45, 42 * M, 92 * M], [60, 37 * M, 90 * M], 'smaller'],
+      ['a limit is exceeded by more than it, not by reaching it', [50, 41 * M, 80 * M], [51, 40 * M, 81 * M], 'smaller'],
+      ['two limits last year alone', [60, 45 * M, 90 * M], [5, 5 * M, 10 * M], 'smaller'],
+      ['two limits the year before alone', [5, 5 * M, 10 * M], [60, 45 * M, 90 * M], 'smaller'],
+    ] as const)('the size class: %s', (_when, last, before, expected) => {
+      expect(k2(completeProfile(), sizeMetrics(last, before)).size_classification).toBe(expected)
+    })
+
+    it.each([
+      ['the same two limits in both years', [4, 2 * M, 1 * M], [5, 1.6 * M, 9 * M], 'not_eligible'],
+      ['two limits each year, only one of them the same', [4, 2 * M, 1 * M], [1, 2 * M, 4 * M], 'eligible'],
+      ['a limit is exceeded by more than it, not by reaching it', [3, 2 * M, 3 * M], [4, 1.5 * M, 4 * M], 'eligible'],
+      ['sales just over the limit, and the medelantal', [4, 1 * M, 3 * M + 1], [4, 1 * M, 3 * M + 1], 'not_eligible'],
+    ] as const)('the relief rule: %s', (_when, last, before, expected) => {
+      expect(k2(completeProfile(), sizeMetrics(last, before)).k2_relief_rule).toBe(expected)
+    })
+
+    // Punkt 1.1C counts "redovisade nettoomsättning" and says nothing of a year of another length.
+    it('the relief rule takes the sales of a long or short year as reported', () => {
+      const relief = (reported: number, forTwelveMonths: number) => {
+        const metrics = sizeMetrics([4, 1 * M, 4 * M], [4, 1 * M, 4 * M])
+        Object.assign(metrics.previous!, { net_revenue: reported, net_revenue_12_months: forTwelveMonths })
+        return k2(completeProfile(), metrics).k2_relief_rule
+      }
+      expect(relief(4.2 * M, 2.8 * M)).toBe('not_eligible')
+      expect(relief(2.8 * M, 5.6 * M)).toBe('eligible')
+    })
+  })
+
+  // A figure that is not known may be over its limit: it leaves the answer
+  // open where it decides it, and nowhere else.
+  describe('a figure that is not known', () => {
+    const M = 1_000_000
+    /** Both frameworks' size issue, whole; null when none is raised. */
+    const open = (framework: 'k2' | 'k3', ...years: Parameters<typeof sizeMetrics>) => {
+      const result = evaluateAnnualReportEligibility({
+        entityType: 'aktiebolag',
+        framework,
+        periodStart: '2026-01-01',
+        periodEnd: '2026-12-31',
+        profile: { ...completeProfile(), has_other_temporary_differences: false },
+        metrics: sizeMetrics(...years),
+        k3: { firstYear: 'not_first', temporaryDifferenceHints: [], deferredTax: NO_DEFERRED_TAX },
+      })
+      const found = result.issues.find((issue) => issue.code === `AR-${framework.toUpperCase()}-SIZE-UNKNOWN`)
+      expect(found !== undefined).toBe(result.size_classification === 'unknown')
+      return found ? `${found.message} ${found.remediation}` : null
+    }
+
+    it.each([
+      ['a medelantal of 2025 with the other two limits under or over in both', [null, 9 * M, 85 * M], [10, 45 * M, 90 * M]],
+      ['a medelantal of 2024 when one other limit is exceeded in 2025', [10, 45 * M, 10 * M], [null, 45 * M, 90 * M]],
+      ['a whole 2024 when 2025 is under two limits', [2, 45 * M, 1 * M], null],
+      ['a whole 2025 when 2024 is under two limits', 'empty', [2, 45 * M, 1 * M]],
+    ] as const)('is not asked for when it does not decide: %s', (_what, last, before) => {
+      expect(k2(completeProfile(), sizeMetrics(last, before)).size_classification).toBe('smaller')
+      expect(open('k2', last, before)).toBeNull()
+      expect(open('k3', last, before)).toBeNull()
+    })
+
+    it('does not decide for a company over the other two limits in both years', () => {
+      expect(k2(completeProfile(), sizeMetrics([null, 45 * M, 90 * M], [null, 45 * M, 90 * M])).size_classification).toBe('larger')
+    })
+
+    // The latest year's figure first, then the year before's.
+    it.each([
+      ['the medelantal of 2025', [null, 45 * M, 10 * M], [60, 45 * M, 10 * M], 'Medelantalet anställda för räkenskapsåret 2025 är inte känt', 'i årsredovisningen för 2025'],
+      ['the medelantal of 2024', [60, 45 * M, 10 * M], [null, 45 * M, 10 * M], 'Medelantalet anställda för räkenskapsåret 2024 är inte känt', 'i årsredovisningen för 2024'],
+      ['the medelantal of both years', [null, 45 * M, 10 * M], [null, 45 * M, 10 * M], 'Medelantalet anställda för räkenskapsåret 2025 är inte känt', 'i årsredovisningen för 2025'],
+      ['a 2024 that is not in Accounted', [60, 45 * M, 10 * M], null, 'Räkenskapsåret före 2025 finns inte i Accounted', 'Bokför eller SIE-importera räkenskapsåret före 2025'],
+      ['a 2024 without bookkeeping', [60, 45 * M, 10 * M], 'empty', 'Räkenskapsåret 2024 saknar bokföring i Accounted', 'Bokför eller SIE-importera räkenskapsåret 2024'],
+      ['a 2024 that could not be read', [60, 45 * M, 10 * M], 'unreadable', 'Siffrorna för räkenskapsåret 2024 kunde inte läsas', 'Ladda om sidan'],
+    ] as const)('names the year it is missing from: %s', (_what, last, before, reason, wayOut) => {
+      for (const framework of ['k2', 'k3'] as const) {
+        const text = open(framework, last, before)
+        expect(text?.startsWith(`${reason}, så det går inte att avgöra om bolaget är ett större företag`)).toBe(true)
+        expect(text).toContain(wayOut)
+        // Comparison figures are stated for the year before the report's, never for the one before it.
+        expect(text).not.toContain('jämförelsetal')
+      }
+    })
+
+    it.each(['empty', 'opening_balances'] as const)('may be stated as a comparison figure in K2, where the year before has none: %s', (gap) => {
+      expect(open('k2', gap, LARGE)).toMatch(/, eller ange dess jämförelsetal; ett klarmarkerat år öppnas igen under Inställningar > .*Räkenskapsår\./)
+      expect(open('k3', gap, LARGE)).not.toContain('jämförelsetal')
+      expect(open('k2', 'unreadable', LARGE)).not.toContain('jämförelsetal')
+      // A year that is still open takes no comparison figures, and is not one to open again.
+      const metrics = sizeMetrics(gap, LARGE)
+      metrics.previous!.is_closed = false
+      const { remediation } = k2(completeProfile(), metrics).issues[0]
+      expect(remediation).toMatch(/okför (eller SIE-importera )?räkenskapsåret 2025 (eller importera det med verifikationer )?i Accounted\./)
+      expect(remediation).not.toMatch(/jämförelsetal|klarmarkerat/)
+    })
+
+    // Nothing happened in it, or its bookkeeping is somewhere else: the number of employees tells which.
+    it.each([
+      ['the size class', {}, LARGE, 41 * M],
+      ['the relief rule', { has_material_deferred_tax: true }, [4, 2 * M, 4 * M], 1.6 * M],
+    ] as const)('is the medelantal of a year with only its ingående balans, and then its books, when it decides %s', (_rule, answers, before, over) => {
+      const remediation = (employees: number | null, total: number | null) => {
+        const metrics = sizeMetrics('opening_balances', before)
+        Object.assign(metrics.previous!, { balance_sheet_total: total, employees })
+        return k2({ ...completeProfile(), ...answers }, metrics).issues.map((issue) => issue.remediation)
+      }
+      const books = 'räkenskapsåret 2025 eller importera det med verifikationer i Accounted'
+      for (const total of [null, over]) {
+        expect(remediation(null, total)).toEqual([
+          expect.stringContaining(`Ange antalet under Medelantal anställda i årsredovisningen för 2025, också om det är 0. Finns årets bokföring någon annanstans: bokför ${books}`),
+        ])
+      }
+      for (const [employees, total] of [[0, over], [5, null]] as const) {
+        expect(remediation(employees, total)).toEqual([expect.stringMatching(new RegExp(`^Bokför ${books}`))])
+      }
+    })
+
+    it('is not looked for in 2025 when 2024 has settled the limit it belongs to', () => {
+      const metrics = sizeMetrics([null, 45 * M, 90 * M], 'opening_balances')
+      Object.assign(metrics.earlier!, { employees: 10, balance_sheet_total: 45 * M })
+      expect(k2(completeProfile(), metrics).issues[0].message).toMatch(/^Räkenskapsåret 2024 har bara ingående balanser i Accounted, så/)
+    })
+
+    it('is told of the relief rule only to a company that needs it', () => {
+      const outside = sizeMetrics([4, 2 * M, 1 * M], null)
+      expect(k2(completeProfile(), outside).k2_relief_rule).toBe('unknown')
+      // Punkt 1.1B answered no: the company may use K2 whatever the relief rule says.
+      expect(k2(completeProfile(), outside).issues).toEqual([])
+      for (const yes of [{ building_revenue_share_pct: 80 }, { has_material_deferred_tax: true }]) {
+        const { issues } = k2({ ...completeProfile(), ...yes }, outside)
+        expect(issues.map((issue) => issue.code)).toEqual(['AR-K2-SIZE-UNKNOWN'])
+        expect(issues[0].message).toMatch(/^Räkenskapsåret före 2025 finns inte i Accounted, så det går inte att avgöra om lättnadsregeln i K2 punkt 1\.1C gäller/)
+        expect(k2({ ...completeProfile(), ...yes }, sizeMetrics([4, 2 * M, 1 * M], [4, 2 * M, 1 * M])).issues.map((issue) => issue.remediation)).toEqual(['Välj K3.'])
+        // The figure asked for is one the limits of the relief rule wait for.
+        const noEmployees2025 = k2({ ...completeProfile(), ...yes }, sizeMetrics([null, 2 * M, 1 * M], [4, 2 * M, 1 * M]))
+        expect(noEmployees2025.issues[0].message).toMatch(/^Medelantalet anställda för räkenskapsåret 2025 är inte känt/)
+      }
+    })
   })
 })

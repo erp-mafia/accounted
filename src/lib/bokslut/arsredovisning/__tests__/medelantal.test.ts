@@ -110,7 +110,6 @@ async function report(options: Case) {
     /** What asks for this year's figure: its severity is what keeps the report from being locked. */
     asked: model.validation.issues.filter((issue) => issue.code === 'AR-NOTE-EMPLOYEES-UNKNOWN').map((issue) => issue.severity),
     issues: model.validation.issues,
-    size: model.eligibility.size_classification,
     ixbrl: model.ixbrl,
   }
 }
@@ -258,19 +257,6 @@ describe.each(['k2', 'k3'] as const)("this year's medelantal anställda, %s", (f
     expect(tagged).toEqual({ period0: '0', period1: '1' })
     expect(asked).toEqual([])
   })
-})
-
-it('gives the size limits (ÅRL 1 kap. 3 §) the figures of the two years', async () => {
-  // Sales over the limit in both years: the medelantal of each decides the class.
-  const sold = ['2024', '2025'].map((year): Voucher => ({
-    id: `sold-${year}`,
-    date: `${year}-06-15`,
-    lines: [['1930', 90_000_000, 0], ['3001', 0, 90_000_000], ['4010', 90_000_000, 0], ['1930', 0, 90_000_000]],
-  }))
-  const sizeWith = async (typed2024: number, typed2025: number) => (await report({ booked: sold, typed2024, typed2025 })).size
-  expect(await sizeWith(60, 60)).toBe('larger')
-  expect(await sizeWith(3, 60)).toBe('smaller')
-  expect(await sizeWith(60, 3)).toBe('smaller')
 })
 
 describe("this year's medelantal anställda in a form without an iXBRL document", () => {

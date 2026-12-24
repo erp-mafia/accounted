@@ -4,6 +4,7 @@
  * företag; större företag defined in ÅRL 1 kap. 3 §).
  */
 import { describe, it, expect } from 'vitest'
+import { sizeMetrics } from '@/tests/fixtures/size-metrics'
 import fs from 'node:fs'
 import path from 'node:path'
 import sv from '@/messages/sv.json'
@@ -17,13 +18,11 @@ import { K3_CASH_FLOW_FAILED_WARNING, K3_CASH_FLOW_TAX_ALLOCATION_WARNING, k3Con
 import {
   emptyAnnualReportProfile,
   type AnnualReportEligibilityResult,
-  type AnnualReportSizeMetrics,
 } from '../compliance-types'
 import type { ArsredovisningData } from '../types'
 
-const year = { employees: 2, balance_sheet_total: 1_000_000, net_revenue: 2_000_000 }
-const twoYears: AnnualReportSizeMetrics = { current: year, previous: year }
-const oneYear: AnnualReportSizeMetrics = { current: year, previous: null }
+const twoYears = sizeMetrics([2, 1_000_000, 2_000_000], [2, 1_000_000, 2_000_000])
+const noYears = sizeMetrics(null, null)
 
 describe('cashFlowOmissionRule', () => {
   it('allows omission for a determined smaller, unlisted company', () => {
@@ -82,7 +81,7 @@ describe('cashFlowOmissionRule', () => {
 
   it.each([
     ['unknown size', 'unknown' as const, twoYears, false],
-    ['missing jämförelseår', 'smaller' as const, oneYear, false],
+    ['missing jämförelseår', 'smaller' as const, noYears, false],
     ['unanswered listing question', 'smaller' as const, twoYears, null],
   ])('requires confirmation on %s', (_label, size, metrics, listed) => {
     expect(
@@ -233,7 +232,7 @@ describe('applyCashFlowOmission', () => {
 
   it('keeps the statement of a mindre företag that does not choose to leave it out (ÅRL 2 kap. 1 §)', () => {
     const report = makeReport('k3', false, false)
-    applyCashFlowOmission(report, eligibility('smaller'), oneYear, unlistedProfile)
+    applyCashFlowOmission(report, eligibility('smaller'), noYears, unlistedProfile)
     expect(report.kassaflodesanalys).toBeDefined()
     expect(report.kassaflodesanalys_omission).toEqual({
       rule: 'requires_confirmation',
@@ -246,11 +245,11 @@ describe('applyCashFlowOmission', () => {
 
   it('leaves it out once a mindre företag whose size is not known has confirmed it is not a större företag', () => {
     const asked = makeReport('k3', true, false)
-    applyCashFlowOmission(asked, eligibility('smaller'), oneYear, unlistedProfile)
+    applyCashFlowOmission(asked, eligibility('smaller'), noYears, unlistedProfile)
     expect(asked.kassaflodesanalys).toBeDefined()
     expect(asked.kassaflodesanalys_omission).toMatchObject({ rule: 'requires_confirmation', requested: true, omitted: false })
     const confirmed = makeReport('k3', true, true)
-    applyCashFlowOmission(confirmed, eligibility('smaller'), oneYear, unlistedProfile)
+    applyCashFlowOmission(confirmed, eligibility('smaller'), noYears, unlistedProfile)
     expect(confirmed.kassaflodesanalys).toBeUndefined()
     expect(confirmed.kassaflodesanalys_omission).toMatchObject({ rule: 'requires_confirmation', requested: true, omitted: true })
   })

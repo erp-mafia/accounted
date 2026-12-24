@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { sizeMetrics } from '@/tests/fixtures/size-metrics'
 import { CONNECTED_FILING_PUBLIC_RELEASED, getAnnualReportCapabilities } from '../../capabilities'
 import { emptyAnnualReportProfile, type AnnualReportComplianceIssue } from '../../compliance-types'
 import { evaluateAnnualReportEligibility } from '../../eligibility'
@@ -164,10 +165,7 @@ describe('digitalFilingOffered', () => {
       periodStart: '2026-01-01',
       periodEnd: '2026-12-31',
       profile: emptyAnnualReportProfile('company-1', 'period-1'),
-      metrics: {
-        current: { employees: 2, balance_sheet_total: 1_000_000, net_revenue: 2_000_000 },
-        previous: { employees: 2, balance_sheet_total: 900_000, net_revenue: 1_800_000 },
-      },
+      metrics: sizeMetrics([2, 1_000_000, 2_000_000], [2, 900_000, 1_800_000]),
       k3: { firstYear: 'not_first', temporaryDifferenceHints: [], deferredTax: { balanceSheet: { liability: 0, asset: 0 }, basis: 'inputs' as const, computed: 0, access: { lockedThrough: null, year: null }, withoutTaxPlan: [], laterTaxPlan: [] } },
     })
     return { capabilities: getAnnualReportCapabilities(entityType, framework, eligibility, 'company-1'), eligibility }

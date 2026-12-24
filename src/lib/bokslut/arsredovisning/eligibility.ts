@@ -27,17 +27,19 @@ import {
 } from '@/lib/bokslut/tax-provision/deferred-tax'
 import { laterTaxPlanWarning } from '@/lib/bokslut/assets/building-tax'
 
-const LARGE_COMPANY_THRESHOLDS = {
-  employees: 50,
-  balanceSheetTotal: 40_000_000,
-  netRevenue: 80_000_000,
-} as const
+type SizeFigure = 'employees' | 'balance_sheet_total' | 'net_revenue' | 'net_revenue_12_months'
+/** Each figure a rule counts, and the limit it has to pass. */
+type SizeLimit = readonly [figure: SizeFigure, limit: number]
 
-const K2_RELIEF_THRESHOLDS = {
-  employees: 3,
-  balanceSheetTotal: 1_500_000,
-  netRevenue: 3_000_000,
-} as const
+/** ÅRL 1 kap. 3 § första stycket 4. */
+const LARGE_COMPANY_LIMITS: readonly SizeLimit[] = [['employees', 50], ['balance_sheet_total', 40_000_000], ['net_revenue_12_months', 80_000_000]]
+
+/**
+ * BFNAR 2016:10 (K2) punkt 1.1C. Neither it nor its comment says that the
+ * sales of a longer or shorter year are counted for twelve months, so they
+ * are counted as they are reported.
+ */
+const K2_RELIEF_LIMITS: readonly SizeLimit[] = [['employees', 3], ['balance_sheet_total', 1_500_000], ['net_revenue', 3_000_000]]
 
 function issue(
   code: string,
@@ -47,56 +49,139 @@ function issue(
   return { code, severity: 'error', section: 'scope', message, remediation }
 }
 
-function exceededCount(
-  metrics: AnnualReportSizeMetrics['current'],
-  thresholds: {
-    employees: number
-    balanceSheetTotal: number
-    netRevenue: number
-  },
-): number | null {
-  if (
-    metrics.employees === null ||
-    metrics.balance_sheet_total === null ||
-    metrics.net_revenue === null
-  ) {
-    return null
-  }
-  return [
-    metrics.employees > thresholds.employees,
-    metrics.balance_sheet_total > thresholds.balanceSheetTotal,
-    metrics.net_revenue > thresholds.netRevenue,
-  ].filter(Boolean).length
+/**
+ * Whether a limit was exceeded in both of the years before the report's. A
+ * year at or under it settles that, whatever the other year was; null when
+ * the answer rests on a figure that is not known.
+ */
+function exceededInBothYears(metrics: AnnualReportSizeMetrics, [figure, limit]: SizeLimit): boolean | null {
+  const years = [metrics.previous?.[figure] ?? null, metrics.earlier?.[figure] ?? null]
+  if (years.some((amount) => amount !== null && amount <= limit)) return false
+  return years.includes(null) ? null : true
+}
+
+/**
+ * Whether more than one limit was exceeded, the same ones in both years:
+ * "samma två gränsvärden överskrids två år i rad" (BFNAR 2006:11 exempel 2),
+ * and K2 punkt 1.1C with its comment. Null when that is not known.
+ */
+function exceedsMoreThanOne(metrics: AnnualReportSizeMetrics, limits: readonly SizeLimit[]): boolean | null {
+  const answers = limits.map((limit) => exceededInBothYears(metrics, limit))
+  if (answers.filter((answer) => answer !== false).length <= 1) return false
+  return answers.filter((answer) => answer === true).length > 1 ? true : null
 }
 
 /**
  * ÅRL 1 kap. 3 § första stycket 4 and 5: by size, a större företag exceeded
- * more than one of the limits in each of the two latest räkenskapsår, and
- * every other company is a mindre företag (listed securities are read from
- * the profile). Without the previous year's figures the two years cannot be
- * read from the books: a company in its first räkenskapsår (`firstYear`) has
- * no earlier year, so it cannot have exceeded the limits in two years and is
- * a mindre företag; any other year is unknown.
+ * more than one of the limits in each of the two räkenskapsår before the
+ * report's, and every other company is a mindre företag (listed securities
+ * are read from the profile). A company in its first räkenskapsår
+ * (`firstYear`) has no earlier year and is a mindre företag; any other year
+ * Accounted does not hold is unknown.
  */
 function sizeClassification(
   metrics: AnnualReportSizeMetrics,
   firstYear: boolean,
 ): AnnualReportEligibilityResult['size_classification'] {
-  if (!metrics.previous) return firstYear ? 'smaller' : 'unknown'
-  const current = exceededCount(metrics.current, LARGE_COMPANY_THRESHOLDS)
-  const previous = exceededCount(metrics.previous, LARGE_COMPANY_THRESHOLDS)
-  if (current === null || previous === null) return 'unknown'
-  return current > 1 && previous > 1 ? 'larger' : 'smaller'
+  if (!metrics.previous && firstYear) return 'smaller'
+  const larger = exceedsMoreThanOne(metrics, LARGE_COMPANY_LIMITS)
+  if (larger === null) return 'unknown'
+  return larger ? 'larger' : 'smaller'
 }
 
 function reliefClassification(
   metrics: AnnualReportSizeMetrics,
 ): AnnualReportEligibilityResult['k2_relief_rule'] {
   if (!metrics.previous) return 'eligible'
-  const current = exceededCount(metrics.current, K2_RELIEF_THRESHOLDS)
-  const previous = exceededCount(metrics.previous, K2_RELIEF_THRESHOLDS)
-  if (current === null || previous === null) return 'unknown'
-  return current <= 1 || previous <= 1 ? 'eligible' : 'not_eligible'
+  const exceeds = exceedsMoreThanOne(metrics, K2_RELIEF_LIMITS)
+  if (exceeds === null) return 'unknown'
+  return exceeds ? 'not_eligible' : 'eligible'
+}
+
+/** Older onboarding could begin with a year before the company was registered. Whatever is saved on the year keeps it from being removed, so this is said before anything is asked for it. */
+export const NO_COMPANY_THAT_YEAR = 'Fanns inte företaget då? Ta bort räkenskapsåret under Inställningar > Bokföring och skatt > Räkenskapsår.'
+
+/**
+ * What limits that are still open (exceedsMoreThanOne null) wait for, and
+ * what gives it: one year at a time, the latest first, and only a figure
+ * that can settle them.
+ */
+function missingSizeFigure(
+  metrics: AnnualReportSizeMetrics,
+  limits: readonly SizeLimit[],
+  framework: 'k2' | 'k3',
+): { reason: string; remediation: string } {
+  const { previous, earlier } = metrics
+  if (!previous) return NO_PREVIOUS_YEAR
+  const open = limits.filter((limit) => exceededInBothYears(metrics, limit) === null)
+  const year = open.some(([figure]) => previous[figure] === null) ? previous : earlier
+  if (!year) {
+    return {
+      reason: `Räkenskapsåret före ${previous.name} finns inte i Accounted`,
+      remediation: `Bokför eller SIE-importera räkenskapsåret före ${previous.name} i Accounted. Var ${previous.name} företagets första räkenskapsår? Rätta då dess startdatum till dagen då företaget registrerades, under Inställningar > Bokföring och skatt > Räkenskapsår. Är det redan rätt, eller går det inte att ändra, kontakta supporten så hjälper vi dig.`,
+    }
+  }
+  // K2 prints comparison figures the person states in place of the books', once the year is closed (comparison-figures.ts).
+  const stated = framework === 'k2' && year === previous && year.is_closed ? ', eller ange dess jämförelsetal' : ''
+  const reopened = year.is_closed ? '; ett klarmarkerat år öppnas igen under Inställningar > Bokföring och skatt > Räkenskapsår' : ''
+  switch (year.gap) {
+    case 'empty':
+      return {
+        reason: `Räkenskapsåret ${year.name} saknar bokföring i Accounted`,
+        remediation: `Bokför eller SIE-importera räkenskapsåret ${year.name} i Accounted${stated}${reopened}. ${NO_COMPANY_THAT_YEAR}`,
+      }
+    case 'opening_balances': {
+      // Nothing happened in the year, or its bookkeeping is somewhere else: the medelantal tells which (sizeYear in build-data.ts).
+      const books = `räkenskapsåret ${year.name} eller importera det med verifikationer i Accounted${stated}${reopened}.`
+      return {
+        reason: `Räkenskapsåret ${year.name} har bara ingående balanser i Accounted`,
+        remediation:
+          year.employees === null
+            ? `Ange antalet under Medelantal anställda i årsredovisningen för ${year.name}, också om det är 0. Finns årets bokföring någon annanstans: bokför ${books}`
+            : `Bokför ${books}`,
+      }
+    }
+    case 'unreadable':
+      return {
+        reason: `Siffrorna för räkenskapsåret ${year.name} kunde inte läsas`,
+        // Read again on every page load (model.ts builds the report on each read).
+        remediation: 'Ladda om sidan så läses siffrorna igen. Kontakta supporten om felet kvarstår.',
+      }
+    case null:
+      return {
+        reason: `Medelantalet anställda för räkenskapsåret ${year.name} är inte känt`,
+        remediation: `Ange antalet under Medelantal anställda i årsredovisningen för ${year.name}, eller lägg in alla som var anställda då i Löner.`,
+      }
+  }
+}
+
+/**
+ * Only a year with no previous year in Accounted can be the company's first
+ * (k3-first-year.ts k3FirstYearStatus), so only this text offers that answer.
+ */
+const NO_PREVIOUS_YEAR = {
+  reason: 'Föregående räkenskapsår finns inte i Accounted',
+  remediation:
+    'Är det här bolagets första räkenskapsår, ange i avsnittet Omfattning och regelverk att bolaget inte har upprättat någon tidigare årsredovisning. Annars bokför eller SIE-importera föregående räkenskapsår i Accounted, så att jämförelsetalen och storleken kan tas fram.',
+}
+
+/** Why it is not known whether the company is a större företag (AR-K2-SIZE-UNKNOWN, AR-K3-SIZE-UNKNOWN), and what settles it. */
+function openSizeClass(metrics: AnnualReportSizeMetrics, framework: 'k2' | 'k3'): [message: string, remediation: string] {
+  const { reason, remediation } = missingSizeFigure(metrics, LARGE_COMPANY_LIMITS, framework)
+  const consequence = framework === 'k2' ? 'Större företag får inte tillämpa K2.' : 'Accounteds K3-dokument omfattar bara mindre företag.'
+  return [
+    `${reason}, så det går inte att avgöra om bolaget är ett större företag: gränsvärdena i ÅRL 1 kap. 3 § gäller vart och ett av de två räkenskapsåren före det här. ${consequence}`,
+    remediation,
+  ]
+}
+
+/** Why it is not known whether K2 punkt 1.1C spares the company punkt 1.1B, which it answered yes to, and what settles it. */
+function openReliefRule(metrics: AnnualReportSizeMetrics): [message: string, remediation: string] {
+  const { reason, remediation } = missingSizeFigure(metrics, K2_RELIEF_LIMITS, 'k2')
+  return [
+    `${reason}, så det går inte att avgöra om lättnadsregeln i K2 punkt 1.1C gäller: gränsvärdena i den gäller vart och ett av de två räkenskapsåren före det här. Med svaret om byggnader eller uppskjuten skatteskuld får bolaget tillämpa K2 bara om regeln gäller.`,
+    remediation,
+  ]
 }
 
 const ANSWER_IN_SCOPE = 'Besvara frågan i avsnittet Omfattning och regelverk.'
@@ -150,9 +235,9 @@ function usesNewK2Restrictions(periodStart: string, periodEnd: string): boolean 
  * Why a previous year that Accounted holds gives no figures of its own
  * (build-data.ts finds each): 'empty' when it holds no bookkeeping, so its
  * figures read 0 kr; 'opening_balances' when it holds only its ingående
- * balans from an SIE balance file that cannot be used, so it reads as the
- * year began with a result of 0 kr; 'unreadable' when its figures, or its
- * SIE balance file, could not be read.
+ * balans and no SIE balance file gives the rest, so it reads as the year
+ * began with a result of 0 kr; 'unreadable' when its figures, or its SIE
+ * balance file, could not be read.
  */
 export type PreviousYearGap = 'empty' | 'opening_balances' | 'unreadable'
 
@@ -161,8 +246,6 @@ export interface K3ScopeInput {
   firstYear: K3FirstYearStatus
   /** Assets that often carry temporary differences (temporaryDifferenceSignals().hints). */
   temporaryDifferenceHints: readonly string[]
-  /** Null or absent when the previous year's figures are read, or there is no previous year. */
-  previousYearGap?: PreviousYearGap | null
   /** The deferred tax in the balance sheet against the year-end's own computation. */
   deferredTax: K3DeferredTaxState
   /**
@@ -185,36 +268,6 @@ export interface EvaluateAnnualReportEligibilityInput {
   metrics: AnnualReportSizeMetrics
   /** K3 only; absent means nothing is known, so the K3 checks fail closed. */
   k3?: K3ScopeInput
-}
-
-/**
- * AR-K3-SIZE-UNKNOWN for a year whose previous year gives no figures, worded
- * for the reason. Only a year with no previous year in Accounted can be the
- * company's first (k3-first-year.ts k3FirstYearStatus), so only 'missing' offers that
- * answer: a previous year without figures of its own does not clear the
- * question, and figures that could not be read are read again.
- */
-const PREVIOUS_YEAR_WITHOUT_FIGURES: Record<'missing' | PreviousYearGap, { reason: string; remediation: string }> = {
-  missing: {
-    reason: 'Föregående räkenskapsår finns inte i Accounted',
-    remediation:
-      'Är det här bolagets första räkenskapsår, ange i avsnittet Omfattning och regelverk att bolaget inte har upprättat någon tidigare årsredovisning. Annars bokför eller SIE-importera föregående räkenskapsår i Accounted, så att jämförelsetalen och storleken kan tas fram.',
-  },
-  empty: {
-    reason: 'Föregående räkenskapsår saknar bokföring i Accounted',
-    remediation:
-      'Bokför eller SIE-importera föregående räkenskapsår i Accounted, så att jämförelsetalen och storleken kan tas fram; ett klarmarkerat år öppnas igen under Inställningar > Bokföring och skatt > Räkenskapsår.',
-  },
-  opening_balances: {
-    reason: 'Föregående räkenskapsår har bara ingående balanser i Accounted',
-    remediation:
-      'Bokför föregående räkenskapsår eller importera det med verifikationer i Accounted, så att jämförelsetalen och storleken kan tas fram.',
-  },
-  unreadable: {
-    reason: 'Föregående räkenskapsårs siffror kunde inte läsas',
-    // Read again on every page load (model.ts builds the report on each read).
-    remediation: 'Ladda om sidan så läses siffrorna igen. Kontakta supporten om felet kvarstår.',
-  },
 }
 
 /**
@@ -295,7 +348,7 @@ function k3ScopeIssues(
   profile: AnnualReportProfile,
   size: AnnualReportEligibilityResult['size_classification'],
   k3: K3ScopeInput | undefined,
-  previousYearWithoutFigures: 'missing' | PreviousYearGap | null,
+  metrics: AnnualReportSizeMetrics,
 ): void {
   requireAnswer(
     issues,
@@ -314,20 +367,7 @@ function k3ScopeIssues(
       ),
     )
   } else if (size === 'unknown') {
-    const without = previousYearWithoutFigures ? PREVIOUS_YEAR_WITHOUT_FIGURES[previousYearWithoutFigures] : null
-    issues.push(
-      without
-        ? issue(
-            'AR-K3-SIZE-UNKNOWN',
-            `${without.reason}, så det går inte att avgöra om bolaget är ett större företag: gränsvärdena i ÅRL 1 kap. 3 § gäller vart och ett av de två senaste räkenskapsåren. Accounteds K3-dokument omfattar bara mindre företag.`,
-            without.remediation,
-          )
-        : issue(
-            'AR-K3-SIZE-UNKNOWN',
-            'Storleksklassificeringen kan inte avgöras eftersom ett eller flera jämförelsetal saknas, och Accounteds K3-dokument omfattar bara mindre företag.',
-            'Kontrollera jämförelseårets balansomslutning, nettoomsättning och medelantal anställda.',
-          ),
-    )
+    issues.push(issue('AR-K3-SIZE-UNKNOWN', ...openSizeClass(metrics, 'k3')))
   }
 
   // A moderföretag prepares koncernredovisning (ÅRL 7 kap. 1 §) unless its
@@ -628,16 +668,11 @@ export function evaluateAnnualReportEligibility(
 ): AnnualReportEligibilityResult {
   const issues: AnnualReportComplianceIssue[] = []
   const profile = input.profile
-  // K3 reads a previous year that holds no bookkeeping (its figures read
-  // 0 kr) or whose figures could not be read as a year without figures; K2
-  // reads the figures as they come.
-  const previousYearGap = input.framework === 'k3' ? (input.k3?.previousYearGap ?? null) : null
-  const sizeMetrics = previousYearGap ? { current: input.metrics.current, previous: null } : input.metrics
   // K3 asks whether a year with no previous year in Accounted is the
   // company's first (the answer on the previous årsredovisning, k3-first-year.ts
   // k3FirstYearStatus: new_company); K2 does not ask, and reads every such
   // year as a first year.
-  const size = sizeClassification(sizeMetrics, input.framework === 'k2' || input.k3?.firstYear === 'new_company')
+  const size = sizeClassification(input.metrics, input.framework === 'k2' || input.k3?.firstYear === 'new_company')
   const relief = reliefClassification(input.metrics)
 
   // The form's profile says whether the product prepares an årsredovisning
@@ -728,13 +763,7 @@ export function evaluateAnnualReportEligibility(
       issues.push(issue('AR-K2-LARGE', 'Bolaget klassificeras som ett större företag enligt ÅRL.', 'Välj K3.'))
     }
     if (size === 'unknown') {
-      issues.push(
-        issue(
-          'AR-K2-SIZE-UNKNOWN',
-          'Storleksklassificeringen kan inte avgöras eftersom ett eller flera jämförelsetal saknas.',
-          'Kontrollera jämförelseårets balansomslutning, nettoomsättning och medelantal anställda.',
-        ),
-      )
+      issues.push(issue('AR-K2-SIZE-UNKNOWN', ...openSizeClass(input.metrics, 'k2')))
     }
     const group = parentCompanyAnswers(profile)
     if (group.groupSizeOpen) {
@@ -802,6 +831,7 @@ export function evaluateAnnualReportEligibility(
       }
 
       if (relief !== 'eligible') {
+        const fromBuildings = profile.building_revenue_share_pct !== null && profile.building_revenue_share_pct >= 75
         if (profile.building_revenue_share_pct === null) {
           issues.push(
             issue(
@@ -809,7 +839,7 @@ export function evaluateAnnualReportEligibility(
               'Andelen nettoomsättning från byggnader är inte angiven.',
             ),
           )
-        } else if (profile.building_revenue_share_pct >= 75) {
+        } else if (fromBuildings && relief === 'not_eligible') {
           issues.push(
             issue(
               'AR-K2-PROPERTY',
@@ -824,7 +854,7 @@ export function evaluateAnnualReportEligibility(
           'AR-K2-DEFERRED-TAX-UNKNOWN',
           'Om bolaget normalt har en väsentlig uppskjuten skatteskuld',
         )
-        if (profile.has_material_deferred_tax) {
+        if (profile.has_material_deferred_tax && relief === 'not_eligible') {
           issues.push(
             issue(
               'AR-K2-DEFERRED-TAX',
@@ -833,12 +863,15 @@ export function evaluateAnnualReportEligibility(
             ),
           )
         }
+        if (relief === 'unknown' && size !== 'unknown' && (fromBuildings || profile.has_material_deferred_tax)) {
+          issues.push(issue('AR-K2-SIZE-UNKNOWN', ...openReliefRule(input.metrics)))
+        }
       }
     }
   }
 
   if (input.framework === 'k3') {
-    k3ScopeIssues(issues, profile, size, input.k3, previousYearGap ?? (input.metrics.previous === null ? 'missing' : null))
+    k3ScopeIssues(issues, profile, size, input.k3, input.metrics)
   }
 
   if (profile.reporting_currency !== 'SEK') {
@@ -928,4 +961,4 @@ export function evaluateAnnualReportEligibility(
   }
 }
 
-export { K2_RELIEF_THRESHOLDS, LARGE_COMPANY_THRESHOLDS, usesNewK2Restrictions }
+export { usesNewK2Restrictions }

@@ -68,7 +68,7 @@ const K2_ISSUES: ReadonlyArray<readonly [string, Section, Kind, AnnualReportFlow
   ['AR-K2-LISTED', 'scope', 'deviation', 'company'],
   ['AR-K2-LISTED-UNKNOWN', 'scope', 'question', 'company'],
   ['AR-K2-LARGE', 'scope', 'deviation', 'company'],
-  ['AR-K2-SIZE-UNKNOWN', 'scope', 'question', 'company'],
+  ['AR-K2-SIZE-UNKNOWN', 'scope', 'deviation', 'company'],
   ['AR-K2-LARGE-GROUP', 'scope', 'deviation', 'company'],
   ['AR-K2-GROUP-SIZE-UNKNOWN', 'scope', 'question', 'company'],
   ['AR-K2-PARENT-UNKNOWN', 'scope', 'question', 'company'],

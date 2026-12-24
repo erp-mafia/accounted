@@ -6,10 +6,11 @@ import { CashFlowTaxAllocationError } from '@/lib/reports/cash-flow-tax'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { dbError } from '@/lib/errors/db-error'
 import { listAssets } from '@/lib/bokslut/assets/asset-service'
+import { fiscalPeriodMonths } from '@/lib/bokslut/assets/tax-depreciation'
 import { registerWriteDownsByAccount, writeDownMovement } from '@/lib/bokslut/assets/value-adjustments'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { LATENT_TAX_DEFAULT_RATE } from '@/lib/bokslut/tax-provision/latent-tax-calculator'
-import { roundOre } from '@/lib/money'
+import { isZeroOre, roundOre } from '@/lib/money'
 import { pickPreviousFiscalPeriod } from '@/lib/core/bookkeeping/period-service'
 import {
   K2_BR_MAPPINGS,
@@ -34,6 +35,8 @@ import { holdsOnlyOpeningBalances, loadBalanceFileYears } from './balance-file-y
 import { loadResultBeforeDisposition, type ComparisonPair, type ResultBeforeDisposition } from './result-before-disposition'
 import { normalizePreviousYearEquityMovements } from './balance-file-equity'
 import { getMedelantalOverride, getNarrative, listFixedAssetNoteRows, type NarrativeRow } from './narrative-service'
+import { getAnnualReportProfile } from './profile-service'
+import { SIGNING_STATUSES } from './signature-pages'
 import { formatPdfKronor } from './pdf-format'
 import { dispositionText } from './disposition-text'
 import { loadRegisterNotes, type RegisterNotes } from '@/lib/commitments/disclosures'
@@ -152,6 +155,7 @@ import {
   writeDownsOutsideRegisterByPost,
 } from './ledger-fixed-asset-notes'
 import { medelantalOfYear, MEDELANTAL_MISSING_NOTE, type YearMedelantal } from '@/lib/salary/medelantal'
+import type { AnnualReportMetricsYear, AnnualReportProfile, AnnualReportSizeMetrics } from './compliance-types'
 import type { PreviousYearGap } from './eligibility'
 import { ANNUAL_MEETING_MONTHS, deadlineAfterYearEnd } from '@/lib/tax/annual-report-deadlines'
 import type {
@@ -172,6 +176,7 @@ import {
   supportsAccountingFramework,
   writesArsredovisningUnderEfl,
 } from '@/lib/company/entity-type'
+import { isDeclaredFirstFiscalYearName } from '@/lib/company/compute-fiscal-period'
 import {
   getFiscalPeriodFramework,
   previousYearFrameworkOf,
@@ -229,6 +234,8 @@ export interface AnnualReportStatements {
   comparison: { id: string; period_start: string; period_end: string; loaded: boolean } | null
   /** Medelantal anställda of the year and of the comparison year, null without a comparison year in the statements. */
   medelantal: { current: YearMedelantal; previous: YearMedelantal | null }
+  /** The two years before the report's, held against the size limits (eligibility.ts). */
+  size: AnnualReportSizeMetrics
 }
 
 /** Registered share capital behind the Aktiekapital note (ÅRL 5 kap. 14 §). */
@@ -338,7 +345,7 @@ export async function buildArsredovisningReport(
     fetchAllRows(({ from, to }) =>
       supabase
         .from('fiscal_periods')
-        .select('id, name, period_start, period_end, is_closed')
+        .select('id, name, period_start, period_end, is_closed, opening_balance_entry_id')
         .eq('company_id', companyId)
         .order('period_start', { ascending: false })
         .range(from, to),
@@ -408,6 +415,8 @@ export async function buildArsredovisningReport(
   // The year ending the day before this one starts (pickPreviousFiscalPeriod):
   // the link when it is adjacent, the date otherwise, never across a gap.
   const prevPeriodRow = pickPreviousFiscalPeriod(period, (periodList ?? []) as PeriodRow[])
+  // The year before that one: the size class is judged on both.
+  const earlierPeriodRow = prevPeriodRow ? pickPreviousFiscalPeriod(prevPeriodRow, (periodList ?? []) as PeriodRow[]) : null
   // One equity table for every year the document presents (ÅRL 3 kap.
   // 10 a-10 b §§): the flerårsöversikt maps its earlier years with it too.
   const legalForm = k2LegalFormOf(entityType)
@@ -466,10 +475,19 @@ export async function buildArsredovisningReport(
       ? [{ periodId: p.id, period_start: p.period_start, period_end: p.period_end, booksRows: rows }]
       : []
   })
-  // Why the previous year gives no figures of its own, for K3's size class
-  // (eligibility.ts): set by the checks of that year here and below.
-  let previousYearGap: PreviousYearGap | null = null
   const balanceFileYears = await loadBalanceFileYears(supabase, companyId, balanceFileCandidates)
+  const reportedYears = await yearsWithLockedReport(supabase, companyId, balanceFileCandidates.map((year) => year.periodId))
+  /** Why a year gives no figures of its own (PreviousYearGap); null when it gives them. */
+  const gapOf = (year: PeriodRow): PreviousYearGap | null => {
+    const pair = tbPairs.get(year.id)
+    const balanceFile = balanceFileYears.get(year.id)?.kind
+    if (!pair || balanceFile === 'failed') return 'unreadable'
+    if (pair.full.length === 0 && pair.preClosing.length === 0) return 'empty'
+    if (balanceFile === 'read') return null
+    // Nothing happened in the year, or its bookkeeping is somewhere else: the books read the same.
+    // Its own årsredovisning, locked on these books, has said that they are the year's.
+    return holdsOnlyOpeningBalances(pair.full as TrialBalanceRow[]) && !reportedYears.has(year.id) ? 'opening_balances' : null
+  }
   for (const [periodId, year] of balanceFileYears) {
     const name = tbTargets.get(periodId)?.name ?? ''
     if (year.kind === 'read') {
@@ -480,13 +498,11 @@ export async function buildArsredovisningReport(
     } else if (year.kind === 'not_used') {
       // An empty year already has its own warning below (saknar bokföring).
       if (balanceFileCandidates.find((c) => c.periodId === periodId)?.booksRows.length) {
-        if (periodId === prevPeriodRow?.id) previousYearGap = 'opening_balances'
         statementWarnings.push(
           `Räkenskapsåret ${name} har bara ingående balanser i Accounted, så dess belopp visar årets ingående balanser och ett resultat på 0 kr. Den importerade SIE-filen (${year.filename}) kan inte användas i stället: ${year.reason}. Bokför året eller importera det med verifikationer innan årsredovisningen lämnas in.`,
         )
       }
     } else {
-      if (periodId === prevPeriodRow?.id) previousYearGap = 'unreadable'
       statementErrors.push(
         `Den importerade SIE-filen för räkenskapsåret ${name} (${year.filename}) kunde inte läsas, så årets jämförelsesiffror kan inte tas fram. Försök igen, och kontakta supporten om felet kvarstår.`,
       )
@@ -513,8 +529,8 @@ export async function buildArsredovisningReport(
   // Previous fiscal year comparison (jämförelsesiffror): a TB failure
   // downgrades to "no comparison year" with a warning instead of blocking.
   const previousTb = prevPeriodRow ? tbPairs.get(prevPeriodRow.id) ?? null : null
+  const previousYearGap = prevPeriodRow ? gapOf(prevPeriodRow) : null
   if (prevPeriodRow && !previousTb) {
-    previousYearGap = 'unreadable'
     // Stated figures need that year's books for the posts left unstated:
     // without them the column the person stated would not print, so the
     // report is blocked instead of locked without it.
@@ -539,8 +555,6 @@ export async function buildArsredovisningReport(
     previousTb.full.length === 0 &&
     previousTb.preClosing.length === 0
   ) {
-    // An unreadable balance file says so first: reading it gives the figures.
-    previousYearGap ??= 'empty'
     statementWarnings.push(
       `Föregående räkenskapsår (${prevPeriodRow.name}) saknar bokföring i Accounted, så jämförelsesiffrorna visar 0 kr. ÅRL 3 kap. 5 § kräver föregående års belopp för varje post. Bokför eller SIE-importera året innan årsredovisningen lämnas in; ett klarmarkerat år öppnas igen under Inställningar > Bokföring och skatt > Räkenskapsår.`,
     )
@@ -595,7 +609,7 @@ export async function buildArsredovisningReport(
 
   // Medelantal anställda of the two years (medelantalOfYear), read once: the
   // note, the iXBRL document and the size limits take the figures from here.
-  // Last year's typed figure is on that year's own narrative. A stated
+  // An earlier year's typed figure is on that year's own narrative. A stated
   // Personalkostnader stands for last year's salaries: its split is not known.
   const employees = employeesResult.data ?? []
   const medelantal = medelantalOfYear({
@@ -612,9 +626,45 @@ export async function buildArsredovisningReport(
           employees,
           periodStart: previousPeriod.period_start,
           periodEnd: previousPeriod.period_end,
-          salaries: statedFigures['Personalkostnader'] ?? salariesOf(previousTb.preClosing),
+          salaries:
+            statedFigures['Personalkostnader']
+            ?? (previousYearGap && !mapping.previousStated ? null : salariesOf(previousTb.preClosing)),
         })
       : null
+
+  // The size class is judged on the two years before this one (eligibility.ts).
+  const previousRows = (previousTb?.full ?? []) as TrialBalanceRow[]
+  const size: AnnualReportSizeMetrics = {
+    previous: prevPeriodRow && sizeYear(prevPeriodRow, {
+      gap: mapping.previousStated ? null : previousYearGap,
+      medelantal: previousMedelantal,
+      total: mapping.totals.tillgangar.previous,
+      sales: mapping.rr.Nettoomsattning.previous,
+      closedOn: () => ownOpeningTotal(sortedPeriods[currentIdx], tbFull.rows, legalForm),
+    }),
+    earlier: null,
+  }
+  if (earlierPeriodRow) {
+    const earlierTb = tbPairs.get(earlierPeriodRow.id) ?? { full: [], preClosing: [] }
+    const gap = gapOf(earlierPeriodRow)
+    const { rr, totals } = mapTrialBalancesToK2(earlierTb, null, { currentIsPriorYear: true, legalForm })
+    size.earlier = sizeYear(earlierPeriodRow, {
+      gap,
+      medelantal: medelantalOfYear({
+        override: await getMedelantalOverride(supabase, companyId, earlierPeriodRow.id),
+        employees,
+        periodStart: earlierPeriodRow.period_start,
+        periodEnd: earlierPeriodRow.period_end,
+        salaries: gap ? null : salariesOf(earlierTb.preClosing),
+      }),
+      total: totals.tillgangar.current,
+      sales: rr.Nettoomsattning.current,
+      closedOn: () => ownOpeningTotal(prevPeriodRow, previousRows, legalForm),
+    })
+  } else if (prevPeriodRow && prevPeriodRow === sortedPeriods[0]) {
+    const { previous_year_framework: reportBefore } = await getAnnualReportProfile(supabase, companyId, prevPeriodRow.id)
+    if (isFirstYear(prevPeriodRow, reportBefore, previousRows)) size.earlier = BEFORE_THE_FIRST_YEAR
+  }
 
   // Merge precedence: caller overrides → persisted narrative → boilerplate
   const persistedDescription = narrative?.description ?? undefined
@@ -1097,6 +1147,7 @@ export async function buildArsredovisningReport(
           }
         : null,
       medelantal: { current: medelantal, previous: previousMedelantal },
+      size,
     },
     shareCapital,
     k3,
@@ -1138,7 +1189,90 @@ interface PeriodRow {
   name: string
   period_start: string
   period_end: string
-  is_closed?: boolean | null
+  is_closed: boolean | null
+  opening_balance_entry_id: string | null
+}
+
+/**
+ * What a year says of the size limits (ÅRL 1 kap. 3 §), from the figures its
+ * statements print. A year whose books give none says nothing of its sales: 0
+ * kr would put it under every limit. What a year with only its ingående balans
+ * closed on is read from the year after it. With nobody employed, and nothing
+ * that says it closed on another total than it opened on, nothing happened in
+ * it; otherwise its bookkeeping is somewhere else.
+ */
+function sizeYear(
+  year: PeriodRow,
+  { gap, medelantal, total, sales, closedOn }: {
+    gap: PreviousYearGap | null
+    medelantal: YearMedelantal | null
+    total: number | null
+    sales: number | null
+    closedOn: () => number | null
+  },
+): AnnualReportMetricsYear {
+  const employees = medelantal?.figure ?? null
+  const closing = gap === 'opening_balances' ? closedOn() : null
+  const known = !gap || (gap === 'opening_balances' && employees === 0 && (closing ?? total) === total)
+  const sold = known ? sales : null
+  return {
+    name: year.name,
+    gap,
+    is_closed: year.is_closed === true,
+    employees,
+    balance_sheet_total: known ? total : closing,
+    net_revenue: sold,
+    net_revenue_12_months: sold === null ? null : (12 * sold) / fiscalPeriodMonths(year.period_start, year.period_end),
+  }
+}
+
+/** The years, of these, whose own årsredovisning is locked in Accounted. */
+async function yearsWithLockedReport(supabase: SupabaseClient, companyId: string, periodIds: string[]): Promise<ReadonlySet<string>> {
+  if (periodIds.length === 0) return new Set()
+  const { data, error } = await supabase
+    .from('annual_report_versions')
+    .select('fiscal_period_id')
+    .eq('company_id', companyId)
+    .in('fiscal_period_id', periodIds)
+    .in('status', [...SIGNING_STATUSES])
+  if (error) throw dbError(error)
+  return new Set((data ?? []).map((version) => version.fiscal_period_id as string))
+}
+
+/**
+ * The balansomslutning of a year's own ingående balans, which is what the year
+ * before it closed on (ÅRL 2 kap. 4 § första stycket 7). A year without one
+ * opens on what these books carry on: null, for that says nothing of its own.
+ */
+function ownOpeningTotal(year: PeriodRow | null | undefined, rows: readonly TrialBalanceRow[], legalForm: K2LegalForm): number | null {
+  if (!year?.opening_balance_entry_id) return null
+  const full = rows.map((row) => ({ ...row, closing_debit: row.opening_debit, closing_credit: row.opening_credit }))
+  return mapTrialBalancesToK2({ full, preClosing: [] }, null, { currentIsPriorYear: true, legalForm }).totals.tillgangar.current
+}
+
+/** No company, so no limit exceeded: "ett nystartat företag" is a mindre företag its two first years (BFNAR 2006:11, kommentaren till punkt 6). */
+const BEFORE_THE_FIRST_YEAR: AnnualReportMetricsYear = {
+  name: '', gap: null, is_closed: true, employees: 0, balance_sheet_total: 0, net_revenue: 0, net_revenue_12_months: 0,
+}
+
+/**
+ * Whether the company has said that this is its first räkenskapsår: with the
+ * name the year got when the company was created in Accounted, with the answer
+ * on the year's own K3 årsredovisning that there was none before it, or with a
+ * start on another day than the first of a month, which only a first year has
+ * (BFL 3 kap. 1 and 3 §§). No year that opens on an earlier result or a debt
+ * is: all that can come before the first is the capital paid in (BAS 2080-2089,
+ * aktieägartillskott on 2093 and överkurs on 2097).
+ */
+function isFirstYear(
+  year: PeriodRow,
+  reportBefore: AnnualReportProfile['previous_year_framework'],
+  rows: readonly TrialBalanceRow[],
+): boolean {
+  return (
+    (isDeclaredFirstFiscalYearName(year.name) || reportBefore === 'none' || !year.period_start.endsWith('-01'))
+    && !rows.some((row) => /^2(?!08|093|097)/.test(row.account_number) && !isZeroOre(row.opening_debit - row.opening_credit))
+  )
 }
 
 /**
