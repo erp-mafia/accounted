@@ -2570,8 +2570,8 @@ const BULK_IGNORE_REASON_LABEL: Record<BulkIgnoreReason, (date: string) => strin
 /**
  * Bank rows ignored, or restored, many at a time: one event per press
  * (lib/transactions/bulk-ignore-record.ts), with how many rows, what they add
- * up to and why they were picked. The row ids stay in audit_log. One row
- * ignored on its own is a decision of its own (decisionEvents).
+ * up to, why they were picked and which agent proposed it, when one did. The
+ * row ids stay in audit_log. One row ignored on its own is a decision of its own (decisionEvents).
  */
 function bulkIgnoreAuditEvent(row: AuditLogEntry): RawBehandlingshistorikEvent {
   const state = row.new_state as unknown as BulkIgnoreState
@@ -2582,6 +2582,10 @@ function bulkIgnoreAuditEvent(row: AuditLogEntry): RawBehandlingshistorikEvent {
   for (const sum of state.sums) {
     if (sum.amount_out > 0) details.push(`Belopp ut: ${fmtAmount(sum.amount_out)} ${sum.currency}`)
     if (sum.amount_in > 0) details.push(`Belopp in: ${fmtAmount(sum.amount_in)} ${sum.currency}`)
+  }
+  if (state.proposed_by) {
+    const { actor_type, actor_label } = state.proposed_by
+    details.push(`Föreslaget av: ${formatActorLabel({ type: normaliseActorType(actor_type), user_id: null, actor_label }, new Map())}`)
   }
   return auditEvent(row, {
     category: 'beslut',

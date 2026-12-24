@@ -11,6 +11,7 @@ import { tools, isDefaultCatalogTool } from '../server'
 import { TOOL_SCOPE_MAP } from '@/lib/auth/api-keys'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { BULK_IGNORE_MAX_ROWS } from '@/lib/transactions/bulk-ignore'
+import { formatCurrency } from '@/lib/utils'
 
 const tool = tools.find((t) => t.name === 'gnubok_bulk_ignore_transactions')!
 
@@ -133,6 +134,23 @@ describe('gnubok_bulk_ignore_transactions: staging', () => {
       },
     })
     expect(findCalls('transactions', 'update')).toEqual([])
+  })
+
+  it('rows of two currencies: the amounts are texts, one per currency, which the approval card can show', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: ACCOUNT })
+    enqueue({ data: [ROWS[0], { ...ROWS[1], currency: 'EUR' }, ROWS[2]], count: 3 })
+    enqueue({ data: { id: 'op-3' }, error: null })
+
+    const result = (await tool.execute(
+      { cash_account_id: CASH, before_date: '2026-01-01' },
+      'company-1', 'user-1', supabase as never, { type: 'user' },
+    )) as { preview: Record<string, unknown> }
+
+    expect(result.preview).toMatchObject({
+      amount_out: [formatCurrency(850, 'EUR'), formatCurrency(12000, 'SEK')],
+      amount_in: [formatCurrency(1200, 'SEK')],
+    })
   })
 
   it('restore: true stages ignored: false over the ignored rows before the date', async () => {

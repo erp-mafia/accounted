@@ -145,8 +145,11 @@ describe('applyBulkIgnore', () => {
     expect(findCalls('transactions', 'in')).toEqual([['id', [id(1), id(3)]]])
     expect(findCalls('transactions', 'eq')).toEqual([
       ['company_id', 'company-1'],
+      ['cash_account_id', CASH],
       ['is_ignored', false],
     ])
+    // The account and the day again: the record names both.
+    expect(findCalls('transactions', 'lt')).toEqual([['date', '2026-01-01']])
     expect(findCalls('transactions', 'is')).toEqual([['journal_entry_id', null]])
     // Only the rows the write changed, never the one that was skipped.
     expect(vi.mocked(recordBulkIgnore).mock.calls).toEqual([['company-1', PRESS, true, written]])

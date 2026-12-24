@@ -1240,12 +1240,12 @@ async function commitUpdateArticle(
 async function commitIgnoreTransaction(
   supabase: SupabaseClient,
   companyId: string,
-  params: Record<string, unknown>,
+  pendingOp: PendingOperation,
   userId: string,
 ): Promise<ExecutorResult> {
   let validated
   try {
-    validated = IgnoreTransactionParamsSchema.parse(params)
+    validated = IgnoreTransactionParamsSchema.parse(pendingOp.params)
   } catch (err) {
     if (err instanceof z.ZodError) {
       const issue = err.issues[0]
@@ -1303,6 +1303,9 @@ async function commitIgnoreTransaction(
       },
       validated.transaction_ids,
       userId,
+      pendingOp.actor_type === 'user'
+        ? undefined
+        : { pending_operation_id: pendingOp.id, actor_type: pendingOp.actor_type, actor_label: pendingOp.actor_label },
     )
     return {
       data: {
@@ -7668,7 +7671,7 @@ async function commitPendingOperationInner(
         result = await commitRememberFact(supabase, userId, companyId, pendingOp.params)
         break
       case 'ignore_transaction':
-        result = await commitIgnoreTransaction(supabase, companyId, pendingOp.params, userId)
+        result = await commitIgnoreTransaction(supabase, companyId, pendingOp, userId)
         break
       case 'create_sales_order':
         result = await commitCreateSalesOrder(supabase, userId, companyId, pendingOp.params)

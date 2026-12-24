@@ -50,6 +50,15 @@ export interface BulkIgnorePress {
   date: string
   /** The one bank account the press was narrowed to, when it was. */
   cashAccountId?: string
+  /** The agent, key or job that proposed the press, when a proposal carried it: the approver alone would hide it. */
+  proposedBy?: BulkIgnoreProposer
+}
+
+/** Who staged the proposal, as its pending_operations row names them. */
+export interface BulkIgnoreProposer {
+  pending_operation_id: string
+  actor_type: string
+  actor_label: string | null
 }
 
 /** audit_log.new_state of the record. `bulk_reason` is what tells it from a trigger's row about one bank row. */
@@ -63,13 +72,14 @@ export interface BulkIgnoreState {
   last_date: string
   sums: BankRowSum[]
   transaction_ids: string[]
+  proposed_by?: BulkIgnoreProposer
 }
 
 /**
  * Record one press over the rows it changed; nothing for a press that changed
  * none. Never throws: the rows are changed, and a failed record must not
- * answer as a failed press. It is logged at error level, so a missing record
- * is alertable.
+ * answer as a failed press. It is logged at error level with who pressed and
+ * the row ids, so a missing record is alertable and can be written afterwards.
  */
 export async function recordBulkIgnore(
   companyId: string,
@@ -78,7 +88,15 @@ export async function recordBulkIgnore(
   rows: readonly BulkIgnoredRow[],
 ): Promise<void> {
   if (rows.length === 0) return
-  const context = { companyId, reason: press.reason, ignored, count: rows.length }
+  const context = {
+    companyId,
+    userId: press.userId,
+    reason: press.reason,
+    date: press.date,
+    ignored,
+    count: rows.length,
+    transactionIds: rows.map((row) => row.id),
+  }
   try {
     const dates = rows.map((row) => row.date).sort()
     const state: BulkIgnoreState = {
@@ -90,7 +108,8 @@ export async function recordBulkIgnore(
       first_date: dates[0],
       last_date: dates[dates.length - 1],
       sums: sumBankRows(rows),
-      transaction_ids: rows.map((row) => row.id),
+      transaction_ids: context.transactionIds,
+      ...(press.proposedBy ? { proposed_by: press.proposedBy } : {}),
     }
     const actor = getActor()
     const { error } = await createServiceClient()
@@ -103,7 +122,8 @@ export async function recordBulkIgnore(
         record_id: null,
         actor_id: press.userId,
         actor_type: actor?.type ?? 'user',
-        actor_label: actor?.label ?? null,
+        // A person is named by user_id alone: their label on the approval door is an e-mail.
+        actor_label: actor && actor.type !== 'user' ? actor.label ?? null : null,
         old_state: { is_ignored: !ignored },
         new_state: state,
         description: `${ignored ? 'Ignored' : 'Restored'} ${rows.length} bank rows at once (${press.reason}, ${press.date})`,

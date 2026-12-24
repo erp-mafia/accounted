@@ -112,6 +112,12 @@ describe('recordBulkIgnore', () => {
     })
   })
 
+  it('never stores a person\'s own label, an e-mail on the approval door', async () => {
+    getActor.mockReturnValue({ type: 'user', label: 'anna@example.se', userId: 'user-1' })
+    await recordBulkIgnore('company-1', PRESS, true, ROWS)
+    expect(insert.mock.calls[0][1]).toMatchObject({ user_id: 'user-1', actor_type: 'user', actor_label: null })
+  })
+
   it('writes nothing for a press that changed no row', async () => {
     await recordBulkIgnore('company-1', PRESS, true, [])
     expect(insert).not.toHaveBeenCalled()
@@ -123,7 +129,13 @@ describe('recordBulkIgnore', () => {
     insert.mockRejectedValueOnce(new Error('network'))
     await expect(recordBulkIgnore('company-1', PRESS, true, ROWS)).resolves.toBeUndefined()
     expect(logError).toHaveBeenCalledTimes(2)
-    expect(logError.mock.calls[0][2]).toMatchObject({ companyId: 'company-1', count: 3, code: '42501' })
+    expect(logError.mock.calls[0][2]).toMatchObject({
+      companyId: 'company-1',
+      userId: 'user-1',
+      count: 3,
+      transactionIds: ['tx-2', 'tx-1', 'tx-3'],
+      code: '42501',
+    })
   })
 })
 
@@ -156,6 +168,14 @@ describe('the record in the behandlingshistorik', () => {
       event: 'Ignorerade bankrader återställda',
       details: expect.arrayContaining(['Urval: daterade före 2026-04-01']),
     })
+  })
+
+  it('names the agent that proposed it beside the person who approved it', async () => {
+    const proposedBy = { pending_operation_id: 'op-1', actor_type: 'mcp_oauth', actor_label: 'Claude' }
+    const event = await written({ userId: 'user-1', reason: 'before_date', date: '2026-04-01', proposedBy }, true)
+    expect(insert.mock.calls[0][1]).toMatchObject({ new_state: { proposed_by: proposedBy } })
+    expect(event).toMatchObject({ actor: { type: 'user', user_id: 'user-1' } })
+    expect(event?.details.at(-1)).toBe('Föreslaget av: Claude')
   })
 
   it('one row and one day read as one, and money that did not move is not named', async () => {

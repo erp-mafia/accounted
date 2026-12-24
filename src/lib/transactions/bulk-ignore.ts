@@ -29,7 +29,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { dbError } from '@/lib/errors/db-error'
 import { sumBankRows, type BankRowSum } from '@/lib/transactions/bank-row-sums'
-import { recordBulkIgnore, type BulkIgnoredRow } from '@/lib/transactions/bulk-ignore-record'
+import { recordBulkIgnore, type BulkIgnoredRow, type BulkIgnoreProposer } from '@/lib/transactions/bulk-ignore-record'
 
 /** Rows one operation ignores at most: a reviewable set and a bounded commit. */
 export const BULK_IGNORE_MAX_ROWS = 500
@@ -125,11 +125,11 @@ export interface BulkIgnoreOutcome {
 
 /**
  * Set the flag on the pinned rows that still match the selection. The write
- * repeats the guards (is_ignored, journal_entry_id) so a row booked between
- * the read and the write is not ignored. Throws on a database failure; rows
+ * repeats the guards (account, date, is_ignored, journal_entry_id) so a row
+ * booked or moved between the read and the write is not changed. Throws on a database failure; rows
  * changed by an earlier chunk stay changed, and a retry skips them. What was
- * changed is recorded as one press of `userId`, the approver, also when a
- * later chunk throws.
+ * changed is recorded as one press of `userId`, the approver, with who
+ * proposed it, also when a later chunk throws.
  */
 export async function applyBulkIgnore(
   supabase: SupabaseClient,
@@ -137,6 +137,7 @@ export async function applyBulkIgnore(
   selection: BulkIgnoreSelection,
   transactionIds: string[],
   userId: string,
+  proposedBy?: BulkIgnoreProposer,
 ): Promise<BulkIgnoreOutcome> {
   const ids = [...new Set(transactionIds)]
   const changed: BulkIgnoredRow[] = []
@@ -153,6 +154,8 @@ export async function applyBulkIgnore(
         .from('transactions')
         .update({ is_ignored: selection.ignored })
         .eq('company_id', companyId)
+        .eq('cash_account_id', selection.cashAccountId)
+        .lt('date', selection.beforeDate)
         .in('id', eligible)
         .eq('is_ignored', !selection.ignored)
       if (selection.ignored) write = write.is('journal_entry_id', null)
@@ -163,7 +166,7 @@ export async function applyBulkIgnore(
   } finally {
     await recordBulkIgnore(
       companyId,
-      { userId, reason: 'before_date', date: selection.beforeDate, cashAccountId: selection.cashAccountId },
+      { userId, reason: 'before_date', date: selection.beforeDate, cashAccountId: selection.cashAccountId, proposedBy },
       selection.ignored,
       changed,
     )
