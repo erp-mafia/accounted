@@ -33833,7 +33833,7 @@ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promis
 
   // ── Simple company mode ──
   // A key that reaches at most one company gets the single-company face: no
-  // company block on results, no company_id property on tool schemas, no
+  // company block on what it reads, no company_id property on tool schemas, no
   // company switch or cross-company tools in tools/list, and one short line
   // about companies in the instructions (see company-routing.ts). Resolved
   // lazily and at most once per request; the count behind it is cached per
@@ -34332,8 +34332,8 @@ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promis
       // no company yet (issue #1814): resolveMcpCompanyContext refuses every
       // company-dependent tool with NO_COMPANY_YET before it gets here.
       let effectiveCompanyId: string | null = companyId
-      // The company the call ran for, announced first in the text result of
-      // every company-scoped tool (null for company-independent tools).
+      // The company the call ran for (null for company-independent tools);
+      // which results announce it: resolveEchoedCompany below.
       let companyEcho: CompanyEcho | null = null
       // Whether this connection may write bank transactions in that company:
       // the key's scope and mode, its access there and the person's role.
@@ -34412,7 +34412,7 @@ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promis
           ) {
             throw codedError(
               'FORBIDDEN',
-              `This connection is pinned to ${pinnedCompanyName} (${pinnedCompanyId}): company_id ${extracted.requestedCompanyId} is not reachable here. Omit company_id, or connect without the company query parameter to reach other companies.`
+              `This connection is pinned to ${pinnedCompanyName} (${pinnedCompanyId}): company_id ${extracted.requestedCompanyId} is not reachable here, and nothing ran. If the call was meant for that company, make it on that company's connection, or connect without the company query parameter; omit company_id only if it was meant for ${pinnedCompanyName}.`
             )
           }
           if (isScopedTool(toolName)) {
@@ -34542,6 +34542,14 @@ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promis
       // this point unbound, and none of them dereferences the id as a tenant:
       // the empty string is a placeholder for their signature, never a scope.
       const tenantId: string = effectiveCompanyId ?? ''
+
+      // The company a result announces first. A key that reaches several is
+      // told on every company-scoped result. A key with one company, or a
+      // connection pinned to one, is told on a proposal and a write only: an
+      // agent holding one connection per company could otherwise not see that
+      // it wrote through the wrong one.
+      const resolveEchoedCompany = async (): Promise<CompanyEcho | null> =>
+        companyEcho && (!isReadOnlyTool(tool) || !(await resolveSimpleCompanyMode())) ? companyEcho : null
 
       // A "not found" from the tool itself, on a key that reaches several
       // companies, names the company it looked in and the others (crm#1953):
@@ -34781,9 +34789,8 @@ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promis
         const taskStartedAt = Date.now()
         emitAfterResponse(async () => {
           try {
-            // The company block is for keys that reach several companies; the
-            // lookup runs alongside the tool and is cached per user.
-            const simpleModeLookup = companyEcho ? resolveSimpleCompanyMode() : null
+            // Runs alongside the tool; the count behind it is cached per user.
+            const echoedCompanyLookup = resolveEchoedCompany()
             // A staged write a company grant matches exactly is booked at once
             // (./grant-door.ts); the tool itself only staged it.
             const rawResult = await inToolCallScope(async () => applyGrantDoor(
@@ -34794,8 +34801,7 @@ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promis
               ? addCompanyToTopLevelNext(rawResult, effectiveCompanyId)
               : rawResult
             const result = projectMcpPayload(canonicalResult, toolNamespace)
-            const echoedCompany =
-              companyEcho && simpleModeLookup && !(await simpleModeLookup) ? companyEcho : null
+            const echoedCompany = await echoedCompanyLookup
               const textPayload = echoedCompany ? companyEchoPayload(result, echoedCompany) : result
             const stored: Record<string, unknown> = {
               resultType: 'complete',
@@ -34906,9 +34912,8 @@ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promis
           const hidden = await resolveHiddenModules()
           if (hidden.size > 0) (toolArgs as Record<string, unknown>).__hiddenModules = [...hidden]
         }
-        // The company block is for keys that reach several companies; the
-        // lookup runs alongside the tool and is cached per user.
-        const simpleModeLookup = companyEcho ? resolveSimpleCompanyMode() : null
+        // Runs alongside the tool; the count behind it is cached per user.
+        const echoedCompanyLookup = resolveEchoedCompany()
         // A staged write a company grant matches exactly is booked at once
             // (./grant-door.ts); the tool itself only staged it.
             const rawResult = await inToolCallScope(async () => applyGrantDoor(
@@ -34924,8 +34929,7 @@ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promis
         // The text block (what the model reads) announces the company first;
         // structuredContent stays the tool's own shape so strict clients can
         // validate it against outputSchema (see companyEchoPayload).
-        const echoedCompany =
-          companyEcho && simpleModeLookup && !(await simpleModeLookup) ? companyEcho : null
+        const echoedCompany = await echoedCompanyLookup
           const textPayload = echoedCompany ? companyEchoPayload(result, echoedCompany) : result
         const response: Record<string, unknown> = {
           content: [{ type: 'text', text: JSON.stringify(textPayload, null, 2) }],

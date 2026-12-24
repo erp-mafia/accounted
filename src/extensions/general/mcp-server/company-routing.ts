@@ -7,6 +7,8 @@ import { INVOICER_ROUTE_REFUSAL, roleAllowsMcpTool, roleAllowsScope, roleReadsMc
 import { getMultiUserState, isMembershipDormant } from '@/lib/entitlements/multi-user'
 import { getUserCompanies } from '@/lib/company/context'
 import { readLiveMembership, type LiveMembership } from '@/lib/company/company-access'
+import { swedishNumberKind } from '@/lib/invariants/org-number'
+import { maskOwnerPersonnummer } from '@/lib/reports/owner-identity-mask'
 import { codedRefusal } from '@/lib/errors/refusal'
 import { limitRefusal, limitsAt, type ConnectionLimits } from '@/lib/permissions/connection-limits'
 import type { DoorRule } from '@/lib/permissions/doors'
@@ -242,7 +244,7 @@ export function isMultiCompanyOnlyTool(toolName: string): boolean {
 
 // ── Simple company mode ──────────────────────────────────────
 // Nine users in ten have one company. For them everything the multi-company
-// surface adds is noise: a company block on every result, a company_id
+// surface adds is noise: a company block on every read, a company_id
 // property on every tool schema (~3K tokens of tools/list), a company switch
 // and cross-company tools they cannot use. The server therefore shows two
 // faces, chosen per request from how many companies the key reaches.
@@ -322,6 +324,8 @@ export interface McpCompanyContext {
   companyId: string
   /** Display name (company_settings.company_name, else companies.name). */
   companyName: string
+  /** The company's number as stored (LiveMembership.orgNumber); a result shows it through companyEchoFromContext. */
+  orgNumber: string | null
   role: CompanyRole
   isDefault: boolean
   /**
@@ -333,15 +337,25 @@ export interface McpCompanyContext {
   keyAccess: 'read' | 'write'
 }
 
-/** What every company-scoped tool result announces first (qualified id, as everywhere on this surface). */
+/** What a tool result that names its company announces first (qualified id, as everywhere on this surface). */
 export interface CompanyEcho {
   company_id: string
   name: string
+  /** An enskild firma's is its owner's personnummer and is shown with the last four digits masked. */
+  org_number: string | null
   is_default: boolean
 }
 
 export function companyEchoFromContext(context: McpCompanyContext): CompanyEcho {
-  return { company_id: context.companyId, name: context.companyName, is_default: context.isDefault }
+  const { orgNumber } = context
+  return {
+    company_id: context.companyId,
+    name: context.companyName,
+    // Only a number that is certainly a legal person's goes out whole: this
+    // block opens result after result in an agent's transcript.
+    org_number: swedishNumberKind(orgNumber) === 'legal_person' ? orgNumber : maskOwnerPersonnummer(orgNumber),
+    is_default: context.isDefault,
+  }
 }
 
 /**
@@ -778,6 +792,7 @@ export async function resolveMcpCompanyContext(args: {
   return {
     companyId,
     companyName,
+    orgNumber: membership.orgNumber,
     role: membership.role,
     isDefault: companyId === args.defaultCompanyId,
     keyAccess: isCompanyReadOnly(args.readOnlyCompanyIds, companyId) ? 'read' : 'write',

@@ -114,7 +114,7 @@ describe('parseScopeArgument', () => {
 })
 
 describe('companyEchoPayload', () => {
-  const echo = { company_id: OTHER_COMPANY_ID, name: 'Other AB', is_default: false }
+  const echo = { company_id: OTHER_COMPANY_ID, name: 'Other AB', org_number: null, is_default: false }
 
   it('puts the company first in the text payload', () => {
     const payload = companyEchoPayload({ count: 1, rows: [] }, echo)
@@ -151,11 +151,12 @@ describe('resolveMcpCompanyContext display name', () => {
     expect(context).toEqual({
       companyId: OTHER_COMPANY_ID,
       companyName: 'Display AB',
+      orgNumber: null,
       role: 'admin',
       isDefault: false,
       keyAccess: 'write',
     })
-    expect(companyEchoFromContext(context)).toEqual({ company_id: OTHER_COMPANY_ID, name: 'Display AB', is_default: false })
+    expect(companyEchoFromContext(context)).toEqual({ company_id: OTHER_COMPANY_ID, name: 'Display AB', org_number: null, is_default: false })
   })
 
   it('falls back to companies.name, an array-shaped embed, then the id', async () => {
@@ -184,6 +185,32 @@ describe('resolveMcpCompanyContext display name', () => {
       requestedCompanyId: OTHER_COMPANY_ID,
     })
     expect(fromBare.companyName).toBe(OTHER_COMPANY_ID)
+  })
+})
+
+describe('companyEchoFromContext org_number', () => {
+  const orgNumberShown = (orgNumber: string | null) =>
+    companyEchoFromContext({
+      companyId: OTHER_COMPANY_ID,
+      companyName: 'Other AB',
+      orgNumber,
+      role: 'owner',
+      isDefault: false,
+      keyAccess: 'write',
+    }).org_number
+
+  it('shows a legal person\'s number as stored', () => {
+    expect(orgNumberShown('5560125790')).toBe('5560125790')
+    expect(orgNumberShown('556012-5790')).toBe('556012-5790')
+    expect(orgNumberShown(null)).toBeNull()
+  })
+
+  it('never shows an enskild firma\'s whole number: it is the owner\'s personnummer', () => {
+    expect(orgNumberShown('8001011239')).toBe('800101XXXX')
+    expect(orgNumberShown('19800101-1239')).toBe('19800101-XXXX')
+    // A coordination number, and a birth date under an organisation's century.
+    expect(orgNumberShown('8001611239')).toBe('800161XXXX')
+    expect(orgNumberShown('168001011239')).toBe('16800101XXXX')
   })
 })
 

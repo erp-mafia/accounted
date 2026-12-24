@@ -58,7 +58,7 @@ Every write that touches the books stages a **pending operation** with a preview
 
 ## Several companies, one connection
 
-The connection belongs to you, not to a company: one sign-in reaches every company you are a member of, and every tool result starts with `company: { company_id, name, is_default }` so you always see whose books an answer came from. When you have more than one company, the flows ask once which company the task concerns (or whether it spans all of them) before writing anything.
+The connection belongs to you, not to a company: one sign-in reaches every company you are a member of, and when it reaches several, every tool result starts with `company: { company_id, name, org_number, is_default }` so you always see whose books an answer came from. With one company, the answers to proposals and writes do. When you have more than one company, the flows ask once which company the task concerns (or whether it spans all of them) before writing anything.
 
 Skip that question by pinning a folder:
 
