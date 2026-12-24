@@ -1460,6 +1460,11 @@ export function refineCreateRecurringSchedule(
 export const CreateRecurringScheduleSchema =
   CreateRecurringScheduleObjectSchema.superRefine(refineCreateRecurringSchedule)
 
+/** "Skapa faktura nu": the schedule's last run as the person saw it when they pressed, null for none. */
+export const RunRecurringScheduleSchema = z.object({
+  expected_last_run_at: z.string().datetime({ offset: true }).nullable().optional(),
+})
+
 export const UpdateRecurringScheduleObjectSchema = z.object({
   customer_id: uuid.optional(),
   name: z.string().min(1).max(200).optional(),

@@ -10673,6 +10673,7 @@
     "run_now_confirm_title": "Create invoice now?",
     "run_now_success_title": "Invoice created",
     "run_now_failed_title": "Could not create invoice",
+    "run_now_no_answer": "We got no answer, so the invoice may have been created. Check your invoices before trying again.",
     "resume_autosend_confirm": "Reactivate \"{name}\"? This resumes automatic emails to the customer on the schedule's interval.",
     "resume_autosend_confirm_title": "Resume automatic sending?",
     "send_time": "at {time}",
