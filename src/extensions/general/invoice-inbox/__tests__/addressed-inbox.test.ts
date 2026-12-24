@@ -59,7 +59,6 @@ describe('findAddressedInbox', () => {
     ['the plus left out', 'acme-ab-x7f2ver@arcim.io', ['ver']],
     ['a space for the plus, in quotes', '"acme-ab-x7f2 lev"@arcim.io', ['lev']],
     ['an unknown tag after a wrong separator', 'acme.ab-x7f2+faktura@arcim.io', ['faktura']],
-    ['the name cut short', 'acme-x7f2@arcim.io', []],
     ['only the ending, with a tag', 'x7f2+lev@arcim.io', ['lev']],
     ['only the ending, with a tag, in quotes', '"x7f2+lev"@arcim.io', ['lev']],
   ])('%s: the one inbox it can mean', async (_what, address, tags) => {
@@ -77,8 +76,8 @@ describe('findAddressedInbox', () => {
   })
 
   it('nobody, when the rest of the address does not say whose it is', async () => {
-    // Another name before the ending; the ending alone, which may be any word; nothing like an address.
-    for (const address of ['other-firm-x7f2@arcim.io', 'x7f2@arcim.io', 'acme-ab@arcim.io', 'lev@arcim.io', 'a@arcim.io']) {
+    // Another name before the ending, or only its first letters; the ending alone, which may be any word; nothing like an address.
+    for (const address of ['other-firm-x7f2@arcim.io', 'acme-x7f2@arcim.io', 'x7f2@arcim.io', 'acme-ab@arcim.io', 'lev@arcim.io', 'a@arcim.io']) {
       await expect(find(address)).resolves.toBeNull()
     }
   })
@@ -89,6 +88,11 @@ describe('findAddressedInbox', () => {
     await expect(find('x7f2+lev@arcim.io', rows)).resolves.toBeNull()
     // A stopped address keeps its ending to itself.
     await expect(find('x7f2+lev@arcim.io', [ACME, row('beta-ab-x7f2', 'beta', 'deprecated')])).resolves.toBeNull()
+  })
+
+  it('an address that is one inbox with its tag and another without it is nobody', async () => {
+    // acme-ab-x7f2 with a lost plus and ver, or the ending 2ver after acme-ab-x7f.
+    await expect(find('acme.ab-x7f2ver@arcim.io', [ACME, row('acme-ab-x7f-2ver', 'other')])).resolves.toBeNull()
   })
 
   it('a stopped address is found as stopped, also misspelt', async () => {

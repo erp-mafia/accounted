@@ -10,11 +10,12 @@
  * gone, and neither the sender nor the company was told.
  *
  * The four characters make an address one company's. So an address nobody
- * has is read as the one inbox that ends with them and whose name agrees with
- * what stands before them: the same letters and digits, or one of the two cut
- * short (the name in an address is, at 24 characters). With no name at all the
- * mail must carry one of the two tags: only a person who holds one of our
- * addresses writes those, while four letters alone may be any word.
+ * has is read as the inbox that ends with them and whose name is what stands
+ * before them: the same letters and digits, or the start of them (the name in
+ * an address is cut at 24 characters). With no name at all the mail must carry
+ * one of the two tags: only a person who holds one of our addresses writes
+ * those, while four letters alone may be any word. An address that can mean
+ * two inboxes is nobody's.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { KNOWN_INBOX_TAGS, type SharedInboxTarget } from './resend-inbound'
@@ -54,6 +55,7 @@ export async function findAddressedInbox(
   const joined = tags.length === 0 ? KNOWN_INBOX_TAGS.find((tag) => typed.endsWith(tag)) : undefined
   if (joined) readings.push({ typed: typed.slice(0, -joined.length), tags: [joined] })
 
+  const meant = new Map<string, AddressedInbox>()
   for (const reading of readings) {
     const name = reading.typed.slice(0, -ENDING_LENGTH)
     const ending = reading.typed.slice(-ENDING_LENGTH)
@@ -64,14 +66,10 @@ export async function findAddressedInbox(
       .select('id, company_id, status, local_part')
       .like('local_part', `%-${ending}`)
     if (readError) throw new Error(readError.message)
-    const meant = ((data ?? []) as Array<AddressedInbox['inbox'] & { local_part: string }>).filter((row) => {
-      const own = lettersAndDigits(row.local_part).slice(0, -ENDING_LENGTH)
-      return own.startsWith(name) || name.startsWith(own)
-    })
-    if (meant.length === 1) {
-      const [{ id, company_id, status }] = meant
-      return { inbox: { id, company_id, status }, tags: reading.tags, misspelt: true }
+    for (const { local_part, ...inbox } of (data ?? []) as Array<AddressedInbox['inbox'] & { local_part: string }>) {
+      const own = lettersAndDigits(local_part).slice(0, -ENDING_LENGTH)
+      if (!name || name.startsWith(own)) meant.set(inbox.id, { inbox, tags: reading.tags, misspelt: true })
     }
   }
-  return null
+  return meant.size === 1 ? [...meant.values()][0] : null
 }
