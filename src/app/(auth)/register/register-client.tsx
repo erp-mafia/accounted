@@ -52,6 +52,7 @@ import { buildLoginHref, persistLoginMethodHint, type LoginMethod } from '@/lib/
 import { handOffLoginEmail } from '@/lib/auth/login-email-handoff'
 import type { SessionAuthMethod } from '@/lib/auth/session-timeout-shared'
 import { INVITE_TOKEN_HEADER } from '@/lib/auth/invite-token-header'
+import { isStrongPassword, PASSWORD_MIN_LENGTH, passwordRequirements } from '@/lib/auth/new-password'
 import { safeReturnTo } from '@/lib/auth/safe-return-to'
 import { cn } from '@/lib/utils'
 import type { GoTrueAuthSettings } from '@/lib/auth/gotrue-providers'
@@ -343,22 +344,15 @@ export function RegisterClient({ authSettings }: { authSettings: GoTrueAuthSetti
     }
   }
 
-  // The live checklist under the password field mirrors these rules; the
-  // aggregate check gates submission.
+  // The live checklist under the password field; isStrongPassword, the same
+  // requirements together, gates submission.
+  const requirements = passwordRequirements(password)
   const passwordChecks = [
-    { key: 'password_req_length', met: password.length >= 8 },
-    { key: 'password_req_case', met: /[a-z]/.test(password) && /[A-Z]/.test(password) },
-    { key: 'password_req_number', met: /[0-9]/.test(password) },
-    { key: 'password_req_special', met: /[^a-zA-Z0-9]/.test(password) },
+    { key: 'password_req_length', met: requirements.length },
+    { key: 'password_req_case', met: requirements.letterCase },
+    { key: 'password_req_number', met: requirements.number },
+    { key: 'password_req_special', met: requirements.special },
   ] as const
-
-  function isStrongPassword(pw: string): boolean {
-    return pw.length >= 8
-      && /[a-z]/.test(pw)
-      && /[A-Z]/.test(pw)
-      && /[0-9]/.test(pw)
-      && /[^a-zA-Z0-9]/.test(pw)
-  }
 
   const handleRegister = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault()
@@ -442,9 +436,12 @@ export function RegisterClient({ authSettings }: { authSettings: GoTrueAuthSetti
         console.error('[register] signUp error', error.message)
         const kind = classifyAuthError(error)
         if (kind === 'weak_password') {
-          // Server-side password policy rejection: same field, same message
-          // as the client-side check.
-          setPasswordError(t('password_error_requirements'))
+          // The auth server refused the password itself, and the answer says
+          // why (on a list of leaked ones, too long): under the same field as
+          // the client-side check, whose requirements may all be met.
+          setPasswordError(
+            getErrorMessage(json, { locale: errorLocale, fallback: t('password_error_requirements') }),
+          )
         } else {
           const messageByKind: Partial<Record<AuthErrorKind, string>> = {
             email_exists: t('account_exists_description'),
@@ -798,12 +795,12 @@ export function RegisterClient({ authSettings }: { authSettings: GoTrueAuthSetti
                   value={password}
                   onChange={(e) => {
                     setPassword(e.target.value)
-                    if (passwordError && isStrongPassword(e.target.value)) {
-                      setPasswordError(null)
-                    }
+                    // The text can be about the password as it was (leaked, too
+                    // long); what the new one lacks is in the list below.
+                    if (passwordError) setPasswordError(null)
                   }}
                   required
-                  minLength={8}
+                  minLength={PASSWORD_MIN_LENGTH}
                   disabled={isLoading}
                   aria-invalid={passwordError ? true : undefined}
                   aria-describedby="password-requirements"
@@ -872,7 +869,7 @@ export function RegisterClient({ authSettings }: { authSettings: GoTrueAuthSetti
                   }
                 }}
                 required
-                minLength={8}
+                minLength={PASSWORD_MIN_LENGTH}
                 disabled={isLoading}
                 aria-invalid={confirmError ? true : undefined}
                 aria-describedby={confirmError ? 'confirm-password-error' : undefined}

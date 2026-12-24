@@ -106,6 +106,16 @@ describe('the signatory token routes refuse what is not a live link', () => {
     expect(service.listBankFeedBanks).not.toHaveBeenCalled()
   })
 
+  it('answers 503 with Retry-After, not 404, when the link could not be read', async () => {
+    const token = freshToken()
+    db.setTable('bank_connect_invites', { error: { message: 'TypeError: fetch failed', code: '' } })
+    const response = await banks(createMockRequest(`/api/koppla/${token}/banks`), tokenParams(token))
+    expect(response.status).toBe(503)
+    expect(response.headers.get('Retry-After')).toBe('5')
+    expect((await parseJsonResponse<ErrorBody>(response)).body.error.code).toBe('TRANSIENT_ERROR')
+    expect(service.listBankFeedBanks).not.toHaveBeenCalled()
+  })
+
   it('answers 404 for an expired token', async () => {
     const token = freshToken()
     db.setTable('bank_connect_invites', { data: invite({ expires_at: new Date(Date.now() - 1000).toISOString() }) })

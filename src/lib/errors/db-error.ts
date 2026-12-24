@@ -81,6 +81,16 @@ export function dbError(error: unknown, context: string | null = 'Database error
 }
 
 /**
+ * A fault that stays until somebody repairs it: a function, a table or a
+ * column that is not there, or a missing grant (SQLSTATE class 42, PostgREST's
+ * PGRST2xx). Asking again does not help, so no answer names a wait for it.
+ */
+export function isLastingFault(error: unknown): boolean {
+  const code = (error as DatabaseErrorLike | null | undefined)?.code
+  return typeof code === 'string' && /^(?:PGRST2\d\d|42[0-9A-Z]{3})$/.test(code)
+}
+
+/**
  * A PII-safe identifier for what failed, for telemetry.
  *
  * A SQLSTATE is five characters of protocol vocabulary and carries no tenant

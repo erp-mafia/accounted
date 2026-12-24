@@ -3,7 +3,7 @@ import { z } from 'zod'
 import { validatePersonnummer } from '@/lib/salary/personnummer-format'
 import type { Extension, ExtensionContext } from '@/lib/extensions/types'
 import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
-import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
+import { errorResponse, errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { createLogger } from '@/lib/logger'
 import {
   BolagsverketClient,
@@ -721,13 +721,17 @@ export const bolagsverketExtension: Extension = {
         }
         const serviceClient = createServiceClientNoCookies()
         const { handleWebhook } = await submissionService()
-        const result = await handleWebhook(
-          serviceClient,
-          message,
-          request.headers.get('auth'),
-          webhookLog,
-        )
-        return NextResponse.json(result.body, { status: result.status })
+        try {
+          const result = await handleWebhook(
+            serviceClient,
+            message,
+            request.headers.get('auth'),
+            webhookLog,
+          )
+          return NextResponse.json(result.body, { status: result.status })
+        } catch (err) {
+          return errorResponse(err, webhookLog)
+        }
       },
     },
     {

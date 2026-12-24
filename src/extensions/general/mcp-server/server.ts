@@ -52,6 +52,7 @@ import {
   UNSCOPED_TOOLS,
   argumentScopeFor,
   type ApiKeyMode,
+  type ApiKeyRefusalAnswer,
   type ApiKeyScope,
 } from '@/lib/auth/api-keys'
 import { checkRateLimit, type RateLimitResult } from '@/lib/auth/rate-limit-http'
@@ -33377,6 +33378,20 @@ function rateLimitedToolError(o: {
 }
 
 /**
+ * The tool result of a tools/call whose key could not be checked, because the
+ * database behind it did not answer: TRANSIENT_ERROR (retryable) with
+ * details.retry_after_seconds, so a program waits that long and repeats the
+ * same call with the key it has.
+ */
+function uncheckedKeyToolError(answer: ApiKeyRefusalAnswer, toolName: string): AgentToolError {
+  const { error } = toToolError(
+    Object.assign(codedRefusal('TRANSIENT_ERROR', answer.messageSv, answer.remediation), { messageEn: answer.messageEn }),
+    { toolName }
+  )
+  return { error: { ...error, details: { retry_after_seconds: getErrorEntry('TRANSIENT_ERROR')?.retryAfterSeconds } } }
+}
+
+/**
  * Handle an MCP JSON-RPC request.
  * Auth is done via Bearer API key (extension route has skipAuth: true).
  *
@@ -33528,6 +33543,20 @@ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promis
     const authResult = await validateApiKey(token, { count: countedCall })
     if ('error' in authResult) {
       const status = authResult.status
+      const refusedToolCall = (refusal: AgentToolError) => {
+        // A stateless-core client (spec 2026-07-28) gets resultType, as
+        // decorate() below gives every other result.
+        const meta = (body.params?._meta ?? {}) as Record<string, unknown>
+        const version = meta[META_PROTOCOL_VERSION]
+        const stateless = typeof version === 'string' && version >= STATELESS_PROTOCOL_VERSION
+        return NextResponse.json(
+          jsonRpc(body.id ?? null, {
+            ...(stateless ? { resultType: 'complete' } : {}),
+            content: [{ type: 'text', text: JSON.stringify(projectMcpPayload(refusal, toolNamespace), null, 2) }],
+            isError: true,
+          })
+        )
+      }
       if (status === 429) {
         // Over the key's per-minute limit (issue #225). Nothing was run. A
         // tools/call answers as a tool result a program can branch on
@@ -33578,18 +33607,7 @@ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promis
             userId: rateLimit?.userId ?? '',
             companyId: rateLimit?.companyId ?? null,
           })
-          // A stateless-core client (spec 2026-07-28) gets resultType, as
-          // decorate() below gives every other result.
-          const meta = (body.params?._meta ?? {}) as Record<string, unknown>
-          const version = meta[META_PROTOCOL_VERSION]
-          const stateless = typeof version === 'string' && version >= STATELESS_PROTOCOL_VERSION
-          return NextResponse.json(
-            jsonRpc(body.id ?? null, {
-              ...(stateless ? { resultType: 'complete' } : {}),
-              content: [{ type: 'text', text: JSON.stringify(projectMcpPayload(limited, toolNamespace), null, 2) }],
-              isError: true,
-            })
-          )
+          return refusedToolCall(limited)
         }
         return new Response(authResult.error, {
           status: 429,
@@ -33599,11 +33617,19 @@ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promis
           },
         })
       }
-      // A coded refusal (a paused agent, a suspended service account)
-      // answers its own structured error, the same 403 envelope v1 and
-      // /api/events give: the key itself is live, so a 401 challenge would
-      // only send the client into a sign-in that cannot fix it (a reconnect
-      // lands on the same paused agent). Everything else is the challenge.
+      // A key that could not be checked (the database did not answer) is told
+      // to a tools/call as a tool result, like the limit above. Whose call it
+      // was is not known, so no mcp.tool_called event counts it.
+      if (requestedTool !== null && authResult.code === 'TRANSIENT_ERROR' && authResult.answer) {
+        noteCompletionLog(request, { fields: { outcome: 'error', errorCode: authResult.code } })
+        return refusedToolCall(uncheckedKeyToolError(authResult.answer, requestedTool))
+      }
+      // A coded refusal (a paused agent, a suspended service account, a key
+      // that could not be checked) answers its own structured error, the same
+      // envelope v1 and /api/events give: the key itself is live, or nothing
+      // is known against it, so a 401 challenge would only make the client
+      // drop it for a sign-in that cannot fix it (a reconnect lands on the
+      // same paused agent). Everything else is the challenge.
       if (authResult.code) {
         return errorResponseFromCode(authResult.code, log, { reason: authResult.error, ...authResult.answer })
       }

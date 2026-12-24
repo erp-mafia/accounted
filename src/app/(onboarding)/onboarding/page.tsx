@@ -2,6 +2,7 @@ import { createClient, createServiceClient } from '@/lib/supabase/server'
 import { cookies, headers } from 'next/headers'
 import { redirect } from 'next/navigation'
 import OnboardingJourney from '@/components/onboarding/journey/OnboardingJourney'
+import { invitePagePath } from '@/lib/auth/consume-invite-cookie'
 import {
   acceptPendingInviteByToken,
   hasPendingInviteForEmail,
@@ -123,9 +124,9 @@ export default async function OnboardingPage({
   // (cookie lost, e.g. confirmation opened on another device), surface a hint
   // instead of silently asking the invitee to create a company.
   const inviteToken = (await cookies()).get('gnubok-invite-token')?.value
-  if (inviteToken && (await acceptPendingInviteByToken(user, inviteToken))) {
-    redirect('/')
-  }
+  const joined = inviteToken ? await acceptPendingInviteByToken(user, inviteToken) : false
+  if (inviteToken && joined === 'unread') redirect(invitePagePath(inviteToken))
+  if (joined) redirect('/')
   const hasPendingInvite = user.email
     ? await hasPendingInviteForEmail(user.email)
     : false

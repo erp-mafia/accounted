@@ -53,6 +53,7 @@ vi.mock('@/lib/company/landing-server', () => ({
 import { GET, POST } from '../route'
 import { clickEmailLink } from './click-email-link'
 import { INVITE_TTL_SECONDS } from '@/lib/auth/invite-ttl'
+import { RESOLVER_FAILURES } from '@/tests/fixtures/company-resolver-failures'
 
 // Shared by the MCP OAuth consent and WL-14 describe blocks: an SSR client
 // whose team_members lookup finds an existing membership.
@@ -393,8 +394,8 @@ describe('/auth/callback: company invite acceptance', () => {
     expires_at: new Date(Date.now() + 3_600_000).toISOString(),
   }
 
-  /** An SSR/service client whose company_invitations lookup finds `row`. */
-  function clientWithCompanyInvite(row: Record<string, unknown> | null) {
+  /** An SSR/service client whose company_invitations lookup finds `row`, or fails with `error`. */
+  function clientWithCompanyInvite(row: Record<string, unknown> | null, error: unknown = null) {
     const client = clientWithTeamMembership()
     const tableChain = (table: string) => {
       const chain: Record<string, ReturnType<typeof vi.fn>> = {
@@ -404,7 +405,7 @@ describe('/auth/callback: company invite acceptance', () => {
         maybeSingle: vi.fn().mockResolvedValue({ data: { team_id: 'team-1' }, error: null }),
         single: vi.fn().mockResolvedValue({
           data: table === 'company_invitations' ? row : null,
-          error: null,
+          error: table === 'company_invitations' ? error : null,
         }),
         upsert: vi.fn().mockResolvedValue({ error: null }),
       }
@@ -479,6 +480,33 @@ describe('/auth/callback: company invite acceptance', () => {
     expect(redeemCompanyInvitationMock).not.toHaveBeenCalled()
     expect(response.cookies.get('gnubok-company-id')).toBeUndefined()
   })
+
+  // Read as "no invitation", the invitee got a team of their own and was
+  // asked to create a company instead of joining the one they were invited to.
+  it.each(RESOLVER_FAILURES)('sends the invitee to the invitation when it could not be read: %s', async (_case, error) => {
+    const client = clientWithCompanyInvite(null, error)
+    vi.mocked(createServerClient).mockImplementation(() => client as never)
+
+    const response = await confirmWithInviteCookie()
+
+    expect(response.headers.get('location')).toBe('http://localhost:3000/invite/gnubok_inv_company')
+    expect(response.headers.get('set-cookie') ?? '').not.toContain('gnubok-invite-token=;')
+    expect(acceptPendingTeamInviteByTokenMock).not.toHaveBeenCalled()
+    expect(client.from).not.toHaveBeenCalledWith('team_members')
+    expect(client.from).not.toHaveBeenCalledWith('teams')
+    expect(client.rpc).not.toHaveBeenCalled()
+  })
+
+  it('goes on to the byrå-team invitation when no company invitation has the token', async () => {
+    vi.mocked(createServerClient).mockImplementation(
+      () => clientWithCompanyInvite(null, { code: 'PGRST116', message: 'no rows' }) as never,
+    )
+
+    const response = await confirmWithInviteCookie()
+
+    expect(acceptPendingTeamInviteByTokenMock).toHaveBeenCalledTimes(1)
+    expect(response.headers.get('location')).toBe('http://localhost:3000/')
+  })
 })
 
 describe('/auth/callback: byrå-team invite acceptance', () => {
@@ -525,6 +553,23 @@ describe('/auth/callback: byrå-team invite acceptance', () => {
 
     // Not consumed: the cookie is not actively deleted here (no max-age=0).
     expect(response.headers.get('set-cookie') ?? '').not.toContain('gnubok-invite-token=;')
+  })
+
+  it('sends the invitee to the invitation when the team invite could not be read', async () => {
+    const client = clientWithTeamMembership()
+    vi.mocked(createServerClient).mockImplementation(() => client as never)
+    verifyOtp.mockResolvedValue({ error: null })
+    acceptPendingTeamInviteByTokenMock.mockResolvedValue({ status: 'unread' })
+
+    const response = await clickEmailLink(
+      'http://localhost:3000/auth/callback?token_hash=abc&type=signup',
+      { headers: { cookie: 'gnubok-invite-token=gnubok_inv_team' } }
+    )
+
+    expect(response.headers.get('location')).toBe('http://localhost:3000/invite/gnubok_inv_team')
+    expect(response.headers.get('set-cookie') ?? '').not.toContain('gnubok-invite-token=;')
+    expect(client.from).not.toHaveBeenCalledWith('team_members')
+    expect(resolveLandingDestinationMock).not.toHaveBeenCalled()
   })
 })
 

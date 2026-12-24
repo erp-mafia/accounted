@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * Guard: a Supabase read on a path that decides money, a booking or a filing
- * whose `error` is dropped.
+ * Guard: a Supabase read on a path that decides money, a booking or a filing,
+ * or one that looks up a key, a link or a token, whose `error` is dropped.
  *
  * supabase-js does not throw. A read that fails for a moment (a statement
  * timeout, a dropped connection) answers `{ data: null, error }`, and code
@@ -9,7 +9,9 @@
  * registration verifikat, no earlier payment, no VAT registration on file.
  * Where that answer decided a booking it booked VAT for a company outside the
  * VAT register, posted the same accrual twice and let a rättelse move a bank
- * row's money to another account (#5380, #5381, #5389).
+ * row's money to another account (#5380, #5381, #5389). Where it looked up a
+ * link by its token, a link that works was called no longer valid
+ * (src/lib/auth/credential-unread.ts).
  *
  * Scanned (tests and generated files excluded): the money areas under lib/
  * (AREAS: bookkeeping, invoices, payments, salary, VAT and the rest), the
@@ -18,7 +20,9 @@
  * collections, booking-review, posting, customer-loss, spend, the event
  * handlers and the v1 API helpers), the API routes that serve them (ROUTES,
  * also under v1/companies/[companyId]/), and the skatteverket and mcp-server
- * extensions.
+ * extensions. Everywhere else under lib/, app/ and extensions/, only the reads
+ * that find a row by what somebody presented, or take the stored secret it is
+ * compared with (CREDENTIAL_LOOKUP).
  *
  * Flagged, for a PostgREST read (`.from(...).select(...)`, `.rpc(...)` or
  * `readInSlices(...)`, which answers the same way):
@@ -81,7 +85,15 @@ const MONEY_PATH = new RegExp(
   `^(?:lib/(?:${AREAS})|app/api/(?:v1/companies/\\[companyId\\]/)?(?:${ROUTES})|extensions/general/(?:${EXTENSIONS}))/`,
 )
 
-const SCANNED_DIRS = ['lib', 'app/api', 'extensions']
+/**
+ * A filter on the hash of a key, a link's token, a sitting or a code, or on
+ * the token of a calendar feed or a payment reminder; or a read of a secret
+ * column.
+ */
+const CREDENTIAL_LOOKUP =
+  /\.(?:eq|contains)\(\s*['"](?:(?:\w+_)?(?:token|key|session|code)_hash(?:es)?|(?:feed|action)_token)['"]|\.select\(\s*['"`][^'"`]*\b(?:\w+_)?secret\b/
+
+const SCANNED_DIRS = ['lib', 'app', 'extensions']
 const IGNORE_DIRS = new Set(['node_modules', '__tests__', '__fixtures__', '_generated'])
 const GENERATED_HEADER = /AUTO-GENERATED|@generated|DO NOT EDIT/
 const MARKER = /(?:\/\/|\/\*|^\s*\*)\s*read-error-ignored:\s*[^\s*<]/
@@ -278,8 +290,8 @@ function keptAnswerDropsError(nameNode, declaration) {
   return answered && !checked
 }
 
-/** [{ line }] for every dropped read error in one source text. */
-export function findDroppedReadErrorsInSource(fileName, src) {
+/** [{ line }] for every dropped read error in one source text; with `only`, of the statements it matches. */
+export function findDroppedReadErrorsInSource(fileName, src, only = null) {
   if (!/\bawait\b|\bthen\b/.test(src)) return []
   const source = ts.createSourceFile(fileName, src, ts.ScriptTarget.Latest, true, fileName.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS)
   const lines = src.split('\n')
@@ -297,12 +309,15 @@ export function findDroppedReadErrorsInSource(fileName, src) {
     spent.add(line)
     return true
   }
-  const isMarked = (node) => {
-    const at = lineAt(node.getStart(source))
+  const statementOf = (node) => {
     let statement = node
     while (statement.parent && !ts.isStatement(statement)) statement = statement.parent
+    return statement
+  }
+  const isMarked = (node) => {
+    const at = lineAt(node.getStart(source))
     if (takeMarker(at)) return true
-    for (const start of new Set([at, lineAt(statement.getStart(source))])) {
+    for (const start of new Set([at, lineAt(statementOf(node).getStart(source))])) {
       for (let line = start - 1; line >= 0 && /^\s*(?:\/\/|\/\*|\*)/.test(lines[line]); line--) {
         if (takeMarker(line)) return true
       }
@@ -310,6 +325,7 @@ export function findDroppedReadErrorsInSource(fileName, src) {
     return false
   }
   const report = (node) => {
+    if (only && !only.test(statementOf(node).getText(source))) return
     if (!isMarked(node)) findings.push({ line: lineAt(node.getStart(source)) + 1 })
   }
 
@@ -352,16 +368,20 @@ export function findDroppedReadErrorsInSource(fileName, src) {
   return findings
 }
 
-/** [{ file, line }] for every dropped read error on a money path under `root` (the src directory). */
+/**
+ * [{ file, line }] under `root` (the src directory): every dropped read error
+ * on a money path, and elsewhere those of a credential lookup.
+ */
 export function findDroppedReadErrors(root) {
   const findings = []
   for (const dir of SCANNED_DIRS) {
     for (const full of walk(path.join(root, dir))) {
       const file = path.relative(root, full).split(path.sep).join('/')
-      if (!MONEY_PATH.test(file)) continue
+      const only = MONEY_PATH.test(file) ? null : CREDENTIAL_LOOKUP
       const src = fs.readFileSync(full, 'utf8')
+      if (only && !only.test(src)) continue
       if (GENERATED_HEADER.test(src.slice(0, 600))) continue
-      for (const finding of findDroppedReadErrorsInSource(file, src)) findings.push({ file, ...finding })
+      for (const finding of findDroppedReadErrorsInSource(file, src, only)) findings.push({ file, ...finding })
     }
   }
   return findings.sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line)

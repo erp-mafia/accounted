@@ -1389,11 +1389,15 @@ async function resolveHomeDomainOutcome(
   // membership exists: the partner owner between allowlisted signup and team
   // provisioning. Without this the layout-level exemption in
   // resolveBrandDomainBounce (lib/auth/brand-signup-gate.ts) is unreachable,
-  // because this redirect runs first. Fail-closed lookup: an allowlist query
-  // error reads as "not allowlisted" and falls through to the platform
-  // redirect, which is the pre-existing behavior.
-  if (userEmail && (await isEmailOnBrandAllowlist(hostBrand.id, userEmail))) {
-    return { redirectTo: null, cacheOk: true }
+  // because this redirect runs first. A list that could not be read sends
+  // nobody away, like the failed reads above.
+  if (userEmail) {
+    try {
+      if (await isEmailOnBrandAllowlist(hostBrand.id, userEmail)) return { redirectTo: null, cacheOk: true }
+    } catch (error) {
+      console.error('[middleware] home-domain allowlist lookup failed', error)
+      return stay
+    }
   }
 
   const platformUrl = new URL(process.env.NEXT_PUBLIC_APP_URL || 'https://app.gnubok.se')

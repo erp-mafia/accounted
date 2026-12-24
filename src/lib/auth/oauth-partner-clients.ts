@@ -88,8 +88,8 @@ const ROWS_PER_HOST = 50
 
 /**
  * The partner whose active row matches `uri`, or null. Throws when the table
- * cannot be read, so the caller decides how to fail (the allowlist fails
- * closed for the partner and lets the member registrations answer).
+ * cannot be read, so the caller decides how to fail (the allowlist denies the
+ * URI and says that it could not check).
  */
 export async function findPartnerClient(uri: string, client: SupabaseClient): Promise<PartnerClient | null> {
   const host = redirectUriHost(uri)

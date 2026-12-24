@@ -154,6 +154,25 @@ describe('maybeCreatePaymentLinkForInvoice', () => {
     expect(result).toEqual({ ok: false, reason: 'stripe down' })
     expect(log.warn).toHaveBeenCalled()
   })
+
+  it('waits ten seconds for a provider that does not answer, then goes without a link', async () => {
+    vi.useFakeTimers()
+    try {
+      registerProvider(() => new Promise(() => {}))
+      const settled = vi.fn()
+      void maybeCreatePaymentLinkForInvoice(
+        mockClient().client, 'company-1', 'user-1', eligibleInvoice(), log,
+      ).then(settled)
+
+      await vi.advanceTimersByTimeAsync(9_999)
+      expect(settled).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1)
+      expect(settled).toHaveBeenCalledWith({ ok: false, reason: expect.any(String) })
+      expect(log.warn).toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })
 
 describe('applyPaymentLinkToInvoice', () => {
