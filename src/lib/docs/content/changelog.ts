@@ -35,6 +35,10 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
+### Journal entries: a year an SIE import holds (2026-12)
+
+- **Fix: a journal write to a fiscal year that an SIE import, or the undo of one, still holds answers \`409 SIE_IMPORT_UNFINISHED\`** (2026-12-24) on the endpoints that post through the bookkeeping engine; \`message\` and \`recovery_hint\` are the code's own. **Before**, it answered \`500 BOOKKEEPING_DATABASE_ERROR\`, which is retryable, so a retry met the same import. Wait until the import is completed or undone, then send the request again with a new \`Idempotency-Key\`. A staged storno that a person approves in the app meanwhile stays open for a new approval; an approval through the API or an assistant closes it, as before, now with this code. The API version date is unchanged.
+
 ### API keys: a key that could not be checked (2026-12)
 
 - **Behaviour change: a key that could not be looked up answers \`503 TRANSIENT_ERROR\`, no longer \`401 UNAUTHORIZED\`** (2026-12-24). It says nothing about the key and nothing was run: keep the key, wait the seconds in \`Retry-After\` and send the same request again. \`401\` now means that the key itself is not accepted. \`GET /api/events\` answers the same, an MCP tool call gets a retryable tool error with \`details.retry_after_seconds\`, and the OAuth token endpoint answers \`503 temporarily_unavailable\`: keep the refresh token and try again. Every \`503 TRANSIENT_ERROR\` carries \`Retry-After\`. The API version date is unchanged.

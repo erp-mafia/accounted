@@ -92,7 +92,11 @@ export const FIXABLE_REFUSALS: Readonly<Record<string, FixableRefusal>> = {
   // ensureFiscalPeriod returns the year it created. The other import lies
   // outside the proposal; once it is done the same proposal is right. The
   // link opens the import history, where Fortsätt and Ångra import are.
-  SIE_IMPORT_UNFINISHED: { operationTypes: ['import_sie'], fixHref: IMPORT_HISTORY_HREF },
+  // reverse_entry: the import holds the verifikat's year, and the database
+  // refuses the storno's draft, reverseEntry's first write. Refused at a later
+  // step (the import began in between), at most an unposted draft of the
+  // storno is left: it has no number, and the original stands.
+  SIE_IMPORT_UNFINISHED: { operationTypes: ['import_sie', 'reverse_entry'], fixHref: IMPORT_HISTORY_HREF },
   // import_sie: the fiscal year is closed, or the books are locked through a
   // date the file reaches (planSIEAppend, lib/import/sie-append.ts). Answered
   // after reads only, before the file is archived or a job is queued. The

@@ -235,7 +235,7 @@ function extractCode(error: unknown): string | null {
   return null
 }
 
-// The lock refusals the database raises as plain text are read in
+// The refusals the database raises as plain text are read in
 // lib/errors/database-refusal.ts, once, for every door.
 function databaseRefusalCode(message: string): string | null {
   return databaseRefusal(message)?.code ?? null
@@ -248,7 +248,8 @@ function databaseRefusalCode(message: string): string | null {
  */
 export function isPeriodLockRefusal(error: unknown): boolean {
   if (error === null || error === undefined) return false
-  return databaseRefusal(extractEnglishMessage(error)) !== null
+  const refusal = databaseRefusal(extractEnglishMessage(error))
+  return refusal !== null && refusal.code !== 'SIE_IMPORT_UNFINISHED'
 }
 
 /** The company lock date (enforce_company_lock_date) refused it, not a period's own lock. */

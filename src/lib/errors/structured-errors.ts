@@ -18929,9 +18929,10 @@ const REGISTRY: Record<string, StructuredErrorEntry> = {
  * the rest is on its way, or read it only once loadErrorTexts() has resolved.
  */
 export const FIRST_LOAD_ERROR_CODES = [
-  // getErrorMessage(): the locked-year document refusal and a provider's
-  // refusal of one register.
+  // getErrorMessage(): the locked-year document refusal, a year an SIE import
+  // still holds and a provider's refusal of one register.
   'DOC_UPLOAD_PERIOD_LOCKED',
+  'SIE_IMPORT_UNFINISHED',
   'PROVIDER_RESOURCE_FORBIDDEN',
   // The re-date dialog's answer for a closed year.
   'TARGET_PERIOD_CLOSED',
