@@ -173,7 +173,9 @@ export function ConnectionsSettingsContent() {
   // A nudge arrives with ?bank_connect_switch=<id> (the Att göra row, the
   // notice line, the campaign mails): once the rows and the campaign have
   // loaded, open Koppla banken in switch mode for that Enable Banking row,
-  // once, and drop the param. An id no live row carries opens nothing.
+  // once, and drop the param. An id no live row carries opens nothing and
+  // stays (several banks wait, or this one is switched already): without a
+  // query the address opens Källor, also when this page is reloaded.
   const searchParams = useSearchParams()
   const openBankFlow = bankFlow.open
   const switchId = searchParams.get(SWITCH_DEEP_LINK_PARAM)
@@ -184,9 +186,10 @@ export function ConnectionsSettingsContent() {
   useEffect(() => {
     if (!opAvailable || !switchId || switchHandled.current || !rowsLoaded || !campaignLoaded) return
     const row = enableBankingRows.find((r) => r.id === switchId)
+    if (!row) return
     const timer = setTimeout(() => {
       switchHandled.current = true
-      if (row) openBankFlow('switch', { bank: { bic: '', name: row.bank_name ?? '' }, replaceConnectionId: row.id, context: replacedAccountContext(row, soleTrader), deadline: switchDeadline })
+      openBankFlow('switch', { bank: { bic: '', name: row.bank_name ?? '' }, replaceConnectionId: row.id, context: replacedAccountContext(row, soleTrader), deadline: switchDeadline })
       const url = new URL(window.location.href)
       url.searchParams.delete(SWITCH_DEEP_LINK_PARAM)
       window.history.replaceState(window.history.state, '', url.pathname + url.search)

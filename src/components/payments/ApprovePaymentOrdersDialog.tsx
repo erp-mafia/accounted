@@ -2,12 +2,12 @@
 
 import { useMemo, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
-import { Dialog, DialogContent, DialogDescription, DialogFailure, DialogFooter, DialogHeader, DialogTitle, useDialogFailure } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogFailure, DialogFooter, DialogHeader, DialogTitle, useDialogFailure, DialogConsequence } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
-import { cn, formatCurrency } from '@/lib/utils'
-import { approvePaymentOrders, orderInvoiceLabel, payeeLabel, PaymentsClientError, type PaymentOrder } from './payments-client'
+import { formatCurrency } from '@/lib/utils'
+import { approvePaymentOrders, orderInvoiceLabel, payeeLabel, paymentReferenceLabel, PaymentsClientError, type PaymentOrder } from './payments-client'
 import { RequestSigningLinkButton } from './RequestSigningLinkDialog'
 import { DocumentCheckLine, InvoiceDocumentButton, InvoiceDocumentSheet, PaymentBesideDocument, paymentFromOrder } from './InvoiceDocumentPreview'
 
@@ -29,8 +29,9 @@ function confirmKey(order: Pick<PaymentOrder, 'id' | 'supplier_invoice_id'>): st
  * front). An order to an account that is new for the supplier or differs from
  * the supplier card is confirmed one by one; the server refuses the approval
  * without those confirmations. Drafts are often prepared by someone else (an
- * agent, the byrå), so the approver sees each invoice's document beside the
- * payment: beside it for one order, behind a document icon per row for several.
+ * agent, the byrå), so the approver sees each payment's account and reference,
+ * and each invoice's document beside the payment: beside it for one order,
+ * behind a document icon per row for several.
  */
 export function ApprovePaymentOrdersDialog({ orders, onOpenChange, onApproved, onRequestSignature }: ApprovePaymentOrdersDialogProps) {
   const t = useTranslations('bank_payments')
@@ -99,8 +100,9 @@ export function ApprovePaymentOrdersDialog({ orders, onOpenChange, onApproved, o
   return (
     <Dialog open onOpenChange={onOpenChange}>
       <DialogContent
-        // max-w-xl keeps the three footer buttons on one line for the usual case.
-        className={cn('outline-none', payments.length === 1 ? 'max-w-4xl' : 'max-w-xl')}
+        // One payment sits beside its invoice (document); several are a list (form).
+        className="outline-none"
+        size={payments.length === 1 ? 'document' : 'form'}
         // Focus starts on the dialog itself, not on the first document icon:
         // Tab reaches the rows from the top.
         onOpenAutoFocus={(event) => {
@@ -125,6 +127,7 @@ export function ApprovePaymentOrdersDialog({ orders, onOpenChange, onApproved, o
           <ul className="max-h-80 overflow-y-auto text-[13px]">
             {orders.map((o, index) => {
               const needsConfirmation = toConfirm.includes(o)
+              const reference = paymentReferenceLabel(o.reference_type, o.reference)
               return (
                 <li key={o.id} className="space-y-1 border-b-hairline py-2.5">
                   <div className="flex items-center justify-between gap-3">
@@ -137,10 +140,10 @@ export function ApprovePaymentOrdersDialog({ orders, onOpenChange, onApproved, o
                   {needsConfirmation ? (
                     <>
                       {confirmPayee(o)}
-                      <DocumentCheckLine payment={payments[index]} skipMissing className="pl-6" />
+                      <DocumentCheckLine payment={payments[index]} lead={reference} skipMissing className="pl-6" />
                     </>
                   ) : (
-                    <DocumentCheckLine payment={payments[index]} lead={payeeLabel(o)} skipMissing />
+                    <DocumentCheckLine payment={payments[index]} lead={[payeeLabel(o), reference].filter(Boolean).join(' · ')} skipMissing />
                   )}
                   {o.counter_account && <p className="text-xs text-muted-foreground">{t('manual_booked_against', { account: o.counter_account })}</p>}
                 </li>
@@ -151,7 +154,11 @@ export function ApprovePaymentOrdersDialog({ orders, onOpenChange, onApproved, o
         <InvoiceDocumentSheet payment={payments.find((p) => p.key === documentKey) ?? null} onClose={() => setDocumentKey(null)} />
         {/* Three buttons can outgrow one line (a longer count, English): let the footer wrap instead of clipping the first button. */}
         <DialogFooter className="sm:flex-wrap sm:gap-y-2">
-          {failure && <DialogFailure>{failure}</DialogFailure>}
+          {failure ? (
+            <DialogFailure>{failure}</DialogFailure>
+          ) : (
+            <DialogConsequence>{t('approve_consequence', { count: orders.length })}</DialogConsequence>
+          )}
           <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={busy}>
             {t('cancel')}
           </Button>

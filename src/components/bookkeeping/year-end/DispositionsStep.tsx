@@ -15,9 +15,10 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { ArrowRightIcon, CheckCircleIcon, ExclamationTriangleIcon } from '@/components/icons'
-import { formatCurrency } from '@/lib/utils'
+import { formatCurrency, formatDate } from '@/lib/utils'
 import { useToast } from '@/components/ui/use-toast'
 import { AttnLine } from '@/components/ui/attn-line'
+import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { DepreciationPanel } from './DepreciationPanel'
 import { EfDeclarationSection } from './EfDeclarationSection'
 import { DeferredTaxCard } from './DeferredTaxCard'
@@ -26,12 +27,19 @@ import { Ink2ShareSales } from '@/components/reports/Ink2ShareSales'
 import { LossCarryforwardRegister, LossRegisterDeficitHint } from './LossCarryforwardRegister'
 import type {
   BolagsskattBasis,
+  CompletedDisposition,
   DispositionsProposal,
   ProposedDisposition,
   DispositionKind,
   TaxAdjustmentSnapshot,
 } from '@/lib/bokslut/types'
 import { TAX_BASE_CHOICE_KINDS } from '@/lib/bokslut/types'
+import {
+  createTaxAdjustmentDraft,
+  emptyTaxDraft,
+  shownTaxAdjustments,
+  type TaxAdjustmentDraft,
+} from '@/lib/bokslut/tax-provision/tax-adjustment-draft'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 import { filesIncomeReturn, supportsCorporateTaxDispositions } from '@/lib/company/entity-type'
 import { parseAmountInput } from '@/lib/money'
@@ -47,15 +55,6 @@ interface DispositionsStepProps {
 interface UiState {
   /** kind → user-controlled selection state */
   selections: Record<string, { accept: boolean; overrideAmount?: number; lockedSkip: boolean }>
-}
-
-interface TaxAdjustmentDraft {
-  nonDeductibleExpenses: string
-  nonTaxableIncome: string
-  /** INK2S 4.14 a: outnyttjat underskott från föregående beskattningsår. */
-  deficitCarryforward: string
-  /** Keyed by account number; the detected list depends on the legal form. */
-  detectedAccounts: Record<string, boolean>
 }
 
 // Why "Bokför valda dispositioner" is off while a booked bolagsskatt does not
@@ -97,6 +96,8 @@ export function DispositionsStep({
   // A failed recompute, with the choices it was for: shown only while they still are.
   const [previewError, setPreviewError] = useState<{ query: string; message: string } | null>(null)
   const [previewAttempt, setPreviewAttempt] = useState(0)
+  // The booked tax the user has asked to storno, while the confirm is open.
+  const [reverseTarget, setReverseTarget] = useState<CompletedDisposition | null>(null)
   const wantedQuery = proposal ? previewQuery(proposal, ui) : ''
   const previewStale = wantedQuery !== previewedQuery
 
@@ -260,6 +261,24 @@ export function DispositionsStep({
     }
   }, [proposal, ui, periodId, onContinue, toast, taxDepreciationDirty, previewStale])
 
+  // ---- Storno of the step's own tax voucher; the tax is then proposed again ----
+  const reverseBookedTax = useCallback(async (): Promise<string | null> => {
+    const voucher = reverseTarget?.reversibleVoucher
+    if (!voucher) return null
+    try {
+      const res = await fetch(`/api/bookkeeping/journal-entries/${voucher.id}/reverse`, { method: 'POST' })
+      const body = await res.json().catch(() => null)
+      if (!res.ok) return getUserErrorMessage(body?.error) ?? t('reverse_tax_failed')
+    } catch (err) {
+      return getUserErrorMessage(err, { fallback: t('reverse_tax_failed') })
+    }
+    toast({ title: t('reverse_tax_done', { voucher: voucher.voucher }), description: t('reverse_tax_done_next') })
+    setPostError(null)
+    // Not awaited: the dialog closes now, the step shows its own loading.
+    void loadProposals()
+    return null
+  }, [reverseTarget, loadProposals, t, toast])
+
   // ---- Render branches ----
   if (loading) {
     return (
@@ -277,9 +296,11 @@ export function DispositionsStep({
 
   if (!proposal) return null
 
-  const hasCorrectionRequired = proposal.completedDispositions?.some(
+  const correctionRequired = proposal.completedDispositions?.find(
     (item) => item.status === 'needs_correction',
-  ) ?? false
+  )
+  const hasCorrectionRequired = correctionRequired !== undefined
+  const correctionHint = correctionRequired?.reversibleVoucher ? t('reverse_tax_first') : TAX_CORRECTION_REQUIRED
 
   // By capability, never by form name. Depreciation applies to every form
   // (skattemässig hanteras separat). A form that files an NE return replaces
@@ -456,10 +477,40 @@ export function DispositionsStep({
               {completed.warnings.map((warning) => (
                 <p key={warning} className="text-sm text-attn">{warning}</p>
               ))}
+              {completed.reversibleVoucher && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setReverseTarget(completed)}
+                  disabled={!canWrite}
+                  title={lockedTitle}
+                >
+                  {t('reverse_tax')}
+                </Button>
+              )}
             </CardContent>
           )}
         </Card>
       ))}
+
+      <ConfirmDialog
+        open={reverseTarget !== null}
+        onOpenChange={(open) => {
+          if (!open) setReverseTarget(null)
+        }}
+        title={t('reverse_tax_confirm_title')}
+        description={
+          reverseTarget?.reversibleVoucher
+            ? t('reverse_tax_confirm', {
+                voucher: reverseTarget.reversibleVoucher.voucher,
+                amount: formatCurrency(reverseTarget.amount),
+                date: formatDate(reverseTarget.reversibleVoucher.date),
+              })
+            : undefined
+        }
+        confirmLabel={t('reverse_tax')}
+        onConfirm={reverseBookedTax}
+      />
 
       {proposal.proposals.length === 0
         && (proposal.completedDispositions ?? []).length === 0 && (
@@ -517,7 +568,7 @@ export function DispositionsStep({
 
       {hasCorrectionRequired && postError !== TAX_CORRECTION_REQUIRED && (
         <p className="text-sm text-attn" role="status">
-          {TAX_CORRECTION_REQUIRED}
+          {correctionHint}
         </p>
       )}
 
@@ -538,7 +589,7 @@ export function DispositionsStep({
             (taxDepreciationDirty
               ? 'Spara ändringarna i skattemässig avskrivning innan du fortsätter.'
               : hasCorrectionRequired
-                ? TAX_CORRECTION_REQUIRED
+                ? correctionHint
                 : undefined)
           }
         >
@@ -575,9 +626,7 @@ function TaxAdjustmentsCard({
   onSave: () => void
 }) {
   const { canWrite, lockedTitle } = useViewerLock()
-  const detected = snapshot.items.filter(
-    (item) => item.source === 'detected' && item.accountNumber && item.amount > 0,
-  )
+  const detected = shownTaxAdjustments(snapshot)
   const t = useTranslations('dispositions_tax_basis')
   const computation = taxProposal?.computation
   // The proposals the preview counts on but has not booked: they lead from
@@ -596,13 +645,13 @@ function TaxAdjustmentsCard({
           <div className="space-y-3">
             <Label>Upptäckt i bokföringen</Label>
             {detected.map((item) => {
-              const account = item.accountNumber as string
+              const account = item.accountNumber
               return (
                 <div key={item.sourceKey} className="flex items-center justify-between gap-4">
                   <div className="flex items-center gap-3">
                     <Checkbox
                       id={`tax-adjustment-${account}`}
-                      checked={draft.detectedAccounts[account] ?? false}
+                      checked={draft.detectedAccounts[account] ?? item.included}
                       onCheckedChange={(checked) =>
                         onChange({
                           ...draft,
@@ -973,13 +1022,6 @@ function keepSelections(proposal: DispositionsProposal, prev: UiState): UiState 
   return { selections }
 }
 
-const emptyTaxDraft: TaxAdjustmentDraft = {
-  nonDeductibleExpenses: '0',
-  nonTaxableIncome: '0',
-  deficitCarryforward: '0',
-  detectedAccounts: {},
-}
-
 function createUiState(proposal: DispositionsProposal): UiState {
   const selections: UiState['selections'] = {}
   proposal.proposals.forEach((item, index) => {
@@ -991,33 +1033,6 @@ function createUiState(proposal: DispositionsProposal): UiState {
     }
   })
   return { selections }
-}
-
-function createTaxAdjustmentDraft(
-  snapshot: TaxAdjustmentSnapshot | undefined,
-): TaxAdjustmentDraft {
-  if (!snapshot) return emptyTaxDraft
-  const manualNonDeductible = snapshot.items.find(
-    (item) => item.sourceKey === 'manual:non_deductible_expenses',
-  )
-  const manualNonTaxable = snapshot.items.find(
-    (item) => item.sourceKey === 'manual:non_taxable_income',
-  )
-  const manualDeficit = snapshot.items.find(
-    (item) => item.sourceKey === 'manual:deficit_carryforward',
-  )
-  const detectedAccounts: Record<string, boolean> = {}
-  for (const item of snapshot.items) {
-    if (item.source === 'detected' && item.accountNumber) {
-      detectedAccounts[item.accountNumber] = Boolean(item.included)
-    }
-  }
-  return {
-    nonDeductibleExpenses: String(manualNonDeductible?.amount ?? 0),
-    nonTaxableIncome: String(manualNonTaxable?.amount ?? 0),
-    deficitCarryforward: String(manualDeficit?.amount ?? 0),
-    detectedAccounts,
-  }
 }
 
 function parseNonNegativeAmount(value: string): number {

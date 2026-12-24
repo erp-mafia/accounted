@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { ExtensionSettings } from '@/lib/extensions/types'
 import type { ImportDocumentsResult } from '../import-documents'
 import {
+  BROWSER_SLICE_LEASE_PREFIX,
   DOCUMENT_IMPORT_RUN_KEY,
   DOCUMENT_IMPORT_SERVER_MAX_FAILURES,
   continuationCursor,
@@ -14,6 +15,7 @@ import {
   documentImportServerMayClaim,
   documentImportServerMayStart,
   foldDocumentImportSlice,
+  isBrowserSliceLease,
   MAX_FAILED_SAMPLES,
   markDocumentImportNeedsReconnect,
   parseDocumentImportRun,
@@ -601,6 +603,11 @@ describe('documentImportServerMayClaim', () => {
     expect(documentImportServerMayClaim(stoppedRun({ lease: lease('2026-11-01T11:05:00Z') }), DAY_LATER)).toBe(true)
   })
 
+  it("waits while a tab's slice holds the run, even one silent past the stall mark", () => {
+    const tabSlice = { owner: `${BROWSER_SLICE_LEASE_PREFIX}tab-1`, until: '2026-11-01T11:15:00Z' }
+    expect(documentImportServerMayClaim(stoppedRun({ lease: tabSlice }), DAY_LATER)).toBe(false)
+  })
+
   it('waits out a failed attempt, and stops after five in a row', () => {
     expect(documentImportServerMayClaim(stoppedRun({ serverFailures: 1, serverRetryAt: '2026-11-01T11:15:00Z' }), DAY_LATER)).toBe(false)
     expect(documentImportServerMayClaim(stoppedRun({ serverFailures: 1, serverRetryAt: '2026-11-01T11:05:00Z' }), DAY_LATER)).toBe(true)
@@ -629,6 +636,14 @@ describe('documentImportDrivenByServer', () => {
     expect(documentImportDrivenByServer(stoppedRun({ ...recent, serverRetryAt: '2026-11-01T11:15:00Z' }), DAY_LATER)).toBe(false)
     expect(documentImportDrivenByServer(stoppedRun({ ...recent, serverFailures: DOCUMENT_IMPORT_SERVER_MAX_FAILURES }), DAY_LATER)).toBe(false)
     expect(documentImportDrivenByServer(stoppedRun({ ...recent, needsReconnect: true }), DAY_LATER)).toBe(false)
+  })
+
+  it("does not read a tab's slice in flight as the server driving", () => {
+    const tabSlice = { owner: `${BROWSER_SLICE_LEASE_PREFIX}tab-1`, until: '2026-11-01T11:15:00Z' }
+    expect(documentImportDrivenByServer(stoppedRun({ lease: tabSlice }), DAY_LATER)).toBe(false)
+    expect(isBrowserSliceLease(tabSlice)).toBe(true)
+    expect(isBrowserSliceLease({ owner: 'worker-1', until: '2026-11-01T11:15:00Z' })).toBe(false)
+    expect(isBrowserSliceLease(undefined)).toBe(false)
   })
 })
 
@@ -676,6 +691,15 @@ describe('a run the server queued after a register job', () => {
       expect(documentImportServerMayStart({ ...queued, needsReconnect: true, startedAt: at(60 * 24) }, job, now)).toBe(false)
       const retrying = { ...queued, serverFailures: 1, serverRetryAt: at(-5), startedAt: at(60 * 24) }
       expect(documentImportServerMayStart(retrying, job, now)).toBe(false)
+    })
+
+    it("waits while a tab's slice holds the old run, and starts once that lease lapsed", () => {
+      const old = { ...finished, startedAt: at(60 * 24) }
+      const heldUntil = (until: string) => ({ ...old, lease: { owner: 'browser:tab-1', until } })
+      expect(documentImportServerMayStart(heldUntil(at(-5)), job, now)).toBe(false)
+      expect(documentImportServerMayStart(heldUntil(at(1)), job, now)).toBe(true)
+      const letGo = { ...queued, startedAt: at(60 * 24), serverFailures: DOCUMENT_IMPORT_SERVER_MAX_FAILURES }
+      expect(documentImportServerMayStart({ ...letGo, lease: { owner: 'browser:tab-1', until: at(-5) } }, job, now)).toBe(false)
     })
 
     it('starts over an unfinished run nobody carries on, once per job', () => {

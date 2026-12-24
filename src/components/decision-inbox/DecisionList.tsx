@@ -26,6 +26,9 @@ import {
 } from '@/components/icons'
 import { BrandMark, GlyphMark } from '@/components/parties/BrandMark'
 import { RowChevron } from '@/components/inkorg/row-parts'
+import { RowFailure } from '@/components/ui/row-failure'
+import { BulkApproveAllButton } from '@/components/pending-operations/bulk/BulkApproveButton'
+import type { BulkApproval } from '@/components/pending-operations/bulk/use-bulk-approval'
 import { toBookAmountLabel, toBookIsMoneyIn } from '@/lib/bookkeeping/to-book'
 import { bookPerDayHref } from '@/lib/transactions/book-per-day'
 import { shortDate } from '@/lib/inkorg/dates'
@@ -201,6 +204,7 @@ export function DecisionList({
   onToggleFold,
   onFoldAction,
   onMarkPreviousSystem,
+  approvals,
 }: {
   list: NextStepList
   /** The place whose rows are listed (shownPlace). */
@@ -241,11 +245,20 @@ export function DecisionList({
   onFoldAction?: (fold: RowFold, action: 'book_together' | 'open_portal' | 'mark_previous') => void
   /** Opens the confirm that marks the previous system's rows as booked there; left out, the fold offers none. */
   onMarkPreviousSystem?: () => void
+  /**
+   * Approving several proposals at once under Godkänn, as Att godkänna does
+   * (use-bulk-approval.tsx): a box on each proposal that may go together,
+   * the approve-all press in the group's head, and why an approval of the
+   * last run did not go through, under its row (by operation id). Left out,
+   * none (a viewer).
+   */
+  approvals?: { bulk: BulkApproval; failures: ReadonlyMap<string, string> }
 }) {
   const t = useTranslations('decision_inbox')
   const tGroups = useTranslations('att_gora_list')
   const tList = useTranslations('to_book_list')
   const tInkorg = useTranslations('inkorg')
+  const tPending = useTranslations('pending')
   const groupLabel = useGroupLabel()
   const askText = useAskText()
   const doorName = useDoorName(mailProvider)
@@ -253,6 +266,9 @@ export function DecisionList({
   const sourceName = (key: SourceKey): string => mailboxOfSourceKey(key) ?? doorName(key as IntakeSourceId)
   // Whether shift was held on the box's press: it extends the selection over a range.
   const shiftHeld = useRef(false)
+  // The proposals that may be approved together (isBulkSelectable): each gets a box under Godkänn.
+  const bulk = shown === 'godkann' ? (approvals?.bulk ?? null) : null
+  const approvable = new Set(approvals ? approvals.bulk.eligible.map((op) => op.id) : [])
 
   const quiet = shown === 'pa_vag'
   const faces = placeRows(list, shown).map((row) => {
@@ -267,24 +283,36 @@ export function DecisionList({
     if (row.subject.kind === 'fold') return renderFold({ row, face, ask }, row.subject.fold)
     const title = face.title ?? (row.subject.kind === 'task' ? tGroups('hantera_row_unnamed') : tList('unnamed'))
     const Verb = GROUP_ICON[row.place]
+    // What the row's box picks: a proposal for approving several at once (Godkänn), else the
+    // document for removing several at once; each list's own selection.
+    const operationId = row.subject.kind === 'proposal' ? row.subject.operationId : null
     const itemId = removableItemId(row)
-    const pickable = selection && itemId !== null && selectable?.has(itemId) ? itemId : null
-    const picked = pickable !== null && (selection?.selectedIds.has(pickable) ?? false)
+    const pick =
+      operationId !== null
+        ? approvals && approvable.has(operationId)
+          ? { id: operationId, selection: approvals.bulk.selection }
+          : null
+        : selection && itemId !== null && selectable?.has(itemId)
+          ? { id: itemId, selection }
+          : null
+    const picked = pick !== null && pick.selection.selectedIds.has(pick.id)
+    // An approval that did not go through says why under its row.
+    const failure = operationId !== null ? (approvals?.failures.get(operationId) ?? null) : null
     return (
-      <li key={row.key} className={cn(ROW_FRAME_CLASS, picked && 'bg-secondary/35', inFold && 'pl-6')}>
+      <li key={row.key} className={cn(ROW_FRAME_CLASS, picked && 'bg-secondary/35', inFold && 'pl-6', failure && 'flex-wrap')}>
         {/* The lists' selection checkbox, in a column of its own beside the row's button and never
             inside it, so a press on the box never opens the row. Every row of every group keeps the
             column, also where nothing can be picked, so the dates stay in line from group to group.
             From a tablet up: a touch screen has no hover to show the box, so no room is kept for it. */}
         <span className="hidden w-6 shrink-0 items-center justify-end md:flex">
-          {pickable && selection && (
+          {pick && (
             <RowSelectCheckbox
               checked={picked}
-              revealed={selection.selectedIds.size > 0}
+              revealed={pick.selection.selectedIds.size > 0}
               onClick={(event) => {
                 shiftHeld.current = event.shiftKey
               }}
-              onCheckedChange={() => selection.toggle(pickable, shiftHeld.current)}
+              onCheckedChange={() => pick.selection.toggle(pick.id, shiftHeld.current)}
               aria-label={tInkorg('bulk_select_row', { name: title })}
             />
           )}
@@ -325,6 +353,11 @@ export function DecisionList({
           </span>
           <RowChevron />
         </button>
+        {failure && (
+          <RowFailure className="basis-full px-2 pb-2 md:pl-8">
+            <span data-ph-mask="">{failure}</span>
+          </RowFailure>
+        )}
       </li>
     )
   }
@@ -410,6 +443,8 @@ export function DecisionList({
   }
 
   const pressExact = shown === 'koppla' && exactCount > 0
+  // Godkänn's approve-all, as Att godkänna's top bar has it: the spot check first when more wait than it shows.
+  const approveAll = bulk !== null && bulk.eligible.length > 0
   const counts = placeCounts(list, proposalCount)
   const countOf = (place: NextStepPlace) => counts.find((entry) => entry.place === place)?.count ?? 0
   const next = nextPlace(list, shown)
@@ -468,8 +503,17 @@ export function DecisionList({
                 {tGroups('exact_press', { count: exactCount })}
               </Button>
             )}
+            {approveAll && (
+              <BulkApproveAllButton
+                bulk={bulk}
+                idle={tPending('approve_proposals', { count: bulk.eligible.length })}
+                onPress={bulk.pressFromList}
+                canWrite
+                rejecting={bulk.rejecting}
+              />
+            )}
             {!quiet && first && (
-              <Button size="toolbar" variant={pressExact || stepLeads ? 'outline' : 'default'} onClick={() => onOpen(first)}>
+              <Button size="toolbar" variant={pressExact || stepLeads || approveAll ? 'outline' : 'default'} onClick={() => onOpen(first)}>
                 {tGroups('start_first')}
               </Button>
             )}
@@ -485,6 +529,12 @@ export function DecisionList({
           <p className="px-2 pb-3 text-[13px] text-muted-foreground">
             {shared && <span className="font-medium text-strong">{LEAD_KEPT.has(shown) ? `${shared} ` : shared}</span>}
             {LEAD_KEPT.has(shown) && tGroups(`lead_${shown}`)}
+          </p>
+        )}
+        {/* Why Godkänn's approve-all takes fewer than the group holds, as Att godkänna says it. */}
+        {bulk && bulk.eligible.length > 0 && bulk.excluded > 0 && (
+          <p className="px-2 pb-3 text-[13px] text-muted-foreground">
+            {tPending('rutin_bulk_split', { together: bulk.eligible.length, apart: bulk.excluded })}
           </p>
         )}
         {stepLine}

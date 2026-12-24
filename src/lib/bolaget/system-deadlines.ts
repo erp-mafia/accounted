@@ -68,7 +68,7 @@ export async function writeSystemDeadline(
       reminder_offsets: [14, 7, 1, 0],
       source_key: draft.sourceKey,
     })
-    if (error) throw new Error(`deadline insert failed: ${error.message}`)
+    if (error) throw new Error(`deadline insert failed: ${error.message}`, { cause: { code: error.code } })
     return
   }
   if (row.is_completed || row.dismissed_at) return

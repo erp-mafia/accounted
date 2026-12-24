@@ -3327,9 +3327,11 @@ async function commitSendInvoice(
   // Freeze the chosen bank account's payee at issue (no-op without a choice).
   const payeeSnapshot = await snapshotInvoicePayee(supabase, companyId, invoice as Invoice)
   if (!payeeSnapshot.ok) {
+    const refusal = getErrorEntry(payeeSnapshot.code)
     return {
-      error: getErrorEntry(payeeSnapshot.code)?.message_sv ?? 'Bankkontot på fakturan kan inte längre användas.',
-      status: 400,
+      error: refusal?.message_sv ?? 'Bankkontot på fakturan kan inte längre användas.',
+      errorCode: payeeSnapshot.code,
+      status: refusal?.httpStatus ?? 400,
     }
   }
   ;(invoice as Invoice).payment_details = payeeSnapshot.payee

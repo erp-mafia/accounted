@@ -1,10 +1,9 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import Link from 'next/link'
-import { useCompany } from '@/contexts/CompanyContext'
 import { useLocale, useTranslations } from 'next-intl'
 import { ExclamationTriangleIcon, SpinnerIcon } from '@/components/icons'
+import { MigrationRestartOffer } from '@/components/import/MigrationRestartOffer'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -39,6 +38,10 @@ interface FiscalYearResetDialogProps {
  * a clear statement of what is deleted (voucher count, year label) and what
  * is NOT (documents are detached, never deleted: BFL 7 kap), and a
  * type-the-name confirmation. Every guard is re-enforced server-side.
+ *
+ * A year with retained import history is never reset. Whether the company
+ * can start over instead is MigrationRestartOffer's answer, so the dialog
+ * never points at a restart that is closed for the company.
  */
 export function FiscalYearResetDialog({
   periodId,
@@ -49,7 +52,6 @@ export function FiscalYearResetDialog({
 }: FiscalYearResetDialogProps) {
   const t = useTranslations('settings_bookkeeping')
   const errorLocale = useLocale() as ErrorLocale
-  const { role } = useCompany()
   const { toast } = useToast()
   const loadFailedMessage = t('fy_reset_load_failed')
   const [eligibility, setEligibility] = useState<FiscalYearResetEligibility | null>(null)
@@ -215,6 +217,8 @@ export function FiscalYearResetDialog({
               </div>
             ) : null}
 
+            {retainedHistory && <MigrationRestartOffer />}
+
             {!retainedHistory && <div>
               <h3 className="mb-2 text-sm font-medium">{t('fy_reset_summary_heading')}</h3>
               <dl className="divide-y-hairline border-y-hairline">
@@ -271,13 +275,6 @@ export function FiscalYearResetDialog({
 
         <DialogFooter>
           {failure && <DialogFailure>{failure}</DialogFailure>}
-          {retainedHistory && role === 'owner' && (
-            <Button asChild variant="outline">
-              <Link href="/settings/company#archive-start-fresh" onClick={() => handleOpenChange(false)}>
-                {t('fy_reset_archive_action')}
-              </Link>
-            </Button>
-          )}
           <Button
             variant="ghost"
             onClick={() => handleOpenChange(false)}

@@ -16,12 +16,13 @@ import { AgentConnectMenu } from './AgentConnectMenu'
 const WeeklyRunDialog = dynamic(() => import('./WeeklyRunDialog').then((m) => m.WeeklyRunDialog), { ssr: false })
 
 /**
- * Opens a chat in the person's AI with the bookkeeping run typed in. The
- * prompt names no company and no count. `surface`: the page it was started
- * from, Hem or the Inkorg (components/decision-inbox/InkorgNextStep.tsx).
+ * Opens a chat in the person's AI with the run typed in. The prompt names no
+ * company and no count. `surface`: the page it was started from. Hem starts
+ * the whole to-do list (get_task kind "prepare"); the Inkorg's Bokför starts
+ * its bank rows (components/decision-inbox/InkorgNextStep.tsx).
  */
 export function startPreparation(client: AiClient, prompt: string, surface: 'hem' | 'inkorg' = 'hem'): void {
-  trackInstructions('instructions_start_clicked', { item: 'bookkeep', kind: 'workflow', client, surface, target: 'web' })
+  trackInstructions('instructions_start_clicked', { item: surface === 'hem' ? 'prepare' : 'bookkeep', kind: 'workflow', client, surface, target: 'web' })
   openAiConnector(aiPrefilledChatLink(client, prompt))
 }
 
@@ -119,7 +120,7 @@ export function HemNextStep({ step, rest, bookHref, onWeekly }: {
   } else if (step.kind === 'prepare') {
     line = (
       <>
-        {t('step_prepare', { client: clientOf(step.client).name, count: step.rows })}{' '}
+        {t('step_prepare_all', { client: clientOf(step.client).name })}{' '}
         <Link href={bookHref} className={QUIET_LINK}>
           {t('step_prepare_self')}
         </Link>

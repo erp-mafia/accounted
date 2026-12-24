@@ -15,9 +15,9 @@ import { extensionRegistry } from '@/lib/extensions/registry'
 import type { OmbudAppointment } from './ombud-appointment'
 
 /**
- * Why no link or check: the company cannot use the appointment here (no
- * Skatteverket capability, the sender may not act for it, system auth off),
- * no org number, the org number is claimed by another company, or
+ * Why no link or check: the company cannot use the appointment here (a
+ * sandbox, no Skatteverket capability, the sender may not act for it, system
+ * auth off), no org number, the org number is claimed by another company, or
  * Skatteverket's ombud service did not answer.
  */
 export type OmbudLinkRefusalCode =

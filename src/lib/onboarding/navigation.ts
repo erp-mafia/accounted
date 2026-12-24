@@ -64,6 +64,20 @@ export function previousStepIndex<S>(draft: NavigationDraft<S>): number {
   return -1
 }
 
+/**
+ * An earlier entry whose state matches, or -1. A question can have been asked
+ * more than once: `first` is where the flow first came to it, `latest` where
+ * it got the answer it stands on now.
+ */
+export function earlierIndex<S>(
+  draft: NavigationDraft<S>,
+  matches: (state: S) => boolean,
+  visit: 'first' | 'latest',
+): number {
+  const earlier = draft.entries.slice(0, draft.index).map((entry) => matches(entry.state))
+  return visit === 'first' ? earlier.indexOf(true) : earlier.lastIndexOf(true)
+}
+
 export type BackMove =
   | { kind: 'history'; distance: number }
   | { kind: 'restore'; index: number }

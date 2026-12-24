@@ -188,6 +188,12 @@ describe('a deleted inbox item is put back from the copy its deletion kept', () 
     // so usage (which counts read documents by created_at) keeps it in August and adds nothing to this month.
     expect(await itemRow(itemId)).toEqual(before)
     expect((before.created_at as Date).toISOString()).toBe(ARRIVED)
+    // Placed by a person, whole as the table's check asks: the inflow sorter does not take it out again.
+    const { rows: placed } = await getPool().query(
+      'SELECT sorted_as, sort_reason, sort_confidence, sorted_at IS NOT NULL AS dated FROM public.invoice_inbox_items WHERE id = $1',
+      [itemId],
+    )
+    expect(placed).toEqual([{ sorted_as: 'inkommande', sort_reason: 'person_returned', sort_confidence: 'exact', dated: true }])
     expect(vi.mocked(proposeBankMatchForInboxItem)).toHaveBeenCalledWith(expect.anything(), companyId, itemId, expect.anything())
     // Back in the inbox, so no longer among the deleted.
     expect(await removedIds(as(ownerId, companyId))).not.toContain(itemId)
@@ -220,6 +226,17 @@ describe('a deleted inbox item is put back from the copy its deletion kept', () 
     expect((await removedIds(as(ownerId, companyId))).filter((id) => id === itemId)).toHaveLength(1)
     expect(await restoreInboxItem(as(ownerId, companyId), itemId)).toMatchObject({ ok: true })
     expect((await itemRow(itemId))?.email_subject).toBe('Rättad efter att den lades tillbaka')
+  })
+
+  it('put back, it is not taken out by the system again, only by a person', async () => {
+    const itemId = await inboxItem(await document())
+    const because = { id: 'private_purchase' as const, result: 'pass' as const, detail: null }
+    expect(await deleteInboxItem(as(ownerId, companyId), itemId, { because })).toMatchObject({ ok: true })
+    expect(await restoreInboxItem(as(ownerId, companyId), itemId)).toMatchObject({ ok: true })
+
+    expect(await deleteInboxItem(as(ownerId, companyId), itemId, { because })).toEqual({ ok: false, code: 'INBOX_ITEM_NOT_FOUND' })
+    expect(await itemRow(itemId)).not.toBeNull()
+    expect(await deleteInboxItem(as(ownerId, companyId), itemId)).toMatchObject({ ok: true })
   })
 
   it('is refused when the same mail was delivered again meanwhile: the key it is recognised by is taken', async () => {

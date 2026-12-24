@@ -114,8 +114,8 @@ export const COMPANY_FEATURES = {
   },
   inflow_sorter: {
     env: 'INFLOW_SORTER_COMPANY_IDS',
-    // Named companies only: the sorter's decisions roll out one company at a time.
-    allTokens: [],
+    // `*` opens it for every company: it rolled out one company at a time (Arcim, then ten) before
+    // it went to everyone on 2026-12-23.
     gates: 'The inflow sorter writing its decision on each inbox item as the reading lands: an exact reminder or copy linked to its supplier invoice, a letter to handle as a task in Att göra (Hantera), and the lists reading those decisions',
   },
   receipt_hunt: {

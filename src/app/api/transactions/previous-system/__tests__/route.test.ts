@@ -43,6 +43,8 @@ function tx(id: string, date: string, extra: Row = {}): Row {
     id,
     company_id: COMPANY,
     date,
+    amount: -100,
+    currency: 'SEK',
     is_business: null,
     is_ignored: false,
     journal_entry_id: null,
@@ -74,8 +76,10 @@ function writeTo(rows: Row[]): TableMockResolver {
 }
 
 /**
- * A migrated company: the imported books end on CUTOFF. `open` is what
- * public.open_bank_rows holds; a booked or ignored row is simply not in it.
+ * A migrated company: the imported books end on CUTOFF and hold each row up to
+ * it on a verifikat of its own (what explains a row is tested in
+ * lib/transactions). `open` is what public.open_bank_rows holds; a booked or
+ * ignored row is simply not in it.
  */
 function seed(
   open: Row[],
@@ -83,32 +87,39 @@ function seed(
     imported = true,
     importRow = {},
     cashAccounts = [],
-    lines = [],
-  }: { imported?: boolean; importRow?: Row; cashAccounts?: Row[]; lines?: Row[] } = {},
+  }: { imported?: boolean; importRow?: Row; cashAccounts?: Row[] } = {},
 ) {
+  const own = open.filter((r) => String(r.date) <= CUTOFF)
   db = createRowsMockSupabase(withImportedEntries({
     sie_imports: imported ? [{ id: 'import-1', company_id: COMPANY, status: 'completed', ...importRow }] : [],
     journal_entries: [
       { id: 'e-1', company_id: COMPANY, entry_date: CUTOFF, status: 'posted', source_type: 'import', description: 'Bankavgift' },
+      ...own.map((r) => ({ id: `own-${r.id}`, company_id: COMPANY, entry_date: r.date, status: 'posted', source_type: 'import', description: 'Inköp' })),
     ],
-    journal_entry_lines: lines,
     cash_accounts: cashAccounts,
     open_bank_rows: open.map((r) => ({ ...r })),
+    unbooked_bank_rows: open,
   }))
   db.setTable('transactions', writeTo(open))
+  db.setTable('rpc:get_unexplained_bank_legs_json', (chain) => {
+    const account = (chain[0].args[0] as { p_account_number: string | null }).p_account_number
+    const ledger = (r: Row) => cashAccounts.find((a) => a.id === r.cash_account_id)?.ledger_account ?? '1930'
+    return {
+      data: own.filter((r) => !account || ledger(r) === account).map((r) => ({
+        journal_entry_id: `own-${r.id}`, entry_date: r.date, status: 'posted', source_type: 'import',
+        account_number: ledger(r), debit_amount: 0, credit_amount: 100,
+      })),
+      error: null,
+    }
+  })
   db.supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'user-1', email: 't@t.se' } }, error: null })
 }
 
-/** Two bank accounts the imported books booked up to the cut-off, so their rows are offered. */
-function bookedAccounts(first: string, second: string) {
+function twoAccounts(first: string, second: string) {
   return {
     cashAccounts: [
       { id: first, company_id: COMPANY, ledger_account: '1930' },
       { id: second, company_id: COMPANY, ledger_account: '1931' },
-    ],
-    lines: [
-      { id: 'l-1', journal_entry_id: 'e-1', account_number: '1930' },
-      { id: 'l-2', journal_entry_id: 'e-1', account_number: '1931' },
     ],
   }
 }
@@ -159,7 +170,7 @@ describe('GET /api/transactions/previous-system', () => {
       tx('f1', '2026-05-04', { cash_account_id: first }),
       tx('s1', '2026-06-04', { cash_account_id: second }),
       tx('s2', CUTOFF, { cash_account_id: second }),
-    ], bookedAccounts(first, second))
+    ], twoAccounts(first, second))
 
     const scoped = await parseJsonResponse<{ data: unknown }>(await get(`?cash_account_id=${first}`))
     expect(scoped.status).toBe(200)
@@ -258,7 +269,7 @@ describe('POST /api/transactions/previous-system', () => {
       tx('s1', '2026-06-04', { cash_account_id: second }),
       tx('s2', CUTOFF, { cash_account_id: second }),
     ]
-    seed(rows, bookedAccounts(first, second))
+    seed(rows, twoAccounts(first, second))
 
     const { status, body } = await parseJsonResponse<{ data: unknown }>(await post({ cutoff: CUTOFF, cash_account_id: first }))
     expect(status).toBe(200)

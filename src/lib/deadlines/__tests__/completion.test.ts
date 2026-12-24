@@ -49,7 +49,9 @@ describe('setDeadlineCompletion', () => {
     const done = setup()
     done.enqueueMany([{ data: deadline() }, { data: deadline({ is_completed: true }) }])
     await setDeadlineCompletion(done.ctx, { deadlineId: DEADLINE_ID, isCompleted: true, doneOn: '2026-11-12' }, { dryRun: false, tickRule: null })
-    expect(done.findCall('deadlines', 'update')).toEqual([{ is_completed: true, completed_at: '2026-11-12T12:00:00.000Z' }])
+    expect(done.findCall('deadlines', 'update')).toEqual([
+      { is_completed: true, completed_at: '2026-11-12T12:00:00.000Z', status_changed_at: '2026-11-13T10:00:00.000Z' },
+    ])
 
     const back = setup()
     back.enqueueMany([{ data: deadline({ is_completed: true }) }, { data: deadline() }])

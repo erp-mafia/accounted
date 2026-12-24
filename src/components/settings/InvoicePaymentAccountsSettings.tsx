@@ -351,8 +351,16 @@ export function InvoicePaymentAccountsSettings({
     setForm((current) => ({ ...current, [field]: value }))
   }
 
+  /** The write went through and is said to have: a list that cannot be read again says that itself, not that the save failed. */
   async function afterWrite(description: string) {
-    const fresh = await load()
+    toast({ title: t('saved_title'), description })
+    let fresh: Awaited<ReturnType<typeof load>>
+    try {
+      fresh = await load()
+    } catch (err) {
+      setLoadError(getUserErrorMessage(err))
+      return
+    }
     await invalidateReferenceData(['ref:cash-accounts', 'company_settings'])
     // The mirror trigger rewrote the legacy map from the default accounts;
     // derive the same values here so sibling forms (the invoice editor's
@@ -379,7 +387,6 @@ export function InvoicePaymentAccountsSettings({
       iban: sek?.iban ?? null,
       bic: sek?.bic ?? null,
     })
-    toast({ title: t('saved_title'), description })
   }
 
   async function saveEdit() {

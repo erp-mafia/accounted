@@ -149,19 +149,26 @@ describe('findCompanyRoleByPick', () => {
   })
 })
 
+// The archived filter is the query's own, so the mock applies it.
 function mockMemberships(
-  companies: Array<{ id: string; org_number: string | null; archived_at: string | null }>,
+  companies: Array<{ id: string; org_number: string | null; archived_at: string | null; created_at?: string }>,
+  error: { message: string } | null = null,
 ) {
-  return {
-    from: vi.fn().mockReturnValue({
-      select: vi.fn().mockReturnValue({
-        eq: vi.fn().mockResolvedValue({
-          data: companies.map((company) => ({ company })),
-          error: null,
-        }),
-      }),
+  let rows = companies
+  const query = {
+    select: () => query,
+    eq: () => query,
+    is: (column: string) => {
+      if (column === 'companies.archived_at') rows = rows.filter((company) => !company.archived_at)
+      return query
+    },
+    order: () => query,
+    range: async () => ({
+      data: error ? null : rows.map((c) => ({ role: 'owner', companies: { created_at: null, ...c, name: 'Test', company_settings: null } })),
+      error,
     }),
   }
+  return { from: vi.fn(() => query) }
 }
 
 describe('findOwnCompanyByOrgNumber', () => {
@@ -201,6 +208,26 @@ describe('findOwnCompanyByOrgNumber', () => {
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     expect(await findOwnCompanyByOrgNumber(supabase as any, 'user-1', '5591715734')).toBeNull()
+  })
+
+  it('opens the oldest of several copies', async () => {
+    const supabase = mockMemberships([
+      { id: 'new', org_number: '5560125790', archived_at: null, created_at: '2026-10-02T08:00:00+00:00' },
+      { id: 'old', org_number: '5560125790', archived_at: null, created_at: '2025-01-15T08:00:00+00:00' },
+    ])
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    expect(await findOwnCompanyByOrgNumber(supabase as any, 'user-1', '5560125790')).toBe('old')
+  })
+
+  it('leads on to the journey, which asks again, when the companies cannot be read', async () => {
+    const supabase = mockMemberships([], { message: 'connection reset' })
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    expect(await findOwnCompanyByOrgNumber(supabase as any, 'user-1', '5560125790')).toBeNull()
+    expect(consoleError).toHaveBeenCalled()
+    consoleError.mockRestore()
   })
 
   it('returns null without querying for a non org-number value', async () => {

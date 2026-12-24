@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   backMove,
+  earlierIndex,
   previousStepIndex,
   readHistoryMarker,
   readNavigationDraft,
@@ -114,10 +115,9 @@ export function useOnboardingNavigation<S>(options: Options<S>) {
     goTo(draft.current ? previousStepIndex(draft.current) : -1, fallback)
   }, [goTo])
 
-  const backTo = useCallback((matches: (state: S) => boolean, fallback: () => void) => {
+  const backTo = useCallback((matches: (state: S) => boolean, fallback: () => void, visit: 'first' | 'latest' = 'first') => {
     if (latest.current.blocked) return
-    const current = draft.current
-    goTo(current?.entries.findIndex((entry, index) => index < current.index && matches(entry.state)) ?? -1, fallback)
+    goTo(draft.current ? earlierIndex(draft.current, matches, visit) : -1, fallback)
   }, [goTo])
 
   /**

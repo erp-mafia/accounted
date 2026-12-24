@@ -8,11 +8,12 @@
  */
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import JSZip from 'jszip'
+import { PDF } from '@libpdf/core'
 import { PDFDict, PDFDocument, PDFName, PDFStream, StandardFonts, degrees } from 'pdf-lib'
 import { createTableMockSupabase, type TableMockResolver } from '@/tests/helpers'
 import { sha256Hex } from '../document'
 import type { SigningRequestRow } from '../types'
-import { COMPANY, DOC, HOUR, PN, REQ, SENDER, attachStorage, onePagePdf, requestRow, testLogger, type TestLogger } from './fixtures'
+import { COMPANY, DOC, HOUR, PN, REQ, SENDER, attachStorage, onePagePdf, pdfWithReplacedCatalog, requestRow, testLogger, type TestLogger } from './fixtures'
 
 const upload = vi.hoisted(() => ({ uploadDocument: vi.fn() }))
 vi.mock('@/lib/core/documents/document-service', () => upload)
@@ -180,6 +181,20 @@ describe('sealSigningRequest', { timeout: 20_000 }, () => {
     expect(evidence).toContain('Łukasz Żółć Undertecknare ŁUKASZ ŻÓŁĆ')
     expect(evidence).not.toContain('Org.nr')
     expect(evidence).not.toContain('?')
+  })
+
+  it('writes a signed PDF a strict reader can open when the original holds two versions of an object', async () => {
+    const replaced = pdfWithReplacedCatalog('Hyresavtal med ny katalog')
+    files.set(STORAGE_PATH, replaced)
+    request = requestRow({ ...request!, document_sha256: sha256Hex(replaced) })
+    await sealSigningRequest(db.supabase as never, REQ, log)
+    // Recovered: the file's object table points wrong, and the reader searched the bytes for the objects instead. Not every reader does.
+    expect((await PDF.load(replaced)).recoveredViaBruteForce).toBe(false)
+    expect((await PDF.load(signedBytes())).recoveredViaBruteForce).toBe(false)
+    const pages = await pagesText(signedBytes())
+    expect(pages).toHaveLength(2)
+    expect(pages[0]).toContain('Hyresavtal med ny katalog')
+    expect(pages[0]).toContain(STAMP)
   })
 
   it('carries many signers over as many Signeringsbevis pages as it takes, every one of them named', async () => {

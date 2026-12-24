@@ -5,6 +5,7 @@ import { useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { ArrowTopRightOnSquareIcon } from '@/components/icons'
 import { Button, type ButtonProps } from '@/components/ui/button'
+import { RowFailure } from '@/components/ui/row-failure'
 import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import {
   canAddPortal,
@@ -48,6 +49,7 @@ export function MissingFocusStage({
   onFiles,
   onAddPortal,
   canWrite = true,
+  failure = null,
 }: {
   purchase: MissingPurchase
   decision: MissingDecision
@@ -57,8 +59,10 @@ export function MissingFocusStage({
   /** It just got its underlag: "Klart" sits over it while it leaves. */
   finishing: boolean
   onFiles: (files: File[]) => void
-  /** Saves the purchase's supplier as a portal at this link; resolves true when it was saved. */
-  onAddPortal?: (url: string) => Promise<boolean>
+  /** Saves the purchase's supplier as a portal at this link; resolves null when it was saved, or why not. */
+  onAddPortal?: (url: string) => Promise<string | null>
+  /** Why its last file was refused (too large, unreadable): one red line under the actions. */
+  failure?: string | null
   /** False for a read-only member: no file can be chosen or dropped. */
   canWrite?: boolean
 }) {
@@ -155,14 +159,15 @@ export function MissingFocusStage({
             )}
           </div>
         )}
+        <RowFailure className="-mt-4">{failure}</RowFailure>
         {portalOffered &&
           onAddPortal &&
           (addingPortal ? (
             <PortalLinkForm
               onSave={async (url) => {
-                const saved = await onAddPortal(url)
-                if (saved) setAddingPortal(false)
-                return saved
+                const failure = await onAddPortal(url)
+                if (!failure) setAddingPortal(false)
+                return failure
               }}
               onCancel={() => setAddingPortal(false)}
             />

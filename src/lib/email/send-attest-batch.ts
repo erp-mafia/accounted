@@ -1,4 +1,4 @@
-import { getEmailService } from '@/lib/email/service'
+import { getCompanyEmailService } from '@/lib/email/company-email-service'
 import { sendOutcome } from '@/lib/email/send-outcome'
 import { getSenderForCompany } from '@/lib/email/brand-sender'
 import {
@@ -31,7 +31,8 @@ interface Rendered {
  *   is never sent twice, even if that means once is missed.
  * - refused: the provider said no, or nothing was handed to it: nothing went
  *   out and a later try may go through.
- * - unavailable: no mail service on this installation; no try ever will.
+ * - unavailable: no mail service on this installation, or a sandbox company;
+ *   no try ever will.
  */
 export type AttestMailOutcome = 'sent' | 'unknown' | 'refused' | 'unavailable'
 
@@ -54,12 +55,12 @@ async function send(
   template: string,
   render: (appName: string | undefined) => Rendered,
 ): Promise<AttestMailSendResult> {
-  let emailService: Awaited<ReturnType<typeof getEmailService>>
+  let emailService: Awaited<ReturnType<typeof getCompanyEmailService>>
   let mail: Rendered
   let sender: Awaited<ReturnType<typeof getSenderForCompany>>
   try {
     // Waits for lib/init, which can fail: then nothing reached the provider either.
-    emailService = await getEmailService()
+    emailService = await getCompanyEmailService(companyId)
     if (!emailService.isConfigured()) {
       log.warn('email service not configured: attest mail skipped', { template })
       return { outcome: 'unavailable' }

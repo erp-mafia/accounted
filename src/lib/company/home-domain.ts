@@ -10,6 +10,9 @@
  * (resolveBrandByHost) and the per-team brand map (resolveBrandsForTeams).
  */
 
+import { isNoCompanyDashboardPath } from '@/lib/company/no-company-routes'
+import { visibleSettingsSections } from '@/lib/navigation/settings-sections'
+
 export interface TeamBrandRef {
   domain: string
   appName: string
@@ -84,6 +87,33 @@ export function isCompanyHomedOnHost(opts: {
   const brand = opts.companyTeamId ? opts.brandByTeam.get(opts.companyTeamId) : undefined
   if (opts.hostBrandTeamId === null) return !brand
   return opts.companyTeamId === opts.hostBrandTeamId
+}
+
+/**
+ * The byrå's pages: its cockpit, and its own settings (its people, its brand
+ * and who may sign up on its domain, its templates, what it pays). The
+ * settings are read from the settings menu's one list, so a page that moves
+ * into the byrå's group is covered without an edit here.
+ */
+const BYRA_PATHS: readonly string[] = [
+  '/clients',
+  '/byra',
+  ...visibleSettingsSections({ hasCompany: true, byraScope: true, byraRole: 'owner', hasMcpExtension: true })
+    .filter((section) => section.group === 'byra')
+    .map((section) => section.href),
+]
+
+/**
+ * Whether a dashboard page opens on every domain: a person's own account
+ * pages, the ones that also open for a person with no company, and the byrå's
+ * pages. Every other page is the active company's, and gives way to the
+ * signpost where that company is homed elsewhere (isCompanyHomedOnHost).
+ */
+export function isCompanylessPage(pathname: string): boolean {
+  return (
+    isNoCompanyDashboardPath(pathname) ||
+    BYRA_PATHS.some((path) => pathname === path || pathname.startsWith(`${path}/`))
+  )
 }
 
 /**

@@ -340,6 +340,14 @@ describe('findInSource', () => {
     expect(rules(`const t = <DialogTitle className="text-xl">Hej</DialogTitle>`, 'components/signing/SigningPage.tsx')).toEqual([])
   })
 
+  it('flags a width class on a dialog: it takes one of the four sizes', () => {
+    expect(rules(`const d = <DialogContent className="max-w-lg">x</DialogContent>`)).toEqual(['dialog-width-class'])
+    expect(rules(`const d = <DialogContent className="focus-visible:outline-none sm:max-w-lg">x</DialogContent>`)).toEqual(['dialog-width-class'])
+    expect(rules(`const d = <DialogContent className={single ? 'max-w-4xl' : 'max-w-2xl'}>x</DialogContent>`)).toEqual(['dialog-width-class'])
+    expect(rules(`const d = <DialogContent size="wide" className="outline-none sm:min-w-[460px]">x</DialogContent>`)).toEqual([])
+    expect(rules(`const d = <DialogContent size="document" className="lg:max-w-6xl">x</DialogContent>`, 'components/bookkeeping/NewJournalEntryDialog.tsx')).toEqual([])
+  })
+
   it('flags a 1px frame drawn with border-y around a hairline list', () => {
     expect(rules(`const l = <ul className="divide-y-hairline border-y border-border" />`)).toEqual(['full-divider'])
     expect(rules(`const l = <ul className="divide-y-hairline border-y-hairline" />`)).toEqual([])

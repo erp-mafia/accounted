@@ -7,7 +7,7 @@
  *
  * Which verifikat the declaration reads is decided in SQL, over posted
  * verifikat only (vat_declaration_special_entries, latest definition in
- * migration 20261130120000). A staged voucher is not in the ledger yet, so
+ * migration 20261223102500). A staged voucher is not in the ledger yet, so
  * the per-verifikat part of that decision is restated here over its lines.
  * Only that part: a manual voucher is never tagged vat_settlement, never a
  * kontantmetod cut-off reversal and never the posted bokslut, so what is left

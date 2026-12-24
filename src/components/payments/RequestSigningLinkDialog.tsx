@@ -3,8 +3,9 @@
 import { useMemo, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogConsequence, DialogContent, DialogDescription, DialogFailure, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
+import { useFailure } from '@/components/ui/lost-failure'
 import { Textarea } from '@/components/ui/textarea'
 import { AttnLine } from '@/components/ui/attn-line'
 import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
@@ -151,8 +152,15 @@ export function RequestSigningLinkPanel({ orders, onClose, onIssued, withHeader 
         <Textarea value={note} maxLength={NOTE_MAX} rows={3} onChange={(e) => setNote(e.target.value)} placeholder={t('note_placeholder')} />
       </label>
       <p className="text-xs text-muted-foreground">{t('valid_hours')}</p>
-      {error && <AttnLine>{error}</AttnLine>}
       <DialogFooter>
+        {error ? (
+          <DialogFailure>{error}</DialogFailure>
+        ) : trimmedEmail && emailValid ? (
+          <DialogConsequence>
+            {/* data-ph-mask: the address is personal data */}
+            <span data-ph-mask="">{t('send_consequence', { email: trimmedEmail })}</span>
+          </DialogConsequence>
+        ) : null}
         <Button type="button" variant="ghost" onClick={onClose} disabled={busy !== null}>
           {t('cancel')}
         </Button>
@@ -222,7 +230,7 @@ export function SigningLinkRowNote({ link, canCancel, onCancelled }: { link: Ope
   const { toast } = useToast()
   const [busy, setBusy] = useState(false)
   // A cancel that failed says so in the row, beside the link that was pressed.
-  const [failure, setFailure] = useState<string | null>(null)
+  const [failure, setFailure] = useFailure()
 
   async function cancel() {
     setBusy(true)

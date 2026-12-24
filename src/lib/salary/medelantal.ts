@@ -104,6 +104,28 @@ export function resolveMedelantalAnstallda(
 }
 
 /**
+ * The figure for the year before the one reported, or null when Accounted
+ * does not know it: the year paid salaries, but nobody in the register was
+ * employed in it and no figure is typed for it. So it is for a year imported
+ * from another system. The iXBRL note then leaves its cell empty: 0 would say
+ * that nobody was employed, and a mindre företag, the only size the document
+ * is built for, owes no comparison figure in that note (BFNAR 2016:10 punkt
+ * 3.10 and BFNAR 2012:1 punkt 3.5, with their comments).
+ */
+export function previousMedelantalAnstallda(
+  override: number | null | undefined,
+  employees: EmployeePeriodInput[],
+  periodStartIso: string,
+  periodEndIso: string,
+  salaries: number | null | undefined,
+): number | null {
+  if (salaries && !hasMedelantalOverride(override) && !hadEmployeeInPeriod(employees, periodStartIso, periodEndIso)) {
+    return null
+  }
+  return resolveMedelantalAnstallda(override, employees, periodStartIso, periodEndIso)
+}
+
+/**
  * Whether a manual medelantal figure is set (0 included: "no employees" as
  * a deliberate statement). The one predicate the resolver and the note
  * builder share, so "override wins" and "override is missing" agree.

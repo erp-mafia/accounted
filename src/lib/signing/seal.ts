@@ -44,6 +44,7 @@ import { downloadDocumentBytes, sha256Hex } from './document'
 import { stockholmDay } from './format'
 import { resolveSigningLogo } from './logo'
 import { loadSigningSeal } from './pades-seal'
+import { giveEachObjectItsOwnNumber } from './pdf-object-numbers'
 import { describeRequester } from './requests'
 import { SIGNING_MAX_DOCUMENT_BYTES, type SigningRequestRow } from './types'
 
@@ -149,6 +150,7 @@ async function buildSignedPdf(
   const [{ PDFDocument, degrees }, certificateModule] = await Promise.all([import('pdf-lib'), import('./certificate-pdf')])
   const { STAMP_BOTTOM_OFFSET, STAMP_MIN_WIDTH, prepareSigningFonts, renderSigningCertificate, renderStampStrips, signersInitials, stampLine } = certificateModule
   const pdf = await PDFDocument.load(original, { updateMetadata: false })
+  await giveEachObjectItsOwnNumber(pdf)
   const pages = pdf.getPages()
   const fonts = await prepareSigningFonts()
 

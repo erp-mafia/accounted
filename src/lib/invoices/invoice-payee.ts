@@ -72,7 +72,15 @@ export async function resolveInvoicePayeeChoice(
 
 export type InvoicePayeeSnapshotResult =
   | { ok: true; payee: InvoicePaymentAccount | null }
-  | { ok: false; code: 'INVOICE_SEND_PAYMENT_ACCOUNT_INVALID' | 'INVOICE_PAYEE_SNAPSHOT_FAILED'; details: Record<string, unknown> }
+  | {
+      ok: false
+      code:
+        | 'INVOICE_SEND_PAYMENT_ACCOUNT_INVALID'
+        | 'INVOICE_PAYEE_SNAPSHOT_FAILED'
+        /** Saved with another payment account since the caller read it: the issue step's answer, before a number is taken. */
+        | 'INVOICE_CHANGED_DURING_ISSUE'
+      details: Record<string, unknown>
+    }
 
 export interface SnapshotInvoicePayeeOptions {
   /** false = validate and return the payee without writing (dry runs). */
@@ -119,11 +127,15 @@ export async function snapshotInvoicePayee(
   const payee = cashAccountPayee(account)
   const current = invoice.payment_details ?? null
   if (opts.persist !== false && JSON.stringify(current) !== JSON.stringify(payee)) {
-    const { error } = await supabase
+    // Only on the account it belongs to: a draft saved with another choice
+    // since it was read keeps that one, and is not issued on this read.
+    const { data: written, error } = await supabase
       .from('invoices')
       .update({ payment_details: payee })
       .eq('id', invoice.id)
       .eq('company_id', companyId)
+      .eq('payment_cash_account_id', cashAccountId)
+      .select('id')
     if (error) {
       // Issue must not continue: the document would print a payee the row
       // does not carry, and a later re-render would disagree with it.
@@ -133,6 +145,9 @@ export async function snapshotInvoicePayee(
         code: 'INVOICE_PAYEE_SNAPSHOT_FAILED',
         details: { cash_account_id: cashAccountId, invoice_id: invoice.id, pgMessage: error.message },
       }
+    }
+    if (!written?.length) {
+      return { ok: false, code: 'INVOICE_CHANGED_DURING_ISSUE', details: { cash_account_id: cashAccountId, invoice_id: invoice.id } }
     }
   }
   return { ok: true, payee }

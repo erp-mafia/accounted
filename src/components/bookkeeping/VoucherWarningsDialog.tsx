@@ -2,7 +2,7 @@
 
 import { useState, type ReactNode } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogConsequence } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { HelpPopover } from '@/components/ui/help-popover'
 import type { VoucherWarning } from '@/lib/bookkeeping/voucher-plausibility'
@@ -71,6 +71,7 @@ export default function VoucherWarningsDialog({
             })}
           </ul>
           <DialogFooter>
+            <DialogConsequence>{t('confirm_consequence')}</DialogConsequence>
             <Button variant="ghost" onClick={onCancel} disabled={processing}>
               {cancelLabel ?? t('cancel')}
             </Button>

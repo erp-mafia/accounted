@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { roundOre } from '@/lib/money'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { accountReadAt } from '@/lib/bank-sync/balance-due'
 import { normalizeOcrReference } from '@/lib/invoices/duplicate-payment-guard'
 import { normalizeCurrencyCode } from '@/lib/invoices/duplicate-guard-currency'
 import { customerNameMatches, descriptionMentionsReference } from '@/lib/invoices/invoice-matching'
@@ -30,7 +31,11 @@ import { distinctiveReferenceKeys, invoiceReferenceKeys } from '@/lib/invoices/o
  * - Freshness: the bank account the invoice tells the customer to pay to is
  *   connected and was synced within the last 24 hours. Bank sync runs hourly
  *   and syncs each connection once per 23 hours, so 24 hours is the longest
- *   a healthy connection goes unsynced.
+ *   a healthy connection goes unsynced. An account switched off on its
+ *   connection (switchBankFeedAccount) is not read however fresh the
+ *   connection is, so it counts as not connected. Switched on again, it
+ *   counts as synced once a sync has read it (accountReadAt), not from the
+ *   connection's last sync, which passed it by.
  *
  * Outcome: candidates (blocks until each is booked or dismissed), else
  * stale or no_bank (the web dialog asks a person to attest; the batch and
@@ -192,6 +197,8 @@ interface PayeeCashAccountRow {
   name: string | null
   ledger_account: string
   bank_connection_id: string | null
+  enabled?: boolean | null
+  balance_updated_at?: string | null
 }
 
 /** The bank account the invoice asks the customer to pay to: its own choice, else the default for its currency. */
@@ -214,7 +221,7 @@ async function loadPayeeCashAccount(
   if (!cashAccountId) return null
   const { data, error } = await db
     .from('cash_accounts')
-    .select('id, name, ledger_account, bank_connection_id')
+    .select('id, name, ledger_account, bank_connection_id, enabled, balance_updated_at')
     .eq('company_id', companyId)
     .eq('id', cashAccountId)
     .maybeSingle()
@@ -230,18 +237,20 @@ async function loadPayeeAccounts(
 ): Promise<BankCheckPayeeAccount[]> {
   const account = await loadPayeeCashAccount(db, companyId, invoice)
   if (!account) return []
+  // Switched off, the account is not read: its connection's sync says nothing about payments to it.
+  const connectionId = account.enabled === false ? null : account.bank_connection_id
   let syncedAt: string | null = null
   let active = false
-  if (account.bank_connection_id) {
+  if (connectionId) {
     const { data, error } = await db
       .from('bank_connections')
       .select('id, status, last_synced_at')
       .eq('company_id', companyId)
-      .eq('id', account.bank_connection_id)
+      .eq('id', connectionId)
       .maybeSingle()
     if (error) throw new Error(`bank_connections lookup failed: ${error.message}`)
     const connection = data as { status: string; last_synced_at: string | null } | null
-    syncedAt = connection?.last_synced_at ?? null
+    syncedAt = accountReadAt({ syncedAt: connection?.last_synced_at ?? null, balanceUpdatedAt: account.balance_updated_at })
     active = connection?.status === 'active'
   }
   const fresh =
@@ -251,7 +260,7 @@ async function loadPayeeAccounts(
       cashAccountId: account.id,
       name: account.name,
       ledgerAccount: account.ledger_account,
-      bankConnectionId: account.bank_connection_id,
+      bankConnectionId: connectionId,
       syncedAt,
       fresh,
     },

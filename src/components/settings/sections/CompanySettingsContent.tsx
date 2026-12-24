@@ -49,13 +49,12 @@ export function CompanySettingsContent() {
     if (window.location.hash === '#members') router.replace('/settings/members')
   }, [router])
 
-  // Two deep links end at the danger zone. "Arkivera / börja om"
-  // (/settings/company#archive-start-fresh) scrolls to it. "Fel företag?" on
-  // the onboarding journey's done screen (WRONG_COMPANY_HREF) opens its
-  // delete dialog through the wrong-company door, the same one the locked
-  // org number row opens: the typed company name is still what deletes, and
-  // the door is what sends the owner on to adding the right company. For
-  // anyone the door is not offered to, the link is only the page.
+  // "Fel företag?" on the onboarding journey's done screen
+  // (WRONG_COMPANY_HREF) opens the danger zone's delete dialog through the
+  // wrong-company door, the same one the locked org number row opens: the
+  // typed company name is still what deletes, and the door is what sends the
+  // owner on to adding the right company. For anyone the door is not offered
+  // to, the link is only the page.
   // A ref callback rather than an effect because this content mounts late
   // (settings fetch); the callback fires exactly when the section exists. The
   // hash is cleared afterwards so returning to Företag doesn't act again.
@@ -63,9 +62,7 @@ export function CompanySettingsContent() {
     (node: HTMLDivElement | null) => {
       if (!node) return
       const hash = window.location.hash
-      if (hash === '#archive-start-fresh') {
-        node.scrollIntoView({ block: 'start' })
-      } else if (hash === `#${WRONG_COMPANY_HASH}`) {
+      if (hash === `#${WRONG_COMPANY_HASH}`) {
         if (canReplaceCompany) setDeleteDoor('wrong_company')
       } else {
         return
@@ -152,7 +149,7 @@ export function CompanySettingsContent() {
         <CompanyProfileSection />
       </SettingsViewerScope>
 
-      <div id="archive-start-fresh" ref={arriveAtDangerZone}>
+      <div ref={arriveAtDangerZone}>
         <CompanyDangerZone deleteDoor={deleteDoor} onDeleteDoorChange={setDeleteDoor} />
       </div>
     </div>

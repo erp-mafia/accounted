@@ -29,6 +29,7 @@ import { cn, formatCurrency, formatDate, formatRowAmount } from '@/lib/utils'
 import { parsePaymentSigningReturn, stripPaymentSigningReturn, type PaymentSigningReturn } from '@/lib/payments/orders/return-url'
 import { ApprovePaymentOrdersDialog } from './ApprovePaymentOrdersDialog'
 import { ResolvePaymentOrderDialog } from './ResolvePaymentOrderDialog'
+import { SalaryPaidLines } from './SalaryPaidLines'
 import { SignPaymentOrdersDialog } from './SignPaymentOrdersDialog'
 import { RequestSigningLinkButton, RequestSigningLinkDialog, SigningLinkRowNote } from './RequestSigningLinkDialog'
 import { listOpenSigningLinks, openLinksByOrder, type OpenSigningLink } from './signing-links-client'
@@ -48,6 +49,7 @@ import {
 } from './payment-order-status'
 import {
   providerCodeText,
+  signingFailureText,
   cancelPaymentOrder,
   fetchCompanyVerification,
   fetchPaymentsAvailability,
@@ -556,6 +558,8 @@ export function PaymentOrdersPage() {
               {section === 'in_progress' && rows.some((o) => o.signing_stopped) && (
                 <AttnLine>{t('signing_stopped_hint', { count: rows.filter((o) => o.signing_stopped).length })}</AttnLine>
               )}
+              {/* Hem asks nobody to sign a salary that has left another way (unsigned-payments.ts): why it still stands here is said here. */}
+              <SalaryPaidLines salaries={rows} />
               <div className="-mx-2 overflow-x-auto">
                 <table className="w-full border-collapse text-[13px]">
                   <thead>
@@ -596,6 +600,11 @@ export function PaymentOrdersPage() {
                             </Badge>
                           )
                         )
+                      const looksPaid = order.looks_paid && (
+                        <Badge variant="warning" className="ml-2 font-normal">
+                          {tStatus('salary_looks_paid_badge')}
+                        </Badge>
+                      )
                       const statusContent = showStatus && (
                         <>
                           {held ? (
@@ -625,12 +634,30 @@ export function PaymentOrdersPage() {
                           {order.status === 'approved' && linkByOrder.has(order.id) && (
                             <SigningLinkRowNote link={linkByOrder.get(order.id)!} canCancel={canWrite} onCancelled={refresh} />
                           )}
-                          {shownRefusalCode(order) && (
-                            <span className="ml-2 text-xs text-muted-foreground">{providerCodeText(tStatus, shownRefusalCode(order)) ?? shownRefusalCode(order)}</span>
+                        </>
+                      )
+                      // Why it stands there, in muted words: after the status on a
+                      // phone, else a line of its own under the label. That cell
+                      // takes no width (max-w-0), so the line runs on under the
+                      // other columns and never pushes the amount and the actions
+                      // out of view. The bank's reason for a refused payment also
+                      // says who closed it and why it was never signed.
+                      const refusal = shownRefusalCode(order)
+                      const cancelledBy = order.status === 'cancelled' && !refusal ? order.cancelled_by : null
+                      const signingFailure = refusal ? null : order.last_signing_failure
+                      const notes = showStatus && (refusal || cancelledBy || signingFailure || silentSince) && (
+                        <>
+                          {refusal && <span>{providerCodeText(tStatus, refusal) ?? refusal}</span>}
+                          {cancelledBy && <span>{tStatus(`cancelled_by_${cancelledBy}`)}</span>}
+                          {signingFailure && (
+                            <span>
+                              {tStatus(order.status === 'awaiting_second_signer' ? 'last_countersigning_failed' : 'last_signing_failed', {
+                                date: formatDate(signingFailure.at),
+                                reason: signingFailureText(tStatus, signingFailure.code),
+                              })}
+                            </span>
                           )}
-                          {silentSince && (
-                            <span className="ml-2 text-xs text-muted-foreground">{tStatus('bank_silent_since', { date: formatDate(silentSince) })}</span>
-                          )}
+                          {silentSince && <span>{tStatus('bank_silent_since', { date: formatDate(silentSince) })}</span>}
                         </>
                       )
                       const actions = canWrite && (
@@ -712,13 +739,17 @@ export function PaymentOrdersPage() {
                               <span className="date-figures">{formatDate(order.requested_execution_date)}</span>
                               {invoiceDue && <span>{invoiceDue}</span>}
                               {payeeWarning}
+                              {looksPaid}
                               {statusContent}
+                              {notes}
                               {canWrite && <span className={cn('flex flex-wrap items-center gap-x-4 gap-y-1', HOVER_REVEAL_CLASS)}>{actions}</span>}
                             </span>
+                            {notes && <span className="mt-1 hidden w-[36rem] flex-wrap gap-x-2 text-xs text-muted-foreground sm:flex">{notes}</span>}
                           </td>
                           <td className={cn(TD_CLASS, 'hidden whitespace-nowrap tabular-nums sm:table-cell')}>
                             {payeeLabel(order)}
                             {payeeWarning}
+                            {looksPaid}
                           </td>
                           <td className={cn(TD_CLASS, 'hidden whitespace-nowrap date-figures sm:table-cell')}>
                             {formatDate(order.requested_execution_date)}

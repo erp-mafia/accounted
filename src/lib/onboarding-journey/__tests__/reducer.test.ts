@@ -779,6 +779,15 @@ describe('journeyReducer: server errors', () => {
     expect(s.submitting).toBe(false)
   })
 
+  it('company_exists waits on method with no error: the duplicate stop asks in front of it', () => {
+    const s = journeyReducer(submitted(), { type: 'SUBMIT_FAILED', code: 'company_exists' })
+    expect(s.step).toBe('method')
+    expect(s.serverError).toBeNull()
+    expect(s.submitting).toBe(false)
+    // A separate copy is created by answering the question again.
+    expect(journeyReducer(s, { type: 'METHOD_PICKED', method: 'cash' }).submitting).toBe(true)
+  })
+
   it('any new answer clears the server error', () => {
     const failed = journeyReducer(submitted(), { type: 'SUBMIT_FAILED', code: 'org_number_invalid' })
     const s = run(failed, { type: 'ORG_SUBMITTED', orgNumber: '556677-8899' })

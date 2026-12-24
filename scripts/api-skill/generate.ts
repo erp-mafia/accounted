@@ -26,6 +26,7 @@ import { fileURLToPath } from 'node:url'
 import '@/lib/api/v1/load-routes'
 import { generateOpenApiSpec } from '@/lib/api/v1/registry'
 import { API_V1_VERSION } from '@/lib/api/v1/version'
+import { MAX_INTERVAL_MONTHS } from '@/lib/invoices/recurring-run-date'
 import { ALL_OPERATIONS } from '@/lib/operations/registry'
 import { tools } from '@/extensions/general/mcp-server/server'
 import { projectToolReferencesInText } from '@/extensions/general/mcp-server/tool-namespace'
@@ -111,7 +112,7 @@ const GROUPS: Array<{ file: string; title: string; members: string[]; blurb: str
       'Accounts receivable invoices: draft -> send -> paid/credited; the F-series number is ' +
       'assigned at send, not create. Supplier bills you receive are a different resource: see ' +
       'suppliers.md. Customer and article registers: customers.md. Recurring invoice schedules ' +
-      '(återkommande fakturor) create an invoice from the same lines every 1-12 months; ' +
+      `(återkommande fakturor) create an invoice from the same lines every 1-${MAX_INTERVAL_MONTHS} months; ` +
       '?stage=true proposes a schedule or a change for a person to approve. Collections: overdue invoices ' +
       'handed to the collections provider the company activated (the handover and escalations are ' +
       'staged for a person to approve in Accounted), the case on each invoice, and booking what the ' +
@@ -273,13 +274,19 @@ const GROUPS: Array<{ file: string; title: string; members: string[]; blurb: str
   },
   {
     file: 'byra-tasks.md',
-    title: 'Firm tasks',
-    members: ['byra', 'byra-tasks'],
+    title: 'Firm tasks and time',
+    members: ['byra', 'byra-tasks', 'byra-invoicing', 'byra-agreements'],
     blurb:
       "An accounting firm's recurring tasks per client, as Uppgifter in the app: the week across " +
       "the clients the key's user reaches in their byrå team (GET /byra/tasks), and creating, " +
-      'changing, removing and ticking a task on one client company. Planning, not bookkeeping: ' +
-      'the writes commit directly under tasks:write, with no approval.',
+      'changing, removing and ticking a task on one client company. And the hours the team works, ' +
+      'as Tid in the app (/byra/time-entries, /byra/time-weeks): entries per person, day, client ' +
+      'and activity, written in bulk under your own external_reference so a repeat adds nothing, ' +
+      'sums per person and week, and locking a week. Neither is bookkeeping or payroll: the ' +
+      'writes commit directly under tasks:write and time:write, with no approval. And what the ' +
+      'clients pay for the hours, as Fakturera tid in the app: agreements per client ' +
+      '(/byra-agreements), what is to be invoiced and invoice drafts of it (/byra-invoicing), on ' +
+      'the company the firm invoices from.',
   },
   {
     file: 'client-links.md',

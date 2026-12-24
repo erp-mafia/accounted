@@ -55,6 +55,8 @@ import {
 } from '@/lib/company/entity-type'
 import {
   formSettledByOrgNumber,
+  looksLikeOrgNumber,
+  orgFieldTextForPick,
   readOrgFieldText,
   suggestedFormForOrgNumber,
 } from '@/lib/onboarding-journey/org-number-hint'
@@ -65,7 +67,8 @@ import {
   type ExistingCompany,
   type ExistingCompanyMatch,
 } from '@/lib/onboarding-journey/duplicate-gate'
-import { companyLine } from '@/lib/onboarding-journey/company-line'
+import { companyLine, orgNumberOnCard } from '@/lib/onboarding-journey/company-line'
+import { vatNumberHoldsPersonalNumber } from '@/lib/invariants/personal-number-shape'
 import { WRONG_COMPANY_HREF } from '@/lib/company/wrong-company-route'
 import { companyRoleLabelKey, createdLabels, formatCreatedMoment } from '@/lib/company/company-copies'
 import { performCompanySwitch } from '@/lib/company/switch-client'
@@ -160,12 +163,6 @@ const SUGGEST_DEBOUNCE_MS = 300
 /** Pause after the last digit before a complete orgnr is looked up. */
 const PREVIEW_DEBOUNCE_MS = 350
 
-/** Digits, spaces and dashes only: the orgnr path, never a name search.
- *  A typographic dash counts as the hyphen it stands for (readOrgFieldText). */
-function looksLikeOrgNumber(raw: string): boolean {
-  return /^[\d\s-]+$/.test(readOrgFieldText(raw).trim())
-}
-
 const LOG = '[onboarding-journey]'
 function logError(message: string, extra?: Record<string, unknown>) {
   console.error(LOG, message, extra ?? '')
@@ -223,15 +220,22 @@ export default function OnboardingJourney({
   )
 
   const bandRef = useRef<HTMLDivElement | null>(null)
-  const [orgInput, setOrgInput] = useState(initialOrgNumber ?? '')
-  const draftState = useMemo(() => ({ journey: state, orgInput }), [state, orgInput])
+  // What the user has put in the first field. Null while it stands as it
+  // opened: after a BankID pick it then means the picked number, also where
+  // it shows the firm's name instead.
+  const [orgTyped, setOrgTyped] = useState<string | null>(null)
+  const pickedText = orgFieldTextForPick(initialOrgNumber, initialLegalName)
+  const orgInput = orgTyped ?? pickedText
+  const orgUntouched = orgTyped === null
+  // The text stays a string in the draft, which an older client reads too.
+  const draftState = useMemo(() => ({ journey: state, orgInput, orgUntouched }), [state, orgInput, orgUntouched])
   const navigation = useOnboardingNavigation({
     scope: `company:${userId}:${teamId}:${mode}:${initialOrgNumber ?? ''}`,
     step: state.step,
     state: draftState,
     restore: (saved) => {
       dispatch({ type: 'RESTORE', state: saved.journey })
-      setOrgInput(saved.orgInput)
+      setOrgTyped(saved.orgUntouched ? null : saved.orgInput)
     },
     beforeStep: preserveQuestionAnswers,
     blocked: state.submitting || state.lookupPending,
@@ -252,11 +256,11 @@ export default function OnboardingJourney({
   // generic one; only read while serverError is 'generic', so it needs no reset.
   const [submitErrorText, setSubmitErrorText] = useState<string | null>(null)
   // The companies the user already has under the org number being set up
-  // (oldest first), and the org number they explicitly chose a separate copy
-  // for. Together they drive the duplicate stop (shouldGateDuplicate).
+  // (oldest first), and those they explicitly chose a separate copy beside.
+  // Together they drive the duplicate stop (shouldGateDuplicate).
   const [dupMatch, setDupMatch] = useState<ExistingCompanyMatch | null>(null)
   const dupName = dupMatch?.companies[0]?.name ?? null
-  const [dupAckOrg, setDupAckOrg] = useState<string | null>(null)
+  const [besideCompanyIds, setBesideCompanyIds] = useState<string[]>([])
   const [dupOpening, setDupOpening] = useState(false)
   const [dupSwitchFailed, setDupSwitchFailed] = useState(false)
   // The SCB picker: rows for the current text, whether SCB cut the list,
@@ -334,7 +338,7 @@ export default function OnboardingJourney({
         const { data } = await res.json()
         setDupMatch(canonical ? existingCompanyMatch(canonical, data?.companies) : null)
       })
-      .catch(() => {}) // no answer: no duplicate notice; the company is created as asked
+      .catch(() => {}) // no answer: no stop yet; the creation asks again before it writes
   }, [])
 
   // A restored draft (Back/refresh) lands past the orgnr step without the
@@ -413,7 +417,7 @@ export default function OnboardingJourney({
   // Enter path shows its chip row and for text already confirmed, unless
   // that Enter found nothing.
   useEffect(() => {
-    const query = orgInput.trim()
+    const query = (orgTyped ?? '').trim()
     if (
       suggestDisabled.current ||
       state.step !== 'orgnr' ||
@@ -447,7 +451,7 @@ export default function OnboardingJourney({
       window.clearTimeout(timer)
       controller.abort()
     }
-  }, [orgInput, state.step, state.lookupPending, state.searchHits.length, state.lookupNote])
+  }, [orgTyped, state.step, state.lookupPending, state.searchHits.length, state.lookupNote])
 
   // A picked suggestion is an orgnr the user confirmed: the same single TIC
   // lookup as Enter on a typed number, plus the advisory dup check. The
@@ -459,7 +463,7 @@ export default function OnboardingJourney({
       setSuggestTruncated(false)
       setSuggestActive(-1)
       lastConfirmed.current = suggestion.name.trim()
-      setOrgInput(suggestion.name)
+      setOrgTyped(suggestion.name)
       setDupMatch(null)
       dispatch({ type: 'SUGGESTION_PICKED', suggestion })
       lookupFor(suggestion.orgNumber).then((outcome) => {
@@ -520,10 +524,10 @@ export default function OnboardingJourney({
           pickSuggestion(active)
           return
         }
-        submitOrg(orgInput)
+        submitOrg(orgUntouched && initialOrgNumber ? initialOrgNumber : orgInput)
       }
     },
-    [state.lookupPending, suggestions, suggestActive, pickSuggestion, submitOrg, orgInput],
+    [state.lookupPending, suggestions, suggestActive, pickSuggestion, submitOrg, orgUntouched, orgInput, initialOrgNumber],
   )
 
   // BankID deep link: auto-submit the orgnr once on mount (the single
@@ -533,8 +537,8 @@ export default function OnboardingJourney({
   useEffect(() => {
     if (!navigation.ready || autoRan.current) return
     autoRan.current = true
-    if (initialOrgNumber && state.step === 'orgnr' && state.history.length === 0) submitOrg(initialOrgNumber)
-  }, [navigation.ready, initialOrgNumber, state.step, state.history.length, submitOrg])
+    if (initialOrgNumber && orgUntouched && state.step === 'orgnr' && state.history.length === 0) submitOrg(initialOrgNumber)
+  }, [navigation.ready, initialOrgNumber, orgUntouched, state.step, state.history.length, submitOrg])
 
   // A short thinking beat between questions.
   const prevStep = useRef(state.step)
@@ -583,11 +587,20 @@ export default function OnboardingJourney({
         name: periodResult.periodName,
       },
       ticLookup: s.ticLookup,
+      besideCompanyIds,
     })
       .then((result) => {
         timers.forEach((id) => window.clearTimeout(id))
         setNarration(null)
         submitRan.current = false
+        // Created since the number was checked, in another tab or by a first
+        // attempt whose answer was lost: the duplicate stop takes over.
+        if (result.error === 'company_exists') {
+          const canonical = normalizeOrgNumber(s.settings.org_number ?? '')
+          setDupMatch(canonical ? existingCompanyMatch(canonical, result.existingCompanies) : null)
+          dispatch({ type: 'SUBMIT_FAILED', code: 'company_exists' })
+          return
+        }
         if (result.error || !result.companyId) {
           logError('journey create company failed', { error: result.error })
           // An expired session cannot create anything: sign in again and come
@@ -630,7 +643,7 @@ export default function OnboardingJourney({
         setSubmitErrorText(getErrorMessage(err, { locale: locale as ErrorLocale, fallback: t('journey_err_generic') }))
         dispatch({ type: 'SUBMIT_FAILED', code: 'generic' })
       })
-  }, [state, t, teamId, locale])
+  }, [state, t, teamId, locale, besideCompanyIds])
 
   /* ── derived display ──────────────────────────────────────────── */
 
@@ -705,7 +718,7 @@ export default function OnboardingJourney({
     shouldGateDuplicate({
       match: dupMatch,
       orgNumber: state.settings.org_number,
-      acknowledgedOrgNumber: dupAckOrg,
+      besideCompanyIds,
       step: state.step,
     })
       ? dupMatch
@@ -754,7 +767,7 @@ export default function OnboardingJourney({
             disabled={dupOpening}
             onPick={(k) => {
               if (k === 'copy') {
-                setDupAckOrg(duplicate.orgNumber)
+                setBesideCompanyIds(copies.map((c) => c.id))
                 return
               }
               const picked = copies.find((c) => `open:${c.id}` === k)
@@ -765,7 +778,10 @@ export default function OnboardingJourney({
                 if (result?.error) {
                   setDupOpening(false)
                   setDupSwitchFailed(true)
+                  return
                 }
+                // The next company added in this tab starts at the first question.
+                navigation.clear()
               })
             }}
           />
@@ -807,7 +823,7 @@ export default function OnboardingJourney({
                 onChange={(e) => {
                   // A highlight belongs to the rows for the previous text.
                   setSuggestActive(-1)
-                  setOrgInput(e.target.value)
+                  setOrgTyped(e.target.value)
                 }}
                 onKeyDown={onOrgKeyDown}
               />
@@ -1302,7 +1318,10 @@ export default function OnboardingJourney({
 
       case 'moms': {
         let info = t('journey_moms_info')
-        if (s.vat_number) info += ' ' + t('journey_moms_info_vatnr', { vatNumber: s.vat_number })
+        // A sole trader's VAT number is built on their personnummer.
+        if (s.vat_number && !vatNumberHoldsPersonalNumber(s.vat_number)) {
+          info += ' ' + t('journey_moms_info_vatnr', { vatNumber: s.vat_number })
+        }
         return (
           <Question
             title={personOwned ? t('journey_moms_ef_title') : t('journey_moms_ab_title')}
@@ -1381,6 +1400,14 @@ export default function OnboardingJourney({
   // renders; the done screen has no Tillbaka at all (journeyBack).
   const back = journeyBack(state, mode === 'add' ? '/' : backHref)
   const canGoBack = back.kind !== 'none'
+  const goBack = () => {
+    if (back.kind === 'exit') return navigation.back(() => router.push(back.href))
+    const stepBack = () => navigation.stepBack(() => dispatch({ type: 'BACK' }))
+    // The duplicate stop stands in front of every question after the number,
+    // so from there the way back is the number itself, where it was last given.
+    if (duplicate) return navigation.backTo((saved) => saved.journey.step === 'orgnr', stepBack, 'latest')
+    navigation.back(stepBack)
+  }
 
   return (
     <div className="jny jny-fixed" style={{ ['--jny-dawn' as string]: String(station / 4) }}>
@@ -1453,7 +1480,7 @@ export default function OnboardingJourney({
               </Link>
             </p>
           ) : (
-            <Button variant="ghost" className={canGoBack ? 'text-muted-foreground' : 'invisible'} disabled={!canGoBack || !navigation.ready || state.submitting || state.lookupPending} onClick={() => navigation.back(() => back.kind === 'step' ? navigation.stepBack(() => dispatch({ type: 'BACK' })) : back.kind === 'exit' && router.push(back.href))}>
+            <Button variant="ghost" className={canGoBack ? 'text-muted-foreground' : 'invisible'} disabled={!canGoBack || !navigation.ready || state.submitting || state.lookupPending} onClick={goBack}>
               &lsaquo; {t('back')}
             </Button>
           )}
@@ -1464,7 +1491,7 @@ export default function OnboardingJourney({
 }
 
 /** Keep the answer just entered when returning to its question. */
-function preserveQuestionAnswers(previous: { journey: JourneyState; orgInput: string }, current: { journey: JourneyState; orgInput: string }) {
+function preserveQuestionAnswers<Draft extends { journey: JourneyState }>(previous: Draft, current: Draft): Draft {
   return { ...previous, journey: withAnswersOf(previous.journey, current.journey) }
 }
 
@@ -1754,10 +1781,8 @@ function DoneStep({
     [t('journey_card_form'), s.entity_type ? t(FORM_LABEL_KEY[s.entity_type]) : ''],
   ]
   if (s.org_number) {
-    rows.push([
-      s.entity_type && usesPersonnummerAsOrgNumber(s.entity_type) ? t('journey_card_persnr') : t('journey_card_orgnr'),
-      s.org_number,
-    ])
+    const number = orgNumberOnCard(s.org_number)
+    rows.push([number.personal ? t('journey_card_persnr') : t('journey_card_orgnr'), number.text])
   }
   if (registeredOffice) rows.push([t('journey_card_seat'), registeredOffice])
   if (fyAnswer) rows.push([t('journey_card_fy'), fyAnswer])

@@ -1,4 +1,4 @@
-import { getEmailService } from '@/lib/email/service'
+import { getCompanyEmailService } from '@/lib/email/company-email-service'
 import { getSenderForCompany } from '@/lib/email/brand-sender'
 import { getCanonicalAppOrigin } from '@/lib/domains/trusted-app-origin'
 import { isBankIdEnabled } from '@/lib/auth/bankid-flags'
@@ -40,7 +40,7 @@ export async function sendEmployeeLoginInviteMail(params: {
   const { companyId, companyName, email, token, expensesOnly = false, log } = params
   const inviteUrl = employeeLoginInviteUrl(token)
 
-  const emailService = await getEmailService()
+  const emailService = await getCompanyEmailService(companyId)
   if (!emailService.isConfigured()) {
     log.warn('email service not configured: employee login invite skipped')
     return { inviteUrl, emailSent: false }

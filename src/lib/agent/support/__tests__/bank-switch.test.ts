@@ -39,7 +39,7 @@ describe('bankSwitchLines', () => {
       [
         `${BANK_SWITCH_HEADING}:`,
         '- Den gamla bankkopplingen (Enable Banking) upphör efter 2026-11-30. Därefter hämtar den inga transaktioner.',
-        '- Byts till ny koppling med BankID under Kopplingar: Swedbank. Länk: [Byt till ny koppling](/settings/connections?bank_connect_switch=conn-1).',
+        '- Byts till ny koppling med BankID under Inställningar → Källor → Bank: Swedbank. Länk: [Byt till ny koppling](/settings/connections?bank_connect_switch=conn-1).',
       ].join('\n'),
     )
   })
@@ -50,7 +50,7 @@ describe('bankSwitchLines', () => {
     expect(lines).not.toContain('upphör efter')
   })
 
-  it('leads to Kopplingar when several connections wait, and names each bank once', () => {
+  it('leads to the page with every connection when several wait, and names each bank once', () => {
     const lines = bankSwitchLines(
       state({
         pending: [
@@ -60,7 +60,7 @@ describe('bankSwitchLines', () => {
         ],
       }),
     )
-    expect(lines).toContain('Kopplingar: Swedbank, Handelsbanken. Länk: [Byt till ny koppling](/settings/connections).')
+    expect(lines).toContain('Källor → Bank: Swedbank, Handelsbanken. Länk: [Byt till ny koppling](/settings/connections?bank_connect_switch=all).')
   })
 
   it('sends a bank the new connection does not reach to the file import', () => {
@@ -71,7 +71,7 @@ describe('bankSwitchLines', () => {
 
   it('names a connection without a bank name in words, not as an empty list', () => {
     expect(bankSwitchLines(state({ pending: [{ connection_id: 'conn-1', bank_name: '  ' }] }))).toContain(
-      'Kopplingar: en bank utan namn.',
+      'Källor → Bank: en bank utan namn.',
     )
   })
 })

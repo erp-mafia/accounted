@@ -34,6 +34,10 @@ vi.mock('@/lib/reconciliation/service', () => ({
   listReconciliationAccounts: (...args: unknown[]) => listAccountsMock(...args),
   getAccountStatus: (...args: unknown[]) => statusMock(...args),
 }))
+const dueMock = vi.fn()
+vi.mock('@/lib/worklist/categories', () => ({
+  listReconciliationDue: (...args: unknown[]) => dueMock(...args),
+}))
 vi.mock('@/lib/reconciliation/items', async () => {
   const actual = await vi.importActual<typeof import('@/lib/reconciliation/items')>('@/lib/reconciliation/items')
   return { ...actual, listAccountItems: (...args: unknown[]) => itemsMock(...args) }
@@ -97,6 +101,22 @@ describe('dashboard reconciliation routes', () => {
       windowTo: '2026-08-20',
       withStatus: false,
     })
+  })
+
+  it('names the accounts to sign off only when asked: the ones the Hem row counts', async () => {
+    dueMock.mockResolvedValue({ through: '2026-07-31', account_keys: ['skattekonto'] })
+    const plain = await parseJsonResponse<{ data: Record<string, unknown> }>(
+      await listGET(createMockRequest('/api/reconciliation/accounts'), { params: Promise.resolve({}) }),
+    )
+    expect(plain.body.data).not.toHaveProperty('due')
+    expect(dueMock).not.toHaveBeenCalled()
+
+    const asked = await parseJsonResponse<{ data: { accounts: unknown[]; due: unknown } }>(
+      await listGET(createMockRequest('/api/reconciliation/accounts?with_due=true'), { params: Promise.resolve({}) }),
+    )
+    expect(asked.body.data.accounts).toHaveLength(1)
+    expect(asked.body.data.due).toEqual({ through: '2026-07-31', account_keys: ['skattekonto'] })
+    expect(dueMock).toHaveBeenCalledWith(supabase, 'company-1')
   })
 
   it('status: 404 on an invalid key, 404 when the service finds nothing, 200 otherwise', async () => {

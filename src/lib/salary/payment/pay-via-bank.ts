@@ -43,6 +43,7 @@ import {
   type PayeeAccountProblem,
 } from '@/lib/payments/bank-account'
 import { loadDebtor } from '@/lib/payments/orders/debtor'
+import { salariesLookingPaid } from '@/lib/payments/orders/salary-looks-paid'
 import { openPaymentsDoor } from '@/lib/payments/orders/switched-on'
 import type { PaymentOrderRow } from '@/lib/payments/orders/types'
 import { isSandboxCompany } from '@/lib/sandbox/guard'
@@ -96,6 +97,13 @@ export interface SalaryBankPayee {
   amount: number
   /** An executed salary payment already went to this account: the bank has paid it before. */
   known_account: boolean
+  /**
+   * The day a bank row of exactly this amount left the paying account around
+   * payday (salariesLookingPaid): the salary may be paid already, and the
+   * person is told before the BankID. Null without one. What the run itself
+   * says (marked paid, a payment file) is confirmation_required.
+   */
+  left_account_on: string | null
 }
 
 // A type, not an interface: a dry run's preview is a Record<string, unknown>.
@@ -174,6 +182,26 @@ function employeeName(row: RunEmployeeRow): string {
 /** The message on each payment: what the employee sees on the statement. */
 export function salaryPaymentReference(year: number, month: number): string {
   return `Lön ${year}-${String(month).padStart(2, '0')}`
+}
+
+/**
+ * The day each salary's exact amount left the paying account, by employee, for
+ * those whose did. Advisory: a failed read leaves the days out, never the preview.
+ */
+async function salariesThatLeftAccount(
+  { supabase, companyId, log }: OperationContext,
+  salaryRunId: string,
+  payment: Pick<PaymentOrderRow, 'cash_account_id' | 'requested_execution_date'>,
+  payees: ReadonlyArray<{ employee_id: string; amount: number }>,
+): Promise<Map<string, string>> {
+  const notMadeYet = payees.map((payee) => ({ ...payment, ...payee, id: payee.employee_id, salary_run_id: salaryRunId, created_at: new Date().toISOString() }))
+  try {
+    const paid = await salariesLookingPaid(supabase, companyId, notMadeYet)
+    return new Map([...paid].flatMap(([employeeId, { signs }]) => signs.flatMap((sign) => (sign.code === 'bank_row' ? [[employeeId, sign.date] as const] : []))))
+  } catch (err) {
+    log.warn('salary payment preview: salaries that look paid not read', { reason: (err as { message?: string })?.message })
+    return new Map()
+  }
 }
 
 export async function prepareSalaryBankPayment(
@@ -327,6 +355,12 @@ export async function prepareSalaryBankPayment(
         (o) => `${o.employee_id}:${o.payee_clearing}:${o.payee_account}`,
       ),
     )
+    const leftAccount = await salariesThatLeftAccount(
+      ctx,
+      run.id,
+      { cash_account_id: input.cashAccountId, requested_execution_date: executionDate },
+      toPay.map((p) => ({ employee_id: p.row.employee_id, amount: p.amount })),
+    )
     const preview: SalaryBankPaymentPreview = {
       salary_run_id: run.id,
       period: `${run.period_year}-${String(run.period_month).padStart(2, '0')}`,
@@ -347,6 +381,7 @@ export async function prepareSalaryBankPayment(
             masked_account: maskPayeeAccount(clearing, account),
             amount: p.amount,
             known_account: paidAccounts.has(`${p.row.employee_id}:${clearing}:${account}`),
+            left_account_on: leftAccount.get(p.row.employee_id) ?? null,
           }
         })
         .sort((a, b) => a.name.localeCompare(b.name, 'sv')),

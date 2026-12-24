@@ -13,7 +13,7 @@ Get approval (high-risk, \`confirmed: true\`), then re-run readiness. Never book
 
 const body = `# Årsbokslut (Year-End Close): Accounted
 
-The annual close for an aktiebolag. You prepare it with the owner, step by step; the one irreversible step (\`gnubok_run_year_end\`) happens only after the owner has said yes to it in so many words. Work like a consultant with a junior colleague's care: check first, ask one precise question at a time, never guess an amount.
+The annual close for an aktiebolag. You prepare it with the owner, step by step; the step that closes the year (\`gnubok_run_year_end\`) happens only after the owner has said yes to it in so many words. Work like a consultant with a junior colleague's care: check first, ask one precise question at a time, never guess an amount.
 
 ## What this covers, and what it does not
 
@@ -118,15 +118,15 @@ The close revalues open foreign-currency items at the balansdag rate by itself: 
 - **Booking.** The Bokslut page in Accounted posts these from the same proposal and is the preferred path. From here: stage one \`gnubok_create_voucher\` per accepted disposition, dated on balansdagen, with the proposal's \`lines\` unchanged. After each approval, call \`gnubok_propose_dispositioner\` again: bolagsskatt must be recomputed on the new base, so never post it from a stale proposal. If the user wants a different amount than proposed, send them to the Bokslut page rather than scaling lines by hand.
 - Schablonintäkt on periodiseringsfonder is a tax-return adjustment, never booked.
 
-## Step 6: The close (irreversible)
+## Step 6: The close
 
-Preconditions: readiness says \`ready: true\`, the period is open and unlocked, Steps 2 to 5 are done or explicitly skipped by the user. Optionally run \`gnubok_year_end_readiness({ fiscal_period_id, include_preview: true })\` and show the closing-entry preview. Also run \`gnubok_preview_arsredovisning\` now: blockers it shows are cheaper to fix while the period is still open.
+Preconditions: readiness says \`ready: true\`, the period is open and unlocked, Steps 2 to 5 are done or explicitly skipped by the user. Optionally run \`gnubok_year_end_readiness({ fiscal_period_id, include_preview: true })\` and show the closing-entry preview. Also run \`gnubok_preview_arsredovisning\` now: blockers it shows are cheaper to fix while the period is still open. When the company has a revisor or an accounting firm, stop here and let them review the draft årsredovisning first: changes they ask for are booked in the open year.
 
 \`gnubok_run_year_end({ fiscal_period_id })\` stages one high-risk operation. On approval it revalues open FX items at the balansdag rate, posts the closing entry (class 3-8 into the result account named on the approval card), locks and closes the period, creates or reuses the next period and posts its opening balances.
 
 **Collect an explicit confirmation before approving.** Say, in the user's language:
 
-"This closes FY[year] for good. After this, nothing can be booked, corrected or reversed in [year], not even with a storno: a closed year is final. Any mistake found later is corrected in [next year]. The result that will be closed is [result] SEK. Reply 'Ja, stäng [year]' if you want me to approve it."
+"This closes and locks FY[year]. After this, nothing can be booked, corrected or reversed in [year]. If something must change, the owner or an admin at the accounting firm can reopen the year in Accounted, but only until the årsredovisning is signed, adopted or filed. After that a mistake is corrected in [next year]. The result that will be closed is [result] SEK. Reply 'Ja, stäng [year]' if you want me to approve it."
 
 Only on that clear yes: \`gnubok_approve_pending_operation({ operation_id, confirmed: true })\`. "OK", "sure" or silence is not enough: ask again. If the approval tool is not available to you, point the user to Granskning in Accounted, where the same confirmation is asked.
 
@@ -222,7 +222,7 @@ In the user's language, short groups:
 - \`gnubok_replace_asset_component\`, \`gnubok_post_asset_value_adjustment\`, \`gnubok_set_development_model\`, \`gnubok_set_deferred_tax_inputs\`: K3 years
 - \`gnubok_run_currency_revaluation\`: optional FX review before the close
 - \`gnubok_propose_dispositioner\`, \`gnubok_create_voucher\`: bokslutsdispositioner and tax
-- \`gnubok_run_year_end\`: the close (high-risk, irreversible)
+- \`gnubok_run_year_end\`: the close (high-risk; no tool reopens a closed year)
 - \`gnubok_unlock_period\`: only to undo a lock taken before the close
 - \`gnubok_get_balance_sheet\`, \`gnubok_get_income_statement\`: verification
 - \`gnubok_preview_arsredovisning\`, \`gnubok_validate_arsredovisning\`: årsredovisning
@@ -237,7 +237,7 @@ A staged write your client does not list in tools/list (\`gnubok_search_tools\` 
 export const yearEndCloseSkill: Skill = {
   slug: 'year-end-close',
   name: 'Year-End Close (Årsbokslut)',
-  summary: 'AB årsbokslut: clear readiness blockers, book periodiseringar, avskrivningar and the owner\'s dispositioner, then gnubok_run_year_end on the OPEN period after an explicit yes. Irreversible.',
+  summary: 'AB årsbokslut: clear readiness blockers, book periodiseringar, avskrivningar and the owner\'s dispositioner, then gnubok_run_year_end on the OPEN period after an explicit yes.',
   tags: ['yearly', 'close', 'bokslut', 'arsbokslut', 'arsredovisning', 'dispositioner', 'compliance'],
   body,
   tier: 'workflow',

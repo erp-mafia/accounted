@@ -15,6 +15,8 @@ export interface AttachUnderlag {
   attach: (purchaseId: string, files: File[]) => Promise<void>
   /** The purchase whose file is on its way, or null. One at a time. */
   busyId: string | null
+  /** Why this purchase's last file was refused (too large, unreadable): said where it was dropped. */
+  failureFor: (purchaseId: string) => string | null
 }
 
 /**
@@ -41,6 +43,8 @@ export function useAttachUnderlag({
   const locale = useLocale() === 'en' ? 'en' : 'sv'
   const { toast } = useToast()
   const [busyId, setBusyId] = useState<string | null>(null)
+  // A refused file is said where it was dropped (the purchase's row or focus), never in a toast.
+  const [failure, setFailure] = useState<{ purchaseId: string; text: string } | null>(null)
   const busy = useRef(false)
 
   const release = useCallback(
@@ -99,20 +103,18 @@ export function useAttachUnderlag({
       if (!underlag || busy.current) return
       busy.current = true
       setBusyId(purchaseId)
+      setFailure(null)
       try {
         const first = await uploadToInbox(underlag, locale)
         // The others cannot all be this purchase's underlag; they are filed, not dropped.
         for (const extra of extras) await uploadToInbox(extra, locale)
 
         if (!first.ok) {
-          toast({
-            title: t('attach_failed'),
-            description:
-              first.reason === 'too_large'
-                ? t('attach_too_large', { size: formatMegabytes(first.size), limit: formatMegabytes(INBOX_MAX_UPLOAD_BYTES) })
-                : first.message,
-            variant: 'destructive',
-          })
+          const reason =
+            first.reason === 'too_large'
+              ? t('attach_too_large', { size: formatMegabytes(first.size), limit: formatMegabytes(INBOX_MAX_UPLOAD_BYTES) })
+              : first.message
+          setFailure({ purchaseId, text: reason ? `${t('attach_failed')}: ${reason}` : t('attach_failed') })
           if (extras.length > 0) await onFiled()
           return
         }
@@ -155,5 +157,7 @@ export function useAttachUnderlag({
     [t, locale, toast, onFiled, attached, confirmMismatch],
   )
 
-  return { attach, busyId }
+  const failureFor = useCallback((purchaseId: string) => (failure?.purchaseId === purchaseId ? failure.text : null), [failure])
+
+  return { attach, busyId, failureFor }
 }

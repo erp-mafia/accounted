@@ -855,11 +855,11 @@ describe('Connect refusals', () => {
     expect(failuresRecorded()[0][1].code).toBe(READER_CODES.tokenUnavailable)
   })
 
-  it('MAILBOX_NOT_FOUND: paused in the reader\'s own state', async () => {
+  it('MAILBOX_NOT_FOUND: paused in the reader\'s own state, for an hour: the refusal may pass', async () => {
     const { go } = setup([mailbox()], [refusal(404, 'CONNECTOR_MAIL_MAILBOX_NOT_FOUND')])
     await go()
     expect(markNeedsReconsent).not.toHaveBeenCalled()
-    expect(failuresRecorded()[0][1]).toMatchObject({ code: 'CONNECTOR_MAIL_MAILBOX_NOT_FOUND', nextReadAt: NOW + READER_PAUSE_MS })
+    expect(failuresRecorded()[0][1]).toMatchObject({ code: 'CONNECTOR_MAIL_MAILBOX_NOT_FOUND', nextReadAt: Date.parse('2026-12-16T13:00:00Z') })
   })
 
   it('CURSOR_INVALID: forgets the cursor and starts again a margin before the newest mail filed', async () => {
@@ -1236,6 +1236,22 @@ describe('the catch-up from the oldest open fiscal year', () => {
     const again = setup([mailbox(MAILBOX_B, { backfillFrom: null, backfillCompletedAt: null, cursor: 'c-own' })], [page([])])
     await again.go({ mailboxIds: new Set([MAILBOX_B]) })
     expect(startBackfill).not.toHaveBeenCalled()
+  })
+
+  it('begins a catch-up beside paused ones: a mailbox that waits moves nothing, so it takes no other mailbox\'s turn', async () => {
+    const id = (i: number) => `aaaaaaaa-aaaa-4aaa-8aaa-${String(i).padStart(12, '0')}`
+    const beside = (waitMs: number) => {
+      const nextReadAt = new Date(NOW + waitMs).toISOString()
+      const waiting = Array.from({ length: MAX_CATCH_UPS }, (_, i) =>
+        fresh({ connection: { ...mailbox(id(i)).connection }, cursor: 'c-mid', backfillFrom: '2026-01-01', nextReadAt }),
+      )
+      return setup([...waiting, mailbox(MAILBOX_B, { backfillFrom: null, backfillCompletedAt: null })], [page([])])
+    }
+    // Ten that wait out a minute's rate limit are still under way.
+    expect((await beside(60_000).go()).waiting).toBe(MAX_CATCH_UPS)
+    expect(startBackfill).not.toHaveBeenCalled()
+    expect((await beside(READER_PAUSE_MS).go()).waiting).toBe(MAX_CATCH_UPS)
+    expect(vi.mocked(startBackfill).mock.calls.map((c) => c[1].id)).toEqual([MAILBOX_B])
   })
 
   it('is not done while the answer says more mail waits, and moves one page a run', async () => {

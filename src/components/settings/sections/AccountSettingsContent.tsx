@@ -30,6 +30,7 @@ import { SUPPORTED_LOCALES, type Locale } from '@/i18n/config'
 import { PaletteChoices } from '@/components/theme/PaletteChoices'
 import { ThemeModeChoice } from '@/components/theme/ThemeModeChoice'
 import { useAssistantChatEnabled, useCompanyOptional } from '@/contexts/CompanyContext'
+import { ACCOUNT_EMAIL_TAKEN } from '@/lib/auth/account-merge-link'
 
 /** RowFailure keys of the rows that save. */
 const NAME_ROW = 'name'
@@ -62,6 +63,11 @@ export function AccountSettingsContent() {
   const [currentEmail, setCurrentEmail] = useState('')
   const [savingEmail, setSavingEmail] = useState(false)
   const [pendingEmail, setPendingEmail] = useState<string | null>(null)
+  // The address another login has: the row offers to merge that login in,
+  // and says where the link went once it is sent.
+  const [takenEmail, setTakenEmail] = useState<string | null>(null)
+  const [mergeLinkSentTo, setMergeLinkSentTo] = useState<string | null>(null)
+  const [requestingMerge, setRequestingMerge] = useState(false)
 
   // Pre-fill the name field from profiles.full_name. Self-contained client
   // fetch: mirrors BankIdSettings.
@@ -134,6 +140,12 @@ export function AccountSettingsContent() {
           router.push(secondStepUrl())
           return
         }
+        // Another login has the address: offer the merge instead of a failure.
+        if ((json as { error?: { code?: string } } | null)?.error?.code === ACCOUNT_EMAIL_TAKEN) {
+          setTakenEmail(trimmed)
+          setMergeLinkSentTo(null)
+          return
+        }
         failRow(
           EMAIL_ROW,
           `${tSettings('email_change_failed')}: ${getErrorMessage(json, { statusCode: res.status, locale: activeLocale })}`,
@@ -153,6 +165,37 @@ export function AccountSettingsContent() {
       failRow(EMAIL_ROW, `${tSettings('email_change_failed')}: ${getErrorMessage(err, { locale: activeLocale })}`)
     } finally {
       setSavingEmail(false)
+    }
+  }
+
+  async function handleRequestMerge() {
+    if (!takenEmail || requestingMerge) return
+    clearRowFailure()
+    setRequestingMerge(true)
+    try {
+      const res = await fetch('/api/account/merge', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: takenEmail }),
+      })
+      const json = await res.json().catch(() => null)
+      if (!res.ok) {
+        if (needsSecondStep(json)) {
+          toast({ title: getErrorMessage(json, { locale: activeLocale }) })
+          router.push(secondStepUrl())
+          return
+        }
+        failRow(
+          EMAIL_ROW,
+          `${tSettings('email_merge_failed')}: ${getErrorMessage(json, { statusCode: res.status, locale: activeLocale })}`,
+        )
+        return
+      }
+      setMergeLinkSentTo(takenEmail)
+    } catch (err) {
+      failRow(EMAIL_ROW, `${tSettings('email_merge_failed')}: ${getErrorMessage(err, { locale: activeLocale })}`)
+    } finally {
+      setRequestingMerge(false)
     }
   }
 
@@ -254,6 +297,24 @@ export function AccountSettingsContent() {
             </Button>
           </SettingsRowEnd>
           <RowFailure className="basis-full">{failureFor(EMAIL_ROW)}</RowFailure>
+          {takenEmail && takenEmail === email.trim().toLowerCase() && (
+            <div className="flex basis-full flex-wrap items-center gap-x-3 gap-y-2">
+              <p className="text-xs text-foreground/80">
+                {mergeLinkSentTo === takenEmail
+                  ? tSettings('email_merge_link_sent', { email: takenEmail })
+                  : tSettings('email_taken_merge_help', { email: takenEmail })}
+              </p>
+              {mergeLinkSentTo !== takenEmail && (
+                <Button
+                  variant="outline"
+                  loading={requestingMerge}
+                  onClick={() => void handleRequestMerge()}
+                >
+                  {tSettings('email_taken_merge_button')}
+                </Button>
+              )}
+            </div>
+          )}
         </SettingsRow>
 
         <SettingsRow label={tSettings('section_appearance')}>

@@ -352,6 +352,51 @@ describe('gnubok_get_salary_run: effective figures', () => {
     expect(result.effective_totals.total_tax).toBe(0)
     expect(result.effective_totals.total_net).toBe(30000)
     expect(result.effective_totals.total_avgifter).toBe(0)
+    expect(result.effective_totals).not.toHaveProperty('avgifter_to_pay_amount')
+  })
+
+  it('names the FoU-avdrag and what is left to pay beside the avgifter before it', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({
+      data: {
+        id: 'run-1',
+        status: 'review',
+        calculation_params: {
+          avgifterTotal: 0.3142,
+          avgifterAlderspension: 0.1021,
+          salary_rd_deduction: { employee_ids: ['emp-1'], percent: 20, max_per_month: 3_000_000 },
+        },
+      },
+    })
+    enqueue({
+      data: [
+        {
+          id: 'sre-1',
+          employee_id: 'emp-1',
+          gross_salary: 50000,
+          tax_withheld: 12000,
+          net_salary: 38000,
+          avgifter_amount: 15710,
+          avgifter_basis: 50000,
+          avgifter_rate: 0.3142,
+          avgifter_category: 'standard',
+          vacation_accrual: 0,
+          vacation_accrual_avgifter: 0,
+          employee: { first_name: 'Anna', last_name: 'Andersson', personnummer: SAMPLE_PERSONNUMMER, f_skatt_status: 'a_skatt' },
+        },
+      ],
+    })
+
+    const result = (await getSalaryRun.execute(
+      { salary_run_id: 'run-1' }, 'company-1', 'user-1', supabase as never, { type: 'api_key' },
+    )) as { effective_totals: Record<string, number> }
+
+    expect(result.effective_totals).toMatchObject({
+      total_avgifter: 15710,
+      rd_deduction_amount: 10000,
+      avgifter_to_pay_amount: 5710,
+    })
+    expect(result.effective_totals).not.toHaveProperty('regional_support_amount')
   })
 })
 

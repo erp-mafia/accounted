@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { AttnLine } from '@/components/ui/attn-line'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogConsequence, DialogContent, DialogDescription, DialogFailure, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { useDecidesUsageCharge } from '@/components/settings/use-decides-usage-charge'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { USAGE_GAUGE_KINDS, USAGE_PRICES, type UsageKind } from '@/lib/usage/kinds'
@@ -124,8 +124,18 @@ export function UsageLimitDialog({
           <DialogDescription>{asked ? askedText : lines.filter(Boolean).join(' ')}</DialogDescription>
         </DialogHeader>
         {priceChanged && !error && !asked && <AttnLine>{t('price_changed', numbers)}</AttnLine>}
-        {error && <AttnLine>{error}</AttnLine>}
         <DialogFooter>
+          {error ? (
+            <DialogFailure>{error}</DialogFailure>
+          ) : !asked ? (
+            <DialogConsequence>
+              {decides
+                ? t(onContinue ? 'turn_on_and_send_consequence' : 'turn_on_consequence')
+                : byraName
+                  ? t('ask_byra_consequence', { byra: byraName })
+                  : t('ask_deciders_consequence')}
+            </DialogConsequence>
+          ) : null}
           {asked ? (
             <Button onClick={() => onOpenChange(false)}>{t('close')}</Button>
           ) : (

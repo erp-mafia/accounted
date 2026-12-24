@@ -14,7 +14,8 @@
  *      and a reason (a new write fails here until one of the two is true);
  *   2. nothing is listed that no longer needs to be (no grandfathering);
  *   3. a write without `:companyId` in its path replays the key itself
- *      (handlerIdempotency): withApiV1's cache is keyed by that segment, so
+ *      (handlerIdempotency), or is listed as a write a repeat of which
+ *      converges without it (keyNotRead): withApiV1's cache is keyed by that segment, so
  *      without it the header is silently dropped, which is how
  *      POST /companies came to ignore it;
  *   4. the published `x-idempotent` tells the truth: true for a write that
@@ -43,10 +44,36 @@ type RetryExemption = {
    */
   kind: 'idempotent' | 'outside_books' | 'compat'
   reason: string
+  /**
+   * Only for a write with no `:companyId`: the handler does not read the
+   * header, because a repeat converges on the same rows without it, and the
+   * endpoint's description says so.
+   */
+  keyNotRead?: true
 }
 
 /** `METHOD /path` of every v1 write that does not require Idempotency-Key. */
 const KEY_OPTIONAL_WRITES: Record<string, RetryExemption> = {
+  'POST /api/v1/byra/time-entries': {
+    kind: 'idempotent',
+    keyNotRead: true,
+    reason: 'Every entry carries an external_reference, unique in the firm: a repeat updates the same entries to the same hours and adds none.',
+  },
+  'PATCH /api/v1/byra/time-entries/:id': {
+    kind: 'idempotent',
+    keyNotRead: true,
+    reason: 'Sets the fields sent: a repeat writes the same values.',
+  },
+  'DELETE /api/v1/byra/time-entries/:id': {
+    kind: 'idempotent',
+    keyNotRead: true,
+    reason: 'Deletes one entry by id: a repeat answers not found and removes nothing more.',
+  },
+  'PUT /api/v1/byra/time-weeks/:week': {
+    kind: 'idempotent',
+    keyNotRead: true,
+    reason: 'One lock per person and week: a repeat finds it there (or gone) and changes nothing.',
+  },
   'POST /api/v1/companies': {
     kind: 'compat',
     reason:
@@ -240,7 +267,8 @@ function retryContractProblems(
           '(operations do by default), or list it in KEY_OPTIONAL_WRITES with the reason a keyless repeat cannot write twice.',
       )
     }
-    if (!endpoint.path.includes(':companyId') && !contract.handlerIdempotency) {
+    const converges = exemption?.kind === 'idempotent' && exemption.keyNotRead === true
+    if (!endpoint.path.includes(':companyId') && !contract.handlerIdempotency && !converges) {
       problems.push(
         `${key}: no :companyId in the path, so withApiV1 cannot replay Idempotency-Key here. Replay it in the handler ` +
           '(see POST /api/v1/companies) and declare { handlerIdempotency: true }.',
@@ -313,6 +341,14 @@ describe('v1 writes are safe to retry', () => {
         {},
       )
       expect(problems).toEqual([expect.stringContaining('cannot replay Idempotency-Key')])
+    })
+
+    it('lets a company-less write leave the key unread only when a repeat converges', () => {
+      const write = [{ endpoint: endpoint({ path: '/api/v1/things' }), contract: contract() }]
+      const listed = (kind: RetryExemption['kind']) =>
+        retryContractProblems(write, { 'POST /api/v1/things': { kind, reason: 'A reason long enough to pass.', keyNotRead: true } })
+      expect(listed('idempotent')).toEqual([])
+      expect(listed('outside_books')).toEqual(expect.arrayContaining([expect.stringContaining('cannot replay Idempotency-Key')]))
     })
 
     it('fails a stale exemption and an x-idempotent that lies', () => {

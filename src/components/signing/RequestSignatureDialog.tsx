@@ -5,7 +5,7 @@ import { useLocale, useTranslations } from 'next-intl'
 import { useFormat } from '@/lib/hooks/use-format'
 import { PlusIcon, XMarkIcon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogConsequence, DialogContent, DialogDescription, DialogFailure, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
@@ -323,22 +323,22 @@ export function RequestSignatureDialog({ documentId, fileName, onOpenChange, onC
               </span>
             </label>
 
-            <p className="text-xs text-muted-foreground">
-              {mailed === rows.length
-                ? t('outcome_all_mailed', { count: rows.length, date: until })
-                : t('outcome_some_links', { count: rows.length, mailed, date: until })}
-              {mailed > 0 && shownDays >= SIGNING_AUTO_REMIND_MIN_DAYS ? ` ${t('outcome_auto_reminder')}` : null}
-            </p>
-            {showErrors && !formValid ? (
-              <AttnLine>{t('form_invalid', { max: SIGNING_MAX_TTL_DAYS })}</AttnLine>
-            ) : error != null ? (
-              <AttnLine>
-                {getErrorMessage(error, { locale, fallback: t('create_failed') })}
-                {refusedWaiting > 0 && ` ${tUsage('waiting', { waiting: refusedWaiting })}`}
-              </AttnLine>
-            ) : null}
+            {showErrors && !formValid ? <AttnLine>{t('form_invalid', { max: SIGNING_MAX_TTL_DAYS })}</AttnLine> : null}
 
             <DialogFooter>
+              {error != null ? (
+                <DialogFailure>
+                  {getErrorMessage(error, { locale, fallback: t('create_failed') })}
+                  {refusedWaiting > 0 && ` ${tUsage('waiting', { waiting: refusedWaiting })}`}
+                </DialogFailure>
+              ) : (
+                <DialogConsequence>
+                  {mailed === rows.length
+                    ? t('outcome_all_mailed', { count: rows.length, date: until })
+                    : t('outcome_some_links', { count: rows.length, mailed, date: until })}
+                  {mailed > 0 && shownDays >= SIGNING_AUTO_REMIND_MIN_DAYS ? ` ${t('outcome_auto_reminder')}` : null}
+                </DialogConsequence>
+              )}
               <Button type="button" variant="ghost" onClick={close} disabled={busy}>
                 {t('cancel')}
               </Button>

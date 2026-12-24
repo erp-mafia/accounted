@@ -10,6 +10,7 @@ import { EmptyNoFiscalYear, EmptyState, LoadError } from '@/components/ui/empty-
 import { Skeleton, LateReveal } from '@/components/ui/skeleton'
 import { AttnLine } from '@/components/ui/attn-line'
 import { useToast } from '@/components/ui/use-toast'
+import { RowFailure } from '@/components/ui/row-failure'
 import { DestructiveConfirmDialog, useDestructiveConfirm } from '@/components/ui/destructive-confirm-dialog'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import {
@@ -130,15 +131,20 @@ export function BudgetPage() {
     setAdded([])
   }
 
+  // Spara and the toolbar menu say a failure in one line under the toolbar
+  // they sit in, never in a toast; the next press clears it.
+  const [toolbarFailure, setToolbarFailure] = useState<string | null>(null)
+
   const save = async () => {
     if (!budgetId || changes.length === 0) {
       resetEdits()
       return
     }
     setSaving(true)
+    setToolbarFailure(null)
     const res = await budgetCall<BudgetSaveCounts>(`/api/budgets/${budgetId}/lines`, { method: 'POST', json: { lines: changes } }, locale)
     setSaving(false)
-    if (!res.ok) return toast({ title: t('save_failed'), description: res.message, variant: 'destructive' })
+    if (!res.ok) return setToolbarFailure([t('save_failed'), res.message].filter(Boolean).join(': '))
     toast({ title: t('saved', { cells: changes.length }) })
     resetEdits()
     grid.refetch()
@@ -146,8 +152,9 @@ export function BudgetPage() {
 
   const setDefault = async () => {
     if (!budgetId) return
+    setToolbarFailure(null)
     const res = await budgetCall(`/api/budgets/${budgetId}`, { method: 'PATCH', json: { is_default: true } }, locale)
-    if (!res.ok) return toast({ title: t('action_failed'), description: res.message, variant: 'destructive' })
+    if (!res.ok) return setToolbarFailure([t('action_failed'), res.message].filter(Boolean).join(': '))
     toast({ title: t('default_set') })
     budgets.refetch()
   }
@@ -322,6 +329,7 @@ export function BudgetPage() {
                 </DropdownMenuContent>
               </DropdownMenu>
             </div>
+            <RowFailure className="basis-full md:text-right">{toolbarFailure}</RowFailure>
           </div>
 
           {data && !data.editable && data.mode === 'sum' && data.has_tagged_lines && <AttnLine>{t('sum_read_only')}</AttnLine>}

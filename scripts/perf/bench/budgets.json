@@ -192,8 +192,9 @@
       "mixed": 160
     },
     "ar.ledger_invoices": {
-      "warm": 75,
-      "mixed": 150
+      "warm": 100,
+      "mixed": 290,
+      "note": "Raised 2026-12-23. Since 20261204001500 a paid invoice stays in the live kundreskontra while an open credit note stands against it, so the read goes through every invoice of the company (36 000 here) and not only the open ones: warm p50 28 ms on 2026-12-03, 49 ms on 2026-12-22, on runners of the same speed. Worst p95 58.9 ms warm, 140.6 ms mixed over the eleven nightly runs with timings, 2026-12-05 to 2026-12-23."
     },
     "ar.register_coverage": {
       "warm": 60,
