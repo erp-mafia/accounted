@@ -278,6 +278,14 @@ describe('listUnheardPayments: when the bank row answers', () => {
     }
   })
 
+  it("takes the bank's own id of the payment in the text for the same, and not that of another", async () => {
+    const anna = salary('o1', 'Anna', { provider_payment_id: '9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d' })
+    const row = (id: string) => [paid(28291, '2026-12-23', { description: 'Lön december', original_description: `5990000001 EndToEndID: ${id}` })]
+
+    expect(await told([anna], { debits: row('9b1deb4d3b7d4bad9bdd2b0d7b3dcb6d') })).toEqual([])
+    expect(await told([anna], { debits: row('1b9d6bcdbbfd4b2d9b5dab8dfbbd4bed') })).toEqual(ANNA_TOLD)
+  })
+
   it('does not take another debit for it, though it is booked on the run', async () => {
     const others: Row[] = [
       paid(28291, '2026-12-27'),
