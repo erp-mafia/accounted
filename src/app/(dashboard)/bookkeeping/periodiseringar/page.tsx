@@ -63,29 +63,26 @@ export default function AccrualSchedulesPage() {
   const tCommon = useTranslations('common')
 
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('active')
+  // Every schedule, read once: the segment picks among them.
   const [schedules, setSchedules] = useState<ScheduleWithInstallments[]>([])
   const [dueCount, setDueCount] = useState(0)
-  const [activeCount, setActiveCount] = useState<number | null>(null)
   const [isLoading, setIsLoading] = useState(true)
   // The last load's failure, said in the page (Stil v3 states), never a toast.
   const [loadError, setLoadError] = useState<string | null>(null)
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
-  const [isPosting, setIsPosting] = useState(false)
   const [postConfirmOpen, setPostConfirmOpen] = useState(false)
   const [dissolveTarget, setDissolveTarget] = useState<ScheduleWithInstallments | null>(null)
   const [replanTarget, setReplanTarget] = useState<ScheduleWithInstallments | null>(null)
   const [createOpen, setCreateOpen] = useState(false)
   const [cancelTarget, setCancelTarget] = useState<ScheduleWithInstallments | null>(null)
 
-  const fetchSchedules = useCallback(async (filter: StatusFilter) => {
-    setIsLoading(true)
+  const fetchSchedules = useCallback(async () => {
     try {
-      const res = await fetch(`/api/bookkeeping/accruals?status=${filter}`)
+      const res = await fetch('/api/bookkeeping/accruals?status=all')
       const json = await res.json()
       if (!res.ok) throw new Error(getErrorMessage(json, { context: 'journal_entry', locale }))
       setSchedules(json.data ?? [])
       setDueCount(json.due_count ?? 0)
-      if (filter === 'active') setActiveCount((json.data ?? []).length)
       setLoadError(null)
     } catch (error) {
       setLoadError(getErrorMessage(error, { context: 'journal_entry', locale }))
@@ -95,8 +92,11 @@ export default function AccrualSchedulesPage() {
   }, [locale])
 
   useEffect(() => {
-    fetchSchedules(statusFilter)
-  }, [statusFilter, fetchSchedules])
+    fetchSchedules()
+  }, [fetchSchedules])
+
+  const active = schedules.filter((schedule) => schedule.status === 'active')
+  const visible = statusFilter === 'all' ? schedules : schedules.filter((schedule) => schedule.status === statusFilter)
 
   function toggleExpanded(id: string) {
     setExpanded((prev) => {
@@ -108,26 +108,17 @@ export default function AccrualSchedulesPage() {
   }
 
   async function handlePostDue() {
-    setIsPosting(true)
     try {
       const res = await fetch('/api/bookkeeping/accruals/post-due', { method: 'POST' })
       const json = await res.json()
       if (!res.ok) throw new Error(getErrorMessage(json, { context: 'journal_entry', locale }))
       const result = json.data as { posted: number; failed: number }
-      toast({
-        title: result.failed > 0 ? t('post_partial_title') : t('post_done_title'),
-        description:
-          result.failed > 0
-            ? t('post_partial_description', { posted: result.posted, failed: result.failed })
-            : t('post_done_description', { posted: result.posted }),
-        variant: result.failed > 0 ? 'destructive' : undefined,
-      })
-      await fetchSchedules(statusFilter)
+      await fetchSchedules()
+      if (result.failed > 0) return t('post_partial_description', { posted: result.posted, failed: result.failed })
+      toast({ title: t('post_done_title'), description: t('post_done_description', { posted: result.posted }) })
     } catch (error) {
       // Not swallowed: the confirm stays open and says it in its footer.
       return `${t('post_failed_title')}: ${getErrorMessage(error, { context: 'journal_entry', locale })}`
-    } finally {
-      setIsPosting(false)
     }
   }
 
@@ -143,12 +134,13 @@ export default function AccrualSchedulesPage() {
         title: t('dissolve_done_title'),
         description: t('dissolve_done_description', { amount: formatCurrency(json.data.amount) }),
       })
+      // The list first: closed before it, the old row still offered what is done.
+      await fetchSchedules()
       setDissolveTarget(null)
-      await fetchSchedules(statusFilter)
     } catch (error) {
       // Not swallowed: the confirm stays open and says it in its footer. The
       // list is read again: an answer that was lost may have booked it.
-      void fetchSchedules(statusFilter)
+      void fetchSchedules()
       return `${t('dissolve_failed_title')}: ${getErrorMessage(error, { context: 'journal_entry', locale })}`
     }
   }
@@ -172,11 +164,11 @@ export default function AccrualSchedulesPage() {
           ? { title: tAccruals('cancel_done') }
           : { title: tAccruals('cancel_failed'), description: tAccruals('cancel_partial', { count: result.failed_reversals }), variant: 'destructive' },
       )
+      await fetchSchedules()
       setCancelTarget(null)
-      await fetchSchedules(statusFilter)
     } catch (error) {
       // As handleDissolve: said in the footer, and the list is read again.
-      void fetchSchedules(statusFilter)
+      void fetchSchedules()
       return `${tAccruals('cancel_failed')}: ${getErrorMessage(error, { context: 'journal_entry', locale })}`
     }
   }
@@ -207,27 +199,18 @@ export default function AccrualSchedulesPage() {
       />
 
       {loadError && schedules.length > 0 ? (
-        <AttnLine action={{ label: tCommon('retry'), onClick: () => void fetchSchedules(statusFilter) }}>
+        <AttnLine action={{ label: tCommon('retry'), onClick: () => void fetchSchedules() }}>
           {tCommon('refresh_failed')}
         </AttnLine>
-      ) : dueCount > 0 ? (
+      ) : blockedInstallments > 0 || dueCount > 0 ? (
+        // A month that failed is still due, so it comes first: "books by
+        // itself every night" is untrue of it.
         <AttnLine
-          action={
-            canWrite
-              ? {
-                  label: isPosting ? t('posting') : t('post_due'),
-                  onClick: () => {
-                    if (!isPosting) setPostConfirmOpen(true)
-                  },
-                }
-              : undefined
-          }
+          action={canWrite && dueCount > 0 ? { label: t('post_due'), onClick: () => setPostConfirmOpen(true) } : undefined}
         >
-          {t('due_months', { count: dueCount })} {t('due_nightly')}
-        </AttnLine>
-      ) : blockedInstallments > 0 ? (
-        <AttnLine>
-          {t('blocked_months', { count: blockedInstallments })}
+          {blockedInstallments > 0
+            ? t('blocked_months', { count: blockedInstallments })
+            : `${t('due_months', { count: dueCount })} ${t('due_nightly')}`}
         </AttnLine>
       ) : null}
 
@@ -236,7 +219,7 @@ export default function AccrualSchedulesPage() {
         value={statusFilter}
         onChange={setStatusFilter}
         options={[
-          { value: 'active', label: t('filter_active'), count: activeCount ?? undefined },
+          { value: 'active', label: t('filter_active'), count: isLoading ? undefined : active.length },
           { value: 'completed', label: t('filter_completed') },
           { value: 'all', label: t('filter_all') },
         ]}
@@ -253,8 +236,8 @@ export default function AccrualSchedulesPage() {
           ]}
         />
       ) : loadError && schedules.length === 0 ? (
-        <LoadError title={t('load_failed')} description={loadError} onRetry={() => void fetchSchedules(statusFilter)} />
-      ) : schedules.length === 0 && statusFilter !== 'all' ? (
+        <LoadError title={t('load_failed')} description={loadError} onRetry={() => void fetchSchedules()} />
+      ) : visible.length === 0 && statusFilter !== 'all' ? (
         // The segment narrows the list: none under it is a no-hits line
         // with the way to every periodisering, not the first-time copy.
         <p className="px-1 py-3 text-[13px] text-muted-foreground">
@@ -285,7 +268,7 @@ export default function AccrualSchedulesPage() {
                 </tr>
               </thead>
               <tbody className="stagger-enter">
-                {schedules.map((schedule) => {
+                {visible.map((schedule) => {
                   const remaining = accrualRemaining(schedule)
                   const unfinishedUndo = hasUnfinishedUndo(schedule)
                   const isOpen = expanded.has(schedule.id)
@@ -462,7 +445,7 @@ export default function AccrualSchedulesPage() {
         onOpenChange={(open) => !open && setReplanTarget(null)}
         onReplanned={() => {
           setReplanTarget(null)
-          void fetchSchedules(statusFilter)
+          void fetchSchedules()
         }}
       />
 
@@ -533,7 +516,11 @@ export default function AccrualSchedulesPage() {
       <ManualAccrualDialog
         open={createOpen}
         onOpenChange={setCreateOpen}
-        onCreated={() => void fetchSchedules(statusFilter)}
+        onCreated={() => {
+          // A new one is active: shown whatever segment was open.
+          setStatusFilter('active')
+          void fetchSchedules()
+        }}
       />
     </div>
   )

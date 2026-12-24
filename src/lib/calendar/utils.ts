@@ -1,4 +1,4 @@
-import { Deadline } from '@/types'
+import type { Deadline, DeadlineType } from '@/types'
 import { isPastDue, todayIsoStockholm } from '@/lib/dates/iso'
 import { isOpenDeadline } from '@/lib/deadlines/open'
 
@@ -27,7 +27,6 @@ export function isDeadlineOverdue(deadline: Deadline): boolean {
   return isPastDue(deadline.due_date, todayIsoStockholm())
 }
 
-// The deadline types and priorities a deadline can be given, in the order the
-// form offers them; their names are in the deadlines messages (type_*, priority_*).
-export const DEADLINE_TYPES = ['delivery', 'approval', 'invoicing', 'report', 'revision', 'other'] as const
-export const DEADLINE_PRIORITIES = ['critical', 'important', 'normal'] as const
+// The types the form offers for a deadline a person adds, in its order; their
+// names are in the deadlines messages (type_*). Tax deadlines are the system's.
+export const DEADLINE_TYPES = ['delivery', 'invoicing', 'report', 'other'] as const satisfies readonly DeadlineType[]

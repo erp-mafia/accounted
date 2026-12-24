@@ -22,8 +22,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { Deadline, DeadlineType, DeadlinePriority } from '@/types'
-import { formatDateISO, DEADLINE_TYPES, DEADLINE_PRIORITIES } from '@/lib/calendar/utils'
+import { Deadline, DeadlineType } from '@/types'
+import { DEADLINE_TYPES } from '@/lib/calendar/utils'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
 import CustomerCombobox from '@/components/customers/CustomerCombobox'
 import { LockClosedIcon } from '@/components/icons'
@@ -37,7 +37,7 @@ import { todayIsoStockholm } from '@/lib/dates/iso'
  */
 export type DeadlineFormValues = Pick<
   Deadline,
-  'title' | 'due_date' | 'due_time' | 'deadline_type' | 'priority' | 'customer_id' | 'notes'
+  'title' | 'due_date' | 'due_time' | 'deadline_type' | 'customer_id' | 'notes'
 >
 
 interface DeadlineFormProps {
@@ -48,7 +48,6 @@ interface DeadlineFormProps {
   /** Same contract as onSubmit: a reason keeps the form open with it. */
   onDelete?: (deadline: Partial<Deadline>) => Promise<string | null>
   initialData?: Partial<Deadline>
-  initialDate?: Date | null
   customers: { id: string; name: string }[]
 }
 
@@ -58,7 +57,6 @@ export function DeadlineForm({
   onSubmit,
   onDelete,
   initialData,
-  initialDate,
   customers,
 }: DeadlineFormProps) {
   const t = useTranslations('deadlines')
@@ -71,7 +69,6 @@ export function DeadlineForm({
     due_date: '',
     due_time: '',
     deadline_type: 'other' as DeadlineType,
-    priority: 'normal' as DeadlinePriority,
     customer_id: '',
     notes: '',
   })
@@ -80,39 +77,16 @@ export function DeadlineForm({
   useEffect(() => {
     if (open) {
       setConfirmDelete(false)
-      if (initialData) {
-        setFormData({
-          title: initialData.title || '',
-          due_date: initialData.due_date || todayIsoStockholm(),
-          due_time: initialData.due_time || '',
-          deadline_type: initialData.deadline_type || 'other',
-          priority: initialData.priority || 'normal',
-          customer_id: initialData.customer_id || '',
-          notes: initialData.notes || '',
-        })
-      } else if (initialDate) {
-        setFormData({
-          title: '',
-          due_date: formatDateISO(initialDate),
-          due_time: '',
-          deadline_type: 'other',
-          priority: 'normal',
-          customer_id: '',
-          notes: '',
-        })
-      } else {
-        setFormData({
-          title: '',
-          due_date: todayIsoStockholm(),
-          due_time: '',
-          deadline_type: 'other',
-          priority: 'normal',
-          customer_id: '',
-          notes: '',
-        })
-      }
+      setFormData({
+        title: initialData?.title || '',
+        due_date: initialData?.due_date || todayIsoStockholm(),
+        due_time: initialData?.due_time || '',
+        deadline_type: initialData?.deadline_type || 'other',
+        customer_id: initialData?.customer_id || '',
+        notes: initialData?.notes || '',
+      })
     }
-  }, [open, initialData, initialDate])
+  }, [open, initialData])
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -125,7 +99,6 @@ export function DeadlineForm({
         due_date: formData.due_date,
         due_time: formData.due_time || null,
         deadline_type: formData.deadline_type,
-        priority: formData.priority,
         customer_id: formData.customer_id || null,
         notes: formData.notes || null,
       })
@@ -187,15 +160,15 @@ export function DeadlineForm({
             </div>
           </div>
 
-          {/* Type and Priority */}
-          <div className="grid gap-4 grid-cols-1 sm:grid-cols-2">
+          {/* A tax deadline's type is not a choice: the system keeps it. */}
+          {formData.deadline_type !== 'tax' && (
             <div className="space-y-2">
-              <Label>{t('form_type')} *</Label>
+              <Label htmlFor="deadline-type">{t('form_type')}</Label>
               <Select
                 value={formData.deadline_type}
                 onValueChange={(v) => { if (v) updateField('deadline_type', v as DeadlineType) }}
               >
-                <SelectTrigger>
+                <SelectTrigger id="deadline-type">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -207,25 +180,7 @@ export function DeadlineForm({
                 </SelectContent>
               </Select>
             </div>
-            <div className="space-y-2">
-              <Label>{t('form_priority')}</Label>
-              <Select
-                value={formData.priority}
-                onValueChange={(v) => { if (v) updateField('priority', v as DeadlinePriority) }}
-              >
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {DEADLINE_PRIORITIES.map((value) => (
-                    <SelectItem key={value} value={value}>
-                      {t(`priority_${value}`)}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          </div>
+          )}
 
           {/* Customer */}
           {customers.length > 0 && (
@@ -308,11 +263,12 @@ export function DeadlineForm({
               </Button>
               <Button
                 type="submit"
-                disabled={isLoading || !formData.title || !canWrite}
+                loading={isLoading}
+                disabled={!formData.title || !canWrite}
                 title={!canWrite ? t('read_only_tooltip') : undefined}
               >
                 {!canWrite && <LockClosedIcon className="h-4 w-4" />}
-                {isLoading ? t('form_saving') : initialData?.id ? t('form_save') : t('form_create')}
+                {initialData?.id ? t('form_save') : t('form_create')}
               </Button>
             </div>
           </DialogFooter>
