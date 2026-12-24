@@ -119,51 +119,52 @@ async function leftTheAccount(
   passed: readonly HeldOrder[],
   signed: readonly HeldOrder[],
 ): Promise<ReadonlySet<string>> {
-  if (passed.length === 0) return new Set()
+  // More of them than a company has at once: the bank is silent about them all, and one read holds no more amounts.
+  if (passed.length === 0 || passed.length > ID_READ_CHUNK) return new Set()
   const first = passed.map((order) => order.requested_execution_date).sort()[0]!
   const since = addDaysIso(first, -(DEBIT_WINDOW_DAYS_BEFORE + DEBIT_WINDOW_DAYS_AFTER))
-  const amounts = [...new Set(passed.map((order) => -orderDebitAmount(order).amount))]
+  const amounts = new Set(passed.map((order) => -orderDebitAmount(order).amount))
   // To this day: a row that carries the payment's own id is its debit however late the bank made it.
-  const slices = await Promise.all(
-    chunk(amounts, ID_READ_CHUNK).map((slice) =>
-      fetchAllRows<DebitRow>(
-        ({ from, to }) =>
-          supabase
-            .from('transactions')
-            .select(
-              'id, amount, currency, date, value_date, cash_account_id, description, original_description, reference, counterparty_iban, counterparty_account, end_to_end_id, supplier_invoice_id, is_business',
-            )
-            .eq('company_id', companyId)
-            .eq('is_ignored', false)
-            .in('amount', slice)
-            .gte('date', since)
-            .order('id', { ascending: true })
-            .range(from, to),
-        { maxRows: MOST_ROWS },
-      ),
-    ),
+  const rows = await fetchAllRows<DebitRow>(
+    ({ from, to }) =>
+      supabase
+        .from('transactions')
+        .select(
+          'id, amount, currency, date, value_date, cash_account_id, description, original_description, reference, counterparty_iban, counterparty_account, end_to_end_id, supplier_invoice_id, is_business',
+        )
+        .eq('company_id', companyId)
+        .eq('is_ignored', false)
+        .in('amount', [...amounts])
+        .gte('date', since)
+        .order('id', { ascending: true })
+        .range(from, to),
+    { maxRows: MOST_ROWS },
   )
-  const rows = slices.flat()
   if (rows.length === 0) return new Set()
 
   const last = rows.map((row) => row.date).sort().at(-1)!
-  const confirmed = await fetchAllRows<HeldOrder>(({ from, to }) =>
-    supabase
-      .from('payment_orders')
-      .select(ORDER_COLUMNS)
-      .eq('company_id', companyId)
-      .eq('status', 'executed')
-      .gte('requested_execution_date', since)
-      .lte('requested_execution_date', addDaysIso(last, DEBIT_WINDOW_DAYS_BEFORE + DEBIT_WINDOW_DAYS_AFTER))
-      .order('id', { ascending: true })
-      .range(from, to),
+  const confirmed = await fetchAllRows<HeldOrder>(
+    ({ from, to }) =>
+      supabase
+        .from('payment_orders')
+        .select(ORDER_COLUMNS)
+        .eq('company_id', companyId)
+        .eq('status', 'executed')
+        .gte('requested_execution_date', since)
+        .lte('requested_execution_date', addDaysIso(last, DEBIT_WINDOW_DAYS_BEFORE + DEBIT_WINDOW_DAYS_AFTER))
+        .order('id', { ascending: true })
+        .range(from, to),
+    { maxRows: MOST_ROWS },
   )
+  // Cut short, the read cannot say whose the rows are: told once too often rather than taken for paid.
+  if (confirmed.length >= MOST_ROWS) return new Set()
   const ofAnother = new Set(confirmed.map((order) => order.matched_transaction_id))
   const debits = rows.filter((row) => !ofAnother.has(row.id) && row.is_business !== false)
   if (debits.length === 0) return new Set()
 
   // A reconnect can leave one bank account on two rows: the debit on the one, the payment on the other.
-  const payments = [...signed, ...confirmed.filter((order) => !order.matched_transaction_id)]
+  // Only a payment of one of the amounts can share a row.
+  const payments = [...signed, ...confirmed.filter((order) => !order.matched_transaction_id)].filter((order) => amounts.has(-orderDebitAmount(order).amount))
   const keys = await readPhysicalKeys(supabase, companyId, [...payments, ...debits].map((one) => one.cash_account_id))
   const onAccount = <T extends { cash_account_id: string | null }>(one: T): T => ({ ...one, cash_account_id: keys.get(one.cash_account_id ?? '') ?? one.cash_account_id })
   const rowsOf = new Map(

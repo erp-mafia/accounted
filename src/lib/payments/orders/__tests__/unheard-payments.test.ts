@@ -229,6 +229,19 @@ describe('listUnheardPayments: when the bank row answers', () => {
     }
   })
 
+  it('tells the payments rather than takes them for paid when there are more than it looks into', async () => {
+    const many = (count: number, overrides: Row = {}) => Array.from({ length: count }, (_, i) => salary(`m${i}`, 'Anna', overrides))
+    const rows = many(101).map(({ id }) => debit(`tx-${id}`, 28291, '2026-12-23'))
+    expect(await told(many(100), { debits: rows })).toEqual([])
+    expect(await told(many(101), { debits: rows })).toEqual([['day_passed', expect.anything()]])
+
+    // Among more confirmed payments than are read, one may have this row for its own.
+    const confirmed = { status: 'executed', amount: 500 }
+    const one = { debits: [debit('tx-1', 28291, '2026-12-23')] }
+    expect(await told([salary('o1', 'Anna'), ...many(1999, confirmed)], one)).toEqual([])
+    expect(await told([salary('o1', 'Anna'), ...many(2000, confirmed)], one)).toEqual([['day_passed', ['Anna']]])
+  })
+
   it('knows the account again after a reconnect, and the debit of a payment abroad by its quote', async () => {
     const reconnected = { debits: [debit('tx-1', 28291, '2026-12-23', { cash_account_id: 'acct-2' })] }
     const account = (id: string, iban: string) => ({ id, company_id: COMPANY, iban, currency: 'SEK' })
