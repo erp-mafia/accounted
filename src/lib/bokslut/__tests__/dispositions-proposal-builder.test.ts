@@ -1018,6 +1018,35 @@ describe('buildDispositionsProposal: dividends on shares (crm#1726)', () => {
   })
 })
 
+describe('buildDispositionsProposal: a cost typed by hand and booked on its account afterwards', () => {
+  const cost = (fields: Partial<TaxAdjustmentItem>): TaxAdjustmentItem => ({
+    sourceKey: 'account:6072',
+    source: 'detected',
+    adjustmentType: 'non_deductible_expense',
+    description: 'Representation, ej avdragsgill',
+    accountNumber: '6072',
+    amount: 5_000,
+    included: true,
+    ...fields,
+  })
+  const typed = cost({
+    sourceKey: 'manual:non_deductible_expenses', source: 'manual', description: 'Ytterligare ej avdragsgilla kostnader', accountNumber: null,
+  })
+
+  it.each([
+    ['asks whether it is the same cost', { sinceSaved: 5_000 }, true],
+    ['asks nothing once both are saved', {}, false],
+  ])('%s', async (_what, fields, asks) => {
+    vi.mocked(loadTaxAdjustmentSnapshot).mockResolvedValue({
+      items: [cost(fields), typed], nonDeductibleExpenses: 10_000, nonTaxableIncome: 0, deficitCarryforward: 0,
+    })
+    const result = await buildDispositionsProposal(
+      supabaseFor({ period_start: '2025-01-01', period_end: '2025-12-31' }), 'company-1', 'period-1',
+    )
+    expect(result.warnings?.some((w) => w.includes('på konto 6072 var inte med när'))).toBe(asks)
+  })
+})
+
 // IL 19 kap. 28 §: the bolagsskatt reads the INK2S 4.9 figure the
 // declaration files, so a förbättringsutgift på annans fastighet whose lease
 // ended in the year moves it exactly as it moves 4.9.

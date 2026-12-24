@@ -5,6 +5,7 @@ import {
   loadTaxAdjustmentSnapshot,
   MEMBERSHIP_FEE_ACCOUNT,
 } from '@/lib/bokslut/tax-provision/tax-adjustment-service'
+import { typedAndBookedWarnings } from '@/lib/reports/tax-adjustments'
 import { isYearTaxAccount } from '@/lib/bookkeeping/bas-data/result-accounts'
 import { ink2rFieldChoice } from './field-choices'
 import { generateTrialBalance } from '@/lib/reports/trial-balance'
@@ -717,6 +718,7 @@ export async function generateINK2Declaration(
       `Medlemsavgifter ${Math.trunc(membershipFees.amount)} kr har tagits upp som ej skattepliktiga (INK2S 4.5c). De administrationskostnader som avgifterna täcker är inte avdragsgilla och ska anges som ytterligare ej avdragsgilla kostnader (INK2S 4.3c) i bokslutets skattemässiga justeringar.`,
     )
   }
+  warnings.push(...typedAndBookedWarnings(adjustmentItems))
 
   // 4.14 a empty and no underskottsregister row for the year: say when last
   // year's own declaration in the app ended in an underskott (never entered

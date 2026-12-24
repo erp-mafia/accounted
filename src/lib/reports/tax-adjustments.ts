@@ -11,6 +11,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { EntityType, TrialBalanceRow } from '@/types'
 import { equalOre, roundOre } from '@/lib/money'
+import { formatKronor } from '@/lib/utils'
 import { generateTrialBalance } from '@/lib/reports/trial-balance'
 import { isEntityType, resolveCompanyEntityType, supportsMemberCapital, usesInk2 } from '@/lib/company/entity-type'
 
@@ -36,6 +37,8 @@ export interface TaxAdjustmentItem {
   needsConfirmation?: boolean
   /** Filed on INK2S 4.3b (7652) or 4.5b (7753) instead of 4.3c or 4.5c. */
   ink2sField?: TaxAdjustmentInk2sField
+  /** Detected: how much of the amount was not there when the adjustments were last saved. */
+  sinceSaved?: number
 }
 
 /** The year's adjustments and their sums, before any underskottsregister. */
@@ -397,6 +400,7 @@ export function buildTaxAdjustmentItems(
     )
     const persisted = persistedByKey.get(config.sourceKey)
     const choice = persisted && isSavedChoice(persisted) ? persisted.included : undefined
+    const sinceSaved = roundOre(amount - (Number(persisted?.amount) || 0))
     return {
       sourceKey: config.sourceKey,
       source: 'detected',
@@ -407,6 +411,7 @@ export function buildTaxAdjustmentItems(
       included: choice ?? (config.includedByDefault !== false && amount > 0),
       ...(config.includedByDefault === false ? { needsConfirmation: true } : {}),
       ...(config.ink2sField ? { ink2sField: config.ink2sField } : {}),
+      ...(sinceSaved > 0 ? { sinceSaved } : {}),
     }
   })
 
@@ -430,6 +435,32 @@ export function buildTaxAdjustmentItems(
   })
 
   return { items: [...detectedItems, ...manualItems], deficitOverridden }
+}
+
+/**
+ * A cost typed under "Ytterligare ej avdragsgilla kostnader" and booked on an
+ * account of its own afterwards (moved from 6071 to 6072) counts twice, and so
+ * does an income typed under "Ej skattepliktiga intäkter". The books do not say
+ * whether it is the same one, so both count and the person is asked: once for
+ * each typed figure, until the adjustments are saved with the account among
+ * them. The bokslut and the declaration ask in the same words.
+ */
+export function typedAndBookedWarnings(items: readonly TaxAdjustmentItem[]): string[] {
+  return MANUAL_ADJUSTMENTS.flatMap((manual) => {
+    const typed = items.find((item) => item.sourceKey === manual.sourceKey && item.included)
+    const booked = items.filter(
+      (item) => item.adjustmentType === manual.adjustmentType && item.included && (item.sinceSaved ?? 0) > 0,
+    )
+    if (!typed || booked.length === 0) return []
+    const accounts = new Intl.ListFormat('sv', { type: 'conjunction' }).format(
+      booked.map((item) => `${formatKronor(item.sinceSaved ?? 0)} på konto ${item.accountNumber}`),
+    )
+    const [row, same] =
+      manual.adjustmentType === 'non_deductible_expense' ? ['4.3', 'samma kostnad'] : ['4.5', 'samma intäkt']
+    return [
+      `${accounts} var inte med när ${formatKronor(typed.amount)} sparades under ${manual.description}, och nu räknas båda (INK2S punkt ${row}). Är det ${same} räknas den dubbelt: dra då av den från det inskrivna beloppet under Skattemässiga justeringar i bokslutets steg Dispositioner. Annars stämmer det, och frågan försvinner när justeringarna sparas igen.`,
+    ]
+  })
 }
 
 /**

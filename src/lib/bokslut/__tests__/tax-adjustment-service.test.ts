@@ -5,7 +5,7 @@ vi.mock('@/lib/reports/trial-balance', () => ({
 }))
 
 import { generateTrialBalance } from '@/lib/reports/trial-balance'
-import { detectedTaxAdjustmentAccounts } from '@/lib/reports/tax-adjustments'
+import { detectedTaxAdjustmentAccounts, typedAndBookedWarnings } from '@/lib/reports/tax-adjustments'
 import { createTaxAdjustmentDraft } from '../tax-provision/tax-adjustment-draft'
 import { loadTaxAdjustmentSnapshot, saveTaxAdjustments } from '../tax-provision/tax-adjustment-service'
 
@@ -435,15 +435,20 @@ describe('a saved choice, and an account the user was never asked about', () => 
   const load = (client: Client) => loadTaxAdjustmentSnapshot(client, 'company-1', 'period-1', 'aktiebolag')
   const item = (snapshot: Snapshot, account: string) => snapshot.items.find((i) => i.accountNumber === account)
 
-  /** "Spara och räkna om" on the step as it was opened, after the user's `ticks`. */
-  const save = (client: Client, opened: Snapshot, ticks: Record<string, boolean> = {}) =>
+  /** "Spara och räkna om" on the step as it was opened, after the user's `ticks` and what they `typed`. */
+  const save = (
+    client: Client,
+    opened: Snapshot,
+    ticks: Record<string, boolean> = {},
+    typed: { nonDeductibleExpenses?: number; nonTaxableIncome?: number } = {},
+  ) =>
     saveTaxAdjustments(
       client,
       'company-1',
       'period-1',
       'user-1',
       {
-        manualAdjustments: { nonDeductibleExpenses: 0, nonTaxableIncome: 0, deficitCarryforward: 40_000 },
+        manualAdjustments: { nonDeductibleExpenses: 0, nonTaxableIncome: 0, deficitCarryforward: 40_000, ...typed },
         detectedAccounts: { ...createTaxAdjustmentDraft(opened).detectedAccounts, ...ticks },
       },
       'aktiebolag',
@@ -555,5 +560,90 @@ describe('a saved choice, and an account the user was never asked about', () => 
 
     expect(item(snapshot, '8210')).toMatchObject({ amount: 50_000, included: false, needsConfirmation: true })
     expect(snapshot.nonTaxableIncome).toBe(0)
+  })
+
+  describe('beside a figure typed by hand', () => {
+    /** The questions, with ordinary spaces where an amount has no-break ones. */
+    const questions = (snapshot: Snapshot) => typedAndBookedWarnings(snapshot.items).map((text) => text.replace(/\s/g, ' '))
+
+    it('asks whether representation booked after the save is the cost that was typed, and counts both until then', async () => {
+      const { client } = makeSavingClient()
+      booked({ '6071': 5_000 })
+      await save(client, await load(client), {}, { nonDeductibleExpenses: 5_000 })
+      expect(questions(await load(client))).toEqual([])
+
+      // The meal is moved to the account for what may not be deducted.
+      booked({ '6072': 5_000 })
+      const snapshot = await load(client)
+      expect(snapshot.nonDeductibleExpenses).toBe(10_000)
+      expect(questions(snapshot)).toEqual([
+        '5 000 kr på konto 6072 var inte med när 5 000 kr sparades under Ytterligare ej avdragsgilla kostnader, och nu räknas båda (INK2S punkt 4.3). Är det samma kostnad räknas den dubbelt: dra då av den från det inskrivna beloppet under Skattemässiga justeringar i bokslutets steg Dispositioner. Annars stämmer det, och frågan försvinner när justeringarna sparas igen.',
+      ])
+    })
+
+    it.each([
+      ['the same cost, taken off the typed figure', 0, 5_000],
+      ['another cost, which stays', 5_000, 10_000],
+    ])('has its answer when the adjustments are saved again: %s', async (_what, typed, counted) => {
+      const { client } = makeSavingClient()
+      booked({})
+      await save(client, await load(client), {}, { nonDeductibleExpenses: 5_000 })
+      booked({ '6072': 5_000 })
+      await save(client, await load(client), {}, { nonDeductibleExpenses: typed })
+
+      const snapshot = await load(client)
+      expect(snapshot.nonDeductibleExpenses).toBe(counted)
+      expect(questions(snapshot)).toEqual([])
+    })
+
+    it('names what came after the save on each account, not what was there', async () => {
+      const { client } = makeSavingClient()
+      booked({ '6072': 1_000, '6992': 700 })
+      await save(client, await load(client), {}, { nonDeductibleExpenses: 5_000 })
+      booked({ '6072': 5_800.5, '6992': 700, '8423': 240 })
+
+      expect(questions(await load(client))).toEqual([
+        expect.stringMatching(/^4 800,50 kr på konto 6072 och 240 kr på konto 8423 var inte med när 5 000 kr sparades/),
+      ])
+    })
+
+    it('asks about an income beside a typed income, and not beside a typed cost', async () => {
+      const { client } = makeSavingClient()
+      booked({})
+      await save(client, await load(client), {}, { nonTaxableIncome: 300 })
+      booked({ '8314': -300, '6072': 5_000 })
+
+      expect(questions(await load(client))).toEqual([
+        expect.stringMatching(/^300 kr på konto 8314 .*Ej skattepliktiga intäkter.*\(INK2S punkt 4\.5\)\. Är det samma intäkt räknas den dubbelt/),
+      ])
+    })
+
+    it('asks nothing about an account the user unticked, or that lost some of its balance', async () => {
+      const { client } = makeSavingClient()
+      booked({ '6072': 5_000, '8370': 12_500 })
+      await save(client, await load(client), { '8370': false }, { nonDeductibleExpenses: 5_000 })
+      booked({ '6072': 4_000, '8370': 20_000 })
+
+      expect(questions(await load(client))).toEqual([])
+    })
+
+    it('asks nothing when nothing is typed', async () => {
+      const { client } = makeSavingClient()
+      booked({})
+      await save(client, await load(client))
+      booked({ '6072': 5_000 })
+
+      expect(questions(await load(client))).toEqual([])
+    })
+
+    it('asks about an account an old save stored unticked at 0 kr', async () => {
+      const typed = {
+        source_key: 'manual:non_deductible_expenses', adjustment_type: 'non_deductible_expense', source: 'manual', amount: 5_000, included: true,
+      }
+      const { client } = makeSavingClient([...everyAccountStored({}), typed])
+      booked({ '6072': 5_000 })
+
+      expect(questions(await load(client))).toHaveLength(1)
+    })
   })
 })
