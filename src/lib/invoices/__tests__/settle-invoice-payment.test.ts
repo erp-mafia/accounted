@@ -181,12 +181,12 @@ describe('settleInvoicePayment', () => {
     })
 
     it('refuses the same rows sent again, and books nothing', async () => {
-      const refusal = { code: 'PAYMENT_ALREADY_RECORDED' as const, details: { ...RECORDED, invoice_id: 'inv-1', remaining_amount: 850 } }
+      const refusal = { code: 'PAYMENT_ALREADY_RECORDED' as const, details: { ...RECORDED, invoice_id: 'inv-1' } }
       vi.mocked(askSamePayment).mockResolvedValueOnce({ ok: false, ...refusal })
       expect(await settle(createQueuedMockSupabase().supabase, { beside: { journalEntryId: 'je-seen', actor } })).toEqual({ ok: false, ...refusal })
       expect(vi.mocked(askSamePayment).mock.calls[0].slice(1)).toEqual([
         'company-1',
-        { side: 'customer', invoiceId: 'inv-1', currency: 'SEK', amount: 400, paymentDate: '2026-07-12', remaining: 850 },
+        { side: 'customer', invoiceId: 'inv-1', currency: 'SEK', amount: 400, paymentDate: '2026-07-12', lines: part.customLines },
         'je-seen',
       ])
       expect(createJournalEntry).not.toHaveBeenCalled()

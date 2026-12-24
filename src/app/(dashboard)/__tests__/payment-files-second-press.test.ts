@@ -53,9 +53,11 @@ it('a second press books nothing more on an invoice the file paid in part', asyn
   await page.unmount()
 })
 
-it('books what is left when that is less than the file paid: the invoice was credited since', async () => {
+// Booked off its bank row already, or the invoice was credited since: the rest is no payment.
+it('books nothing, and says why, when less is left than the file paid', async () => {
   const { page, paid, markAll } = await openFile(450)
   await markAll()
-  expect(paid).toEqual([450])
+  expect(paid).toEqual([])
+  expect(toast).toHaveBeenLastCalledWith({ title: 'mark_all_result_title', description: 'mark_all_result_failed' })
   await page.unmount()
 })

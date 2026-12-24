@@ -26,6 +26,7 @@ import {
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { useCashAccounts } from '@/lib/reference-data/hooks'
 import { cashAccountBankName } from '@/lib/cash-accounts/labels'
+import { answerOf } from '@/lib/browser/answer'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { formatCurrency } from '@/lib/utils'
@@ -73,6 +74,7 @@ export default function RefundCreditNoteDialog({
   onAlreadyRecorded,
 }: RefundCreditNoteDialogProps) {
   const t = useTranslations('credit_note_refund_dialog')
+  const tRecorded = useTranslations('recorded_payment')
   const { company } = useCompany()
   const [bookedOre, setBookedOre] = useState<number | null>(null)
   const [oreReadFailed, setOreReadFailed] = useState(false)
@@ -136,8 +138,10 @@ export default function RefundCreditNoteDialog({
     if (!account || owed === null) return
     setIsSubmitting(true)
     setAnswered(answers)
-    try {
-      const response = await fetch(`/api/invoices/${creditNote.id}/mark-paid`, {
+    const { ok, status, result, lost } = await answerOf<{
+      error: { code?: string; details?: { candidates?: BookedCandidate[] } }
+    }>(
+      fetch(`/api/invoices/${creditNote.id}/mark-paid`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -148,29 +152,25 @@ export default function RefundCreditNoteDialog({
           ],
           ...answers,
         }),
-      })
-      if (!response.ok) {
-        const data = await response.json().catch(() => null)
-        const error = (data as { error?: { code?: string; details?: { candidates?: BookedCandidate[] } } } | null)?.error
-        if (error?.code === 'CREDIT_NOTE_REFUND_LIKELY_BOOKED') {
-          setBooked(error.details?.candidates ?? [])
-          setRecorded(null)
-          return
-        }
-        const onFile = paymentOnFile(data)
-        if (onFile) {
-          setRecorded(onFile)
-          return
-        }
-        setFailure(`${t('failed_title')}: ${getErrorMessage(data, { context: 'invoice', statusCode: response.status })}`)
-        return
-      }
+      }),
+    )
+    setIsSubmitting(false)
+
+    const onFile = paymentOnFile(result)
+    if (ok) {
       onOpenChange(false)
       onSuccess()
-    } catch (error) {
-      setFailure(`${t('failed_title')}: ${getErrorMessage(error, { context: 'invoice' })}`)
-    } finally {
-      setIsSubmitting(false)
+    } else if (result.error?.code === 'CREDIT_NOTE_REFUND_LIKELY_BOOKED') {
+      setBooked(result.error.details?.candidates ?? [])
+      setRecorded(null)
+    } else if (onFile) {
+      setRecorded(onFile)
+    } else {
+      setFailure(
+        lost
+          ? tRecorded('no_answer')
+          : `${t('failed_title')}: ${getErrorMessage(result, { context: 'invoice', statusCode: status })}`,
+      )
     }
   }
 

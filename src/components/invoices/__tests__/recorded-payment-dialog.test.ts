@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { control, drawn, redLines, textOf, type Page } from '@/tests/drawn'
+import { control, drawn, redLines } from '@/tests/drawn'
 import { renderHook } from '@/tests/render-hook'
 
 vi.mock('next-intl', () => {
@@ -8,7 +8,7 @@ vi.mock('next-intl', () => {
   return { useTranslations: () => t }
 })
 
-import { Dialog } from '@/components/ui/dialog'
+import { Dialog, DialogContent } from '@/components/ui/dialog'
 import { paymentOnFile, RecordedPaymentDialog, type PaymentOnFile } from '../RecordedPaymentDialog'
 
 const PAYMENT: PaymentOnFile = {
@@ -19,7 +19,6 @@ const PAYMENT: PaymentOnFile = {
   currency: 'SEK',
   recorded_at: '2026-03-10T09:00:00Z',
   invoice_id: 'si-1',
-  remaining_amount: 850,
 }
 
 const draw = async (over: Partial<Parameters<typeof RecordedPaymentDialog>[0]> = {}) => {
@@ -31,7 +30,6 @@ const draw = async (over: Partial<Parameters<typeof RecordedPaymentDialog>[0]> =
   )
   return { page, onSame, onAnother }
 }
-const says = (page: Page, key: string) => drawn(page.current).some((el) => textOf(el) === key)
 
 describe('RecordedPaymentDialog', () => {
   it('takes the same payment as the answer when it is closed, and another one only when it is pressed', async () => {
@@ -45,13 +43,16 @@ describe('RecordedPaymentDialog', () => {
     await page.unmount()
   })
 
-  it('offers one more only when the invoice has room for it', async () => {
-    const full = await draw({ payment: { ...PAYMENT, remaining_amount: 399 } })
-    expect([says(full.page, 'another'), says(full.page, 'another_hint'), says(full.page, 'same')]).toEqual([false, false, true])
-    await full.page.unmount()
-    const exact = await draw({ payment: { ...PAYMENT, remaining_amount: 400 } })
-    expect(says(exact.page, 'another')).toBe(true)
-    await exact.page.unmount()
+  // The Enter that sent the payment again must not book it: left to itself the dialog opens on its first button, another one.
+  it('opens on the answer that books nothing', async () => {
+    const { page } = await draw()
+    const focus = vi.fn()
+    control(page, 'same').props.ref.current = { focus }
+    const event = { preventDefault: vi.fn() }
+    drawn(page.current).find((el) => el.type === DialogContent)!.props.onOpenAutoFocus(event)
+    expect(event.preventDefault).toHaveBeenCalledTimes(1)
+    expect(focus).toHaveBeenCalledTimes(1)
+    await page.unmount()
   })
 
   it('waits for the answer to another one, and says why it was refused', async () => {

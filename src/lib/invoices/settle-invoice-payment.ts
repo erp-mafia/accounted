@@ -300,7 +300,7 @@ export async function settleInvoicePayment(
           currency: invoice.currency,
           amount: paymentAmountInInvoiceCurrency,
           paymentDate,
-          remaining: invoice.remaining_amount ?? invoice.total - (invoice.paid_amount ?? 0),
+          lines: customLines,
         },
         beside?.journalEntryId,
       )

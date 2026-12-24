@@ -175,13 +175,13 @@ describe('planSupplierSettlement: what every door refuses', () => {
   })
 
   it('a payment of the same amount and date the invoice holds, whatever force says, and before the remainder is asked', async () => {
-    const refusal = { code: 'PAYMENT_ALREADY_RECORDED' as const, details: { ...RECORDED, invoice_id: 'si-1', remaining_amount: 1000 } }
+    const refusal = { code: 'PAYMENT_ALREADY_RECORDED' as const, details: { ...RECORDED, invoice_id: 'si-1' } }
     vi.mocked(askSamePayment).mockResolvedValueOnce({ ok: false, ...refusal })
     const { outcome } = await plan(invoice(), { amount: 1500, force: true, expectedJournalEntryId: 'je-seen', paymentDate: '2026-05-12' })
     expect(outcome).toEqual({ ok: false, ...refusal })
     expect(vi.mocked(askSamePayment).mock.calls[0].slice(1)).toEqual([
       'company-1',
-      { side: 'supplier', invoiceId: 'si-1', currency: 'SEK', amount: 1500, paymentDate: '2026-05-12', remaining: 1000 },
+      { side: 'supplier', invoiceId: 'si-1', currency: 'SEK', amount: 1500, paymentDate: '2026-05-12' },
       'je-seen',
     ])
   })

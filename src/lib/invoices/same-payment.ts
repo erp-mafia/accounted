@@ -1,8 +1,9 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { isKronorCurrency } from '@/lib/bookkeeping/currency-utils'
+import { lineBalance, type BalanceLine } from '@/lib/bookkeeping/line-balance'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { dbError } from '@/lib/errors/db-error'
-import { ORE_TOLERANCE } from '@/lib/money'
+import { equalOre } from '@/lib/money'
 
 /**
  * The same payment, sent again.
@@ -39,21 +40,20 @@ export type RecordedPayment = {
 
 export interface SamePaymentRefusal {
   code: 'PAYMENT_ALREADY_RECORDED'
-  /** `remaining_amount`: what is left on the invoice, so the caller knows whether another one fits. */
-  details: RecordedPayment & { invoice_id: string; remaining_amount: number }
+  details: RecordedPayment & { invoice_id: string }
 }
-
-/**
- * An amount in another currency is read off the rows' kronor through what is
- * left on the invoice, which the first payment moved: the same rows can come
- * out a cent apart (paidOfClearedSek).
- */
-const FOREIGN_TOLERANCE = 0.01 + ORE_TOLERANCE
 
 interface PaymentRow {
   amount: number | string | null
   created_at: string
-  journal_entry: { id: string; status: string; voucher_series: string | null; voucher_number: number | null } | null
+  journal_entry: {
+    id: string
+    status: string
+    voucher_series: string | null
+    voucher_number: number | null
+    /** Read on a customer invoice only: a supplier payment states its amount. */
+    lines?: BalanceLine[]
+  } | null
 }
 
 /** The payments registered on the invoice for that date, the newest first. */
@@ -75,7 +75,9 @@ async function readPayments(
           .order('created_at', { ascending: false })
       : await supabase
           .from('invoice_payments')
-          .select('amount, created_at, journal_entry:journal_entries!journal_entry_id(id, status, voucher_series, voucher_number)')
+          .select(
+            'amount, created_at, journal_entry:journal_entries!journal_entry_id(id, status, voucher_series, voucher_number, lines:journal_entry_lines(debit_amount))',
+          )
           .eq('company_id', companyId)
           .eq('invoice_id', invoiceId)
           .eq('payment_date', paymentDate)
@@ -101,19 +103,24 @@ export async function askSamePayment(
     /** In the invoice's currency. */
     amount: number
     paymentDate: string
-    /** What is left on the invoice before this payment. */
-    remaining: number
+    /** The rows a customer's payment is stated as, in kronor whatever the invoice's currency. */
+    lines?: BalanceLine[]
   },
   /** The verifikat of the payment the caller has seen (expected_journal_entry_id). */
   seen: string | null | undefined,
 ): Promise<{ ok: true; beside: RecordedPayment | null } | ({ ok: false } & SamePaymentRefusal)> {
-  const { side, invoiceId, currency, amount, paymentDate, remaining } = payment
-  const tolerance = isKronorCurrency(currency) ? ORE_TOLERANCE : FOREIGN_TOLERANCE
+  const { side, invoiceId, currency, amount, paymentDate, lines } = payment
+  // On an invoice in another currency `amount` is read off the rows through
+  // what 1510 carries (paidOfClearedSek), and the first payment moved that: the
+  // same rows can come out as another amount. Their kronor cannot.
+  const statedSek = lines && !isKronorCurrency(currency) ? lineBalance(lines).totalDebit : null
+  const isSame = (row: PaymentRow) =>
+    statedSek === null
+      ? equalOre(Math.abs(Number(row.amount)), amount)
+      : equalOre(lineBalance(row.journal_entry?.lines ?? []).totalDebit, statedSek)
   const rows = await readPayments(supabase, companyId, side, invoiceId, paymentDate)
   // A row on a reversed verifikat is no money.
-  const same = rows.find(
-    (row) => row.journal_entry?.status === 'posted' && Math.abs(Math.abs(Number(row.amount)) - amount) <= tolerance,
-  )
+  const same = rows.find((row) => row.journal_entry?.status === 'posted' && isSame(row))
   if (!same?.journal_entry) return { ok: true, beside: null }
 
   const recorded: RecordedPayment = {
@@ -128,6 +135,6 @@ export async function askSamePayment(
   return {
     ok: false,
     code: 'PAYMENT_ALREADY_RECORDED',
-    details: { ...recorded, invoice_id: invoiceId, remaining_amount: remaining },
+    details: { ...recorded, invoice_id: invoiceId },
   }
 }

@@ -1187,7 +1187,7 @@ describe('POST /api/supplier-invoices/[id]/mark-paid', () => {
     }
 
     it('answers 409 with the payment that is on the invoice, and books nothing', async () => {
-      const details = { journal_entry_id: SEEN, voucher: 'E7', payment_date: '2026-03-10', amount: 3000, currency: 'SEK', recorded_at: '2026-03-10T09:00:00Z', invoice_id: 'si-1', remaining_amount: 7000 }
+      const details = { journal_entry_id: SEEN, voucher: 'E7', payment_date: '2026-03-10', amount: 3000, currency: 'SEK', recorded_at: '2026-03-10T09:00:00Z', invoice_id: 'si-1' }
       vi.mocked(askSamePayment).mockResolvedValueOnce({ ok: false, code: 'PAYMENT_ALREADY_RECORDED', details })
       const { status, body } = await post({ amount: 3000, payment_date: '2026-03-10', force: true })
       expect(status).toBe(409)

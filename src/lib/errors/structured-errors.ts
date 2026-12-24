@@ -4088,7 +4088,7 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
       'The invoice already has a payment of the same amount and date, so nothing was booked now. If it is the same payment, you are done.',
     remediation: {
       description:
-        'details names the payment on file: journal_entry_id, voucher, payment_date, amount, currency and recorded_at (when it was registered). When an earlier call got no answer, that is the payment it booked: do not send it again. Only when another payment of the same amount was made on the same date, resend with expected_journal_entry_id set to details.journal_entry_id; details.remaining_amount says whether it fits. force does not answer this. On the v1 endpoint the retry needs a fresh Idempotency-Key.',
+        'details names the payment on file: journal_entry_id, voucher, payment_date, amount, currency and recorded_at (when it was registered). When an earlier call got no answer, that is the payment it booked: do not send it again. Only when another payment of the same amount was made on the same date, resend with expected_journal_entry_id set to details.journal_entry_id. force does not answer this. On the v1 endpoint the retry needs a fresh Idempotency-Key.',
     },
   },
   // Refund of a kreditfaktura through the mark-paid doors (lib/invoices/refund-credit-note.ts).

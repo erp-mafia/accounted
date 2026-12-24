@@ -233,38 +233,29 @@ export default function PaymentFilesPage() {
           continue
         }
         const label = `${item.payee_name} · ${invoice.supplier_invoice_number ?? item.reference}`
-        /** Null when it was booked, else the server's refusal. */
-        const book = async (amount: number) => {
+        try {
           const res = await fetch(`/api/supplier-invoices/${item.supplier_invoice_id}/mark-paid`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ amount, payment_date: item.payment_date }),
+            // What the file paid, whatever is left: less is left only when the
+            // payment is booked already, off its bank row say, or the invoice
+            // was credited since. The rest is then no payment, and the door
+            // refuses the file's.
+            body: JSON.stringify({ amount: item.amount, payment_date: item.payment_date }),
           })
-          return res.ok ? null : { status: res.status, body: await res.json().catch(() => null) }
-        }
-        try {
-          // What the file paid, the amount an earlier press booked. Only when
-          // less is left than that (credited since): what is left.
-          let refused = await book(item.amount)
-          if (refused?.body?.error?.code === 'MATCH_SI_AMOUNT_EXCEEDS_REMAINING') {
-            refused = await book(invoice.remaining_amount)
-          }
-          if (!refused) {
+          if (res.ok) {
             booked += 1
             continue
           }
-          const code = refused.body?.error?.code
+          const body = await res.json().catch(() => null)
+          const code = body?.error?.code
           if (code === 'SI_PAID_LIKELY_DUPLICATE') skippedDuplicate += 1
           else if (code === 'PAYMENT_ALREADY_RECORDED') skippedSettled += 1
           else {
             failures.push({
               id: item.id,
               label,
-              reason: getErrorMessage(refused.body, {
-                locale,
-                statusCode: refused.status,
-                context: 'supplier_invoice',
-              }),
+              reason: getErrorMessage(body, { locale, statusCode: res.status, context: 'supplier_invoice' }),
             })
           }
         } catch (err) {

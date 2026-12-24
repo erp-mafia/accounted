@@ -282,7 +282,7 @@ describe('refundCreditNote', () => {
     }
 
     it('refuses the same rows sent again, the dry run and force included, and writes nothing', async () => {
-      const refusal = { ok: false, code: 'PAYMENT_ALREADY_RECORDED', details: { ...RECORDED, invoice_id: 'cn-1', remaining_amount: 6500 } }
+      const refusal = { ok: false, code: 'PAYMENT_ALREADY_RECORDED', details: { ...RECORDED, invoice_id: 'cn-1' } }
       for (const over of [{}, { dryRun: true }, { force: true }]) {
         reset()
         enqueueReads()
@@ -291,7 +291,7 @@ describe('refundCreditNote', () => {
       }
       expect(mockAskSamePayment.mock.calls[0].slice(1)).toEqual([
         'company-1',
-        { side: 'customer', invoiceId: 'cn-1', currency: 'SEK', amount: 4000, paymentDate: '2026-10-26', remaining: 6500 },
+        { side: 'customer', invoiceId: 'cn-1', currency: 'SEK', amount: 4000, paymentDate: '2026-10-26' },
         undefined,
       ])
       expect(mockPostJournalEntry).not.toHaveBeenCalled()

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createRowsMockSupabase, createTableMockSupabase } from '@/tests/helpers'
+import { paidOfClearedSek } from '@/lib/bookkeeping/ledger-carried-sek'
 import { askSamePayment } from '../same-payment'
 
 type Row = Record<string, unknown>
@@ -22,7 +23,7 @@ const RECORDED = {
   currency: 'SEK',
   recorded_at: '2026-03-10T09:00:00Z',
 }
-const PAYMENT: Asked = { side: 'supplier', invoiceId: 'si-1', currency: 'SEK', amount: 400, paymentDate: '2026-03-10', remaining: 850 }
+const PAYMENT: Asked = { side: 'supplier', invoiceId: 'si-1', currency: 'SEK', amount: 400, paymentDate: '2026-03-10' }
 
 /** Asks about a payment of 400 on an invoice that holds `rows`. */
 const ask = (rows: Row[], payment: Partial<Asked> = {}, seen?: string) =>
@@ -34,11 +35,11 @@ const ask = (rows: Row[], payment: Partial<Asked> = {}, seen?: string) =>
   )
 
 describe('askSamePayment', () => {
-  it('names the payment of the same amount and date, and what is left', async () => {
+  it('names the payment of the same amount and date', async () => {
     expect(await ask([first])).toEqual({
       ok: false,
       code: 'PAYMENT_ALREADY_RECORDED',
-      details: { ...RECORDED, invoice_id: 'si-1', remaining_amount: 850 },
+      details: { ...RECORDED, invoice_id: 'si-1' },
     })
   })
 
@@ -67,10 +68,29 @@ describe('askSamePayment', () => {
     expect(await ask([{ ...first, ...over }])).toEqual({ ok: true, beside: null })
   })
 
-  // SEK rows of a foreign invoice are read against what is left on it, which the first payment moved.
-  it('takes a foreign amount that came out a cent apart for the same, and no more than that', async () => {
-    expect(await ask([{ ...first, amount: 400.01 }], { currency: 'EUR' })).toMatchObject({ ok: false, details: { amount: 400.01, currency: 'EUR' } })
-    expect(await ask([{ ...first, amount: 400.02 }], { currency: 'EUR' })).toEqual({ ok: true, beside: null })
+  // 3 000 kr on an invoice of 1 000 EUR booked at 11,50: 50 kr of it is interest, so 1510 went down by 2 950.
+  it('knows the rows of a payment in another currency, though they come out as another amount the second time', async () => {
+    const rows = [
+      { account_number: '1930', debit_amount: 3000, credit_amount: 0 },
+      { account_number: '1510', debit_amount: 0, credit_amount: 2950 },
+      { account_number: '8313', debit_amount: 0, credit_amount: 50 },
+    ]
+    const paid = (remaining: number, carried: number) => paidOfClearedSek({ sek: 3000, remaining, carried, rate: 11.5 })
+    const amount = paid(1000, 11_500)
+    const again = paid(1000 - amount, 11_500 - 2950)
+    expect([amount, again]).toEqual([260.87, 259.34])
+
+    const held = { ...first, invoice_id: 'inv-1', amount, journal_entry: { ...(first.journal_entry as Row), lines: rows } }
+    const sent = { side: 'customer', invoiceId: 'inv-1', currency: 'EUR', amount: again, lines: rows } as const
+    expect(await ask([held], sent)).toMatchObject({ ok: false, details: { journal_entry_id: 'je-1', amount: 260.87, currency: 'EUR' } })
+    // Other kronor is another payment, whatever amount they come out as.
+    expect(await ask([held], { ...sent, amount, lines: [{ debit_amount: 3000.01, credit_amount: 0 }] })).toEqual({ ok: true, beside: null })
+  })
+
+  it('goes by the amount when the rows are in the invoice\'s own kronor', async () => {
+    const held = { ...first, invoice_id: 'inv-1', journal_entry: { ...(first.journal_entry as Row), lines: [{ debit_amount: 1000 }] } }
+    const sent = { side: 'customer', invoiceId: 'inv-1', lines: [{ debit_amount: 400 }] } as const
+    expect(await ask([held], sent)).toMatchObject({ ok: false, details: { amount: 400 } })
   })
 
   it('reads a customer invoice from its own payments, and a refund, whose row is negative, without its sign', async () => {

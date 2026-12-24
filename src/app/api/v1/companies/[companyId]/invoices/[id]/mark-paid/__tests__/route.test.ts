@@ -407,7 +407,11 @@ describe('POST /api/v1/companies/:companyId/invoices/:id/mark-paid', () => {
   describe('the same part payment sent again', () => {
     const SEEN = '11111111-1111-4111-8111-111111111111'
     const PART_PAID = { ...SENT_INVOICE, status: 'partially_paid', paid_amount: 8000, remaining_amount: 4500 }
-    const details = { journal_entry_id: SEEN, voucher: 'B7', payment_date: '2026-05-12', amount: 8000, currency: 'SEK', recorded_at: '2026-05-12T09:00:00Z', invoice_id: INVOICE_ID, remaining_amount: 4500 }
+    const details = { journal_entry_id: SEEN, voucher: 'B7', payment_date: '2026-05-12', amount: 8000, currency: 'SEK', recorded_at: '2026-05-12T09:00:00Z', invoice_id: INVOICE_ID }
+    const ROWS = [
+      { account_number: '1930', debit_amount: 8000, credit_amount: 0 },
+      { account_number: '1510', debit_amount: 0, credit_amount: 8000 },
+    ]
     const post = (body: Record<string, unknown>, opts: { dryRun?: boolean; invoice?: Record<string, unknown> } = {}) => {
       mockServiceClient.mockReturnValue(
         createTableMockSupabase({
@@ -420,10 +424,7 @@ describe('POST /api/v1/companies/:companyId/invoices/:id/mark-paid', () => {
       return markPaid(
         makeRequest(`https://x.test/api/v1/companies/${COMPANY_ID}/invoices/${INVOICE_ID}/mark-paid${opts.dryRun ? '?dry_run=true' : ''}`, {
           payment_date: '2026-05-12',
-          lines: [
-            { account_number: '1930', debit_amount: 8000, credit_amount: 0 },
-            { account_number: '1510', debit_amount: 0, credit_amount: 8000 },
-          ],
+          lines: ROWS,
           ...body,
         }),
         detailParams(COMPANY_ID, INVOICE_ID),
@@ -439,7 +440,7 @@ describe('POST /api/v1/companies/:companyId/invoices/:id/mark-paid', () => {
       expect(error).toMatchObject({ code: 'PAYMENT_ALREADY_RECORDED', details })
       expect(vi.mocked(askSamePayment).mock.calls[0].slice(1)).toEqual([
         COMPANY_ID,
-        { side: 'customer', invoiceId: INVOICE_ID, currency: 'SEK', amount: 8000, paymentDate: '2026-05-12', remaining: 4500 },
+        { side: 'customer', invoiceId: INVOICE_ID, currency: 'SEK', amount: 8000, paymentDate: '2026-05-12', lines: ROWS },
         undefined,
       ])
       expect(mockedCreateJournalEntry).not.toHaveBeenCalled()

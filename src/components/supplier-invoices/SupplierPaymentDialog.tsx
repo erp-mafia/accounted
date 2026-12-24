@@ -116,6 +116,7 @@ export function SupplierPaymentDialog({
   const { toast } = useToast()
   const t = useTranslations('supplier_invoice_detail')
   const tMatch = useTranslations('tx_invoice_match')
+  const tRecorded = useTranslations('recorded_payment')
   const [payTab, setPayTab] = useState<'new' | 'existing'>(linkTo ? 'existing' : 'new')
   // Opened again for a verifikat to link: on Befintlig verifikation.
   useEffect(() => {
@@ -309,7 +310,7 @@ export function SupplierPaymentDialog({
       }
     } catch {
       // No answer: the payment may be booked. Sent again it is asked about, not booked twice.
-      setDialogFailure(t('payment_no_answer'))
+      setDialogFailure(tRecorded('no_answer'))
     } finally {
       setIsProcessing(false)
     }

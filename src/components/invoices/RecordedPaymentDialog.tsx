@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import Link from 'next/link'
 import { useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
@@ -14,7 +14,6 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import type { SamePaymentRefusal } from '@/lib/invoices/same-payment'
-import { ORE_TOLERANCE } from '@/lib/money'
 import { formatCurrency, formatDate, formatDateTime } from '@/lib/utils'
 
 /** The payment already on the invoice, as the mark-paid doors name it. */
@@ -37,7 +36,8 @@ export function paymentOnFile(body: unknown): PaymentOnFile | null {
  * same amount and date already (lib/invoices/same-payment.ts). Most often it
  * is the same one: the answer to the first press never came, and the person
  * pressed again. It takes the payment dialog's place, so nothing is typed
- * over what was sent.
+ * over what was sent. It opens on the answer that books nothing: the Enter
+ * that sent the payment again would otherwise answer this too.
  */
 export function RecordedPaymentDialog({
   payment,
@@ -59,8 +59,7 @@ export function RecordedPaymentDialog({
   // Kept while the dialog leaves, so its sentence does not go before it does.
   const [shown, setShown] = useState(payment)
   if (payment && payment !== shown) setShown(payment)
-  // One more only when the invoice has room for it: the door refuses the rest.
-  const fits = !!shown && shown.amount <= shown.remaining_amount + ORE_TOLERANCE
+  const sameRef = useRef<HTMLButtonElement>(null)
 
   return (
     <Dialog
@@ -69,7 +68,13 @@ export function RecordedPaymentDialog({
         if (!next) onSame()
       }}
     >
-      <DialogContent size="confirm">
+      <DialogContent
+        size="confirm"
+        onOpenAutoFocus={(event) => {
+          event.preventDefault()
+          sameRef.current?.focus()
+        }}
+      >
         <DialogHeader>
           <DialogTitle>{t('title')}</DialogTitle>
           <DialogDescription>
@@ -87,18 +92,16 @@ export function RecordedPaymentDialog({
                     {chunks}
                   </Link>
                 ),
-              })}
-            {fits && <> {t('another_hint')}</>}
+              })}{' '}
+            {t('another_hint')}
           </DialogDescription>
         </DialogHeader>
         <DialogFooter>
           {failure && <DialogFailure>{failure}</DialogFailure>}
-          {fits && (
-            <Button variant="outline" onClick={onAnother} disabled={busy} loading={busy}>
-              {t('another')}
-            </Button>
-          )}
-          <Button onClick={onSame} disabled={busy}>
+          <Button variant="outline" onClick={onAnother} disabled={busy} loading={busy}>
+            {t('another')}
+          </Button>
+          <Button ref={sameRef} onClick={onSame} disabled={busy}>
             {t('same')}
           </Button>
         </DialogFooter>

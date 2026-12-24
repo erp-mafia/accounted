@@ -34,6 +34,7 @@ import {
 import { carriedSekOf } from '@/lib/bookkeeping/ledger-carried-sek'
 import { proposePaymentLines, resolveInvoicePaymentSourceType } from '@/lib/bookkeeping/propose-payment-lines'
 import { getAmountToPay } from '@/lib/bookkeeping/invoice-rounding'
+import { answerOf } from '@/lib/browser/answer'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { createClient } from '@/lib/supabase/client'
 import { formatCurrency, formatDate } from '@/lib/utils'
@@ -98,6 +99,7 @@ export default function PaymentBookingDialog({
   const router = useRouter()
   const { company } = useCompany()
   const t = useTranslations('invoice_payment_dialog')
+  const tRecorded = useTranslations('recorded_payment')
 
   const MATCH_REASON_LABEL: Record<DuplicateMatchReason, string> = {
     ocr_exact: t('match_reason_ocr_exact'),
@@ -331,23 +333,25 @@ export default function PaymentBookingDialog({
     setIsSubmitting(true)
     setAnswered(answers)
 
-    try {
-      const apiLines = lines
-        .filter((l) => l.account_number && (parseFloat(l.debit_amount) || parseFloat(l.credit_amount)))
-        .map((l) => ({
-          account_number: l.account_number,
-          debit_amount: parseFloat(l.debit_amount) || 0,
-          credit_amount: parseFloat(l.credit_amount) || 0,
-          line_description: l.line_description || undefined,
-          // Dimensions PR7: the proposal re-propagates the invoice default;
-          // whatever the grid holds is what gets booked.
-          dimensions:
-            l.dimensions && Object.keys(l.dimensions).length > 0
-              ? l.dimensions
-              : undefined,
-        }))
+    const apiLines = lines
+      .filter((l) => l.account_number && (parseFloat(l.debit_amount) || parseFloat(l.credit_amount)))
+      .map((l) => ({
+        account_number: l.account_number,
+        debit_amount: parseFloat(l.debit_amount) || 0,
+        credit_amount: parseFloat(l.credit_amount) || 0,
+        line_description: l.line_description || undefined,
+        // Dimensions PR7: the proposal re-propagates the invoice default;
+        // whatever the grid holds is what gets booked.
+        dimensions:
+          l.dimensions && Object.keys(l.dimensions).length > 0
+            ? l.dimensions
+            : undefined,
+      }))
 
-      const response = await fetch(`/api/invoices/${invoice.id}/mark-paid`, {
+    const { ok, status, result, lost } = await answerOf<{
+      error: { code?: string; details?: { candidates?: DuplicateCandidate[] } }
+    }>(
+      fetch(`/api/invoices/${invoice.id}/mark-paid`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -355,39 +359,26 @@ export default function PaymentBookingDialog({
           lines: apiLines,
           ...answers,
         }),
-      })
+      }),
+    )
+    setIsSubmitting(false)
 
-      if (!response.ok) {
-        const data = await response.json()
-        const code = (data as { error?: { code?: string } })?.error?.code
-        if (code === 'INVOICE_PAID_LIKELY_DUPLICATE') {
-          const details = (data as { error?: { details?: { candidates?: DuplicateCandidate[] } } })
-            ?.error?.details
-          setDuplicateCandidates(details?.candidates ?? [])
-          setRecorded(null)
-          setIsSubmitting(false)
-          return
-        }
-        const onFile = paymentOnFile(data)
-        if (onFile) {
-          setRecorded(onFile)
-          setIsSubmitting(false)
-          return
-        }
-        const error = new Error(t('mark_paid_failed')) as Error & { body?: unknown; status?: number }
-        error.body = data
-        error.status = response.status
-        throw error
-      }
-
+    const onFile = paymentOnFile(result)
+    if (ok) {
       onOpenChange(false)
       onSuccess()
-    } catch (error) {
-      const anyErr = error as { body?: unknown; status?: number }
-      setFailure(`${t('booking_failed_title')}: ${getErrorMessage(anyErr.body ?? error, { context: 'invoice', statusCode: anyErr.status })}`)
+    } else if (result.error?.code === 'INVOICE_PAID_LIKELY_DUPLICATE') {
+      setDuplicateCandidates(result.error.details?.candidates ?? [])
+      setRecorded(null)
+    } else if (onFile) {
+      setRecorded(onFile)
+    } else {
+      setFailure(
+        lost
+          ? tRecorded('no_answer')
+          : `${t('booking_failed_title')}: ${getErrorMessage(result, { context: 'invoice', statusCode: status })}`,
+      )
     }
-
-    setIsSubmitting(false)
   }
 
   const handleSubmit = () => submit({})

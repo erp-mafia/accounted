@@ -404,7 +404,7 @@ export async function refundCreditNote(
       const asked = await askSamePayment(
         supabase,
         companyId,
-        { side: 'customer', invoiceId: creditNote.id, currency: creditNote.currency, amount, paymentDate: refundDate, remaining: ledgerOwed },
+        { side: 'customer', invoiceId: creditNote.id, currency: creditNote.currency, amount, paymentDate: refundDate },
         beside?.journalEntryId,
       )
       if (!asked.ok) return asked

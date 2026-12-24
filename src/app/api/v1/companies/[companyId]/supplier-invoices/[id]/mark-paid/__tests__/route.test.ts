@@ -244,7 +244,7 @@ describe('POST /api/v1/companies/:companyId/supplier-invoices/:id/mark-paid', ()
     }
 
     it.each([false, true])('answers 409 with the payment that is on the invoice (dry run: %s)', async (dryRun) => {
-      const details = { journal_entry_id: SEEN, voucher: 'E7', payment_date: '2026-05-12', amount: 400, currency: 'SEK', recorded_at: '2026-05-12T09:00:00Z', invoice_id: SI_ID, remaining_amount: 600 }
+      const details = { journal_entry_id: SEEN, voucher: 'E7', payment_date: '2026-05-12', amount: 400, currency: 'SEK', recorded_at: '2026-05-12T09:00:00Z', invoice_id: SI_ID }
       vi.mocked(askSamePayment).mockResolvedValueOnce({ ok: false, code: 'PAYMENT_ALREADY_RECORDED', details })
       const res = await post({ force: true }, { dryRun })
       expect(res.status).toBe(409)

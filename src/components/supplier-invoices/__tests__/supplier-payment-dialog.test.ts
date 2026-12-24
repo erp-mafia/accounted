@@ -81,7 +81,7 @@ it('books the rows the person edited when a likely duplicate is booked anyway', 
 
 describe('a payment the invoice holds already', () => {
   const onFile = (journal_entry_id: string) => ({
-    journal_entry_id, voucher: 'E7', payment_date: '2026-12-01', amount: 40, currency: 'EUR', recorded_at: '2026-12-01T09:00:00Z', invoice_id: 'invoice', remaining_amount: 60,
+    journal_entry_id, voucher: 'E7', payment_date: '2026-12-01', amount: 40, currency: 'EUR', recorded_at: '2026-12-01T09:00:00Z', invoice_id: 'invoice',
   })
   const recorded = (journal_entry_id: string) => json(409, { error: { code: 'PAYMENT_ALREADY_RECORDED', details: onFile(journal_entry_id) } })
   const question = (page: Page) => drawn(page.current).find((el) => el.type === RecordedPaymentDialog)!.props
@@ -203,7 +203,7 @@ describe('while a payment is on its way', () => {
     ['a page from the platform', async () => new Response('<html>Gateway</html>', { status: 504 })],
   ])('%s is not said to be a refusal: the payment may be booked', async (_what, answer) => {
     const page = await pay(answer)
-    expect(redLines(dialog(page, 0))).toEqual(['payment_no_answer'])
+    expect(redLines(dialog(page, 0))).toEqual(['no_answer'])
     await page.unmount()
   })
 })

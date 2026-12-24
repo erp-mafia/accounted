@@ -24,6 +24,7 @@ vi.mock('@/lib/supabase/server', async () => {
 })
 
 import { createJournalEntry, reverseEntry } from '@/lib/bookkeeping/engine'
+import { carriedSekOf, paidOfClearedSek } from '@/lib/bookkeeping/ledger-carried-sek'
 import { refundCreditNote, type RefundCreditNoteParams, type RefundCreditNoteRow } from '@/lib/invoices/refund-credit-note'
 import { settleInvoicePayment, type SettleInvoicePaymentParams } from '@/lib/invoices/settle-invoice-payment'
 import {
@@ -41,6 +42,9 @@ const DAY = '2026-03-10'
 const NEXT_DAY = '2026-03-11'
 const supabase = createToolPgClient()
 
+type Row = [account: string, debit: number, credit: number]
+const toLine = ([account_number, debit_amount, credit_amount]: Row) => ({ account_number, debit_amount, credit_amount })
+
 /** 400 kr of 1 250 on DAY, unless the test says otherwise. `beside`: the verifikat of the payment the person has seen. */
 interface Sent {
   amount?: number
@@ -57,14 +61,14 @@ async function company() {
      VALUES ($1, $2, 'Butik AB', 'aktiebolag', 'accrual', true)`,
     [userId, companyId],
   )
-  const post = (sourceType: string, sourceId: string, lines: Array<[account: string, debit: number, credit: number]>) =>
+  const post = (sourceType: string, sourceId: string, lines: Row[]) =>
     createJournalEntry(supabase, companyId, userId, {
       fiscal_period_id: fiscalPeriodId,
       entry_date: DAY,
       description: 'Underlag',
       source_type: sourceType as never,
       source_id: sourceId,
-      lines: lines.map(([account_number, debit_amount, credit_amount]) => ({ account_number, debit_amount, credit_amount })),
+      lines: lines.map(toLine),
     })
   /** What the payments have moved on the bank account, whichever way. */
   const moved = async () => {
@@ -125,8 +129,8 @@ async function supplierInvoice() {
   return { ...c, pay }
 }
 
-/** An invoice (sign 1) or the kreditfaktura of one already paid (sign -1), booked against 1510. */
-async function customerDocument(sign: 1 | -1) {
+/** An invoice (sign 1) or the kreditfaktura of one already paid (sign -1), booked against 1510. With a rate it is in euro. */
+async function customerDocument(sign: 1 | -1, rate: number | null = null) {
   const c = await company()
   const [customerId, id, originalId] = [randomUUID(), randomUUID(), randomUUID()]
   await c.pool.query(
@@ -137,17 +141,18 @@ async function customerDocument(sign: 1 | -1) {
     c.pool.query(
       `INSERT INTO public.invoices
          (id, user_id, company_id, customer_id, invoice_number, invoice_date, due_date, status, document_type,
-          currency, subtotal, vat_amount, total, paid_amount, remaining_amount, vat_treatment, vat_rate, credited_invoice_id)
-       VALUES ($1, $2, $3, $4, $5, $6, '2026-04-09', $7, 'invoice', 'SEK', $8, $9, $10, $11, $12, 'standard_25', 25, $13)`,
-      [invoiceId, c.userId, c.companyId, customerId, number, DAY, status, 1000 * s, 250 * s, 1250 * s, paid, remaining, credits],
+          currency, exchange_rate, subtotal, vat_amount, total, paid_amount, remaining_amount, vat_treatment, vat_rate, credited_invoice_id)
+       VALUES ($1, $2, $3, $4, $5, $6, '2026-04-09', $7, 'invoice', $14, $15, $8, $9, $10, $11, $12, 'standard_25', 25, $13)`,
+      [invoiceId, c.userId, c.companyId, customerId, number, DAY, status, 1000 * s, 250 * s, 1250 * s, paid, remaining, credits, rate ? 'EUR' : 'SEK', rate],
     )
   if (sign === -1) await insert(originalId, 'F-1', 'credited', 1, 1250, 0, null)
   await insert(id, sign === 1 ? 'F-2' : 'KR-2', 'sent', sign, 0, sign === 1 ? 1250 : 0, sign === 1 ? null : originalId)
+  const kr = (amount: number) => amount * (rate ?? 1)
   const booked = await c.post(
     sign === 1 ? 'invoice_created' : 'credit_note',
     id,
     sign === 1
-      ? [['1510', 1250, 0], ['3001', 0, 1000], ['2611', 0, 250]]
+      ? [['1510', kr(1250), 0], ['3001', 0, kr(1000)], ['2611', 0, kr(250)]]
       : [['3001', 1000, 0], ['2611', 250, 0], ['1510', 0, 1250]],
   )
   await c.pool.query(`UPDATE public.invoices SET journal_entry_id = $1 WHERE id = $2`, [booked.id, id])
@@ -163,19 +168,16 @@ async function customerDocument(sign: 1 | -1) {
   return { ...c, read }
 }
 
-async function customerInvoice() {
-  const c = await customerDocument(1)
-  const pay = async ({ amount = 400, date = DAY, beside }: Sent = {}): Promise<Answer> => {
+async function customerInvoice(rate?: number) {
+  const c = await customerDocument(1, rate)
+  const pay = async ({ amount = 400, date = DAY, beside, lines }: Sent & { lines?: Row[] } = {}): Promise<Answer> => {
     const params = {
       invoice: await c.read(),
       paymentAmountInInvoiceCurrency: amount,
       paymentDate: date,
       accountingMethod: 'accrual',
       entityType: 'aktiebolag',
-      customLines: [
-        { account_number: '1930', debit_amount: amount, credit_amount: 0 },
-        { account_number: '1510', debit_amount: 0, credit_amount: amount },
-      ],
+      customLines: (lines ?? [['1930', amount, 0], ['1510', 0, amount]]).map(toLine),
       settlementAccountNumber: '1930',
       paymentSource: 'manual',
       ...(beside ? { beside: { journalEntryId: beside, actor: { user_id: c.userId } } } : {}),
@@ -210,7 +212,7 @@ const entryOf = (answer: Answer): string => {
 
 describe.each([
   ['a supplier invoice', supplierInvoice],
-  ['a customer invoice', customerInvoice],
+  ['a customer invoice', () => customerInvoice()],
   ['a kreditfaktura paid back in parts', creditNote],
 ])('a part payment of %s sent again', (_what, seed) => {
   it('is named, and not booked a second time', async () => {
@@ -250,4 +252,27 @@ describe.each([
     expect(await invoice.moved()).toBe(1100)
     expect(await invoice.overridden()).toEqual([])
   })
+})
+
+// The rows are kronor, and what they pay in euro is read off what 1510 carries. The
+// interest among them clears nothing there, so sent again they pay another amount.
+it('a part payment in another currency is known again by its rows', async () => {
+  const invoice = await customerInvoice(10)
+  const lines: Row[] = [['1930', 4000, 0], ['1510', 0, 3950], ['8313', 0, 50]]
+  /** What the rows pay, as the mark-paid doors read it. */
+  const inEuro = async () => {
+    const row = await invoice.read()
+    const carried = await carriedSekOf(supabase, invoice.companyId, 'customer', row)
+    return paidOfClearedSek({ sek: 4000, remaining: row.remaining_amount, carried, rate: 10 })
+  }
+  const first = entryOf(await invoice.pay({ amount: await inEuro(), lines }))
+  const again = await inEuro()
+  expect(again).toBe(397.66)
+
+  expect(await invoice.pay({ amount: again, lines })).toMatchObject({
+    ok: false,
+    code: 'PAYMENT_ALREADY_RECORDED',
+    details: { journal_entry_id: first, amount: 400, currency: 'EUR' },
+  })
+  expect(await invoice.moved()).toBe(4000)
 })

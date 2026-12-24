@@ -259,7 +259,7 @@ export async function planSupplierSettlement(
       const asked = await askSamePayment(
         supabase,
         companyId,
-        { side: 'supplier', invoiceId: invoice.id, currency: invoice.currency, amount: paymentAmount, paymentDate, remaining: owed },
+        { side: 'supplier', invoiceId: invoice.id, currency: invoice.currency, amount: paymentAmount, paymentDate },
         input.expectedJournalEntryId,
       )
       if (!asked.ok) return { ok: false, code: asked.code, details: { ...asked.details } }
