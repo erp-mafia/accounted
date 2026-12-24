@@ -876,19 +876,22 @@ export async function getOverdueInvoicesDue(
 /**
  * Deadlines needing attention: same predicate as
  * lib/deadlines/status-engine.ts getDeadlinesNeedingAttention(), as a
- * head-count so badges don't fetch rows.
+ * head-count so badges don't fetch rows. `except`: the ids of those another
+ * row of Att göra stands in for (ReturnToSignDue.deadline_ids).
  */
 export async function countDeadlinesNeedingAction(
   supabase: SupabaseClient,
   companyId: string,
+  except: readonly string[] = [],
 ): Promise<number> {
-  const { count, error } = await filterOpenDeadlines(
+  const needing = filterOpenDeadlines(
     supabase
       .from('deadlines')
       .select('id', { count: 'exact', head: true })
       .eq('company_id', companyId),
   )
     .in('status', ['action_needed', 'overdue'])
+  const { count, error } = await (except.length > 0 ? needing.not('id', 'in', `(${except.join(',')})`) : needing)
   if (error) return logAndZero('deadline_action', companyId, error)
   return count ?? 0
 }

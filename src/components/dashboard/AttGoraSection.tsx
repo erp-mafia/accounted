@@ -825,7 +825,7 @@ export default function AttGoraSection({
       item.period_type === 'monthly'
         ? dateTime(new Date(Date.UTC(item.year, item.period - 1, 15)), { month: 'long', year: 'numeric' })
         : item.period_type === 'quarterly'
-          ? t('row_return_to_sign_quarter', { quarter: item.period, year: String(item.year) })
+          ? `Q${item.period} ${item.year}`
           : item.tax_period
     const due = item.due_date ? formatDateLong(item.due_date) : null
     const deleted = item.deleted_on ? formatDateLong(item.deleted_on) : null

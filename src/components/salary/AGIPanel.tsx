@@ -938,6 +938,33 @@ export function AGIPanel(props: AGIPanelProps) {
     <AgiCompanyDataFix fields={shownCompanyFix.fields} onSaved={retryAfterCompanyData} />
   )
 
+  // Signing link: only shown for the happy path. The link in `signeringslank`
+  // is also reused by the INCORRECT_DATA branch below to surface a felrapport
+  // URL, which deserves a distinct treatment so the user understands they must
+  // fix errors before BankID signing is even possible. Signing needs no
+  // connection here (it happens at Skatteverket), so the branch without one
+  // shows the link too: Att göra leads to it days after the session ended.
+  const signingLink = submission?.signeringslank && awaitingSigning && !draftIsStale && (
+    <div className="text-sm">
+      <p className="font-medium">
+        {kvittensUnavailable ? t('kvittens_unavailable_title') : t('draft_locked_title')}
+      </p>
+      <p className="mt-1 text-xs text-muted-foreground">
+        {kvittensUnavailable
+          ? t('kvittens_unavailable_description')
+          : t('draft_locked_description')}
+      </p>
+      <a
+        href={submission.signeringslank}
+        target="_blank"
+        rel="noreferrer"
+        className="mt-2 inline-flex items-center gap-1 font-medium underline underline-offset-[3px] hover:opacity-80"
+      >
+        {t('open_signing_link')} <ArrowTopRightOnSquareIcon className="h-3.5 w-3.5" />
+      </a>
+    </div>
+  )
+
   // ── Render branches ─────────────────────────────────────────────
 
   if (extensionDisabled) {
@@ -970,6 +997,7 @@ export function AGIPanel(props: AGIPanelProps) {
     return (
       <DetailSection kicker={t('title')}>
         <p className="text-sm text-muted-foreground">{t('connect_description')}</p>
+        {signingLink && <div className="mt-3">{signingLink}</div>}
         {downloadError}
         {companyDataFix}
         {!readOnly && (
@@ -1206,31 +1234,7 @@ export function AGIPanel(props: AGIPanelProps) {
           />
         </div>
 
-        {/* Signing link: only shown for the happy path. The link in
-            `signeringslank` is also reused by the INCORRECT_DATA branch
-            below to surface a felrapport URL, which deserves a distinct
-            treatment so the user understands they must fix errors before
-            BankID signing is even possible. */}
-        {submission?.signeringslank && awaitingSigning && !draftIsStale && (
-          <div className="text-sm">
-            <p className="font-medium">
-              {kvittensUnavailable ? t('kvittens_unavailable_title') : t('draft_locked_title')}
-            </p>
-            <p className="mt-1 text-xs text-muted-foreground">
-              {kvittensUnavailable
-                ? t('kvittens_unavailable_description')
-                : t('draft_locked_description')}
-            </p>
-            <a
-              href={submission.signeringslank}
-              target="_blank"
-              rel="noreferrer"
-              className="mt-2 inline-flex items-center gap-1 font-medium underline underline-offset-[3px] hover:opacity-80"
-            >
-              {t('open_signing_link')} <ArrowTopRightOnSquareIcon className="h-3.5 w-3.5" />
-            </a>
-          </div>
-        )}
+        {signingLink}
 
         {/* Stale-draft guard: the signing draft at Skatteverket predates the
             current run's AGI generation, so it carries superseded figures.

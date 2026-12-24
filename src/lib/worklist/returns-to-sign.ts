@@ -99,9 +99,10 @@ async function vatReturnToSign(
   const place = storedVatPeriod(value)
   if (!place) return null
 
+  const correction = vatLockCorrectsFiling(lock)
   const { data: look, error } = await supabase
     .from('skatteverket_api_audit_log')
-    .select('created_at')
+    .select('response_status')
     .eq('company_id', companyId)
     .eq('endpoint', 'inlamnat')
     .eq('redovisningsperiod', redovisningsperiod)
@@ -111,7 +112,10 @@ async function vatReturnToSign(
     .limit(1)
     .maybeSingle()
   if (error) throw dbError(error, 'reads of filed returns could not be read')
-  if (!look) return null
+  // The newest look decides: Skatteverket has nothing on file for the period
+  // (404). For a correction it has the filing that is corrected (200), and the
+  // job that read the list marks the lock as signed when it holds a newer one.
+  if (look?.response_status !== (correction ? 200 : 404)) return null
 
   const { due_date, tax_period } = await vatPeriodDeadline(supabase, companyId, place)
   const deleted_on = vatDraftDeletionDay(lock.lockedAt)
@@ -125,7 +129,7 @@ async function vatReturnToSign(
     href: vatReturnToSignHref(tax_period),
   } as const
   // The period is on file already, and so is its deadline: what waits is a change to it.
-  if (vatLockCorrectsFiling(lock)) return { ...base, correction: true, due_date: null, sign_by: deleted_on, deadline_ids: [] }
+  if (correction) return { ...base, correction: true, due_date: null, sign_by: deleted_on, deadline_ids: [] }
   const deadline = await periodDeadline(supabase, companyId, vatFilingDeadlineType(place.periodType), tax_period)
   if (deadline.settled) return null
   const sign_by = due_date && deleted_on && deleted_on < due_date ? deleted_on : (due_date ?? deleted_on)

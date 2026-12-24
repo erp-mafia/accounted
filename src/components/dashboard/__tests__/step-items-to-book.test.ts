@@ -120,3 +120,12 @@ describe('the Att bokföra step lists what its count holds', () => {
     expect(items.map((i) => i.id)).toEqual(['tx-1'])
   })
 })
+
+describe('the deadlines step', () => {
+  it('reads around the deadlines another row stands in for, so they take none of its places', async () => {
+    db.setTable('deadlines', { data: [{ id: 'd-2', title: 'Arbetsgivardeklaration oktober 2026', due_date: '2026-11-12' }] })
+    const items = await loadFromTables('deadlines', 'company-1', '/deadlines', ['d-1'])
+    expect(items.map((item) => item.id)).toEqual(['d-2'])
+    expect(db.findCalls('deadlines', 'not')).toContainEqual(['id', 'in', '(d-1)'])
+  })
+})

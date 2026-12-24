@@ -16032,13 +16032,12 @@
     "row_document_to_sign_detail_role": "As {role}, open until {date}",
     "row_return_to_sign_vat": "Sign the VAT return for {period}",
     "row_return_to_sign_vat_correction": "Sign the correction of the VAT return for {period}",
-    "row_return_to_sign_agi": "Sign the employer declaration for {period}",
-    "row_return_to_sign_quarter": "quarter {quarter} {year}",
+    "row_return_to_sign_agi": "Sign the AGI for {period}",
     "row_return_to_sign_due": "To be filed by {date}",
     "row_return_to_sign_overdue": "Should have been filed by {date}",
-    "row_return_to_sign_deleted": "Skatteverket deletes it on {date}",
-    "row_return_to_sign_vat_hint": "It is at Skatteverket but does not count as filed until someone signs it with BankID.",
-    "row_return_to_sign_agi_hint": "It is at Skatteverket but does not count as filed until someone signs it with BankID. If that is already done, this row goes away once Skatteverket has entered it on the tax account, usually within two days."
+    "row_return_to_sign_deleted": "Skatteverket deletes it on {date} if nobody signs",
+    "row_return_to_sign_vat_hint": "The VAT return is at Skatteverket but does not count as filed until someone signs it with BankID.",
+    "row_return_to_sign_agi_hint": "The employer declaration (AGI) is at Skatteverket but does not count as filed until someone signs it with BankID. If that is already done, this row goes away once Skatteverket has entered it on the tax account, usually within two days."
   },
   "cash_forecast": {
     "title": "Liquidity forecast",

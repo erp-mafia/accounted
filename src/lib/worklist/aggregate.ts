@@ -135,7 +135,7 @@ export interface GetWorklistCountsOptions {
   /**
    * The declarations waiting for a signature at Skatteverket the caller is
    * already fetching (Hem renders one row each): the count is the list's
-   * length, and the deadline rows they stand in for are left out of theirs.
+   * length, and the deadline count leaves out the rows they stand in for.
    */
   returnsToSign?: ReturnToSignDue[] | Promise<ReturnToSignDue[]>
   /**
@@ -172,6 +172,9 @@ export async function getWorklistCounts(
   const feedsAsOne = toBook && isDecisionInboxEnabled(companyId)
   // The decision row and the daily batch row count an invoice once (lib/collections/batch.ts).
   const collectionWork = countCollectionDecisionsAndBatch(supabase, companyId)
+  // A return that waits for its signature has a row of its own, in place of
+  // its period's deadline: the deadline count leaves that one out.
+  const returnsWaiting = Promise.resolve(options.returnsToSign ?? listReturnsToSign(supabase, companyId))
   const {
     result: [
       bookTransaction,
@@ -181,7 +184,7 @@ export async function getWorklistCounts(
       supplierInvoiceApproval,
       verifikatMissingDocument,
       overdueInvoices,
-      deadlinesDue,
+      deadlineAction,
       pendingOperations,
       suggestion,
       reconciliationDue,
@@ -203,7 +206,7 @@ export async function getWorklistCounts(
       paymentsVerificationRenewal,
       supplierPayeeChange,
       documentsToSign,
-      returnsToSign,
+      returnToSign,
       paymentFailed,
       attestedToPay,
       paymentsToSign,
@@ -225,7 +228,7 @@ export async function getWorklistCounts(
       : countVerifikatMissingDocument(supabase, companyId),
     // One read gives the grouped row's facts and its count.
     getOverdueInvoicesDue(supabase, companyId),
-    countDeadlinesNeedingAction(supabase, companyId),
+    returnsWaiting.then((items) => countDeadlinesNeedingAction(supabase, companyId, items.flatMap((item) => item.deadline_ids))),
     countPendingOperations(supabase, companyId),
     options.openSuggestions
       ? Promise.resolve(options.openSuggestions).then((s) => s.length)
@@ -263,8 +266,7 @@ export async function getWorklistCounts(
       : options.userId
         ? countDocumentsToSign(supabase, companyId, options.userId)
         : 0,
-    // The list itself: the deadline count needs its deadline_ids.
-    options.returnsToSign ?? listReturnsToSign(supabase, companyId),
+    returnsWaiting.then((items) => items.length),
     options.paymentsFailedDue
       ? Promise.resolve(options.paymentsFailedDue).then((rows) => rows.length)
       : countPaymentsFailedDue(supabase, companyId),
@@ -283,11 +285,6 @@ export async function getWorklistCounts(
   // OverdueInvoicesDue): the count says how many invoices, the total takes
   // the row as one thing to do.
   const overdueInvoice = overdueInvoices?.count ?? 0
-  // A return that waits for its signature has a row of its own, which stands
-  // in for its period's deadline. Two reads: a deadline completed between them
-  // must not take the count below zero.
-  const toldAsReturn = returnsToSign.reduce((sum, item) => sum + item.deadline_ids.length, 0)
-  const deadlineAction = Math.max(0, deadlinesDue - toldAsReturn)
 
   return {
     counts: {
@@ -320,7 +317,7 @@ export async function getWorklistCounts(
       payments_verification_renewal: paymentsVerificationRenewal,
       supplier_payee_change: supplierPayeeChange,
       documents_to_sign: documentsToSign,
-      return_to_sign: returnsToSign.length,
+      return_to_sign: returnToSign,
       payment_failed: paymentFailed,
       attested_to_pay: attestedToPay,
       payments_to_sign: paymentsToSign,
@@ -354,7 +351,7 @@ export async function getWorklistCounts(
       paymentsVerificationRenewal +
       supplierPayeeChange +
       documentsToSign +
-      returnsToSign.length +
+      returnToSign +
       paymentFailed +
       // One payment run, however many invoices it pays (lib/worklist/types.ts).
       (attestedToPay > 0 ? 1 : 0) +

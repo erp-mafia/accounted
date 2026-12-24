@@ -24,7 +24,7 @@ const vatState = (over: Row = {}) =>
     periodType: 'quarterly', year: 2026, period: 3, ...over,
   }))
 const look = (created_at: string, over: Row = {}) =>
-  row({ endpoint: 'inlamnat', redovisningsperiod: '202609', outcome: 'ok', created_at, ...over })
+  row({ endpoint: 'inlamnat', redovisningsperiod: '202609', outcome: 'ok', response_status: 404, created_at, ...over })
 const deadline = (over: Row = {}) =>
   row({
     id: 'deadline-1', tax_deadline_type: 'moms_quarterly', tax_period: '2026-Q3', due_date: '2026-11-12',
@@ -90,7 +90,8 @@ describe('a momsdeklaration locked for signing', () => {
   it.each([
     ['nobody has looked', []],
     ['the last look is older than two days', [look('2026-12-22T04:59:00Z')]],
-    ['the look was refused', [look('2026-12-24T04:00:00Z', { outcome: 'access_denied' })]],
+    ['the look was refused', [look('2026-12-24T04:00:00Z', { outcome: 'auth_error', response_status: 429 })]],
+    ['the last look found a filing', [look('2026-12-24T02:00:00Z'), look('2026-12-24T04:00:00Z', { response_status: 200 })]],
     ['the look was at another period', [look('2026-12-24T04:00:00Z', { redovisningsperiod: '202612' })]],
   ])('is not told when %s: it may be signed', async (_when, looks) => {
     expect(await read({ extension_data: [vatState()], skatteverket_api_audit_log: looks })).toEqual([])
@@ -121,7 +122,8 @@ describe('a momsdeklaration locked for signing', () => {
 
   it('that corrects a filed period has no due day, and the completed deadline does not hide it', async () => {
     const tables = {
-      extension_data: [vatState({ kvittenserAtLock: ['kv-1'] })], skatteverket_api_audit_log: looked,
+      extension_data: [vatState({ kvittenserAtLock: ['kv-1'] })],
+      skatteverket_api_audit_log: [look('2026-12-24T04:00:00Z', { response_status: 200 })],
       deadlines: [deadline({ is_completed: true, status: 'submitted' })],
     }
     expect(await read(tables)).toMatchObject([
