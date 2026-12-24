@@ -506,6 +506,14 @@ export default function InvoiceMatchDialog({
   // fee; unplaced while the match books nothing without it.
   const customerFee = isCustomerInvoice ? (preview?.payment_fee ?? null) : null
   const feeUnplaced = !!customerFee && customerFee.required && !customerFee.account
+  // The excess or the fee books only once the preview shows the person's
+  // choice: until it has answered, `preview` still holds the choice before it,
+  // and that is the account a match would send. Holds for every button that
+  // books, "Skapa ny verifikation ändå" included.
+  const choiceUnsettled =
+    (!!customerOverpayment &&
+      (!customerOverpayment.account || customerOverpayment.account !== overpaymentAccount)) ||
+    (!!customerFee && (feeUnplaced || (customerFee.account ?? null) !== feeAccount))
 
   const matchTitle = isSupplierInvoice ? t('title_supplier') : t('title_customer')
 
@@ -636,13 +644,7 @@ export default function InvoiceMatchDialog({
     // relaxes the guard in the defense-in-depth branch of
     // isInvoiceBookingRateMissing.)
     (invoiceRateMissing && !(editor.isEdited && editor.validation.isValid)) ||
-    // A customer overpayment books only on the account the user picked, and
-    // only once the preview shows that account's rows.
-    (!!customerOverpayment &&
-      (!customerOverpayment.account || customerOverpayment.account !== overpaymentAccount)) ||
-    // The fee books only once the preview shows the user's choice, and a
-    // required one only once it is named.
-    (!!customerFee && (feeUnplaced || (customerFee.account ?? null) !== feeAccount))
+    choiceUnsettled
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -813,7 +815,9 @@ export default function InvoiceMatchDialog({
                         })
                       }
                       // Edited rows that do not balance are not sent: the server would book its own.
-                      disabled={isConfirming || isDismissing || rateUnsettled || !editor.validation.isValid}
+                      disabled={
+                        isConfirming || isDismissing || rateUnsettled || choiceUnsettled || !editor.validation.isValid
+                      }
                     >
                       {t('create_new_anyway')}
                     </Button>
