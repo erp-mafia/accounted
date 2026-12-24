@@ -73,6 +73,8 @@ function world(opts: {
   members?: Array<{ company_id: string; user_id: string }>
   connections?: Row[]
   linkIdentities?: Row[]
+  /** The database's answer to one write, in place of the row. */
+  answerWrite?: NonNullable<Parameters<typeof createRowsMockSupabase>[2]>['answerWrite']
 }) {
   const writes: { table: string; method: string; row: unknown }[] = []
   const mock = createRowsMockSupabase(
@@ -87,9 +89,10 @@ function world(opts: {
       companies: [{ id: COMPANY, team_id: 'team-byra' }],
     },
     writes,
+    { answerWrite: opts.answerWrite },
   )
   const connectionWrites = () => writes.filter((w) => w.table === 'digital_mailbox_connections')
-  return { service: mock.supabase as unknown as SupabaseClient, connectionWrites }
+  return { service: mock.supabase as unknown as SupabaseClient, connectionWrites, findCalls: mock.findCalls }
 }
 
 const kivra = { receiver: { findCompanyKey } } as unknown as KivraProvider
@@ -285,6 +288,55 @@ describe('activatePendingKivra: a waiting row activates only for a proven, singl
     const outcome = await activatePendingKivra(service, kivra, row, ORG, log)
 
     expect(outcome).toEqual({ ok: true, data: expect.objectContaining({ receive_state: 'active', account_ref: 'ck-company' }) })
+  })
+
+  describe('another company in Accounted has a row on the same Kivra inbox', () => {
+    /** digital_mailbox_connections_one_reader: one active row per inbox, until the other one has ended. */
+    function sharedInbox(archivedAt: string | null) {
+      let taken = true
+      const row = pendingRow(COMPANY, ADMIN)
+      return {
+        row: row as unknown as DigitalMailboxConnection,
+        ...world({
+          settings: [settings(COMPANY, ORG)],
+          bankIds: [bankId(ADMIN, ['LE'])],
+          connections: [
+            { ...pendingRow(OTHER, 'user-other'), receive_state: 'active', account_ref: 'ck-company', companies: { archived_at: archivedAt } },
+            { ...row, companies: { archived_at: null } },
+          ],
+          answerWrite: ({ row: written }) => {
+            const state = (written as Row).receive_state
+            if (state === 'ended') taken = false
+            return state === 'active' && taken
+              ? { data: null, error: { message: 'duplicate key value violates unique constraint "digital_mailbox_connections_one_reader"' } }
+              : undefined
+          },
+        }),
+      }
+    }
+
+    it('a deleted one gives way: its row ends and the company reads the inbox', async () => {
+      const { service, connectionWrites, findCalls, row } = sharedInbox('2026-12-21T06:55:10Z')
+
+      const outcome = await activatePendingKivra(service, kivra, row, ORG, log)
+
+      expect(outcome).toEqual({ ok: true, data: expect.objectContaining({ company_id: COMPANY, receive_state: 'active', account_ref: 'ck-company' }) })
+      expect(connectionWrites().map((w) => w.row)).toEqual([
+        { receive_state: 'ended', receive_ended_at: expect.any(String) },
+        expect.objectContaining({ company_id: COMPANY, receive_state: 'active' }),
+      ])
+      expect(findCalls('digital_mailbox_connections', 'eq')).toContainEqual(['id', `conn-${OTHER}`])
+    })
+
+    it('a live one keeps it, and the waiting row says that another company reads the inbox', async () => {
+      const { service, connectionWrites, row } = sharedInbox(null)
+
+      await expect(activatePendingKivra(service, kivra, row, ORG, log)).resolves.toEqual({ ok: true, data: null })
+      expect(connectionWrites().map((w) => w.row)).toEqual([
+        expect.objectContaining({ company_id: COMPANY, receive_state: 'active' }),
+        expect.objectContaining({ last_error: 'Kivra-brevlådan läses redan av ett annat företag i Accounted.' }),
+      ])
+    })
   })
 
   it('answers no row while Kivra does not list the company yet', async () => {
