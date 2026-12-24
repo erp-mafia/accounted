@@ -2,7 +2,7 @@
 
 # Firm tasks and time endpoints
 
-An accounting firm's recurring tasks per client, as Uppgifter in the app: the week across the clients the key's user reaches in their byrå team (GET /byra/tasks), and creating, changing, removing and ticking a task on one client company. And the hours the team works, as Tid in the app (/byra/time-entries, /byra/time-weeks): entries per person, day, client and activity, written in bulk under your own external_reference so a repeat adds nothing, sums per person and week, and locking a week. Neither is bookkeeping or payroll: the writes commit directly under tasks:write and time:write, with no approval. And what the clients pay for the hours, as Fakturera tid in the app: agreements per client (/byra-agreements), what is to be invoiced and invoice drafts of it (/byra-invoicing), on the company the firm invoices from.
+An accounting firm's recurring tasks per client, as Uppgifter in the app: the week across the clients the key's user reaches in their byrå team (GET /byra/tasks), and creating, changing, removing and ticking a task on one client company. And the hours the team works, as Tid in the app (/byra/time-entries, /byra/time-weeks): entries per person, day, client and activity, written in bulk under your own external_reference so a repeat adds nothing, sums per person and week, locking a week, and the days worked without logging hours (/byra/work-without-time). Neither is bookkeeping or payroll: the writes commit directly under tasks:write and time:write, with no approval. And what the clients pay for the hours, as Fakturera tid in the app: agreements per client (/byra-agreements), what is to be invoiced and invoice drafts of it (/byra-invoicing), on the company the firm invoices from.
 
 Conventions (auth, envelope, pagination, dry-run, idempotency, standard errors)
 are in SKILL.md and are not repeated per endpoint.
@@ -566,6 +566,78 @@ Example response `200`:
     "user_id": "0c6a2f0e-4d1b-4c3a-8e2f-9a8b7c6d5e4f",
     "week_start": "2026-12-14",
     "locked_at": "2026-12-18T15:40:02.000Z"
+  },
+  "meta": {
+    "request_id": "req_…",
+    "api_version": "2026-05-12"
+  }
+}
+```
+
+---
+
+### `GET /api/v1/byra/work-without-time`
+
+**Days the key's user worked at a client without logging hours.**
+`scope:time:read · risk:low · idempotent`
+
+One row per client and day where the books name the key's user and the time register has no hours of theirs on that client: how many verifikat they booked by hand, accounts they signed off and supplier invoices they approved, and whether they worked on payroll, VAT or year-end. Only ever the key's own user, whatever their role in the firm. A day in a locked week is left out.
+
+**Use when:** Helping a person fill in their week: ask how long each day took, then POST /byra/time-entries.
+**Do not use for:** Hours already logged (GET /byra/time-entries), or what a colleague did: it is not shown to anyone else.
+
+**Pitfalls:**
+- No hours are given. The time between first_at and last_at is not the time worked: ask the person.
+- Work outside Accounted (calls, mail, meetings) leaves no trace here, and neither does what an agent or a scheduled run booked.
+- Any hours on the client that day take the row away, whatever the activity.
+- from and to may cover at most 31 days.
+
+| Parameter | In | Type | Required | Notes |
+|---|---|---|---|---|
+| `from` | query | `string` | yes | The first day, YYYY-MM-DD. |
+| `to` | query | `string` | yes | The last day, YYYY-MM-DD, at most 31 days in all. |
+
+Response `200`:
+```ts
+{
+  data: {
+    days: { company_id: string, client_name: string, date: string, first_at: string, last_at: string, work: { kind: "year_end" | "payroll" | "vat" | "vouchers" | "reconciliations" | "invoice_approvals", count: number | null }[] }[]
+  },
+  meta: {
+    request_id: string,
+    api_version: string,
+    next_cursor?: string | null,
+    audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
+    partial_expansions?: string[],
+    coverage?: Record<string, unknown>
+  }
+}
+```
+
+Example response `200`:
+```json
+{
+  "data": {
+    "days": [
+      {
+        "company_id": "8fd5b1f4-3f0a-4e7b-9c5d-1a2b3c4d5e6f",
+        "client_name": "Björk Bygg AB",
+        "date": "2026-12-17",
+        "first_at": "2026-12-17T09:40:12.000Z",
+        "last_at": "2026-12-17T10:35:48.000Z",
+        "work": [
+          {
+            "kind": "payroll",
+            "count": null
+          },
+          {
+            "kind": "vouchers",
+            "count": 9
+          }
+        ]
+      }
+    ]
   },
   "meta": {
     "request_id": "req_…",

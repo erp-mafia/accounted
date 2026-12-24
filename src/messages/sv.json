@@ -14099,7 +14099,22 @@
     "empty_day": "Ingen tid den här dagen.",
     "empty_list": "Ingen tid den här veckan.",
     "invoice_time": "Fakturera tid",
-    "invoiced": "Fakturerad"
+    "invoiced": "Fakturerad",
+    "worked_title": "Arbete utan tid",
+    "worked_help": "Klienter där du har bokfört, stämt av eller attesterat den här veckan utan att lägga in tid samma dag. Skriv timmarna, så lämnar raden listan. Klockslagen visar när du gjorde något i Accounted, inte hur länge du arbetade. Bara du ser listan.",
+    "worked_unread": "Det gick inte att läsa var du har arbetat utan att lägga in tid. Ladda om sidan om en stund.",
+    "worked_all": "Visa alla {count}",
+    "worked_between": "{first} till {last}",
+    "worked_hours": "Timmar för {line}",
+    "worked_hours_placeholder": "Tim",
+    "worked_log": "Logga",
+    "worked_open": "Fyll i mer för {line}",
+    "worked_vouchers": "{count} verifikat",
+    "worked_reconciliations": "{count, plural, one {# avstämt konto} other {# avstämda konton}}",
+    "worked_invoice_approvals": "{count, plural, one {# attesterad faktura} other {# attesterade fakturor}}",
+    "worked_payroll": "lön",
+    "worked_vat": "moms",
+    "worked_year_end": "bokslut"
   },
   "byra_time_invoicing": {
     "title": "Fakturera tid",

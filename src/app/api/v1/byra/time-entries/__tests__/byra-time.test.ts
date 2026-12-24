@@ -1,6 +1,6 @@
 /**
- * The firm's time register on the v1 door: /byra/time-entries and
- * /byra/time-weeks, company-less.
+ * The firm's time register on the v1 door: /byra/time-entries,
+ * /byra/time-weeks and /byra/work-without-time, company-less.
  *
  * The service role is a table mock answering what the database would; the
  * byrå membership and the names are mocked. Under test: auth, scopes,
@@ -33,6 +33,7 @@ import { GET as LIST, POST } from '../route'
 import { DELETE, PATCH } from '../[id]/route'
 import { GET as WEEKS } from '../../time-weeks/route'
 import { PUT as LOCK } from '../../time-weeks/[week]/route'
+import { GET as WITHOUT_TIME } from '../../work-without-time/route'
 
 const mockValidate = validateApiKey as ReturnType<typeof vi.fn>
 const TEAM = '2a7a9e8c-4c2e-4a68-9a1a-4f0f6f3f2a10'
@@ -73,7 +74,7 @@ const key = (extra: Record<string, unknown> = {}) => ({
 
 type Handler = (request: Request, ctx: never) => Promise<Response>
 interface Body {
-  data: Record<string, unknown> & { entries: Array<Record<string, unknown>>; weeks: unknown[]; preview: { entries: Array<Record<string, unknown>> } }
+  data: Record<string, unknown> & { entries: Array<Record<string, unknown>>; weeks: unknown[]; days: unknown[]; preview: { entries: Array<Record<string, unknown>> } }
   error: { code: string; details?: Record<string, unknown> }
 }
 async function call(handler: unknown, method: string, path: string, options: { body?: unknown; params?: Record<string, string> } = {}) {
@@ -241,5 +242,72 @@ describe('/byra/time-weeks', () => {
     const { status, body } = await call(LOCK, 'PUT', 'time-weeks/2026-12-16', { body: { locked: true }, params: { week: '2026-12-16' } })
     expect([status, body.data]).toEqual([200, { user_id: SARA, week_start: '2026-12-14', locked_at: '2026-12-18T15:00:00Z' }])
     expect((await call(LOCK, 'PUT', 'time-weeks/vecka', { body: { locked: true }, params: { week: 'vecka' } })).status).toBe(400)
+  })
+})
+
+describe('/byra/work-without-time', () => {
+  const RANGE = 'work-without-time?from=2026-12-14&to=2026-12-20'
+  beforeEach(() => {
+    db.setTable('rpc:byra_task_clients_for', { data: [{ team_id: TEAM, company_id: ALFA }, { team_id: TEAM, company_id: BETA }] })
+    db.setTable('companies', { data: [{ id: ALFA, name: 'Alfa' }, { id: BETA, name: 'Beta AB' }] })
+    db.setTable('company_settings', { data: [{ company_id: ALFA, company_name: 'Alfa AB' }] })
+    db.setTable('byra_time_weeks', { data: [] })
+    db.setTable('journal_entries', {
+      data: [
+        { company_id: ALFA, source_type: 'manual', committed_at: '2026-12-16T09:00:00Z' },
+        { company_id: ALFA, source_type: 'vat_settlement', committed_at: '2026-12-17T09:00:00Z' },
+        { company_id: BETA, source_type: 'bank_transaction', committed_at: '2026-12-17T10:00:00Z' },
+      ],
+    })
+  })
+
+  it('answers 401 without a valid key, 403 without the scope and 400 without a range of at most 31 days', async () => {
+    mockValidate.mockResolvedValue({ error: 'Invalid API key', status: 401 })
+    expect((await call(WITHOUT_TIME, 'GET', RANGE)).status).toBe(401)
+    mockValidate.mockResolvedValue(key({ scopes: ['companies:read'] }))
+    expect((await call(WITHOUT_TIME, 'GET', RANGE)).status).toBe(403)
+    mockValidate.mockResolvedValue(key())
+    for (const query of ['', '?from=2026-12-14', '?from=2026-12-14&to=2026-12-13', '?from=2026-12-01&to=2027-01-01']) {
+      expect((await call(WITHOUT_TIME, 'GET', `work-without-time${query}`)).status).toBe(400)
+    }
+    expect((await call(WITHOUT_TIME, 'GET', 'work-without-time?from=2026-12-01&to=2026-12-31')).status).toBe(200)
+  })
+
+  it('answers 404 for a user in no firm', async () => {
+    mocks.membership.mockResolvedValue(null)
+    expect((await call(WITHOUT_TIME, 'GET', RANGE)).status).toBe(404)
+  })
+
+  it('lists the days without hours, by the name the app shows', async () => {
+    // The register holds Sara's hours on Alfa for the 16th.
+    const { status, body } = await call(WITHOUT_TIME, 'GET', RANGE)
+    const at = (time: string) => ({ first_at: time, last_at: time })
+    expect([status, body.data.days]).toEqual([
+      200,
+      [
+        { company_id: ALFA, client_name: 'Alfa AB', date: '2026-12-17', ...at('2026-12-17T09:00:00.000Z'), work: [{ kind: 'vat', count: null }] },
+        { company_id: BETA, client_name: 'Beta AB', date: '2026-12-17', ...at('2026-12-17T10:00:00.000Z'), work: [{ kind: 'vouchers', count: 1 }] },
+      ],
+    ])
+  })
+
+  it('reads the key’s own user alone, also for an owner', async () => {
+    mocks.membership.mockResolvedValue({ teamId: TEAM, teamName: 'Byrån', role: 'owner' })
+    await call(WITHOUT_TIME, 'GET', RANGE)
+    expect(db.findCalls('journal_entries', 'eq')).toContainEqual(['committed_by', SARA])
+    expect(db.findCalls('byra_time_entries', 'eq')).toContainEqual(['user_id', SARA])
+    expect(db.findCalls('supplier_invoices', 'eq')).toEqual([['approved_by', SARA]])
+  })
+
+  it('reads only the companies of a limited key', async () => {
+    mockValidate.mockResolvedValue(key({ allowedCompanyIds: [BETA] }))
+    await call(WITHOUT_TIME, 'GET', RANGE)
+    expect(db.findCall('journal_entries', 'in')).toEqual(['company_id', [BETA]])
+    expect(db.findCall('salary_runs', 'in')).toEqual(['company_id', [BETA]])
+  })
+
+  it('leaves out a locked week', async () => {
+    db.setTable('byra_time_weeks', { data: [{ week_start: '2026-12-14' }] })
+    expect((await call(WITHOUT_TIME, 'GET', RANGE)).body.data.days).toEqual([])
   })
 })

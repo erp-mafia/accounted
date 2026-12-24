@@ -14099,7 +14099,22 @@
     "empty_day": "No time this day.",
     "empty_list": "No time this week.",
     "invoice_time": "Invoice time",
-    "invoiced": "Invoiced"
+    "invoiced": "Invoiced",
+    "worked_title": "Work without hours",
+    "worked_help": "Clients where you booked, reconciled or approved something this week without logging hours on the same day. Write the hours and the row leaves the list. The times show when you did something in Accounted, not how long you worked. Only you see the list.",
+    "worked_unread": "Could not read where you have worked without logging hours. Reload the page in a moment.",
+    "worked_all": "Show all {count}",
+    "worked_between": "{first} to {last}",
+    "worked_hours": "Hours for {line}",
+    "worked_hours_placeholder": "Hrs",
+    "worked_log": "Log",
+    "worked_open": "Fill in more for {line}",
+    "worked_vouchers": "{count, plural, one {# voucher} other {# vouchers}}",
+    "worked_reconciliations": "{count, plural, one {# account reconciled} other {# accounts reconciled}}",
+    "worked_invoice_approvals": "{count, plural, one {# invoice approved} other {# invoices approved}}",
+    "worked_payroll": "payroll",
+    "worked_vat": "VAT",
+    "worked_year_end": "year-end"
   },
   "byra_time_invoicing": {
     "title": "Invoice time",

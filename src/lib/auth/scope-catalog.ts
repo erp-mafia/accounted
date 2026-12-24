@@ -79,7 +79,7 @@ export const API_KEY_SCOPES = {
   // hours are personal data (internal hours and absence among them) that a key
   // made for the clients' books must not open. Never bookkeeping, so REST and
   // MCP both write directly.
-  'time:read':          { label: 'Byråns tid: läs',     description: 'Läs tiden byråns team har lagt in: din egen, och teamets tid på klienter, avtalen och vad som kan faktureras om du är ägare eller administratör' },
+  'time:read':          { label: 'Byråns tid: läs',     description: 'Läs tiden byråns team har lagt in: din egen och dagar du har arbetat utan att lägga in tid, och teamets tid på klienter, avtalen och vad som kan faktureras om du är ägare eller administratör' },
   'time:write':         { label: 'Byråns tid: skriv',   description: 'Lägg in, ändra och ta bort tid och lås veckor i byråns tidrapportering, och ändra klienternas avtal om du är ägare eller administratör (skrivs direkt, når aldrig bokföringen eller lönen)' },
 } as const
 
@@ -296,6 +296,7 @@ export const TOOL_SCOPE_MAP: Record<string, ApiKeyScope> = {
   // The firm's time register: company-less, for the key's user in their byrå team.
   gnubok_list_byra_time:                  'time:read',
   gnubok_byra_time_weeks:                 'time:read',
+  gnubok_byra_work_without_time:          'time:read',
   gnubok_log_byra_time:                   'time:write',
   gnubok_update_byra_time:                'time:write',
   gnubok_remove_byra_time:                'time:write',
