@@ -19406,6 +19406,7 @@
       "average_employees": {
         "question": "Eget antal anställda",
         "help": "Lämna tomt för att räkna från Löner. Ägare som tar ut lön räknas som anställd.",
+        "help_unknown": "Bokföringen har löner för tid då ingen i Löner var anställd. Skriv hur många som i medeltal var anställda under året, omräknat till heltid.",
         "placeholder": "Från Löner",
         "invalid": "Skriv ett heltal, till exempel 2."
       },
