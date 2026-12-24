@@ -1,8 +1,9 @@
 /**
  * The mail reader's state on a mailbox: only a mailbox whose owner consented
  * is read, every statement names the company, the claim is the attempt, the
- * door's handled mails are looked up in one query, and a pause is written
- * only over the grant the run used.
+ * door's handled mails are looked up in one query (one more when the receipt
+ * hunt met one first), and a pause is written only over the grant the run
+ * used.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
@@ -17,6 +18,7 @@ vi.mock('../connections', () => ({
     row.provider === 'gmail' && !!row.scopes?.length && !row.scopes.includes('https://www.googleapis.com/auth/gmail.readonly'),
 }))
 
+import { receivedMailHistoryId, receivedMailKey } from '@/lib/intake/received-mail'
 import { findConnectionOwner, listActiveConnections, markNeedsReconsent, type MailConnectionRow } from '../connections'
 import {
   claimMailbox,
@@ -25,6 +27,8 @@ import {
   completeBackfill,
   oldestOpenFiscalYearStart,
   saveNewMailRead,
+  saveReadPosition,
+  restartBackfill,
   startBackfill,
   handledMessageIds,
   listAllReadableMailboxes,
@@ -37,6 +41,7 @@ import {
   readerStatusOf,
   readerWatchOf,
   recordReadFailure,
+  recordReadWait,
   saveReaderWatch,
   setReaderConsent,
 } from '../mail-reader-state'
@@ -200,29 +205,65 @@ describe('claimMailbox', () => {
     const { supabase } = client(() => ({ data: [], error: null }))
     await expect(claimMailbox(supabase, connection('m1'), Date.now())).resolves.toBeNull()
   })
+
+  it('claims a mailbox listed before its catch-up began only while none has: what the run read of it is the old position', async () => {
+    const { supabase, calls } = client(() => ({ data: [], error: null }))
+    await claimMailbox(supabase, connection('m1'), Date.now(), { catchUpDue: true })
+    expect(calls[0].ops).toContainEqual(['is', 'backfill_from', null])
+  })
 })
 
 describe('handledMessageIds', () => {
-  it('counts only the reader\'s own arrivals of the company among the ids, in one query', async () => {
-    const { supabase, calls } = client(() => ({
-      data: [
-        { source_ref: 'g2', fetched_by: { type: 'cron', label: 'mailbox-reader' } },
-        // The receipt hunt took one attachment of g3 and never its body: the reader still files the mail.
-        { source_ref: 'g3', fetched_by: { type: 'system', label: 'receipt-hunt' } },
-      ],
+  const arrivalsRead = (ids: string[]): Call => ({
+    table: 'arrivals',
+    ops: [
+      ['select', 'source_ref, fetched_by'],
+      ['eq', 'company_id', COMPANY],
+      ['eq', 'source', 'mailbox'],
+      ['in', 'source_ref', ids],
+    ],
+  })
+
+  it('counts the reader\'s own arrivals of the company among the ids, in one query', async () => {
+    const { supabase, calls } = client(() => ({ data: [{ source_ref: 'g2', fetched_by: { type: 'cron', label: 'mailbox-reader' } }], error: null }))
+    await expect(handledMessageIds(supabase, COMPANY, ['g1', 'g2'])).resolves.toEqual(new Set(['g2']))
+    expect(calls).toEqual([arrivalsRead(['g1', 'g2'])])
+  })
+
+  it('counts a mail the receipt hunt met first only once the reader has filed it', async () => {
+    // The hunt took one attachment of each and never the mail: the reader files it, as it already did g3.
+    const event = (id: string) => receivedMailHistoryId(receivedMailKey('mailbox', id))
+    const { supabase, calls } = client((call) => ({
+      data:
+        call.table === 'arrivals'
+          ? ['g2', 'g3'].map((source_ref) => ({ source_ref, fetched_by: { type: 'system', label: 'receipt-hunt' } }))
+          : [{ aggregate_id: event('g3') }],
       error: null,
     }))
-    await expect(handledMessageIds(supabase, COMPANY, ['g1', 'g2', 'g3'])).resolves.toEqual(new Set(['g2']))
-    expect(calls).toHaveLength(1)
-    expect(calls[0]).toEqual({
-      table: 'arrivals',
-      ops: [
-        ['select', 'source_ref, fetched_by'],
-        ['eq', 'company_id', COMPANY],
-        ['eq', 'source', 'mailbox'],
-        ['in', 'source_ref', ['g1', 'g2', 'g3']],
-      ],
-    })
+    await expect(handledMessageIds(supabase, COMPANY, ['g1', 'g2', 'g3'])).resolves.toEqual(new Set(['g3']))
+    expect(calls).toEqual([
+      arrivalsRead(['g1', 'g2', 'g3']),
+      {
+        table: 'processing_history',
+        ops: [
+          ['select', 'aggregate_id'],
+          ['eq', 'company_id', COMPANY],
+          ['eq', 'aggregate_type', 'System'],
+          ['in', 'aggregate_id', [event('g2'), event('g3')]],
+          ['eq', 'event_type', 'InboundMailReceived'],
+          ['neq', 'payload->>outcome', 'rate_limited'],
+        ],
+      },
+    ])
+  })
+
+  it('reads no page on a failed lookup: a mail it cannot tell is handled would be filed again', async () => {
+    const down = { data: null, error: { message: 'down' } }
+    await expect(handledMessageIds(client(() => down).supabase, COMPANY, ['g1'])).rejects.toThrow('arrivals read failed: down')
+    const { supabase } = client((call) =>
+      call.table === 'arrivals' ? { data: [{ source_ref: 'g1', fetched_by: { type: 'system', label: 'receipt-hunt' } }], error: null } : down,
+    )
+    await expect(handledMessageIds(supabase, COMPANY, ['g1'])).rejects.toThrow('filings read failed: down')
   })
 
   it('asks nothing for no ids', async () => {
@@ -233,14 +274,13 @@ describe('handledMessageIds', () => {
 })
 
 describe('recordReadFailure', () => {
-  it('writes a pause only over the grant the run used', async () => {
+  it('writes a pause only over the grant the run used, and never where the reader starts again', async () => {
     const { supabase, calls } = client(() => ({ data: null, error: null }))
     await recordReadFailure(supabase, connection('m1'), {
       code: 'CONNECTOR_MAIL_MAILBOX_NOT_FOUND',
       now: Date.parse('2026-12-16T12:00:00Z'),
       nextReadAt: Date.parse('2026-12-17T12:00:00Z'),
       failures: {},
-      newestFiledAt: null,
       pageFiled: ['g1'],
       onlyForGrant: 'enc-m1',
     })
@@ -252,7 +292,6 @@ describe('recordReadFailure', () => {
           reader_last_error_at: '2026-12-16T12:00:00.000Z',
           reader_next_read_at: '2026-12-17T12:00:00.000Z',
           reader_failures: {},
-          reader_newest_filed_at: null,
           reader_page_filed: ['g1'],
         },
       ],
@@ -552,8 +591,30 @@ describe('push marks', () => {
   })
 })
 
+describe('recordReadWait', () => {
+  it('writes when the read may go on and what its held answer came to, and never where the reader starts again', async () => {
+    const { supabase, calls } = client(() => ({ data: null, error: null }))
+    await recordReadWait(supabase, connection('m1'), { nextReadAt: Date.parse('2026-12-16T12:01:00Z'), failures: { g2: 1 }, pageFiled: ['g1'] })
+    await recordReadWait(supabase, connection('m1'), { nextReadAt: null, failures: {}, pageFiled: [] })
+    expect(calls.map((c) => c.ops)).toEqual([
+      [
+        ['update', { reader_next_read_at: '2026-12-16T12:01:00.000Z', reader_failures: { g2: 1 }, reader_page_filed: ['g1'] }],
+        ['eq', 'id', 'm1'],
+        ['eq', 'company_id', COMPANY],
+      ],
+      [
+        ['update', { reader_next_read_at: null, reader_failures: {}, reader_page_filed: [] }],
+        ['eq', 'id', 'm1'],
+        ['eq', 'company_id', COMPANY],
+      ],
+    ])
+    const failed = client(() => ({ data: null, error: { message: 'down' } }))
+    await expect(recordReadWait(failed.supabase, connection('m1'), { nextReadAt: null, failures: {}, pageFiled: [] })).rejects.toThrow('wait record failed')
+  })
+})
+
 describe('the catch-up state', () => {
-  it("reads the first day of the company's oldest open fiscal year, and none when the read fails", async () => {
+  it("reads the first day of the company's oldest open fiscal year, and takes a failed read for no answer", async () => {
     const { supabase, calls } = client(() => ({ data: [{ period_start: '2025-07-01' }], error: null }))
     expect(await oldestOpenFiscalYearStart(supabase, COMPANY)).toBe('2025-07-01')
     expect(calls[0].table).toBe('fiscal_periods')
@@ -561,7 +622,7 @@ describe('the catch-up state', () => {
     expect(calls[0].ops).toContainEqual(['eq', 'is_closed', false])
     expect(calls[0].ops).toContainEqual(['order', 'period_start', { ascending: true }])
     const failed = client(() => ({ data: null, error: { message: 'down' } }))
-    expect(await oldestOpenFiscalYearStart(failed.supabase, COMPANY)).toBeNull()
+    await expect(oldestOpenFiscalYearStart(failed.supabase, COMPANY)).rejects.toThrow('fiscal year read failed')
     const none = client(() => ({ data: [], error: null }))
     expect(await oldestOpenFiscalYearStart(none.supabase, COMPANY)).toBeNull()
   })
@@ -576,16 +637,47 @@ describe('the catch-up state', () => {
     expect(await startBackfill(already.supabase, connection('m-1'), '2026-01-01')).toBe(false)
   })
 
-  it("records a new mail read while a catch-up runs without touching the catch-up's position or held answer", async () => {
+  it('goes on from a day when Connect refused the cursor: a catch-up again, the attempts and the held answer kept', async () => {
     const { supabase, calls } = client(() => ({ data: null, error: null }))
-    await saveNewMailRead(supabase, connection('m-1'), { now: Date.parse('2026-12-21T12:00:00Z'), newestFiledAt: '2026-12-21T11:00:00Z' })
+    await restartBackfill(supabase, connection('m-1'), '2026-12-03')
+    expect(calls[0].ops).toEqual([
+      ['update', { reader_cursor: null, backfill_from: '2026-12-03', backfill_completed_at: null }],
+      ['eq', 'id', 'm-1'],
+      ['eq', 'company_id', COMPANY],
+    ])
+  })
+
+  it("records a new mail read before a mailbox is caught up without touching its stream's position, mark or held answer", async () => {
+    const { supabase, calls } = client(() => ({ data: null, error: null }))
+    await saveNewMailRead(supabase, connection('m-1'), { now: Date.parse('2026-12-21T12:00:00Z'), failures: { g1: 3 } })
     expect(calls[0].ops[0]).toEqual([
       'update',
       {
         reader_last_read_at: '2026-12-21T12:00:00.000Z',
         reader_last_error_code: null,
         reader_last_error_at: null,
-        reader_newest_filed_at: '2026-12-21T11:00:00Z',
+        reader_next_read_at: null,
+        reader_failures: { g1: 3 },
+      },
+    ])
+    expect(calls[0].ops).toContainEqual(['eq', 'company_id', COMPANY])
+  })
+
+  it('stores a position with the attempts at the new mail that wait for it', async () => {
+    const { supabase, calls } = client(() => ({ data: null, error: null }))
+    const now = Date.parse('2026-12-21T12:00:00Z')
+    await saveReadPosition(supabase, connection('m-1'), { cursor: 'c-2', now, newestFiledAt: '2026-12-20T08:00:00Z', failures: { g1: 3 } })
+    expect(calls[0].ops[0]).toEqual([
+      'update',
+      {
+        reader_cursor: 'c-2',
+        reader_last_read_at: '2026-12-21T12:00:00.000Z',
+        reader_last_error_code: null,
+        reader_last_error_at: null,
+        reader_next_read_at: null,
+        reader_failures: { g1: 3 },
+        reader_newest_filed_at: '2026-12-20T08:00:00Z',
+        reader_page_filed: [],
       },
     ])
     expect(calls[0].ops).toContainEqual(['eq', 'company_id', COMPANY])
