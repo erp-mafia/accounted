@@ -22,6 +22,7 @@ import { v1ErrorResponseFromCode } from '@/lib/api/v1/errors'
 import { ownsFiscalPeriod } from '@/lib/api/v1/owns-fiscal-period'
 import { startOperation, completeOperation, failOperation } from '@/lib/api/v1/operations'
 import { executeYearEndClosing } from '@/lib/core/bookkeeping/year-end-service'
+import { nothingToCloseCode } from '@/lib/core/bookkeeping/nothing-to-close'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { linkBasisColumns } from '@/lib/links/stamp'
 
@@ -147,7 +148,10 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
           id: operationId,
           error: {
             // A key with an unattended ceiling never closes a year: refused before anything posts.
-            code: (err as { code?: unknown })?.code === 'UNATTENDED_COMMIT_LIMIT_EXCEEDED' ? 'UNATTENDED_COMMIT_LIMIT_EXCEEDED' : 'YEAR_END_FAILED',
+            code:
+              (err as { code?: unknown })?.code === 'UNATTENDED_COMMIT_LIMIT_EXCEEDED'
+                ? 'UNATTENDED_COMMIT_LIMIT_EXCEEDED'
+                : (nothingToCloseCode(err) ?? 'YEAR_END_FAILED'),
             message: getErrorMessage(err, { locale: 'en' }),
           },
         },

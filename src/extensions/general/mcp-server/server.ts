@@ -769,6 +769,7 @@ import { assertUnderlagFetched } from '@/lib/bookkeeping/underlag-fetch-hold'
 import { validateYearEndReadiness, previewYearEndClosing } from '@/lib/core/bookkeeping/year-end-service'
 import { resultMismatchSentences } from '@/lib/core/bookkeeping/prior-result-guard'
 import { nextYearRefusal } from '@/lib/core/bookkeeping/next-year-lock'
+import { nothingToClose } from '@/lib/core/bookkeeping/nothing-to-close'
 import { prepareKontantmetodCutoffStaging } from '@/lib/pending-operations/kontantmetod-cutoff-staging'
 import { allocateDocumentVat, statedVatFromExtraction, type DocumentRateVat } from '@/lib/vat/document-vat'
 import { previewIngestDedup } from '@/lib/transactions/dedup-preview'
@@ -27806,15 +27807,22 @@ export const tools: McpTool[] = [
         await resolveCompanyEntityType(supabase, companyId),
       )
 
+      const closePreview = await previewYearEndClosing(supabase, companyId, userId, fiscalPeriodId, {
+        resultAppropriation: Boolean(priorYearCarry),
+      })
+      // A year with nothing to close is refused at approval too, so it is never
+      // staged. Not while a currency revaluation is due: the close books that
+      // first, and it may give the year a result.
+      const nothing = closePreview.currencyRevaluation ? null : nothingToClose(closePreview)
+      if (nothing) throw nothing
+
       // The close also books a second verifikat in the next period: the
       // omföring of the result off the result account (executeYearEndClosing
       // step 11). The card discloses it, estimated by the same rule, so it
       // cannot surprise the approver (feedback seq 707985: it duplicated a
       // disposition the migrated books already held). A form that closes
-      // straight into equity has none, and skips the preview.
-      const omforing = priorYearCarry
-        ? (await previewYearEndClosing(supabase, companyId, userId, fiscalPeriodId)).resultAppropriation
-        : null
+      // straight into equity has none.
+      const omforing = closePreview.resultAppropriation
       // Readiness refuses the close on it at approval (prior_result_left), so
       // a close that would leave the result account wrong is never staged.
       const mismatch = omforing && resultMismatchSentences(omforing)

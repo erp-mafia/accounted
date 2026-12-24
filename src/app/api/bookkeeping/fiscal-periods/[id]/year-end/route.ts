@@ -74,18 +74,6 @@ export const POST = withRouteContext(
       if (/Next fiscal period already has opening balance/i.test(message)) {
         return errorResponseFromCode('YEAR_END_NEXT_PERIOD_HAS_IB', opLog, { requestId })
       }
-      if (/No result accounts to close: period has no activity/i.test(message)) {
-        return errorResponseFromCode('YEAR_END_NO_ACTIVITY', opLog, {
-          requestId,
-          reason: 'year-end blocked because the period has no posted result activity',
-        })
-      }
-      if (/Result is zero: nothing to carry into equity/i.test(message)) {
-        return errorResponseFromCode('YEAR_END_RESULT_ZERO', opLog, {
-          requestId,
-          reason: 'year-end blocked because the result accounts net to zero',
-        })
-      }
       if (/prior.*open/i.test(message)) {
         return errorResponseFromCode('YEAR_END_PRIOR_PERIOD_OPEN', opLog, { requestId })
       }
