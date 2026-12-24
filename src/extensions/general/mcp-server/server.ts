@@ -649,7 +649,7 @@ import { generateGeneralLedger, type GeneralLedgerAccount } from '@/lib/reports/
 // the dashboard routes and the v1 API call.
 import { getAccountStatus } from '@/lib/reconciliation/service'
 import { listAccountItems } from '@/lib/reconciliation/items'
-import { matchPairs, type SkippedPair } from '@/lib/reconciliation/actions'
+import { matchPairs, unmatchRefusal, type SkippedPair } from '@/lib/reconciliation/actions'
 import { describeMatchPairs, type MatchPairsPreview } from '@/lib/reconciliation/pair-preview'
 import { oneApprovalBatch } from '@/lib/reconciliation/approval-batch'
 import { MAX_LINK_REQUEST_PAIRS } from '@/lib/reconciliation/limits'
@@ -19423,6 +19423,15 @@ export const tools: McpTool[] = [
       // One id either way: the service resolves a settlement id when the id
       // is no outside row of the company (lib/reconciliation/actions.ts).
       const externalId = (rowId ?? settlementId) as string
+      if (!isUuid(externalId)) {
+        throw badArgument(
+          rowId ? 'external_id' : 'settlement_id',
+          `"${externalId}" is not an id. Read it again with gnubok_list_reconciliation_items`,
+        )
+      }
+      // What the approval refuses every time is refused before it is staged.
+      const refusal = await unmatchRefusal(supabase, companyId, accountKey, externalId)
+      if (refusal) throw registryError(refusal)
       return stage({
         supabase,
         companyId,
