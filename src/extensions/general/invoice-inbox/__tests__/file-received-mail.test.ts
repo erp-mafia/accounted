@@ -24,6 +24,7 @@ import { uploadAndExtract } from '@/extensions/general/invoice-inbox/lib/upload-
 import { checkInboxUploadRateLimit } from '@/lib/rate-limits/inbox'
 import { appendProcessingHistory } from '@/lib/processing-history/append'
 import { fetchLinkedDocument } from '@/extensions/general/invoice-inbox/lib/fetch-linked-document'
+import { isOutage } from '@/lib/errors/outage'
 import {
   FILE_RECEIVED_MAIL_SERVICE,
   receivedMailHistoryId,
@@ -261,6 +262,61 @@ describe('fileReceivedMail', () => {
     expect(historyEvents('InboundMailReceived')[0]).toMatchObject({ payload: { outcome: 'rate_limited' } })
     // Nothing entered: no arrival either.
     expect(tables()).toEqual([])
+  })
+
+  describe('when storage or the database does not answer while the mail is filed', () => {
+    const away = () =>
+      new Error('Failed to upload document: Too many connections issued to the database', {
+        cause: Object.assign(new Error('Too many connections issued to the database'), { status: 429, statusCode: '429' }),
+      })
+    const twoParts = () => mail({ attachments: [part({ id: 'part-1' }), part({ id: 'part-2', filename: 'kvitto.pdf' })] })
+    const filedNames = () => vi.mocked(uploadAndExtract).mock.calls.map((call) => call[3].name)
+
+    it('files the rest, leaves no error row and fails, so that the mail comes again and brings what is missing', async () => {
+      vi.mocked(uploadAndExtract).mockRejectedValueOnce(away())
+      const { client, payloads } = db()
+
+      await expect(fileReceivedMail(client, input({ mail: twoParts(), mayHandBack: () => true }))).rejects.toThrow('Too many connections')
+      expect(filedNames()).toEqual(['faktura.pdf', 'kvitto.pdf'])
+      expect(payloads('invoice_inbox_items', 'insert')).toEqual([])
+      expect(historyEvents('InboundMailReceived')).toEqual([])
+
+      vi.mocked(uploadAndExtract).mockClear()
+      const again = await fileReceivedMail(db({ attachmentId: 'part-2' }).client, input({ mail: twoParts(), mayHandBack: () => true }))
+      expect(again).toMatchObject({
+        filings: [{ results: [{ attachment_id: 'part-1', inbox_item_id: ITEM }, { attachment_id: 'part-2', inbox_item_id: EXISTING_ITEM, duplicate: true }] }],
+      })
+      expect(filedNames()).toEqual(['faktura.pdf'])
+    })
+
+    it('does not file the text in the place of a file that met it', async () => {
+      vi.mocked(uploadAndExtract).mockRejectedValueOnce(away())
+      const zip = part({ id: 'zip-1', filename: 'kvitton.zip', contentType: 'application/zip' })
+      const received = mail({ subject: 'Ditt kvitto', text: RECEIPT_TEXT, attachments: [zip, part({ id: 'part-1' })] })
+
+      await expect(fileReceivedMail(db().client, input({ mail: received, mayHandBack: () => true }))).rejects.toThrow('Too many connections')
+      expect(filedNames()).toEqual(['faktura.pdf'])
+    })
+
+    it.each([
+      ['an outage the door cannot come back after', away, false],
+      ['a failure of its own, whatever the door can', () => new Error('Bilagan kunde inte läsas'), true],
+    ])('leaves an error row for %s', async (_case, failure, mayHandBack) => {
+      vi.mocked(uploadAndExtract).mockRejectedValue(failure())
+      const { client, payloads } = db()
+
+      const result = await fileReceivedMail(client, input({ mayHandBack: () => mayHandBack }))
+
+      expect(result).toMatchObject({ handedBack: false, filings: [{ results: [{ attachment_id: 'part-1', error: failure().message }] }] })
+      expect(payloads('invoice_inbox_items', 'insert')).toEqual([expect.objectContaining({ status: 'error', resend_attachment_id: 'part-1' })])
+    })
+
+    it('says that the database was away when the body cannot be looked up, so the reader waits before its next try', async () => {
+      const mock = createTableMockSupabase({ invoice_inbox_items: { error: { message: 'TypeError: fetch failed' } } })
+      const received = mail({ subject: 'Ditt kvitto', text: RECEIPT_TEXT, attachments: [] })
+      const failure = await fileReceivedMail(mock.supabase as never, input({ mail: received })).catch((error: unknown) => error)
+      expect(isOutage(failure)).toBe(true)
+    })
   })
 
   it('records the arrival under the record view when the door gives one, without an original when it has none', async () => {

@@ -45,6 +45,8 @@ import type { InboxChannelContext } from '@/types'
 import { appendProcessingHistory } from '@/lib/processing-history/append'
 import { checkInboxUploadRateLimit, type InboxLimitResult } from '@/lib/rate-limits/inbox'
 import { NO_ATTACHMENTS_ERROR, rejectedTypeError } from '@/lib/documents/inbox-error-text'
+import { dbError } from '@/lib/errors/db-error'
+import { isOutage } from '@/lib/errors/outage'
 import { hasSIEFileExtension } from '@/lib/import/sie-file-extensions'
 import { storableJson, storableText } from '@/lib/invariants/storable-text'
 import { declaredDocumentType } from '@/lib/documents/upload-types'
@@ -288,6 +290,12 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
   )
   if (handBack) return { handedBack: true, retryAfterSec: handBack.retryAfterSec ?? 60 }
 
+  // Storage or the database was away while a part or the body was filed:
+  // nothing is wrong with the mail. An error row made the door take it as
+  // handled, and the receipt was gone. Without one the mail counts as not
+  // stored and is delivered again, for as long as its door can (mayHandBack).
+  const triesAgain = (err: unknown): boolean => isOutage(err) && (input.mayHandBack?.() ?? false)
+
   const processForTarget = async (target: ReceivedMailTarget): Promise<TargetOutcome> => {
     const { companyId, kindHint, userId } = target
     const attachmentOutcomes: ReceivedMailPartOutcome[] = []
@@ -385,7 +393,8 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
     // mail-client note next to signature images, a render or upload
     // failure): the caller decides what stays behind then. A body whose
     // upload failed leaves why in bodyNotFiled: another delivery can file
-    // it, which none can do for one that does not render.
+    // it, which none can do for one that does not render. An outage is
+    // thrown instead (triesAgain).
     let bodyNotFiled: unknown
     // The body item another door filed for this mail in this company: one
     // with no attachment id, a document, the mail's Message-ID and the same
@@ -407,7 +416,7 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
         .in('raw_email_payload->>messageId', forms)
         .order('created_at', { ascending: true })
         .limit(5)
-      if (error) throw new Error(`Body dedupe lookup across doors failed: ${error.message}`)
+      if (error) throw dbError(error, 'Body dedupe lookup across doors failed')
       const rows = (data as Array<{ id: string; document_id: string; email_from: string | null }> | null) ?? []
       const same = rows.find((row) => senderAddressKey(row.email_from) === sender)
       return same ? { id: same.id, document_id: same.document_id } : null
@@ -479,7 +488,7 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
         .eq('resend_email_id', dedupeKey)
         .is('resend_attachment_id', null)
         .limit(1)
-      if (existingBodyError) throw new Error(`Body dedupe lookup failed: ${existingBodyError.message}`)
+      if (existingBodyError) throw dbError(existingBodyError, 'Body dedupe lookup failed')
       const existingBody = (existingBodies as Array<{ id: string }> | null)?.[0]
       if (existingBody) return { inbox_item_id: existingBody.id, duplicate: true }
       // The same mail through another door (a Gmail auto-forward to the
@@ -505,6 +514,7 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
         return { inbox_item_id: result.inbox_item_id, duplicate: false }
       } catch (err) {
         console.error('[invoice-inbox/inbound] Email-body document failed:', err)
+        if (triesAgain(err)) throw err
         bodyNotFiled = err
         return null
       }
@@ -1076,13 +1086,16 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
         // upload got as far as its own row before throwing. A delivery
         // that has the file takes the row's place: a redelivery above,
         // an overlapping one when it files its item (insertDeliveryItem).
+        // None after an outage that the mail can come again after.
         let failedItemId: string | undefined
         try {
           failedItemId = await itemOfPart(att.id)
         } catch {
           failedItemId = undefined
         }
-        if (!failedItemId) {
+        if (!failedItemId && triesAgain(err)) {
+          notStored.push(err)
+        } else if (!failedItemId) {
           failedItemId = await logRejection(
             att.id,
             att.filename ?? null,

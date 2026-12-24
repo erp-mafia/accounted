@@ -329,6 +329,19 @@ describe('runDocumentImportContinuation (crm#1581)', () => {
     expect(documentImportServerMayClaim(lastTry.stored(), clock + 24 * 60 * MINUTE)).toBe(false)
   })
 
+  it('says to the import which try is the last in a row, and that a slice after it is none', async () => {
+    const importDocuments = vi.fn().mockRejectedValue(new Error('Fortnox 503'))
+    for (let failures = 0; failures < DOCUMENT_IMPORT_SERVER_MAX_FAILURES; failures++) {
+      await run(database(clock, { run: stoppedRun(clock, { serverFailures: failures }) }), importDocuments)
+    }
+    expect(importDocuments.mock.calls.map(([opts]) => opts.lastTry)).toEqual([false, false, false, false, true])
+
+    // Past the file it had to pass, the run is on its first try again.
+    const moved = vi.fn().mockResolvedValueOnce(slice()).mockResolvedValueOnce(slice({ partial: false, nextCursor: null }))
+    await run(database(clock, { run: stoppedRun(clock, { serverFailures: DOCUMENT_IMPORT_SERVER_MAX_FAILURES - 1 }) }), moved)
+    expect(moved.mock.calls.map(([opts]) => opts.lastTry)).toEqual([true, false])
+  })
+
   it('takes a slice that stops short without moving as a failure, not a loop', async () => {
     const db = database(clock, { run: stoppedRun(clock) })
     const importDocuments = vi.fn().mockResolvedValue(slice({ nextCursor: 'file-2740' }))
