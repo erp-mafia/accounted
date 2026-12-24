@@ -108,6 +108,17 @@ describe('readUnsignedPayments', () => {
     expect(columns).toEqual(expect.arrayContaining(['id', 'salary_run_id', 'employee_id', 'cash_account_id', 'requested_execution_date', 'created_at']))
   })
 
+  it('reads past the first page, which may hold nothing but salaries that have left', async () => {
+    const waiting = Array.from({ length: 1001 }, () => order('approved', 1, '2026-11-20'))
+    const db = createTableMockSupabase({
+      payment_orders: (chain) => {
+        const [from, to] = chain.find(({ method }) => method === 'range')!.args as [number, number]
+        return { data: waiting.slice(from, to + 1) }
+      },
+    })
+    expect(await readUnsignedPayments(db.supabase as unknown as SupabaseClient, COMPANY)).toMatchObject({ count: 1001 })
+  })
+
   it('answers null when nothing waits', async () => {
     const db = createTableMockSupabase({ payment_orders: { data: [] } })
     expect(await readUnsignedPayments(db.supabase as unknown as SupabaseClient, COMPANY)).toBeNull()

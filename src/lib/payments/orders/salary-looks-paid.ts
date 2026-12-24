@@ -85,8 +85,12 @@ interface BankRow {
   is_ignored: boolean
 }
 
+type RunPayday = Pick<RunRow, 'payment_date'>
+
 type OrderOfAmount = Pick<PaymentOrderRow, 'id' | 'status' | 'cash_account_id' | 'requested_execution_date' | 'matched_transaction_id' | 'salary_run_id' | 'employee_id'> & {
   amount: number | string
+  /** The run of a salary, for its payday: PostgREST answers one, the client's types say a list. */
+  run?: RunPayday | RunPayday[] | null
 }
 
 interface Asked {
@@ -221,7 +225,9 @@ async function readBankAround(supabase: SupabaseDataClient, companyId: string, a
           ({ from, to }) =>
             supabase
               .from('payment_orders')
-              .select('id, status, amount, cash_account_id, requested_execution_date, matched_transaction_id, salary_run_id, employee_id')
+              .select(
+                'id, status, amount, cash_account_id, requested_execution_date, matched_transaction_id, salary_run_id, employee_id, run:salary_runs!fk_payment_orders_salary_run(payment_date)',
+              )
               .eq('company_id', companyId)
               .in('amount', slice)
               .order('id', { ascending: true })
@@ -279,8 +285,9 @@ function hasLeft(salary: SalaryPayment, run: RunRow, left: readonly BankRow[], {
   const onRun = (debit: BankRow) => getLinkedJournalEntryIds(debit).some((entryId) => entryId === run.salary_entry_id)
   const rows = left.filter((debit) => debit.date >= made && around(debit.date, run.payment_date) && (open.has(debit.id) || onRun(debit)))
   const cameBack = returns.filter((row) => sameAmount(row, salary) && rows.some((debit) => row.date >= debit.date))
-  const others = unpaid.filter(
-    (order) => sameAmount(order, salary) && (order.salary_run_id === run.id || rows.some((debit) => around(debit.date, order.requested_execution_date))),
-  )
+  const others = unpaid.filter((order) => {
+    const days = [order.requested_execution_date, ...[order.run ?? []].flat().map(({ payment_date }) => payment_date)]
+    return sameAmount(order, salary) && (order.salary_run_id === run.id || rows.some((debit) => around(debit.date, ...days)))
+  })
   return rows.length - cameBack.length >= new Set([salary, ...others].map(payKey)).size
 }

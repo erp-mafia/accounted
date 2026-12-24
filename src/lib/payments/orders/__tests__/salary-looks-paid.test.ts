@@ -48,7 +48,8 @@ const debit = (id: string, amount: number, date: string, overrides: Row = {}): R
 
 function world({ runs, debits = [], orders = [] }: { runs: Row[]; debits?: Row[]; orders?: Row[] }) {
   const open = debits.filter((row) => !row.is_booked && !row.is_ignored && row.is_business !== false)
-  const db = createTableMockSupabase({ salary_runs: table(runs), transactions: table(debits), open_bank_rows: table(open), payment_orders: table(orders) })
+  const withRun = orders.map((order) => ({ run: runs.find(({ id }) => id === order.salary_run_id) ?? null, ...order }))
+  const db = createTableMockSupabase({ salary_runs: table(runs), transactions: table(debits), open_bank_rows: table(open), payment_orders: table(withRun) })
   return {
     db,
     looksPaid: async (asked: SalaryPayment[]) =>
@@ -277,16 +278,20 @@ describe('settled: nobody is asked to sign it any more', () => {
   it('so may an employee on another run whose payment is due the same days, or a colleague whose payment was moved to a later one', async () => {
     const settledBoth = async (other: Row) => {
       const both = [salary('a', 28291), salary('b', 28291, other)]
-      return settled({ runs: [run('run-1'), run('run-2', { payment_date: '2026-10-28' })], debits: [debit('tx', 28291, '2026-10-24')], orders: both }, both)
+      const runs = [run('run-1'), run('run-2', { payment_date: '2026-10-28' }), run('run-0', { payment_date: '2026-09-25' })]
+      return settled({ runs, debits: [debit('tx', 28291, '2026-10-24')], orders: both }, both)
     }
     expect(await settledBoth({ salary_run_id: 'run-2', requested_execution_date: '2026-10-27' })).toEqual({ a: false, b: false })
     expect(await settledBoth({ requested_execution_date: '2026-11-10' })).toEqual({ a: false, b: false })
+    expect(await settledBoth({ salary_run_id: 'run-2', requested_execution_date: '2026-11-10' })).toEqual({ a: false, b: false })
+    expect(await settledBoth({ salary_run_id: 'run-0', requested_execution_date: '2026-10-24' })).toEqual({ a: false, b: false })
     // One employee on two runs is owed two pays.
     expect(await settledBoth({ employee_id: 'emp-a', salary_run_id: 'run-2', requested_execution_date: '2026-10-27' })).toEqual({ a: false, b: false })
     // Last month's payment has nothing to do with this payday's row, and a supplier's is no salary.
     const lastMonth = salary('b', 28291, { salary_run_id: 'run-0', requested_execution_date: '2026-09-23' })
     const supplier = salary('c', 28291, { salary_run_id: null, employee_id: null })
-    expect(await settled({ runs: [run('run-1')], debits: [debit('tx', 28291, '2026-10-23')], orders: [salary('a', 28291), lastMonth, supplier] }, [salary('a', 28291)])).toEqual({ a: true })
+    const runs = [run('run-1'), run('run-0', { payment_date: '2026-09-25' })]
+    expect(await settled({ runs, debits: [debit('tx', 28291, '2026-10-23')], orders: [salary('a', 28291), lastMonth, supplier] }, [salary('a', 28291)])).toEqual({ a: true })
   })
 
   it('a colleague the bank has paid needs a row until their debit is known, on an account or on none', async () => {

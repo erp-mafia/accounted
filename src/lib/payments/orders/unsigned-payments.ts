@@ -19,15 +19,9 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { PaymentsToSignDue } from '@/lib/worklist/types'
 import { sumOre } from '@/lib/money'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { salariesThatLeft, type SalaryPayment } from './salary-looks-paid'
 import { paymentOrderWaitsFor, UNSIGNED_PAYMENT_ORDER_STATUSES } from './status'
-
-/**
- * How many unsigned orders one read considers, earliest payment day first.
- * A company with more than this many payments waiting for a signature has a
- * row that says so already; the count clamps there.
- */
-const SCAN_CAP = 1000
 
 export interface UnsignedOrderRow {
   status: string
@@ -65,20 +59,21 @@ export function summarizeUnsignedPayments(rows: readonly UnsignedOrderRow[]): Pa
  * signature (lib/worklist payments_to_sign): every purpose (a supplier
  * invoice, the skattekonto, a salary), the same orders the Betalningar page
  * lists under Att godkänna and Att signera, less the salaries that have left
- * the bank another way. Null when there are none.
+ * the bank another way. Every one is read: a page of salaries that have left
+ * must not hide the payment after them. Null when there are none.
  *
  * Throws on a failed read; the worklist soft-fails it.
  */
 export async function readUnsignedPayments(supabase: SupabaseClient, companyId: string): Promise<PaymentsToSignDue | null> {
-  const { data, error } = await supabase
-    .from('payment_orders')
-    .select('id, status, amount, currency, requested_execution_date, salary_run_id, employee_id, cash_account_id, created_at')
-    .eq('company_id', companyId)
-    .in('status', [...UNSIGNED_PAYMENT_ORDER_STATUSES])
-    .order('requested_execution_date', { ascending: true })
-    .limit(SCAN_CAP)
-  if (error) throw error
-  const rows = (data ?? []) as Array<UnsignedOrderRow & SalaryPayment>
+  const rows = await fetchAllRows<UnsignedOrderRow & SalaryPayment>(({ from, to }) =>
+    supabase
+      .from('payment_orders')
+      .select('id, status, amount, currency, requested_execution_date, salary_run_id, employee_id, cash_account_id, created_at')
+      .eq('company_id', companyId)
+      .in('status', [...UNSIGNED_PAYMENT_ORDER_STATUSES])
+      .order('id', { ascending: true })
+      .range(from, to),
+  )
   const left = await salariesThatLeft(supabase, companyId, rows)
   return summarizeUnsignedPayments(rows.filter((row) => !left.has(row.id)))
 }
