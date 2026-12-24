@@ -189,3 +189,55 @@ describe('useSupplierInvoiceSubmit: a bank row belongs to the submit it was pick
     })
   })
 })
+
+/**
+ * The review dialog stays open while the registration runs. A request that
+ * never got through used to leave it running for good, with no reason given.
+ */
+describe('useSupplierInvoiceSubmit: a registration without a connection ends, and says so', () => {
+  const lostOn = (path: RegExp) => {
+    const answers = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation(async (url: string) => {
+      if (path.test(url)) throw new TypeError('Failed to fetch')
+      return answers(url)
+    })
+  }
+
+  it('in the review, which stays open to be confirmed again', async () => {
+    lostOn(/\/api\/supplier-invoices$/)
+    const hook = () => render()
+    await hook().onSubmit(form('unpaid'))
+    await hook().handleConfirm()
+
+    expect(hook()).toMatchObject({ isSubmitting: false, showReview: true })
+    expect(hook().reviewFailure).toMatch(/^register_invoice_failed_title: .*Försök igen/)
+    expect(finishCreate).not.toHaveBeenCalled()
+  })
+
+  it('in the form, when it was to settle against a bank row', async () => {
+    lostOn(/register-and-settle$/)
+    const hook = () => render({ isEF: true, inboxItemId: 'item-1', settleTransactionId: 'tx-S' })
+    await hook().onSubmit(form('company'))
+    await hook().handleConfirm()
+
+    expect(hook()).toMatchObject({ isSubmitting: false, showReview: false })
+    expect(hook().submitFailure).toMatch(/^register_invoice_failed_title: /)
+    expect(finishCreate).not.toHaveBeenCalled()
+  })
+
+  it.each([['an enskild firma', true], ['an aktiebolag', false]])(
+    '%s: registered but not matched is said, and the editor goes on to the invoice',
+    async (_name, isEF) => {
+      lostOn(/match-supplier-invoice$/)
+      const toast = vi.fn()
+      const hook = () => render({ isEF, toast: toast as never })
+      await hook().onSubmit(form('company'))
+      await hook().handlePickTransaction('tx-X')
+      await hook().handleConfirm()
+
+      expect(hook().isSubmitting).toBe(false)
+      expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title: 'invoice_registered_match_failed_title', variant: 'destructive' }))
+      expect(finishCreate).toHaveBeenCalledWith('si-1')
+    },
+  )
+})

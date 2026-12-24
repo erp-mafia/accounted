@@ -84,10 +84,15 @@ DialogContent.displayName = DialogPrimitive.Content.displayName
 const DialogPanel = React.forwardRef<
   React.ElementRef<typeof DialogPrimitive.Content>,
   DialogContentProps
->(({ className, children, onInteractOutside, onOpenAutoFocus, onPointerDown, radixOpeningFocus = false, size = "form", style: givenStyle, movable, ...props }, ref) => {
+>(({ className, children, onEscapeKeyDown, onInteractOutside, onOpenAutoFocus, onPointerDown, radixOpeningFocus = false, size = "form", style: givenStyle, movable, ...props }, ref) => {
   const { place, style: moved, onPointerDown: startMove } = useMovablePanel(movable)
   const style = moved ? { ...givenStyle, ...moved } : givenStyle
   const fit = useKeyboardFit(style)
+  const close = React.useRef<HTMLButtonElement>(null)
+  // The X, Escape and a click outside, held until the action has its answer.
+  const holdWhileWaiting = (event: { preventDefault: () => void }) => {
+    if (waitsForAnswer(close.current?.parentElement)) event.preventDefault()
+  }
   return (
     <DialogPrimitive.Content
       ref={ref}
@@ -103,6 +108,10 @@ const DialogPanel = React.forwardRef<
         onOpenAutoFocus?.(event)
         if (!event.defaultPrevented && !radixOpeningFocus) focusPastHelpTrigger(event)
       }}
+      onEscapeKeyDown={(event) => {
+        onEscapeKeyDown?.(event)
+        holdWhileWaiting(event)
+      }}
       // Companion overlays (AccountCombobox's dropdown, HelpPopover panels)
       // are portaled to document.body so this content's overflow-y-auto can
       // never clip them. DOM-wise that puts them OUTSIDE the dialog, so Radix
@@ -112,6 +121,7 @@ const DialogPanel = React.forwardRef<
       // reason: writing to the assistant must never dismiss a dialog.
       onInteractOutside={(event) => {
         onInteractOutside?.(event)
+        holdWhileWaiting(event)
         const target = event.target
         if (target instanceof Element && target.closest('[data-dialog-companion], [data-agent-ui]')) {
           event.preventDefault()
@@ -156,11 +166,25 @@ const DialogPanel = React.forwardRef<
     >
       {movable && <span ref={place} hidden />}
       {children}
-      <DialogCloseButton />
+      <DialogCloseButton ref={close} onClick={holdWhileWaiting} />
     </DialogPrimitive.Content>
   )
 })
 DialogPanel.displayName = "DialogPanel"
+
+/**
+ * Whether a dialog waits for the answer to its action: a button in its footer
+ * runs (Button `loading`) and every other one is disabled meanwhile, Avbryt
+ * too. The X, Escape and a click outside then do what Avbryt does, nothing: a
+ * dialog closed before the answer can show neither a refusal nor the question
+ * the server answers with ("ser redan ut att vara bokförd, bokför ändå?"). A
+ * dialog whose Avbryt stays enabled may be left while its action runs.
+ */
+export function waitsForAnswer(panel: Element | null | undefined): boolean {
+  const buttons = Array.from(panel?.querySelectorAll<HTMLButtonElement>("[data-dialog-footer] button") ?? [])
+  const running = buttons.filter((button) => button.getAttribute("aria-busy") === "true")
+  return running.length > 0 && running.length < buttons.length && buttons.every((button) => button.disabled)
+}
 
 /**
  * The X in a dialog's corner. It was a bare 16px icon, and session replays
@@ -173,10 +197,10 @@ DialogPanel.displayName = "DialogPanel"
  * for PostHog autocapture (the project's data attribute), so its rage
  * clicks can be counted across icon changes.
  */
-function DialogCloseButton() {
+function DialogCloseButton({ ref, onClick }: { ref: React.Ref<HTMLButtonElement>; onClick: React.MouseEventHandler }) {
   const t = useTranslations("common")
   return (
-    <DialogPrimitive.Close asChild>
+    <DialogPrimitive.Close asChild ref={ref} onClick={onClick}>
       <Button
         variant="ghost"
         size="icon"
@@ -322,6 +346,8 @@ const DialogFooter = ({
   ...props
 }: React.HTMLAttributes<HTMLDivElement>) => (
   <div
+    // Read by waitsForAnswer.
+    data-dialog-footer=""
     className={cn(
       // Stil v3: the footer bleeds to the dialog edges over a hairline and
       // stays at the bottom while a long body scrolls. It sticks at minus the

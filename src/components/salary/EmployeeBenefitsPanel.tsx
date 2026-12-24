@@ -118,21 +118,26 @@ export function EmployeeBenefitsPanel({ employeeId, canWrite }: { employeeId: st
       body.monthly_value = parseFloat(monthlyValue) || 0
     }
 
-    const res = await fetch(`/api/salary/employees/${employeeId}/benefits`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    })
+    try {
+      const res = await fetch(`/api/salary/employees/${employeeId}/benefits`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      })
 
-    if (res.ok) {
-      toast({ title: t('benefits_added') })
-      reset()
-      await load()
-    } else {
-      const result = await res.json()
-      setAddFailure(`${t('benefits_save_failed')}: ${getErrorMessage(result, { statusCode: res.status })}`)
+      if (res.ok) {
+        toast({ title: t('benefits_added') })
+        reset()
+        await load()
+      } else {
+        const result = await res.json()
+        setAddFailure(`${t('benefits_save_failed')}: ${getErrorMessage(result, { statusCode: res.status })}`)
+      }
+    } catch (err) {
+      setAddFailure(`${t('benefits_save_failed')}: ${getErrorMessage(err)}`)
+    } finally {
+      setSubmitting(false)
     }
-    setSubmitting(false)
   }
 
   async function handleDelete(id: string) {

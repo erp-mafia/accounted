@@ -89,18 +89,23 @@ export function ShiftPremiumRulesPanel() {
     if (!editing) return
     setSaving(true)
     setServerError(null)
-    const res = await fetch(editing.id ? `/api/salary/premium-rules/${editing.id}` : '/api/salary/premium-rules', {
-      method: editing.id ? 'PATCH' : 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(premiumRuleRequestBody(editing.draft)),
-    })
-    if (res.ok) {
-      setEditing(null)
-      await reload()
-    } else {
-      setServerError(await failureText(res))
+    try {
+      const res = await fetch(editing.id ? `/api/salary/premium-rules/${editing.id}` : '/api/salary/premium-rules', {
+        method: editing.id ? 'PATCH' : 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(premiumRuleRequestBody(editing.draft)),
+      })
+      if (res.ok) {
+        setEditing(null)
+        await reload()
+      } else {
+        setServerError(await failureText(res))
+      }
+    } catch (err) {
+      setServerError(getErrorMessage(err, { locale }))
+    } finally {
+      setSaving(false)
     }
-    setSaving(false)
   }
 
   async function handleToggleActive(rule: ShiftPremiumRule) {

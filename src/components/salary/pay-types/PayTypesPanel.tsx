@@ -96,18 +96,23 @@ export function PayTypesPanel() {
     if (!editing) return
     setSaving(true)
     setServerError(null)
-    const res = await fetch(editing.id ? `/api/salary/pay-types/${editing.id}` : '/api/salary/pay-types', {
-      method: editing.id ? 'PATCH' : 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payTypeRequestBody(editing.draft, editing.id === null)),
-    })
-    if (res.ok) {
-      setEditing(null)
-      await reload()
-    } else {
-      setServerError(await failureText(res))
+    try {
+      const res = await fetch(editing.id ? `/api/salary/pay-types/${editing.id}` : '/api/salary/pay-types', {
+        method: editing.id ? 'PATCH' : 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payTypeRequestBody(editing.draft, editing.id === null)),
+      })
+      if (res.ok) {
+        setEditing(null)
+        await reload()
+      } else {
+        setServerError(await failureText(res))
+      }
+    } catch (err) {
+      setServerError(getErrorMessage(err, { locale }))
+    } finally {
+      setSaving(false)
     }
-    setSaving(false)
   }
 
   async function handleToggleActive(payType: SalaryPayType) {

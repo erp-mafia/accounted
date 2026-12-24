@@ -57,6 +57,17 @@ interface RegisterAndSettleResult extends Omit<CreateResult, 'data'> {
   }
 }
 
+/**
+ * What a request answered. One that never got through answers like a refusal
+ * without a reason (status 0), so the registration always ends: the review
+ * dialog stays open for as long as it runs.
+ */
+async function answerOf<T = unknown>(request: Promise<Response>): Promise<{ ok: boolean; status: number; result: Partial<T> }> {
+  const res = await request.catch(() => null) // no connection: ok is false, said by the caller
+  const result = ((await res?.json().catch(() => null)) ?? {}) as Partial<T>
+  return { ok: res?.ok === true, status: res?.status ?? 0, result }
+}
+
 interface UseSupplierInvoiceSubmitParams {
   t: ReturnType<typeof useTranslations>
   ta: ReturnType<typeof useTranslations>
@@ -212,16 +223,14 @@ export function useSupplierInvoiceSubmit({
   }> {
     const url = supplierInvoiceCreateUrl(data.payer, inboxItemId)
 
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(buildPayload(data)),
-    })
-    const result = await res.json()
-    if (
-      res.ok &&
-      (result as CreateResult).warnings?.some((warning) => warning.code === 'DOCUMENT_LINK_FAILED')
-    ) {
+    const { ok, status, result } = await answerOf<CreateResult>(
+      fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(buildPayload(data)),
+      }),
+    )
+    if (ok && result.warnings?.some((warning) => warning.code === 'DOCUMENT_LINK_FAILED')) {
       toast({
         title: t('document_link_warning_title'),
         description: t('document_link_warning_description'),
@@ -231,12 +240,12 @@ export function useSupplierInvoiceSubmit({
     // The invoice states bank details the supplier card lacks: registered,
     // but its payment waits for a person's approval (lib/payments/payee-alerts.ts).
     if (
-      res.ok &&
-      (result as CreateResult).warnings?.some((warning) => warning.code === 'SUPPLIER_PAYEE_CHANGED' || warning.code === 'SUPPLIER_PAYEE_NEW')
+      ok &&
+      result.warnings?.some((warning) => warning.code === 'SUPPLIER_PAYEE_CHANGED' || warning.code === 'SUPPLIER_PAYEE_NEW')
     ) {
       toast({ title: t('payee_alert_toast_title'), description: t('payee_alert_toast_description') })
     }
-    return { ok: res.ok, status: res.status, result }
+    return { ok, status, result }
   }
 
   // Whether the review dialog comes first (registrationPassesReview). Asked
@@ -411,8 +420,8 @@ export function useSupplierInvoiceSubmit({
     }
 
     // Auto-approve for EF
-    const approveRes = await fetch(`/api/supplier-invoices/${result.data.id}/approve`, { method: 'POST' })
-    if (!approveRes.ok) {
+    const approved = await answerOf(fetch(`/api/supplier-invoices/${result.data.id}/approve`, { method: 'POST' }))
+    if (!approved.ok) {
       toast({
         title: t('warning_title'),
         description: t('auto_approve_failed_description'),
@@ -433,16 +442,17 @@ export function useSupplierInvoiceSubmit({
     if (!inboxItemId) return
     setIsSubmitting(true)
     await patchInboxFieldsIfChanged(data)
-    const res = await fetch(`/api/inkorg/items/${inboxItemId}/register-and-settle`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ transaction_id: transactionId, invoice: buildPayload(data) }),
-    })
-    const result = (await res.json()) as RegisterAndSettleResult
-    if (!res.ok || !result.data) {
+    const { ok, status, result } = await answerOf<RegisterAndSettleResult>(
+      fetch(`/api/inkorg/items/${inboxItemId}/register-and-settle`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ transaction_id: transactionId, invoice: buildPayload(data) }),
+      }),
+    )
+    if (!ok || !result.data) {
       setShowReview(false)
       const failure: CreateResult = { error: result.error }
-      if (!tryHandleDuplicateConflict(res.status, failure)) handleCreateError(res.status, failure)
+      if (!tryHandleDuplicateConflict(status, failure)) handleCreateError(status, failure)
       setIsSubmitting(false)
       return
     }
@@ -506,14 +516,15 @@ export function useSupplierInvoiceSubmit({
       reset(pendingData)
 
       if (pendingTransactionId) {
-        const matchRes = await fetch(`/api/transactions/${pendingTransactionId}/match-supplier-invoice`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ supplier_invoice_id: invoiceId }),
-        })
-        const matchResult = await matchRes.json()
+        const matched = await answerOf(
+          fetch(`/api/transactions/${pendingTransactionId}/match-supplier-invoice`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ supplier_invoice_id: invoiceId }),
+          }),
+        )
 
-        if (matchRes.ok) {
+        if (matched.ok) {
           toast({
             title: t('invoice_registered_and_matched_title'),
             description: t('invoice_registered_and_matched_description', { number: arrivalNumber }),
@@ -521,7 +532,7 @@ export function useSupplierInvoiceSubmit({
         } else {
           toast({
             title: t('invoice_registered_match_failed_title'),
-            description: getErrorMessage(matchResult, { context: 'supplier_invoice', statusCode: matchRes.status }),
+            description: getErrorMessage(matched.result, { context: 'supplier_invoice', statusCode: matched.status }),
             variant: 'destructive',
           })
         }
@@ -580,13 +591,9 @@ export function useSupplierInvoiceSubmit({
     setIsResolvingConflict(true)
 
     setConflictFailure(null)
-    const uncreditRes = await fetch(
-      `/api/supplier-invoices/${existingId}/uncredit`,
-      { method: 'POST' },
-    )
-    const uncreditResult = await uncreditRes.json()
-    if (!uncreditRes.ok) {
-      setConflictFailure(`${t('uncredit_failed_title')}: ${getErrorMessage(uncreditResult, { context: 'supplier_invoice', statusCode: uncreditRes.status })}`)
+    const uncredited = await answerOf(fetch(`/api/supplier-invoices/${existingId}/uncredit`, { method: 'POST' }))
+    if (!uncredited.ok) {
+      setConflictFailure(`${t('uncredit_failed_title')}: ${getErrorMessage(uncredited.result, { context: 'supplier_invoice', statusCode: uncredited.status })}`)
       setIsResolvingConflict(false)
       return
     }
@@ -662,17 +669,18 @@ export function useSupplierInvoiceSubmit({
     // Auto-approve before matching, so the invoice is in the 'approved' state
     // that match-supplier-invoice expects (it accepts registered too, but
     // EF's expectation is fully-booked).
-    await fetch(`/api/supplier-invoices/${invoiceId}/approve`, { method: 'POST' })
+    await answerOf(fetch(`/api/supplier-invoices/${invoiceId}/approve`, { method: 'POST' }))
 
-    const matchRes = await fetch(`/api/transactions/${transactionId}/match-supplier-invoice`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ supplier_invoice_id: invoiceId }),
-    })
-    const matchResult = await matchRes.json()
+    const matched = await answerOf(
+      fetch(`/api/transactions/${transactionId}/match-supplier-invoice`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ supplier_invoice_id: invoiceId }),
+      }),
+    )
     setIsSubmitting(false)
 
-    if (matchRes.ok) {
+    if (matched.ok) {
       toast({
         title: t('invoice_registered_and_matched_title'),
         description: t('invoice_registered_and_matched_description', { number: arrivalNumber }),
@@ -680,7 +688,7 @@ export function useSupplierInvoiceSubmit({
     } else {
       toast({
         title: t('invoice_registered_match_failed_title'),
-        description: getErrorMessage(matchResult, { context: 'supplier_invoice', statusCode: matchRes.status }),
+        description: getErrorMessage(matched.result, { context: 'supplier_invoice', statusCode: matched.status }),
         variant: 'destructive',
       })
     }
