@@ -25,14 +25,18 @@
 --      when the corrected run cannot be found. The application has the same
 --      rule in lib/salary/payment/payable.ts, and the pg-real test pins that
 --      both agree;
---   3. replaces create_salary_payment_orders: one more refusal,
+--   3. adds salary_payment_files.payouts, what each payment file pays each
+--      employee, so that the same rule counts a correction paid by file;
+--   4. replaces create_salary_payment_orders: one more refusal,
 --      earlier_pay_unknown (step 6), for a payable that is not known. The rest
 --      is unchanged from 20261027213117;
---   4. replaces salary_run_paid_by_bank: a run is not moved to paid while the
---      pay of one of its employees is not known;
---   5. adds answer_earlier_salary_pay, which writes the answer.
+--   5. replaces salary_run_paid_by_bank: a run is not moved to paid while the
+--      pay of one of its employees is not known. What it does is now a
+--      function of its own, mark_salary_run_paid_by_bank, which the answer
+--      runs too;
+--   6. adds answer_earlier_salary_pay, which writes the answer.
 
--- The writers of the log wait at most this long for the constraint swap.
+-- The writers of the two tables changed below wait at most this long.
 SELECT set_config('lock_timeout', '5s', true);
 
 -- ---------------------------------------------------------------------------
@@ -54,7 +58,18 @@ ALTER TABLE public.payment_order_events
   VALIDATE CONSTRAINT payment_order_events_event_type_check;
 
 -- ---------------------------------------------------------------------------
--- 2. salary_run_payable_amounts(): what became of each earlier pay
+-- 2. What a payment file pays each employee
+-- ---------------------------------------------------------------------------
+-- NULL on the files made before this column: what they paid is not said.
+ALTER TABLE public.salary_payment_files
+  ADD COLUMN payouts jsonb
+    CONSTRAINT salary_payment_files_payouts_check CHECK (jsonb_typeof(payouts) = 'object');
+
+COMMENT ON COLUMN public.salary_payment_files.payouts IS
+  'What the file pays each employee, by employee id. A correction of the run counts it as paid (salary_run_payable_amounts). NULL on files archived before 20261224043700.';
+
+-- ---------------------------------------------------------------------------
+-- 3. salary_run_payable_amounts(): what became of each earlier pay
 -- ---------------------------------------------------------------------------
 -- SECURITY INVOKER, and EXECUTE the service role's alone, as before.
 CREATE OR REPLACE FUNCTION public.salary_run_payable_amounts(
@@ -104,11 +119,26 @@ AS $function$
        AND o.salary_run_id IN (SELECT c.run_id FROM chain c)
      ORDER BY o.salary_run_id, o.employee_id, o.status IN ('rejected', 'failed', 'cancelled'), o.created_at DESC, o.id DESC
   ),
+  -- The newest payment file of each run, when it says what it pays.
+  files AS (
+    SELECT c.run_id, f.payouts
+      FROM chain c
+     CROSS JOIN LATERAL (
+        SELECT spf.payouts
+          FROM public.salary_payment_files spf
+         WHERE spf.salary_run_id = c.run_id
+           AND spf.company_id = p_company_id
+         ORDER BY spf.generated_at DESC, spf.id DESC
+         LIMIT 1
+      ) f
+     WHERE c.file_made_at IS NOT NULL
+  ),
   pays AS (
     SELECT sre.employee_id,
            c.depth,
            greatest(round(sre.net_salary + (sre.tax_withheld - coalesce(sre.tax_withheld_override, sre.tax_withheld)), 2), 0) AS net,
-           po.amount AS payment,
+           -- What the bank payment pays, else what the payment file does (0 when it leaves the employee out).
+           coalesce(po.amount, round((f.payouts ->> sre.employee_id::text)::numeric, 2), 0) AS payment,
            coalesce(po.ended, false) AS ended,
            -- That the money came holds for good; that it had not is asked
            -- again on every later correction.
@@ -122,6 +152,7 @@ AS $function$
         ON po.salary_run_id = c.run_id
        AND po.employee_id = sre.employee_id
        AND NOT (po.ended AND coalesce(c.file_made_at > po.created_at, false))
+      LEFT JOIN files f ON f.run_id = c.run_id
       LEFT JOIN LATERAL (
         SELECT e.event_type, e.detail ->> 'salary_run_id' AS salary_run_id
           FROM public.payment_order_events e
@@ -139,13 +170,15 @@ AS $function$
            p.ended AND p.answer IS NOT DISTINCT FROM 'not_paid' AS missing,
            row_number() OVER (PARTITION BY p.employee_id ORDER BY p.depth DESC) AS step
       FROM (
-        SELECT pays.*, min(pays.depth) FILTER (WHERE pays.payment >= pays.net AND NOT pays.ended) OVER (PARTITION BY pays.employee_id) AS whole
+        SELECT pays.*,
+               min(pays.depth) FILTER (WHERE pays.payment > 0 AND pays.payment >= pays.net AND NOT pays.ended)
+                 OVER (PARTITION BY pays.employee_id) AS whole
           FROM pays
       ) p
      WHERE p.whole IS NULL OR p.depth <= p.whole
   ),
   -- A run whose pay came brought the employee to its net. From a pay that has
-  -- not come on, only what a bank payment paid is added.
+  -- not come on, only what a bank payment or a payment file paid is added.
   walk (employee_id, step, amount, missing) AS (
     SELECT DISTINCT s.employee_id, 0::bigint, 0::numeric, false FROM steps s
     UNION ALL
@@ -153,7 +186,7 @@ AS $function$
            s.step,
            CASE
              WHEN s.missing THEN w.amount
-             WHEN w.missing THEN greatest(w.amount, least(w.amount + coalesce(s.payment, 0), s.net))
+             WHEN w.missing THEN greatest(w.amount, least(w.amount + s.payment, s.net))
              ELSE greatest(w.amount, s.net)
            END,
            w.missing OR s.missing
@@ -181,16 +214,15 @@ AS $function$
 $function$;
 
 COMMENT ON FUNCTION public.salary_run_payable_amounts(uuid, uuid) IS
-  'Per employee of a salary run: effective net, what the chain of runs a correction replaces already paid (read from the first run to the latest, by what became of each bank payment), and the payable amount (effective net minus that; the effective net for an ordinary run). payable is NULL when it is not known: an earlier bank payment ended without paying and nobody has said whether the money came another way, or the corrected run is not in the company. Mirrors lib/salary/payment/payable.ts.';
+  'Per employee of a salary run: effective net, what the chain of runs a correction replaces already paid (read from the first run to the latest, by what became of each bank payment and what each payment file pays), and the payable amount (effective net minus that; the effective net for an ordinary run). payable is NULL when it is not known: an earlier bank payment ended without paying and nobody has said whether the money came another way, or the corrected run is not in the company. Mirrors lib/salary/payment/payable.ts.';
 
 REVOKE ALL ON FUNCTION public.salary_run_payable_amounts(uuid, uuid) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.salary_run_payable_amounts(uuid, uuid) TO service_role;
 
 -- ---------------------------------------------------------------------------
--- 3. create_salary_payment_orders(): nothing prepared on a guess
+-- 4. create_salary_payment_orders(): nothing prepared on a guess
 -- ---------------------------------------------------------------------------
--- Unchanged from 20261027213117 but for the new step 6; the steps after it
--- move one number.
+-- Unchanged from 20261027213117 but for step 6.
 CREATE OR REPLACE FUNCTION public.create_salary_payment_orders(
   p_company_id               uuid,
   p_salary_run_id            uuid,
@@ -309,44 +341,24 @@ BEGIN
                                                             'payment_file_generated_at', v_run.payment_file_generated_at));
   END IF;
 
-  -- 6. A correction whose earlier runs do not say what they paid: a bank
-  --    payment of one of them ended without paying, and nobody has said
-  --    whether the money came another way (a NULL payable). Nothing is
-  --    prepared on a guess, but for an employee whose payment here is under
-  --    way or made: that one no answer changes.
-  SELECT jsonb_agg(jsonb_build_object('employee_id', x.employee_id, 'name', x.name) ORDER BY x.name, x.employee_id)
-    INTO v_unanswered
-    FROM (
-      SELECT pa.employee_id, btrim(coalesce(e.first_name, '') || ' ' || coalesce(e.last_name, '')) AS name
-        FROM public.salary_run_payable_amounts(p_company_id, p_salary_run_id) pa
-        JOIN public.employees e ON e.id = pa.employee_id AND e.company_id = p_company_id
-       WHERE pa.payable IS NULL
-         AND pa.effective_net > 0
-         AND NOT EXISTS (
-           SELECT 1 FROM public.payment_orders po
-            WHERE po.company_id = p_company_id
-              AND po.salary_run_id = p_salary_run_id
-              AND po.employee_id = pa.employee_id
-              AND po.purpose = 'salary'
-              AND po.status IN ('approved', 'submitted', 'awaiting_signature',
-                                'awaiting_second_signer', 'accepted', 'executed'))
-    ) x;
-  IF v_unanswered IS NOT NULL THEN
-    RETURN jsonb_build_object('ok', false, 'code', 'earlier_pay_unknown',
-                              'details', jsonb_build_object('employees', v_unanswered));
-  END IF;
-
-  -- 7. Who is paid: every employee with a positive payable amount
+  -- 6. Who is paid: every employee with a positive payable amount
   --    (salary_run_payable_amounts: the effective net, or for a correction
   --    the difference against what the corrected chain already paid) and no
   --    payment approved, at the bank or executed. A payment that was
   --    rejected, failed or cancelled leaves the employee to be paid again; a
   --    draft nobody approved is replaced below. An overpaid employee (a
-  --    negative payable) is never paid.
+  --    negative payable) is never paid. One whose payable is not known (an
+  --    earlier bank payment ended without paying, and nobody has said whether
+  --    the money came another way) stops them all: nothing is prepared on a
+  --    guess. Both are read in one statement, so an answer of the bank in
+  --    between leaves nobody out unsaid.
   SELECT jsonb_agg(jsonb_build_object(
            'employee_id', x.employee_id, 'amount', x.amount,
            'clearing', x.clearing, 'account', x.account, 'name', x.name) ORDER BY x.name, x.employee_id)
-    INTO v_payees
+           FILTER (WHERE x.amount IS NOT NULL),
+         jsonb_agg(jsonb_build_object('employee_id', x.employee_id, 'name', x.name) ORDER BY x.name, x.employee_id)
+           FILTER (WHERE x.amount IS NULL)
+    INTO v_payees, v_unanswered
     FROM (
       SELECT pa.employee_id,
              pa.payable AS amount,
@@ -355,7 +367,7 @@ BEGIN
              left(btrim(coalesce(e.first_name, '') || ' ' || coalesce(e.last_name, '')), 140) AS name
         FROM public.salary_run_payable_amounts(p_company_id, p_salary_run_id) pa
         JOIN public.employees e ON e.id = pa.employee_id AND e.company_id = p_company_id
-       WHERE pa.payable > 0
+       WHERE (pa.payable > 0 OR (pa.payable IS NULL AND pa.effective_net > 0))
          AND NOT EXISTS (
            SELECT 1 FROM public.payment_orders po
             WHERE po.company_id = p_company_id
@@ -366,6 +378,10 @@ BEGIN
                                 'awaiting_second_signer', 'accepted', 'executed'))
     ) x;
 
+  IF v_unanswered IS NOT NULL THEN
+    RETURN jsonb_build_object('ok', false, 'code', 'earlier_pay_unknown',
+                              'details', jsonb_build_object('employees', v_unanswered));
+  END IF;
   IF v_payees IS NULL THEN
     SELECT count(*) INTO v_live
       FROM public.payment_orders po
@@ -378,7 +394,7 @@ BEGIN
                               'details', jsonb_build_object('in_payment', v_live));
   END IF;
 
-  -- 8. Every payee needs a domestic account the order can carry. The
+  -- 7. Every payee needs a domestic account the order can carry. The
   --    service names a wrong one first (payeeAccountProblem); this is the
   --    last word on its shape. Checked before anything is written.
   SELECT jsonb_agg(jsonb_build_object('employee_id', p.employee_id, 'name', p.name) ORDER BY p.name) INTO v_missing
@@ -389,7 +405,7 @@ BEGIN
                               'details', jsonb_build_object('employees', v_missing));
   END IF;
 
-  -- 9. The run's drafts nobody approved go first: the unique index allows
+  -- 8. The run's drafts nobody approved go first: the unique index allows
   --    one live order per employee, and the latest preparation wins.
   WITH cancelled AS (
     UPDATE public.payment_orders po
@@ -409,7 +425,7 @@ BEGIN
       FROM unnest(v_replaced) AS id;
   END IF;
 
-  -- 10. Insert, with their events. A race the lock above did not see ends in
+  -- 9. Insert, with their events. A race the lock above did not see ends in
   --    a clean refusal, not an error.
   BEGIN
     WITH inserted AS (
@@ -455,11 +471,52 @@ REVOKE ALL ON FUNCTION public.create_salary_payment_orders(uuid, uuid, uuid, jso
 GRANT EXECUTE ON FUNCTION public.create_salary_payment_orders(uuid, uuid, uuid, jsonb, date, text, text, boolean, uuid) TO service_role;
 
 -- ---------------------------------------------------------------------------
--- 4. salary_run_paid_by_bank(): waits for a pay that is not known
+-- 5. A run the bank has paid waits for a pay that is not known
 -- ---------------------------------------------------------------------------
--- The trigger (AFTER UPDATE OF status ON payment_orders) stays as it is. An
--- employee whose payable is not known holds the run back like one who has a
--- payment to wait for: the run has not paid them.
+-- An approved run moves to paid once the bank has executed a payment to every
+-- employee it is to pay. One whose payable is not known holds it back like one
+-- who has a payment to wait for: the run has not paid them.
+CREATE OR REPLACE FUNCTION public.mark_salary_run_paid_by_bank(
+  p_company_id    uuid,
+  p_salary_run_id uuid
+)
+RETURNS void
+LANGUAGE plpgsql
+SET search_path TO 'public'
+AS $$
+BEGIN
+  -- Locked, so that the bank's last payment and a person's last answer, each
+  -- in its own transaction, do not both miss the other.
+  PERFORM 1
+    FROM public.salary_runs sr
+   WHERE sr.id = p_salary_run_id AND sr.company_id = p_company_id AND sr.status = 'approved'
+     FOR NO KEY UPDATE;
+  IF NOT FOUND THEN
+    RETURN;
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1
+      FROM public.salary_run_payable_amounts(p_company_id, p_salary_run_id) pa
+     WHERE (pa.payable > 0 OR (pa.payable IS NULL AND pa.effective_net > 0))
+       AND NOT EXISTS (
+         SELECT 1 FROM public.payment_orders po
+          WHERE po.company_id = p_company_id
+            AND po.salary_run_id = p_salary_run_id
+            AND po.employee_id = pa.employee_id
+            AND po.purpose = 'salary'
+            AND po.status = 'executed')
+  ) THEN
+    UPDATE public.salary_runs
+       SET status = 'paid', paid_at = now()
+     WHERE id = p_salary_run_id
+       AND company_id = p_company_id;
+  END IF;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.mark_salary_run_paid_by_bank(uuid, uuid) FROM PUBLIC, anon, authenticated;
+
+-- The trigger (AFTER UPDATE OF status ON payment_orders) stays as it is.
 CREATE OR REPLACE FUNCTION public.salary_run_paid_by_bank()
 RETURNS trigger
 LANGUAGE plpgsql
@@ -467,24 +524,7 @@ SECURITY DEFINER
 SET search_path TO 'public'
 AS $$
 BEGIN
-  IF NOT EXISTS (
-    SELECT 1
-      FROM public.salary_run_payable_amounts(NEW.company_id, NEW.salary_run_id) pa
-     WHERE (pa.payable > 0 OR (pa.payable IS NULL AND pa.effective_net > 0))
-       AND NOT EXISTS (
-         SELECT 1 FROM public.payment_orders po
-          WHERE po.company_id = NEW.company_id
-            AND po.salary_run_id = NEW.salary_run_id
-            AND po.employee_id = pa.employee_id
-            AND po.purpose = 'salary'
-            AND po.status = 'executed')
-  ) THEN
-    UPDATE public.salary_runs
-       SET status = 'paid', paid_at = now()
-     WHERE id = NEW.salary_run_id
-       AND company_id = NEW.company_id
-       AND status = 'approved';
-  END IF;
+  PERFORM public.mark_salary_run_paid_by_bank(NEW.company_id, NEW.salary_run_id);
   RETURN NULL;
 END;
 $$;
@@ -492,7 +532,7 @@ $$;
 REVOKE ALL ON FUNCTION public.salary_run_paid_by_bank() FROM PUBLIC, anon, authenticated;
 
 -- ---------------------------------------------------------------------------
--- 5. answer_earlier_salary_pay(): what a person says of an earlier pay
+-- 6. answer_earlier_salary_pay(): what a person says of an earlier pay
 -- ---------------------------------------------------------------------------
 -- p_salary_run_id is the correction the answer is given on; the caller
 -- (lib/salary/payment/earlier-pay.ts) has read the payments as ones of its
@@ -513,6 +553,7 @@ DECLARE
   v_jwt_role    text := coalesce(nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'role', '');
   v_actor       uuid := COALESCE(p_user_id, auth.uid());
   v_caller_role text;
+  v_run         public.salary_runs%ROWTYPE;
   v_in_payment  jsonb;
 BEGIN
   -- 1. Actor + tenant guard, as in create_salary_payment_orders.
@@ -539,36 +580,47 @@ BEGIN
   END IF;
 
   -- 2. The correction, locked: no payment of it is prepared beside the answer.
-  PERFORM 1 FROM public.salary_runs sr WHERE sr.id = p_salary_run_id AND sr.company_id = p_company_id FOR UPDATE;
+  SELECT * INTO v_run
+    FROM public.salary_runs sr
+   WHERE sr.id = p_salary_run_id AND sr.company_id = p_company_id
+     FOR UPDATE;
   IF NOT FOUND THEN
     RETURN jsonb_build_object('ok', false, 'code', 'run_not_found');
   END IF;
+  -- A corrected one pays nobody: the correction of it asks.
+  IF v_run.status = 'corrected' THEN
+    RETURN jsonb_build_object('ok', false, 'code', 'run_corrected');
+  END IF;
 
-  -- 3. An answer that changes what the correction pays an employee is not
-  --    taken while a payment of it to them is under way or made: that amount
-  --    rests on the other answer.
+  -- 3. What the correction has paid an employee rests on the answer it was
+  --    paid under (none counts as paid). So an answer that changes it is not
+  --    taken while a bank payment of the correction to them is under way or
+  --    made, nor "not paid" after a payment file, which cannot be taken back
+  --    and pays them only the difference.
   SELECT jsonb_agg(DISTINCT jsonb_build_object(
            'employee_id', e.id,
-           'name', btrim(coalesce(e.first_name, '') || ' ' || coalesce(e.last_name, ''))))
+           'name', btrim(coalesce(e.first_name, '') || ' ' || coalesce(e.last_name, '')),
+           'paid_by', CASE WHEN here.id IS NULL THEN 'file' WHEN here.status = 'executed' THEN 'executed' ELSE 'payment' END))
     INTO v_in_payment
     FROM public.payment_orders earlier
     JOIN public.employees e ON e.id = earlier.employee_id AND e.company_id = earlier.company_id
+    LEFT JOIN public.payment_orders here
+      ON here.company_id = p_company_id
+     AND here.salary_run_id = p_salary_run_id
+     AND here.employee_id = earlier.employee_id
+     AND here.purpose = 'salary'
+     AND here.status NOT IN ('rejected', 'failed', 'cancelled')
    WHERE earlier.company_id = p_company_id
      AND earlier.id = ANY (p_payment_order_ids)
+     AND (here.id IS NOT NULL OR (p_answer = 'not_paid' AND v_run.payment_file_generated_at IS NOT NULL))
      AND (p_answer = 'not_paid') <> coalesce((
            SELECT said.event_type = 'not_paid' AND said.detail ->> 'salary_run_id' = p_salary_run_id::text
              FROM public.payment_order_events said
             WHERE said.payment_order_id = earlier.id
               AND said.event_type IN ('paid_elsewhere', 'not_paid')
+              AND (here.id IS NOT NULL OR said.occurred_at < v_run.payment_file_generated_at)
             ORDER BY said.occurred_at DESC, said.id DESC
-            LIMIT 1), false)
-     AND EXISTS (
-           SELECT 1 FROM public.payment_orders po
-            WHERE po.company_id = p_company_id
-              AND po.salary_run_id = p_salary_run_id
-              AND po.employee_id = earlier.employee_id
-              AND po.purpose = 'salary'
-              AND po.status NOT IN ('rejected', 'failed', 'cancelled'));
+            LIMIT 1), false);
   IF v_in_payment IS NOT NULL THEN
     RETURN jsonb_build_object('ok', false, 'code', 'in_payment',
                               'details', jsonb_build_object('employees', v_in_payment));
@@ -582,6 +634,18 @@ BEGIN
      AND po.id = ANY (p_payment_order_ids)
      AND po.purpose = 'salary'
      AND po.status IN ('rejected', 'failed', 'cancelled');
+
+  -- 5. The bank may have paid everyone else already: with the last answer the
+  --    correction is paid.
+  IF EXISTS (
+    SELECT 1 FROM public.payment_orders po
+     WHERE po.company_id = p_company_id
+       AND po.salary_run_id = p_salary_run_id
+       AND po.purpose = 'salary'
+       AND po.status = 'executed'
+  ) THEN
+    PERFORM public.mark_salary_run_paid_by_bank(p_company_id, p_salary_run_id);
+  END IF;
 
   RETURN jsonb_build_object('ok', true);
 END;

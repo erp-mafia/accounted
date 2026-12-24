@@ -57,7 +57,7 @@ import {
   loadCorrectionPaidBefore,
   overpaidEmployees,
   payableAmount,
-  type EarlierPay,
+  type OpenEarlierPay,
   type OverpaidEmployee,
 } from './payable'
 
@@ -144,7 +144,7 @@ export type SalaryBankPaymentPreview = {
    * it overpaid is left out and named here with the amount. open: the earlier
    * payments the bank has not carried out yet, counted as paid.
    */
-  correction: { corrects_run_id: string; overpaid: OverpaidEmployee[]; open: EarlierPay[] } | null
+  correction: { corrects_run_id: string; overpaid: OverpaidEmployee[]; open: OpenEarlierPay[] } | null
   warnings: SalaryBankPaymentWarning[]
 }
 

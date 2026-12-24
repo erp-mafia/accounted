@@ -26,6 +26,8 @@ const LIVE_STATUSES: ReadonlySet<string> = new Set([
   'executed',
 ])
 
+const NOBODY: readonly string[] = []
+
 export interface SalaryBankPayments {
   /** Bank payments are switched on for the company (GET /api/payments/availability); null until the first answer. */
   available: boolean | null
@@ -33,6 +35,8 @@ export interface SalaryBankPayments {
   orders: PaymentOrder[] | null
   /** The payments that still pay or paid the run. While any is live the payment file is left out: it would pay the month twice. */
   live: PaymentOrder[]
+  /** The employees, by id, whose salary on a run this one corrects never came, and who have no payment here yet (useEarlierPay, to_pay). */
+  earlierToPay: readonly string[]
   reload: () => void
 }
 
@@ -42,7 +46,7 @@ export interface SalaryBankPayments {
  * banken before any payment) and hands them to the section below. Nothing is
  * read until the run can have payments (enabled: approved, paid or booked).
  */
-export function useSalaryBankPayments(salaryRunId: string, enabled: boolean): SalaryBankPayments {
+export function useSalaryBankPayments(salaryRunId: string, enabled: boolean, earlierToPay: readonly string[] = NOBODY): SalaryBankPayments {
   const [available, setAvailable] = useState<boolean | null>(null)
   const [orders, setOrders] = useState<PaymentOrder[] | null>(null)
   const [generation, setGeneration] = useState(0)
@@ -81,17 +85,19 @@ export function useSalaryBankPayments(salaryRunId: string, enabled: boolean): Sa
 
   const reload = useCallback(() => setGeneration((g) => g + 1), [])
   const live = useMemo(() => (orders ?? []).filter((o) => LIVE_STATUSES.has(o.status)), [orders])
-  return { available, orders, live, reload }
+  return { available, orders, live, earlierToPay, reload }
 }
 
 /**
  * Whether an employee is still to pay after a payment that paid nothing: it
- * was rejected, failed or cancelled and no live one replaced it. A new
- * preparation pays only them.
+ * was rejected, failed or cancelled and no live one replaced it, on this run
+ * or on one it corrects. A new preparation pays only them.
  */
-export function hasPaymentToMakeAgain({ orders, live }: Pick<SalaryBankPayments, 'orders' | 'live'>): boolean {
+export function hasPaymentToMakeAgain({ orders, live, earlierToPay }: Pick<SalaryBankPayments, 'orders' | 'live' | 'earlierToPay'>): boolean {
   const paying = new Set(live.map((o) => o.employee_id))
-  return (orders ?? []).some((o) => !LIVE_STATUSES.has(o.status) && !paying.has(o.employee_id))
+  return (
+    (orders ?? []).some((o) => !LIVE_STATUSES.has(o.status) && !paying.has(o.employee_id)) || earlierToPay.some((employeeId) => !paying.has(employeeId))
+  )
 }
 
 /** PaySalaryViaBankDialog, loaded when opened: from the header's Betala via banken or the section's Betala igen. */

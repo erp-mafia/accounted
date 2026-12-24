@@ -1074,7 +1074,7 @@ describe('payment file of a correction run', () => {
   /** The chain's roster as the chain query reads it (one row id each). */
   const chainRows = (...rows: Array<typeof anna>) => rows.map((r, i) => ({ id: `sre-${i}`, salary_run_id: 'run-0', ...r }))
   /** Bertil's bank payment on the corrected run, by what became of it. */
-  const bertilsPayment = (status: string) => ({ id: 'o-2', salary_run_id: 'run-0', employee_id: 'emp-2', status, amount: '18000.00', created_at: '2026-04-20T08:00:00Z' })
+  const bertilsPayment = (status: string) => ({ id: 'o-2', salary_run_id: 'run-0', employee_id: 'emp-2', status, amount: '18000.00', outcome_unknown_at: null, created_at: '2026-04-20T08:00:00Z' })
 
   it('reads the corrected run after the employees and writes only the difference, naming the overpaid', async () => {
     const { supabase, enqueueMany, calls, findCall } = client()
@@ -1119,8 +1119,8 @@ describe('payment file of a correction run', () => {
     expect(result.warnings).toContain('Rättelse: det som redan är betalt på den tidigare körningen är borträknat.')
     expect(result.warnings).toContain('1 anställd(a) utan skillnad mot den tidigare körningen ingår inte i filen.')
     expect(result.warnings.some((w) => w.startsWith('Enligt rättelsen har Bertil B (') && w.includes('för mycket'))).toBe(true)
-    // The archived row carries the file's own figures: the difference.
-    expect(findCall('salary_payment_files', 'insert')?.[0]).toMatchObject({ employee_count: 2, total_amount: 10500 })
+    // The archived row carries the file's own figures: the difference, and whom it pays what.
+    expect(findCall('salary_payment_files', 'insert')?.[0]).toMatchObject({ employee_count: 2, total_amount: 10500, payouts: { 'emp-1': 1500, 'emp-4': 9000 } })
 
     const reads = calls.filter((c) => c.method === 'select').map((c) => c.table)
     expect(reads).toEqual([
@@ -1187,7 +1187,7 @@ describe('payment file of a correction run', () => {
     expect(result.ok).toBe(true)
     if (!result.ok) return
     expect(result.payees.map((p) => [p.name, p.amount])).toEqual([['Anna A', 1500], ['Bertil B', 1000]])
-    expect(result.correction?.open).toEqual([{ payment_order_id: 'o-2', employee_id: 'emp-2', name: 'Bertil B', amount: 18000 }])
+    expect(result.correction?.open).toEqual([{ payment_order_id: 'o-2', salary_run_id: 'run-0', employee_id: 'emp-2', name: 'Bertil B', amount: 18000, answer_lost: false }])
     expect(result.warnings.some((w) => w.startsWith('Den tidigare körningens betalning till Bertil B ('))).toBe(true)
   })
 

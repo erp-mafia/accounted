@@ -26,7 +26,7 @@ const get = () => GET(createMockRequest(URL), params)
 const post = (body: unknown) => POST(createMockRequest(URL, { method: 'POST', body }), params)
 
 type ErrorBody = { error: { code: string; message: string } }
-const KNOWN = { ended: [{ payment_order_id: ORDER, answer: null }], open: [] }
+const KNOWN = { ended: [{ payment_order_id: ORDER, answer: null }], open: [], to_pay: [] }
 
 beforeEach(() => {
   vi.clearAllMocks()

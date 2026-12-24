@@ -675,12 +675,15 @@ export default function AttGoraSection({
       const row =
         item.kind === 'salary'
           ? {
-              key: `salary-payment-failed-${item.salary_run_id}-${item.status}`,
+              key: `salary-payment-failed-${item.salary_run_id}-${item.status}-${item.next}`,
               label: t('row_salary_payment_failed', to),
               // A corrected run takes no payments: its step opens the correction, and does not promise to pay.
-              ...(item.run_corrected
-                ? { hint: t('row_salary_payment_failed_hint_corrected'), stepGo: { label: tHem('step_open') } }
-                : { hint: t('row_salary_payment_failed_hint') }),
+              ...(item.next === 'pay'
+                ? { hint: t('row_salary_payment_failed_hint') }
+                : {
+                    hint: t(item.next === 'pay_on_correction' ? 'row_salary_payment_failed_hint_not_paid' : 'row_salary_payment_failed_hint_corrected'),
+                    stepGo: { label: tHem('step_open') },
+                  }),
               href: `/salary/runs/${item.open_run_id}`,
             }
           : { key: 'payments-never-signed', label: t('row_payments_never_signed', to), hint: t('row_payments_never_signed_hint', to), href: PAYMENTS_PAGE_PATH }

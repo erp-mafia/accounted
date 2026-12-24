@@ -15787,6 +15787,7 @@
     "row_salary_payment_failed": "{count, plural, one {Löneutbetalningen till {payee} gick inte igenom} other {# löneutbetalningar gick inte igenom}}",
     "row_salary_payment_failed_hint": "Öppna lönekörningen och betala lönen igen när orsaken är åtgärdad, om den inte redan är betald på annat sätt",
     "row_salary_payment_failed_hint_corrected": "Lönekörningen är rättad. Öppna rättelsen och svara på om lönen är betald på annat sätt, så betalar rättelsen rätt belopp.",
+    "row_salary_payment_failed_hint_not_paid": "Lönekörningen är rättad, och lönen är inte betald. Öppna rättelsen och betala den där. Har den betalats på annat sätt, ändra svaret där till ja.",
     "row_payments_never_signed": "{count, plural, one {Betalningen till {payee} signerades aldrig} other {# betalningar signerades aldrig}}",
     "row_payments_never_signed_hint": "{count, plural, one {Avbryt betalningen} other {Avbryt betalningarna}} under Betalningar. Betala sedan igen när orsaken är åtgärdad, om det inte redan är betalt på annat sätt.",
     "row_document_relevance": "Dokument som kanske inte rör bolaget",
@@ -26617,7 +26618,7 @@
     "nothing_to_pay": "Rättelsen ger ingen skillnad att betala ut jämfört med den tidigare körningen.",
     "earlier_title": "Tidigare löner som inte gick igenom i banken",
     "earlier_help_known": "Betalningen av lönen på den tidigare körningen nekades eller avbröts. Accounted vet inte om lönen har betalats på annat sätt sedan dess, till exempel i internetbanken.",
-    "earlier_help_answer": "Är lönen betald betalar rättelsen bara skillnaden. Är den inte betald betalar rättelsen hela lönen.",
+    "earlier_help_answer": "Är lönen betald betalar rättelsen bara skillnaden. Är den inte betald betalar rättelsen den också.",
     "earlier_refused": "Banken nekade betalningen {date}.",
     "earlier_cancelled": "Betalningen avbröts {date}.",
     "earlier_left_account": "{amount} lämnade kontot {date}.",
@@ -26629,8 +26630,10 @@
     "earlier_all_paid": "Alla är betalda",
     "earlier_none_paid": "Ingen är betald",
     "earlier_note": "Svara så att rättelsen betalar rätt belopp.",
+    "earlier_note_corrected_since": "Har lönen betalats på en tidigare rättelse, svara ja.",
     "earlier_first": "Svara först högst upp på sidan om den tidigare lönen till {names} är betald.",
-    "earlier_open": "{count, plural, one {Betalningen till {list} från den tidigare körningen är inte genomförd än. Rättelsen räknar med den} other {Betalningarna till {list} från den tidigare körningen är inte genomförda än. Rättelsen räknar med dem}} och betalar bara skillnaden. Ska rättelsen betala hela lönen, avbryt den tidigare betalningen först."
+    "earlier_open": "{count, plural, one {Betalningen till {list} från den tidigare körningen är inte genomförd än. Rättelsen räknar med den} other {Betalningarna till {list} från den tidigare körningen är inte genomförda än. Rättelsen räknar med dem}} och betalar bara skillnaden. Ska rättelsen betala hela lönen, avbryt den tidigare betalningen först.",
+    "earlier_open_lost": "Banken svarade aldrig på om {count, plural, one {betalningen till {list} från den tidigare körningen kom fram. Finns den inte i internetbanken, välj Hantera under Betalningar. Rättelsen räknar med den tills dess} other {betalningarna till {list} från den tidigare körningen kom fram. Finns de inte i internetbanken, välj Hantera under Betalningar. Rättelsen räknar med dem tills dess}} och betalar bara skillnaden."
   },
   "salary_bank_payment": {
     "account_not_booked": "Lönen bokförs mot {account}. Betalar du från ett annat konto stämmer bokföringen inte med banken.",

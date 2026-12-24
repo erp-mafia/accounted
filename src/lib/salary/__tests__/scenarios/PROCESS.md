@@ -132,7 +132,9 @@ CI, not on a machine without Docker.
   paid or deducted (migration 20261224043700, `salary_run_payable_amounts`;
   `payment/payable.ts`). A bank payment of the chain that ended without paying
   counts as neither: no payment of the correction is made until a person has
-  answered whether the salary came another way (`payment/earlier-pay.ts`). Unit: `payment/__tests__/pay-via-bank.test.ts`
+  answered whether the salary came another way (`payment/earlier-pay.ts`). From
+  a salary that has not come on, what a payment file of the chain paid is read
+  from the file's own row (`salary_payment_files.payouts`). Unit: `payment/__tests__/pay-via-bank.test.ts`
   ("prepareSalaryBankPayment on a correction run": the difference, a new
   employee in full, a chain of two corrections, nothing to pay, refusal when
   the corrected run cannot be read), `payable.test.ts`,

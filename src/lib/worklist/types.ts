@@ -403,8 +403,9 @@ export const WORKLIST_CATEGORIES = [
    *           another way (salary-looks-paid.ts, settled); or a week has
    *           passed since payday, the payment's own day and the day it ended.
    *           The run being marked paid is not enough: booking it marks it.
-   *           On a corrected run also the answer on its correction whether
-   *           the salary is paid (lib/salary/payment/earlier-pay.ts).
+   *           On a corrected run also the answer on its last correction that
+   *           the salary is paid, or a payment or a payment file of that
+   *           correction (lib/salary/payment/earlier-pay.ts).
    *
    * Payments nobody signed ("Betalningen till {mottagare} signerades aldrig"),
    * one item for those that stopped for the same reason, opening Betalningar.
@@ -494,10 +495,14 @@ export interface SalaryPaymentsFailedDue extends PaymentNotMade {
   /** cancelled: at the bank, by the bank or by a person before anyone had signed. */
   status: 'rejected' | 'failed' | 'cancelled'
   salary_run_id: string
-  /** A later run has corrected this one, which can no longer be paid: the correction asks whether the salary is paid, and pays what is left. */
-  run_corrected: boolean
-  /** The run to open: the correction of a corrected run, else the run itself. */
+  /** The run to open: the last correction of a corrected run, else the run itself. */
   open_run_id: string
+  /**
+   * What is left to do there. A corrected run can no longer be paid: its
+   * correction asks whether the salary is paid (answer_on_correction), and
+   * pays it when somebody has said that it is not (pay_on_correction).
+   */
+  next: 'pay' | 'answer_on_correction' | 'pay_on_correction'
   /** Who the payments were to (payment_orders.payee_name), by name; never empty. */
   payee_names: string[]
   /** The run's payday. */

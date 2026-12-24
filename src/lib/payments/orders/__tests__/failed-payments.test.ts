@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createRowsMockSupabase, createTableMockSupabase } from '@/tests/helpers'
-import { BANK_REFUSED_ORDER_FILTER, listInvoicesAfterFailedPayment, listPaymentsInStoppedSignings, listSalariesAfterFailedPayment } from '../failed-payments'
+import {
+  BANK_REFUSED_ORDER_FILTER,
+  listInvoicesAfterFailedPayment,
+  listPaymentsInStoppedSignings,
+  listSalariesAfterFailedPayment,
+  type PayToSettle,
+  type ReadPaysToSettle,
+} from '../failed-payments'
 
 const COMPANY = 'company-1'
 
@@ -132,13 +139,16 @@ const debit = (id: string, amount: number, date: string, overrides: Row = {}): R
   id, company_id: COMPANY, date, value_date: date, amount: -amount, currency: 'SEK', cash_account_id: 'acct-1', journal_entry_id: null, is_ignored: false, invoice_id: null, supplier_invoice_id: null, ...overrides,
 })
 /** The company's books: every bank row given is open. */
-const books = (orders: Row[], { runs = [run('run-1')], debits = [], answers = [] }: { runs?: Row[]; debits?: Row[]; answers?: Row[] } = {}) =>
-  createRowsMockSupabase({ payment_orders: orders, salary_runs: runs, transactions: debits, open_bank_rows: debits, payment_order_events: answers })
+const books = (orders: Row[], { runs = [run('run-1')], debits = [] }: { runs?: Row[]; debits?: Row[] } = {}) =>
+  createRowsMockSupabase({ payment_orders: orders, salary_runs: runs, transactions: debits, open_bank_rows: debits })
 
 describe('listSalariesAfterFailedPayment', () => {
+  /** What payroll says of the pays of corrected runs (earlierPaysToSettle, tested in lib/salary/payment): by payKey, and nothing of the others. */
+  const settling = (toSettle: Record<string, PayToSettle> = {}): ReadPaysToSettle => async (_supabase, _companyId, pays) =>
+    new Map(pays.map((pay) => `${pay.salary_run_id}:${pay.employee_id}`).flatMap((key) => (toSettle[key] ? [[key, toSettle[key]] as const] : [])))
   /** What Att göra lists on `today`. */
-  const listed = (orders: Row[], { today = PAYDAY, ...rest }: Parameters<typeof books>[1] & { today?: string } = {}) =>
-    listSalariesAfterFailedPayment(books(orders, rest).supabase as unknown as SupabaseClient, COMPANY, today)
+  const listed = (orders: Row[], { today = PAYDAY, toSettle, ...rest }: Parameters<typeof books>[1] & { today?: string; toSettle?: Record<string, PayToSettle> } = {}) =>
+    listSalariesAfterFailedPayment(books(orders, rest).supabase as unknown as SupabaseClient, COMPANY, settling(toSettle), today)
   const names = async (...args: Parameters<typeof listed>) => (await listed(...args)).flatMap((row) => row.payee_names)
 
   it('lists a salary the bank refused with its payday and the reason, on a run marked paid too: booking marks it, whatever became of its payments', async () => {
@@ -146,21 +156,25 @@ describe('listSalariesAfterFailedPayment', () => {
     const anna = refused('o1', 'Anna', { status: 'failed', provider_payment_id: null, provider_error_code: 'SWEDBANK_CLEARING_FIVE_DIGITS' })
     const aSupplier = refused('o2', 'Leverantören AB', { purpose: 'supplier_invoice' })
     expect(await listed([anna, aSupplier], { runs: [booked] })).toEqual([
-      { kind: 'salary', salary_run_id: 'run-1', run_corrected: false, open_run_id: 'run-1', payee_names: ['Anna'], due_date: PAYDAY, amount: 28291, currency: 'SEK', status: 'failed', reason_code: 'SWEDBANK_CLEARING_FIVE_DIGITS' },
+      { kind: 'salary', salary_run_id: 'run-1', open_run_id: 'run-1', next: 'pay', payee_names: ['Anna'], due_date: PAYDAY, amount: 28291, currency: 'SEK', status: 'failed', reason_code: 'SWEDBANK_CLEARING_FIVE_DIGITS' },
     ])
   })
 
-  it('opens the correction of a corrected run, which takes no more payments, and leaves when somebody has said there whether the salary is paid', async () => {
-    const runs = [run('run-1', { status: 'corrected' }), run('run-c1', { status: 'draft', corrects_run_id: 'run-1' })]
-    const orders = [refused('o1', 'Anna'), refused('o2', 'Bertil')]
-    const said = (payment_order_id: string, event_type: string): Row => ({ id: `e-${payment_order_id}`, company_id: COMPANY, payment_order_id, event_type })
-    expect(await listed(orders, { runs })).toEqual([expect.objectContaining({ payee_names: ['Anna', 'Bertil'], salary_run_id: 'run-1', run_corrected: true, open_run_id: 'run-c1' })])
-    for (const answer of ['paid_elsewhere', 'not_paid']) {
-      expect(await names(orders, { runs, answers: [said('o1', answer), said('o2', 'status_changed')] })).toEqual(['Bertil'])
-    }
-    // The question is about the newest payment, here one a person cancelled after the bank refused the first.
-    const again = refused('o3', 'Anna', { status: 'cancelled', cancelled_by: 'user-1', provider_error_code: null, provider_payment_id: null, created_at: '2026-10-22T09:00:00Z' })
-    expect(await names([...orders, again], { runs, answers: [said('o3', 'not_paid')] })).toEqual(['Bertil'])
+  it('opens the last correction of a corrected run, which takes no more payments, to answer or to pay there, and leaves what is settled', async () => {
+    const orders = [refused('o1', 'Anna'), refused('o2', 'Bertil'), refused('o3', 'Cecilia'), refused('o4', 'David')]
+    const [ask, pay] = [{ run_id: 'run-c2', to_pay: false }, { run_id: 'run-c2', to_pay: true }]
+    const toSettle = { 'run-1:emp-Anna': ask, 'run-1:emp-Bertil': pay, 'run-1:emp-Cecilia': ask }
+    const rows = await listed(orders, { runs: [run('run-1', { status: 'corrected' })], toSettle })
+    expect(rows.map((row) => [row.payee_names, row.salary_run_id, row.open_run_id, row.next, row.amount])).toEqual([
+      [['Anna', 'Cecilia'], 'run-1', 'run-c2', 'answer_on_correction', 56582],
+      [['Bertil'], 'run-1', 'run-c2', 'pay_on_correction', 28291],
+    ])
+  })
+
+  it('leaves when the bank shows that the salary of a corrected run has left another way, whatever the correction asks', async () => {
+    const corrected = { runs: [run('run-1', { status: 'corrected' })], toSettle: { 'run-1:emp-Anna': { run_id: 'run-c1', to_pay: true } } }
+    expect(await names([refused('o1', 'Anna')], corrected)).toEqual(['Anna'])
+    expect(await names([refused('o1', 'Anna')], { ...corrected, debits: [debit('tx-1', 28291, '2026-10-24')] })).toEqual([])
   })
 
   it('gathers the salaries of a run that ended for the same reason in one row, the earliest payday first', async () => {
@@ -253,7 +267,7 @@ describe('listSalariesAfterFailedPayment', () => {
 
   it('reads the company\'s own payments and runs alone', async () => {
     const db = books([refused('o1', 'Anna')])
-    await listSalariesAfterFailedPayment(db.supabase as unknown as SupabaseClient, COMPANY, PAYDAY)
+    await listSalariesAfterFailedPayment(db.supabase as unknown as SupabaseClient, COMPANY, settling(), PAYDAY)
     for (const table of ['payment_orders', 'salary_runs']) {
       const companies = db.findCalls(table, 'eq').filter(([column]) => column === 'company_id')
       expect(companies).toHaveLength(db.findCalls(table, 'select').length)
@@ -264,16 +278,19 @@ describe('listSalariesAfterFailedPayment', () => {
   it('asks for the runs in lists a gateway takes, however many have had a payment that ended', async () => {
     const runs = Array.from({ length: 120 }, (_, i) => run(`run-${i}`))
     const db = books(runs.map(({ id }) => refused(`o-${id}`, 'Anna', { salary_run_id: id })), { runs })
-    expect(await listSalariesAfterFailedPayment(db.supabase as unknown as SupabaseClient, COMPANY, PAYDAY)).toHaveLength(120)
+    expect(await listSalariesAfterFailedPayment(db.supabase as unknown as SupabaseClient, COMPANY, settling(), PAYDAY)).toHaveLength(120)
     expect(db.findCalls('salary_runs', 'in').slice(0, 2).map(([, ids]) => (ids as string[]).length)).toEqual([100, 20])
   })
 
   it('reads the payments alone when none ended, and throws a failed read', async () => {
     const none = createTableMockSupabase({ payment_orders: { data: [] } })
-    expect(await listSalariesAfterFailedPayment(none.supabase as unknown as SupabaseClient, COMPANY, PAYDAY)).toEqual([])
+    expect(await listSalariesAfterFailedPayment(none.supabase as unknown as SupabaseClient, COMPANY, settling(), PAYDAY)).toEqual([])
     expect(none.tables()).toEqual(['payment_orders'])
     const failing = createTableMockSupabase({ payment_orders: { data: [refused('o1', 'Anna')] }, salary_runs: { data: null, error: { message: 'boom' } } })
-    await expect(listSalariesAfterFailedPayment(failing.supabase as unknown as SupabaseClient, COMPANY, PAYDAY)).rejects.toMatchObject({ message: 'boom' })
+    await expect(listSalariesAfterFailedPayment(failing.supabase as unknown as SupabaseClient, COMPANY, settling(), PAYDAY)).rejects.toMatchObject({ message: 'boom' })
+    // What a corrected run waits for cannot be read: the worklist soft-fails that too.
+    const unread = books([refused('o1', 'Anna')], { runs: [run('run-1', { status: 'corrected' })] }).supabase as unknown as SupabaseClient
+    await expect(listSalariesAfterFailedPayment(unread, COMPANY, () => Promise.reject(new Error('boom')), PAYDAY)).rejects.toThrow('boom')
   })
 })
 

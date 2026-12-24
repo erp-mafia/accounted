@@ -82,11 +82,11 @@ import {
   CORRECTION_DIFFERENCE_ONLY_SV,
   earlierPayUnknown,
   loadCorrectionPaidBefore,
-  openEarlierPaySentenceSv,
+  openEarlierPaySentencesSv,
   overpaidEmployees,
   overpaidSentenceSv,
   payableAmount,
-  type EarlierPay,
+  type OpenEarlierPay,
   type OverpaidEmployee,
 } from './payable'
 import { isSalaryInBankPaymentError } from './in-bank-payment'
@@ -276,7 +276,7 @@ export interface SalaryPaymentFileOk {
 export interface SalaryPaymentFileCorrection {
   correctsRunId: string
   overpaid: OverpaidEmployee[]
-  open: EarlierPay[]
+  open: OpenEarlierPay[]
 }
 
 export type SalaryPaymentFileResult = SalaryPaymentFileOk | SalaryPaymentFileError
@@ -675,12 +675,9 @@ export async function buildSalaryPaymentFile(
     if (skipped > 0) {
       warnings.push(`${skipped} anställd(a) utan skillnad mot den tidigare körningen ingår inte i filen.`)
     }
-    for (const sentence of [
-      openEarlierPaySentenceSv(correction.open, (amount) => formatCurrency(amount)),
-      overpaidSentenceSv(correction.overpaid, (amount) => formatCurrency(amount)),
-    ]) {
-      if (sentence) warnings.push(sentence)
-    }
+    warnings.push(...openEarlierPaySentencesSv(correction.open, (amount) => formatCurrency(amount)))
+    const overpaidSentence = overpaidSentenceSv(correction.overpaid, (amount) => formatCurrency(amount))
+    if (overpaidSentence) warnings.push(overpaidSentence)
   } else if (skipped > 0) {
     warnings.push(
       `${skipped} anställd(a) med 0 kr i nettoutbetalning ingår inte i filen.`,
@@ -826,6 +823,8 @@ export async function buildSalaryPaymentFile(
     payment_date: runRow.payment_date,
     employee_count: employees.length,
     total_amount: totalAmount,
+    // What a later correction counts as paid by this file (payable.ts).
+    payouts: Object.fromEntries(payees.map((payee) => [payee.employeeId, payee.amount])),
     generated_at: generatedAt,
     // The version and, on a new version, the person's confirmation: the row
     // is the audit of who made which version when (20261015230000).

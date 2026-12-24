@@ -32,7 +32,7 @@ import type { InvoicePaymentFailedDue, PaymentsInStoppedSigningDue, SalaryPaymen
 import { PAYABLE_SUPPLIER_INVOICE_STATUSES } from '../batch-eligibility'
 import { PAYMENT_REFUSAL_CODES } from './failed-payment-reason'
 import { payKey, salariesThatLeft, type SalaryPayment } from './salary-looks-paid'
-import { EARLIER_PAY_ANSWERS, embeddedStatusOf, endedAtBank, isKeptInStoppedSigning, type EmbeddedStatus, type PaymentOrderStatus } from './status'
+import { embeddedStatusOf, endedAtBank, isKeptInStoppedSigning, type EmbeddedStatus, type PaymentOrderStatus } from './status'
 
 export const FAILED_PAYMENT_ORDER_STATUSES = ['rejected', 'failed'] as const satisfies readonly PaymentOrderStatus[]
 
@@ -194,6 +194,26 @@ function toldTogether<T extends { payee_name: string; amount: number | string; c
 /** Where the read of a company's ended salary payments stops, the newest first: years of them, while the list below looks back a week. */
 const MOST_ENDED = 2_000
 
+/** What a pay of a corrected run waits for, on its last correction. */
+export interface PayToSettle {
+  /** The run to open: that correction, or the corrected run itself when it has none. */
+  run_id: string
+  /** Somebody has said there that the salary is not paid, and the correction has yet to pay it; otherwise it asks. */
+  to_pay: boolean
+}
+
+/**
+ * Which of these pays of corrected runs still wait for a person, by payKey.
+ * The runs and their corrections are payroll's, which this module does not
+ * import, so the caller hands its answer in (earlierPaysToSettle,
+ * lib/salary/payment/earlier-pay.ts).
+ */
+export type ReadPaysToSettle = (
+  supabase: SupabaseClient,
+  companyId: string,
+  pays: ReadonlyArray<{ salary_run_id: string; employee_id: string }>,
+) => Promise<ReadonlyMap<string, PayToSettle>>
+
 interface EndedSalaryRow {
   id: string
   salary_run_id: string
@@ -225,9 +245,10 @@ interface EndedSalaryRow {
  * way, from whichever account (salariesThatLeft). Its run being marked paid
  * says nothing: booking a run marks it, whatever became of its payments.
  *
- * A corrected run takes no payments. Its row opens the correction, which asks
- * whether the salary is paid and pays what is left (lib/salary/payment/earlier-pay.ts),
- * and leaves when that is answered.
+ * A corrected run takes no payments. Its row opens the last correction, which
+ * asks whether the salary is paid (lib/salary/payment/earlier-pay.ts), and
+ * leaves when it is, or once the correction has a payment or a payment file
+ * that pays it.
  *
  * The row ends SALARY_PAYOUT_WINDOW_DAYS after payday, after the payment's own
  * day or after the day it ended, whichever is last: no later bank row is read
@@ -238,6 +259,7 @@ interface EndedSalaryRow {
 export async function listSalariesAfterFailedPayment(
   supabase: SupabaseClient,
   companyId: string,
+  readPaysToSettle: ReadPaysToSettle,
   today: string = todayIsoStockholm(),
 ): Promise<SalaryPaymentsFailedDue[]> {
   const ended = await fetchAllRows<EndedSalaryRow>(
@@ -278,21 +300,10 @@ export async function listSalariesAfterFailedPayment(
   })
   if (stopped.length === 0) return []
 
-  const corrected = stopped.filter((order) => runs.get(order.salary_run_id)!.status === 'corrected')
-  const correctedPays = new Set(corrected.map(payKey))
-  const [corrections, answers, paying, left] = await Promise.all([
-    readInSlices<{ id: string; corrects_run_id: string }>([...new Set(corrected.map((order) => order.salary_run_id))], (slice) =>
-      supabase.from('salary_runs').select('id, corrects_run_id').eq('company_id', companyId).in('corrects_run_id', slice),
-    ),
-    // Asked of the pay's newest payment, which may be one a person cancelled.
-    readInSlices<{ payment_order_id: string }>(ended.filter((order) => correctedPays.has(payKey(order))).map((order) => order.id), (slice) =>
-      supabase
-        .from('payment_order_events')
-        .select('payment_order_id')
-        .eq('company_id', companyId)
-        .in('payment_order_id', slice)
-        .in('event_type', EARLIER_PAY_ANSWERS),
-    ),
+  const isCorrected = (order: EndedSalaryRow) => runs.get(order.salary_run_id)!.status === 'corrected'
+  const corrected = stopped.filter(isCorrected)
+  const [toSettle, paying, left] = await Promise.all([
+    corrected.length > 0 ? readPaysToSettle(supabase, companyId, corrected) : new Map<string, PayToSettle>(),
     fetchAllRows<Pick<EndedSalaryRow, 'salary_run_id' | 'employee_id'>>(({ from, to }) =>
       supabase
         .from('payment_orders')
@@ -306,24 +317,27 @@ export async function listSalariesAfterFailedPayment(
     // Whichever account it left from: a pay one bank refused is often made from another.
     salariesThatLeft(supabase, companyId, stopped.map((order) => ({ ...order, cash_account_id: null }))),
   ])
-  if (corrections.error) throw corrections.error
-  if (answers.error) throw answers.error
-  const correctionOf = new Map(corrections.data.map((run) => [run.corrects_run_id, run.id]))
-  const answered = new Set(answers.data.map((answer) => answer.payment_order_id))
-  const covered = new Set([...paying, ...ended.filter((order) => answered.has(order.id))].map(payKey))
+  const covered = new Set(paying.map(payKey))
   const due = stopped
-    .filter((order) => !covered.has(payKey(order)) && !left.has(order.id))
-    // How a BankID ended is no reason once the payment is closed: only the bank's own refusal is told.
+    .filter((order) => !covered.has(payKey(order)) && !left.has(order.id) && (!isCorrected(order) || toSettle.has(payKey(order))))
     .map((order) => {
       const refused = bankRefusedStatus(order)
-      return { ...order, status: refused ?? ('cancelled' as const), reason_code: refused && order.provider_error_code }
+      const correction = toSettle.get(payKey(order))
+      return {
+        ...order,
+        status: refused ?? ('cancelled' as const),
+        // How a BankID ended is no reason once the payment is closed: only the bank's own refusal is told.
+        reason_code: refused && order.provider_error_code,
+        next: !correction ? ('pay' as const) : correction.to_pay ? ('pay_on_correction' as const) : ('answer_on_correction' as const),
+        open_run_id: correction?.run_id ?? order.salary_run_id,
+      }
     })
-  return toldTogether(due, (order) => [order.salary_run_id, order.status, order.reason_code].join(':'))
-    .map(({ group: [{ salary_run_id, status, reason_code }], told }): SalaryPaymentsFailedDue => ({
+  return toldTogether(due, (order) => [order.salary_run_id, order.status, order.reason_code, order.next].join(':'))
+    .map(({ group: [{ salary_run_id, open_run_id, status, reason_code, next }], told }): SalaryPaymentsFailedDue => ({
       kind: 'salary',
       salary_run_id,
-      run_corrected: runs.get(salary_run_id)!.status === 'corrected',
-      open_run_id: correctionOf.get(salary_run_id) ?? salary_run_id,
+      open_run_id,
+      next,
       due_date: runs.get(salary_run_id)!.payment_date,
       status,
       reason_code,
