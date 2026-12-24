@@ -136,28 +136,75 @@ describe('one bank row against MAX_BANK_ROW_VOUCHER_LINKS verifikat', () => {
     emit.mockRestore()
   }, 180_000)
 
-  it('is let go of once when two people unlink it at the same moment', async () => {
-    const supabase = createToolPgClient({ actingUserId: userId })
-    const emit = vi.spyOn(eventBus, 'emit').mockResolvedValue(undefined)
-    const unlinksLogged = async () =>
-      (
-        await getPool().query<{ n: number }>(
-          "SELECT count(*)::int AS n FROM public.payment_match_log WHERE transaction_id = $1 AND action = 'unmatched'",
-          [transactionId],
-        )
-      ).rows[0].n
-    await matchPairs(supabase, companyId, userId, accountKey, {
+  /** Links the row to every verifikat again, and counts its logged unlinks. */
+  const linkAll = async (): Promise<number> => {
+    await matchPairs(createToolPgClient({ actingUserId: userId }), companyId, userId, accountKey, {
       pairs: [{ external_ids: [transactionId], journal_entry_ids: entryIds }],
     })
-    const loggedBefore = await unlinksLogged()
+    expect(await linksOf()).toEqual({ links: entryIds.length, total: SALE * entryIds.length })
+    return unlinksLogged()
+  }
+  const unlinksLogged = async (): Promise<number> => {
+    const { rows } = await getPool().query<{ n: number }>(
+      "SELECT count(*)::int AS n FROM public.payment_match_log WHERE transaction_id = $1 AND action = 'unmatched'",
+      [transactionId],
+    )
+    return rows[0].n
+  }
+
+  it('is let go of once when two people unlink it at the same moment', async () => {
+    const emit = vi.spyOn(eventBus, 'emit').mockResolvedValue(undefined)
+    const loggedBefore = await linkAll()
+    // Both have read the linked row before either clears it: each clear waits
+    // until the other call has come as far.
+    let waiting = 0
+    let release = () => {}
+    const bothHaveRead = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const supabase = createToolPgClient({
+      actingUserId: userId,
+      beforeRequest: async (method, url) => {
+        if (method !== 'PATCH' || !url.includes('/transactions?')) return
+        waiting += 1
+        if (waiting === 2) release()
+        await bothHaveRead
+      },
+    })
 
     const answers = await Promise.all(
       [1, 2].map(() => unlinkReconciliation(supabase, companyId, transactionId, userId)),
     )
 
+    expect(waiting).toBe(2)
     expect(answers.filter((answer) => answer.success)).toHaveLength(1)
     expect(answers.find((answer) => !answer.success)).toMatchObject({ code: 'NOT_LINKED' })
     expect(await linksOf()).toEqual({ links: 0, total: 0 })
+    expect(await unlinksLogged()).toBe(loggedBefore + 1)
+    emit.mockRestore()
+  }, 180_000)
+
+  it('is unlinked, and logged, when the links went but the answer was lost', async () => {
+    const emit = vi.spyOn(eventBus, 'emit').mockResolvedValue(undefined)
+    const loggedBefore = await linkAll()
+    let deletes = 0
+    const supabase = createToolPgClient({
+      actingUserId: userId,
+      afterResponse: async (method) => {
+        if (method === 'DELETE' && ++deletes === 1) throw new Error('connection reset')
+      },
+    })
+
+    const answer = await unlinkReconciliation(supabase, companyId, transactionId, userId)
+
+    expect(answer).toMatchObject({ success: true })
+    expect(answer.previousJournalEntryIds).toHaveLength(entryIds.length)
+    expect(await linksOf()).toEqual({ links: 0, total: 0 })
+    const { rows } = await getPool().query(
+      'SELECT journal_entry_id, reconciliation_method, is_business FROM public.transactions WHERE id = $1',
+      [transactionId],
+    )
+    expect(rows).toEqual([{ journal_entry_id: null, reconciliation_method: null, is_business: null }])
     expect(await unlinksLogged()).toBe(loggedBefore + 1)
     emit.mockRestore()
   }, 180_000)

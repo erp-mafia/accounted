@@ -3827,6 +3827,25 @@ describe('unlinkReconciliation', () => {
     expect(requestsTo('payment_match_log')).toEqual([])
   })
 
+  it('asks a failed delete once more, and is done when that one goes through', async () => {
+    let deletes = 0
+    const { supabase, requestsTo } = createGatewaySupabase(
+      {
+        transactions: [{ id: 'tx-1', company_id: 'company-1', journal_entry_id: 'je-main', reconciliation_method: 'manual' }],
+        transaction_voucher_links: [],
+      },
+      { refuse: (request) => request.method === 'DELETE' && ++deletes === 1 },
+    )
+
+    const result = await unlinkReconciliation(supabase, 'company-1', 'tx-1', 'user-1')
+
+    expect(result).toEqual({ success: true, previousJournalEntryIds: ['je-main'] })
+    expect(deletes).toBe(2)
+    // Cleared once and never put back: no link is left for the row to hold.
+    expect(requestsTo('transactions').filter((request) => request.method === 'PATCH')).toHaveLength(1)
+    expect(requestsTo('payment_match_log')).toHaveLength(1)
+  })
+
   it('codes the other refusals so the doors answer them typed (PH 194)', async () => {
     const missing = createQueueMockSupabase()
     missing.enqueue({ data: null })

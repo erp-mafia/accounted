@@ -2247,13 +2247,19 @@ export async function unlinkReconciliation(
   // A residual booking, a bulk-book or a 1:N split anchors the same
   // transaction through transaction_voucher_links as well; "koppla bort"
   // means every anchor goes.
-  const { error: deleteError } = await supabase
-    .from('transaction_voucher_links')
-    .delete()
-    .eq('company_id', companyId)
-    .eq('transaction_id', transactionId)
+  const removeLinks = () =>
+    supabase
+      .from('transaction_voucher_links')
+      .delete()
+      .eq('company_id', companyId)
+      .eq('transaction_id', transactionId)
+  // Asked twice before it counts as failed: the answer of a delete can be lost
+  // (a timeout, a dropped connection) after the links went, or while they are
+  // going. The second one waits for the first and then finds nothing left.
+  let { error: deleteError } = await removeLinks()
+  if (deleteError) ({ error: deleteError } = await removeLinks())
   if (deleteError) {
-    // The links are all still there, so the row is put back as it was and the
+    // The links are still there, so the row is put back as it was and the
     // unlink can be asked for again. Left cleared, the row would read as booked
     // from itself (isUnlinkableBankLink), linked for good. A row someone else
     // linked in between keeps that link.
