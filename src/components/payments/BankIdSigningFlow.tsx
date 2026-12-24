@@ -17,7 +17,6 @@ import { BankMark } from '@/components/banks/BankMark'
 import { PsuAuthoriserField } from '@/components/bankid/PsuAuthoriserField'
 import { normalizePsuAuthoriserId, takesPsuAuthoriserId } from '@/lib/bank-feed/psu-authoriser'
 import type { PaymentSigningReturn } from '@/lib/payments/orders/return-url'
-import { SIGNED_PAYMENT_ORDER_STATUSES } from '@/lib/payments/orders/status'
 import { asksForPersonalNumber, followUpDelayMs, keepsAccountHolderSigns, PAYMENT_ORDER_STATUS_BADGE, PERMANENT_SIGNING_FAILURES, refusalAsksForNumber, saysAccountHolderSigns, signsAnew } from './payment-order-status'
 import { VerificationStateText } from './VerificationStateText'
 import { verificationStep } from '@/lib/payments/orders/readiness'
@@ -265,7 +264,7 @@ export function refusedPaymentTexts(
  */
 export function bankTookAnother(signing: Pick<SigningView, 'orders' | 'refused_payments'> | null): boolean {
   const refused = new Set((signing?.refused_payments ?? []).map((r) => r.id))
-  const taken = (signing?.orders ?? []).filter((o) => o.status === 'executed' || SIGNED_PAYMENT_ORDER_STATUSES.has(o.status as PaymentOrderStatus))
+  const taken = (signing?.orders ?? []).filter((o) => ['awaiting_signature', 'awaiting_second_signer', 'accepted', 'executed'].includes(o.status))
   return refused.size > 0 && taken.some((o) => !refused.has(o.id))
 }
 
