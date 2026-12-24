@@ -20,7 +20,7 @@ import { getAiService, readAiConfig, extractJsonObject } from '@/lib/ai'
 import { isLegalPersonOrgNumber, isValidOrgNumber, orgNumberKey, sameOrgNumber } from '@/lib/invariants/org-number'
 import { personFieldPaths } from '@/lib/documents/person-corrections'
 import { ownSalesReading } from '@/lib/documents/inbox-kind'
-import { addressedToCompany } from '@/lib/inkorg/private-purchase'
+import { addressedToCompany, buyerNamedAsAnotherCompany } from '@/lib/inkorg/private-purchase'
 import { isMalformedEuVatNumber } from '@/lib/invariants/vat-number'
 import { deriveSwedishVatNumber } from '@/lib/vat/vat-number'
 import type { AiDocumentInput, AiImageMediaType, ExtractionSkipReason } from '@/lib/ai'
@@ -385,11 +385,14 @@ export function stripOwnCompanyAsSupplier(
  * company also brings in what it receives for others (a personal mailbox's
  * private purchases, another of the owner's companies): the Inkorg asks about
  * those first (lib/inkorg/decision.ts, addressedElsewhere) instead of
- * offering to book them. Only numbers count: a name differs in too many
- * honest ways (a trading name, a parent, "AB" left out). The company's own
- * sales document names a customer as its buyer, so it is never marked: nor is
- * one whose seller is the company by a name the guard above does not take for
- * it ("AB" left out, no number printed). Set by the reader, never the model.
+ * offering to book them. A number decides; without one, only a name that is
+ * plainly another company's does (buyerNamedAsAnotherCompany: a company form,
+ * and no word, spacing or near-spelling in common with the company's name), as
+ * a name differs from the company's in many honest ways (a trading name, "AB"
+ * left out, a misread letter) and a person's name says nothing. The company's
+ * own sales document names a customer as its buyer, so it is never marked: nor
+ * is one whose seller is the company by a name the guard above does not take
+ * for it ("AB" left out, no number printed). Set by the reader, never the model.
  */
 export function markBuyerElsewhere(
   data: InvoiceExtractionResult,
@@ -404,8 +407,8 @@ export function markBuyerElsewhere(
   // One of the buyer's numbers is the company's own: it is the company's, whatever else it says.
   if ((buyerOrg && sameOrgNumber(buyerOrg, own.orgNumber)) || (swedishVat && swedishVat === ownVat)) return data
   const otherOrg = !!buyerOrg && isValidOrgNumber(buyerOrg) && isLegalPersonOrgNumber(buyerOrg)
-  if (!otherOrg && !(swedishVat && ownVat)) return data
-  return { ...data, buyerIsOtherCompany: true }
+  if (otherOrg || (swedishVat && ownVat) || buyerNamedAsAnotherCompany(data.buyer, own)) return { ...data, buyerIsOtherCompany: true }
+  return data
 }
 
 /**

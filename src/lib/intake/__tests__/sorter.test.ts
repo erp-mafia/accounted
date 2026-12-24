@@ -271,6 +271,20 @@ describe('sortReading: inkommande', () => {
     expect(sort({ documentKind: 'receipt', totals: { total: 129 } })).toMatchObject({ destination: 'inkommande', reason: 'purchase' })
   })
 
+  it('is only likely of a purchase addressed to another company, and keeps it there', () => {
+    const elsewhere = { buyer: { name: 'Solgläntan Bygg AB', orgNumber: null, vatNumber: null }, buyerIsOtherCompany: true }
+    expect(sort({ ...invoiceReading(), ...elsewhere })).toEqual({ destination: 'inkommande', reason: 'addressed_elsewhere', confidence: 'likely' })
+    expect(sort({ documentKind: 'receipt', totals: { total: 129 }, ...elsewhere })).toMatchObject({ reason: 'addressed_elsewhere', confidence: 'likely' })
+    // The company's own sale names its customer as the buyer: it is never another company's.
+    expect(sort({ documentKind: 'other', sellerIsOwnCompany: true, supplier: { name: null }, totals: { total: 500 }, ...elsewhere })).toMatchObject({
+      reason: 'own_sale',
+    })
+    // A reminder that is exactly an invoice the company registered is the company's, whoever it names.
+    expect(sort({ ...exactReminder(), ...elsewhere }, { supplierId: SUPPLIER, registeredInvoice: { number: registered(), reference: null } })).toMatchObject({
+      destination: 'link_invoice',
+    })
+  })
+
   it('keeps the unread, the own sale and the unknown there', () => {
     expect(sort(null)).toMatchObject({ destination: 'inkommande', reason: 'unread' })
     expect(sort({ documentKind: 'other', sellerIsOwnCompany: true, supplier: { name: null }, totals: { total: 500 } })).toMatchObject({

@@ -32,7 +32,7 @@
  * runtime, so every door can call it.
  */
 import type { MailEnvelope } from '@accounted/connect-contract'
-import { isOwnIssuedInvoice, resolveInboxKind, type InboxDocumentKind } from '@/lib/documents/inbox-kind'
+import { isAddressedToAnotherCompany, isOwnIssuedInvoice, resolveInboxKind, type InboxDocumentKind } from '@/lib/documents/inbox-kind'
 import { pairsOnBankRow, type BankMatchEvidenceLevel } from '@/lib/documents/inbox-bank-match'
 import { ISO_DATE_RE } from '@/lib/invariants/iso-date'
 import { equalOre, roundOre } from '@/lib/money'
@@ -72,6 +72,7 @@ export type SortDestination = (typeof SORT_DESTINATIONS)[number]
  *     credit_unmatched         a credit note whose billing reference names no single invoice of its supplier
  *     confirmation_unpaired    an order or booking confirmation with no bank row
  *     purchase                 a receipt or a supplier invoice
+ *     addressed_elsewhere      a receipt or a supplier invoice addressed to another company (isAddressedToAnotherCompany)
  *     bill_seen                an amount on a letter or another document (inboxSawABill)
  *     unknown                  nothing says otherwise
  *     person_returned          a person put it back in Inkommande (Ångra on a link, Lägg i Inkommande on a
@@ -104,6 +105,7 @@ export const SORT_REASONS = {
     'credit_unmatched',
     'confirmation_unpaired',
     'purchase',
+    'addressed_elsewhere',
     'bill_seen',
     'unknown',
     'person_returned',
@@ -132,9 +134,10 @@ export type SortReason = SortReasonOf<SortDestination>
  *   3  a reminder links by itself only when its total is read and is exactly what is left on its invoice,
  *      and no line names a reminder, a fee or interest;
  *   4  what a door said the document is before it was read (a digital mailbox's own word for a letter)
- *      counts as its role where the reading names none (DoorContext).
+ *      counts as its role where the reading names none (DoorContext);
+ *   5  a purchase addressed to another company (isAddressedToAnotherCompany) is only likely, never strong.
  */
-export const SORT_RULES_VERSION = 4
+export const SORT_RULES_VERSION = 5
 
 /** How sure the sorter is of the place, in the words a person is shown. A person's own choice is not the sorter's. */
 export type SortConfidence = Exclude<EvidenceLevel, 'your_choice'>
@@ -650,7 +653,8 @@ function pairingConfidence(level: BankMatchEvidenceLevel | 'paired'): SortConfid
  *      never by the door alone: a Kivra or Billo delivery is sorted as any
  *      other document, its mailbox's word that it is a letter counting as a
  *      role the reading did not name (DoorContext);
- *   8. everything else: Inkommande. When in doubt, Inkommande.
+ *   8. everything else: Inkommande, a purchase addressed to another company
+ *      (isAddressedToAnotherCompany) as only likely. When in doubt, Inkommande.
  */
 export function sortReading(input: SortReadingInput): SortDecision {
   const { reading } = input
@@ -706,7 +710,10 @@ export function sortReading(input: SortReadingInput): SortDecision {
     if (kind === 'other' && role === 'notice') return decide('task', 'bank_notice', 'likely')
   }
 
-  if (kind === 'receipt' || kind === 'supplier_invoice') return decide('inkommande', 'purchase', 'strong')
+  if (kind === 'receipt' || kind === 'supplier_invoice') {
+    if (isAddressedToAnotherCompany(extracted)) return decide('inkommande', 'addressed_elsewhere', 'likely')
+    return decide('inkommande', 'purchase', 'strong')
+  }
   if (sawABill) return decide('inkommande', 'bill_seen', 'strong')
   return decide('inkommande', 'unknown', 'likely')
 }

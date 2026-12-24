@@ -279,7 +279,7 @@ describe('sortInboxItem: where and when it writes', () => {
         confidence: 'exact',
         target_supplier_invoice_id: INVOICE,
         linked_supplier_invoice_id: INVOICE,
-        rules_version: 4,
+        rules_version: 5,
       },
     })
     expect(JSON.stringify(event.payload)).not.toContain('Påhittad')
