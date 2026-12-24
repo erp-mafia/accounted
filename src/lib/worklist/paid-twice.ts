@@ -68,7 +68,8 @@ type PaidTwiceOrder = DebitLinkCandidate &
 interface RunSalary {
   salary_run_id: string
   employee_id: string
-  amount: number
+  /** It pays one of them. More than one while nobody has said what they had got before a correction. */
+  amounts: readonly number[]
   payment_date: string
 }
 
@@ -250,7 +251,7 @@ function findPaidTwice({ orders, again, salaries, debits, open, claimed, account
     const colleagues = unordered.filter(
       (salary) =>
         tie < NAMED &&
-        equalOre(salary.amount, -Number(row.amount)) &&
+        salary.amounts.some((amount) => equalOre(amount, -Number(row.amount))) &&
         Math.abs(daysBetweenIso(salary.payment_date, row.date)) <= SALARY_PAYOUT_WINDOW_DAYS,
     )
     const words = (debit.description ?? '').split(/\s+/).filter((word) => !/\d/.test(word))
@@ -320,7 +321,7 @@ async function readByAmount<Row>(amounts: readonly number[], read: (slice: numbe
   return (await Promise.all(chunk(amounts, ID_READ_CHUNK).map(read))).flat()
 }
 
-/** What the salary runs paid from this day on may pay each employee (payable.ts: a correction pays the difference, or the whole salary until somebody has said that the run before it was paid). */
+/** What the salary runs paid from this day on pay each employee (payable.ts: a correction pays the difference, or the whole salary when the run before it was never paid). */
 async function readSalaries(supabase: SupabaseDataClient, companyId: string, since: string): Promise<RunSalary[]> {
   const { data, error } = await supabase
     .from('salary_runs')
@@ -343,9 +344,8 @@ async function readSalaries(supabase: SupabaseDataClient, companyId: string, sin
     const before = await loadCorrectionPaidBefore(supabase, companyId, run)
     if (!before.ok) throw before.error
     for (const row of rows.filter((row) => row.salary_run_id === run.id)) {
-      for (const amount of likelyPayableAmounts(row, row.employee_id, before.paidBefore)) {
-        salaries.push({ salary_run_id: run.id, employee_id: row.employee_id, amount, payment_date: run.payment_date })
-      }
+      const amounts = likelyPayableAmounts(row, row.employee_id, before.paidBefore)
+      salaries.push({ salary_run_id: run.id, employee_id: row.employee_id, amounts, payment_date: run.payment_date })
     }
   }
   return salaries

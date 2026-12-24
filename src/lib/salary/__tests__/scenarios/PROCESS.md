@@ -130,9 +130,10 @@ CI, not on a machine without Docker.
 - **Covered by:** a correction run pays each employee its effective net minus
   what its corrected chain paid them, an overpayment is named and never
   paid or deducted (migration 20261224120000, `salary_run_payable_amounts`;
-  `payment/payable.ts`). Unless the bank payments of the chain have paid the
-  employee all of it, a person says how much they have got, and until then no
-  payment of the correction is made to them (`payment/earlier-pay.ts`).
+  `payment/payable.ts`). When a bank payment of the chain ended without paying,
+  or those that paid, or still may, come to less than the earlier salary, a
+  person says how much the employee has got, and until then no payment of the
+  correction is made to them (`payment/earlier-pay.ts`).
   Unit: `payment/__tests__/pay-via-bank.test.ts`
   ("prepareSalaryBankPayment on a correction run": the difference, a new
   employee in full, a chain of two corrections, nothing to pay, refusal when

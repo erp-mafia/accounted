@@ -175,14 +175,16 @@ export function payableAmount(row: EffectiveNetInput, employeeId: string, paidBe
 }
 
 /**
- * What a run may pay one employee: payableAmount, or while nobody has said how
- * much they had got before a correction, the rest of each amount that is
- * likely. For recognising a payment in the bank, never for making one.
+ * What a run may pay one employee, one amount of these: payableAmount, or while
+ * nobody has said how much they had got before a correction, the rest of each
+ * amount that is likely. One as large as they may have got already is the run
+ * before it that paid. For recognising a payment in the bank, never for making
+ * one.
  */
 export function likelyPayableAmounts(row: EffectiveNetInput, employeeId: string, paidBefore: CorrectionPaidBefore | null): number[] {
   const asked = paidBefore?.byEmployee.get(employeeId)?.asked
   if (!asked || asked.said) return [payableAmount(row, employeeId, paidBefore)]
-  return asked.likely.map((had) => roundOre(effectiveNetOre(row) - had))
+  return asked.likely.map((had) => roundOre(effectiveNetOre(row) - had)).filter((amount) => !asked.likely.includes(amount))
 }
 
 const hasEnded = (payment: { status: string }) => ENDED_UNPAID_PAYMENT_ORDER_STATUSES.has(payment.status)
