@@ -2146,6 +2146,11 @@ const MATCH_SI: Record<string, StructuredErrorEntry> = {
     message_sv: 'Endast utgiftstransaktioner kan matchas mot leverantörsfakturor.',
     message_en: 'Only expense transactions can be matched to supplier invoices.',
   },
+  MATCH_SI_REFUND_AMOUNT: {
+    httpStatus: 400,
+    message_sv: 'Återbetalningen är inte lika stor som det som återstår på kreditfakturan. Bokför återbetalningen för hand och koppla verifikatet till kreditfakturan.',
+    message_en: 'The refund does not equal what is left of the credit note. Book the refund by hand and link the verifikat to the credit note.',
+  },
   MATCH_SI_TX_ALREADY_LINKED: {
     httpStatus: 400,
     message_sv: 'Transaktionen är redan kopplad till en leverantörsfaktura.',

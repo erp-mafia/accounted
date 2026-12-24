@@ -4,6 +4,7 @@ import { errorResponse, errorResponseFromCode } from '@/lib/errors/get-structure
 import { validateBody } from '@/lib/api/validate'
 import { MatchSupplierInvoiceSchema } from '@/lib/api/schemas'
 import { bookSupplierBankMatch } from '@/lib/invoices/book-supplier-bank-match'
+import { bookSupplierCreditRefund } from '@/lib/invoices/book-supplier-credit-refund'
 import type { SupplierInvoice } from '@/types'
 
 /**
@@ -46,7 +47,9 @@ export const POST = withRouteContext(
       return errorResponseFromCode('TX_CATEGORIZE_TX_NOT_FOUND', txLog, { requestId })
     }
 
-    if (transaction.amount >= 0) {
+    // Money in settles only a credit note that waits for its refund, which
+    // bookSupplierCreditRefund checks.
+    if (transaction.amount === 0) {
       return errorResponseFromCode('MATCH_SI_NOT_EXPENSE', txLog, {
         requestId,
         details: { amount: transaction.amount },
@@ -75,6 +78,30 @@ export const POST = withRouteContext(
       return errorResponseFromCode('MATCH_SI_ALREADY_PAID', txLog, {
         requestId,
         details: { currentStatus: invoice.status },
+      })
+    }
+
+    if (transaction.amount > 0) {
+      const refund = await bookSupplierCreditRefund(supabase, {
+        transaction,
+        invoice: invoice as SupplierInvoice,
+        userId: user.id,
+        companyId: companyId!,
+        log: txLog,
+        customLines,
+        force,
+        expectedJournalEntryId: expected_journal_entry_id ?? null,
+      })
+      if (!refund.ok) {
+        if (refund.error !== undefined) return errorResponse(refund.error, txLog, { requestId })
+        return errorResponseFromCode(refund.code, txLog, refund.details ? { requestId, details: refund.details } : { requestId })
+      }
+      return NextResponse.json({
+        success: true,
+        invoice_status: refund.invoiceStatus,
+        paid_amount: refund.paidAmount,
+        remaining_amount: refund.remainingAmount,
+        journal_entry_id: refund.journalEntryId,
       })
     }
 
