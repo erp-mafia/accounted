@@ -2708,8 +2708,9 @@ function UnmatchedUnderlagList({
         <div key={reason ?? 'unknown'}>
           {reason && <p className="text-foreground">{t(UNMATCHED_UNDERLAG_REASON[reason], { provider })}</p>}
           <ul className="space-y-0.5 tabular-nums">
+            {/* One Fortnox file can sit on several verifikat: the id alone repeats. */}
             {files.filter((file) => file.reason === reason).map((file) => (
-              <li key={file.uploadId}>{nameOf(file)}</li>
+              <li key={`${file.uploadId}|${file.label}|${file.date}`}>{nameOf(file)}</li>
             ))}
           </ul>
         </div>

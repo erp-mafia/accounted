@@ -83,6 +83,8 @@ export interface MigrationUnderlagFailedFile {
  *                      invoice's number, in the provider; '' when unknown
  *   date               the verifikat's date, when the provider dates it
  *   fiscal_year_start  instead of date when the provider names only the year
+ *   file_name          null when not known, or when the caller may not read
+ *                      documents
  */
 export type MigrationUnderlagUnmatchedFile = Pick<UnmatchedUnderlagFile, 'kind' | 'label' | 'reason'> & {
   file_name: string | null
@@ -90,12 +92,12 @@ export type MigrationUnderlagUnmatchedFile = Pick<UnmatchedUnderlagFile, 'kind' 
   fiscal_year_start?: string
 }
 
-function unmatchedFiles(provider: string, samples: unknown): MigrationUnderlagUnmatchedFile[] | undefined {
+function unmatchedFiles(provider: string, samples: unknown, nameFiles: boolean): MigrationUnderlagUnmatchedFile[] | undefined {
   if (!Array.isArray(samples)) return undefined
   return unmatchedUnderlagFiles(provider, samples).map((file) => ({
     kind: file.kind,
     label: file.label,
-    file_name: file.fileName,
+    file_name: nameFiles ? file.fileName : null,
     ...(file.date ? { [file.dateIsYearStart ? 'fiscal_year_start' : 'date']: file.date } : {}),
     reason: file.reason,
   }))
@@ -123,6 +125,8 @@ export async function migrationUnderlagStatus(
   supabase: SupabaseClient,
   companyId: string,
   provider: string,
+  /** nameFiles: whether the caller may read documents, and so their file names. */
+  { nameFiles }: { nameFiles: boolean },
 ): Promise<MigrationUnderlagStatus> {
   try {
     const [{ data, error }, fetch] = await Promise.all([
@@ -144,7 +148,7 @@ export async function migrationUnderlagStatus(
     if (!run || typeof run !== 'object' || run.provider !== provider) return { status: 'not_fetched' }
 
     const unreachable = Array.isArray(run.unreachableSources) ? run.unreachableSources : []
-    const unmatched = unmatchedFiles(provider, run.unmatchedSamples)
+    const unmatched = unmatchedFiles(provider, run.unmatchedSamples, nameFiles)
     const failed = failedFiles(run.failedSamples)
     return {
       status: run.needsReconnect === true ? 'needs_reconnect' : run.complete === true ? 'complete' : 'incomplete',

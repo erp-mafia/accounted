@@ -473,6 +473,23 @@ describe('gnubok_connect_migration', () => {
       expect(result.instructions).toContain('underlag.unmatched_files')
     })
 
+    it('gives the file name only to a key that may read documents', async () => {
+      const fileName = async (keyScopes: string[]) => {
+        const result = (await migrationTool.execute(
+          { provider: 'fortnox', __keyScopes: keyScopes }, COMPANY_ID, 'user-1',
+          run({
+            provider: 'fortnox', complete: true, total: 50, linked: 49, skipped: 0, unmatched: 1, failed: 0, locked: 0,
+            unmatchedSamples: [{ uploadId: 'u-1', voucher: 'C31', date: '2022-09-01', reason: 'no_verifikat', fileName: 'kvitto.pdf' }],
+          }) as never
+        )) as { underlag: { unmatched_files: { label: string; file_name: string | null }[] } }
+        expect(result.underlag.unmatched_files[0].label).toBe('C31')
+        return result.underlag.unmatched_files[0].file_name
+      }
+
+      expect(await fileName(['companies:read'])).toBeNull()
+      expect(await fileName(['companies:read', 'documents:read'])).toBe('kvitto.pdf')
+    })
+
     it('tells an unfinished run, and one waiting for a reconnect, apart from a finished one', async () => {
       const open = (await migrationTool.execute(
         { provider: 'fortnox' }, COMPANY_ID, 'user-1',
