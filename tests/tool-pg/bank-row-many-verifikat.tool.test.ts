@@ -1,0 +1,132 @@
+/**
+ * One bank row linked to MAX_BANK_ROW_VOUCHER_LINKS existing verifikat (a
+ * payment provider's payout that settles one verifikat per sale), and unlinked
+ * again, through the action every door calls and the real triggers.
+ *
+ * The triggers check every link row, and the deferred split guard sums them at
+ * commit, so the cap only holds if the database takes a full split in one
+ * statement inside its timeout. No mocked client can say that.
+ */
+import { randomUUID } from 'node:crypto'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
+import { eventBus } from '@/lib/events/bus'
+import { matchPairs, unmatchLink } from '@/lib/reconciliation/actions'
+import { MAX_BANK_ROW_VOUCHER_LINKS } from '@/lib/reconciliation/limits'
+import { insertCashAccount, insertTransaction, seedCompany } from '@/tests/pg/fixtures'
+import { getPool } from '@/tests/pg/setup'
+import { createToolPgClient } from './client'
+
+const SALE = 100
+/** The statement timeout of the hosted database's API roles. */
+const STATEMENT_TIMEOUT = '8s'
+
+let companyId: string
+let userId: string
+let accountKey: string
+let transactionId: string
+const entryIds = Array.from({ length: MAX_BANK_ROW_VOUCHER_LINKS }, () => randomUUID())
+
+/** One posted verifikat per sale, 1930 against 3001, posted together. */
+async function postSales(fiscalPeriodId: string): Promise<void> {
+  const client = await getPool().connect()
+  try {
+    await client.query('BEGIN')
+    await client.query(
+      `INSERT INTO public.journal_entries
+         (id, user_id, company_id, fiscal_period_id, voucher_number, voucher_series, entry_date, description, source_type, status)
+       SELECT id, $2, $3, $4, ordinality, 'A', '2026-06-01', 'Försäljning', 'manual', 'draft'
+         FROM unnest($1::uuid[]) WITH ORDINALITY AS sale (id, ordinality)`,
+      [entryIds, userId, companyId, fiscalPeriodId],
+    )
+    await client.query(
+      `INSERT INTO public.journal_entry_lines (journal_entry_id, account_number, debit_amount, credit_amount, currency, sort_order)
+       SELECT id, account_number, debit_amount, credit_amount, 'SEK', sort_order
+         FROM unnest($1::uuid[]) AS sale (id),
+              (VALUES ('1930', $2::numeric, 0::numeric, 0), ('3001', 0, $2::numeric, 1))
+                AS line (account_number, debit_amount, credit_amount, sort_order)`,
+      [entryIds, SALE],
+    )
+    await client.query("UPDATE public.journal_entries SET status = 'posted' WHERE id = ANY ($1::uuid[])", [entryIds])
+    await client.query('COMMIT')
+  } catch (err) {
+    await client.query('ROLLBACK')
+    throw err
+  } finally {
+    client.release()
+  }
+}
+
+const linksOf = async (): Promise<{ links: number; total: number }> => {
+  const { rows } = await getPool().query<{ links: number; total: number }>(
+    `SELECT count(*)::int AS links, coalesce(sum(allocated_amount), 0)::float AS total
+       FROM public.transaction_voucher_links WHERE transaction_id = $1`,
+    [transactionId],
+  )
+  return rows[0]
+}
+
+beforeAll(async () => {
+  const seeded = await seedCompany()
+  companyId = seeded.companyId
+  userId = seeded.userId
+  const cashAccountId = await insertCashAccount({ companyId, ledgerAccount: '1930' })
+  accountKey = `bank:${cashAccountId}`
+  await postSales(seeded.fiscalPeriodId)
+  transactionId = await insertTransaction({
+    companyId,
+    userId,
+    amount: SALE * entryIds.length,
+    date: '2026-06-01',
+    cashAccountId,
+  })
+}, 120_000)
+
+describe('one bank row against MAX_BANK_ROW_VOUCHER_LINKS verifikat', () => {
+  it('takes the links in one statement inside the statement timeout', async () => {
+    const client = await getPool().connect()
+    try {
+      await client.query('BEGIN')
+      await client.query(`SET LOCAL statement_timeout = '${STATEMENT_TIMEOUT}'`)
+      const inserted = await client.query(
+        `INSERT INTO public.transaction_voucher_links
+           (user_id, company_id, transaction_id, journal_entry_id, allocated_amount, role)
+         SELECT $2, $3, $4, id, $5, 'bank_line' FROM unnest($1::uuid[]) AS sale (id)`,
+        [entryIds, userId, companyId, transactionId, SALE],
+      )
+      expect(inserted.rowCount).toBe(entryIds.length)
+      await client.query('SET CONSTRAINTS ALL IMMEDIATE')
+    } finally {
+      await client.query('ROLLBACK')
+      client.release()
+    }
+  })
+
+  it('links every verifikat, announces each, and unlinks them all again', async () => {
+    const supabase = createToolPgClient({ actingUserId: userId })
+    // Counted, not delivered: what a delivery does is not under test here.
+    const emit = vi.spyOn(eventBus, 'emit').mockResolvedValue(undefined)
+    const announced = (type: string) => emit.mock.calls.filter(([event]) => event.type === type).length
+
+    const linked = await matchPairs(supabase, companyId, userId, accountKey, {
+      pairs: [{ external_ids: [transactionId], journal_entry_ids: entryIds }],
+    })
+
+    expect(linked?.skipped).toEqual([])
+    expect(linked?.applied).toHaveLength(entryIds.length)
+    expect(await linksOf()).toEqual({ links: entryIds.length, total: SALE * entryIds.length })
+    expect(announced('transaction.reconciled')).toBe(entryIds.length)
+    expect(announced('reconciliation.matched')).toBe(entryIds.length)
+
+    const unlinked = await unmatchLink(supabase, companyId, userId, accountKey, transactionId)
+
+    expect(unlinked).toMatchObject({ external_id: transactionId })
+    expect(await linksOf()).toEqual({ links: 0, total: 0 })
+    const { rows } = await getPool().query<{ named: number }>(
+      `SELECT jsonb_array_length(previous_state -> 'journal_entry_ids') AS named
+         FROM public.payment_match_log WHERE transaction_id = $1 AND action = 'unmatched'`,
+      [transactionId],
+    )
+    expect(rows).toEqual([{ named: entryIds.length }])
+    emit.mockRestore()
+  }, 180_000)
+})

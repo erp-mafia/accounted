@@ -9,7 +9,8 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { importsBankUndo } from '@/lib/operations/imports'
 import { undoBankImport } from '@/lib/import/bank-file/undo-operation'
 import type { OperationContext } from '@/lib/operations/types'
-import { createTableMockSupabase } from '@/tests/helpers'
+import { createTableMockSupabase, POSTGREST_MAX_ROWS } from '@/tests/helpers'
+import { createGatewaySupabase } from '@/tests/gateway-supabase'
 
 const COMPANY_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
 const IMPORT_ID = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
@@ -71,6 +72,32 @@ describe('undoBankImport by transaction id', () => {
     expect(lookup).toContainEqual(['id', TX_ID])
     expect(lookup).toContainEqual(['company_id', COMPANY_ID])
     expect(client.supabase.rpc).not.toHaveBeenCalled()
+  })
+
+  it('counts a row as booked although a large split fills the first answer of links', async () => {
+    const row = (id: string) => ({
+      id,
+      company_id: COMPANY_ID,
+      bank_file_import_id: IMPORT_ID,
+      journal_entry_id: null,
+      invoice_id: null,
+      supplier_invoice_id: null,
+    })
+    const link = (n: number, transaction_id: string) => ({ id: String(n).padStart(6, '0'), company_id: COMPANY_ID, transaction_id })
+    const { supabase, unmodelled } = createGatewaySupabase({
+      company_members: [{ company_id: COMPANY_ID, user_id: 'user-1', role: 'owner' }],
+      bank_file_imports: [{ id: IMPORT_ID, company_id: COMPANY_ID, status: 'completed' }],
+      transactions: [row('tx-split'), row('tx-linked'), row('tx-open')],
+      transaction_voucher_links: [
+        ...Array.from({ length: POSTGREST_MAX_ROWS }, (_, i) => link(i, 'tx-split')),
+        link(POSTGREST_MAX_ROWS, 'tx-linked'),
+      ],
+    })
+
+    const outcome = await undoBankImport({ ...ctxWith(makeClient({})), supabase }, IMPORT_ID, { dryRun: true })
+
+    expect(outcome).toMatchObject({ ok: true, preview: { would_delete_transactions: 1, skipped_booked: 2 } })
+    expect(unmodelled).toEqual([])
   })
 
   it('runs the undo RPC on the resolved import', async () => {

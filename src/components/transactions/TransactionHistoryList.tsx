@@ -15,6 +15,7 @@ import {
   DropdownMenuSeparator,
 } from '@/components/ui/dropdown-menu'
 import { cn, formatDate, formatRowAmount } from '@/lib/utils'
+import { MAX_LISTED_ROW_VOUCHERS } from '@/lib/reconciliation/limits'
 import { embeddedVoucherLabel, getLinkedJournalEntryIds } from '@/lib/transactions/is-booked'
 import { isImportedTransaction } from '@/lib/transactions/origin'
 import { bankRowCategoryLabel } from '@/lib/transactions/row-category-label'
@@ -548,7 +549,7 @@ function BankHistoryRow({
                   reads V200, V201 when the fetch embedded the voucher, else
                   the generic label. */}
               <span className="flex w-max max-w-[6rem] flex-wrap justify-end gap-x-2 @xl:max-w-[9rem] @3xl:max-w-[18rem]">
-                {linkedEntryIds.map((entryId, index) => {
+                {linkedEntryIds.slice(0, MAX_LISTED_ROW_VOUCHERS).map((entryId, index) => {
                   const link = voucherLinks.find((l) => l.journal_entry_id === entryId)
                   return (
                     <VoucherPeekLink
@@ -561,6 +562,9 @@ function BankHistoryRow({
                     </VoucherPeekLink>
                   )
                 })}
+                {linkedEntryIds.length > MAX_LISTED_ROW_VOUCHERS && (
+                  <span className="text-muted-foreground">{t('more_vouchers')}</span>
+                )}
               </span>
             </>
           ) : isIgnored ? (

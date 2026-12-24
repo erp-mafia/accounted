@@ -9,6 +9,7 @@ import {
   cancelOrphanedEntry,
   commitStornoOrCorrectionDraft,
 } from '../engine'
+import { POSTGREST_MAX_ROWS } from '@/tests/helpers'
 import { runWithActor } from '../actor-context-node'
 import {
   AccountsNotInChartError,
@@ -2294,9 +2295,13 @@ describe('reverseEntry: bank transaction unlink', () => {
     const linkOps: RecordedWrite[] = []
     let linkSelectCall = 0
 
-    function recorder(list: RecordedWrite[], resolveWith: (current: RecordedWrite) => unknown) {
+    function recorder(
+      list: RecordedWrite[],
+      resolveWith: (current: RecordedWrite, page: [number, number]) => unknown,
+    ) {
       const b: Record<string, unknown> = {}
       let current: RecordedWrite = { filters: [] }
+      let page: [number, number] = [0, POSTGREST_MAX_ROWS - 1]
       const start = (op: string) =>
         vi.fn().mockImplementation((payload?: unknown) => {
           current = { op, payload, filters: [] }
@@ -2315,7 +2320,13 @@ describe('reverseEntry: bank transaction unlink', () => {
       b.in = filter('in')
       b.is = filter('is')
       b.neq = filter('neq')
-      b.then = (resolve: (v: unknown) => void) => resolve(resolveWith(current))
+      // A paged read: its window decides which rows the answer holds.
+      b.order = vi.fn().mockImplementation(() => b)
+      b.range = vi.fn().mockImplementation((from: number, to: number) => {
+        page = [from, to]
+        return b
+      })
+      b.then = (resolve: (v: unknown) => void) => resolve(resolveWith(current, page))
       return b
     }
 
@@ -2349,7 +2360,7 @@ describe('reverseEntry: bank transaction unlink', () => {
           )
         }
         if (table === 'transaction_voucher_links') {
-          return recorder(linkOps, (current) => {
+          return recorder(linkOps, (current, [from, to]) => {
             if (current.op !== 'select') return { error: null }
             if (linkSelectCall++ === 0) {
               return { data: (opts.voucherLinks ?? []).map((transaction_id) => ({ transaction_id })), error: null }
@@ -2357,7 +2368,7 @@ describe('reverseEntry: bank transaction unlink', () => {
             const rows = (opts.remainingLinks ?? []).map((r) =>
               typeof r === 'string' ? { transaction_id: r, role: 'bank_line', allocated_amount: 0 } : r,
             )
-            return { data: rows, error: null }
+            return { data: rows.slice(from, Math.min(to + 1, from + POSTGREST_MAX_ROWS)), error: null }
           })
         }
         return createMockChain()
@@ -2520,6 +2531,34 @@ describe('reverseEntry: bank transaction unlink', () => {
 
     expect(linkOps.map((o) => o.op)).toEqual(['select', 'delete', 'select'])
     expect(txWrites.map((w) => w.op)).toEqual(['select'])
+  })
+
+  it('reads every link the rows still hold: a large split does not push another row out of the answer', async () => {
+    // tx-many was settled by entry-1 and by more verifikat than one answer
+    // holds rows; tx-other still sums to its amount on its own link, which
+    // comes last. A cut read would release tx-other although it is booked.
+    const { supabase, txWrites, linkOps } = setup({
+      voucherLinks: ['tx-many', 'tx-other'],
+      remainingLinks: [
+        ...Array.from({ length: POSTGREST_MAX_ROWS + 200 }, () => ({
+          transaction_id: 'tx-many',
+          role: 'bank_line',
+          allocated_amount: 100,
+        })),
+        { transaction_id: 'tx-other', role: 'bank_line', allocated_amount: 500 },
+      ],
+      txRows: [
+        { id: 'tx-many', amount: 100 * (POSTGREST_MAX_ROWS + 201), journal_entry_id: null },
+        { id: 'tx-other', amount: 500, journal_entry_id: null },
+      ],
+    })
+
+    await reverseEntry(supabase as never, 'company-1', 'user-1', 'entry-1')
+
+    const dropped = linkOps.filter((op) => op.op === 'delete').at(-1)
+    expect(dropped?.filters).toContainEqual(['in', 'transaction_id', ['tx-many']])
+    const release = txWrites.find((write) => write.op === 'update')
+    expect(release?.filters).toContainEqual(['in', 'id', ['tx-many']])
   })
 
   it('runs the release RPC before the junction cleanup, and the storno still completes when the RPC fails', async () => {

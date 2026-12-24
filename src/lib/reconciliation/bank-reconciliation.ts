@@ -23,11 +23,12 @@ import {
 } from '@/lib/bookkeeping/ledger-line-amount'
 import { createLogger } from '@/lib/logger'
 import { chunk } from '@/lib/utils'
+import { mapWithConcurrency } from '@/lib/concurrency'
 import { addDaysIso, todayIsoStockholm } from '@/lib/dates/iso'
 import { resolveLedgerSettlements } from './ledger-settlement-store'
 import { readCandidateSlices, type CandidateLineKey } from './candidate-slices'
 import { findOpeningBalanceFloor, sumAccountBalance } from './gl-balance'
-import { ID_READ_CHUNK, MAX_BANK_ROW_SPLIT } from './limits'
+import { ID_READ_CHUNK, LINK_EVENT_CONCURRENCY, MAX_BANK_ROW_VOUCHER_LINKS } from './limits'
 import { DEFAULT_SETTLEMENT_ACCOUNT } from './cash-account-scope'
 import { mergeRejectedPairs, readRejectedPairs, readVouchersOfRejectedInvoices, type RejectedPairs } from './rejected-pairs'
 import { linkBasisForReconciliationMethod, type LinkEvidence } from '@/lib/links/link-basis'
@@ -1775,8 +1776,8 @@ export async function linkTransactionToVouchers(
   if (journalEntryIds.length < 2) {
     return refused('INVALID_SPLIT', 'En delning kräver minst två verifikat.')
   }
-  if (journalEntryIds.length > MAX_BANK_ROW_SPLIT) {
-    return refused('INVALID_SPLIT', `En delning kan omfatta högst ${MAX_BANK_ROW_SPLIT} verifikat.`)
+  if (journalEntryIds.length > MAX_BANK_ROW_VOUCHER_LINKS) {
+    return refused('INVALID_SPLIT', `En delning kan omfatta högst ${MAX_BANK_ROW_VOUCHER_LINKS} verifikat.`)
   }
 
   const { data: txRow, error: txError } = await supabase
@@ -2085,7 +2086,7 @@ export async function linkTransactionToVouchers(
       reconciliation_method: 'manual',
     },
   })
-  for (const a of resolved) {
+  await mapWithConcurrency(resolved, LINK_EVENT_CONCURRENCY, async (a) => {
     try {
       await eventBus.emit({
         type: 'transaction.reconciled',
@@ -2100,7 +2101,7 @@ export async function linkTransactionToVouchers(
     } catch {
       // Non-critical
     }
-  }
+  })
 
   return { success: true, allocations: resolved }
 }
@@ -2161,16 +2162,22 @@ export async function unlinkReconciliation(
   // previous_journal_entry_id are never null for a split row.
   const previousJournalEntryIds: string[] = tx.journal_entry_id ? [tx.journal_entry_id as string] : []
   if (!tx.journal_entry_id) {
-    const { data: junctionRows, error: junctionError } = await supabase
-      .from('transaction_voucher_links')
-      .select('journal_entry_id')
-      .eq('company_id', companyId)
-      .eq('transaction_id', transactionId)
-    if (junctionError) {
-      return { success: false, code: 'DB_ERROR', error: 'Failed to read transaction links', cause: junctionError }
-    }
-    for (const row of (junctionRows ?? []) as Array<{ journal_entry_id: string }>) {
-      previousJournalEntryIds.push(row.journal_entry_id)
+    // Paged: a split of up to MAX_BANK_ROW_VOUCHER_LINKS verifikat is more
+    // than one answer holds, and the audit row must name every one.
+    try {
+      const junctionRows = await fetchAllRows<{ journal_entry_id: string }>(({ from, to }) =>
+        supabase
+          .from('transaction_voucher_links')
+          .select('journal_entry_id')
+          .eq('company_id', companyId)
+          .eq('transaction_id', transactionId)
+          .order('id')
+          .range(from, to),
+      )
+      for (const row of junctionRows) previousJournalEntryIds.push(row.journal_entry_id)
+    } catch (err) {
+      const cause = err instanceof Error ? err : new Error(String(err))
+      return { success: false, code: 'DB_ERROR', error: 'Failed to read transaction links', cause }
     }
     if (previousJournalEntryIds.length === 0) {
       return { success: false, code: 'NOT_LINKED', error: 'Transaction is not linked to any journal entry' }

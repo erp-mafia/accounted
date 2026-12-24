@@ -79,7 +79,7 @@ import {
   fetchGLLinesForMatching,
 } from '../bank-reconciliation'
 import type { UnlinkedGLLine } from '../bank-reconciliation'
-import { ID_READ_CHUNK, MAX_BANK_ROW_SPLIT } from '../limits'
+import { ID_READ_CHUNK, LINK_EVENT_CONCURRENCY, MAX_BANK_ROW_VOUCHER_LINKS } from '../limits'
 import {
   createQueuedMockSupabase,
   createTableMockSupabase,
@@ -87,7 +87,9 @@ import {
   type TableMockResolver,
   type TableMockResult,
 } from '@/tests/helpers'
+import { createGatewaySupabase } from '@/tests/gateway-supabase'
 import { eventBus } from '@/lib/events/bus'
+import { chunk } from '@/lib/utils'
 
 /** The basis a person's own link records (src/lib/links/link-basis.ts). */
 const MANUAL = { linkBasis: { basis: 'user_confirmed' as const } }
@@ -3121,15 +3123,15 @@ describe('linkTransactionToVouchers', () => {
     expect(supabase.from).not.toHaveBeenCalled()
   })
 
-  it('refuses a split over more than MAX_BANK_ROW_SPLIT verifikat before reading anything', async () => {
+  it('refuses a split over more than MAX_BANK_ROW_VOUCHER_LINKS verifikat before reading anything', async () => {
     const { supabase } = createQueuedMockSupabase()
-    const tooMany = Array.from({ length: MAX_BANK_ROW_SPLIT + 1 }, (_, i) => ({ journal_entry_id: `je-${i}` }))
+    const tooMany = Array.from({ length: MAX_BANK_ROW_VOUCHER_LINKS + 1 }, (_, i) => ({ journal_entry_id: `je-${i}` }))
 
     const result = await linkTransactionToVouchers(supabase as never, 'company-1', 'tx-1', tooMany, 'user-1')
 
     expect(result).toEqual({
       success: false,
-      error: `En delning kan omfatta högst ${MAX_BANK_ROW_SPLIT} verifikat.`,
+      error: `En delning kan omfatta högst ${MAX_BANK_ROW_VOUCHER_LINKS} verifikat.`,
       code: 'INVALID_SPLIT',
     })
     expect(supabase.from).not.toHaveBeenCalled()
@@ -3179,6 +3181,62 @@ describe('linkTransactionToVouchers', () => {
     const inserts = findCalls('transaction_voucher_links', 'insert')
     expect(inserts).toHaveLength(1)
     expect(inserts[0][0]).toHaveLength(138)
+  })
+
+  it('links a payout of MAX_BANK_ROW_VOUCHER_LINKS verifikat in one insert, and sends its events a few at a time', async () => {
+    const ids = Array.from({ length: MAX_BANK_ROW_VOUCHER_LINKS }, (_, i) => `je-sale-${i}`)
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: freeTx({ amount: 100 * ids.length }) })
+    enqueue({ data: [] }) // bank_row_anchors via payment
+    for (const part of chunk(ids, ID_READ_CHUNK)) {
+      enqueue({ data: part.map((id, i) => ({ id, status: 'posted', voucher_series: 'A', voucher_number: i + 1 })) })
+    }
+    for (const part of chunk(ids, ID_READ_CHUNK)) {
+      enqueue({
+        data: part.map((id) => ({
+          journal_entry_id: id,
+          debit_amount: 100,
+          credit_amount: 0,
+          currency: null,
+          amount_in_currency: null,
+        })),
+      })
+    }
+    for (const _part of chunk(ids, ID_READ_CHUNK)) {
+      enqueue({ data: [] }) // bank_line slices held by other rows
+      enqueue({ data: [] }) // pointers
+    }
+    enqueue({ data: [{ id: 'tx-1' }] }) // lock UPDATE
+    enqueue({ data: null }) // junction insert
+    enqueue({ data: null }) // payment_match_log
+
+    const announced: string[] = []
+    let inFlight = 0
+    let mostInFlight = 0
+    eventBus.on('transaction.reconciled', async (payload) => {
+      announced.push(payload.journalEntryId)
+      mostInFlight = Math.max(mostInFlight, ++inFlight)
+      await new Promise((resolve) => setImmediate(resolve))
+      inFlight--
+    })
+
+    const result = await linkTransactionToVouchers(
+      supabase as never,
+      'company-1',
+      'tx-1',
+      ids.map((id) => ({ journal_entry_id: id })),
+      'user-1',
+      '1930',
+    )
+
+    expect(result.success).toBe(true)
+    // All or nothing: the links are one statement, never several.
+    const inserts = findCalls('transaction_voucher_links', 'insert')
+    expect(inserts).toHaveLength(1)
+    expect((inserts[0][0] as Array<{ journal_entry_id: string }>).map((row) => row.journal_entry_id)).toEqual(ids)
+    // Every verifikat is announced once, side by side but never more than the cap.
+    expect([...announced].sort()).toEqual([...ids].sort())
+    expect(mostInFlight).toBe(LINK_EVENT_CONCURRENCY)
   })
 
   it('refuses a transaction that is already booked: junction row, live pointer, payment row, or ignored', async () => {
@@ -3689,6 +3747,30 @@ describe('unlinkReconciliation', () => {
     expect(result.success).toBe(false)
     expect(result.code).toBe('LINK_IS_BOOKING')
     expect(result.error).toContain('Cannot unlink')
+  })
+
+  it('names every verifikat of a split that holds more links than one answer does', async () => {
+    const ids = Array.from({ length: MAX_BANK_ROW_VOUCHER_LINKS }, () => crypto.randomUUID())
+    const { supabase, requestsTo, unmodelled } = createGatewaySupabase({
+      transactions: [{ id: 'tx-1', company_id: 'company-1', journal_entry_id: null, reconciliation_method: 'manual' }],
+      transaction_voucher_links: ids.map((journal_entry_id) => ({
+        id: crypto.randomUUID(),
+        company_id: 'company-1',
+        transaction_id: 'tx-1',
+        journal_entry_id,
+      })),
+    })
+
+    const result = await unlinkReconciliation(supabase, 'company-1', 'tx-1', 'user-1')
+
+    expect(result.success).toBe(true)
+    expect([...(result.previousJournalEntryIds ?? [])].sort()).toEqual([...ids].sort())
+    const [logged] = requestsTo('payment_match_log')
+    const row = (Array.isArray(logged.body) ? logged.body[0] : logged.body) as {
+      previous_state: { journal_entry_ids: string[] }
+    }
+    expect(row.previous_state.journal_entry_ids).toHaveLength(ids.length)
+    expect(unmodelled).toEqual([])
   })
 
   it('codes the other refusals so the doors answer them typed (PH 194)', async () => {
