@@ -122,6 +122,14 @@ describe('payFromDocumentDetails', () => {
     expect(held({})).toBe(false)
   })
 
+  it('asks for what is due, not for the total, when the document deducts what was settled before', () => {
+    const amount = (prepaidAmount: number) => payFromDocumentDetails(reading({ totals: { total: 826.33, prepaidAmount } }), null).amount
+    expect(amount(26.94)).toBe(799.39)
+    expect(amount(0)).toBe(826.33)
+    // Settled in full: nothing to pay.
+    expect(amount(826.33)).toBeNull()
+  })
+
   it('has no amount when the reading has no positive total, and keeps the document\'s currency', () => {
     expect(payFromDocumentDetails(reading({ totals: { total: null } }), null).amount).toBeNull()
     expect(payFromDocumentDetails(reading({ totals: { total: -500 } }), null).amount).toBeNull()

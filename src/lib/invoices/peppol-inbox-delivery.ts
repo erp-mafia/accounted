@@ -93,7 +93,13 @@ export function peppolDocumentToExtraction(document: PeppolInboundDocument): Inv
 
   const subtotal = document.totals.taxExclusive ?? document.totals.lineExtension
   const vatAmount = document.totals.taxAmount
-  const total = document.totals.payable ?? document.totals.taxInclusive
+  // What the invoice bills is what is booked; what it deducts as settled before
+  // is kept beside it, and the amount due is the total less that (BT-115 =
+  // BT-112 - BT-113, prepaidDeduction). Under a payable amount below zero there
+  // is no such reading, and the payable amount stands alone.
+  const { payable } = document.totals
+  const prepaid = payable !== null && payable >= 0 ? Math.max(document.totals.prepaid ?? 0, 0) : 0
+  const total = payable !== null ? payable + prepaid : document.totals.taxInclusive
 
   return {
     // A UBL CreditNote says what it is: the inbox routes it to crediting the
@@ -130,6 +136,7 @@ export function peppolDocumentToExtraction(document: PeppolInboundDocument): Inv
       roundingAmount: document.totals.payableRounding !== null && document.totals.payableRounding !== 0
         ? roundOre(document.totals.payableRounding * sign)
         : null,
+      ...(prepaid > 0 ? { prepaidAmount: roundOre(prepaid) } : {}),
     },
     vatBreakdown,
     // Structured e-invoice: the numbers are the sender's own, not a model's reading.
