@@ -46,6 +46,7 @@ import {
 } from '@/lib/documents/inbox-item-state'
 import { recordInboxDecision, snapshotInboxExtraction } from '@/lib/suggestion-log/inbox'
 import { passed, type DecisionCheck } from '@/lib/suggestion-log/checks'
+import { whereNotPlacedByAPerson } from '@/lib/intake/sorted-place'
 import { intakeSourceForInboxItem, type IntakeSourceId } from '@/lib/intake/sources'
 import { mirrorCorrectedReadingToDocument } from '@/lib/documents/reading-correction'
 import { correctionPaths, withPersonFields } from '@/lib/documents/person-corrections'
@@ -469,7 +470,10 @@ export async function deleteInboxItem(
   inboxItemId: string,
   options: {
     dryRun?: boolean
-    /** Why the system takes it out (a copy, a private purchase), kept on the decision row so Senast borttagna can say it. */
+    /**
+     * Why the system takes it out (a copy, a private purchase), kept on the decision row so Senast borttagna can say it.
+     * With it, an item a person has decided the place of (placedByAPerson) is left: INBOX_ITEM_NOT_FOUND.
+     */
     because?: DecisionCheck
   } = {},
 ): Promise<OperationOutcome<{ id: string; deleted: true }>> {
@@ -496,12 +500,16 @@ export async function deleteInboxItem(
   // Deleting the item dismisses the model's reading of its underlag.
   const extractionSnapshot = await snapshotInboxExtraction(ctx.supabase, ctx.companyId, item)
 
-  const { error } = await ctx.supabase
-    .from('invoice_inbox_items')
-    .delete()
-    .eq('id', inboxItemId)
-    .eq('company_id', ctx.companyId)
-  if (error) return failed(error)
+  const removal = ctx.supabase.from('invoice_inbox_items').delete().eq('id', inboxItemId).eq('company_id', ctx.companyId)
+  if (options.because) {
+    // In the delete itself: the person may have put it back, or marked it Klar, while the system judged it.
+    const { data: removed, error } = await whereNotPlacedByAPerson(removal).select('id')
+    if (error) return failed(error)
+    if ((removed ?? []).length === 0) return NOT_FOUND
+  } else {
+    const { error } = await removal
+    if (error) return failed(error)
+  }
   // Deleting ran one guard: the item was neither converted nor booked.
   await recordInboxDecision(
     ctx.supabase,

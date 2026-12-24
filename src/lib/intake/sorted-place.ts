@@ -5,17 +5,17 @@
  * client lists read it: Inkommande, Att göra, Gjort and the counts, and
  * through them pages that never sort anything.
  *
- * The columns are on a row only for a company the inflow_sorter switch is on
- * for; without them every reading here answers as if nothing was sorted, so
- * the lists read as before.
+ * The lists read the columns only for a company the inflow_sorter switch is
+ * on for; without them every reading here answers as if nothing was sorted,
+ * so the lists read as before. What a person decided (placedByAPerson) is
+ * written and read for every company, since Arkiv's routing heeds it too.
  */
 import type { SortReason } from './sorter'
 
 /**
  * The sorter's columns as a select fragment (invoice_inbox_items,
- * 20261217160100): read beside an item's own only where the switch is on, so
- * a company switched off reads nothing new. tests/schema/schema-guard.ts
- * reads it as a fragment.
+ * 20261217160100), which the lists read beside an item's own only where the
+ * switch is on. tests/schema/schema-guard.ts reads it as a fragment.
  */
 export const INBOX_ITEM_SORTED_PLACE = 'sorted_as, sort_reason, sort_confidence, sorted_at, concerns_supplier_invoice_id, handled_at, handled_by'
 
@@ -25,6 +25,24 @@ export interface SortedItemFields {
   sorted_at?: string | null
   concerns_supplier_invoice_id?: string | null
   handled_at?: string | null
+}
+
+/**
+ * A person decided the item's place: put it back in Inkommande (returnToInbox),
+ * from Senast borttagna (restoreInboxItem) or by its type in Dokument
+ * (invoice-inbox/lib/route-from-arkiv.ts), or marked its task Klar. The sorter
+ * neither takes it out nor sorts it (inbox-sort.ts), and Arkiv's routing does
+ * not move it to Dokument on the model's type.
+ */
+export function placedByAPerson(item: SortedItemFields): boolean {
+  return !!item.handled_at || item.sort_reason === 'person_returned'
+}
+
+/** Not placedByAPerson, as a filter on what the system writes or removes by itself: a person may have decided since it read the item. */
+export function whereNotPlacedByAPerson<Query>(query: Query): Query {
+  return (query as unknown as { is(column: string, value: null): { or(filters: string): unknown } })
+    .is('handled_at', null)
+    .or('sort_reason.is.null,sort_reason.neq.person_returned') as Query
 }
 
 /** The reasons a reminder or a copy is linked by: the links that take an item out of the to-do lists. */

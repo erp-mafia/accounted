@@ -75,7 +75,7 @@ export type SortDestination = (typeof SORT_DESTINATIONS)[number]
  *     bill_seen                an amount on a letter or another document (inboxSawABill)
  *     unknown                  nothing says otherwise
  *     person_returned          a person put it back in Inkommande (Ångra on a link, Lägg i Inkommande on a
- *                              task): never sorted again
+ *                              task, from Senast borttagna, or by its type in Dokument): never sorted again
  *   link_invoice
  *     reminder_invoice_number  a reminder, the supplier card's invoice with its number and date
  *     reminder_same_document   a reminder, the supplier card's invoice with its OCR, date and amount
@@ -351,8 +351,9 @@ export function putInUnderlagByAPerson(
  * Whether a document Arkiv typed as a record (an agreement, a decision, minutes) leaves Inkommande for Dokument,
  * and on whose type: Arkiv's routing (route-from-arkiv.ts) moves an open item by it, and sortReading's rule 6
  * decides by it, so the two never disagree. Only for a company that sees the Dokument section, never when the
- * inbox reader saw a bill in it (inboxSawABill), and a person's own upload only on a person's type. Null when it
- * stays. Whether the type is one Underlag books from, and whether the item is still open, are the caller's.
+ * inbox reader saw a bill in it (inboxSawABill), and what a person put in Underlag or back there (personUpload) only
+ * on a person's type. Null when it stays. Whether the type is one Underlag books from, and whether the item is still
+ * open, are the caller's.
  */
 export function leavesForDokument(input: {
   reading: Record<string, unknown> | null | undefined
