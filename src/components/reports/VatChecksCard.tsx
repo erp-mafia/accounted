@@ -56,36 +56,17 @@ type SupplierType = RcSupplierType
 type SupplyType = RcSupplyType
 type GapClassification = RcGapClassification
 
-const SUPPLIER_LABELS: Record<SupplierType, string> = {
-  eu_business: 'EU-leverantör',
-  non_eu_business: 'Utanför EU',
-  swedish_business: 'Svensk omvänd skattskyldighet',
-}
-const SUPPLY_LABELS: Record<SupplyType, string> = {
-  service: 'tjänst',
-  goods: 'vara',
-}
-/** Chip labels (sentence case); SUPPLY_LABELS stays lowercase for dialog prose. */
-const SUPPLY_DISPLAY: Record<SupplyType, string> = {
-  service: 'Tjänst',
-  goods: 'Vara',
-}
-
-const SUPPLIER_ITEMS = [
-  { id: 'eu_business', label: 'EU-leverantör' },
-  { id: 'non_eu_business', label: 'Utanför EU' },
-  { id: 'swedish_business', label: 'Svensk omvänd skattskyldighet' },
-]
+/**
+ * The supplier types in the order the chip lists them. Each is named by
+ * reports.vat_basis_supplier_<type> on a chip and by
+ * reports.vat_basis_supplier_<type>_prose inside the confirm's sentence.
+ */
+const SUPPLIER_TYPES: SupplierType[] = ['eu_business', 'non_eu_business', 'swedish_business']
 
 // Non-EU + goods is import VAT (ruta 50/60-62), not reverse charge: the
 // goods choice disappears entirely for non-EU suppliers.
-const supplyItemsFor = (supplierType: SupplierType | null) =>
-  supplierType === 'non_eu_business'
-    ? [{ id: 'service', label: 'Tjänst' }]
-    : [
-        { id: 'service', label: 'Tjänst' },
-        { id: 'goods', label: 'Vara' },
-      ]
+const supplyTypesFor = (supplierType: SupplierType | null): SupplyType[] =>
+  supplierType === 'non_eu_business' ? ['service'] : ['service', 'goods']
 
 /** How many verifikat render before the "Visa alla" toggle. */
 const GAP_PREVIEW_COUNT = 5
@@ -143,6 +124,11 @@ export function VatChecksCard({
 }) {
   const t = useTranslations('reports')
   const errorLocale = useLocale() as ErrorLocale
+  const supplierLabel = (type: SupplierType) => t(`vat_basis_supplier_${type}`)
+  const supplyLabel = (type: SupplyType) => t(`vat_basis_supply_${type}`)
+  const supplierItems = SUPPLIER_TYPES.map((id) => ({ id, label: supplierLabel(id) }))
+  const supplyItemsFor = (supplierType: SupplierType | null) =>
+    supplyTypesFor(supplierType).map((id) => ({ id, label: supplyLabel(id) }))
   const { toast } = useToast()
   const { canWrite } = useCanWrite()
   const { dialogProps, confirm } = useDestructiveConfirm()
@@ -294,12 +280,12 @@ export function VatChecksCard({
         return {
           ok: false,
           resolved: json?.error?.code === 'VAT_RC_BASIS_NOTHING_MISSING',
-          message: getErrorMessage(json, { locale: errorLocale, fallback: 'Kunde inte korrigera verifikatet' }),
+          message: getErrorMessage(json, { locale: errorLocale, fallback: t('vat_basis_fix_failed') }),
         }
       }
       return { ok: true, correctedId: json?.data?.correctedId }
     } catch {
-      return { ok: false, resolved: false, message: 'Kunde inte korrigera verifikatet' }
+      return { ok: false, resolved: false, message: t('vat_basis_fix_failed') }
     }
   }
 
@@ -366,14 +352,14 @@ export function VatChecksCard({
     const preselectedCount = gaps.filter((g) => !overrides[rowKey(g)]?.supplierType && g.supplierDefault).length
     const sharedCount = gaps.length - ownCount - preselectedCount
     const ok = await confirm({
-      title: `Korrigera ${targets.length} verifikat?`,
+      title: t('vat_basis_fix_all_confirm_title', { count: targets.length }),
       description: [
         t('vat_basis_fix_all_confirm', { count: targets.length }),
         sharedCount > 0 && sharedSel.supplierType
           ? t('vat_basis_fix_all_confirm_shared', {
               count: sharedCount,
-              supplier: SUPPLIER_LABELS[sharedSel.supplierType].toLowerCase(),
-              supply: SUPPLY_LABELS[sharedSel.supplyType],
+              supplier: t(`vat_basis_supplier_${sharedSel.supplierType}_prose`),
+              supply: t(`vat_basis_supply_${sharedSel.supplyType}_prose`),
             })
           : null,
         preselectedCount > 0 ? t('vat_basis_fix_all_confirm_preselected', { count: preselectedCount }) : null,
@@ -382,7 +368,7 @@ export function VatChecksCard({
         .filter(Boolean)
         .join(' '),
       variant: 'warning',
-      confirmLabel: 'Korrigera alla',
+      confirmLabel: t('vat_basis_fix_all_confirm_label'),
     })
     if (!ok) return
 
@@ -525,7 +511,7 @@ export function VatChecksCard({
         {checks.length === 0 && passed.length === 0 && (
           <div className="flex items-center gap-2 text-sm text-muted-foreground">
             <CheckCircleIcon className="h-4 w-4 text-success" />
-            Inga fel hittades i underlaget för perioden.
+            {t('vat_checks_none_found')}
           </div>
         )}
         {checks.length > 0 && unreviewed.length === 0 && (
@@ -641,13 +627,13 @@ export function VatChecksCard({
               >
                 {rcBasisAdvisory
                   ? t('vat_basis_advisory_heading', { count: verifikatCount })
-                  : `Verifikat som saknar basbelopp (${verifikatCount})`}
+                  : t('vat_basis_heading', { count: verifikatCount })}
               </h3>
               <div className="h-px flex-1 bg-border/60" />
             </div>
 
             {gapsLoading ? (
-              <LateReveal aria-label="Söker berörda verifikat">
+              <LateReveal aria-label={t('vat_basis_loading')}>
                 {[1, 2, 3].map((i) => (
                   <div key={i} className="flex h-11 items-center gap-6 border-b-hairline">
                     <Skeleton className="h-3.5 w-16" />
@@ -657,12 +643,9 @@ export function VatChecksCard({
                 ))}
               </LateReveal>
             ) : gapsFailed ? (
-              <LoadError title="Kunde inte hämta verifikatlistan" onRetry={() => setGapsResult(null)} />
+              <LoadError title={t('vat_basis_load_failed')} onRetry={() => setGapsResult(null)} />
             ) : gaps.length === 0 ? (
-              <p className="text-sm text-muted-foreground">
-                Inga verifikat hittades. Bristen kan ligga utanför perioden eller i
-                bokföring som inte är bokförd.
-              </p>
+              <p className="text-sm text-muted-foreground">{t('vat_basis_none')}</p>
             ) : (
               <>
                 {rcBasisAdvisory && (
@@ -675,7 +658,7 @@ export function VatChecksCard({
                 {!rcBasisAdvisory && (
                 <div className="flex flex-wrap items-center gap-2">
                   <ContextPicker
-                    items={SUPPLIER_ITEMS}
+                    items={supplierItems}
                     value={sharedSel.supplierType}
                     onChange={(value) => {
                       const supplierType = value as SupplierType
@@ -690,10 +673,10 @@ export function VatChecksCard({
                     }}
                     triggerLabel={
                       sharedSel.supplierType
-                        ? SUPPLIER_LABELS[sharedSel.supplierType]
+                        ? supplierLabel(sharedSel.supplierType)
                         : t('vat_basis_supplier_placeholder')
                     }
-                    ariaLabel="Leverantörstyp"
+                    ariaLabel={t('vat_basis_supplier_type_aria')}
                     disabled={busy}
                   />
                   <ContextPicker
@@ -702,13 +685,13 @@ export function VatChecksCard({
                     onChange={(value) =>
                       setSharedSel((prev) => ({ ...prev, supplyType: value as SupplyType }))
                     }
-                    triggerLabel={SUPPLY_DISPLAY[sharedSel.supplyType]}
-                    ariaLabel="Typ av inköp"
+                    triggerLabel={supplyLabel(sharedSel.supplyType)}
+                    ariaLabel={t('vat_basis_supply_type_aria')}
                     disabled={busy}
                   />
                   <Button size="toolbar" onClick={handleFixAll} disabled={!canWrite || busy} loading={bulkProgress !== null}>
                     {bulkProgress === null && <CheckCircleIcon className="h-4 w-4" />}
-                    Korrigera alla ({verifikatCount})
+                    {t('vat_basis_fix_all_button', { count: verifikatCount })}
                   </Button>
                 </div>
                 )}
@@ -720,12 +703,14 @@ export function VatChecksCard({
 
                 {bulkProgress && (
                   <p role="status" className="text-sm text-muted-foreground">
-                    Korrigerar {Math.min(bulkProgress.done + 1, bulkProgress.total)} av{' '}
-                    {bulkProgress.total}...
+                    {t('vat_basis_fix_all_progress', {
+                      current: Math.min(bulkProgress.done + 1, bulkProgress.total),
+                      total: bulkProgress.total,
+                    })}
                   </p>
                 )}
                 {!canWrite && (
-                  <p className="text-xs text-muted-foreground">Kräver skrivbehörighet.</p>
+                  <p className="text-xs text-muted-foreground">{t('vat_basis_needs_write')}</p>
                 )}
 
                 <DataList className="rounded-none border-0 bg-transparent">
@@ -768,7 +753,7 @@ export function VatChecksCard({
                               {fixingId === gap.entryId && (
                                 <SpinnerIcon className="mr-1.5 h-3.5 w-3.5 animate-spin" aria-hidden="true" />
                               )}
-                              Korrigera
+                              {t('vat_basis_fix_one')}
                             </button>
                             )}
                             <Button
@@ -776,9 +761,9 @@ export function VatChecksCard({
                               size="icon"
                               aria-expanded={expanded}
                               aria-label={
-                                expanded
-                                  ? `Dölj detaljer för verifikat ${formatVoucher({ voucher_series: gap.voucherSeries, voucher_number: gap.voucherNumber })}`
-                                  : `Visa detaljer för verifikat ${formatVoucher({ voucher_series: gap.voucherSeries, voucher_number: gap.voucherNumber })}`
+                                t(expanded ? 'vat_basis_row_hide' : 'vat_basis_row_show', {
+                                  voucher: formatVoucher({ voucher_series: gap.voucherSeries, voucher_number: gap.voucherNumber }),
+                                })
                               }
                               onClick={(e) => {
                                 e.stopPropagation()
@@ -796,9 +781,11 @@ export function VatChecksCard({
                         expandedContent={
                           <div className="space-y-3 px-1">
                             <p className="text-sm tabular-nums">
-                              {gap.rcOutputAccount} har {formatCurrency(gap.rcOutputAmount)}{' '}
-                              fiktiv moms: saknar basbelopp{' '}
-                              {formatCurrency(gap.missingBasisAmount)}
+                              {t('vat_basis_row_detail', {
+                                account: gap.rcOutputAccount,
+                                vat: formatCurrency(gap.rcOutputAmount),
+                                missing: formatCurrency(gap.missingBasisAmount),
+                              })}
                             </p>
                             {/* Same chips as the toolbar, scoped to this row:
                                 a changed value becomes a per-row override.
@@ -806,7 +793,7 @@ export function VatChecksCard({
                             {!rcBasisAdvisory && (
                             <div className="flex flex-wrap items-center gap-2">
                               <ContextPicker
-                                items={SUPPLIER_ITEMS}
+                                items={supplierItems}
                                 value={sel.supplierType}
                                 onChange={(value) => {
                                   const supplierType = value as SupplierType
@@ -821,10 +808,10 @@ export function VatChecksCard({
                                 }}
                                 triggerLabel={
                                   sel.supplierType
-                                    ? SUPPLIER_LABELS[sel.supplierType]
+                                    ? supplierLabel(sel.supplierType)
                                     : t('vat_basis_supplier_placeholder')
                                 }
-                                ariaLabel="Leverantörstyp"
+                                ariaLabel={t('vat_basis_supplier_type_aria')}
                                 disabled={busy}
                               />
                               <ContextPicker
@@ -842,8 +829,8 @@ export function VatChecksCard({
                                     },
                                   }))
                                 }
-                                triggerLabel={SUPPLY_DISPLAY[sel.supplyType]}
-                                ariaLabel="Typ av inköp"
+                                triggerLabel={supplyLabel(sel.supplyType)}
+                                ariaLabel={t('vat_basis_supply_type_aria')}
                                 disabled={busy}
                               />
                             </div>
@@ -875,7 +862,7 @@ export function VatChecksCard({
 
                 {verifikatCount > GAP_PREVIEW_COUNT && (
                   <button type="button" onClick={() => setShowAll((v) => !v)} className={QUIET_LINK_CLASS}>
-                    {showAll ? 'Visa färre' : `Visa alla ${verifikatCount} verifikat`}
+                    {showAll ? t('vat_basis_show_fewer') : t('vat_basis_show_all', { count: verifikatCount })}
                   </button>
                 )}
               </>
