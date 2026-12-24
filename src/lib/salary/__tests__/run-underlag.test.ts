@@ -155,7 +155,27 @@ describe('buildSalaryRunUnderlag', () => {
     expect(result.ok).toBe(true)
     if (!result.ok) return
     expect(result.data.totals.avgifterAmount).toBe(1086.12)
-    expect(result.data.declaredAvgifter).toBe(1085)
+    expect(result.data.declaredAvgifter).toMatchObject({ declared: 1085, rdDeduction: 0, regionalSupport: 0 })
+  })
+
+  it('carries the declared avgift after the FoU-avdrag, as 2731 was credited', async () => {
+    enqueue({
+      data: {
+        ...BOOKED_RUN,
+        calculation_params: {
+          avgifterTotal: 0.3142,
+          avgifterAlderspension: 0.1021,
+          salary_rd_deduction: { employee_ids: ['emp-Anna'], percent: 20, max_per_month: 3_000_000 },
+        },
+      },
+    })
+    enqueue({ data: { name: 'X AB', org_number: '556677-8899' } })
+    enqueue({ data: { org_number: '556677-8899', entity_type: 'aktiebolag' } }) // company_settings: the number's reader
+    enqueue({ data: [SRE(['Anna', 'Ek'], 50000, 12000, 15710, 0)] })
+    enqueue({ data: POSTED })
+    enqueue({ data: [] })
+    const result = await buildSalaryRunUnderlag(db, 'company-1', 'run-1')
+    expect(result.ok && result.data.declaredAvgifter).toMatchObject({ computed: 15710, rdDeduction: 10000, declared: 5710 })
   })
 
   it('prints a corrected run with its original verifikat: the correction keeps the entry ids on the run', async () => {

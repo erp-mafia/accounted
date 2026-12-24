@@ -8,7 +8,7 @@ import {
 } from './build-data'
 import { cashFlowOmissionRule, resolveCashFlowOmission } from './cash-flow-omission'
 import { cashFlowPrinciples } from './cash-flow-content'
-import { cashFlowStatementRequirement, isEntityType, keepsShareRegister } from '@/lib/company/entity-type'
+import { cashFlowStatementRequirement, isEntityType, keepsShareRegister, supportsIxbrl } from '@/lib/company/entity-type'
 import { isReliableFrameworkSource } from '@/lib/company/accounting-framework'
 import type { K3BuildContext } from './build-data'
 import {
@@ -41,7 +41,7 @@ import {
 } from './compliance-types'
 import { buildIxbrlInput, type BuildIxbrlOptions } from '@/lib/bokslut/ixbrl/build-input'
 import { k3IxbrlEnabledFor } from '@/lib/bokslut/ixbrl/k3-release'
-import { resolveMedelantalAnstallda } from '@/lib/salary/medelantal'
+import { previousMedelantalAnstallda, resolveMedelantalAnstallda } from '@/lib/salary/medelantal'
 import { getMedelantalOverride } from './narrative-service'
 
 export interface BuildCanonicalAnnualReportOptions extends BuildIxbrlOptions {
@@ -61,7 +61,9 @@ interface EmployeeRow {
  * figure is the same one the note and the iXBRL fact disclose: a manual
  * override on arsredovisning_narratives for the period wins over the FTE
  * average, so the eligibility verdict and the document cannot disagree
- * about how many people the company employs.
+ * about how many people the company employs. Last year's figure is 0 here
+ * when Accounted does not know it, and an empty cell in the document
+ * (previousMedelantalAnstallda).
  */
 export function reportMetrics(
   report: Awaited<ReturnType<typeof buildArsredovisningData>>,
@@ -266,11 +268,34 @@ export async function buildCanonicalAnnualReport(
         )
       : null,
   ])
-  const metrics = reportMetrics(
-    report,
-    (employeesResult.data ?? []) as EmployeeRow[],
-    previousMedelantalOverride,
-  )
+  const employees = (employeesResult.data ?? []) as EmployeeRow[]
+  const metrics = reportMetrics(report, employees, previousMedelantalOverride)
+  // K3 gets its iXBRL input only while the K3 document is switched on for
+  // the company, and for a form it is built for
+  // (lib/bokslut/ixbrl/k3-release.ts); otherwise a K3 version freezes no
+  // iXBRL.
+  const ixbrlFramework = report.accounting_framework === 'k2' || k3IxbrlEnabledFor(entityType, companyId)
+  // The iXBRL note has last year's medelantal beside this year's. One that
+  // Accounted does not know is an empty cell there (build-input.ts): said
+  // here, while the figure can still be given before the lock.
+  const lastYear = report.previous_period
+  if (
+    lastYear &&
+    ixbrlFramework &&
+    isEntityType(entityType) &&
+    supportsIxbrl(entityType) &&
+    previousMedelantalAnstallda(
+      previousMedelantalOverride,
+      employees,
+      lastYear.period_start,
+      lastYear.period_end,
+      built.statements.comparison?.salaries,
+    ) === null
+  ) {
+    report.warnings.push(
+      `Medelantal anställda för räkenskapsåret ${lastYear.name} lämnas tomt i den digitala årsredovisningen: året har personalkostnader, men ingen anställd i Löner och inget angivet antal. Ange antalet under Medelantal anställda i årsredovisningen för ${lastYear.name}, eller lägg in årets anställda i Löner, om det ska stå med.`,
+    )
+  }
   const k3 = report.accounting_framework === 'k3' ? built.k3 ?? null : null
   const firstYear = k3
     ? k3FirstYearStatus({
@@ -322,12 +347,6 @@ export async function buildCanonicalAnnualReport(
   })
 
   let ixbrl = null
-  // K3 gets its iXBRL input only while the K3 document is switched on for
-  // the company, and for a form it is built for
-  // (lib/bokslut/ixbrl/k3-release.ts); otherwise a K3 version freezes no
-  // iXBRL.
-  const ixbrlFramework =
-    report.accounting_framework === 'k2' || k3IxbrlEnabledFor(report.company.entity_type, companyId)
   if (ixbrlFramework && options.includeIxbrl !== false) {
     ixbrl = await buildIxbrlInput(supabase, companyId, fiscalPeriodId, {
       undertecknare: options.undertecknare,

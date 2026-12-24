@@ -89,6 +89,7 @@ import { todayIsoStockholm } from '@/lib/dates/iso'
 import { createServiceClient } from '@/lib/supabase/server'
 import { applyProviderState } from './apply-state'
 import { isBankConfirming } from './status'
+import { verificationFailure } from './availability'
 import { recordVerificationCheck } from './verification-record'
 import { verificationRequiredFor } from './readiness'
 import { buildPartyContext, ownerSignsAccount, type SignerInput } from './party'
@@ -1188,7 +1189,8 @@ export async function startPaymentSigning(
       }).catch((err: { message?: string }) => ctx.log.warn('payments verification not stored at signing', { err: err?.message ?? 'unknown' }))
       if (verification.status !== 'valid') return { ok: false, code: 'PAYMENT_COMPANY_VERIFICATION_REQUIRED' }
     } catch (error) {
-      return { ok: false, code: readFailure(error), details: { provider_code: errorCodeOf(error) } }
+      // Nothing is sent yet: what failed is the read of the verification, not a payment.
+      return verificationFailure(error)
     }
   }
 

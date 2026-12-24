@@ -519,7 +519,8 @@ describe('year-end close: the balansdag revaluation turned back on the next year
 
     await expect(run()).rejects.toThrow('statement timeout')
 
-    expect(lockPeriod).toHaveBeenCalledTimes(1)
+    // The closing entry stands by now, so no refusal that was asked before it may stop the lock.
+    expect(lockPeriod).toHaveBeenCalledExactlyOnceWith(expect.anything(), COMPANY, USER, CLOSING, { closingEntryPosted: true })
     expect(closePeriod).not.toHaveBeenCalled()
     expect(calls.map(([, what]) => what)).not.toContain('opening_balance')
   })

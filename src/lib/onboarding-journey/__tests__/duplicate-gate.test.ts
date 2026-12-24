@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { existingCompanyMatch, isSoleTraderMatch, shouldGateDuplicate, type ExistingCompanyMatch } from '../duplicate-gate'
+import {
+  existingCompanyMatch,
+  hasUnansweredCopy,
+  isSoleTraderMatch,
+  shouldGateDuplicate,
+  type ExistingCompanyMatch,
+} from '../duplicate-gate'
 
 const match: ExistingCompanyMatch = {
   orgNumber: '5588990019',
@@ -35,45 +41,64 @@ describe('existingCompanyMatch', () => {
   })
 })
 
+describe('hasUnansweredCopy', () => {
+  it('asks about every company the user was not shown', () => {
+    expect(hasUnansweredCopy([{ id: 'c1' }], [])).toBe(true)
+    expect(hasUnansweredCopy([{ id: 'c1' }], ['c1'])).toBe(false)
+    // Created since the choice was made.
+    expect(hasUnansweredCopy([{ id: 'c1' }, { id: 'c2' }], ['c1'])).toBe(true)
+  })
+
+  it('asks nothing when the user has no company under the number', () => {
+    expect(hasUnansweredCopy([], [])).toBe(false)
+  })
+})
+
 describe('shouldGateDuplicate', () => {
   it('gates the step after the orgnr when the user already has the company', () => {
     expect(
-      shouldGateDuplicate({ match, orgNumber: '558899-0019', acknowledgedOrgNumber: null, step: 'fy' }),
+      shouldGateDuplicate({ match, orgNumber: '558899-0019', besideCompanyIds: [], step: 'fy' }),
     ).toBe(true)
   })
 
   it('does not gate without a match', () => {
     expect(
-      shouldGateDuplicate({ match: null, orgNumber: '5588990019', acknowledgedOrgNumber: null, step: 'fy' }),
+      shouldGateDuplicate({ match: null, orgNumber: '5588990019', besideCompanyIds: [], step: 'fy' }),
     ).toBe(false)
   })
 
-  it('does not gate once the user chose a separate copy for this org number', () => {
+  it('does not gate once the user chose a separate copy beside the company', () => {
     expect(
-      shouldGateDuplicate({ match, orgNumber: '5588990019', acknowledgedOrgNumber: '5588990019', step: 'moms' }),
+      shouldGateDuplicate({ match, orgNumber: '5588990019', besideCompanyIds: ['c1'], step: 'moms' }),
     ).toBe(false)
   })
 
-  it('gates again when the acknowledgement was for another org number', () => {
+  it('gates again when the choice was about another company', () => {
     expect(
-      shouldGateDuplicate({ match, orgNumber: '5588990019', acknowledgedOrgNumber: '5561234567', step: 'fy' }),
+      shouldGateDuplicate({ match, orgNumber: '5588990019', besideCompanyIds: ['another-company'], step: 'fy' }),
+    ).toBe(true)
+  })
+
+  it('gates on the last question, where the creation found a company the journey had not', () => {
+    expect(
+      shouldGateDuplicate({ match, orgNumber: '5588990019', besideCompanyIds: [], step: 'method' }),
     ).toBe(true)
   })
 
   it('does not gate when the journey moved on to a different org number', () => {
     expect(
-      shouldGateDuplicate({ match, orgNumber: '5561234567', acknowledgedOrgNumber: null, step: 'fy' }),
+      shouldGateDuplicate({ match, orgNumber: '5561234567', besideCompanyIds: [], step: 'fy' }),
     ).toBe(false)
   })
 
   it('does not gate on the orgnr step or after creation', () => {
-    expect(shouldGateDuplicate({ match, orgNumber: '5588990019', acknowledgedOrgNumber: null, step: 'orgnr' })).toBe(false)
-    expect(shouldGateDuplicate({ match, orgNumber: '5588990019', acknowledgedOrgNumber: null, step: 'done' })).toBe(false)
+    expect(shouldGateDuplicate({ match, orgNumber: '5588990019', besideCompanyIds: [], step: 'orgnr' })).toBe(false)
+    expect(shouldGateDuplicate({ match, orgNumber: '5588990019', besideCompanyIds: [], step: 'done' })).toBe(false)
   })
 
   it('accepts the 12-digit form of the same org number', () => {
     expect(
-      shouldGateDuplicate({ match, orgNumber: '165588990019', acknowledgedOrgNumber: null, step: 'name' }),
+      shouldGateDuplicate({ match, orgNumber: '165588990019', besideCompanyIds: [], step: 'name' }),
     ).toBe(true)
   })
 })

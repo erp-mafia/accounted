@@ -152,6 +152,11 @@ export function createLedgerFakeDb(seed: LedgerFakeDbSeed) {
         filters.push((row) => contains(row[column], value))
         return builder
       },
+      like: (column: string, pattern: string) => {
+        if (!/^[^%_]+%$/.test(pattern)) throw new Error(`ledger-fake-db: unsupported like() ${column} ${pattern}`)
+        filters.push((row) => String(row[column] ?? '').startsWith(pattern.slice(0, -1)))
+        return builder
+      },
       or: (expression: string) => {
         const terms = expression.split(/,(?![^(]*\))/).map(orTerm)
         filters.push((row) => terms.some((keep) => keep(row)))

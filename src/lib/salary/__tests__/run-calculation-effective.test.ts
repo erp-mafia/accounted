@@ -293,6 +293,72 @@ describe('runSalaryCalculation: förhöjt skatteavdrag (SFL 11 kap. 22 §)', () 
   })
 })
 
+describe('runSalaryCalculation: FoU-avdrag', () => {
+  beforeEach(() => {
+    vi.mocked(calculateSalary).mockReset()
+    vi.mocked(calculateSalary).mockReturnValue(engineResult() as never)
+  })
+
+  async function snapshot(people: Array<{ rd_deduction?: boolean; rd_month?: string | null; rd_month_period?: string }>) {
+    const mock = client(
+      people.map(({ rd_deduction, rd_month, rd_month_period = RUN.payment_date.slice(0, 7) }, i) =>
+        rosterRow({
+          id: `sre-${i + 1}`,
+          employee_id: `emp-${i + 1}`,
+          ...(rd_month === undefined ? {} : { rd_month, rd_month_period: rd_month && rd_month_period }),
+          employee: { ...EMPLOYEE, id: `emp-${i + 1}`, ...(rd_deduction === undefined ? {} : { rd_deduction }) },
+        }),
+      ),
+    )
+    const result = await calculate(mock)
+    if (!result.ok) throw new Error('calculation failed')
+    return {
+      params: runTotalsWrite(mock).calculation_params as Record<string, unknown>,
+      about: result.warnings.filter((w) => w.includes('FoU-avdrag')),
+      english: (result.warningsEn ?? []).filter((w) => w.includes('R&D deduction')),
+    }
+  }
+
+  it('freezes those whose month was confirmed, whatever the tick says', async () => {
+    const { params, about } = await snapshot([
+      { rd_deduction: true, rd_month: 'hours_met' },
+      { rd_deduction: true, rd_month: 'not_met' },
+      { rd_deduction: false, rd_month: 'hours_met' },
+    ])
+    expect(params.salary_rd_deduction).toEqual({ employee_ids: ['emp-1', 'emp-3'], percent: 20, max_per_month: 3_000_000 })
+    expect(about).toEqual([])
+  })
+
+  it('makes no avdrag on the tick alone, and says nobody has answered', async () => {
+    const { params, about, english } = await snapshot([{ rd_deduction: true, rd_month: null }])
+    expect(params).not.toHaveProperty('salary_rd_deduction')
+    expect(about).toHaveLength(1)
+    expect(about[0]).toContain('ingen har svarat')
+    expect(english).toHaveLength(1)
+  })
+
+  it('makes no avdrag on an answer about another month: the run was moved after it was given', async () => {
+    const { params, about } = await snapshot([{ rd_deduction: true, rd_month: 'hours_met', rd_month_period: '2026-08' }])
+    expect(params).not.toHaveProperty('salary_rd_deduction')
+    expect(about).toHaveLength(1)
+    expect(about[0]).toContain('ingen har svarat')
+  })
+
+  it('tells the engine whose month gives the avdrag, for the växa-stöd notice', async () => {
+    await snapshot([
+      { rd_deduction: true, rd_month: 'hours_met' },
+      { rd_deduction: true, rd_month: 'not_met' },
+    ])
+    expect(vi.mocked(calculateSalary).mock.calls.map(([input]) => input.rdDeduction)).toEqual([true, undefined])
+  })
+
+  it('leaves a run without FoU as it was', async () => {
+    const { params, about } = await snapshot([{}, { rd_deduction: false, rd_month: null }])
+    expect(params).not.toHaveProperty('salary_rd_deduction')
+    expect(about).toEqual([])
+  })
+})
+
 describe('runSalaryCalculation: regionalt stöd per employee', () => {
   beforeEach(() => {
     vi.mocked(calculateSalary).mockReset()

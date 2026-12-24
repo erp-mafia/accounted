@@ -38,6 +38,7 @@ import {
   siCreateInvalidInputMessages,
 } from './structured-errors'
 import { EXTEND_FIRST_FISCAL_YEAR_SV } from './missing-fiscal-year'
+import { isIsoDateShaped } from '@/lib/invariants/iso-date'
 import { bankRowAlreadyBookedMessages } from './match-si-tx-already-booked'
 import { FOREIGN_KEY_REFUSAL_CODES, foreignKeyRefusal } from './foreign-key-refusal'
 import { DOCUMENT_PERIOD_LOCK_REFUSAL } from './document-period-lock-refusal'
@@ -339,6 +340,13 @@ const FINANCE_LEASE_NAMED_REFUSALS: ReadonlySet<string> = new Set([
   'FINANCE_LEASE_STARTED_BEFORE_K3',
   'FINANCE_LEASE_START_YEAR_BOOKED',
   'FINANCE_LEASE_ACCOUNT_VAT',
+])
+
+/** A VAT registration's refusals, each written where it is refused with the account or the country named. */
+const VAT_REGISTRATION_NAMED_REFUSALS: ReadonlySet<string> = new Set([
+  'VAT_REGISTRATION_EXISTS',
+  'ACCOUNT_IN_VAT_REGISTRATION',
+  'ACCOUNT_HAS_VAT_CODE',
 ])
 
 /**
@@ -908,8 +916,10 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
       // issued on a date no fiscal year covers (it names the date), a
       // finance lease the register refuses (it names the lease or the
       // account), and a giro payment Nordea takes from another account (it
-      // names that account), payments too far ahead to sign (it names the
-      // last day the bank takes), the kontantmetoden cut-off the year-end
+      // names that account), a VAT registration that refuses an account or a
+      // second registration in the country (it names which), payments too far
+      // ahead to sign (it names the last day the bank takes), the
+      // kontantmetoden cut-off the year-end
       // check prepares (it names the invoices or the filed VAT periods), and
       // an attest policy whose project has no förattestant left (it names the
       // project), a supplier match that stopped after its storno (it names
@@ -922,6 +932,7 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
         locale === 'en' &&
         (FINANCE_LEASE_NAMED_REFUSALS.has(structured.code as string) ||
           KONTANTMETOD_CUTOFF_NAMED_REFUSALS.has(structured.code as string) ||
+          VAT_REGISTRATION_NAMED_REFUSALS.has(structured.code as string) ||
           structured.code === 'SALARY_RUN_VACATION_PAY_UNDETERMINED' ||
           structured.code === 'SALARY_RUN_PAYMENT_FILE_MISSING_BANK_DETAILS' ||
           structured.code === 'DIGITAL_MAILBOX_SENDING_NOT_ACTIVE' ||
@@ -1071,10 +1082,11 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
       // into a dead end (crm#1290).
 
       if (structured.code === 'TARGET_PERIOD_LOCKED') {
-        const details = structured.details as { lockDate?: string } | undefined
-        return details?.lockDate
-          ? `Räkenskapsperioden för det valda datumet är låst (t.o.m. ${details.lockDate}). Lås upp perioden för att flytta verifikationen dit.`
-          : 'Räkenskapsperioden för det valda datumet är låst. Lås upp perioden för att flytta verifikationen dit.'
+        // A year locked on its own carries the moment it was locked, no "t.o.m." date.
+        const lockDate = (structured.details as { lockDate?: string } | undefined)?.lockDate
+        return isIsoDateShaped(lockDate)
+          ? `Räkenskapsperioden för det valda datumet är låst (t.o.m. ${lockDate}). Lås upp perioden och försök igen.`
+          : 'Räkenskapsperioden för det valda datumet är låst. Lås upp perioden och försök igen.'
       }
 
       // Name each month-end an upplupen kostnad or intäkt cannot book on, and

@@ -6,6 +6,7 @@ import { useTranslations } from "next-intl"
 import { XMarkIcon } from '@/components/icons'
 import { Button } from "@/components/ui/button"
 import { focusPastHelpTrigger } from "@/components/ui/dialog-keyboard"
+import { useFailure } from "@/components/ui/lost-failure"
 import { useKeyboardFit } from "@/components/ui/visual-viewport"
 import { useMovablePanel, type Movable } from "@/components/ui/movable-panel"
 import { cn } from "@/lib/utils"
@@ -406,17 +407,10 @@ DialogFailure.displayName = "DialogFailure"
  * dialog sets it where the action fails and clears it when the primary is
  * pressed again. A dialog that stays mounted between openings passes its
  * `open`, so a reason from the last opening is gone when it opens again; a
- * dialog mounted per opening passes nothing.
+ * dialog mounted per opening passes nothing. A refusal that comes when the
+ * dialog is closed is said in a toast (lost-failure.ts).
  */
-function useDialogFailure(open?: boolean) {
-  const [failure, setFailure] = React.useState<string | null>(null)
-  const [openedFor, setOpenedFor] = React.useState(open)
-  if (open !== openedFor) {
-    setOpenedFor(open)
-    setFailure(null)
-  }
-  return [failure, setFailure] as const
-}
+const useDialogFailure = useFailure
 
 /**
  * The look of a dialog's title and of the context line under it, for a

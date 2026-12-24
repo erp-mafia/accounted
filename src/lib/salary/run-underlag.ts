@@ -10,7 +10,7 @@ import {
   type SalaryJournalRow,
 } from '@/lib/reports/salary-journal'
 import { loadPostedSalaryRunEntries, type PostedSalaryEntry } from '@/lib/salary/posted-run-entries'
-import { declaredAvgifterNote } from '@/lib/salary/effective-figures'
+import { declaredAvgifterNote, type DeclaredAvgifterNote } from '@/lib/salary/effective-figures'
 
 /**
  * Bokföringsunderlag for one salary run (Lönesammanställning): the document
@@ -53,11 +53,12 @@ export interface SalaryRunUnderlagData {
   rows: SalaryJournalRow[]
   totals: SalaryJournalReport['totals']
   /**
-   * Whole kronor: the arbetsgivaravgifter the run's AGI declares and
-   * Skatteverket draws (declaredAvgifterForRun, the AGI generator's own
-   * computation), printed under the öre-exact total. null when the two agree.
+   * The arbetsgivaravgifter the run's AGI declares and Skatteverket draws
+   * (avgifterToPayForRun, the AGI generator's own computation) with the
+   * avdrag behind them, printed under the öre-exact total. null when the two
+   * agree.
    */
-  declaredAvgifter: number | null
+  declaredAvgifter: DeclaredAvgifterNote | null
   entries: SalaryRunUnderlagEntry[]
 }
 
@@ -161,7 +162,7 @@ export async function buildSalaryRunUnderlag(
       generatedAt: now.toISOString(),
       rows,
       totals: salaryJournalTotals(rows),
-      declaredAvgifter: declaredAvgifterNote(employees, run.calculation_params)?.declared ?? null,
+      declaredAvgifter: declaredAvgifterNote(employees, run.calculation_params),
       entries,
     },
   }

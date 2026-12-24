@@ -31,6 +31,9 @@ import { fetchEntryLines, type EntryLinesQuery } from '@/lib/bookkeeping/entry-l
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { isAccruedBalanceAccount, isInterimBalanceAccount } from './account-suggestions'
 import { isBasResultAccount } from '@/lib/bookkeeping/result-account-ranges'
+import { liveEntryOf } from '@/lib/core/bookkeeping/correction-chain'
+import { mapWithConcurrency } from '@/lib/concurrency'
+import { hasUnfinishedUndo, type ScheduleInvoice } from './unfinished-undo'
 
 export interface ManualAccrualInput {
   direction: AccrualDirection
@@ -432,8 +435,35 @@ export interface ManualAccrualCancelResult {
   failed_reversals: number
 }
 
-type CancelRow = AccrualSchedule & {
-  installments?: Array<{ period_month: string; amount: number | string; status: string; journal_entry_id: string | null }> | null
+type CancelRow = AccrualSchedule & ScheduleInvoice & {
+  installments?: Array<{
+    period_month: string
+    amount: number | string
+    status: string
+    journal_entry_id: string | null
+    last_error: string | null
+  }> | null
+}
+
+const MONTHS_READ_AT_ONCE = 8
+
+/**
+ * The posted months an undo stornoes: those whose verifikat, or the rättelse
+ * in its place, stands in the books (liveEntryOf, as the storno itself asks).
+ * Not read off last_error: an undo that was killed can leave a month
+ * standing without one.
+ */
+async function standingMonths<M extends { status: string; journal_entry_id: string | null }>(
+  ctx: OperationContext,
+  installments: readonly M[],
+): Promise<M[]> {
+  const posted = installments.filter((i) => i.status === 'posted')
+  const stands = await mapWithConcurrency(
+    posted,
+    MONTHS_READ_AT_ONCE,
+    async ({ journal_entry_id: id }) => id !== null && !('none' in (await liveEntryOf(ctx.supabase, ctx.companyId, id))),
+  )
+  return posted.filter((_, index) => stands[index])
 }
 
 /**
@@ -442,8 +472,10 @@ type CancelRow = AccrualSchedule & {
  * month's own fiscal year, else on the month's own date), so the whole amount
  * is back on the balance account. An invoice plan is refused: crediting the
  * invoice cancels it and keeps the invoice in step. A plan whose earlier
- * undo left a storno undone is still active and can be undone again. A dry
- * run answers the months it would cancel and reverse and writes nothing.
+ * undo stopped half way can be undone again, an invoice plan whose credit did
+ * too (hasUnfinishedUndo): a supplier invoice is not credited twice, so
+ * nothing else could finish it. A dry run answers the months it would cancel
+ * and reverse and writes nothing.
  */
 export async function cancelManualSchedule(
   ctx: OperationContext,
@@ -453,22 +485,26 @@ export async function cancelManualSchedule(
   try {
     const { data, error } = await ctx.supabase
       .from('accrual_schedules')
-      .select('*, installments:accrual_schedule_installments(period_month, amount, status, journal_entry_id)')
+      .select(
+        '*, installments:accrual_schedule_installments(period_month, amount, status, journal_entry_id, last_error), supplier_invoice:supplier_invoices!supplier_invoice_id(status), invoice:invoices!invoice_id(status)',
+      )
       .eq('company_id', ctx.companyId)
       .eq('id', scheduleId)
       .maybeSingle()
     if (error) throw error
     const schedule = data as CancelRow | null
     if (!schedule) return { ok: false, code: 'ACCRUAL_NOT_FOUND' }
-    if (schedule.source_kind !== 'manual') return { ok: false, code: 'ACCRUAL_CANCEL_NOT_MANUAL' }
     if (schedule.status === 'cancelled') {
       return { ok: false, code: 'ACCRUAL_NOT_ACTIVE', details: { currentStatus: schedule.status } }
+    }
+    if (schedule.source_kind !== 'manual' && !hasUnfinishedUndo(schedule)) {
+      return { ok: false, code: 'ACCRUAL_CANCEL_NOT_MANUAL' }
     }
 
     const installments = [...(schedule.installments ?? [])].sort((a, b) => a.period_month.localeCompare(b.period_month))
     const pending = installments.filter((i) => i.status === 'pending')
-    const posted = installments.filter((i) => i.status === 'posted')
     if (options.dryRun) {
+      const standing = await standingMonths(ctx, installments)
       return {
         ok: true,
         dryRun: true,
@@ -476,12 +512,12 @@ export async function cancelManualSchedule(
           accrual_schedule_id: schedule.id,
           balance_account: schedule.balance_account,
           cancel_months: pending.map((i) => i.period_month),
-          reverse_months: posted.map((i) => ({
+          reverse_months: standing.map((i) => ({
             period_month: i.period_month,
             amount: Number(i.amount),
             journal_entry_id: i.journal_entry_id,
           })),
-          reversed_amount: sumOre(posted.map((i) => Number(i.amount))),
+          reversed_amount: sumOre(standing.map((i) => Number(i.amount))),
         },
       }
     }

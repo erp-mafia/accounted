@@ -8,5 +8,6 @@ export default {
   allowed: {
     'lib/signing/seal.ts': 'a signing request\'s status, not an SIE import.',
     'lib/signing/verify.ts': 'a signing request\'s status, not an SIE import.',
+    'lib/bookkeeping/accruals/service.ts': 'an accrual schedule\'s status, not an SIE import.',
   },
 }

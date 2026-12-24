@@ -72,6 +72,8 @@ const round = (n: number) => Math.round(n * 100) / 100
 export interface ReportBooksOptions {
   /** Extra small vouchers in 2024 (the year before the current one), to measure scaling. */
   priorYearVouchers?: number
+  /** The years, by name, that book a salary of 2 000 kr. */
+  salaryYears?: readonly string[]
 }
 
 export function reportBooks(form: BooksForm, options: ReportBooksOptions = {}): Record<string, LedgerRow[]> {
@@ -166,6 +168,9 @@ export function reportBooks(form: BooksForm, options: ReportBooksOptions = {}): 
         add(book(year, '2024-10-01', 'Småinköp', [['6110', 10, 0], ['1930', 0, 10]]))
       }
     }
+    if (options.salaryYears?.includes(year.name)) {
+      add(book(year, `${year.name}-06-25`, 'Lön', [['7210', 2000, 0], ['1930', 0, 2000]]))
+    }
     if (shape.withdrawal) {
       add(book(year, `${year.name}-07-01`, 'Eget uttag', [[shape.withdrawal, 1000, 0], ['1930', 0, 1000]]))
     }
@@ -226,7 +231,8 @@ export function reportBooks(form: BooksForm, options: ReportBooksOptions = {}): 
     carried = next
   })
 
-  const chart: LedgerRow[] = Object.entries(ACCOUNT_NAMES).map(([account, name]) => ({
+  const names = options.salaryYears ? { ...ACCOUNT_NAMES, '7210': 'Löner till tjänstemän' } : ACCOUNT_NAMES
+  const chart: LedgerRow[] = Object.entries(names).map(([account, name]) => ({
     id: `acc-${account}`,
     company_id: BOOKS_COMPANY_ID,
     account_number: account,

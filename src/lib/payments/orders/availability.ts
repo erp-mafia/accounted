@@ -181,12 +181,13 @@ function toView(record: VerificationRecord | null, now: Date): CompanyVerificati
 }
 
 /**
- * A provider failure on the verification. No payment is involved, so a
- * refusal carries its own sentence: the registry's for this code says that
- * the bank did not accept the payment.
+ * A provider failure on the verification, wherever it is asked for: the
+ * reads and the start here, and the start of a signing (signing.ts). No
+ * payment has been sent, so a refusal carries its own sentence: the
+ * registry's for this code says that the bank did not accept the payment.
  */
-function verificationFailure(error: unknown): Extract<OperationOutcome<never>, { ok: false }> {
-  const retryable = error instanceof PaymentProviderError && error.retryable
+export function verificationFailure(error: unknown): Extract<OperationOutcome<never>, { ok: false }> {
+  const retryable = error instanceof PaymentProviderError && (error.retryable || error.outcomeUnknown)
   // The provider's own code, as on the signing doors: the log line names it.
   const providerCode = error instanceof PaymentProviderError ? error.code : 'UNEXPECTED_ERROR'
   if (retryable) return { ok: false, code: 'PAYMENT_PROVIDER_UNAVAILABLE', details: { provider_code: providerCode } }

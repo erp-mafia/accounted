@@ -15,6 +15,7 @@ import { PageHeaderActions } from '@/components/ui/page-header-actions'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Checkbox } from '@/components/ui/checkbox'
+import { HelpPopover } from '@/components/ui/help-popover'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, holdEscapeWhileUnsaved, useEditedSinceOpen } from '@/components/ui/dialog'
 import { DetailSection, DefRow, DefEmpty } from '@/components/ui/detail-section'
@@ -114,6 +115,8 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
   const [workplaceMode, setWorkplaceMode] = useState<WorkplaceMode>('')
   // Regionalt stöd: this employee works at a fast driftställe in a stödområde.
   const [regionalSupport, setRegionalSupport] = useState(false)
+  // FoU-avdrag: every salary run asks about this employee's month.
+  const [rdDeduction, setRdDeduction] = useState(false)
   const [salaryType, setSalaryType] = useState('monthly')
   const [vacationRule, setVacationRule] = useState('procentregeln')
   const payRateBasis = vacationPayRateBasis(vacationRule)
@@ -155,6 +158,7 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
     setPersonnelCategory(data.personnel_category || 'tjansteman')
     setWorkplaceMode(workplaceModeOf(data))
     setRegionalSupport(data.regional_support === true)
+    setRdDeduction(data.rd_deduction === true)
     setSalaryType(data.salary_type || 'monthly')
     setVacationRule(data.vacation_rule || 'procentregeln')
     setSemestertillaggInput(String(semestertillaggRateToPercent(data.semestertillagg_rate)))
@@ -316,6 +320,7 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
       ),
       // Likewise only when changed.
       regional_support: regionalSupport !== (employee?.regional_support === true) ? regionalSupport : undefined,
+      rd_deduction: rdDeduction !== (employee?.rd_deduction === true) ? rdDeduction : undefined,
       clearing_number: clearableField(normalizeBankNumber(clearing), employee?.clearing_number),
       bank_account_number: clearableField(normalizeBankNumber(account), employee?.bank_account_number),
       vacation_rule: vacationRule,
@@ -612,6 +617,7 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
             {employee.regional_support ? t('detail_yes') : t('detail_no')}
           </DefRow>
         )}
+        {employee.rd_deduction && <DefRow label={t('form_rd_deduction')}>{t('detail_yes')}</DefRow>}
       </DetailSection>
 
       <DetailSection kicker={t('form_employment_salary')}>
@@ -949,6 +955,19 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
                         </div>
                       </div>
                     )}
+                    <div className="flex items-center gap-2 md:col-span-2">
+                      <Checkbox
+                        id="rd_deduction"
+                        checked={rdDeduction}
+                        onCheckedChange={(checked) => setRdDeduction(checked === true)}
+                        disabled={!canWrite}
+                      />
+                      <Label htmlFor="rd_deduction">{t('form_rd_deduction')}</Label>
+                      <HelpPopover>
+                        <p>{t('form_rd_deduction_help')}</p>
+                        <p className="mt-2">{t('form_rd_deduction_who')}</p>
+                      </HelpPopover>
+                    </div>
                   </div>
                 </section>
 

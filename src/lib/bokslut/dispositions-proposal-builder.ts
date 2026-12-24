@@ -56,7 +56,8 @@ import { requireFiscalPeriod } from '@/lib/bookkeeping/fiscal-period-row'
 /**
  * What every disposition's amount is computed from, read from the ledger.
  * The GET preview reads it once; the POST re-reads it before each item,
- * because each item it books moves the next one's base.
+ * because each item it books moves the next one's base. No item moves the
+ * share sales: the POST reads those once (loadDispositionShareSales).
  */
 export interface DispositionState {
   fiscalPeriodId: string
@@ -88,11 +89,31 @@ export interface DispositionState {
   taxYears: TaxYearSpan[]
 }
 
+/** What the year's share sales do to the taxable result; null for a form that does not file INK2. */
+export type DispositionShareSales = Awaited<ReturnType<typeof loadShareSalesForTax>> | null
+
+/** The share sales alone, for a booking that reads them before its first item posts. */
+export async function loadDispositionShareSales(
+  supabase: SupabaseClient,
+  companyId: string,
+  period: { id: string; period_start: string; opening_balance_entry_id: string | null },
+  form: EntityType,
+): Promise<DispositionShareSales> {
+  if (!usesInk2(form)) return null
+  const [result, taxAdjustments] = await Promise.all([
+    readYearResult(supabase, companyId, period.id),
+    loadTaxAdjustmentSnapshot(supabase, companyId, period.id, form),
+  ])
+  return loadShareSalesForTax(supabase, companyId, period, result.rows ?? [], shareSaleContextFrom(taxAdjustments))
+}
+
 export async function loadDispositionState(
   supabase: SupabaseClient,
   companyId: string,
   period: { id: string; period_start: string; period_end: string; opening_balance_entry_id: string | null },
-  form?: EntityType,
+  form: EntityType,
+  /** The share sales when the caller has read them; read here when left out. */
+  shareSales?: DispositionShareSales,
 ): Promise<DispositionState> {
   const [result, taxAdjustments, bookedTax, existingFonder, buildingTax] = await Promise.all([
     readYearResult(supabase, companyId, period.id),
@@ -104,9 +125,11 @@ export async function loadDispositionState(
   const heldFonder = existingFonder.some((fond) => fond.opening_balance > 0)
   // INK2S 4.7 and 4.8 a/c from the trial balance readYearResult read: journal
   // lines are read only when a share-sale account moved.
-  const shares = form && usesInk2(form)
-    ? await loadShareSalesForTax(supabase, companyId, period, result.rows ?? [], shareSaleContextFrom(taxAdjustments))
-    : null
+  const shares = shareSales !== undefined
+    ? shareSales
+    : usesInk2(form)
+      ? await loadShareSalesForTax(supabase, companyId, period, result.rows ?? [], shareSaleContextFrom(taxAdjustments))
+      : null
   return {
     fiscalPeriodId: period.id,
     fiscalYear: parseInt(period.period_end.slice(0, 4), 10),

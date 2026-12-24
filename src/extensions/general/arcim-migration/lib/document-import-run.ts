@@ -48,6 +48,7 @@
  */
 
 import type { ExtensionSettings } from '@/lib/extensions/types'
+import { UNDERLAG_RUN_MAX_SERVER_FAILURES } from '@/lib/providers/underlag-fetch'
 import type { ImportDocumentsResult, UnreachableAttachmentSource } from './import-documents'
 
 /** extension_data key, per company, under the arcim-migration extension. */
@@ -381,7 +382,7 @@ export const DOCUMENT_IMPORT_RUN_STALL_MS = 10 * 60_000
 export const DOCUMENT_IMPORT_SERVER_WINDOW_MS = 14 * 24 * 60 * 60_000
 
 /** Failed server attempts in a row after which the run waits for a person. */
-export const DOCUMENT_IMPORT_SERVER_MAX_FAILURES = 5
+export const DOCUMENT_IMPORT_SERVER_MAX_FAILURES = UNDERLAG_RUN_MAX_SERVER_FAILURES
 
 /** What the run reads besides its own summary, looked up where it is judged. */
 export interface DocumentImportRunFacts {
