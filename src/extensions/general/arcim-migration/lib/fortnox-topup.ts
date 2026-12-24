@@ -256,9 +256,8 @@ export function fortnoxTopupErrorVerdict(error: unknown): { stop: boolean; reaso
       },
     }
   }
-  // resolveConsent's own answers: no connection, or no token. It answers a
-  // read that failed the same way, so they are tried again and stop on the
-  // third night.
+  // resolveConsent's own answers: no connection, or no token. Tried again,
+  // and a stop on the third night.
   const status = plainStatus(error)
   if (status === 401) return { stop: false, reason: registryReason('PROVIDER_AUTH_EXPIRED') }
   if (status !== null && status >= 400 && status < 500) return { stop: false, reason: registryReason('PROVIDER_CONSENT_NOT_FOUND') }

@@ -36,6 +36,7 @@ import { readLiveMembership } from '@/lib/company/company-access'
 import { resolveConsent } from '@/lib/providers/resolve-consent'
 import { ProviderCallError } from '@/lib/providers/with-provider-call'
 import { ExecutionBudgetExceeded } from '@/lib/http/execution-budget'
+import { dbError } from '@/lib/errors/db-error'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { appendableSIEYears, appendConflictRefusal, appendNothingNewRefusal } from '@/lib/import/sie-append'
 import {
@@ -459,8 +460,9 @@ describe('a night that failed after it ended', () => {
 describe('fortnoxTopupErrorVerdict', () => {
   it.each([
     ['another import of the company still going', new SIEJobDatabaseError('SIE import is unfinished: resume or undo it', 'SIE_IMPORT_UNFINISHED', '55000'), false],
-    // resolveConsent answers a read that failed the same way: tried again, the third night stops.
+    // Tried again, and the third night stops.
     ['no connection, as resolveConsent words it', { status: 404, message: 'Consent not found' }, false],
+    ['a connection that could not be read', dbError({ message: 'canceling statement due to statement timeout', code: '57014' }), false],
     ['a locked year the database refused', new SIEJobDatabaseError('locked', 'SIE_IMPORT_PERIOD_LOCKED', '55000'), true],
     ['a member the database refused', new SIEJobDatabaseError('SIE import requires company write access', 'DB_PERMISSION_DENIED', '42501'), true],
     ['a statement that timed out', new SIEJobDatabaseError('canceling statement due to statement timeout', '57014', '57014'), false],
@@ -480,6 +482,7 @@ describe('fortnoxTopupErrorVerdict', () => {
 
   it('words a database failure nobody expected as such, never as the code it came with', () => {
     expect(fortnoxTopupErrorVerdict(new SIEJobDatabaseError('timeout', '57014', '57014')).reason.code).toBe('FORTNOX_TOPUP_UNEXPECTED')
+    expect(fortnoxTopupErrorVerdict(dbError({ message: 'TypeError: fetch failed', code: '' })).reason.code).toBe('FORTNOX_TOPUP_UNEXPECTED')
   })
 })
 

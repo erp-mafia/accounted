@@ -72,6 +72,7 @@ vi.mock('@/lib/auth/oauth-flow-binding', () => ({
 import { arcimMigrationExtension } from '../index'
 import { requireFlowInitiator } from '@/lib/auth/oauth-flow-binding'
 import { resolveBrandByHost } from '@/lib/branding/resolve'
+import { credentialUnread } from '@/lib/auth/credential-unread'
 import {
   consumeOAuthState,
   peekOAuthState,
@@ -227,6 +228,17 @@ describe('white-label OAuth callback handoff', () => {
     expect(html).not.toContain('<img')
     expect(html).toContain('\\u003c/script>')
     expect(html).toContain('&lt;/script&gt;')
+  })
+
+  it('says to try again when the connection could not be read, never what failed', async () => {
+    vi.mocked(consumeOAuthState).mockResolvedValue({ ...state, origin: APP_URL })
+    vi.mocked(exchangeAuthToken).mockRejectedValueOnce(
+      credentialUnread('The provider connection', { message: 'TypeError: fetch failed', code: '' }),
+    )
+    const html = await (await callbackHandler(request(APP_URL, { state: 'state', code: 'code' }))).text()
+    expect(html).toContain('Anslutningen misslyckades')
+    expect(html).toContain('Tillfälligt fel: försök igen om en stund.')
+    expect(html).not.toContain('could not be read')
   })
 
   it('rejects a replayed first hop before minting a second handoff', async () => {

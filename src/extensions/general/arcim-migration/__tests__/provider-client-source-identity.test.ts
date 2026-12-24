@@ -34,6 +34,7 @@ vi.mock('@/lib/supabase/server', () => ({
 import { ensureConsentSourceIdentity, ProviderCompanyMismatchError } from '../lib/provider-client'
 import { fetchCompanyInfoDirect } from '@/lib/providers/provider-data-fetcher'
 import { resolveConsent } from '@/lib/providers/resolve-consent'
+import { dbError } from '@/lib/errors/db-error'
 import { VismaApiError } from '@/lib/providers/visma/client'
 
 // Both pass normalizeOrgNumber's Luhn check.
@@ -169,6 +170,39 @@ describe('ensureConsentSourceIdentity', () => {
       status: 403,
       body: '{"ErrorCode":4001,"DeveloperErrorMessage":"Forbidden"}',
     })
+  })
+
+  // The RPC then told the customer that the provider had not handed out the
+  // company's org number, and to connect again.
+  it.each([
+    ['the connection', [{ error: { message: 'canceling statement due to statement timeout', code: '57014' } }]],
+    ['its tokens', [
+      { data: { provider: 'fortnox', org_number: null } },
+      { error: { message: 'canceling statement due to statement timeout', code: '57014' } },
+    ]],
+  ])('does not report the identity as unavailable when %s could not be read', async (_what, answers) => {
+    useDb(answers)
+
+    await expect(ensureConsentSourceIdentity('company-1', 'consent-1')).rejects.toMatchObject({ code: '57014' })
+    expect(resolveConsent).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['was too slow', { message: 'canceling statement due to statement timeout', code: '57014' }],
+    ['did not answer', { message: 'TypeError: fetch failed', code: '' }],
+  ])('nor when the database %s as resolveConsent read them again', async (_why, error) => {
+    useDb([{ data: { provider: 'fortnox', org_number: null } }, { data: { provider_company_id: null } }])
+    const unread = dbError(error, 'The provider connection could not be read')
+    ;(resolveConsent as Mock).mockRejectedValue(unread)
+
+    await expect(ensureConsentSourceIdentity('company-1', 'consent-1')).rejects.toBe(unread)
+  })
+
+  it('but does when it was the provider that did not answer', async () => {
+    useDb([{ data: { provider: 'fortnox', org_number: null } }, { data: { provider_company_id: null } }])
+    ;(resolveConsent as Mock).mockRejectedValue(new TypeError('fetch failed'))
+
+    await expect(ensureConsentSourceIdentity('company-1', 'consent-1')).resolves.toBe('unavailable')
   })
 
   it('does nothing for a consent that is not this company\'s or has no tokens', async () => {
