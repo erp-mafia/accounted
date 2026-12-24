@@ -174,7 +174,7 @@ export async function paymentsWithOwnDebit(
   if (!rows.some((row) => Number(row.amount) < 0)) return new Set()
 
   const rowIds = rows.map((row) => row.id)
-  const [confirmed, pays, bookings, turnedDown] = await Promise.all([
+  const [confirmed, linked, pays, bookings, turnedDown] = await Promise.all([
     readByAmount((slice) =>
       fetchAllRows<DebitedOrder>(
         ({ from, to }) =>
@@ -189,6 +189,10 @@ export async function paymentsWithOwnDebit(
             .range(from, to),
         { maxRows: MOST_ROWS },
       ),
+    ),
+    // A debit of a payment that is told its own is that one's, however long before it was to be made.
+    readInSlices<{ matched_transaction_id: string }>(rowIds, (slice) =>
+      supabase.from('payment_orders').select('matched_transaction_id').eq('company_id', companyId).in('matched_transaction_id', slice),
     ),
     asked.some((order) => order.salary_run_id)
       ? readByAmount((slice) =>
@@ -208,6 +212,7 @@ export async function paymentsWithOwnDebit(
     readRowBookings(supabase, companyId, rowIds),
     readRejectedSupplierInvoices(supabase, companyId, asked.some((order) => order.supplier_invoice_id) ? rowIds : []),
   ])
+  if (linked.error) throw linked.error
   // Cut short, a read cannot say whose the rows are.
   if ([rows, confirmed, pays].some((read) => read.length >= MOST_ROWS)) return new Set()
 
@@ -216,7 +221,7 @@ export async function paymentsWithOwnDebit(
     const like = asked.find((order) => order.salary_run_id === pay.salary_run_id && equalOre(amountOf(order), Number(pay.net_salary)))
     return like && !paidHere.has(payKey(pay)) ? [{ ...like, id: pay.id, end_to_end_id: pay.id }] : []
   })
-  const matched = new Set(confirmed.map((order) => order.matched_transaction_id))
+  const matched = new Set(linked.data.map((order) => order.matched_transaction_id))
   const payments = [...mayHaveLeft, ...confirmed.filter((order) => !order.matched_transaction_id), ...colleagues]
 
   // A reconnect can leave one bank account on two rows: the debit on the one, the payment on the other.

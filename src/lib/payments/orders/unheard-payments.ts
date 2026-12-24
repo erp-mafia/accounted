@@ -54,16 +54,18 @@ const lastAnswerOf = (order: HeldOrder) => order.provider_status_at ?? order.cre
  * What is known of a payment the bank holds that somebody has to look into, or
  * null for one that is on its way as it should be, or that another row asks
  * for (one nobody has signed). The payment day comes first: past it, the
- * question is whether the money left, whatever the bank said before. One in a
- * BankID the bank has said nothing of for days may be signed.
+ * question is whether the money left, whatever the bank said before. Until
+ * then one that waits for a second signatory needs that signature, however
+ * long the bank has been quiet. One in a BankID the bank has said nothing of
+ * for days may be signed.
  */
 function unheardStateOf(order: HeldOrder, now: Date): Exclude<PaymentsUnheardDue['state'], 'second_signature_in_bank'> | null {
   if (order.outcome_unknown_at) return 'answer_lost'
   const silent = now.getTime() - Date.parse(lastAnswerOf(order)) > BANK_SILENT_DAYS_TOLD * 86_400_000
   if (!isSigned(order) && !(silent && order.status === 'awaiting_signature')) return null
   if (order.requested_execution_date < todayIsoStockholm(now)) return 'day_passed'
-  if (silent) return 'no_answer'
-  return order.status === 'awaiting_second_signer' ? 'second_signature' : null
+  if (order.status === 'awaiting_second_signer') return 'second_signature'
+  return silent ? 'no_answer' : null
 }
 
 /**
@@ -74,9 +76,9 @@ function unheardStateOf(order: HeldOrder, now: Date): Exclude<PaymentsUnheardDue
  * those whose making the bank never answered. One row for those of which the
  * same is known, the earliest payment day first.
  *
- * Not one of an invoice that needs no payment any more, nor one that waits to
- * be signed for a salary the bank shows has left another way, from whichever
- * account (salariesThatLeft): signed, it is paid twice.
+ * Not one of an invoice that needs no payment any more, nor one that still
+ * waits for a signature, of a salary the bank shows has left another way, from
+ * whichever account (salariesThatLeft): signed, it is paid twice.
  *
  * Throws on a failed read; the worklist soft-fails it.
  */
@@ -102,9 +104,10 @@ export async function listUnheardPayments(supabase: SupabaseClient, companyId: s
   // The second signature is given for a whole signing at once, so where is asked of every payment that waits in it.
   const waiting = inState('second_signature').length > 0 ? held.filter((order) => order.status === 'awaiting_second_signer') : []
   const unanswered = inState('day_passed', 'no_answer')
+  const notSignedOut = [...states.keys()].filter((order) => order.status === 'awaiting_second_signer' || states.get(order) === 'answer_lost')
   const [paid, paidAnotherWay, viaApi] = await Promise.all([
     paymentsWithOwnDebit(supabase, companyId, unanswered, held.filter((order) => isSigned(order) || unanswered.includes(order))),
-    salariesThatLeft(supabase, companyId, inState('second_signature', 'answer_lost').map((order) => ({ ...order, cash_account_id: null }))),
+    salariesThatLeft(supabase, companyId, notSignedOut.map((order) => ({ ...order, cash_account_id: null }))),
     Promise.all(chunk(waiting.map((order) => order.id), ID_READ_CHUNK).map((ids) => secondSignatureViaApi(supabase, companyId, ids))),
   ])
   const signedHere = new Set(viaApi.flatMap((ids) => [...ids]))

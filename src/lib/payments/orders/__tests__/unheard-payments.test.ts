@@ -162,7 +162,7 @@ describe('listUnheardPayments: which payments are told', () => {
     ])
   })
 
-  it('asks whether the money left once the day has passed, and whether the bank answers before it asks for a signature', async () => {
+  it('asks whether the money left once the day has passed, and until then for the signature, however long the bank has been quiet', async () => {
     const waiting = (id: string, payee: string, overrides: Row) => salary(id, payee, { status: 'awaiting_second_signer', ...overrides })
     const orders = [
       waiting('o1', 'Anna', {}),
@@ -171,7 +171,7 @@ describe('listUnheardPayments: which payments are told', () => {
     ]
     expect(await told(orders, { events: ['o1', 'o2', 'o3'].map(viaApi) })).toEqual([
       ['day_passed', ['Anna', 'Bertil']],
-      ['no_answer', ['Cecilia']],
+      ['second_signature', ['Cecilia']],
     ])
   })
 
@@ -219,9 +219,10 @@ describe('listUnheardPayments: which payments are told', () => {
   it('leaves out a salary nobody has signed to the end that the bank shows has left another way, and tells a signed one of it all the same', async () => {
     const debits = [debit('tx-1', 28291, '2026-12-22', { cash_account_id: 'acct-2' })]
     const later = { requested_execution_date: '2027-01-05' }
-    expect(await told([salary('o1', 'Anna', { status: 'awaiting_second_signer', ...later })], { debits })).toEqual([])
+    for (const day of [{}, later]) expect(await told([salary('o1', 'Anna', { status: 'awaiting_second_signer', ...day })], { debits })).toEqual([])
     expect(await told([salary('o1', 'Anna', { status: 'submitted', outcome_unknown_at: '2026-12-24T08:00:00Z', ...later })], { debits })).toEqual([])
     expect(await told([salary('o1', 'Anna', { provider_status_at: '2026-12-17T12:00:00Z', ...later })], { debits })).toEqual([['no_answer', ['Anna']]])
+    expect(await told([salary('o1', 'Anna')], { debits })).toEqual([['day_passed', ['Anna']]])
   })
 })
 
@@ -314,7 +315,9 @@ describe('listUnheardPayments: when the bank row answers', () => {
     expect(await told([anna, before], { debits: [between] })).toEqual(ANNA_TOLD)
     expect(await told([anna, before], { debits: [between, debit('tx-2', 28291, '2026-12-18')] })).toEqual([])
     // The row is known to be the other's, or the one beside it is.
-    expect(await told([anna, salary('o2', 'Bertil', { status: 'executed', matched_transaction_id: 'tx-1' })], { debits: one })).toEqual(ANNA_TOLD)
+    for (const day of ['2026-12-23', '2026-12-10']) {
+      expect(await told([anna, salary('o2', 'Bertil', { status: 'executed', matched_transaction_id: 'tx-1', requested_execution_date: day })], { debits: one })).toEqual(ANNA_TOLD)
+    }
     expect(await told([anna, salary('o2', 'Bertil', { status: 'executed', matched_transaction_id: 'tx-2' })], { debits: two })).toEqual([])
     // One nobody has signed pays nothing, and one for another day has other rows.
     for (const overrides of [{ status: 'submitted' }, { requested_execution_date: '2027-01-25' }, { status: 'executed', requested_execution_date: '2026-11-25' }]) {
@@ -444,7 +447,7 @@ describe('listUnheardPayments: how they are told', () => {
       return db.tables()
     }
     expect(await passed([debit('tx-1', 500, '2026-12-23')])).toEqual(['payment_orders', 'transactions'])
-    expect(await passed([debit('tx-1', 28291, '2026-12-23')])).toEqual(['payment_orders', 'transactions', 'payment_orders', 'salary_run_employees', 'bank_row_anchors'])
+    expect(await passed([debit('tx-1', 28291, '2026-12-23')])).toEqual(['payment_orders', 'transactions', 'payment_orders', 'payment_orders', 'salary_run_employees', 'bank_row_anchors'])
   })
 
   it('reads the company\'s own books alone', async () => {
@@ -461,19 +464,20 @@ describe('listUnheardPayments: how they are told', () => {
 
   it('throws a failed read, for the worklist to soft-fail', async () => {
     const failed = { data: null, error: { message: 'boom' } }
+    const anna = { data: [salary('o1', 'Anna')] }
+    const rest = {
+      transactions: { data: [debit('tx-1', 28291, '2026-12-23')] },
+      salary_run_employees: { data: [] },
+      bank_row_anchors: { data: [{ transaction_id: 'tx-1', journal_entry_id: 'entry-1' }] },
+      journal_entries: { data: [] },
+    }
     const unread = [
       createTableMockSupabase({ payment_orders: failed }),
-      createTableMockSupabase({ payment_orders: { data: [salary('o1', 'Anna')] }, transactions: failed }),
       createTableMockSupabase({ payment_orders: { data: [salary('o1', 'Anna', { status: 'awaiting_second_signer', requested_execution_date: '2027-01-05' })] }, payment_order_events: failed }),
-      ...['salary_run_employees', 'bank_row_anchors', 'journal_entries'].map((table) =>
-        createTableMockSupabase({
-          payment_orders: { data: [salary('o1', 'Anna')] },
-          transactions: { data: [debit('tx-1', 28291, '2026-12-23')] },
-          salary_run_employees: { data: [] },
-          bank_row_anchors: { data: [{ transaction_id: 'tx-1', journal_entry_id: 'entry-1' }] },
-          journal_entries: { data: [] },
-          [table]: failed,
-        }),
+      ...Object.keys(rest).map((table) => createTableMockSupabase({ payment_orders: anna, ...rest, [table]: failed })),
+      // The payments the bank has confirmed, and the one the row is linked to.
+      ...['executed', 'matched_transaction_id'].map((asked) =>
+        createTableMockSupabase({ ...rest, payment_orders: (chain) => (chain.some(({ args }) => args.includes(asked)) ? failed : anna) }),
       ),
     ]
     for (const db of unread) await expect(listUnheardPayments(db.supabase as unknown as SupabaseClient, COMPANY, NOW)).rejects.toMatchObject({ message: 'boom' })
