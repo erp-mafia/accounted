@@ -8,8 +8,10 @@
  * figure the AGI declares as kontant ersättning (FK011). A run counts when
  * its pay is authorised (approved, paid or booked, as the payslip's
  * year-to-date) and its betalningsdag is in the year; a corrected run is
- * replaced by its correction. Left out: payees with F-skatt (not
- * employees), board members, and payslips taken out of the AGI. A board
+ * replaced by its correction. Left out: payslips calculated with F-skatt
+ * (pay to somebody who is no employee; isFSkattPayslip, so the pay from an
+ * employment keeps counting when the person later invoices with F-skatt),
+ * board members, and payslips taken out of the AGI. A board
  * member's pay is styrelsearvode (the payroll books it on 7240), which is no
  * löneunderlag (Skatteverket, Beräkna ditt gränsbelopp, Löneunderlaget: "Du
  * får däremot inte räkna med till exempel: förmåner, skattefri
@@ -18,7 +20,8 @@
  * 50 times cap either (IL 57:16 third paragraph counts the pay of 17 § first
  * paragraph); it is kept apart in `board_fees`. A cutover opening balance
  * (pay from an earlier program) dated in the year adds its year-to-date
- * gross.
+ * gross. It has no payslip to read, so it is left out when the employee card
+ * says F-skatt.
  *
  * The pay is also kept per betalningsdag (`payments`), so the pay paid
  * from a day on can be read (payrollPaidFrom): IL 57:16 a counts only the
@@ -31,6 +34,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { daysBetweenIso } from '@/lib/dates/iso'
 import { multiplyDivideOre, roundOre } from '@/lib/money'
+import { isFSkattPayslip } from '@/lib/salary/declared-avgifter'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 
 /** Run statuses whose pay counts (lib/salary/ytd.ts YTD_COUNTED_STATUSES). */
@@ -85,14 +89,22 @@ export async function loadPayrollCashPay(supabase: SupabaseClient, companyId: st
     const slips = (await fetchAllRows(({ from: start, to: end }) =>
       supabase
         .from('salary_run_employees')
-        .select('id, salary_run_id, employee_id, gross_salary, removed_from_agi')
+        .select('id, salary_run_id, employee_id, gross_salary, avgifter_basis, avgifter_category, removed_from_agi')
         .eq('company_id', companyId)
         .in('salary_run_id', runs.map((r) => r.id))
         .order('id')
         .range(start, end),
-    )) as Array<{ id: string; salary_run_id: string; employee_id: string; gross_salary: number | string; removed_from_agi: boolean | null }>
+    )) as Array<{
+      id: string
+      salary_run_id: string
+      employee_id: string
+      gross_salary: number | string
+      avgifter_basis: number | null
+      avgifter_category: string | null
+      removed_from_agi: boolean | null
+    }>
     for (const s of slips) {
-      if (s.removed_from_agi) continue
+      if (s.removed_from_agi || isFSkattPayslip(s)) continue
       byEmployee.set(s.employee_id, roundOre((byEmployee.get(s.employee_id) ?? 0) + Number(s.gross_salary || 0)))
       slipsByRun.push({ date: runDate.get(s.salary_run_id) ?? from, employee_id: s.employee_id, amount: Number(s.gross_salary || 0) })
     }
@@ -108,17 +120,8 @@ export async function loadPayrollCashPay(supabase: SupabaseClient, companyId: st
       .order('id')
       .range(start, end),
   )) as Array<{ id: string; employee_id: string; cutover_date: string; ytd_gross: number | string }>
-  let openingAmount = 0
-  const openingRows: Array<{ date: string; employee_id: string; amount: number }> = []
-  for (const o of opening) {
-    const gross = Number(o.ytd_gross || 0)
-    if (gross <= 0) continue
-    openingAmount = roundOre(openingAmount + gross)
-    byEmployee.set(o.employee_id, roundOre((byEmployee.get(o.employee_id) ?? 0) + gross))
-    openingRows.push({ date: o.cutover_date, employee_id: o.employee_id, amount: gross })
-  }
 
-  const ids = [...byEmployee.keys()]
+  const ids = [...new Set([...byEmployee.keys(), ...opening.map((o) => o.employee_id)])]
   type Person = { first_name: string; last_name: string; f_skatt_status: string | null; employment_type: string | null }
   const people = new Map<string, Person>()
   if (ids.length > 0) {
@@ -127,12 +130,20 @@ export async function loadPayrollCashPay(supabase: SupabaseClient, companyId: st
     for (const e of (data ?? []) as Array<Person & { id: string }>) people.set(e.id, e)
   }
 
+  let openingAmount = 0
+  const openingRows: Array<{ date: string; employee_id: string; amount: number }> = []
+  for (const o of opening) {
+    const gross = Number(o.ytd_gross || 0)
+    if (gross <= 0 || people.get(o.employee_id)?.f_skatt_status === 'f_skatt') continue
+    openingAmount = roundOre(openingAmount + gross)
+    byEmployee.set(o.employee_id, roundOre((byEmployee.get(o.employee_id) ?? 0) + gross))
+    openingRows.push({ date: o.cutover_date, employee_id: o.employee_id, amount: gross })
+  }
+
   const employees: PayrollEmployeePay[] = []
   const boardFees: PayrollEmployeePay[] = []
   for (const [employeeId, amount] of byEmployee) {
     const person = people.get(employeeId)
-    // A payee with F-skatt is no employee: the pay is not löneunderlag.
-    if (person?.f_skatt_status === 'f_skatt') continue
     if (amount <= 0) continue
     const pay = { employee_id: employeeId, name: person ? `${person.first_name} ${person.last_name}`.trim() : '', amount }
     if (person?.employment_type === 'board_member') boardFees.push(pay)

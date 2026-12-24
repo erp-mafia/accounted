@@ -24679,7 +24679,7 @@ export const tools: McpTool[] = [
       const { data: sre, error } = await supabase
         .from('salary_run_employees')
         .select(
-          '*, employee:employees(first_name, last_name, personnummer, f_skatt_status), line_items:salary_line_items(id, item_type, description, quantity, unit_price, amount, is_taxable, is_avgift_basis, is_vacation_basis, is_gross_deduction, is_net_deduction, account_number, sort_order)',
+          '*, employee:employees(first_name, last_name, personnummer), line_items:salary_line_items(id, item_type, description, quantity, unit_price, amount, is_taxable, is_avgift_basis, is_vacation_basis, is_gross_deduction, is_net_deduction, account_number, sort_order)',
         )
         .eq('salary_run_id', salaryRunId)
         .eq('employee_id', employeeId)
