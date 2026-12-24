@@ -22,6 +22,7 @@ import {
   isVatTreatmentAllowedForAccountClass,
   type AccountVatTreatment,
 } from '@/lib/vat/account-vat-treatment'
+import { fetchRegisteredVatAccounts } from '@/lib/vat/vat-registrations'
 
 export interface AccountSyncResult {
   /** Accounts inserted into chart_of_accounts */
@@ -123,7 +124,12 @@ export function buildSIEVatDefaults(mappings:AccountMapping[]) {
     if (
       !mapping.vatTreatmentReviewed ||
       !mapping.targetAccount ||
-      mapping.sourceAccount !== mapping.targetAccount
+      mapping.sourceAccount !== mapping.targetAccount ||
+      // The preview shows the code on an account of a VAT registration abroad.
+      // Only the registration gives it: an import that did would take the
+      // account's sales out of the Swedish declaration with no country to
+      // report them in.
+      mapping.defaultVatTreatment === 'foreign_registration'
     ) continue
     if (
       mapping.defaultVatTreatment !== null &&
@@ -290,6 +296,7 @@ export async function syncMappedAccounts(
   // Fetch the company's chart once (paged) and filter in JS: avoids a huge
   // .in() URL for full-chart imports and the silent 1000-row PostgREST cap.
   let existingByNumber: Map<string, string>
+  let registered: ReadonlyMap<string, string>
   try {
     const targetSet = new Set(targetAccounts)
     const allAccounts = await fetchAllRows<{ account_number: string; account_name: string }>(
@@ -310,6 +317,7 @@ export async function syncMappedAccounts(
         .filter((a) => targetSet.has(a.account_number))
         .map((a) => [a.account_number, a.account_name])
     )
+    registered = vatDefaults.size > 0 ? await fetchRegisteredVatAccounts(supabase, companyId) : new Map()
   } catch (err) {
     result.error = err instanceof Error ? err.message : 'Failed to load chart of accounts'
     return result
@@ -354,8 +362,9 @@ export async function syncMappedAccounts(
     }
   }
 
+  // An account in a VAT registration abroad keeps the code it got there.
   const existingVatUpdates = [...vatDefaults]
-    .filter(([account]) => existingByNumber.has(account))
+    .filter(([account]) => existingByNumber.has(account) && !registered.has(account))
   for (const [account, defaults] of existingVatUpdates) {
     const { error: vatUpdateError } = await supabase
       .from('chart_of_accounts')

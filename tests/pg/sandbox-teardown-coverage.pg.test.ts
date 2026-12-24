@@ -45,6 +45,9 @@ const PAY_INPUTS =
 const PAY_INPUT_REPORTS =
   'a tillägg an employee reported names its pay type (never deleted, only switched off; 20261214153917); both go in the same companies cascade, where the NO ACTION check runs after the cascade removed the referrer'
 
+const VAT_REGISTRATION_ACCOUNTS =
+  'an account of a VAT registration in another country leaves it before it is deleted (20261223161507); both go in the same companies cascade, where the NO ACTION check runs after the cascade removed the referrer'
+
 const REFUSED_ON_PURPOSE: Record<string, string> = {
   'arsredovisning_submissions.annual_report_version_id':
     'a filing sent to Bolagsverket; its WORM trail outranks a demo teardown',
@@ -90,6 +93,7 @@ const REFUSED_ON_PURPOSE: Record<string, string> = {
   'salary_pay_inputs.carried_to_run_id': PAY_INPUTS,
   'salary_pay_inputs.pay_type_id': PAY_INPUTS,
   'employee_pay_input_reports.pay_type_id': PAY_INPUT_REPORTS,
+  'vat_registration_accounts.account_number': VAT_REGISTRATION_ACCOUNTS,
   'share_register_events.counterparty_party_id': BOLAGET_REGISTERS,
   'share_register_events.from_party_id': BOLAGET_REGISTERS,
   'share_register_events.share_class_id': BOLAGET_REGISTERS,
