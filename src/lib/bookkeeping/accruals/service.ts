@@ -30,10 +30,8 @@
  * up from. A run that finds its month, or its set of months, taken or
  * changed cancels its draft, which has no voucher number, so overlapping
  * runs post one verifikat and no storno, and a run killed mid-way leaves
- * every month either posted or still waiting. While a database lacks the
- * functions (the minutes between a deploy and its migration) both doors fall
- * back to the separate statements they used before, which is reported as an
- * error by the engine.
+ * every month either posted or still waiting. A commit whose answer is lost
+ * is read back by the engine and answered as what the database did.
  *
  * A deferral posts on max(period_month, posting_floor_date,
  * company lock date + 1) so catch-up months book correctly and the interim
@@ -133,9 +131,7 @@ function getErrorMessage(error: unknown): string {
 
 /**
  * Storno a dissolution through the posting port, recording ledger.storno of
- * the schedule's invoice: system_derived when the service undoes its own
- * duplicate after a lost or failed claim, user_created when the invoice was
- * credited (the request's scope resolves who acted).
+ * the schedule's invoice (the request's scope resolves who acted).
  */
 function stornoDissolution(
   supabase: SupabaseClient,
@@ -143,7 +139,6 @@ function stornoDissolution(
   userId: string,
   schedule: Pick<ScheduleRow, 'id' | 'supplier_invoice_id' | 'invoice_id' | 'origin_journal_entry_id' | 'source_kind'>,
   entryId: string,
-  basis: 'system_derived' | 'user_created',
   reversalDate?: string,
 ) {
   return postingPort.reverseJournalEntry({
@@ -153,7 +148,7 @@ function stornoDissolution(
     entryId,
     reversalDate,
     event: () =>
-      accrualStornoBusinessEvent({ schedule, occurredOn: todayIsoStockholm(), linkBasis: linkBasisColumns(basis) }),
+      accrualStornoBusinessEvent({ schedule, occurredOn: todayIsoStockholm(), linkBasis: linkBasisColumns('user_created') }),
     role: 'reversal',
   })
 }
@@ -513,66 +508,6 @@ async function manualOriginStands(
 }
 
 /**
- * How a month was claimed before commit_accrual_installment, kept for the
- * window right after a deploy in which the database does not have the
- * function yet: the engine's accrual door has posted the verifikat
- * (posted_unclaimed), and the month is claimed with a compare-and-set. The
- * two are separate writes, so the loser of a race stornoes its own verifikat;
- * the function removes exactly that.
- */
-async function claimAfterUnclaimedPosting(
-  supabase: SupabaseClient,
-  companyId: string,
-  userId: string,
-  schedule: ScheduleRow,
-  installmentId: string,
-  entry: { id: string },
-): Promise<'posted' | 'not_pending'> {
-  const { data: claimed, error: claimError } = await supabase
-    .from('accrual_schedule_installments')
-    .update({
-      status: 'posted',
-      journal_entry_id: entry.id,
-      posted_at: new Date().toISOString(),
-      last_error: null,
-    })
-    .eq('id', installmentId)
-    .eq('status', 'pending')
-    .select('id')
-
-  if (claimError) {
-    // The verifikat is committed but the month was not marked posted:
-    // without a storno the next run would book the same month twice.
-    let reversalNote = ''
-    try {
-      await stornoDissolution(supabase, companyId, userId, schedule, entry.id, 'system_derived')
-    } catch (reversalError) {
-      log.error('failed to reverse accrual entry after claim error', reversalError, {
-        companyId,
-        installmentId,
-        entryId: entry.id,
-      })
-      reversalNote =
-        `; storno av verifikat ${entry.id} misslyckades också: ` +
-        getErrorMessage(reversalError)
-    }
-    throw new Error(
-      `Failed to mark installment posted: ${claimError.message}${reversalNote}`,
-    )
-  }
-  if (!claimed || claimed.length === 0) {
-    log.warn('accrual installment claimed concurrently; reversing duplicate entry', {
-      companyId,
-      installmentId,
-      entryId: entry.id,
-    })
-    await stornoDissolution(supabase, companyId, userId, schedule, entry.id, 'system_derived')
-    return 'not_pending'
-  }
-  return 'posted'
-}
-
-/**
  * An accrual draft is committed (or cancelled) within the call that made it,
  * so one that is still a draft half an hour later was left by a run that was
  * killed between the two. It has no voucher number and no door will post it;
@@ -799,18 +734,12 @@ export async function postDueInstallments(
         fn: 'commit_accrual_installment',
         args: [draft, installment.id],
       })
-      const outcome =
-        committed.outcome === 'posted_unclaimed'
-          ? await claimAfterUnclaimedPosting(supabase, companyId, userId, schedule, installment.id, committed.entry)
-          : committed.outcome
-      if (outcome === 'not_pending') {
-        if (committed.outcome === 'not_pending') {
-          log.info('accrual installment already taken by another run; draft cancelled, nothing posted', {
-            companyId,
-            installmentId: installment.id,
-            draftId: draft.id,
-          })
-        }
+      if (committed.outcome === 'not_pending') {
+        log.info('accrual installment already taken by another run; draft cancelled, nothing posted', {
+          companyId,
+          installmentId: installment.id,
+          draftId: draft.id,
+        })
         result.skipped++
         continue
       }
@@ -954,17 +883,13 @@ export async function dissolveScheduleNow(
 
   // The voucher number, every pending month and the schedule's completion in
   // one transaction, for exactly the months the amount was added up from.
-  const pendingIds = pending.map((installment) => installment.id)
   const committed = await postingPort.commitSqlPosting({
     supabase,
     companyId,
     userId,
     fn: 'commit_accrual_dissolution',
-    args: [draft, { scheduleId, installmentIds: pendingIds }],
+    args: [draft, { scheduleId, installmentIds: pending.map((installment) => installment.id) }],
   })
-  if (committed.outcome === 'posted_unclaimed') {
-    return claimAllAfterUnclaimedPosting(supabase, companyId, userId, schedule, pendingIds, committed.entry, amount)
-  }
   if (committed.outcome === 'not_pending') {
     // The posting run booked a month, a credit cancelled them or a re-plan
     // replaced them since they were read. Nothing was posted: the draft had
@@ -973,78 +898,6 @@ export async function dissolveScheduleNow(
   }
 
   return { journalEntryId: committed.entry.id, amount }
-}
-
-/**
- * How the months of a dissolution were claimed before
- * commit_accrual_dissolution, kept for the window right after a deploy in
- * which the database does not have the function yet: the engine's accrual
- * door has posted the combined verifikat (posted_unclaimed), and the months
- * are claimed with a compare-and-set. The two are separate writes, so a
- * posting run in between leaves a combined verifikat to storno and months
- * pointing at it; the function removes exactly that.
- */
-async function claimAllAfterUnclaimedPosting(
-  supabase: SupabaseClient,
-  companyId: string,
-  userId: string,
-  schedule: ScheduleRow,
-  pendingIds: string[],
-  entry: { id: string },
-  amount: number,
-): Promise<{ journalEntryId: string; amount: number }> {
-  const scheduleId = schedule.id
-
-  const { data: claimed, error: claimError } = await supabase
-    .from('accrual_schedule_installments')
-    .update({
-      status: 'posted',
-      journal_entry_id: entry.id,
-      posted_at: new Date().toISOString(),
-      last_error: null,
-    })
-    .in('id', pendingIds)
-    .eq('status', 'pending')
-    .select('id')
-
-  if (claimError || !claimed || claimed.length !== pendingIds.length) {
-    // Concurrent posting changed the set under us: undo our combined entry
-    // and let the caller retry against the new state. If the storno itself
-    // fails, the combined entry stands while some installments point at the
-    // cron's entries: the interim account would dissolve twice. Surface
-    // both failures and pin the alert on the installments so the
-    // periodiseringar UI shows the stuck state instead of nothing.
-    try {
-      await stornoDissolution(supabase, companyId, userId, schedule, entry.id, 'system_derived')
-    } catch (reversalError) {
-      const message = getErrorMessage(reversalError)
-      log.error('failed to reverse combined dissolution entry after lost claim race', reversalError, {
-        companyId,
-        scheduleId,
-        entryId: entry.id,
-      })
-      await supabase
-        .from('accrual_schedule_installments')
-        .update({
-          last_error: `Storno av samlad upplösning (verifikat ${entry.id}) misslyckades: kontrollera interimskontot: ${message}`.slice(0, 2_000),
-        })
-        .in('id', pendingIds)
-        .eq('company_id', companyId)
-      throw new Error(
-        `Periodiseringen ändrades samtidigt och vändningen av det samlade verifikatet misslyckades: ${message}`,
-      )
-    }
-    throw new Error('Periodiseringen ändrades samtidigt: försök igen')
-  }
-
-  await supabase
-    .from('accrual_schedules')
-    .update({ status: 'completed' })
-    .eq('id', scheduleId)
-    .eq('company_id', companyId)
-    .eq('status', 'active')
-
-  return { journalEntryId: entry.id, amount }
 }
 
 type FiscalYearBounds = { period_start: string; period_end: string }
@@ -1095,7 +948,7 @@ async function stornoInstallmentDissolution(
   reversalDate?: string,
 ): Promise<boolean> {
   try {
-    await stornoDissolution(supabase, companyId, userId, schedule, entryId, 'user_created', reversalDateWithin(ownYear, reversalDate))
+    await stornoDissolution(supabase, companyId, userId, schedule, entryId, reversalDateWithin(ownYear, reversalDate))
     return true
   } catch (error) {
     if (!isAlreadyReversed(error)) throw error
@@ -1114,7 +967,7 @@ async function stornoInstallmentDissolution(
   if (liveError) throw new Error(`Failed to load the corrected dissolution: ${liveError.message}`)
   const liveYear = (liveEntry as { fiscal_period?: FiscalYearBounds | null } | null)?.fiscal_period
   try {
-    await stornoDissolution(supabase, companyId, userId, schedule, live.id, 'user_created', reversalDateWithin(liveYear, reversalDate))
+    await stornoDissolution(supabase, companyId, userId, schedule, live.id, reversalDateWithin(liveYear, reversalDate))
     return true
   } catch (error) {
     if (isAlreadyReversed(error)) return false

@@ -358,120 +358,23 @@ describe('postDueInstallments', () => {
     expect(mockCreateDraftEntry).toHaveBeenCalledTimes(1)
   })
 
-  describe('before the database has commit_accrual_installment (the deploy window)', () => {
-    // The engine's accrual door posted the draft the old way (its own commit,
-    // not the generic one, which refuses a periodisering draft).
-    beforeEach(() => {
-      mockCommitAccrualInstallment.mockResolvedValue({ outcome: 'posted_unclaimed', entry: { id: 'je-new' } } as never)
+  it('records the failure when the door could not post the draft (it cancelled the draft itself)', async () => {
+    mockCommitAccrualInstallment.mockRejectedValueOnce(new Error('Bokföringen är låst'))
+    const { supabase, enqueueMany } = createQueuedMockSupabase()
+    enqueueMany([
+      { data: [makeInstallment()] },
+      { data: { bookkeeping_locked_through: null } },
+      { data: null }, // last_error update in the catch
+    ])
+
+    const result = await postDueInstallments(supabase as unknown as SupabaseClient, COMPANY, {
+      userId: USER,
+      today: '2026-01-20',
     })
 
-    it('claims the month the door posted, the way it did before', async () => {
-      const { supabase, enqueueMany } = createQueuedMockSupabase()
-      enqueueMany([
-        { data: [makeInstallment()] },
-        { data: { bookkeeping_locked_through: null } },
-        { data: [{ id: 'inst-1' }] }, // CAS claim
-        { count: 0 },
-        { data: null },
-      ])
-
-      const result = await postDueInstallments(supabase as unknown as SupabaseClient, COMPANY, {
-        userId: USER,
-        today: '2026-01-20',
-      })
-
-      expect(result).toMatchObject({ posted: 1, skipped: 0, failed: 0 })
-      expect(mockCreateDraftEntry).toHaveBeenCalledTimes(1)
-      // Never through the generic commit.
-      expect(mockCommitEntry).not.toHaveBeenCalled()
-      expect(mockReverseEntry).not.toHaveBeenCalled()
-    })
-
-    it('reverses its own entry when the CAS claim is lost', async () => {
-      const { supabase, enqueueMany } = createQueuedMockSupabase()
-      enqueueMany([
-        { data: [makeInstallment()] },
-        { data: { bookkeeping_locked_through: null } },
-        { data: [] }, // CAS claim lost (another runner won)
-      ])
-
-      const result = await postDueInstallments(supabase as unknown as SupabaseClient, COMPANY, {
-        userId: USER,
-        today: '2026-01-20',
-      })
-
-      expect(result).toMatchObject({ posted: 0, skipped: 1, failed: 0 })
-      expect(mockReverseEntry).toHaveBeenCalledWith(
-        expect.anything(),
-        COMPANY,
-        USER,
-        'je-new',
-      )
-    })
-
-    it('reverses its own entry when the CAS claim UPDATE itself errors', async () => {
-      const { supabase, enqueueMany } = createQueuedMockSupabase()
-      enqueueMany([
-        { data: [makeInstallment()] },
-        { data: { bookkeeping_locked_through: null } },
-        { data: null, error: { message: 'connection reset' } }, // claim errored
-        { data: null }, // last_error update in the catch
-      ])
-
-      const result = await postDueInstallments(supabase as unknown as SupabaseClient, COMPANY, {
-        userId: USER,
-        today: '2026-01-20',
-      })
-
-      expect(result).toMatchObject({ posted: 0, skipped: 0, failed: 1 })
-      expect(result.errors[0].message).toMatch(/Failed to mark installment posted/)
-      // Without the storno the next cron run would double-book the month.
-      expect(mockReverseEntry).toHaveBeenCalledWith(
-        expect.anything(),
-        COMPANY,
-        USER,
-        'je-new',
-      )
-    })
-
-    it('records the reversal failure too when storno after claim error fails', async () => {
-      mockReverseEntry.mockRejectedValueOnce(new Error('Bokföringen är låst'))
-      const { supabase, enqueueMany } = createQueuedMockSupabase()
-      enqueueMany([
-        { data: [makeInstallment()] },
-        { data: { bookkeeping_locked_through: null } },
-        { data: null, error: { message: 'connection reset' } }, // claim errored
-        { data: null }, // last_error update in the catch
-      ])
-
-      const result = await postDueInstallments(supabase as unknown as SupabaseClient, COMPANY, {
-        userId: USER,
-        today: '2026-01-20',
-      })
-
-      expect(result.failed).toBe(1)
-      expect(result.errors[0].message).toMatch(/misslyckades också/)
-      expect(result.errors[0].message).toMatch(/Bokföringen är låst/)
-    })
-
-    it('records the failure when the door could not post the draft (it cancelled the draft itself)', async () => {
-      mockCommitAccrualInstallment.mockRejectedValueOnce(new Error('Bokföringen är låst'))
-      const { supabase, enqueueMany } = createQueuedMockSupabase()
-      enqueueMany([
-        { data: [makeInstallment()] },
-        { data: { bookkeeping_locked_through: null } },
-        { data: null }, // last_error update in the catch
-      ])
-
-      const result = await postDueInstallments(supabase as unknown as SupabaseClient, COMPANY, {
-        userId: USER,
-        today: '2026-01-20',
-      })
-
-      expect(result).toMatchObject({ posted: 0, skipped: 0, failed: 1 })
-      expect(mockCommitEntry).not.toHaveBeenCalled()
-      expect(mockReverseEntry).not.toHaveBeenCalled()
-    })
+    expect(result).toMatchObject({ posted: 0, skipped: 0, failed: 1 })
+    expect(mockCommitEntry).not.toHaveBeenCalled()
+    expect(mockReverseEntry).not.toHaveBeenCalled()
   })
 
   it('clamps the posting date to the next open fiscal period when the date falls in a closed one', async () => {
@@ -773,45 +676,6 @@ describe('dissolveScheduleNow', () => {
     // No month was flipped to point at a verifikat that then had to be stornoed.
     expect(mockReverseEntry).not.toHaveBeenCalled()
     expect(findCalls('accrual_schedule_installments', 'update')).toEqual([])
-  })
-
-  describe('before the database has commit_accrual_dissolution (the deploy window)', () => {
-    beforeEach(() => {
-      mockCommitAccrualDissolution.mockResolvedValue({ outcome: 'posted_unclaimed', entry: { id: 'je-new' } } as never)
-    })
-
-    it('claims the months the door posted and completes the schedule, the way it did before', async () => {
-      const { supabase, enqueueMany, findCalls } = createQueuedMockSupabase()
-      enqueueMany([
-        ...twoPendingMonths(),
-        { data: [{ id: 'inst-11' }, { id: 'inst-12' }] }, // claim both
-        { data: null }, // schedule completed
-      ])
-
-      const result = await dissolveScheduleNow(supabase as unknown as SupabaseClient, COMPANY, USER, 'sched-1', {
-        today: '2026-10-15',
-      })
-
-      expect(result).toMatchObject({ journalEntryId: 'je-new', amount: 2000 })
-      expect(mockCommitEntry).not.toHaveBeenCalled()
-      expect(findCalls('accrual_schedules', 'update')).toEqual([[{ status: 'completed' }]])
-      expect(mockReverseEntry).not.toHaveBeenCalled()
-    })
-
-    it('reverses the combined entry when the claim is incomplete', async () => {
-      const { supabase, enqueueMany } = createQueuedMockSupabase()
-      enqueueMany([
-        ...twoPendingMonths(),
-        { data: [{ id: 'inst-11' }] }, // only one claimed
-      ])
-
-      await expect(
-        dissolveScheduleNow(supabase as unknown as SupabaseClient, COMPANY, USER, 'sched-1', {
-          today: '2026-10-15',
-        }),
-      ).rejects.toThrow(/ändrades samtidigt/i)
-      expect(mockReverseEntry).toHaveBeenCalled()
-    })
   })
 
   it('throws a typed not-found error with a stable code', async () => {
