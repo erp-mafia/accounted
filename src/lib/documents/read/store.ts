@@ -8,6 +8,7 @@ import { isOutage } from '@/lib/errors/outage'
 import { createLogger } from '@/lib/logger'
 import { recordArkivUsage } from '@/lib/arkiv/usage'
 import { todayIsoStockholm } from '@/lib/dates/iso'
+import { storableText } from '@/lib/invariants/storable-text'
 import { readDocumentBytes } from './router'
 import { keptPreview } from '@/lib/documents/preview'
 import { historyReaderTier, readLaneFor, readPlanFor, isActingType, isBooked, type ReadPlan } from './lanes'
@@ -271,18 +272,6 @@ async function giveUp(supabase: SupabaseClient, doc: ReadableDocumentRow, failur
   if (doc.read_error === READ_GAVE_UP) log.warn('document given up on still gets no answer, tried again in a day', fields)
   else log.error('document could not be read and is given up on, tried again once a day', fields)
   return { status: 'error', reason: `${READ_GAVE_UP} after ${failures} readings without an answer: ${reason.slice(0, 220)}` }
-}
-
-/**
- * What a reader found, made storable. Postgres holds no NUL in text and
- * rejects it (and an unpaired surrogate) inside jsonb with "unsupported
- * Unicode escape sequence"; some PDFs carry both in their text layer. Other
- * control characters go too: they are never content. Tabs and newlines stay.
- */
-export function storableText(s: string): string {
-  return s
-    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')
-    .replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '\uFFFD')
 }
 
 /** The lane's plan for this document now: null when nothing more is read up front. */

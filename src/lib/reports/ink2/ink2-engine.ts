@@ -644,13 +644,7 @@ export async function generateINK2Declaration(
   const lossBroughtForward = hasTaxedShareSale(bookedShareSales, inputs.shareSales)
     ? await loadShareLossBroughtForward(supabase, companyId, period)
     : 0
-  const shares = ink2ShareSales(
-    bookedShareSales,
-    inputs.shareSales,
-    inputs.fieldValues,
-    shareSaleContextFrom(taxAdjustments),
-    lossBroughtForward,
-  )
+  const shares = ink2ShareSales(bookedShareSales, inputs, shareSaleContextFrom(taxAdjustments), lossBroughtForward)
   const shareRutor = shares.rutor
   for (const blocker of shares.blockers) {
     warnings.push(blocker)

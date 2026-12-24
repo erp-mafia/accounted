@@ -16,6 +16,7 @@ import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
 import { documentStoragePathCandidates, downloadDocumentObject, legacySourceOfDocumentKey } from '@/lib/core/documents/storage-key'
 import { dbError } from '@/lib/errors/db-error'
 import { isOutage } from '@/lib/errors/outage'
+import { storableText } from '@/lib/invariants/storable-text'
 import { isUuid } from '@/lib/invariants/uuid'
 import { eventBus } from '@/lib/events'
 import type { CoreEvent, DocumentExtractionOwner } from '@/lib/events/types'
@@ -1081,7 +1082,8 @@ export async function uploadDocument(
       user_id: userId,
       company_id: companyId,
       storage_path: storagePath,
-      file_name: file.name,
+      // A sender's file name can hold a character the database refuses.
+      file_name: storableText(file.name),
       file_size_bytes: file.buffer.byteLength,
       mime_type: storedMimeType,
       sha256_hash: sha256Hash,

@@ -32,6 +32,9 @@ export const GET = withRouteContext('report.ink2.inputs.get', async (request, { 
  * left out keep their saved value. Body: { field_values: { "8040": true,
  * "8041": null } } and/or { share_sales: { "<journal entry id>":
  * "kapitalplacering" } } (INK2S 4.7: what each sale sold, null to clear).
+ * 4.7 e and f are confirmed with { field_values: { "7658": 45000 },
+ * confirmed_against: { "7658": <the figure's basis in the declaration> } },
+ * and asked again without it.
  * 409 CONFLICT when other writes kept landing between the read and the
  * write. Dashboard-only
  * in this step: v1 and MCP read the declaration (session-route-parity: gap).

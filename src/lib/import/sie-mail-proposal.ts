@@ -37,6 +37,7 @@ import { toEntryPreview } from '@/lib/bookkeeping/entry-preview'
 import { resolvePeriodLockForDate } from '@/lib/core/bookkeeping/period-status'
 import { dbError } from '@/lib/errors/db-error'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
+import { storableText } from '@/lib/invariants/storable-text'
 import { createLogger } from '@/lib/logger'
 import { APPEND_IF_IMPORTED, INBOX_MAIL_ACTOR_LABEL } from '@/lib/pending-operations/inbox-proposal-actor'
 import { insertStagedOperation } from '@/lib/pending-operations/stage'
@@ -497,8 +498,9 @@ export async function proposeMailedSIEFile(
 
     const previewData = {
       file_name: file.filename,
-      email_from: file.from?.slice(0, MAX_MAIL_TEXT) ?? null,
-      email_subject: file.subject?.slice(0, MAX_MAIL_TEXT) ?? null,
+      // After the cut: one through an emoji leaves half of it, which the database refuses.
+      email_from: storableText(file.from?.slice(0, MAX_MAIL_TEXT) ?? '') || null,
+      email_subject: storableText(file.subject?.slice(0, MAX_MAIL_TEXT) ?? '') || null,
       voucher_count: entries.length,
       journal_entries: entries.map((entry) => ({
         ...toEntryPreview({
