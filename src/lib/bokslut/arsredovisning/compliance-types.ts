@@ -64,7 +64,7 @@ export interface AnnualReportDisclosureState {
 /** What one räkenskapsår says of the size limits (ÅRL 1 kap. 3 §). A figure Accounted does not know is null, never 0. */
 export interface AnnualReportMetricsYear {
   name: string
-  /** Why the books of the year give no balansomslutning and no nettoomsättning; null when they are given. */
+  /** Why the books of the year do not give its figures; null when they do. */
   gap: PreviousYearGap | null
   /** Comparison figures are stated only for a year that is closed (comparison-figures.ts). */
   is_closed: boolean

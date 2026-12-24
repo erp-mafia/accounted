@@ -1111,13 +1111,41 @@ describe("K2's moderföretag and size checks", () => {
     })
 
     it.each(['empty', 'opening_balances'] as const)('may be stated as a comparison figure in K2, where the year before has none: %s', (gap) => {
-      expect(open('k2', gap, LARGE)).toMatch(/, eller ange dess jämförelsetal; ett klarmarkerat år öppnas igen under Inställningar > .*Räkenskapsår\.$/)
+      expect(open('k2', gap, LARGE)).toMatch(/, eller ange dess jämförelsetal; ett klarmarkerat år öppnas igen under Inställningar > .*Räkenskapsår\./)
       expect(open('k3', gap, LARGE)).not.toContain('jämförelsetal')
       expect(open('k2', 'unreadable', LARGE)).not.toContain('jämförelsetal')
       // A year that is still open takes no comparison figures, and is not one to open again.
       const metrics = sizeMetrics(gap, LARGE)
       metrics.previous!.is_closed = false
-      expect(k2(completeProfile(), metrics).issues[0].remediation).toMatch(/^Bokför (eller SIE-importera )?räkenskapsåret 2025 (i Accounted|eller importera det med verifikationer i Accounted)\.$/)
+      const { remediation } = k2(completeProfile(), metrics).issues[0]
+      expect(remediation).toMatch(/okför (eller SIE-importera )?räkenskapsåret 2025 (eller importera det med verifikationer )?i Accounted\./)
+      expect(remediation).not.toMatch(/jämförelsetal|klarmarkerat/)
+    })
+
+    // It may be a year in which nothing happened: with one more limit at most left to exceed, the number of employees settles it.
+    it.each([
+      ['the size class', {}, LARGE, 40 * M, 41 * M],
+      ['the relief rule', { has_material_deferred_tax: true }, [4, 2 * M, 4 * M], 1.5 * M, 1.6 * M],
+    ] as const)('is the medelantal alone for a year with only its ingående balans when that decides %s', (_rule, answers, before, under, over) => {
+      const remediation = (total: number, employees: number | null = null) => {
+        const metrics = sizeMetrics('opening_balances', before)
+        Object.assign(metrics.previous!, { balance_sheet_total: total, employees })
+        return k2({ ...completeProfile(), ...answers }, metrics).issues.map((issue) => issue.remediation ?? '')
+      }
+      const byNumber = 'Ange antalet under Medelantal anställda i årsredovisningen för 2025, också om det är 0.'
+      expect(remediation(under)[0].startsWith(byNumber)).toBe(true)
+      expect(remediation(under, 0)).toEqual([])
+      for (const employees of [null, 0]) {
+        expect(remediation(over, employees)).toEqual([
+          expect.stringMatching(/^Finns årets bokföring någon annanstans: .* Hände inget under året\? Kontakta supporten så hjälper vi dig\.$/),
+        ])
+      }
+    })
+
+    it('is not looked for in 2025 when 2024 has settled the limit it belongs to', () => {
+      const metrics = sizeMetrics([null, 45 * M, 90 * M], 'opening_balances')
+      Object.assign(metrics.earlier!, { employees: 10, balance_sheet_total: 45 * M })
+      expect(k2(completeProfile(), metrics).issues[0].message).toMatch(/^Räkenskapsåret 2024 har bara ingående balanser i Accounted, så/)
     })
 
     it('is told of the relief rule only to a company that needs it', () => {

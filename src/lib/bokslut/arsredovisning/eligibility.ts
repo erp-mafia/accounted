@@ -115,7 +115,7 @@ function missingSizeFigure(
   if (!year) {
     return {
       reason: `Räkenskapsåret före ${previous.name} finns inte i Accounted`,
-      remediation: `Bokför eller SIE-importera räkenskapsåret före ${previous.name} i Accounted.`,
+      remediation: `Bokför eller SIE-importera räkenskapsåret före ${previous.name} i Accounted. Var ${previous.name} företagets första räkenskapsår? Kontakta supporten så hjälper vi dig.`,
     }
   }
   // K2 prints comparison figures the person states in place of the books', once the year is closed (comparison-figures.ts).
@@ -127,11 +127,19 @@ function missingSizeFigure(
         reason: `Räkenskapsåret ${year.name} saknar bokföring i Accounted`,
         remediation: `Bokför eller SIE-importera räkenskapsåret ${year.name} i Accounted${stated}${reopened}.`,
       }
-    case 'opening_balances':
+    case 'opening_balances': {
+      // Nothing happened in the year, or its bookkeeping is somewhere else. With one more limit at most left to exceed, a medelantal under its own settles it.
+      const medelantalSettles =
+        year.employees === null
+        && limits.filter((limit) => limit[0] !== 'employees' && exceededInBothYears(metrics, limit) !== false).length <= 1
+      const books = `Finns årets bokföring någon annanstans: bokför räkenskapsåret ${year.name} eller importera det med verifikationer i Accounted${stated}${reopened}.`
       return {
         reason: `Räkenskapsåret ${year.name} har bara ingående balanser i Accounted`,
-        remediation: `Bokför räkenskapsåret ${year.name} eller importera det med verifikationer i Accounted${stated}${reopened}.`,
+        remediation: medelantalSettles
+          ? `Ange antalet under Medelantal anställda i årsredovisningen för ${year.name}, också om det är 0. ${books}`
+          : `${books} Hände inget under året? Kontakta supporten så hjälper vi dig.`,
       }
+    }
     case 'unreadable':
       return {
         reason: `Siffrorna för räkenskapsåret ${year.name} kunde inte läsas`,
@@ -226,9 +234,9 @@ function usesNewK2Restrictions(periodStart: string, periodEnd: string): boolean 
  * Why a previous year that Accounted holds gives no figures of its own
  * (build-data.ts finds each): 'empty' when it holds no bookkeeping, so its
  * figures read 0 kr; 'opening_balances' when it holds only its ingående
- * balans from an SIE balance file that cannot be used, so it reads as the
- * year began with a result of 0 kr; 'unreadable' when its figures, or its
- * SIE balance file, could not be read.
+ * balans and no SIE balance file gives the rest, so it reads as the year
+ * began with a result of 0 kr; 'unreadable' when its figures, or its SIE
+ * balance file, could not be read.
  */
 export type PreviousYearGap = 'empty' | 'opening_balances' | 'unreadable'
 
