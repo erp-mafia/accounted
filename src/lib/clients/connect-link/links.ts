@@ -16,7 +16,7 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { actingByraName } from '@/lib/attribution/acting-byra'
-import { getCompanyRole } from '@/lib/auth/require-write'
+import { credentialUnread } from '@/lib/auth/credential-unread'
 import { COMPANY_ADMIN_ROLES } from '@/lib/operations/access'
 import { getBaseUrlForCompany } from '@/lib/email/brand-sender'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
@@ -149,7 +149,7 @@ export async function resolveClientLinkToken(service: SupabaseClient, token: str
       .contains('reminder_token_hashes', [hash])
       .maybeSingle())
   }
-  if (error) throw error
+  if (error) throw credentialUnread('The client connect link', error)
   if (!data) return { ok: false, reason: 'unknown' }
   const link = toClientLinkRow(data as Record<string, unknown>)
   if (link.revoked_at) return { ok: false, reason: 'revoked' }
@@ -177,10 +177,22 @@ export async function senderIsCompanyAdmin(service: SupabaseClient, link: Pick<C
   return isCompanyAdmin(service, link.company_id, link.created_by)
 }
 
-/** Whether `userId` is an owner or admin of the company: the role gate the app's own admin doors use. */
+/**
+ * Whether `userId` is an owner or admin of the company: the role gate the
+ * app's own admin doors use. Throws when the role cannot be read, where
+ * getCompanyRole answers that there is none: read as that, a sender who is an
+ * owner lost the bank and Kivra steps, and with nothing left the link ended.
+ */
 export async function isCompanyAdmin(supabase: SupabaseClient, companyId: string, userId: string): Promise<boolean> {
-  const result = await getCompanyRole(supabase, userId, { companyId })
-  return result.ok && (COMPANY_ADMIN_ROLES as readonly string[]).includes(result.role)
+  const { data, error } = await supabase
+    .from('company_members')
+    .select('role')
+    .eq('company_id', companyId)
+    .eq('user_id', userId)
+    .maybeSingle()
+  if (error) throw credentialUnread('The role in the company', error)
+  const role = (data as { role: string } | null)?.role
+  return role !== undefined && (COMPANY_ADMIN_ROLES as readonly string[]).includes(role)
 }
 
 /** Record the first time the link was opened. Best effort, never throws. */

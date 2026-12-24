@@ -3,6 +3,7 @@
 import { useTranslations } from 'next-intl'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { PASSWORD_MIN_LENGTH } from '@/lib/auth/new-password'
 
 /**
  * The new password and its confirmation, as both pages that set a password
@@ -38,7 +39,7 @@ export function NewPasswordFields({
           value={password}
           onChange={(e) => onPasswordChange(e.target.value)}
           required
-          minLength={8}
+          minLength={PASSWORD_MIN_LENGTH}
           disabled={disabled}
           className="h-11"
         />
@@ -53,7 +54,7 @@ export function NewPasswordFields({
           value={confirmPassword}
           onChange={(e) => onConfirmPasswordChange(e.target.value)}
           required
-          minLength={8}
+          minLength={PASSWORD_MIN_LENGTH}
           disabled={disabled}
           className="h-11"
         />

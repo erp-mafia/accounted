@@ -1590,6 +1590,21 @@ describe('updateSession redirect destinations', () => {
       )
     })
 
+    it('sends nobody away, and remembers nothing, when the allowlist could not be read', async () => {
+      const { isEmailOnBrandAllowlist } = await import('@/lib/auth/brand-signup-gate')
+      vi.mocked(isEmailOnBrandAllowlist).mockRejectedValueOnce(new Error('The signup allowlist could not be read'))
+      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+      state.user = { ...SIGNED_IN, email: 'owner@partner.example' }
+      state.hostBrand = { teamId: 'team-brand-b', id: 'brand-b-id' }
+
+      const response = await runAt(BRAND_B, '/')
+
+      expect(response.status).toBe(200)
+      expect(locationOf(response)).toBeNull()
+      expect(response.headers.get('set-cookie') ?? '').not.toContain('gnubok-home-ok=')
+      consoleError.mockRestore()
+    })
+
     it('still redirects a non-allowlisted email off the brand domain', async () => {
       state.user = { ...SIGNED_IN, email: 'stranger@example.com' }
       state.hostBrand = { teamId: 'team-brand-b', id: 'brand-b-id' }

@@ -510,7 +510,7 @@ async function manualOriginStands(
   const cached = cache.get(originId)
   if (cached !== undefined) return cached
   const live = await liveEntryOf(supabase, companyId, originId)
-  const stands = !('none' in live)
+  const stands = 'id' in live
   cache.set(originId, stands)
   return stands
 }

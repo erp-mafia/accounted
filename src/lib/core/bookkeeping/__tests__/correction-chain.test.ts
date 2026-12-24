@@ -209,9 +209,9 @@ describe('correctedOriginalOf', () => {
 })
 
 describe('liveEntryOf', () => {
-  it('answers a posted verifikat with itself, in one read', async () => {
+  it('answers a posted verifikat no storno reverses with itself', async () => {
     const { supabase, enqueueMany } = createQueuedMockSupabase()
-    enqueueMany([{ data: { id: 'e1', status: 'posted' } }])
+    enqueueMany([{ data: { id: 'e1', status: 'posted' } }, { data: [] }])
 
     expect(await liveEntryOf(supabase as never, 'company-1', 'e1')).toEqual({ id: 'e1' })
   })
@@ -224,9 +224,33 @@ describe('liveEntryOf', () => {
       { data: { id: 'c1', status: 'reversed' } },
       { data: [{ id: 'c2' }] },
       { data: { id: 'c2', status: 'posted' } },
+      { data: [] },
     ])
 
     expect(await liveEntryOf(supabase as never, 'company-1', 'e1')).toEqual({ id: 'c2' })
+  })
+
+  it('follows a verifikat corrected out of a locked year, which stays posted, to its rättelse', async () => {
+    const { supabase, enqueueMany } = createQueuedMockSupabase()
+    enqueueMany([
+      { data: { id: 'e1', status: 'posted' } },
+      { data: [{ id: 's1' }] },
+      { data: [{ id: 'c1' }] },
+      { data: { id: 'c1', status: 'posted' } },
+      { data: [] },
+    ])
+
+    expect(await liveEntryOf(supabase as never, 'company-1', 'e1')).toEqual({ id: 'c1' })
+  })
+
+  it('throws when the stornos cannot be read, so a posted verifikat is not taken as standing on a guess', async () => {
+    const { supabase, enqueueMany } = createQueuedMockSupabase()
+    enqueueMany([
+      { data: { id: 'e1', status: 'posted' } },
+      { error: { message: 'canceling statement due to statement timeout', code: '57014' } },
+    ])
+
+    await expect(liveEntryOf(supabase as never, 'company-1', 'e1')).rejects.toMatchObject({ code: '57014' })
   })
 
   it('answers none for a storno without a correction: nothing stands for the verifikat', async () => {
@@ -237,6 +261,18 @@ describe('liveEntryOf', () => {
     ])
 
     expect(await liveEntryOf(supabase as never, 'company-1', 'e1')).toEqual({ none: true })
+  })
+
+  it('answers exhausted, not none, for a chain longer than the walk follows', async () => {
+    const { supabase, enqueueMany } = createQueuedMockSupabase()
+    enqueueMany(
+      Array.from({ length: MAX_CHAIN_WALK + 1 }, (_, hop) => [
+        { data: { id: `e${hop}`, status: 'reversed' } },
+        { data: [{ id: `e${hop + 1}` }] },
+      ]).flat(),
+    )
+
+    expect(await liveEntryOf(supabase as never, 'company-1', 'e0')).toEqual({ exhausted: true })
   })
 
   it('answers exhausted when the shared hop budget runs out', async () => {

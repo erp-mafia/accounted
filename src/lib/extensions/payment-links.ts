@@ -1,6 +1,7 @@
 import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { extensionRegistry } from '@/lib/extensions/registry'
+import { withTimeout } from '@/lib/utils'
 import type { Invoice } from '@/types'
 
 /**
@@ -17,10 +18,20 @@ import type { Invoice } from '@/types'
  * connection, capability, sandbox, live/test mode) and returns null when it
  * declines. This bridge handles the invoice-shaped eligibility that is true
  * for ANY provider, and never throws: a payment link is a convenience, an
- * invoice send must not fail because a PSP is down.
+ * invoice send must not fail because a PSP is down, nor wait for one that does
+ * not answer.
  */
 
 export const CREATE_INVOICE_PAYMENT_LINK_SERVICE = 'createInvoicePaymentLink'
+
+/**
+ * How long an invoice waits for its link before it is issued without one. The
+ * provider's own limit is no substitute: Stripe's SDK gives up after four
+ * minutes when no answer comes, and its limit does not cover a connection that
+ * is never made or an answer that stops halfway. A link normally takes about a
+ * second.
+ */
+const PROVIDER_BUDGET_MS = 10_000
 
 export interface ProvidedPaymentLink {
   url: string
@@ -86,11 +97,9 @@ export async function maybeCreatePaymentLinkForInvoice(
   }
 
   try {
-    const result = (await provider.services![CREATE_INVOICE_PAYMENT_LINK_SERVICE](
-      supabase,
-      companyId,
-      userId,
-      invoice,
+    const result = (await withTimeout(
+      provider.services![CREATE_INVOICE_PAYMENT_LINK_SERVICE](supabase, companyId, userId, invoice),
+      PROVIDER_BUDGET_MS,
     )) as ProvidedPaymentLink | null
     if (result && typeof result.url === 'string' && typeof result.externalId === 'string') {
       return { ok: true, url: result.url, externalId: result.externalId }

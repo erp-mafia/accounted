@@ -715,19 +715,212 @@ describe('planOneClick: deductions a click cannot settle', () => {
     expect(plan.vat).toEqual({ kind: 'input', amount: 100, rates: [0.25] })
   })
 
-  const LAPTOP = (total: number) =>
-    doc({ supplier: { name: 'Datorbutiken AB', orgNumber: '5560000003' }, totals: { subtotal: total * 0.8, vatAmount: total * 0.2, total } })
+  const LAPTOP = (total: number, vatAmount = total * 0.2) =>
+    doc({ supplier: { name: 'Datorbutiken AB', orgNumber: '5560000003' }, totals: { subtotal: total - vatAmount, vatAmount, total } })
 
   it('opens the editor for equipment above half a prisbasbelopp, an inventarie to capitalise (IL 18 kap 4 §)', () => {
     const plan = planOneClick(input({ category: 'expense.equipment.hardware', reading: LAPTOP(37_500), bank: { ...BANK, amountSek: -37_500 } }))
     expect(plan.ask).toBe('editor')
     expect(plan.reason).toBe('possible_asset')
+    // On the whole plan: the person changes the account, and the VAT is there already.
+    expect(pairs(plan)).toEqual([
+      ['5410', 30_000, 0],
+      ['2641', 7_500, 0],
+      ['1930', 0, 37_500],
+    ])
   })
 
   it('books equipment below the limit as a cost in one click', () => {
     const plan = planOneClick(input({ category: 'expense.equipment.hardware', reading: LAPTOP(12_500), bank: { ...BANK, amountSek: -12_500 } }))
     expect(plan.ask).toBeNull()
     expect(plan.form).toBe('direct')
+  })
+
+  // "Anskaffningsvärdet exklusive mervärdesskatt understiger ett halvt prisbasbelopp" (IL 18 kap. 4 §).
+  it.each([
+    // Half the prisbasbelopp for 2022 was 24 150 kr (SFS 2021:866).
+    ['2022-10-14', 24_149, 0, null],
+    ['2022-10-14', 24_150, 0, 'possible_asset'],
+    ['2022-10-14', 25_000, 5_000, null],
+    ['2022-10-14', 30_187.5, 6_037.5, 'possible_asset'],
+    // For 2023 it was 26 250 kr (SFS 2022:1398).
+    ['2023-10-14', 26_249, 0, null],
+    ['2023-10-14', 27_000, 0, 'possible_asset'],
+    ['2023-10-14', 32_000, 6_400, null],
+    // For 2026 it is 29 600 kr (SFS 2025:872). At 12 % the VAT is a smaller part of the price.
+    ['2026-10-14', 33_600, 3_600, 'possible_asset'],
+    ['2026-10-14', 33_040, 3_540, null],
+    // No amount for the year: a person judges it, no other year's limit does.
+    ['2008-10-14', 12_500, 2_500, 'possible_asset'],
+  ])('judges equipment bought %s for %d kr, %d kr of it VAT, without it', (date, total, vatAmount, asked) => {
+    const plan = planOneClick(input({ category: 'expense.equipment.hardware', reading: LAPTOP(total, vatAmount), bank: { ...BANK, date, amountSek: -total } }))
+    expect([plan.ask, plan.reason]).toEqual(asked ? ['editor', asked] : [null, 'receipt'])
+  })
+
+  const calendar = (year: number) => ({ period_start: `${year}-01-01`, period_end: `${year}-12-31` })
+  const YEARS = [2022, 2023, 2024, 2025, 2026, 2027].map(calendar)
+
+  // Bought in December and paid in January, between the two years' limits: 24 150 kr for 2022,
+  // 26 250 kr for 2023, 28 650 kr for 2024, 29 600 kr for 2026 and 29 800 kr for 2027.
+  it.each([
+    { cost: 29_700, bought: '2026-12-30', paid: '2027-01-04', cashMethod: true, kind: 'receipt' as const },
+    { cost: 25_000, bought: '2022-12-28', paid: '2023-01-02', cashMethod: true, kind: 'receipt' as const },
+    { cost: 27_000, bought: '2023-12-20', paid: '2024-01-19', cashMethod: true, kind: 'supplier_invoice' as const },
+    { cost: 27_000, bought: '2023-11-28', paid: '2024-01-02', cashMethod: false, kind: 'receipt' as const },
+  ])('asks about a $kind for equipment of $cost kr bought $bought and booked $paid', ({ cost, bought, paid, cashMethod, kind }) => {
+    const plan = (net: number, at = { bought, paid }) => {
+      const total = net * 1.25
+      const reading = { ...LAPTOP(total), documentKind: kind, invoice: { invoiceNumber: 'D-1', invoiceDate: at.bought, dueDate: null, paymentReference: null, currency: 'SEK' } }
+      return planOneClick(input({
+        kind,
+        category: 'expense.equipment.hardware',
+        reading,
+        bank: { ...BANK, date: at.paid, amountSek: -total, source: 'matched' },
+        company: { vatRegistered: true, cashMethod, supplierInvoices: true },
+        fiscalYears: YEARS,
+      }))
+    }
+    expect([plan(cost).entryDate, plan(cost).ask, plan(cost).reason]).toEqual([paid, 'editor', 'possible_asset'])
+    // Below both limits, and bought in the year it was paid: a cost in one click.
+    expect(plan(24_000).ask).toBeNull()
+    expect(plan(cost, { bought: paid, paid }).ask).toBeNull()
+  })
+
+  // 25 000 kr lies between the limits of 2022 and 2023: one date in 2022 is enough, whichever it is.
+  it.each([
+    ['the invoice', { invoiceDate: '2022-12-30', receiptDate: '2023-01-02', paid: '2023-01-02' }, 'editor'],
+    ['the receipt of an undated invoice', { invoiceDate: null, receiptDate: '2022-12-30', paid: '2023-01-02' }, 'editor'],
+    ['the payment, in advance', { invoiceDate: '2023-01-02', receiptDate: null, paid: '2022-12-30' }, 'editor'],
+    ['none of them', { invoiceDate: '2023-01-02', receiptDate: '2023-01-02', paid: '2023-01-04' }, null],
+  ])('goes by the lower limit when %s is dated in 2022', (_, { invoiceDate, receiptDate, paid }, asked) => {
+    const reading = { ...LAPTOP(31_250), documentKind: 'supplier_invoice' as const, invoice: { invoiceNumber: 'D-1', invoiceDate, dueDate: null, paymentReference: null, currency: 'SEK' } }
+    const plan = planOneClick(input({
+      kind: 'supplier_invoice',
+      paidByReceipt: receiptDate !== null,
+      receiptDate,
+      category: 'expense.equipment.hardware',
+      reading,
+      bank: { ...BANK, date: paid, amountSek: -31_250, source: 'matched' },
+      fiscalYears: YEARS,
+    }))
+    expect([plan.form, plan.ask]).toEqual(['direct', asked])
+  })
+
+  /** An equipment receipt for `total` kr: its net, its VAT per rate ([rate, base, amount]) and its lines' amounts. */
+  const equipment = (total: number, subtotal: number | null, vat: Array<[number, number, number]>, lines: number[] = []) =>
+    doc({
+      supplier: { name: 'Datorbutiken AB', orgNumber: '5560000003' },
+      totals: { subtotal, vatAmount: vat.reduce((sum, [, , amount]) => sum + amount, 0), total },
+      vatBreakdown: vat.map(([rate, base, amount]) => ({ rate, base, amount })),
+      lineItems: lines.map((lineTotal) => ({ description: 'Dator', quantity: 1, unitPrice: lineTotal, lineTotal, vatRate: 25, accountSuggestion: null })),
+    })
+  const planned = (reading: Extraction, vatRegistered: boolean, paid = reading.totals.total!) => {
+    const plan = planOneClick(input({
+      category: 'expense.equipment.hardware',
+      reading,
+      bank: { ...BANK, amountSek: -paid },
+      company: { vatRegistered, cashMethod: false, supplierInvoices: true },
+    }))
+    return [plan.ask, plan.reason]
+  }
+
+  // The payment or the document says 29 600 kr or more without VAT; the last one states no net. Where a
+  // part was paid before, the total is corrected to what was left, or the document takes it off itself.
+  it.each([
+    ['a part of 48 000 kr at 25 % VAT', equipment(40_000, 48_000, [[25, 48_000, 12_000]])],
+    ['a smaller part of it', equipment(20_000, 48_000, [[25, 48_000, 12_000]])],
+    ['a part of 48 000 kr, half of it at 25 % VAT', equipment(34_000, 48_000, [[25, 24_000, 6_000], [0, 24_000, 0]])],
+    ['a part of 48 000 kr without VAT', equipment(20_000, 48_000, [])],
+    ['the same with one line read and an öresavrundning', equipment(20_000, 48_000, [], [10_000.4, -0.4])],
+    ['80 000 kr less an advance', equipment(36_000, 28_800, [[25, 28_800, 7_200]], [80_000, -51_200])],
+    ['36 000 kr less an advance of 20 %, the total again the price', equipment(36_000, 28_800, [[25, 28_800, 7_200]], [36_000, -7_200])],
+    ['34 000 kr on two lines less an advance', equipment(36_250, 29_000, [[25, 29_000, 7_250]], [17_000, 17_000, -5_000])],
+    ['34 000 kr less an advance on no line', equipment(36_250, 29_000, [[25, 29_000, 7_250]], [34_000])],
+    ['80 000 kr less an advance on no line', equipment(36_000, 28_800, [[25, 28_800, 7_200]], [80_000])],
+    ['30 500 kr, the net read without its part with no VAT', equipment(37_500, 28_000, [[25, 28_000, 7_000]])],
+    ['36 000 kr with its VAT, and no net read', equipment(36_000, null, [[25, 28_800, 7_200]])],
+  ])('asks about equipment when what is paid is %s', (_, reading) => {
+    for (const vatRegistered of [true, false]) expect(planned(reading, vatRegistered)).toEqual(['editor', 'possible_asset'])
+  })
+
+  // Below 29 600 kr without VAT.
+  it.each([
+    ['the sum was rounded down to whole kronor', equipment(31_251, 25_001, [[25, 25_001, 6_250.25]])],
+    ['its lines were read with their VAT', equipment(36_000, 28_800.32, [[25, 28_800.32, 7_200.08]], [30_000.4, 6_000])],
+    ['a discount was taken off', equipment(25_000, 20_000, [[25, 20_000, 5_000]], [25_000, -5_000])],
+  ])('books equipment in one click also when %s', (_, reading) => {
+    for (const vatRegistered of [true, false]) expect(planned(reading, vatRegistered)).toEqual([null, 'receipt'])
+  })
+
+  it('holds the lines against the payment when no total was read', () => {
+    const read = (line: number) => {
+      const reading = equipment(36_000, 28_800, [[25, 28_800, 7_200]], [line])
+      return planned({ ...reading, totals: { ...reading.totals, total: null } }, true, 36_000)
+    }
+    expect(read(80_000)).toEqual(['editor', 'possible_asset'])
+    expect(read(36_000)).toEqual([null, 'receipt'])
+  })
+
+  it('judges a document in another currency by the kronor paid, never by its own amounts', () => {
+    const paid = (kronor: number, total: number, currency: string) => {
+      const reading = { ...equipment(total, total, []), invoice: { invoiceNumber: 'D-1', invoiceDate: '2026-10-14', dueDate: null, paymentReference: null, currency } }
+      return planOneClick(input({ category: 'expense.equipment.hardware', reading, bank: { ...BANK, amountSek: -kronor } })).reason
+    }
+    expect(paid(2_450, 35_000, 'JPY')).toBe('receipt')
+    expect(paid(29_600, 2_600, 'EUR')).toBe('possible_asset')
+  })
+
+  // IL 2 kap. 27 §: the prisbasbelopp "som gällde för det kalenderår då beskattningsåret gick ut".
+  it('takes the limit of the year the räkenskapsår ends in, and the lower one while no räkenskapsår is known', () => {
+    const plan = (net: number, fiscalYears?: OneClickInput['fiscalYears']) =>
+      planOneClick(input({
+        category: 'expense.equipment.hardware',
+        reading: LAPTOP(net * 1.25),
+        bank: { ...BANK, date: '2022-10-14', amountSek: -net * 1.25 },
+        ...(fiscalYears ? { fiscalYears } : {}),
+      })).ask
+    const broken = [{ period_start: '2022-07-01', period_end: '2023-06-30' }]
+    expect([plan(25_000, broken), plan(26_250, broken)]).toEqual([null, 'editor'])
+    expect([plan(24_000, YEARS), plan(25_000, YEARS)]).toEqual([null, 'editor'])
+    expect([plan(24_000), plan(25_000), plan(25_000, [])]).toEqual([null, 'editor', 'editor'])
+  })
+
+  it.each([
+    [36_000, 7_200, null],
+    [37_000, 7_400, 'editor'],
+  ])('leaves the VAT out for a company that cannot deduct it too: %d kr, %d kr of it VAT', (total, vatAmount, asked) => {
+    const company = { vatRegistered: false, cashMethod: false, supplierInvoices: true }
+    const plan = planOneClick(input({ category: 'expense.equipment.hardware', reading: LAPTOP(total, vatAmount), bank: { ...BANK, amountSek: -total }, company }))
+    expect(plan.vat).toEqual({ kind: 'cost', amount: vatAmount })
+    expect(plan.ask).toBe(asked)
+  })
+
+  it.each([
+    [36_000, 7_200, null],
+    [37_000, 7_400, 'editor'],
+  ])('judges an equipment invoice to register the same way: %d kr, %d kr of it VAT', (total, vatAmount, asked) => {
+    const reading = {
+      ...LAPTOP(total, vatAmount),
+      invoice: { invoiceNumber: 'D-1', invoiceDate: '2026-10-13', dueDate: '2026-11-12', paymentReference: null, currency: 'SEK' },
+    }
+    const plan = planOneClick(input({ kind: 'supplier_invoice', category: 'expense.equipment.hardware', reading, bank: null }))
+    expect([plan.form, plan.ask]).toEqual(['register', asked])
+    expect(pairs(plan)).toEqual([
+      ['5410', total - vatAmount, 0],
+      ['2641', vatAmount, 0],
+      ['2440', 0, total],
+    ])
+  })
+
+  it('asks for the date of an equipment invoice that states none, before its limit', () => {
+    const reading = doc({
+      documentKind: 'supplier_invoice',
+      supplier: { name: 'Datorbutiken AB', orgNumber: '5560000003' },
+      invoice: { invoiceNumber: 'D-1', invoiceDate: null, dueDate: null },
+      totals: { subtotal: 10_000, vatAmount: 2_500, total: 12_500 },
+    })
+    const plan = planOneClick(input({ kind: 'supplier_invoice', category: 'expense.equipment.hardware', reading, bank: null }))
+    expect([plan.form, plan.ask, plan.reason]).toEqual(['register', 'editor', 'missing_invoice_date'])
   })
 })
 
@@ -799,11 +992,12 @@ describe('repeatsLastCategory: when last time\'s category may stand with nobody 
     }
   })
 
-  it('never from a seller abroad, in another currency, above the asset limit, or without a total', () => {
+  it('never from a seller abroad, in another currency, above the asset limit or where none is known, or without a total', () => {
     expect(repeatsLastCategory(receipt({ supplier: { name: 'Example GmbH', vatNumber: 'DE123456789' } }), train)).toBe(false)
     expect(repeatsLastCategory(receipt({ supplier: { name: 'Example Ltd', address: '1 Example Street, Dublin, Ireland' } }), train)).toBe(false)
     expect(repeatsLastCategory(receipt({ invoice: { invoiceDate: '2026-05-20', currency: 'EUR' } }), train)).toBe(false)
     expect(repeatsLastCategory(receipt({ totals: { total: 64000, vatAmount: 12800 } }), 'expense.equipment.tools')).toBe(false)
+    expect(repeatsLastCategory(receipt({ invoice: { invoiceDate: '2008-05-20' } }), train)).toBe(false)
     expect(repeatsLastCategory(receipt({ totals: { total: null, vatAmount: 2.26 } }), train)).toBe(false)
   })
 })

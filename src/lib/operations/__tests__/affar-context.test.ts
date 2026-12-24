@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { getCapitalizationThreshold } from '@/lib/bookkeeping/mapping-engine'
+import { getCapitalizationThreshold } from '@/lib/bookkeeping/capitalization-limit'
 import {
   affarRules,
   completeAffarContext,
@@ -359,19 +359,84 @@ describe('affarRules', () => {
     expect(affarRules(meal).hints).toEqual([{ skill: 'swedish-vat', signal: 'representation' }])
   })
 
-  it("points at swedish-asset-accounting for a purchase above half the year's prisbasbelopp, as the one-click planner and the mapping engine compare", () => {
-    const half = getCapitalizationThreshold(2026)
-    const above = core({ evidence: { status: 'ok', bank_row: bankRow({ amount: -(half + 1), amount_sek: -(half + 1) }), documents: [] } })
-    expect(affarRules(above).hints).toEqual([{ skill: 'swedish-asset-accounting', signal: 'half_prisbasbelopp' }])
+  it('points at swedish-asset-accounting for a purchase that reaches half a prisbasbelopp (IL 18 kap 4 §)', () => {
+    const half = getCapitalizationThreshold(2026)!
     const at = core({ evidence: { status: 'ok', bank_row: bankRow({ amount: -half, amount_sek: -half }), documents: [] } })
-    expect(affarRules(at).hints).toEqual([])
+    expect(affarRules(at).hints).toEqual([{ skill: 'swedish-asset-accounting', signal: 'half_prisbasbelopp' }])
+    const below = core({ evidence: { status: 'ok', bank_row: bankRow({ amount: -(half - 1), amount_sek: -(half - 1) }), documents: [] } })
+    expect(affarRules(below).hints).toEqual([])
     // Money in is no purchase.
     const sale = core({ evidence: { status: 'ok', bank_row: bankRow({ amount: half * 2, amount_sek: half * 2 }), documents: [] } })
     expect(affarRules(sale).hints).toEqual([])
+    // Nor is a credit note, or any other document that is no receipt or invoice.
+    const credited = core({ evidence: { status: 'ok', bank_row: null, documents: [doc({ kind: 'credit_note', total: -half * 2 })] } })
+    expect(affarRules(credited).hints).toEqual([])
+  })
+
+  it('counts the VAT, which the limit is without, and says so', () => {
+    const ctx = completeAffarContext(core({ evidence: { status: 'ok', bank_row: bankRow({ amount: -36_000, amount_sek: -36_000 }), documents: [doc({ total: 36_000, vat_amount: 7_200 })] } }))
+    expect(ctx.rules.hints).toEqual([{ skill: 'swedish-asset-accounting', signal: 'half_prisbasbelopp' }])
+    expect(renderAffarContext(ctx, 'customer_ai')).toContain('- Läs skillen swedish-asset-accounting: priset, med eventuell moms, når upp till ett halvt prisbasbelopp (möjlig inventarie).')
+  })
+
+  it('takes the limit of the räkenskapsår, the lower one of a purchase dated in two, and none where none is known', () => {
+    const period = (period_start: string, period_end: string): AffarContextCore['period'] => ({
+      status: 'ok',
+      fiscal_year: { fiscal_period_id: 'fy', period_start, period_end, status: 'open', holds_date: true },
+      verdict: { status: 'open', lock_date: null, layer: null, lookup_failed: false },
+    })
+    const purchase = (date: string, kronor: number, overrides: Partial<AffarContextCore> = {}) =>
+      affarRules(core({ date, evidence: { status: 'ok', bank_row: bankRow({ date, amount: -kronor, amount_sek: -kronor }), documents: [] }, ...overrides })).hints.map((h) => h.signal)
+    // Half the prisbasbelopp: 24 150 kr for 2022 (SFS 2021:866), 26 250 kr for 2023 (SFS 2022:1398).
+    expect(purchase('2022-11-03', 25_000)).toEqual(['half_prisbasbelopp'])
+    expect(purchase('2022-11-03', 25_000, { period: period('2022-01-01', '2022-12-31') })).toEqual(['half_prisbasbelopp'])
+    expect(purchase('2022-11-03', 25_000, { period: period('2022-07-01', '2023-06-30') })).toEqual([])
+    expect(purchase('2023-11-03', 25_000)).toEqual([])
+    // Bought in December 2022, paid in January 2023.
+    const evidence: AffarContextCore['evidence'] = {
+      status: 'ok',
+      bank_row: bankRow({ date: '2023-01-02', amount: -25_000, amount_sek: -25_000 }),
+      documents: [doc({ document_date: '2022-12-28', total: 25_000, vat_amount: null })],
+    }
+    expect(purchase('2023-01-02', 25_000, { evidence, period: period('2023-01-01', '2023-12-31') })).toEqual(['half_prisbasbelopp'])
+    // Paid in December 2022 for an invoice of January 2023.
+    const inAdvance: AffarContextCore['evidence'] = {
+      status: 'ok',
+      bank_row: bankRow({ date: '2022-12-28', amount: -25_000, amount_sek: -25_000 }),
+      documents: [doc({ document_date: '2023-01-02', total: 25_000, vat_amount: null })],
+    }
+    expect(purchase('2022-12-28', 25_000, { evidence: inAdvance, period: period('2022-01-01', '2022-12-31') })).toEqual(['half_prisbasbelopp'])
+    // Above every year's limit in the table, so borrowing any of them would show.
+    expect(purchase('2008-11-03', 100_000)).toEqual([])
+  })
+
+  it.each(['2062-05-04', '0026-05-04', '2006-05-04'])('leaves out a date where no limit is known, as a document read as dated %s', (misread) => {
+    const hints = (kronor: number, ...document_dates: string[]) =>
+      affarRules(core({
+        date: '2026-01-06',
+        evidence: {
+          status: 'ok',
+          bank_row: bankRow({ date: '2026-01-06', amount: -kronor, amount_sek: -kronor }),
+          documents: document_dates.map((document_date) => doc({ document_date, total: kronor, vat_amount: null })),
+        },
+      })).hints.map((h) => h.signal)
+    expect(hints(29_600, misread)).toEqual(['half_prisbasbelopp'])
+    expect(hints(29_599, misread)).toEqual([])
+    // 29 400 kr for 2025.
+    expect(hints(29_500, misread, '2025-12-30')).toEqual(['half_prisbasbelopp'])
+    // Not paid yet, and no other date on it: the day it came in.
+    const unpaid = (total: number, arrived_at: string | null) =>
+      affarRules(core({
+        date: misread,
+        evidence: { status: 'ok', bank_row: null, documents: [doc({ kind: 'supplier_invoice', document_date: misread, total, source: { door: null, arrived_at, mail: null } })] },
+      })).hints.map((h) => h.signal)
+    expect(unpaid(29_600, '2026-05-06T07:12:00.000Z')).toEqual(['half_prisbasbelopp'])
+    expect(unpaid(29_599, '2026-05-06T07:12:00.000Z')).toEqual([])
+    expect(unpaid(29_600, null)).toEqual([])
   })
 
   it('reads a foreign row in kronor as the mapping engine does, never its foreign amount', () => {
-    const half = getCapitalizationThreshold(2026)
+    const half = getCapitalizationThreshold(2026)!
     // 4000 EUR with no kronor amount and no rate: not known in kronor, so no hint.
     const unknown = core({ evidence: { status: 'ok', bank_row: bankRow({ amount: -4000, currency: 'EUR', amount_sek: null, exchange_rate: null }), documents: [] } })
     expect(affarRules(unknown).hints).toEqual([])
@@ -491,7 +556,7 @@ describe('renderAffarContext', () => {
   })
 
   it('never takes a currency the reading did not find for kronor', () => {
-    const total = getCapitalizationThreshold(2026) * 2
+    const total = getCapitalizationThreshold(2026)! * 2
     const ctx = completeAffarContext(core({ evidence: { status: 'ok', bank_row: null, documents: [doc({ total, currency: null })] } }))
     expect(renderAffarContext(ctx, 'customer_ai')).toContain(`totalt ${total} (valutan är inte utläst)`)
     expect(affarRules(ctx).hints.some((h) => h.signal === 'half_prisbasbelopp')).toBe(false)

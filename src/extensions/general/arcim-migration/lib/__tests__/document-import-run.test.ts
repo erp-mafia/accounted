@@ -23,8 +23,10 @@ import {
   readDocumentImportRun,
   recordDocumentImportNeedsReconnect,
   recordDocumentImportSlice,
+  refusedCopyAnswers,
   type DocumentImportRunFacts,
   type DocumentImportRunSummary,
+  type RefusedCopyAnswer,
 } from '../document-import-run'
 
 function slice(overrides: Partial<ImportDocumentsResult> = {}): ImportDocumentsResult {
@@ -257,6 +259,67 @@ describe('foldDocumentImportSlice: the files that could not be fetched', () => {
     )
 
     expect(retry).toMatchObject({ failed: 1, failedSamples: [failedFile(2)] })
+  })
+
+  it('still names a file a new run can bring when the provider refused more copies than the list holds', () => {
+    const refusals = Array.from({ length: MAX_FAILED_SAMPLES + 20 }, (_, i) => ({
+      uploadId: `ci:${i}`, kind: 'customer_invoice' as const, label: String(i), date: '2016-01-01', journalEntryId: null, refused: true as const,
+    }))
+    const first = foldDocumentImportSlice(null, slice({ failed: refusals.length, failedSamples: refusals }), null, 't1')
+    const second = foldDocumentImportSlice(first, slice({ failed: 1, failedSamples: [failedFile(1)] }), 'file-40', 't2')
+
+    expect(second?.failed).toBe(MAX_FAILED_SAMPLES + 21)
+    expect(second?.failedSamples).toHaveLength(MAX_FAILED_SAMPLES + 1)
+    expect(second?.failedSamples).toContainEqual(failedFile(1))
+  })
+})
+
+describe('foldDocumentImportSlice: the customer invoices the provider will not hand out', () => {
+  const MOVED = { status: 400, code: '2005057', message: 'Din fakturahantering har flyttat.' }
+  const NO_TEMPLATE = { status: 400, code: '2000773', message: 'Faktura som skrivs ut måste ha en utskriftsmall.' }
+  const refusing = (...refusedAnswers: RefusedCopyAnswer[]) => {
+    const refused = refusedAnswers.reduce((sum, answer) => sum + answer.count, 0)
+    return slice({
+      failed: refused,
+      customerInvoicePdfs: { scanned: refused, linked: 0, invoiceOnly: 0, skipped: 0, locked: 0, failed: refused, refused, refusedAnswers },
+    })
+  }
+
+  it('counts them and adds up what the provider answered, slice after slice', () => {
+    const first = foldDocumentImportSlice(null, refusing({ ...NO_TEMPLATE, count: 2 }), null, 't1')
+    const second = foldDocumentImportSlice(first, refusing({ ...MOVED, count: 4 }, { ...NO_TEMPLATE, count: 1 }), 'file-40', 't2')
+
+    expect(second).toMatchObject({
+      failed: 7,
+      refused: 7,
+      refusedAnswers: [{ ...MOVED, count: 4 }, { ...NO_TEMPLATE, count: 3 }],
+    })
+    expect(parseDocumentImportRun(second)).toEqual(second)
+    expect(parseDocumentImportRun({ ...second, refused: '7' })).toBeNull()
+  })
+
+  it('says zero for a run that was refused nothing: known, not left out', () => {
+    expect(foldDocumentImportSlice(null, slice(), null, 't1')).toMatchObject({ refused: 0, refusedAnswers: [] })
+  })
+
+  it('leaves the count out of a run whose earlier failures were stored before they were told apart', () => {
+    const first = foldDocumentImportSlice(null, slice({ failed: 4 }), null, 't1')
+    const { refused: _refused, refusedAnswers: _refusedAnswers, ...older } = first as DocumentImportRunSummary
+
+    expect(foldDocumentImportSlice(older, refusing({ ...MOVED, count: 1 }), 'file-40', 't2')).not.toHaveProperty('refused')
+    // Nothing had failed yet: every refusal is still to be counted.
+    expect(foldDocumentImportSlice({ ...older, failed: 0 }, refusing({ ...MOVED, count: 1 }), 'file-40', 't2')).toMatchObject({ refused: 1 })
+  })
+})
+
+describe('refusedCopyAnswers', () => {
+  it('groups the answers, most common first, and keeps no more than five', () => {
+    const refusal = { status: 400, code: '2000999', message: 'Kan inte skapa utskrift.', at: '2026-11-13T02:00:00.000Z' }
+    expect(refusedCopyAnswers([refusal, { status: 404, code: null, message: null }, refusal])).toEqual([
+      { status: 400, code: '2000999', message: 'Kan inte skapa utskrift.', count: 2 },
+      { status: 404, code: null, message: null, count: 1 },
+    ])
+    expect(refusedCopyAnswers(Array.from({ length: 9 }, (_, i) => ({ status: 400, code: String(i), message: null })))).toHaveLength(5)
   })
 })
 

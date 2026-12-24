@@ -34,6 +34,11 @@ export interface StructuredErrorEntry {
    */
   retryable?: boolean
   /**
+   * Seconds to wait before the same request is worth repeating: Retry-After
+   * on the response (errorResponse, v1).
+   */
+  retryAfterSeconds?: number
+  /**
    * When true, the thrower composes the Swedish message at runtime (a date,
    * an amount) and getErrorMessage() passes that message through verbatim;
    * message_sv is only the static fallback for an envelope that carries no
@@ -127,6 +132,7 @@ const GENERIC: Record<string, StructuredErrorEntry> = {
     message_sv: 'Tillfälligt fel: försök igen om en stund.',
     message_en: 'Transient failure: retry the same request after a short backoff.',
     retryable: true,
+    retryAfterSeconds: 5,
   },
   INTERNAL_ERROR: {
     httpStatus: 500,
@@ -11435,6 +11441,49 @@ const ACCOUNT_SECURITY: Record<string, StructuredErrorEntry> = {
     remediation: {
       description:
         'The user confirms the second step on /mfa/verify in this same session, and then sends the same request again.',
+    },
+  },
+  // The auth server's password policy refused the new password. The forms and
+  // the route check the same requirements first (lib/auth/new-password.ts), so
+  // this is what is left when the server's policy is stricter than theirs.
+  AUTH_PASSWORD_WEAK: {
+    httpStatus: 400,
+    message_sv:
+      'Lösenordet är för svagt. Det måste vara minst 8 tecken och innehålla versaler, gemener, siffror och minst ett specialtecken, till exempel ! ? # eller %. Å, ä och ö räknas inte som specialtecken.',
+    message_en:
+      'The password is too weak. It must be at least 8 characters and include uppercase, lowercase, digits and at least one special character, for example ! ? # or %. Letters such as å, ä and ö are not special characters.',
+    retryable: false,
+    remediation: {
+      description: 'Choose another password that meets the requirements in the message.',
+    },
+  },
+  // The same refusal when the password is on a list of leaked ones.
+  AUTH_PASSWORD_LEAKED: {
+    httpStatus: 400,
+    message_sv: 'Lösenordet finns i en känd läcka av lösenord. Välj ett annat.',
+    message_en: 'This password is in a known password leak. Choose another one.',
+    retryable: false,
+    remediation: {
+      description: 'Choose a password that is not used anywhere else.',
+    },
+  },
+  AUTH_PASSWORD_UNCHANGED: {
+    httpStatus: 400,
+    message_sv: 'Det nya lösenordet är samma som det du redan har. Välj ett annat.',
+    message_en: 'The new password is the same as the one you already have. Choose another one.',
+    retryable: false,
+    remediation: {
+      description: 'Choose a password other than the current one.',
+    },
+  },
+  // The auth server reads at most 72 bytes of a password: å takes two, an emoji four.
+  AUTH_PASSWORD_TOO_LONG: {
+    httpStatus: 400,
+    message_sv: 'Lösenordet är för långt. Det får vara högst 72 tecken, och bokstäver som å, ä och ö räknas som två eller fler.',
+    message_en: 'The password is too long. It can be at most 72 characters, and letters such as å, ä and ö count as two or more.',
+    retryable: false,
+    remediation: {
+      description: 'Choose a shorter password.',
     },
   },
   // The password WAS written, and the auth server did not confirm the logout

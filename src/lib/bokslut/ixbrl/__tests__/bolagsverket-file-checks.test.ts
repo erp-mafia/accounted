@@ -210,7 +210,9 @@ describe('aktiekapital note', () => {
   it('leaves the amount untagged and warns when the books disagree with the register', () => {
     const { xhtml, warnings } = withNote(50_000)
     expect(xhtml).toContain('Aktiekapital: 50 000 kr.')
-    expect(warnings.some((warning) => warning.includes('Aktiekapitalet i noten (50000 kr)'))).toBe(true)
+    expect(warnings.map((warning) => warning.replace(/\s/g, ' '))).toContainEqual(
+      expect.stringContaining('Aktiekapitalet i noten (50 000 kr) skiljer sig från aktiekapitalet i balansräkningen (25 000 kr)'),
+    )
   })
 })
 

@@ -28,7 +28,7 @@ import { openBankFeedDoor } from '@/lib/bank-feed/door'
 import { loadCompanyIdentity, receivingGate } from '@/lib/digital-mailboxes/connect'
 import { getConnection } from '@/lib/digital-mailboxes/connections'
 import { getDigitalMailboxProviders, isDigitalMailboxEnabled } from '@/lib/digital-mailboxes/providers'
-import { hasCapability } from '@/lib/entitlements/has-capability'
+import { hasCapabilityOrThrow } from '@/lib/entitlements/has-capability'
 import { CAPABILITY } from '@/lib/entitlements/keys'
 import { isSkatteverketEnabled } from '@/lib/skatteverket/enabled'
 import { getSkatteverketOmbudAppointment, isSkatteverketOmbudEnabled } from '@/lib/skatteverket/ombud-access'
@@ -83,7 +83,7 @@ async function readSkatteverket(service: SupabaseClient, companyId: string): Pro
   if (!isSkatteverketEnabled() || !(await isSkatteverketOmbudEnabled())) return 'unavailable'
   const appointment = await getSkatteverketOmbudAppointment(companyId)
   if (appointment.state === 'appointed') return 'appointed'
-  if (!(await hasCapability(service, companyId, CAPABILITY.skatteverket))) return 'unavailable'
+  if (!(await hasCapabilityOrThrow(service, companyId, CAPABILITY.skatteverket))) return 'unavailable'
   return appointment.state === 'waiting' ? 'waiting' : 'open'
 }
 

@@ -13,9 +13,10 @@ const uuidSchema = z.string().uuid()
  * into a PostgREST .or() filter string, so validation doubles as injection
  * protection).
  *
- * `data` is the underlag document count per entry and `invoice_references`
- * the customer invoices referencing it (lib/core/documents/underlag-counts.ts
- * says what counts). The verifikat list now gets both with its rows
+ * `data` is the underlag document count per entry, `invoice_references`
+ * the customer invoices referencing it and `mileage_references` the booked
+ * körjournal trips behind it (lib/core/documents/underlag-counts.ts says what
+ * counts). The verifikat list now gets both with its rows
  * (GET /api/bookkeeping/journal-entries?include_counts=true) and calls this
  * only when that part of its response is missing.
  */
@@ -56,6 +57,7 @@ export const GET = withRouteContext('document.counts', async (request, ctx) => {
   return NextResponse.json({
     data: counted.counts,
     invoice_references: counted.invoice_references,
+    mileage_references: counted.mileage_references,
     no_doc_required: counted.no_doc_required,
   })
 })

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const capability = vi.hoisted(() => ({ has: vi.fn(), batch: vi.fn() }))
 vi.mock('@/lib/entitlements/has-capability', () => ({
-  hasCapability: (...a: unknown[]) => capability.has(...a),
+  hasCapabilityOrThrow: (...a: unknown[]) => capability.has(...a),
   getCompanyIdsWithCapability: (...a: unknown[]) => capability.batch(...a),
 }))
 // Asks the real question of a real database in tests/tool-pg/archived-company-sweeps.tool.test.ts.

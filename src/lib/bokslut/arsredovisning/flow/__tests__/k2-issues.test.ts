@@ -45,6 +45,7 @@ const K2_ISSUES: ReadonlyArray<readonly [string, Section, Kind, AnnualReportFlow
   ['AR-NOTE-SECURITIES-UNCONFIRMED', 'notes', 'question', 'notes'],
   ['AR-NOTE-CONTINGENT-UNCONFIRMED', 'notes', 'question', 'notes'],
   ['AR-NOTE-PARENT-UNCONFIRMED', 'notes', 'question', 'notes'],
+  ['AR-NOTE-EMPLOYEES-UNKNOWN', 'notes', 'question', 'notes'],
   ['AR-SIGNERS-MISSING', 'signatures', 'question', 'signatures'],
   ['AR-SIGNER-ROSTER-UNCONFIRMED', 'signatures', 'approval', 'signatures'],
   ['AR-AUDITOR-SIGNER-MISSING', 'signatures', 'deviation', 'signatures'],

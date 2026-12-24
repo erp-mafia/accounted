@@ -23,12 +23,9 @@
  * counted again; a year before the transition sees the plain asset as it was
  * before the split (the split row keeps that opening for an exact undo).
  *
- * A component asset is read as the register reads it (carryingAmountAt): its
- * components' openings and what was posted per component. A row posted on it
- * as a whole, with no component split, predates its components and is in
- * their openings, so it is not counted again even when the record of the
- * split is gone (componentSplitScheduleIds). A K3 year reads it so; a K2
- * report passes no split ids and reads the rows as it always has
+ * A K3 year reads an asset depreciated per component as its components
+ * (componentsAsAssets), each with its own cost, dates and posted
+ * depreciation. A K2 report reads the asset row as it always has
  * (build-data.ts).
  */
 
@@ -37,7 +34,8 @@ import {
   computeAnnualDepreciation,
   openingDepreciationOf,
 } from '@/lib/bokslut/assets/depreciation-engine'
-import { loadComponentSplits } from '@/lib/bokslut/assets/component-history'
+import { componentsOf, type ComponentPlan } from '@/lib/bokslut/assets/component-depreciation'
+import { loadComponentSplits, type ComponentSplitRow } from '@/lib/bokslut/assets/component-history'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import type { Asset } from '@/types'
 import { roundOre } from '@/lib/money'
@@ -52,7 +50,7 @@ export interface AssetDepreciationFigures {
 }
 
 export interface PostedScheduleRow {
-  /** The schedule row: what tells a component asset's split rows (componentSplitScheduleIds). */
+  /** The schedule row: what a component asset's split rows name (componentsAsAssets). */
   id?: string
   asset_id: string
   fiscal_period_id: string
@@ -153,46 +151,144 @@ export async function loadPostedSchedules(
 }
 
 /**
- * The ids of the component assets' posted rows that carry a component split
+ * What the component assets' posted rows charged per component
  * (depreciation_schedule_components). One read, none when no component asset
  * has a posted row.
  */
-export async function loadComponentSplitScheduleIds(
+export async function loadPostedComponentSplits(
   supabase: SupabaseClient,
   companyId: string,
   assets: readonly Asset[],
   postedSchedules: readonly PostedScheduleRow[],
-): Promise<Set<string>> {
+): Promise<ComponentSplitRow[]> {
   const componentAssets = new Set(assets.filter(hasComponentRows).map((asset) => asset.id))
   const ids = postedSchedules.flatMap((row) =>
     row.id && row.journal_entry_id != null && componentAssets.has(row.asset_id) ? [row.id] : [],
   )
-  if (ids.length === 0) return new Set()
-  return new Set((await loadComponentSplits(supabase, companyId, ids)).map((split) => split.schedule_id))
+  return ids.length === 0 ? [] : loadComponentSplits(supabase, companyId, ids)
 }
 
 /**
- * Whether a posted row was posted on a component asset as a whole, before it
- * had components. Such a row is in the components' openings: depreciation
- * posted on an asset as a whole lets it get components only through the split
- * at the transition to K3 (guard_asset_components), which carries that
- * depreciation into their openings, and once it has components every posting
- * names the split (check_asset_component_split). K3 35.18: "Materiella
+ * A component as an asset of its own. One that came later than the asset, in
+ * the place of another or as a new part, is bought (K3 17.5) however the
+ * asset itself came in; the others came in with it.
+ */
+function componentAsAsset(asset: Asset, component: ComponentPlan): Asset {
+  const row = asset.components?.find((candidate) => candidate.id === component.id)
+  const cameLater = component.acquisitionDate > asset.acquisition_date || Boolean(row?.replaces_component_id)
+  const opening = {
+    opening_accumulated_depreciation: component.opening?.amount ?? 0,
+    opening_depreciation_date: component.opening?.date ?? null,
+  }
+  return {
+    ...asset,
+    ...opening,
+    id: `${asset.id}:${component.id}`,
+    acquisition_date: component.acquisitionDate,
+    acquisition_type: cameLater ? 'purchase' : asset.acquisition_type,
+    acquisition_cost: component.cost,
+    salvage_value: component.salvage,
+    useful_life_months: component.usefulLifeMonths ?? 0,
+    depreciation_start_date: component.depreciationStartDate,
+    disposed_at: component.derecognisedAt ?? asset.disposed_at,
+    // The one component, so what is not posted is previewed on its own plan.
+    components: row ? [row] : undefined,
+    k3_components: [
+      {
+        ...opening,
+        component_id: component.id,
+        name: component.name,
+        cost: component.cost,
+        useful_life_months: component.usefulLifeMonths,
+        salvage_value: component.salvage,
+        acquisition_date: component.acquisitionDate,
+        depreciation_start_date: component.depreciationStartDate,
+      },
+    ],
+    // A component asset is written down per component
+    // (guard_asset_components_impairment).
+    value_adjustments: asset.value_adjustments?.filter((adjustment) => adjustment.component_id === component.id),
+  }
+}
+
+/**
+ * The register as a K3 year's note reads it: an asset depreciated per
+ * component is its components, each an asset of its own. The asset row holds
+ * the components active today (its cost is their sum), but the note shows
+ * the year (ÅRL 5 kap. 8 § första stycket): a component replaced during it
+ * was on the books when it opened and left them that day, and the one in its
+ * place, or a new part, came in during it (K3 17.5, 17.21, 17.21A).
+ *
+ * A component was charged its part of each posted row of its asset, nothing
+ * where the row does not name it, and up to the day it left what the
+ * replacement voucher charged (derecognition_depreciation). A row that names
+ * no component was posted on the asset as a whole, before it had components,
+ * and is in the openings of those the asset was split on: such an asset gets
+ * components only through the split at the transition to K3
+ * (guard_asset_components), which carries that depreciation into them, and
+ * from then on every posting names them (check_asset_component_split). A
+ * component registered later has no opening: it was charged nothing then. K3 35.18: "Materiella
  * anläggningstillgångar, som enligt punkt 17.4 ska delas upp på komponenter,
  * får inte räknas om retroaktivt. Det redovisade värdet för dessa tillgångar
  * ska, per tidpunkten för övergång, delas upp på betydande komponenter." The
- * K2 years are in the books once, and so in the note. It holds without the
- * split row: deleting the transition voucher deletes the transition and its
- * splits and leaves the components. Without the split ids nothing is read
- * this way.
+ * K2 years are in the books once, and so in the note, also when the record
+ * of the split is gone (deleting the transition voucher deletes it).
  */
-function postedBeforeComponents(
-  asset: Asset,
-  row: PostedScheduleRow,
-  componentSplitScheduleIds: ReadonlySet<string> | undefined,
-): boolean {
-  if (!componentSplitScheduleIds || !row.id || !hasComponentRows(asset)) return false
-  return !componentSplitScheduleIds.has(row.id)
+export function componentsAsAssets(params: {
+  /** The assets as the note reads them for the year (noteAsset). */
+  assets: readonly Asset[]
+  postedSchedules: readonly PostedScheduleRow[]
+  /** What the component assets' posted rows charged per component (loadPostedComponentSplits). */
+  componentSplits: readonly ComponentSplitRow[]
+  fiscalPeriods: readonly PeriodLike[]
+}): { assets: Asset[]; postedSchedules: PostedScheduleRow[] } {
+  const chargesBySchedule = new Map<string, Map<string, number>>()
+  for (const { schedule_id, component_id, amount } of params.componentSplits) {
+    const charges = chargesBySchedule.get(schedule_id) ?? new Map<string, number>()
+    chargesBySchedule.set(schedule_id, charges.set(component_id, amount))
+  }
+  const rowsByAsset = new Map<string, PostedScheduleRow[]>()
+  for (const row of params.postedSchedules) {
+    rowsByAsset.set(row.asset_id, [...(rowsByAsset.get(row.asset_id) ?? []), row])
+  }
+
+  const assets: Asset[] = []
+  const postedSchedules: PostedScheduleRow[] = []
+  for (const asset of params.assets) {
+    const rows = rowsByAsset.get(asset.id) ?? []
+    const components = componentsOf(asset)
+    if (components.length === 0) {
+      assets.push(asset)
+      postedSchedules.push(...rows)
+      continue
+    }
+    for (const component of components) {
+      const part = componentAsAsset(asset, component)
+      assets.push(part)
+      const charged = new Map<string, PostedScheduleRow>()
+      const charge = (fiscalPeriodId: string, amount: number, journalEntryId: string | null) => {
+        const sum = roundOre((Number(charged.get(fiscalPeriodId)?.planned_depreciation) || 0) + amount)
+        charged.set(fiscalPeriodId, {
+          asset_id: part.id,
+          fiscal_period_id: fiscalPeriodId,
+          planned_depreciation: sum,
+          journal_entry_id: journalEntryId,
+        })
+      }
+      for (const row of rows) {
+        const charges = row.id ? chargesBySchedule.get(row.id) : undefined
+        if (charges || !component.opening) charge(row.fiscal_period_id, charges?.get(component.id) ?? 0, row.journal_entry_id)
+      }
+      const left = component.derecognisedAt
+      const leftIn = left && params.fiscalPeriods.find((period) => period.period_start <= left && left <= period.period_end)
+      if (leftIn) {
+        const row = part.components?.[0]
+        charge(leftIn.id, Number(row?.derecognition_depreciation) || 0, row?.derecognition_journal_entry_id ?? null)
+      }
+      postedSchedules.push(...charged.values())
+    }
+  }
+  return { assets, postedSchedules }
 }
 
 function isoAddDays(iso: string, days: number): string {
@@ -259,8 +355,6 @@ export function computeAssetNoteFigures(params: {
   currentPeriodId: string
   /** Assets split on components at the transition to K3. */
   transitionSplits?: readonly TransitionSplitOpening[]
-  /** The component assets' posted rows that carry a component split (loadComponentSplitScheduleIds). */
-  componentSplitScheduleIds?: ReadonlySet<string>
 }): Map<string, AssetDepreciationFigures> {
   const { postedSchedules, fiscalPeriods, currentPeriodId } = params
   const currentPeriod = fiscalPeriods.find((p) => p.id === currentPeriodId)
@@ -287,10 +381,8 @@ export function computeAssetNoteFigures(params: {
     const asset = noteAsset(registered, split, currentPeriod.period_start)
     // Rows already in the opening (posted before a K3 transition split) are
     // not counted again.
-    const rows = (byAsset.get(asset.id) ?? []).filter(
-      (r) =>
-        countsOnTopOfOpening(split, currentPeriod.period_start, periodStartById.get(r.fiscal_period_id))
-        && !postedBeforeComponents(asset, r, params.componentSplitScheduleIds),
+    const rows = (byAsset.get(asset.id) ?? []).filter((r) =>
+      countsOnTopOfOpening(split, currentPeriod.period_start, periodStartById.get(r.fiscal_period_id)),
     )
     const currentPosted = rows.find((r) => r.fiscal_period_id === currentPeriodId)
     const priorPosted = rows.filter((r) => {

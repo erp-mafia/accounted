@@ -12,6 +12,7 @@
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { credentialUnread } from '@/lib/auth/credential-unread'
 import { generateInviteToken, hashInviteToken, isValidInviteTokenFormat } from '@/lib/bank-feed/invites'
 
 export const ATTEST_LINK_TTL_DAYS = 7
@@ -103,7 +104,7 @@ export async function resolveAttestLink(
     .select(LINK_COLUMNS)
     .eq('token_hash', hashInviteToken(token))
     .maybeSingle()
-  if (error) throw error
+  if (error) throw credentialUnread('The attest link', error)
   const link = (data as AttestLinkRow | null) ?? null
   if (!link) return { ok: false, reason: 'not_found' }
   const now = options.now ?? Date.now()

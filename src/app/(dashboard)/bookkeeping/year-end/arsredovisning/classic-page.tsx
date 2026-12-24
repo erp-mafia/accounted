@@ -62,6 +62,7 @@ import { useSigningAvailability } from '@/components/signing/use-signing-availab
 import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { deriveArsredovisningSigningTrack } from '@/lib/bokslut/arsredovisning/signing-track'
 import { isAuditorRole } from '@/lib/bokslut/arsredovisning/workflow-schemas'
+import { holdsMissingMedelantal } from '@/lib/salary/medelantal'
 import {
   AnnualReportStudio,
   type AnnualReportComplianceSummary,
@@ -1384,7 +1385,7 @@ export default function ArsredovisningPage() {
                     inputMode="numeric"
                     value={medelantalOverride}
                     onChange={(e) => setMedelantalOverride(e.target.value)}
-                    placeholder="Beräknas från Löner"
+                    placeholder={holdsMissingMedelantal(data.noter) ? undefined : 'Beräknas från Löner'}
                     className="max-w-[220px] tabular-nums"
                   />
                   <p className="text-xs text-muted-foreground">{tHelp('medelantal_hint')}</p>
