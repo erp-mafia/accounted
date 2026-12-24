@@ -82,6 +82,9 @@ export function createLedgerFakeDb(seed: LedgerFakeDbSeed) {
     let window: [number, number] | null = null
     let limit: number | null = null
     let one: 'single' | 'maybeSingle' | null = null
+    let columns: string[] | null = null
+    const selected = (row: LedgerRow): LedgerRow =>
+      columns ? Object.fromEntries(columns.filter((column) => column in row).map((column) => [column, row[column]])) : row
 
     const execute = () => {
       count(table)
@@ -102,13 +105,17 @@ export function createLedgerFakeDb(seed: LedgerFakeDbSeed) {
         if (page.length === 0 && one === 'single') {
           return { data: null, error: { code: 'PGRST116', message: 'no rows' } }
         }
-        return read(table, { data: page[0] ?? null, error: null })
+        return read(table, { data: page[0] ? selected(page[0]) : null, error: null })
       }
-      return read(table, { data: page, error: null })
+      return read(table, { data: page.map(selected), error: null })
     }
 
     const builder: Record<string, unknown> = {
-      select: () => builder,
+      // As PostgREST: the columns asked for and no others. A list with an embed, an alias or a cast keeps the whole row.
+      select: (list?: string) => {
+        if (list && /^[\w\s,]+$/.test(list)) columns = list.split(',').map((column) => column.trim())
+        return builder
+      },
       eq: (column: string, value: unknown) => {
         filters.push((row) => row[column] === value)
         return builder

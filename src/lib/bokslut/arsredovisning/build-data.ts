@@ -171,9 +171,12 @@ import {
   isEntityType,
   keepsShareRegister,
   preparesArsredovisning,
+  resultClosingAccounts,
+  retainedResultAccount,
   supportsAccountingFramework,
   writesArsredovisningUnderEfl,
 } from '@/lib/company/entity-type'
+import { isDeclaredFirstFiscalYearName } from '@/lib/company/compute-fiscal-period'
 import {
   getFiscalPeriodFramework,
   previousYearFrameworkOf,
@@ -342,7 +345,7 @@ export async function buildArsredovisningReport(
     fetchAllRows(({ from, to }) =>
       supabase
         .from('fiscal_periods')
-        .select('id, name, period_start, period_end, is_closed, closed_externally')
+        .select('id, name, period_start, period_end, is_closed, closed_externally, opening_balance_entry_id')
         .eq('company_id', companyId)
         .order('period_start', { ascending: false })
         .range(from, to),
@@ -480,8 +483,12 @@ export async function buildArsredovisningReport(
     if (!pair || balanceFile === 'failed') return 'unreadable'
     if (pair.full.length === 0 && pair.preClosing.length === 0) return 'empty'
     if (balanceFile === 'read') return null
-    // A year closed in another system has its bookkeeping there.
-    const keptElsewhere = year.closed_externally === true && holdsOnlyOpeningBalances(pair.full as TrialBalanceRow[])
+    // A year closed in another system has its bookkeeping there, unless nothing happened in it.
+    const rows = pair.full as TrialBalanceRow[]
+    const next = sortedPeriods[sortedPeriods.indexOf(year) + 1]
+    const nextRows = next?.id === fiscalPeriodId ? tbFull.rows : tbPairs.get(next?.id)?.full as TrialBalanceRow[] | undefined
+    const keptElsewhere =
+      year.closed_externally === true && holdsOnlyOpeningBalances(rows) && !(next?.opening_balance_entry_id && opensAlike(rows, nextRows ?? []))
     return balanceFile === 'not_used' || keptElsewhere ? 'opening_balances' : null
   }
   for (const [periodId, year] of balanceFileYears) {
@@ -651,7 +658,11 @@ export async function buildArsredovisningReport(
       mapTrialBalancesToK2(earlierTb, null, { currentIsPriorYear: true, legalForm }),
       'current',
     )
-  } else if (previousTb && size.previous?.gap === null && !mapping.previousStated && opensOnNothing(previousTb.full as TrialBalanceRow[])) {
+  } else if (
+    prevPeriodRow
+    && (isRecordedFirstYear(prevPeriodRow)
+      || (size.previous?.gap === null && !mapping.previousStated && !holdsEarlierYear((previousTb?.full ?? []) as TrialBalanceRow[], legalForm)))
+  ) {
     size.earlier = BEFORE_THE_FIRST_YEAR
   }
 
@@ -1181,6 +1192,8 @@ interface PeriodRow {
   is_closed?: boolean | null
   /** Klarmarkerat: its bokslut was made in another system. */
   closed_externally?: boolean | null
+  /** Its own ingående balans; without one the year opens on what the years before it closed on. */
+  opening_balance_entry_id?: string | null
 }
 
 /**
@@ -1199,19 +1212,52 @@ function sizeYear(
   return {
     name: year.name,
     gap,
+    is_closed: year.is_closed === true,
     employees: medelantal?.figure ?? null,
     balance_sheet_total: gap ? null : totals.tillgangar[column],
-    // "12 månader/räkenskapsårets längd i antal månader x nettoomsättning" (BFNAR 2006:11, kommentaren till punkt 5 c).
-    net_revenue: sales === null ? null : (12 * sales) / fiscalPeriodMonths(year.period_start, year.period_end),
+    net_revenue: sales,
+    net_revenue_12_months: sales === null ? null : (12 * sales) / fiscalPeriodMonths(year.period_start, year.period_end),
   }
 }
 
 /** No company, so no limit exceeded: "ett nystartat företag" is a mindre företag its two first years (BFNAR 2006:11, kommentaren till punkt 6). */
-const BEFORE_THE_FIRST_YEAR: AnnualReportMetricsYear = { name: '', gap: null, employees: 0, balance_sheet_total: 0, net_revenue: 0 }
+const BEFORE_THE_FIRST_YEAR: AnnualReportMetricsYear = {
+  name: '', gap: null, is_closed: true, employees: 0, balance_sheet_total: 0, net_revenue: 0, net_revenue_12_months: 0,
+}
 
-/** Whether a year with books has no ingående balans: it was then the company's first. */
-function opensOnNothing(rows: readonly TrialBalanceRow[]): boolean {
-  return rows.every((row) => isZeroOre(row.opening_debit - row.opening_credit))
+/**
+ * Whether the company said when it was created that this is its first
+ * räkenskapsår, or the year starts on another day than the first of a month,
+ * which only a first one does (BFL 3 kap. 1 and 3 §§).
+ */
+function isRecordedFirstYear(year: PeriodRow): boolean {
+  return isDeclaredFirstFiscalYearName(year.name) || !year.period_start.endsWith('-01')
+}
+
+const opened = (row: TrialBalanceRow) => row.opening_debit - row.opening_credit
+
+/**
+ * Whether the books of a year hold what only an earlier one can have left:
+ * its result, also when the ingående balans was booked as an ordinary
+ * verifikat, or else what the year opens on in obeskattade reserver (21xx) or
+ * skatteskulder (25xx). A company that brings none of it had no year before.
+ */
+function holdsEarlierYear(rows: readonly TrialBalanceRow[], legalForm: K2LegalForm): boolean {
+  const { closing, priorYearCarry } = resultClosingAccounts(legalForm)
+  const carried = [priorYearCarry, retainedResultAccount(legalForm)]
+  return rows.some((row) =>
+    carried.includes(row.account_number)
+      ? !isZeroOre(opened(row)) || !isZeroOre(row.closing_debit - row.closing_credit)
+      : (row.account_number === closing || /^2[15]/.test(row.account_number)) && !isZeroOre(opened(row)),
+  )
+}
+
+/** Whether two years open on the same balances: nothing happened in the first of them. */
+function opensAlike(rows: readonly TrialBalanceRow[], next: readonly TrialBalanceRow[]): boolean {
+  const difference = new Map<string, number>()
+  for (const row of rows) difference.set(row.account_number, opened(row))
+  for (const row of next) difference.set(row.account_number, (difference.get(row.account_number) ?? 0) - opened(row))
+  return [...difference.values()].every(isZeroOre)
 }
 
 /**

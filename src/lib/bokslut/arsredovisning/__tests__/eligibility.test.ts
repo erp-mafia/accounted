@@ -1040,8 +1040,20 @@ describe("K2's moderföretag and size checks", () => {
       ['the same two limits in both years', [4, 2 * M, 1 * M], [5, 1.6 * M, 9 * M], 'not_eligible'],
       ['two limits each year, only one of them the same', [4, 2 * M, 1 * M], [1, 2 * M, 4 * M], 'eligible'],
       ['a limit is exceeded by more than it, not by reaching it', [3, 2 * M, 3 * M], [4, 1.5 * M, 4 * M], 'eligible'],
+      ['sales just over the limit, and the medelantal', [4, 1 * M, 3 * M + 1], [4, 1 * M, 3 * M + 1], 'not_eligible'],
     ] as const)('the relief rule: %s', (_when, last, before, expected) => {
       expect(k2(completeProfile(), sizeMetrics(last, before)).k2_relief_rule).toBe(expected)
+    })
+
+    // Punkt 1.1C counts "redovisade nettoomsättning" and says nothing of a year of another length.
+    it('the relief rule takes the sales of a long or short year as reported', () => {
+      const relief = (reported: number, forTwelveMonths: number) => {
+        const metrics = sizeMetrics([4, 1 * M, 4 * M], [4, 1 * M, 4 * M])
+        Object.assign(metrics.previous!, { net_revenue: reported, net_revenue_12_months: forTwelveMonths })
+        return k2(completeProfile(), metrics).k2_relief_rule
+      }
+      expect(relief(4.2 * M, 2.8 * M)).toBe('not_eligible')
+      expect(relief(2.8 * M, 5.6 * M)).toBe('eligible')
     })
   })
 
@@ -1099,9 +1111,13 @@ describe("K2's moderföretag and size checks", () => {
     })
 
     it.each(['empty', 'opening_balances'] as const)('may be stated as a comparison figure in K2, where the year before has none: %s', (gap) => {
-      expect(open('k2', gap, LARGE)).toContain(', eller ange dess jämförelsetal')
+      expect(open('k2', gap, LARGE)).toMatch(/, eller ange dess jämförelsetal; ett klarmarkerat år öppnas igen under Inställningar > .*Räkenskapsår\.$/)
       expect(open('k3', gap, LARGE)).not.toContain('jämförelsetal')
       expect(open('k2', 'unreadable', LARGE)).not.toContain('jämförelsetal')
+      // A year that is still open takes no comparison figures, and is not one to open again.
+      const metrics = sizeMetrics(gap, LARGE)
+      metrics.previous!.is_closed = false
+      expect(k2(completeProfile(), metrics).issues[0].remediation).toMatch(/^Bokför (eller SIE-importera )?räkenskapsåret 2025 (i Accounted|eller importera det med verifikationer i Accounted)\.$/)
     })
 
     it('is told of the relief rule only to a company that needs it', () => {

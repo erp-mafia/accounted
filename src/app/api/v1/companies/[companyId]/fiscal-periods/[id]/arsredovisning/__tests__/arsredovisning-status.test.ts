@@ -91,6 +91,7 @@ const VERSION = {
   entry_point: null,
   finalized_at: '2027-03-02T09:00:00Z',
   created_at: '2027-03-02T09:00:00Z',
+  validation_summary: { digital_filing_eligible: true },
 }
 
 /** A BankID signing request on the version, as signing_requests stores it. */
@@ -406,6 +407,25 @@ describe('GET .../arsredovisning/status', () => {
     expect(data.filing.connected_filing).toEqual({ enabled: true, reason: null })
     expect(data.version.certificate_signer).toEqual({ first_name: 'Anna', last_name: 'Andersson', role: 'Styrelseledamot' })
     expect(data.next).toMatchObject({ step: 'filing', action: 'file', by: 'agent', tool: 'gnubok_file_arsredovisning' })
+  })
+
+  it.each([
+    ['the locked version may be filed, whatever the books say since', true, false],
+    ['the locked version may not, though the report as it stands now may', false, true],
+  ])('answers the verdict the version is filed on: %s', async (_what, locked, now) => {
+    vi.stubEnv('NEXT_PUBLIC_BOLAGSVERKET_FILING_ENABLED', 'true')
+    vi.mocked(buildCanonicalAnnualReport).mockResolvedValue({ ...MODEL, eligibility: { digital_filing_eligible: now } } as never)
+    use({
+      fiscal_periods: PERIOD,
+      annual_report_versions: { data: [{ ...VERSION, status: 'signed', validation_summary: { digital_filing_eligible: locked } }], error: null },
+      arsredovisning_signature_requests: { data: [slot(SIGNATURE_A, 'Anna Andersson', 'signed', 'bankid')], error: null },
+      arsredovisning_narratives: AGM_RECORDED,
+      arsredovisning_submissions: { data: [], error: null },
+      signing_requests: { data: [], error: null },
+      signing_request_signers: { data: [], error: null },
+    })
+    const { data } = await (await get()).json()
+    expect(data.filing).toMatchObject({ digital_filing_eligible: locked, connected_filing: { enabled: locked } })
   })
 
   it('tells the årsredovisning from the revisionsberättelse filed after it', async () => {

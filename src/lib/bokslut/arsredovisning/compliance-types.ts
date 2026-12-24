@@ -66,10 +66,14 @@ export interface AnnualReportMetricsYear {
   name: string
   /** Why the books of the year give no balansomslutning and no nettoomsättning; null when they are given. */
   gap: PreviousYearGap | null
+  /** Comparison figures are stated only for a year that is closed (comparison-figures.ts). */
+  is_closed: boolean
   employees: number | null
   balance_sheet_total: number | null
-  /** For twelve months, when the year is longer or shorter (BFNAR 2006:11 punkt 5 c). */
+  /** As the resultaträkning prints it. */
   net_revenue: number | null
+  /** For twelve months, when the year is longer or shorter: "12 månader/räkenskapsårets längd i antal månader × nettoomsättning" (BFNAR 2006:11, kommentaren till punkt 5 c). */
+  net_revenue_12_months: number | null
 }
 
 /**

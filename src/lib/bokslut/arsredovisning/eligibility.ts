@@ -27,16 +27,19 @@ import {
 } from '@/lib/bokslut/tax-provision/deferred-tax'
 import { laterTaxPlanWarning } from '@/lib/bokslut/assets/building-tax'
 
-type SizeFigure = 'employees' | 'balance_sheet_total' | 'net_revenue'
-type SizeLimits = Readonly<Record<SizeFigure, number>>
+type SizeFigure = 'employees' | 'balance_sheet_total' | 'net_revenue' | 'net_revenue_12_months'
+/** Each figure a rule counts, and the limit it has to pass. */
+type SizeLimit = readonly [figure: SizeFigure, limit: number]
 
 /** ÅRL 1 kap. 3 § första stycket 4. */
-const LARGE_COMPANY_LIMITS: SizeLimits = { employees: 50, balance_sheet_total: 40_000_000, net_revenue: 80_000_000 }
+const LARGE_COMPANY_LIMITS: readonly SizeLimit[] = [['employees', 50], ['balance_sheet_total', 40_000_000], ['net_revenue_12_months', 80_000_000]]
 
-/** BFNAR 2016:10 (K2) punkt 1.1C. */
-const K2_RELIEF_LIMITS: SizeLimits = { employees: 3, balance_sheet_total: 1_500_000, net_revenue: 3_000_000 }
-
-const SIZE_FIGURES: readonly SizeFigure[] = ['employees', 'balance_sheet_total', 'net_revenue']
+/**
+ * BFNAR 2016:10 (K2) punkt 1.1C. Neither it nor its comment says that the
+ * sales of a longer or shorter year are counted for twelve months, so they
+ * are counted as they are reported.
+ */
+const K2_RELIEF_LIMITS: readonly SizeLimit[] = [['employees', 3], ['balance_sheet_total', 1_500_000], ['net_revenue', 3_000_000]]
 
 function issue(
   code: string,
@@ -51,9 +54,9 @@ function issue(
  * year at or under it settles that, whatever the other year was; null when
  * the answer rests on a figure that is not known.
  */
-function exceededInBothYears(metrics: AnnualReportSizeMetrics, figure: SizeFigure, limits: SizeLimits): boolean | null {
+function exceededInBothYears(metrics: AnnualReportSizeMetrics, [figure, limit]: SizeLimit): boolean | null {
   const years = [metrics.previous?.[figure] ?? null, metrics.earlier?.[figure] ?? null]
-  if (years.some((amount) => amount !== null && amount <= limits[figure])) return false
+  if (years.some((amount) => amount !== null && amount <= limit)) return false
   return years.includes(null) ? null : true
 }
 
@@ -62,8 +65,8 @@ function exceededInBothYears(metrics: AnnualReportSizeMetrics, figure: SizeFigur
  * "samma två gränsvärden överskrids två år i rad" (BFNAR 2006:11 exempel 2),
  * and K2 punkt 1.1C with its comment. Null when that is not known.
  */
-function exceedsMoreThanOne(metrics: AnnualReportSizeMetrics, limits: SizeLimits): boolean | null {
-  const answers = SIZE_FIGURES.map((figure) => exceededInBothYears(metrics, figure, limits))
+function exceedsMoreThanOne(metrics: AnnualReportSizeMetrics, limits: readonly SizeLimit[]): boolean | null {
+  const answers = limits.map((limit) => exceededInBothYears(metrics, limit))
   if (answers.filter((answer) => answer !== false).length <= 1) return false
   return answers.filter((answer) => answer === true).length > 1 ? true : null
 }
@@ -102,31 +105,32 @@ function reliefClassification(
  */
 function missingSizeFigure(
   metrics: AnnualReportSizeMetrics,
-  limits: SizeLimits,
+  limits: readonly SizeLimit[],
   framework: 'k2' | 'k3',
 ): { reason: string; remediation: string } {
   const { previous, earlier } = metrics
   if (!previous) return NO_PREVIOUS_YEAR
-  const open = SIZE_FIGURES.filter((figure) => exceededInBothYears(metrics, figure, limits) === null)
-  const year = open.some((figure) => previous[figure] === null) ? previous : earlier
+  const open = limits.filter((limit) => exceededInBothYears(metrics, limit) === null)
+  const year = open.some(([figure]) => previous[figure] === null) ? previous : earlier
   if (!year) {
     return {
       reason: `Räkenskapsåret före ${previous.name} finns inte i Accounted`,
       remediation: `Bokför eller SIE-importera räkenskapsåret före ${previous.name} i Accounted.`,
     }
   }
-  // K2 prints comparison figures the person states in place of the books' (comparison-figures.ts).
-  const stated = framework === 'k2' && year === previous ? ', eller ange dess jämförelsetal' : ''
+  // K2 prints comparison figures the person states in place of the books', once the year is closed (comparison-figures.ts).
+  const stated = framework === 'k2' && year === previous && year.is_closed ? ', eller ange dess jämförelsetal' : ''
+  const reopened = year.is_closed ? '; ett klarmarkerat år öppnas igen under Inställningar > Bokföring och skatt > Räkenskapsår' : ''
   switch (year.gap) {
     case 'empty':
       return {
         reason: `Räkenskapsåret ${year.name} saknar bokföring i Accounted`,
-        remediation: `Bokför eller SIE-importera räkenskapsåret ${year.name} i Accounted${stated}; ett klarmarkerat år öppnas igen under Inställningar > Bokföring och skatt > Räkenskapsår.`,
+        remediation: `Bokför eller SIE-importera räkenskapsåret ${year.name} i Accounted${stated}${reopened}.`,
       }
     case 'opening_balances':
       return {
         reason: `Räkenskapsåret ${year.name} har bara ingående balanser i Accounted`,
-        remediation: `Bokför räkenskapsåret ${year.name} eller importera det med verifikationer i Accounted${stated}.`,
+        remediation: `Bokför räkenskapsåret ${year.name} eller importera det med verifikationer i Accounted${stated}${reopened}.`,
       }
     case 'unreadable':
       return {
