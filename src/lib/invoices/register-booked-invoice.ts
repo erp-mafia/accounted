@@ -78,7 +78,7 @@ import { dbError } from '@/lib/errors/db-error'
 import { saneIsoDateSchema } from '@/lib/invariants/zod'
 import { createLogger } from '@/lib/logger'
 import { ORE_TOLERANCE, roundOre } from '@/lib/money'
-import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
+import { isLedgerCurrency, resolveSekAmount, resolveSekAmountOrNull } from '@/lib/bookkeeping/currency-utils'
 import { NOT_AN_INVOICE_SOURCE_TYPES } from '@/lib/bookkeeping/journal-entry-source-types'
 import { NON_ISSUED_INVOICE_STATUSES } from '@/lib/bookkeeping/matchable-statuses'
 import { statedVatFitsRate } from '@/lib/bookkeeping/gross-split'
@@ -885,17 +885,22 @@ function linkPlan(
   warnings: BookedInvoiceWarning[],
 ): { ok: true; plan: BookedInvoicePlan } | BookedInvoiceRefusal {
   const total = Number(row.total)
-  const totalSek = roundOre(Number(row.total_sek ?? row.total))
-  if (!isReceivableOf({ ...row, total: totalSek }, booked)) {
+  const subtotal = Number(row.subtotal)
+  const vatAmount = Number(row.vat_amount)
+  const currency = row.currency ?? 'SEK'
+  const exchangeRate = row.exchange_rate == null ? null : Number(row.exchange_rate)
+  const stored = (kronor: number | string | null) => (kronor == null ? null : Number(kronor))
+  // As Bokför reads it: an amount in SEK is its own kronor, whether or not
+  // total_sek was ever filled (the column's default is 0).
+  const totalSek = resolveSekAmountOrNull(total, stored(row.total_sek), currency, exchangeRate)
+  if (totalSek === null || !isReceivableOf({ ...row, total: totalSek }, booked)) {
+    const held = totalSek === null ? `${total} ${currency} with neither kronor nor a rate` : `${totalSek} SEK`
     return refuse(
       'INVOICE_REGISTER_AMOUNT_MISMATCH',
-      `Verifikat ${label} debits 151x by ${booked} SEK but invoice_id ${row.id} in the register is ${totalSek} SEK.`,
+      `Verifikat ${label} debits 151x by ${booked} SEK but invoice_id ${row.id} in the register is ${held}.`,
       { booked_sek: booked, expected_sek: totalSek, invoice_id: row.id },
     )
   }
-  const currency = row.currency ?? 'SEK'
-  const subtotal = Number(row.subtotal)
-  const vatAmount = Number(row.vat_amount)
   return {
     ok: true,
     plan: {
@@ -906,10 +911,10 @@ function linkPlan(
       dueDate: row.due_date,
       status: row.status,
       currency,
-      exchangeRate: row.exchange_rate == null ? null : Number(row.exchange_rate),
+      exchangeRate,
       totalSek,
-      subtotalSek: Number(row.subtotal_sek ?? subtotal),
-      vatAmountSek: Number(row.vat_amount_sek ?? vatAmount),
+      subtotalSek: resolveSekAmount(subtotal, stored(row.subtotal_sek), currency, exchangeRate),
+      vatAmountSek: resolveSekAmount(vatAmount, stored(row.vat_amount_sek), currency, exchangeRate),
       total,
       subtotal,
       vatAmount,

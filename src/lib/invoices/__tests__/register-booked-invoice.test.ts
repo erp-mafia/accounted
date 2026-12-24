@@ -823,9 +823,24 @@ describe('an invoice in the register without its verifikat', () => {
     expect(result.ok ? result.plan.linksInvoiceId : result.code).toBe(links ? EXISTING_ID : 'INVOICE_REGISTER_AMOUNT_MISMATCH')
   })
 
-  it('refuses a row whose kronor differ from what the verifikat books', async () => {
-    const { supabase } = books({ numberRows: [unlinked({ total_sek: 12000 })] })
+  it.each([0, null])('reads a row in SEK on its own amounts when its kronor columns were never filled (%s)', async (unset) => {
+    const { supabase } = books({ numberRows: [unlinked({ total_sek: unset, subtotal_sek: unset, vat_amount_sek: unset })] })
     const result = await planBookedInvoiceRegistration(supabase as never, COMPANY_ID, input(), { today: TODAY })
+    expect(result.ok ? result.plan : result).toMatchObject({ linksInvoiceId: EXISTING_ID, totalSek: 12500, subtotalSek: 10000, vatAmountSek: 2500 })
+  })
+
+  it.each([
+    ['whose kronor differ from what the verifikat books', { exchange_rate: 11, total_sek: 11000 }],
+    ['that says nothing of its kronor', { exchange_rate: null, total_sek: null }],
+  ])('refuses a row in another currency %s', async (_what, overrides) => {
+    const lines: BookedInvoiceVoucherLine[] = [
+      { account_number: '1510', debit_amount: 11482.5, credit_amount: 0, currency: 'EUR', amount_in_currency: 1000, exchange_rate: 11.4825 },
+      { account_number: '3308', debit_amount: 0, credit_amount: 11482.5, currency: 'EUR', amount_in_currency: 1000, exchange_rate: 11.4825 },
+    ]
+    const { supabase } = books({ lines, numberRows: [unlinked({ currency: 'EUR', total: 1000, subtotal: 1000, vat_amount: 0, ...overrides })] })
+    const result = await planBookedInvoiceRegistration(
+      supabase as never, COMPANY_ID, input({ currency: 'EUR', total: 1000, remaining_amount: 1000 }), { today: TODAY },
+    )
     expect(!result.ok && result.code).toBe('INVOICE_REGISTER_AMOUNT_MISMATCH')
   })
 })

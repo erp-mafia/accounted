@@ -146,6 +146,12 @@ describe('linkInvoiceToBookedVoucher', () => {
     expect(anchor).toHaveBeenCalledWith(state.ctx.supabase, COMPANY_ID, INVOICE_ID, USER_ID)
   })
 
+  it('links one whose kronor column was never filled, as the list offers it', async () => {
+    const state = books({ invoices: [invoice({ total_sek: 0 })] })
+    expect(await invoiceBookedVouchers(state.ctx.supabase, COMPANY_ID, INVOICE_ID)).toMatchObject({ ok: true, candidates: [{ journal_entry_id: VOUCHER_ID }] })
+    expect(await link(state)).toMatchObject({ ok: true, voucher: 'B7' })
+  })
+
   it.each([
     ['one that is not in the company', { invoices: [] }, 'INVOICE_NOT_FOUND'],
     ['a booked one', { invoices: [invoice({ journal_entry_id: 'je-other' })] }, 'INVOICE_BOOK_ALREADY_BOOKED'],
