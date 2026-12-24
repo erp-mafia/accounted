@@ -37,6 +37,7 @@ import {
   bankSilentSince,
   byPaymentDay,
   canCancel,
+  countersignOrders,
   debitTotals,
   listedStatus,
   needsResolution,
@@ -288,12 +289,11 @@ export function PaymentOrdersPage() {
   }
 
   // The bank holds the payments for another signatory and takes that
-  // signature here (sign_second): the whole signing is signed as them, so
-  // the dialog shows every payment of it that waits.
+  // signature here (sign_second): the whole signing is signed as them.
   function signSecond(order: PaymentOrder) {
     if (!order.batch_id) return
     setSecondSignatureBatch(order.batch_id)
-    setSigning((orders ?? []).filter((o) => o.batch_id === order.batch_id && o.status === 'awaiting_second_signer'))
+    setSigning(countersignOrders(order, orders ?? []))
   }
 
   async function cancel(order: PaymentOrder) {
