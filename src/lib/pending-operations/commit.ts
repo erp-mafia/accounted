@@ -6337,10 +6337,14 @@ async function commitGenerateAgi(
         result.code === 'AGI_INCOMPLETE_DATA'
           ? ' Telefon och e-post sätts med gnubok_update_company_settings (sökbart via gnubok_search_tools) eller under Inställningar i webbappen; organisationsnummer ändras under Inställningar i webbappen.'
           : ''
+      // Without a message of its own: the sentence and the status behind the
+      // code, as the booking answers it, never the bare code as a 500.
+      const entry = getErrorEntry(result.code)
+      const said = detailMessage || !entry ? `AGI-generering misslyckades: ${result.code}${detailMessage ? `: ${detailMessage}` : ''}` : entry.message_sv
       return {
-        error: `AGI-generering misslyckades: ${result.code}${detailMessage ? `: ${detailMessage}` : ''}${hint}`,
+        error: said + hint,
         errorCode: result.code,
-        status: result.status ?? 500,
+        status: result.status ?? entry?.httpStatus ?? 500,
         ...(missingFields.length > 0 ? { data: { missing_fields: missingFields } } : {}),
       }
     }

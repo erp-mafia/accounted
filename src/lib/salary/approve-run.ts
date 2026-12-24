@@ -51,7 +51,7 @@ import type { Logger } from '@/lib/logger'
 import { eventBus } from '@/lib/events'
 import { effectiveNetPayout, type EffectiveNetInput } from '@/lib/salary/payment/effective-net'
 import { employeeBankDetailsRemark } from '@/lib/payments/bank-account'
-import { runCalculationState, type RunCalculationSource } from '@/lib/salary/calculation-state'
+import { hasAmountsWithoutEmployees, runCalculationState, type RunCalculationSource } from '@/lib/salary/calculation-state'
 import { refreshRunYtd } from '@/lib/salary/ytd'
 import { snapshotRunVacationBalances } from '@/lib/salary/payslips/vacation-balance-snapshot'
 import type { DeclaredAvgifterRunRow } from '@/lib/salary/declared-avgifter'
@@ -101,6 +101,7 @@ export interface RunApprovalVerdict {
 }
 
 const NOT_CALCULATED_SV = 'Lönekörningen är inte beräknad: beräkna den först.'
+const AMOUNTS_WITHOUT_EMPLOYEES_SV = 'Lönekörningen har belopp men inga anställda: beräkna om den.'
 const CHANGED_WHILE_APPROVED_SV = 'Lönekörningen ändrades medan den godkändes: granska den och godkänn igen.'
 /** A draft a calculation's save holds (salary_runs.save_token): in flight, or stopped half-way. */
 export const BEING_CALCULATED_SV =
@@ -158,9 +159,9 @@ export function sportsAvgiftSentences(roster: readonly ApprovalRosterRow[]): str
 
 /**
  * Every problem with approving this roster, collected across all employees
- * so the caller fixes them in one pass. `run`, when given and still a draft,
- * adds the review step's run-level rule: a run never calculated is refused
- * even with an empty roster.
+ * so the caller fixes them in one pass. `run`, when given, adds the review
+ * step's run-level rules: a draft never calculated is refused even with an
+ * empty roster, and so are amounts nobody is on the run for.
  */
 export function validateRunForApproval(
   roster: readonly ApprovalRosterRow[],
@@ -172,6 +173,7 @@ export function validateRunForApproval(
   if (run?.status === 'draft' && runCalculationState(run, roster) === 'not_calculated') {
     verdict.blocking.push(NOT_CALCULATED_SV)
   }
+  if (run && hasAmountsWithoutEmployees(run, roster)) verdict.blocking.push(AMOUNTS_WITHOUT_EMPLOYEES_SV)
 
   for (const row of roster) {
     const name = employeeName(row)
@@ -369,7 +371,7 @@ export async function approveReviewedSalaryRun(
 
   const { data: run, error: runError } = await supabase
     .from('salary_runs')
-    .select('id, status, calculation_params, payment_date')
+    .select('id, status, calculation_params, payment_date, total_gross, total_tax, total_net, total_avgifter, total_vacation_accrual')
     .eq('id', salaryRunId)
     .eq('company_id', companyId)
     .maybeSingle()

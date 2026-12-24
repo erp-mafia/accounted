@@ -30,7 +30,7 @@ import { agiReportingPeriod } from '@/lib/deadlines/agi-reporting-period'
 import { agiPeriodFiled, agiPeriodMarkedFiled } from '@/lib/deadlines/agi-period-filed'
 import { previousBankDayIso } from '@/lib/payments/bank-days'
 import { getAgiPaymentDueDate } from '@/lib/tax/deadline-config'
-import { runCalculationState, type RunCalculationState } from './calculation-state'
+import { runCalculationState, type RunAmounts, type RunCalculationState } from './calculation-state'
 import { defaultRunPaymentDate, nextRunPeriod, type RunPeriod } from './next-run-period'
 import { isPayslipSentStatus } from './payslips/delivery-status'
 
@@ -71,14 +71,16 @@ export interface PayrollCycle {
 }
 
 /** A salary run as the cycle reads it. */
-export interface CycleRun {
+export interface CycleRun extends RunAmounts {
   id: string
   status: string
   period_year: number
   period_month: number
   payment_date: string
   calculation_params: unknown
-  /** Roster rows without a calculation: >0 on a draft or review run makes it stale. */
+  /** The employees on the run. None on a draft or review run with amounts makes it stale. */
+  roster_rows: number
+  /** Those of them without a calculation: >0 on a draft or review run makes it stale. */
   uncalculated_rows: number
   payslips: { sent: number; failed: number }
   agi_filed: boolean
@@ -121,12 +123,10 @@ export function buildPayrollCycle(facts: CycleFacts): PayrollCycle {
   const agiPeriod = agiReportingPeriod({ payment_date: paymentDate, period_year: period.period_year, period_month: period.period_month })
   const agiDue = getAgiPaymentDueDate(agiPeriod.periodYear, agiPeriod.periodMonth, facts.taxSettings)
   const approveBy = previousBankDayIso(paymentDate)
-  // The roster as runCalculationState reads it: one row with no
-  // calculation stands for every one the loader counted.
-  const roster = open && open.uncalculated_rows > 0 ? [{}] : []
-  const calculation: RunCalculationState = open
-    ? runCalculationState({ status: open.status, calculation_params: open.calculation_params }, roster)
-    : 'not_calculated'
+  // The roster as runCalculationState reads it: one row stands for every one
+  // the loader counted, with no calculation when any of them lacks it.
+  const roster = open && open.roster_rows > 0 ? [{ calculation_breakdown: open.uncalculated_rows > 0 ? null : {} }] : []
+  const calculation: RunCalculationState = open ? runCalculationState(open, roster) : 'not_calculated'
 
   const reports =
     facts.waiting.absence_requests + facts.waiting.worked_hours_reports + facts.waiting.pay_input_reports
@@ -193,7 +193,7 @@ export function buildPayrollCycle(facts: CycleFacts): PayrollCycle {
 /** How far back a run that is not finished still makes the month: older ones are left to the runs list. */
 export const CYCLE_LOOKBACK_DAYS = 75
 
-type RunRow = {
+type RunRow = RunAmounts & {
   id: string
   status: string
   period_year: number
@@ -233,7 +233,9 @@ export async function loadPayrollCycle(
       .maybeSingle(),
     supabase
       .from('salary_runs')
-      .select('id, status, period_year, period_month, payment_date, calculation_params, is_correction, paid_at')
+      .select(
+        'id, status, period_year, period_month, payment_date, calculation_params, is_correction, paid_at, total_gross, total_tax, total_net, total_avgifter, total_vacation_accrual',
+      )
       .eq('company_id', companyId)
       .neq('status', 'corrected')
       .gte('payment_date', since)
@@ -284,15 +286,15 @@ export async function loadPayrollCycle(
   const runs: CycleRun[] = await Promise.all(
     rows.map(async (row) => {
       const agiPeriod = agiReportingPeriod(row)
-      const [uncalculated, deliveries, declaration] = await Promise.all([
-        count(
-          supabase
-            .from('salary_run_employees')
-            .select('id', { count: 'exact', head: true })
-            .eq('company_id', companyId)
-            .eq('salary_run_id', row.id)
-            .is('calculation_breakdown', null),
-        ),
+      const employeesOnRun = () =>
+        supabase
+          .from('salary_run_employees')
+          .select('id', { count: 'exact', head: true })
+          .eq('company_id', companyId)
+          .eq('salary_run_id', row.id)
+      const [onRun, uncalculated, deliveries, declaration] = await Promise.all([
+        count(employeesOnRun()),
+        count(employeesOnRun().is('calculation_breakdown', null)),
         supabase
           .from('salary_payslip_deliveries')
           .select('employee_id, status, sent_at')
@@ -330,6 +332,7 @@ export async function loadPayrollCycle(
       }
       return {
         ...row,
+        roster_rows: onRun,
         uncalculated_rows: uncalculated,
         payslips: { sent, failed },
         agi_filed: agiFiled,

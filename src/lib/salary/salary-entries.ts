@@ -17,6 +17,7 @@ import {
   isDimensionRuleExemptSource,
 } from '@/lib/bookkeeping/dimension-rules'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
+import { userFacing } from '@/lib/errors/user-facing'
 import { createLogger } from '@/lib/logger'
 import type { LinkBasisColumns } from '@/lib/links/link-basis'
 import { linkBasisColumns } from '@/lib/links/stamp'
@@ -498,7 +499,10 @@ export async function createSalaryRunEntries(
   // totals and its rows disagree: refuse rather than mark it booked with no
   // verifikat at all.
   if (vouchers.length === 0) {
-    throw new Error('Lönekörningen har belopp men inga rader att bokföra. Beräkna om körningen och försök igen.')
+    throw userFacing(
+      new Error('Lönekörningen har belopp men inga rader att bokföra. Beräkna om körningen och försök igen.'),
+      'SALARY_RUN_BOOK_FAILED',
+    )
   }
 
   // What an earlier, interrupted attempt already posted for this run is
@@ -576,7 +580,7 @@ export async function planRunVacationRemeasure(
   const planned = await planVacationLiabilityRemeasure(supabase, companyId, run.payment_date, { inFlightRunId: run.id })
   if (!planned.ok) {
     if (planned.code === 'VALIDATION_ERROR') throw new NoOpenPeriodForDateError(run.payment_date)
-    throw new Error('Semesterlöneskulden kunde inte räknas om. Försök igen.')
+    throw userFacing(new Error('Semesterlöneskulden kunde inte räknas om. Försök igen.'), 'SALARY_RUN_BOOK_FAILED')
   }
   return planned.data
 }
@@ -628,7 +632,7 @@ async function adoptPostedRunVouchers(
   if (rules === null) {
     // Without the rules a match cannot be proven, and a mismatch would tell
     // the user to reverse vouchers that may be right. Stop; a retry decides.
-    throw new Error('Kunde inte läsa företagets dimensionsregler. Försök igen.')
+    throw userFacing(new Error('Kunde inte läsa företagets dimensionsregler. Försök igen.'), 'SALARY_RUN_BOOK_FAILED')
   }
   const wanted = vouchers.map((voucher) => ({
     slot: voucher.slot,
