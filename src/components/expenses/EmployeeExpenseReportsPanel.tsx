@@ -42,6 +42,7 @@ import RegisterExpenseDialog from '@/components/extensions/general/RegisterExpen
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { Badge } from '@/components/ui/badge'
 import { cn, formatDate, formatRowAmount } from '@/lib/utils'
+import { RowFailure, useRowFailure } from '@/components/ui/row-failure'
 import { useToast } from '@/components/ui/use-toast'
 import type { ReceiptReadingKept } from '@/lib/expenses/employee-expense-reports'
 
@@ -95,7 +96,7 @@ export function EmployeeExpenseReportsPanel({
   const [rejectError, setRejectError] = useState<string | null>(null)
   // One press on a proposed booking: which row is on its way, and what the server said of the last one refused.
   const [approvingNow, setApprovingNow] = useState<string | null>(null)
-  const [rowError, setRowError] = useState<{ id: string; message: string } | null>(null)
+  const { failureFor, fail: failRow, clear: clearRowFailure } = useRowFailure()
   const { toast } = useToast()
   // Only the newest load's answer is shown: an older one arriving late never
   // overwrites it.
@@ -133,7 +134,7 @@ export function EmployeeExpenseReportsPanel({
     const proposal = report.proposal
     if (!proposal) return setApproving(report)
     setApprovingNow(report.id)
-    setRowError(null)
+    clearRowFailure()
     try {
       const res = await fetch(`/api/expense-claims/employee-reports/${report.id}/decision`, {
         method: 'POST',
@@ -151,7 +152,7 @@ export function EmployeeExpenseReportsPanel({
       })
       const body = (await res.json().catch(() => null)) as { data?: { verifikat_missing?: boolean; others_figures?: boolean } } | null
       if (!res.ok) {
-        setRowError({ id: report.id, message: getErrorMessage(body, { context: 'journal_entry', statusCode: res.status, locale }) })
+        failRow(report.id, `${t('approve_failed_title')}: ${getErrorMessage(body, { context: 'journal_entry', statusCode: res.status, locale })}`)
         // Refused: the report may have been decided or withdrawn meanwhile, which the list then shows.
         void load()
         return
@@ -179,7 +180,7 @@ export function EmployeeExpenseReportsPanel({
       onDecided?.()
     } catch (error) {
       // No answer at all: said on the row, where the press was.
-      setRowError({ id: report.id, message: getErrorMessage(error, { locale }) })
+      failRow(report.id, `${t('approve_failed_title')}: ${getErrorMessage(error, { locale })}`)
     } finally {
       setApprovingNow(null)
     }
@@ -297,11 +298,7 @@ export function EmployeeExpenseReportsPanel({
                       })}
                     </div>
                   )}
-                  {rowError?.id === report.id && (
-                    <div className="text-xs text-destructive" role="alert">
-                      {rowError.message}
-                    </div>
-                  )}
+                  <RowFailure>{failureFor(report.id)}</RowFailure>
                 </td>
                 <td className={cn(TD_CLASS, 'whitespace-nowrap')}>
                   {report.document_id && (
