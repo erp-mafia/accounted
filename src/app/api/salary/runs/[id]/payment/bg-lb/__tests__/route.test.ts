@@ -122,7 +122,7 @@ describe('GET /api/salary/runs/[id]/payment/bg-lb', () => {
     expect(generateBgLb).not.toHaveBeenCalled()
   })
 
-  it('returns 409 and makes no file when an earlier salary did not go through at the bank and nobody has said whether it is paid', async () => {
+  it('returns 409 and makes no file when a bank payment of an earlier salary was refused and nobody has said how much of it is paid', async () => {
     const { enqueueMany } = authed()
     const employee = { employee_id: 'e1', employee: { first_name: 'Anna', last_name: 'A', clearing_number: '6000', bank_account_number: '123456789' } }
     enqueueMany([
@@ -142,7 +142,7 @@ describe('GET /api/salary/runs/[id]/payment/bg-lb', () => {
     )
 
     expect(response.status).toBe(409)
-    expect((await response.json()).error).toBe('En lön på den tidigare körningen gick inte igenom i banken. Svara på rättelsens sida om den har betalats på annat sätt, så betalas rätt belopp.')
+    expect((await response.json()).error).toBe('En bankbetalning på den tidigare körningen nekades eller avbröts. Svara på rättelsens sida hur mycket av lönen som är betalt, så betalas rätt belopp.')
     expect(generateBgLb).not.toHaveBeenCalled()
   })
 

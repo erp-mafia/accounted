@@ -35,7 +35,7 @@ export interface SalaryBankPayments {
   orders: PaymentOrder[] | null
   /** The payments that still pay or paid the run. While any is live the payment file is left out: it would pay the month twice. */
   live: PaymentOrder[]
-  /** The employees, by id, whose salary on a run this one corrects never came, and who have no payment here yet (useEarlierPay, to_pay). */
+  /** The employees, by id, with something left to pay of a salary on a run this one corrects (useEarlierPay, toPay). */
   earlierToPay: readonly string[]
   reload: () => void
 }

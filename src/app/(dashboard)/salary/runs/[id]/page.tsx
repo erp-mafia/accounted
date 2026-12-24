@@ -166,7 +166,7 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
   // the header's button (Betala via banken before any payment) and, while one
   // is live, keep the payment file away (it would pay the month twice).
   const earlierPay = useEarlierPay(run)
-  const bankPayments = useSalaryBankPayments(id, !!run && ['approved', 'paid', 'booked'].includes(run.status), earlierPay.data?.to_pay)
+  const bankPayments = useSalaryBankPayments(id, !!run && ['approved', 'paid', 'booked'].includes(run.status), earlierPay.toPay)
   const inBankPayment = bankPayments.live.length > 0
   // A payment the server counts as paying the run (a draft does not): Ångra
   // betald is not offered while one exists, as the server refuses it then.
@@ -1266,7 +1266,7 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
     inBankPayment &&
     bankPayments.live.every((order) => order.status === 'accepted' || order.status === 'executed') &&
     !hasPaymentToMakeAgain(bankPayments) &&
-    !earlierPay.data?.ended.some((pay) => pay.answer === null)
+    !earlierPay.data?.asked.some((employee) => !employee.said)
       ? (bankPayments.live
           .map((order) => order.requested_execution_date)
           .filter(Boolean)

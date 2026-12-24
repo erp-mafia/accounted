@@ -403,9 +403,17 @@ export const WORKLIST_CATEGORIES = [
    *           another way (salary-looks-paid.ts, settled); or a week has
    *           passed since payday, the payment's own day and the day it ended.
    *           The run being marked paid is not enough: booking it marks it.
-   *           On a corrected run also the answer on its last correction that
-   *           the salary is paid, or a payment or a payment file of that
-   *           correction (lib/salary/payment/earlier-pay.ts).
+   *
+   * Salaries of a corrected run ("Har {anställd} fått lönen?", "Lön kvar att
+   * betala till {anställd}"), one item of each, opening the run's last
+   * correction, which asks and pays (lib/salary/payment/earlier-pay.ts).
+   * Pending:  a bank payment to the employee before the correction ended
+   *           without paying, and nobody has said there how much they have
+   *           got; or somebody has, and it leaves something to pay that no
+   *           bank payment or payment file of the correction pays:
+   *           correctedSalariesToSettle.
+   * Done:     the answer, and the rest paid by the correction, or by hand and
+   *           the answer changed.
    *
    * Payments nobody signed ("Betalningen till {mottagare} signerades aldrig"),
    * one item for those that stopped for the same reason, opening Betalningar.
@@ -495,17 +503,32 @@ export interface SalaryPaymentsFailedDue extends PaymentNotMade {
   /** cancelled: at the bank, by the bank or by a person before anyone had signed. */
   status: 'rejected' | 'failed' | 'cancelled'
   salary_run_id: string
-  /** The run to open: the last correction of a corrected run, else the run itself. */
-  open_run_id: string
-  /**
-   * What is left to do there. A corrected run can no longer be paid: its
-   * correction asks whether the salary is paid (answer_on_correction), and
-   * pays it when somebody has said that it is not (pay_on_correction).
-   */
-  next: 'pay' | 'answer_on_correction' | 'pay_on_correction'
+  /** The run is corrected, so it can no longer be paid from Accounted, and has no correction that can ask (CorrectedSalariesDue): that was deleted. */
+  run_corrected: boolean
   /** Who the payments were to (payment_orders.payee_name), by name; never empty. */
   payee_names: string[]
   /** The run's payday. */
+  due_date: string
+}
+
+/**
+ * The salaries of runs that have been corrected, whose bank payment ended
+ * without paying them: the Att göra row "Har {anställd} fått lönen?", or, once
+ * somebody has said, "Lön kvar att betala till {anställd}", opening the last
+ * correction.
+ */
+export interface CorrectedSalariesDue {
+  kind: 'corrected_salary'
+  /** That correction. */
+  salary_run_id: string
+  /** Somebody has said how much they have got. */
+  answered: boolean
+  /** What is left to pay them; the most it can be until somebody has said. */
+  amount: number
+  currency: string
+  /** The employees, by name; never empty. */
+  payee_names: string[]
+  /** The correction's payday. */
   due_date: string
 }
 
@@ -524,7 +547,7 @@ export interface PaymentsInStoppedSigningDue extends PaymentNotMade {
 }
 
 /** One row of the payment_failed category. */
-export type PaymentFailedDue = InvoicePaymentFailedDue | SalaryPaymentsFailedDue | PaymentsInStoppedSigningDue
+export type PaymentFailedDue = InvoicePaymentFailedDue | SalaryPaymentsFailedDue | CorrectedSalariesDue | PaymentsInStoppedSigningDue
 
 /**
  * One supplier invoice whose stated bank details wait for a person: the Att

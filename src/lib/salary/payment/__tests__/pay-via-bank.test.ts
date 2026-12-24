@@ -561,8 +561,8 @@ describe('prepareSalaryBankPayment on a correction run', () => {
       expect(await prepare(false)).toEqual(refusal)
       expect(db.findCall('rpc:create_salary_payment_orders', 'rpc')).toBeUndefined()
 
-      for (const [answer, amount] of [['not_paid', 29491], ['paid_elsewhere', 1200]] as const) {
-        db.setTable('payment_order_events', { data: [{ payment_order_id: 'o-anna', event_type: answer, detail: { salary_run_id: RUN } }] })
+      for (const [said, amount] of [[0, 29491], [28291, 1200], [10000.5, 19490.5]] as const) {
+        db.setTable('payment_order_events', { data: [{ payment_order_id: 'o-anna', detail: { salary_run_id: RUN, amount: said }, occurred_at: '2026-10-09T08:00:00Z' }] })
         expect(await prepare()).toMatchObject({
           ok: true,
           preview: { payees: [{ employee_id: 'emp-anna', amount }, { employee_id: 'emp-bertil', amount: 1000 }], correction: { overpaid: [], open: [] } },

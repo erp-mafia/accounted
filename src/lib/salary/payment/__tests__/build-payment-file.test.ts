@@ -1119,8 +1119,8 @@ describe('payment file of a correction run', () => {
     expect(result.warnings).toContain('Rättelse: det som redan är betalt på den tidigare körningen är borträknat.')
     expect(result.warnings).toContain('1 anställd(a) utan skillnad mot den tidigare körningen ingår inte i filen.')
     expect(result.warnings.some((w) => w.startsWith('Enligt rättelsen har Bertil B (') && w.includes('för mycket'))).toBe(true)
-    // The archived row carries the file's own figures: the difference, and whom it pays what.
-    expect(findCall('salary_payment_files', 'insert')?.[0]).toMatchObject({ employee_count: 2, total_amount: 10500, payouts: { 'emp-1': 1500, 'emp-4': 9000 } })
+    // The archived row carries the file's own figures: the difference.
+    expect(findCall('salary_payment_files', 'insert')?.[0]).toMatchObject({ employee_count: 2, total_amount: 10500 })
 
     const reads = calls.filter((c) => c.method === 'select').map((c) => c.table)
     expect(reads).toEqual([
@@ -1162,8 +1162,8 @@ describe('payment file of a correction run', () => {
     if (refused.ok) return
     expect(salaryPaymentFileRefusal(refused)).toEqual({ code: 'SALARY_RUN_EARLIER_PAY_UNKNOWN', details: { format: 'pain001', ...details } })
 
-    for (const [event_type, amount] of [['not_paid', 19000], ['paid_elsewhere', 1000]] as const) {
-      const answer = { payment_order_id: 'o-2', event_type, detail: { salary_run_id: RUN_ID } }
+    for (const [said, amount] of [[0, 19000], [18000, 1000], [6000.5, 12999.5]] as const) {
+      const answer = { payment_order_id: 'o-2', detail: { salary_run_id: RUN_ID, amount: said }, occurred_at: '2026-04-24T08:00:00Z' }
       const { result } = await build({ data: [answer] }, { data: null }, { data: null })
       expect(result.ok && result.payees.map((p) => [p.name, p.amount])).toEqual([['Anna A', 1500], ['Bertil B', amount]])
     }

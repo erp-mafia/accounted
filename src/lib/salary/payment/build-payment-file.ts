@@ -45,8 +45,8 @@
  * exactly the queries it made before. An employee a correction overpaid is
  * left out of the file and named (`correction.overpaid` and a warning); a
  * correction with no positive difference has no file (NOTHING_TO_PAY). One
- * whose earlier pay is not known has none until a person has said whether it
- * came (EARLIER_PAY_UNKNOWN, earlier-pay.ts).
+ * where a bank payment before it ended without paying has none until a person
+ * has said how much the employee has got (EARLIER_PAY_UNKNOWN, earlier-pay.ts).
  *
  * Versions (crm#1219). A pain.001 carries the run's payment file version in
  * its ids (salaryPaymentMessageId). Every download returns the run's current
@@ -823,8 +823,6 @@ export async function buildSalaryPaymentFile(
     payment_date: runRow.payment_date,
     employee_count: employees.length,
     total_amount: totalAmount,
-    // What a later correction counts as paid by this file (payable.ts).
-    payouts: Object.fromEntries(payees.map((payee) => [payee.employeeId, payee.amount])),
     generated_at: generatedAt,
     // The version and, on a new version, the person's confirmation: the row
     // is the audit of who made which version when (20261015230000).

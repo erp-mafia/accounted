@@ -11248,20 +11248,14 @@ const SALARY: Record<string, StructuredErrorEntry> = {
     message_en:
       'The salaries are being paid through the bank. Cancel those payments under Payments first, or the salaries are paid twice.',
   },
-  // A correction whose earlier pay ended unpaid at the bank and nobody has
-  // answered for (lib/salary/payment/payable.ts: earlierPayUnknown).
+  // A correction whose earlier bank payment ended without paying, and nobody
+  // has said how much the employee has got (lib/salary/payment/payable.ts: earlierPayUnknown).
   SALARY_RUN_EARLIER_PAY_UNKNOWN: {
     httpStatus: 409,
     message_sv:
-      'En lön på den tidigare körningen gick inte igenom i banken. Öppna rättelsen i Accounted och svara på om den har betalats på annat sätt, så betalas rätt belopp.',
+      'En bankbetalning på den tidigare körningen nekades eller avbröts. Öppna rättelsen i Accounted och svara hur mycket av lönen som är betalt, så betalas rätt belopp.',
     message_en:
-      'A salary on the earlier run did not go through at the bank. Open the correction in Accounted and answer whether it has been paid another way, so that the right amount is paid.',
-  },
-  // Said with who and what to do (lib/salary/payment/earlier-pay.ts).
-  SALARY_RUN_EARLIER_PAY_IN_PAYMENT: {
-    httpStatus: 409,
-    message_sv: 'Rättelsen har redan en betalning som räknar med det andra svaret. Avbryt den under Betalningar först.',
-    message_en: 'The correction already has a payment that counts on the other answer. Cancel it under Payments first.',
+      'A bank payment on the earlier run was refused or cancelled. Open the correction in Accounted and answer how much of the salary has been paid, so that the right amount is paid.',
   },
   SALARY_RUN_BANK_PAYMENT_NOT_READY: {
     httpStatus: 409,

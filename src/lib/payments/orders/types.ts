@@ -2,7 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Logger } from '@/lib/logger'
 import { PaymentProviderError, type SigningTarget } from '@/lib/payments/initiation/provider'
 import type { DebtorSnapshot } from './debtor'
-import type { EarlierPayAnswer, PaymentOrderStatus } from './status'
+import type { PaymentOrderStatus } from './status'
 
 /** A payment_orders row (migration 20261010090000). */
 export interface PaymentOrderRow {
@@ -151,8 +151,8 @@ export type PaymentOrderEventType =
   | 'recreated_after_expired_signing'
   /** An owner or admin let an executed utlägg payment's claims go (release_expense_payout_claims, migration 20261213235400). */
   | 'claims_released'
-  /** What a person said of a salary this payment ended without paying (migration 20261224043700). */
-  | EarlierPayAnswer
+  /** What a person said that an employee has got of a salary this payment ended without paying (answer_earlier_salary_pay, migration 20261224043700). */
+  | 'earlier_pay_answered'
 
 export interface PaymentOrderEvent {
   company_id: string

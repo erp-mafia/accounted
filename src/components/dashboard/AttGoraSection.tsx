@@ -668,23 +668,35 @@ export default function AttGoraSection({
 
   // Betala
   for (const item of paymentsFailed) {
-    const reason = failedPaymentReasonText(tBankPayments as unknown as BankPaymentsTranslator, item.status, item.reason_code)
     const failed = { group: 'pay', urgent: true, icon: ExclamationTriangleIcon, due: item.due_date, amount: { value: item.amount, currency: item.currency } } as const
+    if (item.kind === 'corrected_salary') {
+      const to = { count: item.payee_names.length, payee: item.payee_names[0] }
+      const label = t(item.answered ? 'row_corrected_salary_left' : 'row_corrected_salary_asked', to)
+      rows.push({
+        ...failed,
+        key: `corrected-salary-${item.salary_run_id}-${item.answered}`,
+        name: to.count === 1 ? to.payee : label,
+        label,
+        hint: t(item.answered ? 'row_corrected_salary_left_hint' : 'row_corrected_salary_asked_hint'),
+        href: `/salary/runs/${item.salary_run_id}`,
+        stepGo: { label: tHem('step_open') },
+        facts: fact('payee', item.payee_names.join(', ')),
+      })
+      continue
+    }
+    const reason = failedPaymentReasonText(tBankPayments as unknown as BankPaymentsTranslator, item.status, item.reason_code)
     if (item.kind !== 'supplier_invoice') {
       const to = { count: item.payee_names.length, payee: item.payee_names[0] }
       const row =
         item.kind === 'salary'
           ? {
-              key: `salary-payment-failed-${item.salary_run_id}-${item.status}-${item.next}`,
+              key: `salary-payment-failed-${item.salary_run_id}-${item.status}`,
               label: t('row_salary_payment_failed', to),
-              // A corrected run takes no payments: its step opens the correction, and does not promise to pay.
-              ...(item.next === 'pay'
-                ? { hint: t('row_salary_payment_failed_hint') }
-                : {
-                    hint: t(item.next === 'pay_on_correction' ? 'row_salary_payment_failed_hint_not_paid' : 'row_salary_payment_failed_hint_corrected'),
-                    stepGo: { label: tHem('step_open') },
-                  }),
-              href: `/salary/runs/${item.open_run_id}`,
+              // A corrected run takes no payments: its step opens it, and does not promise to pay.
+              ...(item.run_corrected
+                ? { hint: t('row_salary_payment_failed_hint_corrected'), stepGo: { label: tHem('step_open') } }
+                : { hint: t('row_salary_payment_failed_hint') }),
+              href: `/salary/runs/${item.salary_run_id}`,
             }
           : { key: 'payments-never-signed', label: t('row_payments_never_signed', to), hint: t('row_payments_never_signed_hint', to), href: PAYMENTS_PAGE_PATH }
       rows.push({

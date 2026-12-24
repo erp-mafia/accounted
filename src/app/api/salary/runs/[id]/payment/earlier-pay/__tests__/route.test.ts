@@ -26,7 +26,8 @@ const get = () => GET(createMockRequest(URL), params)
 const post = (body: unknown) => POST(createMockRequest(URL, { method: 'POST', body }), params)
 
 type ErrorBody = { error: { code: string; message: string } }
-const KNOWN = { ended: [{ payment_order_id: ORDER, answer: null }], open: [], to_pay: [] }
+const KNOWN = { asked: [{ employee_id: 'emp-1', left: null }], open: [], file_made_on: null }
+const answersOf = (answer: Record<string, unknown>) => ({ answers: [{ payment_order_ids: [ORDER], amount: 0, ...answer }] })
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -39,7 +40,7 @@ describe('/api/salary/runs/[id]/payment/earlier-pay', () => {
   it('answers 401 without a session', async () => {
     mockSupabase.auth.getUser.mockResolvedValue({ data: { user: null } })
     expect((await get()).status).toBe(401)
-    expect((await post({ payment_order_ids: [ORDER], paid: true })).status).toBe(401)
+    expect((await post(answersOf({}))).status).toBe(401)
     expect(earlier.read).not.toHaveBeenCalled()
     expect(earlier.answer).not.toHaveBeenCalled()
   })
@@ -53,8 +54,9 @@ describe('/api/salary/runs/[id]/payment/earlier-pay', () => {
     expect(await parseJsonResponse<ErrorBody>(await get())).toMatchObject({ status: 404, body: { error: { code: 'SALARY_RUN_NOT_FOUND' } } })
   })
 
-  it('answers 400 without a payment, for an id that is none and for an answer that is no yes or no', async () => {
-    for (const body of [{}, { payment_order_ids: [], paid: true }, { payment_order_ids: ['o-1'], paid: true }, { payment_order_ids: [ORDER] }, { payment_order_ids: [ORDER], paid: 'yes' }]) {
+  it('answers 400 without an answer or a payment, for an id that is none and for an amount that is no amount of money', async () => {
+    const wrong = [{ payment_order_ids: [] }, { payment_order_ids: ['o-1'] }, { amount: undefined }, { amount: null }, { amount: '100' }, { amount: -1 }, { amount: 0.001 }]
+    for (const body of [{}, { answers: [] }, ...wrong.map(answersOf)]) {
       expect((await post(body)).status).toBe(400)
     }
     expect(earlier.answer).not.toHaveBeenCalled()
@@ -62,28 +64,28 @@ describe('/api/salary/runs/[id]/payment/earlier-pay', () => {
 
   it('refuses a person who may not write', async () => {
     write.mockResolvedValue({ ok: false, response: new Response(null, { status: 403 }) })
-    expect((await post({ payment_order_ids: [ORDER], paid: true })).status).toBe(403)
+    expect((await post(answersOf({}))).status).toBe(403)
     expect(earlier.answer).not.toHaveBeenCalled()
   })
 
-  it('takes the answer as the person\'s own', async () => {
+  it('takes the answers as the person\'s own', async () => {
     earlier.answer.mockResolvedValue({ ok: true, data: KNOWN })
-    for (const [paid, answer] of [[true, 'paid_elsewhere'], [false, 'not_paid']] as const) {
-      expect(await parseJsonResponse(await post({ payment_order_ids: [ORDER], paid }))).toMatchObject({ status: 200, body: { data: KNOWN } })
+    for (const amount of [0, 28000, 12345.67]) {
+      expect(await parseJsonResponse(await post(answersOf({ amount })))).toMatchObject({ status: 200, body: { data: KNOWN } })
       expect(earlier.answer).toHaveBeenLastCalledWith(
         expect.objectContaining({ companyId: 'company-1', userId: 'user-1' }),
-        { salaryRunId: RUN, paymentOrderIds: [ORDER], answer },
+        { salaryRunId: RUN, answers: [{ paymentOrderIds: [ORDER], amount }] },
       )
     }
   })
 
   it('answers a refusal with the service\'s own sentence', async () => {
-    earlier.answer.mockResolvedValue({ ok: false, code: 'SALARY_RUN_EARLIER_PAY_IN_PAYMENT', messageSv: 'Rättelsen har redan en betalning till Anna Berg.', messageEn: 'The correction already has a payment to Anna Berg.' })
-    expect(await parseJsonResponse<ErrorBody>(await post({ payment_order_ids: [ORDER], paid: true }))).toMatchObject({
+    earlier.answer.mockResolvedValue({ ok: false, code: 'CONFLICT', messageSv: 'Uppgifterna har ändrats.', messageEn: 'It has changed.' })
+    expect(await parseJsonResponse<ErrorBody>(await post(answersOf({})))).toMatchObject({
       status: 409,
-      body: { error: { code: 'SALARY_RUN_EARLIER_PAY_IN_PAYMENT', message: 'Rättelsen har redan en betalning till Anna Berg.' } },
+      body: { error: { code: 'CONFLICT', message: 'Uppgifterna har ändrats.' } },
     })
-    earlier.answer.mockResolvedValue({ ok: false, code: 'PAYMENT_ORDER_NOT_FOUND' })
-    expect((await post({ payment_order_ids: [ORDER], paid: true })).status).toBe(404)
+    earlier.answer.mockResolvedValue({ ok: false, code: 'SALARY_RUN_NOT_FOUND' })
+    expect((await post(answersOf({}))).status).toBe(404)
   })
 })

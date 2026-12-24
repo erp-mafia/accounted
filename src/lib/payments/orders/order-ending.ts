@@ -74,13 +74,14 @@ interface HistoryRow {
  * A cancel Accounted made by itself, by the reason its 'cancelled' event
  * carries: release_payment_order when the invoice no longer needs paying
  * (invoice_<status>, invoice_missing, invoice_credit_note,
- * amount_exceeds_remaining), the salary run recall (salary_run_recalled), and
- * a new draft replacing an old one (replaced_by_new_draft).
+ * amount_exceeds_remaining), the salary run recall (salary_run_recalled), an
+ * answer that changed what a draft was to pay (earlier_pay_answered), and a new
+ * draft replacing an old one (replaced_by_new_draft).
  */
 function cancelledByAccounted(detail: Record<string, unknown>): boolean {
   if (detail.replaced_by_new_draft === true) return true
   const reason = detail.reason
-  return typeof reason === 'string' && (reason.startsWith('invoice_') || reason === 'amount_exceeds_remaining' || reason === 'salary_run_recalled')
+  return typeof reason === 'string' && (reason.startsWith('invoice_') || ['amount_exceeds_remaining', 'salary_run_recalled', 'earlier_pay_answered'].includes(reason))
 }
 
 /**

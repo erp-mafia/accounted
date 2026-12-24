@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
-import type { EarlierPayAnswer } from '@/lib/payments/orders/status'
 import { earlierPayUnknown, paidBeforeFromChain, payableAmount } from '@/lib/salary/payment/payable'
 import { getPool, withUserContext } from './setup'
 import { insertAuthUser, insertCashAccount, insertCompanyMember, seedCompany } from './fixtures'
@@ -14,11 +13,10 @@ import { insertAuthUser, insertCashAccount, insertCompanyMember, seedCompany } f
 // broken chain nothing), its agreement with lib/salary/payment/payable.ts,
 // create_salary_payment_orders paying only a positive payable, and
 // salary_run_paid_by_bank moving a correction to paid once every positive
-// payable is executed. And for the pay of an earlier run that a bank payment
-// speaks for: paid when it is executed or still on its way, asked about when
-// it ended without paying, never counted as paid on a guess; what a payment
-// file pays each employee (salary_payment_files.payouts); and the person's
-// answer (answer_earlier_salary_pay).
+// payable is executed. And once a bank payment before the correction has ended
+// without paying: nothing on a guess, then what a person's answer leaves
+// (answer_earlier_salary_pay), also by a payment file
+// (refuse_salary_payment_file_in_bank_payment).
 
 const DEBTOR = {
   iban: 'SE3550000000054910000003',
@@ -185,11 +183,12 @@ async function corrected(runId: string): Promise<string> {
   return runId
 }
 
-/** A person's answer, given on a correction, about a payment that ended without paying. */
-async function answer(c: Company, correctionId: string, orderId: string, said: EarlierPayAnswer, userId = c.userId) {
-  const { rows } = await getPool().query<{ result: { ok: boolean; code?: string; details?: unknown } }>(
-    `SELECT public.answer_earlier_salary_pay($1, $2, $3::uuid[], $4, $5) AS result`,
-    [c.companyId, correctionId, [orderId], said, userId],
+/** What a person says on a correction that an employee has got, of each payment to them that ended without paying. */
+async function answer(c: Company, correctionId: string, orderIds: string | string[], amount: unknown, userId = c.userId) {
+  const answers = [orderIds].flat().map((payment_order_id) => ({ payment_order_id, amount }))
+  const { rows } = await getPool().query<{ result: { ok: boolean; code?: string } }>(
+    `SELECT public.answer_earlier_salary_pay($1, $2, $3::jsonb, $4) AS result`,
+    [c.companyId, correctionId, JSON.stringify(answers), userId],
   )
   return rows[0]!.result
 }
@@ -208,21 +207,14 @@ async function insertPayment(c: Company, runId: string, employeeId: string, amou
   return rows[0]!.id
 }
 
-/** A payment file of the run that pays each employee this; null: one from before files said so. */
-async function makeFile(c: Company, runId: string, payouts: Record<string, number> | null, when = '0') {
+/** Archives a payment file of the run that pays this much in all. */
+async function archiveFile(c: Company, runId: string, total: number) {
   await getPool().query(
     `INSERT INTO public.salary_payment_files
        (company_id, salary_run_id, user_id, format, filename, content_type, charset, content, sha256, byte_size,
-        payment_date, employee_count, total_amount, payouts, generated_at)
-     VALUES ($1, $2, $3, 'bg_lb', 'lon_2026-10.txt', 'text/plain', 'iso-8859-1', 'LB', repeat('0', 64), 2,
-        '2026-10-25', 1, 1000, $4::jsonb, now() + $5::interval)`,
-    [c.companyId, runId, c.userId, payouts && JSON.stringify(payouts), when],
-  )
-  await getPool().query(
-    `UPDATE public.salary_runs
-        SET payment_file_generated_at = (SELECT max(f.generated_at) FROM public.salary_payment_files f WHERE f.salary_run_id = $1)
-      WHERE id = $1`,
-    [runId],
+        payment_date, employee_count, total_amount)
+     VALUES ($1, $2, $3, 'bg_lb', 'lon_2026-10.txt', 'text/plain', 'iso-8859-1', 'LB', repeat('0', 64), 2, '2026-10-25', 1, $4)`,
+    [c.companyId, runId, c.userId, total],
   )
 }
 
@@ -310,65 +302,54 @@ describe('salary_run_payable_amounts', () => {
     expect(Number(sql[c.ceciliaId]!.payable)).toBe(-100)
   })
 
-  // A pay without a bank payment was made by hand, or by a payment file that says what it pays (0: it leaves the employee out).
-  it.each(['by hand', 'by payment file'] as const)('agrees with lib/salary/payment/payable.ts whatever became of the bank payments of a chain, its other pays made %s', async (others) => {
+  it('agrees with lib/salary/payment/payable.ts whatever became of the bank payments of a chain and whatever a person has said', async () => {
     const c = await seed()
-    type Pay = { became: 'executed' | 'accepted' | 'rejected'; amount: number; said: EarlierPayAnswer | null } | { filed: number } | null
-    const endings = [
-      { became: 'executed', said: null },
-      { became: 'accepted', said: null },
-      { became: 'rejected', said: null },
-      { became: 'rejected', said: 'paid_elsewhere' },
-      { became: 'rejected', said: 'not_paid' },
-    ] as const
+    type Pay = { became: 'executed' | 'accepted' | 'rejected'; amount: number; said: number | null } | null
+    const SAID = [null, 0, 30000, 45678.9]
     const paysOf = (...amounts: number[]): Pay[] => [
-      ...(others === 'by hand' ? [null] : [0, ...amounts].map((filed) => ({ filed }))),
-      ...amounts.flatMap((amount) => endings.map((ending) => ({ ...ending, amount }))),
+      null,
+      ...amounts.flatMap((amount) => [
+        { became: 'executed' as const, amount, said: null },
+        { became: 'accepted' as const, amount, said: null },
+        ...SAID.map((said) => ({ became: 'rejected' as const, amount, said })),
+      ]),
     ]
-    const NETS = { original: 30000, first: 31000, second: 32000 }
+    const NETS = { original: 30000, first: 31000 }
     // One employee for each pair: the whole net on the first run, the difference or the whole net on its correction.
-    const cases: Array<{ employeeId: string; pays: { original: Pay; first: Pay } }> = []
+    // The second correction pays every other one more, and the rest what the first run did.
+    const cases: Array<{ employeeId: string; net: number; pays: { original: Pay; first: Pay } }> = []
     for (const original of paysOf(NETS.original)) {
       for (const first of paysOf(NETS.first - NETS.original, NETS.first)) {
-        cases.push({ employeeId: await insertEmployee(c.companyId, c.userId, 'Anna', 'Andersson'), pays: { original, first } })
+        const net = cases.length % 2 === 0 ? 32000.5 : NETS.original
+        cases.push({ employeeId: await insertEmployee(c.companyId, c.userId, 'Anna', 'Andersson'), net, pays: { original, first } })
       }
     }
-    const rosterOf = (net: number) => Object.fromEntries(cases.map(({ employeeId }) => [employeeId, { net, tax: 9000 }]))
-    const original = await insertRun(c, 'corrected', rosterOf(NETS.original))
-    const first = await insertRun(c, 'corrected', rosterOf(NETS.first), original)
-    const second = await insertRun(c, 'approved', rosterOf(NETS.second), first)
-    const filedOf = (pay: Pay) => (pay && 'filed' in pay ? pay.filed : 0)
-    if (others === 'by payment file') {
-      // Made before the bank payments, which speak for the pays they were made of.
-      for (const [run, runId] of [['original', original], ['first', first]] as const) {
-        const paid = cases.map(({ employeeId, pays }) => [employeeId, filedOf(pays[run])] as const).filter(([, amount]) => amount > 0)
-        await makeFile(c, runId, Object.fromEntries(paid), '-1 day')
-      }
-    }
+    const rosterOf = (netOf: (one: (typeof cases)[number]) => number) => Object.fromEntries(cases.map((one) => [one.employeeId, { net: netOf(one), tax: 9000 }]))
+    const original = await insertRun(c, 'corrected', rosterOf(() => NETS.original))
+    const first = await insertRun(c, 'corrected', rosterOf(() => NETS.first), original)
+    const second = await insertRun(c, 'approved', rosterOf(({ net }) => net), first)
 
     const expected: Record<string, number | null> = {}
-    for (const { employeeId, pays } of cases) {
-      const rowOf = async (runId: string, net: number, pay: Pay) => {
-        const filed = others === 'by payment file' ? filedOf(pay) : null
-        const row = { employee_id: employeeId, name: 'Anna Andersson', net_salary: net, tax_withheld: 9000, tax_withheld_override: null, filed }
-        if (!pay || 'filed' in pay) return row
+    for (const { employeeId, net, pays } of cases) {
+      const rowOf = async (runId: string, of: number, pay: Pay) => {
+        const row = { employee_id: employeeId, name: 'Anna Andersson', net_salary: of, tax_withheld: 9000, tax_withheld_override: null }
+        if (!pay) return row
         const id = await insertPayment(c, runId, employeeId, pay.amount)
         await BECAME[pay.became](id)
-        if (pay.said) expect(await answer(c, second, id, pay.said)).toEqual({ ok: true })
-        return { ...row, payment: { id, salary_run_id: runId, status: pay.became, amount: pay.amount, answer_lost: false, answer: pay.said } }
+        if (pay.said !== null) expect(await answer(c, second, id, pay.said)).toEqual({ ok: true })
+        const said = pay.said === null ? null : { amount: pay.said, at: '2026-10-28T08:00:00Z' }
+        return { ...row, payment: { id, salary_run_id: runId, status: pay.became, amount: pay.amount, answer_lost: false, said } }
       }
       const chain = [[await rowOf(first, NETS.first, pays.first)], [await rowOf(original, NETS.original, pays.original)]]
       const paidBefore = { correctsRunId: first, chainRunIds: [first, original], ...paidBeforeFromChain(chain) }
-      const input = { employee_id: employeeId, net_salary: NETS.second, tax_withheld: 9000, tax_withheld_override: null }
+      const input = { employee_id: employeeId, net_salary: net, tax_withheld: 9000, tax_withheld_override: null }
       expected[employeeId] = earlierPayUnknown([input], paidBefore).length > 0 ? null : payableAmount(input, employeeId, paidBefore)
     }
 
     const sql = await payables(c, second)
-    const said = ({ employeeId, pays }: (typeof cases)[number], payable: number | null) => ({ ...pays, employeeId, payable })
-    expect(cases.map((one) => said(one, sql[one.employeeId]!.payable === null ? null : Number(sql[one.employeeId]!.payable)))).toEqual(
-      cases.map((one) => said(one, expected[one.employeeId]!)),
-    )
-    expect(new Set(Object.values(expected))).toEqual(new Set([null, 1000, 2000, 31000, 32000]))
+    const seen = (payableOf: (employeeId: string) => number | null) => cases.map((one) => ({ ...one, payable: payableOf(one.employeeId) }))
+    expect(seen((id) => (sql[id]!.payable === null ? null : Number(sql[id]!.payable)))).toEqual(seen((id) => expected[id]!))
+    expect(Object.values(expected)).toEqual(expect.arrayContaining([null, 0, 32000.5, 1000.5, 2000.5, 30000, -13678.4]))
   })
 
   it('pays nothing on a guess when the corrected run is not in the company', async () => {
@@ -494,7 +475,7 @@ describe('the pay of a corrected run whose bank payment did not pay', () => {
     expect(Number(await payable())).toBe(1000)
   })
 
-  it.each(['rejected', 'failed', 'cancelled'] as const)('pays nothing until a person says whether the pay of a %s payment came another way, then what is left', async (became) => {
+  it.each(['rejected', 'failed', 'cancelled'] as const)('pays nothing after a %s payment until a person says how much the employee has got, then the rest', async (became) => {
     const { c, correction, orderId, payable } = await correctionAfter(became)
     expect(await payable()).toBeNull()
     expect(await createOrders(c, correction)).toEqual({
@@ -505,11 +486,11 @@ describe('the pay of a corrected run whose bank payment did not pay', () => {
     const { rows } = await getPool().query(`SELECT count(*)::int AS n FROM public.payment_orders WHERE salary_run_id = $1`, [correction])
     expect(rows[0].n).toBe(0)
 
-    // Paid by hand: only the difference. The newest answer is the one that counts.
-    await answer(c, correction, orderId, 'paid_elsewhere')
-    expect(Number(await payable())).toBe(1000)
-    await answer(c, correction, orderId, 'not_paid')
-    expect(Number(await payable())).toBe(31000)
+    // The newest answer is the one that counts.
+    for (const [said, left] of [[30000, 1000], [31000, 0], [40000, -9000], [12500.5, 18499.5], [0, 31000]] as const) {
+      expect(await answer(c, correction, orderId, said)).toEqual({ ok: true })
+      expect(Number(await payable())).toBe(left)
+    }
     const { orders } = await createOrders(c, correction)
     expect(orders!.map((o) => Number(o.amount))).toEqual([31000])
   })
@@ -534,57 +515,35 @@ describe('the pay of a corrected run whose bank payment did not pay', () => {
     expect(Number((await payables(c, correction))[c.annaId]!.payable)).toBe(1000)
   })
 
-  it('asks again on a correction of the correction, and a pay not made is not made by a run without a payment either', async () => {
+  it('asks again on the correction of a correction, and when one more payment has ended since the answer', async () => {
     const { c, correction, orderId } = await correctionAfter('rejected')
-    await answer(c, correction, orderId, 'not_paid')
-    // Corrected in its turn before anyone paid it.
+    await answer(c, correction, orderId, 0)
+    const secondPay = (await payThroughBank(c, correction, { [c.annaId]: 'accepted' }))[c.annaId]!
     await corrected(correction)
     const second = await insertRun(c, 'approved', { [c.annaId]: { net: 32000, tax: 9000 } }, correction)
-    expect((await payables(c, second))[c.annaId]!.payable).toBeNull()
-    await answer(c, second, orderId, 'not_paid')
-    expect(Number((await payables(c, second))[c.annaId]!.payable)).toBe(32000)
-    await answer(c, second, orderId, 'paid_elsewhere')
-    expect(Number((await payables(c, second))[c.annaId]!.payable)).toBe(1000)
+    const payable = async () => (await payables(c, second))[c.annaId]!.payable
+    expect(await payable()).toBeNull()
+    // The correction's payment is still on its way: said to be all she gets.
+    await answer(c, second, orderId, 31000)
+    expect(Number(await payable())).toBe(1000)
+    await setStatus(secondPay, 'rejected', `, provider_status = 'RJCT'`)
+    expect(await payable()).toBeNull()
+    await answer(c, second, [orderId, secondPay], 0)
+    expect(Number(await payable())).toBe(32000)
   })
 
-  it('adds up what the payments of a chain paid: the difference of a correction, and not the pay it was counted against', async () => {
-    const { c, original, orderId, correction } = await correctionAfter('accepted')
-    await payThroughBank(c, correction, { [c.annaId]: 'executed' }) // the difference, 1 000
+  it('does not ask of somebody the correction has nothing left to pay, whatever the answer', async () => {
+    const { c, correction } = await correctionAfter('executed')
+    const difference = (await payThroughBank(c, correction, { [c.annaId]: 'rejected' }))[c.annaId]!
     await corrected(correction)
-    // Only now the bank refuses the first payment.
-    await setStatus(orderId, 'rejected', `, provider_status = 'RJCT'`)
-    const second = await insertRun(c, 'approved', { [c.annaId]: { net: 32000, tax: 9000 } }, correction)
-    await answer(c, second, orderId, 'not_paid')
-    expect(await runStatus(original)).toBe('corrected')
-    expect(Number((await payables(c, second))[c.annaId]!.payable)).toBe(31000)
-  })
-
-  it('adds what a payment file paid of a chain: the difference alone, or the whole net, after which nobody is asked or paid again', async () => {
-    for (const [paid, left] of [[1000, 31000], [31000, 1000]] as const) {
-      const { c, orderId, correction } = await correctionAfter('rejected')
-      await answer(c, correction, orderId, 'not_paid')
-      await makeFile(c, correction, { [c.annaId]: paid })
-      await corrected(correction)
-      const second = await insertRun(c, 'approved', { [c.annaId]: { net: 32000, tax: 9000 } }, correction)
-      const payable = async () => (await payables(c, second))[c.annaId]!.payable
-      if (paid === 1000) {
-        expect(await payable()).toBeNull()
-        await answer(c, second, orderId, 'not_paid')
-      }
-      expect(Number(await payable())).toBe(left)
-      const { orders } = await createOrders(c, second)
-      expect(orders!.map((o) => Number(o.amount))).toEqual([left])
-    }
-  })
-
-  it('takes a file from before files said what they pay for no trace of having paid what was missing, and refuses one that says it wrong', async () => {
-    const { c, orderId, correction } = await correctionAfter('rejected')
-    await makeFile(c, correction, null)
-    await corrected(correction)
-    const second = await insertRun(c, 'approved', { [c.annaId]: { net: 32000, tax: 9000 } }, correction)
-    await answer(c, second, orderId, 'not_paid')
-    expect(Number((await payables(c, second))[c.annaId]!.payable)).toBe(32000)
-    await expect(makeFile(c, second, [1000] as never)).rejects.toThrow(/salary_payment_files_payouts_check/)
+    // Back to what the first run paid through the bank, and one that removes her.
+    const second = await insertRun(c, 'approved', { [c.annaId]: PAID }, correction)
+    expect((await payables(c, second))[c.annaId]).toMatchObject({ paid_before: '30000.00', payable: '0.00' })
+    await answer(c, second, difference, 31000)
+    expect(Number((await payables(c, second))[c.annaId]!.payable)).toBe(-1000)
+    await corrected(second)
+    const third = await insertRun(c, 'approved', { [c.bertilId]: PAID }, second)
+    expect(Number((await payables(c, third))[c.annaId]!.payable)).toBe(-30000)
   })
 
   it('does not let the correction count as paid while an earlier pay waits for its answer', async () => {
@@ -602,17 +561,17 @@ describe('the pay of a corrected run whose bank payment did not pay', () => {
     for (const employeeId of [c.annaId, c.ceciliaId]) await setStatus(orders[employeeId]!, 'rejected', `, provider_status = 'RJCT'`)
     await execute(idOf[c.ceciliaId]!)
     await execute(idOf[c.bertilId]!)
-    // Cecilia has the correction's payment; Anna has none, and nobody has said whether her pay came.
+    // Cecilia has the correction's payment; Anna has none, and nobody has said how much she has got.
     expect(await runStatus(correction)).toBe('approved')
 
-    await answer(c, correction, orders[c.annaId]!, 'not_paid')
+    await answer(c, correction, orders[c.annaId]!, 0)
     const { orders: rest } = await createOrders(c, correction)
     expect(rest!.map((o) => [o.employee_id, Number(o.amount)])).toEqual([[c.annaId, 30000]])
     await execute(rest![0]!.id as string)
     expect(await runStatus(correction)).toBe('paid')
   })
 
-  it('moves the correction to paid with the answer, when the bank has paid the others and the pay came another way', async () => {
+  it('moves the correction to paid with the last answer, when the bank has paid the others and the rest has come another way', async () => {
     const c = await seed()
     const original = await insertRun(c, 'approved', { [c.annaId]: PAID, [c.bertilId]: PAID })
     const orders = await payThroughBank(c, original, { [c.annaId]: 'rejected', [c.bertilId]: 'accepted' })
@@ -622,128 +581,133 @@ describe('the pay of a corrected run whose bank payment did not pay', () => {
     await execute(await insertPayment(c, correction, c.davidId, 30000))
     await setStatus(orders[c.bertilId]!, 'rejected', `, provider_status = 'RJCT'`)
 
-    expect(await answer(c, correction, orders[c.annaId]!, 'paid_elsewhere')).toEqual({ ok: true })
+    expect(await answer(c, correction, orders[c.annaId]!, 30000)).toEqual({ ok: true })
     expect(await runStatus(correction)).toBe('approved')
-    expect(await answer(c, correction, orders[c.bertilId]!, 'paid_elsewhere')).toEqual({ ok: true })
+    expect(await answer(c, correction, orders[c.bertilId]!, 30000)).toEqual({ ok: true })
     expect(await runStatus(correction)).toBe('paid')
   })
 
   it('leaves the run where it is when the bank has paid nothing of it', async () => {
-    const c = await seed()
-    const original = await insertRun(c, 'approved', { [c.annaId]: PAID })
-    const orderId = (await payThroughBank(c, original, { [c.annaId]: 'rejected' }))[c.annaId]!
-    await corrected(original)
-    const correction = await insertRun(c, 'approved', { [c.annaId]: PAID }, original)
-    await answer(c, correction, orderId, 'paid_elsewhere')
+    const { c, correction, orderId } = await correctionAfter('rejected')
+    await answer(c, correction, orderId, 31000)
     expect(await runStatus(correction)).toBe('approved')
   })
 })
 
 describe('answer_earlier_salary_pay', () => {
-  /** Anna's 30 000 refused by the bank, and the correction that raises it to 31 000. */
+  /** Anna's and Bertil's 30 000 refused by the bank, and the correction that raises both to 31 000. */
   async function refused() {
     const c = await seed()
-    const original = await insertRun(c, 'approved', { [c.annaId]: { net: 30000, tax: 9000 } })
-    const orderId = (await payThroughBank(c, original, { [c.annaId]: 'rejected' }))[c.annaId]!
+    const original = await insertRun(c, 'approved', { [c.annaId]: { net: 30000, tax: 9000 }, [c.bertilId]: { net: 30000, tax: 9000 } })
+    const orders = await payThroughBank(c, original, { [c.annaId]: 'rejected', [c.bertilId]: 'rejected' })
     await corrected(original)
-    const correction = await insertRun(c, 'approved', { [c.annaId]: { net: 31000, tax: 9000 } }, original)
-    return { c, orderId, correction }
+    const correction = await insertRun(c, 'approved', { [c.annaId]: { net: 31000, tax: 9000 }, [c.bertilId]: { net: 31000, tax: 9000 } }, original)
+    return { c, anna: orders[c.annaId]!, bertil: orders[c.bertilId]!, correction }
   }
-  const IN_PAYMENT = (c: Company, paid_by: 'payment' | 'executed' | 'file') => ({
-    ok: false,
-    code: 'in_payment',
-    details: { employees: [{ employee_id: c.annaId, name: 'Anna Andersson', paid_by }] },
-  })
   const answersOf = async (orderId: string) =>
     (
       await getPool().query(
-        `SELECT event_type, actor_user_id, from_status, to_status, detail FROM public.payment_order_events
-          WHERE payment_order_id = $1 AND event_type IN ('paid_elsewhere', 'not_paid') ORDER BY occurred_at`,
+        `SELECT actor_user_id, from_status, to_status, detail FROM public.payment_order_events
+          WHERE payment_order_id = $1 AND event_type = 'earlier_pay_answered' ORDER BY occurred_at`,
         [orderId],
       )
     ).rows
 
   it('keeps who said what, and on which correction, on the payment\'s own log', async () => {
-    const { c, orderId, correction } = await refused()
-    expect(await answer(c, correction, orderId, 'not_paid')).toEqual({ ok: true })
-    expect(await answer(c, correction, orderId, 'paid_elsewhere')).toEqual({ ok: true })
-    const said = { actor_user_id: c.userId, from_status: null, to_status: null, detail: { salary_run_id: correction } }
-    expect(await answersOf(orderId)).toEqual([
-      { event_type: 'not_paid', ...said },
-      { event_type: 'paid_elsewhere', ...said },
+    const { c, anna, correction } = await refused()
+    expect(await answer(c, correction, anna, 0)).toEqual({ ok: true })
+    expect(await answer(c, correction, anna, 12500.5)).toEqual({ ok: true })
+    const said = { actor_user_id: c.userId, from_status: null, to_status: null }
+    expect(await answersOf(anna)).toEqual([
+      { ...said, detail: { salary_run_id: correction, amount: 0 } },
+      { ...said, detail: { salary_run_id: correction, amount: 12500.5 } },
     ])
   })
 
-  it('refuses an answer that changes the amount while the correction has a payment on the other one', async () => {
-    const { c, orderId, correction } = await refused()
-    await answer(c, correction, orderId, 'not_paid')
+  it('takes away the payments of theirs that nobody has approved, which were worked out before the answer, and no others', async () => {
+    const { c, anna, bertil, correction } = await refused()
+    await answer(c, correction, [anna, bertil], 0)
+    const paymentsOf = async () => {
+      const { rows } = await getPool().query(
+        `SELECT employee_id, amount::float8 AS amount, status, cancelled_by FROM public.payment_orders WHERE salary_run_id = $1 ORDER BY created_at, employee_id`,
+        [correction],
+      )
+      return rows
+    }
     const { orders } = await createOrders(c, correction)
-    expect(Number(orders![0]!.amount)).toBe(31000)
-    expect(await answer(c, correction, orderId, 'paid_elsewhere')).toEqual(IN_PAYMENT(c, 'payment'))
-    expect(await answersOf(orderId)).toHaveLength(1)
-    // The payment taken away, the answer can change.
-    await setStatus(orders![0]!.id as string, 'cancelled', ', cancelled_at = now()')
-    expect(await answer(c, correction, orderId, 'paid_elsewhere')).toEqual({ ok: true })
-    expect(Number((await payables(c, correction))[c.annaId]!.payable)).toBe(1000)
-  })
+    expect(orders!.map((o) => Number(o.amount))).toEqual([31000, 31000])
 
-  it('takes "paid" beside a payment of the difference, which counts on it, and not "not paid"', async () => {
-    const c = await seed()
-    const original = await insertRun(c, 'approved', { [c.annaId]: { net: 30000, tax: 9000 } })
-    const orderId = (await payThroughBank(c, original, { [c.annaId]: 'accepted' }))[c.annaId]!
-    await corrected(original)
-    const correction = await insertRun(c, 'approved', { [c.annaId]: { net: 31000, tax: 9000 } }, original)
-    await payThroughBank(c, correction, { [c.annaId]: 'executed' })
-    // Refused once the difference had been paid.
-    await setStatus(orderId, 'rejected', `, provider_status = 'RJCT'`)
-    expect(await answer(c, correction, orderId, 'not_paid')).toEqual(IN_PAYMENT(c, 'executed'))
-    expect(await answer(c, correction, orderId, 'paid_elsewhere')).toEqual({ ok: true })
-  })
+    // Anna turns out to have been paid by hand: the draft of 31 000 can no longer be approved.
+    await answer(c, correction, anna, 30000)
+    expect(await paymentsOf()).toEqual(
+      expect.arrayContaining([
+        { employee_id: c.annaId, amount: 31000, status: 'cancelled', cancelled_by: c.userId },
+        { employee_id: c.bertilId, amount: 31000, status: 'draft', cancelled_by: null },
+      ]),
+    )
+    const { rows: events } = await getPool().query(
+      `SELECT e.from_status, e.to_status, e.detail FROM public.payment_order_events e JOIN public.payment_orders o ON o.id = e.payment_order_id
+        WHERE o.salary_run_id = $1 AND e.event_type = 'cancelled'`,
+      [correction],
+    )
+    expect(events).toEqual([{ from_status: 'draft', to_status: 'cancelled', detail: { reason: 'earlier_pay_answered' } }])
 
-  it('takes "paid" beside a payment file of the difference, and "not paid" only when the file was made on that answer', async () => {
-    const { c, orderId, correction } = await refused()
-    await makeFile(c, correction, { [c.annaId]: 1000 }, '-1 day')
-    expect(await answer(c, correction, orderId, 'not_paid')).toEqual(IN_PAYMENT(c, 'file'))
-    expect(await answer(c, correction, orderId, 'paid_elsewhere')).toEqual({ ok: true })
-    expect(await answer(c, correction, orderId, 'not_paid')).toEqual(IN_PAYMENT(c, 'file'))
-
-    const asked = await refused()
-    await answer(asked.c, asked.correction, asked.orderId, 'not_paid')
-    await makeFile(asked.c, asked.correction, { [asked.c.annaId]: 31000 })
-    expect(await answer(asked.c, asked.correction, asked.orderId, 'paid_elsewhere')).toEqual({ ok: true })
-    expect(await answer(asked.c, asked.correction, asked.orderId, 'not_paid')).toEqual({ ok: true })
+    // One that is approved stands: the person decides what becomes of it.
+    const again = await createOrders(c, correction)
+    expect(again.orders!.map((o) => Number(o.amount)).sort()).toEqual([1000, 31000])
+    for (const o of again.orders!) await setStatus(o.id as string, 'approved')
+    await answer(c, correction, [anna, bertil], 31000)
+    expect((await paymentsOf()).filter((o) => o.status === 'approved')).toHaveLength(2)
   })
 
   it('takes no answer on a correction that has been corrected: the one that corrects it asks', async () => {
-    const { c, orderId, correction } = await refused()
+    const { c, anna, correction } = await refused()
     await corrected(correction)
-    expect(await answer(c, correction, orderId, 'not_paid')).toEqual({ ok: false, code: 'run_corrected' })
-    expect(await answersOf(orderId)).toEqual([])
+    expect(await answer(c, correction, anna, 0)).toEqual({ ok: false, code: 'run_corrected' })
+    expect(await answersOf(anna)).toEqual([])
   })
 
-  it('writes nothing about a payment that is not over, nor for a run or an answer it does not know', async () => {
+  it('writes nothing about a payment that is not over, nor for a run it does not know or an amount that is none', async () => {
     const c = await seed()
     const original = await insertRun(c, 'approved', { [c.annaId]: { net: 30000, tax: 9000 } })
     const orderId = (await payThroughBank(c, original, { [c.annaId]: 'accepted' }))[c.annaId]!
     await corrected(original)
     const correction = await insertRun(c, 'approved', { [c.annaId]: { net: 31000, tax: 9000 } }, original)
-    await answer(c, correction, orderId, 'not_paid')
+    await answer(c, correction, orderId, 0)
     expect(await answersOf(orderId)).toEqual([])
-    expect(await answer(c, randomUUID(), orderId, 'not_paid')).toEqual({ ok: false, code: 'run_not_found' })
-    expect(await answer(c, correction, orderId, 'cancelled' as never)).toMatchObject({ ok: false, code: 'invalid_payload' })
+    expect(await answer(c, randomUUID(), orderId, 0)).toEqual({ ok: false, code: 'run_not_found' })
+    for (const amount of [-1, 0.001, null]) expect(await answer(c, correction, orderId, amount)).toMatchObject({ ok: false, code: 'invalid_payload' })
+    expect(await answer(c, correction, [], 0)).toMatchObject({ ok: false, code: 'invalid_payload' })
   })
 
   it('refuses a viewer, a non-member and any browser session; EXECUTE is the service role\'s alone', async () => {
-    const { c, orderId, correction } = await refused()
+    const { c, anna, correction } = await refused()
     const viewer = await insertAuthUser()
     await insertCompanyMember({ companyId: c.companyId, userId: viewer, role: 'viewer' })
-    await expect(answer(c, correction, orderId, 'not_paid', viewer)).rejects.toThrow(/no write role/)
-    await expect(answer(c, correction, orderId, 'not_paid', await insertAuthUser())).rejects.toThrow(/no write role/)
+    await expect(answer(c, correction, anna, 0, viewer)).rejects.toThrow(/no write role/)
+    await expect(answer(c, correction, anna, 0, await insertAuthUser())).rejects.toThrow(/no write role/)
     await expect(
       withUserContext(c.userId, (client) =>
-        client.query(`SELECT public.answer_earlier_salary_pay($1, $2, $3::uuid[], 'not_paid')`, [c.companyId, correction, [orderId]]),
+        client.query(`SELECT public.answer_earlier_salary_pay($1, $2, $3::jsonb)`, [c.companyId, correction, JSON.stringify([{ payment_order_id: anna, amount: 0 }])]),
       ),
     ).rejects.toThrow(/permission denied for function/)
-    expect(await answersOf(orderId)).toEqual([])
+    expect(await answersOf(anna)).toEqual([])
+  })
+
+  it('leaves no payment file that pays by an older answer: one is archived only when it pays what is left', async () => {
+    const { c, anna, bertil, correction } = await refused()
+    const outdated = { code: '23514', hint: 'salary_run_payable_changed' }
+    await answer(c, correction, anna, 0)
+    // Nobody has said how much Bertil has got.
+    await expect(archiveFile(c, correction, 31000)).rejects.toMatchObject(outdated)
+    await answer(c, correction, bertil, 40000)
+    await archiveFile(c, correction, 31000)
+    // Worked out before this answer.
+    await answer(c, correction, anna, 30000)
+    await expect(archiveFile(c, correction, 31000)).rejects.toMatchObject(outdated)
+    await archiveFile(c, correction, 1000)
+    // An ordinary run's file is its own to work out.
+    const other = await seed()
+    await archiveFile(other, await insertRun(other, 'approved', { [other.annaId]: { net: 31000, tax: 9000 } }), 12)
   })
 })

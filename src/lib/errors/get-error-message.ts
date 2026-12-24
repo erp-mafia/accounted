@@ -927,12 +927,10 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
       // the reversed verifikat), a company verification the payment provider
       // refused (no payment was involved, as the registry's says), one bank
       // account switched on or off on a connection that changed (it has no
-      // account picker to open again, as the registry's says), a salary to
+      // account picker to open again, as the registry's says), and a salary to
       // an account the bank would not pay (it names the employees and what to
-      // correct), and an answer to an earlier salary that a payment of the
-      // correction stands against (it names the employees and what to do). A
-      // conflict says which one it is; the registry's English for it is the
-      // one word.
+      // correct). A conflict says which one it is; the registry's English for
+      // it is the one word.
       if (
         locale === 'en' &&
         (FINANCE_LEASE_NAMED_REFUSALS.has(structured.code as string) ||
@@ -941,7 +939,6 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
           structured.code === 'SALARY_RUN_VACATION_PAY_UNDETERMINED' ||
           structured.code === 'SALARY_RUN_PAYMENT_FILE_MISSING_BANK_DETAILS' ||
           structured.code === 'SALARY_RUN_BANK_PAYMENT_EMPLOYEE_BANK_INVALID' ||
-          structured.code === 'SALARY_RUN_EARLIER_PAY_IN_PAYMENT' ||
           structured.code === 'DIGITAL_MAILBOX_SENDING_NOT_ACTIVE' ||
           structured.code === 'UNDERLAG_ALREADY_ELSEWHERE' ||
           structured.code === 'INVOICE_BOOK_NO_FISCAL_PERIOD' ||

@@ -6,8 +6,8 @@ import {
   listInvoicesAfterFailedPayment,
   listPaymentsInStoppedSignings,
   listSalariesAfterFailedPayment,
-  type PayToSettle,
-  type ReadPaysToSettle,
+  type CorrectedSalary,
+  type ReadCorrectedSalaries,
 } from '../failed-payments'
 
 const COMPANY = 'company-1'
@@ -143,12 +143,16 @@ const books = (orders: Row[], { runs = [run('run-1')], debits = [] }: { runs?: R
   createRowsMockSupabase({ payment_orders: orders, salary_runs: runs, transactions: debits, open_bank_rows: debits })
 
 describe('listSalariesAfterFailedPayment', () => {
-  /** What payroll says of the pays of corrected runs (earlierPaysToSettle, tested in lib/salary/payment): by payKey, and nothing of the others. */
-  const settling = (toSettle: Record<string, PayToSettle> = {}): ReadPaysToSettle => async (_supabase, _companyId, pays) =>
-    new Map(pays.map((pay) => `${pay.salary_run_id}:${pay.employee_id}`).flatMap((key) => (toSettle[key] ? [[key, toSettle[key]] as const] : [])))
+  /** What payroll says of the corrected runs that have a correction (correctedSalariesToSettle, tested in lib/salary/payment). */
+  const corrections = (of: string[] = [], salaries: CorrectedSalary[] = []): ReadCorrectedSalaries => async (_supabase, _companyId, runIds) => ({
+    salaries,
+    of: new Set(of.filter((id) => runIds.includes(id))),
+  })
   /** What Att göra lists on `today`. */
-  const listed = (orders: Row[], { today = PAYDAY, toSettle, ...rest }: Parameters<typeof books>[1] & { today?: string; toSettle?: Record<string, PayToSettle> } = {}) =>
-    listSalariesAfterFailedPayment(books(orders, rest).supabase as unknown as SupabaseClient, COMPANY, settling(toSettle), today)
+  const listed = (
+    orders: Row[],
+    { today = PAYDAY, corrected = corrections(), ...rest }: Parameters<typeof books>[1] & { today?: string; corrected?: ReadCorrectedSalaries } = {},
+  ) => listSalariesAfterFailedPayment(books(orders, rest).supabase as unknown as SupabaseClient, COMPANY, corrected, today)
   const names = async (...args: Parameters<typeof listed>) => (await listed(...args)).flatMap((row) => row.payee_names)
 
   it('lists a salary the bank refused with its payday and the reason, on a run marked paid too: booking marks it, whatever became of its payments', async () => {
@@ -156,25 +160,38 @@ describe('listSalariesAfterFailedPayment', () => {
     const anna = refused('o1', 'Anna', { status: 'failed', provider_payment_id: null, provider_error_code: 'SWEDBANK_CLEARING_FIVE_DIGITS' })
     const aSupplier = refused('o2', 'Leverantören AB', { purpose: 'supplier_invoice' })
     expect(await listed([anna, aSupplier], { runs: [booked] })).toEqual([
-      { kind: 'salary', salary_run_id: 'run-1', open_run_id: 'run-1', next: 'pay', payee_names: ['Anna'], due_date: PAYDAY, amount: 28291, currency: 'SEK', status: 'failed', reason_code: 'SWEDBANK_CLEARING_FIVE_DIGITS' },
+      { kind: 'salary', salary_run_id: 'run-1', run_corrected: false, payee_names: ['Anna'], due_date: PAYDAY, amount: 28291, currency: 'SEK', status: 'failed', reason_code: 'SWEDBANK_CLEARING_FIVE_DIGITS' },
     ])
+    // A corrected run takes no more payments, and the row says so while it has no correction.
+    expect(await listed([anna], { runs: [run('run-1', { status: 'corrected' })] })).toEqual([expect.objectContaining({ payee_names: ['Anna'], run_corrected: true })])
   })
 
-  it('opens the last correction of a corrected run, which takes no more payments, to answer or to pay there, and leaves what is settled', async () => {
-    const orders = [refused('o1', 'Anna'), refused('o2', 'Bertil'), refused('o3', 'Cecilia'), refused('o4', 'David')]
-    const [ask, pay] = [{ run_id: 'run-c2', to_pay: false }, { run_id: 'run-c2', to_pay: true }]
-    const toSettle = { 'run-1:emp-Anna': ask, 'run-1:emp-Bertil': pay, 'run-1:emp-Cecilia': ask }
-    const rows = await listed(orders, { runs: [run('run-1', { status: 'corrected' })], toSettle })
-    expect(rows.map((row) => [row.payee_names, row.salary_run_id, row.open_run_id, row.next, row.amount])).toEqual([
-      [['Anna', 'Cecilia'], 'run-1', 'run-c2', 'answer_on_correction', 56582],
-      [['Bertil'], 'run-1', 'run-c2', 'pay_on_correction', 28291],
-    ])
+  /** A salary of the corrected run-1, which waits on the correction run-c. */
+  const waiting = (name: string, overrides: Partial<CorrectedSalary> = {}): CorrectedSalary => ({
+    salary_run_id: 'run-c', employee_id: `emp-${name}`, payee_name: name, amount: 31000, currency: 'SEK', answered: false, due_date: '2026-11-25', ...overrides,
+  })
+  const correctedRun = { runs: [run('run-1', { status: 'corrected' }), run('run-c', { payment_date: '2026-11-25' })] }
+
+  it('tells the salaries of a corrected run on its correction: those it asks about in one row and those it has something left to pay in one', async () => {
+    const corrected = corrections(['run-1'], [waiting('Bertil', { amount: 1000, answered: true }), waiting('David'), waiting('Anna', { amount: 31000.5 })])
+    const orders = ['Anna', 'Bertil', 'Cecilia', 'David'].map((name) => refused(`o-${name}`, name))
+    const told = { kind: 'corrected_salary', salary_run_id: 'run-c', due_date: '2026-11-25', currency: 'SEK' }
+    const rows = [
+      { ...told, answered: false, payee_names: ['Anna', 'David'], amount: 62000.5 },
+      { ...told, answered: true, payee_names: ['Bertil'], amount: 1000 },
+    ]
+    expect(await listed(orders, { ...correctedRun, corrected })).toEqual(rows)
+    // They wait however long ago the bank refused the payment.
+    expect(await listed(orders, { ...correctedRun, corrected, today: '2027-03-01' })).toEqual(rows)
+    expect(await listed(orders, { ...correctedRun, corrected: corrections(['run-1']) })).toEqual([])
   })
 
-  it('leaves when the bank shows that the salary of a corrected run has left another way, whatever the correction asks', async () => {
-    const corrected = { runs: [run('run-1', { status: 'corrected' })], toSettle: { 'run-1:emp-Anna': { run_id: 'run-c1', to_pay: true } } }
-    expect(await names([refused('o1', 'Anna')], corrected)).toEqual(['Anna'])
-    expect(await names([refused('o1', 'Anna')], { ...corrected, debits: [debit('tx-1', 28291, '2026-10-24')] })).toEqual([])
+  it('tells an employee once whose payment on the correction ended too: as that payment, and as waiting when it no longer is', async () => {
+    const corrected = corrections(['run-1'], [waiting('Anna', { answered: true }), waiting('Bertil', { answered: true })])
+    const orders = [refused('o-1', 'Anna'), refused('o-2', 'Bertil'), refused('o-3', 'Anna', { salary_run_id: 'run-c', requested_execution_date: '2026-11-25' })]
+    const told = async (today: string) => (await listed(orders, { ...correctedRun, corrected, today })).map((row) => [row.kind, row.payee_names])
+    expect(await told('2026-11-25')).toEqual([['salary', ['Anna']], ['corrected_salary', ['Bertil']]])
+    expect(await told('2027-03-01')).toEqual([['corrected_salary', ['Anna', 'Bertil']]])
   })
 
   it('gathers the salaries of a run that ended for the same reason in one row, the earliest payday first', async () => {
@@ -210,9 +227,9 @@ describe('listSalariesAfterFailedPayment', () => {
       cancelled('o6', 'Filip', { cancelled_by: 'user-1', signed_at: '2026-10-22T08:02:00Z' }),
       cancelled('o7', 'Greta', { cancelled_by: 'user-1', provider_payment_id: null }),
     ])
-    expect(rows.map((row) => [row.payee_names, row.status, row.reason_code])).toEqual([
-      [['Anna'], 'rejected', 'FORMAT_ERROR'],
-      [['Bertil', 'Cecilia', 'David', 'Eva'], 'cancelled', null],
+    expect(rows).toEqual([
+      expect.objectContaining({ payee_names: ['Anna'], status: 'rejected', reason_code: 'FORMAT_ERROR' }),
+      expect.objectContaining({ payee_names: ['Bertil', 'Cecilia', 'David', 'Eva'], status: 'cancelled', reason_code: null }),
     ])
   })
 
@@ -222,7 +239,7 @@ describe('listSalariesAfterFailedPayment', () => {
     for (const status of ['draft', 'approved', 'submitted', 'awaiting_signature', 'awaiting_second_signer', 'accepted', 'executed']) {
       expect(await names([anna, bertil, again(status)])).toEqual(['Bertil'])
     }
-    expect((await listed([anna, again('cancelled', { cancelled_by: 'user-1' })])).map((row) => [row.payee_names, row.reason_code])).toEqual([[['Anna'], 'PSU_RIGHTS_MISSING']])
+    expect(await listed([anna, again('cancelled', { cancelled_by: 'user-1' })])).toEqual([expect.objectContaining({ payee_names: ['Anna'], reason_code: 'PSU_RIGHTS_MISSING' })])
     // Another month's payment of the same employee, or a colleague's on the run, is another salary.
     const nextMonth = again('accepted', { salary_run_id: 'run-2' })
     expect(await names([anna, nextMonth], { runs: [run('run-1'), run('run-2', { payment_date: '2026-11-25' })] })).toEqual(['Anna'])
@@ -231,7 +248,7 @@ describe('listSalariesAfterFailedPayment', () => {
   it('tells the newest of several that ended, whichever is read first', async () => {
     const newer = { status: 'rejected', provider_error_code: 'FORMAT_ERROR', created_at: '2026-10-22T09:00:00Z' }
     for (const orders of [[refused('o1', 'Anna'), refused('o2', 'Anna', newer)], [refused('o1', 'Anna', newer), refused('o2', 'Anna')]]) {
-      expect((await listed(orders)).map((row) => [row.payee_names, row.reason_code])).toEqual([[['Anna'], 'FORMAT_ERROR']])
+      expect(await listed(orders)).toEqual([expect.objectContaining({ payee_names: ['Anna'], reason_code: 'FORMAT_ERROR' })])
     }
   })
 
@@ -267,7 +284,7 @@ describe('listSalariesAfterFailedPayment', () => {
 
   it('reads the company\'s own payments and runs alone', async () => {
     const db = books([refused('o1', 'Anna')])
-    await listSalariesAfterFailedPayment(db.supabase as unknown as SupabaseClient, COMPANY, settling(), PAYDAY)
+    await listSalariesAfterFailedPayment(db.supabase as unknown as SupabaseClient, COMPANY, corrections(), PAYDAY)
     for (const table of ['payment_orders', 'salary_runs']) {
       const companies = db.findCalls(table, 'eq').filter(([column]) => column === 'company_id')
       expect(companies).toHaveLength(db.findCalls(table, 'select').length)
@@ -278,19 +295,18 @@ describe('listSalariesAfterFailedPayment', () => {
   it('asks for the runs in lists a gateway takes, however many have had a payment that ended', async () => {
     const runs = Array.from({ length: 120 }, (_, i) => run(`run-${i}`))
     const db = books(runs.map(({ id }) => refused(`o-${id}`, 'Anna', { salary_run_id: id })), { runs })
-    expect(await listSalariesAfterFailedPayment(db.supabase as unknown as SupabaseClient, COMPANY, settling(), PAYDAY)).toHaveLength(120)
+    expect(await listSalariesAfterFailedPayment(db.supabase as unknown as SupabaseClient, COMPANY, corrections(), PAYDAY)).toHaveLength(120)
     expect(db.findCalls('salary_runs', 'in').slice(0, 2).map(([, ids]) => (ids as string[]).length)).toEqual([100, 20])
   })
 
   it('reads the payments alone when none ended, and throws a failed read', async () => {
     const none = createTableMockSupabase({ payment_orders: { data: [] } })
-    expect(await listSalariesAfterFailedPayment(none.supabase as unknown as SupabaseClient, COMPANY, settling(), PAYDAY)).toEqual([])
+    expect(await listSalariesAfterFailedPayment(none.supabase as unknown as SupabaseClient, COMPANY, corrections(), PAYDAY)).toEqual([])
     expect(none.tables()).toEqual(['payment_orders'])
     const failing = createTableMockSupabase({ payment_orders: { data: [refused('o1', 'Anna')] }, salary_runs: { data: null, error: { message: 'boom' } } })
-    await expect(listSalariesAfterFailedPayment(failing.supabase as unknown as SupabaseClient, COMPANY, settling(), PAYDAY)).rejects.toMatchObject({ message: 'boom' })
+    await expect(listSalariesAfterFailedPayment(failing.supabase as unknown as SupabaseClient, COMPANY, corrections(), PAYDAY)).rejects.toMatchObject({ message: 'boom' })
     // What a corrected run waits for cannot be read: the worklist soft-fails that too.
-    const unread = books([refused('o1', 'Anna')], { runs: [run('run-1', { status: 'corrected' })] }).supabase as unknown as SupabaseClient
-    await expect(listSalariesAfterFailedPayment(unread, COMPANY, () => Promise.reject(new Error('boom')), PAYDAY)).rejects.toThrow('boom')
+    await expect(listed([refused('o1', 'Anna')], { ...correctedRun, corrected: () => Promise.reject(new Error('boom')) })).rejects.toThrow('boom')
   })
 })
 
