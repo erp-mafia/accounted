@@ -83,17 +83,18 @@ describe('Att bokföra rows on a phone', () => {
     expect(textCell).toMatch(/<span className=\{NARROW_LINE_CLASS\}>\s*<span className="date-figures">\{formatDate\(row\.transaktionsdatum\)\}/)
   })
 
-  it("hides the bank row's caret below sm; the drawer lists the same actions", () => {
-    const split = bankRow.slice(bankRow.indexOf('<RowActionSplit'), bankRow.indexOf('primary={(splitClass)'))
-    expect(split).toContain('caretFromSm')
-    expect(readFileSync(join(root, 'src/components/transactions/RowActionSplit.tsx'), 'utf8')).toContain("caretFromSm && 'hidden sm:inline-flex'")
+  it('shows the caret on a phone too, on the bank row and the skattekonto row alike', () => {
+    expect(readFileSync(join(root, 'src/components/transactions/RowActionSplit.tsx'), 'utf8')).not.toContain('hidden sm:')
+    expect(bankRow).toContain('<RowActionSplit')
     expect(bankRow).toContain('actions={canWrite ? [...overflowItems, ...dangerItems] : []}')
+    expect(skvRow).toContain('<RowActionSplit')
+    expect(skvRow).not.toContain('EllipsisHorizontalIcon')
   })
 
-  it('gives a skattekonto row, which has no drawer, its caret on a phone too', () => {
-    const split = skvRow.slice(skvRow.indexOf('<RowActionSplit'), skvRow.indexOf('primary={(splitClass)'))
-    expect(split).not.toContain('caretFromSm')
-    expect(skvRow).not.toContain('EllipsisHorizontalIcon')
+  it('carries a history row\'s actions behind its button, not a second dots menu', () => {
+    const history = readFileSync(join(root, 'src/components/transactions/TransactionHistoryList.tsx'), 'utf8')
+    expect(history).toContain('<RowActionSplit')
+    expect(history).toContain('showOverflowMenu && !primaryAction')
   })
 
   it('draws the match to an open invoice as a button in the drawer, where a phone finds it', () => {

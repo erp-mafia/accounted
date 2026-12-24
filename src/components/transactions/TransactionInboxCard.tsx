@@ -597,15 +597,12 @@ export default function TransactionInboxCard({
             {/* Stil v3 polish P1: Bokför is the routine row action, quiet until
                 the row is hovered; a match (Matcha faktura 1043) needs a look,
                 so it keeps the raised button. */}
-            {/* The other actions sit behind the caret beside it. Below sm the
-                caret hides: a tap on the row opens the drawer, which lists the
-                same actions, and Granska takes the whole width. */}
+            {/* The other actions sit behind the caret beside it. */}
             <RowActionSplit
               variant={matchLabel ? 'outline' : 'row-primary'}
               caretDisabled={isProcessing || isDisabled}
               caretTitle={t('more_actions_aria')}
               onCaretClick={(e) => e.stopPropagation()}
-              caretFromSm
               primary={(splitClass) => (
                 <Button
                   variant={matchLabel ? 'outline' : 'row-primary'}

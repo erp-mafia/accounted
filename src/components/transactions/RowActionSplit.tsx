@@ -19,9 +19,8 @@ export const ROW_ACTION_MIN_WIDTH_CLASS = 'min-w-[6rem] @2xl:min-w-[10.5rem]'
  * A row's action and its other actions behind a caret beside it, as the top bar's split button
  * (Ny transaktion ⌄) does: the caret reads as part of the button, where a bare ⋯ was easy to miss.
  * primary renders the action button with the class it must carry; menu is the
- * DropdownMenuContent, or null for an action with nothing more to offer. caretFromSm hides the
- * caret below sm, where a tap on the row opens a drawer with the same actions (the bank row):
- * the action then takes the whole width.
+ * DropdownMenuContent, or null for an action with nothing more to offer. The caret shows at
+ * every width: on a phone it is how the person sees there is more than the one action.
  */
 export function RowActionSplit({
   primary,
@@ -30,7 +29,6 @@ export function RowActionSplit({
   caretDisabled,
   caretTitle,
   onCaretClick,
-  caretFromSm = false,
   className,
 }: {
   primary: (className: string) => ReactNode
@@ -39,19 +37,18 @@ export function RowActionSplit({
   caretDisabled?: boolean
   caretTitle?: string
   onCaretClick?: (e: MouseEvent<HTMLButtonElement>) => void
-  caretFromSm?: boolean
   className?: string
 }) {
   const t = useTranslations('common')
   return (
     <span className={cn('inline-flex items-stretch', ROW_ACTION_MIN_WIDTH_CLASS, className)}>
-      {primary(menu ? (caretFromSm ? 'flex-1 sm:rounded-r-none' : 'flex-1 rounded-r-none') : 'flex-1')}
+      {primary(menu ? 'flex-1 rounded-r-none' : 'flex-1')}
       {menu && (
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button
               variant={variant}
-              className={cn('ml-px w-7 shrink-0 rounded-l-none px-0 pointer-coarse:w-9', caretFromSm && 'hidden sm:inline-flex')}
+              className="ml-px w-7 shrink-0 rounded-l-none px-0 pointer-coarse:w-9"
               aria-label={t('more_options')}
               title={caretTitle ?? t('more_options')}
               disabled={caretDisabled}
