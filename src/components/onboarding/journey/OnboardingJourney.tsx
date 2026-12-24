@@ -1404,8 +1404,8 @@ export default function OnboardingJourney({
     if (back.kind === 'exit') return navigation.back(() => router.push(back.href))
     const stepBack = () => navigation.stepBack(() => dispatch({ type: 'BACK' }))
     // The duplicate stop stands in front of every question after the number,
-    // so from there the way back is the number itself.
-    if (duplicate) return navigation.backTo((saved) => saved.journey.step === 'orgnr', stepBack)
+    // so from there the way back is the number itself, where it was last given.
+    if (duplicate) return navigation.backTo((saved) => saved.journey.step === 'orgnr', stepBack, 'latest')
     navigation.back(stepBack)
   }
 

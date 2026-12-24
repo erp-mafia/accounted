@@ -149,14 +149,27 @@ describe('the question whose answer creates the company', () => {
 })
 
 describe('the stop for a company the user already has', () => {
+  const stop = journey.slice(journey.indexOf('    if (duplicate) {'), journey.indexOf('    switch (state.step) {'))
+
   it('sends the copies the user said yes to with the creation, which asks again', () => {
     const create = journey.slice(journey.indexOf('    createCompanyFromOnboarding({'))
     expect(create.slice(0, create.indexOf('.then('))).toContain('besideCompanyIds,')
-    expect(create.slice(0, create.indexOf("code: 'generic'"))).toContain("if (result.error === 'company_exists') {")
+    const refused = create.slice(create.indexOf("if (result.error === 'company_exists') {"), create.indexOf("code: 'company_exists'"))
+    expect(refused).toContain('setDupMatch(canonical ? existingCompanyMatch(canonical, result.existingCompanies) : null)')
   })
 
-  it('goes back to the number, not to a question it stands in front of', () => {
-    expect(journey).toContain("if (duplicate) return navigation.backTo((saved) => saved.journey.step === 'orgnr', stepBack)")
+  it('a copy is a yes to the companies on screen', () => {
+    expect(stop).toMatch(/if \(k === 'copy'\) \{\s*setBesideCompanyIds\(copies\.map\(\(c\) => c\.id\)\)/)
+  })
+
+  it('opening one ends the setup in this tab, once it is open', () => {
+    const open = stop.slice(stop.indexOf('performCompanySwitch(picked.id)'))
+    expect(open.indexOf('setDupSwitchFailed(true)')).toBeGreaterThan(-1)
+    expect(open.indexOf('navigation.clear()')).toBeGreaterThan(open.indexOf('setDupSwitchFailed(true)'))
+  })
+
+  it('goes back to the number as it was last given, not to a question it stands in front of', () => {
+    expect(journey).toContain("if (duplicate) return navigation.backTo((saved) => saved.journey.step === 'orgnr', stepBack, 'latest')")
     expect(journey).toMatch(/onClick=\{goBack\}>\s*&lsaquo; \{t\('back'\)\}/)
   })
 })

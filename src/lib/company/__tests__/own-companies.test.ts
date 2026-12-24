@@ -15,6 +15,7 @@ interface Stored {
 /** The user's company_members rows, answered a page at a time as PostgREST does. */
 function database(companies: Stored[], error: { message: string } | null = null) {
   const filters: Array<[string, unknown]> = []
+  const ordered: string[] = []
   const query = {
     select: () => query,
     eq: (column: string, value: unknown) => {
@@ -25,7 +26,10 @@ function database(companies: Stored[], error: { message: string } | null = null)
       filters.push([column, value])
       return query
     },
-    order: () => query,
+    order: (column: string) => {
+      ordered.push(column)
+      return query
+    },
     range: async (from: number, to: number) => {
       const live = companies.filter((c) => !filters.some(([column]) => column === 'companies.archived_at') || !c.archived_at)
       const rows = live.slice(from, to + 1).map((c) => ({
@@ -42,7 +46,7 @@ function database(companies: Stored[], error: { message: string } | null = null)
       return error ? { data: null, error } : { data: rows, error: null }
     },
   }
-  return { filters, client: { from: vi.fn(() => query) } as never }
+  return { filters, ordered, client: { from: vi.fn(() => query) } as never }
 }
 
 const ids = async (companies: Stored[], orgNumber: string) =>
@@ -86,7 +90,10 @@ describe('ownCompaniesWithOrgNumber', () => {
 
   it('finds a company beyond the first page of a long client list', async () => {
     const clients = Array.from({ length: 1000 }, (_, n): Stored => ({ id: `client-${n}`, org_number: '5591715734' }))
-    expect(await ids([...clients, { id: 'last', org_number: '5560125790' }], '5560125790')).toEqual(['last'])
+    const { client, ordered } = database([...clients, { id: 'last', org_number: '5560125790' }])
+    expect((await ownCompaniesWithOrgNumber(client, 'user-1', '5560125790')).map((company) => company.id)).toEqual(['last'])
+    // The pages fit together only when both are read in the same order.
+    expect(ordered).toEqual(['company_id', 'company_id'])
   })
 
   it("asks for the user's own memberships and sends the database no number", async () => {
