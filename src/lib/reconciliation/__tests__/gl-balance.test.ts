@@ -151,18 +151,16 @@ describe('sumAccountBalance', () => {
     })
   })
 
-  it('throws with strict, and keeps what went wrong, so the caller can tell a timeout', async () => {
-    const failing = [
-      [{ data: true }, { error: { message: 'canceling statement due to statement timeout' } }],
-      [{ data: false }, { error: { message: 'canceling statement due to statement timeout' } }],
-      [{ error: { message: 'canceling statement due to statement timeout' } }],
-    ]
+  it('throws with strict, and keeps what went wrong, so the answer says whether to ask again', async () => {
+    const error = { code: '55P03', message: 'canceling statement due to lock timeout' }
+    const failing = [[{ data: true }, { error }], [{ data: false }, { error }], [{ error }]]
     for (const answers of failing) {
       const { supabase, enqueue } = createQueuedMockSupabase()
       for (const answer of answers) enqueue(answer)
-      await expect(sumAccountBalance(supabase as never, 'company-1', '1630', { strict: true })).rejects.toThrow(
-        /^Kunde inte läsa det bokförda saldot på 1630: .*canceling statement due to statement timeout/,
-      )
+      await expect(sumAccountBalance(supabase as never, 'company-1', '1630', { strict: true })).rejects.toMatchObject({
+        code: '55P03',
+        message: expect.stringMatching(/^Kunde inte läsa det bokförda saldot på 1630: .*canceling statement due to lock timeout/),
+      })
     }
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueueSummaryRead(enqueue, [])

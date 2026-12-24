@@ -18,7 +18,7 @@ vi.mock('@/lib/reconciliation/service', () => ({
   readReconciliationAccounts: (...args: unknown[]) => listMock(...args),
 }))
 vi.mock('@/extensions/general/skatteverket/lib/resolve-auth', () => ({
-  findCompanyTokenUser: (...args: unknown[]) => tokenMock(...args),
+  findCompanyTokenUserOrThrow: (...args: unknown[]) => tokenMock(...args),
 }))
 
 import {

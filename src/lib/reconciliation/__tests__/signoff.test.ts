@@ -619,7 +619,7 @@ describe('signOffAccount: the bank balance on the through-date', () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: null, error: { message: 'statement timeout' } })
     statusMock.mockResolvedValue(bankStatus({ balance_check: check(12345, 12345), balance_check_refusal: null }))
-    await expect(sign(supabase)).rejects.toThrow('statement timeout')
+    await expect(sign(supabase)).rejects.toMatchObject({ message: 'Kunde inte läsa räkenskapsåret: statement timeout' })
     expect(statusMock).not.toHaveBeenCalled()
     expect(insertMock).not.toHaveBeenCalled()
   })
@@ -692,6 +692,18 @@ describe('signOffAccount: the bank balance on the through-date', () => {
       })
       foreignCurrencyMock.mockRejectedValueOnce(new Error('statement timeout'))
       await expect(sign(unconnected().supabase, false, { external_balance: 700 })).rejects.toThrow('statement timeout')
+      expect(insertMock).not.toHaveBeenCalled()
+    })
+
+    // Without the booked balance there is nothing to judge the stated one by:
+    // it was refused as an unknown outside balance, or signed with no figures.
+    it('signs nothing, forced or not, when the booked balance could not be read', async () => {
+      statusMock.mockResolvedValue(noBankBalance())
+      bookedOnDayMock.mockRejectedValue(new Error('statement timeout'))
+      await expect(sign(unconnected().supabase, false, { external_balance: 8150.5 })).rejects.toThrow('statement timeout')
+      await expect(
+        sign(unconnected().supabase, false, { external_balance: 8150.5, force: true, note: 'Enligt kontoutdrag' }),
+      ).rejects.toThrow('statement timeout')
       expect(insertMock).not.toHaveBeenCalled()
     })
 

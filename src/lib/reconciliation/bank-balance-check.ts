@@ -29,6 +29,7 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { addDaysIso, todayIsoStockholm } from '@/lib/dates/iso'
+import { dbError } from '@/lib/errors/db-error'
 import { isSaneDateString } from '@/lib/invariants/iso-date'
 import { equalOre, roundOre } from '@/lib/money'
 import { generateTrialBalance } from '@/lib/reports/trial-balance'
@@ -402,7 +403,7 @@ export async function bookedBalanceOnDay(
   date: string,
 ): Promise<number | null> {
   const { data, error } = await supabase.from('fiscal_periods').select('id, period_start, period_end').eq('company_id', companyId)
-  if (error) throw new Error(`Kunde inte läsa räkenskapsår: ${error.message}`)
+  if (error) throw dbError(error, 'Kunde inte läsa räkenskapsår')
   return bookedBalanceOn(supabase, companyId, (data ?? []) as unknown as FiscalPeriodRow[], accountNumber, date)
 }
 
@@ -418,7 +419,7 @@ export async function isKeptInForeignCurrency(
   currency: string | null,
 ): Promise<boolean> {
   const { data, error } = await supabase.from('companies').select('ledger_currency').eq('id', companyId).maybeSingle()
-  if (error) throw new Error(`Kunde inte läsa bolaget: ${error.message}`)
+  if (error) throw dbError(error, 'Kunde inte läsa bolaget')
   const ledgerCurrency = (data as { ledger_currency?: string | null } | null)?.ledger_currency ?? null
   return !ledgerCurrency || (currency ?? 'SEK') !== ledgerCurrency
 }

@@ -251,6 +251,7 @@ async function bankStatus(
     window: { from: window.from, to: window.to },
     as_of: new Date().toISOString(),
     stale,
+    ...(syncedAt === undefined ? { synced_at_unread: true as const } : {}),
     external_balance: null,
     ledger_balance: raw.gl_1930_period_movement,
     difference: raw.difference,

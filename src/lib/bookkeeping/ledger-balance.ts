@@ -106,7 +106,7 @@ export async function sumAccountBalance(
  */
 async function ledgerSummariesReady(supabase: SupabaseClient, companyId: string): Promise<boolean> {
   const { data, error } = await supabase.rpc('ledger_account_days_ready', { p_company_id: companyId })
-  if (error) throw new Error(`ledger_account_days_ready failed: ${error.message}`)
+  if (error) throw dbError(error, 'ledger_account_days_ready failed')
   return data === true
 }
 
@@ -143,7 +143,7 @@ async function summaryAmounts(
   if (options.fromDate) query = query.gte('entry_date', options.fromDate)
   if (options.beforeDate) query = query.lt('entry_date', options.beforeDate)
   const { data, error } = await query.range(0, DAY_ROWS_PER_READ - 1)
-  if (error) throw new Error(`ledger_account_days read failed: ${error.message}`)
+  if (error) throw dbError(error, 'ledger_account_days read failed')
   const rows = (data ?? []) as DebitCredit[]
   return rows.length < DAY_ROWS_PER_READ ? rows : null
 }

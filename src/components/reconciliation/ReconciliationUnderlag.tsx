@@ -45,13 +45,16 @@ export function ReconciliationUnderlag({ accountKey, throughDate, canWrite = tru
   const { failureFor, fail: failRow, clear: clearRowFailure } = useRowFailure()
   const inputRef = useRef<HTMLInputElement>(null)
   const base = `/api/reconciliation/accounts/${encodeURIComponent(accountKey)}/attachments`
+  const listUrl = `${base}?through_date=${throughDate}`
 
-  // Only the newest read may land: a slower one is of a date no longer shown.
+  // The list of the date shown now, also after an upload begun on another
+  // one; only the newest read may land.
+  const shownUrl = useRef(listUrl)
   const loadGen = useRef(0)
   const load = useCallback(async () => {
     const gen = ++loadGen.current
     try {
-      const res = await fetch(`${base}?through_date=${throughDate}`)
+      const res = await fetch(shownUrl.current)
       if (!res.ok) throw new Error(`attachments ${res.status}`)
       const json = await res.json()
       if (gen !== loadGen.current) return
@@ -62,11 +65,12 @@ export function ReconciliationUnderlag({ accountKey, throughDate, canWrite = tru
       setAttachments(null)
       setLoadFailed(true)
     }
-  }, [base, throughDate])
+  }, [])
 
   useEffect(() => {
+    shownUrl.current = listUrl
     void load()
-  }, [load])
+  }, [listUrl, load])
 
   async function upload(files: FileList | null) {
     if (!files || files.length === 0) return

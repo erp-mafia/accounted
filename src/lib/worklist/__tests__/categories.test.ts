@@ -1230,7 +1230,7 @@ describe('countReconciliationDue', () => {
     const signoffs = { data: [{ account_key: 'skattekonto', through_date: '2026-06-30', reopened_at: null }] }
     for (const reads of [[boom], [signoffs, boom], [signoffs, { data: [] }, boom]]) {
       for (const read of reads) enqueue(read)
-      await expect(listReconciliationDue(supabase, COMPANY, TODAY)).rejects.toThrow('boom')
+      await expect(listReconciliationDue(supabase, COMPANY, TODAY)).rejects.toMatchObject({ message: 'Database error: boom' })
     }
   })
 })

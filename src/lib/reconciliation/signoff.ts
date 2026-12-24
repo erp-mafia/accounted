@@ -192,7 +192,7 @@ async function hasBankConnection(supabase: SupabaseClient, companyId: string, ca
     .eq('company_id', companyId)
     .eq('id', cashAccountId)
     .maybeSingle()
-  if (error) throw new Error(`Kunde inte läsa kassakontot: ${error.message}`)
+  if (error) throw dbError(error, 'Kunde inte läsa kassakontot')
   const row = data as { bank_connection_id?: string | null } | null
   return row === null || Boolean(row.bank_connection_id)
 }
@@ -212,7 +212,12 @@ async function bankBalanceAt(
   status: ReconciliationStatus,
   throughDate: string,
   refusal: BankBalanceCheckRefusal | null,
-  currencyKnown: boolean,
+  options: {
+    /** False when it could not be read which currency the account is kept in. */
+    currencyKnown: boolean
+    /** A stated balance is judged against the booked one, so a failed read of it is thrown. */
+    stated: boolean
+  },
 ): Promise<SignoffBankBalance | null> {
   if (status.kind !== 'bank') return null
   const check = (status.bank as unknown as { balance_check?: BankBalanceCheck | null } | null)?.balance_check ?? null
@@ -231,8 +236,9 @@ async function bankBalanceAt(
   }
   if (refusal === 'FOREIGN_CURRENCY_ACCOUNT' || refusal === 'NO_FISCAL_PERIOD') return null
   let booked: number | null = null
-  if (currencyKnown && (refusal === 'NO_BANK_BALANCE' || refusal === 'READ_FAILED')) {
+  if (options.currencyKnown && (refusal === 'NO_BANK_BALANCE' || refusal === 'READ_FAILED')) {
     booked = await bookedBalanceOnDay(supabase, companyId, status.account_number, throughDate).catch((err) => {
+      if (options.stated) throw err
       log.warn('booked balance for sign-off failed', {
         companyId,
         accountKey: status.account_key,
@@ -383,7 +389,10 @@ export async function signOffAccount(
     )
   }
 
-  const bankBalance = await bankBalanceAt(supabase, companyId, status, throughDate, bankRefusal, foreign !== null)
+  const bankBalance = await bankBalanceAt(supabase, companyId, status, throughDate, bankRefusal, {
+    currencyKnown: foreign !== null,
+    stated: statedOnBank,
+  })
   let warning = bankBalanceWarning(bankBalance, status.account_number, status.currency, bankRefusal === 'READ_FAILED')
 
   if (stated != null) {

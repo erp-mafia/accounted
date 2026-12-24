@@ -497,6 +497,8 @@ export const ReconciliationStatusSchema = z.object({
   window: z.object({ from: z.string().nullable(), to: z.string().nullable() }),
   as_of: z.string(),
   stale: z.boolean(),
+  /** The time of the last sync could not be read, so stale false says nothing. */
+  synced_at_unread: z.literal(true).optional(),
   /** What the outside says (bank balance or Skatteverket saldo); null when unknown. */
   external_balance: z.number().nullable(),
   /** What the ledger says on the account (balance for skattekonto, period movement for bank). */

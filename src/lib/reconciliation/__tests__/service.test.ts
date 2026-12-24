@@ -753,6 +753,17 @@ describe('getAccountStatus', () => {
     expect(s.bank).toMatchObject({ no_bank_rows: true })
   })
 
+  it('says when the sync time could not be read, so stale false is not fresh', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: cashAccount(ID_A) })
+    bankStatusMock.mockResolvedValue(bankStatus())
+    enqueue({ data: null, error: { message: 'timeout' } }) // the newest transaction
+    enqueue({ data: null, error: { message: 'timeout' } }) // the connection
+
+    const s = await getAccountStatus(supabase as never, COMPANY, bankAccountKey(ID_A), { today: '2026-10-20' })
+    expect(s).toMatchObject({ stale: false, synced_at_unread: true })
+  })
+
   it('keeps a quiet window on an account with bank history avstämd', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: cashAccount(ID_A) })

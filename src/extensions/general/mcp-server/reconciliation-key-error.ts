@@ -2,7 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { lacksAccounts, parseAccountKey } from '@/lib/reconciliation/schemas'
 import { readReconciliationAccounts } from '@/lib/reconciliation/service'
 import { codedRefusal } from '@/lib/errors/refusal'
-import { findCompanyTokenUser } from '@/extensions/general/skatteverket/lib/resolve-auth'
+import { findCompanyTokenUserOrThrow } from '@/extensions/general/skatteverket/lib/resolve-auth'
 import { createLogger } from '@/lib/logger'
 import { readSkattekontoInBooksOrDefault, skattekontoNotInBooksRefusal } from '@/lib/company/skattekonto-in-books'
 
@@ -43,9 +43,9 @@ export async function unknownAccountKeyError(
     // The company keeps its skattekonto outside the books: in_books false,
     // nothing to reconcile, book or link (lib/company/skattekonto-in-books.ts).
     if (!(await readSkattekontoInBooksOrDefault(supabase, companyId))) return skattekontoNotInBooksRefusal()
-    let token: Awaited<ReturnType<typeof findCompanyTokenUser>>
+    let token: Awaited<ReturnType<typeof findCompanyTokenUserOrThrow>>
     try {
-      token = await findCompanyTokenUser(supabase, companyId)
+      token = await findCompanyTokenUserOrThrow(supabase, companyId)
     } catch (err) {
       log.warn('skatteverket connection lookup failed while explaining account_key', {
         companyId,
