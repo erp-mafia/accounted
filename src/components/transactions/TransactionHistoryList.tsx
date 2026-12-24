@@ -15,6 +15,7 @@ import {
   DropdownMenuItem,
   DropdownMenuSeparator,
 } from '@/components/ui/dropdown-menu'
+import { invoiceNumberOf } from '@/lib/bookkeeping/invoice-number'
 import { cn, formatDate, formatRowAmount } from '@/lib/utils'
 import { embeddedVoucherLabel, getLinkedJournalEntryIds } from '@/lib/transactions/is-booked'
 import { listedRowVouchers } from '@/lib/transactions/listed-row-vouchers'
@@ -455,7 +456,7 @@ function BankHistoryRow({
 
   const categoryLabel = bankRowCategoryLabel(transaction)
   const matchText = hasInvoiceMatch
-    ? t('possible_match_invoice', { number: transaction.potential_invoice!.invoice_number ?? '' })
+    ? t('possible_match_invoice', { number: invoiceNumberOf(transaction.potential_invoice!) ?? '' })
     : null
   const underlagMarker = (
     <TransactionAttachmentIndicator
@@ -641,7 +642,7 @@ function BankHistoryRow({
                       <DropdownMenuItem onSelect={() => onOpenMatchDialog(transaction)}>
                         <DocumentTextIcon className="h-3.5 w-3.5" />
                         {t('possible_match_invoice', {
-                          number: transaction.potential_invoice!.invoice_number ?? '',
+                          number: invoiceNumberOf(transaction.potential_invoice!) ?? '',
                         })}
                       </DropdownMenuItem>
                     )}

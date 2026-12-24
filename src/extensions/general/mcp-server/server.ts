@@ -18200,7 +18200,7 @@ export const tools: McpTool[] = [
       const { data: invoice, error: invErr } = await supabase
         .from('invoices')
         .select(
-          'id, invoice_number, status, document_type, credited_invoice_id, currency, total, paid_amount, remaining_amount, due_date, paid_at, exchange_rate, journal_entry_id, is_self_billed, customer_id, customer:customers(id, name)'
+          'id, invoice_number, external_invoice_number, status, document_type, credited_invoice_id, currency, total, paid_amount, remaining_amount, due_date, paid_at, exchange_rate, journal_entry_id, is_self_billed, customer_id, customer:customers(id, name)'
         )
         .eq('id', invoiceId)
         .eq('company_id', companyId)
@@ -18247,12 +18247,12 @@ export const tools: McpTool[] = [
         companyId,
         userId,
         type: 'link_invoice_voucher',
-        title: stagedTitle('link_invoice_voucher')`Länka verifikat ${voucherLabel} → faktura ${invoice.invoice_number ?? stagedTitle('no_number')`utan nummer`}${shareNote}`,
+        title: stagedTitle('link_invoice_voucher')`Länka verifikat ${voucherLabel} → faktura ${invoiceNumberOf(invoice) ?? stagedTitle('no_number')`utan nummer`}${shareNote}`,
         params: amount != null
           ? { invoice_id: invoiceId, journal_entry_id: journalEntryId, notes, amount }
           : { invoice_id: invoiceId, journal_entry_id: journalEntryId, notes },
         preview: {
-          invoice_number: invoice.invoice_number,
+          invoice_number: invoiceNumberOf(invoice),
           invoice_currency: invoice.currency,
           invoice_remaining: invoice.remaining_amount,
           voucher_label: voucherLabel,
@@ -18806,7 +18806,7 @@ export const tools: McpTool[] = [
         const best = strongest[0]
         const proposedInvoice = (match: (typeof strongest)[number]): ProposedInvoice => ({
           invoice_id: match.invoice.id,
-          invoice_number: match.invoice.invoice_number,
+          invoice_number: invoiceNumberOf(match.invoice),
           invoice_total: match.invoice.total,
           customer_name: (match.invoice.customer as { name?: string } | undefined)?.name ?? null,
         })
@@ -18919,7 +18919,7 @@ export const tools: McpTool[] = [
             companyId,
             userId,
             type: 'match_transaction_invoice',
-            title: stagedTitle('match_transaction_invoice')`Matcha: ${p.transaction_description || stagedTitle('transaction')`Transaktion`} → ${p.invoice_number}`,
+            title: stagedTitle('match_transaction_invoice')`Matcha: ${p.transaction_description || stagedTitle('transaction')`Transaktion`} → ${invoiceDisplayNumber(p)}`,
             params: { transaction_id: p.transaction_id, invoice_id: p.invoice_id },
             preview: {
               transaction_description: p.transaction_description,
