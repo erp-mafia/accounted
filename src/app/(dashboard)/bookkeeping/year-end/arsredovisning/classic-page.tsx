@@ -1568,6 +1568,21 @@ export default function ArsredovisningPage() {
                 </div>
               )}
 
+              {/* K2: only when the books call for a note the person has to write. */}
+              {data.accounting_framework === 'k2' && data.k2_disclosures && (
+                <K3DisclosureEditor
+                  framework="k2"
+                  periodId={periodId}
+                  evaluations={data.k2_disclosures}
+                  answers={data.disclosures.disclosure_answers ?? {}}
+                  equityYear={null}
+                  equityOverrides={{}}
+                  equityStatementSeparate={false}
+                  onSaved={handleK3DisclosuresSaved}
+                  onDirtyChange={setK3DisclosuresDirty}
+                />
+              )}
+
               {data.accounting_framework === 'k3' && data.k3_disclosures && (
                 <K3DisclosureEditor
                   periodId={periodId}

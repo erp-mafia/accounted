@@ -22,7 +22,13 @@ import {
   PREVIOUS_YEAR_EQUITY_UNTIED_CODE,
 } from '../balance-file-equity'
 import type { AnnualReportComplianceIssue } from '../compliance-types'
-import { DISCLOSURE_REQUIREMENTS, K3_EDITOR_CODES, type DisclosureRequirement } from '../disclosures'
+import {
+  DISCLOSURE_REQUIREMENTS,
+  K2_EDITOR_CODES,
+  K2_REQUIREMENTS,
+  K3_EDITOR_CODES,
+  type DisclosureRequirement,
+} from '../disclosures'
 import { answeredInK3Editor, k3QuestionStep } from '../disclosures/editor-model'
 import { DEPARTURES_CHANGED_ON_ONE_PAGE } from '../disclosures/k3-mindre'
 import type { ArsredovisningData } from '../types'
@@ -99,9 +105,15 @@ export function flowIssueKind(issue: Pick<AnnualReportComplianceIssue, 'code'>, 
   if (issue.code === K3_SIZE_UNKNOWN_CODE) return report?.k3_previous_year?.held === false ? 'question' : 'deviation'
   if (issue.code === K2_SIZE_UNKNOWN_CODE) return 'deviation'
   // The K3 disclosure matrix's open questions, texts and equity
-  // classifications are answers too (K3_EDITOR_CODES), asked in the step
-  // that prints them (flowStepAnswering).
-  if (QUESTION_CODES.has(issue.code) || K3_EDITOR_CODES.has(issue.code) || issue.code.endsWith('-UNKNOWN')) {
+  // classifications are answers too (K3_EDITOR_CODES), and so are the notes
+  // a K2 year's person writes (K2_EDITOR_CODES), asked in the step that
+  // prints them (flowStepAnswering).
+  if (
+    QUESTION_CODES.has(issue.code)
+    || K3_EDITOR_CODES.has(issue.code)
+    || K2_EDITOR_CODES.has(issue.code)
+    || issue.code.endsWith('-UNKNOWN')
+  ) {
     return 'question'
   }
   return 'deviation'
@@ -134,9 +146,12 @@ export function outsideSupport(issues: Pick<FlowStepIssues, 'deviations'>): Annu
   return issues.deviations.filter((issue) => isOutsideSupportCode(issue.code))
 }
 
-/** The K3 requirements the person answers (K3_EDITOR_CODES), by their completeness code. */
-const K3_ANSWERED_BY_CODE: ReadonlyMap<string, DisclosureRequirement> = new Map(
-  DISCLOSURE_REQUIREMENTS.filter(answeredInK3Editor).map((requirement) => [requirement.code, requirement]),
+/** The requirements the person answers, K3's (K3_EDITOR_CODES) and K2's (K2_EDITOR_CODES), by their completeness code. */
+const ANSWERED_BY_CODE: ReadonlyMap<string, Pick<DisclosureRequirement, 'title' | 'placement'>> = new Map(
+  [...DISCLOSURE_REQUIREMENTS.filter(answeredInK3Editor), ...K2_REQUIREMENTS].map(({ code, title, placement }) => [
+    code,
+    { title, placement },
+  ]),
 )
 
 /** The K3 requirements an answer can make unsupported, by that code (a requirement's `unsupported`). */
@@ -154,7 +169,7 @@ const K3_UNSUPPORTED_BY_CODE: ReadonlyMap<string, DisclosureRequirement> = new M
  * one-page årsredovisning.
  */
 export function flowStepAnswering(issue: Pick<AnnualReportComplianceIssue, 'code'>): AnnualReportFlowStepKey | null {
-  const requirement = K3_ANSWERED_BY_CODE.get(issue.code)
+  const requirement = ANSWERED_BY_CODE.get(issue.code)
   return requirement ? k3QuestionStep(requirement.placement) : null
 }
 
@@ -189,7 +204,7 @@ const PREVIOUS_YEAR_EQUITY_STATED_IN_STEPS = `under Jämförelseårets förändr
  * Every other issue reads as the checks wrote it.
  */
 export function inFlowTerms(issue: AnnualReportComplianceIssue): AnnualReportComplianceIssue {
-  const answered = K3_ANSWERED_BY_CODE.get(issue.code)
+  const answered = ANSWERED_BY_CODE.get(issue.code)
   if (answered && issue.remediation !== undefined) {
     return { ...issue, remediation: `Svara ${k3AskedWhere(answered)}; svaret sparas direkt.` }
   }

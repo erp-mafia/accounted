@@ -126,7 +126,14 @@ import {
   loadTransitionSplitOpenings,
   noteAsset,
 } from './asset-note-figures'
-import { k2EquityPosts, loadEquityEntries, loadEquitySpecification } from './equity-specification'
+import {
+  k2EquityPosts,
+  loadEquityEntries,
+  loadEquitySpecification,
+  revaluationReserveYear,
+  withoutRevaluationFacts,
+  type EquitySpecification,
+} from './equity-specification'
 import { loadK3TransitionForYear } from '@/lib/bokslut/k3-transition/transition-service'
 import { isK3TransitionVoucher } from '@/lib/bokslut/k3-transition/transition'
 import { k3BrPostForAccount, k3EquityPosts, toK3Presentation, type K3MappingResult } from './k3-presentation'
@@ -135,8 +142,12 @@ import { EQUITY_REQUIREMENT_ID, K3_TRANSITION_KIND, USER_CLASSIFIABLE_KINDS, typ
 import {
   collectDisclosureFacts,
   DISCLOSURE_REQUIREMENTS,
+  disclosureNotes,
+  evaluateK2Disclosures,
   normalizeDisclosureAnswers,
+  revaluationReserveChanged,
   type DisclosureAnswers,
+  type DisclosureEvaluation,
   type DisclosureFacts,
   type FinanceLeaseFact,
   type LeasedAssetsFact,
@@ -808,6 +819,7 @@ export async function buildArsredovisningReport(
   let noterWarnings: string[]
   // Faults that make the document wrong as filed: completeness blocks on them.
   let noterErrors: string[] = []
+  let k2Disclosures: DisclosureEvaluation[] = []
   let shareCapital: ShareCapital | null = null
   let k3Assets: Asset[] = []
   let k3FixedAssetNoteFromRegister = false
@@ -900,8 +912,9 @@ export async function buildArsredovisningReport(
       mapping.br,
       longTermDebtPrinted,
     )
+    k2Disclosures = k2DisclosuresOfYear(narrative, tbFull.rows, equity_specification)
     // In the order of the posts they are about (k3-note-order.ts, ÅRL 5 kap. 3 §).
-    noter = orderK2Notes(k2Noter.notes, mapping)
+    noter = orderK2Notes([...k2Noter.notes, ...disclosureNotes(k2Disclosures)], mapping)
     noterWarnings = k2Noter.warnings
     noterErrors = k2Noter.errors
     shareCapital = k2Noter.shareCapital
@@ -1110,7 +1123,10 @@ export async function buildArsredovisningReport(
     balansrakning,
     noter,
     kassaflodesanalys,
-    equity_specification,
+    equity_specification: accountingFramework === 'k3' ? equity_specification : withoutRevaluationFacts(equity_specification),
+    // Only when the books ask for one: an absent key keeps the content hash
+    // of every other K2 report unchanged.
+    ...(k2Disclosures.length > 0 ? { k2_disclosures: k2Disclosures } : {}),
     signatures: [], // populated by signature-flow service in a later phase step
     disclosures: {
       long_term_debt_over_five_years: narrative?.long_term_debt_over_five_years ?? null,
@@ -1134,6 +1150,8 @@ export async function buildArsredovisningReport(
       omit_kassaflodesanalys: narrative?.omit_kassaflodesanalys ?? false,
       kassaflodesanalys_omission_confirmed:
         narrative?.kassaflodesanalys_omission_confirmed ?? false,
+      // The answers to the notes above, for the page that asks them.
+      ...(k2Disclosures.length > 0 ? { disclosure_answers: answersTo(k2Disclosures, narrative) } : {}),
       // K3 only, so a K2 report's data and content hash are unchanged.
       ...(accountingFramework === 'k3'
         ? {
@@ -1194,6 +1212,33 @@ function k3DisclosureAnswers(
 }
 
 const EVENTS_AFTER_REQUIREMENT = 'not.handelser_efter_balansdagen'
+
+/**
+ * The notes a K2 year owes that only the person can write
+ * (disclosures/k2.ts), from the year's books and its stored answers.
+ */
+function k2DisclosuresOfYear(
+  narrative: { disclosure_answers?: unknown } | null | undefined,
+  tbFullRows: TrialBalanceRow[],
+  specification: EquitySpecification,
+): DisclosureEvaluation[] {
+  return evaluateK2Disclosures({
+    facts: {
+      revaluationReserveChanged: revaluationReserveChanged(tbFullRows, specification),
+      revaluationReserveYear: revaluationReserveYear(specification),
+    },
+    answers: normalizeDisclosureAnswers(narrative?.disclosure_answers),
+  })
+}
+
+/** The stored answers to these requirements and no others. */
+function answersTo(
+  evaluations: readonly DisclosureEvaluation[],
+  narrative: { disclosure_answers?: unknown } | null | undefined,
+): DisclosureAnswers {
+  const stored = normalizeDisclosureAnswers(narrative?.disclosure_answers)
+  return Object.fromEntries(evaluations.flatMap(({ id }) => (stored[id] ? [[id, stored[id]]] : [])))
+}
 
 /** The stored classifications, keeping only kinds a user may assign. */
 function equityMovementOverridesFrom(value: unknown): Record<string, EquityMovementKind> {

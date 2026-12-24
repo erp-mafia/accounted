@@ -32,7 +32,8 @@ Then tell the user in two lines what you found and the deadlines: the årsstämm
    - the disclosures (long-term debt, ställda säkerheter, eventualförpliktelser), a manual medelantal anställda, koncernförhållanden;
    - under K2 and K3, \`fixed_asset_note_rows\` for the anläggningstillgångar rows neither the register nor the ledger can tell apart;
    - under K3, \`note_overrides\` and \`disclosure_answers\`;
-   - under K2, no note of your own can be added and no note text rewritten: the notes are the ones the K2 form defines, and the iXBRL filing is built from them. What a note cannot hold goes in the förvaltningsberättelse (\`description\`, \`important_events\`). Say so before you propose a note.
+   - under K2, the two notes the user writes, in \`disclosure_answers\`: \`not.uppskrivningsfond\`, which the blocker AR-NOTE-REVALUATION-RESERVE asks for when the uppskrivningsfond changed in the year (ÅRL 5 kap. 11 §), and \`not.lan_ledande\`, lån till ledande befattningshavare (ÅRL 5 kap. 18 §);
+   - under K2, no other note can be added and no note text rewritten: the notes are the ones the K2 form defines, and the iXBRL filing is built from them. What a note cannot hold goes in the förvaltningsberättelse (\`description\`, \`important_events\`). Say so before you propose a note.
 3. Answers the checks read (revisionsberättelse, deferred tax, dividend prudence and the like): \`gnubok_update_arsredovisning_compliance\`.
 4. Write no fact the user did not give you. Ask for each one.
 5. When validation is clean, show the user the document (\`gnubok_preview_arsredovisning\`, or the PDF link from \`gnubok_get_arsredovisning_files\`). Once they have read it, stage \`narrative_confirmed: true\` with \`gnubok_update_arsredovisning_compliance\`: their approval of that proposal is the confirmation. Confirm last: a later save of the texts withdraws it.

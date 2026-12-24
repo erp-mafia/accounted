@@ -384,8 +384,9 @@ export async function buildIxbrlInput(
       kontrollbalansrakningUpprattad: pdfData.forvaltningsberattelse.kontrollbalans_required === true,
     },
     // fixedAssets is spread only when the note has it, so the content hash
-    // of a document without the tables does not move. The same for the K3
-    // concepts: a K2 note never carries them.
+    // of a document without the tables does not move. The same for the
+    // concepts: of the K2 notes only one the person writes (disclosures/k2.ts)
+    // carries one.
     noter: pdfData.noter.map((note) => ({
       number: note.number,
       title: note.title,
