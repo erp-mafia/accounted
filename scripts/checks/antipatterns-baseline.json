@@ -708,7 +708,7 @@
       "components/payments/BankIdSigningFlow.tsx": 1,
       "components/payments/PaymentSigningLinkPage.tsx": 1,
       "components/pending-operations/OperationPreview.tsx": 6,
-      "components/pending-operations/vocabulary.ts": 6,
+      "components/pending-operations/vocabulary.ts": 4,
       "components/reports/lazy-views/VatDeclarationView.tsx": 94,
       "components/reports/NEDeclarationView.tsx": 16,
       "components/reports/PeriodiskSammanstallningView.tsx": 19,

@@ -75,8 +75,8 @@ import {
   approvesInReview,
   rowConsentSentence,
   singleActionWarning,
-  REJECTION_CATEGORY_LABELS,
-  rejectionCategoryLabel,
+  REJECTION_CATEGORIES,
+  rejectionCategoryKey,
 } from '@/components/pending-operations/vocabulary'
 import { useProposalTitle } from '@/components/pending-operations/proposal-title'
 import { RowAmount } from '@/components/pending-operations/RowAmount'
@@ -1950,7 +1950,7 @@ export default function PendingOperationsPage() {
                         )}
                         {detailOp.status === 'rejected' && detailOp.rejection_category && detailOp.rejection_category !== 'expired' && !isHandledElsewhere(detailOp) && (
                           <p className="break-words text-muted-foreground" data-ph-mask="">
-                            Avvisad: {rejectionCategoryLabel(detailOp.rejection_category)}
+                            {t('badge_rejected')}: {t(rejectionCategoryKey(detailOp.rejection_category))}
                             {detailOp.rejection_reason ? `, "${detailOp.rejection_reason}"` : ''}
                           </p>
                         )}
@@ -2266,8 +2266,8 @@ function RejectDialog({
                 <SelectValue placeholder={t('reject_category_placeholder')} />
               </SelectTrigger>
               <SelectContent>
-                {(Object.keys(REJECTION_CATEGORY_LABELS) as PendingOperationRejectionCategory[]).map((cat) => (
-                  <SelectItem key={cat} value={cat}>{REJECTION_CATEGORY_LABELS[cat]}</SelectItem>
+                {REJECTION_CATEGORIES.map((cat) => (
+                  <SelectItem key={cat} value={cat}>{t(rejectionCategoryKey(cat))}</SelectItem>
                 ))}
               </SelectContent>
             </Select>
