@@ -682,7 +682,6 @@
       "app/sandbox/agenter/fixtures.tsx": 30,
       "app/sandbox/page.tsx": 13,
       "components/agent/AgentChat.tsx": 56,
-      "components/agent/ApprovalCard.tsx": 34,
       "components/agent/conversation-display.ts": 13,
       "components/arkiv/AgreementRecord.tsx": 1,
       "components/bank-feed/bank-help.ts": 1,
