@@ -37,7 +37,8 @@ import { ACCOUNT_TO_BOX } from '@/lib/vat/moms-box-mapping'
 import { formatCurrency } from '@/lib/utils'
 import type { EntityType, Invoice, InvoiceItem } from '@/types'
 import { ROT_RUT_RECEIVABLE_ACCOUNT } from './apply-invoice-payment'
-import { INVOICE_BOOKABLE_STATUSES, standingSaleOf } from './book-invoice-deferred'
+import { invoiceAwaitsBooking } from './awaits-booking'
+import { standingSaleOf } from './book-invoice-deferred'
 import {
   isReceivableOf,
   planBookedInvoiceRegistration,
@@ -77,7 +78,8 @@ async function readLinkableInvoice(
   if ((invoice.document_type ?? 'invoice') !== 'invoice' || isCreditNoteDocument(invoice) || !invoice.invoice_number || !invoice.customer_id) {
     return { ok: false, code: 'INVOICE_BOOK_NOT_BOOKABLE' }
   }
-  if (!INVOICE_BOOKABLE_STATUSES.includes(invoice.status)) {
+  // Of what the Bokför step asks, only the status is left.
+  if (!invoiceAwaitsBooking(invoice)) {
     return { ok: false, code: 'INVOICE_BOOK_INVALID_STATUS', details: { currentStatus: invoice.status } }
   }
   const settings = settingsRes.data as { accounting_method: string | null; entity_type: EntityType | null } | null
