@@ -1705,6 +1705,12 @@ export async function startSecondSignature(
     const statuses = current.orders.filter((o) => o.provider_payment_id).map((o) => o.status)
     return { ok: true, data: await endSecondSignature(writer, ctx, current, statuses, null) }
   }
+  // One look right before BankID, as at a first signing (beginSca).
+  // Signed, the bank pays an invoice that was paid or credited since the first
+  // signature once more, and no payment can be left out of the signing here:
+  // the person cancels it, or undoes what closed the invoice.
+  const unpayable = await unpayableOrders(writer, current.orders.filter(awaitsSecondSigner))
+  if (unpayable.size > 0) return { ok: false, code: 'PAYMENT_SECOND_SIGNATURE_INVOICE_CLOSED', details: { orders: [...unpayable] } }
   const target = signingTargetOf(current.batch, current.orders)
   if (!target) return { ok: false, code: 'PAYMENT_SIGNING_NOT_ACTIVE' }
 
