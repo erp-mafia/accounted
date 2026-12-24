@@ -203,17 +203,25 @@ export function signingFinished(view: SigningView): boolean {
  * which payment and why. On the signing link (ordersFixed) that holds also
  * when the other payments were let go: the link signs all of its payments,
  * the refused one with them. A signing that ended unsigned, with nothing in
- * this answer to sign anew, is stopped too, never done: done says that the
- * payments are sent. That is what a second screen on the same BankID gets
- * once the first was told how it ended, and a page reloaded after that. Done
- * stays, off the link, while the bank kept a payment: it lists where each stands.
+ * this answer to sign anew, is stopped too, never done: the dialogs title done
+ * "the payments were sent". That is what a second screen on the same BankID
+ * gets once the first was told how it ended, and a page reloaded after that.
  */
 export function stageAfter(view: SigningView, ordersFixed = false): SigningFlowStage {
   const refused = view.status === 'failed' && (view.refused_payments?.length ?? 0) > 0
   if (refused && (ordersFixed || !signsAnew(view))) return 'stopped'
-  const unsigned = (view.status === 'failed' || view.status === 'cancelled') && !signsAnew(view)
-  if (unsigned && (ordersFixed || view.orders.length === 0)) return 'stopped'
+  if ((view.status === 'failed' || view.status === 'cancelled') && !signsAnew(view)) return 'stopped'
   return signingFinished(view) ? 'done' : 'signing'
+}
+
+/**
+ * Why nothing can be signed from a stopped screen: a failure for good, in its
+ * own words. Any other failure's words say to sign again, or to look at each
+ * payment, and the screen offers neither: the page loaded again says where the
+ * payments stand.
+ */
+export function stoppedText(t: Parameters<typeof providerCodeText>[0], code: string | null | undefined): string {
+  return (code && PERMANENT_SIGNING_FAILURES.has(code) ? providerCodeText(t, code) : null) ?? t('signing_poll_ended')
 }
 
 /** Refusals that say what to do instead of signing: for a session, and on the payment signing link. */
@@ -774,14 +782,13 @@ export function BankIdSigningFlow({
     </div>
   )
 
-  if (stage === 'stopped') {
-    // Any other failure's sentence says to try again, which this answer offers no way to: the page loaded again says where the payments stand.
-    const code = signing?.failure_code
-    const why = code && PERMANENT_SIGNING_FAILURES.has(code) ? (providerCodeText(t, code) ?? t('signing_failed_permanent', { code })) : t('signing_poll_ended')
+  // Nothing was signed, but the bank kept a payment: where each stands is listed, as when they are signed.
+  const listsKept = !refusedLines && !stopped && !client.ordersFixed && (signing?.orders.length ?? 0) > 0
+  if (stage === 'stopped' && !listsKept) {
     return (
       <div className="space-y-4">
         {bankLine}
-        {refusedLines ?? <AttnLine>{stopped ?? why}</AttnLine>}
+        {refusedLines ?? <AttnLine>{stopped ?? stoppedText(t, signing?.failure_code)}</AttnLine>}
         <DialogFooter>{closeButton}</DialogFooter>
       </div>
     )
@@ -981,7 +988,9 @@ export function BankIdSigningFlow({
   const retryableSecond = signing?.status === 'awaiting_second_signer' && doneFailure !== null && !PERMANENT_SIGNING_FAILURES.has(doneFailure)
   const doneFailureText = doneFailure
     ? (providerCodeText(t, doneFailure) ?? (retryableSecond ? t('signing_failed') : t('signing_failed_permanent', { code: doneFailure })))
-    : null
+    : stage === 'stopped'
+      ? t('signing_poll_ended')
+      : null
   // The bank wants one more signature: another signatory's BankID here, or a signature in its online bank.
   const awaitingSecond = signing?.status === 'awaiting_second_signer'
   const secondHere = awaitingSecond && signing?.second_signature_here === true
@@ -1022,7 +1031,7 @@ export function BankIdSigningFlow({
           {signing?.follow_up ? t('result_bank_confirming', { count: confirming }) : t('result_bank_confirming_later', { count: confirming })}
         </p>
       )}
-      {anyWithBank && !awaitingSecond && <p className="text-xs text-muted-foreground">{t('result_hint')}</p>}
+      {stage === 'done' && anyWithBank && !awaitingSecond && <p className="text-xs text-muted-foreground">{t('result_hint')}</p>}
       {anyWithBank && awaitingSecond && (
         // The next step, not a footnote: whose signature the bank waits for,
         // where it is given, and how a company that wants one signature gets there.

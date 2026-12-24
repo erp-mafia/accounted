@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { signingFinished, stageAfter } from '../BankIdSigningFlow'
+import { createTranslator } from 'next-intl'
+import en from '@/messages/en.json'
+import sv from '@/messages/sv.json'
+import { signingFinished, stageAfter, stoppedText } from '../BankIdSigningFlow'
 import type { SigningView } from '../payments-client'
 
 const view = (status: SigningView['status'], failure_code: string | null, sign_anew: string[] = []): SigningView => ({
@@ -29,16 +32,25 @@ describe('where the signing flow goes after a poll (crm#1470)', () => {
   })
 
   it('never says that the payments are sent when nothing was signed: a failure that ends it, or an end another screen was told first', () => {
-    for (const unsigned of [view('failed', 'PSU_RIGHTS_MISSING'), view('failed', null), view('cancelled', null)]) {
+    // A payment the bank kept, or one another screen's answer is still cancelling.
+    const kept = { ...view('failed', null), orders: [{ id: 'o1', status: 'submitted', provider_status: null, outcome_unknown: true, bank_confirming: false }] }
+    for (const unsigned of [view('failed', 'PSU_RIGHTS_MISSING'), view('failed', null), view('cancelled', null), kept]) {
       expect(stageAfter(unsigned)).toBe('stopped')
       expect(stageAfter(unsigned, true)).toBe('stopped')
     }
-    // A payment the bank kept: listed with where it stands, but not under the link's "sent".
-    const kept = { ...view('failed', 'SIGNING_CANCELLED'), orders: [{ id: 'o1', status: 'submitted', provider_status: null, outcome_unknown: true, bank_confirming: false }] }
-    expect(stageAfter(kept)).toBe('done')
-    expect(stageAfter(kept, true)).toBe('stopped')
-    expect(stageAfter(view('signed', null), true)).toBe('done')
-    expect(stageAfter(view('awaiting_second_signer', null), true)).toBe('done')
+    for (const signed of [view('signed', null), view('awaiting_second_signer', null)]) {
+      expect(stageAfter(signed)).toBe('done')
+      expect(stageAfter(signed, true)).toBe('done')
+    }
+  })
+
+  it.each(['sv', 'en'] as const)('gives the reason only of a failure for good: any other tells the person to do what the stopped screen has no way to (%s)', (locale) => {
+    const messages = (locale === 'sv' ? sv : en).bank_payments
+    const t = createTranslator({ locale, messages: { bank_payments: messages }, namespace: 'bank_payments' }) as unknown as Parameters<typeof stoppedText>[0]
+    expect(stoppedText(t, 'PSU_RIGHTS_MISSING')).toBe(messages.provider_PSU_RIGHTS_MISSING)
+    for (const code of ['SIGNING_SESSION_EXPIRED', 'BASKET_PAYMENTS_PARTIALLY_REJECTED', null]) {
+      expect(stoppedText(t, code)).toBe(messages.signing_poll_ended)
+    }
   })
 
   it('shows the result when nothing is offered to sign anew', () => {

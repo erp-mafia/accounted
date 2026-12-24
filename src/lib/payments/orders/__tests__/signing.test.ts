@@ -992,6 +992,7 @@ describe('startPaymentSigning', () => {
       const result = await startPaymentSigning(ctx, { orderIds: ['o1', 'o2'], method: 'qr', signer: SIGNER })
 
       expect(result).toMatchObject({ ok: true, data: { batch_id: 'batch-1', status: 'awaiting_signature', challenge: { qrData: 'bankid.qr.2' } } })
+      expect((result as { data: object }).data).not.toHaveProperty('account_holder_signs')
       expect(provider.pollSigning).toHaveBeenCalledWith(expect.anything(), { kind: 'basket', providerBasketId: 'basket-at-bank' }, 'auth-1', 'qr')
       expect(mock.storedBatchPsu).toHaveBeenCalledWith('batch-1')
       nothingStarted(provider)
@@ -1423,6 +1424,7 @@ describe('restartPaymentSigning', () => {
   it.each([
     ['one payment, which is signed without a basket', { signing_target: 'payment' as const, order_count: 1 }, [waitingOrder('o1', 1)]],
     ['a signing that has ended', { status: 'failed' as const }, [waitingOrder('o1', 1), waitingOrder('o2', 2)]],
+    ['payments whose basket is made', { provider_batch_id: 'basket-old' }, [waitingOrder('o1', 1), waitingOrder('o2', 2)]],
   ])('waits for no basket before %s is signed again', async (_, signing, orders) => {
     registerPaymentInitiationProvider(fakeProvider())
     db.setTable('payment_orders', { data: orders })
