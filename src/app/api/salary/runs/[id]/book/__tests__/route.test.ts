@@ -257,7 +257,7 @@ describe('POST /api/salary/runs/[id]/book: why it could not be booked reaches th
     const response = await POST(createMockRequest('/api/salary/runs/run-1/book', { method: 'POST' }), createMockRouteParams({ id: 'run-1' }))
     return parseJsonResponse<{ error: { code: string; message: string } }>(response)
   }
-  const anna = { employee_id: 'e1', employee: { employment_type: 'employee' }, gross_salary: 30000, tax_withheld: 7000, net_salary: 23000, line_items: [] }
+  const anna = { employee_id: 'e1', employee: { employment_type: 'employee' }, gross_salary: 30000, tax_withheld: 7000, net_salary: 23000, avgifter_basis: 30000, avgifter_category: 'standard', line_items: [] }
 
   it('a run with amounts and nobody on it is a 409 that says what to do, not a failed booking', async () => {
     const { status, body } = await book([])
