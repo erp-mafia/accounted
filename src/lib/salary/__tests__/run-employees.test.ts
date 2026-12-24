@@ -8,6 +8,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createQueuedMockSupabase } from '@/tests/helpers'
+import { effectiveRunTotals } from '@/lib/salary/effective-figures'
 import {
   addEmployeeToRun,
   followEmployeeSalaryInDraftRuns,
@@ -449,9 +450,7 @@ describe('removeEmployeeFromRun', () => {
     }
 
     it('go with the last employee: the run is a nollkörning, as a calculation of an empty run says', async () => {
-      expect(await removeLeaving({ count: 0 })).toEqual([
-        [{ total_gross: 0, total_tax: 0, total_net: 0, total_avgifter: 0, total_vacation_accrual: 0, total_employer_cost: 0 }],
-      ])
+      expect(await removeLeaving({ count: 0 })).toEqual([[effectiveRunTotals([])]])
       // Only on a calculated draft: a run never calculated has no amounts to take away.
       expect(mock.findCalls('salary_runs', 'eq')).toContainEqual(['status', 'draft'])
       expect(mock.findCalls('salary_runs', 'not')).toEqual([['calculation_params', 'is', null]])

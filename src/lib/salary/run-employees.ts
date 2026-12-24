@@ -30,7 +30,6 @@ import {
 } from '@/lib/salary/base-salary-line'
 import { calculationClearedColumn, invalidateRunCalculation, invalidateRunCalculationAgain } from '@/lib/salary/invalidate-calculation'
 import { baseSalaryLineType, payslipLineFlags, pricedPayType, pricedRateAndDegree } from '@/lib/salary/line-item-roles'
-import { effectiveRunTotals } from '@/lib/salary/effective-figures'
 import { onlyOpenRuns, runNoLongerOpen, whileRunOpen } from '@/lib/salary/open-run'
 import { lateDayReaderRunIds, lateDaysCarriedTo } from '@/lib/salary/late-days'
 import { isSalaryExtraRunsEnabled } from '@/lib/env/salary-extra-runs-switch'
@@ -750,7 +749,8 @@ async function clearAmountsOfEmptiedRun(supabase: SupabaseClient, companyId: str
     ? left
     : await supabase
         .from('salary_runs')
-        .update(effectiveRunTotals([]))
+        // effectiveRunTotals of nobody, spelled out for the column guard (tests/schema/no-phantom-columns.test.ts).
+        .update({ total_gross: 0, total_tax: 0, total_net: 0, total_avgifter: 0, total_vacation_accrual: 0, total_employer_cost: 0 })
         .eq('id', salaryRunId)
         .eq('company_id', companyId)
         .eq('status', 'draft')
