@@ -10996,6 +10996,7 @@
     "empty_supplier": "No posted voucher to link to was found within six months of the invoice date. It has to carry exactly {amount} on accounts payable (account 244x), rounding included.",
     "empty_customer": "No posted voucher to link to was found within six months of the invoice date. It has to carry {amount} on accounts receivable (account 151x) and book the same sale and VAT as the invoice.",
     "empty_opening_balance": "If the invoice is only in the opening balance, first import the SIE file of the year it was booked in.",
+    "more": "The {shown} most likely are shown. {more, plural, one {# more voucher has} other {# more vouchers have}} the same amount.",
     "rows_replaced": "The invoice's rows are replaced by the voucher's accounts and amounts.",
     "consequence": "No new voucher is created. Cannot be undone.",
     "confirm": "Link",

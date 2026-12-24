@@ -52,10 +52,10 @@ describe('/api/invoices/[id]/registration-voucher', () => {
 
   it('lists the verifikat the invoice can be linked to', async () => {
     const candidates = [{ journal_entry_id: VOUCHER_ID, label: 'A5', entry_date: '2026-03-02', description: null, warnings: [] }]
-    find.mockResolvedValue({ ok: true, candidates })
+    find.mockResolvedValue({ ok: true, candidates, more: 3 })
     const { status, body } = await parseJsonResponse(await get())
     expect(status).toBe(200)
-    expect(body).toEqual({ data: { candidates } })
+    expect(body).toEqual({ data: { candidates, more: 3 } })
     expect(find).toHaveBeenCalledWith(mockSupabase, 'company-1', INVOICE_ID)
   })
 

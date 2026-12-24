@@ -313,6 +313,7 @@ describe('invoiceBookedVouchers', () => {
       candidates: [
         { journal_entry_id: VOUCHER_ID, label: 'B7', entry_date: '2026-03-02', description: 'Kundfaktura 1042', warnings: [] },
       ],
+      more: 0,
     })
   })
 
@@ -490,7 +491,8 @@ describe('invoiceBookedVouchers', () => {
       const sales = Array.from({ length: 40 }, (_, index) => entry({ id: `je-${index}`, voucher_number: 1 + index, description: `Kundfaktura ${1042 + index}` }))
       const credit = entry({ id: 'je-credit', voucher_number: 900, description: 'Kreditfaktura 2001 avser faktura 1060' })
       const found = await find(books({ entries: [...sales.reverse(), credit], lines: [...sales.flatMap((sale) => saleLines(String(sale.id))), ...creditLines('je-credit')] }))
-      expect(ids(found)).toHaveLength(20)
+      expect(found).toMatchObject({ more: 0 })
+      expect(ids(found)).toHaveLength(40)
       expect(found.ok && found.candidates[0]).toMatchObject({ label: 'B1', warnings: [{ code: 'LINK_TAKEN_BACK' }] })
     })
 
@@ -517,6 +519,13 @@ describe('invoiceBookedVouchers', () => {
     expect(ids(found)).toEqual([VOUCHER_ID, 'je-unnamed', 'je-far'])
   })
 
+  it('offers a hundred that are alike at most, in the order of their numbers, and counts the rest', async () => {
+    const alike = Array.from({ length: 130 }, (_, index) => entry({ id: `je-${index}`, voucher_number: 1 + index, description: 'Försäljning' }))
+    const found = await find(books({ entries: [...alike].reverse(), lines: alike.flatMap((sale) => saleLines(String(sale.id))) }))
+    expect(found).toMatchObject({ ok: true, more: 30 })
+    expect(found.ok && found.candidates.map(({ label }) => label)).toEqual(Array.from({ length: 100 }, (_, index) => `B${1 + index}`))
+  })
+
   it('leaves out every reversed and taken verifikat among hundreds of the same amount, asked in slices a request can carry', async () => {
     const many = Array.from({ length: 250 }, (_, index) => entry({ id: `je-${index}`, voucher_number: 100 + index }))
     const state = books({
@@ -530,6 +539,6 @@ describe('invoiceBookedVouchers', () => {
   })
 
   it('answers an empty list when no verifikat carries the amount', async () => {
-    expect(await find(books({ entries: [] }))).toEqual({ ok: true, candidates: [] })
+    expect(await find(books({ entries: [] }))).toEqual({ ok: true, candidates: [], more: 0 })
   })
 })

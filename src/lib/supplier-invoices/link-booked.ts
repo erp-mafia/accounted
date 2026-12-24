@@ -24,6 +24,7 @@ import {
   rankBookedVouchers,
   takenVouchers,
   type BookedVoucherCandidate,
+  type BookedVoucherOffer,
 } from '@/lib/bookkeeping/booked-voucher-candidates'
 import { itemHasAccrual } from '@/lib/bookkeeping/accruals/account-suggestions'
 import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
@@ -138,7 +139,7 @@ export async function supplierInvoiceBookedVouchers(
   supabase: SupabaseClient,
   companyId: string,
   supplierInvoiceId: string,
-): Promise<{ ok: true; candidates: BookedVoucherCandidate[] } | Failure> {
+): Promise<({ ok: true } & BookedVoucherOffer) | Failure> {
   const read = await readLinkableInvoice(supabase, companyId, supplierInvoiceId)
   if (!read.ok) return read
   const match = toMatch(read.invoice)
@@ -149,7 +150,7 @@ export async function supplierInvoiceBookedVouchers(
     isAmount: (net) => Math.abs(net - match.total) <= ORE_TOLERANCE,
     invoiceDate: match.invoiceDate,
   })
-  if (found.length === 0) return { ok: true, candidates: [] }
+  if (found.length === 0) return { ok: true, candidates: [], more: 0 }
   const dropsPreAttest = await preAttestCheck(supabase, companyId, read)
 
   const candidates: BookedVoucherCandidate[] = []
@@ -169,7 +170,7 @@ export async function supplierInvoiceBookedVouchers(
         : warnings,
     })
   }
-  return { ok: true, candidates: rankBookedVouchers(candidates, match.invoiceDate) }
+  return { ok: true, ...rankBookedVouchers(candidates, match.invoiceDate) }
 }
 
 /** Said in the dialog before the click, and the link's refusal. */

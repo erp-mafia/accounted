@@ -116,8 +116,10 @@ export function findImportedStornoPairs(entries: EntryForCancellation[]): Array<
 /**
  * Every one of `others` that can have taken an entry out again, by the
  * entry's id, in booking order: exactly the opposite amount on exactly the
- * same accounts, booked after it (a later date, or a higher number in its
- * series). No pair is settled on, as findImportedStornoPairs does by the date
+ * same accounts, dated after it, or on its day unless its number in the same
+ * series is lower. One dated before it takes nothing of it out, also with a
+ * higher number: numbers follow the order of booking and start over each year.
+ * No pair is settled on, as findImportedStornoPairs does by the date
  * or the text. A text gives the number a verifikat had in the old program,
  * which ours can differ from, and among several of the same amount the first
  * is not always the one it was about. A kreditfaktura is among them too: a
@@ -133,9 +135,8 @@ export function laterMirrorsOf<T extends EntryForCancellation>(entries: readonly
   }
   const bookedAfter = (other: T, entry: T) =>
     other.entry_date > entry.entry_date ||
-    (other.voucher_series === entry.voucher_series
-      ? (other.voucher_number ?? 0) > (entry.voucher_number ?? 0)
-      : other.entry_date === entry.entry_date)
+    (other.entry_date === entry.entry_date &&
+      (other.voucher_series !== entry.voucher_series || (other.voucher_number ?? 0) > (entry.voucher_number ?? 0)))
   return new Map(
     entries.map((entry) => [entry.id, (mirrors.get(signature(entry, false)) ?? []).filter((other) => bookedAfter(other, entry))]),
   )

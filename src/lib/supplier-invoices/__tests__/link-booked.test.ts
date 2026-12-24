@@ -399,7 +399,6 @@ describe('supplierInvoiceBookedVouchers', () => {
       ['long after the invoice', { entry_date: '2026-09-15', voucher_number: 310 }],
       ['of a later year, whose numbers start again', { entry_date: '2026-07-15', voucher_number: 3 }],
       ['of another series the same day', { voucher_series: 'A', voucher_number: 3 }],
-      ['dated before it, with a later number', { entry_date: '2026-02-27' }],
       ['that says kreditfaktura', { entry_date: '2026-03-20', description: 'Kreditfaktura 99' }],
       ['typed by hand', { source_type: 'manual' }],
     ])('says that it can have been taken out by one %s', async (_what, overrides) => {
@@ -408,6 +407,8 @@ describe('supplierInvoiceBookedVouchers', () => {
 
     it.each<[string, Row, Row[]?]>([
       ['booked before it the same day', { voucher_number: 44 }],
+      ['dated before it, with a later number', { entry_date: '2026-02-27' }],
+      ['of the year before, whose numbers went higher', { entry_date: '2025-10-01', voucher_number: 251 }],
       ['of an earlier day in another series', { voucher_series: 'A', entry_date: '2026-02-27' }],
       ['on another cost account', {}, purchaseBackLines('je-back', '5410')],
       ['that is a kreditfaktura registered here, which names its own invoice', { source_type: 'supplier_credit_note', source_id: 'si-credit' }],
@@ -454,8 +455,8 @@ describe('supplierInvoiceBookedVouchers', () => {
         entry({ id: 'je-again', voucher_number: 47, entry_date: '2026-03-21' }),
       ]
       expect(warned(await find(withBack({ entry_date: '2026-03-20', description: 'Korrigering av ver.nr. D44' }, { others })))).toEqual([
-        [VOUCHER_ID, ['LINK_TAKEN_BACK']],
         ['je-other-invoice', ['LINK_TAKEN_BACK']],
+        [VOUCHER_ID, ['LINK_TAKEN_BACK']],
         ['je-again', []],
       ])
     })
@@ -486,7 +487,7 @@ describe('supplierInvoiceBookedVouchers', () => {
   })
 
   it('answers an empty list when no verifikat carries the amount', async () => {
-    expect(await find(books({ entries: [] }))).toEqual({ ok: true, candidates: [] })
+    expect(await find(books({ entries: [] }))).toEqual({ ok: true, candidates: [], more: 0 })
   })
 
   it('refuses the invoices the link refuses', async () => {

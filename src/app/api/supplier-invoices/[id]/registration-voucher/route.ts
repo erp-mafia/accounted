@@ -22,7 +22,7 @@ export const GET = withRouteContext(
 
     const outcome = await supplierInvoiceBookedVouchers(supabase, companyId, id)
     if (!outcome.ok) return sessionFailureResponse(outcome, log, requestId)
-    return NextResponse.json({ data: { candidates: outcome.candidates } })
+    return NextResponse.json({ data: { candidates: outcome.candidates, more: outcome.more } })
   },
   { uuidParams: { id: 'SI_NOT_FOUND' } },
 )

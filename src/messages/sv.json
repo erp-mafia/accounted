@@ -10996,6 +10996,7 @@
     "empty_supplier": "Inget bokfört verifikat att koppla till hittades inom ett halvår från fakturadatumet. Det ska ha exakt {amount} på leverantörsskulder (konto 244x), med öresavrundningen inräknad.",
     "empty_customer": "Inget bokfört verifikat att koppla till hittades inom ett halvår från fakturadatumet. Det ska ha {amount} på kundfordringar (konto 151x) och bokföra samma försäljning och moms som fakturan.",
     "empty_opening_balance": "Ligger fakturan bara i den ingående balansen behöver du först importera SIE-filen för året den bokfördes.",
+    "more": "Här visas de {shown} troligaste. {more} verifikat till har samma belopp.",
     "rows_replaced": "Fakturans rader byts mot verifikatets kontering.",
     "consequence": "Inget nytt verifikat skapas. Kan inte ångras.",
     "confirm": "Koppla",

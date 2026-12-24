@@ -20,7 +20,7 @@ import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 import { useToast } from '@/components/ui/use-toast'
 import { answerOf } from '@/lib/browser/answer'
 import { getErrorMessage, getResponseErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
-import type { BookedVoucherCandidate } from '@/lib/bookkeeping/booked-voucher-candidates'
+import type { BookedVoucherOffer } from '@/lib/bookkeeping/booked-voucher-candidates'
 import { cn, formatCurrency, formatDate } from '@/lib/utils'
 
 /**
@@ -58,15 +58,16 @@ export function LinkBookedVoucherDialog({
   const [linking, setLinking] = useState(false)
   const [failure, setFailure] = useDialogFailure()
 
-  const { data: candidates, error: loadError, mutate, isValidating } = useSWR<BookedVoucherCandidate[], Error>(
+  const { data: offer, error: loadError, mutate, isValidating } = useSWR<BookedVoucherOffer, Error>(
     url,
     async (key: string) => {
       const response = await fetch(key)
       if (!response.ok) throw new Error(await getResponseErrorMessage(response, context, locale))
-      return ((await response.json()) as { data: { candidates: BookedVoucherCandidate[] } }).data.candidates
+      return ((await response.json()) as { data: BookedVoucherOffer }).data
     },
     { revalidateOnFocus: false },
   )
+  const candidates = offer?.candidates
 
   // The only one there is, with nothing against it, is chosen from the start.
   // Never in place of one the user chose and a reload no longer offers, and
@@ -142,8 +143,12 @@ export function LinkBookedVoucherDialog({
           </div>
         )}
 
+        {!failed && offer && offer.more > 0 && (
+          <p className="text-xs text-muted-foreground">{t('more', { shown: offer.candidates.length, more: offer.more })}</p>
+        )}
+
         {chosen && (chosen.warnings.length > 0 || ledger === 'supplier') && (
-          <div className="space-y-2 text-sm">
+          <div className="space-y-2 break-words text-sm">
             {chosen.warnings.map((warning) => (
               <p key={warning.code} className="text-attn">
                 {locale === 'sv' ? warning.message_sv : warning.message_en}

@@ -19,6 +19,7 @@ import {
   rankBookedVouchers,
   takenVouchers,
   type BookedVoucherCandidate,
+  type BookedVoucherOffer,
 } from '@/lib/bookkeeping/booked-voucher-candidates'
 import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
 import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
@@ -178,7 +179,7 @@ export async function invoiceBookedVouchers(
   supabase: SupabaseClient,
   companyId: string,
   invoiceId: string,
-): Promise<{ ok: true; candidates: BookedVoucherCandidate[] } | Failure> {
+): Promise<({ ok: true } & BookedVoucherOffer) | Failure> {
   const read = await readLinkableInvoice(supabase, companyId, invoiceId)
   if (!read.ok) return read
   const { invoice, entityType } = read
@@ -212,7 +213,7 @@ export async function invoiceBookedVouchers(
         ],
       }
     })
-  return { ok: true, candidates: rankBookedVouchers(candidates, invoice.invoice_date) }
+  return { ok: true, ...rankBookedVouchers(candidates, invoice.invoice_date) }
 }
 
 /**

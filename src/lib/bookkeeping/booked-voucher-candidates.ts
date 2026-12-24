@@ -28,7 +28,7 @@ import { NOT_AN_INVOICE_SOURCE_TYPES } from './journal-entry-source-types'
 import { formatVoucher } from './voucher-series-resolver'
 
 const SEARCH_DAYS = 180
-const MAX_CANDIDATES = 20
+const MAX_CANDIDATES = 100
 const CHAINS_IN_FLIGHT = 5
 
 export interface BookedVoucherLine {
@@ -50,6 +50,12 @@ export interface BookedVoucherCandidate {
   entry_date: string
   description: string | null
   warnings: Array<{ code: string; message_sv: string; message_en: string }>
+}
+
+/** What the dialog gets: the likeliest first, and how many of the amount are left out of it. */
+export interface BookedVoucherOffer {
+  candidates: BookedVoucherCandidate[]
+  more: number
 }
 
 const groupOf = (prefix: string) => Array.from({ length: 10 }, (_, digit) => `${prefix}${digit}`)
@@ -225,16 +231,19 @@ function takenBackWarning(
 
 /**
  * The likeliest first: the fewest warnings, then the date nearest the
- * invoice's. LINK_TAKEN_BACK only settles a tie: it stands on every verifikat
+ * invoice's, then the number, by which a person finds one among many alike.
+ * LINK_TAKEN_BACK only settles a tie on the date: it stands on every verifikat
  * of the amount booked before the other one, the invoice's own among them.
  */
-export function rankBookedVouchers(
-  candidates: readonly BookedVoucherCandidate[],
-  invoiceDate: string,
-): BookedVoucherCandidate[] {
+export function rankBookedVouchers(candidates: readonly BookedVoucherCandidate[], invoiceDate: string): BookedVoucherOffer {
   const against = ({ warnings }: BookedVoucherCandidate) => warnings.filter(({ code }) => code !== TAKEN_BACK).length
   const distance = (candidate: BookedVoucherCandidate) => Math.abs(daysBetweenIso(invoiceDate, candidate.entry_date))
-  return [...candidates]
-    .sort((a, b) => against(a) - against(b) || distance(a) - distance(b) || a.warnings.length - b.warnings.length)
-    .slice(0, MAX_CANDIDATES)
+  const ranked = [...candidates].sort(
+    (a, b) =>
+      against(a) - against(b) ||
+      distance(a) - distance(b) ||
+      a.warnings.length - b.warnings.length ||
+      a.label.localeCompare(b.label, 'sv', { numeric: true }),
+  )
+  return { candidates: ranked.slice(0, MAX_CANDIDATES), more: Math.max(0, ranked.length - MAX_CANDIDATES) }
 }
