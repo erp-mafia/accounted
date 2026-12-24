@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { validatePersonnummer } from '@/lib/salary/personnummer-format'
 import type { Extension, ExtensionContext } from '@/lib/extensions/types'
 import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
+import { dbError } from '@/lib/errors/db-error'
 import { errorResponse, errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { createLogger } from '@/lib/logger'
 import {
@@ -456,13 +457,15 @@ async function pollHandelser(
   orgnr: string,
   fromtidpunkt: string | undefined,
 ): Promise<number> {
-  const { data: sub } = await ctx.supabase
+  const { data: sub, error: subError } = await ctx.supabase
     .from('bolagsverket_subscriptions')
     .select('url, expires_at')
     .eq('company_id', ctx.companyId)
     .eq('orgnr', orgnr)
     .eq('environment', client.environment)
     .maybeSingle()
+  // Not "none": the refresh would say that it had asked Bolagsverket.
+  if (subError) throw dbError(subError, 'Could not read the Bolagsverket subscription')
   // Bolagsverket drops a subscription after six months: while a filing
   // is open, one that has run out is renewed like a missing one.
   const subscription = sub as { url: string; expires_at: string | null } | null
@@ -479,6 +482,7 @@ async function pollHandelser(
       .in('status', [...ACTIVE_SUBMISSION_STATUSES])
       .limit(1)
     if (openError) {
+      if (!subscription) throw dbError(openError, 'Could not tell whether a filing is open with Bolagsverket')
       ctx.log.warn('could not tell whether a filing is open with Bolagsverket: asking for no subscription', {
         companyId: ctx.companyId,
         dbError: openError.message,
