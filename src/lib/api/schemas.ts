@@ -886,9 +886,8 @@ const CreateInvoiceBaseSchema = z.object({
   // Optional online payment link (manual MVP): the user pastes a link created
   // in their PSP dashboard (e.g. a Stripe Payment Link). https-only because the
   // URL is rendered in customer-facing emails/PDFs under the company's name.
-  // The invoice form always sends the field ('' when empty), so empty string
-  // normalises to undefined like external_invoice_number above; build-invoice-
-  // write maps undefined to NULL so clearing the field on a draft edit works.
+  // Omitted: none on create, unchanged on a draft edit. An emptied field ('')
+  // clears it.
   payment_link_url: z
     .union([
       z
@@ -903,7 +902,7 @@ const CreateInvoiceBaseSchema = z.object({
         }, 'Ogiltig betalningslänk (måste vara en https-adress)'),
       z.literal(''),
     ])
-    .transform((v) => v || undefined)
+    .transform((v) => v || null)
     .optional(),
   // Per-invoice opt-out for the automatic Stripe payment link on send.
   // Omitted → true (create) / kept as sent by the form (edit).

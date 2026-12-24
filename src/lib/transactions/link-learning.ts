@@ -82,6 +82,7 @@ import { readVatRegistration, type VatRegistration } from '@/lib/bookkeeping/vat
 import { BANK_LEG_PLACEHOLDER, isCashLedger } from '@/lib/bookkeeping/bank-leg'
 import { ledgerLineAmountIn } from '@/lib/bookkeeping/ledger-line-amount'
 import { isSkatteverketPayment } from '@/lib/bookkeeping/skatteverket-payment'
+import { ownSkattekontoOcrFor } from '@/lib/bookkeeping/own-skattekonto-ocr'
 import { isCardLedgerAccount } from '@/lib/cash-accounts/card-ledger'
 import { addMonthsIso } from '@/lib/dates/iso'
 import { createLogger } from '@/lib/logger'
@@ -395,7 +396,20 @@ async function assessLinks(
   const out = new Map<string, Assessment>()
   const pending: Array<{ link: BankLinkToLearn; tx: LinkTxRow; rawName: string; key: string }> = []
 
-  // Row-only rules first: most rows that teach nothing stop before a read.
+  const paymentRow = (tx: LinkTxRow) => ({
+    amount: Number(tx.amount),
+    merchant_name: tx.merchant_name,
+    original_description: tx.original_description,
+    description: tx.description ?? '',
+    counterparty_account: tx.counterparty_account ?? null,
+  })
+  const ownOcr = await ownSkattekontoOcrFor(
+    supabase,
+    companyId,
+    links.flatMap((link) => txRows.get(link.transactionId) ?? []).map(paymentRow),
+  )
+
+  // Row-only rules first: most rows that teach nothing stop before the reads below.
   for (const link of links) {
     const tx = txRows.get(link.transactionId)
     if (!tx) {
@@ -408,13 +422,7 @@ async function assessLinks(
       !rawName ||
       key.length < 2 ||
       isRoutineVoucherText(key) ||
-      isSkatteverketPayment({
-        amount: Number(tx.amount),
-        merchant_name: tx.merchant_name,
-        original_description: tx.original_description,
-        description: tx.description ?? '',
-        counterparty_account: tx.counterparty_account ?? null,
-      })
+      isSkatteverketPayment(paymentRow(tx), ownOcr)
     ) {
       out.set(link.transactionId, { ok: false, reason: 'no_counterparty' })
       continue

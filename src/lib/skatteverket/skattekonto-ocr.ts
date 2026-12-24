@@ -63,7 +63,11 @@ export function generateSkattekontoOcr(
   orgOrPersonnummer: string,
   entityType: EntityType,
 ): string {
-  const redovisare = toRedovisare12(orgOrPersonnummer, entityType)
+  return ocrOfRedovisare(toRedovisare12(orgOrPersonnummer, entityType))
+}
+
+/** The OCR of a taxpayer whose twelve-digit identity is in hand. */
+export function ocrOfRedovisare(redovisare: string): string {
   return redovisare + luhnCheckDigit(redovisare).toString()
 }
 
@@ -108,7 +112,8 @@ export async function resolveSkattekontoOcr(
   return reported ?? generateSkattekontoOcr(orgOrPersonnummer, entityType)
 }
 
-async function readReportedOcr(
+/** The OCR Skatteverket reported with the synced saldo, or null without a usable one. Throws ReportedOcrUnreadError. */
+export async function readReportedOcr(
   supabase: SupabaseClient,
   companyId: string,
 ): Promise<string | null> {

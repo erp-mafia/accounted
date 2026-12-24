@@ -37,10 +37,9 @@ import {
   isValidClearing,
   normalizeBankNumber,
   lookupBankByClearing,
-  checkEmployeeAccountChecksum,
   BANK_ISSUE_MESSAGES_SV,
-  BANK_CHECKSUM_WARNING_SV,
 } from '@/lib/payments/bank-account'
+import { employeeAccountWarning } from '@/lib/payments/swedbank'
 import EmployeeTaxCard, { type EmployeeTaxValue } from '@/components/salary/EmployeeTaxCard'
 import SemestertillaggRateInput from '@/components/salary/SemestertillaggRateInput'
 import LineDimensionFields from '@/components/dimensions/LineDimensionFields'
@@ -340,10 +339,7 @@ function NewEmployeeForm({ onCreated, onCancel }: { onCreated: () => void; onCan
   // account is judged together with its clearing, never on its own.
   const bankIssues = validateEmployeeBankAccount(clearing, account)
   const accountFormatIssue = bankIssues.some((i) => i.code === 'account_format')
-  const showChecksumWarning =
-    !bankFocused &&
-    bankIssues.length === 0 &&
-    checkEmployeeAccountChecksum(clearing, account) === 'invalid'
+  const bankWarning = bankFocused || bankIssues.length > 0 ? null : employeeAccountWarning(clearing, account)
 
   return (
     <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
@@ -633,8 +629,8 @@ function NewEmployeeForm({ onCreated, onCancel }: { onCreated: () => void; onCan
               )}
             </Field>
           </div>
-          {showChecksumWarning && (
-            <p className="text-xs text-attn">{BANK_CHECKSUM_WARNING_SV}</p>
+          {bankWarning && (
+            <p className="text-xs text-attn">{tEmployee(`bank_warn_${bankWarning}`)}</p>
           )}
         </section>
         </div>

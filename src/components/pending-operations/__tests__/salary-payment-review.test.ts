@@ -47,7 +47,7 @@ const dialogProps = (props: Omit<DialogProps, 'children'>) => props as DialogPro
 
 /** The server's note on a paid or booked run, as staging stores it (lib/operations/salary-run-bank-payment.ts). */
 const SERVER_NOTE =
-  'Lönekörningen är betald eller bokförd, eller har en betalfil: den som godkänner förslaget i Accounted bekräftar att lönen inte redan har betalats ut på annat sätt. Ingen API-nyckel kan godkänna det.'
+  'Lönekörningen är betald eller bokförd, har en betalfil eller en betalning som inte gick igenom: den som godkänner förslaget i Accounted bekräftar att lönen inte redan har betalats ut på annat sätt. Ingen API-nyckel kan godkänna det.'
 
 // English-neutral names, so whatever reads as Swedish is the UI's.
 const PREVIEW = {

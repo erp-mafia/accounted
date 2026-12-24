@@ -229,6 +229,39 @@ describe('POST /webhook', () => {
     expect(sendReactionMock).toHaveBeenCalledWith('46701234567', 'wamid.IN1')
   })
 
+  it('keeps a message whose caption and file name hold a character the database refuses', async () => {
+    const { enqueue, findCall } = mockSupabase()
+    enqueue({ data: makeLink() })
+    enqueue({ data: { id: 'conv-1' } })
+    enqueue({ data: { id: 'msg-row-1' } })
+    enqueue({ data: null })
+    enqueue({ data: null })
+
+    await route.handler(
+      signedRequest(
+        envelope({
+          messages: [
+            {
+              from: '46701234567',
+              id: 'wamid.IN1',
+              timestamp: '1754000000',
+              type: 'document',
+              document: { id: 'media-1', mime_type: 'application/pdf', filename: 'kvitto\u0000.pdf', caption: 'Lunch \uD83D' },
+            },
+          ],
+        }),
+      ),
+    )
+
+    const [row] = findCall('whatsapp_messages', 'insert') as [Record<string, unknown>]
+    expect(row).toMatchObject({
+      body_text: 'Lunch \uFFFD',
+      media_filename: 'kvitto.pdf',
+      raw_payload: { document: { filename: 'kvitto.pdf', caption: 'Lunch \uFFFD' } },
+    })
+    expect(kickMock).toHaveBeenCalledWith(['msg-row-1'])
+  })
+
   it('reacts to a supported document (PDF) as well', async () => {
     const { enqueue } = mockSupabase()
     enqueue({ data: makeLink() })

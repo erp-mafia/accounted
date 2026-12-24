@@ -2853,6 +2853,8 @@ export interface AccrualReplanResult {
   period_end_after: string
   release_day_before: number | null
   release_day_after: number | null
+  description_before: string | null
+  description_after: string | null
   /** Total minus the posted months: what the months not yet posted share. */
   remaining_amount: number
   before: AccrualReplanMonth[]

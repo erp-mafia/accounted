@@ -39,6 +39,7 @@ names are the only thing keeping a call site honest, so they carry the weight.
 | `fiscal-year.ts` | Four-digit räkenskapsår key |
 | `postal-code.ts` | Swedish postnummer: five digits, optionally "123 45" (the activation form and INFO.SRU) |
 | `vat-number.ts` | EU VAT number format per member state (VIES prefix): the VIES pre-check, the readers of a seller's VAT number off a document and the buyers in the periodisk sammanställning |
+| `storable-text.ts` | Text from outside the database can hold: no control characters, no half surrogate pair. For what is read and listed, never for an original |
 | `zod.ts` | Zod primitives built from the rules above, for API schemas |
 
 `zod.ts` is separate so that consumers which do not use Zod (the MCP server,

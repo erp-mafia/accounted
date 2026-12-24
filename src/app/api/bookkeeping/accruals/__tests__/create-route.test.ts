@@ -53,6 +53,28 @@ describe('POST /api/bookkeeping/accruals', () => {
     expect(createManualAccrualSchedule).not.toHaveBeenCalled()
   })
 
+  it('returns 400 for an impossible booking day, and for one on an upplupen kostnad or intäkt', async () => {
+    const accruedCost = { ...INPUT, balance_account: '2990', release_day: 14 }
+    const accruedIncome = { ...INPUT, direction: 'revenue', balance_account: '1790', target_account: '3001', release_day: 14 }
+    expect((await parseJsonResponse(await POST(request({ ...INPUT, release_day: 32 }), routeParams))).status).toBe(400)
+    const refused = await parseJsonResponse(await POST(request(accruedCost), routeParams))
+    expect(refused.status).toBe(400)
+    expect(JSON.stringify(refused.body)).toContain('alltid sista dagen i månaden')
+    expect((await parseJsonResponse(await POST(request(accruedIncome), routeParams))).status).toBe(400)
+    expect(createManualAccrualSchedule).not.toHaveBeenCalled()
+  })
+
+  it('passes the chosen booking day on, and no day on an upplupen kostnad', async () => {
+    createManualAccrualSchedule.mockResolvedValue({ ok: true, dryRun: true, preview: { installments: [] } })
+    const onLastDay = { ...INPUT, release_day: 31 }
+    const accrued = { ...INPUT, balance_account: '2990', release_day: null }
+
+    expect((await POST(request({ ...onLastDay, dry_run: true }), routeParams)).status).toBe(200)
+    expect((await POST(request({ ...accrued, dry_run: true }), routeParams)).status).toBe(200)
+
+    expect(createManualAccrualSchedule.mock.calls.map((call) => call[1])).toEqual([onLastDay, accrued])
+  })
+
   it('returns 404 when the origin verifikat is missing', async () => {
     createManualAccrualSchedule.mockResolvedValue({ ok: false, code: 'ACCRUAL_ORIGIN_NOT_FOUND' })
     const { status, body } = await parseJsonResponse<{ error: { code: string } }>(await POST(request(INPUT), routeParams))

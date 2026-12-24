@@ -278,6 +278,24 @@ describe('commitPendingOperation: send_invoice issues before it emails', () => {
     expect(mocks.sendTrackedInvoiceEmail).not.toHaveBeenCalled()
   })
 
+  it('a draft made into a proforma closes it before a number is taken', async () => {
+    const real = await vi.importActual<typeof import('@/lib/invoices/ensure-invoice-number')>('@/lib/invoices/ensure-invoice-number')
+    vi.mocked(ensureInvoiceNumber).mockImplementationOnce(real.ensureInvoiceNumber)
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
+    enqueue({ data: { ...draftInvoice(), invoice_number: null }, error: null })
+    enqueue({ data: SETTINGS, error: null })
+    enqueue({ data: null, error: { code: 'PT409', message: 'INVOICE_CHANGED_DURING_ISSUE' } }) // generate_invoice_number
+    enqueue({ data: null, error: null }) // dispatcher reject
+
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', op('send_invoice'))
+
+    expect(result).toMatchObject(CHANGED)
+    expect(result.error).toContain('Fakturan ändrades medan den ställdes ut')
+    expect(mocks.createInvoiceJournalEntry).not.toHaveBeenCalled()
+    expect(mocks.sendTrackedInvoiceEmail).not.toHaveBeenCalled()
+  })
+
   it('an email that fails after the verifikat posted lands in failed_partial with the verifikat id', async () => {
     mocks.sendTrackedInvoiceEmail.mockResolvedValue({
       success: false,

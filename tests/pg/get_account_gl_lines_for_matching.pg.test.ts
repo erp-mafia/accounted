@@ -94,9 +94,10 @@ async function withHistoricalBankLink(
     const lines = await definitionOf('public.bank_account_candidate_lines(uuid,text,date,date,boolean,uuid[])')
     const wrapper = await definitionOf('public.get_account_gl_lines_for_matching(uuid,text,date,date,boolean)')
     // The pointer narrowing reads the bank rows once; the predicate's four
-    // link reads plus the 1:N slice remainder (20261006121002) the rest.
+    // link reads, the 1:N slice remainder (20261006121002) and what a long
+    // list drops by its links (20261224030000) the rest.
     expect(entries.match(/public\.transactions\b/g)).toHaveLength(1)
-    expect(lines.match(/public\.transactions\b/g)).toHaveLength(5)
+    expect(lines.match(/public\.transactions\b/g)).toHaveLength(6)
     expect(wrapper.match(/public\.transactions\b/g)).toBeNull()
     expect(wrapper.match(/public\.bank_account_candidate_(entries|lines)\(/g)).toHaveLength(2)
     for (const [name, definition] of [

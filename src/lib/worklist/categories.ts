@@ -48,6 +48,7 @@ import { COLLECTIONS_BATCH_TYPE, collectionWorkCounts, type BatchItem, type Batc
 import { DAILY_BATCH_TYPES_FILTER } from '@/lib/pending-operations/daily-batches'
 import { readPendingReminderBatch } from '@/lib/reminders/pending-batch'
 import { resolveSkattekontoOcr, SKATTEKONTO_BANKGIRO } from '@/lib/skatteverket/skattekonto-ocr'
+import { companySkattekontoOcr } from '@/lib/bookkeeping/own-skattekonto-ocr'
 import { nextSkattekontoCharge, skattekontoDraws, type SkattekontoUpcomingRow } from '@/lib/skatteverket/skattekonto-next-charge'
 import { readSkattekontoOpeningDate, whereSkatteverketRow, whereSkattekontoRowOpen } from '@/lib/skatteverket/skattekonto-open-rows'
 import { readSkattekontoInBooksOrDefault } from '@/lib/company/skattekonto-in-books'
@@ -83,7 +84,7 @@ import { loadAttestLimits, loadAttestPolicy, loadAttestPolicyOn, loadAttestTrail
 import { loadToPayQueue } from '@/lib/supplier-invoices/attest-queues'
 import { isAttestRole } from '@/lib/auth/invoicer-role'
 import { listSupplierPayeeAlerts } from '@/lib/payments/payee-alerts'
-import { listInvoicesAfterFailedPayment } from '@/lib/payments/orders/failed-payments'
+import { listInvoicesAfterFailedPayment, listPaymentsInStoppedSignings, listSalariesAfterFailedPayment } from '@/lib/payments/orders/failed-payments'
 import { readUnsignedPayments } from '@/lib/payments/orders/unsigned-payments'
 import { signingSwitchedOn } from '@/lib/signing/switched-on'
 import { filterOpenDeadlines } from '@/lib/deadlines/open'
@@ -592,7 +593,7 @@ export async function listAttestedToPayDue(
 ): Promise<AttestedToPayDue | null> {
   try {
     const leaveOut = async () =>
-      new Set((await (options.paymentsFailed ?? listPaymentsFailedDue(supabase, companyId))).map((p) => p.supplier_invoice_id))
+      new Set((await (options.paymentsFailed ?? listPaymentsFailedDue(supabase, companyId))).flatMap((p) => (p.kind === 'supplier_invoice' ? [p.supplier_invoice_id] : [])))
     const { queue } = await loadToPayQueue(supabase, companyId, options.today ?? todayIsoStockholm(), { leaveOut })
     if (queue.count === 0 || !queue.next_due) return null
     return { count: queue.count, next_due: queue.next_due, overdue: queue.overdue }
@@ -1767,20 +1768,26 @@ export async function countSupplierPayeeChangesDue(supabase: SupabaseClient, com
 }
 
 /**
- * Supplier invoices whose newest bank payment the bank rejected or that
- * failed, still to pay (see lib/worklist/types.ts payment_failed): one row
- * each, most pressing due date first. Soft-fails to none.
+ * The bank payments that did not go through (see lib/worklist/types.ts
+ * payment_failed): the salaries first, then the payments nobody signed and the
+ * supplier invoices, each kind by its most pressing day. Soft-fails to none,
+ * one kind without the others.
  */
 export async function listPaymentsFailedDue(supabase: SupabaseClient, companyId: string): Promise<PaymentFailedDue[]> {
-  try {
-    return await listInvoicesAfterFailedPayment(supabase, companyId)
-  } catch (err) {
-    logAndZero('payment_failed', companyId, err)
-    return []
-  }
+  const softly = <T,>(read: Promise<T[]>): Promise<T[]> =>
+    read.catch((err: unknown) => {
+      logAndZero('payment_failed', companyId, err)
+      return []
+    })
+  const kinds: PaymentFailedDue[][] = await Promise.all([
+    softly(listSalariesAfterFailedPayment(supabase, companyId)),
+    softly(listPaymentsInStoppedSignings(supabase, companyId)),
+    softly(listInvoicesAfterFailedPayment(supabase, companyId)),
+  ])
+  return kinds.flat()
 }
 
-/** How many supplier invoices wait to be paid again after their bank payment did not go through (see listPaymentsFailedDue). */
+/** How many rows the payments that did not go through take (see listPaymentsFailedDue). */
 export async function countPaymentsFailedDue(supabase: SupabaseClient, companyId: string): Promise<number> {
   return (await listPaymentsFailedDue(supabase, companyId)).length
 }
@@ -1931,8 +1938,15 @@ async function readSkattekontoCovers(
   const nowMs = Date.now()
   let outside: SkattekontoPaymentOrderCover[] = []
   if (belowZero > 0) {
+    // Unread, a payment is still known by its name or its bankgiro.
+    let ownOcr: string | null = null
     try {
-      outside = skattekontoBankRowCovers(await readSkattekontoBankRows(supabase, companyId, today), orders, nowMs)
+      ownOcr = await companySkattekontoOcr(supabase, companyId)
+    } catch (err) {
+      unread(err)
+    }
+    try {
+      outside = skattekontoBankRowCovers(await readSkattekontoBankRows(supabase, companyId, today, ownOcr), orders, nowMs, ownOcr)
     } catch (err) {
       unread(err)
     }

@@ -18,6 +18,12 @@ vi.mock('@/lib/payments/orders/skattekonto-underway', async (importOriginal) => 
   ...(await importOriginal<typeof import('@/lib/payments/orders/skattekonto-underway')>()),
   readSkattekontoBankRows: () => bankRows.read(),
 }))
+// The company's own OCR, which tells such a payment (bookkeeping/__tests__/own-skattekonto-ocr.test.ts).
+const ownOcr = vi.hoisted(() => ({ read: async (): Promise<string | null> => null }))
+vi.mock('@/lib/bookkeeping/own-skattekonto-ocr', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/bookkeeping/own-skattekonto-ocr')>()),
+  companySkattekontoOcr: () => ownOcr.read(),
+}))
 vi.mock('@/lib/bank-feed/switch-campaign', () => ({
   switchStateFor: (...args: unknown[]) => switchStateMock(...args),
 }))
@@ -1661,6 +1667,7 @@ describe('listSkattekontoPaymentDue', () => {
     })
     afterEach(() => {
       bankRows.read = async () => []
+      ownOcr.read = async () => null
       vi.useRealTimers()
     })
 
@@ -1779,6 +1786,38 @@ describe('listSkattekontoPaymentDue', () => {
       enqueue({ data: [] })
       enqueue({ data: [] }) // no deposit booked yet
       await expect(listSkattekontoPaymentDue(supabase, COMPANY, THURSDAY)).resolves.toBeNull()
+    })
+
+    it("knows such a payment by the company's own OCR alone", async () => {
+      bankRows.read = async () => [
+        { date: '2026-12-16', amount: -3943, merchant_name: null, original_description: '1655446688087', description: '1655446688087', counterparty_account: null },
+      ]
+      ownOcr.read = async () => '1655446688087'
+      enqueue({ data: [] })
+      enqueue(drawn(-3943))
+      enqueue({ data: [] })
+      enqueue({ data: [] })
+      enqueue({ data: [] }) // no deposit booked yet
+      await expect(listSkattekontoPaymentDue(supabase, COMPANY, THURSDAY)).resolves.toBeNull()
+    })
+
+    it('still knows one by its name when the OCR cannot be read, unless a payment is sized by it', async () => {
+      const due = (options?: { failClosed: true }) => {
+        bankRows.read = async () => [
+          { date: '2026-12-16', amount: -3943, merchant_name: null, original_description: 'SKATTEVERKET', description: 'SKATTEVERKET', counterparty_account: null },
+        ]
+        ownOcr.read = async () => {
+          throw new Error('timeout')
+        }
+        enqueue({ data: [] })
+        enqueue(drawn(-3943))
+        enqueue({ data: [] })
+        enqueue({ data: [] })
+        enqueue({ data: [] }) // no deposit booked yet
+        return listSkattekontoPaymentDue(supabase, COMPANY, THURSDAY, options)
+      }
+      await expect(due()).resolves.toBeNull()
+      await expect(due({ failClosed: true })).rejects.toThrow()
     })
 
     it('leaves the coming charge alone to ask for once the debt left the bank outside the app', async () => {

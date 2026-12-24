@@ -121,7 +121,7 @@ export interface DocumentImportRunSummary {
   failed: number
   locked: number
   lockedPeriods: string[]
-  /** The first unmatched files, for support to name the verifikat. */
+  /** The first unmatched files: the page and the migration tool name them (lib/providers/underlag-unmatched.ts). */
   unmatchedSamples: ImportDocumentsResult['unmatchedSamples']
   /**
    * The files behind `failed`, up to MAX_FAILED_SAMPLES, so the page names
