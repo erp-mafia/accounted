@@ -2,7 +2,9 @@
 
 import { useReducer, useState, type RefObject } from 'react'
 import { useTranslations } from 'next-intl'
+import { useFailure } from '@/components/ui/lost-failure'
 import { useToast } from '@/components/ui/use-toast'
+import { answerOf, type Answer } from '@/lib/browser/answer'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { invoiceMonthOnlyAccrualRows } from '@/lib/bookkeeping/accruals/compute'
 import { findIllegalVatRateRow } from '@/lib/vat/supplier-invoice-line-checks'
@@ -55,22 +57,6 @@ interface RegisterAndSettleResult extends Omit<CreateResult, 'data'> {
     settled: boolean
     settlement_error: { code: string; message: string; message_en?: string } | null
   }
-}
-
-/** What a request answered. `lost`: nothing that can be read came back, and the server may have done its work. */
-interface Answer<T> {
-  ok: boolean
-  status: number
-  result: Partial<T>
-  lost: boolean
-}
-
-/** Every request ends with an answer: the review dialog stays open for as long as the registration runs. */
-async function answerOf<T = unknown>(request: Promise<Response>): Promise<Answer<T>> {
-  const res = await request.catch(() => null) // no connection: lost, said by the caller
-  const body = (await res?.json().catch(() => null)) as Partial<T> | null | undefined
-  const lost = !body && (!res || res.ok || res.status >= 500)
-  return { ok: res?.ok === true && !lost, status: res?.status ?? 0, result: body ?? {}, lost }
 }
 
 interface UseSupplierInvoiceSubmitParams {
@@ -152,13 +138,12 @@ export function useSupplierInvoiceSubmit({
   acknowledgesInReview,
 }: UseSupplierInvoiceSubmitParams) {
   const [isSubmitting, setIsSubmitting] = useState(false)
-  // A check that stops the registration says so in the form's action bar (RowFailure), never in a toast;
+  const [showReview, setShowReview] = useState(false)
+  // A check that stops the registration says so in the form's action bar (RowFailure);
   // a refusal while the review dialog is open says so in its footer, and the
   // duplicate-number dialog's own action in that dialog.
-  const [submitFailure, setSubmitFailure] = useState<string | null>(null)
-  const [reviewFailure, setReviewFailure] = useState<string | null>(null)
-  const [conflictFailure, setConflictFailure] = useState<string | null>(null)
-  const [showReview, setShowReview] = useState(false)
+  const [submitFailure, setSubmitFailure] = useFailure()
+  const [reviewFailure, setReviewFailure] = useFailure(showReview)
   // The submitted form and the bank row it is matched to, as one value: a
   // new submit starts a new one, so a row picked for an earlier submit never
   // comes along (lib/supplier-invoices/pending-registration.ts).
@@ -174,6 +159,7 @@ export function useSupplierInvoiceSubmit({
     message: string
     existing: ExistingSupplierInvoice | null
   } | null>(null)
+  const [conflictFailure, setConflictFailure] = useFailure(conflict !== null)
   const [isResolvingConflict, setIsResolvingConflict] = useState(false)
 
   // Persist user edits back into the inbox item's extracted_data so the
@@ -569,7 +555,6 @@ export function useSupplierInvoiceSubmit({
     // Close the review dialog if it was the path that triggered the conflict;
     // a no-op for the EF/direct paths where it was never opened.
     setShowReview(false)
-    setConflictFailure(null)
     setConflict({
       message: err.message || t('duplicate_default_message'),
       existing: err.details?.existing ?? null,

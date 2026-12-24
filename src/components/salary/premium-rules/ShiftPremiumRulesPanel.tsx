@@ -9,6 +9,7 @@ import { LoadError } from '@/components/ui/empty-state'
 import { DestructiveConfirmDialog, useDestructiveConfirm } from '@/components/ui/destructive-confirm-dialog'
 import { useToast } from '@/components/ui/use-toast'
 import { useCompany } from '@/contexts/CompanyContext'
+import { answerOf } from '@/lib/browser/answer'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { useEmployees } from '@/lib/reference-data/hooks'
 import {
@@ -90,18 +91,17 @@ export function ShiftPremiumRulesPanel() {
     if (!editing) return
     setSaving(true)
     setServerError(null)
-    const res = await fetch(editing.id ? `/api/salary/premium-rules/${editing.id}` : '/api/salary/premium-rules', {
-      method: editing.id ? 'PATCH' : 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(premiumRuleRequestBody(editing.draft)),
-    }).catch(() => null) // no answer: it may be saved, which the list then says
-    if (res && !res.ok) {
-      setServerError(await failureText(res))
-    } else {
-      if (res) setEditing(null)
-      else setServerError(tCommon('save_no_answer'))
-      await reload().catch(() => applyLoaded(null))
-    }
+    const { ok, status, result, lost } = await answerOf(
+      fetch(editing.id ? `/api/salary/premium-rules/${editing.id}` : '/api/salary/premium-rules', {
+        method: editing.id ? 'PATCH' : 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(premiumRuleRequestBody(editing.draft)),
+      }),
+    )
+    if (ok) setEditing(null)
+    else setServerError(lost ? tCommon('save_no_answer') : getErrorMessage(result, { statusCode: status, locale }))
+    // Lost: it may be saved, which the list then says.
+    if (ok || lost) await reload().catch(() => applyLoaded(null))
     setSaving(false)
   }
 

@@ -11,6 +11,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 import { useCompany } from '@/contexts/CompanyContext'
+import { answerOf } from '@/lib/browser/answer'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import type { PayTypeItemType } from '@/lib/salary/pay-type-item-types'
 import { cn, formatCurrency } from '@/lib/utils'
@@ -97,18 +98,17 @@ export function PayTypesPanel() {
     if (!editing) return
     setSaving(true)
     setServerError(null)
-    const res = await fetch(editing.id ? `/api/salary/pay-types/${editing.id}` : '/api/salary/pay-types', {
-      method: editing.id ? 'PATCH' : 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payTypeRequestBody(editing.draft, editing.id === null)),
-    }).catch(() => null) // no answer: it may be saved, which the list then says
-    if (res && !res.ok) {
-      setServerError(await failureText(res))
-    } else {
-      if (res) setEditing(null)
-      else setServerError(tCommon('save_no_answer'))
-      await reload().catch(() => applyLoaded(null))
-    }
+    const { ok, status, result, lost } = await answerOf(
+      fetch(editing.id ? `/api/salary/pay-types/${editing.id}` : '/api/salary/pay-types', {
+        method: editing.id ? 'PATCH' : 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payTypeRequestBody(editing.draft, editing.id === null)),
+      }),
+    )
+    if (ok) setEditing(null)
+    else setServerError(lost ? tCommon('save_no_answer') : getErrorMessage(result, { statusCode: status, locale }))
+    // Lost: it may be saved, which the list then says.
+    if (ok || lost) await reload().catch(() => applyLoaded(null))
     setSaving(false)
   }
 
