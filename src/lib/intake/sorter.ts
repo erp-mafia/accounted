@@ -233,14 +233,24 @@ function addressOf(value: string | null): string | null {
 
 type EnvelopeFields = Pick<MailEnvelope, 'from' | 'subject' | 'attachmentNames'>
 
+/**
+ * A mail address in a subject is no word of it. A mailbox called invoice@ or
+ * faktura@ is named in the subjects of mails about the account itself: a
+ * Google security alert ("Säkerhetsvarning för invoice@..."), a hosting
+ * provider's notice, a support chat ("Chat from Bolaget (invoice@...)").
+ * Each was opened and filed as underlag because the address holds the word.
+ */
+const MAIL_ADDRESS = /[^\s<>()[\]"',;]+@[^\s<>()[\]"',;]+/g
+const subjectWords = (subject: string | null): string => (subject ?? '').replace(MAIL_ADDRESS, ' ')
+
 /** True when the mail names itself as a business document. */
 function namesADocument(envelope: Pick<MailEnvelope, 'subject' | 'attachmentNames'>): boolean {
-  if (envelope.subject && DOCUMENT_WORDS.test(envelope.subject)) return true
+  if (DOCUMENT_WORDS.test(subjectWords(envelope.subject))) return true
   return envelope.attachmentNames.some((name) => DOCUMENT_WORDS.test(name))
 }
 
 function expectationOf(envelope: Pick<MailEnvelope, 'subject' | 'attachmentNames'>): EnvelopeExpectation {
-  for (const text of [envelope.subject ?? '', ...envelope.attachmentNames]) {
+  for (const text of [subjectWords(envelope.subject), ...envelope.attachmentNames]) {
     const group = GROUP_PATTERNS.find((g) => g.pattern.test(text))
     if (group) return { ...group.expect }
   }
