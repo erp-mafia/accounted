@@ -11,9 +11,9 @@ import { CloseImportedYearsOffer } from '@/components/import/CloseImportedYearsO
 import { VerdictList, type Verdict } from './Verdicts'
 import { CHANGE_LINK_CLASS } from './Sentence'
 import type { BooksCtx } from '../context'
+import { saveVatPick, type VatPick } from '../lib/vat-pick'
 import { Button } from '@/components/ui/button'
 
-type VatPick = 'standard_25' | 'reduced_12' | 'reduced_6' | 'exempt'
 const VAT_PICKS: { key: VatPick; label: string }[] = [
   { key: 'standard_25', label: '25 %' },
   { key: 'reduced_12', label: '12 %' },
@@ -86,12 +86,7 @@ export function InsightPanel({ ctx, base = 200, summary = false }: { ctx: BooksC
     setVatSaving((prev) => ({ ...prev, [number]: true }))
     setVatFailed(null)
     try {
-      const res = await fetch(`/api/bookkeeping/accounts/${number}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ default_vat_treatment: key }),
-      })
-      if (!res.ok) throw new Error('vat')
+      if (!(await saveVatPick(number, key))) throw new Error('vat')
       void refreshAccounts()
       void invalidateReferenceData('ref:accounts')
     } catch {

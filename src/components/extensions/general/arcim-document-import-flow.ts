@@ -7,6 +7,7 @@ import {
   type DocumentImportRunStatus,
   type FailedUnderlagSample,
 } from '@/extensions/general/arcim-migration/lib/document-import-run'
+import { unmatchedUnderlagFiles, type UnmatchedUnderlagFile } from '@/lib/providers/underlag-unmatched'
 import type { CustomerInvoiceCopyCounts } from '@/extensions/general/arcim-migration/lib/import-documents'
 
 export const ARCIM_DOCUMENT_IMPORT_ENDPOINT =
@@ -119,7 +120,8 @@ export interface ArcimDocumentImportResult {
   /** The fiscal years behind `locked` ("2024", "2022/2023"), oldest first. */
   lockedPeriods: string[]
   dryRun: boolean
-  unmatchedSamples: { uploadId: string; voucher: string; date: string }[]
+  /** The first unmatched files, as the run stores them; shown through unmatchedUnderlagFiles. */
+  unmatchedSamples: { uploadId: string; voucher: string; date: string; reason?: string; fileName?: string }[]
   /** The files behind `failed`, up to MAX_FAILED_SAMPLES. Absent from older servers. */
   failedSamples?: FailedUnderlagSample[]
   /** Attachments in the provider's whole list (not just this call). */
@@ -1058,6 +1060,8 @@ export type DocumentImportRunNote =
       present: number
       total: number
       unmatched: number
+      /** The first files behind `unmatched`. */
+      unmatchedFiles: UnmatchedUnderlagFile[]
       locked: number
       lockedYears: string
       failed: number
@@ -1104,6 +1108,7 @@ export function documentImportRunNote(
     present: run.linked + run.skipped,
     total: run.total,
     unmatched: run.unmatched,
+    unmatchedFiles: unmatchedUnderlagFiles(run.provider, run.unmatchedSamples),
     locked: run.locked,
     lockedYears: run.lockedPeriods.join(', '),
     failed: run.failed,

@@ -36,6 +36,7 @@ import { proposalDocumentRef } from './proposal-document'
 import { DocumentViewButton } from '@/components/bookkeeping/DocumentViewButton'
 import { VoucherLinesTable } from '@/components/bookkeeping/VoucherLinesTable'
 import { formatPeriodMonth } from '@/components/bookkeeping/AccrualPeriodControl'
+import { isAccruedBalanceAccount } from '@/lib/bookkeeping/accruals/account-suggestions'
 import { computeLineNet } from '@/lib/bookkeeping/invoice-line-amounts'
 import { REPRESENTATION_BASE_PER_PERSON } from '@/lib/vat/representation-cap'
 import { voucherLineViews, type PostingLineLike } from '@/lib/bookkeeping/voucher-line-view'
@@ -981,6 +982,34 @@ function metadataCorrectionAsChanges(data: Record<string, unknown>): Record<stri
   return { ...rest, changes }
 }
 
+/** The day a periodisering's months book on, as preview_value.release_day names it. */
+function releaseDayCode(day: unknown): string {
+  if (day == null || day === 1) return 'first'
+  return day === 31 ? 'last' : String(day)
+}
+
+// A re-planned periodisering stages its last day, booking day and name before
+// and after (replanRemainingInstallments' dry run). Each one that changes
+// reads as an update's { from, to } pair; a name it keeps says which
+// periodisering it is.
+function accrualReplanAsChanges(data: Record<string, unknown>): Record<string, unknown> {
+  const { period_end_before, period_end_after, release_day_before, release_day_after, description_before, description_after, ...rest } = data
+  const changes: Record<string, { from: unknown; to: unknown }> = {}
+  if (description_after !== description_before) changes.description = { from: description_before, to: description_after }
+  if (period_end_after !== period_end_before) changes.period_end = { from: period_end_before, to: period_end_after }
+  const [dayBefore, dayAfter] = [releaseDayCode(release_day_before), releaseDayCode(release_day_after)]
+  if (dayAfter !== dayBefore) changes.release_day = { from: dayBefore, to: dayAfter }
+  return { ...rest, ...(changes.description ? {} : { description: description_after }), changes }
+}
+
+// A new periodisering states the day its months book on: the one chosen, or
+// for an upplupen kostnad or intäkt always the last.
+function newAccrualFacts(data: Record<string, unknown>): Record<string, unknown> {
+  const { direction, balanceAccount, releaseDay } = data
+  if ((direction !== 'expense' && direction !== 'revenue') || typeof balanceAccount !== 'string') return data
+  return { ...data, release_day: isAccruedBalanceAccount(direction, balanceAccount) ? 'last' : releaseDayCode(releaseDay) }
+}
+
 // Keys a staging tool adds about the change itself, beside the record it
 // stages (update_supplier's payment_details_changed): stated even when the
 // record's own fields are not.
@@ -1531,6 +1560,10 @@ export function OperationPreview({
         return <CorrectEntryPreview data={op.preview_data} />
       case 'correct_entry_metadata':
         return <GenericPreview data={metadataCorrectionAsChanges(op.preview_data)} detail={detail} />
+      case 'replan_accrual_schedule':
+        return <GenericPreview data={accrualReplanAsChanges(op.preview_data)} detail={detail} />
+      case 'create_accrual_schedule':
+        return <GenericPreview data={newAccrualFacts(op.preview_data)} detail={detail} />
       case 'update_recurring_schedule':
         return <RecurringSchedulePreview data={op.preview_data} detail={detail} />
       case 'update_account':

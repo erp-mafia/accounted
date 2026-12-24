@@ -20,7 +20,7 @@ import type { BankAppQr } from '@/lib/payments/bank-app-qr'
 import { SIGNED_BANK_PAYMENT_WARNING } from '@/lib/payments/orders/bank-held-codes'
 import { PaymentPreviewLinesCard, usePaymentPreviewEditor } from '@/components/bookkeeping/PaymentPreviewLinesCard'
 import type { LineDimensions } from '@/components/bookkeeping/payment-line-dimensions'
-import type { PaymentPreviewLine } from '@/components/bookkeeping/payment-preview-lines'
+import type { PaymentLinePayload, PaymentPreviewLine } from '@/components/bookkeeping/payment-preview-lines'
 import { useAccounts } from '@/lib/reference-data/hooks'
 import { useSupplierPaymentAccount } from '@/components/supplier-invoices/use-supplier-payment-account'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
@@ -56,6 +56,15 @@ interface DuplicateCandidate {
   /** `already_booked`: the row is already a verifikat; the remedy is a rättelse, not a link. */
   match_reason?: string
   journal_entry_id?: string | null
+}
+
+/** A payment as it is sent to mark-paid. */
+interface EnteredPayment {
+  amount: number | null
+  payment_date: string
+  payment_account: string
+  amount_sek?: number
+  lines?: PaymentLinePayload[]
 }
 
 interface SupplierPaymentDialogProps {
@@ -117,7 +126,11 @@ export function SupplierPaymentDialog({
   const [isProcessing, setIsProcessing] = useState(false)
   // A failed action says so in the footer (DialogFailure), never in a toast.
   const [dialogFailure, setDialogFailure] = useDialogFailure(open)
-  const [duplicateCandidates, setDuplicateCandidates] = useState<DuplicateCandidate[] | null>(null)
+  // The payment the server held as a likely duplicate, as it was sent: the
+  // dialog behind the warning is closed and its fields are reset, and "Skapa
+  // verifikat ändå" books what the person entered.
+  const [duplicate, setDuplicate] = useState<{ candidates: DuplicateCandidate[]; payment: EnteredPayment } | null>(null)
+  const duplicateCandidates = duplicate?.candidates ?? null
   // Chart of accounts for the payment account, from the session cache: the
   // balance-sheet accounts the server takes as one.
   const { accounts, isLoading: areAccountsLoading } = useAccounts()
@@ -234,32 +247,32 @@ export function SupplierPaymentDialog({
     }
   }, [open, invoice.id, payAmountNum, paymentAccount, paySekOverride, paymentDate])
 
-  async function handleMarkPaid(force: boolean = false) {
+  async function handleMarkPaid(heldAsDuplicate?: EnteredPayment) {
     setDialogFailure(null)
     setIsProcessing(true)
     // Edited rows go to the server, which validates the balance and posts
     // them as they are; otherwise it picks the default routing (clearing or
     // cash) from the invoice's booking state.
     const linesPayload = editor.payload
+    const payment: EnteredPayment = heldAsDuplicate ?? {
+      amount: payAmountNum,
+      payment_date: paymentDate,
+      payment_account: paymentAccount,
+      // Edited rows already state every SEK amount.
+      ...(paySekOverride !== undefined && !linesPayload ? { amount_sek: paySekOverride } : {}),
+      ...(linesPayload ? { lines: linesPayload } : {}),
+    }
 
     try {
       const res = await fetch(`/api/supplier-invoices/${invoice.id}/mark-paid`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          amount: payAmountNum,
-          payment_date: paymentDate,
-          payment_account: paymentAccount,
-          // Edited rows already state every SEK amount.
-          ...(paySekOverride !== undefined && !linesPayload ? { amount_sek: paySekOverride } : {}),
-          ...(force ? { force: true } : {}),
-          ...(linesPayload ? { lines: linesPayload } : {}),
-        }),
+        body: JSON.stringify(heldAsDuplicate ? { ...payment, force: true } : payment),
       })
       const result = await res.json()
       if (!res.ok) {
         if (result?.error?.code === 'SI_PAID_LIKELY_DUPLICATE' && Array.isArray(result.error.details?.candidates)) {
-          setDuplicateCandidates(result.error.details.candidates)
+          setDuplicate({ candidates: result.error.details.candidates, payment })
           onOpenChange(false)
         } else {
           setDialogFailure(`${t('payment_failed_title')}: ${getErrorMessage(result, { context: 'supplier_invoice' })}`)
@@ -270,15 +283,16 @@ export function SupplierPaymentDialog({
           // The paid amount is in the invoice's currency (the dialog's helper
           // text says so): the toast must not relabel it as kr.
           description: t('amount_registered_description', {
-            amount: formatCurrency(payAmountNum ?? 0, invoice.currency || 'SEK'),
+            amount: formatCurrency(payment.amount ?? 0, invoice.currency || 'SEK'),
           }),
         })
         onOpenChange(false)
-        setDuplicateCandidates(null)
+        setDuplicate(null)
         await onPaid()
       }
-    } catch (err) {
-      setDialogFailure(`${t('payment_failed_title')}: ${getErrorMessage(err, { context: 'supplier_invoice' })}`)
+    } catch {
+      // No answer: the payment may be booked, and nothing stops a second part payment.
+      setDialogFailure(t('payment_no_answer'))
     } finally {
       setIsProcessing(false)
     }
@@ -289,7 +303,7 @@ export function SupplierPaymentDialog({
       <Dialog open={open} onOpenChange={onOpenChange}>
         <DialogContent
           onKeyDown={(e) =>
-            submitOnEnter(e, () => void handleMarkPaid(false), payTab === 'new' && !isProcessing && editor.validation.isValid)
+            submitOnEnter(e, () => void handleMarkPaid(), payTab === 'new' && !isProcessing && editor.validation.isValid)
           }
         >
           <DialogHeader>
@@ -308,8 +322,9 @@ export function SupplierPaymentDialog({
           />
           <Tabs value={payTab} onValueChange={(v) => setPayTab(v as 'new' | 'existing')}>
             <TabsList className="grid w-full grid-cols-2">
-              <TabsTrigger value="new">{t('tab_new_payment')}</TabsTrigger>
-              <TabsTrigger value="existing">{t('tab_existing_voucher')}</TabsTrigger>
+              {/* While a payment is on its way everything stands still: what is booked is what the dialog shows. */}
+              <TabsTrigger value="new" disabled={isProcessing}>{t('tab_new_payment')}</TabsTrigger>
+              <TabsTrigger value="existing" disabled={isProcessing}>{t('tab_existing_voucher')}</TabsTrigger>
             </TabsList>
             <TabsContent value="new" className="mt-4">
               <div className="space-y-4">
@@ -321,6 +336,7 @@ export function SupplierPaymentDialog({
                     value={paymentDate}
                     max={todayIsoStockholm()}
                     onChange={(e) => setPaymentDate(e.target.value)}
+                    disabled={isProcessing}
                     className="w-full sm:w-48"
                   />
                 </div>
@@ -335,6 +351,7 @@ export function SupplierPaymentDialog({
                       // A SEK figure typed for one amount says nothing about another.
                       setPaySek('')
                     }}
+                    disabled={isProcessing}
                   />
                   <p className="text-xs text-muted-foreground">
                     {t('remaining_to_pay', { amount: formatAmount(invoice.remaining_amount), currency: invoice.currency })}
@@ -349,7 +366,7 @@ export function SupplierPaymentDialog({
                       value={paySek}
                       onChange={(e) => setPaySek(e.target.value)}
                       placeholder={markPaidPreview?.paid_sek != null ? formatAmount(markPaidPreview.paid_sek) : undefined}
-                      disabled={editor.isEdited}
+                      disabled={editor.isEdited || isProcessing}
                       className="w-full sm:w-48 text-right tabular-nums"
                     />
                     {markPaidPreview?.paid_sek != null && (
@@ -369,6 +386,7 @@ export function SupplierPaymentDialog({
                       value={paymentAccount}
                       accounts={paymentAccounts}
                       onChange={setPaymentAccount}
+                      disabled={isProcessing}
                     />
                   )}
                   <p className="text-xs text-muted-foreground">{t('payment_account_help')}</p>
@@ -410,13 +428,13 @@ export function SupplierPaymentDialog({
 
                 <BankAppQrDisclosure qr={bankAppQr} />
 
-                <div className="flex justify-end gap-2">
+                <div className="flex justify-end gap-2" data-dialog-footer="">
                   {dialogFailure && <DialogFailure>{dialogFailure}</DialogFailure>}
-                  <Button variant="ghost" onClick={() => onOpenChange(false)}>
+                  <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={isProcessing}>
                     {t('cancel')}
                   </Button>
                   <Button
-                    onClick={() => handleMarkPaid(false)}
+                    onClick={() => handleMarkPaid()}
                     disabled={isProcessing || !editor.validation.isValid}
                     loading={isProcessing}
                   >
@@ -447,7 +465,7 @@ export function SupplierPaymentDialog({
       <Dialog
         open={duplicateCandidates !== null}
         onOpenChange={(next) => {
-          if (!next) setDuplicateCandidates(null)
+          if (!next) setDuplicate(null)
         }}
       >
         <DialogContent>
@@ -502,10 +520,10 @@ export function SupplierPaymentDialog({
             </div>
             <DialogFooter>
               {dialogFailure && <DialogFailure>{dialogFailure}</DialogFailure>}
-              <Button variant="ghost" onClick={() => setDuplicateCandidates(null)}>
+              <Button variant="ghost" onClick={() => setDuplicate(null)} disabled={isProcessing}>
                 {t('cancel')}
               </Button>
-              <Button variant="outline" onClick={() => handleMarkPaid(true)} disabled={isProcessing} loading={isProcessing}>
+              <Button variant="outline" onClick={() => duplicate && handleMarkPaid(duplicate.payment)} disabled={isProcessing} loading={isProcessing}>
                 {isProcessing ? t('processing') : t('create_voucher_anyway')}
               </Button>
             </DialogFooter>

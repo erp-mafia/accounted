@@ -1,5 +1,6 @@
 import type { Invoice } from '@/types'
 import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
+import { invoiceAwaitsBooking } from './awaits-booking'
 import { effectiveQuoteStatus } from './quote-status'
 import { isInvoiceOverdue, isInvoiceOwed } from './overdue'
 
@@ -14,6 +15,10 @@ import { isInvoiceOverdue, isInvoiceOwed } from './overdue'
 export const INVOICE_LIST_MAIN_TABS = ['all', 'unpaid', 'overdue', 'unsent', 'draft'] as const
 export const INVOICE_LIST_MORE_TABS = [
   'paid',
+  // "Ej bokförda": sent invoices still without a verifikat. Offered only to a
+  // company that books its invoices in a separate step (booksLater in the
+  // context); without it the view is empty.
+  'unbooked',
   // "Hos inkasso": open collection cases past delivery (a registered claim
   // included), plus the cases a person must look at (the Att göra row lands
   // here). The ids come from collection_open_invoice_ids (in_collection) and
@@ -45,14 +50,16 @@ export type AnyListTab = InvoiceListTab | QuoteListTab
 /**
  * The views each list shows as visible segments, first in the toolbar (V7
  * list toolbars: at most five view segments, the rest in the status picker).
- * "Alla" stays the default view and sits last. While collections is in play
- * "Hos inkasso" takes the place of "Osända", which then lives in the picker.
+ * "Alla" stays the default view and sits last. The third place follows the
+ * company: "Hos inkasso" while collections is in play, else "Ej bokförda" when
+ * it books its invoices in a separate step, else "Osända". The ones without
+ * the place live in the picker.
  * A view has one door: the status picker leaves the segment views out, and
  * while one of them is active the picker shows its neutral label with nothing
  * checked.
  */
-export function invoiceListSegmentTabs(collectionsShown: boolean): InvoiceListTab[] {
-  return ['unpaid', 'overdue', collectionsShown ? 'collections' : 'unsent', 'draft', 'all']
+export function invoiceListSegmentTabs(collectionsShown: boolean, booksLater = false): InvoiceListTab[] {
+  return ['unpaid', 'overdue', collectionsShown ? 'collections' : booksLater ? 'unbooked' : 'unsent', 'draft', 'all']
 }
 export const QUOTE_LIST_SEGMENT_TABS: readonly QuoteListTab[] = ['open', 'accepted', 'declined', 'expired', 'all']
 
@@ -97,6 +104,7 @@ type ListInvoice = Pick<Invoice, 'status' | 'invoice_number' | 'credited_invoice
   remaining_amount?: number | null
   /** A credit note is a link or a total below zero (isCreditNoteDocument). */
   total?: number | null
+  journal_entry_id?: string | null
 }
 
 export function documentTypeOf(invoice: Pick<ListInvoice, 'document_type'>): string {
@@ -131,6 +139,18 @@ export interface InvoiceListTabContext {
   collectionAttention?: ReadonlySet<string>
   /** Today (Stockholm, YYYY-MM-DD) for Förfallna; defaults to the current day. */
   today?: string
+  /** The company books its invoices in a separate step (invoiceBookingMoment 'manual'). */
+  booksLater?: boolean
+}
+
+/**
+ * "Ej bokförd", the row's mark and the view alike: a sent invoice waiting for
+ * the Bokför step, in a company that has one. Any other company's invoice
+ * without a verifikat is not left behind: it is booked by its payment, or its
+ * sale came in with a SIE file.
+ */
+export function isUnbookedInList(invoice: ListInvoice, context: Pick<InvoiceListTabContext, 'booksLater'>): boolean {
+  return !!context.booksLater && invoiceAwaitsBooking(invoice)
 }
 
 export function matchesInvoiceListTab(invoice: ListInvoice, tab: InvoiceListTab, context: InvoiceListTabContext = {}): boolean {
@@ -163,6 +183,8 @@ export function matchesInvoiceListTab(invoice: ListInvoice, tab: InvoiceListTab,
     case 'paid':
       // An imported credit note can carry 'paid': it is in Kreditfakturor.
       return invoice.status === 'paid' && !isCreditNote
+    case 'unbooked':
+      return isUnbookedInList(invoice, context)
     case 'written_off':
       return invoice.status === 'written_off'
     case 'collections':

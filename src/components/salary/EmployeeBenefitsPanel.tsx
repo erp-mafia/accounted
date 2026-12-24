@@ -16,12 +16,14 @@ import {
   DialogTitle,
   useDialogFailure,
 } from '@/components/ui/dialog'
+import { AttnLine } from '@/components/ui/attn-line'
 import { DetailSection } from '@/components/ui/detail-section'
 import { HelpPopover } from '@/components/ui/help-popover'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 import { LoadError } from '@/components/ui/empty-state'
 import { useToast } from '@/components/ui/use-toast'
 import { formatCurrency, formatDate } from '@/lib/utils'
+import { answerOf } from '@/lib/browser/answer'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { RowFailure, useRowFailure } from '@/components/ui/row-failure'
@@ -58,6 +60,7 @@ const ROW_ACTION_CLASS =
 
 export function EmployeeBenefitsPanel({ employeeId, canWrite }: { employeeId: string; canWrite: boolean }) {
   const t = useTranslations('salary_employee')
+  const tCommon = useTranslations('common')
   const { toast } = useToast()
   const [benefits, setBenefits] = useState<EmployeeBenefit[]>([])
   const [loading, setLoading] = useState(true)
@@ -79,12 +82,9 @@ export function EmployeeBenefitsPanel({ employeeId, canWrite }: { employeeId: st
 
   async function load() {
     setLoading(true)
-    const res = await fetch(`/api/salary/employees/${employeeId}/benefits`).catch(() => null) // unreachable: loadFailed
-    if (res?.ok) {
-      const { data } = await res.json()
-      setBenefits(data || [])
-    }
-    setLoadFailed(!res?.ok)
+    const { ok, result } = await answerOf<{ data: EmployeeBenefit[] }>(fetch(`/api/salary/employees/${employeeId}/benefits`))
+    if (ok) setBenefits(result.data ?? [])
+    setLoadFailed(!ok)
     setLoading(false)
   }
 
@@ -118,19 +118,24 @@ export function EmployeeBenefitsPanel({ employeeId, canWrite }: { employeeId: st
       body.monthly_value = parseFloat(monthlyValue) || 0
     }
 
-    const res = await fetch(`/api/salary/employees/${employeeId}/benefits`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    })
+    const { ok, status, result, lost } = await answerOf(
+      fetch(`/api/salary/employees/${employeeId}/benefits`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      }),
+    )
 
-    if (res.ok) {
+    if (ok) {
       toast({ title: t('benefits_added') })
       reset()
       await load()
+    } else if (lost) {
+      // It may be saved, and a second one is taxed twice: the list, read again, says which.
+      setAddFailure(tCommon('save_no_answer'))
+      void load()
     } else {
-      const result = await res.json()
-      setAddFailure(`${t('benefits_save_failed')}: ${getErrorMessage(result, { statusCode: res.status })}`)
+      setAddFailure(`${t('benefits_save_failed')}: ${getErrorMessage(result, { statusCode: status })}`)
     }
     setSubmitting(false)
   }
@@ -172,6 +177,9 @@ export function EmployeeBenefitsPanel({ employeeId, canWrite }: { employeeId: st
         ) : undefined
       }
     >
+      {loadFailed && !loading && benefits.length > 0 && (
+        <AttnLine action={{ label: tCommon('retry'), onClick: () => void load() }}>{tCommon('refresh_failed')}</AttnLine>
+      )}
       {loading ? (
         <LateReveal className="space-y-3">
           <Skeleton className="h-4 w-full" />

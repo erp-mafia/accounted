@@ -473,7 +473,7 @@ describe('Fortnox supplier-invoice files (PH 176)', () => {
 
     expect(result).toMatchObject({ linked: 2, unmatched: 1 })
     expect(result.unmatchedSamples).toEqual([
-      { uploadId: `si:112:${FILE_SI_112}`, voucher: 'D17', date: '2024-01-01', reason: 'only_reversed' },
+      { uploadId: `si:112:${FILE_SI_112}`, voucher: 'D17', date: '2024-01-01', reason: 'only_reversed', fileName: 'faktura-2024-03.pdf' },
     ])
     expect(requested()).not.toContain(`/archive/${FILE_SI_112}`)
   })

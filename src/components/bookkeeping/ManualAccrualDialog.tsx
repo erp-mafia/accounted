@@ -11,7 +11,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { useToast } from '@/components/ui/use-toast'
 import { useCompanyOptional } from '@/contexts/CompanyContext'
 import { useFiscalPeriods } from '@/lib/reference-data/hooks'
-import { formatCurrency } from '@/lib/utils'
+import { cn, formatCurrency, formatDate } from '@/lib/utils'
 import { formatAmountInput, parseAmountInput, sumOre } from '@/lib/money'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import {
@@ -20,8 +20,13 @@ import {
   accrualThresholdSek,
   shouldShowK2AccrualHint,
 } from './accrual-k2-hint'
-import { DEFAULT_PREPAID_EXPENSE_ACCOUNT, isInterimBalanceAccount } from '@/lib/bookkeeping/accruals/account-suggestions'
+import {
+  DEFAULT_PREPAID_EXPENSE_ACCOUNT,
+  isAccruedBalanceAccount,
+  isInterimBalanceAccount,
+} from '@/lib/bookkeeping/accruals/account-suggestions'
 import { isBasResultAccount } from '@/lib/bookkeeping/result-account-ranges'
+import { AccrualReleaseDaySelect, releaseDayOf } from './AccrualReleaseDaySelect'
 
 export interface ManualAccrualPrefill {
   direction?: 'expense' | 'revenue'
@@ -34,7 +39,8 @@ export interface ManualAccrualPrefill {
 }
 
 interface Preview {
-  installments: Array<{ period_month: string; amount: number }>
+  /** booking_date is null for a month already due that no open period can take. */
+  installments: Array<{ period_month: string; amount: number; booking_date: string | null }>
 }
 
 /** What remains on the account (GET /api/bookkeeping/accruals/available). */
@@ -48,7 +54,7 @@ interface Room {
  * ("Periodisera" on the verifikat page) or from the ingående balans
  * (Periodiseringar). The amount prefills with what remains on the balance
  * account, which the dialog shows; the user enters the first month not yet
- * released, previews the months and confirms.
+ * released and the day the months book on, previews the months and confirms.
  */
 export function ManualAccrualDialog({
   open,
@@ -74,6 +80,7 @@ export function ManualAccrualDialog({
   const [targetAccount, setTargetAccount] = useState('')
   const [periodStart, setPeriodStart] = useState('')
   const [months, setMonths] = useState('12')
+  const [day, setDay] = useState('')
   const [description, setDescription] = useState('')
   const [preview, setPreview] = useState<Preview | null>(null)
   const [room, setRoom] = useState<Room | null>(null)
@@ -94,6 +101,7 @@ export function ManualAccrualDialog({
     setTargetAccount(prefill?.target_account ?? '')
     setPeriodStart('')
     setMonths('12')
+    setDay('')
     setDescription(prefill?.description ?? '')
     setPreview(null)
   }, [open, prefill])
@@ -145,6 +153,8 @@ export function ManualAccrualDialog({
 
   const amountNumber = parseAmountInput(amount) ?? 0
   const monthsNumber = Number(months)
+  // An upplupen post books on each month's last day: no day to pick.
+  const accrued = isAccruedBalanceAccount(direction, balanceAccount)
 
   function body(dryRun: boolean) {
     return {
@@ -154,6 +164,7 @@ export function ManualAccrualDialog({
       target_account: targetAccount,
       period_start: periodStart,
       months: monthsNumber,
+      ...(accrued ? {} : { release_day: releaseDayOf(day) }),
       description: description.trim(),
       ...(originId ? { origin_journal_entry_id: originId } : {}),
       dry_run: dryRun,
@@ -262,10 +273,16 @@ export function ManualAccrualDialog({
             <Label htmlFor="manual-accrual-months">{t('manual_months')}</Label>
             <Input id="manual-accrual-months" type="number" min="1" max="120" step="1" value={months} onChange={(event) => edit(() => setMonths(event.target.value))} />
           </div>
-        </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="manual-accrual-description">{t('manual_description_label')}</Label>
-          <Input id="manual-accrual-description" value={description} onChange={(event) => edit(() => setDescription(event.target.value))} />
+          {!accrued && (
+            <div className="space-y-1.5">
+              <Label>{t('replan_day_label')}</Label>
+              <AccrualReleaseDaySelect value={day} onChange={(value) => edit(() => setDay(value))} />
+            </div>
+          )}
+          <div className={cn('space-y-1.5', accrued && 'sm:col-span-2')}>
+            <Label htmlFor="manual-accrual-description">{t('manual_description_label')}</Label>
+            <Input id="manual-accrual-description" value={description} onChange={(event) => edit(() => setDescription(event.target.value))} />
+          </div>
         </div>
         <div className="space-y-1 text-xs text-muted-foreground">
           {roomLoading && !room ? (
@@ -298,6 +315,11 @@ export function ManualAccrualDialog({
                   {preview.installments.map((installment) => (
                     <tr key={installment.period_month} className="border-t-hairline">
                       <td className="py-1.5 tabular-nums">{installment.period_month.slice(0, 7)}</td>
+                      <td className="py-1.5 text-xs text-muted-foreground">
+                        {installment.booking_date
+                          ? t('manual_preview_day', { date: formatDate(installment.booking_date) })
+                          : t('manual_preview_no_period')}
+                      </td>
                       <td className="py-1.5 text-right tabular-nums">{formatCurrency(installment.amount)}</td>
                     </tr>
                   ))}

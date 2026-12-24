@@ -704,7 +704,7 @@ Example response `200`:
 **Create a periodisering by hand for an amount on 17xx/29xx that no invoice line in Accounted carries, with monthly catch-up.**
 `scope:bookkeeping:write · risk:medium · idempotent · dry-run · reversible`
 
-Ny periodisering. Spreads amount_sek over calendar months with the same installments and catch-up as an invoice plan. For a deferral (förutbetald kostnad on 17xx, förutbetald intäkt on 29xx) amount_sek is what remains to dissolve: it may not exceed the balance left on balance_account (from its latest ingående balans on, after every month already dissolved, by Accounted, by hand or by an imported voucher from an earlier system) less the months not yet posted of other active plans on the account, nor what the origin verifikat or ingående balans put there. Start at the first month not yet dissolved. An upplupen kostnad (29xx) or intäkt (17xx) has no such limit. Months already begun post at approval; the rest post through the nightly accrual run. Dry-runnable: the dry run answers the months and available_sek and writes nothing.
+Ny periodisering. Spreads amount_sek over calendar months with the same installments and catch-up as an invoice plan. For a deferral (förutbetald kostnad on 17xx, förutbetald intäkt on 29xx) amount_sek is what remains to dissolve: it may not exceed the balance left on balance_account (from its latest ingående balans on, after every month already dissolved, by Accounted, by hand or by an imported voucher from an earlier system) less the months not yet posted of other active plans on the account, nor what the origin verifikat or ingående balans put there. Start at the first month not yet dissolved. An upplupen kostnad (29xx) or intäkt (17xx) has no such limit. release_day sets the day each month books on, the first month included (1-31, clamped to the month end, so 31 is the last day; the first of the month when omitted). Months already begun post at approval, a deferral's once its day has come; the rest post through the nightly accrual run. Dry-runnable: the dry run answers each month with the day it books on (booking_date; null for a month already due that no open period can take), and available_sek, and writes nothing.
 
 **Use when:** A migration brought a running periodisering whose remaining months must keep dissolving, or a bank booking or the ingående balans put an annual insurance, licence or rent on 17xx/29xx without an invoice line in Accounted.
 **Do not use for:** An invoice line in Accounted (periodisera on that line), changing an existing plan (replan it), or undoing one (cancel it).
@@ -713,6 +713,7 @@ Ny periodisering. Spreads amount_sek over calendar months with the same installm
 - For a migrated plan give the REMAINING amount and the first month not yet dissolved: the earlier system's dissolutions are already in the books, and booking a month twice is refused with 400 ACCRUAL_BALANCE_EXCEEDED (details.available_sek says what is left).
 - Without origin_journal_entry_id a deferral comes from the ingående balans: 400 ACCRUAL_OPENING_BALANCE_MISSING when the account has none. A reversed origin is refused (ACCRUAL_ORIGIN_REVERSED).
 - Give either months (1-120) or period_end. The amount is split in öre over every calendar month and sums exactly to amount_sek. target_account must be a resultatkonto, 3xxx-8xxx.
+- Give release_day here when the first month should not book on the first: a month already posted keeps its date in a re-plan.
 - Reversing the origin verifikat later cancels the plan and stornoes the months it posted.
 
 | Parameter | In | Type | Required | Notes |
@@ -731,6 +732,7 @@ Request body:
   period_start: string,
   months?: number,
   period_end?: string,
+  release_day?: number | null,
   description: string,
   dimensions?: Record<string, string>,
   origin_journal_entry_id?: string
@@ -746,6 +748,7 @@ Example request:
   "target_account": "6570",
   "period_start": "2026-07-01",
   "months": 6,
+  "release_day": 31,
   "description": "Årsavgift bankpaket, resterande månader",
   "origin_journal_entry_id": "5b1e…"
 }
@@ -765,7 +768,8 @@ Response `200`:
     period_end: string,
     months: number,
     origin_journal_entry_id: string | null,
-    posting_floor_date: string
+    posting_floor_date: string,
+    release_day: number | null
   },
   meta: {
     request_id: string,
@@ -793,7 +797,8 @@ Example response `200`:
     "period_end": "2026-12-31",
     "months": 6,
     "origin_journal_entry_id": "5b1e…",
-    "posting_floor_date": "2026-01-10"
+    "posting_floor_date": "2026-01-10",
+    "release_day": 31
   },
   "meta": {
     "request_id": "req_…",
@@ -868,12 +873,12 @@ Example response `200`:
 
 ### `POST /api/v1/companies/{companyId}/accrual-schedules/{id}/replan`
 
-**Re-plan the months of a periodisering that are not yet posted: a new period end and/or the day each month books on.**
+**Re-plan the months of a periodisering that are not yet posted (a new period end, the day each month books on), or rename it.**
 `scope:bookkeeping:write · risk:low · idempotent · dry-run · reversible`
 
-Ändra periodisering. Posted months and their verifikat stay exactly as they are; what remains (total minus posted) is split equally over the calendar months of the new period that have no posted month, the same split a new schedule gets. release_day sets the day each month books on (1-31, clamped to the month end, so 31 is the last day; null is the first of the month). Months whose day has already come are booked at once. A deferral only (förutbetald kostnad 17xx, förutbetald intäkt 29xx): an upplupen kostnad is refused. Dry-runnable: the dry run answers the months before and after and writes nothing.
+Ändra periodisering. Posted months and their verifikat stay exactly as they are; what remains (total minus posted) is split equally over the calendar months of the new period that have no posted month, the same split a new schedule gets. release_day sets the day each month books on (1-31, clamped to the month end, so 31 is the last day; null is the first of the month). Months whose day has already come are booked at once. description renames the periodisering: months already posted keep their text, and a new name alone moves and posts nothing. A deferral only (förutbetald kostnad 17xx, förutbetald intäkt 29xx): an upplupen kostnad is refused. Dry-runnable: the dry run answers the months before and after and writes nothing.
 
-**Use when:** The service period of a periodiserad invoice line changed (a contract ends early or runs longer), or the months should book on the day the period starts, e.g. the 14th for a rent running 14th to 13th.
+**Use when:** The service period of a periodiserad invoice line changed (a contract ends early or runs longer), or the months should book on the day the period starts, e.g. the 14th for a rent running 14th to 13th. Also to rename a running periodisering.
 **Do not use for:** Changing months already posted (correct those verifikat, or credit the invoice), booking the whole remainder now (Lös upp nu), or an upplupen kostnad on 29xx.
 
 **Pitfalls:**
@@ -890,7 +895,7 @@ Example response `200`:
 
 Request body:
 ```ts
-{ period_end?: string, release_day?: number | null }
+{ period_end?: string, release_day?: number | null, description?: string }
 ```
 
 Example request:
@@ -911,6 +916,8 @@ Response `200`:
     period_end_after: string,
     release_day_before: number | null,
     release_day_after: number | null,
+    description_before: string | null,
+    description_after: string | null,
     remaining_amount: number,
     before: { period_month: string, amount: number, booking_date: string }[],
     after: { period_month: string, amount: number, booking_date: string }[],
@@ -938,6 +945,8 @@ Example response `200`:
     "period_end_after": "2027-06-30",
     "release_day_before": null,
     "release_day_after": 14,
+    "description_before": "Lokalhyra",
+    "description_after": "Lokalhyra",
     "remaining_amount": 4000,
     "before": [
       {

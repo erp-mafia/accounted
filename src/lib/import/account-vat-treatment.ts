@@ -9,7 +9,7 @@ import {
   type AccountVatTreatment,
 } from '@/lib/vat/account-vat-treatment'
 import { revenueAccountNeedsVatCode } from '@/lib/reports/vat-revenue-accounts'
-import { ACCOUNT_TO_BOX, seededVatRate } from '@/lib/vat/moms-box-mapping'
+import { ACCOUNT_TO_BOX, createdVatRate, seededVatRate } from '@/lib/vat/moms-box-mapping'
 import { rcBasisPairFinding, type RcBasisPairFinding } from './rc-basis-pairs'
 import type { AccountMapping } from './types'
 
@@ -318,13 +318,26 @@ function momskodVatRate(row: AccountMapping, treatment: AccountVatTreatment | nu
 /**
  * The momssats the kontoplan has on the row's account, and whether the company
  * chose it: it is neither the one the account was created with (seededVatRate)
- * nor the own one of the momskod it has there.
+ * nor the own one of the momskod it has there. Undefined where the kontoplan
+ * lacks the account.
  */
 function vatRateInChart(row: AccountMapping, account: BASAccount | undefined): AccountMapping['vatRateInChart'] {
-  const rate = account?.default_vat_rate ?? null
+  if (!account) return undefined
+  const rate = account.default_vat_rate ?? null
   if (rate === null) return null
-  const own = momskodVatRate(row, account?.default_vat_treatment)
+  const own = momskodVatRate(row, account.default_vat_treatment)
   return { rate, chosen: rate !== seededVatRate(row.targetAccount) && rate !== own }
+}
+
+/**
+ * The momssats of a row without a momskod: the kontoplan's, or for an account
+ * the kontoplan lacks the one the database creates it with. The import creates
+ * the account and then writes what the row says, so "none" would erase it.
+ */
+function vatRateWithoutMomskod(row: AccountMapping): AccountMapping['vatRateInChart'] {
+  if (row.vatRateInChart !== undefined) return row.vatRateInChart
+  const rate = createdVatRate(row.targetAccount)
+  return rate === null ? null : { rate, chosen: false }
 }
 
 /** 0 % on a reverse-charge purchase says that the supplier charges no moms, not at which sats the buyer reports it. */
@@ -370,7 +383,7 @@ function contradictsCompanyVatRate(row: AccountMapping): boolean {
 function vatRateAfterPick(row: AccountMapping, treatment: AccountVatTreatment | null) {
   const shown = { rate: row.defaultVatRate ?? null, chosen: Boolean(row.vatRateChosen) }
   const stands = shown.chosen && !row.vatTreatmentSuggested
-  if (!treatment) return stands ? shown : row.vatRateInChart ?? shown
+  if (!treatment) return stands ? shown : vatRateWithoutMomskod(row) ?? shown
   const own = momskodVatRate(row, treatment)
   // "None" stands only beside a momskod without a sats of its own.
   const givesWay = shown.rate === null ? own !== null : isSuppliersZero(row, treatment, shown.rate)
@@ -516,7 +529,9 @@ export function enrichAccountMappingsWithVat(
     return {
       ...row,
       defaultVatTreatment: suggestion?.treatment ?? null,
-      ...(suggestion && rateBeside(row, suggestion.treatment, suggestion.rate ?? rate)),
+      ...(suggestion
+        ? rateBeside(row, suggestion.treatment, suggestion.rate ?? rate)
+        : { defaultVatRate: vatRateWithoutMomskod(row)?.rate ?? null }),
       vatTreatmentSuggested: Boolean(suggestion),
       vatTreatmentReviewed: false,
       requiresVatTreatmentReview: accountClass === 3 || accountClass === 4 || Boolean(suggestion),

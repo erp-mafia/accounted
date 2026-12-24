@@ -86,6 +86,7 @@ function world(input: {
   junction?: Row[]
   supplierInvoicePayments?: Row[]
   vatRegistered?: boolean | null
+  orgNumber?: string
 }) {
   return createRowsMockSupabase(
     {
@@ -98,8 +99,12 @@ function world(input: {
       invoice_payments: [],
       supplier_invoices: [],
       supplier_invoice_payments: input.supplierInvoicePayments ?? [],
-      ...(input.vatRegistered !== undefined
-        ? { company_settings: [{ company_id: COMPANY, vat_registered: input.vatRegistered }] }
+      ...(input.vatRegistered !== undefined || input.orgNumber !== undefined
+        ? {
+            company_settings: [
+              { company_id: COMPANY, vat_registered: input.vatRegistered, org_number: input.orgNumber, entity_type: 'aktiebolag' },
+            ],
+          }
         : {}),
     },
     writes,
@@ -150,6 +155,21 @@ describe('explicit links teach at once', () => {
         last_seen_date: '2026-11-03',
       },
     })
+  })
+
+  it("learns nothing from a payment only the company's own OCR names", async () => {
+    const text = 'Inbet 1655446688087'
+    const link = async (orgNumber: string) => {
+      const supabase = world({
+        rows: [bankRow('tx-1', 'je-1', { original_description: text, description: text })],
+        entries: [verifikat('je-1', [['1630', 10000, 0], ['1930', 0, 10000]])],
+        orgNumber,
+      })
+      return learnFromBankLink(supabase as never, COMPANY, { transactionId: 'tx-1', journalEntryId: 'je-1' }, 'explicit')
+    }
+    expect(await link('554466-8808')).toMatchObject({ reason: 'no_counterparty' })
+    expect(templateWrites()).toEqual([])
+    expect(await link('556012-3456')).toEqual({ outcome: 'learned' })
   })
 
   it('learns a simple cost with its moms on the legacy fields', async () => {

@@ -106,8 +106,10 @@ export function ConfirmationDialog({
 
           {/* A plain row, not DialogFooter: that one draws a hairline of its
               own, and this block already has the one above it. On a phone the
-              buttons stack full width at 44px, as in every dialog footer. */}
-          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-end max-sm:[&>button]:h-11 max-sm:[&>button]:w-full">
+              buttons stack full width at 44px, as in every dialog footer.
+              Marked as one, so the X waits for the answer as Tillbaka does
+              (waitsForAnswer). */}
+          <div data-dialog-footer="" className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-end max-sm:[&>button]:h-11 max-sm:[&>button]:w-full">
             <Button
               variant="ghost"
               onClick={() => onOpenChange(false)}

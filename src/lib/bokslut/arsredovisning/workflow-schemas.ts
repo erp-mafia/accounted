@@ -38,20 +38,16 @@ import {
 import { STATED_EQUITY_KINDS, STATED_EQUITY_POSTS, statedEquityAmountIssue } from './balance-file-equity'
 import { COMPARISON_FIGURE_LIMIT, comparisonFigureAmountIssue } from './comparison-figure-amount'
 import { ISO_DATE_MESSAGE, ISO_DATE_RE } from '@/lib/invariants/iso-date'
+import { storableText } from '@/lib/invariants/storable-text'
 
 /** Every requirement id of the disclosure matrix (disclosures/index.ts). */
 const DISCLOSURE_IDS = DISCLOSURE_REQUIREMENTS.map((requirement) => requirement.id) as [string, ...string[]]
 const EQUITY_KINDS = [...USER_CLASSIFIABLE_KINDS] as [string, ...string[]]
 const STATED_KINDS = [...STATED_EQUITY_KINDS] as [string, ...string[]]
 
-// Strip non-printable control characters that would corrupt PDF output or
-// mislead a human reader of the årsredovisning. Whitelist printable ASCII
-// + every byte >= 0x20 (covers Latin-1 + UTF-8 multi-byte sequences) while
-// allowing tab/LF/CR for legitimate line breaks.
-const stripControlChars = (s: string): string =>
-  s.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '')
-
-const sanitizedText = (max: number) => z.string().max(max).transform(stripControlChars)
+// Without the control characters that would corrupt PDF output or mislead a
+// human reader of the årsredovisning; line breaks stay.
+const sanitizedText = (max: number) => z.string().max(max).transform(storableText)
 
 /**
  * Narrative overrides (förvaltningsberättelse, resultatdisposition, the ÅRL
