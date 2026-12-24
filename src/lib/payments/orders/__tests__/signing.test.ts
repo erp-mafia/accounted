@@ -1558,6 +1558,23 @@ describe('restartPaymentSigning', () => {
       expect(onClaimed).not.toHaveBeenCalled()
     })
 
+    it('signs none of them when one had left before the press, or leaves between the reads and the move', async () => {
+      const provider = fakeProvider()
+      registerPaymentInitiationProvider(provider)
+      db.setTable('payment_order_batches', { data: basket() })
+      db.setTable('payment_orders', { data: [both[0]] })
+      expect(await fromLink()).toEqual(changed)
+      expect(db.findCalls('rpc:rebatch_payment_orders_for_signing', 'rpc')).toEqual([])
+
+      db.setTable('payment_orders', { data: both })
+      db.setTable('rpc:rebatch_payment_orders_for_signing', { data: { ok: true, same: false, batch: batch({ id: 'batch-2', signing_target: 'payment', order_count: 1 }), orders: [both[0]] } })
+      expect(await fromLink()).toEqual(changed)
+
+      expect(provider.createSigningBasket).not.toHaveBeenCalled()
+      expect(provider.startSigning).not.toHaveBeenCalled()
+      expect(onClaimed).not.toHaveBeenCalled()
+    })
+
     it('makes none of them anew when the bank takes no second BankID on them and one is let go for good', async () => {
       const provider = fakeProvider({ startSigning: vi.fn().mockRejectedValue(new PaymentProviderError('format', 'FORMAT_ERROR', false, 400)) })
       registerPaymentInitiationProvider(provider)
@@ -2652,6 +2669,27 @@ describe('the second signature at a bank that takes it through the API', () => {
     expect(provider.cancelPayment).not.toHaveBeenCalled()
     expect(releases()).toEqual([])
     expect(batchPatches()).toEqual([])
+  })
+
+  it('signs what still waits when the bank has let one payment go, but nothing of a payment signing link: its page shows them all', async () => {
+    const left = [patc[0], { ...patc[1], status: 'rejected' as const, provider_status: 'RJCT' }]
+    const start = (linkOrderIds?: string[]) => {
+      const provider = fakeProvider({
+        getPaymentState: vi.fn().mockResolvedValueOnce(PATC_API).mockResolvedValueOnce({ providerStatus: 'RJCT', status: 'rejected', messages: [] }),
+      })
+      registerPaymentInitiationProvider(provider)
+      db.setTable('payment_order_batches', [{ data: waiting }, { data: waiting }, { data: secondOpen }])
+      db.setTable('payment_orders', [{ data: patc }, { data: [{ id: 'o1' }] }, { data: [{ id: 'o2' }] }, { data: left }])
+      return { provider, answer: startSecondSignature(ctx, { batchId: 'batch-1', method: 'qr', signer: SECOND, linkOrderIds }) }
+    }
+
+    const fromLink = start(['o1', 'o2'])
+    expect(await fromLink.answer).toEqual({ ok: false, code: 'PAYMENT_SIGNING_LINK_ORDERS_CHANGED' })
+    expect(fromLink.provider.startSigning).not.toHaveBeenCalled()
+
+    const fromBetalningar = start()
+    expect(await fromBetalningar.answer).toMatchObject({ ok: true, data: { status: 'awaiting_signature' } })
+    expect(fromBetalningar.provider.startSigning).toHaveBeenCalledTimes(1)
   })
 
   it('ends the signing without a BankID when the payments were signed in the online bank meanwhile', async () => {

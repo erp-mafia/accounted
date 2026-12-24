@@ -105,9 +105,16 @@ beforeEach(() => {
   db.setTable('companies', { data: { name: 'Bolaget AB', team_id: null } })
   db.setTable('profiles', { data: { full_name: 'Karin Byråsson' } })
   db.setTable('payment_orders', { data: [orderRow(O1), orderRow(O2)] })
-  signing.startPaymentSigning.mockResolvedValue({ ok: true, data: view('awaiting_signature') })
+  // Both tell which signing the payments were claimed into, before the bank is asked for anything.
+  signing.startPaymentSigning.mockImplementation(async (_op, input) => {
+    await input.onClaimed(BATCH)
+    return { ok: true, data: view('awaiting_signature') }
+  })
   signing.pollPaymentSigning.mockResolvedValue({ ok: true, data: view('awaiting_signature') })
-  signing.restartPaymentSigning.mockResolvedValue({ ok: true, data: view('awaiting_signature') })
+  signing.restartPaymentSigning.mockImplementation(async (_op, input) => {
+    await input.onClaimed(BATCH)
+    return { ok: true, data: view('awaiting_signature') }
+  })
   signing.startSecondSignature.mockResolvedValue({ ok: true, data: view('awaiting_signature') })
 })
 
@@ -257,18 +264,22 @@ describe('POST /api/betala/:token/signing', () => {
     expect(db.payloads('payment_signing_links', 'update')).toEqual([{ batch_id: BATCH }])
   })
 
-  it.each([
-    ['once, when the first note was kept', null, 1],
-    ['again when the bank has answered, when the first note was lost', { code: '08006', message: 'connection reset' }, 2],
-  ])('remembers its signing %s', async (_, lost, notes) => {
-    const token = freshToken()
-    db.setTable('payment_signing_links', [{ data: link() }, { data: null, error: lost }, { data: null }])
-    signing.startPaymentSigning.mockImplementation(async (_op, input) => {
-      await input.onClaimed(BATCH)
-      return { ok: true, data: view('awaiting_signature') }
-    })
-    expect((await start(post(`/api/betala/${token}/signing`, { method: 'qr', personal_number: PN }), tokenParams(token))).status).toBe(200)
-    expect(db.payloads('payment_signing_links', 'update')).toEqual(Array(notes).fill({ batch_id: BATCH }))
+  it('writes the note again when the bank has answered, should it have been lost: also when it refused, or the next press would read the payments as changed', async () => {
+    const lost = { code: '08006', message: 'connection reset' }
+    for (const [answer, status] of [
+      [{ ok: true, data: view('awaiting_signature') }, 200],
+      [{ ok: false, code: 'PAYMENT_PROVIDER_UNAVAILABLE' }, 503],
+    ] as const) {
+      const token = freshToken()
+      db.setTable('payment_signing_links', [{ data: link() }, { data: null, error: lost }, { data: null }])
+      signing.startPaymentSigning.mockImplementationOnce(async (_op, input) => {
+        await input.onClaimed(BATCH)
+        return answer
+      })
+      const before = db.payloads('payment_signing_links', 'update').length
+      expect((await start(post(`/api/betala/${token}/signing`, { method: 'qr', personal_number: PN }), tokenParams(token))).status).toBe(status)
+      expect(db.payloads('payment_signing_links', 'update').slice(before)).toEqual([{ batch_id: BATCH }, { batch_id: BATCH }])
+    }
   })
 
   describe('pressed again once the first press moved the payments', () => {
@@ -406,6 +417,7 @@ describe('POST /api/betala/:token/signing', () => {
       signer: { personalNumber: PN, ipAddress: '203.0.113.9', userAgent: 'Browser/1.0', lookupOnFile: false },
       returnOrigin: 'https://app.accounted.se',
       returnPath: `/betala/${token}`,
+      linkOrderIds: [O1, O2],
     })
     expect(db.payloads('payment_signing_links', 'update')).toEqual([])
   })
@@ -494,9 +506,13 @@ describe('POST /api/betala/:token/signing/:id/restart', () => {
     })
     expect(db.payloads('payment_signing_links', 'update')).toEqual([{ batch_id: NEW_BATCH }])
 
-    // Also when the first note of the move was lost.
+    // Also when the first note of the move was lost and the bank then refused.
     db.setTable('payment_signing_links', [{ data: link({ batch_id: BATCH }) }, { data: null, error: { code: '08006', message: 'connection reset' } }, { data: null }])
-    expect((await restart(post(`/api/betala/${token}/signing/${BATCH}/restart`, { method: 'qr', personal_number: PN }), idParams(token, BATCH))).status).toBe(200)
+    signing.restartPaymentSigning.mockImplementation(async (_op, input) => {
+      await input.onClaimed(NEW_BATCH)
+      return { ok: false, code: 'PAYMENT_PROVIDER_UNAVAILABLE' }
+    })
+    expect((await restart(post(`/api/betala/${token}/signing/${BATCH}/restart`, { method: 'qr', personal_number: PN }), idParams(token, BATCH))).status).toBe(503)
     expect(db.payloads('payment_signing_links', 'update')).toEqual(Array(3).fill({ batch_id: NEW_BATCH }))
   })
 

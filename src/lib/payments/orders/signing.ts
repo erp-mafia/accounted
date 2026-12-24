@@ -1445,6 +1445,9 @@ export async function restartPaymentSigning(
       details: { rebatch_code: moved.code, rebatch_details: moved.details as Record<string, unknown> | undefined },
     }
   }
+  // One was let go between those reads and the move: nothing is signed then
+  // either, and the ones that moved wait to be signed again in Betalningar.
+  if (!signsWholeLink(input, moved.orders)) return { ok: false, code: 'PAYMENT_SIGNING_LINK_ORDERS_CHANGED' }
   let next = moved.batch
   await tellClaimed(ctx, input.onClaimed, next.id)
   // The payments keep the PSU-ID they were created with, and the signing the
@@ -1623,11 +1626,12 @@ async function recreateAfterExpiredSigning(
  * current-signing columns name this attempt (secondSignatureOpen), so the
  * poll follows it. Nothing is created or cancelled here, and a refusal leaves
  * the payments where they were: the first signature stands, and this or
- * another signatory signs again.
+ * another signatory signs again. For a payment signing link nothing is signed
+ * once one of its payments no longer waits (linkOrderIds, as at a restart).
  */
 export async function startSecondSignature(
   ctx: OperationContext,
-  input: { batchId: string; method: SigningMethod; signer: SignerInput; returnOrigin?: string | null; returnPath?: string | null },
+  input: { batchId: string; method: SigningMethod; signer: SignerInput; returnOrigin?: string | null; returnPath?: string | null } & Pick<RestartCaller, 'linkOrderIds'>,
 ): Promise<OperationOutcome<SigningView>> {
   const provider = await getPaymentInitiationProvider(ctx.companyId)
   if (!provider) return { ok: false, code: 'PAYMENTS_UNAVAILABLE' }
@@ -1675,6 +1679,7 @@ export async function startSecondSignature(
     const statuses = current.orders.filter((o) => o.provider_payment_id).map((o) => o.status)
     return { ok: true, data: await endSecondSignature(writer, ctx, current, statuses, null) }
   }
+  if (!signsWholeLink(input, current.orders.filter(awaitsSecondSigner))) return { ok: false, code: 'PAYMENT_SIGNING_LINK_ORDERS_CHANGED' }
   const target = signingTargetOf(current.batch, current.orders)
   if (!target) return { ok: false, code: 'PAYMENT_SIGNING_NOT_ACTIVE' }
 

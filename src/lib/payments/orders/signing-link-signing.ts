@@ -27,17 +27,19 @@ export function linkSigningToContinue({ state, batch }: Pick<Awaited<ReturnType<
 
 /**
  * Notes on the link which signing its payments are in: as soon as they are
- * claimed, before the bank is asked for anything, and again once the bank has
- * answered should that note have been lost. A lost note costs nothing the
- * poll cannot recover (signingBelongsToLink).
+ * claimed, before the bank is asked for anything. Called once more, without a
+ * signing, when the bank has answered, whatever it answered: should that note
+ * have been lost, the next press would read the payments as changed elsewhere.
  */
-export function linkSigningNote({ link, service, log }: SigningLinkRouteContext): (batchId: string) => Promise<void> {
+export function linkSigningNote({ link, service, log }: SigningLinkRouteContext): (batchId?: string) => Promise<void> {
+  let claimed = link.batch_id
   let noted = link.batch_id
   return async (batchId) => {
-    if (batchId === noted) return
+    claimed = batchId ?? claimed
+    if (claimed === null || claimed === noted) return
     try {
-      await recordSigningLinkBatch(service, link.id, batchId)
-      noted = batchId
+      await recordSigningLinkBatch(service, link.id, claimed)
+      noted = claimed
     } catch (error) {
       log.warn('payment signing link batch not recorded', { message: error instanceof Error ? error.message : String(error) })
     }
@@ -90,6 +92,7 @@ export async function answerLinkRestart(
     linkOrderIds: link.order_ids,
     onClaimed: note,
   })
+  await note()
   if (!outcome.ok) {
     if (outcome.code === 'PAYMENT_SIGNING_NOT_ACTIVE' || outcome.code === 'PAYMENT_SIGNING_NOTHING_TO_SIGN') {
       const signing = linkSigningToContinue(await loadSigningLinkBasket(service, link))
@@ -99,6 +102,5 @@ export async function answerLinkRestart(
     return sessionFailureResponse({ ...outcome, code }, log, requestId)
   }
   if (outcome.dryRun) return NextResponse.json({ data: outcome.preview })
-  await note(outcome.data.batch_id)
   return NextResponse.json({ data: outcome.data })
 }
