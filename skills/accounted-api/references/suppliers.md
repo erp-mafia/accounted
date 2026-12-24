@@ -1486,7 +1486,7 @@ Creates a link, valid 72 hours, to a page at /betala/<token> where the company's
 
 **Pitfalls:**
 - The url carries the credential: hand it to the signer only, once, and do not store it.
-- PAYMENT_ORDERS_WRONG_STATUS: an order is not approved (details.orders); approve it first. For the second signature, name every order of the signing that waits (details.missing).
+- PAYMENT_ORDERS_WRONG_STATUS: an order is not approved (details.orders); approve it first. For the second signature, name every order of the signing that waits (details.missing), and ask again later while the bank has not answered about one of them (details.bank_confirming).
 - PAYMENT_SECOND_SIGNATURE_IN_ONLINE_BANK: the bank takes the second signature in its online bank; nothing to sign on a page.
 - PAYMENT_SIGNING_LINK_ALREADY_OPEN: another open link covers an order (details.signing_link_ids); cancel it first (POST /payments/signing-links/{id}/cancel).
 - PAYMENT_ORDERS_MIXED_ACCOUNTS / PAYMENT_ORDERS_MIXED_CURRENCY: one link is one signing, from one account in one currency.
