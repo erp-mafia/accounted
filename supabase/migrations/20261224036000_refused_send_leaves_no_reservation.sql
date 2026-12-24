@@ -1,4 +1,4 @@
--- A send of a draft invoice that is refused leaves nothing behind.
+-- The reservation of a draft invoice writes nothing.
 --
 -- Every email send asks for its reservation first, before it numbers, renders,
 -- books and emails the draft. The reservation was a row, and nothing took the
@@ -6,9 +6,9 @@
 -- colleague's send of the draft, and a draft that had got no number could no
 -- longer be deleted (invoice_deliveries.invoice_id is ON DELETE RESTRICT).
 --
--- A draft needs no row. The change from draft to sent, which every send makes
--- before it emails, is one statement that only one of two senders can win.
--- So for a draft the reservation is the check it always was (who sends, whose
+-- A draft invoice needs no row. The change from draft to sent, which every send
+-- of it makes before it emails, is one statement that only one of two senders
+-- can win. So its reservation is the check it always was (who sends, whose
 -- invoice) and the id the delivery will have. The row is written under that id
 -- when the email is captured, and only for an invoice that has left draft.
 --
@@ -149,7 +149,7 @@ BEGIN
     AND status = 'preparing'
   RETURNING id INTO captured_id;
 
-  -- Reserved as a draft: there is no row yet, and the invoice is issued by now.
+  -- Reserved as a draft invoice: there is no row yet, and it is issued by now.
   -- An id that has a row is captured above, once, and never here. A sender whose
   -- row was taken over after 15 minutes has none left and is recorded here too.
   IF captured_id IS NULL THEN

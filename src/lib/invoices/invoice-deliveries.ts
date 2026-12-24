@@ -133,8 +133,8 @@ export async function sendTrackedInvoiceEmail(
         { upload_source: 'system' },
       )
 
-  // These service-only RPCs re-authorize userId against companyId and bind
-  // every transition to the reserved invoice, so no caller-supplied tenant or
+  // These service-only RPCs re-authorize userId against companyId and write
+  // only deliveries of that company's invoices, so no caller-supplied tenant or
   // actor identifier is trusted merely because this client bypasses RLS.
   const deliveryWriter = createServiceClient()
   const { data: capturedDeliveryId, error: deliveryError } = await deliveryWriter.rpc(
