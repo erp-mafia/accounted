@@ -34,11 +34,19 @@ import {
   API_KEY_SCOPES,
   RATE_LIMIT_RETRY_AFTER_SECONDS,
   COMPANY_ARCHIVED_ANSWER,
+  KEY_UNREAD_ANSWER,
 } from '../api-keys'
 import { createClient } from '@supabase/supabase-js'
 import { createQueuedMockSupabase } from '@/tests/helpers'
+import { RESOLVER_FAILURES } from '@/tests/fixtures/company-resolver-failures'
 
 const mockCreateClient = vi.mocked(createClient)
+
+/**
+ * What a key is answered when a read behind it failed: the same for every
+ * key, a 503 the caller may repeat, never the 401 of a key that is not there.
+ */
+const UNREAD = { error: 'The key could not be read', status: 503, code: 'TRANSIENT_ERROR', answer: KEY_UNREAD_ANSWER }
 
 /** What connection_limits_for_key answers: no limits unless a test says so. */
 let limitsAnswer: () => { data: unknown; error: unknown }
@@ -352,11 +360,65 @@ describe('validateApiKey', () => {
     expect('error' in result && result.error).toContain('Refresh token')
   })
 
-  it('rejects when RPC returns error', async () => {
-    setupMockRpc({ data: null, error: { message: 'db error' } })
+  // A database that does not answer says nothing about the key. Told 401, a
+  // client throws away a key that works.
+  describe('a read that failed', () => {
+    const LIVE_ROW = { user_id: 'u1', company_id: 'c1', api_key_id: 'key-1', scopes: ['transactions:read'], rate_limited: false }
 
-    const result = await validateApiKey('gnubok_sk_test-key-value')
-    expect(result).toEqual({ error: 'Invalid API key', status: 401 })
+    it.each([
+      ...RESOLVER_FAILURES,
+      ['a statement timeout', { code: '57014', message: 'canceling statement due to statement timeout' }],
+      ['a database that is starting', { code: '57P03', message: 'the database system is starting up' }],
+    ] as const)('says the key could not be checked, not that it is invalid: %s', async (_case, error) => {
+      setupMockRpc({ data: null, error })
+      expect(await validateApiKey('gnubok_sk_test-key-value')).toEqual(UNREAD)
+      expect(await validateApiKey('gnubok_sk_test-key-value', { count: false })).toEqual(UNREAD)
+    })
+
+    it('answers a missing, a paused, a suspended, a limited and a working key alike, so it never tells whether a key exists', async () => {
+      const keys: Array<[unknown[], string | null]> = [
+        [[], null],
+        [[], 'AGENT_PAUSED'],
+        [[], 'SERVICE_ACCOUNT_SUSPENDED'],
+        [[{ ...LIVE_ROW, rate_limited: true }], null],
+        [[{ ...LIVE_ROW, allowed_company_ids: [] }], null],
+        [[LIVE_ROW], null],
+      ]
+      limitsAnswer = () => ({ data: null, error: { code: '57014', message: 'timeout' } })
+      for (const [rows, refusal] of keys) {
+        const mockRpc = vi.fn(async (name: string) => ({ data: name === 'api_key_refusal' ? refusal : rows, error: null }))
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        mockCreateClient.mockReturnValue(besideLimits({ rpc: mockRpc }) as any)
+        expect(await validateApiKey('gnubok_sk_test-key-value')).toEqual(UNREAD)
+      }
+    })
+
+    it('says so when the key has no row and why could not be read: it may be a paused key', async () => {
+      const mockRpc = vi.fn(async (name: string) =>
+        name === 'api_key_refusal'
+          ? { data: null, error: { message: 'TypeError: fetch failed', code: '' } }
+          : { data: [], error: null },
+      )
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      mockCreateClient.mockReturnValue(besideLimits({ rpc: mockRpc }) as any)
+      expect(await validateApiKey('gnubok_sk_test-key-value')).toEqual(UNREAD)
+
+      mockRpc.mockImplementation(async (name: string) => {
+        if (name === 'api_key_refusal') throw new Error('socket hang up')
+        return { data: [], error: null }
+      })
+      expect(await validateApiKey('gnubok_sk_test-key-value')).toEqual(UNREAD)
+    })
+
+    it('is told in both languages to keep the key and try again, and lets nobody in', async () => {
+      setupMockRpc({ data: null, error: { message: 'TypeError: fetch failed', code: '' } })
+      const result = await validateApiKey('gnubok_sk_test-key-value')
+      expect(result).not.toHaveProperty('userId')
+      expect(result).not.toHaveProperty('scopes')
+      expect(KEY_UNREAD_ANSWER.messageEn).toMatch(/keep it/)
+      expect(KEY_UNREAD_ANSWER.messageSv).toMatch(/behåll den/)
+      expect(KEY_UNREAD_ANSWER.remediation.description).toMatch(/^Wait 5 seconds/)
+    })
   })
 
   // The MCP handshake is authenticated without counting (migration
@@ -400,14 +462,14 @@ describe('validateApiKey', () => {
       expect(result).toMatchObject({ userId: 'u1', apiKeyId: 'key-1' })
     })
 
-    it('does not ask again on any other failure: the key is refused', async () => {
+    it('does not ask again on any other failure: the call would be counted twice', async () => {
       const mockRpc = vi.fn().mockResolvedValue({ data: null, error: { code: '57014', message: 'timeout' } })
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       mockCreateClient.mockReturnValue(besideLimits({ rpc: mockRpc }) as any)
 
       const result = await validateApiKey('gnubok_sk_test-key-value', { count: false })
       expect(mockRpc).toHaveBeenCalledTimes(1)
-      expect(result).toEqual({ error: 'Invalid API key', status: 401 })
+      expect(result).toEqual(UNREAD)
     })
   })
 
@@ -723,7 +785,7 @@ describe('validateApiKey', () => {
       })
     })
 
-    it('falls back to the bare 401 when the refusal lookup fails (a DB without the function)', async () => {
+    it('falls back to the bare 401 on a DB without the refusal function', async () => {
       const mockRpc = vi.fn(async (name: string) =>
         name === 'api_key_refusal'
           ? { data: null, error: { code: 'PGRST202', message: 'not found' } }
@@ -740,7 +802,7 @@ describe('validateApiKey', () => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       mockCreateClient.mockReturnValue(besideLimits({ rpc: mockRpc }) as any)
 
-      expect(await validateApiKey('gnubok_sk_test-key-value')).toEqual({ error: 'Invalid API key', status: 401 })
+      expect(await validateApiKey('gnubok_sk_test-key-value')).toEqual(UNREAD)
       expect(mockRpc).toHaveBeenCalledTimes(1)
     })
 
@@ -1040,26 +1102,26 @@ describe('validateApiKey', () => {
       })
     })
 
-    it('writes the list out for a key that reached every company, and refuses the key when it cannot', async () => {
+    it('writes the list out for a key that reached every company, and lets the key into nothing when it cannot', async () => {
       setupMockRpc(row())
       limitsAnswer = () => ({ data: [{ company_id: 'company-456', paused: true, levels: {} }], error: null })
       contextMocks.liveCompanyIdsOfUser.mockResolvedValueOnce(['company-456', 'company-789'])
       expect(await validateApiKey('gnubok_sk_test-key-value')).toMatchObject({ allowedCompanyIds: ['company-789'] })
       expect(contextMocks.liveCompanyIdsOfUser).toHaveBeenCalledWith(expect.anything(), 'user-123')
       contextMocks.liveCompanyIdsOfUser.mockRejectedValueOnce(new Error('timeout'))
-      expect(await validateApiKey('gnubok_sk_test-key-value')).toEqual({ error: 'Invalid API key', status: 401 })
+      expect(await validateApiKey('gnubok_sk_test-key-value')).toEqual(UNREAD)
     })
 
-    it('asks once more when the read fails, then refuses the key', async () => {
+    it('asks once more when the read fails, then says the key could not be checked', async () => {
       setupMockRpc(row())
       const answers = [{ data: null, error: { code: '57014', message: 'timeout' } }, { data: [], error: null }]
       limitsAnswer = () => answers.shift()!
       expect(await validateApiKey('gnubok_sk_test-key-value')).toMatchObject({ userId: 'user-123' })
       limitsAnswer = () => ({ data: null, error: { code: '57014', message: 'timeout' } })
-      expect(await validateApiKey('gnubok_sk_test-key-value')).toEqual({ error: 'Invalid API key', status: 401 })
+      expect(await validateApiKey('gnubok_sk_test-key-value')).toEqual(UNREAD)
     })
 
-    it('refuses the key on limits it cannot read', async () => {
+    it('refuses the key on limits it does not understand', async () => {
       setupMockRpc(row())
       for (const bad of [
         { company_id: 'company-456', paused: false, levels: { 'bookkeeping.write': 'sometimes' } },
@@ -1123,14 +1185,12 @@ describe('validateApiKey', () => {
       expect(from).not.toHaveBeenCalled()
     })
 
-    it('treats a failed company resolution as still unbound rather than failing the key', async () => {
-      setupUnboundKeyClient(unboundRow)
+    it('does not take a failed company resolution for a user without a company', async () => {
+      const { from } = setupUnboundKeyClient(unboundRow)
       contextMocks.getActiveCompanyId.mockRejectedValue(new Error('db blip'))
 
-      const result = await validateApiKey('gnubok_sk_test-key-value')
-
-      expect('companyId' in result && result.companyId).toBeNull()
-      expect('userId' in result && result.userId).toBe('user-123')
+      expect(await validateApiKey('gnubok_sk_test-key-value')).toEqual(UNREAD)
+      expect(from).not.toHaveBeenCalled()
     })
 
     it('skips the heal when the RPC predates api_key_id in its return shape', async () => {

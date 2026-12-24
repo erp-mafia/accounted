@@ -34,6 +34,11 @@ export interface StructuredErrorEntry {
    */
   retryable?: boolean
   /**
+   * Seconds to wait before the same request is worth repeating: Retry-After
+   * on the response (errorResponse, v1).
+   */
+  retryAfterSeconds?: number
+  /**
    * When true, the thrower composes the Swedish message at runtime (a date,
    * an amount) and getErrorMessage() passes that message through verbatim;
    * message_sv is only the static fallback for an envelope that carries no
@@ -127,6 +132,7 @@ const GENERIC: Record<string, StructuredErrorEntry> = {
     message_sv: 'Tillfälligt fel: försök igen om en stund.',
     message_en: 'Transient failure: retry the same request after a short backoff.',
     retryable: true,
+    retryAfterSeconds: 5,
   },
   INTERNAL_ERROR: {
     httpStatus: 500,

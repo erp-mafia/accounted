@@ -6,7 +6,7 @@ import { createLogger } from '@/lib/logger'
 // company cookie, and this file is reachable from bundles where that import
 // is a build error.
 import { getActiveCompanyId, liveCompanyIdsOfUser } from '@/lib/company/active-company'
-import type { StructuredErrorRemediation } from '@/lib/errors/structured-errors'
+import { getErrorEntry, type StructuredErrorRemediation } from '@/lib/errors/structured-errors'
 import { toError } from '@/lib/errors/to-error'
 import { parseLimitLevels, type ConnectionLimits, type LimitLevels } from '@/lib/permissions/connection-limits'
 import { partnerClientNames, partnerSlugOf } from './oauth-partner-clients'
@@ -244,19 +244,27 @@ export interface ApiKeyServiceAccount {
 }
 
 /**
- * A refused key whose refusal has a code of its own, answered 403 by every
- * door: the key's agent identity is paused by its sponsor (AGENT_PAUSED,
- * migration 20261029100000), or a service account whose sponsor is no longer
- * an owner or admin of its company, or whose company is archived
- * (SERVICE_ACCOUNT_SUSPENDED). Every other refusal is the bare 401 or 429.
+ * A live key that is refused all the same, answered 403 by every door: the
+ * key's agent identity is paused by its sponsor (AGENT_PAUSED, migration
+ * 20261029100000), or a service account whose sponsor is no longer an owner
+ * or admin of its company, or whose company is archived
+ * (SERVICE_ACCOUNT_SUSPENDED).
  */
-export type ApiKeyRefusalCode = 'AGENT_PAUSED' | 'SERVICE_ACCOUNT_SUSPENDED'
+type LiveKeyRefusalCode = 'AGENT_PAUSED' | 'SERVICE_ACCOUNT_SUSPENDED'
+
+/**
+ * The refusals with a code of their own: the two above, and TRANSIENT_ERROR
+ * (503) for a key nothing is known of because a read behind it failed
+ * (keyUnread). Every other refusal is the bare 401 or 429.
+ */
+export type ApiKeyRefusalCode = LiveKeyRefusalCode | 'TRANSIENT_ERROR'
 
 /**
  * The sentences a door answers a coded refusal with when the registry entry's
  * own do not fit the key's case: a suspended service account whose company is
- * archived (the entry speaks of the sponsor's role). Spread as is into
- * errorResponseFromCode or v1ErrorResponseFromCode; the code and the 403 stay.
+ * archived (the entry speaks of the sponsor's role), or a key that could not
+ * be checked. Spread as is into errorResponseFromCode or
+ * v1ErrorResponseFromCode; the code and its status stay.
  */
 export interface ApiKeyRefusalAnswer {
   messageSv: string
@@ -366,6 +374,14 @@ export interface ValidateApiKeyOptions {
   count?: boolean
 }
 
+interface ApiKeyRefusal {
+  error: string
+  status: number
+  code?: ApiKeyRefusalCode
+  answer?: ApiKeyRefusalAnswer
+  rateLimit?: ApiKeyRateLimit
+}
+
 export async function validateApiKey(
   key: string,
   options: ValidateApiKeyOptions = {},
@@ -451,7 +467,7 @@ export async function validateApiKey(
        */
       clientName?: string | null
     }
-  | { error: string; status: number; code?: ApiKeyRefusalCode; answer?: ApiKeyRefusalAnswer; rateLimit?: ApiKeyRateLimit }
+  | ApiKeyRefusal
 > {
   if (isRefreshToken(key)) {
     return {
@@ -477,16 +493,20 @@ export async function validateApiKey(
   // A database that has not run 20261201214500 has no p_count, and PostgREST
   // answers PGRST202 (42883 when its schema cache is ahead of the database).
   // Asked again without it, the call is counted, as every call was before.
-  if (uncounted && (error?.code === 'PGRST202' || error?.code === '42883')) {
+  if (uncounted && noSuchFunction(error)) {
     ;({ data, error } = await supabase.rpc('validate_and_increment_api_key', { p_key_hash: hash }))
   }
 
-  if (error || !data || data.length === 0) {
-    if (!error) {
-      const refusal = await codedRefusal(supabase, hash)
-      if (refusal) return refusal
-    }
-    return { error: 'Invalid API key', status: 401 }
+  // A key nobody holds answers no row, never an error: an error is the
+  // database's own and says nothing of the key. It is answered before anything
+  // below speaks of the key, so in the same words for a key that is missing,
+  // paused, over its limit or in use.
+  if (error) return keyUnread(error)
+  const limits = await limitsRead
+  if (limits instanceof Error) return keyUnread(limits)
+
+  if (!data || data.length === 0) {
+    return (await codedRefusal(supabase, hash)) ?? { error: 'Invalid API key', status: 401 }
   }
 
   const row = data[0]
@@ -526,32 +546,29 @@ export async function validateApiKey(
     return { error: 'Invalid API key', status: 401 }
   }
 
-  // Same fail-closed rule for what the byrå limits: limits that could not be
-  // read, or not understood, refuse the key rather than let it act without them.
-  const limits = await limitsRead
-  if (limits === 'unreadable') {
-    createLogger('auth/api-keys').error('refusing key whose connection limits could not be read', {
+  // Same fail-closed rule for what the byrå limits: limits that are not
+  // understood refuse the key rather than let it act without them.
+  if (limits === 'invalid') {
+    createLogger('auth/api-keys').error('refusing key whose connection limits are not understood', {
       apiKeyId: row.api_key_id,
     })
     return { error: 'Invalid API key', status: 401 }
   }
 
-  const companyId: string | null =
-    row.company_id ?? (await bindUnboundKey(supabase, row.user_id, row.api_key_id))
   const client = nonEmptyString(row.client)
-  // A paused client leaves the key's reach here, the one place every door
-  // takes it from. The default company stays as it is even when it is paused:
-  // a call that names no company is then refused, never answered for another.
-  let reach = allowedCompanyIds
-  if (limits.paused.length > 0) {
-    try {
-      reach = await reachWithout(supabase, row.user_id, allowedCompanyIds, limits.paused)
-    } catch (err) {
-      createLogger('auth/api-keys').error('refusing key: its reach without the paused companies was not read', toError(err), {
-        apiKeyId: row.api_key_id,
-      })
-      return { error: 'Invalid API key', status: 401 }
-    }
+  let companyId: string | null
+  let reach: string[] | null
+  try {
+    companyId = row.company_id ?? (await bindUnboundKey(supabase, row.user_id, row.api_key_id))
+    // A paused client leaves the key's reach here, the one place every door
+    // takes it from. The default company stays as it is even when it is paused:
+    // a call that names no company is then refused, never answered for another.
+    reach =
+      limits.paused.length > 0
+        ? await reachWithout(supabase, row.user_id, allowedCompanyIds, limits.paused)
+        : allowedCompanyIds
+  } catch (err) {
+    return keyUnread(err)
   }
 
   return {
@@ -583,6 +600,37 @@ export async function validateApiKey(
   }
 }
 
+/**
+ * What a key is answered when a read behind it failed: the database was down,
+ * restarting or too slow, or a gateway answered in its place. Nobody gets in,
+ * and nothing is said about the key. Until 2026-12 the answer was the 401 of
+ * a key that does not exist, and a client that believed it threw away a key
+ * that works.
+ */
+export const KEY_UNREAD_ANSWER: ApiKeyRefusalAnswer = {
+  messageSv:
+    'API-nyckeln kunde inte kontrolleras just nu, så inget kördes. Det säger inget om nyckeln: behåll den och försök igen om en stund.',
+  messageEn:
+    'The API key could not be checked just now, so nothing was run. This says nothing about the key: keep it, and try again in a moment.',
+  remediation: {
+    description: `Wait ${getErrorEntry('TRANSIENT_ERROR')?.retryAfterSeconds} seconds, then send the same request again. Do not replace the key or sign in again: the key was not refused.`,
+  },
+}
+
+/** The refusal of a key that could not be read. The cause is for the log only. */
+function keyUnread(cause: unknown): ApiKeyRefusal {
+  createLogger('auth/api-keys').error('key not checked: a read behind it failed', toError(cause))
+  return { error: 'The key could not be read', status: 503, code: 'TRANSIENT_ERROR', answer: KEY_UNREAD_ANSWER }
+}
+
+/**
+ * A database older than the function asked for: PostgREST answers PGRST202,
+ * Postgres 42883 when its schema cache is ahead of the database.
+ */
+function noSuchFunction(error: { code?: string } | null): boolean {
+  return error?.code === 'PGRST202' || error?.code === '42883'
+}
+
 interface KeyLimits {
   byCompany: Map<string, LimitLevels>
   /** Company ids, lower case. */
@@ -591,31 +639,35 @@ interface KeyLimits {
 
 /**
  * What the byrå limits for this key (connection_limits_for_key). A failed read
- * is asked once more; a second failure, or a row that cannot be understood, is
- * 'unreadable' and the caller refuses the key. A database that has not run
- * 20261220194217 (PGRST202, or 42883 when its schema cache is ahead) holds no
- * limits. Never rejects: it runs beside the validation.
+ * is asked once more; a second failure is the error itself, and a row that
+ * cannot be understood is 'invalid': the caller refuses the key on both. A
+ * database that has not run 20261220194217 holds no limits. Never rejects: it
+ * runs beside the validation.
  */
-async function readConnectionLimits(supabase: SupabaseClient, hash: string): Promise<KeyLimits | 'unreadable'> {
+async function readConnectionLimits(supabase: SupabaseClient, hash: string): Promise<KeyLimits | 'invalid' | Error> {
+  let failure: unknown
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
       const { data, error } = await supabase.rpc('connection_limits_for_key', { p_key_hash: hash })
-      if (error?.code === 'PGRST202' || error?.code === '42883') return { byCompany: new Map(), paused: [] }
-      if (error) continue
+      if (noSuchFunction(error)) return { byCompany: new Map(), paused: [] }
+      if (error) {
+        failure = error
+        continue
+      }
       const limits: KeyLimits = { byCompany: new Map(), paused: [] }
       for (const row of (data ?? []) as Array<{ company_id?: unknown; paused?: unknown; levels?: unknown }>) {
         const company = nonEmptyString(row.company_id)?.toLowerCase()
         const levels = parseLimitLevels(row.levels)
-        if (!company || levels === null || typeof row.paused !== 'boolean') return 'unreadable'
+        if (!company || levels === null || typeof row.paused !== 'boolean') return 'invalid'
         if (row.paused) limits.paused.push(company)
         else if (Object.keys(levels).length > 0) limits.byCompany.set(company, levels)
       }
       return limits
-    } catch {
-      // Asked once more below, then unreadable.
+    } catch (err) {
+      failure = err
     }
   }
-  return 'unreadable'
+  return toError(failure)
 }
 
 /**
@@ -644,7 +696,7 @@ async function registeredClientName(supabase: SupabaseClient, client: string | n
   return name ? `${name} (registered client)` : null
 }
 
-const CODED_REFUSALS: Record<ApiKeyRefusalCode, string> = {
+const CODED_REFUSALS: Record<LiveKeyRefusalCode, string> = {
   AGENT_PAUSED: 'Agent paused: the person responsible for it can resume it under Settings in Accounted',
   SERVICE_ACCOUNT_SUSPENDED: 'Service account suspended: its sponsor is no longer an owner or admin of the company',
 }
@@ -675,26 +727,22 @@ export const COMPANY_ARCHIVED_ANSWER: ApiKeyRefusalAnswer = {
  * otherwise live, so the caller gets a structured 403 instead of the 401 an
  * unknown key gets (a person can fix it, the integrator cannot). One extra
  * read, on the refusal path only, and one more for a suspended account, to
- * say which reason holds. Any failure of the first (a DB without
- * api_key_refusal answers PGRST202) falls back to the generic 401.
+ * say which reason holds. Null, the generic 401, when there is no such reason
+ * and on a DB without api_key_refusal; a failed read leaves the key unread,
+ * since it may be the paused key of an agent that is resumed tomorrow.
  */
-async function codedRefusal(
-  supabase: SupabaseClient,
-  hash: string,
-): Promise<{ error: string; status: number; code: ApiKeyRefusalCode; answer?: ApiKeyRefusalAnswer } | null> {
+async function codedRefusal(supabase: SupabaseClient, hash: string): Promise<ApiKeyRefusal | null> {
   try {
     const { data, error } = await supabase.rpc('api_key_refusal', { p_key_hash: hash })
-    if (error || (data !== 'AGENT_PAUSED' && data !== 'SERVICE_ACCOUNT_SUSPENDED')) return null
-    const code = data as ApiKeyRefusalCode
+    if (error && !noSuchFunction(error)) return keyUnread(error)
+    if (data !== 'AGENT_PAUSED' && data !== 'SERVICE_ACCOUNT_SUSPENDED') return null
+    const code: LiveKeyRefusalCode = data
     if (code === 'SERVICE_ACCOUNT_SUSPENDED' && (await keyCompanyArchived(supabase, hash))) {
       return { error: COMPANY_ARCHIVED_REFUSAL, status: 403, code, answer: COMPANY_ARCHIVED_ANSWER }
     }
     return { error: CODED_REFUSALS[code], status: 403, code }
   } catch (err) {
-    // Fails closed: the key is refused all the same, with the generic 401
-    // instead of the coded 403.
-    createLogger('auth/api-keys').warn('key refusal reason not read; answering the generic 401', toError(err))
-    return null
+    return keyUnread(err)
   }
 }
 
@@ -817,23 +865,17 @@ function parseUnattendedCommitLimit(value: unknown): number | null {
  * creation happens in the web app (a Server Action) which knows nothing about
  * the user's keys, so the binding is healed here, on the first validation after
  * a company exists: one place, regardless of how the company was created.
- * Returns null while the user still has no company. The UPDATE is best-effort:
- * a failed write only means the next call resolves again.
+ * Returns null while the user still has no company, and throws when that could
+ * not be read: a caller told that its user has no company would go on to
+ * create one. The UPDATE is best-effort: a failed write only means the next
+ * call resolves again.
  */
 async function bindUnboundKey(
   supabase: SupabaseClient,
   userId: string,
   apiKeyId: string | undefined
 ): Promise<string | null> {
-  let companyId: string | null
-  try {
-    companyId = await getActiveCompanyId(supabase, userId)
-  } catch (err) {
-    // Fails closed: the key stays unbound and reaches no company on this
-    // call; the next validation resolves the binding again.
-    createLogger('auth/api-keys').warn('unbound key: the active company was not read', toError(err), { apiKeyId })
-    return null
-  }
+  const companyId = await getActiveCompanyId(supabase, userId)
   if (!companyId) return null
   if (apiKeyId) {
     await supabase
