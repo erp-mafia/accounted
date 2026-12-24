@@ -47,7 +47,7 @@ function createCapturingSupabase(
     const result = results[idx++] ?? { data: null, error: null }
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const b: any = {}
-    for (const m of ['select', 'eq', 'is', 'single', 'maybeSingle']) {
+    for (const m of ['select', 'eq', 'is', 'or', 'single', 'maybeSingle']) {
       b[m] = () => b
     }
     b.update = (payload: Record<string, unknown>) => {
@@ -299,6 +299,34 @@ describe('POST /api/deadlines/[id]/complete', () => {
     )
     expect(status).toBe(200)
     expect(captured.update).toEqual({ is_completed: true, completed_at: '2026-11-12T12:00:00.000Z', status_changed_at: expect.any(String) })
+  })
+
+  it('sets the tick again on a deadline already ticked off when asked to replace it', async () => {
+    const captured: Captured = {}
+    auth(
+      createCapturingSupabase(
+        [{ data: { id: DEADLINE_ID, is_completed: true } }, { data: { id: DEADLINE_ID, is_completed: true } }],
+        captured,
+      ),
+    )
+    const { status } = await parseJsonResponse(
+      await POST(
+        createMockRequest('/x', { method: 'POST', body: { is_completed: true, done_on: '2026-11-12', replace: true } }),
+        idParams,
+      ),
+    )
+    expect(status).toBe(200)
+    expect(captured.update).toEqual({ is_completed: true, completed_at: '2026-11-12T12:00:00.000Z', status_changed_at: expect.any(String) })
+  })
+
+  it('rejects replace with 400 when no day is given', async () => {
+    const captured: Captured = {}
+    auth(createCapturingSupabase([], captured))
+    const { status } = await parseJsonResponse(
+      await POST(createMockRequest('/x', { method: 'POST', body: { is_completed: true, replace: true } }), idParams),
+    )
+    expect(status).toBe(400)
+    expect(captured.update).toBeUndefined()
   })
 
   it.each([

@@ -38,9 +38,14 @@ function agiTaxPeriod(year: number, month: number): string {
   return `${year}-${String(month).padStart(2, '0')}`
 }
 
-/** A date stored as completed_at: midday UTC keeps it on the same Swedish calendar day. */
-function filedOnToCompletedAt(filedOn: string): string {
-  return `${filedOn}T12:00:00.000Z`
+/**
+ * A date stored as completed_at: midday UTC keeps it on the same Swedish
+ * calendar day. Never later than the mark itself, which would then cover pay
+ * that goes out before that midday (agiPeriodMarkedFiled).
+ */
+function filedOnToCompletedAt(filedOn: string, now: string): string {
+  const noon = `${filedOn}T12:00:00.000Z`
+  return noon < now ? noon : now
 }
 
 export const agiFilingsMark = defineOperation({
@@ -133,14 +138,15 @@ export const agiFilingsMark = defineOperation({
       }
     }
 
+    const now = new Date().toISOString()
     // Guarded on status: a kvittens that confirmed the period in between wins.
     const { data: updated, error: updateError } = await ctx.supabase
       .from('deadlines')
       .update({
         is_completed: true,
-        completed_at: filedOnToCompletedAt(filed_on),
+        completed_at: filedOnToCompletedAt(filed_on, now),
         status: 'submitted',
-        status_changed_at: new Date().toISOString(),
+        status_changed_at: now,
       })
       .eq('id', existing.id)
       .eq('company_id', ctx.companyId)

@@ -13,6 +13,8 @@ interface RunProgressBarProps {
   // rail only knows generated/submitted and would mark the step done before
   // Skatteverket has the signed declaration.
   agiState: AgiFilingState
+  // The AGI is filed: signed at Skatteverket, or marked as filed outside Accounted.
+  agiFiled: boolean
   // Skicka lönebesked is the page's next step (lib/salary/payslips/send-first.ts).
   // Otherwise the payslips that are not done never name the current step on a
   // phone: the page's button is the pay, the booking or the AGI.
@@ -37,7 +39,7 @@ const STATUS_RANK: Record<string, number> = {
  */
 export function RunProgressBar(props: RunProgressBarProps) {
   const t = useTranslations('salary_run')
-  const { run, isCalculated, agiState, payslipsFirst } = props
+  const { run, isCalculated, agiState, agiFiled, payslipsFirst } = props
   const rank = STATUS_RANK[run.status] ?? 0
   const deliveries = run.payslip_deliveries_summary
 
@@ -90,7 +92,7 @@ export function RunProgressBar(props: RunProgressBarProps) {
     {
       key: 'agi',
       label: t('rail_agi'),
-      state: agiState === 'signed' ? 'done' : run.status === 'booked' ? 'active' : 'upcoming',
+      state: agiFiled ? 'done' : run.status === 'booked' ? 'active' : 'upcoming',
     },
   ]
 
