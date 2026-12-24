@@ -17,7 +17,7 @@ import { fetchAllRows } from '@/lib/supabase/fetch-all'
  *
  * The SQL mirror is the körjournal arm of verifikat_without_documents,
  * list_verifikat_missing_underlag and transactions_without_documents
- * (migration 20261224024500): every surface reaches the same verdict.
+ * (migration 20261224034600): every surface reaches the same verdict.
  */
 export async function bookedTripCounts(
   supabase: SupabaseDataClient,
