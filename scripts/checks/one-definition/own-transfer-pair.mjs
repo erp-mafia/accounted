@@ -11,6 +11,5 @@ export default {
   sanctioned: ['lib/bookkeeping/own-account-detector.ts', 'lib/transactions/own-transfer.ts'],
   allowed: {
     'lib/payments/orders/sync.ts': "a signed payment order's own debit on the bank, not a second bank row.",
-    'lib/payments/orders/salary-looks-paid.ts': "the bank row a salary's own payout may be, by the salary's amount, not a second bank row.",
   },
 }

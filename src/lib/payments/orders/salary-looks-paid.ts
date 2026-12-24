@@ -255,7 +255,7 @@ function withoutPaymentsDebits(debits: readonly BankRow[], orders: readonly Orde
   }
 }
 
-/** Whether the row left the payment's account, or one nobody knows. */
+/** Whether the row left the payment's account, or one nobody knows. On another one it may be the transfer that brings the money for the salary here. */
 function leftFrom(payment: Pick<SalaryPayment, 'cash_account_id'>, debit: BankRow): boolean {
   return debit.cash_account_id === null || debit.cash_account_id === payment.cash_account_id
 }
@@ -268,15 +268,16 @@ function mayPay(debit: BankRow, salary: SalaryPayment, run: RunRow): boolean {
 /**
  * Whether the bank shows that this salary has left: it, and every other salary
  * of its amount that one of the rows may have paid, has a row of its own. A
- * row counts from the day the payment was made (an earlier one is last month's
- * pay sent late, or the transfer that came back and was why the payment was
- * made), booked on nothing or by the run itself, and less what has come back
- * since.
+ * row counts around payday alone (around the later day a payment may ask for,
+ * it is as likely the next month's pay), from the day the payment was made (an
+ * earlier one is last month's pay sent late, or the transfer that came back and
+ * was why the payment was made), booked on nothing or by the run itself, and
+ * less what has come back since.
  */
 function hasLeft(salary: SalaryPayment, run: RunRow, left: readonly BankRow[], { open, returns, unpaid }: BankAround): boolean {
   const made = todayIsoStockholm(new Date(salary.created_at))
   const onRun = (debit: BankRow) => getLinkedJournalEntryIds(debit).some((entryId) => entryId === run.salary_entry_id)
-  const rows = left.filter((debit) => debit.date >= made && (open.has(debit.id) || onRun(debit)))
+  const rows = left.filter((debit) => debit.date >= made && around(debit.date, run.payment_date) && (open.has(debit.id) || onRun(debit)))
   const cameBack = returns.filter((row) => sameAmount(row, salary) && rows.some((debit) => row.date >= debit.date))
   const others = unpaid.filter(
     (order) => sameAmount(order, salary) && (order.salary_run_id === run.id || rows.some((debit) => around(debit.date, order.requested_execution_date))),

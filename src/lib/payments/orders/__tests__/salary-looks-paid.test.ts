@@ -140,10 +140,10 @@ describe('salariesLookingPaid: what speaks for a salary having left already', ()
     expect(await looksPaid([salary('a', 28291), salary('b', 28291, { salary_run_id: 'run-2' })])).toEqual({})
   })
 
-  it('a row around the day the payment asks for, when that is long after payday', async () => {
-    const late = [salary('a', 28291, { requested_execution_date: '2026-11-05', created_at: '2026-11-03T08:00:00Z' })]
-    const { looksPaid } = world({ runs: [run('run-1')], debits: [debit('tx', 28291, '2026-11-05')], orders: late })
-    expect(await looksPaid(late)).toEqual({ a: { signs: [{ code: 'bank_row', date: '2026-11-05' }], settled: true } })
+  it('a row around the day the payment asks for, when that is long after payday; the next month\'s pay may be it, so it settles nothing', async () => {
+    const late = [salary('a', 28291, { requested_execution_date: '2026-11-19' })]
+    const { looksPaid } = world({ runs: [run('run-1')], debits: [debit('tx', 28291, '2026-11-25')], orders: late })
+    expect(await looksPaid(late)).toEqual({ a: { signs: [{ code: 'bank_row', date: '2026-11-25' }], settled: false } })
   })
 
   it('a row whose account nobody knows', async () => {
@@ -281,6 +281,8 @@ describe('settled: nobody is asked to sign it any more', () => {
     }
     expect(await settledBoth({ salary_run_id: 'run-2', requested_execution_date: '2026-10-27' })).toEqual({ a: false, b: false })
     expect(await settledBoth({ requested_execution_date: '2026-11-10' })).toEqual({ a: false, b: false })
+    // One employee on two runs is owed two pays.
+    expect(await settledBoth({ employee_id: 'emp-a', salary_run_id: 'run-2', requested_execution_date: '2026-10-27' })).toEqual({ a: false, b: false })
     // Last month's payment has nothing to do with this payday's row, and a supplier's is no salary.
     const lastMonth = salary('b', 28291, { salary_run_id: 'run-0', requested_execution_date: '2026-09-23' })
     const supplier = salary('c', 28291, { salary_run_id: null, employee_id: null })
@@ -319,12 +321,15 @@ describe('settled: nobody is asked to sign it any more', () => {
     expect(await world({ runs: [run('run-1')], debits: [sent, back], orders: waited }).looksPaid(waited)).toEqual({
       a: { signs: [{ code: 'bank_row', date: '2026-10-23' }], settled: false },
     })
-    expect(await settled({ runs: [run('run-1')], debits: [sent, debit('same-day', -28291, '2026-10-23')], orders: waited }, waited)).toEqual({ a: false })
+    // The same day, or weeks later.
+    for (const date of ['2026-10-23', '2026-11-20']) {
+      expect(await settled({ runs: [run('run-1')], debits: [sent, debit('back', -28291, date)], orders: waited }, waited)).toEqual({ a: false })
+    }
     // Sent once more since: the pay has left.
     expect(await settled({ runs: [run('run-1')], debits: [sent, back, debit('again', 28291, '2026-10-28')], orders: waited }, waited)).toEqual({ a: true })
-    // Money of the same amount that came in before is no return, nor another salary's that came back.
-    expect(await settled({ runs: [run('run-1')], debits: [debit('earlier', -28291, '2026-10-21'), sent], orders: waited }, waited)).toEqual({ a: true })
+    // Money of the same amount that came in before is no return, though a colleague's pay had left by then, nor is another salary's that came back.
     const two = [salary('a', 28291), salary('b', 28000)]
+    expect(await settled({ runs: [run('run-1')], debits: [debit('tx-b', 28000, '2026-10-20'), debit('earlier', -28291, '2026-10-21'), sent], orders: two }, two)).toEqual({ a: true, b: true })
     expect(await settled({ runs: [run('run-1')], debits: [sent, debit('tx-b', 28000, '2026-10-23'), debit('back-b', -28000, '2026-10-27')], orders: two }, two)).toEqual({ a: true, b: false })
     const madeAfter = [salary('a', 28291, { requested_execution_date: '2026-10-29', created_at: '2026-10-28T08:00:00Z' })]
     expect(await settled({ runs: [run('run-1')], debits: [sent], orders: madeAfter }, madeAfter)).toEqual({ a: false })
