@@ -3355,6 +3355,11 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
     message_sv: 'Fakturan ändrades av en annan begäran. Ladda om och försök igen.',
     message_en: 'The invoice was changed by another request. Reload and retry.',
   },
+  INVOICE_CHANGED_DURING_ISSUE: {
+    httpStatus: 409,
+    message_sv: 'Fakturan ändrades medan den ställdes ut. Inget har skickats eller bokförts. Ladda om, kontrollera fakturan och försök igen.',
+    message_en: 'The invoice was changed while it was being issued. Nothing was sent or booked. Reload, check the invoice and try again.',
+  },
   INVOICE_MARK_SENT_LINES_UNBALANCED: {
     httpStatus: 400,
     message_sv: 'Verifikationsraderna är inte balanserade (debet ≠ kredit).',

@@ -133,12 +133,14 @@ export function holdsPaymentLinkOfEarlierTry(
  * same one for the same amount and a new one for another. Without an answer
  * the invoice goes without a link, never with one for the wrong amount.
  *
- * Shared by the dashboard and v1 send routes. Never throws and never blocks
- * the send: any failure (provider error or persist error) is returned as
- * `{ failure }` for the caller to surface as a non-blocking warning. A link
- * that was created but could not be persisted is deliberately NOT copied onto
- * the invoice: a link rendered on the PDF but missing from the DB could never
- * be matched back to this invoice when the payment event arrives.
+ * Shared by the dashboard and v1 send routes. Never throws: any failure
+ * (provider error or persist error) is returned as `{ failure }` for the
+ * caller to surface as a non-blocking warning. A link that was created but
+ * could not be persisted is deliberately NOT copied onto the invoice: a link
+ * rendered on the PDF but missing from the DB could never be matched back to
+ * this invoice when the payment event arrives. When the draft still has a
+ * link the invoice does not carry, the issue step refuses the send
+ * (INVOICE_CHANGED_DURING_ISSUE).
  */
 export async function applyPaymentLinkToInvoice(
   supabase: SupabaseClient,
@@ -166,29 +168,22 @@ export async function applyPaymentLinkToInvoice(
 
   const url = outcome?.ok ? outcome.url : null
   const externalId = outcome?.ok ? outcome.externalId : null
-  let persistError: { message: string } | null
-  if (earlierLinkId) {
-    // Only over the link that was read, and only on a draft: another send can
-    // have issued the invoice meanwhile, or somebody pasted a link of their own.
-    const { data: renewed, error } = await supabase
-      .from('invoices')
-      .update({ payment_link_url: url, stripe_payment_link_id: externalId })
-      .eq('id', invoice.id)
-      .eq('company_id', companyId)
-      .eq('status', 'draft')
-      .eq('stripe_payment_link_id', earlierLinkId)
-      .select('id')
-    persistError = error ?? (renewed?.length ? null : { message: 'the draft no longer has the link that was read' })
-  } else {
-    ;({ error: persistError } = await supabase
-      .from('invoices')
-      .update({ payment_link_url: url, stripe_payment_link_id: externalId })
-      .eq('id', invoice.id)
-      .eq('company_id', companyId))
-  }
+  // Only over the link that was read, or where there was none, and only on a
+  // draft: another send can have issued the invoice meanwhile, or somebody
+  // pasted a link of their own.
+  const onDraft = supabase
+    .from('invoices')
+    .update({ payment_link_url: url, stripe_payment_link_id: externalId })
+    .eq('id', invoice.id)
+    .eq('company_id', companyId)
+    .eq('status', 'draft')
+  const asRead = earlierLinkId ? onDraft.eq('stripe_payment_link_id', earlierLinkId) : onDraft.is('payment_link_url', null)
+  const { data: written, error } = await asRead.select('id')
+  const persistError: { message: string } | null =
+    error ?? (written?.length ? null : { message: 'the draft no longer has the link that was read' })
   if (persistError) {
     log.warn(
-      `${opts.logPrefix ?? ''}payment link ${outcome?.ok ? 'created' : 'withdrawn'} but not persisted; sending without it`,
+      `${opts.logPrefix ?? ''}payment link ${outcome?.ok ? 'created' : 'withdrawn'} but not persisted; left out`,
       opts.logContext ? { ...opts.logContext, err: persistError } : persistError,
     )
     return { failure: persistError.message }
