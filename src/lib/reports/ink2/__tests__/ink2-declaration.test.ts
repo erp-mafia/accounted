@@ -2504,6 +2504,27 @@ describe('generateINK2Declaration: sales of shares (INK2S 4.7)', () => {
     ])
   })
 
+  it('counts a 4.7 f above 4.7 e as 4.7 e in the överskott, and keeps the file back', async () => {
+    vi.mocked(loadShareLossBroughtForward).mockResolvedValueOnce(80_000)
+    const basis = taxedSalesBasis([SALE], 80_000)
+    const declaration = await generateINK2Declaration(
+      anySupabase(
+        makeSupabase({
+          shareSales: { [SALE.entryId]: 'kapitalplacering' },
+          fieldValues: { '8041': true, '8045': true, '7658': 50_000, '7757': 80_000 },
+          confirmedAgainst: { '7658': basis, '7757': basis },
+        }),
+      ),
+      COMPANY_ID,
+      PERIOD_ID,
+    )
+    // 492 000 + 60 000 + 4 000, less the booked vinst (4.7 a); 4.7 e and f take each other out.
+    expect(declaration.ink2s).toMatchObject({ '7755': 50_000, '7658': 50_000, '7757': 50_000, '7670': 506_000 })
+    expect(declaration.ink2['7104']).toBe(506_000)
+    expect(declaration.sruBlockers.some((b) => b.includes('Punkt 4.7 f (80000 kr) är större än punkt 4.7 e (50000 kr)'))).toBe(true)
+    expect(() => generateSRUSubmission(declaration)).toThrow(Ink2SruBlockedError)
+  })
+
   it('reads no earlier years for a sale that is not taxed', async () => {
     await generateINK2Declaration(
       anySupabase(makeSupabase({ shareSales: { [SALE.entryId]: 'naringsbetingad' } })),
