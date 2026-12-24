@@ -4,8 +4,8 @@
  * fixture (manage.engine-input.json) that was taken before the producer went
  * through the port. The credit note's verifikat is cancelled with
  * reverseEntry; every argument is recorded, an absent one as '<undefined>',
- * so an extra argument or a changed order fails here. A verifikat an earlier
- * attempt reversed is skipped, and a credit note without a verifikat posts
+ * so an extra argument or a changed order fails here. A verifikat reversed
+ * since it was read is skipped, and a credit note without a verifikat posts
  * nothing.
  *
  * Regenerate only on purpose, from the code before the move:
@@ -51,13 +51,13 @@ function creditEntryId(index: number): string {
 
 interface Scenario {
   name: string
-  /** The credit note's verifikat: posted, already reversed by an earlier attempt, or none (kontantmetoden). */
+  /** The credit note's verifikat: posted, reversed since it was read (a concurrent undo), or none (kontantmetoden). */
   creditEntry: 'posted' | 'reversed' | 'none'
 }
 
 const SCENARIOS: Scenario[] = [
   { name: 'a credit note with a posted verifikat: storno of it', creditEntry: 'posted' },
-  { name: 'a credit note whose verifikat an earlier attempt reversed: the storno is skipped', creditEntry: 'reversed' },
+  { name: 'a credit note whose verifikat was reversed since it was read: the storno is skipped', creditEntry: 'reversed' },
   { name: 'a credit note without a verifikat: nothing to cancel', creditEntry: 'none' },
 ]
 
@@ -91,6 +91,8 @@ function supabaseFor(index: number, scenario: Scenario, opts: RunOptions) {
   }
   return createTableMockSupabase({
     business_events: opts.refuseEvent ? { error: { message: 'business_events refused', code: '42501' } } : { data: null },
+    // What stands (liveEntryOf): the verifikat, posted, with no storno.
+    journal_entries: [{ data: { id: creditEntryId(index), status: 'posted' } }, { data: [] }],
     supplier_invoices: [
       { data: original },
       {
