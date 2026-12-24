@@ -3701,11 +3701,11 @@ describe('unlinkReconciliation', () => {
   })
 
   function createQueueMockSupabase() {
-    const resultQueue: { data: unknown; error: unknown }[] = []
+    const resultQueue: { data: unknown; error: unknown; count: number | null }[] = []
 
-    const enqueue = (...results: { data?: unknown; error?: unknown }[]) => {
+    const enqueue = (...results: { data?: unknown; error?: unknown; count?: number }[]) => {
       for (const r of results) {
-        resultQueue.push({ data: r.data ?? null, error: r.error ?? null })
+        resultQueue.push({ data: r.data ?? null, error: r.error ?? null, count: r.count ?? null })
       }
     }
 
@@ -3713,7 +3713,7 @@ describe('unlinkReconciliation', () => {
       const handler: ProxyHandler<object> = {
         get(_target, prop) {
           if (prop === 'then') {
-            const next = resultQueue.shift() ?? { data: null, error: null }
+            const next = resultQueue.shift() ?? { data: null, error: null, count: null }
             return (resolve: (v: unknown) => void) => resolve(next)
           }
           return (..._args: unknown[]) => buildChain()
@@ -3729,6 +3729,18 @@ describe('unlinkReconciliation', () => {
 
     return { supabase, enqueue }
   }
+
+  it('removes nothing when another unlink cleared the row after it was read', async () => {
+    const { supabase, enqueue } = createQueueMockSupabase()
+    enqueue({ data: { id: 'tx-1', journal_entry_id: 'je-1', reconciliation_method: 'manual' } })
+    enqueue({ count: 0 }) // the update matches no row
+
+    const result = await unlinkReconciliation(supabase as never, 'company-1', 'tx-1', 'user-1')
+
+    expect(result).toMatchObject({ success: false, code: 'NOT_LINKED' })
+    // The read and the update, and no delete or log row after them.
+    expect(supabase.from).toHaveBeenCalledTimes(2)
+  })
 
   it('rejects when transaction has no reconciliation_method (categorization entry)', async () => {
     const { supabase, enqueue } = createQueueMockSupabase()
@@ -3802,8 +3814,15 @@ describe('unlinkReconciliation', () => {
       { journal_entry_id: null, reconciliation_method: null, is_business: null },
       before,
     ])
+    // Only the link that was read is cleared: a row another unlink let go of
+    // answers no row here, so it is never the one put back.
+    const cleared = new URL(writes[0].url).searchParams
+    expect(cleared.get('journal_entry_id')).toBe('eq.je-main')
+    expect(cleared.get('reconciliation_method')).toBe('eq.manual')
     // A row someone else linked in between is left as they linked it.
-    expect(new URL(writes[1].url).searchParams.get('journal_entry_id')).toBe('is.null')
+    const restored = new URL(writes[1].url).searchParams
+    expect(restored.get('journal_entry_id')).toBe('is.null')
+    expect(restored.get('reconciliation_method')).toBe('is.null')
     // Nothing was unlinked, so nothing is logged as unlinked.
     expect(requestsTo('payment_match_log')).toEqual([])
   })

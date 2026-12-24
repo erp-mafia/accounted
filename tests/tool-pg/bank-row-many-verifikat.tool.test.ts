@@ -11,6 +11,7 @@ import { randomUUID } from 'node:crypto'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { eventBus } from '@/lib/events/bus'
 import { matchPairs, unmatchLink } from '@/lib/reconciliation/actions'
+import { unlinkReconciliation } from '@/lib/reconciliation/bank-reconciliation'
 import { MAX_BANK_ROW_VOUCHER_LINKS } from '@/lib/reconciliation/limits'
 import { insertCashAccount, insertTransaction, seedCompany } from '@/tests/pg/fixtures'
 import { getPool } from '@/tests/pg/setup'
@@ -132,6 +133,32 @@ describe('one bank row against MAX_BANK_ROW_VOUCHER_LINKS verifikat', () => {
       [transactionId],
     )
     expect(rows).toEqual([{ named: entryIds.length }])
+    emit.mockRestore()
+  }, 180_000)
+
+  it('is let go of once when two people unlink it at the same moment', async () => {
+    const supabase = createToolPgClient({ actingUserId: userId })
+    const emit = vi.spyOn(eventBus, 'emit').mockResolvedValue(undefined)
+    const unlinksLogged = async () =>
+      (
+        await getPool().query<{ n: number }>(
+          "SELECT count(*)::int AS n FROM public.payment_match_log WHERE transaction_id = $1 AND action = 'unmatched'",
+          [transactionId],
+        )
+      ).rows[0].n
+    await matchPairs(supabase, companyId, userId, accountKey, {
+      pairs: [{ external_ids: [transactionId], journal_entry_ids: entryIds }],
+    })
+    const loggedBefore = await unlinksLogged()
+
+    const answers = await Promise.all(
+      [1, 2].map(() => unlinkReconciliation(supabase, companyId, transactionId, userId)),
+    )
+
+    expect(answers.filter((answer) => answer.success)).toHaveLength(1)
+    expect(answers.find((answer) => !answer.success)).toMatchObject({ code: 'NOT_LINKED' })
+    expect(await linksOf()).toEqual({ links: 0, total: 0 })
+    expect(await unlinksLogged()).toBe(loggedBefore + 1)
     emit.mockRestore()
   }, 180_000)
 })

@@ -1,5 +1,6 @@
 'use client'
 
+import { useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -15,8 +16,8 @@ import {
   DropdownMenuSeparator,
 } from '@/components/ui/dropdown-menu'
 import { cn, formatDate, formatRowAmount } from '@/lib/utils'
-import { MAX_LISTED_ROW_VOUCHERS } from '@/lib/reconciliation/limits'
 import { embeddedVoucherLabel, getLinkedJournalEntryIds } from '@/lib/transactions/is-booked'
+import { listedRowVouchers } from '@/lib/transactions/listed-row-vouchers'
 import { isImportedTransaction } from '@/lib/transactions/origin'
 import { bankRowCategoryLabel } from '@/lib/transactions/row-category-label'
 import {
@@ -393,6 +394,8 @@ function BankHistoryRow({
   const linkedEntryIds = getLinkedJournalEntryIds(transaction)
   const isBooked = linkedEntryIds.length > 0
   const primaryEntryId = linkedEntryIds[0] ?? null
+  const [allVouchers, setAllVouchers] = useState(false)
+  const listed = listedRowVouchers(linkedEntryIds, allVouchers)
   const voucherLinks = (transaction.transaction_voucher_links ?? []).filter(
     (link) => (link.role ?? 'bank_line') === 'bank_line',
   )
@@ -549,7 +552,7 @@ function BankHistoryRow({
                   reads V200, V201 when the fetch embedded the voucher, else
                   the generic label. */}
               <span className="flex w-max max-w-[6rem] flex-wrap justify-end gap-x-2 @xl:max-w-[9rem] @3xl:max-w-[18rem]">
-                {linkedEntryIds.slice(0, MAX_LISTED_ROW_VOUCHERS).map((entryId, index) => {
+                {listed.entryIds.map((entryId, index) => {
                   const link = voucherLinks.find((l) => l.journal_entry_id === entryId)
                   return (
                     <VoucherPeekLink
@@ -562,7 +565,12 @@ function BankHistoryRow({
                     </VoucherPeekLink>
                   )
                 })}
-                {linkedEntryIds.length > MAX_LISTED_ROW_VOUCHERS && (
+                {listed.more === 'here' && (
+                  <button type="button" className={QUIET_LINK_CLASS} onClick={() => setAllVouchers(true)}>
+                    {t('show_more_vouchers')}
+                  </button>
+                )}
+                {listed.more === 'not_read' && (
                   <span className="text-muted-foreground">{t('more_vouchers')}</span>
                 )}
               </span>

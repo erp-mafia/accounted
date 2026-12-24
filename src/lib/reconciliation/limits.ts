@@ -56,8 +56,8 @@ export const MAX_BANK_ROW_VOUCHER_LINKS = 2000
 export const LINK_EVENT_CONCURRENCY = 8
 
 /**
- * Most verifikat the transaction list names for one bank row; past it the row
- * says there are more. The same number a record's links are listed at in
+ * Most verifikat the transaction list names for one bank row before the person
+ * asks for the rest (lib/transactions/listed-row-vouchers.ts). The same number a record's links are listed at in
  * lib/transactions/read-with-vouchers.ts.
  */
 export const MAX_LISTED_ROW_VOUCHERS = 50

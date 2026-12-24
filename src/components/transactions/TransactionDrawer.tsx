@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import Link from 'next/link'
 import useSWR from 'swr'
@@ -12,8 +12,8 @@ import { AGENT_FAB_CLEARANCE_CLASS } from '@/components/ui/fab-clearance'
 import DocumentViewerPane from '@/components/bookkeeping/DocumentViewerPane'
 import { cn, formatCurrency, formatDate } from '@/lib/utils'
 import { formatOrgNumberDisplay } from '@/lib/invariants/org-number'
-import { MAX_LISTED_ROW_VOUCHERS } from '@/lib/reconciliation/limits'
 import { embeddedVoucherLabel, getLinkedJournalEntryIds } from '@/lib/transactions/is-booked'
+import { listedRowVouchers } from '@/lib/transactions/listed-row-vouchers'
 import { TransactionPartsSection } from '@/components/transactions/TransactionPartsSection'
 import type { TransactionWithInvoice } from '@/components/transactions/transaction-types'
 import type { TransactionUnderlag } from '@/lib/transactions/underlag-read'
@@ -107,6 +107,8 @@ export function TransactionDrawer({
   // journal_entry_id NULL but is booked (crm#48).
   const linkedEntryIds = getLinkedJournalEntryIds(transaction)
   const booked = linkedEntryIds.length > 0
+  const [allVouchers, setAllVouchers] = useState(false)
+  const listed = listedRowVouchers(linkedEntryIds, allVouchers)
   const voucherLinks = (transaction.transaction_voucher_links ?? []).filter(
     (link) => (link.role ?? 'bank_line') === 'bank_line',
   )
@@ -388,7 +390,7 @@ export function TransactionDrawer({
               ? fact(
                   t('drawer_voucher'),
                   <span className="inline-flex flex-wrap gap-2">
-                    {linkedEntryIds.slice(0, MAX_LISTED_ROW_VOUCHERS).map((entryId, index) => {
+                    {listed.entryIds.map((entryId, index) => {
                       const link = voucherLinks.find((l) => l.journal_entry_id === entryId)
                       return (
                         <Link key={entryId} href={`/bookkeeping/${entryId}`} className={QUIET_LINK_CLASS}>
@@ -397,7 +399,12 @@ export function TransactionDrawer({
                         </Link>
                       )
                     })}
-                    {linkedEntryIds.length > MAX_LISTED_ROW_VOUCHERS && (
+                    {listed.more === 'here' && (
+                      <button type="button" className={QUIET_LINK_CLASS} onClick={() => setAllVouchers(true)}>
+                        {t('drawer_show_more_vouchers')}
+                      </button>
+                    )}
+                    {listed.more === 'not_read' && (
                       <span className="text-muted-foreground">{t('drawer_more_vouchers')}</span>
                     )}
                   </span>,

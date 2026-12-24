@@ -1,6 +1,6 @@
 /**
  * The drawer names as many of a split row's verifikat as the list does
- * (history-row-vouchers.test.ts), and says there are more.
+ * (history-row-vouchers.test.ts), and offers the rest.
  */
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import { createElement, type ReactNode } from 'react'
@@ -58,12 +58,12 @@ describe('the verifikat a split row names in the drawer', () => {
   it('names every one up to the cap', () => {
     const html = render(MAX_LISTED_ROW_VOUCHERS)
     expect(named(html)).toHaveLength(MAX_LISTED_ROW_VOUCHERS)
-    expect(html).not.toContain('drawer_more_vouchers')
+    expect(html).not.toContain('more_vouchers')
   })
 
-  it('stops at the cap and says there are more', () => {
+  it('stops at the cap and offers the rest', () => {
     const html = render(MAX_LISTED_ROW_VOUCHERS + 1)
     expect(named(html)).toHaveLength(MAX_LISTED_ROW_VOUCHERS)
-    expect(html).toContain('drawer_more_vouchers')
+    expect(html).toContain('drawer_show_more_vouchers')
   })
 })

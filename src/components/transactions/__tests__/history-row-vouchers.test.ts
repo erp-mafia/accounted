@@ -1,7 +1,7 @@
 /**
  * A bank row linked to many verifikat (a payout that settles one per sale)
- * names the first MAX_LISTED_ROW_VOUCHERS of them and says there are more, so
- * one row does not fill the list.
+ * names the first MAX_LISTED_ROW_VOUCHERS of them and offers the rest, so one row
+ * does not fill the list.
  */
 import { describe, expect, it, vi } from 'vitest'
 import { createElement, type ReactNode } from 'react'
@@ -54,9 +54,9 @@ describe('the verifikat a split row names in the list', () => {
     expect(html).not.toContain('more_vouchers')
   })
 
-  it('stops at the cap and says there are more', () => {
+  it('stops at the cap and offers the rest', () => {
     const html = render(MAX_LISTED_ROW_VOUCHERS + 1)
     expect(named(html)).toHaveLength(MAX_LISTED_ROW_VOUCHERS)
-    expect(html).toContain('more_vouchers')
+    expect(html).toContain('show_more_vouchers')
   })
 })

@@ -2217,18 +2217,31 @@ export async function unlinkReconciliation(
   if (!link.success) return link
   const { row, previousJournalEntryIds } = link
 
-  const { error: updateError } = await supabase
+  // Cleared only while the row still holds the link that was read: of two
+  // unlinks at once, one does it and the other finds nothing to unlink. So
+  // the row this call puts back below is never one another unlink let go of.
+  const clearing = supabase
     .from('transactions')
-    .update({
-      journal_entry_id: null,
-      reconciliation_method: null,
-      is_business: null,
-    })
+    .update(
+      {
+        journal_entry_id: null,
+        reconciliation_method: null,
+        is_business: null,
+      },
+      { count: 'exact' },
+    )
     .eq('id', transactionId)
     .eq('company_id', companyId)
+    .eq('reconciliation_method', row.reconciliation_method as string)
+  const { error: updateError, count: cleared } = await (row.journal_entry_id
+    ? clearing.eq('journal_entry_id', row.journal_entry_id)
+    : clearing.is('journal_entry_id', null))
 
   if (updateError) {
     return { success: false, code: 'DB_ERROR', error: 'Failed to unlink transaction', cause: updateError }
+  }
+  if (cleared === 0) {
+    return { success: false, code: 'NOT_LINKED', error: 'Transaction is not linked to any journal entry' }
   }
 
   // A residual booking, a bulk-book or a 1:N split anchors the same
@@ -2257,6 +2270,7 @@ export async function unlinkReconciliation(
       .eq('id', transactionId)
       .eq('company_id', companyId)
       .is('journal_entry_id', null)
+      .is('reconciliation_method', null)
     if (restoreError) {
       log.error('unlinkReconciliation: links not removed and the row not put back', restoreError, {
         companyId,
