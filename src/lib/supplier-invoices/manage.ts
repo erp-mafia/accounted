@@ -439,16 +439,11 @@ export async function uncreditSupplierInvoice(
   // the invoice would be owed again while the rättelse still credits it.
   let standingEntryId: string | null = null
   if (creditNote?.registration_journal_entry_id) {
-    let live
     try {
-      live = await liveEntryOf(supabase, companyId, creditNote.registration_journal_entry_id)
+      standingEntryId = await standingCreditEntry(ctx, creditNote.registration_journal_entry_id)
     } catch (err) {
       return { ...failed(err), returnToPending: true }
     }
-    if ('exhausted' in live) {
-      return { ...failed(new Error('credit note verifikat: correction chain too long')), returnToPending: true }
-    }
-    if ('id' in live) standingEntryId = live.id
   }
 
   const payments = (original.payments as SupplierInvoicePayment[] | null) ?? []
@@ -532,8 +527,6 @@ export async function uncreditSupplierInvoice(
       })
       reversalEntryId = reversal.id
     } catch (err) {
-      // Stornoed since it was read (a concurrent uncredit): continue with the
-      // row cleanup.
       if (!(err instanceof CannotReverseNonPostedError || err instanceof EntryAlreadyReversedError)) {
         if (isBookkeepingError(err)) return { ok: false, code: 'SI_UNCREDIT_FAILED', error: err }
         // Period lock and similar trigger errors: the Swedish sentence says why.
@@ -541,6 +534,20 @@ export async function uncreditSupplierInvoice(
           ok: false,
           code: 'SI_UNCREDIT_FAILED',
           messageSv: getErrorMessage(err, { context: 'supplier_invoice' }),
+        }
+      }
+      // Reversed since it was read. After a concurrent uncredit nothing stands
+      // and the row cleanup follows. Corrected meanwhile, or with the storno
+      // taken back, the credit stands: restored now, the invoice would be owed
+      // beside it.
+      const standing = await standingCreditEntry(ctx, standingEntryId).catch(() => 'unread')
+      if (standing !== null) {
+        return {
+          ok: false,
+          code: 'SI_UNCREDIT_FAILED',
+          messageSv: 'Krediteringens verifikation ändrades samtidigt. Försök igen.',
+          details: { reason: 'credit_entry_changed' },
+          returnToPending: true,
         }
       }
     }
@@ -610,6 +617,17 @@ export async function uncreditSupplierInvoice(
       reversed_credit_note_id: creditNote?.id ?? null,
     },
   }
+}
+
+/**
+ * The verifikat that stands for a credit: the credit note's own, or the
+ * rättelse of it. Null when none does (stornoed by hand, never posted). Throws
+ * when it cannot be told.
+ */
+async function standingCreditEntry(ctx: OperationContext, entryId: string): Promise<string | null> {
+  const live = await liveEntryOf(ctx.supabase, ctx.companyId, entryId)
+  if ('exhausted' in live) throw new Error('credit note verifikat: correction chain too long')
+  return 'id' in live ? live.id : null
 }
 
 /**

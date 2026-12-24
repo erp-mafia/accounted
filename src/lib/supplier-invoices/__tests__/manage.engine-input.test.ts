@@ -91,8 +91,14 @@ function supabaseFor(index: number, scenario: Scenario, opts: RunOptions) {
   }
   return createTableMockSupabase({
     business_events: opts.refuseEvent ? { error: { message: 'business_events refused', code: '42501' } } : { data: null },
-    // What stands (liveEntryOf): the verifikat, posted, with no storno.
-    journal_entries: [{ data: { id: creditEntryId(index), status: 'posted' } }, { data: [] }],
+    // What stands (liveEntryOf): the verifikat, posted, with no storno. Asked
+    // again once the storno is refused as made: reversed, and never corrected.
+    journal_entries: [
+      { data: { id: creditEntryId(index), status: 'posted' } },
+      { data: [] },
+      { data: { id: creditEntryId(index), status: 'reversed' } },
+      { data: [] },
+    ],
     supplier_invoices: [
       { data: original },
       {

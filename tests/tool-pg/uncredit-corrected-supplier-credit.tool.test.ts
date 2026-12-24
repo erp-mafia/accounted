@@ -23,7 +23,7 @@ import { uncreditSupplierInvoice } from '@/lib/supplier-invoices/manage'
 import { insertFiscalPeriod, seedCompany } from '@/tests/pg/fixtures'
 import { getPool } from '@/tests/pg/setup'
 import { createToolPgClient } from './client'
-import { contextOf } from './lost-answer'
+import { clientHeldAt, contextOf } from './lost-answer'
 
 const supabase = createToolPgClient()
 
@@ -148,6 +148,23 @@ describe('Ångra kreditering of a credit that was corrected', () => {
     await c.correctCredit(credit)
     // As a rättelse left it before the pointer followed (#4054), or when that write fails.
     await c.pool.query(`UPDATE public.supplier_invoices SET registration_journal_entry_id = $1 WHERE id = $2`, [credit, id])
+
+    expect(await uncreditSupplierInvoice(c.ctx, c.invoiceId)).toMatchObject({ ok: true })
+    expect(await c.owed()).toEqual({ status: 'registered', reskontra: 1250, ledger: 1250 })
+  })
+
+  it('restores nothing when the credit is corrected while it is undone, and takes back the rättelse the next time', async () => {
+    const c = await creditedIn2025()
+    const { entry: credit } = await c.creditNote()
+    // The undo has read what stands and is about to book its storno.
+    const held = clientHeldAt((method, url) => method === 'POST' && url.includes('/journal_entries'))
+    const undo = uncreditSupplierInvoice(contextOf(c.ctx, held.client), c.invoiceId)
+    await held.reached
+    await c.correctCredit(credit)
+    held.release()
+
+    expect(await undo).toMatchObject({ ok: false, code: 'SI_UNCREDIT_FAILED' })
+    expect(await c.owed()).toEqual({ status: 'credited', reskontra: 0, ledger: 0 })
 
     expect(await uncreditSupplierInvoice(c.ctx, c.invoiceId)).toMatchObject({ ok: true })
     expect(await c.owed()).toEqual({ status: 'registered', reskontra: 1250, ledger: 1250 })
