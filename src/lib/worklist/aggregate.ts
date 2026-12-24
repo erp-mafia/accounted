@@ -114,9 +114,9 @@ export interface GetWorklistCountsOptions {
    */
   supplierPayeeChangesDue?: SupplierPayeeChangeDue[] | Promise<SupplierPayeeChangeDue[]>
   /**
-   * The supplier invoices whose bank payment did not go through the caller
-   * is already fetching (Hem renders one row each): the count is the list's
-   * length instead of a second read.
+   * The bank payments that did not go through the caller is already fetching
+   * (Hem renders one row each): the count is the list's length instead of a
+   * second read.
    */
   paymentsFailedDue?: PaymentFailedDue[] | Promise<PaymentFailedDue[]>
   /**

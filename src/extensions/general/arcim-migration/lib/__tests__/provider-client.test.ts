@@ -135,7 +135,10 @@ describe('submitProviderToken', () => {
       'company_settings',
       'provider_consents',
       'provider_consent_tokens',
+      // The supplier-invoice pass, parked when Bokio refused the old token, starts again.
+      'bokio_supplier_completion_work',
     ])
+    expect(mock.findCalls('bokio_supplier_completion_work', 'eq')).toEqual([['consent_id', 'consent-1'], ['next_attempt_at', 'infinity']])
   })
 
   // ── Bokio company-identity guard ──────────────────────────────────

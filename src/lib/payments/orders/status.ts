@@ -201,6 +201,18 @@ export const EXECUTED_ORDER_SWEEP_DAYS = 14
 export const UNANSWERED_READ_STOP_DAYS = EXECUTED_ORDER_SWEEP_DAYS
 
 /**
+ * What an order belongs to, read with it for its status: its signing as
+ * `signing:payment_order_batches!fk_payment_orders_batch(status)`, or its
+ * invoice. PostgREST returns this many-to-one embed as one object; the
+ * generated client types it as an array, so both shapes are read the same.
+ */
+export type EmbeddedStatus = { status: string } | { status: string }[] | null
+
+export function embeddedStatusOf(embed: EmbeddedStatus | undefined): string | null {
+  return (Array.isArray(embed) ? embed[0] : embed)?.status ?? null
+}
+
+/**
  * The order's payment waits at the bank unsigned in a signing nobody is in
  * ('created'): its BankID never started (the bank refused the start), or it
  * ended before its payments were cancelled at the bank (as every BankID that
@@ -250,6 +262,24 @@ export function isKeptInStoppedSigning(
     Boolean(order.batch_id) &&
     batchStatus === 'failed'
   )
+}
+
+/**
+ * The order ended at the bank with what it was to pay still to pay: refused
+ * there, or cancelled there by the bank, or by a person before anyone had
+ * signed it (one in a stopped signing is cancelled before it can be made
+ * again). A person who cancels a signed payment has decided, and one cancelled
+ * before the bank had it was never on its way. A person's cancel that the bank
+ * confirms only later names nobody on the order, and reads as the bank's own.
+ */
+export function endedAtBank(order: {
+  status: PaymentOrderStatus | string
+  provider_payment_id: string | null
+  cancelled_by: string | null
+  signed_at: string | null
+}): boolean {
+  if (order.status !== 'cancelled') return order.status === 'rejected' || order.status === 'failed'
+  return order.provider_payment_id !== null && (!order.cancelled_by || !order.signed_at)
 }
 
 /**

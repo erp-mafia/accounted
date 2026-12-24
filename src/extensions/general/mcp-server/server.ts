@@ -6211,7 +6211,15 @@ const KEY_SCOPE_TOOLS: ReadonlySet<string> = new Set([
   // Makes a customer card for a client without one only for a key with
   // customers:write.
   'gnubok_invoice_byra_time',
+  // Names an unmatched underlag by its file name only for a key with
+  // documents:read.
+  'gnubok_connect_migration',
 ])
+
+/** May this call name documents by their file name? As mayNameBankRows for the in-app chat. */
+function mayNameDocuments(args: Record<string, unknown>): boolean {
+  return !Array.isArray(args.__keyScopes) || hasScope(args.__keyScopes as ApiKeyScope[], 'documents:read')
+}
 
 /** May this call name bank rows by date, amount and payee? The in-app chat passes no __keyScopes: it runs as the signed-in member. */
 function mayNameBankRows(args: Record<string, unknown>): boolean {
@@ -8610,13 +8618,13 @@ export const tools: McpTool[] = [
       // outputSchema, like gnubok_connect_skatteverket's can_file (tools/list
       // budget).
       const underlag = supportsUnderlagImport(provider)
-        ? await migrationUnderlagStatus(supabase, companyId, provider)
+        ? await migrationUnderlagStatus(supabase, companyId, provider, { nameFiles: mayNameDocuments(args) })
         : null
       // The import itself, as the import page shows it: the latest job's
       // state and its records per resource. Undeclared like underlag.
       const job = await migrationJobStatus(supabase, companyId, provider)
       const underlagStep = underlag
-        ? ` Underlag are a separate step on the same page, after the bookkeeping import: the user clicks "Hämta underlag" on the ${info.name} row${provider === 'fortnox' ? ' (a Fortnox connection made before file access was part of the first login asks for it once)' : ''}; files already there are skipped.${provider === 'visma' ? ' From Visma that step fetches the PDF of each customer invoice the import brought in, nothing else: other underlag the user uploads ("Ladda upp underlag").' : ''} underlag.status says where that step stands (not_fetched, expected (on their way, nothing counted yet), incomplete, needs_reconnect or complete); call this tool again to check. underlag.failed_files names up to 100 of the files counted in failed (the verifikat or invoice, its date, journal_entry_id when known), so it can hold fewer than failed and is absent on a run stored before it named them; refused: true means ${info.name} will not hand that file out as PDF, so the user keeps a copy from ${info.name}.`
+        ? ` Underlag are a separate step on the same page, after the bookkeeping import: the user clicks "Hämta underlag" on the ${info.name} row${provider === 'fortnox' ? ' (a Fortnox connection made before file access was part of the first login asks for it once)' : ''}; files already there are skipped.${provider === 'visma' ? ' From Visma that step fetches the PDF of each customer invoice the import brought in, nothing else: other underlag the user uploads ("Ladda upp underlag").' : ''} underlag.status says where that step stands (not_fetched, expected (on their way, nothing counted yet), incomplete, needs_reconnect or complete); call this tool again to check. underlag.unmatched_files names up to 20 of the files counted in unmatched, which were NOT saved here: the verifikat or supplier invoice each sits on in ${info.name}, date or fiscal_year_start (verifikat numbers start over each year), file_name when known (only to a connection with documents:read), and reason: no_verifikat (that verifikat did not come here, for example because it is voided in ${info.name}), no_fiscal_year, only_reversed (it is reversed here), several_posted (several verifikat here come from that number in ${info.name}; they can be numbered otherwise here), date_mismatch or no_voucher_ref. A file another verifikat needs, the user downloads from ${info.name} and uploads here. underlag.failed_files names up to 100 of the files counted in failed (the verifikat or invoice, its date, journal_entry_id when known), so it can hold fewer than failed and is absent on a run stored before it named them; refused: true means ${info.name} will not hand that file out as PDF, so the user keeps a copy from ${info.name}.`
         : ` ${info.name} underlag are not fetched: the user uploads them ("Ladda upp underlag").`
       return {
         provider,

@@ -38,6 +38,8 @@ const PREVIEW = {
   period_end_after: '2026-12-31',
   release_day_before: null,
   release_day_after: 14,
+  description_before: 'Lokalhyra',
+  description_after: 'Lokalhyra',
   remaining_amount: 11000,
   before: [{ period_month: '2026-02-01', amount: 1000, booking_date: '2026-02-01' }],
   after: [{ period_month: '2026-02-01', amount: 1000, booking_date: '2026-02-14' }],
@@ -72,6 +74,7 @@ describe('PATCH /api/bookkeeping/accruals/[id]', () => {
     expect((await parseJsonResponse(await replanRequest({}))).status).toBe(400)
     expect((await parseJsonResponse(await replanRequest({ release_day: 32 }))).status).toBe(400)
     expect((await parseJsonResponse(await replanRequest({ period_end: '2026-13-01' }))).status).toBe(400)
+    expect((await parseJsonResponse(await replanRequest({ description: '   ' }))).status).toBe(400)
     expect(mockReplan).not.toHaveBeenCalled()
   })
 
@@ -119,6 +122,15 @@ describe('PATCH /api/bookkeeping/accruals/[id]', () => {
       { releaseDay: 14 },
       { dryRun: true },
     )
+  })
+
+  it('passes a new name on, trimmed, on its own', async () => {
+    mockReplan.mockResolvedValue({ ok: true, data: { ...PREVIEW, description_after: 'Kontorshyra', posted_now: 0 } })
+
+    const { status } = await parseJsonResponse(await replanRequest({ description: ' Kontorshyra ' }))
+
+    expect(status).toBe(200)
+    expect(mockReplan).toHaveBeenCalledWith(expect.anything(), 'sched-1', { description: 'Kontorshyra' }, { dryRun: false })
   })
 
   it('commits a new end and release day and answers the result', async () => {

@@ -25,7 +25,7 @@ import {
 } from '@/components/payments/payments-client'
 import type { OverpaidEmployee } from '@/lib/salary/payment/payable'
 import { todayIsoStockholm } from '@/lib/dates/iso'
-import { type ErrorLocale } from '@/lib/errors/get-error-message'
+import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { earliestExecutionDateIso, latestExecutionDateIso } from '@/lib/payments/bank-days'
 import type { PayingAccountSummary } from '@/lib/payments/paying-account'
 import { payingAccountName } from '@/lib/payments/paying-account-label'
@@ -68,17 +68,16 @@ interface Refusal {
   code: string
   /** The employees a bank-details refusal names. */
   names: string[]
-  /** The server's own Swedish sentence, when it composed one. */
-  message: string | null
+  /** The server's sentence, in the person's language. */
+  message: string
   /** Nothing to pay on a correction run: whom it overpaid, and how many are already in payment. */
   correction: { overpaid: OverpaidEmployee[]; inPayment: number } | null
 }
 
-function inlineRefusalOf(error: unknown): Refusal | null {
+function inlineRefusalOf(error: unknown, locale: ErrorLocale): Refusal | null {
   if (!(error instanceof PaymentsClientError) || !error.code || !INLINE_REFUSALS.has(error.code)) return null
   const body = error.body as {
     error?: {
-      message?: unknown
       details?: {
         employees?: Array<{ name?: unknown }>
         in_payment?: unknown
@@ -90,14 +89,13 @@ function inlineRefusalOf(error: unknown): Refusal | null {
   const names = (details?.employees ?? [])
     .map((e) => (typeof e.name === 'string' ? e.name : ''))
     .filter(Boolean)
-  const message = typeof body?.error?.message === 'string' ? body.error.message : null
   const correction = details?.correction
     ? {
         overpaid: Array.isArray(details.correction.overpaid) ? details.correction.overpaid : [],
         inPayment: typeof details.in_payment === 'number' ? details.in_payment : 0,
       }
     : null
-  return { code: error.code, names, message, correction }
+  return { code: error.code, names, message: getErrorMessage(error.body, { locale }), correction }
 }
 
 /** "Anna Andersson (1 290,75 kr), Bertil Berg (300,00 kr)": who a correction overpaid, and by how much. */
@@ -154,7 +152,7 @@ export default function PaySalaryViaBankDialog({ open, onOpenChange, salaryRunId
       .catch((error) => {
         if (cancelled) return
         setPreview(null)
-        const inline = inlineRefusalOf(error)
+        const inline = inlineRefusalOf(error, locale)
         if (inline) setRefusal(inline)
         else fail(tb('preview_failed_title'), error)
       })
@@ -164,7 +162,7 @@ export default function PaySalaryViaBankDialog({ open, onOpenChange, salaryRunId
     return () => {
       cancelled = true
     }
-  }, [open, accountId, executionDate, phase, salaryRunId, fail, tb])
+  }, [open, accountId, executionDate, phase, salaryRunId, fail, tb, locale])
 
   const count = preview?.payees.length ?? 0
   const overCap = usage !== null && remainingBankPayments(usage) < count
@@ -193,7 +191,7 @@ export default function PaySalaryViaBankDialog({ open, onOpenChange, salaryRunId
       setPhase('sign')
     } catch (error) {
       // A refusal the person can act on replaces the preview; anything else is a toast.
-      const inline = inlineRefusalOf(error)
+      const inline = inlineRefusalOf(error, locale)
       if (!inline) {
         fail(t('prepare_failed_title'), error)
         return
@@ -308,8 +306,7 @@ export default function PaySalaryViaBankDialog({ open, onOpenChange, salaryRunId
       )}
       {refusal?.code === 'SALARY_RUN_BANK_PAYMENT_EMPLOYEE_BANK_INVALID' && (
         <AttnLine action={{ label: t('open_employees'), href: '/salary/employees' }}>
-          {/* The server names each problem, in Swedish. */}
-          {locale === 'sv' && refusal.message ? refusal.message : t('bank_invalid', { names })}
+          {refusal.message}
         </AttnLine>
       )}
       {refusal?.code === 'SALARY_RUN_BANK_PAYMENT_NOT_READY' && <AttnLine>{t('not_ready')}</AttnLine>}
@@ -319,7 +316,7 @@ export default function PaySalaryViaBankDialog({ open, onOpenChange, salaryRunId
           <p className="text-muted-foreground">
             {confirmation.payment_file_generated_at
               ? t('confirm_file', { date: formatDate(confirmation.payment_file_generated_at) })
-              : t('confirm_status')}
+              : t(confirmation.status === 'approved' ? 'confirm_ended' : 'confirm_status')}
           </p>
           <label className="flex items-start gap-2">
             <Checkbox className="mt-0.5" checked={confirmedUnpaid} onCheckedChange={(v) => setConfirmedUnpaid(v === true)} />

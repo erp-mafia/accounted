@@ -53,6 +53,13 @@ describe('the roles the roster offers', () => {
   })
 })
 
+describe('the free texts', () => {
+  it('lose the characters that corrupt the PDF or that the database refuses, and keep their line breaks', () => {
+    const parsed = NarrativeUpdateSchema.parse({ description: 'Bolaget\u0000 bedriver\u001b handel.\nSäte i Åre.\t\uD83D' })
+    expect(parsed.description).toBe('Bolaget bedriver handel.\nSäte i Åre.\t\uFFFD')
+  })
+})
+
 describe('the ekonomisk förening amounts', () => {
   it.each([
     ['insatser_repayable_next_year', 1.005, 1.01],

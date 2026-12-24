@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { ofLiveCompanies } from '@/lib/company/live-company'
 import { resolveConsent, type ResolvedConsent } from '@/lib/providers/resolve-consent'
+import { classifyProviderError, isProviderRefusal } from '@/lib/providers/with-provider-call'
 import { fetchSupplierInvoicesDirect, hydrateSupplierInvoices } from '@/lib/providers/provider-data-fetcher'
 import type { SupplierInvoiceDto } from '@/lib/providers/dto'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
@@ -288,6 +289,17 @@ const CLAIM_FAILED_RETRY_MS = 60 * 60_000
  */
 const CLAIM_REFUSED = 'claim_bokio_supplier_completion: P0001'
 
+/**
+ * The connection has a new token (submitProviderToken): a company the pass
+ * parked is due again. One with nothing left to fetch is parked again by its
+ * next run.
+ */
+export async function resumeBokioSupplierCompletion(supabase: SupabaseClient, consentId: string): Promise<void> {
+  const { error } = await supabase.from('bokio_supplier_completion_work')
+    .update({ next_attempt_at: new Date().toISOString() }).eq('consent_id', consentId).eq('next_attempt_at', 'infinity')
+  if (error) createLogger('bokio-supplier-completion').error('parked company stays parked after its connection was renewed', undefined, { consentId, code: error.code })
+}
+
 /** Only explicitly enrolled companies run, and no archived one. Deployment never enrolls a company. */
 export async function runBokioSupplierCompletion(supabase: SupabaseClient, deadline: number) {
   const log = createLogger('bokio-supplier-completion')
@@ -323,15 +335,25 @@ export async function runBokioSupplierCompletion(supabase: SupabaseClient, deadl
       // places for good. A refused claim is parked until a person acts; any
       // other failure waits an hour behind the companies that can run.
       const refused = reason === CLAIM_REFUSED
-      await withinMigrationDeadline(supabase.from('bokio_supplier_completion_work')
-        .update({ next_attempt_at: refused ? 'infinity' : new Date(Date.now() + CLAIM_FAILED_RETRY_MS).toISOString() })
-        .eq('company_id', work.company_id).is('run_id', null).lte('next_attempt_at', startedAt), deadline)
+      // Bokio's own refusal (a token it no longer takes, a plan without API
+      // access) is parked as well, over the minute its release gave it: the
+      // answer is the same until the connection is renewed, and that starts
+      // the pass again (resumeBokioSupplierCompletion). It came back every hour
+      // for good, as a warning that reached nobody.
+      const refusedByBokio = isProviderRefusal(failure)
+      const waiting = supabase.from('bokio_supplier_completion_work')
+        .update({ next_attempt_at: refused || refusedByBokio ? 'infinity' : new Date(Date.now() + CLAIM_FAILED_RETRY_MS).toISOString() })
+        .eq('company_id', work.company_id).is('run_id', null)
+      await withinMigrationDeadline(refusedByBokio ? waiting : waiting.lte('next_attempt_at', startedAt), deadline)
         .then(({ error: pushError }) => {
           if (pushError) log.warn('enrolled company stays first in line', { companyId: work.company_id, code: pushError.code })
         }, () => undefined)
       if (refused) {
         log.error('Bokio supplier completion parked: its connection is gone or names another account', undefined,
           { companyId: work.company_id, consentId: work.consent_id, reason })
+      } else if (refusedByBokio) {
+        log.error('Bokio supplier completion parked: Bokio refuses the connection until it is renewed', undefined,
+          { companyId: work.company_id, consentId: work.consent_id, reason, code: classifyProviderError(failure) })
       } else {
         log.warn('enrolled company completion deferred', { companyId: work.company_id, reason: reason.slice(0, 200) })
       }

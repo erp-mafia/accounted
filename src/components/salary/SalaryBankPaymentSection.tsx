@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button'
 import { DetailSection } from '@/components/ui/detail-section'
 import { DialogLoadingSkeleton } from '@/components/ui/dialog-loading-skeleton'
 import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
+import { listedStatus } from '@/components/payments/payment-order-status'
 import { fetchPaymentsAvailability, listPaymentOrders, type PaymentOrder } from '@/components/payments/payments-client'
 import type { PaymentFileAccountView } from '@/lib/salary/payment/payment-account'
 import { formatCurrency } from '@/lib/utils'
@@ -83,6 +84,16 @@ export function useSalaryBankPayments(salaryRunId: string, enabled: boolean): Sa
   return { available, orders, live, reload }
 }
 
+/**
+ * Whether an employee is still to pay after a payment that paid nothing: it
+ * was rejected, failed or cancelled and no live one replaced it. A new
+ * preparation pays only them.
+ */
+export function hasPaymentToMakeAgain({ orders, live }: Pick<SalaryBankPayments, 'orders' | 'live'>): boolean {
+  const paying = new Set(live.map((o) => o.employee_id))
+  return (orders ?? []).some((o) => !LIVE_STATUSES.has(o.status) && !paying.has(o.employee_id))
+}
+
 /** PaySalaryViaBankDialog, loaded when opened: from the header's Betala via banken or the section's Betala igen. */
 export function SalaryBankPaymentDialog({
   salaryRunId,
@@ -115,9 +126,9 @@ export function SalaryBankPaymentDialog({
 
 interface SalaryBankPaymentSectionProps {
   payments: SalaryBankPayments
-  /** The run can be paid through the bank now: approved or booked, bank payments on, and the person may write. */
+  /** The run can be paid through the bank now: its status allows it, bank payments are on, and the person may write. */
   canPay: boolean
-  /** Show Betala via banken in the section before any payment: a booked run, whose header button is the AGI. */
+  /** Show Betala via banken in the section before any payment: a paid or booked run, whose header button is another step. */
   payButton?: boolean
   /** Opens the dialog for Betala igen. */
   onPay: () => void
@@ -155,10 +166,7 @@ export function SalaryBankPaymentSection({ payments, canPay, payButton = false, 
   }
 
   const executed = live.filter((o) => o.status === 'executed').length
-  // An employee still to pay: their payment was rejected, failed or cancelled
-  // and no live one replaced it. A new preparation pays only them.
-  const paying = new Set(live.map((o) => o.employee_id))
-  const payAgain = canPay && orders.some((o) => !LIVE_STATUSES.has(o.status) && !paying.has(o.employee_id))
+  const payAgain = canPay && hasPaymentToMakeAgain(payments)
   return (
     <DetailSection
       kicker={t('section_title')}
@@ -174,7 +182,9 @@ export function SalaryBankPaymentSection({ payments, canPay, payButton = false, 
           <li key={order.id} className="flex items-baseline justify-between gap-4 py-2">
             <span className="min-w-0 truncate">{order.payee_name}</span>
             <span className="flex items-baseline gap-4">
-              <span className="text-muted-foreground">{tb(`status_${order.status}`)}</span>
+              <span className="text-muted-foreground">
+                {tb(order.signing_stopped ? 'status_signing_stopped' : `status_${listedStatus(order)}`)}
+              </span>
               <span className="tabular-nums">{formatCurrency(Number(order.amount), order.currency)}</span>
             </span>
           </li>

@@ -9,7 +9,7 @@ import {
   type AccountVatTreatment,
 } from '@/lib/vat/account-vat-treatment'
 import { revenueAccountNeedsVatCode } from '@/lib/reports/vat-revenue-accounts'
-import { ACCOUNT_TO_BOX } from '@/lib/vat/moms-box-mapping'
+import { ACCOUNT_TO_BOX, createdVatRate, seededVatRate } from '@/lib/vat/moms-box-mapping'
 import { rcBasisPairFinding, type RcBasisPairFinding } from './rc-basis-pairs'
 import type { AccountMapping } from './types'
 
@@ -43,6 +43,11 @@ export function vatRateComesFromLabel(
   accountClass: number,
 ): boolean {
   if (RATE_NOT_FIXED_BY_BOX.has(treatment)) return true
+  return isReverseChargePurchase(treatment, accountClass)
+}
+
+/** Whether the buyer reports the moms on a purchase, at 25, 12 or 6 %. */
+function isReverseChargePurchase(treatment: AccountVatTreatment, accountClass: number): boolean {
   return accountClass >= 4 && treatment.startsWith('reverse_charge')
 }
 
@@ -200,12 +205,18 @@ function sourceCodeReopens(
   )
 }
 
-/** The row with the source system's momskod as its suggestion, for the user to confirm. */
+/**
+ * The row with the source system's momskod as its suggestion, for the user to
+ * confirm. One that replaces a momskod the company has brings its own sats,
+ * whoever chose the row's.
+ */
 function suggestingSourceCode(mapping: AccountMapping, treatment: AccountVatTreatment): AccountMapping {
+  const own = momskodVatRate(mapping, treatment)
   return {
     ...mapping,
     defaultVatTreatment: treatment,
-    defaultVatRate: providerSuggestedRate(treatment, Number(mapping.sourceAccount.charAt(0)), mapping.sourceName),
+    // Settled by the kontoplan: the company has a momskod on the account.
+    ...(mapping.vatTreatmentReviewed ? { defaultVatRate: own, vatRateChosen: false } : rateBeside(mapping, treatment, own)),
     vatTreatmentSuggested: true,
     vatTreatmentReviewed: false,
     requiresVatTreatmentReview: true,
@@ -299,6 +310,103 @@ export function applySourceVatCodes(
   })
 }
 
+/** The momssats `treatment` brings to the row's account, or null for one without a sats of its own. */
+function momskodVatRate(row: AccountMapping, treatment: AccountVatTreatment | null | undefined): number | null {
+  return treatment ? providerSuggestedRate(treatment, Number(row.sourceAccount.charAt(0)), row.sourceName) : null
+}
+
+/**
+ * The momssats the kontoplan has on the row's account, and whether the company
+ * chose it: it is neither the one the account was created with (seededVatRate)
+ * nor the own one of the momskod it has there. Undefined where the kontoplan
+ * lacks the account.
+ */
+function vatRateInChart(row: AccountMapping, account: BASAccount | undefined): AccountMapping['vatRateInChart'] {
+  if (!account) return undefined
+  const rate = account.default_vat_rate ?? null
+  if (rate === null) return null
+  const own = momskodVatRate(row, account.default_vat_treatment)
+  return { rate, chosen: rate !== seededVatRate(row.targetAccount) && rate !== own }
+}
+
+/**
+ * The momssats of a row without a momskod: the kontoplan's, or for an account
+ * the kontoplan lacks the one the database creates it with. The import creates
+ * the account and then writes what the row says, so "none" would erase it.
+ */
+function vatRateWithoutMomskod(row: AccountMapping): AccountMapping['vatRateInChart'] {
+  if (row.vatRateInChart !== undefined) return row.vatRateInChart
+  const rate = createdVatRate(row.targetAccount)
+  return rate === null ? null : { rate, chosen: false }
+}
+
+/** 0 % on a reverse-charge purchase says that the supplier charges no moms, not at which sats the buyer reports it. */
+function isSuppliersZero(row: AccountMapping, treatment: AccountVatTreatment, rate: number): boolean {
+  return rate === 0 && isReverseChargePurchase(treatment, Number(row.sourceAccount.charAt(0)))
+}
+
+/**
+ * The momssats beside a momskod the import suggests for an account that has
+ * none: the one the company chose stands (but isSuppliersZero), any other
+ * gives way to `brought`, the momskod's.
+ */
+function rateBeside(row: AccountMapping, treatment: AccountVatTreatment, brought: number | null) {
+  const inChart = row.vatRateInChart
+  return inChart?.chosen && !isSuppliersZero(row, treatment, inChart.rate)
+    ? { defaultVatRate: inChart.rate, vatRateChosen: true }
+    : { defaultVatRate: brought, vatRateChosen: false }
+}
+
+/**
+ * Whether the row's momskod says another momssats than the one the company
+ * chose on an account that has no momskod: 25 % where it keeps 12 %. VMB, OSS
+ * and a momskod whose box does not fix the sats say none.
+ */
+function contradictsCompanyVatRate(row: AccountMapping): boolean {
+  const { defaultVatTreatment: treatment, vatRateInChart: inChart } = row
+  if (!treatment || !inChart?.chosen) return false
+  if (isSuppliersZero(row, treatment, inChart.rate)) return true
+  const own = momskodVatRate(row, treatment)
+  return own !== null
+    && own !== inChart.rate
+    && !vatRateComesFromLabel(treatment, Number(row.sourceAccount.charAt(0)))
+}
+
+/**
+ * The row's momssats, and whether somebody chose it, when the user picks
+ * another momskod for it, or none ("Använd BAS-standard"). One that somebody
+ * chose stands, except where the pick replaces a suggested momskod: that one
+ * leaves together with its sats. Any other gives way to the momskod's own, or
+ * the kontoplan's where it has none, whatever was picked before. Without a
+ * momskod the kontoplan's comes back.
+ */
+function vatRateAfterPick(row: AccountMapping, treatment: AccountVatTreatment | null) {
+  const shown = { rate: row.defaultVatRate ?? null, chosen: Boolean(row.vatRateChosen) }
+  const stands = shown.chosen && !row.vatTreatmentSuggested
+  if (!treatment) return stands ? shown : vatRateWithoutMomskod(row) ?? shown
+  const own = momskodVatRate(row, treatment)
+  // "None" stands only beside a momskod without a sats of its own.
+  const givesWay = shown.rate === null ? own !== null : isSuppliersZero(row, treatment, shown.rate)
+  return stands && !givesWay ? shown : { rate: own ?? row.vatRateInChart?.rate ?? null, chosen: false }
+}
+
+/** What the mapping step shows beside a momskod the user picks. */
+export function vatRateForPickedMomskod(row: AccountMapping, treatment: AccountVatTreatment | null): number | null {
+  return vatRateAfterPick(row, treatment).rate
+}
+
+/**
+ * Whether somebody chose the momssats of a row the user has answered: the user
+ * did where it is another than the one that came with their momskod. `shown`
+ * is the row as the step showed it.
+ */
+function vatRateChosenAfter(shown: AccountMapping, treatment: AccountVatTreatment | null, rate: number | null): boolean {
+  const came = treatment === (shown.defaultVatTreatment ?? null)
+    ? { rate: shown.defaultVatRate ?? null, chosen: Boolean(shown.vatRateChosen) }
+    : vatRateAfterPick(shown, treatment)
+  return came.chosen || rate !== came.rate
+}
+
 /**
  * Whether the company's chart holds an answer of its own about the account's
  * momskod: the account carries one, or it was changed after it was created,
@@ -375,32 +483,39 @@ export function enrichAccountMappingsWithVat(
     const existing = existingByNumber.get(mapping.targetAccount)
     // What the chart says about the account travels with the row, so the step
     // knows where a momskod would replace an answer of the company's own.
-    const row: AccountMapping = { ...mapping, vatDecidedInChart: vatDecidedInChart(existing) }
+    const inChart = vatRateInChart(mapping, existing)
+    const rate = inChart?.rate ?? null
+    const row: AccountMapping = {
+      ...mapping,
+      defaultVatRate: rate,
+      vatRateInChart: inChart,
+      vatRateChosen: inChart?.chosen ?? false,
+      vatDecidedInChart: vatDecidedInChart(existing),
+    }
     const finding = findingOf(mapping)
     if (existing?.default_vat_treatment) {
-      if (sourceCodeReopens(row, existing.default_vat_treatment, row.providerVatTreatment, finding)) {
-        return suggestingSourceCode(row, row.providerVatTreatment)
-      }
-      return {
+      const settled: AccountMapping = {
         ...row,
         defaultVatTreatment: existing.default_vat_treatment,
-        defaultVatRate: existing.default_vat_rate,
         vatTreatmentReviewed: true,
         vatTreatmentSuggested: false,
         requiresVatTreatmentReview: false,
       }
+      return sourceCodeReopens(row, existing.default_vat_treatment, row.providerVatTreatment, finding)
+        ? suggestingSourceCode(settled, row.providerVatTreatment)
+        : settled
     }
 
     if (ruledOutByRcBasisPair(row, row.providerVatTreatment, finding)) {
-      return withoutRcMomskod(row, existing?.default_vat_rate ?? null)
+      return withoutRcMomskod(row, rate)
     }
+    // The sats the account was created with does not stand: 3001 has 25 %, and
+    // an account that the source sells at 12 % on was booked at 25.
     if (row.providerVatTreatment) {
       return {
         ...row,
         defaultVatTreatment: row.providerVatTreatment,
-        defaultVatRate:
-          existing?.default_vat_rate ??
-          providerSuggestedRate(row.providerVatTreatment, accountClass, row.sourceName),
+        ...rateBeside(row, row.providerVatTreatment, momskodVatRate(row, row.providerVatTreatment) ?? rate),
         vatTreatmentSuggested: true,
         vatTreatmentReviewed: false,
         requiresVatTreatmentReview: true,
@@ -409,12 +524,14 @@ export function enrichAccountMappingsWithVat(
 
     const suggestion = suggestVatTreatment(row.sourceAccount, row.sourceName)
     if (ruledOutByRcBasisPair(row, suggestion?.treatment, finding)) {
-      return withoutRcMomskod(row, existing?.default_vat_rate ?? null)
+      return withoutRcMomskod(row, rate)
     }
     return {
       ...row,
       defaultVatTreatment: suggestion?.treatment ?? null,
-      defaultVatRate: existing?.default_vat_rate ?? suggestion?.rate ?? null,
+      ...(suggestion
+        ? rateBeside(row, suggestion.treatment, suggestion.rate ?? rate)
+        : { defaultVatRate: vatRateWithoutMomskod(row)?.rate ?? null }),
       vatTreatmentSuggested: Boolean(suggestion),
       vatTreatmentReviewed: false,
       requiresVatTreatmentReview: accountClass === 3 || accountClass === 4 || Boolean(suggestion),
@@ -433,12 +550,17 @@ export function enrichAccountMappingsWithVat(
  * was then overwritable by the next chart file. The counter and the filter
  * both ask for required AND NOT reviewed, so a row answered here still leaves
  * the review list.
+ *
+ * `vatRegistered` as in vatReviewToAsk: the answer changes the row the step
+ * showed, which for a company outside the VAT register has no momskod where
+ * the stored one has a suggestion.
  */
 export function applyVatTreatmentReview(
   mappings: AccountMapping[],
   sourceAccount: string,
   treatment: AccountVatTreatment | null,
   rate: number | null,
+  vatRegistered: VatRegistration,
 ): AccountMapping[] {
   return mappings.map((mapping) =>
     mapping.sourceAccount === sourceAccount
@@ -446,6 +568,7 @@ export function applyVatTreatmentReview(
           ...mapping,
           defaultVatTreatment: treatment,
           defaultVatRate: rate,
+          vatRateChosen: vatRateChosenAfter(vatReviewForRegistration([mapping], vatRegistered)[0], treatment, rate),
           vatTreatmentSuggested: false,
           vatTreatmentReviewed: true,
           requiresVatTreatmentReview: true,
@@ -559,6 +682,7 @@ export function vatReviewForRegistration(
       ...mapping,
       defaultVatTreatment: null,
       defaultVatRate: null,
+      vatRateChosen: false,
       vatTreatmentSuggested: false,
       requiresVatTreatmentReview: false,
     }
@@ -584,8 +708,10 @@ export function vatReviewForRegistration(
  * Still asked: a sales account the file books with utgående moms that nothing
  * names a momskod for (needsMomskodChoice), a source code that could not be
  * read on an account no BAS number routes, a reverse-charge momskod a basis
- * pair beside the account rules out (rcMomskodSetAside), and for a company
- * outside the VAT register an account the file books with utgående moms.
+ * pair beside the account rules out (rcMomskodSetAside), a momskod that says
+ * another sats than the one the company chose (contradictsCompanyVatRate), and
+ * for a company outside the VAT register an account the file books with
+ * utgående moms.
  */
 function takenWithoutAsking(
   mapping: AccountMapping,
@@ -594,7 +720,7 @@ function takenWithoutAsking(
 ): boolean {
   if (!confirmedByReviewAll(mapping) || mapping.vatDecidedInChart !== false) return false
   if (isNotVatRegistered(vatRegistered) && mapping.soldWithOutputVat) return false
-  if (rcMomskodSetAside(mapping, finding)) return false
+  if (rcMomskodSetAside(mapping, finding) || contradictsCompanyVatRate(mapping)) return false
   return !(mapping.providerVatCode && !mapping.providerVatTreatment && !ACCOUNT_TO_BOX[mapping.targetAccount])
 }
 

@@ -165,9 +165,11 @@ interface AttGoraSectionProps {
    */
   supplierPayeeChanges?: SupplierPayeeChangeDue[]
   /**
-   * Supplier invoices whose newest bank payment the bank rejected or that
-   * failed, still to pay (lib/worklist payment_failed): one row each at the
-   * top of the list, opening the invoice, where it is paid again.
+   * The bank payments that did not go through (lib/worklist payment_failed),
+   * at the top of the list: one row per supplier invoice and one for the
+   * salaries of a run that ended for the same reason, opening the invoice or
+   * the run, where they are paid again, and one for the payments nobody
+   * signed, opening Betalningar, where they are cancelled first.
    */
   paymentsFailed?: PaymentFailedDue[]
   /**
@@ -667,19 +669,40 @@ export default function AttGoraSection({
   // Betala
   for (const item of paymentsFailed) {
     const reason = failedPaymentReasonText(tBankPayments as unknown as BankPaymentsTranslator, item.status, item.reason_code)
+    const failed = { group: 'pay', urgent: true, icon: ExclamationTriangleIcon, due: item.due_date, amount: { value: item.amount, currency: item.currency } } as const
+    if (item.kind !== 'supplier_invoice') {
+      const to = { count: item.payee_names.length, payee: item.payee_names[0] }
+      const row =
+        item.kind === 'salary'
+          ? {
+              key: `salary-payment-failed-${item.salary_run_id}-${item.status}`,
+              label: t('row_salary_payment_failed', to),
+              // A corrected run takes no payments: its step opens it, and does not promise to pay.
+              ...(item.run_corrected
+                ? { hint: t('row_salary_payment_failed_hint_corrected'), stepGo: { label: tHem('step_open') } }
+                : { hint: t('row_salary_payment_failed_hint') }),
+              href: `/salary/runs/${item.salary_run_id}`,
+            }
+          : { key: 'payments-never-signed', label: t('row_payments_never_signed', to), hint: t('row_payments_never_signed_hint', to), href: PAYMENTS_PAGE_PATH }
+      rows.push({
+        ...failed,
+        ...row,
+        key: `${row.key}-${item.reason_code}-${item.currency}`,
+        name: to.count === 1 ? to.payee : row.label,
+        detail: reason,
+        facts: [...fact('payee', item.payee_names.join(', ')), ...fact('reason', reason)],
+      })
+      continue
+    }
     const invoice = item.supplier_invoice_number?.trim() || (item.arrival_number != null ? `#${item.arrival_number}` : null)
     rows.push({
+      ...failed,
       key: `payment-failed-${item.supplier_invoice_id}`,
-      group: 'pay',
-      urgent: true,
-      icon: ExclamationTriangleIcon,
       name: item.payee_name,
       label: t('row_payment_failed', { payee: item.payee_name }),
       hint: t('row_payment_failed_hint'),
       detail: invoice ? t('row_payment_failed_detail', { invoice, reason }) : reason,
       href: `/supplier-invoices/${item.supplier_invoice_id}`,
-      due: item.due_date,
-      amount: { value: item.amount, currency: item.currency },
       facts: [...fact('payee', item.payee_name), ...fact('invoice', invoice), ...fact('reason', reason)],
     })
   }

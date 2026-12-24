@@ -21,6 +21,7 @@ import { normalizeVatNumber, isValidSwedishVatNumber } from '@/lib/vat/vat-numbe
 import { fetchCompanyInfoDirect } from '@/lib/providers/provider-data-fetcher'
 import { suggestPartiesForCompany } from '@/lib/parties/suggest'
 import { createLogger } from '@/lib/logger'
+import { checkNewOrgNumber } from '@/lib/company/org-number-rule'
 import { writeCompanySettings } from '@/lib/company/settings-writer'
 import type { CompanySettings } from '@/types'
 import { reconcileSupplierInvoiceVouchers } from '@/lib/invoices/bulk-reconcile-supplier-vouchers'
@@ -167,12 +168,14 @@ export async function executeMigration(options: MigrationOptions): Promise<Migra
           const mapped = mapCompanyInfo(companyInfo)
           const { data: existing } = await supabase
             .from('company_settings')
-            .select('company_name, org_number, vat_number')
+            .select('company_name, org_number, vat_number, entity_type')
             .eq('company_id', companyId)
             .single()
 
           const updates: Partial<CompanySettings> = {}
           if (!existing?.company_name && mapped.company_name) updates.company_name = mapped.company_name
+          // As the provider spells it: where it writes a sole trader's century,
+          // a filing reads it here instead of guessing (lib/company/org-number.ts).
           if (!existing?.org_number && mapped.org_number) updates.org_number = mapped.org_number
           if (!existing?.vat_number && mapped.vat_number) {
             // Normalise provider input; only persist a structurally valid
@@ -218,6 +221,20 @@ export async function executeMigration(options: MigrationOptions): Promise<Migra
             })
           } else {
             results.companyInfo = { imported: true }
+            // The number the settings now hold goes to the company row too, as
+            // after a save on the settings page: several documents and lists
+            // read that copy alone. Only a number that page would take, and
+            // never over one the row holds. The settings copy leads, so a failed
+            // write is logged, not a failed import, and the next import fills it.
+            const orgNumber = checkNewOrgNumber(existing?.org_number || mapped.org_number, existing?.entity_type)
+            if (orgNumber.ok) {
+              const { error } = await supabase
+                .from('companies')
+                .update({ org_number: orgNumber.value })
+                .eq('id', companyId)
+                .or('org_number.is.null,org_number.eq.')
+              if (error) log.error('failed to copy the imported org number to the company row', error, { companyId })
+            }
           }
         }
       } catch (err) {
