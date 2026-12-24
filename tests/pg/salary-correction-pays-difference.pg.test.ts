@@ -311,8 +311,8 @@ describe('salary_run_payable_amounts', () => {
       }
     }
     const rosterOf = (net: number) => Object.fromEntries(cases.map(({ employeeId }) => [employeeId, { net, tax: 9000 }]))
-    const original = await insertRun(c, 'approved', rosterOf(NETS.original))
-    const first = await insertRun(c, 'approved', rosterOf(NETS.first), original)
+    const original = await insertRun(c, 'corrected', rosterOf(NETS.original))
+    const first = await insertRun(c, 'corrected', rosterOf(NETS.first), original)
     const second = await insertRun(c, 'approved', rosterOf(NETS.second), first)
 
     const expected: Record<string, number | null> = {}
