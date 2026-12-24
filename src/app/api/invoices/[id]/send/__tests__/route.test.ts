@@ -15,6 +15,11 @@ import { getActor, type CommitActor } from '@/lib/bookkeeping/actor-context'
 
 // Nothing stands unlinked in these tests: unlinked-verifikat.test.ts covers the check itself.
 vi.mock('@/lib/invoices/unlinked-verifikat', () => ({ unlinkedVerifikatRefusal: vi.fn(async () => null) }))
+// The draft was not saved again in these tests: invoice-lines-as-read.test.ts covers the check itself.
+vi.mock('@/lib/invoices/invoice-lines-as-read', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/invoices/invoice-lines-as-read')>()),
+  invoiceLinesAsRead: vi.fn(async () => true),
+}))
 
 const { supabase: mockSupabase, enqueue, reset, findCalls } = createQueuedMockSupabase()
 // The restore of an unbooked draft asks the books on the service role first.
@@ -1466,6 +1471,29 @@ describe('POST /api/invoices/[id]/send', () => {
 
     expect(status).toBe(400)
     expect(body.error.code).toBe('INVOICE_MARK_SENT_LINES_UNBALANCED')
+    expect(mockSendEmail).not.toHaveBeenCalled()
+  })
+
+  it('returns 409 before anything is numbered, booked or sent when the lines were edited for the invoice as it was before a save', async () => {
+    enqueue({ data: invoice, error: null })
+    const request = createMockRequest('/api/invoices/inv-1/send', {
+      method: 'POST',
+      body: {
+        lines: [
+          { account_number: '1510', debit_amount: 12500, credit_amount: 0 },
+          { account_number: '3001', debit_amount: 0, credit_amount: 10000 },
+          { account_number: '2611', debit_amount: 0, credit_amount: 2500 },
+        ],
+        item_ids: ['33333333-3333-4333-8333-333333333333'],
+      },
+    })
+    const response = await POST(request, createMockRouteParams({ id: 'inv-1' }))
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(response)
+
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('INVOICE_CHANGED_DURING_ISSUE')
+    expect(mockSupabase.rpc).not.toHaveBeenCalledWith('generate_invoice_number', expect.anything())
+    expect(mockCreateInvoiceJournalEntry).not.toHaveBeenCalled()
     expect(mockSendEmail).not.toHaveBeenCalled()
   })
 

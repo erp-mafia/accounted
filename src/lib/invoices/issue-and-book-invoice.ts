@@ -17,6 +17,7 @@ import { paidAtIssueBlockReason } from '@/lib/invoices/paid-at-issue'
 import { paidAtIssueAccountRefusal, paidAtIssueOrderSeries } from '@/lib/invoices/paid-at-issue-accounts'
 import { settleInvoicePayment } from '@/lib/invoices/settle-invoice-payment'
 import { recordManualInvoiceDelivery } from '@/lib/invoices/invoice-deliveries'
+import { invoiceLinesAsRead } from '@/lib/invoices/invoice-lines-as-read'
 import { renderInvoicePdfBuffer } from '@/lib/invoices/render-invoice-pdf'
 import { standingSaleOf } from '@/lib/invoices/book-invoice-deferred'
 import { snapshotInvoicePayee } from '@/lib/invoices/invoice-payee'
@@ -392,13 +393,26 @@ export async function markInvoiceSentAndBook(
   const standing = await issueStandingRefusal(supabase, companyId, invoice, settings, !!opts.paidAtIssue, log)
   if (standing) return { ok: false, errorCode: standing.code, ...(standing.details ? { details: standing.details } : {}) }
 
+  // A draft saved again since it was read is not issued: the caller took a
+  // number, rendered the PDF and made a payment link meanwhile. Its lines say
+  // so, also when no amount moved (a text, an account), and also when it was
+  // read halfway through a save, with the new header and the old lines.
+  try {
+    if (invoice.items && !(await invoiceLinesAsRead(supabase, id, invoice.items))) {
+      return { ok: false, errorCode: 'INVOICE_CHANGED_DURING_ISSUE' }
+    }
+  } catch (err) {
+    log.error('issue stopped: the invoice lines could not be read again', err as Error, { invoiceId: id })
+    return { ok: false, errorCode: 'INVOICE_MARK_SENT_STATUS_FAILED' }
+  }
+
   // Compare-and-set prevents two concurrent requests from posting two journal
-  // entries for the same draft, and an issue of a draft saved again since it
-  // was read: the caller took a number, rendered the PDF and made a payment
-  // link meanwhile. So what the PDF, the email and the verifikat are built on
-  // (what it is, who pays, where to, when and how much) must still be what
-  // the caller holds. The number and the frozen payee are left out, since the
-  // caller writes them itself, and so is updated_at, which its writes move.
+  // entries for the same draft. It compares the header too, for what is
+  // changed without the lines and up to the moment of the write: what the
+  // PDF, the email and the verifikat are built on (what it is, who pays,
+  // where to, when and how much) must still be what the caller holds. The
+  // number and the frozen payee are left out, since the caller writes them
+  // itself, and so is updated_at, which its writes move.
   // match() skips undefined: a value the caller did not read refuses nothing.
   let draftAsRead = supabase
     .from('invoices')
@@ -422,6 +436,7 @@ export async function markInvoiceSentAndBook(
       total: invoice.total ?? undefined,
       deduction_total: invoice.deduction_total ?? undefined,
       ore_rounding: invoice.ore_rounding ?? undefined,
+      default_dimensions: invoice.default_dimensions ? JSON.stringify(invoice.default_dimensions) : undefined,
       payment_link_url: invoice.payment_link_url ?? undefined,
     })
   // Those a draft can leave empty: set since, it was changed too.

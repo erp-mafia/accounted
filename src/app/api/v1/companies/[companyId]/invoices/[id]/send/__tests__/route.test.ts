@@ -17,6 +17,12 @@ beforeAll(() => {
   process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||= 'test-anon-key'
 })
 
+// The draft was not saved again in these tests: invoice-lines-as-read.test.ts covers the check itself.
+vi.mock('@/lib/invoices/invoice-lines-as-read', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/invoices/invoice-lines-as-read')>()),
+  invoiceLinesAsRead: vi.fn(async () => true),
+}))
+
 // The restore of an unbooked draft asks the books on the service role first:
 // here they hold no verifikat for the invoice.
 vi.mock('@/lib/supabase/server', async (importOriginal) => ({

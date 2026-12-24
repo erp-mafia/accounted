@@ -12,6 +12,11 @@ const { supabase: mockSupabase, enqueue, reset, findCalls } = createQueuedMockSu
 
 // Nothing stands unlinked in these tests: unlinked-verifikat.test.ts covers the check itself.
 vi.mock('@/lib/invoices/unlinked-verifikat', () => ({ unlinkedVerifikatRefusal: vi.fn(async () => null) }))
+// The draft was not saved again in these tests: invoice-lines-as-read.test.ts covers the check itself.
+vi.mock('@/lib/invoices/invoice-lines-as-read', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/invoices/invoice-lines-as-read')>()),
+  invoiceLinesAsRead: vi.fn(async () => true),
+}))
 
 // The service role, asked only when the caller's own client did not reach the invoice.
 const service = createQueuedMockSupabase()
@@ -81,6 +86,7 @@ import {
   lacksMomsRuta,
   markInvoiceSentAndBook,
 } from '../issue-and-book-invoice'
+import { invoiceLinesAsRead } from '../invoice-lines-as-read'
 import { unlinkedVerifikatRefusal } from '../unlinked-verifikat'
 import { noFiscalYearMessages } from '../no-fiscal-year-messages'
 import { AccountsNotInChartError } from '@/lib/bookkeeping/errors'
@@ -483,6 +489,26 @@ describe('issueAndBookInvoice', () => {
     expect(mockUploadDocument).not.toHaveBeenCalled()
   })
 
+  it('does not issue a draft whose lines were saved again since it was read, and leaves it untouched', async () => {
+    vi.mocked(invoiceLinesAsRead).mockResolvedValueOnce(false)
+    const draft = makeDraft()
+
+    expect(await issue(draft)).toEqual({ ok: false, errorCode: 'INVOICE_CHANGED_DURING_ISSUE' })
+    expect(invoiceLinesAsRead).toHaveBeenCalledExactlyOnceWith(mockSupabase, 'inv-1', draft.items)
+    expect(findCalls('invoices', 'update')).toEqual([])
+    expect(mockCreateInvoiceJournalEntry).not.toHaveBeenCalled()
+    expect(mockUploadDocument).not.toHaveBeenCalled()
+  })
+
+  it('stays a draft when its lines cannot be read again', async () => {
+    vi.mocked(invoiceLinesAsRead).mockRejectedValueOnce(new Error('statement timeout'))
+
+    expect(await issue()).toEqual({ ok: false, errorCode: 'INVOICE_MARK_SENT_STATUS_FAILED' })
+    expect(findCalls('invoices', 'update')).toEqual([])
+    expect(mockCreateInvoiceJournalEntry).not.toHaveBeenCalled()
+    expect(log.error).toHaveBeenCalled()
+  })
+
   it('restores the draft and fails closed when the journal entry cannot be created', async () => {
     enqueue({ data: [{ id: 'inv-1' }], error: null }) // CAS flip
     const refusal = new Error('Period locked')
@@ -656,6 +682,7 @@ describe('issueAndBookInvoice', () => {
       vat_treatment: 'standard_25' as const,
       total: 1543.21,
       deduction_total: 0,
+      default_dimensions: { '1': 'KS 10' },
     }
 
     expect(await issue(makeDraft({ ...asRead, ...optional }))).toMatchObject({ ok: true })
@@ -663,7 +690,8 @@ describe('issueAndBookInvoice', () => {
     const compared = findCalls('invoices', 'match').map(([query]) => Object.fromEntries(Object.entries(query as object).filter(([, value]) => value !== undefined)))
     const empty = Object.entries(optional).filter(([, value]) => value === null)
     const filled = Object.entries(optional).filter(([, value]) => value !== null)
-    expect(compared).toEqual([{ ...asRead, ...Object.fromEntries(filled) }])
+    // A JSON column is compared as the JSON it holds.
+    expect(compared).toEqual([{ ...asRead, default_dimensions: '{"1":"KS 10"}', ...Object.fromEntries(filled) }])
     expect(findCalls('invoices', 'is')).toEqual(empty)
   })
 
