@@ -17,6 +17,7 @@ import { paidAtIssueBlockReason } from '@/lib/invoices/paid-at-issue'
 import { paidAtIssueAccountRefusal, paidAtIssueOrderSeries } from '@/lib/invoices/paid-at-issue-accounts'
 import { settleInvoicePayment } from '@/lib/invoices/settle-invoice-payment'
 import { recordManualInvoiceDelivery } from '@/lib/invoices/invoice-deliveries'
+import { invoiceLinesAsRead } from '@/lib/invoices/invoice-as-read'
 import { renderInvoicePdfBuffer } from '@/lib/invoices/render-invoice-pdf'
 import { standingSaleOf } from '@/lib/invoices/book-invoice-deferred'
 import { snapshotInvoicePayee } from '@/lib/invoices/invoice-payee'
@@ -274,6 +275,8 @@ export type MarkSentAndBookResult =
       errorCode:
         | 'INVOICE_MARK_SENT_STATUS_FAILED'
         | 'INVOICE_MARK_SENT_RACE'
+        /** Still a draft, but saved again since the caller read it. */
+        | 'INVOICE_CHANGED_DURING_ISSUE'
         | 'INVOICE_MARK_SENT_BOOK_FAILED'
         /** Issued, and whether its verifikat was posted could not be read: Bokför finishes it. */
         | 'INVOICE_MARK_SENT_BOOKING_UNREAD'
@@ -390,22 +393,78 @@ export async function markInvoiceSentAndBook(
   const standing = await issueStandingRefusal(supabase, companyId, invoice, settings, !!opts.paidAtIssue, log)
   if (standing) return { ok: false, errorCode: standing.code, ...(standing.details ? { details: standing.details } : {}) }
 
+  // A draft saved again since it was read is not issued: the caller took a
+  // number, rendered the PDF and made a payment link meanwhile. Its lines say
+  // so, also when no amount moved (a text, an account), and also when it was
+  // read halfway through a save, with the new header and the old lines. A save
+  // under way right now can still get past: its lines land after this read.
+  try {
+    if (invoice.items && !(await invoiceLinesAsRead(supabase, id, invoice.items))) {
+      return { ok: false, errorCode: 'INVOICE_CHANGED_DURING_ISSUE' }
+    }
+  } catch (err) {
+    log.error('issue stopped: the invoice lines could not be read again', err as Error, { invoiceId: id })
+    return { ok: false, errorCode: 'INVOICE_MARK_SENT_STATUS_FAILED' }
+  }
+
   // Compare-and-set prevents two concurrent requests from posting two journal
-  // entries for the same draft.
-  const { data: updatedRows, error: updateError } = await supabase
+  // entries for the same draft. It compares the header too, for what is
+  // changed without the lines and up to the moment of the write: what the
+  // invoice asks for and how it is booked (what it is, who pays, how and where
+  // to, when and how much) must still be what the caller holds. The number and
+  // the frozen payee are left out, since the caller writes them itself, and so
+  // is updated_at, which its writes move. References, notes, the delivery
+  // address and the QR choice are not compared.
+  // match() skips undefined: a value the caller did not read refuses nothing.
+  let draftAsRead = supabase
     .from('invoices')
     .update({ status: 'sent' })
     .eq('id', id)
     .eq('company_id', companyId)
     .eq('status', 'draft')
-    .select('id')
+    .match({
+      document_type: invoice.document_type ?? undefined,
+      customer_id: invoice.customer_id ?? undefined,
+      payment_cash_account_id: invoice.payment_cash_account_id ?? undefined,
+      autogiro_payer_number: invoice.autogiro_payer_number ?? undefined,
+      invoice_date: invoice.invoice_date ?? undefined,
+      due_date: invoice.due_date ?? undefined,
+      delivery_date: invoice.delivery_date ?? undefined,
+      currency: invoice.currency ?? undefined,
+      exchange_rate: invoice.exchange_rate ?? undefined,
+      subtotal: invoice.subtotal ?? undefined,
+      vat_amount: invoice.vat_amount ?? undefined,
+      vat_treatment: invoice.vat_treatment ?? undefined,
+      delivery_country: invoice.delivery_country ?? undefined,
+      total: invoice.total ?? undefined,
+      deduction_total: invoice.deduction_total ?? undefined,
+      ore_rounding: invoice.ore_rounding ?? undefined,
+      default_dimensions: invoice.default_dimensions ? JSON.stringify(invoice.default_dimensions) : undefined,
+      payment_link_url: invoice.payment_link_url ?? undefined,
+    })
+  // Those a draft can leave empty: set since, it was changed too.
+  if (invoice.payment_cash_account_id === null) draftAsRead = draftAsRead.is('payment_cash_account_id', null)
+  if (invoice.autogiro_payer_number === null) draftAsRead = draftAsRead.is('autogiro_payer_number', null)
+  if (invoice.delivery_date === null) draftAsRead = draftAsRead.is('delivery_date', null)
+  if (invoice.exchange_rate === null) draftAsRead = draftAsRead.is('exchange_rate', null)
+  if (invoice.delivery_country === null) draftAsRead = draftAsRead.is('delivery_country', null)
+  if (invoice.ore_rounding === null) draftAsRead = draftAsRead.is('ore_rounding', null)
+  if (invoice.payment_link_url === null) draftAsRead = draftAsRead.is('payment_link_url', null)
+  const { data: updatedRows, error: updateError } = await draftAsRead.select('id')
 
   if (updateError) {
     log.error('invoice status update to sent failed', updateError)
     return { ok: false, errorCode: 'INVOICE_MARK_SENT_STATUS_FAILED' }
   }
   if (!updatedRows || updatedRows.length === 0) {
-    return { ok: false, errorCode: 'INVOICE_MARK_SENT_RACE' }
+    const { data: now, error: readError } = await supabase
+      .from('invoices')
+      .select('status')
+      .eq('id', id)
+      .eq('company_id', companyId)
+      .maybeSingle()
+    if (readError) log.warn('issue: why the draft was not issued could not be read', { invoiceId: id, error: readError.message })
+    return { ok: false, errorCode: now?.status === 'draft' ? 'INVOICE_CHANGED_DURING_ISSUE' : 'INVOICE_MARK_SENT_RACE' }
   }
 
   // A kontantfaktura is paid at issue: its one verifikat is the payment's

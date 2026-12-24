@@ -38,8 +38,14 @@ const log = createLogger('salary-looks-paid')
  */
 export type SalaryPaidSign = { code: 'bank_row'; date: string } | { code: 'run_paid' } | { code: 'payment_file'; date: string }
 
-/** A salary payment as the check reads it: an order, or one the preview would make (its id is then the employee's). */
-export type SalaryPayment = Pick<PaymentOrderRow, 'id' | 'salary_run_id' | 'employee_id' | 'cash_account_id' | 'requested_execution_date' | 'created_at'> & {
+/**
+ * A salary payment as the check reads it: an order, or one the preview would
+ * make (its id is then the employee's). Without a cash account any of the
+ * company's may have paid it: a payment one bank refused is often made again
+ * from another.
+ */
+export type SalaryPayment = Pick<PaymentOrderRow, 'id' | 'salary_run_id' | 'employee_id' | 'requested_execution_date' | 'created_at'> & {
+  cash_account_id: string | null
   amount: number | string
 }
 
@@ -119,7 +125,7 @@ const nearest = (rows: readonly BankRow[], day: string): BankRow | undefined =>
   [...rows].sort((a, b) => daysApart(a.date, day) - daysApart(b.date, day) || a.date.localeCompare(b.date))[0]
 const sameAmount = (a: { amount: number | string }, b: { amount: number | string }) => equalOre(Math.abs(Number(a.amount)), Math.abs(Number(b.amount)))
 /** One employee's pay on one run, whichever payment of it. */
-const payKey = (of: Pick<SalaryPayment, 'salary_run_id' | 'employee_id'>) => `${of.salary_run_id}:${of.employee_id}`
+export const payKey = (of: Pick<SalaryPayment, 'salary_run_id' | 'employee_id'>) => `${of.salary_run_id}:${of.employee_id}`
 
 /**
  * What speaks for each salary having left the bank already, by payment id;
@@ -261,9 +267,9 @@ function withoutPaymentsDebits(debits: readonly BankRow[], orders: readonly Orde
   }
 }
 
-/** Whether the row left the payment's account, or one nobody knows. On another one it may be the transfer that brings the money for the salary here. */
+/** Whether the row left the payment's account, where both are known. On another one it may be the transfer that brings the money for the salary here. */
 function leftFrom(payment: Pick<SalaryPayment, 'cash_account_id'>, debit: BankRow): boolean {
-  return debit.cash_account_id === null || debit.cash_account_id === payment.cash_account_id
+  return debit.cash_account_id === null || payment.cash_account_id === null || debit.cash_account_id === payment.cash_account_id
 }
 
 /** Whether a bank row may be this salary's payout: its amount, from its account, around its payday or the day its payment asks for. */

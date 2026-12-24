@@ -11,6 +11,7 @@
  */
 
 import { z } from 'zod'
+import { storableJson } from '@/lib/invariants/storable-text'
 
 const MediaSchema = z.object({
   id: z.string().min(1),
@@ -136,7 +137,7 @@ export interface ParsedInboundMessage {
   /** Quoted-reply target (context.id), when present. */
   contextWamid: string | null
   profileName: string | null
-  /** The raw value.messages[i] object, persisted verbatim for known senders. */
+  /** The value.messages[i] object as Meta sent it, storable, persisted for known senders. */
   raw: unknown
 }
 
@@ -224,7 +225,9 @@ function toParsedMessage(
 export function parseWebhookEnvelope(body: unknown): ParsedWebhook {
   const result: ParsedWebhook = { messages: [], statuses: [] }
 
-  const envelope = EnvelopeSchema.safeParse(body)
+  // The signature was checked on the bytes. One character the database refuses
+  // in a text, a caption or a file name had the whole message dropped.
+  const envelope = EnvelopeSchema.safeParse(storableJson(body))
   if (!envelope.success) return result
 
   for (const entry of envelope.data.entry ?? []) {

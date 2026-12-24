@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
-import { DialogFailure } from '@/components/ui/dialog'
+import { DialogFailure, useDialogFailure } from '@/components/ui/dialog'
 import { Checkbox } from '@/components/ui/checkbox'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
 import { Input } from '@/components/ui/input'
@@ -54,7 +54,7 @@ export default function SpendVoucherPicker({ itemId, rawSha256, currentEntryId, 
   const [confirmDifference, setConfirmDifference] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   // A link that failed says so beside the buttons, in the consequence's place (DialogFailure).
-  const [linkFailure, setLinkFailure] = useState<string | null>(null)
+  const [linkFailure, setLinkFailure] = useDialogFailure()
   const apiBase = `/api/spend/items/${itemId}`
 
   useEffect(() => {

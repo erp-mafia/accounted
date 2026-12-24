@@ -29,6 +29,7 @@ import { getMailSearchService, type MailCandidate } from '@/lib/mail-search/serv
 import { matchSupplierId, supplierIdentityFrom } from '@/lib/suppliers/match-supplier'
 import { createLogger } from '@/lib/logger'
 import { linkArrivalOutputs, recordArrival } from '@/lib/intake/arrivals'
+import { storableText } from '@/lib/invariants/storable-text'
 import { sortInboxItem } from '@/lib/operations/inbox-sort'
 
 const log = createLogger('receipt-hunt-ingest')
@@ -247,6 +248,7 @@ export async function ingestMailCandidate(
   supabase: SupabaseClient,
   companyId: string,
   userId: string,
+  /** A hit as hunt.ts took it in: its words are storable already. */
   candidate: MailCandidate,
   /**
    * What this document is paperwork for, as the reading model saw it.
@@ -294,7 +296,7 @@ export async function ingestMailCandidate(
     // re-derives on fetch: a second lookup can come back empty and fall back
     // to a generic "underlag.pdf", throwing away "2332687551.pdf".
     const knownName = candidate.attachmentNames?.[index]
-    const fileName = knownName && knownName.length > 0 ? knownName : fetched.filename
+    const fileName = knownName && knownName.length > 0 ? knownName : storableText(fetched.filename)
     const notSavedFile = (reason: NotSavedAttachment['reason']): NotSavedAttachment => ({
       attachmentId,
       position: index,

@@ -41,7 +41,7 @@ import { prepareExpensePayoutOrder, releaseExpensePayoutClaims, type PrepareExpe
 const COMPANY = 'company-1'
 // A Friday: the earliest day the bank takes is Monday 2026-10-19.
 const TODAY = '2026-10-16'
-const DEBTOR = { iban: 'SE4550000000058398257466', currency: 'SEK' }
+const DEBTOR = { iban: 'SE4550000000058398257466', bic: 'ESSESESS', currency: 'SEK' }
 const CREATED = { id: 'order-1', purpose: 'expense_payout', status: 'draft', amount: 1446.5, payee_check: 'unchecked' }
 /** CREATED as the database holds it: the account it leaves from, the message and the form's key. */
 const DRAFT = { ...CREATED, cash_account_id: 'acct-1', reference: 'Utlägg', idempotency_key: '7d1b1f56-9a4e-4c6c-8a35-2f0f3f7a1e11' }
@@ -285,7 +285,20 @@ describe('prepareExpensePayoutOrder', () => {
     const invalid = await prepareExpensePayoutOrder(ctx, BASE)
     expect(invalid).toMatchObject({ ok: false, code: 'SALARY_RUN_BANK_PAYMENT_EMPLOYEE_BANK_INVALID' })
     expect(invalid.ok === false && invalid.messageSv).toContain('Anna Berg')
+
+    // A Swedbank clearing without its fifth digit, which the paying bank would refuse at the signing.
+    db.setTable('employees', { data: { ...EMPLOYEE, clearing_number: '8327' } })
+    const short = await prepareExpensePayoutOrder(ctx, BASE)
+    expect(short).toMatchObject({
+      ok: false,
+      code: 'SALARY_RUN_BANK_PAYMENT_EMPLOYEE_BANK_INVALID',
+      messageEn: expect.stringMatching(/^Anna Berg: the clearing number starts with 8 but has only four digits/),
+      details: { employees: [{ problem: 'clearing_fifth_digit' }] },
+    })
     expect(rpcCalls()).toEqual([])
+    // Danske Bank takes the first four digits, so it pays the same account.
+    mock.debtor.mockResolvedValueOnce({ ok: true, debtor: { ...DEBTOR, bic: 'DABASESX' } })
+    expect((await prepareExpensePayoutOrder(ctx, BASE)).ok).toBe(true)
   })
 
   it('refuses an account the company cannot pay from', async () => {

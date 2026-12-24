@@ -173,6 +173,7 @@ registerEndpoint({
     'Customer must have an email address. 400 INVOICE_SEND_NO_CUSTOMER_EMAIL otherwise.',
     'A faktura states the seller\'s and the buyer\'s name and address (ML 17 kap 24 §): 400 INVOICE_SEND_SELLER_ADDRESS_MISSING or INVOICE_SEND_BUYER_ADDRESS_MISSING before a number is allocated, on the same rule as :mark-sent. A förenklad faktura (at most 4 000 kr including VAT, or any amount from a seller outside the VAT register; never where the buyer in another EU country pays the VAT) may leave them out and is sent with warning SELLER_ADDRESS_MISSING or BUYER_ADDRESS_MISSING, but it must still identify the seller (name, organisationsnummer or VAT number), or it is refused with INVOICE_SEND_SELLER_ADDRESS_MISSING. An invoice to a private person needs neither unless it is construction work (a ROT or grön teknik line), and neither does a domestic sale without VAT from a VAT-registered company (an exempt supply, ML 17 kap 12 §).',
     'An invoice without a customer (customer_id null, e.g. its customer was deleted) is refused with 409 INVOICE_CUSTOMER_MISSING before anything changes. Set customer_id on the draft or delete it.',
+    'A draft that is changed while it is being issued is refused with 409 INVOICE_CHANGED_DURING_ISSUE: nothing is booked or sent and it stays a draft. Read it again, then retry with a new Idempotency-Key. A PATCH in that moment of nothing but the references, notes, delivery_address or qr_mode is not refused.',
     'A cancelled invoice is rejected (400 INVOICE_SEND_CANCELLED): its F-series number is preserved for compliance but the document is not a valid faktura.',
     'The journal entry is posted before the email leaves: a refusal (400 MANDATORY_DIMENSION_MISSING or DIMENSION_VALIDATION_FAILED, a locked period, ...) returns the engine\'s error, the invoice stays in `draft` and no email is sent. A verifikat the books already hold for the draft that it does not name is 409 VOUCHER_POSTED_NOT_LINKED (details.journal_entry_id): nothing is booked or sent, the dry run answers it too, link or reverse that verifikat first. An invoice date in the fiscal year right after the latest one, at most three months ahead, creates that year with the booking, unless the latest is the company\'s first, is shorter than twelve months and can be extended. Any other date that no fiscal year covers is 400 INVOICE_BOOK_NO_FISCAL_PERIOD (details.invoiceDate): create the fiscal year (POST /fiscal-periods), extend the first one (PATCH /fiscal-periods/{id}) or change the invoice date. Fix the cause and send again with a new Idempotency-Key (a 4xx is cached under the old one).',
     'Email failure with nothing booked (kontantmetoden, deferred booking, proforma) returns 502 INVOICE_SEND_PROVIDER_FAILED with the invoice back in `draft`; the F-series number stays consumed (same orphan window as :mark-sent). Email failure after the journal entry posted returns 502 INVOICE_SEND_ISSUED_NOT_DELIVERED: the invoice stays issued (`sent`, booked, PDF archived) and must be delivered another way; do not call :send again.',
@@ -289,11 +290,12 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
     const { data: invoice, error: fetchErr } = await ctx.supabase
       .from('invoices')
       .select(
-        // deduction_personnummer_encrypted rides along for the render only:
-        // the PDF template derives the masked personnummer (YYYYMMDD-XXXX)
-        // from it. It stays out of INVOICE_FULL_COLUMNS (the API projection)
-        // and this route never echoes the row.
-        `${INVOICE_FULL_COLUMNS}, deduction_personnummer_encrypted, customer:customers(id, name, customer_number, email, customer_type, country, address_line1, address_line2, postal_code, city, address_state, vat_number, invoice_email_cc_addresses, invoice_email_bcc_addresses), items:invoice_items(${INVOICE_ITEM_FULL_COLUMNS})`,
+        // Two more than the API projection (INVOICE_FULL_COLUMNS), for the
+        // PDF, the email and the issue step only; the dry run leaves them out.
+        // deduction_personnummer_encrypted: the PDF derives the masked
+        // personnummer (YYYYMMDD-XXXX) from it. autogiro_payer_number: the
+        // invoice says that the customer is debited and asks for no payment.
+        `${INVOICE_FULL_COLUMNS}, deduction_personnummer_encrypted, autogiro_payer_number, customer:customers(id, name, customer_number, email, customer_type, country, address_line1, address_line2, postal_code, city, address_state, vat_number, invoice_email_cc_addresses, invoice_email_bcc_addresses), items:invoice_items(${INVOICE_ITEM_FULL_COLUMNS})`,
       )
       .eq('company_id', ctx.companyId!)
       .eq('id', invoiceId)
@@ -530,9 +532,10 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
       }
       // Dry-run stops here. Validated everything that doesn't have side
       // effects; preview the would-be sent state.
+      const { deduction_personnummer_encrypted: _personnummer, autogiro_payer_number: _payerNumber, ...previewFields } = typed
       const response = dryRunPreview(
         {
-          ...typed,
+          ...previewFields,
           status: 'sent' as const,
           invoice_number: typed.invoice_number ?? '(allocated atomically on commit)',
           would_send_to: customer.email,

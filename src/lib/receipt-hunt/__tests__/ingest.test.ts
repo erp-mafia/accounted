@@ -134,6 +134,13 @@ describe('ingestMailCandidate', () => {
     expect(extracted).toMatchObject({ total_amount: 425 })
   })
 
+  it('files a file fetched under a name that holds a character the database refuses', async () => {
+    mockFetchAttachment.mockResolvedValue({ filename: 'kvitto\u0000.pdf', mimeType: 'application/pdf', bytes: Buffer.from('%PDF-1.4 fake') })
+    const { client } = mockSupabase(null)
+
+    expect(await ingestMailCandidate(client, 'co-1', 'user-1', candidate())).toMatchObject({ documentId: 'doc-1', fileName: 'kvitto.pdf' })
+  })
+
   it('does not fetch anything for a message already ingested', async () => {
     const { client } = mockSupabase({ id: 'existing' })
     const result = await ingestMailCandidate(client, 'co-1', 'user-1', candidate())

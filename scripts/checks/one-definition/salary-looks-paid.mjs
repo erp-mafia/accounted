@@ -13,5 +13,6 @@ export default {
   allowed: {
     'lib/salary/net-pay-booked-from-bank.ts': 'asks the ledger, not the bank: whether a verifikat already books the net pay of a run about to be booked.',
     'lib/operations/affar-context-load.ts': 'reads the open rows of one amount that salary-run-payouts.ts weighs one row against; what they pay is decided there.',
+    'lib/payments/orders/failed-payments.ts': 'asks how long a salary whose payment stopped is listed: until no bank row can be read as its pay. Whether it has left is asked of salary-looks-paid.ts.',
   },
 }

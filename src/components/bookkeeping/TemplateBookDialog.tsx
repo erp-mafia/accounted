@@ -360,8 +360,10 @@ export default function TemplateBookDialog({ open, onOpenChange, onCreated }: Pr
                 setSelected(null)
                 setDimRow(null)
                 setDescriptionInput(null)
+                setFailure(null)
               }}
-              className="inline-flex items-center gap-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground"
+              disabled={submitting !== null}
+              className="inline-flex items-center gap-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground disabled:opacity-50"
             >
               <ArrowLeftIcon className="h-3.5 w-3.5" />
               {t('tpl_back')}

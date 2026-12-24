@@ -4832,9 +4832,9 @@ export default function ArcimMigrationWorkspace({
   ) => {
     setSieData(prev => prev ? {
       ...prev,
-      mappings: applyVatTreatmentReview(prev.mappings, sourceAccount, treatment, rate),
+      mappings: applyVatTreatmentReview(prev.mappings, sourceAccount, treatment, rate, vatRegistered),
     } : null)
-  }, [])
+  }, [vatRegistered])
 
   const handleConfirmAllVatTreatments = useCallback(() => {
     setSieData(prev => prev ? {

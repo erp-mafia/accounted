@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { fetchEntryLines } from '@/lib/bookkeeping/entry-lines'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
@@ -5,7 +6,7 @@ import { roundOre, sumOre, truncateToWholeKronor } from '@/lib/money'
 import type { TrialBalanceRow } from '@/types'
 import type { TaxAdjustmentItem } from '@/lib/reports/tax-adjustments'
 import type { Ink2ConfirmedFigure } from './confirmed-figures'
-import { EMPTY_INK2_INPUTS, loadInk2Inputs, type Ink2DeclarationInputs, type Ink2FieldValues } from './inputs'
+import { EMPTY_INK2_INPUTS, loadInk2Inputs, type Ink2DeclarationInputs } from './inputs'
 import { resolvePreviousFiscalPeriod } from '@/lib/core/bookkeeping/period-service'
 import { generateTrialBalance } from '@/lib/reports/trial-balance'
 import { fileInEtjanstInstead } from './filing-path'
@@ -32,14 +33,18 @@ import { isShareSaleAccount, shareSaleRow, type ShareSaleAnswer } from './share-
  *     schablonmetoden), which the books do not hold. So for the sales that
  *     are taxed (kapitalplacering, and näringsbetingade marknadsnoterade
  *     andelar sold within a year) the booked vinst and förlust are the
- *     proposal and the company confirms both. Näringsbetingade andelar under
- *     the main rule file nothing there: "fyller sedan i 0 kr i punkt 4.7 e"
- *     (SKV 294, Exempel: Försäljning av näringsbetingade aktier);
+ *     proposal and the company confirms both. A confirmed amount stands for
+ *     what the books held then: once another sale is taxed, one is reversed
+ *     or corrected, or earlier years leave another förlust, the proposal
+ *     applies again and the file waits for a new confirmation.
+ *     Näringsbetingade andelar under the main rule file nothing there:
+ *     "fyller sedan i 0 kr i punkt 4.7 e" (SKV 294, Exempel: Försäljning av
+ *     näringsbetingade aktier);
  *   - 4.7 f is at most 4.7 e: "Avdragsbegränsningarna innebär att på
  *     blanketten får summan av punkterna 4.7 c till f inte vara negativ", and
  *     the file has no 4.7 c or d (uppskov, blankett N4). The rest of the
  *     förlust "behandlas ... det följande beskattningsåret som en ny
- *     kapitalförlust på delägarrätter" (IL 48 kap. 26 § tredje stycket);
+ *     kapitalförlust på delägarrätter" (IL 48 kap. 26 § andra stycket);
  *   - 4.8 a and c for a handelsbolagsandel: "Om det är en handelsbolagsandel
  *     som sålts ska den justeringen inte ske vid denna punkt utan vid punkt
  *     4.8" (SKV 294).
@@ -252,9 +257,23 @@ function voucherList(sales: readonly BookedShareSale[]): string {
   return `${names.slice(0, VOUCHERS_NAMED).join(', ')} och ${names.length - VOUCHERS_NAMED} till`
 }
 
-function confirmedAmount(fieldValues: Ink2FieldValues, code: '7658' | '7757'): number | null {
+/**
+ * What 4.7 e and f are confirmed for, as a text to compare: which sales are
+ * taxed, what each of them booked, and the förlust earlier years left.
+ */
+export function taxedSalesBasis(taxedSales: readonly BookedShareSale[], lossBroughtForward: number): string {
+  const sales = taxedSales.map((sale) => `${sale.entryId} ${sale.result}`).sort()
+  return createHash('sha256').update([lossBroughtForward, ...sales].join('\n')).digest('hex')
+}
+
+/** The amount the company confirmed at 4.7 e or f, or null: none is, or it was confirmed for another `basis`. */
+function confirmedAmount(
+  { fieldValues, confirmedAgainst }: Pick<Ink2DeclarationInputs, 'fieldValues' | 'confirmedAgainst'>,
+  code: '7658' | '7757',
+  basis: string,
+): number | null {
   const value = fieldValues[code]
-  return typeof value === 'number' ? value : null
+  return typeof value === 'number' && confirmedAgainst[code] === basis ? value : null
 }
 
 /** The booked vinst (above 0) or förlust (below 0) of the sales whose answer files on `row`, öre. */
@@ -278,18 +297,17 @@ const F_GUIDANCE =
  */
 export function ink2ShareSales(
   booked: BookedShareSales,
-  answers: Readonly<Record<string, ShareSaleAnswer>>,
-  fieldValues: Ink2FieldValues,
+  inputs: Ink2DeclarationInputs,
   context: ShareSaleContext,
   /**
    * The förlust on delägarrätter earlier years did not deduct, whole kronor:
    * "behandlas den det följande beskattningsåret som en ny kapitalförlust på
-   * delägarrätter" (IL 48 kap. 26 § tredje stycket), so it joins the year's
+   * delägarrätter" (IL 48 kap. 26 § andra stycket), so it joins the year's
    * 4.7 f proposal (loadShareLossBroughtForward).
    */
   lossBroughtForward = 0,
 ): { shareSales: Ink2ShareSales; rutor: ShareSaleRutor; blockers: string[]; warnings: string[] } {
-  const sales: Ink2ShareSale[] = booked.sales.map((sale) => ({ ...sale, answer: answers[sale.entryId] ?? null }))
+  const sales: Ink2ShareSale[] = booked.sales.map((sale) => ({ ...sale, answer: inputs.shareSales[sale.entryId] ?? null }))
   const blockers: string[] = []
   const warnings: string[] = []
   const accounts = booked.accounts.join(', ')
@@ -324,8 +342,11 @@ export function ink2ShareSales(
     const taxedAccounts = [...new Set(taxedSales.flatMap((sale) => sale.accounts))].sort()
     const bookedGain = truncateToWholeKronor(bookedOn(sales, '4.7-taxed', 1))
     const bookedLoss = truncateToWholeKronor(bookedOn(sales, '4.7-taxed', -1))
-    const eConfirmed = confirmedAmount(fieldValues, '7658')
-    const fConfirmed = confirmedAmount(fieldValues, '7757')
+    // The sales as booked, and not the proposals: 4.7 f's follows a typed
+    // 4.7 e, and is capped by it.
+    const basis = taxedSalesBasis(taxedSales, lossBroughtForward)
+    const eConfirmed = confirmedAmount(inputs, '7658', basis)
+    const fConfirmed = confirmedAmount(inputs, '7757', basis)
     const e = eConfirmed ?? bookedGain
     const fProposal = Math.min(bookedLoss + lossBroughtForward, e)
     const f = fConfirmed ?? fProposal
@@ -343,6 +364,7 @@ export function ink2ShareSales(
         assets: [],
         withoutPlan: [],
         confirmed: eConfirmed,
+        basis,
       },
       {
         code: '7757',
@@ -355,6 +377,7 @@ export function ink2ShareSales(
         assets: [],
         withoutPlan: [],
         confirmed: fConfirmed,
+        basis,
       },
     )
     if (eConfirmed === null || fConfirmed === null) {
@@ -427,7 +450,7 @@ export async function loadShareSalesForTax(
   const lossBroughtForward = hasTaxedShareSale(booked, inputs.shareSales)
     ? await loadShareLossBroughtForward(supabase, companyId, period)
     : 0
-  const result = ink2ShareSales(booked, inputs.shareSales, inputs.fieldValues, context, lossBroughtForward)
+  const result = ink2ShareSales(booked, inputs, context, lossBroughtForward)
   return {
     taxEffect: shareSaleTaxEffect(result.rutor),
     shareSales: result.shareSales,
@@ -449,16 +472,16 @@ const NO_CONTEXT: ShareSaleContext = { manualAdjustments: 0, dividends: 0 }
 /**
  * The förlust on delägarrätter carried through `years`, oldest first: each
  * year deducts at 4.7 f what its taxed vinst allows, and the rest is the next
- * year's "ny kapitalförlust på delägarrätter" (IL 48 kap. 26 § tredje
+ * year's "ny kapitalförlust på delägarrätter" (IL 48 kap. 26 § andra
  * stycket). A year with no taxed sale passes on what it received. Whole
  * kronor.
  */
 export function carryShareLossForward(
-  years: ReadonlyArray<{ booked: BookedShareSales; inputs: Pick<Ink2DeclarationInputs, 'shareSales' | 'fieldValues'> }>,
+  years: ReadonlyArray<{ booked: BookedShareSales; inputs: Ink2DeclarationInputs }>,
 ): number {
   let carried = 0
   for (const { booked, inputs } of years) {
-    carried = ink2ShareSales(booked, inputs.shareSales, inputs.fieldValues, NO_CONTEXT, carried).shareSales.lossNotDeducted
+    carried = ink2ShareSales(booked, inputs, NO_CONTEXT, carried).shareSales.lossNotDeducted
   }
   return carried
 }
@@ -471,8 +494,9 @@ const LOSS_YEARS_READ = 10
  * räkenskapsår in Accounted (adjacent years, at most LOSS_YEARS_READ):
  * each year's sales, answers and 4.7 f (its proposal where none is
  * confirmed), carried forward with carryShareLossForward. A year before the
- * books came to Accounted ends the walk; one that cannot be read fails it,
- * since the bolagsskatt is booked on the amount.
+ * books came to Accounted ends the walk; one that cannot be read fails it: a
+ * förlust left out would book too high a bolagsskatt and ask for a confirmed
+ * 4.7 f again.
  */
 export async function loadShareLossBroughtForward(
   supabase: SupabaseClient,
@@ -498,4 +522,3 @@ export async function loadShareLossBroughtForward(
   }
   return carryShareLossForward(years.reverse())
 }
-

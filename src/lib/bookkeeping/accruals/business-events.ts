@@ -64,9 +64,8 @@ export function accrualDissolutionBusinessEvent(args: {
 
 /**
  * A storno of a dissolution (kind ledger.storno, linked with role reversal),
- * dated the day it is made: the invoice credited (user_created), or a month
- * a concurrent run had already posted (system_derived). No amount and no
- * rule version: a storno mirrors its original's lines.
+ * dated the day it is made: the invoice credited, or the plan undone. No
+ * amount and no rule version: a storno mirrors its original's lines.
  */
 export function accrualStornoBusinessEvent(args: {
   schedule: ScheduleSource

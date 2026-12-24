@@ -367,6 +367,21 @@ describe('getErrorMessage: the paying account of a payment file (crm#1483)', () 
   })
 })
 
+describe('getErrorMessage: an employee account the bank would not pay', () => {
+  it('names the employee and what to correct, in the language of the screen', () => {
+    const body = {
+      error: {
+        code: 'SALARY_RUN_BANK_PAYMENT_EMPLOYEE_BANK_INVALID',
+        message: 'Anna Berg: clearingnumret börjar med 8 men har bara fyra siffror.',
+        message_en: 'Anna Berg: the clearing number starts with 8 but has only four digits.',
+        details: { employees: [{ employee_id: 'emp-1', name: 'Anna Berg', problem: 'clearing_fifth_digit' }] },
+      },
+    }
+    expect(getErrorMessage(body, { locale: 'sv' })).toBe(body.error.message)
+    expect(getErrorMessage(body, { locale: 'en' })).toBe(body.error.message_en)
+  })
+})
+
 describe('getErrorMessage: a mailbox send refused while sending is not active', () => {
   const body = {
     error: {
