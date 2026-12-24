@@ -39,6 +39,8 @@ export interface SalaryBankPayments {
   earlierToPay: readonly string[]
   /** And those a person has said have got all of it (useEarlierPay, settled). */
   earlierSettled: readonly string[]
+  /** An earlier salary waits for an answer or for what is left of it, so the payments do not make the run paid by themselves (useEarlierPay, unsettled). */
+  earlierUnsettled: boolean
   reload: () => void
 }
 
@@ -51,7 +53,11 @@ export interface SalaryBankPayments {
 export function useSalaryBankPayments(
   salaryRunId: string,
   enabled: boolean,
-  { toPay: earlierToPay = NOBODY, settled: earlierSettled = NOBODY }: { toPay?: readonly string[]; settled?: readonly string[] } = {},
+  {
+    toPay: earlierToPay = NOBODY,
+    settled: earlierSettled = NOBODY,
+    unsettled: earlierUnsettled = false,
+  }: { toPay?: readonly string[]; settled?: readonly string[]; unsettled?: boolean } = {},
 ): SalaryBankPayments {
   const [available, setAvailable] = useState<boolean | null>(null)
   const [orders, setOrders] = useState<PaymentOrder[] | null>(null)
@@ -91,7 +97,7 @@ export function useSalaryBankPayments(
 
   const reload = useCallback(() => setGeneration((g) => g + 1), [])
   const live = useMemo(() => (orders ?? []).filter((o) => LIVE_STATUSES.has(o.status)), [orders])
-  return { available, orders, live, earlierToPay, earlierSettled, reload }
+  return { available, orders, live, earlierToPay, earlierSettled, earlierUnsettled, reload }
 }
 
 /**
@@ -193,7 +199,10 @@ export function SalaryBankPaymentSection({ payments, canPay, payButton = false, 
         </Link>
       }
     >
-      <p className="text-[13px] text-muted-foreground">{t('section_progress', { executed, count: live.length })}</p>
+      <p className="text-[13px] text-muted-foreground">
+        {t('section_progress', { executed, count: live.length })}
+        {!payments.earlierUnsettled && ` ${t('section_marks_paid')}`}
+      </p>
       <ul className="mt-2 divide-y-hairline text-[13px]">
         {live.map((order) => (
           <li key={order.id} className="flex items-baseline justify-between gap-4 py-2">
