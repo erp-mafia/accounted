@@ -329,6 +329,8 @@ export default function InvoiceMatchDialog({
     setFeeAccount(null)
     stopEditing()
   }, [transactionId, invoiceId, stopEditing])
+  // Rows edited for one account are not the next one's.
+  useEffect(() => stopEditing(), [overpaymentAccount, feeAccount, stopEditing])
 
   useEffect(() => {
     if (!open || !transactionId || targetBlocked) {
@@ -1162,8 +1164,8 @@ export default function InvoiceMatchDialog({
             {!targetBlocked && (preview || (previewFailure && !invoiceRateMissing)) && (
               <PaymentPreviewLinesCard
                 editor={editor}
-                lines={preview && !overpaymentUnplaced && !feeUnplaced && !rateUnsettled ? preview.lines : null}
-                canEdit={!!preview && !overpaymentUnplaced && !feeUnplaced && !rateUnsettled}
+                lines={preview && !choiceUnsettled && !rateUnsettled ? preview.lines : null}
+                canEdit={!!preview && !choiceUnsettled && !rateUnsettled}
                 disabled={isConfirming}
               >
                 {/* Prefer the route's own structured message (resolved
@@ -1174,10 +1176,11 @@ export default function InvoiceMatchDialog({
                 {previewFailure && !preview && previewFailure.registrationFirst && (
                   <p className="text-[13px] text-muted-foreground">{t('registration_first_refused')}</p>
                 )}
-                {previewFailure && (!preview || rateUnsettled) && (
+                {previewFailure && (!preview || rateUnsettled || choiceUnsettled) && (
                   <p className="text-[13px] text-muted-foreground">
-                    {previewFailure.message ?? t(rateUnsettled ? 'fx_manual_rate_failed' : 'booking_unavailable')}
-                    {rateUnsettled && !previewFailure.message && (
+                    {previewFailure.message ?? t(preview ? 'fx_manual_rate_failed' : 'booking_unavailable')}
+                    {/* A choice may be the only one there is: it can be asked for again. */}
+                    {preview && (choiceUnsettled || !previewFailure.message) && (
                       <>
                         {' '}
                         <button type="button" className={ATTN_ACTION_CLASS} onClick={() => setAskedAgain((n) => n + 1)}>
@@ -1190,10 +1193,10 @@ export default function InvoiceMatchDialog({
                 {rateUnsettled && !previewFailure && (
                   <p className="text-[13px] text-muted-foreground">{t('fx_manual_rate_first')}</p>
                 )}
-                {overpaymentUnplaced && (
+                {overpaymentUnplaced && !previewFailure && (
                   <p className="text-[13px] text-muted-foreground">{t('customer_overpayment_choose_first')}</p>
                 )}
-                {feeUnplaced && (
+                {feeUnplaced && !previewFailure && (
                   <p className="text-[13px] text-muted-foreground">{t('payment_fee_choose_first')}</p>
                 )}
               </PaymentPreviewLinesCard>

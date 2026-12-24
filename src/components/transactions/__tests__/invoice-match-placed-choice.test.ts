@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { control, held, json, press, type Page } from '@/tests/drawn'
+import { control, drawn, held, json, press, textOf, type Page } from '@/tests/drawn'
 import { renderHook } from '@/tests/render-hook'
 
 vi.mock('next-intl', () => {
@@ -32,14 +32,18 @@ const LINES = [
 
 /** What the preview says of the choice in its address. */
 let says: (asked: URLSearchParams) => Record<string, unknown>
+/** Set: the previews get no answer. */
+let lost: boolean
 /** Set: the next preview is answered when the test wants it to be. */
 let waiting: ReturnType<typeof held> | null
 
 beforeEach(() => {
+  lost = false
   waiting = null
   vi.stubGlobal('fetch', async (url: string) => {
     if (url.includes('duplicate-payment-check')) return json(200, { candidate: CANDIDATE })
     if (!url.includes('/match-invoice/preview')) return json(200, {})
+    if (lost) throw new TypeError('Failed to fetch')
     const answer = json(200, {
       entry_type: 'clearing',
       accounting_method: 'accrual',
@@ -68,7 +72,9 @@ async function opened(amount: number) {
     await press(page, choice)
     return () => page.act(async () => late.give(json(200, {})))
   }
-  return { page, confirmed, blocked, pressed }
+  /** The rows as the dialog hands them to their card, and what it says there. */
+  const rows = () => drawn(page.current).find((el) => el.props.editor)!.props
+  return { page, confirmed, blocked, pressed, rows }
 }
 
 describe('a match that books past the duplicate warning', () => {
@@ -113,6 +119,42 @@ describe('a match that books past the duplicate warning', () => {
       fee_account: '6570',
       fee_amount: 30,
     })
+    await page.unmount()
+  })
+
+  it('never books rows that were edited for the account before', async () => {
+    says = (asked) => ({ overpayment: { excess: 5, accounts: ['2420', '3740'], account: asked.get('overpayment_account') } })
+    const { page, confirmed, pressed, rows } = await opened(1005)
+    await press(page, 'customer_overpayment_account_2420')
+    await page.act(() => rows().editor.toggleEditing())
+    expect(rows().editor.isEdited).toBe(true)
+
+    const arrive = await pressed('customer_overpayment_account_3740')
+    // The rows still here are the first account's: none to see, none to edit.
+    expect([rows().editor.isEdited, rows().lines, rows().canEdit]).toEqual([false, null, false])
+    await arrive()
+    expect([rows().lines, rows().canEdit]).toEqual([LINES, true])
+
+    await press(page, 'create_new_anyway')
+    expect(confirmed.mock.lastCall![0]).not.toHaveProperty('lines')
+    await page.unmount()
+  })
+
+  it('says that the rows did not come and asks for them again', async () => {
+    // The fee account is the only choice there is.
+    says = (asked) => ({ payment_fee: { fee: 30, account: asked.get('fee_account'), required: true } })
+    const { page, blocked, rows } = await opened(970)
+    expect(textOf(rows().children)).toBe('payment_fee_choose_first')
+
+    lost = true
+    await press(page, 'payment_fee_option_fee')
+    expect(textOf(rows().children)).toBe('fx_manual_rate_failedretry')
+    expect(blocked()).toEqual([true, true])
+
+    lost = false
+    await press(page, 'retry')
+    expect(textOf(rows().children)).toBe('')
+    expect(blocked()).toEqual([false, false])
     await page.unmount()
   })
 })
