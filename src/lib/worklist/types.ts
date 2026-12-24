@@ -415,6 +415,18 @@ export const WORKLIST_CATEGORIES = [
    * Done:     cancelled on Betalningar, or its invoice or its salary paid
    *           another way.
    *
+   * Payments the bank has gone quiet about ("Banken har inte bekräftat
+   * betalningen till {mottagare}"), of whatever purpose, one item for those of
+   * which the same is known, opening the item's own step, which says what to
+   * check and leads to Betalningar.
+   * Pending:  a signed payment whose day has passed without the bank
+   *           confirming it, one the bank has not answered about for days, one
+   *           that waits for a second signatory, or one whose making the bank
+   *           never answered: lib/payments/orders/unheard-payments.ts
+   *           listUnheardPayments.
+   * Done:     the bank answers, the payment's own debit stands among the bank
+   *           rows, or a person settles or cancels it on Betalningar.
+   *
    * The people behind a payment the bank refused are also mailed once
    * (lib/payments/orders/outcome-notify.ts).
    */
@@ -531,8 +543,31 @@ export interface PaymentsInStoppedSigningDue extends PaymentNotMade {
   due_date: string
 }
 
+/**
+ * The payments at the bank that nobody hears the end of and of which the same
+ * is known: the Att göra rows "Banken har inte bekräftat betalningen till
+ * {mottagare}", "Inget svar från banken om ...", or how many they are.
+ */
+export interface PaymentsUnheardDue extends Pick<PaymentNotMade, 'amount' | 'currency'> {
+  kind: 'unheard'
+  /**
+   * day_passed: signed, and its day has passed without the bank confirming it.
+   * no_answer: signed, and the bank has not answered about it for days.
+   * second_signature, second_signature_in_bank: the bank waits for another
+   * signatory, who signs through Betalningar or in the online bank.
+   * answer_lost: the bank never answered when it was made. Nobody has signed it.
+   */
+  state: 'day_passed' | 'no_answer' | 'second_signature' | 'second_signature_in_bank' | 'answer_lost'
+  /** Who the payments are to (payment_orders.payee_name), by name; never empty. */
+  payee_names: string[]
+  /** The earliest day the bank was asked to pay one of them. */
+  due_date: string
+  /** When the bank last answered about the one it has been quiet about the longest (ISO), or when that one was made. */
+  answered_at: string
+}
+
 /** One row of the payment_failed category. */
-export type PaymentFailedDue = InvoicePaymentFailedDue | SalaryPaymentsFailedDue | PaymentsInStoppedSigningDue
+export type PaymentFailedDue = InvoicePaymentFailedDue | SalaryPaymentsFailedDue | PaymentsInStoppedSigningDue | PaymentsUnheardDue
 
 /**
  * One bank row that seems to be a payment leaving the account a second time:

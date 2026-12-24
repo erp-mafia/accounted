@@ -178,7 +178,7 @@ export async function listInvoicesAfterFailedPayment(supabase: SupabaseClient, c
 }
 
 /** Payments told in one Att göra row: whom they were to, by name, and what they come to. */
-function toldTogether<T extends { payee_name: string; amount: number | string; currency: string }>(orders: readonly T[], keyOf: (order: T) => string) {
+export function toldTogether<T extends { payee_name: string; amount: number | string; currency: string }>(orders: readonly T[], keyOf: (order: T) => string) {
   const groups = new Map<string, T[]>()
   for (const order of orders) groups.set(keyOf(order), [...(groups.get(keyOf(order)) ?? []), order])
   return [...groups.values()].map((group) => ({

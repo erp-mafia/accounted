@@ -133,15 +133,33 @@ export function isDebitSettleableOrder(order: DebitMatchCandidate): boolean {
   )
 }
 
-function sameAmount(debit: OrderDebit, order: DebitMatchCandidate): boolean {
+function sameAmount(debit: OrderDebit, order: Parameters<typeof orderDebitAmount>[0]): boolean {
   if (!(debit.amount < 0)) return false
   const expected = orderDebitAmount(order)
   if ((debit.currency ?? 'SEK') !== expected.currency) return false
   return roundOre(Math.abs(debit.amount)) === expected.amount
 }
 
-function sameAccount(debit: OrderDebit, order: DebitMatchCandidate): boolean {
+function sameAccount(debit: OrderDebit, order: Pick<PaymentOrderRow, 'cash_account_id'>): boolean {
   return debit.cash_account_id == null || debit.cash_account_id === order.cash_account_id
+}
+
+/**
+ * Whether a debit can be this order's at all, whatever the order's status and
+ * purpose: it carries the order's end-to-end id, or it moves its amount from
+ * its account on a day of its execution window and carries no other id of
+ * ours. Enough to say that the payment seems to have left (unheard-payments.ts),
+ * never to book it or to move the order: that takes findOrderForDebit or
+ * findLinkableOrderForDebit.
+ */
+export function canBeDebitOf(
+  debit: OrderDebit,
+  order: Parameters<typeof orderDebitAmount>[0] & Pick<PaymentOrderRow, 'cash_account_id' | 'requested_execution_date' | 'end_to_end_id'>,
+): boolean {
+  const endToEndId = debit.end_to_end_id?.trim().toLowerCase() ?? ''
+  if (endToEndId && endToEndId === order.end_to_end_id.toLowerCase()) return true
+  if (OWN_END_TO_END_ID.test(endToEndId)) return false
+  return sameAmount(debit, order) && sameAccount(debit, order) && debitInExecutionWindow(debit, order)
 }
 
 /**
