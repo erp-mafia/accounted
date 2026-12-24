@@ -8170,6 +8170,8 @@
     "fx_rate_unavailable_description": "Riksbanken has not published a rate for {date}. Enter the rate from your bank statement (SEK per 1 {invoiceCurrency}).",
     "fx_manual_rate_label": "Manual rate",
     "fx_manual_rate_placeholder": "e.g. 10.4500",
+    "fx_manual_rate_first": "Enter the rate to see the booking.",
+    "fx_manual_rate_failed": "The booking could not be shown.",
     "fx_invoice_rate_missing_title": "The invoice has no exchange rate",
     "fx_invoice_rate_missing_description": "The invoice is issued in {invoiceCurrency} but carries no booked exchange rate, so no exchange gain or loss can be computed and the payment cannot be booked. Add the invoice's exchange rate and try again.",
     "fx_gain_note": "FX gain: {amount}",
