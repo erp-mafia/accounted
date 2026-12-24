@@ -184,6 +184,13 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
   // mailed SIE file's proposal: such a file is read in under Import och
   // flytt instead (sie-mail-proposal.ts, uploadedMailSIERefusal).
   const proposesSIE = door.arrivalSource !== 'upload'
+  // A mail read out of a person's own mailbox stays in that mailbox, so it is
+  // not lost when the Inkorg keeps nothing of it. There a row saying a part
+  // could not be read (a calendar invite, a Gmail reaction) or that the mail
+  // had nothing to file is only noise, and the reader leaves none: the mail's
+  // history event still says what became of it. What a person forwards or
+  // uploads on purpose keeps its row, so that mail never vanishes.
+  const fromOwnMailbox = door.arrivalSource === 'mailbox'
   // The mail's fields as the rows hold them and are looked up by. mail.html
   // and mail.text stay as they came: the body document embeds them.
   const { from, to, subject, messageId, receivedAt, bodyText } = storableJson({
@@ -396,6 +403,9 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
     // it, which none can do for one that does not render. An outage is
     // thrown instead (triesAgain).
     let bodyNotFiled: unknown
+    // The body rendered to nothing to archive: an empty body, or a mail-client
+    // note next to signature images. Not set for one that failed to render.
+    let bodyHoldsNothing = false
     // The body item another door filed for this mail in this company: one
     // with no attachment id, a document, the mail's Message-ID and the same
     // sender (a Message-ID alone is the sender's word). Null for a mail
@@ -467,6 +477,7 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
       if (!bodyDoc) {
         try {
           bodyDoc = await renderBodyUnderlag()
+          if (!bodyDoc) bodyHoldsNothing = true
         } catch (err) {
           console.error('[invoice-inbox/inbound] Email-body rendering failed:', err)
         }
@@ -520,6 +531,28 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
       }
     }
 
+    // The mail's own error row, with no attachment id: what the Inkorg keeps
+    // of a mail when nothing of it was filed.
+    const storeMailErrorRow = async (errorMessage: string) => {
+      const { error: rowError } = await supabase.from('invoice_inbox_items').insert({
+        company_id: companyId,
+        user_id: userId,
+        status: 'error',
+        source: stamp.source,
+        email_from: from,
+        email_subject: subject,
+        email_received_at: receivedAt,
+        email_body_text: bodyText,
+        resend_email_id: dedupeKey,
+        kind_hint: kindHint,
+        error_message: errorMessage,
+        raw_email_payload: { messageId },
+        channel_context: doorContext,
+      })
+      // Nothing of the mail is stored: the door is told, not answered.
+      if (rowError) throw new Error(`Error row for the mail not stored: ${rowError.message}`)
+    }
+
     if (documentAttachments.length === 0) {
       // Body-only mail: for app-store, SaaS and travel receipts the body
       // IS the receipt, and often the only underlag the user has. Filed
@@ -536,27 +569,15 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
       if (body) {
         return withTruncation({ processed: 1, reason: 'email_body', inbox_item_id: body.inbox_item_id, attachments: ignoredOutcomes })
       }
-      // Fall through to the error row so the mail never vanishes.
-      const { error: rowError } = await supabase.from('invoice_inbox_items').insert({
-        company_id: companyId,
-        user_id: userId,
-        status: 'error',
-        source: stamp.source,
-        email_from: from,
-        email_subject: subject,
-        email_received_at: receivedAt,
-        email_body_text: bodyText,
-        resend_email_id: dedupeKey,
-        kind_hint: kindHint,
-        error_message:
-          signatureImages.length > 0
-            ? 'Mejlet innehöll bara signaturbilder och ingen mejltext att spara som underlag'
-            : NO_ATTACHMENTS_ERROR,
-        raw_email_payload: { messageId },
-        channel_context: doorContext,
-      })
-      // Nothing of the mail is stored: the door is told, not answered.
-      if (rowError) throw new Error(`Error row for the mail not stored: ${rowError.message}`)
+      // Out of the person's own mailbox, a mail with nothing to file leaves
+      // nothing behind (fromOwnMailbox). A body that failed to render or to
+      // be filed keeps its row there too: it may be the receipt.
+      if (!(fromOwnMailbox && bodyHoldsNothing && !bodyNotFiled)) {
+        // Fall through to the error row so the mail never vanishes.
+        await storeMailErrorRow(
+          signatureImages.length > 0 ? 'Mejlet innehöll bara signaturbilder och ingen mejltext att spara som underlag' : NO_ATTACHMENTS_ERROR,
+        )
+      }
       return withTruncation({ processed: 0, reason: 'no_attachments', attachments: ignoredOutcomes })
     }
 
@@ -742,10 +763,12 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
     // and next to a part that can be one, their rejection row was a
     // "could not be read" line beside the invoice that was read
     // (crm#1809). That other part leaves a row whatever becomes of it,
-    // so the mail stays visible; alone, they keep their rejection row.
+    // so the mail stays visible; alone, they keep their rejection row,
+    // except out of the person's own mailbox (fromOwnMailbox).
     const hasDocumentPart = documentAttachments.some(
       (att) => !isTextAlternative(att.contentType, att.filename) && !isMailMachineryPart(att.contentType),
     )
+    const setsAsideMachinery = hasDocumentPart || fromOwnMailbox
 
     // What is left of the mail's caps for a forwarded mail's parts: the
     // documents, and the parts the history names. Only a part that can
@@ -759,7 +782,7 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
         (att) =>
           declaredDocumentType({ name: att.filename, type: att.contentType }) !== 'message/rfc822' &&
           !(hasNonTextPart && isTextAlternative(att.contentType, att.filename)) &&
-          !(hasDocumentPart && isMailMachineryPart(att.contentType)),
+          !(setsAsideMachinery && isMailMachineryPart(att.contentType)),
       ).length
 
     for (const att of documentAttachments) {
@@ -767,7 +790,7 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
         attachmentOutcomes.push({ id: att.id, outcome: 'ignored', reason: 'text_part', mime: 'text/plain' })
         continue
       }
-      if (hasDocumentPart && isMailMachineryPart(att.contentType)) {
+      if (setsAsideMachinery && isMailMachineryPart(att.contentType)) {
         attachmentOutcomes.push({ id: att.id, outcome: 'ignored', reason: 'mail_part', mime: sanitiseMime(baseContentType(att.contentType)) })
         continue
       }
@@ -870,7 +893,7 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
               !bodyOnly &&
               !innerIsSignature[i] &&
               !(innerHasNonTextPart && isTextAlternative(inner.contentType, inner.filename)) &&
-              !(innerHasDocumentPart && isMailMachineryPart(inner.contentType))
+              !((innerHasDocumentPart || fromOwnMailbox) && isMailMachineryPart(inner.contentType))
             if (document) {
               if (forwardedDocumentsLeft <= 0) {
                 innerDropped[i] = true
@@ -977,7 +1000,7 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
               attachmentOutcomes.push({ id: innerId, outcome: 'ignored', reason: 'text_part', mime: 'text/plain' })
               continue
             }
-            if (innerHasDocumentPart && isMailMachineryPart(inner.contentType)) {
+            if ((innerHasDocumentPart || fromOwnMailbox) && isMailMachineryPart(inner.contentType)) {
               attachmentOutcomes.push({ id: innerId, outcome: 'ignored', reason: 'mail_part', mime: sanitiseMime(baseContentType(inner.contentType)) })
               continue
             }
@@ -1150,7 +1173,8 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
     // earlier delivery refused counts as refused: that delivery may have
     // stopped before it had the body.
     const onlyRefused = attachmentOutcomes.every((o) => o.outcome === 'rejected' || o.outcome === 'ignored' || refusedBefore.has(o.id))
-    if (onlyRefused && isSubstantiveMail(mail.html, mail.text)) {
+    const substantive = onlyRefused && isSubstantiveMail(mail.html, mail.text)
+    if (substantive) {
       const body = await fileEmailBody()
       // The refused parts' rows do not say that the body, the receipt here, is missing.
       if (!body && bodyNotFiled) notStored.push(bodyNotFiled)
@@ -1168,6 +1192,13 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
     // Something of the mail left no trace at all. What the mail did become is
     // filed by now: the next delivery skips it and takes up the rest.
     if (notStored.length > 0) throw notStored[0]
+    // Out of the person's own mailbox every part was set aside and no body
+    // filed: the mail had nothing to file and leaves no row, unless its body
+    // is the receipt and failed to render, which keeps the mail's own row.
+    if (fromOwnMailbox && results.length === 0 && attachmentOutcomes.every((o) => o.outcome === 'ignored')) {
+      if (substantive) await storeMailErrorRow(NO_ATTACHMENTS_ERROR)
+      return withTruncation({ processed: 0, reason: 'no_attachments', results, attachments: attachmentOutcomes })
+    }
     return withTruncation({ processed: results.length, results, attachments: attachmentOutcomes })
   }
 
