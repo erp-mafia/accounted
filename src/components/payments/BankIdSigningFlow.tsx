@@ -72,7 +72,7 @@ export interface SigningOrderSummary {
   currency: string
 }
 
-/** stopped: no start can reach the payments any more (a refusal's own sentence, or the refused payment's, says what to do), so only closing is left. */
+/** stopped: nothing was signed and nothing can be signed from this answer (a refusal's own sentence, or the refused payment's, says what to do), so only closing is left. */
 export type SigningFlowStage = 'method' | 'signing' | 'done' | 'stopped'
 
 /**
@@ -202,11 +202,17 @@ export function signingFinished(view: SigningView): boolean {
  * a payment it names and nothing can be signed from here: stopped, which says
  * which payment and why. On the signing link (ordersFixed) that holds also
  * when the other payments were let go: the link signs all of its payments,
- * the refused one with them.
+ * the refused one with them. A signing that ended unsigned, with nothing in
+ * this answer to sign anew, is stopped too, never done: done says that the
+ * payments are sent. That is what a second screen on the same BankID gets
+ * once the first was told how it ended, and a page reloaded after that. Done
+ * stays, off the link, while the bank kept a payment: it lists where each stands.
  */
 export function stageAfter(view: SigningView, ordersFixed = false): SigningFlowStage {
   const refused = view.status === 'failed' && (view.refused_payments?.length ?? 0) > 0
   if (refused && (ordersFixed || !signsAnew(view))) return 'stopped'
+  const unsigned = (view.status === 'failed' || view.status === 'cancelled') && !signsAnew(view)
+  if (unsigned && (ordersFixed || view.orders.length === 0)) return 'stopped'
   return signingFinished(view) ? 'done' : 'signing'
 }
 
@@ -769,10 +775,13 @@ export function BankIdSigningFlow({
   )
 
   if (stage === 'stopped') {
+    // No reason in the answer: another screen was given it, and the page loaded again says where the payments stand.
+    const code = signing?.failure_code
+    const why = code ? (providerCodeText(t, code) ?? t('signing_failed_permanent', { code })) : t('signing_poll_ended')
     return (
       <div className="space-y-4">
         {bankLine}
-        {refusedLines ?? <AttnLine>{stopped ?? t('signing_failed_permanent', { code: signing?.failure_code ?? '' })}</AttnLine>}
+        {refusedLines ?? <AttnLine>{stopped ?? why}</AttnLine>}
         <DialogFooter>{closeButton}</DialogFooter>
       </div>
     )

@@ -1121,15 +1121,21 @@ async function tellClaimed(ctx: OperationContext, onClaimed: OnClaimed | undefin
  * The signing these payments are in, when the person asking started its
  * BankID, it is still open and it holds exactly these payments. The answer to
  * that start may never have reached their screen: pressed again, the same
- * BankID goes on as the poll follows it, and nothing new is started. Never on
- * the payment signing link (lookupOnFile false): the context's user there is
- * the sender, and the link knows its own signing (signing-link-signing.ts).
+ * BankID goes on as the poll follows it, and nothing new is started. A
+ * signing started on a payment signing link stands on its sender, but its
+ * BankID is the firmatecknare's: never the sender's to go on with, nor one of
+ * the sender's own for the link (lookupOnFile false), which knows its own
+ * signing (signing-link-signing.ts).
  */
 async function ownOpenSigning(ctx: OperationContext, orders: readonly PaymentOrderRow[], signer: SignerInput): Promise<string | null> {
   const batchId = orders[0]?.batch_id
   if (signer.lookupOnFile === false || !batchId || orders.some((o) => o.batch_id !== batchId)) return null
-  const open = await loadBatch(createServiceClient(), ctx.companyId, batchId)
-  return open?.batch.status === 'awaiting_signature' && open.batch.signer_user_id === ctx.userId && open.orders.length === orders.length ? batchId : null
+  const writer = createServiceClient()
+  const open = await loadBatch(writer, ctx.companyId, batchId)
+  if (open?.batch.status !== 'awaiting_signature' || open.batch.signer_user_id !== ctx.userId || open.orders.length !== orders.length) return null
+  const { data: ofLink, error } = await writer.from('payment_signing_links').select('id').eq('company_id', ctx.companyId).eq('batch_id', batchId).limit(1)
+  if (error) throw error
+  return (ofLink ?? []).length > 0 ? null : batchId
 }
 
 export async function startPaymentSigning(
@@ -1334,6 +1340,12 @@ export async function restartPaymentSigning(
   if (batch.status !== 'created' && batch.status !== 'failed') return { ok: false, code: 'PAYMENT_SIGNING_NOT_ACTIVE' }
   // A create of this signing has not ended: nothing is signed until it has.
   if (orders.some(isCreateUnfinished)) return { ok: false, code: 'PAYMENT_ORDER_CREATE_IN_PROGRESS' }
+  // Nor while the start that made its payments may still be making their
+  // basket: signed again now, they would move to a signing of their own while
+  // that start goes on with them, or cancels them.
+  if (batch.status === 'created' && batch.signing_target === 'basket' && !batch.provider_batch_id && (await startMayBeOpen(writer, batch))) {
+    return { ok: false, code: 'PAYMENT_ORDER_CREATE_IN_PROGRESS' }
+  }
   const waiting = orders.filter(isWaiting)
   if (waiting.length === 0) return { ok: false, code: 'PAYMENT_SIGNING_NOTHING_TO_SIGN' }
   // A page that still offers a signing the bank takes no more BankID for gets

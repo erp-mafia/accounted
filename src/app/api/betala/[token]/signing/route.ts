@@ -5,7 +5,7 @@ import { resolveRequestAppOrigin } from '@/lib/domains/trusted-app-origin'
 import { sessionFailureResponse } from '@/lib/operations/session'
 import { startPaymentSigning, startSecondSignature } from '@/lib/payments/orders/signing'
 import { typedPersonalNumber, withSigningLinkToken } from '@/lib/payments/orders/signing-link-route'
-import { answerLinkPoll, answerLinkRestart } from '@/lib/payments/orders/signing-link-signing'
+import { answerLinkPoll, answerLinkRestart, linkSigningToContinue } from '@/lib/payments/orders/signing-link-signing'
 import { loadSigningLinkBasket, recordSigningLinkBatch } from '@/lib/payments/orders/signing-links'
 
 // One bank call per payment (up to 100), a basket and BankID, as the session
@@ -59,11 +59,12 @@ export const POST = withSigningLinkToken<{ token: string }>('payment_signing.sta
     if (second.dryRun) return NextResponse.json({ data: second.preview })
     return NextResponse.json({ data: second.data })
   }
-  if (basket.batch && (basket.state === 'in_signing' || basket.state === 'done')) {
+  const own = linkSigningToContinue(basket)
+  if (own) {
     const typed = signer(personalNumber, validation.data.psu_authoriser_id)
-    return basket.batch.status === 'created'
-      ? answerLinkRestart(request, ctx, basket.batch.id, { method: validation.data.method, signer: typed })
-      : answerLinkPoll(ctx, basket.batch.id, typed)
+    return own.status === 'created'
+      ? answerLinkRestart(request, ctx, own.id, { method: validation.data.method, signer: typed })
+      : answerLinkPoll(ctx, own.id, typed)
   }
   if (basket.state !== 'ready') {
     return sessionFailureResponse({ ok: false, code: 'PAYMENT_SIGNING_LINK_ORDERS_CHANGED', details: { state: basket.state } }, log, requestId)

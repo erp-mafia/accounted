@@ -990,19 +990,24 @@ describe('startPaymentSigning', () => {
 
       expect(result).toMatchObject({ ok: true, data: { batch_id: 'batch-1', status: 'awaiting_signature', challenge: { qrData: 'bankid.qr.2' } } })
       expect(provider.pollSigning).toHaveBeenCalledWith(expect.anything(), { kind: 'basket', providerBasketId: 'basket-at-bank' }, 'auth-1', 'qr')
+      expect(db.findCalls('payment_signing_links', 'eq')).toEqual([['company_id', COMPANY], ['batch_id', 'batch-1']])
       nothingStarted(provider)
     })
 
     it.each([
-      ["somebody else's BankID", { ...open, signer_user_id: 'someone-else' }, inSigning, SIGNER],
-      ['a signing that holds more than what was asked for', open, [...inSigning, waitingOrder('o3', 3, { status: 'awaiting_signature' })], SIGNER],
-      ['a signing whose BankID has ended', { ...open, status: 'failed' as const }, inSigning, SIGNER],
-      ["the sender's own signing, from a payment signing link", open, inSigning, { ...SIGNER, lookupOnFile: false }],
-    ])('refuses as changed for %s, and starts nothing', async (_, signing, inIt, signer) => {
+      ["somebody else's BankID", { ...open, signer_user_id: 'someone-else' }, inSigning, inSigning, SIGNER, []],
+      ['a signing that holds more than what was asked for', open, inSigning, [...inSigning, waitingOrder('o3', 3, { status: 'awaiting_signature' })], SIGNER, []],
+      ['payments that are in two signings', open, [inSigning[0]!, { ...inSigning[1]!, batch_id: 'batch-2' }], inSigning, SIGNER, []],
+      ['a signing whose BankID has ended', { ...open, status: 'failed' as const }, inSigning, inSigning, SIGNER, []],
+      ["the sender's own signing, from a payment signing link", open, inSigning, inSigning, { ...SIGNER, lookupOnFile: false }, []],
+      // Its signing stands on this person, who sent the link. The BankID is the firmatecknare's.
+      ["the firmatecknare's BankID on a payment signing link this person sent", open, inSigning, inSigning, SIGNER, [{ id: 'link-1' }]],
+    ])('refuses as changed for %s, and starts nothing', async (_, signing, asked, inIt, signer, links) => {
       const provider = pending()
       registerPaymentInitiationProvider(provider)
-      db.setTable('payment_orders', [{ data: inSigning }, { data: inIt }])
+      db.setTable('payment_orders', [{ data: asked }, { data: inIt }])
       db.setTable('payment_order_batches', { data: signing })
+      db.setTable('payment_signing_links', { data: links })
 
       expect(await startPaymentSigning(ctx, { orderIds: ['o1', 'o2'], method: 'qr', signer })).toEqual({ ok: false, code: 'PAYMENT_ORDERS_WRONG_STATUS' })
       expect(provider.pollSigning).not.toHaveBeenCalled()
@@ -1380,6 +1385,25 @@ describe('restartPaymentSigning', () => {
     expect(db.supabase.rpc).not.toHaveBeenCalled()
     expect(provider.getPaymentState).not.toHaveBeenCalled()
     expect(provider.startSigning).not.toHaveBeenCalled()
+  })
+
+  it('signs nothing while the start that made the payments may still be making their basket, and signs them once it no longer can', async () => {
+    const provider = fakeProvider()
+    registerPaymentInitiationProvider(provider)
+    const both = [waitingOrder('o1', 1), waitingOrder('o2', 2)]
+    const claimedAgo = (ms: number) => batch({ created_at: new Date(Date.now() - ms).toISOString() })
+    db.setTable('payment_orders', { data: both })
+    db.setTable('rpc:rebatch_payment_orders_for_signing', { data: { ok: false, code: 'nothing_to_sign' } })
+
+    db.setTable('payment_order_batches', { data: claimedAgo(20_000) })
+    expect(await restart()).toEqual({ ok: false, code: 'PAYMENT_ORDER_CREATE_IN_PROGRESS' })
+    expect(db.supabase.rpc).not.toHaveBeenCalled()
+    expect(provider.getPaymentState).not.toHaveBeenCalled()
+
+    // That start died at the basket: the payments are signed in a signing of their own.
+    db.setTable('payment_order_batches', { data: claimedAgo(6 * 60_000) })
+    await restart()
+    expect(db.supabase.rpc).toHaveBeenCalledWith('rebatch_payment_orders_for_signing', expect.objectContaining({ p_batch_id: 'batch-1' }))
   })
 
   it('reads each payment first: the bank cancelled one (it lets go), executed another (it moves on)', async () => {

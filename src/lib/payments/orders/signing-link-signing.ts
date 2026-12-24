@@ -14,7 +14,16 @@ import { sessionFailureResponse } from '@/lib/operations/session'
 import type { SignerInput } from './party'
 import { pollPaymentSigning, restartPaymentSigning, type SigningMethod } from './signing'
 import type { SigningLinkRouteContext } from './signing-link-route'
-import { consumePaymentSigningLink, recordSigningLinkBatch, signingLinkDone } from './signing-links'
+import { consumePaymentSigningLink, loadSigningLinkBasket, recordSigningLinkBatch, signingLinkDone } from './signing-links'
+
+/**
+ * The signing a press on the link goes on with: the link's own, while every
+ * payment is still in it, or past it. Null when there is none to go on with
+ * (nothing started yet, or a payment changed another way).
+ */
+export function linkSigningToContinue({ state, batch }: Pick<Awaited<ReturnType<typeof loadSigningLinkBasket>>, 'state' | 'batch'>) {
+  return state === 'in_signing' || state === 'done' ? batch : null
+}
 
 /**
  * Where the link's BankID stands, asked with the typed signer. A finalised
@@ -37,14 +46,17 @@ export async function answerLinkPoll({ link, service, op, log, requestId }: Sign
  * BankID again on a signing of the link whose payments wait unsigned at the
  * bank. The payments may move to a new signing: the link follows them. A
  * payment that cannot be signed again is answered for the signer here, who has
- * no Betalningar to cancel it on (PAYMENT_SIGNING_LINK_NOT_REPEATABLE).
+ * no Betalningar to cancel it on (PAYMENT_SIGNING_LINK_NOT_REPEATABLE). When
+ * the start this press came after has opened its BankID meanwhile, or got it
+ * signed, nothing is left to start: the press gets where that signing stands.
  */
 export async function answerLinkRestart(
   request: Request,
-  { link, service, op, log, requestId, returnPath }: SigningLinkRouteContext,
+  ctx: SigningLinkRouteContext,
   batchId: string,
   input: { method: SigningMethod; signer: SignerInput },
 ): Promise<NextResponse> {
+  const { link, service, op, log, requestId, returnPath } = ctx
   const outcome = await restartPaymentSigning(op, {
     batchId,
     method: input.method,
@@ -54,6 +66,10 @@ export async function answerLinkRestart(
     onClaimed: (claimedBatchId) => recordSigningLinkBatch(service, link.id, claimedBatchId),
   })
   if (!outcome.ok) {
+    if (outcome.code === 'PAYMENT_SIGNING_NOT_ACTIVE' || outcome.code === 'PAYMENT_SIGNING_NOTHING_TO_SIGN') {
+      const signing = linkSigningToContinue(await loadSigningLinkBasket(service, link))
+      if (signing && signing.status !== 'created') return answerLinkPoll(ctx, signing.id, input.signer)
+    }
     const code = outcome.code === 'PAYMENT_SIGNING_NOT_REPEATABLE' ? 'PAYMENT_SIGNING_LINK_NOT_REPEATABLE' : outcome.code
     return sessionFailureResponse({ ...outcome, code }, log, requestId)
   }
