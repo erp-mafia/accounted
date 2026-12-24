@@ -2668,20 +2668,21 @@ async function commitUpdateInvoice(
     .update({
       ...build.invoiceFields,
       // Not editable here, so not written: a send can have given the draft
-      // another link, or the editor made it another document, since it was read.
+      // another link since it was read.
       payment_link_url: undefined,
-      document_type: undefined,
       updated_at: new Date().toISOString(),
     })
     .eq('id', invoiceId)
     .eq('company_id', companyId)
     .eq('status', 'draft')
+    // The type the fields above were worked out for: the editor can have changed it since.
+    .eq('document_type', build.invoiceFields.document_type)
     .select('id')
 
   if (updateError) return { error: updateError.message, status: 500 }
   if (!updated || updated.length === 0) {
     return {
-      error: 'Fakturan är inte längre ett utkast: den har skickats eller bokförts efter att ändringen förbereddes.',
+      error: 'Fakturan är inte längre samma utkast: den har skickats, bokförts eller gjorts om till en annan sorts dokument efter att ändringen förbereddes.',
       status: 409,
     }
   }
