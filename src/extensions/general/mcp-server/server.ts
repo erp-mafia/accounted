@@ -1,5 +1,6 @@
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { CASH_OR_CARD_LEDGER_PATTERN, isCardLedgerAccount } from '@/lib/cash-accounts/card-ledger'
+import { describeMissingInvoicePaymentAccount } from '@/lib/cash-accounts/invoice-payment-accounts'
 import { isSelfHosted } from '@/lib/env/public-flags'
 import { isImportId, listRecentSIEImports, readSIEImportStatus, SIE_IMPORT_STATUS_TOOL_SCHEMA, sieAppendSummary } from './sie-import-status'
 import { MIGRATION_PROVIDER_IDS } from '@/lib/providers/catalog'
@@ -199,7 +200,7 @@ import {
   priorEmailSendsStaging,
   recipientDomainNote,
   simplifiedInvoiceNote,
-  stagedInvoiceParties,
+  stagedIssueVerdict,
   buildMarkPaidPreview,
   buildPaidAtIssuePreview,
   describeUnnumberedInvoice,
@@ -1550,6 +1551,38 @@ function feedbackNeedsUserApproval(approval: unknown, companyId: string): Error 
       args: { user_approved: true, company_id: companyId },
     },
   )
+}
+
+/**
+ * Why the approval would not issue a draft (stagedIssueVerdict), in both
+ * languages: missing payment details are named for the invoice's own currency,
+ * as the approval names them.
+ */
+function issueRefusalWords(refusal: IssueRefusal, currency: Currency | null): { sv: string; en: string } {
+  if (refusal.code === 'INVOICE_SEND_PAYMENT_ACCOUNT_MISSING') return describeMissingInvoicePaymentAccount(currency ?? 'SEK')
+  const entry = getErrorEntry(refusal.code)
+  return { sv: entry?.message_sv ?? refusal.code, en: entry?.message_en ?? refusal.code }
+}
+
+/** That refusal as the staging tools throw it, so nobody approves what is always refused. */
+function issueRefusalError(refusal: IssueRefusal, currency: Currency | null): Error {
+  const words = issueRefusalWords(refusal, currency)
+  // In another currency the account is usually there but not chosen, which the agent can stage itself.
+  const chooseAccount = refusal.code === 'INVOICE_SEND_PAYMENT_ACCOUNT_MISSING' && !isLedgerCurrency(currency)
+  return new OperationError(refusal.code, {
+    details: refusal.details,
+    messageSv: words.sv,
+    messageEn: words.en,
+    ...(chooseAccount
+      ? {
+          remediation: {
+            description: `Find the account customers pay to with gnubok_list_cash_accounts and choose it for ${currency} with gnubok_set_invoice_payee_default. After that approval, stage the invoice again.`,
+            tool: 'gnubok_set_invoice_payee_default',
+            args: { currency },
+          },
+        }
+      : {}),
+  })
 }
 
 /**
@@ -5585,9 +5618,8 @@ async function stageInvoiceMailboxSend(request: {
   }
 
   // A draft is issued on approval: refused now by the verdict its issue gives.
-  const parties = await stagedInvoiceParties(supabase, companyId, invoice)
-  if (parties === 'seller_missing') throw registryError('INVOICE_SEND_SELLER_ADDRESS_MISSING')
-  if (parties === 'buyer_missing') throw registryError('INVOICE_SEND_BUYER_ADDRESS_MISSING')
+  const { refusal, parties } = await stagedIssueVerdict(supabase, companyId, invoice)
+  if (refusal) throw issueRefusalError(refusal, invoice.currency)
   // A document already emailed is said, not refused.
   const priorSends = await priorEmailSendsStaging(supabase, companyId, userId, invoiceId)
   const complianceNote = [simplifiedInvoiceNote(parties), priorSends?.note ?? null]
@@ -13997,11 +14029,10 @@ export const tools: McpTool[] = [
       const customer = invoice.customer as Customer
       if (!customer.email) throw codedRefusal('INVOICE_SEND_NO_CUSTOMER_EMAIL', 'Customer has no email address. Update customer details first.')
 
-      // A missing seller or buyer name or address (crm#2080): refused now by
-      // the verdict the approval's issuable gives.
-      const parties = await stagedInvoiceParties(supabase, companyId, invoice)
-      if (parties === 'seller_missing') throw registryError('INVOICE_SEND_SELLER_ADDRESS_MISSING')
-      if (parties === 'buyer_missing') throw registryError('INVOICE_SEND_BUYER_ADDRESS_MISSING')
+      // No payment details, no VAT number, a missing name or address
+      // (crm#2080): refused now by the verdict the approval's issuable gives.
+      const { refusal: notIssuable, parties } = await stagedIssueVerdict(supabase, companyId, invoice)
+      if (notIssuable) throw issueRefusalError(notIssuable, invoice.currency)
       // A draft whose sale verifikat already stands: the issue step refuses it.
       if (!isCreditNote) await refuseStandingIssueVerifikat(supabase, companyId, invoice, 'gnubok_send_invoice')
       // With a note: a förenklad faktura without a party's address, an
@@ -14165,12 +14196,10 @@ export const tools: McpTool[] = [
           issues.push({ field, en: 'the customer has no email address: update the customer first', sv: 'Kunden saknar e-postadress.' })
           continue
         }
-        // A missing seller or buyer name or address (crm#2080), as the single send refuses it.
-        const parties = await stagedInvoiceParties(supabase, companyId, invoice)
-        if (parties === 'seller_missing' || parties === 'buyer_missing') {
-          const code = parties === 'seller_missing' ? 'INVOICE_SEND_SELLER_ADDRESS_MISSING' : 'INVOICE_SEND_BUYER_ADDRESS_MISSING'
-          const entry = getErrorEntry(code)
-          issues.push({ field, en: entry?.message_en ?? code, sv: entry?.message_sv ?? code })
+        // What the issue step refuses, as the single send refuses it.
+        const { refusal, parties } = await stagedIssueVerdict(supabase, companyId, invoice)
+        if (refusal) {
+          issues.push({ field, ...issueRefusalWords(refusal, invoice.currency) })
           continue
         }
         const note = simplifiedInvoiceNote(parties)
@@ -14621,9 +14650,8 @@ export const tools: McpTool[] = [
         )
       }
 
-      const parties = await stagedInvoiceParties(supabase, companyId, invoice)
-      if (parties === 'seller_missing') throw registryError('INVOICE_SEND_SELLER_ADDRESS_MISSING')
-      if (parties === 'buyer_missing') throw registryError('INVOICE_SEND_BUYER_ADDRESS_MISSING')
+      const { refusal, parties } = await stagedIssueVerdict(supabase, companyId, invoice)
+      if (refusal) throw issueRefusalError(refusal, invoice.currency)
       // A förenklad faktura without the seller's or the buyer's name or
       // address (crm#2080).
       const simplifiedNote = simplifiedInvoiceNote(parties)

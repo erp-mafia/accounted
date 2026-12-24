@@ -51,6 +51,7 @@ function setup(invoice: typeof INVOICE = INVOICE, copies: Record<string, unknown
         address_line1: 'Testgatan 1',
         postal_code: '111 22',
         city: 'Stockholm',
+        bankgiro: '991-2346',
         ...copies,
       },
     },
