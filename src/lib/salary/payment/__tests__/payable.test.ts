@@ -167,6 +167,7 @@ describe('paidBeforeFromChain', () => {
       // The first came by hand, in part. The bank refused the rest on the correction, and has paid it on the one after.
       [[paidBy('rejected', raised, { amount: 18500 }), paidBy('cancelled', anna)], { by_bank: 0, likely: [0, 12500, 30000, 31000] }],
       [[paidBy('executed', raised, { amount: 18500 }), paidBy('rejected', raised, { amount: 18500 }), paidBy('cancelled', anna)], { by_bank: 18500, likely: [18500, 31000] }],
+      [[paidBy('executed', raised, { amount: 500 }), paidBy('rejected', raised, { amount: 18500 }), paidBy('executed', anna, { amount: 12500 })], { by_bank: 13000, likely: [13000, 31000] }],
     ]
     for (const [runs, expected] of cases) {
       expect(paidTo(...runs)).toMatchObject({ amount: expected.by_bank, asked: { ...expected, said: null } })

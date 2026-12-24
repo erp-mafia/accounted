@@ -172,6 +172,8 @@ describe('readEarlierPay', () => {
     expect(await withFile(30000, '2026-10-26T23:00:00Z', again('2026-10-27T08:00:00Z'))).toEqual([0, 1000, []])
     expect(await withFile(1000, '2026-10-25T08:00:00Z', again('2026-10-25T09:00:00Z'))).toEqual([0, 30000, []])
     expect(await withFile(30000, '2026-10-26T23:00:00Z', again('2026-10-26T09:00:00Z'))).toEqual([1000, 0, []])
+    // One made to a colleague says nothing of hers.
+    expect(await withFile(30000, '2026-10-26T23:00:00Z', { ...again('2026-10-27T08:00:00Z'), employee_id: 'emp-Bertil' })).toEqual([1000, 0, []])
   })
 
   it('tells the days of the payment files that may have paid them, the correction\'s own among them', async () => {
@@ -182,8 +184,9 @@ describe('readEarlierPay', () => {
   })
 
   describe('once the correction may have been paid, by its payment file or by hand', () => {
-    const known = async (correction: Row, orders: Row[], events: Row[] = []) =>
-      (await readEarlierPay(ctxOf(books(orders, { events, runs: [RUNS[0], { ...RUNS[1], ...correction }] })), 'run-1'))!
+    const known = async (correction: Row, orders: Row[], events: Row[] = [], pays = PAYS) =>
+      (await readEarlierPay(ctxOf(books(orders, { events, pays, runs: [RUNS[0], { ...RUNS[1], ...correction }] })), 'run-1'))!
+    const lowered = (name: string) => PAYS.map((row) => (row.salary_run_id === 'run-1' && row.employee_id === `emp-${name}` ? { ...row, net_salary: 29000 } : row))
     const here = (name: string, status = 'executed') => order(`o-${name}`, name, status, { salary_run_id: 'run-1', amount: '1000.00' })
     const [anna, bertil] = [order('o-a', 'Anna', 'rejected'), order('o-b', 'Bertil', 'rejected')]
     const ways = [{ status: 'paid' }, { status: 'booked' }, { payment_file_generated_at: '2026-10-25T08:00:00Z' }]
@@ -193,13 +196,13 @@ describe('readEarlierPay', () => {
       for (const way of ways) {
         expect((await known(way, [anna])).asked).toMatchObject([{ paid_here: true, likely: [0, 1000, 30000, 31000] }])
         expect((await known(way, [anna, here('Anna')])).asked).toMatchObject([{ paid_here: false, likely: [0, 30000], whole: 30000 }])
+        // The first came by hand in part, and the correction lowers the salary: it paid them nothing.
+        expect((await known(way, [{ ...anna, amount: '17500.00' }], [], lowered('Anna'))).asked).toMatchObject([{ paid_here: true, likely: [0, 12500, 29000, 30000] }])
       }
     })
 
     it('lets everybody be answered at once with the whole corrected salary, unless one of them may have got more', async () => {
-      const lowered = (name: string) => PAYS.map((row) => (row.salary_run_id === 'run-1' && row.employee_id === `emp-${name}` ? { ...row, net_salary: 29000 } : row))
-      const forAll = async (way: Row, pays = PAYS, events: Row[] = []) =>
-        (await readEarlierPay(ctxOf(books([anna, bertil], { events, pays, runs: [RUNS[0], { ...RUNS[1], ...way }] })), 'run-1'))!.for_all
+      const forAll = async (way: Row, pays = PAYS, events: Row[] = []) => (await known(way, [anna, bertil], events, pays)).for_all
       expect(await forAll({})).toBe('salary')
       // Nothing of the correction is paid: the earlier salary is what they have got, whatever it is now.
       expect(await forAll({}, lowered('Anna'))).toBe('salary')
@@ -208,6 +211,8 @@ describe('readEarlierPay', () => {
         expect(await forAll(way, lowered('Anna'))).toBeNull()
         // One who has been answered for is not asked of again.
         expect(await forAll(way, lowered('Anna'), [said('o-a', 30000)])).toBe('whole')
+        // One of them has a bank payment of the correction, the other may have been paid another way.
+        expect((await known(way, [anna, bertil, here('Anna', 'accepted')])).for_all).toBe('whole')
       }
     })
 
@@ -240,6 +245,13 @@ describe('readEarlierPay', () => {
     expect(await asked([said('o-0', 0), said('o-1', 0)])).toEqual([[both, expect.anything(), null]])
     expect(await asked([said('o-0', 0, 'run-2')])).toEqual([[both, expect.anything(), null]])
     expect(await asked([said('o-0', 30000, 'run-2'), said('o-1', 30000, 'run-2')])).toEqual([[both, expect.anything(), 1500]])
+  })
+
+  it('offers no answer below what the bank has paid, though the correction lowers the salary below it', async () => {
+    const runs = [run('run-0', null), run('run-1', 'run-0'), run('run-2', 'run-1', { status: 'approved' })]
+    const orders = [order('o-0', 'Anna', 'executed'), order('o-1', 'Anna', 'rejected', { salary_run_id: 'run-1', amount: '1000.00' })]
+    const { asked } = (await readEarlierPay(ctxOf(books(orders, { runs, pays: [...PAYS, pay('run-2', 'Anna', 29000)] })), 'run-2'))!
+    expect(asked).toMatchObject([{ by_bank: 30000, whole: 30000, likely: [30000, 31000] }])
   })
 
   it('lets nobody be answered with their earlier salary where a correction before this one changed it, for it is two amounts', async () => {
