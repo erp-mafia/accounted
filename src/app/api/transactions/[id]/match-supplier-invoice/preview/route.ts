@@ -65,7 +65,7 @@ export const GET = withRouteContext(
       // the bank), mirroring the committed verifikat from the POST handler.
       // cash_account_id resolves which BAS account this bank line actually
       // settles from, mirroring the POST handler's settlement-account lookup.
-      .select('id, date, amount, currency, amount_sek, cash_account_id')
+      .select('id, date, amount, currency, amount_sek, cash_account_id, journal_entry_id')
       .eq('id', transactionId)
       .eq('company_id', companyId)
       .single()
