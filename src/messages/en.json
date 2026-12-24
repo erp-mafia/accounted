@@ -26685,7 +26685,7 @@
   "salary_correction_payment": {
     "difference_only": "Correction: what has already been paid on the earlier run is deducted.",
     "overpaid": "According to the correction, {list} {count, plural, one {was} other {were}} paid too much; it is not part of this payment and is not deducted automatically, so handle it separately.",
-    "zero_payouts": "{count, plural, one {# employee} other {# employees}} with nothing left to pay are not included.",
+    "zero_payouts": "{count, plural, one {# employee with nothing left to pay is} other {# employees with nothing left to pay are}} not included.",
     "nothing_to_pay": "The correction leaves no difference to pay out compared with the earlier run.",
     "earlier_title": "What have the employees already received?",
     "earlier_help_known": "A bank payment of the salary on the earlier run was refused or cancelled. Accounted does not know how much of the salary has been paid another way, for example by payment file or in the online bank.",
