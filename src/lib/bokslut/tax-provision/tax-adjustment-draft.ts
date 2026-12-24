@@ -16,8 +16,11 @@ export interface TaxAdjustmentDraft {
   detectedAccounts: Record<string, boolean>
 }
 
-/** The fields and ticks the user has changed and not saved. */
-export type TaxAdjustmentChanges = Partial<TaxAdjustmentDraft>
+/** What the user has in the card, and the card as it was before: they differ in what the user has changed and not saved. */
+export interface TaxAdjustmentEdit {
+  before: TaxAdjustmentDraft
+  draft: TaxAdjustmentDraft
+}
 
 const AMOUNT_FIELDS = ['nonDeductibleExpenses', 'nonTaxableIncome', 'deficitCarryforward'] as const
 
@@ -50,23 +53,24 @@ export function createTaxAdjustmentDraft(snapshot: TaxAdjustmentSnapshot | undef
   }
 }
 
-/** What in the card is other than saved. A tick or an amount changed back is no change. */
-export function taxAdjustmentChanges(saved: TaxAdjustmentDraft, draft: TaxAdjustmentDraft): TaxAdjustmentChanges {
-  const changes: TaxAdjustmentChanges = {}
-  for (const field of AMOUNT_FIELDS) {
-    if (draft[field] !== saved[field]) changes[field] = draft[field]
-  }
-  const ticks = Object.entries(draft.detectedAccounts).filter(([account, ticked]) => saved.detectedAccounts[account] !== ticked)
-  if (ticks.length > 0) changes.detectedAccounts = Object.fromEntries(ticks)
-  return changes
-}
-
 /**
  * What the card shows: what is saved, and over it only what the user has
- * changed. What somebody else saves meanwhile shows everywhere else.
+ * changed. What somebody else saves meanwhile shows everywhere else. A tick
+ * or an amount changed back is no change, nor is an amount written another
+ * way: it stands as it is typed until another one is saved.
  */
-export function withTaxAdjustmentChanges(saved: TaxAdjustmentDraft, changes: TaxAdjustmentChanges): TaxAdjustmentDraft {
-  return { ...saved, ...changes, detectedAccounts: { ...saved.detectedAccounts, ...changes.detectedAccounts } }
+export function withTaxAdjustmentEdit(saved: TaxAdjustmentDraft, edit: TaxAdjustmentEdit | null): TaxAdjustmentDraft {
+  if (!edit) return saved
+  const { before, draft } = edit
+  const shown = { ...saved, detectedAccounts: { ...saved.detectedAccounts } }
+  for (const field of AMOUNT_FIELDS) {
+    const changed = !equalOre(nonNegativeAmount(draft[field]), nonNegativeAmount(before[field]))
+    if (changed || saved[field] === before[field]) shown[field] = draft[field]
+  }
+  for (const [account, ticked] of Object.entries(draft.detectedAccounts)) {
+    if (before.detectedAccounts[account] !== ticked) shown.detectedAccounts[account] = ticked
+  }
+  return shown
 }
 
 /** The card's amounts and ticks as the server takes them. */
@@ -81,15 +85,12 @@ export function taxAdjustmentInput(draft: TaxAdjustmentDraft): SaveTaxAdjustment
   }
 }
 
-/**
- * Whether an amount or a tick shown as saved is another one in `now`. An
- * account that `now` does not hold has no balance left to adjust: its tick
- * changes no figure.
- */
-export function taxAdjustmentsDiffer(shown: SaveTaxAdjustmentsInput, now: SaveTaxAdjustmentsInput): boolean {
+/** Whether the two hold another amount, another tick, or other accounts. */
+export function taxAdjustmentsDiffer(a: SaveTaxAdjustmentsInput, b: SaveTaxAdjustmentsInput): boolean {
+  const accounts = Object.keys({ ...a.detectedAccounts, ...b.detectedAccounts })
   return (
-    AMOUNT_FIELDS.some((field) => !equalOre(shown.manualAdjustments[field], now.manualAdjustments[field])) ||
-    Object.entries(shown.detectedAccounts).some(([account, ticked]) => (now.detectedAccounts[account] ?? ticked) !== ticked)
+    AMOUNT_FIELDS.some((field) => !equalOre(a.manualAdjustments[field], b.manualAdjustments[field])) ||
+    accounts.some((account) => a.detectedAccounts[account] !== b.detectedAccounts[account])
   )
 }
 

@@ -5265,8 +5265,8 @@ const PERIOD: Record<string, StructuredErrorEntry> = {
   // the step neither saves over them nor books a tax that was never shown.
   TAX_ADJUSTMENTS_CHANGED: {
     httpStatus: 409,
-    message_sv: 'De skattemässiga justeringarna har ändrats i en annan flik eller av någon annan, så inget är sparat eller bokfört. Sidan visar nu de sparade uppgifterna. Kontrollera dem och försök igen.',
-    message_en: 'The tax adjustments were changed in another tab or by somebody else, so nothing was saved or posted. The page now shows what is saved. Check it and try again.',
+    message_sv: 'De skattemässiga justeringarna har ändrats i en annan flik eller av någon annan. Sidan visar nu vad som är sparat och bokfört. Kontrollera det och försök igen.',
+    message_en: 'The tax adjustments were changed in another tab or by somebody else. The page now shows what is saved and posted. Check it and try again.',
   },
   // The EF declaration preview (egenavgifter, räntefördelning, EF
   // periodiseringsfond, expansionsfond) exists only for a form that files

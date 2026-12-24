@@ -23,12 +23,7 @@ vi.mock('@/lib/company/context', () => ({
 vi.mock('@/lib/bookkeeping/engine', () => ({ createJournalEntry: vi.fn() }))
 
 import { createJournalEntry } from '@/lib/bookkeeping/engine'
-import {
-  createTaxAdjustmentDraft,
-  taxAdjustmentChanges,
-  taxAdjustmentInput,
-  withTaxAdjustmentChanges,
-} from '@/lib/bokslut/tax-provision/tax-adjustment-draft'
+import { createTaxAdjustmentDraft, taxAdjustmentInput } from '@/lib/bokslut/tax-provision/tax-adjustment-draft'
 import type { DispositionsProposal } from '@/lib/bokslut/types'
 import { generateINK2Declaration } from '@/lib/reports/ink2/ink2-engine'
 import { GET, POST, PUT } from '../route'
@@ -100,7 +95,12 @@ function books() {
       })
     })
   }
+  /** What somebody else does while the first voucher from now on is posted. */
+  let meanwhile: (() => Promise<unknown>) | null = null
   vi.mocked(createJournalEntry).mockImplementation(async (_supabase, _companyId, _userId, input) => {
+    const during = meanwhile
+    meanwhile = null
+    await during?.()
     const id = `booked-${tables.journal_entries.length}`
     book(id, input.lines.map((row): Amounts => [row.account_number, row.debit_amount ?? 0, row.credit_amount ?? 0]), {
       description: input.description, source_type: input.source_type, source_id: input.source_id ?? null,
@@ -110,13 +110,14 @@ function books() {
   book('income', [['1930', 110_000, 0], ['3001', 0, 110_000]])
   book('meal', [['6072', 10_000, 0], ['1930', 0, 10_000]])
 
-  const taxBooked = () =>
-    tables.journal_entry_lines.filter((row) => row.account_number === '8910').reduce((sum, row) => sum + Number(row.debit_amount), 0)
+  const debited = (account: string) =>
+    tables.journal_entry_lines.filter((row) => row.account_number === account).reduce((sum, row) => sum + Number(row.debit_amount), 0)
+  const taxBooked = () => debited('8910')
   const ink2 = async () => {
     const { ink2s } = await generateINK2Declaration(supabase as never, COMPANY_ID, PERIOD_ID)
     return ink2s['7653']
   }
-  return { taxBooked, ink2 }
+  return { book, taxBooked, debited, ink2, whilePosting: (work: () => Promise<unknown>) => { meanwhile = work } }
 }
 
 const url = '/api/bookkeeping/fiscal-periods/period-1/bokslutsdispositioner'
@@ -133,22 +134,22 @@ async function open() {
   const saved = () => createTaxAdjustmentDraft(shown.taxAdjustments)
   const shownAdjustments = () => taxAdjustmentInput(saved())
   return {
-    ticked: () => saved().detectedAccounts['6072'],
+    ticked: (account = '6072') => saved().detectedAccounts[account],
     tax: () => shown.proposals.find((row) => row.kind === 'bolagsskatt')?.amount,
     reload: async () => { shown = await load() },
-    save: async (change: { tick?: boolean; cost?: string }) => {
+    save: async (change: { tick?: boolean; cost?: string }, account = '6072') => {
       const draft = {
         ...saved(),
         ...(change.cost === undefined ? {} : { nonDeductibleExpenses: change.cost }),
-        detectedAccounts: { ...saved().detectedAccounts, ...(change.tick === undefined ? {} : { '6072': change.tick }) },
+        detectedAccounts: { ...saved().detectedAccounts, ...(change.tick === undefined ? {} : { [account]: change.tick }) },
       }
-      const body = { ...taxAdjustmentInput(withTaxAdjustmentChanges(saved(), taxAdjustmentChanges(saved(), draft))), shownAdjustments: shownAdjustments() }
+      const body = { ...taxAdjustmentInput(draft), shownAdjustments: shownAdjustments() }
       const answer = await parseJsonResponse<Answer>(await PUT(createMockRequest(url, { method: 'PUT', body }), idParams))
       if (answer.status === 200) shown = await load()
       return answer
     },
-    book: async () => {
-      const body = { items: [{ kind: 'bolagsskatt' }], shownAdjustments: shownAdjustments() }
+    book: async (...before: object[]) => {
+      const body = { items: [...before, { kind: 'bolagsskatt' }], shownAdjustments: shownAdjustments() }
       return parseJsonResponse<Answer>(await POST(createMockRequest(url, { method: 'POST', body }), idParams))
     },
   }
@@ -191,6 +192,64 @@ describe('the skattemässiga justeringar a page showed, when somebody else has s
     expect((await page.save({ cost: '3000' })).status).toBe(200)
     expect([page.ticked(), page.tax()]).toEqual([false, 21_218])
     expect(await ink2()).toBe(3_000)
+  })
+
+  it('books no tax on an untick a colleague saves while the dispositions before the tax are posted', async () => {
+    const { taxBooked, debited, whilePosting } = books()
+    const page = await open()
+    const colleague = await open()
+    whilePosting(() => colleague.save({ tick: false }))
+
+    const refused = await page.book({ kind: 'periodiseringsfond_avsattning', desiredAmount: 10_000 })
+    expect(refused.status).toBe(409)
+    expect(refused.body.error?.code).toBe('TAX_ADJUSTMENTS_CHANGED')
+    expect([debited('8811'), taxBooked()]).toEqual([10_000, 0])
+
+    await page.reload()
+    expect([page.ticked(), page.tax()]).toEqual([false, 18_540])
+    expect((await page.book()).status).toBe(200)
+    expect(taxBooked()).toBe(18_540)
+  })
+
+  it('books no avsättning on an untick saved while the särskild löneskatt before it is posted', async () => {
+    const { book, debited, whilePosting } = books()
+    book('pension', [['7410', 20_000, 0], ['1930', 0, 20_000]])
+    const page = await open()
+    const colleague = await open()
+    whilePosting(() => colleague.save({ tick: false }))
+
+    const refused = await page.book({ kind: 'sarskild_loneskatt' }, { kind: 'periodiseringsfond_avsattning', desiredAmount: 10_000 })
+    expect(refused.status).toBe(409)
+    expect([debited('7533') > 0, debited('8811')]).toEqual([true, 0])
+  })
+
+  it('books no tax on an answer about an account the page never showed', async () => {
+    const { book, taxBooked } = books()
+    const page = await open()
+    book('other cost', [['6992', 5_000, 0], ['1930', 0, 5_000]])
+    await (await open()).save({ tick: false }, '6992')
+    expect((await page.book()).status).toBe(409)
+    expect(taxBooked()).toBe(0)
+
+    await page.reload()
+    expect([page.ticked('6992'), page.tax()]).toEqual([false, 21_630])
+    expect((await page.book()).status).toBe(200)
+    expect(taxBooked()).toBe(21_630)
+  })
+
+  it('keeps an untick when its voucher is reversed before a page that shows the old tick saves', async () => {
+    const { book } = books()
+    const page = await open()
+    await (await open()).save({ tick: false })
+    book('meal reversed', [['1930', 10_000, 0], ['6072', 0, 10_000]])
+
+    expect((await page.save({ cost: '3000' })).status).toBe(409)
+    await page.reload()
+    expect((await page.save({ cost: '3000' })).status).toBe(200)
+
+    book('meal again', [['6072', 10_000, 0], ['1930', 0, 10_000]])
+    await page.reload()
+    expect([page.ticked(), page.tax()]).toEqual([false, 21_218])
   })
 
   it('lets a page go on when a colleague saved the same, and after its own save', async () => {

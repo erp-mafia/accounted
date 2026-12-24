@@ -39,7 +39,7 @@ import {
   type AvsattningAboveCap,
   type DispositionShareSales,
 } from '@/lib/bokslut/dispositions-proposal-builder'
-import { TAX_BASE_CHOICE_KINDS, type ProposedDisposition } from '@/lib/bokslut/types'
+import { TAX_BASE_CHOICE_KINDS, type ProposedDisposition, type TaxAdjustmentSnapshot } from '@/lib/bokslut/types'
 import { DeferredTaxClosingRateMissingError, postDeferredTax } from '@/lib/bokslut/tax-provision/deferred-tax-service'
 import { buildDevelopmentFundProposal } from '@/lib/bokslut/development-fund'
 import type { EntityType, JournalEntry } from '@/types'
@@ -157,21 +157,22 @@ const AdjustmentsSchema = z.object({
 
 const PutBodySchema = AdjustmentsSchema.extend({ shownAdjustments: AdjustmentsSchema.optional() })
 
+/** The adjustments the page showed as saved are not the saved ones: a colleague or another tab has changed them since. */
+class TaxAdjustmentsChangedError extends Error {
+  constructor() {
+    super('The tax adjustments are not the ones the page showed')
+  }
+}
+
 /**
- * Whether the adjustments the page showed as saved (shownAdjustments) no
- * longer are: a colleague or another tab has saved since it was loaded. Its
- * save would put the old ticks back, and its booking would post a tax on
- * adjustments it never showed, so both are refused before anything is written.
+ * Refuses a page that is out of date: its save would put the old ticks back,
+ * and its booking would post a tax on adjustments it never showed. A request
+ * that does not say what it showed is taken as it is.
  */
-async function adjustmentsChanged(
-  supabase: SupabaseClient,
-  companyId: string,
-  periodId: string,
-  form: EntityType,
-  shown: SaveTaxAdjustmentsInput,
-): Promise<boolean> {
-  const saved = await loadTaxAdjustmentSnapshot(supabase, companyId, periodId, form)
-  return taxAdjustmentsDiffer(shown, taxAdjustmentInput(createTaxAdjustmentDraft(saved)))
+function requireShownAdjustments(shown: SaveTaxAdjustmentsInput | undefined, saved: TaxAdjustmentSnapshot): void {
+  if (shown && taxAdjustmentsDiffer(shown, taxAdjustmentInput(createTaxAdjustmentDraft(saved)))) {
+    throw new TaxAdjustmentsChangedError()
+  }
 }
 
 export const PUT = withRouteContext(
@@ -203,9 +204,7 @@ export const PUT = withRouteContext(
       }
 
       const { shownAdjustments, ...input } = validation.data
-      if (shownAdjustments && (await adjustmentsChanged(supabase, companyId, id, form, shownAdjustments))) {
-        return errorResponseFromCode('TAX_ADJUSTMENTS_CHANGED', opLog, { requestId })
-      }
+      requireShownAdjustments(shownAdjustments, await loadTaxAdjustmentSnapshot(supabase, companyId, id, form))
 
       await saveTaxAdjustments(
         supabase,
@@ -217,6 +216,9 @@ export const PUT = withRouteContext(
       const data = await buildDispositionsProposal(supabase, companyId, id)
       return NextResponse.json({ data })
     } catch (err) {
+      if (err instanceof TaxAdjustmentsChangedError) {
+        return errorResponseFromCode('TAX_ADJUSTMENTS_CHANGED', opLog, { requestId })
+      }
       if (isPeriodLockRefusal(err)) {
         return errorResponseFromCode('PERIOD_LOCKED', opLog, { requestId })
       }
@@ -305,10 +307,10 @@ export const POST = withRouteContext(
         return errorResponseFromCode('PERIOD_LOCKED', opLog, { requestId })
       }
 
+      // Before anything is posted, and again on the reading the avsättning and
+      // the tax are computed from: the dispositions before them take time.
       const { shownAdjustments } = validation.data
-      if (shownAdjustments && (await adjustmentsChanged(supabase, companyId, id, form, shownAdjustments))) {
-        return errorResponseFromCode('TAX_ADJUSTMENTS_CHANGED', opLog, { requestId })
-      }
+      requireShownAdjustments(shownAdjustments, await loadTaxAdjustmentSnapshot(supabase, companyId, id, form))
 
       const created: { kind: string; entry: JournalEntry }[] = []
 
@@ -364,7 +366,7 @@ export const POST = withRouteContext(
         // database posts one of them (refuse_second_year_end_disposition).
         // Bolagsskatt keeps the year as its source (its own unique index).
         const sourceId = item.kind === 'bolagsskatt' ? id : await dispositionSourceId(supabase, companyId, id)
-        const proposal = await computeProposal(item, supabase, companyId, period, form, shareSales)
+        const proposal = await computeProposal(item, supabase, companyId, period, form, shareSales, shownAdjustments)
         if (!proposal) continue
 
         // Posting port (step 2g): the engine gets the input unchanged; while
@@ -396,6 +398,9 @@ export const POST = withRouteContext(
 
       return NextResponse.json({ data: { created } })
     } catch (err) {
+      if (err instanceof TaxAdjustmentsChangedError) {
+        return errorResponseFromCode('TAX_ADJUSTMENTS_CHANGED', opLog, { requestId })
+      }
       if (err instanceof DeferredTaxClosingRateMissingError) {
         return errorResponseFromCode(err.code, opLog, {
           requestId,
@@ -542,6 +547,7 @@ async function computeProposal(
   period: ValidatedPeriod,
   form: EntityType,
   shareSales: DispositionShareSales | undefined,
+  shownAdjustments: SaveTaxAdjustmentsInput | undefined,
 ): Promise<ProposedDisposition | null> {
   const fiscalPeriodId = period.id
   switch (item.kind) {
@@ -557,6 +563,7 @@ async function computeProposal(
       // as it stands now: bolagsskatt is sorted LAST, so every disposition of
       // this batch is posted and in the year's result, nothing is pending.
       const state = await loadDispositionState(supabase, companyId, period, form, shareSales)
+      requireShownAdjustments(shownAdjustments, state.taxAdjustments)
       const onLedger = {
         pendingResultEffect: 0,
         schablonintaktAmount: ateforingDispositions(state).schablonintaktAmount,
@@ -584,6 +591,7 @@ async function computeProposal(
       // and in the year's result: nothing is pending. A posted current-year
       // avsättning is a completed decision: never topped up (null).
       const state = await loadDispositionState(supabase, companyId, period, form, shareSales)
+      requireShownAdjustments(shownAdjustments, state.taxAdjustments)
       return avsattningDisposition(state, {
         pendingResultEffect: 0,
         schablonintaktAmount: ateforingDispositions(state, {
