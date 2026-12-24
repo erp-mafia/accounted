@@ -112,9 +112,10 @@ import {
   type StatedTranslation,
 } from './k2-fixed-asset-note'
 import {
+  componentsAsAssets,
   computeAssetNoteFigures,
   hasComponentRows,
-  loadComponentSplitScheduleIds,
+  loadPostedComponentSplits,
   loadPostedSchedules,
   loadTransitionSplitOpenings,
   noteAsset,
@@ -1333,23 +1334,28 @@ async function buildRollforwardAssets(
     loadPostedSchedules(supabase, companyId),
     assets.some(hasComponentRows) ? loadTransitionSplitOpenings(supabase, companyId) : Promise.resolve([]),
   ])
-  const computed = computeAssetNoteFigures({
-    assets,
-    postedSchedules: schedules,
-    fiscalPeriods: allPeriods,
-    currentPeriodId: fiscalPeriodId,
-    transitionSplits,
-    // A K3 year reads a component asset as the register does, a row posted
-    // on it as a whole being in its components' openings. A K2 report reads
-    // the rows as it always has.
-    componentSplitScheduleIds: underK3 ? await loadComponentSplitScheduleIds(supabase, companyId, assets, schedules) : undefined,
-  })
   const period = allPeriods.find((row) => row.id === fiscalPeriodId)
   const splitByAsset = new Map(transitionSplits.map((split) => [split.asset_id, split]))
   // A year before a K3 transition split reads the plain asset it was then.
   const asOfPeriod = (asset: Asset) =>
     period ? noteAsset(asset, splitByAsset.get(asset.id), period.period_start) : asset
-  const noteAssets = assets.map(asOfPeriod)
+  const asRegistered = { assets: assets.map(asOfPeriod), postedSchedules: schedules }
+  // A K3 year reads a component asset as the components it had in the year. A
+  // K2 report reads the asset row as it always has.
+  const { assets: noteAssets, postedSchedules } = underK3
+    ? componentsAsAssets({
+        ...asRegistered,
+        componentSplits: await loadPostedComponentSplits(supabase, companyId, asRegistered.assets, schedules),
+        fiscalPeriods: allPeriods,
+      })
+    : asRegistered
+  const computed = computeAssetNoteFigures({
+    assets: noteAssets,
+    postedSchedules,
+    fiscalPeriods: allPeriods,
+    currentPeriodId: fiscalPeriodId,
+    transitionSplits,
+  })
   const { figures, outcomes } = period
     ? moveInYearOpenings({ assets: noteAssets, figures: computed, period, postOfAccount: books.postOfAccount, rows: books.rows })
     : { figures: computed, outcomes: [] }

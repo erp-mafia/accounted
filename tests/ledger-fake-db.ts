@@ -125,8 +125,12 @@ export function createLedgerFakeDb(seed: LedgerFakeDbSeed) {
         filters.push((row) => values.includes(row[column]))
         return builder
       },
-      not: (column: string, operator: string, value: string) => {
-        const list = operator === 'in' ? value.match(/^\((.*)\)$/) : null
+      not: (column: string, operator: string, value: string | null) => {
+        if (operator === 'is' && value === null) {
+          filters.push((row) => row[column] != null)
+          return builder
+        }
+        const list = operator === 'in' ? value?.match(/^\((.*)\)$/) : null
         if (!list) throw new Error(`ledger-fake-db: unsupported not() ${column} ${operator} ${value}`)
         const values = list[1].split(',')
         filters.push((row) => row[column] != null && !values.includes(String(row[column])))
