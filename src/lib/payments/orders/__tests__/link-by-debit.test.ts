@@ -116,6 +116,19 @@ describe('findLinkableOrderForDebit', () => {
     expect(match?.order.id).toBe('s1')
   })
 
+  it("tells two salaries of one amount apart by the bank's own id of each in the text", () => {
+    const twins = [
+      salaryOrder('s1', { provider_payment_id: '9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d' }),
+      salaryOrder('s2', { provider_payment_id: '1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed' }),
+    ]
+    const text = '5990000001 EndToEndID: 1b9d6bcdbbfd4b2d9b5dab8dfbbd4bed'
+    const row = debitOfTransaction(salaryDebit('tx-1', { description: text, original_description: text }))
+
+    expect(findLinkableOrderForDebit(row, twins)).toMatchObject({ order: { id: 's2' }, basis: 'end_to_end_id' })
+    // Of another amount it is not that payment's own debit.
+    expect(findLinkableOrderForDebit({ ...row, amount: -1 }, twins)).toBeNull()
+  })
+
   it("never links an utlägg payment by its message alone: a transfer typed in the online bank may say 'Utlägg' too", () => {
     const utlagg = salaryOrder('e1', { purpose: 'expense_payout', salary_run_id: null, reference: 'Utlägg', payee_name: 'Anna Exempel' })
     const typedByHand = debitOfTransaction(salaryDebit('tx-1', { description: 'UTLÄGG', original_description: 'UTLÄGG' }))
