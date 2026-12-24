@@ -145,7 +145,7 @@ describe('PayeeAccountError', () => {
 })
 
 describe('PayeeAccountError through getErrorMessage (the GENERATOR_FAILED backstop)', () => {
-  it.each(['clearing_format', 'account_format'] as const)(
+  it.each(['clearing_format', 'account_format', 'clearing_fifth_digit'] as const)(
     'keeps the named Swedish text for %s',
     (problem) => {
       const error = new PayeeAccountError('Sara Svensson', problem)
@@ -163,6 +163,15 @@ describe('describePayeeAccountProblems', () => {
     ])
     expect(text).toContain('Anna Ek, Cia Ek: clearingnumret är ogiltigt')
     expect(text).toContain('Bo Ek: kontonumret är ogiltigt')
+  })
+
+  it('says the same in English when asked to', () => {
+    const payees = [
+      { name: 'Anna Ek', problem: 'clearing_fifth_digit' as const },
+      { name: 'Bo Ek', problem: 'account_format' as const },
+    ]
+    expect(describePayeeAccountProblems(payees)).toMatch(/^Anna Ek: clearingnumret börjar med 8 men har bara fyra siffror, .* Bo Ek: kontonumret är ogiltigt/)
+    expect(describePayeeAccountProblems(payees, 'en')).toMatch(/^Anna Ek: the clearing number starts with 8 but has only four digits, .* Bo Ek: the account number is not valid/)
   })
 })
 

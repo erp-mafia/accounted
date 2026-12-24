@@ -5,6 +5,7 @@ import { extractInvoiceFields, emptyResult, fetchOwnCompanyIdentity } from '@/li
 import type { ExtractionEmailContext } from '@/lib/documents/inbox-extraction/email-date-context'
 import { mirrorExtractionToDocument } from '@/lib/documents/inbox-extraction/mirror-extraction'
 import type { ExtractionFailure } from '@/lib/documents/inbox-extraction/extraction-failure'
+import { dbError } from '@/lib/errors/db-error'
 import { keepStoredPersonChoices } from '@/lib/documents/person-corrections'
 import { mirrorCorrectedReadingToDocument } from '@/lib/documents/reading-correction'
 import type { InboxKindHint } from './resend-inbound'
@@ -22,6 +23,7 @@ import { adoptQueuedInboxItem } from '@/lib/documents/queued-inbox-item'
 import { duplicateItemState, isInboxItemTaken, whereInboxItemFree, type DuplicateItemState } from '@/lib/documents/inbox-item-state'
 import { stampNewInboxItemIfDocumentLinked } from '@/lib/transactions/inbox-underlag'
 import { isIntakeSourceId } from '@/lib/intake/sources'
+import { storableJson, storableText } from '@/lib/invariants/storable-text'
 import type { InboxChannelContext, InvoiceExtractionResult } from '@/types'
 import path from 'node:path'
 
@@ -210,10 +212,8 @@ export interface ChannelMeta {
 // Captions are attacker-adjacent free text from a chat client: strip control
 // characters and cap length before they land in a jsonb column read by the UI.
 function sanitiseCaption(raw: string | null | undefined): string | null {
-  if (!raw) return null
-  // eslint-disable-next-line no-control-regex
-  const cleaned = raw.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '').trim().slice(0, 500)
-  return cleaned || null
+  // Storable after the cut: one through an emoji leaves half its surrogate pair.
+  return storableText((raw ?? '').trim().slice(0, 500)) || null
 }
 
 // ── Concurrent email delivery ────────────────────────────────
@@ -294,7 +294,8 @@ type DeliveryInsert = { replacedItemId?: string } & (
  * when it refused the attachment (type, size). A delivery that has archived
  * the document proves either wrong.
  */
-const isErrorRowWithoutDocument = (row: FiledDeliveryItem): boolean => row.status === 'error' && row.document_id == null
+export const isErrorRowWithoutDocument = (row: Pick<FiledDeliveryItem, 'status' | 'document_id'>): boolean =>
+  row.status === 'error' && row.document_id == null
 
 /**
  * Insert a document's inbox row, settling a meeting at the delivery key
@@ -339,7 +340,7 @@ async function insertDeliveryItem(
     }
     if (inserted.error) {
       if (met && !isErrorRowWithoutDocument(met)) return { inbox: null, filed: met, replacedItemId }
-      throw new Error(`Failed to create inbox item: ${inserted.error.message}`)
+      throw dbError(inserted.error, 'Failed to create inbox item')
     }
   }
   return { inbox: inserted.data as InsertedInboxItem, filed: null, replacedItemId }
@@ -468,10 +469,14 @@ async function processArchivedDocumentInner(
   opts: ArchivedDocumentProcessingOptions = {},
 ) {
   const correlationId = crypto.randomUUID()
+  // What a sender wrote, whichever door it came through: one character the
+  // database refuses had the row refused, and with it the receipt.
+  emailMeta = storableJson(emailMeta)
+  opts = storableJson(opts)
   // The archive validated the bytes and resolved their type. Use that type
   // for history and both extraction paths, including signed-upload completion.
   // Null is retained only for legacy documents without a known MIME type.
-  file = { ...file, type: doc.mime_type ?? file.type }
+  file = { ...file, name: storableText(file.name), type: doc.mime_type ?? file.type }
 
   if (doc.deduplicated) {
     // The company already archived this exact content. If an inbox item
@@ -490,7 +495,7 @@ async function processArchivedDocumentInner(
     if (itemLookupError) {
       // Fail closed: falling through would file a second item for a document
       // that may already carry one. The delivering channel retries.
-      throw new Error(`Duplicate-item lookup failed: ${itemLookupError.message}`)
+      throw dbError(itemLookupError, 'Duplicate-item lookup failed')
     }
     const adopted = (existingItem as Array<{
       id: string

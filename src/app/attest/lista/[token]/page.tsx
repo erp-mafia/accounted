@@ -2,6 +2,7 @@ import type { Metadata } from 'next'
 import Link from 'next/link'
 import { getTranslations } from 'next-intl/server'
 import { Button } from '@/components/ui/button'
+import { StandaloneLinkUnread } from '@/components/standalone/StandaloneLinkUnread'
 import { StandaloneMessage } from '@/components/standalone/StandalonePage'
 import { AttestBatchPage } from '@/components/supplier-invoices/AttestBatchPage'
 import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
@@ -27,10 +28,11 @@ export default async function AttestBatchRoute({ params }: { params: Promise<{ t
   const tAuth = await getTranslations('auth')
   const service = createServiceClientNoCookies()
   const resolved = await resolveAttestBatch(service, token).catch((error) => {
-    // A failed read shows the same "no longer valid" page; the log keeps the cause (never the token).
-    log.warn('attest batch link not resolved', { message: error instanceof Error ? error.message : String(error) })
+    // The log keeps the cause (never the token).
+    log.error('attest list link not read', { message: error instanceof Error ? error.message : String(error) })
     return null
   })
+  if (!resolved) return <StandaloneLinkUnread />
 
   // Unknown, expired and used read the same: the link no longer opens
   // anything, and the invoices can still be attested in the app.
@@ -41,7 +43,7 @@ export default async function AttestBatchRoute({ params }: { params: Promise<{ t
       </Button>
     </StandaloneMessage>
   )
-  if (!resolved?.ok) return gone
+  if (!resolved.ok) return gone
   if (!(await attesterCanStillDecide(service, resolved.batch))) return gone
 
   const data = await describeAttestBatch(service, resolved.batch)

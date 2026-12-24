@@ -310,6 +310,88 @@ describe('generate_invoice_number: the next number keeps the width of the series
   })
 })
 
+describe('an invoice and a proforma each have their own series, so a draft is numbered as what it is', () => {
+  const makeInto = (invoiceId: string, documentType: string) =>
+    getPool().query('UPDATE public.invoices SET document_type = $2 WHERE id = $1', [invoiceId, documentType])
+
+  it.each([
+    { read: 'invoice', now: 'proforma', next: '010' },
+    { read: 'proforma', now: 'invoice', next: 'PF-001' },
+  ] as const)('read as $read and made into $now since: no number is taken, and the next $read gets it', async ({ read, now, next }) => {
+    const { userId, companyId } = await seedCompany()
+    await ensureCompanySettings({ userId, companyId, nextInvoiceNumber: 10 })
+    const draft = await insertInvoice({ userId, companyId, documentType: read })
+    await makeInto(draft, now)
+
+    const refused = await generate(companyId, draft, read).catch((err: PgError) => err)
+    // The number of the other series would stay on this row for good.
+    expect(await numberOf(draft)).toBeNull()
+    expect(await readCounters(companyId)).toEqual({ invoice: 10, proforma: 1 })
+    expect(refused).toMatchObject({ code: 'PT409', message: 'INVOICE_CHANGED_DURING_ISSUE' })
+
+    expect(await generate(companyId, await insertInvoice({ userId, companyId, documentType: read }), read)).toBe(next)
+  })
+
+  it.each([
+    { read: 'invoice', now: 'proforma', number: '010' },
+    { read: 'proforma', now: 'invoice', number: 'PF-001' },
+  ] as const)('$number stays on a document of its own kind: $read', async ({ read, now, number }) => {
+    const { userId, companyId } = await seedCompany()
+    await ensureCompanySettings({ userId, companyId, nextInvoiceNumber: 10 })
+    const draft = await insertInvoice({ userId, companyId, documentType: read })
+    expect(await generate(companyId, draft, read)).toBe(number)
+
+    await expect(makeInto(draft, now)).rejects.toMatchObject({
+      code: 'PT409',
+      message: 'INVOICE_UPDATE_DOCUMENT_TYPE_LOCKED',
+    })
+    // An edit that writes the kind it already is goes through.
+    await makeInto(draft, read)
+  })
+
+  it('whichever comes first decides: the edit or the number', async () => {
+    const { userId, companyId } = await seedCompany()
+    await ensureCompanySettings({ userId, companyId, nextInvoiceNumber: 10 })
+    const EDIT = `UPDATE public.invoices SET document_type = 'proforma' WHERE id = $1`
+    const NUMBER = `SELECT public.generate_invoice_number('${companyId}', $1, 'invoice')`
+
+    /** The second statement waits for the first one's transaction, and answers from what it left. */
+    const inOrder = async (firstSql: string, secondSql: string) => {
+      const draft = await insertInvoice({ userId, companyId })
+      const first = await getClient()
+      const second = await getClient()
+      try {
+        await first.query('BEGIN')
+        await first.query(firstSql, [draft])
+        const outcome = second.query(secondSql, [draft]).then(
+          () => 'done',
+          (err: PgError) => err.message,
+        )
+        await new Promise((resolve) => setTimeout(resolve, 300))
+        await first.query('COMMIT')
+        const answer = await outcome
+        const { rows } = await getPool().query('SELECT document_type, invoice_number FROM public.invoices WHERE id = $1', [draft])
+        return { answer, ...rows[0] }
+      } finally {
+        await first.query('ROLLBACK').catch(() => {})
+        first.release()
+        second.release()
+      }
+    }
+
+    expect(await inOrder(EDIT, NUMBER)).toEqual({
+      answer: 'INVOICE_CHANGED_DURING_ISSUE',
+      document_type: 'proforma',
+      invoice_number: null,
+    })
+    expect(await inOrder(NUMBER, EDIT)).toEqual({
+      answer: 'INVOICE_UPDATE_DOCUMENT_TYPE_LOCKED',
+      document_type: 'invoice',
+      invoice_number: '010',
+    })
+  })
+})
+
 describe('trg_invoices_number_value_unique: one invoice per number value', () => {
   it('refuses 1 when 001 exists, on insert', async () => {
     const { userId, companyId } = await seedCompany()

@@ -392,8 +392,8 @@ export async function HemPanesSection({
   // And for supplier invoices with bank details nobody approved: one row per
   // invoice, the count is the list's length.
   const supplierPayeeChangesPromise = listSupplierPayeeChangesDue(supabase, companyId)
-  // And for supplier invoices whose bank payment did not go through: one row
-  // per invoice, the count is the list's length.
+  // And for the bank payments that did not go through: the count is the
+  // list's length.
   const paymentsFailedPromise = listPaymentsFailedDue(supabase, companyId)
   // And the supplier invoices that wait to be paid: one Betala row, without
   // the ones the failed-payment rows above already show.

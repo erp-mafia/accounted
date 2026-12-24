@@ -15,6 +15,8 @@ import { after } from 'next/server'
 import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
 import { documentStoragePathCandidates, downloadDocumentObject, legacySourceOfDocumentKey } from '@/lib/core/documents/storage-key'
 import { dbError } from '@/lib/errors/db-error'
+import { isOutage } from '@/lib/errors/outage'
+import { storableText } from '@/lib/invariants/storable-text'
 import { isUuid } from '@/lib/invariants/uuid'
 import { eventBus } from '@/lib/events'
 import type { CoreEvent, DocumentExtractionOwner } from '@/lib/events/types'
@@ -1038,7 +1040,7 @@ export async function uploadDocument(
       // Fail closed: treating a broken lookup as "no match" would archive
       // the duplicate this flag exists to prevent, silently, on every
       // transient DB error. Intake callers (webhooks, sweeps) retry.
-      throw new Error(`Content dedupe lookup failed: ${dedupeError.message}`)
+      throw dbError(dedupeError, 'Content dedupe lookup failed')
     }
     const hit = (existing as DocumentAttachment[] | null)?.[0]
     if (hit) return { ...hit, deduplicated: true }
@@ -1068,7 +1070,8 @@ export async function uploadDocument(
     })
 
   if (uploadError) {
-    throw new Error(`Failed to upload document: ${uploadError.message}`)
+    // With storage's own error, so a job can tell storage being away from a file it refuses (isOutage).
+    throw new Error(`Failed to upload document: ${uploadError.message}`, { cause: uploadError })
   }
 
   // Create document record
@@ -1079,7 +1082,8 @@ export async function uploadDocument(
       user_id: userId,
       company_id: companyId,
       storage_path: storagePath,
-      file_name: file.name,
+      // A sender's file name can hold a character the database refuses.
+      file_name: storableText(file.name),
       file_size_bytes: file.buffer.byteLength,
       mime_type: storedMimeType,
       sha256_hash: sha256Hash,
@@ -1100,6 +1104,7 @@ export async function uploadDocument(
     .single()
 
   if (error) {
+    let failure = error
     if (reservedDocumentId && error.code === '23505') {
       // The column list mirrors the DocumentAttachment interface one for one,
       // so the row this returns is the stored row and nothing else.
@@ -1133,6 +1138,8 @@ export async function uploadDocument(
 
         return existing
       }
+      // The row stands and could not be read: whether a new try helps is that read's answer.
+      if (concurrentError) failure = concurrentError
     }
 
     // Clean up the just-uploaded object on record creation failure. The
@@ -1142,13 +1149,18 @@ export async function uploadDocument(
     // object would linger as an orphan. Only the service role can actually
     // remove it. Authorization: the key was built by this very call for the
     // caller's own failed upload, and no DB row references it.
-    await createServiceClientNoCookies()
-      .storage.from(DOCUMENTS_BUCKET)
-      .remove([storagePath])
+    // Only for a row the database refused: when it did not answer, the row may
+    // stand, and would have lost its file. A new try with the same
+    // idempotency_key then finds that row, and a stray object harms nothing.
+    if (!isOutage(error)) {
+      await createServiceClientNoCookies()
+        .storage.from(DOCUMENTS_BUCKET)
+        .remove([storagePath])
+    }
     // With its SQLSTATE, as in completePendingDocumentUpload. A verifikat in a
     // locked or closed year is refused here by enforce_period_lock_documents;
     // classifyError reads that text as DOC_UPLOAD_PERIOD_LOCKED for every door.
-    throw dbError(error, 'Failed to create document record')
+    throw dbError(failure, 'Failed to create document record')
   }
 
   const result = data as DocumentAttachment
@@ -1246,10 +1258,13 @@ export async function createNewVersion(
     // so a caller-bound remove() is silently blocked by RLS and the object
     // would be orphaned. The original-document fetch above (user-scoped, RLS)
     // plus the failed RPC are the authorization context; the key was created
-    // by this call and nothing references it.
-    await createServiceClientNoCookies()
-      .storage.from(DOCUMENTS_BUCKET)
-      .remove([storagePath])
+    // by this call and nothing references it. Kept when the database did not
+    // answer, as in uploadDocument: the version may stand.
+    if (!isOutage(rpcError)) {
+      await createServiceClientNoCookies()
+        .storage.from(DOCUMENTS_BUCKET)
+        .remove([storagePath])
+    }
     throw new Error(`Failed to create new version: ${rpcError.message}`)
   }
 

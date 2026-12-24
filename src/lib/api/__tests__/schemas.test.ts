@@ -3,6 +3,7 @@ import { getStructuredError } from '@/lib/errors/get-structured-error'
 import { HouseworkTypeSchema } from '../schemas'
 import { STANDARD_VOUCHER_SERIES_MAP } from '@/lib/bookkeeping/voucher-series-resolver'
 import { parseCustomIssuanceLines } from '@/lib/invoices/issuance-custom-lines'
+import { makeInvoice } from '@/tests/helpers'
 import {
   // Enums
   EntityTypeSchema,
@@ -421,12 +422,11 @@ describe('CreateInvoiceSchema', () => {
     }
   })
 
-  it('payment_link_url normalises empty string to undefined (form always sends the field)', () => {
-    const result = CreateInvoiceSchema.safeParse(validInvoice({ payment_link_url: '' }))
-    expect(result.success).toBe(true)
-    if (result.success) {
-      expect(result.data.payment_link_url).toBeUndefined()
-    }
+  it.each([
+    ['an emptied field', '', null],
+    ['one that was not sent', undefined, undefined],
+  ])('payment_link_url tells %s apart', (_label, payment_link_url, read) => {
+    expect(UpdateInvoiceSchema.parse(validInvoice({ payment_link_url })).payment_link_url).toBe(read)
   })
 
   it('payment_link_url rejects non-https and malformed values', () => {
@@ -1641,7 +1641,7 @@ describe('single-side line rule (#2551)', () => {
           { account_number: '1510', debit_amount: 125, credit_amount: 125 },
           { account_number: '3001', debit_amount: 0, credit_amount: 100 },
         ],
-      })
+      }, makeInvoice())
     ).toMatchObject({ ok: false, error: 'invalid_lines', details: { reason: 'both_sides', index: 0 } })
   })
 

@@ -31,7 +31,7 @@ const matchMock = vi.fn()
 const unmatchMock = vi.fn()
 const ignoreMock = vi.fn()
 vi.mock('@/lib/reconciliation/service', () => ({
-  listReconciliationAccounts: (...args: unknown[]) => listAccountsMock(...args),
+  readReconciliationAccounts: (...args: unknown[]) => listAccountsMock(...args),
   getAccountStatus: (...args: unknown[]) => statusMock(...args),
 }))
 const dueMock = vi.fn()
@@ -70,7 +70,7 @@ describe('dashboard reconciliation routes', () => {
     reset()
     requireAuthMock.mockResolvedValue({ user: { id: 'user-1' }, supabase })
     requireWriteMock.mockResolvedValue({ ok: true })
-    listAccountsMock.mockResolvedValue([{ account_key: 'skattekonto' }])
+    listAccountsMock.mockResolvedValue({ accounts: [{ account_key: 'skattekonto' }], failed_reads: [] })
     statusMock.mockResolvedValue({ account_key: 'skattekonto', bridge: [] })
     itemsMock.mockResolvedValue({ items: [], count: 0, total_count: 0, has_more: false, older_unmatched_count: 0 })
     matchMock.mockResolvedValue({ dry_run: false, considered: 1, applied: [], skipped: [] })
@@ -100,6 +100,23 @@ describe('dashboard reconciliation routes', () => {
       windowFrom: '2026-01-01',
       windowTo: '2026-08-20',
       withStatus: false,
+    })
+  })
+
+  it('answers what could be read and names what could not', async () => {
+    listAccountsMock.mockResolvedValue({ accounts: [{ account_key: 'skattekonto', status: null }], failed_reads: ['account_status', 'manual'] })
+    const res = await listGET(createMockRequest('/api/reconciliation/accounts'), { params: Promise.resolve({}) })
+    expect(res.status).toBe(200)
+    const { body } = await parseJsonResponse<{ data: unknown }>(res)
+    expect(body.data).toEqual({ accounts: [{ account_key: 'skattekonto', status: null }], failed_reads: ['account_status', 'manual'] })
+
+    // Which accounts are due is a read of its own: the list still answers.
+    dueMock.mockRejectedValueOnce(new Error('statement timeout'))
+    const due = await listGET(createMockRequest('/api/reconciliation/accounts?with_due=true'), { params: Promise.resolve({}) })
+    expect(due.status).toBe(200)
+    expect((await parseJsonResponse<{ data: unknown }>(due)).body.data).toEqual({
+      accounts: [{ account_key: 'skattekonto', status: null }],
+      failed_reads: ['account_status', 'manual', 'due'],
     })
   })
 

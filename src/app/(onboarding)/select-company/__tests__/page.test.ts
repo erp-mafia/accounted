@@ -14,6 +14,8 @@ vi.mock('@/lib/company/pending-invites', () => ({
 }))
 vi.mock('@/components/onboarding/BankIdCompanyPicker', () => ({ default: () => null }))
 
+import { cookies } from 'next/headers'
+import { acceptPendingInviteByToken } from '@/lib/company/pending-invites'
 import { createClient, createServiceClient } from '@/lib/supabase/server'
 import SelectCompanyPage from '../page'
 
@@ -73,6 +75,17 @@ const openPage = (query: { choose?: string } = {}) => SelectCompanyPage({ search
 describe('/select-company', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+  })
+
+  it.each([
+    ['unread', '/invite/gnubok_inv_x'],
+    [true, '/'],
+  ] as const)('sends an invitee whose invitation came to %s to %s', async (outcome, path) => {
+    setup({ engagements: [engagement()] })
+    vi.mocked(cookies).mockResolvedValueOnce({ get: () => ({ value: 'gnubok_inv_x' }) } as never)
+    vi.mocked(acceptPendingInviteByToken).mockResolvedValueOnce(outcome)
+
+    await expect(openPage()).rejects.toThrow(`NEXT_REDIRECT:${path}`)
   })
 
   it('passes the picker only the fields it shows', async () => {

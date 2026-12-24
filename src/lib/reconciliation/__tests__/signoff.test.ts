@@ -8,6 +8,7 @@ const insertMock = vi.fn()
 const stampMock = vi.fn()
 const emitMock = vi.fn()
 const bookedOnDayMock = vi.fn()
+const foreignCurrencyMock = vi.fn()
 
 vi.mock('../service', () => ({
   getAccountStatus: (...args: unknown[]) => statusMock(...args),
@@ -21,6 +22,7 @@ vi.mock('../signoff-store', () => ({
 vi.mock('@/lib/events/bus', () => ({ eventBus: { emit: (...args: unknown[]) => emitMock(...args) } }))
 vi.mock('../bank-balance-check', () => ({
   bookedBalanceOnDay: (...args: unknown[]) => bookedOnDayMock(...args),
+  isKeptInForeignCurrency: (...args: unknown[]) => foreignCurrencyMock(...args),
 }))
 
 import { ReconciliationSignoffError, reopenSignoff, signOffAccount } from '../signoff'
@@ -473,6 +475,8 @@ describe('signOffAccount: the bank balance on the through-date', () => {
     latestMock.mockReset()
     insertMock.mockReset()
     bookedOnDayMock.mockReset()
+    foreignCurrencyMock.mockReset()
+    foreignCurrencyMock.mockResolvedValue(false)
     emitMock.mockResolvedValue(undefined)
     latestMock.mockResolvedValue(null)
     insertMock.mockImplementation(async (_s: unknown, _c: unknown, input: Record<string, unknown>) =>
@@ -567,17 +571,66 @@ describe('signOffAccount: the bank balance on the through-date', () => {
     )
   })
 
-  it('claims nothing for an account in another currency than the books, and warns when the check failed', async () => {
+  it('claims nothing for an account in another currency than the books', async () => {
     const { supabase } = createQueuedMockSupabase()
     statusMock.mockResolvedValue(bankStatus({ balance_check: null, balance_check_refusal: 'FOREIGN_CURRENCY_ACCOUNT' }, { currency: 'EUR' }))
     const foreign = await sign(supabase, true)
     expect(foreign).toMatchObject({ would_sign: { bank_balance: null, warning: null } })
     statusMock.mockResolvedValue(bankStatus({ balance_check: null, balance_check_refusal: 'NO_FISCAL_PERIOD' }))
     expect(await sign(supabase, true)).toMatchObject({ would_sign: { bank_balance: null, warning: null } })
-    statusMock.mockResolvedValue(bankStatus({ balance_check: null, balance_check_refusal: null }))
-    const failed = await sign(supabase, true)
-    expect(failed).toMatchObject({ would_sign: { warning: { code: 'NO_BANK_BALANCE' } } })
     expect(bookedOnDayMock).not.toHaveBeenCalled()
+  })
+
+  it('says that the balance could not be read, never that the bank has none, and still signs', async () => {
+    const { supabase } = createQueuedMockSupabase()
+    statusMock.mockResolvedValue(bankStatus({ balance_check: null, balance_check_refusal: 'READ_FAILED' }))
+    bookedOnDayMock.mockResolvedValue(12000)
+    const result = await sign(supabase)
+    if (!result || result.dry_run) throw new Error('expected a sign-off')
+    expect(result.bank_balance).toMatchObject({ as_of: '2026-10-31', bank_balance: null, booked_balance: 12000, difference: null })
+    expect(result.warning?.code).toBe('BANK_BALANCE_UNREAD')
+    expect(result.warning?.message).toMatch(/^Bankens saldo per 2026-10-31 kunde inte jämföras med \d{4} just nu/)
+    expect(result.warning?.message).not.toContain('Det finns inget saldo')
+    expect(insertMock).toHaveBeenCalledTimes(1)
+  })
+
+  // The check that failed is what says which currency the account is kept in.
+  it('claims nothing for an account in another currency when the balance could not be read either', async () => {
+    const { supabase } = createQueuedMockSupabase()
+    statusMock.mockResolvedValue(bankStatus({ balance_check: null, balance_check_refusal: 'READ_FAILED' }, { currency: 'EUR' }))
+    foreignCurrencyMock.mockResolvedValue(true)
+    expect(await sign(supabase, true)).toMatchObject({ would_sign: { bank_balance: null, warning: null } })
+    expect(foreignCurrencyMock).toHaveBeenCalledWith(supabase, COMPANY, 'EUR')
+    expect(bookedOnDayMock).not.toHaveBeenCalled()
+  })
+
+  it('still signs when the booked balance could not be read, and shows none', async () => {
+    const { supabase } = createQueuedMockSupabase()
+    statusMock.mockResolvedValue(bankStatus({ balance_check: null, balance_check_refusal: 'NO_BANK_BALANCE' }))
+    bookedOnDayMock.mockRejectedValue(new Error('statement timeout'))
+    expect(await sign(supabase, true)).toMatchObject({
+      would_sign: { bank_balance: { bank_balance: null, booked_balance: null }, warning: { code: 'NO_BANK_BALANCE' } },
+    })
+  })
+
+  it('still signs when the currency could not be read either, and shows no booked balance in a currency it does not know', async () => {
+    const { supabase } = createQueuedMockSupabase()
+    statusMock.mockResolvedValue(bankStatus({ balance_check: null, balance_check_refusal: 'READ_FAILED' }, { currency: 'EUR' }))
+    foreignCurrencyMock.mockRejectedValue(new Error('statement timeout'))
+    expect(await sign(supabase, true)).toMatchObject({
+      would_sign: { bank_balance: { bank_balance: null, booked_balance: null, difference: null }, warning: { code: 'BANK_BALANCE_UNREAD' } },
+    })
+    expect(bookedOnDayMock).not.toHaveBeenCalled()
+  })
+
+  // The bridge would be judged from 1 January, for a year that may begin in September.
+  it('signs nothing when the fiscal year could not be read', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: null, error: { message: 'statement timeout' } })
+    statusMock.mockResolvedValue(bankStatus({ balance_check: check(12345, 12345), balance_check_refusal: null }))
+    await expect(sign(supabase)).rejects.toMatchObject({ message: 'Kunde inte läsa räkenskapsåret: statement timeout' })
+    expect(statusMock).not.toHaveBeenCalled()
+    expect(insertMock).not.toHaveBeenCalled()
   })
 
   it('puts the comparison on a NOT_RECONCILED refusal too, so the dialog shows it before a forced sign-off', async () => {
@@ -628,6 +681,46 @@ describe('signOffAccount: the bank balance on the through-date', () => {
       )
       // The statement's balance answers the bank having none.
       expect(result.warning).toBeNull()
+    })
+
+    it('judges it the same way when the bank balance could not be read', async () => {
+      statusMock.mockResolvedValue(noBankBalance({ bank: { balance_check: null, balance_check_refusal: 'READ_FAILED' } }))
+      bookedOnDayMock.mockResolvedValue(8150.5)
+      const result = await sign(unconnected().supabase, true, { external_balance: 8150.5 })
+      expect(result).toMatchObject({ would_sign: { ledger_balance: 8150.5, unexplained_difference: 0, warning: null } })
+    })
+
+    it('refuses it on an account in another currency when the bank balance could not be read, and when the currency could not be', async () => {
+      statusMock.mockResolvedValue(
+        bankStatus({ balance_check: null, balance_check_refusal: 'READ_FAILED' }, { account_number: '1932', currency: 'EUR' }),
+      )
+      foreignCurrencyMock.mockResolvedValueOnce(true)
+      await expect(sign(unconnected().supabase, false, { external_balance: 700 })).rejects.toMatchObject({
+        code: 'EXTERNAL_BALANCE_NOT_ALLOWED',
+        message: expect.stringMatching(/annan valuta än bokföringen/),
+      })
+      foreignCurrencyMock.mockRejectedValueOnce(new Error('statement timeout'))
+      await expect(sign(unconnected().supabase, false, { external_balance: 700 })).rejects.toThrow('statement timeout')
+      expect(insertMock).not.toHaveBeenCalled()
+    })
+
+    // Without the booked balance there is nothing to judge the stated one by:
+    // it was refused as an unknown outside balance, or signed with no figures.
+    it('signs nothing, forced or not, when the booked balance could not be read', async () => {
+      statusMock.mockResolvedValue(noBankBalance())
+      bookedOnDayMock.mockRejectedValue(new Error('statement timeout'))
+      await expect(sign(unconnected().supabase, false, { external_balance: 8150.5 })).rejects.toThrow('statement timeout')
+      await expect(
+        sign(unconnected().supabase, false, { external_balance: 8150.5, force: true, note: 'Enligt kontoutdrag' }),
+      ).rejects.toThrow('statement timeout')
+      expect(insertMock).not.toHaveBeenCalled()
+    })
+
+    it("keeps the warning that the bank's own balance differs beside the stated one", async () => {
+      statusMock.mockResolvedValue(noBankBalance({ bank: { balance_check: check(9000, 8150.5), balance_check_refusal: null } }))
+      bookedOnDayMock.mockResolvedValue(8150.5)
+      const result = await sign(unconnected().supabase, true, { external_balance: 8150.5 })
+      expect(result).toMatchObject({ would_sign: { unexplained_difference: 0, warning: { code: 'BANK_BALANCE_DIFFERS' } } })
     })
 
     it('refuses a stated balance that differs from the books unless forced, and then records the difference', async () => {

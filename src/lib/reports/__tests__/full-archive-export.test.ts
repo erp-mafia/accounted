@@ -11,12 +11,15 @@ import {
 import { createQueuedMockSupabase } from '@/tests/helpers'
 import { ArchiveTooLargeError, collectBytes } from '../archive-folder'
 import { getAuditLog } from '@/lib/core/audit/audit-service'
+import { listAttachmentRowsInRange } from '@/lib/reconciliation/attachments-store'
+import { dbError } from '@/lib/errors/db-error'
 import { generateTrialBalance } from '../trial-balance'
 import { balanceSheetFromTrialBalance } from '../balance-sheet'
 import { generateSIEExport } from '../sie-export'
 import { generateJournalRegister } from '../journal-register'
 import { generateSystemdokumentation } from '../systemdokumentation'
-import { vatRutaContributions } from '../vat-declaration'
+import { generateBokslutsbilagor } from '../bokslutsbilagor'
+import { calculateVatDeclaration, vatRutaContributions } from '../vat-declaration'
 import type { AuditLogEntry } from '@/types'
 import { createPagedMockSupabase, manyRows } from '@/tests/helpers'
 
@@ -755,6 +758,125 @@ describe('generateFullArchive', () => {
       expect(archive.file('dokument/2024/A4_kvitto-3.pdf')).toBeNull()
       expect(archive.file('dokument/2024/A5_kvitto-4.pdf')).not.toBeNull()
     })
+
+    // The caller that keeps the archive (the cloud backup) makes it again.
+    describe('on_outage', () => {
+      const onOutage = vi.fn()
+      const archiveOf = async () => JSZip.loadAsync(await collectBytes(streamFullArchive(supabase as any, 'company-1', {
+        scope: 'period', period_id: PERIOD_2024.id, on_outage: onOutage,
+      })))
+      const statusesOf = async (archive: JSZip) =>
+        JSON.parse(await archive.file('dokument/manifest.json')!.async('text')).map((m: { status: string }) => m.status)
+
+      it.each([
+        ['storage had no room for the call', { name: 'StorageApiError', message: 'Too many connections issued to the database', status: 400, statusCode: '429' }],
+        ['a gateway timed out in front of storage', { name: 'StorageApiError', message: '<none>', status: 504 }],
+        ['nothing answered', { name: 'StorageUnknownError', message: 'fetch failed' }],
+      ])('is called when a file is left out because %s', async (_what, error) => {
+        enqueueDocuments()
+        supabase.storage.from = vi.fn().mockReturnValue({
+          download: vi.fn(async (path: string) => path.endsWith('/doc-3.pdf')
+            ? { data: null, error }
+            : { data: new Blob([path]), error: null }),
+        })
+
+        const statuses = await statusesOf(await archiveOf())
+
+        expect(statuses[3]).toBe('error')
+        expect(statuses.filter((s: string) => s === 'downloaded')).toHaveLength(DOC_COUNT - 1)
+        expect(onOutage).toHaveBeenCalledTimes(1)
+      })
+
+      it('is called when only the second key a file is looked for under met it', async () => {
+        enqueueMany([
+          { data: COMPANY_ROW },
+          { data: PERIOD_2024 },
+          { data: [{ id: 'doc-1', file_name: 'kvitto.pdf', storage_path: 'documents/user-1/kvitto.pdf', journal_entry_id: 'entry-1', journal_entries: null }] },
+          { data: [{ id: 'entry-1', fiscal_period_id: PERIOD_2024.id }] },
+        ])
+        supabase.storage.from = vi.fn().mockReturnValue({
+          download: vi.fn(async (path: string) => path === 'documents/user-1/kvitto.pdf'
+            ? { data: null, error: { name: 'StorageApiError', message: 'Object not found', status: 400, statusCode: '404' } }
+            : { data: null, error: { name: 'StorageApiError', message: 'Bad Gateway', status: 502 } }),
+        })
+
+        expect(await statusesOf(await archiveOf())).toEqual(['error'])
+        expect(onOutage).toHaveBeenCalledTimes(1)
+      })
+
+      it('is called when a file stops half way', async () => {
+        enqueueDocuments()
+        supabase.storage.from = vi.fn().mockReturnValue({
+          download: vi.fn(async (path: string) => ({
+            data: path.endsWith('/doc-3.pdf')
+              ? { arrayBuffer: () => Promise.reject(new TypeError('terminated')) }
+              : new Blob([path]),
+            error: null,
+          })),
+        })
+
+        expect((await statusesOf(await archiveOf()))[3]).toBe('error')
+        expect(onOutage).toHaveBeenCalledTimes(1)
+      })
+
+      it('is not called for a file that is gone', async () => {
+        enqueueDocuments()
+        supabase.storage.from = vi.fn().mockReturnValue({
+          download: vi.fn(async (path: string) => path.endsWith('/doc-3.pdf')
+            ? { data: null, error: { name: 'StorageApiError', message: 'Object not found', status: 400, statusCode: '404' } }
+            : { data: new Blob([path]), error: null }),
+        })
+
+        expect((await statusesOf(await archiveOf()))[3]).toBe('error')
+        expect(onOutage).not.toHaveBeenCalled()
+      })
+
+      it.each([
+        ['no answer', { message: 'TypeError: fetch failed', code: '' }, 1],
+        ['a refusal', { message: 'permission denied', code: '42501' }, 0],
+      ])('the list of the files got %s: the archive is made, and on_outage called only for an outage', async (_what, error, calls) => {
+        enqueueMany([{ data: COMPANY_ROW }, { data: PERIOD_2024 }, { data: null, error }])
+
+        const archive = await archiveOf()
+
+        expect(await statusesOf(archive)).toEqual([])
+        expect(archive.file('bokforing.se')).not.toBeNull()
+        expect(onOutage).toHaveBeenCalledTimes(calls)
+      })
+
+      it('is called when the reconciliation attachments could not be listed', async () => {
+        enqueueDocuments()
+        supabase.storage.from = vi.fn().mockReturnValue({ download: vi.fn(async (path: string) => ({ data: new Blob([path]), error: null })) })
+        vi.mocked(listAttachmentRowsInRange).mockRejectedValueOnce(
+          new Error('Kunde inte hämta underlag', { cause: dbError({ message: 'TypeError: fetch failed', code: '' }, null) }),
+        )
+
+        await archiveOf()
+
+        expect(onOutage).toHaveBeenCalledTimes(1)
+      })
+
+      // Their .error.txt, or no file at all, was kept for good in a finished year.
+      describe.each([
+        ['momsdeklarationen', () => vi.mocked(calculateVatDeclaration)],
+        ['bokslutsbilagorna', () => vi.mocked(generateBokslutsbilagor)],
+        ['systemdokumentationen', () => vi.mocked(generateSystemdokumentation)],
+      ])('%s could not be made', (_report, generator) => {
+        it.each([
+          ['no answer', { message: 'TypeError: fetch failed', code: '' }, 1],
+          ['a refusal', { message: 'permission denied', code: '42501' }, 0],
+        ])('for %s: the archive is made, and on_outage called only for an outage', async (_what, error, calls) => {
+          enqueueMany([{ data: COMPANY_ROW }, { data: PERIOD_2024 }, { data: [] }])
+          // As the reports throw it: their own words, the driver's error behind them.
+          generator().mockRejectedValueOnce(new Error('read failed', { cause: dbError(error, null) }))
+
+          const archive = await archiveOf()
+
+          expect(archive.file('bokforing.se')).not.toBeNull()
+          expect(onOutage).toHaveBeenCalledTimes(calls)
+        })
+      })
+    })
   })
 
   describe('scope: all', () => {
@@ -1467,6 +1589,43 @@ describe('streamBaseDataArchive', () => {
     // Period-scoped content stays out of Grunddata.
     expect(zip.file('bokforing.se')).toBeNull()
     expect(zip.file('rapporter/saldobalans.json')).toBeNull()
+  })
+
+  it.each([
+    ['storage is away', { name: 'StorageApiError', message: 'Service Unavailable', status: 503 }, 1],
+    ['the file is gone', { name: 'StorageApiError', message: 'Object not found', status: 400, statusCode: '404' }, 0],
+  ])('leaves out an imported SIE file when %s, and tells an outage from a lost file', async (_what, error, calls) => {
+    enqueueMany([
+      { data: COMPANY_ROW },
+      { data: [PERIOD_2024] },
+      { data: [] }, // document_attachments
+      { data: [{ id: 'import-1', user_id: 'user-1', filename: 'original.se', file_hash: 'abc123', file_storage_path: 'company-1/import-1.se' }] },
+      { data: [] }, // sie_account_mappings
+      ...buildMasterDataQueue({}),
+    ])
+    supabase.storage.from = vi.fn().mockReturnValue({ download: vi.fn().mockResolvedValue({ data: null, error }) })
+    const onOutage = vi.fn()
+
+    const zip = await JSZip.loadAsync(await collectBytes(streamBaseDataArchive(supabase as any, 'company-1', { on_outage: onOutage })))
+
+    const manifest = JSON.parse(await zip.file('sie/original/manifest.json')!.async('text'))
+    expect(manifest).toEqual([expect.objectContaining({ import_id: 'import-1', status: 'missing' })])
+    expect(onOutage).toHaveBeenCalledTimes(calls)
+  })
+
+  it.each([
+    ['no answer', { message: 'TypeError: fetch failed', code: '' }, 1],
+    ['a refusal', { message: 'permission denied', code: '42501' }, 0],
+  ])('notes a register that got %s in its file, and calls on_outage only for an outage', async (_what, error, calls) => {
+    const registers = buildMasterDataQueue({}) as { data: unknown; error?: unknown }[]
+    registers[MASTER_DATA_DUMP_TABLES.findIndex((table) => table.name === 'customers')] = { data: null, error }
+    enqueueMany([{ data: COMPANY_ROW }, { data: [PERIOD_2024] }, { data: [] }, { data: [] }, { data: [] }, ...registers])
+    const onOutage = vi.fn()
+
+    const zip = await JSZip.loadAsync(await collectBytes(streamBaseDataArchive(supabase as any, 'company-1', { on_outage: onOutage })))
+
+    expect(JSON.parse(await zip.file('data/customers.json')!.async('text'))).toEqual({ error: error.message, rows: [] })
+    expect(onOutage).toHaveBeenCalledTimes(calls)
   })
 })
 

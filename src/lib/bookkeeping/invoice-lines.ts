@@ -88,17 +88,32 @@ export function headerToSekOrThrow(
   return sek
 }
 
+/** What names an invoice without a number: the first 8 characters of its id. */
+const draftTag = (invoiceId: string) => `utkast ${invoiceId.slice(0, 8)}`
+
 /**
- * Build the invoice identifier used in line_description. Prefers the assigned
- * invoice number; falls back to a draft tag with the first 8 chars of the
- * invoice UUID so the verifikation still identifies *vad affärshändelsen avser*
- * per BFL 5 kap 6§ p.3 even if a journal entry is somehow created against an
- * unnumbered invoice. The send path always assigns a number first, so this
- * fallback is defensive, but it leaves no ambiguity if a future caller skips
- * ensureInvoiceNumber.
+ * What names the invoice in a row's text: its number, which says what the
+ * verifikation is about (BFL 5 kap 7 §), or the draft tag before it has one.
+ * Every door numbers an invoice of ours before it books it. The send dialog
+ * makes its rows earlier, so those hold the draft tag (withInvoiceNumber).
  */
 export function invoiceTag(invoice: Pick<Invoice, 'id' | 'invoice_number'>): string {
-  return invoice.invoice_number ?? `utkast ${invoice.id.slice(0, 8)}`
+  return invoice.invoice_number ?? draftTag(invoice.id)
+}
+
+/**
+ * Edited rows as they are booked: with the invoice's number wherever they name
+ * it by its draft tag. The send dialog makes its rows before its confirm
+ * creates the invoice, and nobody can look a draft tag up in the books.
+ */
+export function withInvoiceNumber(
+  lines: CreateJournalEntryLineInput[],
+  invoice: Pick<Invoice, 'id' | 'invoice_number'>,
+): CreateJournalEntryLineInput[] {
+  return lines.map((line) => ({
+    ...line,
+    line_description: line.line_description?.replaceAll(draftTag(invoice.id), () => invoiceTag(invoice)),
+  }))
 }
 
 /**
@@ -109,7 +124,7 @@ export function buildInvoiceDescription(
   prefix: string, invoiceNumber: string | null, counterpartyName?: string,
   invoiceId?: string,
 ): string {
-  const tag = invoiceNumber ?? (invoiceId ? `utkast ${invoiceId.slice(0, 8)}` : null)
+  const tag = invoiceNumber ?? (invoiceId ? draftTag(invoiceId) : null)
   const tagPart = tag ? ` ${tag}` : ''
   return counterpartyName
     ? `${prefix}${tagPart}, ${counterpartyName}`

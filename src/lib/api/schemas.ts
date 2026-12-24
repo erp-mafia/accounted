@@ -886,9 +886,8 @@ const CreateInvoiceBaseSchema = z.object({
   // Optional online payment link (manual MVP): the user pastes a link created
   // in their PSP dashboard (e.g. a Stripe Payment Link). https-only because the
   // URL is rendered in customer-facing emails/PDFs under the company's name.
-  // The invoice form always sends the field ('' when empty), so empty string
-  // normalises to undefined like external_invoice_number above; build-invoice-
-  // write maps undefined to NULL so clearing the field on a draft edit works.
+  // Omitted: none on create, unchanged on a draft edit. An emptied field ('')
+  // clears it.
   payment_link_url: z
     .union([
       z
@@ -903,7 +902,7 @@ const CreateInvoiceBaseSchema = z.object({
         }, 'Ogiltig betalningslänk (måste vara en https-adress)'),
       z.literal(''),
     ])
-    .transform((v) => v || undefined)
+    .transform((v) => v || null)
     .optional(),
   // Per-invoice opt-out for the automatic Stripe payment link on send.
   // Omitted → true (create) / kept as sent by the form (edit).
@@ -1461,6 +1460,11 @@ export function refineCreateRecurringSchedule(
 export const CreateRecurringScheduleSchema =
   CreateRecurringScheduleObjectSchema.superRefine(refineCreateRecurringSchedule)
 
+/** "Skapa faktura nu": the schedule's last run as the person saw it when they pressed, null for none. */
+export const RunRecurringScheduleSchema = z.object({
+  expected_last_run_at: z.string().datetime({ offset: true }).nullable().optional(),
+})
+
 export const UpdateRecurringScheduleObjectSchema = z.object({
   customer_id: uuid.optional(),
   name: z.string().min(1).max(200).optional(),
@@ -1505,6 +1509,17 @@ export function refineUpdateRecurringSchedule(
 export const UpdateRecurringScheduleSchema =
   UpdateRecurringScheduleObjectSchema.superRefine(refineUpdateRecurringSchedule)
 
+/**
+ * The way past PAYMENT_ALREADY_RECORDED (lib/invoices/same-payment.ts) on the
+ * doors that record a payment by hand: the payment the person was shown, so an
+ * automation cannot book the same one twice without having read it.
+ */
+const seenPaymentEntryId = uuid
+  .optional()
+  .describe(
+    'Only to answer 409 PAYMENT_ALREADY_RECORDED: details.journal_entry_id of the payment already on the invoice, when this is another payment of the same amount on the same date. force does not answer it.',
+  )
+
 export const MarkInvoicePaidSchema = z.object({
   payment_date: isoDate.optional(),
   exchange_rate_difference: z.number().optional(),
@@ -1523,6 +1538,7 @@ export const MarkInvoicePaidSchema = z.object({
   // none of them are this payment. v1 callers must use a fresh
   // Idempotency-Key on the retry: the original is body-hash bound.
   force: z.boolean().optional(),
+  expected_journal_entry_id: seenPaymentEntryId,
   // crm#1823: the 19xx account the payment landed on, when it is not the one
   // the invoice asked to be paid to. One of the company's own enabled cash
   // accounts (resolveInvoicePaymentAccount). Custom lines carry their own
@@ -1540,9 +1556,10 @@ export const MarkInvoicePaidSchema = z.object({
 
 export const MarkInvoiceSentSchema = z.object({
   // Optional user-edited issuance lines ("Markera som skickad och bokför").
-  // When present they replace the generated invoice entry verbatim: the route
-  // validates balance and books exactly these lines, and accrual schedules
-  // are NOT created (what the user reviewed is what books). Only honored on
+  // When present they replace the generated invoice entry: the route validates
+  // balance and books these lines, with the invoice's number where they name
+  // it by its draft tag (withInvoiceNumber), and accrual schedules are NOT
+  // created (what the user reviewed is what books). Only honored on
   // the accrual book-at-issue path; ignored for credit notes, cash-method
   // and deferred-booking companies, which don't book at mark-sent.
   //
@@ -1560,6 +1577,10 @@ export const MarkInvoiceSentSchema = z.object({
     line_description: z.string().optional(),
     dimensions: DimensionsBagSchema.optional(),
   })).min(2).optional(),
+  // What the rows were made from (bookingRowsMadeFrom): they are not booked on
+  // an invoice changed since (INVOICE_CHANGED_DURING_ISSUE). Left out, they
+  // book as given.
+  made_from: z.string().optional(),
 })
 
 // The kontantfaktura (crm#1281, lib/invoices/paid-at-issue.ts): mark-sent
@@ -2467,6 +2488,7 @@ export const MarkSupplierInvoicePaidSchema = z.object({
     ),
   notes: z.string().optional(),
   force: z.boolean().optional(),
+  expected_journal_entry_id: seenPaymentEntryId,
   // Which BAS account to credit for the payment. Omitted: the company's
   // primary bank account.
   payment_account: accountNumber.optional(),

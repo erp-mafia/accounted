@@ -17,7 +17,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
  *   without them (invoice-completion-worker); it reads with the company's
  *   newest connection, and only while such an invoice exists;
  * - the opt-in Bokio supplier-invoice completion, for the connection it
- *   enrolled;
+ *   enrolled, until the pass is parked;
  * - the opt-in nightly top-up from Fortnox (lib/fortnox-topup.ts), for the
  *   connection it is on for.
  * The underlag import and "Kör migreringen igen" also read with it, but only
@@ -36,7 +36,7 @@ export interface ProviderKeyUseFacts {
   importedWithoutJob: boolean
   /** An imported invoice still waits for its rows from the source. */
   invoicesAwaitingRows: boolean
-  /** Connections enrolled in the Bokio supplier-invoice completion. */
+  /** Connections the Bokio supplier-invoice completion still reads with. */
   supplierCompletionConsentIds: ReadonlySet<string>
   /** The connection the invoice-row pass reads with: the company's newest. */
   newestConsentId: string | null
@@ -77,7 +77,9 @@ export async function readProviderKeyUseFacts(
       .or('status.neq.draft,total.neq.0')
       .is('invoice_items', null)
       .limit(1),
-    service.from('bokio_supplier_completion_work').select('consent_id').eq('company_id', companyId),
+    // A company the pass is parked for asks nothing with its key: every
+    // invoice is finished, or Bokio refuses the key itself.
+    service.from('bokio_supplier_completion_work').select('consent_id').eq('company_id', companyId).neq('next_attempt_at', 'infinity'),
   ])
   if (jobs.error || awaitingRows.error || enrolled.error) throw new Error('PROVIDER_KEY_USE_READ_FAILED')
 

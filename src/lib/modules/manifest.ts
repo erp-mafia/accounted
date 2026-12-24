@@ -681,8 +681,10 @@ const DEFINITIONS: readonly ModuleDefinition[] = [
     dependsOn: ['corporate', 'year-end'],
     layer: 'composite',
     // deadlines: the KU31 and KU20 last day is the deadline calendar's
-    // kontrolluppgifter date (tax/deadline-config.ts).
-    uses: ['deadlines', 'parties'],
+    // kontrolluppgifter date (tax/deadline-config.ts). payroll: the K10
+    // löneunderlag asks each payslip whether it was calculated with F-skatt
+    // (salary/declared-avgifter.ts).
+    uses: ['deadlines', 'parties', 'payroll'],
     // bolaget/owner-tax: what the owners need from the company (the K10
     // underlag, loans with owners, board and VD under ABL 21 kap., KU20).
     libFolders: ['bolaget/capital', 'bolaget/owner-tax'],

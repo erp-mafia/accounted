@@ -238,6 +238,13 @@ describe('getErrorMessage: a verifikat that is posted and not linked', () => {
     expect(getErrorMessage(refusal, { locale: 'en' })).toBe(`${entry.message_en} The voucher is A7.`)
   })
 
+  it('names the payment that is on the invoice already the same way', () => {
+    const recorded = getErrorEntry('PAYMENT_ALREADY_RECORDED')!
+    const refusal = { error: { code: 'PAYMENT_ALREADY_RECORDED', message: recorded.message_sv, message_en: recorded.message_en, details: { voucher: 'E7' } } }
+    expect(getErrorMessage(refusal, { locale: 'sv' })).toBe(`${recorded.message_sv} Verifikationen är E7.`)
+    expect(getErrorMessage(refusal, { locale: 'en' })).toBe(`${recorded.message_en} The voucher is E7.`)
+  })
+
   it('leaves a sentence that names it already, and one without a number, as they are', () => {
     expect(getErrorMessage(body('Verifikation A7 är bokförd.', { voucher: 'A7' }), { locale: 'sv' })).toBe('Verifikation A7 är bokförd.')
     expect(getErrorMessage(body(entry.message_sv, {}), { locale: 'sv' })).toBe(entry.message_sv)
@@ -364,6 +371,21 @@ describe('getErrorMessage: the paying account of a payment file (crm#1483)', () 
     expect(getErrorMessage(lb, { locale: 'en', statusCode: 422 })).toBe(
       getErrorEntry('SALARY_RUN_PAYMENT_FILE_MISSING_BANK_DETAILS')?.message_en,
     )
+  })
+})
+
+describe('getErrorMessage: an employee account the bank would not pay', () => {
+  it('names the employee and what to correct, in the language of the screen', () => {
+    const body = {
+      error: {
+        code: 'SALARY_RUN_BANK_PAYMENT_EMPLOYEE_BANK_INVALID',
+        message: 'Anna Berg: clearingnumret börjar med 8 men har bara fyra siffror.',
+        message_en: 'Anna Berg: the clearing number starts with 8 but has only four digits.',
+        details: { employees: [{ employee_id: 'emp-1', name: 'Anna Berg', problem: 'clearing_fifth_digit' }] },
+      },
+    }
+    expect(getErrorMessage(body, { locale: 'sv' })).toBe(body.error.message)
+    expect(getErrorMessage(body, { locale: 'en' })).toBe(body.error.message_en)
   })
 })
 

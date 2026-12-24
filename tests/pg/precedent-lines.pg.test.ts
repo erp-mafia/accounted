@@ -68,7 +68,7 @@ async function bookRow(company: Company, date: string, lines: PostedJournalEntry
 
 /** The earlier bookings of the row's counterparty, as loadBookingPrecedents reads the database's answer. */
 async function bookingsOf(company: Company, row: Transaction): Promise<PrecedentBooking[]> {
-  const text = precedentText(row)!
+  const text = precedentText(row, null)!
   const { rows } = await getPool().query<{ result: { names: Record<string, string>; bookings: Record<string, PrecedentBooking[]> } }>(
     'SELECT public.booking_precedents($1::uuid, $2::text[], $3::date) AS result',
     [company.companyId, [text], '2026-01-01'],

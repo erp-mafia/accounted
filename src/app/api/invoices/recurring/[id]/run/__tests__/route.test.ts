@@ -35,7 +35,7 @@ import { RecurringInvoiceKeptError, RecurringRecordNotLandedError } from '@/lib/
 
 const mockUser = { id: 'user-1', email: 'test@test.se' }
 const params = { params: Promise.resolve({ id: 's-1' }) }
-const req = () => createMockRequest('/api/invoices/recurring/s-1/run', { method: 'POST' })
+const req = (body?: Record<string, unknown>) => createMockRequest('/api/invoices/recurring/s-1/run', { method: 'POST', ...(body ? { body } : {}) })
 
 type RunOptions = { onInvoiceCreated?: (invoiceId: string) => Promise<void> }
 type RunResult = { invoiceId: string; invoiceNumber: string | null; autoSent: boolean; warning: string | null }
@@ -147,6 +147,47 @@ describe('POST /api/invoices/recurring/[id]/run', () => {
     expect(status).toBe(200)
     expect(body.data).toMatchObject({ invoiceId: 'inv-9', invoiceNumber: 'F-9' })
     expect(executeRecurringSchedule).toHaveBeenCalledTimes(1)
+  })
+})
+
+// The run completed, or was kept for a person to check, and its answer never
+// arrived: the confirm stays open and presses again with the row it showed.
+describe('POST /api/invoices/recurring/[id]/run: the run is claimed from the last one the person saw', () => {
+  const SEEN = '2026-10-06T07:00:00+00:00'
+  const press = (seen: string | null) => POST(req({ expected_last_run_at: seen }), params)
+
+  it.each([
+    ['the last run it showed', SEEN],
+    ['no run at all', null],
+  ])('a schedule that has run since makes no second invoice for a press that names %s', async (_what, seen) => {
+    enqueue({ data: makeSchedule({ last_run_at: '2026-11-02T08:59:00.001+00:00', last_invoice_id: 'inv-9' }), error: null })
+    enqueue({ data: [], error: null }) // the claim matches nothing
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(await press(seen))
+    expect(filtersOfWrite(0)).toContainEqual(['last_run_at', seen])
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('RECURRING_RUN_IN_PROGRESS')
+    expect(executeRecurringSchedule).not.toHaveBeenCalled()
+  })
+
+  it('a run that failed gives the schedule back as it was, so the same press runs it', async () => {
+    enqueue({ data: makeSchedule({ last_run_at: SEEN }), error: null })
+    enqueue({ data: [{ id: 's-1' }], error: null }) // claim
+    enqueue({ data: [{ id: 's-1' }], error: null }) // release
+    executeRecurringSchedule.mockRejectedValueOnce(new Error('failed to insert invoice from schedule'))
+    expect((await press(SEEN)).status).toBe(500)
+    expect(scheduleWrites()[1]).toMatchObject({ last_run_at: SEEN })
+
+    enqueue({ data: makeSchedule({ last_run_at: SEEN }), error: null })
+    enqueue({ data: [{ id: 's-1' }], error: null }) // claim
+    enqueue({ data: [{ id: 's-1' }], error: null }) // record
+    runCreates(INVOICE)
+    expect((await press(SEEN)).status).toBe(200)
+    expect(filtersOfWrite(2)).toContainEqual(['last_run_at', SEEN])
+  })
+
+  it('answers 400 for a body that names no point in time', async () => {
+    expect((await POST(req({ expected_last_run_at: 'i går' }), params)).status).toBe(400)
+    expect(calls.filter((c) => c.table === 'recurring_invoice_schedules')).toEqual([])
   })
 })
 

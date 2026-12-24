@@ -146,9 +146,13 @@ function bookingRefusalReason(failure: Failure): string | null {
 function failedWarning(way: RecurringOtherWay, failure: Failure): string {
   const booking = bookingRefusalReason(failure)
   if (booking === null) {
-    // Issued, not sent, and maybe not booked: its own sentence says what to do.
-    const unread = failure.code === 'INVOICE_MARK_SENT_BOOKING_UNREAD' ? getErrorEntry(failure.code)?.message_sv : undefined
-    return wayFailedWarning(way, failure.messageSv ?? unread)
+    // Issued, not sent, and maybe not booked, or still a draft that was
+    // changed meanwhile: its own sentence says what to do.
+    const own =
+      failure.code === 'INVOICE_MARK_SENT_BOOKING_UNREAD' || failure.code === 'INVOICE_CHANGED_DURING_ISSUE'
+        ? getErrorEntry(failure.code)?.message_sv
+        : undefined
+    return wayFailedWarning(way, failure.messageSv ?? own)
   }
   // The e-post send's sentence for the same stop (sendInvoiceFromSchedule).
   return [

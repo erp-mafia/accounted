@@ -23,12 +23,22 @@ const learnedTravel = buildCounterpartySuggestion(
 )
 
 describe('leadWithSkattekonto', () => {
+  it("leads a payment only the company's own OCR names, and no other row with such a number", () => {
+    const text = 'OCR 1655446688087'
+    const tx = makeTransaction({ amount: -12225, merchant_name: null, description: text, original_description: text })
+    const led = leadWithSkattekonto([learnedTravel], tx, { ownOcr: '1655446688087' })
+    expect(led.map((p) => p.template_id)).toEqual(['financial_tax_account', learnedTravel.template_id])
+    const list = [learnedTravel]
+    expect(leadWithSkattekonto(list, tx, { ownOcr: '1655771133592' })).toBe(list)
+    expect(leadWithSkattekonto(list, tx, { ownOcr: null })).toBe(list)
+  })
+
   it('puts Insättning skattekonto first where the catalog ranked preliminary tax first', async () => {
     const tx = skvPayment()
     const catalog = await getSuggestedTemplates(tx, 'aktiebolag')
     expect(catalog[0].debit_account).toBe('2518')
 
-    const led = leadWithSkattekonto(catalog, tx)
+    const led = leadWithSkattekonto(catalog, tx, { ownOcr: null })
 
     expect(led[0]).toMatchObject({ template_id: 'financial_tax_account', source: 'catalog', debit_account: '1630', vat_treatment: null })
     expect(led.filter((p) => p.template_id === 'financial_tax_account')).toHaveLength(1)
@@ -37,7 +47,7 @@ describe('leadWithSkattekonto', () => {
   })
 
   it('always goes to a review: the catalog never books on its own', () => {
-    const [lead] = leadWithSkattekonto([], skvPayment())
+    const [lead] = leadWithSkattekonto([], skvPayment(), { ownOcr: null })
     expect(booksWithoutReview(lead)).toBe(false)
   })
 
@@ -46,7 +56,7 @@ describe('leadWithSkattekonto', () => {
       id: 'assistant:t1', source: 'assistant', account: '2510', label: 'Skatteskulder', category: 'expense_other', vat_treatment: 'exempt', amount: -12225, confidence: 0.9,
     })
 
-    const led = leadWithSkattekonto([learnedTravel, assistant], skvPayment())
+    const led = leadWithSkattekonto([learnedTravel, assistant], skvPayment(), { ownOcr: null })
 
     expect(led.map((p) => p.template_id)).toEqual(['financial_tax_account', learnedTravel.template_id, 'assistant:t1'])
   })
@@ -55,7 +65,7 @@ describe('leadWithSkattekonto', () => {
     const tmpl = getTemplateById('financial_tax_account')!
     const ownRule = { ...proposalFromTemplate(tmpl, 'rule', 0.9), rule_own: true, rule_requires_review: false }
 
-    const led = leadWithSkattekonto([learnedTravel, ownRule], skvPayment())
+    const led = leadWithSkattekonto([learnedTravel, ownRule], skvPayment(), { ownOcr: null })
 
     expect(led[0]).toBe(ownRule)
     expect(booksWithoutReview(led[0])).toBe(true)
@@ -64,8 +74,8 @@ describe('leadWithSkattekonto', () => {
 
   it('leaves other rows and money in from Skatteverket as they were', () => {
     const list = [learnedTravel]
-    expect(leadWithSkattekonto(list, makeTransaction({ merchant_name: 'Telia Sverige AB', amount: -500 }))).toBe(list)
-    expect(leadWithSkattekonto(list, skvPayment(4500))).toBe(list)
+    expect(leadWithSkattekonto(list, makeTransaction({ merchant_name: 'Telia Sverige AB', amount: -500 }), { ownOcr: null })).toBe(list)
+    expect(leadWithSkattekonto(list, skvPayment(4500), { ownOcr: null })).toBe(list)
   })
 })
 
@@ -83,7 +93,7 @@ describe('a skattekonto kept outside the books', () => {
     const tmpl = getTemplateById('financial_tax_account')!
     const catalogLead = proposalFromTemplate(tmpl, 'catalog', 0.9)
 
-    expect(leadWithSkattekonto([], skvPayment(), { inBooks: false })).toEqual([])
-    expect(leadWithSkattekonto([learnedTravel, catalogLead], skvPayment(), { inBooks: false })).toEqual([learnedTravel])
+    expect(leadWithSkattekonto([], skvPayment(), { inBooks: false, ownOcr: null })).toEqual([])
+    expect(leadWithSkattekonto([learnedTravel, catalogLead], skvPayment(), { inBooks: false, ownOcr: null })).toEqual([learnedTravel])
   })
 })

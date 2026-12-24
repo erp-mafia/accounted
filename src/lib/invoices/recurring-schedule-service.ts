@@ -28,7 +28,7 @@ import {
 import { readSmallBusinessExemption, smallBusinessExemptionApplies } from '@/lib/invoices/small-business-exemption'
 import { isKronorCurrency, sekOfForeign } from '@/lib/bookkeeping/currency-utils'
 import { fetchExchangeRate } from '@/lib/currency/riksbanken'
-import { ensureInvoiceNumber, InvoiceNumberSeriesBehindError } from '@/lib/invoices/ensure-invoice-number'
+import { ensureInvoiceNumber } from '@/lib/invoices/ensure-invoice-number'
 import {
   applyRecurringPlaceholders,
   buildRecurringPlaceholderValues,
@@ -82,6 +82,7 @@ import {
 } from '@/lib/invoices/email-recipients'
 import { snapshotInvoicePayee } from '@/lib/invoices/invoice-payee'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
+import { userFacingCode } from '@/lib/errors/user-facing'
 import { createLogger, type Logger } from '@/lib/logger'
 import { todayIsoStockholm, invoiceDueDate } from '@/lib/dates/iso'
 import { consumerCreditApplies, consumerInvoiceTerms, isInvoiceFeeLine } from '@/lib/invoices/consumer-credit'
@@ -995,7 +996,7 @@ async function autoSendRecurringInvoice(
     opLog.error('failed to assign invoice number for recurring auto-send', err as Error, { invoiceId: invoice.id, way })
     return {
       sent: false,
-      ...(err instanceof InvoiceNumberSeriesBehindError ? { warning: `${MANUAL_SEND_WARNING} ${err.message}` } : {}),
+      ...(userFacingCode(err) ? { warning: `${MANUAL_SEND_WARNING} ${(err as Error).message}` } : {}),
     }
   }
   await eventBus.emit({ type: 'invoice.created', payload: { invoice, companyId, userId } })
@@ -1114,8 +1115,9 @@ async function sendInvoiceFromSchedule(
   }
   const payeeSnapshot = await snapshotInvoicePayee(supabase, companyId, invoice)
   if (!payeeSnapshot.ok) {
-    log.warn('chosen payee account is no longer usable; recurring schedule cannot auto-send', {
+    log.warn('the payee could not be frozen; recurring schedule cannot auto-send', {
       invoiceId: invoice.id,
+      code: payeeSnapshot.code,
       ...payeeSnapshot.details,
     })
     return { sent: false }
@@ -1169,13 +1171,11 @@ async function sendInvoiceFromSchedule(
     log.error('failed to assign invoice number for recurring auto-send', err as Error, {
       invoiceId: invoice.id,
     })
-    // The series refusal used up nothing and is a sentence the company can
-    // act on: it names where the series continues.
+    // A refusal used up nothing and is a sentence the company can act on:
+    // where the series continues, or that the draft changed on the way.
     return {
       sent: false,
-      ...(err instanceof InvoiceNumberSeriesBehindError
-        ? { warning: `${MANUAL_SEND_WARNING} ${err.message}` }
-        : {}),
+      ...(userFacingCode(err) ? { warning: `${MANUAL_SEND_WARNING} ${(err as Error).message}` } : {}),
     }
   }
   // Numbered from here on: invoice.created, the event that drives webhooks
@@ -1257,8 +1257,10 @@ async function sendInvoiceFromSchedule(
         warning: `Auto-utskick stoppades: faktura ${label} kunde inte bokföras och har inte skickats till kunden.${reason} Fakturan ligger kvar som utkast: åtgärda orsaken (i schemat om den kommer därifrån) och skicka fakturan manuellt.`,
       }
     }
-    if (issued.errorCode === 'INVOICE_MARK_SENT_BOOKING_UNREAD') {
-      log.warn('recurring invoice not sent: whether its verifikat was posted could not be read', { invoiceId: invoice.id })
+    // Neither is the verifikat's refusal: whether it was posted could not be
+    // read, or the draft was saved again meanwhile. Their own text says so.
+    if (issued.errorCode === 'INVOICE_MARK_SENT_BOOKING_UNREAD' || issued.errorCode === 'INVOICE_CHANGED_DURING_ISSUE') {
+      log.warn('recurring invoice not sent: its issue was not carried out', { invoiceId: invoice.id, errorCode: issued.errorCode })
       return {
         sent: false,
         warning: `Auto-utskick stoppades: faktura ${label} har inte skickats till kunden. ${getErrorEntry(issued.errorCode)?.message_sv ?? ''}`.trim(),

@@ -9,6 +9,7 @@ import {
   type OwnTransferPair,
 } from '@/lib/bookkeeping/proposal'
 import { isSkatteverketPayment } from '@/lib/bookkeeping/skatteverket-payment'
+import { ownSkattekontoOcrFor } from '@/lib/bookkeeping/own-skattekonto-ocr'
 import type { CounterLegTopology, TransferAccount } from '@/lib/cash-accounts/service'
 import { addDaysIso, daysBetweenIso } from '@/lib/dates/iso'
 import { whereInboxItemOpen } from '@/lib/documents/inbox-item-state'
@@ -91,7 +92,7 @@ const DAY_APART_CONFIDENCE = 0.65
 function mayBeOwnTransfer(tx: OpenRow): boolean {
   if (!tx.cash_account_id || !isKronorCurrency(tx.currency) || roundOre(Number(tx.amount)) === 0) return false
   if (tx.journal_entry_id || tx.is_ignored || tx.is_business === false) return false
-  return !tx.document_id && !carriesStrongerMatch(tx) && !isSkatteverketPayment(tx) && !isManagedPaymentsRow(tx)
+  return !tx.document_id && !carriesStrongerMatch(tx) && !isSkatteverketPayment(tx, null) && !isManagedPaymentsRow(tx)
 }
 
 /**
@@ -217,10 +218,13 @@ export async function loadOwnTransferProposals(
   if (asked.length === 0) return out
 
   const openRows = await readOpenRows(supabase, companyId, asked)
-  const pairs = asked.flatMap((tx) => {
+  const paired = asked.flatMap((tx) => {
     const partner = ownTransferPartner(tx, openRows, accounts)
     return partner && mayBeOwnTransfer(partner) ? [{ tx, partner }] : []
   })
+  // A side that only the company's own OCR says is a payment to Skatteverket, asked for the pairs found.
+  const ownOcr = await ownSkattekontoOcrFor(supabase, companyId, paired.flatMap((p) => [p.tx, p.partner]))
+  const pairs = paired.filter((p) => !isSkatteverketPayment(p.tx, ownOcr) && !isSkatteverketPayment(p.partner, ownOcr))
   if (pairs.length === 0) return out
 
   const known = new Set(transactions.map((tx) => tx.id))

@@ -1,3 +1,4 @@
+import { StandaloneLinkUnread } from '@/components/standalone/StandaloneLinkUnread'
 import { StandaloneMessage } from '@/components/standalone/StandalonePage'
 import type { Metadata } from 'next'
 import { SignatoryConnectPage } from '@/components/bank-feed/SignatoryConnectPage'
@@ -5,6 +6,8 @@ import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
 import { openBankFeedDoor } from '@/lib/bank-feed/door'
 import { describeInvite, resolveInviteToken } from '@/lib/bank-feed/invites'
 import { isEntityType, usesPersonnummerAsOrgNumber } from '@/lib/company/entity-type'
+import { toError } from '@/lib/errors/to-error'
+import { createLogger } from '@/lib/logger'
 
 // The token is the authentication: no session, no company context. The
 // firmatecknare has no account, so the page is never indexed and the error
@@ -23,7 +26,12 @@ function MessageShell({ title, body }: { title: string; body: string }) {
 export default async function KopplaPage({ params }: { params: Promise<{ token: string }> }) {
   const { token } = await params
   const service = createServiceClientNoCookies()
-  const resolved = await resolveInviteToken(service, token)
+  const unread = (error: unknown) => {
+    createLogger('koppla-page').error('bank connection link not read', toError(error))
+    return null
+  }
+  const resolved = await resolveInviteToken(service, token).catch(unread)
+  if (!resolved) return <StandaloneLinkUnread />
 
   // Unknown, expired and consumed read the same: the link no longer opens
   // anything, and whoever sent it can make a new one.
@@ -34,7 +42,8 @@ export default async function KopplaPage({ params }: { params: Promise<{ token: 
 
   // The same door as the session routes: a company the pilot does not admit
   // gets a plain answer, not a flow that fails at the first call.
-  const door = await openBankFeedDoor({ supabase: service, companyId: invite.company_id })
+  const door = await openBankFeedDoor({ supabase: service, companyId: invite.company_id }).catch(unread)
+  if (!door) return <StandaloneLinkUnread />
   if (!door.ok) {
     return (
       <MessageShell

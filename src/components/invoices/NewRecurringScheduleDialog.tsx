@@ -13,6 +13,7 @@ import {
   holdEscapeWhileUnsaved,
   useEditedSinceOpen,
   DialogFailure,
+  useDialogFailure,
 } from '@/components/ui/dialog'
 import { AttnLine } from '@/components/ui/attn-line'
 import { Button } from '@/components/ui/button'
@@ -171,7 +172,7 @@ function NewRecurringScheduleForm({
   const { customers } = useCustomers({ keepId: schedule?.customer_id })
   const [isSubmitting, setIsSubmitting] = useState(false)
   // Why the save did not go through (invalid fields or a refusal), beside the buttons (DialogFailure).
-  const [submitFailure, setSubmitFailure] = useState<string | null>(null)
+  const [submitFailure, setSubmitFailure] = useDialogFailure()
   // Dimension tagging (kostnadsställe/projekt). The pickers render only when
   // company_settings.dimensions_enabled, but the stored bags always round-trip:
   // PATCH replaces the item list wholesale, so an item sent without its bag

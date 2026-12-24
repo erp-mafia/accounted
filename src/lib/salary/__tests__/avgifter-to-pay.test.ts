@@ -4,7 +4,7 @@
  * answers and the forecast read.
  */
 import { describe, expect, it } from 'vitest'
-import { avgifterDeductionFields, avgifterToPayForRun, hasAvgifterDeductions, payslipsAsBooked } from '../avgifter-to-pay'
+import { avgifterDeductionFields, avgifterToPayForRun, hasAvgifterDeductions } from '../avgifter-to-pay'
 import { rdDeductionSnapshot } from '../rd-deduction'
 import { regionalSupportSnapshot } from '../regional-support'
 
@@ -14,7 +14,6 @@ const row = (employee_id: string, avgifter_basis = 50_000) => ({
   avgifter_basis,
   avgifter_rate: 0.3142,
   avgifter_category: 'standard',
-  employee: { f_skatt_status: 'a_skatt' },
 })
 const rd = (...ids: string[]) => rdDeductionSnapshot('2026-12-23', ids)
 const support = (...ids: string[]) => regionalSupportSnapshot(true, ids)
@@ -35,20 +34,13 @@ describe('avgifterToPayForRun', () => {
     expect(both.amount).toBe(5_105)
   })
 
+  it('keeps the avdrag a run was calculated with when the employee has F-skatt on the card today', () => {
+    const today = { ...row('a'), employee: { first_name: 'Anna', f_skatt_status: 'f_skatt' } }
+    expect(avgifterToPayForRun([today], { ...RATES, ...rd('a') })).toMatchObject({ rdDeduction: { deduction: 10_000 }, amount: 5_710 })
+  })
+
   it('leaves a colleague without either at the full avgift', () => {
     expect(avgifterToPayForRun([row('a'), row('b')], { ...RATES, ...rd('a') }).amount).toBe(15_710 + 5_710)
-  })
-})
-
-describe('payslipsAsBooked', () => {
-  it('keeps the avdrag a run was booked with when the employee has F-skatt on the card today', () => {
-    const today = { ...row('a'), employee: { first_name: 'Anna', f_skatt_status: 'f_skatt' } }
-    const params = { ...RATES, ...rd('a') }
-    expect(avgifterToPayForRun([today], params).rdDeduction).toBeNull()
-    expect(avgifterToPayForRun(payslipsAsBooked([today]), params)).toMatchObject({ rdDeduction: { deduction: 10_000 }, amount: 5_710 })
-    // The page still names the person, and a payslip whose employee is gone stays as it is.
-    expect(payslipsAsBooked([today])[0].employee.first_name).toBe('Anna')
-    expect(payslipsAsBooked([{ ...row('a'), employee: null }])[0].employee).toBeNull()
   })
 })
 

@@ -29,6 +29,7 @@ import { todayIsoStockholm } from '@/lib/dates/iso'
 import { signatureDate } from './signature-pages'
 import { agmDateIssues, parseIsoDate } from './agm-date-checks'
 import { isAuditorRole } from './workflow-schemas'
+import { holdsMissingMedelantal } from '@/lib/salary/medelantal'
 
 function push(
   issues: AnnualReportComplianceIssue[],
@@ -551,6 +552,17 @@ export function validateAnnualReportCompleteness(
   ]
   for (const [confirmed, code, message, remediation] of disclosureChecks) {
     if (!confirmed) push(issues, code, 'error', 'notes', message, remediation)
+  }
+  // ÅRL 5 kap. 20 §: the note owes the year's figure, and only a person has it.
+  if (holdsMissingMedelantal(report.noter)) {
+    push(
+      issues,
+      'AR-NOTE-EMPLOYEES-UNKNOWN',
+      'error',
+      'notes',
+      'Medelantalet anställda går inte att räkna fram: bokföringen har löner för tid då ingen i Löner var anställd.',
+      'Ange antalet under Medelantal anställda, eller lägg in alla som var anställda under året i Löner.',
+    )
   }
 
   if (report.accounting_framework === 'k3') {

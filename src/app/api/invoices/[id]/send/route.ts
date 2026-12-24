@@ -153,9 +153,13 @@ export const POST = withRouteContext(
     }
 
     const linesResult = parseCustomIssuanceLines(
-      bodyResult.data.lines ? { lines: bodyResult.data.lines } : undefined,
+      bodyResult.data.lines ? { lines: bodyResult.data.lines, made_from: bodyResult.data.made_from } : undefined,
+      invoice,
     )
     if (!linesResult.ok) {
+      if (linesResult.error === 'invoice_changed') {
+        return errorResponseFromCode('INVOICE_CHANGED_DURING_ISSUE', opLog, { requestId })
+      }
       if (linesResult.error === 'invalid_body') {
         opLog.warn('send validation failed')
         return NextResponse.json(
@@ -348,8 +352,8 @@ export const POST = withRouteContext(
     try {
       await ensureInvoiceNumber(supabase, companyId!, invoice as Invoice)
     } catch (err) {
-      // A series refusal used up nothing; the reservation above is reused by
-      // this user's retry once the company has set where its series continues.
+      // A series refusal used up nothing: the draft can be sent again once the
+      // company has set where its series continues.
       opLog.error('failed to assign invoice number on send', err as Error)
       const failure = invoiceNumberingFailure(err, 'INVOICE_SEND_NUMBER_ASSIGN_FAILED')
       return errorResponseFromCode(failure.code, opLog, {

@@ -13,6 +13,12 @@
  * event; then the arrival per company. Idempotent on the door's dedupe key:
  * a redelivery files no part twice and leaves its record.
  *
+ * Throws when a company got neither the document nor its error row, after
+ * the rest is filed: the door then has the mail delivered again, or tells
+ * the person who uploaded it. That company gets no history event and no
+ * arrival, so the next delivery is not taken for one already handled; what
+ * was filed for it stays, and the next delivery finds it.
+ *
  * Every row says which door the mail came through (ReceivedMailDoor), and
  * two doors cannot meet: their keys differ by prefix (receivedMailKey), a
  * key is refused unless the arrival stores it as it is, a part's id cannot
@@ -39,7 +45,10 @@ import type { InboxChannelContext } from '@/types'
 import { appendProcessingHistory } from '@/lib/processing-history/append'
 import { checkInboxUploadRateLimit, type InboxLimitResult } from '@/lib/rate-limits/inbox'
 import { NO_ATTACHMENTS_ERROR, rejectedTypeError } from '@/lib/documents/inbox-error-text'
+import { dbError } from '@/lib/errors/db-error'
+import { isOutage } from '@/lib/errors/outage'
 import { hasSIEFileExtension } from '@/lib/import/sie-file-extensions'
+import { storableJson, storableText } from '@/lib/invariants/storable-text'
 import { declaredDocumentType } from '@/lib/documents/upload-types'
 import {
   uploadAndExtract,
@@ -48,6 +57,7 @@ import {
   MAX_FILE_SIZE,
   EMAIL_ALLOWED_MIME_TYPES,
   ensureHtmlDocument,
+  isErrorRowWithoutDocument,
   type ArchivedDocumentProcessingOptions,
   type EmailMeta,
   type InboxPipelineSource,
@@ -174,8 +184,16 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
   // mailed SIE file's proposal: such a file is read in under Import och
   // flytt instead (sie-mail-proposal.ts, uploadedMailSIERefusal).
   const proposesSIE = door.arrivalSource !== 'upload'
-  const { from, to, subject, messageId, receivedAt } = mail
-  const bodyText = mail.text ?? null
+  // The mail's fields as the rows hold them and are looked up by. mail.html
+  // and mail.text stay as they came: the body document embeds them.
+  const { from, to, subject, messageId, receivedAt, bodyText } = storableJson({
+    from: mail.from,
+    to: mail.to,
+    subject: mail.subject,
+    messageId: mail.messageId,
+    receivedAt: mail.receivedAt,
+    bodyText: mail.text ?? null,
+  })
   const rawAttachments = mail.attachments.map((att) => ({ ...att, id: partKey(att.id) }))
 
   // Per-email caps. 20 documents covers any legitimate batched
@@ -272,6 +290,12 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
   )
   if (handBack) return { handedBack: true, retryAfterSec: handBack.retryAfterSec ?? 60 }
 
+  // Storage or the database was away while a part or the body was filed:
+  // nothing is wrong with the mail. An error row made the door take it as
+  // handled, and the receipt was gone. Without one the mail counts as not
+  // stored and is delivered again, for as long as its door can (mayHandBack).
+  const triesAgain = (err: unknown): boolean => isOutage(err) && (input.mayHandBack?.() ?? false)
+
   const processForTarget = async (target: ReceivedMailTarget): Promise<TargetOutcome> => {
     const { companyId, kindHint, userId } = target
     const attachmentOutcomes: ReceivedMailPartOutcome[] = []
@@ -367,7 +391,11 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
     // received parts embedded and run through the normal extract
     // pipeline. Null when there is nothing to file (an empty body, a
     // mail-client note next to signature images, a render or upload
-    // failure): the caller decides what stays behind then.
+    // failure): the caller decides what stays behind then. A body whose
+    // upload failed leaves why in bodyNotFiled: another delivery can file
+    // it, which none can do for one that does not render. An outage is
+    // thrown instead (triesAgain).
+    let bodyNotFiled: unknown
     // The body item another door filed for this mail in this company: one
     // with no attachment id, a document, the mail's Message-ID and the same
     // sender (a Message-ID alone is the sender's word). Null for a mail
@@ -388,7 +416,7 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
         .in('raw_email_payload->>messageId', forms)
         .order('created_at', { ascending: true })
         .limit(5)
-      if (error) throw new Error(`Body dedupe lookup across doors failed: ${error.message}`)
+      if (error) throw dbError(error, 'Body dedupe lookup across doors failed')
       const rows = (data as Array<{ id: string; document_id: string; email_from: string | null }> | null) ?? []
       const same = rows.find((row) => senderAddressKey(row.email_from) === sender)
       return same ? { id: same.id, document_id: same.document_id } : null
@@ -460,7 +488,7 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
         .eq('resend_email_id', dedupeKey)
         .is('resend_attachment_id', null)
         .limit(1)
-      if (existingBodyError) throw new Error(`Body dedupe lookup failed: ${existingBodyError.message}`)
+      if (existingBodyError) throw dbError(existingBodyError, 'Body dedupe lookup failed')
       const existingBody = (existingBodies as Array<{ id: string }> | null)?.[0]
       if (existingBody) return { inbox_item_id: existingBody.id, duplicate: true }
       // The same mail through another door (a Gmail auto-forward to the
@@ -486,6 +514,8 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
         return { inbox_item_id: result.inbox_item_id, duplicate: false }
       } catch (err) {
         console.error('[invoice-inbox/inbound] Email-body document failed:', err)
+        if (triesAgain(err)) throw err
+        bodyNotFiled = err
         return null
       }
     }
@@ -507,7 +537,7 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
         return withTruncation({ processed: 1, reason: 'email_body', inbox_item_id: body.inbox_item_id, attachments: ignoredOutcomes })
       }
       // Fall through to the error row so the mail never vanishes.
-      await supabase.from('invoice_inbox_items').insert({
+      const { error: rowError } = await supabase.from('invoice_inbox_items').insert({
         company_id: companyId,
         user_id: userId,
         status: 'error',
@@ -525,6 +555,8 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
         raw_email_payload: { messageId },
         channel_context: doorContext,
       })
+      // Nothing of the mail is stored: the door is told, not answered.
+      if (rowError) throw new Error(`Error row for the mail not stored: ${rowError.message}`)
       return withTruncation({ processed: 0, reason: 'no_attachments', attachments: ignoredOutcomes })
     }
 
@@ -569,6 +601,23 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
       })
     }
 
+    // The inbox row at a part's key, if there is one.
+    const itemOfPart = async (attachmentId: string): Promise<string | undefined> => {
+      const { data } = await supabase
+        .from('invoice_inbox_items')
+        .select('id')
+        .eq('company_id', companyId)
+        .eq('resend_email_id', dedupeKey)
+        .eq('resend_attachment_id', attachmentId)
+        .maybeSingle()
+      return data?.id ?? undefined
+    }
+
+    // Why something of the mail has neither a document nor an error row.
+    const notStored: unknown[] = []
+    // The parts an earlier delivery of the mail refused.
+    const refusedBefore = new Set<string>()
+
     // Persist a "rejected" inbox row so the user has visibility into the drop.
     // Without this, attachments that fail MIME validation vanish silently,
     // a common Gmail "forward as attachment" foot-gun until we added .eml
@@ -587,7 +636,7 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
       // raw_email_payload column so they can't surface as injection or
       // oversized values when read back into the UI / audit trails.
       try {
-        const { data: row } = await supabase
+        const { data: row, error } = await supabase
           .from('invoice_inbox_items')
           .insert({
             company_id: companyId,
@@ -601,7 +650,8 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
             resend_email_id: dedupeKey,
             resend_attachment_id: attachmentId,
             kind_hint: kindHint,
-            error_message: reason.slice(0, 500),
+            // It can quote the sender's mail: the type a part was declared as.
+            error_message: storableText(reason.slice(0, 500)),
             raw_email_payload: {
               messageId,
               attachment_name: sanitiseFilename(attachmentName, 'unknown'),
@@ -612,9 +662,13 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
           })
           .select('id')
           .maybeSingle()
+        // An overlapping delivery of the mail left its row at the part's key first.
+        if (error?.code === '23505') return await itemOfPart(attachmentId)
+        if (error) throw new Error(`Error row for a part not stored: ${error.message}`)
         return row?.id ?? undefined
       } catch (insertErr) {
         console.error('[invoice-inbox/inbound] Failed to log rejected attachment:', insertErr)
+        notStored.push(insertErr)
         return undefined
       }
     }
@@ -723,7 +777,7 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
         // per inbox rather than treating the second as a retry (#2181).
         const { data: existing } = await supabase
           .from('invoice_inbox_items')
-          .select('id, status, raw_email_payload')
+          .select('id, status, document_id, raw_email_payload')
           .eq('company_id', companyId)
           .eq('resend_email_id', dedupeKey)
           .eq('resend_attachment_id', att.id)
@@ -739,6 +793,7 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
             existing.status === 'error' &&
             (existing.raw_email_payload as { transient?: unknown } | null)?.transient === true
           if (!transient) {
+            if (isErrorRowWithoutDocument(existing)) refusedBefore.add(att.id)
             results.push({ attachment_id: att.id, inbox_item_id: existing.id, duplicate: true })
             attachmentOutcomes.push({ id: att.id, outcome: 'duplicate', inbox_item_id: existing.id })
             continue
@@ -748,13 +803,15 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
         }
 
         const fetched = await att.download()
+        const filename = storableText(fetched.filename)
         // The type the sender's mail client declared, read the way the
         // upload doors read it: a JPEG declared image/jpg is a JPEG, and
         // a known file sent as application/octet-stream is what its
         // extension says. The upload checks the bytes against it.
         const download = {
           ...fetched,
-          contentType: declaredDocumentType({ name: fetched.filename, type: fetched.contentType }),
+          filename,
+          contentType: declaredDocumentType({ name: filename, type: fetched.contentType }),
         }
 
         // Gmail "Forward as attachment" wraps the original email as message/rfc822.
@@ -766,8 +823,8 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
           const { simpleParser } = await import('mailparser')
           const parsed = await simpleParser(Buffer.from(download.buffer))
           const innerAttachments = parsed.attachments || []
-          const innerFrom = parsed.from?.text || from
-          const innerSubject = parsed.subject || subject
+          const innerFrom = storableText(parsed.from?.text ?? '') || from
+          const innerSubject = storableText(parsed.subject ?? '') || subject
           // Same signature-image rule as the outer mail: mailparser
           // lists the forwarded mail's inline logos as attachments too.
           // `related` is mailparser's "embedded in the body" (a part
@@ -895,12 +952,13 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
           if (innerPartIds.length > 0) {
             const { data: partRows } = await supabase
               .from('invoice_inbox_items')
-              .select('id, resend_attachment_id')
+              .select('id, status, document_id, resend_attachment_id')
               .eq('company_id', companyId)
               .eq('resend_email_id', dedupeKey)
               .in('resend_attachment_id', innerPartIds)
-            for (const row of (partRows as Array<{ id: string; resend_attachment_id: string }> | null) ?? []) {
+            for (const row of (partRows as Array<{ id: string; status: string; document_id: string | null; resend_attachment_id: string }> | null) ?? []) {
               filedParts.set(row.resend_attachment_id, row.id)
+              if (isErrorRowWithoutDocument(row)) refusedBefore.add(row.resend_attachment_id)
             }
           }
           for (let i = 0; i < innerAttachments.length; i++) {
@@ -1028,20 +1086,16 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
         // upload got as far as its own row before throwing. A delivery
         // that has the file takes the row's place: a redelivery above,
         // an overlapping one when it files its item (insertDeliveryItem).
+        // None after an outage that the mail can come again after.
         let failedItemId: string | undefined
         try {
-          const { data: partial } = await supabase
-            .from('invoice_inbox_items')
-            .select('id')
-            .eq('company_id', companyId)
-            .eq('resend_email_id', dedupeKey)
-            .eq('resend_attachment_id', att.id)
-            .maybeSingle()
-          failedItemId = partial?.id ?? undefined
+          failedItemId = await itemOfPart(att.id)
         } catch {
           failedItemId = undefined
         }
-        if (!failedItemId) {
+        if (!failedItemId && triesAgain(err)) {
+          notStored.push(err)
+        } else if (!failedItemId) {
           failedItemId = await logRejection(
             att.id,
             att.filename ?? null,
@@ -1092,11 +1146,15 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
     // next to a refused file does not become a document, and not when
     // an attachment failed on our side: that one is the likelier
     // receipt and its error row asks for it again. Filing the body next
-    // to attachments that WERE filed is a separate design call.
-    const onlyRefused = attachmentOutcomes.every((o) => o.outcome === 'rejected' || o.outcome === 'ignored')
+    // to attachments that WERE filed is a separate design call. A part an
+    // earlier delivery refused counts as refused: that delivery may have
+    // stopped before it had the body.
+    const onlyRefused = attachmentOutcomes.every((o) => o.outcome === 'rejected' || o.outcome === 'ignored' || refusedBefore.has(o.id))
     if (onlyRefused && isSubstantiveMail(mail.html, mail.text)) {
       const body = await fileEmailBody()
-      if (body) {
+      // The refused parts' rows do not say that the body, the receipt here, is missing.
+      if (!body && bodyNotFiled) notStored.push(bodyNotFiled)
+      if (body && notStored.length === 0) {
         return withTruncation({
           processed: results.length + (body.duplicate ? 0 : 1),
           reason: body.duplicate ? 'email_body_duplicate' : 'email_body',
@@ -1107,6 +1165,9 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
       }
     }
 
+    // Something of the mail left no trace at all. What the mail did become is
+    // filed by now: the next delivery skips it and takes up the rest.
+    if (notStored.length > 0) throw notStored[0]
     return withTruncation({ processed: results.length, results, attachments: attachmentOutcomes })
   }
 
@@ -1118,8 +1179,17 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
   const doorNamed = door.arrivalSource === 'intake_email' ? {} : { door: door.arrivalSource, mail_key: dedupeKey }
 
   const outcomes: Array<{ target: ReceivedMailTarget; outcome: TargetOutcome }> = []
+  const notFiled: unknown[] = []
   for (const target of targets) {
-    const outcome = await processForTarget(target)
+    let outcome: TargetOutcome
+    try {
+      outcome = await processForTarget(target)
+    } catch (err) {
+      // The other companies' copies are filed and recorded first; then the door is told.
+      console.error('[invoice-inbox/inbound] Mail not filed for a company:', err)
+      notFiled.push(err)
+      continue
+    }
     outcomes.push({ target, outcome })
     // One durable record per mail and inbox, whatever became of it
     // (#2181): the inbox list only shows rows that were filed, so a
@@ -1203,6 +1273,7 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
     })),
   })
 
+  if (notFiled.length > 0) throw notFiled[0]
   return {
     handedBack: false,
     filings: outcomes.map(({ target, outcome }) => ({ companyId: target.companyId, ...outcome })),

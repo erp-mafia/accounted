@@ -24,6 +24,7 @@ import { uploadAndExtract } from '@/extensions/general/invoice-inbox/lib/upload-
 import { checkInboxUploadRateLimit } from '@/lib/rate-limits/inbox'
 import { appendProcessingHistory } from '@/lib/processing-history/append'
 import { fetchLinkedDocument } from '@/extensions/general/invoice-inbox/lib/fetch-linked-document'
+import { isOutage } from '@/lib/errors/outage'
 import {
   FILE_RECEIVED_MAIL_SERVICE,
   receivedMailHistoryId,
@@ -261,6 +262,61 @@ describe('fileReceivedMail', () => {
     expect(historyEvents('InboundMailReceived')[0]).toMatchObject({ payload: { outcome: 'rate_limited' } })
     // Nothing entered: no arrival either.
     expect(tables()).toEqual([])
+  })
+
+  describe('when storage or the database does not answer while the mail is filed', () => {
+    const away = () =>
+      new Error('Failed to upload document: Too many connections issued to the database', {
+        cause: Object.assign(new Error('Too many connections issued to the database'), { status: 429, statusCode: '429' }),
+      })
+    const twoParts = () => mail({ attachments: [part({ id: 'part-1' }), part({ id: 'part-2', filename: 'kvitto.pdf' })] })
+    const filedNames = () => vi.mocked(uploadAndExtract).mock.calls.map((call) => call[3].name)
+
+    it('files the rest, leaves no error row and fails, so that the mail comes again and brings what is missing', async () => {
+      vi.mocked(uploadAndExtract).mockRejectedValueOnce(away())
+      const { client, payloads } = db()
+
+      await expect(fileReceivedMail(client, input({ mail: twoParts(), mayHandBack: () => true }))).rejects.toThrow('Too many connections')
+      expect(filedNames()).toEqual(['faktura.pdf', 'kvitto.pdf'])
+      expect(payloads('invoice_inbox_items', 'insert')).toEqual([])
+      expect(historyEvents('InboundMailReceived')).toEqual([])
+
+      vi.mocked(uploadAndExtract).mockClear()
+      const again = await fileReceivedMail(db({ attachmentId: 'part-2' }).client, input({ mail: twoParts(), mayHandBack: () => true }))
+      expect(again).toMatchObject({
+        filings: [{ results: [{ attachment_id: 'part-1', inbox_item_id: ITEM }, { attachment_id: 'part-2', inbox_item_id: EXISTING_ITEM, duplicate: true }] }],
+      })
+      expect(filedNames()).toEqual(['faktura.pdf'])
+    })
+
+    it('does not file the text in the place of a file that met it', async () => {
+      vi.mocked(uploadAndExtract).mockRejectedValueOnce(away())
+      const zip = part({ id: 'zip-1', filename: 'kvitton.zip', contentType: 'application/zip' })
+      const received = mail({ subject: 'Ditt kvitto', text: RECEIPT_TEXT, attachments: [zip, part({ id: 'part-1' })] })
+
+      await expect(fileReceivedMail(db().client, input({ mail: received, mayHandBack: () => true }))).rejects.toThrow('Too many connections')
+      expect(filedNames()).toEqual(['faktura.pdf'])
+    })
+
+    it.each([
+      ['an outage the door cannot come back after', away, false],
+      ['a failure of its own, whatever the door can', () => new Error('Bilagan kunde inte läsas'), true],
+    ])('leaves an error row for %s', async (_case, failure, mayHandBack) => {
+      vi.mocked(uploadAndExtract).mockRejectedValue(failure())
+      const { client, payloads } = db()
+
+      const result = await fileReceivedMail(client, input({ mayHandBack: () => mayHandBack }))
+
+      expect(result).toMatchObject({ handedBack: false, filings: [{ results: [{ attachment_id: 'part-1', error: failure().message }] }] })
+      expect(payloads('invoice_inbox_items', 'insert')).toEqual([expect.objectContaining({ status: 'error', resend_attachment_id: 'part-1' })])
+    })
+
+    it('says that the database was away when the body cannot be looked up, so the reader waits before its next try', async () => {
+      const mock = createTableMockSupabase({ invoice_inbox_items: { error: { message: 'TypeError: fetch failed' } } })
+      const received = mail({ subject: 'Ditt kvitto', text: RECEIPT_TEXT, attachments: [] })
+      const failure = await fileReceivedMail(mock.supabase as never, input({ mail: received })).catch((error: unknown) => error)
+      expect(isOutage(failure)).toBe(true)
+    })
   })
 
   it('records the arrival under the record view when the door gives one, without an original when it has none', async () => {
@@ -835,5 +891,99 @@ describe('fileReceivedMail: one mail whose body is the receipt, through two door
     expect(await fileReceivedMail(without.client, input({ mail: bodyMail(null) }))).toMatchObject({ filings: [{ reason: 'email_body' }] })
     expect(without.findCalls('invoice_inbox_items', 'in')).toEqual([])
     expect(historyEvents('DocumentDuplicateSkipped')).toEqual([])
+  })
+})
+
+describe('fileReceivedMail when the Inkorg could store nothing of the mail', () => {
+  const OTHER = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'
+  const REFUSED = { code: '57014', message: 'canceling statement due to statement timeout' }
+  const target = (companyId: string) => ({ companyId, userId: 'owner-1', inboxId: null, tags: [], unknownTagCount: 0, kindHint: null, tagConflict: false })
+
+  /** An Inkorg that answers an insert of an error row with what `refusal` says; null stores it. */
+  function dbRefusing(refusal: (row: Record<string, unknown>) => { code: string; message: string } | null, held: { id: string } | null = null) {
+    const mock = createTableMockSupabase({
+      invoice_inbox_items: (calls) => {
+        const row = calls.find((c) => c.method === 'insert')?.args[0] as Record<string, unknown> | undefined
+        if (row) {
+          const error = refusal(row)
+          return error ? { error } : { data: { id: 'error-row' } }
+        }
+        if (calls.some((c) => c.method === 'is')) return { data: [] }
+        // The row another delivery left at the key, seen by a read made after this one's insert met it.
+        return { data: mock.payloads('invoice_inbox_items', 'insert').length > 0 ? held : null }
+      },
+      arrivals: (calls) => {
+        const upsert = calls.find((c) => c.method === 'upsert')
+        return upsert ? { data: [{ ...(upsert.args[0] as Record<string, unknown>), created_at: '2026-04-20T10:00:05Z' }] } : { data: null }
+      },
+      arrival_outputs: { data: null },
+    })
+    return { ...mock, client: mock.supabase as unknown as SupabaseClient }
+  }
+  const bodyMail = () => mail({ subject: 'Ditt kvitto', text: RECEIPT_TEXT, attachments: [], original: null })
+
+  it('fails the filing, so the door delivers the mail again, and records no arrival that would say it is handled', async () => {
+    vi.mocked(uploadAndExtract).mockRejectedValue(new Error('Failed to create inbox item: canceling statement'))
+    const { client, payloads } = dbRefusing(() => REFUSED)
+
+    await expect(fileReceivedMail(client, input({ mail: bodyMail() }))).rejects.toThrow(/statement timeout/)
+    expect(historyEvents('InboundMailReceived')).toEqual([])
+    // The mailbox reader passes over a mail that has an arrival.
+    expect(payloads('arrivals', 'upsert')).toEqual([])
+  })
+
+  it('still answers as before when the error row was stored', async () => {
+    vi.mocked(uploadAndExtract).mockRejectedValue(new Error('storage down'))
+    const { client, payloads } = dbRefusing(() => null)
+
+    expect(await fileReceivedMail(client, input({ mail: bodyMail() }))).toMatchObject({ filings: [{ processed: 0, reason: 'no_attachments' }] })
+    expect(payloads('invoice_inbox_items', 'insert')).toMatchObject([{ status: 'error', email_body_text: RECEIPT_TEXT }])
+    expect(historyEvents('InboundMailReceived')).toHaveLength(1)
+    expect(payloads('arrivals', 'upsert')).toHaveLength(1)
+  })
+
+  it.each([
+    ['refused for its type', part({ id: 'zip-1', filename: 'kvitton.zip', contentType: 'application/zip' })],
+    ['that could not be downloaded', part({ id: 'pdf-1', download: vi.fn(async () => { throw new Error('503') }) })],
+  ])('fails for a part %s that left no row either, after the other parts are filed', async (_case, lost) => {
+    const { client, payloads } = dbRefusing(() => REFUSED)
+
+    await expect(
+      fileReceivedMail(client, input({ mail: mail({ attachments: [lost, part({ id: 'part-2' })], original: null }) })),
+    ).rejects.toThrow(/statement timeout/)
+    expect(vi.mocked(uploadAndExtract).mock.calls.map((call) => call[5]?.resendAttachmentId)).toEqual(['part-2'])
+    expect(historyEvents('InboundMailReceived')).toEqual([])
+    expect(payloads('arrivals', 'upsert')).toEqual([])
+  })
+
+  it("files a mail's body in place of its refused parts before it fails", async () => {
+    const zip = part({ id: 'zip-1', filename: 'kvitton.zip', contentType: 'application/zip' })
+    const { client } = dbRefusing(() => REFUSED)
+
+    await expect(fileReceivedMail(client, input({ mail: mail({ text: RECEIPT_TEXT, attachments: [zip], original: null }) }))).rejects.toThrow()
+    expect(vi.mocked(uploadAndExtract).mock.calls.map((call) => call[3].type)).toEqual(['application/pdf'])
+  })
+
+  it("reads a row an overlapping delivery left at the part's key as stored, and names it", async () => {
+    const zip = part({ id: 'zip-1', filename: 'kvitton.zip', contentType: 'application/zip' })
+    const { client } = dbRefusing(() => ({ code: '23505', message: 'duplicate key value violates unique constraint' }), { id: EXISTING_ITEM })
+
+    expect(await fileReceivedMail(client, input({ mail: mail({ attachments: [zip], original: null }) }))).toMatchObject({
+      filings: [{ attachments: [{ id: 'zip-1', outcome: 'rejected', inbox_item_id: EXISTING_ITEM }] }],
+    })
+  })
+
+  it("files the other companies' copies and records them before it fails", async () => {
+    vi.mocked(uploadAndExtract).mockImplementation(async (_db, _user, companyId) => {
+      if (companyId === COMPANY) throw new Error('storage down')
+      return { inbox_item_id: ITEM, document_id: DOC } as never
+    })
+    const { client, payloads } = dbRefusing((row) => (row.company_id === COMPANY ? REFUSED : null))
+
+    await expect(
+      fileReceivedMail(client, input({ door: RESEND_DOOR, dedupeKey: 'em_1', mail: bodyMail(), targets: [target(COMPANY), target(OTHER)] })),
+    ).rejects.toThrow(/statement timeout/)
+    expect(historyEvents('InboundMailReceived')).toMatchObject([{ companyId: OTHER, payload: { outcome: 'email_body', inbox_item_id: ITEM } }])
+    expect(payloads('arrivals', 'upsert')).toMatchObject([{ company_id: OTHER }])
   })
 })

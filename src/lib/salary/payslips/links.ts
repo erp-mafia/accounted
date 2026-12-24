@@ -10,6 +10,7 @@
  */
 import { createHash, randomBytes } from 'crypto'
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { credentialUnread } from '@/lib/auth/credential-unread'
 
 /** Links stay valid 90 days from (re)send; resending re-arms the expiry. */
 export const PAYSLIP_LINK_TTL_DAYS = 90
@@ -116,13 +117,13 @@ export async function resolvePayslipToken(
     return { ok: false, reason: 'invalid_format' }
   }
 
-  // read-error-ignored: a failed read refuses the link like an unknown token: it fails closed, shows no payslip and writes nothing
-  const { data: link } = await serviceClient
+  const { data: link, error } = await serviceClient
     .from('salary_payslip_links')
     .select('id, company_id, salary_run_id, employee_id, token_hash, expires_at, revoked_at, access_count')
     .eq('token_hash', hashPayslipToken(token))
     .maybeSingle()
 
+  if (error) throw credentialUnread('The payslip link', error)
   if (!link) return { ok: false, reason: 'not_found' }
   if (link.revoked_at) return { ok: false, reason: 'revoked' }
   if (new Date(link.expires_at) < new Date()) return { ok: false, reason: 'expired' }

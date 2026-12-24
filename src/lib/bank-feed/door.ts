@@ -39,7 +39,7 @@
  */
 
 import { companyFeatureInTable, companyFeatureOn, envCompanyRollout } from '@/lib/company-features/rollout'
-import { hasCapability, type CapabilityGrantOptions } from '@/lib/entitlements/has-capability'
+import { hasCapabilityOrThrow, type CapabilityGrantOptions } from '@/lib/entitlements/has-capability'
 import { hasOwnEnableBankingCredentials } from '@/lib/entitlements/own-credentials'
 import { flagEnabled, isSelfHosted } from '@/lib/env/public-flags'
 import { CAPABILITY } from '@/lib/entitlements/keys'
@@ -94,8 +94,9 @@ export function startingGrants(env: BankFeedEnv = process.env): CapabilityGrantO
 
 /**
  * The adapter for a company that may read its bank through Open Payments, or
- * the reason it may not. Throws when the sandbox flag cannot be read: a guess
- * would close a real company's link for good (lib/clients/connect-link).
+ * the reason it may not. Throws when the sandbox flag or the company's plan
+ * cannot be read: a guess would close a real company's link for good
+ * (lib/clients/connect-link).
  */
 export async function openBankFeedDoor(ctx: Pick<OperationContext, 'supabase' | 'companyId'>): Promise<BankFeedDoor> {
   const connect = getBankFeedConnect()
@@ -104,7 +105,7 @@ export async function openBankFeedDoor(ctx: Pick<OperationContext, 'supabase' | 
   if (pilot === 'no') return { ok: false, reason: 'not_in_pilot' }
   // Before the plan, so a demo visitor is refused, never upsold.
   if (await isSandboxCompanyOrThrow(ctx.supabase, ctx.companyId)) return { ok: false, reason: 'sandbox' }
-  if (pilot === 'yes' || (await hasCapability(ctx.supabase, ctx.companyId, CAPABILITY.bank_sync, startingGrants()))) return { ok: true, connect }
+  if (pilot === 'yes' || (await hasCapabilityOrThrow(ctx.supabase, ctx.companyId, CAPABILITY.bank_sync, startingGrants()))) return { ok: true, connect }
   return { ok: false, reason: 'subscription' }
 }
 

@@ -77,8 +77,11 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
     return errorResponseFromCode('INVOICE_MARK_SENT_INVALID_STATUS', log, { requestId })
   }
 
-  const linesResult = parseCustomIssuanceLines(rawBody)
+  const linesResult = parseCustomIssuanceLines(rawBody, invoice)
   if (!linesResult.ok) {
+    if (linesResult.error === 'invoice_changed') {
+      return errorResponseFromCode('INVOICE_CHANGED_DURING_ISSUE', log, { requestId })
+    }
     if (linesResult.error === 'invalid_body') {
       log.warn('mark-sent validation failed', { invoiceId: id })
       return NextResponse.json(

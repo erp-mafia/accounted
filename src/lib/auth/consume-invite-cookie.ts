@@ -33,6 +33,16 @@
 
 export const INVITE_COOKIE_NAME = 'gnubok-invite-token'
 
+/**
+ * The invitation's own page, by its token. Whoever holds a token that could
+ * not be read just now is sent there: the page says so, and lets them join
+ * once it can be read. Sent on as somebody without an invitation, they would
+ * be asked to create a company of their own.
+ */
+export function invitePagePath(token: string): string {
+  return `/invite/${encodeURIComponent(token)}`
+}
+
 const ACCEPT_ENDPOINT = '/api/team/accept'
 
 /**

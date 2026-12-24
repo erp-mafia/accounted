@@ -74,7 +74,7 @@ const RUN_EMPLOYEE_SUMMARY_COLUMNS =
   'gross_salary, taxable_income, tax_withheld, extra_tax_withheld, tax_withheld_override, net_salary, ' +
   'avgifter_basis, avgifter_amount, avgifter_amount_override, avgifter_category, ' +
   'vacation_accrual, vacation_accrual_avgifter, sick_days, vab_days, parental_days, vacation_days_taken, ' +
-  'created_at, updated_at, employee:employees(first_name, last_name, personnummer, f_skatt_status)'
+  'created_at, updated_at, employee:employees(first_name, last_name, personnummer)'
 
 registerEndpoint({
   operation: 'salary-runs.employees.list',
@@ -200,7 +200,6 @@ export const GET = withApiV1<{ params: Promise<{ companyId: string; id: string }
         first_name: string
         last_name: string
         personnummer: string
-        f_skatt_status: string | null
       } | null
     }
 

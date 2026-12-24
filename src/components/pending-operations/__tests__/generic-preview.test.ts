@@ -308,6 +308,57 @@ describe('the approval card of an inline rättelse of text or date', () => {
 })
 
 /**
+ * A periodisering an agent sets up or changes: the approver sees the day its
+ * months book on, and the name, end and day a change gives it.
+ */
+describe('the approval card of a periodisering', () => {
+  const struck = (before: string, after: string) =>
+    `<del class="text-muted-foreground">${before}</del> → <ins class="no-underline">${after}</ins>`
+  // As planReplan stages it.
+  const replan = (after: { description_after?: string; period_end_after?: string; release_day_after?: number | null }) =>
+    render('replan_accrual_schedule', {
+      accrual_schedule_id: '55555555-5555-4555-8555-555555555555',
+      period_start: '2026-01-01',
+      period_end_before: '2026-12-31',
+      period_end_after: '2026-12-31',
+      release_day_before: null,
+      release_day_after: null,
+      description_before: 'Hyra',
+      description_after: 'Hyra',
+      remaining_amount: 6000,
+      before: [],
+      after: [],
+      ...after,
+    })
+  const created = (data: Record<string, unknown>) =>
+    render('create_accrual_schedule', { direction: 'expense', balanceAccount: '1710', description: 'Hyra', installments: [], ...data })
+
+  it('shows a new name, and nothing it leaves alone', () => {
+    const html = replan({ description_after: 'Lokalhyra' })
+    expect(html).toContain(struck('Hyra', 'Lokalhyra'))
+    expect(html).not.toContain('Bokförs den')
+    expect(html).not.toContain('Periodens sista dag')
+  })
+
+  it('shows a new end and day in words, and which periodisering they are of', () => {
+    const html = replan({ period_end_after: '2026-10-31', release_day_after: 31 })
+    expect(html).toContain('Hyra')
+    expect(html).toContain(struck('2026-12-31', '2026-10-31'))
+    expect(html).toContain(struck('Den 1', 'Sista dagen i månaden'))
+  })
+
+  it.each([
+    [{ releaseDay: 31 }, 'Sista dagen i månaden'],
+    [{ releaseDay: null }, 'Den 1'],
+    [{ releaseDay: null, balanceAccount: '2990' }, 'Sista dagen i månaden'],
+  ])('states the day a new one books on: %o', (data, day) => {
+    const html = created(data)
+    expect(html).toContain('Bokförs den')
+    expect(html).toContain(day)
+  })
+})
+
+/**
  * Reported (crm#1605): the card of a staged company-settings change listed the
  * company's city, email, phone, country, bankgiro, org number, VAT number,
  * postal code, name and address, none of which changed, and not the two

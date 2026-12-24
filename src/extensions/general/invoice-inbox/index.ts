@@ -1534,11 +1534,18 @@ export const invoiceInboxExtension: Extension = {
         const sharedRecipients = extractSharedRecipientsForDomain(inboundRecipients(event.data), domain)
         for (const group of groupSharedRecipientsByInbox(sharedRecipients)) {
           localPart ??= group.localPart
-          const { data: inbox } = await serviceSupabase
+          const { data: inbox, error: inboxError } = await serviceSupabase
             .from('company_inboxes')
             .select('id, company_id, status')
             .eq('local_part', group.localPart)
             .maybeSingle()
+          // Nothing is known of the address: read as unknown, a mail to two
+          // inboxes was filed for the one and lost for the other. Resend
+          // delivers it again.
+          if (inboxError) {
+            console.error('[invoice-inbox/inbound] Inbox lookup failed:', inboxError.message)
+            return NextResponse.json({ error: 'Inbox lookup failed' }, { status: 500 })
+          }
           if (!inbox) continue
           // The active address, or an earlier one a rename kept (crm#1334).
           if (!inboxReceivesMail(inbox.status)) {

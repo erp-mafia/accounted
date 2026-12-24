@@ -56,14 +56,21 @@ describe('accountNumbersIn', () => {
 
 describe('factsNamingRows', () => {
   it('finds the row\'s name inside a Swedish compound of the fact', () => {
-    const named = factsNamingRows([row('tx-1', 'Traktamente P')], [fact('f-1', 'Skattefritt utlandstraktamente bokas 7323 D / 1930 K')])
+    const named = factsNamingRows([row('tx-1', 'Traktamente P')], [fact('f-1', 'Skattefritt utlandstraktamente bokas 7323 D / 1930 K')], null)
     expect(named.get('tx-1')).toEqual([{ id: 'f-1', numbers: ['7323', '1930'] }])
   })
 
   it('needs every word that names the counterparty, and a short one as a whole word', () => {
     const facts = [fact('f-1', 'Tools bokas på 5410'), fact('f-2', 'SHB LIV är tjänstepension, premien bokas på 7412')]
-    const named = factsNamingRows([row('tx-1', 'Nordic Tools'), row('tx-2', 'SHB LIV'), row('tx-3', 'SHBX LIVET')], facts)
+    const named = factsNamingRows([row('tx-1', 'Nordic Tools'), row('tx-2', 'SHB LIV'), row('tx-3', 'SHBX LIVET')], facts, null)
     expect([...named.keys()]).toEqual(['tx-2'])
+  })
+
+  it("leaves a payment only the company's own OCR names alone", () => {
+    const rows = [row('tx-1', 'Inbet 1655446688087')]
+    const facts = [fact('f-1', 'Inbet 1655446688087 bokas på 6570')]
+    expect(factsNamingRows(rows, facts, null).has('tx-1')).toBe(true)
+    expect(factsNamingRows(rows, facts, '1655446688087').size).toBe(0)
   })
 
   it('leaves a payment to Skatteverket, a fact with no number and a text that names no one alone', () => {
@@ -71,6 +78,7 @@ describe('factsNamingRows', () => {
     const named = factsNamingRows(
       [row('tx-1', 'Skatteverket'), row('tx-2', 'Telia'), row('tx-3', 'INTERNET BET 4')],
       facts,
+      null,
     )
     expect(named.size).toBe(0)
   })
@@ -127,6 +135,21 @@ describe('memoryAccountsFor', () => {
       [fact('f-1', 'Adobe på företagskortet bokas 5420 D / 2890 K, kundnummer 4711')],
     )
     expect(out.get('tx-1')?.account).toBe('5420')
+  })
+
+  it("names none for a payment only the company's own OCR names", async () => {
+    const named = async (orgNumber: string) => {
+      const { supabase } = ledger({ company_settings: { data: { org_number: orgNumber, entity_type: 'aktiebolag' } } })
+      const out = await memoryAccountsFor(
+        supabase as unknown as SupabaseClient,
+        COMPANY,
+        [row('tx-1', 'Traktamente 1655446688087')],
+        [fact('f-1', 'Traktamente bokas 7323 D / 1930 K')],
+      )
+      return out.has('tx-1')
+    }
+    expect(await named('554466-8808')).toBe(false)
+    expect(await named('556012-3456')).toBe(true)
   })
 
   it('reads nothing when no fact speaks of a row', async () => {

@@ -61,9 +61,6 @@ export interface PayslipEmployeeSource {
   tax_column: number
   clearing_number: string | null
   bank_account_number: string | null
-  /** F-skatt payees form no underlag for arbetsgivaravgifter: an avgifter
-   * override on their row is ignored, as the booking and the AGI ignore it. */
-  f_skatt_status?: string | null
 }
 
 /** salary_run_employees row with joined line_items - loose shape by design
@@ -248,10 +245,7 @@ export function buildPayslipData(params: {
   }
   // The figures the booking, the AGI and the bank file use (effectiveRow):
   // the employee sees what was booked and declared.
-  const effective = effectiveRow({
-    ...(sre as unknown as EffectiveFiguresInput),
-    employee: { f_skatt_status: emp.f_skatt_status ?? null },
-  })
+  const effective = effectiveRow(sre as unknown as EffectiveFiguresInput)
   if (effective.avgifter_overridden) {
     overrideSteps.push({
       label: 'Manuell justering: Arbetsgivaravgifter',

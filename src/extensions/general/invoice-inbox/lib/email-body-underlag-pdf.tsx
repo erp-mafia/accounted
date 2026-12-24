@@ -217,6 +217,7 @@ export function EmailBodyUnderlagPDF({ model, generatedAt }: { model: EmailBodyU
       keywords={model.messageId}
       creator="Accounted"
       producer="Accounted"
+      creationDate={new Date(generatedAt)}
     >
       <Page size="A4" style={styles.page}>
         <Text style={styles.title}>E-postmeddelande sparat som underlag</Text>
@@ -260,7 +261,9 @@ export function EmailBodyUnderlagPDF({ model, generatedAt }: { model: EmailBodyU
 
 /**
  * Render the model and embed the received parts inside the PDF. Returns the
- * saved PDF bytes.
+ * saved PDF bytes, which are the same for the same mail all of the day they
+ * say they were made (`generatedAt`): a mail delivered again because it could
+ * not be filed joins the document already archived, by its content.
  */
 export async function renderEmailBodyUnderlagPdf(
   model: EmailBodyUnderlagModel,
@@ -270,8 +273,8 @@ export async function renderEmailBodyUnderlagPdf(
   const rendered = await renderToBuffer(<EmailBodyUnderlagPDF model={model} generatedAt={generatedAt} />)
 
   const pdf = await PDFDocument.load(rendered, { updateMetadata: false })
-  const received = receivedAt ? new Date(receivedAt) : new Date()
-  const stamp = Number.isNaN(received.getTime()) ? new Date() : received
+  const received = new Date(receivedAt ?? generatedAt)
+  const stamp = Number.isNaN(received.getTime()) ? new Date(generatedAt) : received
   for (const original of model.originals) {
     await pdf.attach(original.bytes, original.name, {
       mimeType: original.mimeType,

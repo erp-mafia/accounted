@@ -2,6 +2,11 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 // Nothing stands unlinked in these tests: unlinked-verifikat.test.ts covers the check itself.
 vi.mock('@/lib/invoices/unlinked-verifikat', () => ({ unlinkedVerifikatRefusal: vi.fn(async () => null) }))
+// The draft was not saved again in these tests: invoice-as-read.test.ts covers the check itself.
+vi.mock('@/lib/invoices/invoice-as-read', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/invoices/invoice-as-read')>()),
+  invoiceLinesAsRead: vi.fn(async () => true),
+}))
 
 // Every plan emails; the month's free emails have their own tests (lib/usage).
 const freeEmailLimitRefusal = vi.hoisted(() => vi.fn(async (): Promise<unknown> => null))
@@ -28,6 +33,7 @@ import { createRowsMockSupabase, createQueuedMockSupabase, makeCustomer, makeCom
 import { eventBus } from '@/lib/events'
 import { SMALL_BUSINESS_EXEMPTION_NOTICE_SV } from '@/lib/invoices/vat-rules'
 import { InvoiceNumberSeriesBehindError } from '@/lib/invoices/ensure-invoice-number'
+import { userFacing } from '@/lib/errors/user-facing'
 import {
   DimensionValidationError,
   MandatoryDimensionMissingError,
@@ -141,7 +147,7 @@ vi.mock('@/lib/entitlements/has-capability', () => ({
 
 const mockEnsureNumber = vi.fn()
 vi.mock('@/lib/invoices/ensure-invoice-number', async (importActual) => ({
-  // The real InvoiceNumberSeriesBehindError, so the service's instanceof check holds.
+  // The real InvoiceNumberSeriesBehindError, with the sentence it is shown by.
   ...(await importActual<typeof import('@/lib/invoices/ensure-invoice-number')>()),
   ensureInvoiceNumber: (...args: unknown[]) => mockEnsureNumber(...args),
 }))
@@ -786,6 +792,22 @@ describe('executeRecurringSchedule auto-send', () => {
     expect(sentEvents).toEqual([])
   })
 
+  it('a draft changed while it was being issued stops the send, and the schedule says so', async () => {
+    enqueueUntilSendPath()
+    enqueue({ data: [], error: null }) // status flip: the row no longer says what was read
+    enqueue({ data: { status: 'draft' }, error: null }) // and it is still a draft
+
+    const result = await executeRecurringSchedule(client, makeSchedule(), today)
+
+    expect(result.autoSent).toBe(false)
+    expect(result.warning).toBe(
+      'Auto-utskick stoppades: faktura F-1 har inte skickats till kunden. Fakturan ändrades medan den ställdes ut. Inget har skickats eller bokförts. Ladda om, kontrollera fakturan och försök igen.',
+    )
+    expect(mockSendEmail).not.toHaveBeenCalled()
+    expect(mockSendTrackedInvoiceEmail).not.toHaveBeenCalled()
+    expect(mockCreateJE).not.toHaveBeenCalled()
+  })
+
   it('no fiscal year for the invoice date stops the send the same way, the date and what to do on the schedule', async () => {
     enqueueUntilSendPath()
     enqueue({ data: [{ id: 'inv-1' }], error: null }) // status flip draft -> sent
@@ -970,14 +992,16 @@ describe('executeRecurringSchedule auto-send', () => {
       expect(created).toEqual([])
     })
 
-    it('a series refusal stops the auto-send with its own sentence before anything is printed', async () => {
+    it.each([
+      ['the series is behind', new InvoiceNumberSeriesBehindError({ prefix: '', highest_number: 21, first_allowed: 22 })],
+      ['the draft was changed meanwhile', userFacing(new Error('Fakturan ändrades medan den ställdes ut.'), 'INVOICE_CHANGED_DURING_ISSUE')],
+    ])('a refused number stops the auto-send with its own sentence before anything is printed: %s', async (_why, refusal) => {
       enqueue({ data: customer, error: null })
       enqueue({ data: { vat_registered: true }, error: null }) // company_settings VAT gate
       enqueue({ data: makeInsertedInvoice(), error: null })
       enqueue({ data: null, error: null })
       enqueue({ data: unnumberedCompleteInvoice(), error: null })
       enqueue({ data: company, error: null }) // company_settings (auto-send)
-      const refusal = new InvoiceNumberSeriesBehindError({ prefix: '', highest_number: 21, first_allowed: 22 })
       mockEnsureNumber.mockRejectedValueOnce(refusal)
       const created = collect('invoice.created')
 

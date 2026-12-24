@@ -2853,6 +2853,8 @@ export interface AccrualReplanResult {
   period_end_after: string
   release_day_before: number | null
   release_day_after: number | null
+  description_before: string | null
+  description_after: string | null
   /** Total minus the posted months: what the months not yet posted share. */
   remaining_amount: number
   before: AccrualReplanMonth[]
@@ -6052,6 +6054,7 @@ export interface SalaryRunEmployee {
   avgifter_amount: number
   avgifter_amount_override: number | null
   avgifter_basis: number
+  avgifter_category: string | null
   avgifter_basis_override: number | null
   override_reason: string | null
   vacation_accrual: number

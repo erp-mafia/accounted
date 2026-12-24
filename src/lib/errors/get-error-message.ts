@@ -873,9 +873,10 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
       const booked = typeof structured.code === 'string' ? bankRowAlreadyBookedMessages(structured.code, structured.details) : null
       if (booked) return locale === 'en' ? booked.message_en : booked.message_sv
 
-      // A verifikat that stands unlinked: the sentence says to open it, so it
-      // names which, unless the route already did.
-      if (structured.code === 'VOUCHER_POSTED_NOT_LINKED') {
+      // A verifikat that stands unlinked, or the payment already on the
+      // invoice: the sentence is about that verifikat, so it names which,
+      // unless the route already did.
+      if (structured.code === 'VOUCHER_POSTED_NOT_LINKED' || structured.code === 'PAYMENT_ALREADY_RECORDED') {
         const voucher = (structured.details as { voucher?: unknown } | undefined)?.voucher
         const sentence = locale === 'en' ? structured.message_en : structured.message
         if (typeof voucher === 'string' && typeof sentence === 'string' && !sentence.includes(voucher)) {
@@ -924,10 +925,12 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
       // an attest policy whose project has no förattestant left (it names the
       // project), a supplier match that stopped after its storno (it names
       // the reversed verifikat), a company verification the payment provider
-      // refused (no payment was involved, as the registry's says), and one
-      // bank account switched on or off on a connection that changed (it has
-      // no account picker to open again, as the registry's says). A conflict
-      // says which one it is; the registry's English for it is the one word.
+      // refused (no payment was involved, as the registry's says), one bank
+      // account switched on or off on a connection that changed (it has no
+      // account picker to open again, as the registry's says), and a salary to
+      // an account the bank would not pay (it names the employees and what to
+      // correct). A conflict says which one it is; the registry's English for
+      // it is the one word.
       if (
         locale === 'en' &&
         (FINANCE_LEASE_NAMED_REFUSALS.has(structured.code as string) ||
@@ -935,6 +938,7 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
           VAT_REGISTRATION_NAMED_REFUSALS.has(structured.code as string) ||
           structured.code === 'SALARY_RUN_VACATION_PAY_UNDETERMINED' ||
           structured.code === 'SALARY_RUN_PAYMENT_FILE_MISSING_BANK_DETAILS' ||
+          structured.code === 'SALARY_RUN_BANK_PAYMENT_EMPLOYEE_BANK_INVALID' ||
           structured.code === 'DIGITAL_MAILBOX_SENDING_NOT_ACTIVE' ||
           structured.code === 'UNDERLAG_ALREADY_ELSEWHERE' ||
           structured.code === 'INVOICE_BOOK_NO_FISCAL_PERIOD' ||

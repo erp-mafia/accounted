@@ -15,10 +15,10 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 const listMock = vi.fn()
 const tokenMock = vi.fn()
 vi.mock('@/lib/reconciliation/service', () => ({
-  listReconciliationAccounts: (...args: unknown[]) => listMock(...args),
+  readReconciliationAccounts: (...args: unknown[]) => listMock(...args),
 }))
 vi.mock('@/extensions/general/skatteverket/lib/resolve-auth', () => ({
-  findCompanyTokenUser: (...args: unknown[]) => tokenMock(...args),
+  findCompanyTokenUserOrThrow: (...args: unknown[]) => tokenMock(...args),
 }))
 
 import {
@@ -32,6 +32,8 @@ import { toToolError } from '../tool-result'
 const supabase = { from: vi.fn() } as never
 const COMPANY = 'company-1'
 const BANK_KEY = 'bank:22222222-2222-4222-8222-222222222222'
+
+const list = (keys: string[], failedReads: string[] = []) => ({ accounts: keys.map((account_key) => ({ account_key })), failed_reads: failedReads })
 
 /** The envelope an agent receives for the thrown error. */
 const envelope = (error: Error) => toToolError(error, { toolName: 'gnubok_get_reconciliation_status' }).error
@@ -81,15 +83,15 @@ describe('unknownAccountKeyError', () => {
     expect(envelope(error)).toMatchObject({ code: 'SKATTEVERKET_NOT_CONNECTED', retryable: false })
   })
 
-  it('a failing token lookup still answers, as not connected', async () => {
+  it('a failing token lookup is said, and worth asking again: never that Skatteverket is not connected', async () => {
     tokenMock.mockRejectedValue(new Error('boom'))
     const error = await unknownAccountKeyError(supabase, COMPANY, 'skattekonto')
-    expect(error.message).toBe(SKATTEKONTO_NOT_CONNECTED_MESSAGE)
-    expect(envelope(error).code).toBe('SKATTEVERKET_NOT_CONNECTED')
+    expect(error.message).toMatch(/could not be read just now/)
+    expect(envelope(error)).toMatchObject({ code: 'TRANSIENT_ERROR', retryable: true })
   })
 
   it('a well-formed key the company lacks: VALIDATION_ERROR listing the keys that exist', async () => {
-    listMock.mockResolvedValue([{ account_key: BANK_KEY }, { account_key: 'manual:1930' }])
+    listMock.mockResolvedValue(list([BANK_KEY, 'manual:1930']))
     const error = await unknownAccountKeyError(supabase, COMPANY, 'manual:1510')
     expect(error.message).toBe(
       `Unknown account_key "manual:1510" for this company. Known keys: ${BANK_KEY}, manual:1930.`,
@@ -104,7 +106,7 @@ describe('unknownAccountKeyError', () => {
   })
 
   it('a malformed key: adds the format and, with nothing to list, what to connect', async () => {
-    listMock.mockResolvedValue([])
+    listMock.mockResolvedValue(list([]))
     const error = await unknownAccountKeyError(supabase, COMPANY, '1930')
     expect(error.message).toBe(
       'Unknown account_key "1930" for this company. Format: "skattekonto", "bank:<cash_account_id>" or "manual:<BAS>". No reconciliation accounts yet: connect a bank or Skatteverket, or use manual:<BAS>.',
@@ -115,7 +117,7 @@ describe('unknownAccountKeyError', () => {
   it('no account_key at all: says it is required and lists the keys, never "undefined"', async () => {
     // Replays gnubok_reconcile_match / gnubok_list_reconciliation_items called
     // without account_key (15 calls, 2026-10-29..11-12).
-    listMock.mockResolvedValue([{ account_key: BANK_KEY }, { account_key: 'skattekonto' }])
+    listMock.mockResolvedValue(list([BANK_KEY, 'skattekonto']))
     for (const missing of [undefined, null, '', '  ']) {
       const error = await unknownAccountKeyError(supabase, COMPANY, missing)
       expect(error.message).toBe(
@@ -128,7 +130,7 @@ describe('unknownAccountKeyError', () => {
   })
 
   it('an account_key that is no string is named as sent, not as missing', async () => {
-    listMock.mockResolvedValue([{ account_key: BANK_KEY }])
+    listMock.mockResolvedValue(list([BANK_KEY]))
     const error = await unknownAccountKeyError(supabase, COMPANY, 1930)
     expect(error.message).toBe(
       `account_key must be a string (got 1930). Format: "skattekonto", "bank:<cash_account_id>" or "manual:<BAS>". Known keys: ${BANK_KEY}.`,
@@ -136,10 +138,27 @@ describe('unknownAccountKeyError', () => {
     expect(envelope(error).code).toBe('VALIDATION_ERROR')
   })
 
-  it('a failing listing still answers with the unknown-key error', async () => {
+  it('a failing listing still answers with the unknown-key error, and never that there are no accounts', async () => {
+    const unread = 'Unknown account_key "manual:1510" for this company. The reconciliation accounts could not be read just now: try again, or use manual:<BAS>.'
     listMock.mockRejectedValue(new Error('boom'))
     const error = await unknownAccountKeyError(supabase, COMPANY, 'manual:1510')
-    expect(error.message).toMatch(/^Unknown account_key "manual:1510" for this company\. No reconciliation accounts yet/)
+    expect(error.message).toBe(unread)
     expect(envelope(error).code).toBe('VALIDATION_ERROR')
+
+    listMock.mockResolvedValue(list([], ['manual']))
+    expect((await unknownAccountKeyError(supabase, COMPANY, 'manual:1510')).message).toBe(unread)
+  })
+
+  it('says there may be more keys when some accounts could not be read', async () => {
+    listMock.mockResolvedValue(list([BANK_KEY], ['manual']))
+    expect((await unknownAccountKeyError(supabase, COMPANY, 'manual:1510')).message).toBe(
+      `Unknown account_key "manual:1510" for this company. Known keys: ${BANK_KEY}. Some accounts could not be read just now, so there may be more.`,
+    )
+    // An account can be in the list for its sign-off alone.
+    listMock.mockResolvedValue(list([BANK_KEY], ['signoffs']))
+    expect((await unknownAccountKeyError(supabase, COMPANY, 'manual:1510')).message).toMatch(/so there may be more\.$/)
+    // A status that could not be read costs no account.
+    listMock.mockResolvedValue(list([BANK_KEY], ['account_status']))
+    expect((await unknownAccountKeyError(supabase, COMPANY, 'manual:1510')).message).toMatch(/Known keys: bank:[0-9-]+\.$/)
   })
 })

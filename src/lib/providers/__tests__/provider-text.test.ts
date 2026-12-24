@@ -1,15 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { cleanProviderPayload, cleanProviderText } from '../provider-text'
-
-describe('cleanProviderText', () => {
-  it('removes NUL, the other C0 controls and DEL', () => {
-    expect(cleanProviderText('A\u0000B\u0001C\u001FD\u007FE\u000BF\u000CG')).toBe('ABCDEFG')
-  })
-
-  it('keeps tab, line feed, carriage return and ordinary Unicode', () => {
-    expect(cleanProviderText('Rad 1\r\n\tÅlund & Søn')).toBe('Rad 1\r\n\tÅlund & Søn')
-  })
-})
+import { cleanProviderPayload } from '../provider-text'
 
 describe('cleanProviderPayload', () => {
   it('cleans strings at any depth and leaves other values alone', () => {

@@ -32,6 +32,10 @@ const CODE_MAP: Record<string, AuthErrorKind> = {
   user_already_exists: 'email_exists',
   email_exists: 'email_exists',
   weak_password: 'weak_password',
+  // Our own routes' names for a refused password (password-refusal.ts).
+  AUTH_PASSWORD_WEAK: 'weak_password',
+  AUTH_PASSWORD_LEAKED: 'weak_password',
+  AUTH_PASSWORD_TOO_LONG: 'weak_password',
   email_address_invalid: 'email_invalid',
   signup_disabled: 'signup_disabled',
   email_provider_disabled: 'signup_disabled',

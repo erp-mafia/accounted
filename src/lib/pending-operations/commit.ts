@@ -34,7 +34,7 @@ import {
 } from '@/lib/transactions/categorize-core'
 import { fetchExchangeRate, isExchangeRateTemporarilyUnavailable } from '@/lib/currency/riksbanken'
 import { matchPairs, setItemIgnored, unmatchLink } from '@/lib/reconciliation/actions'
-import { signOffAccount } from '@/lib/reconciliation/signoff'
+import { ReconciliationSignoffError, signOffAccount } from '@/lib/reconciliation/signoff'
 import { bookResidualAndLink, ReconciliationResidualError } from '@/lib/reconciliation/residual'
 import { SKATTEKONTO_ACCOUNT_KEY } from '@/lib/reconciliation/schemas'
 import { SkattekontoLinkError } from '@/lib/skatteverket/skattekonto-link'
@@ -244,7 +244,7 @@ import {
   resolveInvoiceReplyTo,
   type ResolvedInvoiceEmailRecipients,
 } from '@/lib/invoices/email-recipients'
-import { ensureInvoiceNumber, InvoiceNumberSeriesBehindError } from '@/lib/invoices/ensure-invoice-number'
+import { ensureInvoiceNumber } from '@/lib/invoices/ensure-invoice-number'
 import { convertToInvoice } from '@/lib/invoices/convert-to-invoice'
 import { invoicePdfFilename } from '@/lib/invoices/pdf-filename'
 import {
@@ -2675,12 +2675,14 @@ async function commitUpdateInvoice(
     .eq('id', invoiceId)
     .eq('company_id', companyId)
     .eq('status', 'draft')
+    // The type the fields above were worked out for: the editor can have changed it since.
+    .eq('document_type', build.invoiceFields.document_type)
     .select('id')
 
   if (updateError) return { error: updateError.message, status: 500 }
   if (!updated || updated.length === 0) {
     return {
-      error: 'Fakturan är inte längre ett utkast: den har skickats eller bokförts efter att ändringen förbereddes.',
+      error: 'Fakturan är inte längre samma utkast: den har skickats, bokförts eller gjorts om till en annan sorts dokument efter att ändringen förbereddes.',
       status: 409,
     }
   }
@@ -3327,9 +3329,11 @@ async function commitSendInvoice(
   // Freeze the chosen bank account's payee at issue (no-op without a choice).
   const payeeSnapshot = await snapshotInvoicePayee(supabase, companyId, invoice as Invoice)
   if (!payeeSnapshot.ok) {
+    const refusal = getErrorEntry(payeeSnapshot.code)
     return {
-      error: getErrorEntry(payeeSnapshot.code)?.message_sv ?? 'Bankkontot på fakturan kan inte längre användas.',
-      status: 400,
+      error: refusal?.message_sv ?? 'Bankkontot på fakturan kan inte längre användas.',
+      errorCode: payeeSnapshot.code,
+      status: refusal?.httpStatus ?? 400,
     }
   }
   ;(invoice as Invoice).payment_details = payeeSnapshot.payee
@@ -3427,9 +3431,9 @@ async function commitSendInvoice(
   try {
     await ensureInvoiceNumber(supabase, companyId, invoice as Invoice)
   } catch (err) {
-    if (err instanceof InvoiceNumberSeriesBehindError) {
-      return { error: err.message, errorCode: err.code, status: 409 }
-    }
+    // A refusal that used nothing up: the series is behind, or the draft is another kind of document by now.
+    const refused = userFacingCode(err)
+    if (refused) return { error: (err as Error).message, errorCode: refused, status: 409 }
     return { error: `Failed to assign invoice number: ${err instanceof Error ? err.message : 'unknown'}`, status: 500 }
   }
 
@@ -7196,9 +7200,13 @@ async function commitReconciliationSignoff(
       data: { account_key: accountKey, signoff: result.signoff, bank_balance: result.bank_balance, warning: result.warning },
     }
   } catch (err) {
-    const code = (err as { code?: string }).code
+    // The policy refuses with its own error. Anything else is a read that
+    // failed, or the sign-off itself: nothing is signed, and nothing is wrong
+    // with the proposal.
+    if (!(err instanceof ReconciliationSignoffError)) return readFailureKeepsPending(err, companyId, 'reconciliation_signoff')
+    const code = err.code
     return {
-      error: err instanceof Error ? err.message : String(err),
+      error: err.message,
       errorCode: code,
       status: code === 'SIGNOFF_NOT_FOUND' ? 404 : code === 'ALREADY_SIGNED_OFF' || code === 'SIGNOFF_RACE' ? 409 : 400,
     }

@@ -29,6 +29,8 @@
  * is the transient check that was always meant to run.
  */
 
+import { isOutage } from '@/lib/errors/outage'
+
 /** The shape of a PostgrestError, narrowed to what we read. */
 interface DatabaseErrorLike {
   message?: string | null
@@ -50,6 +52,8 @@ export interface DatabaseError extends Error {
   code?: string
   details?: string
   hint?: string
+  /** The database did not answer, so there is no code to read that from (isOutage). */
+  outage?: true
 }
 
 /**
@@ -77,7 +81,18 @@ export function dbError(error: unknown, context: string | null = 'Database error
   if (typeof source.code === 'string' && source.code) wrapped.code = source.code
   if (typeof source.details === 'string' && source.details) wrapped.details = source.details
   if (typeof source.hint === 'string' && source.hint) wrapped.hint = source.hint
+  if (!wrapped.code && isOutage(error)) wrapped.outage = true
   return wrapped
+}
+
+/**
+ * A fault that stays until somebody repairs it: a function, a table or a
+ * column that is not there, or a missing grant (SQLSTATE class 42, PostgREST's
+ * PGRST2xx). Asking again does not help, so no answer names a wait for it.
+ */
+export function isLastingFault(error: unknown): boolean {
+  const code = (error as DatabaseErrorLike | null | undefined)?.code
+  return typeof code === 'string' && /^(?:PGRST2\d\d|42[0-9A-Z]{3})$/.test(code)
 }
 
 /**

@@ -9,6 +9,14 @@
  * (a schedule whose months were all posted never left completed at all). No
  * door could then finish it.
  *
+ * The other half is a commit the database made whose answer never came back:
+ * it was reported as a failure, and the schedule was left active with every
+ * month booked.
+ *
+ * A month corrected after its year was locked is the same promise: its storno
+ * and its rättelse stand in the first open year, and the undo takes back the
+ * rättelse, which is what the books carry.
+ *
  * The judge is the balance account, added up from the posted lines, never the
  * schedule: origin, credit, months and stornos on 1710 net to zero once the
  * credit is through, and hold the whole amount again once a manual plan is
@@ -20,7 +28,7 @@
 import { randomUUID } from 'node:crypto'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
-import { ACCRUAL_NOTHING_TO_DISSOLVE } from '@/lib/bookkeeping/accruals/errors'
+import { ACCRUAL_NOTHING_TO_DISSOLVE, ACCRUAL_SCHEDULE_NOT_ACTIVE } from '@/lib/bookkeeping/accruals/errors'
 import { cancelManualSchedule } from '@/lib/bookkeeping/accruals/manual'
 import {
   cancelSchedulesForSource,
@@ -30,12 +38,17 @@ import {
 } from '@/lib/bookkeeping/accruals/service'
 import { runWithActor } from '@/lib/bookkeeping/actor-context-node'
 import { createJournalEntry } from '@/lib/bookkeeping/engine'
+import { correctEntry } from '@/lib/core/bookkeeping/storno-service'
 import { createLogger } from '@/lib/logger'
 import { insertAuthUser, insertCompany, insertCompanyMember, insertFiscalPeriod } from './fixtures'
 import { getPool } from './setup'
 import type { PgRest } from './postgrest-over-pg'
 
-const shim = vi.hoisted(() => ({ rest: null as PgRest | null }))
+const shim = vi.hoisted(() => ({
+  rest: null as PgRest | null,
+  /** The function whose next answer is lost after the database has run it. */
+  loseAnswerOf: null as string | null,
+}))
 
 /** supabase-js resolves a WebSocket constructor eagerly; nothing here subscribes. */
 class UnusedRealtimeTransport {
@@ -47,13 +60,21 @@ class UnusedRealtimeTransport {
 vi.mock('@/lib/supabase/service-client', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/supabase/service-client')>()
   const { createPgRest } = await import('./postgrest-over-pg')
-  shim.rest ??= createPgRest({ role: 'service_role' })
+  const rest = (shim.rest ??= createPgRest({ role: 'service_role' }))
+  const overPg: typeof fetch = async (input, init) => {
+    const answer = await rest.fetch(input, init)
+    if (shim.loseAnswerOf && String(input).endsWith(`/rpc/${shim.loseAnswerOf}`)) {
+      shim.loseAnswerOf = null
+      throw new TypeError('fetch failed')
+    }
+    return answer
+  }
   return {
     ...actual,
     createServiceRoleClient: (_url: string, _key: string, options?: Parameters<typeof actual.createServiceRoleClient>[2]) =>
       actual.createServiceRoleClient('http://pg-real.invalid', 'pg-real-service-role', {
         ...options,
-        global: { ...options?.global, fetch: shim.rest!.fetch },
+        global: { ...options?.global, fetch: overPg },
         realtime: { transport: UnusedRealtimeTransport as never },
       }),
   }
@@ -337,5 +358,113 @@ describe('a credit that stopped before it reached the schedule', () => {
       status: 'cancelled',
       months: [['2025-12-01', 'posted', 1], ['2026-01-01', 'posted', 1], ['2026-02-01', 'cancelled', 0], ['2026-03-01', 'cancelled', 0]],
     })
+  })
+})
+
+describe('a commit the database made whose answer never came back', () => {
+  it('a month, then the rest: what was booked is the answer, and a second press books nothing', async () => {
+    const books = await seedCompany()
+    const { supabase, companyId, userId } = books
+    const schedule = await asUser(async () => {
+      const origin = await books.post(books.y2026, '2026-01-10', 'Serviceavtal betalt', [['1710', 3000, 0], ['1930', 0, 3000]])
+      return createAccrualSchedule(
+        supabase,
+        companyId,
+        userId,
+        {
+          direction: 'expense',
+          sourceKind: 'manual',
+          balanceAccount: '1710',
+          targetAccount: '6310',
+          totalAmountSek: 3000,
+          periodStart: '2026-02-01',
+          periodEnd: '2026-04-30',
+          description: 'Serviceavtal',
+        },
+        { originJournalEntryId: origin, postingFloorDate: '2026-01-10', today: '2026-01-10' },
+      )
+    })
+
+    shim.loseAnswerOf = 'commit_accrual_installment'
+    expect(await runWithActor({ type: 'cron' }, () => postDueInstallments(supabase, companyId, { today: '2026-02-02' }))).toEqual({
+      posted: 1,
+      failed: 0,
+      skipped: 0,
+      errors: [],
+    })
+    expect(await books.balance('1710')).toBe(2000)
+
+    const dissolve = () => asUser(() => dissolveScheduleNow(supabase, companyId, userId, schedule.id, { today: '2026-02-20' }))
+    shim.loseAnswerOf = 'commit_accrual_dissolution'
+    expect(await dissolve()).toEqual({ journalEntryId: expect.any(String), amount: 2000 })
+    expect(shim.loseAnswerOf).toBeNull()
+    expect(await books.balance('1710')).toBe(0)
+    expect(await books.balance('6310')).toBe(3000)
+    expect(await books.schedule(schedule.id)).toEqual({
+      status: 'completed',
+      months: [['2026-02-01', 'posted', 0], ['2026-03-01', 'posted', 0], ['2026-04-01', 'posted', 0]],
+      errors: [null, null, null],
+    })
+
+    const booked = await books.entryCount()
+    await expect(dissolve()).rejects.toMatchObject({ code: ACCRUAL_SCHEDULE_NOT_ACTIVE })
+    expect(await books.entryCount()).toBe(booked)
+  })
+})
+
+describe('an undo of a month corrected after its year was locked', () => {
+  it('takes back the rättelse in the open year, not only the months never corrected', async () => {
+    const books = await seedCompany()
+    const { supabase, companyId, userId, ctx } = books
+    const schedule = await asUser(async () => {
+      const origin = await books.post(books.y2025, '2025-11-15', 'Serviceavtal betalt', [['1710', 6000, 0], ['1930', 0, 6000]])
+      return createAccrualSchedule(
+        supabase,
+        companyId,
+        userId,
+        {
+          direction: 'expense',
+          sourceKind: 'manual',
+          balanceAccount: '1710',
+          targetAccount: '6310',
+          totalAmountSek: 6000,
+          periodStart: '2025-12-01',
+          periodEnd: '2026-01-31',
+          description: 'Serviceavtal',
+        },
+        { originJournalEntryId: origin, postingFloorDate: '2025-11-15', today: '2026-01-10' },
+      )
+    })
+    const { rows } = await getPool().query(
+      `SELECT journal_entry_id::text AS id FROM public.accrual_schedule_installments WHERE schedule_id = $1 AND period_month = '2025-12-01'`,
+      [schedule.id],
+    )
+
+    // December belonged on 6320: corrected with Rätta rader once 2025 is locked.
+    await books.lock2025(true)
+    await asUser(() =>
+      correctEntry(
+        supabase,
+        companyId,
+        userId,
+        rows[0].id,
+        [
+          { account_number: '6320', debit_amount: 3000, credit_amount: 0 },
+          { account_number: '1710', debit_amount: 0, credit_amount: 3000 },
+        ],
+        { inFirstOpenPeriodWhenLocked: true },
+      ),
+    )
+    expect(await books.balance('1710')).toBe(0)
+    expect(await books.balance('6320')).toBe(3000)
+
+    expect(await asUser(() => cancelManualSchedule(ctx, schedule.id, { dryRun: false, today: '2026-12-31' }))).toMatchObject({
+      ok: true,
+      data: { status: 'cancelled', reversed_entries: 2, failed_reversals: 0 },
+    })
+    // The whole amount is back on the balance account, and no cost is left.
+    expect(await books.balance('1710')).toBe(6000)
+    expect(await books.balance('6320')).toBe(0)
+    expect(await books.balance('6310')).toBe(0)
   })
 })

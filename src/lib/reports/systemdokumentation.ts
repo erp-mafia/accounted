@@ -17,6 +17,7 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { AccountingFramework, AccountingMethod, CompanyRole, EntityType, JournalEntrySourceType, MomsPeriod, WebshopStoreSettings } from '@/types'
+import { dbError } from '@/lib/errors/db-error'
 import { createLogger } from '@/lib/logger'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { providerBalanceLedger } from '@/lib/cash-accounts/provider-balance-read'
@@ -535,7 +536,7 @@ async function optional<T>(companyId: string, what: string, query: PromiseLike<R
 /** A read the document cannot do without: members, series, bank accounts. An empty section would be a wrong document, not a degraded one. */
 async function required<T>(what: string, query: PromiseLike<Rows<T>>): Promise<T[]> {
   const { data, error } = await query
-  if (error) throw new Error(`Kunde inte hämta ${what}: ${error.message}`)
+  if (error) throw new Error(`Kunde inte hämta ${what}: ${error.message}`, { cause: dbError(error, null) })
   return data ?? []
 }
 
@@ -557,7 +558,7 @@ export async function loadSystemdokumentationFacts(
       .eq('company_id', companyId)
       .maybeSingle(),
   ])
-  if (periodError) throw new Error(`Kunde inte hämta räkenskapsår: ${periodError.message}`)
+  if (periodError) throw new Error(`Kunde inte hämta räkenskapsår: ${periodError.message}`, { cause: dbError(periodError, null) })
   const period = periodData as SystemdokumentationPeriodRow | null
   if (!period) return null
 

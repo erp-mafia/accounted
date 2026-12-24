@@ -189,8 +189,8 @@ export interface IxbrlArsredovisningInput {
      *  optional for versions locked before it existed. */
     aktiekapitalNot?: { aktiekapital: number; antalAktier: number } | null
   }
-  /** Medelantal anställda (FTE) for current + previous year. */
-  medelantalAnstallda: { current: number; previous: number | null }
+  /** Medelantal anställda (FTE) for current + previous year, null for a year Accounted does not know it for. */
+  medelantalAnstallda: { current: number | null; previous: number | null }
 
   underskrifter: {
     ort: string

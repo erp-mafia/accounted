@@ -205,7 +205,9 @@ export const PATCH = withRouteContext<{ params: Promise<{ id: string }> }>(
             return rest
           })()
         : build.invoiceFields
-    const linkChanged = updateFields.payment_link_url !== (existing.payment_link_url ?? null)
+    // Omitted = the person did not touch the link.
+    const linkChanged =
+      input.payment_link_url !== undefined && updateFields.payment_link_url !== (existing.payment_link_url ?? null)
     const { data: updated, error: updateError } = await supabase
       .from('invoices')
       .update({
@@ -224,6 +226,13 @@ export const PATCH = withRouteContext<{ params: Promise<{ id: string }> }>(
       .eq('status', 'draft')
       .select('id')
 
+    // Numbered after it was read above: the database keeps its type (trg_invoices_numbered_keeps_type).
+    if (updateError?.code === 'PT409' && updateError.message === 'INVOICE_UPDATE_DOCUMENT_TYPE_LOCKED') {
+      return errorResponseFromCode('INVOICE_UPDATE_DOCUMENT_TYPE_LOCKED', ctxLog, {
+        requestId,
+        details: { from: existingType, to: documentType },
+      })
+    }
     if (updateError) {
       ctxLog.error('invoice update failed', updateError, { invoiceId: id })
       return errorResponseFromCode('INVOICE_CREATE_INSERT_FAILED', ctxLog, {

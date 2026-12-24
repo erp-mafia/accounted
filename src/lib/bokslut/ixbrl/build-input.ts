@@ -19,8 +19,6 @@ import { listSignatureRequests } from '@/lib/bokslut/arsredovisning/signature-se
 import { getAnnualReportProfile } from '@/lib/bokslut/arsredovisning/profile-service'
 import type { AnnualReportProfile } from '@/lib/bokslut/arsredovisning/compliance-types'
 import { buildRevisorspateckning, splitRoster } from './revisorspateckning'
-import { previousMedelantalAnstallda, resolveMedelantalAnstallda } from '@/lib/salary/medelantal'
-import { getMedelantalOverride } from '@/lib/bokslut/arsredovisning/narrative-service'
 import { isEntityType, supportsIxbrl } from '@/lib/company/entity-type'
 import { resolveEntryPoint } from './taxonomy/entry-points'
 import { k3IxbrlEnabledFor } from './k3-release'
@@ -134,9 +132,7 @@ export async function buildIxbrlInput(
 
   // Previous period: jämförelsesiffror, when its trial balances loaded.
   let previousPeriod: { start: string; end: string } | null = null
-  let previousPeriodId: string | null = null
   if (comparison) {
-    previousPeriodId = comparison.id
     if (comparison.loaded) {
       previousPeriod = { start: comparison.period_start, end: comparison.period_end }
     } else {
@@ -335,51 +331,18 @@ export async function buildIxbrlInput(
   const allmant = pdfData.forvaltningsberattelse.description
 
   // ---- medelantal anställda ---------------------------------------------------
-  // Compute BOTH years with the same resolver the PDF note uses: a manual
-  // override on arsredovisning_narratives for that period wins, otherwise
-  // the FTE average over the employees table. Last year's is null, an empty
-  // cell in the note, when Accounted does not know it (model.ts says so
-  // before the lock). The note-prose regex stays only as a last-resort
-  // fallback when the employees query fails.
-  let medelantalAnstallda: { current: number; previous: number | null }
-  const [{ data: employeeRows, error: employeesError }, previousOverride] = await Promise.all([
-    supabase
-      .from('employees')
-      .select('employment_start, employment_end, employment_degree')
-      .eq('company_id', companyId),
-    previousPeriodId ? getMedelantalOverride(supabase, companyId, previousPeriodId) : null,
-  ])
-  if (employeesError) {
-    // The note already embeds the current year's override; last year's
-    // manual figure is still worth showing when only the employees read
-    // failed.
-    medelantalAnstallda = extractMedelantal(pdfData.noter, previousOverride)
-  } else {
-    const employees = (employeeRows ?? []) as Array<{
-      employment_start: string
-      employment_end: string | null
-      employment_degree: number
-    }>
+  // The two years' figures as the report read them (medelantalOfYear), null
+  // for one Accounted does not know. This year's is then asked for before the
+  // lock (AR-NOTE-EMPLOYEES-UNKNOWN). Last year's is an empty cell in the
+  // note: a mindre företag, the only size the document is built for, owes no
+  // comparison figure there (BFNAR 2016:10 punkt 3.10 and BFNAR 2012:1 punkt
+  // 3.5, with their comments), and model.ts says so before the lock.
+  const { current, previous } = built.statements.medelantal
+  const form = pdfData.company.entity_type
+  const medelantalAnstallda = {
+    current: current.figure,
     // A form without an iXBRL document keeps its input, and its content hash, as it was.
-    const form = pdfData.company.entity_type
-    const salaries = isEntityType(form) && supportsIxbrl(form) ? comparison?.salaries : null
-    medelantalAnstallda = {
-      current: resolveMedelantalAnstallda(
-        pdfData.disclosures.medelantal_anstallda_override,
-        employees,
-        period.period_start,
-        period.period_end,
-      ),
-      previous: previousPeriod
-        ? previousMedelantalAnstallda(
-            previousOverride,
-            employees,
-            previousPeriod.start,
-            previousPeriod.end,
-            salaries,
-          )
-        : null,
-    }
+    previous: previous && (previous.figure ?? (isEntityType(form) && supportsIxbrl(form) ? null : 0)),
   }
 
   return {
@@ -501,17 +464,4 @@ export async function buildIxbrlInput(
     // warnings overlap with the ones pushed here.
     warnings: Array.from(new Set([...pdfData.warnings, ...warnings])),
   }
-}
-
-/** Pull the FTE figure out of the medelantal note body ("…uppgått till X."). */
-function extractMedelantal(
-  noter: Array<{ title: string; body: string }>,
-  previous: number | null,
-): { current: number; previous: number | null } {
-  const note = noter.find((n) => /medelantal.*anst/i.test(n.title))
-  if (!note) return { current: 0, previous }
-  const match = note.body.match(/uppgått till\s+([\d,.]+)/i)
-  if (!match) return { current: 0, previous }
-  const value = Number(match[1].replace(',', '.'))
-  return { current: Number.isFinite(value) ? value : 0, previous }
 }

@@ -39,13 +39,14 @@ import {
   describePayeeAccountProblems,
   maskPayeeAccount,
   normalizeBankNumber,
-  payeeAccountProblem,
   type PayeeAccountProblem,
 } from '@/lib/payments/bank-account'
 import { loadDebtor } from '@/lib/payments/orders/debtor'
+import { BANK_REFUSED_END_STATUSES } from '@/lib/payments/orders/failed-payments'
 import { salariesLookingPaid } from '@/lib/payments/orders/salary-looks-paid'
 import { openPaymentsDoor } from '@/lib/payments/orders/switched-on'
 import type { PaymentOrderRow } from '@/lib/payments/orders/types'
+import { bankPaymentAccountProblem } from '@/lib/payments/swedbank'
 import { isSandboxCompany } from '@/lib/sandbox/guard'
 import { createServiceClient } from '@/lib/supabase/server'
 import {
@@ -127,7 +128,11 @@ export type SalaryBankPaymentPreview = {
   in_payment: number
   /** Drafts of the run nobody approved, replaced by this preparation. */
   replaces_drafts: number
-  /** Set when the person must confirm the net pay has not left another way. */
+  /**
+   * Set when the person must confirm the net pay has not left another way: the
+   * run is paid or booked, has a payment file, or had a payment to one of them
+   * that ended unpaid (an approved run without a file).
+   */
   confirmation_required: { status: string; payment_file_generated_at: string | null } | null
   /**
    * Set for a correction run (rättelsekörning): every amount is the
@@ -202,6 +207,24 @@ async function salariesThatLeftAccount(
     log.warn('salary payment preview: salaries that look paid not read', { reason: (err as { message?: string })?.message })
     return new Map()
   }
+}
+
+/**
+ * Whether an earlier payment of the run to one of them ended unpaid, by the
+ * bank or by a person: the pay may have left another way since. One a person
+ * cancelled before the bank had it is as if it was never made.
+ */
+async function anyEndedUnpaid({ supabase, companyId }: OperationContext, salaryRunId: string, employeeIds: readonly string[]): Promise<boolean> {
+  const { data, error } = await supabase
+    .from('payment_orders')
+    .select('employee_id, status, provider_payment_id')
+    .eq('company_id', companyId)
+    .eq('salary_run_id', salaryRunId)
+    .eq('purpose', 'salary')
+    .in('status', BANK_REFUSED_END_STATUSES)
+  if (error) throw error
+  const ended = (data ?? []) as Array<Pick<PaymentOrderRow, 'status' | 'provider_payment_id'> & { employee_id: string }>
+  return ended.some((order) => employeeIds.includes(order.employee_id) && (order.status !== 'cancelled' || order.provider_payment_id !== null))
 }
 
 export async function prepareSalaryBankPayment(
@@ -303,7 +326,7 @@ export async function prepareSalaryBankPayment(
     }
   }
   const invalid = toPay.flatMap((p) => {
-    const problem = payeeAccountProblem(p.row.employee?.clearing_number, p.row.employee?.bank_account_number)
+    const problem = bankPaymentAccountProblem(p.row.employee?.clearing_number, p.row.employee?.bank_account_number, debtor.debtor.bic)
     return problem ? [{ employee_id: p.row.employee_id, name: employeeName(p.row), problem }] : []
   }) as Array<{ employee_id: string; name: string; problem: PayeeAccountProblem }>
   if (invalid.length > 0) {
@@ -311,12 +334,13 @@ export async function prepareSalaryBankPayment(
       ok: false,
       code: 'SALARY_RUN_BANK_PAYMENT_EMPLOYEE_BANK_INVALID',
       messageSv: describePayeeAccountProblems(invalid),
+      messageEn: describePayeeAccountProblems(invalid, 'en'),
       details: { employees: invalid },
     }
   }
 
   const confirmationRequired =
-    run.status !== 'approved' || run.payment_file_generated_at
+    run.status !== 'approved' || run.payment_file_generated_at || (await anyEndedUnpaid(ctx, run.id, toPay.map((p) => p.row.employee_id)))
       ? { status: run.status, payment_file_generated_at: run.payment_file_generated_at }
       : null
   if (confirmationRequired && !input.confirmedUnpaid && !input.dryRun) {

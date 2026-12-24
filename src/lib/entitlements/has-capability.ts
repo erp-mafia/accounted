@@ -12,6 +12,7 @@ import {
 } from './multi-user-state'
 import { isUuid } from '@/lib/invariants/uuid'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { credentialUnread } from '@/lib/auth/credential-unread'
 import { createLogger } from '@/lib/logger'
 
 const log = createLogger('entitlements')
@@ -247,31 +248,58 @@ export async function hasCapability(
   key: CapabilityKey,
   options: CapabilityGrantOptions = {},
 ): Promise<boolean> {
-  if (isBypassedFor(key)) return true
-  if (!isUuid(companyId)) return false // fail-closed: never interpolate a non-UUID
-
-  // ENTITLEMENT axis: any unexpired grant on the company or its team.
-  const { data: grants, error: grantsError } = await readGrants(supabase, companyId, [key])
-
-  if (grantsError) {
+  const { held, unread } = await askGate(supabase, companyId, key, options)
+  if (unread) {
     // Fail closed, but say so: callers (the webshop/Stripe runner, the AGI and
     // VAT receipt crons) read false as "not entitled" and silently skip the
     // company (accounted#115).
-    const err = grantsError as { code?: string; message?: string }
+    const err = unread as { code?: string; message?: string }
     log.error('capability grants read failed; failing closed', {
       companyId,
       capability: key,
       code: err.code ?? null,
-      reason: err.message ?? String(grantsError),
+      reason: err.message ?? String(unread),
     })
-    return false
   }
+  return held
+}
+
+/**
+ * hasCapability for a caller that acts on the no for good: throws when the
+ * grants could not be read. A gate is asked again at the next call, but a
+ * client's connect link ends for good once nothing it asks for can be offered
+ * (lib/clients/connect-link), and ended on a read that failed for a moment.
+ */
+export async function hasCapabilityOrThrow(
+  supabase: SupabaseClient,
+  companyId: string,
+  key: CapabilityKey,
+  options: CapabilityGrantOptions = {},
+): Promise<boolean> {
+  const { held, unread } = await askGate(supabase, companyId, key, options)
+  if (unread) throw credentialUnread("The company's plan", unread)
+  return held
+}
+
+/** The gate's answer, and the error when it is a no because the grants could not be read. */
+async function askGate(
+  supabase: SupabaseClient,
+  companyId: string,
+  key: CapabilityKey,
+  options: CapabilityGrantOptions,
+): Promise<{ held: boolean; unread?: unknown }> {
+  if (isBypassedFor(key)) return { held: true }
+  if (!isUuid(companyId)) return { held: false } // fail-closed: never interpolate a non-UUID
+
+  // ENTITLEMENT axis: any unexpired grant on the company or its team.
+  const { data: grants, error: grantsError } = await readGrants(supabase, companyId, [key])
+  if (grantsError) return { held: false, unread: grantsError }
   const now = Date.now()
   const entitled = (grants ?? []).some((g) => {
     const row = g as { expires_at: string | null; source?: string | null }
     return grantIsActive(row.expires_at, now) && grantCounts(row.source, options)
   })
-  if (!entitled) return false
+  if (!entitled) return { held: false }
 
   // ENABLEMENT axis: explicitly turned off for this company? (absence == enabled)
   const { data: config } = await supabase
@@ -280,9 +308,7 @@ export async function hasCapability(
     .eq('company_id', companyId)
     .eq('capability_key', key)
     .maybeSingle()
-  if ((config as { enabled: boolean } | null)?.enabled === false) return false
-
-  return true
+  return { held: (config as { enabled: boolean } | null)?.enabled !== false }
 }
 
 /**

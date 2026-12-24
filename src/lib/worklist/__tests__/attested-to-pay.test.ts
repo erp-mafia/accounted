@@ -36,6 +36,7 @@ function seed(invoices: unknown[], orders: unknown[]) {
 }
 
 const shownAsFailed = (supplier_invoice_id: string) => ({
+  kind: 'supplier_invoice' as const,
   payment_order_id: `po-${supplier_invoice_id}`,
   supplier_invoice_id,
   payee_name: 'Leverantören AB',

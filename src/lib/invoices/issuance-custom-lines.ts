@@ -1,5 +1,6 @@
 import { MarkInvoiceSentSchema } from '@/lib/api/schemas'
 import { lineBalance } from '@/lib/bookkeeping/line-balance'
+import { bookingRowsMadeFrom } from '@/lib/invoices/invoice-as-read'
 
 /**
  * Shared parse + validation for user-edited issuance lines accepted by
@@ -18,6 +19,8 @@ export interface CustomIssuanceLine {
 export type CustomIssuanceLinesResult =
   | { ok: true; lines: CustomIssuanceLine[] | undefined }
   | { ok: false; error: 'invalid_body'; details: unknown }
+  /** Made for the invoice as it was before a change. */
+  | { ok: false; error: 'invoice_changed' }
   | {
       ok: false
       error: 'unbalanced'
@@ -33,6 +36,8 @@ export type CustomIssuanceLinesResult =
  * Parse an already-JSON-decoded request body and validate any custom lines.
  *
  * Rules beyond the Zod schema:
+ * - Rows that say what they were made from (made_from) are taken only while
+ *   `invoice`, as the route read it, is still that.
  * - A row may not carry both a debit and a credit amount (the UI enforces
  *   exclusion; API callers get a clean 400 instead of a nonstandard entry).
  * - 29xx interim accounts (förutbetalda intäkter) are rejected: custom lines
@@ -45,7 +50,10 @@ export type CustomIssuanceLinesResult =
  * Account existence is NOT checked here: the engine resolves every account
  * against the company's chart of accounts and throws AccountsNotInChartError.
  */
-export function parseCustomIssuanceLines(rawBody: unknown): CustomIssuanceLinesResult {
+export function parseCustomIssuanceLines(
+  rawBody: unknown,
+  invoice: Parameters<typeof bookingRowsMadeFrom>[0],
+): CustomIssuanceLinesResult {
   if (rawBody == null) return { ok: true, lines: undefined }
 
   const parsed = MarkInvoiceSentSchema.safeParse(rawBody)
@@ -53,8 +61,11 @@ export function parseCustomIssuanceLines(rawBody: unknown): CustomIssuanceLinesR
     return { ok: false, error: 'invalid_body', details: parsed.error.flatten() }
   }
 
-  const lines = parsed.data.lines
+  const { lines, made_from: madeFrom } = parsed.data
   if (!lines) return { ok: true, lines: undefined }
+  if (madeFrom !== undefined && madeFrom !== bookingRowsMadeFrom(invoice)) {
+    return { ok: false, error: 'invoice_changed' }
+  }
 
   for (const [index, line] of lines.entries()) {
     if (line.debit_amount > 0 && line.credit_amount > 0) {

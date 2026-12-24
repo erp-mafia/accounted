@@ -25,7 +25,8 @@ import { GET } from '../route'
  * The resolver's fixed `.from()` order (see
  * lib/core/bookkeeping/__tests__/journal-entry-references.test.ts): invoices,
  * invoice_payments, supplier_invoices x2, supplier_invoice_payments, then the
- * entry's own source columns and the salary run they name.
+ * entry's own source columns, the salary run they name and the booked
+ * körjournal trips behind it.
  */
 const NO_INVOICE_LINKS = [
   { data: [] }, // invoices direct
@@ -119,6 +120,7 @@ describe('GET /api/bookkeeping/journal-entries/[id]/references', () => {
     enqueueMany([
       ...NO_INVOICE_LINKS,
       { data: { source_type: 'accrual', source_id: 'sched-1' } }, // journal_entries (references)
+      { data: [] }, // mileage_trips (references)
       { data: { id: 'je-1', source_type: 'accrual', source_id: 'sched-1', correction_of_id: null, reverses_id: null } }, // journal_entries (owner)
       { data: { id: 'sched-1', description: 'Hyra' } }, // accrual_schedules
     ])
@@ -136,7 +138,8 @@ describe('GET /api/bookkeeping/journal-entries/[id]/references', () => {
   it('answers owned_by null for a verifikat no object owns', async () => {
     enqueueMany([
       ...NO_INVOICE_LINKS,
-      { data: { source_type: 'manual', source_id: null } },
+      { data: { source_type: 'manual', source_id: null } }, // journal_entries (references)
+      { data: [] }, // mileage_trips (references)
       { data: { id: 'je-1', source_type: 'manual', source_id: null, correction_of_id: null, reverses_id: null } },
     ])
 
