@@ -19,8 +19,9 @@ import { listSignatureRequests } from '@/lib/bokslut/arsredovisning/signature-se
 import { getAnnualReportProfile } from '@/lib/bokslut/arsredovisning/profile-service'
 import type { AnnualReportProfile } from '@/lib/bokslut/arsredovisning/compliance-types'
 import { buildRevisorspateckning, splitRoster } from './revisorspateckning'
-import { resolveMedelantalAnstallda } from '@/lib/salary/medelantal'
+import { previousMedelantalAnstallda, resolveMedelantalAnstallda } from '@/lib/salary/medelantal'
 import { getMedelantalOverride } from '@/lib/bokslut/arsredovisning/narrative-service'
+import { isEntityType, supportsIxbrl } from '@/lib/company/entity-type'
 import { resolveEntryPoint } from './taxonomy/entry-points'
 import { k3IxbrlEnabledFor } from './k3-release'
 import {
@@ -336,8 +337,10 @@ export async function buildIxbrlInput(
   // ---- medelantal anställda ---------------------------------------------------
   // Compute BOTH years with the same resolver the PDF note uses: a manual
   // override on arsredovisning_narratives for that period wins, otherwise
-  // the FTE average over the employees table. The note-prose regex stays
-  // only as a last-resort fallback when the employees query fails.
+  // the FTE average over the employees table. Last year's is null, an empty
+  // cell in the note, when Accounted does not know it (model.ts says so
+  // before the lock). The note-prose regex stays only as a last-resort
+  // fallback when the employees query fails.
   let medelantalAnstallda: { current: number; previous: number | null }
   const [{ data: employeeRows, error: employeesError }, previousOverride] = await Promise.all([
     supabase
@@ -357,6 +360,9 @@ export async function buildIxbrlInput(
       employment_end: string | null
       employment_degree: number
     }>
+    // A form without an iXBRL document keeps its input, and its content hash, as it was.
+    const form = pdfData.company.entity_type
+    const salaries = isEntityType(form) && supportsIxbrl(form) ? comparison?.salaries : null
     medelantalAnstallda = {
       current: resolveMedelantalAnstallda(
         pdfData.disclosures.medelantal_anstallda_override,
@@ -365,11 +371,12 @@ export async function buildIxbrlInput(
         period.period_end,
       ),
       previous: previousPeriod
-        ? resolveMedelantalAnstallda(
+        ? previousMedelantalAnstallda(
             previousOverride,
             employees,
             previousPeriod.start,
             previousPeriod.end,
+            salaries,
           )
         : null,
     }

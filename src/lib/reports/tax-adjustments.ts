@@ -361,6 +361,16 @@ export async function loadPersistedTaxAdjustments(
 }
 
 /**
+ * Whether a saved row is the user's choice. One saved unticked without an
+ * amount is not: the year-end step asks only about accounts with a balance,
+ * and its save used to store every other one that way, answered before or
+ * not. What is booked there later follows the rule.
+ */
+function isSavedChoice(row: Pick<PersistedAdjustmentRow, 'amount' | 'included'>): boolean {
+  return row.included || Number(row.amount) > 0
+}
+
+/**
  * The detected and manual items for a form. `registerDeductible` is what the
  * underskottsregister says the year deducts (4.14 a less 4.14 b and c), or
  * null without a register: with one, a saved manual figure that differs from
@@ -386,6 +396,7 @@ export function buildTaxAdjustmentItems(
       Math.max(0, config.adjustmentType === 'non_taxable_income' ? credit - debit : debit - credit),
     )
     const persisted = persistedByKey.get(config.sourceKey)
+    const choice = persisted && isSavedChoice(persisted) ? persisted.included : undefined
     return {
       sourceKey: config.sourceKey,
       source: 'detected',
@@ -393,7 +404,7 @@ export function buildTaxAdjustmentItems(
       description: config.description,
       accountNumber: config.accountNumber,
       amount,
-      included: persisted?.included ?? (config.includedByDefault !== false && amount > 0),
+      included: choice ?? (config.includedByDefault !== false && amount > 0),
       ...(config.includedByDefault === false ? { needsConfirmation: true } : {}),
       ...(config.ink2sField ? { ink2sField: config.ink2sField } : {}),
     }

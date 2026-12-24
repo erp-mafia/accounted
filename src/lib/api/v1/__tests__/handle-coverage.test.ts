@@ -193,6 +193,7 @@ describe('path parameter typing', () => {
       'premium-rules/:id': null,
       'recurring-invoice-schedules/:id': null,
       'recurring-lines/:lineId': null,
+      'registrations/:id': null,
       'rules/:id': null,
       'salary-runs/:id': 'salary_run',
       'securities/:id': null,

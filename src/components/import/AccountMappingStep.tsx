@@ -588,6 +588,8 @@ export default function AccountMappingStep({
                         <>
                         <div className="flex gap-2">
                           <Select
+                            // A VAT registration abroad decides the code of its accounts.
+                            disabled={mapping.defaultVatTreatment === 'foreign_registration'}
                             value={mapping.defaultVatTreatment ?? 'none'}
                             onValueChange={(value) => {
                               const treatment = value === 'none'
@@ -625,9 +627,15 @@ export default function AccountMappingStep({
                                   {t(`vat_treatment_${treatment}`)}
                                 </SelectItem>
                               ))}
+                              {mapping.defaultVatTreatment === 'foreign_registration' && (
+                                <SelectItem value="foreign_registration">
+                                  {t('vat_treatment_foreign_registration')}
+                                </SelectItem>
+                              )}
                             </SelectContent>
                           </Select>
                           <Select
+                            disabled={mapping.defaultVatTreatment === 'foreign_registration'}
                             value={mapping.defaultVatRate === null || mapping.defaultVatRate === undefined
                               ? 'none'
                               : String(mapping.defaultVatRate)}

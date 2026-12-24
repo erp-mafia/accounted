@@ -166,6 +166,24 @@ describe('prepareSalaryBankPayment', () => {
     expect(db.findCall('rpc:create_salary_payment_orders', 'rpc')).toBeUndefined()
   })
 
+  it('says in the preview which salary has left the account already, before anything is signed', async () => {
+    // The run read by id for the payment, and in a list for what looks paid.
+    const facts = { ...RUN_ROW, salary_entry_id: null }
+    db.setTable('salary_runs', (calls: Chain) => ({ data: calls.some((c) => c.method === 'maybeSingle') ? facts : [facts] }))
+    db.setTable('transactions', {
+      data: [{ id: 'tx-1', date: '2026-10-23', value_date: '2026-10-23', amount: -28000, currency: 'SEK', cash_account_id: 'acct-1', journal_entry_id: null, is_ignored: false }],
+    })
+
+    const result = await prepareSalaryBankPayment(ctx, { salaryRunId: RUN, cashAccountId: 'acct-1', today: TODAY, dryRun: true })
+
+    expect(result).toMatchObject({
+      ok: true,
+      preview: { payees: [{ employee_id: 'emp-anna', left_account_on: null }, { employee_id: 'emp-bertil', left_account_on: '2026-10-23' }] },
+    })
+    // Said, never refused: the same payment is prepared all the same.
+    expect((await prepareSalaryBankPayment(ctx, { salaryRunId: RUN, cashAccountId: 'acct-1', today: TODAY })).ok).toBe(true)
+  })
+
   it('leaves out an employee whose payment is approved or further, and counts the drafts it replaces', async () => {
     db.setTable(
       'payment_orders',

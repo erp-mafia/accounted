@@ -23,6 +23,7 @@ import {
   type ApprovalRosterRow,
 } from '../approve-run'
 import { eventBus } from '@/lib/events'
+import { rdDeductionSnapshot } from '@/lib/salary/rd-deduction'
 import { refreshRunYtd } from '@/lib/salary/ytd'
 import { snapshotRunVacationBalances } from '@/lib/salary/payslips/vacation-balance-snapshot'
 
@@ -38,6 +39,9 @@ function row(overrides: Partial<ApprovalRosterRow> = {}, employee: Partial<NonNu
     net_salary: 23000,
     tax_withheld: 7000,
     tax_withheld_override: null,
+    avgifter_basis: 30000,
+    avgifter_rate: 0.3142,
+    avgifter_category: 'standard',
     employee: {
       first_name: 'Anna',
       last_name: 'Svensson',
@@ -79,6 +83,50 @@ describe('validateRunForApproval', () => {
     expect(validateRunForApproval([row({ ...sports, avgifter_amount_override: 0 })]).blocking).toEqual([])
     expect(validateRunForApproval([row({ ...sports, avgifter_amount_override: null })]).blocking).toEqual([])
     expect(validateRunForApproval([row({ ...sports, avgifter_category: 'standard' })]).blocking).toEqual([])
+  })
+
+  it('reminds of a month nobody answered for FoU-avdraget, and only then', () => {
+    // As a calculation leaves it: whoever the month was confirmed for is in the snapshot.
+    const run = { status: 'review', calculation_params: rdDeductionSnapshot('2026-12-23', ['e1']), payment_date: '2026-12-23' }
+    const warnings = (over: Partial<ApprovalRosterRow>, rd_deduction = true) =>
+      validateRunForApproval([row(over, { rd_deduction })], run).warnings
+    const reminder = ['Anna Svensson: Ingen har svarat om FoU-avdrag för 2026-12, så inget avdrag görs']
+    expect(warnings({ rd_month: null })).toEqual(reminder)
+    // Answered for November, and the run was moved since.
+    expect(warnings({ rd_month: 'hours_met', rd_month_period: '2026-11' })).toEqual(reminder)
+    expect(warnings({ rd_month: 'hours_met', rd_month_period: '2026-12' })).toEqual([])
+    expect(warnings({ rd_month: 'not_met', rd_month_period: '2026-12' })).toEqual([])
+    expect(warnings({ rd_month: null }, false)).toEqual([])
+  })
+
+  it('says so when a confirmed month gives no FoU-avdrag, and why', () => {
+    const params = { avgifterTotal: 0.3142, avgifterAlderspension: 0.1021, ...rdDeductionSnapshot('2026-12-23', ['e1']) }
+    const warnings = (over: Partial<ApprovalRosterRow>, calculation_params: unknown = params) =>
+      validateRunForApproval([row({ rd_month: 'hours_met', rd_month_period: '2026-12', ...over }, { rd_deduction: true })], {
+        status: 'review',
+        calculation_params,
+        payment_date: '2026-12-23',
+      }).warnings
+    // Made: nothing to say.
+    expect(warnings({})).toEqual([])
+    // The avgift was adjusted by hand after the calculation made the avdrag.
+    expect(warnings({ avgifter_amount_override: 5000 })).toEqual([
+      'Anna Svensson: Inget FoU-avdrag görs fast svaret är ja, för arbetsgivaravgiften är justerad för hand. Ta bort justeringen om avdraget ska göras',
+    ])
+    // 67 or older at the start of the year.
+    expect(warnings({ avgifter_category: 'reduced_65plus', avgifter_rate: 0.1021 })).toEqual([
+      'Anna Svensson: Inget FoU-avdrag görs fast svaret är ja, för personen hade fyllt 67 vid årets ingång eller har ingen lön med arbetsgivaravgifter',
+    ])
+    // Both: taking the adjustment away would not give the avdrag, so it is not asked for.
+    expect(warnings({ avgifter_category: 'reduced_65plus', avgifter_rate: 0.1021, avgifter_amount_override: 2000 })).toEqual([
+      'Anna Svensson: Inget FoU-avdrag görs fast svaret är ja, för personen hade fyllt 67 vid årets ingång eller har ingen lön med arbetsgivaravgifter',
+    ])
+    // Calculated with a yes after the run was read: the run read says nothing about it.
+    expect(warnings({}, { avgifterTotal: 0.3142, avgifterAlderspension: 0.1021 })).toEqual([])
+    // Answered no, and a run whose calculation is not there to judge by.
+    expect(warnings({ rd_month: 'not_met', avgifter_amount_override: 5000 })).toEqual([])
+    expect(warnings({}, null)).toEqual([])
+    expect(warnings({ calculation_breakdown: null, avgifter_amount_override: 5000 })).toEqual([])
   })
 
   it('names a row whose employee is gone by its employee id, and still blocks it', () => {
@@ -201,6 +249,23 @@ describe('approveReviewedSalaryRun', () => {
       expect(result.verdict?.blocking[0]).toMatch(/^Anna Svensson: Nettolönen blir negativ/)
     }
     expect(findCall('salary_runs', 'update')).toBeUndefined()
+  })
+
+  it('reminds of a month nobody answered for FoU-avdraget, reading what the question needs', async () => {
+    const { supabase, enqueueMany, findCall } = createQueuedMockSupabase()
+    enqueueMany([
+      { data: { id: 'run-1', status: 'review', payment_date: '2026-12-23' } },
+      { data: [{ ...row({ rd_month: null }, { rd_deduction: true }), ...CHECKED }] },
+      { data: { id: 'run-1', status: 'approved' } },
+    ])
+
+    const result = await approveReviewedSalaryRun(supabase as never, ARGS)
+
+    // A reminder, never a stop: the avdrag can be corrected later.
+    expect(result.ok && result.data.warnings).toEqual(['Anna Svensson: Ingen har svarat om FoU-avdrag för 2026-12, så inget avdrag görs'])
+    expect(findCall('salary_runs', 'select')?.[0]).toContain('payment_date')
+    const columns = findCall('salary_run_employees', 'select')?.[0]
+    for (const column of ['rd_month', 'rd_month_period', 'rd_deduction']) expect(columns).toMatch(new RegExp(`\\b${column}\\b`))
   })
 
   it('refuses missing bank details unless forced', async () => {

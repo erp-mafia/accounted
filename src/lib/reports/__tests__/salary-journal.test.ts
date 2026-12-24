@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { createQueuedMockSupabase } from '@/tests/helpers'
+import { rdDeductionSnapshot } from '@/lib/salary/rd-deduction'
+import { regionalSupportSnapshot } from '@/lib/salary/regional-support'
 import { generateSalaryJournal, toSalaryJournalRow } from '../salary-journal'
 
 const RUN = { period_year: 2026, period_month: 9, payment_date: '2026-09-25', status: 'booked' }
@@ -150,5 +152,73 @@ describe('personnel category in the lönejournal', () => {
     ])
     const sum = report.groupTotals.reduce((s, g) => s + g.grossSalary, 0)
     expect(sum).toBe(report.totals.grossSalary)
+  })
+})
+
+// The verifikat take the avdrag off 7510 once per run, so the report says
+// what is left beside the per-person figures, which are before them.
+describe('avdrag on the arbetsgivaravgifter in the lönejournal', () => {
+  const RATES = { avgifterTotal: 0.3142, avgifterAlderspension: 0.1021 }
+  const inRun = (runId: string, month: number, params: Record<string, unknown> | null, over: Record<string, unknown> = {}) =>
+    sre({
+      salary_run_id: runId,
+      avgifter_basis: 30000,
+      avgifter_category: 'standard',
+      salary_run: { ...RUN, period_month: month, calculation_params: params },
+      ...over,
+    })
+  const journal = async (rows: unknown[], ...months: number[]) => {
+    const { supabase, enqueue, findCall } = createQueuedMockSupabase()
+    enqueue({ data: rows })
+    const report = await generateSalaryJournal(supabase as never, 'company-1', 2026, ...months)
+    expect(String(findCall('salary_run_employees', 'select')?.[0])).toContain('calculation_params')
+    return report
+  }
+
+  it('is null when no run has one', async () => {
+    expect((await journal([inRun('r1', 9, RATES), inRun('r2', 10, null)])).avgifterDeductions).toBeNull()
+    expect((await journal([])).avgifterDeductions).toBeNull()
+  })
+
+  it('sums each run from its own snapshot, and leaves the rows and totals before them', async () => {
+    const rd = { ...RATES, ...rdDeductionSnapshot('2026-09-25', ['emp-1']) }
+    const report = await journal([
+      // FoU for one of two: 20 % of 30 000.
+      inRun('r1', 9, rd),
+      inRun('r1', 9, rd, { employee_id: 'emp-2' }),
+      // The same person a month later, with no answer: no avdrag.
+      inRun('r2', 10, RATES),
+      // Regionalt stöd in a run of its own: 10 % of 30 000.
+      inRun('r3', 11, { ...RATES, ...regionalSupportSnapshot(true, ['emp-1']) }),
+    ])
+    expect(report.rows.map((row) => row.avgifterAmount)).toEqual([9426, 9426, 9426, 9426])
+    expect(report.totals.avgifterAmount).toBe(37704)
+    expect(report.totals.totalEmployerCost).toBe(176628.48)
+    expect(report.avgifterDeductions).toEqual({
+      rdDeduction: 6000,
+      regionalSupportDeduction: 3000,
+      avgifterAfterDeductions: 28704,
+      employerCostAfterDeductions: 167628.48,
+    })
+  })
+
+  it('keeps the avdrag of a booked month when the person has F-skatt on the card today', async () => {
+    const rd = { ...RATES, ...rdDeductionSnapshot('2026-09-25', ['emp-1']) }
+    const today = { employee: { ...sre().employee, f_skatt_status: 'f_skatt' } }
+    expect((await journal([inRun('r1', 9, rd, today)])).avgifterDeductions).toMatchObject({
+      rdDeduction: 6000,
+      avgifterAfterDeductions: 3426,
+    })
+    // F-skatt when the month was calculated: stored without underlag, so there is none.
+    const then = { ...today, avgifter_basis: 0, avgifter_rate: 0, avgifter_amount: 0, avgifter_category: 'exempt' }
+    expect((await journal([inRun('r1', 9, rd, then)])).avgifterDeductions).toBeNull()
+  })
+
+  it('counts only the runs in the months asked for', async () => {
+    const rd = { ...RATES, ...rdDeductionSnapshot('2026-09-25', ['emp-1']) }
+    const rows = [inRun('r1', 9, rd), inRun('r2', 10, rd)]
+    expect((await journal(rows)).avgifterDeductions?.rdDeduction).toBe(12000)
+    expect((await journal(rows, 10, 12)).avgifterDeductions?.rdDeduction).toBe(6000)
+    expect((await journal(rows, 11, 12)).avgifterDeductions).toBeNull()
   })
 })

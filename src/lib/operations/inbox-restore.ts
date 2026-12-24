@@ -19,7 +19,11 @@
  *   - it comes back open: the bank row it was matched to and Arkiv's routing
  *     are not restored, a reading that was in flight is not waited for, and
  *     the pointer to the WhatsApp message it came in is left out (that row
- *     may be gone, and its redelivery window closed long ago).
+ *     may be gone, and its redelivery window closed long ago);
+ *   - it comes back as placed by a person (person_returned, as returnToInbox
+ *     writes it), so the inflow sorter does not take it out again when its
+ *     reading is corrected, nor Arkiv's routing when the model types its
+ *     document (placedByAPerson).
  *
  * Refused when the item is in the inbox again or its document has another
  * item (one document, one inbox item: lib/documents/queued-inbox-item.ts),
@@ -334,6 +338,10 @@ export async function restoreInboxItem(
     raw_email_payload: record(item.raw_email_payload),
     correlation_id: text(item.correlation_id),
     error_message: text(item.error_message),
+    sorted_as: 'inkommande',
+    sort_reason: 'person_returned',
+    sort_confidence: 'exact',
+    sorted_at: new Date().toISOString(),
     // As it arrived: its place in the list, and the month usage counts it in.
     created_at: text(item.created_at) ?? undefined,
   })

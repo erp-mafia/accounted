@@ -1711,6 +1711,22 @@ describe('calculateSalary: växa-stöd is a refund, not a reduced sats (Lag 2025
     expect(result.vaxaStodRefund).toEqual({ amount: null })
   })
 
+  it('states no amount when the month gives FoU-avdrag, which lowers the refund, and changes no figure', () => {
+    const without = calculateSalary(vaxa({ monthlySalary: 40000 }), config2026, emptyTaxRates)
+    const result = calculateSalary(vaxa({ monthlySalary: 40000, rdDeduction: true }), config2026, emptyTaxRates)
+    expect(result.vaxaStodRefund).toEqual({ amount: null })
+    expect(refundStep(result.steps)).toMatchObject({
+      formula: expect.stringContaining('när FoU-avdrag görs, som sänker återbetalningen'),
+      output: null,
+    })
+    expect(result.avgifterAmount).toBe(without.avgifterAmount)
+    expect(result.totalEmployerCost).toBe(without.totalEmployerCost)
+    // Without växa-stöd there is no notice to lower.
+    expect(
+      calculateSalary(vaxa({ vaxaStodEligible: false, rdDeduction: true }), config2026, emptyTaxRates).vaxaStodRefund,
+    ).toBeNull()
+  })
+
   it('notes nothing for a 67+ employee or an F-skatt payee: nothing beyond ålderspensionsavgiften to refund', () => {
     for (const input of [vaxa({ personnummer: 'mock_senior_person' }), vaxa({ fSkattStatus: 'f_skatt' })]) {
       const result = calculateSalary(input, config2026, emptyTaxRates)

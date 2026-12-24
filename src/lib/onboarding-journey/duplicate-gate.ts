@@ -45,12 +45,27 @@ export function existingCompanyMatch(orgNumber: string, answered: unknown): Exis
 }
 
 /**
+ * Whether the user still has to choose between opening a company they already
+ * have under the number and a separate copy beside it. The choice is about
+ * the companies they were shown (`besideCompanyIds`): one that has come since,
+ * from another tab or from a first attempt whose answer was lost, is asked
+ * about again. The journey asks before it goes on, createCompanyFromOnboarding
+ * before it writes.
+ */
+export function hasUnansweredCopy(
+  companies: readonly { id: string }[],
+  besideCompanyIds: readonly string[],
+): boolean {
+  return companies.some((company) => !besideCompanyIds.includes(company.id))
+}
+
+/**
  * Whether the journey must stop and ask before creating a second copy of a
  * company the user already has. A faint "you already have X" note let users
  * walk straight into a duplicate (one user in two or more copies of a
  * company, most of them an empty shell), so the
- * journey now pauses on the first step after the orgnr until the user either
- * opens the existing company or explicitly asks for a separate copy.
+ * journey now pauses in front of every step after the orgnr until the user
+ * either opens the existing company or explicitly asks for a separate copy.
  *
  * Gates only while the match is for the org number currently in the
  * journey (a changed orgnr invalidates it), never on the orgnr step itself
@@ -59,15 +74,15 @@ export function existingCompanyMatch(orgNumber: string, answered: unknown): Exis
 export function shouldGateDuplicate(input: {
   match: ExistingCompanyMatch | null
   orgNumber: string | null | undefined
-  acknowledgedOrgNumber: string | null
+  besideCompanyIds: readonly string[]
   step: JourneyStep
 }): boolean {
-  const { match, orgNumber, acknowledgedOrgNumber, step } = input
+  const { match, orgNumber, besideCompanyIds, step } = input
   if (!match) return false
   if (step === 'orgnr' || step === 'done') return false
   const current = normalizeOrgNumber(orgNumber ?? '')
   if (!current || current !== match.orgNumber) return false
-  return acknowledgedOrgNumber !== match.orgNumber
+  return hasUnansweredCopy(match.companies, besideCompanyIds)
 }
 
 /**

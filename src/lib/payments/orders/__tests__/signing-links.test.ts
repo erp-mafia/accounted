@@ -499,6 +499,25 @@ describe('describePaymentSigningLink', () => {
     expect(db.findCalls('payment_orders', 'select')).toHaveLength(1)
   })
 
+  it('says of a salary in the basket why it looks paid already, for whoever signs it without a login', async () => {
+    const [paid, waiting] = [employeeOrder('o1'), { ...employeeOrder('o2'), amount: 28000 }]
+    db.setTable('payment_orders', { data: [paid, waiting] })
+    db.setTable('salary_runs', { data: [{ id: 'run-1', status: 'approved', payment_date: '2026-10-25', payment_file_generated_at: null, salary_entry_id: null }] })
+    db.setTable('transactions', {
+      data: [{ id: 'tx-1', date: '2026-10-23', value_date: '2026-10-23', amount: -737.5, currency: 'SEK', cash_account_id: 'acct-1', journal_entry_id: null, is_ignored: false }],
+    })
+
+    const page = await describePaymentSigningLink(db.supabase as never, linkRow())
+
+    expect(page.orders.map((o) => o.looks_paid)).toEqual([[{ code: 'bank_row', date: '2026-10-23' }], undefined])
+    // The table mock answers every column: the basket's own read must name the ones the check goes by.
+    for (const column of ['salary_run_id', 'employee_id', 'cash_account_id', 'requested_execution_date', 'created_at']) expect(db.findCall('payment_orders', 'select')?.[0]).toContain(column)
+
+    // Advisory: the page opens without the reason when it cannot be read.
+    db.setTable('salary_runs', { data: null, error: { message: 'boom' } })
+    expect((await describePaymentSigningLink(db.supabase as never, linkRow())).orders.map((o) => o.looks_paid)).toEqual([undefined, undefined])
+  })
+
   it('names the sender by name without a byrå, and reads the link\'s signing', async () => {
     db.setTable('payment_orders', { data: [order('o1', { status: 'submitted', batch_id: 'b-link' }), order('o2', { status: 'submitted', batch_id: 'b-link' })] })
     db.setTable('payment_order_batches', { data: { id: 'b-link', status: 'created' } })

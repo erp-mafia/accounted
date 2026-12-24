@@ -125,11 +125,11 @@ beforeEach(() => {
 
 describe('postDueInstallments', () => {
   it('posts a due expense installment with Dr target / Cr balance', async () => {
-    const { supabase, enqueueMany } = createQueuedMockSupabase()
+    const { supabase, enqueueMany, findCalls } = createQueuedMockSupabase()
     enqueueMany([
       { data: [makeInstallment()] }, // due installments
       { data: { bookkeeping_locked_through: null } }, // company_settings
-      { count: 0 }, // remaining pending
+      { data: [{ status: 'posted', last_error: null }] }, // the schedule's months
       { data: null }, // schedule -> completed
     ])
 
@@ -150,6 +150,7 @@ describe('postDueInstallments', () => {
       expect.objectContaining({ account_number: '6310', debit_amount: 1000, credit_amount: 0 }),
       expect.objectContaining({ account_number: '1730', debit_amount: 0, credit_amount: 1000 }),
     ])
+    expect(findCalls('accrual_schedules', 'update')).toEqual([[{ status: 'completed' }]])
   })
 
   it('flips the lines for revenue schedules (Dr 29xx / Cr 3xxx)', async () => {
@@ -838,11 +839,11 @@ describe('dissolveScheduleNow', () => {
   })
 
   it('throws a typed nothing-to-dissolve error with a stable code', async () => {
-    const { supabase, enqueueMany } = createQueuedMockSupabase()
+    const { supabase, enqueueMany, findCalls } = createQueuedMockSupabase()
     enqueueMany([
       { data: makeSchedule() }, // schedule fetch
-      { data: [] }, // nothing pending
-      { count: 0 }, // completeScheduleIfDone: remaining pending
+      { data: [{ status: 'posted', last_error: null }] }, // nothing pending
+      { data: [{ status: 'posted', last_error: null }] }, // completeScheduleIfDone: every month posted
       { data: null }, // schedule -> completed
     ])
 
@@ -852,6 +853,7 @@ describe('dissolveScheduleNow', () => {
       code: ACCRUAL_NOTHING_TO_DISSOLVE,
       message: 'Det finns inget kvar att lösa upp',
     })
+    expect(findCalls('accrual_schedules', 'update')).toEqual([[{ status: 'completed' }]])
   })
 })
 
@@ -860,7 +862,9 @@ describe('cancelSchedulesForSource', () => {
     const { supabase, enqueueMany } = createQueuedMockSupabase()
     enqueueMany([
       { data: [makeSchedule()] }, // schedules for source
+      { data: null }, // posted months marked as not reversed
       { data: null }, // pending -> cancelled
+      { data: null }, // completed -> active
       {
         data: [
           {
@@ -897,9 +901,10 @@ describe('cancelSchedulesForSource', () => {
     const { supabase, enqueueMany, findCalls } = createQueuedMockSupabase()
     enqueueMany([
       { data: [makeSchedule()] },
+      { data: null }, // posted months marked as not reversed
       { data: null }, // pending -> cancelled
+      { data: null }, // completed -> active
       { data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } }, // posted rows
-      { data: null },
     ])
 
     const result = await cancelSchedulesForSource(
@@ -912,12 +917,13 @@ describe('cancelSchedulesForSource', () => {
 
     expect(result).toEqual({ cancelledSchedules: 0, reversedEntries: 0, failedReversals: 1 })
     expect(mockReverseEntry).not.toHaveBeenCalled()
-    expect(findCalls('accrual_schedules', 'update')).toEqual([])
-    // The months say why, as after a storno that failed.
-    const updates = findCalls('accrual_schedule_installments', 'update')
-    expect(updates[1]).toEqual([{ last_error: expect.stringContaining('Storno vid kreditering misslyckades') }])
-    // An active schedule is one the cron posts: its remaining months are cancelled again.
-    expect(updates[2]).toEqual([{ status: 'cancelled' }])
+    // Written before the first storno, and again once a month is left.
+    expect(findCalls('accrual_schedules', 'update')).toEqual([[{ status: 'active' }], [{ status: 'active' }]])
+    // The posted months say they are not reversed.
+    expect(findCalls('accrual_schedule_installments', 'update')).toEqual([
+      [{ last_error: expect.any(String) }],
+      [{ status: 'cancelled' }],
+    ])
   })
 
   // A storno is numbered and booked in its original's year (BFL 5 kap 5 §,
@@ -927,7 +933,9 @@ describe('cancelSchedulesForSource', () => {
     const { supabase, enqueueMany } = createQueuedMockSupabase()
     enqueueMany([
       { data: [makeSchedule({ period_start: '2025-07-01', period_end: '2026-06-30' })] },
+      { data: null }, // posted months marked as not reversed
       { data: null }, // pending -> cancelled
+      { data: null }, // completed -> active
       {
         data: [
           {
@@ -964,7 +972,9 @@ describe('cancelSchedulesForSource', () => {
     const { supabase, enqueueMany } = createQueuedMockSupabase()
     enqueueMany([
       { data: [makeSchedule()] }, // schedules for source
+      { data: null }, // posted months marked as not reversed
       { data: null }, // pending -> cancelled
+      { data: null }, // completed -> active
       { data: [{ id: 'inst-1', journal_entry_id: 'je-jan' }] }, // posted rows
       { data: null }, // last_error update on the stuck installment
       // NOTE: no schedule -> cancelled update is queued; the schedule must
@@ -988,7 +998,9 @@ describe('cancelSchedulesForSource', () => {
     const { supabase, enqueueMany } = createQueuedMockSupabase()
     enqueueMany([
       { data: [makeSchedule()] },
+      { data: null }, // posted months marked as not reversed
       { data: null }, // pending -> cancelled
+      { data: null }, // completed -> active
       {
         data: [
           { id: 'inst-1', journal_entry_id: 'je-jan' },
@@ -1024,7 +1036,9 @@ describe('cancelSchedulesForSource', () => {
     const { supabase, enqueueMany } = createQueuedMockSupabase()
     enqueueMany([
       { data: [makeSchedule()] },
+      { data: null }, // posted months marked as not reversed
       { data: null }, // pending -> cancelled
+      { data: null }, // completed -> active
       {
         data: [
           {
@@ -1060,7 +1074,9 @@ describe('cancelSchedulesForSource', () => {
     const { supabase, enqueueMany } = createQueuedMockSupabase()
     enqueueMany([
       { data: [makeSchedule()] },
+      { data: null }, // posted months marked as not reversed
       { data: null }, // pending -> cancelled
+      { data: null }, // completed -> active
       { data: [{ id: 'inst-sep', journal_entry_id: 'je-sep' }] },
       { data: { id: 'je-sep', status: 'reversed' } },
       { data: [{ id: 'je-sep-corr' }] },
@@ -1337,7 +1353,9 @@ describe('upplupen kostnad (expense schedule on 29xx)', () => {
     const { supabase, enqueueMany } = createQueuedMockSupabase()
     enqueueMany([
       { data: [accrued()] },
+      { data: null }, // posted months marked as not reversed
       { data: null }, // pending -> cancelled
+      { data: null }, // completed -> active
       {
         data: ['jul', 'aug', 'sep'].map((month) => ({
           id: `inst-${month}`,

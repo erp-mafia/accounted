@@ -22,6 +22,13 @@ vi.mock('@/lib/core/bookkeeping/period-service', async (importOriginal) => ({
   findNextPeriod: vi.fn(),
 }))
 
+// Default: no underlag on their way from a previous program, without a read.
+const { readUnderlagFetch } = vi.hoisted(() => ({ readUnderlagFetch: vi.fn() }))
+vi.mock('@/lib/providers/underlag-fetch', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/providers/underlag-fetch')>()),
+  readUnderlagFetch,
+}))
+
 import { tools } from '../server'
 import { getStructuredError } from '@/lib/errors/get-structured-error'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
@@ -78,6 +85,7 @@ function previewWith(resultAppropriation: ResultAppropriationPreview | null) {
 beforeEach(() => {
   vi.clearAllMocks()
   vi.mocked(findNextPeriod).mockResolvedValue(null)
+  readUnderlagFetch.mockResolvedValue(null)
   previewWith(null)
 })
 
@@ -213,6 +221,29 @@ describe('gnubok_run_year_end: a next year that cannot take its opening balances
   it('leaves a locked year that already has its opening balances to readiness: opening it would not help', async () => {
     const { refusal } = await stageWithNext({ locked_at: '2028-02-01T00:00:00Z' }, { hasIb: true })
     expect(refusal).toBeNull()
+  })
+})
+
+// The close locks the year, and a locked year takes no underlag: readiness
+// refuses it at approval, so it is refused before it is staged.
+describe('gnubok_run_year_end: underlag still being fetched from the previous program', () => {
+  it('refuses to stage, naming how far the fetch has come and where to follow it', async () => {
+    readUnderlagFetch.mockResolvedValue({ state: 'expected', provider: 'bokio', providerName: 'Bokio', scanned: 0, total: 0 })
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: PERIOD }) // fiscal_periods
+    enqueue({ data: { bookkeeping_locked_through: null } }) // company_settings
+    enqueue({ data: PERIOD }) // fiscal_periods (the period covering the date)
+    enqueue({ data: null, count: 3 }) // verifikat from the previous program
+
+    const refusal = await runYearEnd
+      .execute({ fiscal_period_id: 'fp-1' }, 'company-1', 'user-1', supabase as never, { type: 'api_key' })
+      .then(() => null, (err: unknown) => err)
+
+    const structured = getStructuredError(refusal)
+    expect(structured.code).toBe('PERIOD_UNDERLAG_FETCH_UNFINISHED')
+    expect(structured.message_sv).toContain('Räkenskapsår 2026 kan inte stängas med bokslut än. Underlagen från Bokio hämtas strax')
+    expect(structured.remediation).toMatchObject({ tool: 'gnubok_connect_migration', args: { provider: 'bokio' } })
+    expect(findCalls('pending_operations', 'insert')).toHaveLength(0)
   })
 })
 

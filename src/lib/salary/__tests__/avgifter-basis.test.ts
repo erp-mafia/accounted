@@ -119,7 +119,7 @@ describe('generateAvgifterBasis: regionalt stöd', () => {
       ] as never
     })
     const { totals } = await generateAvgifterBasis({ from: () => builder } as unknown as SupabaseClient, 'c', 2026)
-    expect(totals).toEqual({ totalBasis: 60000, totalAmount: 18852 - 3000, regionalSupportDeduction: 3000 })
+    expect(totals).toEqual({ totalBasis: 60000, totalAmount: 18852 - 3000, rdDeduction: 0, regionalSupportDeduction: 3000 })
     expect(selected).toMatch(/\bemployee_id\b/)
   })
 })
@@ -151,5 +151,22 @@ describe('generateAvgifterBasis: several runs in one month', () => {
     h.rows = rows()
     const { totals } = await generateAvgifterBasis({} as SupabaseClient, 'c', 2026)
     expect(totals.totalAmount).toBe(9426 + 7855)
+  })
+})
+
+describe('generateAvgifterBasis: FoU-avdrag', () => {
+  it('takes off the avdrag of the employees whose month was confirmed', async () => {
+    const run = {
+      ...RUN,
+      calculation_params: { ...PARAMS, salary_rd_deduction: { employee_ids: ['researcher'], percent: 20, max_per_month: 3_000_000 } },
+    }
+    h.rows = [
+      row({ id: 'a', employee_id: 'researcher', salary_run: run }),
+      row({ id: 'b', employee_id: 'other', salary_run: run }),
+    ]
+    const { rows, totals } = await report()
+    // The rows are the avgift before the avdrag; the year's total is FK487.
+    expect(rows[0]).toMatchObject({ basis: 60000, amount: 18852 })
+    expect(totals).toEqual({ totalBasis: 60000, totalAmount: 18852 - 6000, rdDeduction: 6000, regionalSupportDeduction: 0 })
   })
 })

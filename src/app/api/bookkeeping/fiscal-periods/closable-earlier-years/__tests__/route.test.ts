@@ -18,6 +18,12 @@ vi.mock('@/lib/onboarding/closed-in-previous-system', () => ({
   yearsWithOwnResult: (...args: unknown[]) => ownResultMock(...args),
 }))
 
+// The fetch of the previous program's underlag (lib/providers/underlag-fetch.ts, tested there).
+const underlagFetchMock = vi.fn()
+vi.mock('@/lib/providers/underlag-fetch', () => ({
+  readUnderlagFetch: (...args: unknown[]) => underlagFetchMock(...args),
+}))
+
 import { GET } from '../route'
 
 const year = (n: number) => ({
@@ -34,7 +40,7 @@ async function ask(result: { data?: unknown; error?: unknown }) {
   const { supabase, enqueue } = createQueuedMockSupabase()
   enqueue(result)
   requireAuthMock.mockResolvedValue({ user: { id: 'user-1' }, supabase, error: null })
-  return parseJsonResponse<{ data?: { fiscal_period_ids: string[] }; error?: { code: string } }>(
+  return parseJsonResponse<{ data?: { fiscal_period_ids: string[]; underlag_fetch: unknown }; error?: { code: string } }>(
     await GET(createMockRequest('/x'), { params: Promise.resolve({}) }),
   )
 }
@@ -45,6 +51,7 @@ beforeEach(() => {
   vi.setSystemTime(new Date('2026-09-24T09:00:00Z'))
   provenMock.mockResolvedValue(false)
   ownResultMock.mockResolvedValue(new Set())
+  underlagFetchMock.mockResolvedValue(null)
 })
 afterEach(() => {
   vi.useRealTimers()
@@ -90,6 +97,23 @@ describe('GET /api/bookkeeping/fiscal-periods/closable-earlier-years', () => {
 
   it('answers a failed read as the failure it is, offering nothing', async () => {
     ownResultMock.mockRejectedValue(new Error('timeout'))
+    const { status, body } = await ask({ data: years })
+    expect(status).toBe(503)
+    expect(body.data).toBeUndefined()
+  })
+
+  // The years stay in the answer: the offer says why they wait, and how far the fetch has come.
+  it('answers the fetch of the previous program\'s underlag beside the years, null when there is none', async () => {
+    expect((await ask({ data: years })).body.data?.underlag_fetch).toBeNull()
+
+    const fetch = { state: 'running', provider: 'fortnox', providerName: 'Fortnox', scanned: 4120, total: 6916 }
+    underlagFetchMock.mockResolvedValue(fetch)
+    expect((await ask({ data: years })).body.data).toEqual({ fiscal_period_ids: ['fy-2023', 'fy-2024'], underlag_fetch: fetch })
+    expect(underlagFetchMock).toHaveBeenCalledWith(expect.anything(), 'company-1')
+  })
+
+  it('offers nothing when the fetch could not be read', async () => {
+    underlagFetchMock.mockRejectedValue(Object.assign(new Error('canceling statement due to statement timeout'), { code: '57014' }))
     const { status, body } = await ask({ data: years })
     expect(status).toBe(503)
     expect(body.data).toBeUndefined()

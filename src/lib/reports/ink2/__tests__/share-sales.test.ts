@@ -411,22 +411,24 @@ describe('the förlust earlier years did not deduct (IL 48 kap. 26 § tredje sty
     expect(hasTaxedShareSale(sales, { e2: 'naringsbetingad_inom_ett_ar' })).toBe(true)
   })
 
-  it('reads the earlier years from the oldest and stops at one that cannot be read', async () => {
+  it('reads the earlier years Accounted holds, and fails when one cannot be read', async () => {
     const chain = {
       select: vi.fn(() => chain),
       eq: vi.fn(() => chain),
       maybeSingle: vi.fn(async () => ({ data: { field_values: { '7658': 0, '7757': 0 }, share_sales: { e1: 'kapitalplacering' } }, error: null })),
     }
     const supabase = { rpc: vi.fn(async () => ({ data: [], error: null })), from: vi.fn(() => chain) }
-    vi.mocked(resolvePreviousFiscalPeriod)
-      .mockResolvedValueOnce({ id: 'p2025', period_start: '2025-01-01', period_end: '2025-12-31', previous_period_id: null } as never)
-      .mockRejectedValueOnce(new Error('boom'))
+    const p2025 = { id: 'p2025', period_start: '2025-01-01', period_end: '2025-12-31', previous_period_id: null } as never
+    vi.mocked(resolvePreviousFiscalPeriod).mockResolvedValueOnce(p2025).mockResolvedValueOnce(null as never)
     vi.mocked(generateTrialBalance).mockResolvedValue({ rows: [tbRow('8221', 30_000, 0)] } as never)
     vi.mocked(fetchEntryLines).mockResolvedValue([line('8221', 30_000, 0, entry('e1'))] as never)
 
     expect(await loadShareLossBroughtForward(supabase as never, 'company-1', { period_start: '2026-01-01' })).toBe(30_000)
     expect(vi.mocked(resolvePreviousFiscalPeriod).mock.calls[0][2]).toEqual({ period_start: '2026-01-01', previous_period_id: null })
     expect(vi.mocked(resolvePreviousFiscalPeriod).mock.calls[1][2]).toEqual({ period_start: '2025-01-01', previous_period_id: null })
+
+    vi.mocked(resolvePreviousFiscalPeriod).mockResolvedValueOnce(p2025).mockRejectedValueOnce(new Error('boom'))
+    await expect(loadShareLossBroughtForward(supabase as never, 'company-1', { period_start: '2026-01-01' })).rejects.toThrow('boom')
   })
 })
 

@@ -53,9 +53,10 @@ import {
 } from '../benefit-payments'
 import { eventBus } from '@/lib/events'
 import { roundOre, truncateToWholeKronor } from '@/lib/money'
-import { declaredAvgifterForRun, isFSkattStatus } from '../declared-avgifter'
+import { avgifterToPayForRun } from '../avgifter-to-pay'
+import { isFSkattStatus } from '../declared-avgifter'
 import { SPORTS_COMPENSATION_AVGIFT_ERROR, SPORTS_COMPENSATION_CATEGORY } from '../sports-compensation'
-import { regionalSupportForRun } from '../regional-support'
+import { monthCalculationParams } from '../rd-deduction'
 import { agiFiledForRun } from '../agi-submission-state'
 import type { Logger } from '@/lib/logger'
 import { stockholmYearMonth } from '@/lib/dates/iso'
@@ -1306,17 +1307,19 @@ export async function generateAgiDeclaration(
   // file an FK487 contradicting the declaration's own IUs). A basis
   // override of 0 does reach the IU (declaresNoAvgiftUnderlag) and always
   // comes with an amount override of 0, refused above otherwise. Rows WITH an amount
-  // override (FoU-avdrag and other manual adjustments) contribute their
+  // override (manual adjustments) contribute their
   // manual amounts per category instead: a manual adjustment on one employee
   // must not cost the colleagues their SKV-exact declared amounts. The
   // salary booking's split runs the same computation, so booked 2731 ==
   // filed FK487 == stored == paid, and the run page and the
   // Lönesammanställning show the declared figure through this same call
   // (crm#1149).
-  const declared = declaredAvgifterForRun(
-    parsedRows,
-    (run.calculation_params as Record<string, unknown> | null) ?? null,
+  // A month summed over several runs counts everybody its runs do.
+  const calculationParams = monthCalculationParams(
+    (monthRuns ?? [run]).map((r) => (r.calculation_params as Record<string, unknown> | null) ?? null),
   )
+  const toPay = avgifterToPayForRun(parsedRows, calculationParams)
+  const declared = toPay.beforeDeductions
   const avgifterByCategory = declared.byCategory as AGITotals['avgifterByCategory']
   const totalAvgifterBasis = declared.totalUnderlag
   // Regionalt stöd (PH 208): when the run was calculated with the company's
@@ -1324,15 +1327,12 @@ export async function generateAgiDeclaration(
   // avdrag (Skatteverket's IK587 subtracts FK476; kontroll B_006). The
   // stored total_avgifter, the tax payment and the booked 2731
   // (salary-entries.ts) follow the same net figure.
-  const regionalSupport = regionalSupportForRun(
-    parsedRows,
-    (run.calculation_params as Record<string, unknown> | null) ?? null,
-  )
-  const totalAvgifterAmount = declared.totalAmount - (regionalSupport?.deduction ?? 0)
+  // FoU-avdrag the same way: FK470/FK475, off FK487 before regionalt stöd.
+  const { regionalSupport, rdDeduction, amount: totalAvgifterAmount } = toPay
 
   // FK497 SummaSkatteavdr must equal the sum of FK001 on active IUs (not
   // run.total_tax, which includes removed rows). Same for FK487.
-  // Coalesce override → computed so manual jämkning/FoU adjustments flow
+  // Coalesce override → computed so manual jämkning adjustments flow
   // into the filed declaration.
   //
   // AGI amounts are whole kronor (öretal bortfaller, SFF 2011:1261
@@ -1350,6 +1350,7 @@ export async function generateAgiDeclaration(
     totalAvgifterBasis,
     totalAvgifterAmount,
     avgifterByCategory,
+    ...(rdDeduction ? { rdDeduction: { underlag: rdDeduction.underlag, deduction: rdDeduction.deduction } } : {}),
     ...(regionalSupport ? { regionalSupport } : {}),
   }
 

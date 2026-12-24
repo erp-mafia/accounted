@@ -232,7 +232,7 @@ describe('neRutaForAccount: the account\'s momskod splits R1 and R2', () => {
     'standard_25', 'reduced_12', 'reduced_6', 'reverse_charge_domestic',
     'reverse_charge_eu_goods', 'reverse_charge_eu_services', 'export_goods',
     'export_services', 'vmb', 'rental_voluntary', 'oss', 'triangulation_eu_goods',
-    'own_use',
+    'own_use', 'foreign_registration',
   ])('sends %s to R1', (treatment) => {
     expect(neRutaForAccount('3990', CREDIT, treatment)).toBe('R1')
     expect(neRutaForAccount('3054', CREDIT, treatment)).toBe('R1')
