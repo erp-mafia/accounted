@@ -105,7 +105,7 @@ export interface DisclosureFacts {
   fairValueReserve: boolean
   /** Uppskrivningsfond (2085) changed during the year in size or sammansättning (ÅRL 5 kap. 11 §). */
   revaluationReserveChanged: boolean
-  /** The note on anläggningstillgångar states an uppskrivning of the year; absent when not read. */
+  /** A note on anläggningstillgångar shows an uppskrivning of the year; absent when not read. */
   revaluedInYear?: boolean
   /** Kinds of equity movements of the year (equity-specification.ts). */
   equityKinds: readonly EquityMovementKind[]
@@ -211,7 +211,7 @@ export interface CollectDisclosureFactsInput {
   publicCompany: boolean | null
   /** The roll-forward note on immateriella and materiella anläggningstillgångar was printed. */
   fixedAssetNoteFromRegister: boolean
-  /** That note states årets uppskrivningar on some post; absent when it does not. */
+  /** That note, or the one on finansiella anläggningstillgångar, shows årets uppskrivningar on some post; absent when neither does. */
   revaluedInYear?: boolean
   /** K3: the transition to K3 as the year reads it (loadK3TransitionForYear); absent when not read. */
   transition?: K3TransitionForYear | null
