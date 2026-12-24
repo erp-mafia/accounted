@@ -62,6 +62,13 @@ export interface BulkApprovalOptions {
    * start clears the other's line as before; left out, the hook keeps one.
    */
   rejectFailure?: RowFailureApi
+  /**
+   * Whether `ops` is what the person asked for right now. A list that follows
+   * its search field a moment later says no until it has: a bulk decision
+   * pressed in between does nothing, so it never takes a proposal the search
+   * is about to hide. Left out, every press counts.
+   */
+  listed?: () => boolean
 }
 
 export interface BulkApproval {
@@ -284,6 +291,7 @@ export function useBulkApproval(options: BulkApprovalOptions): BulkApproval {
    * (second-press.ts: never on a double click, and held while it is read).
    */
   function press(from: BulkOrigin) {
+    if (options.listed?.() === false) return
     const key = keyOf(from)
     const armed = livePanel?.kind === 'approve' && livePanel.from === from ? livePanel.press : SECOND_PRESS_IDLE
     const next = pressSecond(armed, Date.now(), SECOND_PRESS_HELD)
@@ -317,6 +325,7 @@ export function useBulkApproval(options: BulkApprovalOptions): BulkApproval {
   }, [armedFrom])
 
   async function rejectSelected(feedback: RejectFeedback) {
+    if (options.listed?.() === false) return
     setRejecting(true)
     rejectFailure.clear()
     try {
