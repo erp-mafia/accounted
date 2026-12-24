@@ -226,6 +226,15 @@ describe('salariesLookingPaid: what speaks for a salary having left already', ()
     expect(slices.flat().some((id) => id.startsWith('06'))).toBe(false)
     expect(db.findCalls('transactions', 'gte')).toEqual([['date', '2026-01-16']])
   })
+
+  it('asks by the amounts in such lists too, for as many salaries as a company has unsigned', async () => {
+    const asked = Array.from({ length: 120 }, (_, i) => salary(`${i}`, 20000 + i))
+    const { db, looksPaid } = world({ runs: [run('run-1')], debits: [debit('first', 20000, PAYDAY), debit('last', 20119, PAYDAY)], orders: asked })
+    expect(Object.keys(await looksPaid(asked))).toEqual(['0', '119'])
+    const amountsAsked = (name: string) => db.findCalls(name, 'in').map(([, amounts]) => (amounts as number[]).length)
+    expect(amountsAsked('transactions')).toEqual([200, 40])
+    expect(amountsAsked('payment_orders')).toEqual([100, 20])
+  })
 })
 
 describe('settled: nobody is asked to sign it any more', () => {
@@ -301,7 +310,10 @@ describe('settled: nobody is asked to sign it any more', () => {
     const back = debit('back', -28291, '2026-10-27')
     const waited = [salary('a', 28291)]
     const sent = debit('tx', 28291, '2026-10-23')
-    expect(await settled({ runs: [run('run-1')], debits: [sent, back], orders: waited }, waited)).toEqual({ a: false })
+    // Said all the same: money in of the same amount may be something else, and the person looks in the bank.
+    expect(await world({ runs: [run('run-1')], debits: [sent, back], orders: waited }).looksPaid(waited)).toEqual({
+      a: { signs: [{ code: 'bank_row', date: '2026-10-23' }], settled: false },
+    })
     expect(await settled({ runs: [run('run-1')], debits: [sent, debit('same-day', -28291, '2026-10-23')], orders: waited }, waited)).toEqual({ a: false })
     // Sent once more since: the pay has left.
     expect(await settled({ runs: [run('run-1')], debits: [sent, back, debit('again', 28291, '2026-10-28')], orders: waited }, waited)).toEqual({ a: true })

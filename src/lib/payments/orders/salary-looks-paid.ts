@@ -20,9 +20,10 @@ import { createLogger } from '@/lib/logger'
 import { equalOre, roundOre } from '@/lib/money'
 import type { SupabaseDataClient } from '@/lib/supabase/data-client'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
-import { readInSlices } from '@/lib/supabase/read-in-slices'
+import { ID_READ_CHUNK, readInSlices } from '@/lib/supabase/read-in-slices'
 import { getLinkedJournalEntryIds, type EmbeddedVoucherLink } from '@/lib/transactions/is-booked'
 import { SALARY_PAYOUT_WINDOW_DAYS } from '@/lib/transactions/salary-run-payouts'
+import { chunk } from '@/lib/utils'
 import type { PaymentOrderRow } from './types'
 
 const log = createLogger('salary-looks-paid')
@@ -30,9 +31,10 @@ const log = createLogger('salary-looks-paid')
 /**
  * One reason a salary looks paid already, the strongest first where there are
  * several. bank_row: a bank row of exactly its amount left the account around
- * payday, or around the payment's own day, on `date`. run_paid: its salary run
- * is marked paid (booking a run marks it). payment_file: a payment file was
- * made for the run on `date`.
+ * payday, or around the payment's own day, on `date`; said also when the amount
+ * has come in again since, which is no proof that the bank sent it back.
+ * run_paid: its salary run is marked paid (booking a run marks it).
+ * payment_file: a payment file was made for the run on `date`.
  */
 export type SalaryPaidSign = { code: 'bank_row'; date: string } | { code: 'run_paid' } | { code: 'payment_file'; date: string }
 
@@ -128,13 +130,11 @@ export async function salariesLookingPaid(
   const salaries = payments.filter((p): p is SalaryPayment & { salary_run_id: string } => Boolean(p.salary_run_id))
   if (salaries.length === 0) return answer
 
-  const { data, error } = await supabase
-    .from('salary_runs')
-    .select('id, status, payment_date, payment_file_generated_at, salary_entry_id')
-    .eq('company_id', companyId)
-    .in('id', [...new Set(salaries.map((s) => s.salary_run_id))])
+  const { data, error } = await readInSlices<RunRow>([...new Set(salaries.map((s) => s.salary_run_id))], (slice) =>
+    supabase.from('salary_runs').select('id, status, payment_date, payment_file_generated_at, salary_entry_id').eq('company_id', companyId).in('id', slice),
+  )
   if (error) throw error
-  const runs = new Map(((data ?? []) as RunRow[]).map((run) => [run.id, run]))
+  const runs = new Map(data.map((run) => [run.id, run]))
   const asked = salaries.flatMap((salary): Asked[] => {
     const run = runs.get(salary.salary_run_id)
     return run ? [{ salary, run }] : []
@@ -179,40 +179,49 @@ export async function salariesThatLeft(supabase: SupabaseDataClient, companyId: 
 async function readBankAround(supabase: SupabaseDataClient, companyId: string, asked: readonly Asked[]): Promise<BankAround> {
   const days = asked.flatMap(({ salary, run }) => [run.payment_date, salary.requested_execution_date]).sort()
   if (days.length === 0) return NOTHING_AROUND
-  const amounts = [...new Set(asked.map(({ salary }) => roundOre(Number(salary.amount))))]
+  // As many salaries as a company has unsigned: their amounts go in slices, as ids do.
+  const amounts = chunk([...new Set(asked.map(({ salary }) => roundOre(Number(salary.amount))))], ID_READ_CHUNK)
 
   // No last day: money may come back later than a payout may leave.
-  const rows = await fetchAllRows<BankRow>(({ from, to }) =>
-    supabase
-      .from('transactions')
-      .select('id, date, value_date, amount, currency, cash_account_id, journal_entry_id, is_ignored, transaction_voucher_links(journal_entry_id, role)')
-      .eq('company_id', companyId)
-      .in('amount', amounts.flatMap((amount) => [amount, -amount]))
-      .gte('date', addDaysIso(days[0]!, -SALARY_PAYOUT_WINDOW_DAYS))
-      .is('invoice_id', null)
-      .is('supplier_invoice_id', null)
-      .order('id', { ascending: true })
-      .range(from, to),
+  const rows = await Promise.all(
+    amounts.map((slice) =>
+      fetchAllRows<BankRow>(({ from, to }) =>
+        supabase
+          .from('transactions')
+          .select('id, date, value_date, amount, currency, cash_account_id, journal_entry_id, is_ignored, transaction_voucher_links(journal_entry_id, role)')
+          .eq('company_id', companyId)
+          .in('amount', slice.flatMap((amount) => [amount, -amount]))
+          .gte('date', addDaysIso(days[0]!, -SALARY_PAYOUT_WINDOW_DAYS))
+          .is('invoice_id', null)
+          .is('supplier_invoice_id', null)
+          .order('id', { ascending: true })
+          .range(from, to),
+      ),
+    ),
   )
-  const inKronor = rows.filter((row) => isLedgerCurrency(row.currency))
+  const inKronor = rows.flat().filter((row) => isLedgerCurrency(row.currency))
   const debits = inKronor.filter((row) => Number(row.amount) < 0 && !row.is_ignored && asked.some(({ salary, run }) => mayPay(row, salary, run)))
   if (debits.length === 0) return NOTHING_AROUND
 
   const [open, orders] = await Promise.all([
     readInSlices<{ id: string }>(debits.map((row) => row.id), (slice) => supabase.from('open_bank_rows').select('id').eq('company_id', companyId).in('id', slice)),
-    fetchAllRows<OrderOfAmount>(({ from, to }) =>
-      supabase
-        .from('payment_orders')
-        .select('id, status, amount, cash_account_id, requested_execution_date, matched_transaction_id, salary_run_id, employee_id')
-        .eq('company_id', companyId)
-        .in('amount', amounts)
-        .order('id', { ascending: true })
-        .range(from, to),
+    Promise.all(
+      amounts.map((slice) =>
+        fetchAllRows<OrderOfAmount>(({ from, to }) =>
+          supabase
+            .from('payment_orders')
+            .select('id, status, amount, cash_account_id, requested_execution_date, matched_transaction_id, salary_run_id, employee_id')
+            .eq('company_id', companyId)
+            .in('amount', slice)
+            .order('id', { ascending: true })
+            .range(from, to),
+        ),
+      ),
     ),
   ])
   if (open.error) throw open.error
   return {
-    ...withoutPaymentsDebits(debits, orders),
+    ...withoutPaymentsDebits(debits, orders.flat()),
     open: new Set(open.data.map((row) => row.id)),
     returns: inKronor.filter((row) => Number(row.amount) > 0),
   }
