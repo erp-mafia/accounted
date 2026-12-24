@@ -23274,6 +23274,7 @@
     "failed_reason_failed": "The bank did not take the payment.",
     "failed_reason_cancelled": "The payment was cancelled before it was paid out.",
     "failed_reason_unsigned": "The bank pays nothing that is not signed.",
+    "failed_reason_not_signed": "Not signed: {reason}.",
     "failed_reason_code": "{reason} The bank's code: {code}.",
     "confirm_and_sign": "Confirm and sign",
     "title_confirm": "Confirm the payee account",

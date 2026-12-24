@@ -244,6 +244,13 @@ describe('listSalariesAfterFailedPayment', () => {
     }
   })
 
+  it('asks for the runs in lists a gateway takes, however many have had a payment that ended', async () => {
+    const runs = Array.from({ length: 120 }, (_, i) => run(`run-${i}`))
+    const db = books(runs.map(({ id }) => refused(`o-${id}`, 'Anna', { salary_run_id: id })), { runs })
+    expect(await listSalariesAfterFailedPayment(db.supabase as unknown as SupabaseClient, COMPANY, PAYDAY)).toHaveLength(120)
+    expect(db.findCalls('salary_runs', 'in').slice(0, 2).map(([, ids]) => (ids as string[]).length)).toEqual([100, 20])
+  })
+
   it('reads the payments alone when none ended, and throws a failed read', async () => {
     const none = createTableMockSupabase({ payment_orders: { data: [] } })
     expect(await listSalariesAfterFailedPayment(none.supabase as unknown as SupabaseClient, COMPANY, PAYDAY)).toEqual([])

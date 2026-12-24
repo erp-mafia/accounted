@@ -23274,6 +23274,7 @@
     "failed_reason_failed": "Banken tog inte emot betalningen.",
     "failed_reason_cancelled": "Betalningen avbröts innan den betalades ut.",
     "failed_reason_unsigned": "Utan signering betalar banken inget.",
+    "failed_reason_not_signed": "Ej signerad: {reason}.",
     "failed_reason_code": "{reason} Bankens kod: {code}.",
     "confirm_and_sign": "Bekräfta och signera",
     "title_confirm": "Bekräfta mottagarkonto",

@@ -40,6 +40,8 @@ export interface BankPaymentsTranslator {
 
 /** status: rejected or failed when the bank refused the payment, cancelled when it was closed there unpaid, unsigned when it waits there in a signing that stopped (failed-payments.ts). */
 export function failedPaymentReasonText(t: BankPaymentsTranslator, status: 'rejected' | 'failed' | 'cancelled' | 'unsigned', code: string | null): string {
+  // How the BankID ended, as Betalningar says it (signingFailureText): the sign dialog's sentence says to try again, and a payment that waits unsigned is cancelled first.
+  if (status === 'unsigned' && code && t.has(`signing_failure_${code}`)) return t('failed_reason_not_signed', { reason: t(`signing_failure_${code}`) })
   if (code && t.has(`provider_${code}`)) return t(`provider_${code}`)
   const plain = t(`failed_reason_${status}`)
   return code ? t('failed_reason_code', { reason: plain, code }) : plain

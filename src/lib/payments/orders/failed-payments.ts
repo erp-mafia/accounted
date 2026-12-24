@@ -26,6 +26,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { addDaysIso, todayIsoStockholm } from '@/lib/dates/iso'
 import { sumOre } from '@/lib/money'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { readInSlices } from '@/lib/supabase/read-in-slices'
 import { SALARY_PAYOUT_WINDOW_DAYS } from '@/lib/transactions/salary-run-payouts'
 import type { InvoicePaymentFailedDue, PaymentsInStoppedSigningDue, SalaryPaymentsFailedDue } from '@/lib/worklist/types'
 import { PAYABLE_SUPPLIER_INVOICE_STATUSES } from '../batch-eligibility'
@@ -190,6 +191,9 @@ function toldTogether<T extends { payee_name: string; amount: number | string; c
   }))
 }
 
+/** Where the read of a company's ended salary payments stops, the newest first: years of them, while the list below looks back a week. */
+const MOST_ENDED = 2_000
+
 interface EndedSalaryRow {
   id: string
   salary_run_id: string
@@ -243,17 +247,20 @@ export async function listSalariesAfterFailedPayment(
   companyId: string,
   today: string = todayIsoStockholm(),
 ): Promise<SalaryPaymentsFailedDue[]> {
-  const ended = await fetchAllRows<EndedSalaryRow>(({ from, to }) =>
-    supabase
-      .from('payment_orders')
-      .select(
-        'id, salary_run_id, employee_id, status, amount, currency, payee_name, requested_execution_date, provider_payment_id, provider_error_code, cancelled_by, signed_at, created_at, updated_at',
-      )
-      .eq('company_id', companyId)
-      .eq('purpose', 'salary')
-      .in('status', BANK_REFUSED_END_STATUSES)
-      .order('id', { ascending: true })
-      .range(from, to),
+  const ended = await fetchAllRows<EndedSalaryRow>(
+    ({ from, to }) =>
+      supabase
+        .from('payment_orders')
+        .select(
+          'id, salary_run_id, employee_id, status, amount, currency, payee_name, requested_execution_date, provider_payment_id, provider_error_code, cancelled_by, signed_at, created_at, updated_at',
+        )
+        .eq('company_id', companyId)
+        .eq('purpose', 'salary')
+        .in('status', BANK_REFUSED_END_STATUSES)
+        .order('created_at', { ascending: false })
+        .order('id', { ascending: true })
+        .range(from, to),
+    { maxRows: MOST_ENDED },
   )
   // The newest of each pay; older ones are history.
   const newest = new Map<string, EndedSalaryRow>()
@@ -263,13 +270,12 @@ export async function listSalariesAfterFailedPayment(
   }
   if (newest.size === 0) return []
 
-  const { data, error } = await supabase
-    .from('salary_runs')
-    .select('id, payment_date, payment_file_generated_at')
-    .eq('company_id', companyId)
-    .in('id', [...new Set([...newest.values()].map((order) => order.salary_run_id))])
+  const { data, error } = await readInSlices<{ id: string; payment_date: string; payment_file_generated_at: string | null }>(
+    [...new Set([...newest.values()].map((order) => order.salary_run_id))],
+    (slice) => supabase.from('salary_runs').select('id, payment_date, payment_file_generated_at').eq('company_id', companyId).in('id', slice),
+  )
   if (error) throw error
-  const runs = new Map(((data ?? []) as Array<{ id: string; payment_date: string; payment_file_generated_at: string | null }>).map((run) => [run.id, run]))
+  const runs = new Map(data.map((run) => [run.id, run]))
   const since = addDaysIso(today, -SALARY_PAYOUT_WINDOW_DAYS)
   const stopped = [...newest.values()].filter((order) => {
     const run = runs.get(order.salary_run_id)
