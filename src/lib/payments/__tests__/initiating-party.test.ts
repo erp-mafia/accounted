@@ -111,7 +111,7 @@ describe('resolveBankFileIds: what each debtor bank requires', () => {
 })
 
 describe('resolveSupplierFileIds: Swedbank ISO 1.0 for supplier and tax files', () => {
-  const ISO1 = { swedbank_iso1_agreement_id: '065566778899B001' }
+  const ISO1 = { swedbank_signer_id: null, swedbank_iso1_agreement_id: '065566778899B001' }
   const iso1Ids = {
     ok: true,
     ids: { swedbank: null, swedbankIso1AgreementId: '065566778899B001', nordeaSignerId: null, nordeaAgreementId: null },
@@ -119,7 +119,7 @@ describe('resolveSupplierFileIds: Swedbank ISO 1.0 for supplier and tax files', 
 
   it('takes the ISO 1.0 agreement number alone, and before the 2.0 ids when both are saved', () => {
     expect(resolveSupplierFileIds('SWEDSESS', ISO1)).toEqual(iso1Ids)
-    expect(resolveSupplierFileIds('swedsessxxx', { ...SWEDBANK, ...ISO1 })).toEqual(iso1Ids)
+    expect(resolveSupplierFileIds('swedsessxxx', { ...ISO1, ...SWEDBANK })).toEqual(iso1Ids)
   })
 
   it('answers as resolveBankFileIds without the number, and at any other bank with it', () => {
@@ -132,7 +132,7 @@ describe('resolveSupplierFileIds: Swedbank ISO 1.0 for supplier and tax files', 
   })
 
   it('never reaches the salary file: resolveBankFileIds still asks for the 2.0 ids', () => {
-    expect(resolveBankFileIds('SWEDSESS', { ...ISO1, swedbank_signer_id: null })).toMatchObject({ ok: false, missing: 'swedbank_ids' })
+    expect(resolveBankFileIds('SWEDSESS', ISO1)).toMatchObject({ ok: false, missing: 'swedbank_ids' })
   })
 })
 
