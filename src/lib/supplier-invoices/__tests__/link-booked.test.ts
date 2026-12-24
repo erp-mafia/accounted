@@ -273,6 +273,40 @@ describe('linkSupplierInvoiceToBookedVoucher', () => {
       expect(written(state)).toBeUndefined()
     })
 
+    // Each project has its own förattestant, and one without a project has a third.
+    const everyProject = policy({ project_attesters: { P1: ['user-1'], P2: ['user-2'] }, pre_attesters: ['user-3'] })
+    const bookedOn = (...projects: string[]) =>
+      toLines(VOUCHER_ID, [
+        ...projects.map((project) => ({ account_number: '6110', debit_amount: 8000 / projects.length, dimensions: { '6': project } })),
+        { account_number: '2641', debit_amount: 2000 },
+        { account_number: '2440', credit_amount: 10000 },
+      ])
+    const attested = { approved_at: '2026-03-03T10:00:00Z' }
+
+    // An attested invoice is asked about no more, so attesting it first would not help.
+    it.each<[string, Tables]>([
+      ['an attested invoice to one on another project', { invoices: [invoice({ items: onProject, ...attested })], lines: bookedOn('P2') }],
+      ['an attested invoice to one that also books another project', { invoices: [invoice({ items: onProject, ...attested })], lines: bookedOn('P1', 'P2') }],
+      ['an attested invoice to one without a project', { invoices: [invoice({ items: onProject, ...attested })] }],
+      ['an attested invoice without a project to one on a project', { invoices: [invoice(attested)], lines: bookedOn('P1') }],
+      ['an invoice that waits for its attest to one on another project', { invoices: [invoice({ items: onProject })], lines: bookedOn('P2') }],
+    ])('refuses to link %s, whose förattestant was never asked', async (_what, tables) => {
+      loadPolicy.mockResolvedValue(everyProject)
+      const state = books(tables)
+      expect(await link(state)).toMatchObject({
+        ok: false,
+        code: 'SI_BOOK_NOT_BOOKABLE',
+        messageSv: expect.stringContaining('Ge verifikatets rader samma projekt som fakturans'),
+        messageEn: expect.stringContaining('the same project as the invoice'),
+      })
+      expect(written(state)).toBeUndefined()
+    })
+
+    it('links an invoice that waits for its attest to one that also books another project, which is then asked too', async () => {
+      loadPolicy.mockResolvedValue(everyProject)
+      expect(await link(books({ invoices: [invoice({ items: onProject })], lines: bookedOn('P1', 'P2') }))).toMatchObject({ ok: true })
+    })
+
     it.each<[string, Tables, AttestPolicy]>([
       [
         'the verifikat books the same project',
@@ -484,6 +518,14 @@ describe('supplierInvoiceBookedVouchers', () => {
       ],
     })
     expect(await find(books({ invoices: [invoice({ items, approved_at: '2026-03-03T10:00:00Z' })] }))).toMatchObject({ candidates: [{ warnings: [] }] })
+  })
+
+  it('says that a verifikat on a project whose förattestant was never asked cannot be linked to an attested invoice', async () => {
+    loadPolicy.mockResolvedValue(policy({ project_attesters: { P1: ['user-1'], P2: ['user-2'] } }))
+    const invoices = [invoice({ items: [{ dimensions: { '6': 'P1' } }], approved_at: '2026-03-03T10:00:00Z' })]
+    expect(await find(books({ invoices, lines: purchaseLines(VOUCHER_ID, { cost: { dimensions: { '6': 'P2' } } }) }))).toMatchObject({
+      candidates: [{ warnings: [{ code: 'LINK_PRE_ATTEST', message_sv: expect.stringContaining('Ge verifikatets rader samma projekt'), message_en: expect.any(String) }] }],
+    })
   })
 
   it('answers an empty list when no verifikat carries the amount', async () => {

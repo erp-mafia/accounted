@@ -15,8 +15,8 @@
  *
  * Which invoices: the ones Bokför takes (book-service.ts), in SEK and under
  * faktureringsmetoden, without periodised rows. Not a självfaktura: its rows
- * are the document we issued. Nor a link that would take away a förattest an unattested invoice
- * needs, which the project on its rows decides.
+ * are the document we issued. Nor a link that would let the invoice past a
+ * förattest, which the project on its rows decides (preAttestCheck).
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import {
@@ -151,7 +151,7 @@ export async function supplierInvoiceBookedVouchers(
     invoiceDate: match.invoiceDate,
   })
   if (found.length === 0) return { ok: true, candidates: [], more: 0 }
-  const dropsPreAttest = await preAttestCheck(supabase, companyId, read)
+  const preAttestRefusal = await preAttestCheck(supabase, companyId, read)
 
   const candidates: BookedVoucherCandidate[] = []
   for (const { entry, lines, warnings: takenBack } of found) {
@@ -159,41 +159,55 @@ export async function supplierInvoiceBookedVouchers(
     if (!verdict.ok) continue
     const { voucher } = verdict.judged
     const warnings = [...takenBack, ...verdict.judged.warnings]
+    const preAttest = preAttestRefusal(verdict.judged)
     candidates.push({
       journal_entry_id: voucher.journalEntryId,
       label: voucher.label,
       entry_date: voucher.entryDate,
       description: voucher.description,
       // Offered all the same: left out, the dialog would say that no verifikat fits.
-      warnings: dropsPreAttest(verdict.judged)
-        ? [...warnings, { code: 'LINK_PRE_ATTEST', message_sv: PRE_ATTEST_REFUSAL.messageSv, message_en: PRE_ATTEST_REFUSAL.messageEn }]
-        : warnings,
+      warnings: preAttest ? [...warnings, { code: 'LINK_PRE_ATTEST', message_sv: preAttest.messageSv, message_en: preAttest.messageEn }] : warnings,
     })
   }
   return { ok: true, ...rankBookedVouchers(candidates, match.invoiceDate) }
 }
 
 /** Said in the dialog before the click, and the link's refusal. */
-const PRE_ATTEST_REFUSAL = {
-  messageSv: 'Verifikatet bokför inte fakturan på samma projekt som fakturans rader, och projektet avgör vem som ska förattestera den. Attestera fakturan först och koppla den sedan.',
-  messageEn: 'The voucher does not book the invoice on the same project as its own rows, and the project decides who must pre-approve it. Approve the invoice first, then link it.',
+const PRE_ATTEST_REFUSALS = {
+  attestFirst: {
+    messageSv: 'Verifikatet bokför inte fakturan på samma projekt som fakturans rader, och projektet avgör vem som ska förattestera den. Attestera fakturan först och koppla den sedan.',
+    messageEn: 'The voucher does not book the invoice on the same project as its own rows, and the project decides who must pre-approve it. Approve the invoice first, then link it.',
+  },
+  sameProject: {
+    messageSv: 'Verifikatet bokför inte fakturan på samma projekt som fakturans rader, och projektet avgör vem som ska förattestera den. Ge verifikatets rader samma projekt som fakturans och koppla den sedan.',
+    messageEn: "The voucher does not book the invoice on the same project as its own rows, and the project decides who must pre-approve it. Give the voucher's rows the same project as the invoice's, then link it.",
+  },
 }
 
-/** Tells whether a förattest that the projects on the invoice's own rows ask for falls away with a verifikat's rows. */
+/**
+ * Tells why a verifikat's rows cannot take the place of the invoice's own
+ * where the project on them decides the förattest; null when they can. One the
+ * invoice waits for does not fall away with its own rows. One the verifikat's
+ * rows ask for has to be asked for still, and an attested invoice is asked
+ * about no more.
+ */
 async function preAttestCheck(
   supabase: SupabaseClient,
   companyId: string,
   { invoice, accountingMethod }: { invoice: LinkableInvoice; accountingMethod: string | null },
-): Promise<(judged: JudgedSupplierVoucher) => boolean> {
-  if (invoice.approved_at) return () => false
+): Promise<(judged: JudgedSupplierVoucher) => (typeof PRE_ATTEST_REFUSALS)[keyof typeof PRE_ATTEST_REFUSALS] | null> {
   const policy = await loadAttestPolicy(supabase, companyId)
-  if (!policyRoutesProjects(policy) || !invoiceNeedsAttest(policy, accountingMethod, { ...invoice, total: Number(invoice.total) })) return () => false
+  if (!policyRoutesProjects(policy) || !invoiceNeedsAttest(policy, accountingMethod, { ...invoice, total: Number(invoice.total) })) return () => null
   const groups = (dimensions: unknown, rows: ReadonlyArray<{ dimensions?: unknown }>) =>
     preAttestGroups(policy, { projects: invoiceProjects(dimensions, rows) }).map((group) => JSON.stringify(group))
-  const needed = groups(invoice.default_dimensions, invoice.items ?? [])
+  const own = groups(invoice.default_dimensions, invoice.items ?? [])
+  const attested = !!invoice.approved_at
   return (judged) => {
-    const kept = new Set(groups(judged.defaultDimensions, judged.rows))
-    return needed.some((group) => !kept.has(group))
+    const booked = groups(judged.defaultDimensions, judged.rows)
+    const fallsAway = !attested && own.some((group) => !booked.includes(group))
+    const isNew = booked.some((group) => !own.includes(group))
+    if (isNew && (attested || fallsAway)) return PRE_ATTEST_REFUSALS.sameProject
+    return fallsAway ? PRE_ATTEST_REFUSALS.attestFirst : null
   }
 }
 
@@ -238,8 +252,8 @@ export async function linkSupplierInvoiceToBookedVoucher(
   const taken = await takenVouchers(supabase, companyId, { ledger: 'supplier', invoiceId: supplierInvoiceId }, voucher ? [voucher] : [])
   if (taken.size > 0) return { ok: false, code: 'SI_REGISTER_VOUCHER_TAKEN' }
 
-  const dropsPreAttest = await preAttestCheck(supabase, companyId, read)
-  if (dropsPreAttest(judged)) return { ok: false, code: 'SI_BOOK_NOT_BOOKABLE', ...PRE_ATTEST_REFUSAL }
+  const preAttest = (await preAttestCheck(supabase, companyId, read))(judged)
+  if (preAttest) return { ok: false, code: 'SI_BOOK_NOT_BOOKABLE', ...preAttest }
 
   const { data: refusal, error } = await supabase.rpc('link_supplier_invoice_registration_voucher', {
     p_company_id: companyId,
