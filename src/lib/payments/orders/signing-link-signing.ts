@@ -27,9 +27,10 @@ export function linkSigningToContinue({ state, batch }: Pick<Awaited<ReturnType<
 
 /**
  * Notes on the link which signing its payments are in: as soon as they are
- * claimed, before the bank is asked for anything. Called once more, without a
- * signing, when the bank has answered, whatever it answered: should that note
- * have been lost, the next press would read the payments as changed elsewhere.
+ * claimed, before the bank is asked for anything, and again once the bank has
+ * answered, should that note have been lost. After a refusal, which names no
+ * signing, it is the one that was claimed: without the note the next press
+ * would read the payments as changed elsewhere.
  */
 export function linkSigningNote({ link, service, log }: SigningLinkRouteContext): (batchId?: string) => Promise<void> {
   let claimed = link.batch_id
@@ -92,8 +93,8 @@ export async function answerLinkRestart(
     linkOrderIds: link.order_ids,
     onClaimed: note,
   })
-  await note()
   if (!outcome.ok) {
+    await note()
     if (outcome.code === 'PAYMENT_SIGNING_NOT_ACTIVE' || outcome.code === 'PAYMENT_SIGNING_NOTHING_TO_SIGN') {
       const signing = linkSigningToContinue(await loadSigningLinkBasket(service, link))
       if (signing && signing.status !== 'created') return answerLinkPoll(ctx, signing.id, input.signer, true)
@@ -102,5 +103,6 @@ export async function answerLinkRestart(
     return sessionFailureResponse({ ...outcome, code }, log, requestId)
   }
   if (outcome.dryRun) return NextResponse.json({ data: outcome.preview })
+  await note(outcome.data.batch_id)
   return NextResponse.json({ data: outcome.data })
 }

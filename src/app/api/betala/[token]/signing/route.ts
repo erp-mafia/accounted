@@ -82,8 +82,11 @@ export const POST = withSigningLinkToken<{ token: string }>('payment_signing.sta
     // refused, continues it instead of reading as payments changed elsewhere.
     onClaimed: note,
   })
-  await note()
-  if (!outcome.ok) return sessionFailureResponse(outcome, log, requestId)
+  if (!outcome.ok) {
+    await note()
+    return sessionFailureResponse(outcome, log, requestId)
+  }
   if (outcome.dryRun) return NextResponse.json({ data: outcome.preview })
+  await note(outcome.data.batch_id)
   return NextResponse.json({ data: outcome.data })
 })

@@ -105,16 +105,9 @@ beforeEach(() => {
   db.setTable('companies', { data: { name: 'Bolaget AB', team_id: null } })
   db.setTable('profiles', { data: { full_name: 'Karin Byråsson' } })
   db.setTable('payment_orders', { data: [orderRow(O1), orderRow(O2)] })
-  // Both tell which signing the payments were claimed into, before the bank is asked for anything.
-  signing.startPaymentSigning.mockImplementation(async (_op, input) => {
-    await input.onClaimed(BATCH)
-    return { ok: true, data: view('awaiting_signature') }
-  })
+  signing.startPaymentSigning.mockResolvedValue({ ok: true, data: view('awaiting_signature') })
   signing.pollPaymentSigning.mockResolvedValue({ ok: true, data: view('awaiting_signature') })
-  signing.restartPaymentSigning.mockImplementation(async (_op, input) => {
-    await input.onClaimed(BATCH)
-    return { ok: true, data: view('awaiting_signature') }
-  })
+  signing.restartPaymentSigning.mockResolvedValue({ ok: true, data: view('awaiting_signature') })
   signing.startSecondSignature.mockResolvedValue({ ok: true, data: view('awaiting_signature') })
 })
 
@@ -506,14 +499,20 @@ describe('POST /api/betala/:token/signing/:id/restart', () => {
     })
     expect(db.payloads('payment_signing_links', 'update')).toEqual([{ batch_id: NEW_BATCH }])
 
-    // Also when the first note of the move was lost and the bank then refused.
-    db.setTable('payment_signing_links', [{ data: link({ batch_id: BATCH }) }, { data: null, error: { code: '08006', message: 'connection reset' } }, { data: null }])
-    signing.restartPaymentSigning.mockImplementation(async (_op, input) => {
-      await input.onClaimed(NEW_BATCH)
-      return { ok: false, code: 'PAYMENT_PROVIDER_UNAVAILABLE' }
-    })
-    expect((await restart(post(`/api/betala/${token}/signing/${BATCH}/restart`, { method: 'qr', personal_number: PN }), idParams(token, BATCH))).status).toBe(503)
-    expect(db.payloads('payment_signing_links', 'update')).toEqual(Array(3).fill({ batch_id: NEW_BATCH }))
+    // Also when the first note of the move was lost, whatever the bank then answered.
+    for (const [answer, status] of [
+      [{ ok: true, data: view('awaiting_signature', NEW_BATCH) }, 200],
+      [{ ok: false, code: 'PAYMENT_PROVIDER_UNAVAILABLE' }, 503],
+    ] as const) {
+      db.setTable('payment_signing_links', [{ data: link({ batch_id: BATCH }) }, { data: null, error: { code: '08006', message: 'connection reset' } }, { data: null }])
+      signing.restartPaymentSigning.mockImplementation(async (_op, input) => {
+        await input.onClaimed(NEW_BATCH)
+        return answer
+      })
+      const before = db.payloads('payment_signing_links', 'update').length
+      expect((await restart(post(`/api/betala/${token}/signing/${BATCH}/restart`, { method: 'qr', personal_number: PN }), idParams(token, BATCH))).status).toBe(status)
+      expect(db.payloads('payment_signing_links', 'update').slice(before)).toEqual([{ batch_id: NEW_BATCH }, { batch_id: NEW_BATCH }])
+    }
   })
 
   it('goes on with the BankID a page loaded while the first press was sending knows nothing of, and says it is over once it is', async () => {
