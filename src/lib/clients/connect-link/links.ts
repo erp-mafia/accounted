@@ -16,6 +16,7 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { actingByraName } from '@/lib/attribution/acting-byra'
+import { credentialUnread } from '@/lib/auth/credential-unread'
 import { getCompanyRole } from '@/lib/auth/require-write'
 import { COMPANY_ADMIN_ROLES } from '@/lib/operations/access'
 import { getBaseUrlForCompany } from '@/lib/email/brand-sender'
@@ -149,7 +150,7 @@ export async function resolveClientLinkToken(service: SupabaseClient, token: str
       .contains('reminder_token_hashes', [hash])
       .maybeSingle())
   }
-  if (error) throw error
+  if (error) throw credentialUnread('The client connect link', error)
   if (!data) return { ok: false, reason: 'unknown' }
   const link = toClientLinkRow(data as Record<string, unknown>)
   if (link.revoked_at) return { ok: false, reason: 'revoked' }

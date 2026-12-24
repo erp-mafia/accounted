@@ -18,6 +18,7 @@
  * the table.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { credentialUnread } from '@/lib/auth/credential-unread'
 import { getBaseUrlForCompany } from '@/lib/email/brand-sender'
 import { bankIdLinkExpiry, bankIdLinkToken, bankIdLinkUrl, readBankIdLinkToken } from './token'
 
@@ -150,11 +151,11 @@ export async function resolveBankIdLink(service: SupabaseClient, token: string, 
     .select('company_id, operation_type')
     .eq('id', read.operationId)
     .maybeSingle()
-  if (operationError) throw operationError
+  if (operationError) throw credentialUnread('The BankID approval link', operationError)
   const op = operation as { company_id: string; operation_type: string } | null
   if (!op || !servesBankIdLink(op.operation_type)) return { ok: false, reason: 'not_found' }
   const { data: company, error: companyError } = await service.from('companies').select('archived_at').eq('id', op.company_id).maybeSingle()
-  if (companyError) throw companyError
+  if (companyError) throw credentialUnread('The BankID approval link', companyError)
   if (!company || (company as { archived_at: string | null }).archived_at) return { ok: false, reason: 'company_archived' }
 
   const existing = await linkRowOf(service, read.operationId, read.expiresAt)
@@ -182,6 +183,6 @@ async function linkRowOf(service: SupabaseClient, operationId: string, expiresAt
     .eq('pending_operation_id', operationId)
     .eq('expires_at', expiresAt)
     .maybeSingle()
-  if (error) throw error
+  if (error) throw credentialUnread('The BankID approval link', error)
   return (data as BankIdLinkRow | null) ?? null
 }

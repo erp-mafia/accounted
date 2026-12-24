@@ -45,9 +45,9 @@ export type BrandSignupGateResult =
       via: 'no_brand' | 'open' | 'allowlist' | 'invite'
     }
   | { allowed: false; brand: Brand }
-  // The brands lookup itself failed (transient DB error). The caller must
-  // fail SAFE (retry / 503), never treat this as an unbranded host, or a
-  // blip would open invite-only signup.
+  // The brands lookup itself, or the read of the invite, failed (transient DB
+  // error). The caller must fail SAFE (retry / 503), never treat this as an
+  // unbranded host, or a blip would open invite-only signup.
   | { allowed: false; brand: null; lookupFailed: true }
 
 /**
@@ -103,12 +103,13 @@ function isLiveInviteFor(row: InviteRow, email: string): boolean {
  * allowlist. Mirrors the acceptance checks in /api/team/accept and
  * /auth/callback, including the byrå-only kind gate on team invites;
  * acceptance re-validates everything, so this gate can stay a read.
- * Fail-closed: a query error on either table reads as invalid.
+ * 'unread' when a table could not be read: the signup is refused, and the
+ * person is asked to try again instead of being told they are not invited.
  */
 async function isValidInviteForEmail(
   inviteToken: string,
   email: string,
-): Promise<boolean> {
+): Promise<boolean | 'unread'> {
   const supabase = createServiceClientNoCookies()
   const tokenHash = hashInviteToken(inviteToken)
 
@@ -119,8 +120,8 @@ async function isValidInviteForEmail(
     .maybeSingle()
 
   if (companyError) {
-    log.error('invite lookup failed; treating as invalid', { message: companyError.message })
-    return false
+    log.error('invite lookup failed; refusing to decide signup gate', { message: companyError.message })
+    return 'unread'
   }
   if (companyInvite) return isLiveInviteFor(companyInvite, email)
 
@@ -131,8 +132,8 @@ async function isValidInviteForEmail(
     .maybeSingle()
 
   if (teamError) {
-    log.error('team invite lookup failed; treating as invalid', { message: teamError.message })
-    return false
+    log.error('team invite lookup failed; refusing to decide signup gate', { message: teamError.message })
+    return 'unread'
   }
   const teamInvite = teamInviteRaw as unknown as
     | (InviteRow & { teams: { kind: string } | null })
@@ -170,9 +171,9 @@ export async function evaluateBrandSignupGate(opts: {
     return { allowed: true, brand, via: 'allowlist' }
   }
 
-  if (opts.inviteToken && (await isValidInviteForEmail(opts.inviteToken, opts.email))) {
-    return { allowed: true, brand, via: 'invite' }
-  }
+  const invited = opts.inviteToken ? await isValidInviteForEmail(opts.inviteToken, opts.email) : false
+  if (invited === 'unread') return { allowed: false, brand: null, lookupFailed: true }
+  if (invited) return { allowed: true, brand, via: 'invite' }
 
   // Observability, not enumeration: log the brand and outcome, never the
   // attempted address.

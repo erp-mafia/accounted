@@ -284,7 +284,7 @@ describe('evaluateBrandSignupGate', () => {
     expect(result.allowed).toBe(false)
   })
 
-  it('fails closed when the team invite lookup errors', async () => {
+  it('fails safe (lookupFailed) when the team invite lookup errors: the person may well be invited', async () => {
     resolveBrandByHostMock.mockResolvedValue(makeBrand())
     mock.enqueueMany([{ data: null }, { data: null }, { data: null, error: { message: 'boom' } }])
 
@@ -294,7 +294,7 @@ describe('evaluateBrandSignupGate', () => {
       inviteToken: 'gnubok_inv_team',
     })
 
-    expect(result.allowed).toBe(false)
+    expect(result).toEqual({ allowed: false, brand: null, lookupFailed: true })
   })
 
   it('does not fall through to team invites when the company invite lookup errors', async () => {
@@ -307,7 +307,7 @@ describe('evaluateBrandSignupGate', () => {
       inviteToken: 'gnubok_inv_team',
     })
 
-    expect(result.allowed).toBe(false)
+    expect(result).toEqual({ allowed: false, brand: null, lookupFailed: true })
     expect(mock.findCall('team_invitations', 'eq')).toBeUndefined()
   })
 })

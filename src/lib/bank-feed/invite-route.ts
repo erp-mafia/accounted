@@ -105,7 +105,12 @@ export function withInviteToken<P extends { token: string }>(operation: string, 
     if (!limiter.allow(token)) return errorResponseFromCode('RATE_LIMITED', log, { requestId, reason: 'signatory token over its budget' })
 
     const service = createServiceClientNoCookies()
-    const resolved = await resolveInviteToken(service, token, { allowConsumedWithinMs: options.stage === 'follow_up' ? CONSUMED_INVITE_GRACE_MS : 0 })
+    let resolved
+    try {
+      resolved = await resolveInviteToken(service, token, { allowConsumedWithinMs: options.stage === 'follow_up' ? CONSUMED_INVITE_GRACE_MS : 0 })
+    } catch (error) {
+      return errorResponse(error, log, { requestId })
+    }
     if (!resolved.ok) return errorResponseFromCode('NOT_FOUND', log, { requestId, reason: `signatory link ${resolved.reason}` })
     const { invite } = resolved
     const inviteLog = log.child({ companyId: invite.company_id, inviteId: invite.id })

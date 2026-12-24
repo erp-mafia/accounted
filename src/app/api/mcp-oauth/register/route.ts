@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server'
 import crypto from 'crypto'
-import { isAllowedRedirectUri, registrableRedirectUris } from '@/lib/auth/oauth-allowlist'
+import { registrableRedirectUris, resolveRedirectUri, type RedirectUriResolution } from '@/lib/auth/oauth-allowlist'
 import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
+import { temporarilyUnavailable } from '@/lib/auth/credential-unread'
 import { checkRateLimit } from '@/lib/auth/rate-limit-http'
 import { truncateIp } from '@/lib/api/v1/with-api-v1'
 import { createLogger } from '@/lib/logger'
@@ -28,7 +29,9 @@ import { createLogger } from '@/lib/logger'
  *  - Per-/24 sliding-window rate-limit prevents the endpoint being used
  *    as a high-rate oracle for enumerating registered URIs.
  *  - Error responses are uniform across "built-in", "DB-registered", and
- *    "disallowed" so an attacker cannot distinguish between them.
+ *    "disallowed" so an attacker cannot distinguish between them. An
+ *    allowlist that could not be read answers 503 instead: it says nothing
+ *    about the URI, and a client told 400 would give the connection up.
  */
 
 const log = createLogger('mcp-oauth/register')
@@ -89,7 +92,12 @@ export async function POST(request: Request) {
   }
   const redirectUris = registrableRedirectUris(requestedUris)
   for (const uri of redirectUris) {
-    if (typeof uri !== 'string' || !(await isAllowedRedirectUri(uri, allowlistClient))) {
+    const resolution: RedirectUriResolution =
+      typeof uri === 'string' ? await resolveRedirectUri(uri, allowlistClient) : { allowed: false }
+    if (!resolution.allowed) {
+      if (resolution.unavailable) {
+        return temporarilyUnavailable('The redirect URIs could not be checked just now. Try again in a moment.')
+      }
       // The origin only: a path can carry a per-user id. Without this line a
       // client whose callbacks changed fails here with nothing in the log.
       log.warn('redirect_uri refused', {

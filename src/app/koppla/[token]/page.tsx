@@ -1,3 +1,4 @@
+import { StandaloneLinkUnread } from '@/components/standalone/StandaloneLinkUnread'
 import { StandaloneMessage } from '@/components/standalone/StandalonePage'
 import type { Metadata } from 'next'
 import { SignatoryConnectPage } from '@/components/bank-feed/SignatoryConnectPage'
@@ -5,6 +6,8 @@ import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
 import { openBankFeedDoor } from '@/lib/bank-feed/door'
 import { describeInvite, resolveInviteToken } from '@/lib/bank-feed/invites'
 import { isEntityType, usesPersonnummerAsOrgNumber } from '@/lib/company/entity-type'
+import { toError } from '@/lib/errors/to-error'
+import { createLogger } from '@/lib/logger'
 
 // The token is the authentication: no session, no company context. The
 // firmatecknare has no account, so the page is never indexed and the error
@@ -23,7 +26,11 @@ function MessageShell({ title, body }: { title: string; body: string }) {
 export default async function KopplaPage({ params }: { params: Promise<{ token: string }> }) {
   const { token } = await params
   const service = createServiceClientNoCookies()
-  const resolved = await resolveInviteToken(service, token)
+  const resolved = await resolveInviteToken(service, token).catch((error: unknown) => {
+    createLogger('koppla-page').error('bank connection link not read', toError(error))
+    return null
+  })
+  if (!resolved) return <StandaloneLinkUnread />
 
   // Unknown, expired and consumed read the same: the link no longer opens
   // anything, and whoever sent it can make a new one.

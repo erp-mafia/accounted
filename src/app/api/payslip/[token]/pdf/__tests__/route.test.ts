@@ -27,6 +27,7 @@ import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
 import { resolvePayslipToken } from '@/lib/salary/payslips/links'
 import { buildPayslipData } from '@/lib/salary/payslips/build-payslip-data'
 import { issuePayslipSections } from '@/lib/salary/payslips/section-snapshot'
+import { credentialUnread } from '@/lib/auth/credential-unread'
 
 const NOT_ISSUED = {
   payslip_sections_issued_at: null,
@@ -74,6 +75,14 @@ describe('GET /api/payslip/[token]/pdf', () => {
     const request = createMockRequest('/api/payslip/t/pdf')
     const response = await GET(request, createMockRouteParams({ token: token('B') }))
     expect(response.status).toBe(404)
+  })
+
+  it('returns 503 with Retry-After when the link could not be read', async () => {
+    vi.mocked(resolvePayslipToken).mockRejectedValue(credentialUnread('The payslip link', { message: 'TypeError: fetch failed' }))
+    const response = await GET(createMockRequest('/api/payslip/t/pdf'), createMockRouteParams({ token: token('U') }))
+    expect(response.status).toBe(503)
+    expect(response.headers.get('Retry-After')).toBe('5')
+    expect(await response.text()).not.toMatch(/not found|fetch failed/i)
   })
 
   it('returns 410 for expired and revoked tokens', async () => {

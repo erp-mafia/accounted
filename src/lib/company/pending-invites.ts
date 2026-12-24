@@ -7,6 +7,9 @@ import { createLogger } from '@/lib/logger'
 
 const log = createLogger('pending-invites')
 
+/** PostgREST's answer to `.single()` when no row matched: the one error that means "no such invitation". */
+const NO_ROW = 'PGRST116'
+
 /**
  * Invite-recovery helpers for the onboarding surfaces.
  *
@@ -205,11 +208,15 @@ export async function acceptPendingInviteByToken(
     const serviceClient = createServiceClient()
     const tokenHash = hashInviteToken(token)
 
-    const { data: invite } = await serviceClient
+    const { data: invite, error: readError } = await serviceClient
       .from('company_invitations')
       .select('id, company_id, email, role, status, expires_at')
       .eq('token_hash', tokenHash)
       .single()
+    if (readError && readError.code !== NO_ROW) {
+      log.error('company invitation not read', toError(readError))
+      return false
+    }
 
     if (
       !invite ||
@@ -259,6 +266,8 @@ export type TeamInviteAcceptOutcome =
   | { status: 'invalid' }
   | { status: 'expired' }
   | { status: 'wrong_email' }
+  /** The invitation could not be read, so nothing is known of it. */
+  | { status: 'unread' }
   | { status: 'error' }
 
 /**
@@ -292,11 +301,15 @@ export async function acceptPendingTeamInviteByToken(
     const serviceClient = createServiceClient()
     const tokenHash = hashInviteToken(token)
 
-    const { data: inviteRaw } = await serviceClient
+    const { data: inviteRaw, error: readError } = await serviceClient
       .from('team_invitations')
       .select('id, team_id, email, role, status, expires_at, company_ids, teams:team_id(name, kind)')
       .eq('token_hash', tokenHash)
       .single()
+    if (readError && readError.code !== NO_ROW) {
+      log.error('team invitation not read', toError(readError))
+      return { status: 'unread' }
+    }
 
     const invite = inviteRaw as unknown as {
       id: string

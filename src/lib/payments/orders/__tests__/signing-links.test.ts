@@ -305,9 +305,11 @@ describe('resolvePaymentSigningLink', () => {
   })
 
   it('throws a failed read instead of calling the link not found', async () => {
-    const timeout = { code: '57014', message: 'canceling statement due to statement timeout' }
-    db.setTable('payment_signing_links', { data: null, error: timeout })
-    await expect(resolvePaymentSigningLink(db.supabase as never, token)).rejects.toMatchObject(timeout)
+    db.setTable('payment_signing_links', { data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } })
+    await expect(resolvePaymentSigningLink(db.supabase as never, token)).rejects.toMatchObject({
+      code: 'TRANSIENT_ERROR',
+      message: expect.stringContaining('statement timeout'),
+    })
   })
 
   it('refuses an expired and a cancelled link', async () => {

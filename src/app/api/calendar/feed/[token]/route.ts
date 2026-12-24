@@ -1,8 +1,10 @@
 import { filterOwedInvoices } from '@/lib/invoices/overdue'
+import { unreadTextResponse } from '@/lib/auth/credential-unread'
 import { createServiceRoleClient } from '@/lib/supabase/service-client'
 import { NextResponse } from 'next/server'
 import { generateCalendarFeed } from '@/lib/calendar/ics-generator'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { toError } from '@/lib/errors/to-error'
 import { createLogger } from '@/lib/logger'
 import type { Deadline, Invoice } from '@/types'
 import { createTokenRateLimiter } from '@/lib/api/token-rate-limit'
@@ -53,9 +55,14 @@ export async function GET(
     .select('*')
     .eq('feed_token', token)
     .eq('is_active', true)
-    .single()
+    .maybeSingle()
 
-  if (feedError || !feed) {
+  // Not a 404: that would say that the feed is gone.
+  if (feedError) {
+    log.error('Error reading the calendar feed', toError(feedError))
+    return unreadTextResponse()
+  }
+  if (!feed) {
     return new NextResponse('Feed not found or inactive', { status: 404 })
   }
 

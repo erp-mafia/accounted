@@ -20,6 +20,7 @@ import {
   type PresentedClient,
 } from '@/lib/auth/oauth-client-auth'
 import { partnerByraRateLimit, partnerClientValue } from '@/lib/auth/oauth-partner-clients'
+import { temporarilyUnavailable } from '@/lib/auth/credential-unread'
 import { getActiveCompanyId } from '@/lib/company/context'
 import { isUuid } from '@/lib/invariants/uuid'
 import { createLogger } from '@/lib/logger'
@@ -172,15 +173,22 @@ async function handleAuthorizationCodeGrant(params: URLSearchParams, presented: 
   const codeHash = hashAuthCode(code)
   const supabase = createServiceClientNoCookies()
 
-  const { error: replayError } = await supabase
+  const { error: spendError } = await supabase
     .from('oauth_used_codes')
     .insert({ code_hash: codeHash })
 
-  if (replayError) {
+  if (spendError?.code === '23505') {
     return NextResponse.json(
       { error: 'invalid_grant', error_description: 'Authorization code already used' },
       { status: 400 }
     )
+  }
+  // Whether the code was used before could not be told: no key is minted, and
+  // the client may send the same exchange again. From here on the code is
+  // spent, so a later failure answers server_error: repeating cannot help.
+  if (spendError) {
+    log.error('authorization code not spent', { code: spendError.code, message: spendError.message })
+    return temporarilyUnavailable('The authorization code could not be checked just now. Try again in a moment.')
   }
 
   // Clean up expired codes (non-blocking, best-effort)
@@ -273,6 +281,14 @@ async function handleAuthorizationCodeGrant(params: URLSearchParams, presented: 
     // The partner row, or the registration, /authorize resolved for this
     // user: several users may each have registered the same URI (crm#1654).
     const resolution = await resolveRedirectUri(payload.redirectUri, supabase, { consentingUserId: payload.userId })
+    // Without its client the key would skip that client's authentication
+    // below: a client nobody could name counts as public.
+    if (!resolution.allowed && resolution.unavailable) {
+      return NextResponse.json(
+        { error: 'server_error', error_description: 'Failed to identify the client' },
+        { status: 500 }
+      )
+    }
     if (resolution.allowed && resolution.kind === 'registered') storedClient = `registered:${resolution.registrationId}`
     if (resolution.allowed && resolution.kind === 'partner') storedClient = partnerClientValue(resolution.slug)
   }
@@ -509,10 +525,8 @@ async function handleRefreshTokenGrant(params: URLSearchParams, presented: Prese
 
   if (error) {
     console.error('[mcp-oauth/token] refresh rotation failed', { code: error.code, message: error.message })
-    return NextResponse.json(
-      { error: 'server_error', error_description: 'Failed to rotate refresh token' },
-      { status: 500 }
-    )
+    // The grant stands, and a repeat gets the same pair ('replayed' below).
+    return temporarilyUnavailable('The refresh token could not be checked just now. Keep it and try again in a moment.')
   }
 
   const result = (Array.isArray(data) ? data[0] : data) as

@@ -1,9 +1,14 @@
 import { NextResponse } from 'next/server'
 import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
+import { unreadTextResponse } from '@/lib/auth/credential-unread'
 import { resolvePayslipToken, isValidPayslipTokenFormat } from '@/lib/salary/payslips/links'
 import { loadPayslip, preparePayslip, renderPayslipPdf } from '@/lib/salary/payslips/load-payslip'
 import { contentDisposition } from '@/lib/api/content-disposition'
 import { createTokenRateLimiter } from '@/lib/api/token-rate-limit'
+import { toError } from '@/lib/errors/to-error'
+import { createLogger } from '@/lib/logger'
+
+const log = createLogger('api/payslip/pdf')
 
 // 20 requests per minute per token, process-local (same limiter as /api/calendar/feed).
 const rateLimiter = createTokenRateLimiter({ max: 20, windowMs: 60_000 })
@@ -31,7 +36,11 @@ export async function GET(
   }
 
   const serviceClient = createServiceClientNoCookies()
-  const resolved = await resolvePayslipToken(serviceClient, token)
+  const resolved = await resolvePayslipToken(serviceClient, token).catch((error: unknown) => {
+    log.error('payslip link not read', toError(error))
+    return null
+  })
+  if (!resolved) return unreadTextResponse()
 
   if (!resolved.ok) {
     if (resolved.reason === 'expired' || resolved.reason === 'revoked') {

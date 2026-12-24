@@ -26295,6 +26295,10 @@
     "signed_waiting_named": "Waiting for {names}. You don't need to do anything more. Once everyone has signed, you can download the signed copy from this link.",
     "and": "and"
   },
+  "link_unread": {
+    "title": "The link could not be opened just now",
+    "body": "We could not read what the link is for. It may still work: reload the page in a moment."
+  },
   "bankid_link_page": {
     "meta_title": "Approve with BankID",
     "invalid_title": "The link is no longer valid",

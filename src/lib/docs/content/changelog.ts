@@ -35,6 +35,10 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
+### API keys: a key that could not be checked (2026-12)
+
+- **Behaviour change: a key that could not be looked up answers \`503 TRANSIENT_ERROR\`, no longer \`401 UNAUTHORIZED\`** (2026-12-24). It says nothing about the key and nothing was run: keep the key, wait the seconds in \`Retry-After\` and send the same request again. \`401\` now means that the key itself is not accepted. \`GET /api/events\` answers the same, an MCP tool call gets a retryable tool error with \`details.retry_after_seconds\`, and the OAuth token endpoint answers \`503 temporarily_unavailable\`: keep the refresh token and try again. Every \`503 TRANSIENT_ERROR\` carries \`Retry-After\`. The API version date is unchanged.
+
 ### Payroll: FoU-avdrag, and the avgifter after it (2026-12)
 
 - **New: \`rd_deduction\` on \`POST /employees\` and \`PATCH /employees/{id}\`** (2026-12-24). The employee works with research or development (lag 2023:747). Every salary run then asks whether the month it is paid out in met the conditions, and a yes takes 20 % of the pay off the arbetsgivaravgifter, never below the ålderspensionsavgift: 7510 and 2731 are booked after it, and the AGI carries ruta 470 and 475 with a lower ruta 487. The answer is given per payslip in the app or with the MCP tool \`gnubok_set_rd_deduction_month\`. The tick alone makes no avdrag: \`:calculate\` warns about each employee nobody has answered for. Employee responses do not return the field. Default \`false\`.

@@ -109,7 +109,7 @@ describe('the signing link poll ends where asking again cannot change the answer
 
   it('asks again after a database error that reads as not found (a missing table)', async () => {
     db.setTable('payment_signing_links', { data: null, error: { code: '42P01', message: 'relation "payment_signing_links" does not exist' } })
-    expect(await pollThroughRoute()).toEqual({ ok: false, status: 500, ends: false })
+    expect(await pollThroughRoute()).toEqual({ ok: false, status: 503, ends: false })
     db.setTable('payment_signing_links', { data: link() })
     signing.pollPaymentSigning.mockRejectedValue({ code: 'P0002', message: 'no data found' })
     expect(await pollThroughRoute()).toEqual({ ok: false, status: 500, ends: false })

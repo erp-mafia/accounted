@@ -2,7 +2,6 @@ import { describe, it, expect, vi, afterEach } from 'vitest'
 import {
   builtInRedirectProvider,
   capScopesForRole,
-  isAllowedRedirectUri,
   isBuiltInRedirectUri,
   lookupCompanyRole,
   nativeAppScheme,
@@ -342,7 +341,8 @@ describe('resolveRedirectUri', () => {
 
     it('fails closed for partners when the table cannot be read, and the registrations still answer', async () => {
       const sb = fakeClient(WITH_PARTNERS, 'oauth_partner_clients')
-      expect(await resolveRedirectUri('https://gateway.example.com/upstream/b/callback', sb)).toEqual({ allowed: false })
+      expect(await resolveRedirectUri('https://gateway.example.com/upstream/b/callback', sb)).toEqual({ allowed: false, unavailable: true })
+      expect(await resolveRedirectUri('https://evil.example/cb', sb, { consentingUserId: 'user-1' })).toEqual({ allowed: false, unavailable: true })
       expect(await resolveRedirectUri('https://mine.example/cb', sb, { consentingUserId: 'user-1' })).toMatchObject({ allowed: true, kind: 'registered', registrationId: 'reg-3' })
     })
   })
@@ -440,20 +440,22 @@ describe('resolveRedirectUri', () => {
     expect(await resolveRedirectUri('https://nowhere.example/cb', fakeClient(DB))).toEqual({ allowed: false })
   })
 
-  it('fails closed when the registration lookup errors', async () => {
+  // Denied all the same, but told apart from a URI that is refused: the
+  // caller answers that it could not check.
+  it('fails closed when the registration lookup errors, and says that it could not check', async () => {
     const result = await resolveRedirectUri(
       'https://mine.example/cb',
       fakeClient(DB, 'oauth_client_registrations'),
       { consentingUserId: 'user-1' },
     )
-    expect(result).toEqual({ allowed: false })
+    expect(result).toEqual({ allowed: false, unavailable: true })
   })
 
-  it('fails closed when the shared-company check errors', async () => {
+  it('fails closed when the shared-company check errors, and says that it could not check', async () => {
     const result = await resolveRedirectUri('https://app.example.com/cb', fakeClient(DB, 'company_members'), {
       consentingUserId: 'user-1',
     })
-    expect(result).toEqual({ allowed: false })
+    expect(result).toEqual({ allowed: false, unavailable: true })
   })
 
   it('fails closed when no client is given and none can be constructed', async () => {
@@ -467,16 +469,6 @@ describe('resolveRedirectUri', () => {
   it('returns not allowed for empty / non-string inputs', async () => {
     expect(await resolveRedirectUri('')).toEqual({ allowed: false })
     expect(await resolveRedirectUri(undefined as unknown as string)).toEqual({ allowed: false })
-  })
-})
-
-describe('isAllowedRedirectUri', () => {
-  it('is the boolean view of resolveRedirectUri', async () => {
-    expect(await isAllowedRedirectUri('https://claude.ai/api/cb')).toBe(true)
-    expect(await isAllowedRedirectUri('https://mine.example/cb', fakeClient(DB), { consentingUserId: 'user-1' })).toBe(true)
-    expect(await isAllowedRedirectUri('https://evil.example/cb', fakeClient(DB), { consentingUserId: 'user-1' })).toBe(false)
-    expect(await isAllowedRedirectUri('https://evil.example/cb', fakeClient(DB))).toBe(true)
-    expect(await isAllowedRedirectUri('', fakeClient(DB))).toBe(false)
   })
 })
 
