@@ -134,7 +134,7 @@ export type SpecificationAmounts = Map<string, { amount: number; unconverted_fx_
 /**
  * Compute the specification amounts for the provider accounts, one read per
  * source (the two reskontra tie-outs and the vacation liability). A failed
- * source is logged and leaves null for its accounts.
+ * source is logged and its accounts stay null.
  */
 export function loadSpecificationAmounts(
   supabase: SupabaseClient,
@@ -170,8 +170,9 @@ async function readSpecificationAmounts(
   snapshot: BalanceSheetSnapshot,
   onlyAccounts?: ReadonlySet<string>,
 ): Promise<SpecificationAmounts> {
-  const out: SpecificationAmounts = new Map()
   const wants = (n: string) => !onlyAccounts || onlyAccounts.has(n)
+  // Unread until its source answers.
+  const out: SpecificationAmounts = new Map(Object.keys(SPECIFICATION_PROVIDERS).filter(wants).map((n) => [n, null]))
   const tasks: Array<Promise<void>> = []
 
   if (wants(RECEIVABLES_ACCOUNT)) {
@@ -180,10 +181,7 @@ async function readSpecificationAmounts(
         .then((r) => {
           out.set(RECEIVABLES_ACCOUNT, { amount: roundOre(r.total_outstanding), unconverted_fx_count: r.unconverted_fx_count })
         })
-        .catch((err) => {
-          out.set(RECEIVABLES_ACCOUNT, null)
-          log.warn('AR specification failed', { companyId, error: String(err) })
-        }),
+        .catch((err) => log.warn('AR specification failed', { companyId, error: String(err) })),
     )
   }
   if (wants(PAYABLES_ACCOUNT)) {
@@ -193,10 +191,7 @@ async function readSpecificationAmounts(
           // Liabilities carry credit balances: negative in ledger sign.
           out.set(PAYABLES_ACCOUNT, { amount: roundOre(-r.total_outstanding), unconverted_fx_count: r.unconverted_fx_count })
         })
-        .catch((err) => {
-          out.set(PAYABLES_ACCOUNT, null)
-          log.warn('AP specification failed', { companyId, error: String(err) })
-        }),
+        .catch((err) => log.warn('AP specification failed', { companyId, error: String(err) })),
     )
   }
   if (wants('2920') || wants('2940')) {
@@ -209,11 +204,7 @@ async function readSpecificationAmounts(
           if (wants('2920')) out.set('2920', { amount: roundOre(-r.totals.accruedAmount), unconverted_fx_count: 0 })
           if (wants('2940')) out.set('2940', { amount: roundOre(-r.totals.accruedAvgifter), unconverted_fx_count: 0 })
         })
-        .catch((err) => {
-          if (wants('2920')) out.set('2920', null)
-          if (wants('2940')) out.set('2940', null)
-          log.warn('vacation specification failed', { companyId, error: String(err) })
-        }),
+        .catch((err) => log.warn('vacation specification failed', { companyId, error: String(err) })),
     )
   }
   await Promise.all(tasks)
