@@ -28,20 +28,17 @@ import type { SupabaseDataClient } from '@/lib/supabase/data-client'
 import { isCashLedger } from '@/lib/bookkeeping/bank-leg'
 import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
-import { debitInExecutionWindow } from '@/lib/dates/debit-window'
+import { debitInExecutionWindow, SALARY_PAYOUT_WINDOW_DAYS } from '@/lib/dates/debit-window'
 import { addDaysIso } from '@/lib/dates/iso'
 import { toError } from '@/lib/errors/to-error'
 import { createLogger } from '@/lib/logger'
 import { equalOre } from '@/lib/money'
 import type { PaymentOrderRow } from '@/lib/payments/orders/types'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { listPaymentsPaidTwice } from '@/lib/worklist/paid-twice'
 import type { Transaction } from '@/types'
 
 const log = createLogger('salary-run-payouts')
-
-/** The window, in days either side, a payout may sit from the run's payment date. */
-export const SALARY_PAYOUT_WINDOW_DAYS = 7
-
 
 export interface SalaryRunPayout {
   journal_entry_id: string
@@ -114,8 +111,9 @@ function isOpenPayoutCandidate(tx: AskedRow): boolean {
 /**
  * The salary-run payouts among `transactions`. Reads nothing when no row is
  * an open outbound row in the ledger currency; otherwise one salary_runs
- * read, the verifikat, lines, links and cash accounts only when a booked run
- * sits in the window, and the bank payments only when a paid one does.
+ * read, the payments paid twice only when a run sits in the window, the
+ * verifikat, lines, links and cash accounts only when a booked one does, and
+ * the bank payments only when a paid one does.
  * `withoutRunFor` names the rows to check for a missing run (the ones a
  * net-salary booking was proposed for); the employee count is read only when
  * one of them has no run nearby.
@@ -159,15 +157,28 @@ export async function findSalaryRunPayouts(
     if ((count ?? 0) > 0) for (const tx of lonely) without_run.add(tx.id)
   }
 
-  const links = await findBookedRunPayouts(supabase, companyId, asked, runs)
+  // A row Att göra tells of as a payment leaving the account twice pays out no run.
+  const extra = runs.length > 0 ? await readExtraRows(supabase, companyId) : new Set<string>()
+  const payouts = asked.filter((tx) => !extra.has(tx.id))
+  const links = await findBookedRunPayouts(supabase, companyId, payouts, runs)
   // The links stand on their own: a failed read of the payments costs only to_book.
-  const to_book = await findRunsToBook(supabase, companyId, asked.filter((tx) => !links.has(tx.id)), runs).catch(
+  const to_book = await findRunsToBook(supabase, companyId, payouts.filter((tx) => !links.has(tx.id)), runs).catch(
     (err: unknown) => {
       log.warn('salary payments read failed; the links stand', { error: toError(err).message })
       return new Map<string, SalaryRunToBook>()
     },
   )
   return { links, to_book, without_run }
+}
+
+/** The extra rows of the payments that left the account twice. None when they cannot be read: the closest row stands. */
+async function readExtraRows(supabase: SupabaseDataClient, companyId: string): Promise<ReadonlySet<string>> {
+  try {
+    return new Set((await listPaymentsPaidTwice(supabase, companyId)).map((due) => due.transaction_id))
+  } catch (err) {
+    log.warn('payments paid twice read failed; the closest row is offered', { error: toError(err).message })
+    return new Set()
+  }
 }
 
 /** The rows a booked run's verifikat pays out, by transaction id. */

@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { createQueuedMockSupabase } from '@/tests/helpers'
 import {
   correctedOriginalOf,
+  correctedVouchersOf,
   correctionChainDepth,
   CORRECTION_CHAIN_GUARD_DEPTH,
   liveEntryOf,
@@ -147,16 +148,45 @@ describe('correctionChainDepth', () => {
   })
 })
 
-describe('correctedOriginalOf', () => {
-  function sourced(
-    id: string,
-    links: { correction_of_id?: string | null; reverses_id?: string | null },
-    source: { source_type: string; source_id: string | null },
-  ) {
-    const base = row(id, links)
-    return { data: { ...(base.data as object), ...source }, error: null }
-  }
+function sourced(
+  id: string,
+  links: { correction_of_id?: string | null; reverses_id?: string | null },
+  source: { source_type: string; source_id: string | null },
+) {
+  const base = row(id, links)
+  return { data: { ...(base.data as object), ...source }, error: null }
+}
 
+describe('correctedVouchersOf', () => {
+  it('answers every verifikat on the way back to the original, the nearest first', async () => {
+    results = [
+      sourced('c1', { correction_of_id: 'orig' }, { source_type: 'correction', source_id: null }),
+      sourced('orig', {}, { source_type: 'invoice_created', source_id: 'inv-1' }),
+    ]
+    const supabase = makeClient()
+    expect(await correctedVouchersOf(supabase as never, 'company-1', { id: 'c2', correction_of_id: 'c1' })).toEqual([
+      { id: 'c1', source_type: 'correction', source_id: null },
+      { id: 'orig', source_type: 'invoice_created', source_id: 'inv-1' },
+    ])
+  })
+
+  it('answers none, without a read, for one that corrects nothing', async () => {
+    const supabase = makeClient()
+    expect(await correctedVouchersOf(supabase as never, 'company-1', { id: 'orig' })).toEqual([])
+    expect(supabase.from).not.toHaveBeenCalled()
+  })
+
+  it('answers null, not the part it read, when a parent is not found', async () => {
+    results = [
+      sourced('c1', { correction_of_id: 'gone' }, { source_type: 'correction', source_id: null }),
+      { data: null, error: { message: 'no rows', code: 'PGRST116' } },
+    ]
+    const supabase = makeClient()
+    expect(await correctedVouchersOf(supabase as never, 'company-1', { id: 'c2', correction_of_id: 'c1' })).toBeNull()
+  })
+})
+
+describe('correctedOriginalOf', () => {
   it('answers the verifikat a correction corrects, with its source columns, in one read', async () => {
     results = [sourced('orig', {}, { source_type: 'supplier_invoice_registered', source_id: 'si-1' })]
     const supabase = makeClient()

@@ -46,9 +46,9 @@
  * everything paid before.
  */
 
-import type { SupabaseClient } from '@supabase/supabase-js'
 import { roundOre, sumOre } from '@/lib/money'
 import { ENDED_UNPAID_PAYMENT_ORDER_STATUSES, type PaymentOrderStatus } from '@/lib/payments/orders/status'
+import type { SupabaseDataClient } from '@/lib/supabase/data-client'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { readInSlices } from '@/lib/supabase/read-in-slices'
 import { effectiveNetPayout, type EffectiveNetInput } from './effective-net'
@@ -302,7 +302,7 @@ interface AnswerRow {
  * answer_earlier_salary_pay keeps on the payment's own log.
  */
 async function readChainPayments(
-  supabase: SupabaseClient,
+  supabase: SupabaseDataClient,
   companyId: string,
   correctionId: string,
   runs: ReadonlyMap<string, ChainRunRow>,
@@ -365,7 +365,7 @@ export type LoadPaidBeforeResult = { ok: true; paidBefore: CorrectionPaidBefore 
  * company_id (the v1 and MCP doors run on a service-role client).
  */
 export async function loadCorrectionPaidBefore(
-  supabase: SupabaseClient,
+  supabase: SupabaseDataClient,
   companyId: string,
   run: PayableRunRef,
 ): Promise<LoadPaidBeforeResult> {

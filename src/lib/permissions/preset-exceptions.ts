@@ -50,6 +50,7 @@ export const INVOICER_OUTSIDE_ALLOWLIST: readonly string[] = [
   'POST /api/invoices/:id/peppol',
   'POST /api/invoices/:id/peppol/send',
   'POST /api/invoices/:id/refresh-exchange-rate',
+  'POST /api/invoices/:id/registration-voucher',
   'POST /api/invoices/:id/resend',
   'POST /api/invoices/:id/send-payment-confirmation',
   'POST /api/invoices/:id/uncredit',

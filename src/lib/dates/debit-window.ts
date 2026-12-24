@@ -11,6 +11,9 @@ import { addDaysIso } from './iso'
 export const DEBIT_WINDOW_DAYS_BEFORE = 1
 export const DEBIT_WINDOW_DAYS_AFTER = 3
 
+/** The window, in days either side, a bank row that pays a salary run out may sit from the run's payment date. */
+export const SALARY_PAYOUT_WINDOW_DAYS = 7
+
 /** Whether the debit's booking date or value date lies in the order's execution window. */
 export function debitInExecutionWindow(
   debit: { date: string; value_date?: string | null },

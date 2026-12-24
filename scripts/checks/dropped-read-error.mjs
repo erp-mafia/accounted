@@ -20,9 +20,11 @@
  * collections, booking-review, posting, customer-loss, spend, the event
  * handlers and the v1 API helpers), the API routes that serve them (ROUTES,
  * also under v1/companies/[companyId]/), and the skatteverket and mcp-server
- * extensions. Everywhere else under lib/, app/ and extensions/, only the reads
- * that find a row by what somebody presented, or take the stored secret it is
- * compared with (CREDENTIAL_LOOKUP).
+ * extensions. The same for the connections to a previous accounting system
+ * (lib/providers, the arcim-migration extension): a read that failed there told
+ * a customer to make a working connection again. Everywhere else under lib/,
+ * app/ and extensions/, only the reads that find a row by what somebody
+ * presented, or take the stored secret it is compared with (CREDENTIAL_LOOKUP).
  *
  * Flagged, for a PostgREST read (`.from(...).select(...)`, `.rpc(...)` or
  * `readInSlices(...)`, which answers the same way):
@@ -35,8 +37,10 @@
  *     where the code takes `read.data` or `read.count` (or destructures it
  *     without `error`) and never reads `read.error`.
  * The read may be a variable (`const query = supabase.from(...)...`) declared
- * in an enclosing block, or a filter's answer that is chained on
- * (`onlyOpen(supabase.from(...).select(...)).limit(1)`).
+ * in an enclosing block, a filter's answer that is chained on
+ * (`onlyOpen(supabase.from(...).select(...)).limit(1)`), or stand inside a
+ * wrapper that answers what the read answers (HANDS_ANSWER_ON:
+ * `queryInExecutionBudget(supabase.from(...).select(...), options)`).
  *
  * Not flagged, because nothing is known to be dropped:
  *   - a kept answer that is handed on whole: passed to a call
@@ -72,15 +76,15 @@ export const DROPPED_READ_ERROR_HINT = [
 
 const AREAS =
   'api/v1|bokslut|bolaget|booking-review|bookkeeping|collections|core/bookkeeping|customer-loss|events/handlers|expenses|' +
-  'import|invoices|operations|payments|pending-operations|pos-sales|posting|reconciliation|salary|skatteverket|spend|' +
-  'supplier-invoices|tax|transactions|vat|webshop-orders'
+  'import|invoices|operations|payments|pending-operations|pos-sales|posting|providers|reconciliation|salary|skatteverket|' +
+  'spend|supplier-invoices|tax|transactions|vat|webshop-orders'
 /** The API folders that serve those areas: the session routes and the v1 routes name some of them differently. */
 const ROUTES =
   'accrual-schedules|betala|bookkeeping|expense-claims|extensions|fiscal-periods|import|invoices|journal-entries|' +
   'payment-orders|payments|pending-operations|pos-sales|reconciliation|recurring-invoice-schedules|reports/vat-declaration|' +
   'salary|salary-runs|skatteverket|supplier-invoices|supplier-payment-batches|tax-deadlines|transactions|vat|webshop-orders'
-/** The extensions that file with Skatteverket or book through the MCP tools. */
-const EXTENSIONS = 'mcp-server|skatteverket'
+/** The extensions that file with Skatteverket, book through the MCP tools or bring in the books of a previous system. */
+const EXTENSIONS = 'arcim-migration|mcp-server|skatteverket'
 const MONEY_PATH = new RegExp(
   `^(?:lib/(?:${AREAS})|app/api/(?:v1/companies/\\[companyId\\]/)?(?:${ROUTES})|extensions/general/(?:${EXTENSIONS}))/`,
 )
@@ -153,6 +157,9 @@ function initializerOf(name, from) {
 
 const WRITES = ['insert', 'update', 'upsert', 'delete']
 
+/** Wrappers that hold a query to a deadline and answer what it answers, its `error` included. */
+const HANDS_ANSWER_ON = new Set(['queryInExecutionBudget', 'withinMigrationDeadline'])
+
 /**
  * Whether awaiting `expr` answers a PostgREST `{ data, error }` of a read.
  * `called` is what the chain calls on the way down to its root.
@@ -175,6 +182,9 @@ function isRead(expr, called = new Set(), depth = 0) {
   // handed the query and whose answer is chained on is a query itself. Awaited
   // as it is, the helper's answer is its own and nothing is known about it.
   if (ts.isIdentifier(callee) && callee.text === 'readInSlices') return called.size === 0
+  if (ts.isIdentifier(callee) && HANDS_ANSWER_ON.has(callee.text)) {
+    return called.size === 0 && expr.arguments.length > 0 && isRead(expr.arguments[0], called, depth + 1)
+  }
   if (ts.isIdentifier(callee)) return called.size > 0 && expr.arguments.length > 0 && isRead(expr.arguments[0], called, depth + 1)
   if (!ts.isPropertyAccessExpression(callee)) return false
   const method = callee.name.text

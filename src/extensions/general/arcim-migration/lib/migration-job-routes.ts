@@ -61,8 +61,9 @@ function registryRefusal(code: string, status: number) {
 
 /**
  * Fill the consent's durable source identity from the provider before the RPC
- * needs it (see ensureConsentSourceIdentity). Returns a response only when the
- * credentials open a different company than the one being imported into.
+ * needs it (see ensureConsentSourceIdentity). Returns a response when the
+ * credentials open a different company than the one being imported into, the
+ * subscription at the provider refuses, or the connection could not be read.
  */
 async function sourceIdentityRefusal(ctx: ExtensionContext, consentId: string): Promise<NextResponse | null> {
   try {
@@ -82,9 +83,11 @@ async function sourceIdentityRefusal(ctx: ExtensionContext, consentId: string): 
     // the same, and that code's sentence says what to change.
     const refused = subscriptionRefusal(e)
     if (refused) return errorResponseFromCode(refused, ctx.log, { details: { consentId } })
-    // Anything else is left for the RPC to judge; it names what is missing.
-    ctx.log.warn('provider migration source identity lookup failed', { consentId, reason: e instanceof Error ? e.message : 'unknown' })
-    return null
+    // What the provider did not answer is 'unavailable' above, and the RPC
+    // judges it. This is a read of our own that failed: the RPC would say
+    // that the provider withheld the identity, and to connect again.
+    ctx.log.error('provider migration source identity lookup failed', e, { consentId })
+    return error('MIGRATION_LOOKUP_FAILED', 500)
   }
 }
 

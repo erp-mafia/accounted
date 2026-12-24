@@ -23,11 +23,11 @@ vi.mock('../mail-reader-state', () => ({
   listAllReadableMailboxes: vi.fn(),
 }))
 vi.mock('../connections', () => ({ getAccessToken: vi.fn() }))
-vi.mock('../mail-reader', () => ({ runMailReader: vi.fn() }))
+vi.mock('../mail-reader', () => ({ MAILBOX_ROOM_MS: 160_000, runMailReader: vi.fn() }))
 vi.mock('../search-service', () => ({ canonicalOrigin: () => 'https://app.example' }))
 
 import { getAccessToken, type MailConnectionRow } from '../connections'
-import { runMailReader, type MailReaderSummary } from '../mail-reader'
+import { MAILBOX_ROOM_MS, runMailReader, type MailReaderSummary } from '../mail-reader'
 import {
   clearReaderWatch,
   listAllReadableMailboxes,
@@ -518,6 +518,12 @@ describe('readPushedMailboxes', () => {
     expect(await go({ deadlineAt: NOW + 100_000 })).toEqual([])
     expect(runMailReader).not.toHaveBeenCalled()
     expect(sleep).not.toHaveBeenCalled()
+  })
+
+  it('starts no read the reader would not begin a mailbox in (MAILBOX_ROOM_MS): the mark stays', async () => {
+    vi.mocked(pushStates).mockResolvedValue(states([[MAILBOX_A, marked()], [MAILBOX_B, marked()]]))
+    expect(await go({ deadlineAt: NOW + MAILBOX_ROOM_MS - 1 })).toEqual([])
+    expect(runMailReader).not.toHaveBeenCalled()
   })
 
   it('stops at once when the reader stopped the run', async () => {

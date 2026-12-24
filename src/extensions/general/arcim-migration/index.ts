@@ -103,6 +103,7 @@ import { refusedByCompanyContext } from '@/lib/company/company-context-refusal'
 import { userFacingCode } from '@/lib/errors/user-facing'
 import { SIEIntakeNotFoundError, SIEIntakePathError, SIEJobDatabaseError, SIEJobValidationError } from '@/lib/import/sie-jobs'
 import { sieJobValidationResponse } from '@/lib/import/sie-job-validation-response'
+import { dbError } from '@/lib/errors/db-error'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
 import {
   requireFlowInitiator,
@@ -435,6 +436,7 @@ export const arcimMigrationExtension: Extension = {
 
           // Get SIE import history
           const SIE_IMPORT_COLUMNS = 'id, filename, status, accounts_count, transactions_count, company_name, fiscal_year_start, fiscal_year_end, imported_at, created_at'
+          // read-error-ignored: a list for display; whether an import exists is asked below
           const { data: sieImports } = await supabase
             .from('sie_imports')
             .select(SIE_IMPORT_COLUMNS)
@@ -446,8 +448,10 @@ export const arcimMigrationExtension: Extension = {
           // EXISTS is asked on its own: failed and replaced rows can push the
           // completed one out of the newest-10 window, and the wizard then
           // gated Visma/Bokio behind "SIE krävs först" for a company that had
-          // imported. Same predicate as the /migrate guard.
-          const { data: latestCompletedSieImport } = await whereMigrationImportInPlace(
+          // imported. Same predicate as the /migrate guard. A lookup that
+          // failed is no "no": it fails the status, and the page asks for no
+          // SIE file on it.
+          const { data: latestCompletedSieImport, error: latestCompletedError } = await whereMigrationImportInPlace(
             supabase
               .from('sie_imports')
               .select(SIE_IMPORT_COLUMNS)
@@ -456,6 +460,7 @@ export const arcimMigrationExtension: Extension = {
             .order('created_at', { ascending: false })
             .limit(1)
             .maybeSingle()
+          if (latestCompletedError) throw dbError(latestCompletedError, 'The completed SIE import could not be read')
 
           // Get entity counts (to show what's already been imported), and the
           // latest connect that never got a token so the wizard can offer to
@@ -463,24 +468,26 @@ export const arcimMigrationExtension: Extension = {
           // policy).
           const { createServiceClient } = await import('@/lib/supabase/server')
           const service = createServiceClient()
-          const [
-            { count: customerCount },
-            { count: supplierCount },
-            { count: invoiceCount },
-            unfinishedConnect,
-          ] = await Promise.all([
+          const [customers, suppliers, invoices, unfinishedConnect] = await Promise.all([
             supabase.from('customers').select('*', { count: 'exact', head: true }).eq('company_id', companyId),
             supabase.from('suppliers').select('*', { count: 'exact', head: true }).eq('company_id', companyId),
             supabase.from('invoices').select('*', { count: 'exact', head: true }).eq('company_id', companyId),
             findUnfinishedConnect(service, companyId),
           ])
+          // One line for display. With a count missing it would say that a
+          // register came in empty, so it is left out whole (no line at 0).
+          const countError = customers.error ?? suppliers.error ?? invoices.error
+          if (countError) moduleLog.warn('register counts unavailable', { companyId, error: countError.message })
+          const entityCounts = countError
+            ? { customers: 0, suppliers: 0, invoices: 0 }
+            : { customers: customers.count ?? 0, suppliers: suppliers.count ?? 0, invoices: invoices.count ?? 0 }
           // Whether each stored key still has work to do, so a finished
           // migration can say the key is no longer used and offer to remove
           // it (crm#1476). Display only: a failed read says nothing.
           const keyUseFacts = consents.length > 0
             ? await readProviderKeyUseFacts(service, companyId, {
               hasCompletedSieImport: latestCompletedSieImport != null,
-              importedRecords: (customerCount ?? 0) + (supplierCount ?? 0) + (invoiceCount ?? 0),
+              importedRecords: entityCounts.customers + entityCounts.suppliers + entityCounts.invoices,
               newestConsentId: consents[0]?.id ?? null,
             }).catch((error: unknown) => {
               moduleLog.warn('provider key use unavailable', {
@@ -577,11 +584,7 @@ export const arcimMigrationExtension: Extension = {
             underlagOnReplacedCopies,
             underlagNotFetched,
             fortnoxTopup,
-            entityCounts: {
-              customers: customerCount ?? 0,
-              suppliers: supplierCount ?? 0,
-              invoices: invoiceCount ?? 0,
-            },
+            entityCounts,
             // The providers this deployment can connect, so the wizard offers
             // no card the /connect gate refuses (WINT ships dark).
             enabledProviders: enabledProviders().map(p => p.id),
@@ -694,15 +697,15 @@ export const arcimMigrationExtension: Extension = {
           if (pending.length > 0) {
             const svc = createSvc()
             for (const p of pending) {
-              const { data: tokens } = await svc
+              const { data: tokens, error: tokensError } = await svc
                 .from('provider_consent_tokens')
-                // consent_id is the PK: there is no `id` column. Selecting `id`
-                // errors silently (only `data` is read), so `tokens` was always
-                // null and the reuse branch below never fired, deleting valid
-                // status-0 consents as "abandoned".
+                // consent_id is the PK: there is no `id` column.
                 .select('consent_id')
                 .eq('consent_id', p.id)
                 .limit(1)
+              // Not "no tokens": below, an attempt without tokens is deleted as
+              // abandoned, and one that has them is a working connection.
+              if (tokensError) throw dbError(tokensError, 'The tokens of an earlier connection could not be read')
               if (tokens && tokens.length > 0) {
                 // Tokens exist: reuse this consent, skip credential entry
                 if (ctx.settings) {
@@ -1202,7 +1205,11 @@ export const arcimMigrationExtension: Extension = {
               callbackConsentId,
             )
           }
-          const reason = error instanceof Error ? error.message : 'Okänt fel vid tokenutbyte.'
+          // An error of ours with a registry code (credentialUnread: the
+          // connection could not be read just now) is told in its words.
+          const code = (error as { code?: unknown } | null)?.code
+          const known = typeof code === 'string' ? getErrorEntry(code)?.message_sv : undefined
+          const reason = known ?? (error instanceof Error ? error.message : 'Okänt fel vid tokenutbyte.')
           return respondWithError(reason, callbackConsentId)
         }
       },
@@ -1345,7 +1352,7 @@ export const arcimMigrationExtension: Extension = {
           // it as imported (findOverlappingPeriodImports), one base a year.
           // The SIE data the entities need is the previous system's books,
           // which a mailed register file is not.
-          const [{ data: completedImports }, { count: sieImportCount }] = await Promise.all([
+          const [completedImports, ledgerImports] = await Promise.all([
             whereSieImportInPlace(
               supabase
                 .from('sie_imports')
@@ -1359,8 +1366,10 @@ export const arcimMigrationExtension: Extension = {
                 .eq('company_id', companyId),
             ),
           ])
+          const importsError = completedImports.error ?? ledgerImports.error
+          if (importsError) throw dbError(importsError, 'The completed SIE imports could not be read')
           const importedFiscalYears = [...new Set(
-            ((completedImports ?? []) as { fiscal_year_start: string | null }[])
+            ((completedImports.data ?? []) as { fiscal_year_start: string | null }[])
               .map((row) => (row.fiscal_year_start ? Number(row.fiscal_year_start.slice(0, 4)) : NaN))
               .filter((year) => Number.isInteger(year)),
           )].sort((a, b) => a - b)
@@ -1384,7 +1393,7 @@ export const arcimMigrationExtension: Extension = {
             // skips them when the source has more years than one run takes.
             importedFiscalYears,
             assetStats,
-            hasSieData: (sieImportCount ?? 0) > 0,
+            hasSieData: (ledgerImports.count ?? 0) > 0,
           })
         } catch (error) {
           logRunFailure(log, 'arcim preview failed', error)
@@ -2645,13 +2654,18 @@ export const arcimMigrationExtension: Extension = {
         }
 
         // Verify consent belongs to this company before mutating
-        const { data: consent } = await supabase
+        const { data: consent, error: consentError } = await supabase
           .from('provider_consents')
           .select('id')
           .eq('id', consentId)
           .eq('company_id', companyId)
-          .single()
+          .maybeSingle()
 
+        // 22P02: an id that is no id names no connection.
+        if (consentError && consentError.code !== '22P02') {
+          moduleLog.error('arcim accept: the connection could not be read', consentError, { consentId })
+          return errorResponseFromCode('PROVIDER_ACCEPT_FAILED', moduleLog)
+        }
         if (!consent) {
           return errorResponseFromCode('PROVIDER_CONSENT_NOT_FOUND', moduleLog)
         }
@@ -2684,13 +2698,18 @@ export const arcimMigrationExtension: Extension = {
         }
 
         // Verify consent belongs to this company before mutating
-        const { data: consent } = await supabase
+        const { data: consent, error: consentError } = await supabase
           .from('provider_consents')
           .select('id')
           .eq('id', consentId)
           .eq('company_id', companyId)
-          .single()
+          .maybeSingle()
 
+        // 22P02: an id that is no id names no connection.
+        if (consentError && consentError.code !== '22P02') {
+          moduleLog.error('arcim disconnect: the connection could not be read', consentError, { consentId })
+          return errorResponseFromCode('PROVIDER_DISCONNECT_FAILED', moduleLog)
+        }
         if (!consent) {
           return errorResponseFromCode('PROVIDER_CONSENT_NOT_FOUND', moduleLog)
         }

@@ -34,7 +34,7 @@ import { roundOre } from '@/lib/money'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { resolveConsent, type ResolvedConsent } from '@/lib/providers/resolve-consent'
 import { fetchInvoiceCompletionDetail } from '@/lib/providers/provider-data-fetcher'
-import { classifyProviderError, ProviderCallError } from '@/lib/providers/with-provider-call'
+import { classifyProviderError, isProviderRefusal, ProviderCallError } from '@/lib/providers/with-provider-call'
 import { VismaApiError } from '@/lib/providers/visma/client'
 import {
   FiscalPeriodNotFoundError,
@@ -229,6 +229,7 @@ async function connectionFor(
   if (consents.length === 0) return { ok: false, code: 'RECONNECT_REQUIRED' }
 
   let sawOtherCompany = false
+  let unread: unknown = null
   for (const consent of consents) {
     let connection: ResolvedConsent
     try {
@@ -238,6 +239,10 @@ async function connectionFor(
         consentId: consent.id,
         code: resolveError instanceof ProviderCallError ? resolveError.code : undefined,
       })
+      // A new connection is asked for on an answer about this one (a plain
+      // { status }) or the provider's refusal. A read that failed says nothing
+      // of it, and another may still reach the company.
+      if (resolveError instanceof Error && !isProviderRefusal(resolveError)) unread ??= resolveError
       continue
     }
     const accountKey =
@@ -245,6 +250,7 @@ async function connectionFor(
     if (accountKeys.has(accountKey)) return { ok: true, connection, consentId: consent.id, accountKey }
     sawOtherCompany = true
   }
+  if (unread) throw unread
   return { ok: false, code: sawOtherCompany ? 'DIFFERENT_COMPANY' : 'RECONNECT_REQUIRED' }
 }
 

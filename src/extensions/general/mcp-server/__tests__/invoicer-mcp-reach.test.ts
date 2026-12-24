@@ -241,6 +241,13 @@ describe('the MCP dispatcher', () => {
   it.each([
     ['gnubok_link_invoice_to_voucher', [{ invoice_id: COMPANY_ID, journal_entry_id: COMPANY_ID }]],
     [
+      'gnubok_register_booked_invoice',
+      [
+        { customer_id: COMPANY_ID, invoice_number: '1042', invoice_date: '2026-03-02', due_date: '2026-04-01', journal_entry_id: COMPANY_ID, total: 1250 },
+        { customer_id: COMPANY_ID, invoice_number: '1042', invoice_date: '2026-03-02', due_date: '2026-04-01', journal_entry_id: COMPANY_ID, total: 1250, dry_run: true },
+      ],
+    ],
+    [
       'gnubok_attach_invoice_underlag',
       [
         { invoice_id: COMPANY_ID, document_ids: [COMPANY_ID] },

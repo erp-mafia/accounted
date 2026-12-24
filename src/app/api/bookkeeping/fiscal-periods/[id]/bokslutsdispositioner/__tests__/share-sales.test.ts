@@ -23,6 +23,7 @@ vi.mock('@/lib/bookkeeping/engine', () => ({ createJournalEntry: vi.fn() }))
 
 import { createJournalEntry } from '@/lib/bookkeeping/engine'
 import type { ShareSaleAnswer } from '@/lib/reports/ink2/share-sale-answers'
+import { taxedSalesBasis } from '@/lib/reports/ink2/share-sales'
 import type { ProposedDisposition } from '@/lib/bokslut/types'
 import { GET, POST } from '../route'
 
@@ -35,13 +36,16 @@ interface Year {
   sale: [result: number, answer: ShareSaleAnswer]
   /** A förlust on a kapitalplacering in 2024, with no vinst to deduct it from. */
   lossOf2024?: number
+  /** 4.7 e and f as the company confirmed them; the proposals when left out. */
+  confirmed?: { '7658': number; '7757': number }
   /** The avsättning typed in the step; the proposed one when left out. */
   typed?: number
   /** A bolagsskatt the step booked before, which its storno has taken back. */
   stornoed?: number
 }
 
-function books({ sale: [saleResult, answer], lossOf2024, stornoed }: Year): Record<string, LedgerRow[]> {
+function books({ sale: [saleResult, answer], lossOf2024, stornoed, confirmed }: Year): Record<string, LedgerRow[]> {
+  const basis = taxedSalesBasis([{ entryId: 'sale', voucher: null, date: '2025-06-01', description: 'sale', accounts: ['8221'], result: saleResult }], lossOf2024 ?? 0)
   const tables: Record<string, LedgerRow[]> = {
     companies: [{ id: COMPANY_ID, entity_type: 'aktiebolag', accounting_framework: 'k2' }],
     company_settings: [{ company_id: COMPANY_ID, entity_type: 'aktiebolag' }],
@@ -62,7 +66,13 @@ function books({ sale: [saleResult, answer], lossOf2024, stornoed }: Year): Reco
     journal_entries: [],
     journal_entry_lines: [],
     ink2_declaration_inputs: [
-      { company_id: COMPANY_ID, fiscal_period_id: PERIOD_ID, field_values: {}, share_sales: { sale: answer } },
+      {
+        company_id: COMPANY_ID,
+        fiscal_period_id: PERIOD_ID,
+        field_values: confirmed ?? {},
+        confirmed_against: confirmed ? { '7658': basis, '7757': basis } : {},
+        share_sales: { sale: answer },
+      },
     ],
   }
   if (lossOf2024) {
@@ -175,6 +185,11 @@ describe('bokslutsdispositioner in a year with a share sale', () => {
     ['a förlust on näringsbetingade andelar that is not deducted', { sale: [-50_000, 'naringsbetingad'] }, 550_000],
     ['a taxed vinst on a kapitalplacering', { sale: [50_000, 'kapitalplacering'] }, 600_000],
     ['a taxed vinst that takes the förlust of the year before', { sale: [50_000, 'kapitalplacering'], lossOf2024: 30_000 }, 570_000],
+    [
+      'a förlust of the year before confirmed above the vinst, which takes no more than itself',
+      { sale: [50_000, 'kapitalplacering'], lossOf2024: 80_000, confirmed: { '7658': 50_000, '7757': 80_000 } },
+      550_000,
+    ],
     ['a förlust on a kapitalplacering with no vinst to deduct it from', { sale: [-50_000, 'kapitalplacering'] }, 550_000],
     ['a sale that is no share sale', { sale: [50_000, 'annat'] }, 600_000],
   ])('books the bolagsskatt and the avsättning it showed: %s', async (_what, year, taxable) => {

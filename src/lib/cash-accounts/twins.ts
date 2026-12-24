@@ -3,6 +3,7 @@ import type { CashAccount } from '@/types'
 import { fetchEntryLines } from '@/lib/bookkeeping/entry-lines'
 import { physicalAccountKey } from '@/lib/cash-accounts/ledger-slots'
 import { createLogger } from '@/lib/logger'
+import type { SupabaseDataClient } from '@/lib/supabase/data-client'
 
 /**
  * Reconnect duplicates: one bank account on two cash_accounts rows. Which rows
@@ -19,7 +20,7 @@ const log = createLogger('cash-accounts')
  * keys: the rows then read as two accounts, the guard's fail-open answer.
  */
 export async function readPhysicalKeys(
-  supabase: SupabaseClient,
+  supabase: SupabaseDataClient,
   companyId: string,
   ids: ReadonlyArray<string | null | undefined>,
 ): Promise<ReadonlyMap<string, string>> {

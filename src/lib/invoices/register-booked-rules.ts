@@ -126,7 +126,13 @@ export function voucherCorroborationWarnings(args: {
   const { label, entryDate, invoiceDate, texts, references } = args
   const warnings: VoucherCorroborationWarning[] = []
   const named = references.some((reference) => texts.some((text) => descriptionMentionsReference(text, reference)))
-  if (!named) {
+  if (references.length === 0) {
+    warnings.push({
+      code: 'REGISTER_VOUCHER_TEXT',
+      message_sv: `Fakturan har inget fakturanummer att jämföra med verifikation ${label}: kontrollera att det är fakturans verifikation.`,
+      message_en: `The invoice has no number to compare with verifikat ${label}: check that it is this invoice's verifikat.`,
+    })
+  } else if (!named) {
     warnings.push({
       code: 'REGISTER_VOUCHER_TEXT',
       message_sv: `Verifikation ${label} nämner inte fakturanummer ${references[0]}: kontrollera att det är fakturans verifikation.`,

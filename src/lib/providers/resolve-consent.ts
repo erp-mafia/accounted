@@ -10,6 +10,7 @@ import { refreshBjornLundenToken } from './bjornlunden/oauth';
 import { refreshWintToken } from './wint/oauth';
 import { ProviderCallError, classifyProviderError, isMissingLicenseError } from './with-provider-call';
 import { FortnoxOAuthError } from './fortnox/oauth-error';
+import { dbError } from '@/lib/errors/db-error';
 import { createLogger } from '@/lib/logger';
 import { readConsentTokens, resealConsentTokens, updateConsentTokens } from './consent-tokens';
 
@@ -41,6 +42,11 @@ export interface ResolveConsentOptions {
   rejectedAccessToken?: string;
 }
 
+/**
+ * A plain `{ status }` is an answer about the connection: 404 it is gone, 401
+ * it has no tokens. The customer is told to connect again and nothing retries,
+ * so a read that failed is thrown as the database error it is (dbError).
+ */
 export async function resolveConsent(
   companyId: string,
   consentId: string,
@@ -49,13 +55,17 @@ export async function resolveConsent(
   const supabase = createServiceClient();
 
   // Load consent
-  const { data: consentRows } = await queryInExecutionBudget(supabase
+  const { data: consentRows, error: consentError } = await queryInExecutionBudget(supabase
     .from('provider_consents')
     .select('*')
     .eq('id', consentId)
     .eq('company_id', companyId)
     .limit(1), BY_KEY);
 
+  // 22P02: an id that is no id names no consent.
+  if (consentError && consentError.code !== '22P02') {
+    throw dbError(consentError, 'The provider connection could not be read');
+  }
   if (!consentRows || consentRows.length === 0) {
     throw { status: 404, message: 'Consent not found' };
   }
@@ -72,8 +82,9 @@ export async function resolveConsent(
 
   // Load tokens. A legacy plaintext row is sealed in place on the paths that
   // serve the stored token; a refresh seals by writing the rotated pair.
-  const { tokens, plaintext } = await readConsentTokens(supabase, consentId);
+  const { tokens, plaintext, error: tokensError } = await readConsentTokens(supabase, consentId);
 
+  if (tokensError) throw dbError(tokensError, 'The tokens of the provider connection could not be read');
   if (!tokens) {
     throw { status: 401, message: 'No tokens found for this consent: complete OAuth first' };
   }
@@ -256,8 +267,9 @@ export async function resolveConsent(
           credentialRevision: fresh.credential_revision as string | undefined,
         };
       }
-      // Token row vanished mid-flight (disconnect?): fall through to our own
-      // refreshed pair, which the provider still considers the latest one.
+      // Token row vanished mid-flight (disconnect?) or could not be read: fall
+      // through to our own refreshed pair, which the provider still considers
+      // the latest one.
     }
 
     const saved = updatedRows?.[0];

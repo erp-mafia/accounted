@@ -1008,7 +1008,10 @@ export function ProviderStep({
     ?? ((connectionStatus?.sieImports.filter(i => i.status === 'completed').length ?? 0) > 0)
   const sieViaApi = (id: ArcimProvider) => ARCIM_PROVIDERS.find(p => p.id === id)?.sieViaApi === true
   const allSieViaApi = activeConsents.length > 0 && activeConsents.every(c => sieViaApi(c.provider))
-  const showSieRequiredBanner = !isLoadingStatus && !hasSieImport && !allSieViaApi
+  // Only on a status that answered: one that failed leaves none (null), and
+  // says nothing about the ledger.
+  const statusKnown = !isLoadingStatus && connectionStatus !== null
+  const showSieRequiredBanner = statusKnown && !hasSieImport && !allSieViaApi
   // A returning customer whose last connect stalled gets it back here. The
   // retry follows the same gate as the provider list below: Visma and Bokio
   // stay behind "SIE krävs först", so only the upload is offered for them.
@@ -1303,9 +1306,9 @@ export function ProviderStep({
             // SIE import exists so users don't authenticate into a flow that
             // can't import anything yet. The /migrate route enforces this
             // server-side regardless; this is just the matching UX. Never
-            // gate on a status that has not arrived yet (same guard as the
+            // gate on a status that has not arrived (same guard as the
             // banner above).
-            const needsSieFirst = !isLoadingStatus && !hasSieImport && !provider.sieViaApi
+            const needsSieFirst = statusKnown && !hasSieImport && !provider.sieViaApi
             const isDisabled = comingSoon || alreadyConnected || needsSieFirst
             return (
               <button

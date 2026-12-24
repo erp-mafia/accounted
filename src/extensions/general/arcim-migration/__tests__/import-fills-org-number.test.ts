@@ -100,6 +100,34 @@ describe('the org number an import brings', () => {
     expect(companyRow).toEqual([])
   })
 
+  it("is not written over the company's own when that could not be read, nor is anything else", async () => {
+    // Read as "the settings are empty", the provider's name, org number and
+    // VAT number replaced the company's own.
+    ;(fetchCompanyInfoDirect as Mock).mockResolvedValue({ companyName: 'Bolaget AB', organizationNumber: '556012-5790', address: {} })
+    const db = createTableMockSupabase({
+      company_settings: { error: { message: 'TypeError: fetch failed', code: '' } },
+      company_members: { data: { role: 'owner' } },
+    })
+
+    const results = await executeMigration({
+      consentId: 'consent-1',
+      companyId: 'company-1',
+      userId: 'user-1',
+      supabase: db.supabase as unknown as SupabaseClient,
+      importAssets: false,
+      reconcileVouchers: false,
+      suggestParties: false,
+    })
+
+    expect(db.payloads('company_settings', 'update')).toEqual([])
+    expect(db.payloads('companies', 'update')).toEqual([])
+    expect(results.companyInfo).toEqual({ imported: false })
+    // Ours to say, not the provider's error.
+    expect(results.stepErrors).toEqual([
+      { step: 'companyInfo', code: null, message: 'Företagsinformationen kunde inte sparas.' },
+    ])
+  })
+
   it('is imported also when the company row could not be written', async () => {
     const { results, settings } = await importCompanyInfo('556012-5790', { companyWriteError: { message: 'connection reset' } })
 

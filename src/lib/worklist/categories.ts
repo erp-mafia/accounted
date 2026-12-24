@@ -43,6 +43,7 @@ import { BANKGIRO_SPLIT_METHOD } from '@/lib/transactions/part-suggestions'
 import { addDaysIso, todayIsoStockholm, previousMonthEndIso } from '@/lib/dates/iso'
 import { filterOverdueInvoices, filterOwedInvoices } from '@/lib/invoices/overdue'
 import { summarizeOverdueInvoices } from './overdue-summary'
+import { listPaymentsPaidTwice } from './paid-twice'
 import { PAYMENT_STATUSES_TO_BOOK, SETTLEMENT_STATUSES_TO_BOOK } from '@/lib/collections/settlements-ui'
 import { COLLECTIONS_BATCH_TYPE, collectionWorkCounts, type BatchItem, type BatchRemoval } from '@/lib/collections/batch'
 import { DAILY_BATCH_TYPES_FILTER } from '@/lib/pending-operations/daily-batches'
@@ -97,6 +98,7 @@ import type {
   InvoiceSetAllocation,
   OverdueInvoicesDue,
   PaymentFailedDue,
+  PaymentPaidTwiceDue,
   PaymentsToSignDue,
   PaymentsVerificationDue,
   SkattekontoPaymentDue,
@@ -1793,6 +1795,25 @@ export async function listPaymentsFailedDue(supabase: SupabaseClient, companyId:
 /** How many rows the payments that did not go through take (see listPaymentsFailedDue). */
 export async function countPaymentsFailedDue(supabase: SupabaseClient, companyId: string): Promise<number> {
   return (await listPaymentsFailedDue(supabase, companyId)).length
+}
+
+/**
+ * The bank rows that seem to be a payment leaving the account a second time
+ * (see lib/worklist/types.ts payment_paid_twice): one row each, newest first.
+ * Soft-fails to none.
+ */
+export async function listPaymentsPaidTwiceDue(supabase: SupabaseClient, companyId: string): Promise<PaymentPaidTwiceDue[]> {
+  try {
+    return await listPaymentsPaidTwice(supabase, companyId)
+  } catch (err) {
+    logAndZero('payment_paid_twice', companyId, err)
+    return []
+  }
+}
+
+/** How many payments seem to have left the account twice (see listPaymentsPaidTwiceDue). */
+export async function countPaymentsPaidTwiceDue(supabase: SupabaseClient, companyId: string): Promise<number> {
+  return (await listPaymentsPaidTwiceDue(supabase, companyId)).length
 }
 
 /**

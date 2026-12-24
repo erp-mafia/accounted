@@ -14,7 +14,7 @@
  * its run paid minutes before it makes the payment, and only the person knows.
  */
 import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
-import { debitInExecutionWindow } from '@/lib/dates/debit-window'
+import { debitInExecutionWindow, SALARY_PAYOUT_WINDOW_DAYS } from '@/lib/dates/debit-window'
 import { addDaysIso, daysBetweenIso, todayIsoStockholm } from '@/lib/dates/iso'
 import { createLogger } from '@/lib/logger'
 import { equalOre, roundOre } from '@/lib/money'
@@ -22,7 +22,6 @@ import type { SupabaseDataClient } from '@/lib/supabase/data-client'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { ID_READ_CHUNK, readInSlices } from '@/lib/supabase/read-in-slices'
 import { getLinkedJournalEntryIds, type EmbeddedVoucherLink } from '@/lib/transactions/is-booked'
-import { SALARY_PAYOUT_WINDOW_DAYS } from '@/lib/transactions/salary-run-payouts'
 import { chunk } from '@/lib/utils'
 import type { PaymentOrderRow } from './types'
 
