@@ -28508,7 +28508,7 @@
     "fact_payment_day": "First payment date",
     "fact_period": "Period",
     "fact_file_by": "To be filed by",
-    "fact_deleted_on": "Deleted by Skatteverket",
+    "fact_deleted_on": "Deleted if nobody signs",
     "done_title": "Handled",
     "done_headline": "{count, plural, one {The latest proposal that has been settled.} other {The # latest proposals that have been settled.}}",
     "done_empty": "Nothing has been settled yet. Proposals you approve or reject end up here.",
