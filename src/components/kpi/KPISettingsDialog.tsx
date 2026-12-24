@@ -39,11 +39,17 @@ interface KPISettingsDialogProps {
   saving: boolean
 }
 
+/** The account numbers in a field, whole or not. */
+const accountsIn = (text: string) => text.split(/[\s,;]+/).filter(Boolean)
+
 export function KPISettingsDialog({ preferences, onSave, saving }: KPISettingsDialogProps) {
   const t = useTranslations('kpi')
   const tCommon = useTranslations('common')
   const { canWrite, lockedTitle } = useViewerLock()
   const [draft, setDraft] = useState<KPIPreferences>(preferences)
+  // The account fields as typed. The draft holds only whole account numbers, and
+  // a field that showed those lost every digit but the fourth.
+  const [accountText, setAccountText] = useState<Record<string, string>>({})
   const [expandedKpi, setExpandedKpi] = useState<string | null>(null)
   const [open, setOpen] = useState(false)
   const [failure, setFailure] = useDialogFailure(open)
@@ -53,7 +59,10 @@ export function KPISettingsDialog({ preferences, onSave, saving }: KPISettingsDi
     // could still fail, and the draft is the only copy of what the user picked.
     // Bounded wait, the request carries a 15s deadline.
     if (!isOpen && saving) return
-    if (isOpen) setDraft(preferences)
+    if (isOpen) {
+      setDraft(preferences)
+      setAccountText({})
+    }
     setOpen(isOpen)
   }
 
@@ -67,10 +76,8 @@ export function KPISettingsDialog({ preferences, onSave, saving }: KPISettingsDi
   }
 
   function setAccountOverride(kpiId: string, value: string) {
-    const accounts = value
-      .split(',')
-      .map((s) => s.trim())
-      .filter((s) => ACCOUNT_NUMBER_RE.test(s))
+    setAccountText((prev) => ({ ...prev, [kpiId]: value }))
+    const accounts = accountsIn(value).filter((s) => ACCOUNT_NUMBER_RE.test(s))
 
     setDraft((prev) => ({
       ...prev,
@@ -82,6 +89,7 @@ export function KPISettingsDialog({ preferences, onSave, saving }: KPISettingsDi
   }
 
   function clearAccountOverride(kpiId: string) {
+    setAccountText((prev) => ({ ...prev, [kpiId]: '' }))
     setDraft((prev) => {
       const overrides = { ...prev.accountOverrides }
       delete overrides[kpiId]
@@ -91,6 +99,7 @@ export function KPISettingsDialog({ preferences, onSave, saving }: KPISettingsDi
 
   function handleReset() {
     setDraft(getDefaultPreferences())
+    setAccountText({})
   }
 
   /**
@@ -107,6 +116,12 @@ export function KPISettingsDialog({ preferences, onSave, saving }: KPISettingsDi
     // button; a second PUT would race the first over the same row.
     if (saving) return
     setFailure(null)
+    // Said, not dropped: only whole account numbers are in the draft.
+    const incomplete = Object.values(accountText).flatMap(accountsIn).find((s) => !ACCOUNT_NUMBER_RE.test(s))
+    if (incomplete) {
+      setFailure(t('settings_account_incomplete', { account: incomplete }))
+      return
+    }
     const reason = await onSave(draft)
     if (reason) setFailure(reason)
     else setOpen(false)
@@ -138,7 +153,7 @@ export function KPISettingsDialog({ preferences, onSave, saving }: KPISettingsDi
               draft.accountOverrides[def.id] &&
               draft.accountOverrides[def.id].length > 0
             const overrideValue =
-              draft.accountOverrides[def.id]?.join(', ') ?? ''
+              accountText[def.id] ?? draft.accountOverrides[def.id]?.join(', ') ?? ''
 
             return (
               <div

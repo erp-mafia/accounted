@@ -1898,7 +1898,6 @@ export default function VatDeclarationView({ pageTitle }: { pageTitle?: string }
                       }
                     : undefined
                 }
-                hasData={data !== null}
                 localBlocked={checksBlocked}
                 onFilingConfirmed={onSkatteverketAnswer}
                 actions={
@@ -1970,36 +1969,6 @@ export default function VatDeclarationView({ pageTitle }: { pageTitle?: string }
             </StepBar>
           )}
         </div>
-      )}
-
-      {/* Skatteverket integration panel for the no-data states (fetch error,
-          empty period): with data it lives inside steg 4. Hidden while the
-          räkenskapsår for helårsmoms is unresolved, so its actions can never
-          target an unconfirmed period. Out of the stepper the row needs its
-          own label, which the panel no longer draws. */}
-      {!awaitingFiscalPeriod && !data && SKATTEVERKET_DIRECT_FILING && (
-        <section className="space-y-3">
-          <h3 className="px-1 font-sans text-xs font-medium text-muted-foreground">
-            Skatteverket
-          </h3>
-          <SkatteverketPanel
-            periodType={periodType}
-            year={year}
-            period={period}
-            fiscalPeriodId={isYearly ? fiscalPeriodId : undefined}
-            fiscalYearEnd={
-              isYearly && fiscalPeriodEnd
-                ? {
-                    year: Number(fiscalPeriodEnd.slice(0, 4)),
-                    month: Number(fiscalPeriodEnd.slice(5, 7)),
-                  }
-                : undefined
-            }
-            hasData={data !== null}
-            localBlocked={checksBlocked}
-            onFilingConfirmed={onSkatteverketAnswer}
-          />
-        </section>
       )}
 
       {periodType && beforeSelected && (

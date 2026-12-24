@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { validateBody, validateQuery } from '@/lib/api/validate'
 import { errorResponse } from '@/lib/errors/get-structured-error'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import {
   CREATE_DAY_IS_FOR_DEFERRALS,
   CREATE_NEEDS_A_PERIOD,
@@ -22,6 +23,8 @@ const CreateBodySchema = CreateManualAccrualFields.extend({
 })
   .refine(createNamesPeriod, CREATE_NEEDS_A_PERIOD)
   .refine(createDayApplies, CREATE_DAY_IS_FOR_DEFERRALS)
+
+type ListedSchedule = AccrualSchedule & ScheduleInvoice & { installments: AccrualScheduleInstallment[] }
 
 const ListQuerySchema = z.object({
   status: z.enum(['active', 'completed', 'cancelled', 'all']).default('active'),
@@ -51,31 +54,30 @@ export const GET = withRouteContext(
     if (!validated.success) return validated.response
     const { status, supplier_invoice_id, invoice_id } = validated.data
 
-    let query = supabase
-      .from('accrual_schedules')
-      .select(
-        '*, installments:accrual_schedule_installments(*), supplier_invoice:supplier_invoices!supplier_invoice_id(status), invoice:invoices!invoice_id(status)',
-      )
-      .eq('company_id', companyId)
-      .order('created_at', { ascending: false })
-
-    if (status !== 'all') {
-      query = query.eq('status', status)
-    }
-    if (supplier_invoice_id) query = query.eq('supplier_invoice_id', supplier_invoice_id)
-    if (invoice_id) query = query.eq('invoice_id', invoice_id)
-
-    const { data, error } = await query
-    if (error) {
-      log.error('failed to list accrual schedules', error)
+    let rows: ListedSchedule[]
+    try {
+      // Every row, not PostgREST's first thousand: the page reads all statuses
+      // at once, and older active schedules would fall off behind closed ones.
+      rows = await fetchAllRows<ListedSchedule>(({ from, to }) => {
+        let query = supabase
+          .from('accrual_schedules')
+          .select(
+            '*, installments:accrual_schedule_installments(*), supplier_invoice:supplier_invoices!supplier_invoice_id(status), invoice:invoices!invoice_id(status)',
+          )
+          .eq('company_id', companyId)
+        if (status !== 'all') query = query.eq('status', status)
+        if (supplier_invoice_id) query = query.eq('supplier_invoice_id', supplier_invoice_id)
+        if (invoice_id) query = query.eq('invoice_id', invoice_id)
+        return query.order('created_at', { ascending: false }).order('id').range(from, to)
+      })
+    } catch (error) {
+      log.error('failed to list accrual schedules', error as Error)
       return errorResponse(error, log, { requestId })
     }
 
     const today = todayIsoStockholm()
     let dueCount = 0
-    const schedules = ((data ?? []) as Array<
-      AccrualSchedule & ScheduleInvoice & { installments: AccrualScheduleInstallment[] }
-    >).map((schedule) => {
+    const schedules = rows.map((schedule) => {
       const installments = [...(schedule.installments ?? [])].sort((a, b) =>
         a.period_month.localeCompare(b.period_month),
       )

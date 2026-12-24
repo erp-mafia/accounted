@@ -37,7 +37,8 @@ export interface VatPeriodSelection {
 
 /**
  * The Moms page on a period whose declaration waits for its signature at
- * Skatteverket (?sign=2026-Q3, the period's deadline label). The most recently
+ * Skatteverket, or was being sent when BankID was asked for (?sign=2026-Q3,
+ * the period's deadline label): on the step that sends and signs. The most recently
  * ended period, which the page otherwise opens on, is a later one as soon as
  * the next period has ended.
  */
