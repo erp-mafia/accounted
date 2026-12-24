@@ -1,6 +1,6 @@
 'use client'
 
-import { RowActionSplit } from './RowActionSplit'
+import { RowActionSplit, ROW_ACTION_MIN_WIDTH_CLASS } from './RowActionSplit'
 import { useTranslations } from 'next-intl'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -770,23 +770,36 @@ function SkattekontoHistoryRow({
               </VoucherPeekLink>
             </>
           ) : (
-            // The actions say the row is not booked: no chip beside them.
+            // The actions say the row is not booked: no chip beside them. The match is the
+            // button where the row has one, with Bokför behind its caret.
             <>
-              {onMatch && (
-                <Button
+              {onMatch ? (
+                <RowActionSplit
                   variant="outline"
-                  onClick={() => onMatch(row)}
-                  disabled={!skvLock.canWrite}
-                  title={skvLock.lockedTitle}
-                >
-                  {row.match_suggestion ? t('link') : t('match')}
-                </Button>
-              )}
-              {!row.match_suggestion && onBokfor && (
-                <button type="button" className={QUIET_LINK_CLASS} onClick={() => onBokfor(row)} disabled={!skvLock.canWrite} title={skvLock.lockedTitle}>
+                  caretDisabled={!skvLock.canWrite}
+                  className="mr-2"
+                  primary={(splitClass) => (
+                    <Button
+                      variant="outline"
+                      className={splitClass}
+                      onClick={() => onMatch(row)}
+                      disabled={!skvLock.canWrite}
+                      title={skvLock.lockedTitle}
+                    >
+                      {row.match_suggestion ? t('link') : t('match')}
+                    </Button>
+                  )}
+                  menu={!row.match_suggestion && onBokfor ? (
+                    <DropdownMenuContent align="end">
+                      <DropdownMenuItem onSelect={() => onBokfor(row)}>{t('book')}</DropdownMenuItem>
+                    </DropdownMenuContent>
+                  ) : null}
+                />
+              ) : !row.match_suggestion && onBokfor ? (
+                <Button variant="outline" className={cn(ROW_ACTION_MIN_WIDTH_CLASS, 'mr-2')} onClick={() => onBokfor(row)} disabled={!skvLock.canWrite} title={skvLock.lockedTitle}>
                   {t('book')}
-                </button>
-              )}
+                </Button>
+              ) : null}
             </>
           )}
         </span>
