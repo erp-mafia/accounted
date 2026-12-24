@@ -75,7 +75,7 @@ export type SortDestination = (typeof SORT_DESTINATIONS)[number]
  *     bill_seen                an amount on a letter or another document (inboxSawABill)
  *     unknown                  nothing says otherwise
  *     person_returned          a person put it back in Inkommande (Ångra on a link, Lägg i Inkommande on a
- *                              task, or from Senast borttagna): never sorted again
+ *                              task, from Senast borttagna, or by its type in Dokument): never sorted again
  *   link_invoice
  *     reminder_invoice_number  a reminder, the supplier card's invoice with its number and date
  *     reminder_same_document   a reminder, the supplier card's invoice with its OCR, date and amount

@@ -7,7 +7,7 @@
  * two removals themselves are stand-ins.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { createRowsMockSupabase } from '@/tests/helpers'
+import { createQueuedMockSupabase, createRowsMockSupabase } from '@/tests/helpers'
 
 vi.mock('@/lib/env/inflow-sorter-switch', () => ({ isInflowSorterEnabled: () => true }))
 vi.mock('../inbox-bank-match', () => ({ proposeBankMatchForInboxItem: vi.fn(async () => undefined) }))
@@ -134,6 +134,14 @@ describe('an item a person put back', () => {
     ['marked Klar', { sorted_as: 'task', sort_reason: 'authority_letter', handled_at: '2026-12-22T10:00:00.000Z' }],
   ])('is not taken out when it was %s', async (_how, place) => {
     expect(await sort({ ...taken, ...place })).toBeNull()
+    expectLeftAlone()
+  })
+
+  it('is not taken out while what the person decided cannot be read', async () => {
+    const { supabase, enqueue, findCall } = createQueuedMockSupabase()
+    enqueue({ error: { message: 'statement timeout' } })
+    expect(await sortInboxItem(supabase as never, COMPANY, ITEM, log)).toBeNull()
+    expect(findCall('invoice_inbox_items', 'select')).toEqual(['sort_reason, handled_at'])
     expectLeftAlone()
   })
 })

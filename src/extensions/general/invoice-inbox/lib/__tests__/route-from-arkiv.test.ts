@@ -167,13 +167,24 @@ describe('routeClassifiedDocument', () => {
       expect(findCall('suggestion_log', 'not')).toEqual(['removed_item', 'is', null])
     })
 
-    it('queues it when a person types it in Dokument', async () => {
+    it('queues it when a person types it in Dokument, as put back by them', async () => {
       enqueue({ data: fresh })
       enqueue({ data: [] })
       enqueue({ data: [] }) // no open employee expense report holds it
+      enqueue({ data: [{ id: 'log-1' }] }) // its removal, kept on the decision row
       enqueue({})
       expect(await retypedByPerson('receipt')).toBe('queued')
-      expect(findCall('suggestion_log', 'select')).toBeUndefined()
+      expect(findCall('invoice_inbox_items', 'insert')?.[0]).toMatchObject({ sorted_as: 'inkommande', sort_reason: 'person_returned' })
+    })
+
+    it('queues one that was never taken out as any other: the sorter still says where it belongs', async () => {
+      enqueue({ data: fresh })
+      enqueue({ data: [] })
+      enqueue({ data: [] }) // no open employee expense report holds it
+      enqueue({ data: [] }) // never taken out
+      enqueue({})
+      expect(await retypedByPerson('receipt')).toBe('queued')
+      expect(findCall('invoice_inbox_items', 'insert')?.[0]).not.toHaveProperty('sort_reason')
     })
 
     it('files nothing when whether it was taken out cannot be read', async () => {
@@ -793,11 +804,18 @@ describe('an item a person put back in the Inkorg', () => {
   const nothingToBook = { documentKind: 'other', supplier: { name: null }, totals: { total: null } }
   const putBack = { source: 'mail_hunt', channel_context: { intake_source: 'mailbox' }, extracted_data: nothingToBook, sorted_as: 'inkommande', sort_reason: 'person_returned' }
 
-  it.each([['other'], ['agreement.loan'], ['decision.skatteverket']])('stays when the model types its document %s', async (docType) => {
+  it.each([
+    ['other', putBack],
+    ['agreement.loan', putBack],
+    ['decision.skatteverket', putBack],
+    ['decision.skatteverket', { ...putBack, sorted_as: 'task', sort_reason: 'authority_letter', handled_at: '2026-12-22T10:00:00.000Z' }],
+  ])('stays when the model types its document %s, as does a task marked Klar', async (docType, placed) => {
     enqueue({ data: { ...doc, upload_source: 'mail_hunt' } })
-    enqueue({ data: [item(putBack)] })
+    enqueue({ data: [item(placed)] })
     expect(await classified(docType, 'admitted', 'model')).toBe('left')
     expect(findCall('invoice_inbox_items', 'update')).toBeUndefined()
+    // The row above carries the decision because the read asks for it.
+    expect(findCall('invoice_inbox_items', 'select')?.[0]).toMatch(/sort_reason, handled_at/)
   })
 
   it('still leaves when a person then types its document in Dokument', async () => {
@@ -842,7 +860,8 @@ describe('an item a person put back in the Inkorg', () => {
       writes,
     )
     const db = rows as unknown as SupabaseClient
-    const typed = (docType: string) => routeClassifiedDocument(db, { documentId: 'doc-1', companyId: 'co-1', userId: 'user-1', docType, admission: 'admitted', decidedBy: 'model' })
+    const typed = (docType: string, decidedBy: 'model' | 'human' = 'model') =>
+      routeClassifiedDocument(db, { documentId: 'doc-1', companyId: 'co-1', userId: 'user-1', docType, admission: 'admitted', decidedBy })
     const ctx = { supabase: db, companyId: 'co-1', userId: 'user-1', log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), child: vi.fn() } } as unknown as OperationContext
 
     expect(await typed('receipt')).toBe('taken_out')
@@ -857,5 +876,10 @@ describe('an item a person put back in the Inkorg', () => {
 
     items.length = 0 // Taken out once more.
     expect(await typed('receipt')).toBe('taken_out')
+
+    // A person's own type in Dokument puts it back too, and then it stays.
+    expect(await typed('receipt', 'human')).toBe('queued')
+    expect(await typed('agreement.loan')).toBe('left')
+    expect(items).toHaveLength(1)
   })
 })

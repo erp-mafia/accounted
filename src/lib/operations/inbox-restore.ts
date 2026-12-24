@@ -42,6 +42,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { readingSummary } from '@/lib/documents/inbox-item-actions'
 import { withDocumentHold } from '@/lib/documents/inbox-item-state'
 import { hasQueuedOrBookedTwin } from '@/lib/documents/queued-inbox-item'
+import { putBackByAPerson } from '@/lib/intake/sorted-place'
 import { UUID_RE } from '@/lib/invariants/uuid'
 import { isMissingColumnError } from '@/lib/pending-operations/agent-reason'
 import { proposeBankMatchForInboxItem } from './inbox-bank-match'
@@ -338,10 +339,7 @@ export async function restoreInboxItem(
     raw_email_payload: record(item.raw_email_payload),
     correlation_id: text(item.correlation_id),
     error_message: text(item.error_message),
-    sorted_as: 'inkommande',
-    sort_reason: 'person_returned',
-    sort_confidence: 'exact',
-    sorted_at: new Date().toISOString(),
+    ...putBackByAPerson(),
     // As it arrived: its place in the list, and the month usage counts it in.
     created_at: text(item.created_at) ?? undefined,
   })

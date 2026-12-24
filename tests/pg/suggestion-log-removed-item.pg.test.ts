@@ -228,6 +228,17 @@ describe('a deleted inbox item is put back from the copy its deletion kept', () 
     expect((await itemRow(itemId))?.email_subject).toBe('Rättad efter att den lades tillbaka')
   })
 
+  it('put back, it is not taken out by the system again, only by a person', async () => {
+    const itemId = await inboxItem(await document())
+    const because = { id: 'private_purchase' as const, result: 'pass' as const, detail: null }
+    expect(await deleteInboxItem(as(ownerId, companyId), itemId, { because })).toMatchObject({ ok: true })
+    expect(await restoreInboxItem(as(ownerId, companyId), itemId)).toMatchObject({ ok: true })
+
+    expect(await deleteInboxItem(as(ownerId, companyId), itemId, { because })).toEqual({ ok: false, code: 'INBOX_ITEM_NOT_FOUND' })
+    expect(await itemRow(itemId)).not.toBeNull()
+    expect(await deleteInboxItem(as(ownerId, companyId), itemId)).toMatchObject({ ok: true })
+  })
+
   it('is refused when the same mail was delivered again meanwhile: the key it is recognised by is taken', async () => {
     const { itemId, documentId } = await deletedItem({ emailId: 'mail-redelivered', attachmentId: 'att-7' })
     // The redelivery filed a new item, on a new document, under the same mail and attachment ids.

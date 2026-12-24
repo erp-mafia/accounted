@@ -40,6 +40,29 @@ beforeEach(() => {
   vi.clearAllMocks()
 })
 
+describe('deleteInboxItem: taken out by the system', () => {
+  const because = { id: 'private_purchase' as const, result: 'pass' as const, detail: null }
+  const takenOut = async (deleted: Array<{ id: string }>) => {
+    const mock = createQueuedMockSupabase()
+    mock.enqueue({ data: ITEM })
+    mock.enqueue({ data: deleted })
+    return { outcome: await deleteInboxItem(ctx(mock.supabase), 'item-1', { because }), mock }
+  }
+
+  it('leaves an item a person put back, or marked Klar, after the system read it', async () => {
+    const { outcome, mock } = await takenOut([]) // The filters below match it no more.
+    expect(outcome).toEqual({ ok: false, code: 'INBOX_ITEM_NOT_FOUND' })
+    expect(mock.findCall('invoice_inbox_items', 'is')).toEqual(['handled_at', null])
+    expect(mock.findCall('invoice_inbox_items', 'or')).toEqual(['sort_reason.is.null,sort_reason.neq.person_returned'])
+    expect(vi.mocked(recordInboxDecision)).not.toHaveBeenCalled()
+  })
+
+  it('records why it was taken out', async () => {
+    expect((await takenOut([{ id: 'item-1' }])).outcome).toMatchObject({ ok: true })
+    expect(vi.mocked(recordInboxDecision).mock.calls[0]?.[4]).toEqual([{ id: 'already_booked', result: 'pass', detail: null }, because])
+  })
+})
+
 describe('deleteInboxItem: suggestion_log', () => {
   it('records the deletion as a dismissal after the item is gone, keeping the whole row it deleted', async () => {
     const { supabase, enqueue, findCall } = createQueuedMockSupabase()

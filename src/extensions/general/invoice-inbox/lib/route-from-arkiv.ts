@@ -1,7 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { arkivSectionRollout, isArkivSectionEnabled } from '@/lib/arkiv/flag'
 import { resolveInboxKind, type InboxKindSource } from '@/lib/documents/inbox-kind'
-import { placedByAPerson, type SortedItemFields } from '@/lib/intake/sorted-place'
+import { placedByAPerson, putBackByAPerson, type SortedItemFields } from '@/lib/intake/sorted-place'
 import { inboxSawABill, leavesForDokument, putInUnderlagByAPerson } from '@/lib/intake/sorter'
 import { inboxSourceForIntake, intakeSourceFromUploadSource } from '@/lib/intake/sources'
 import { isInboxItemTaken, isOpenInboxItem, whereInboxItemFree, whereInboxItemOpen } from '@/lib/documents/inbox-item-state'
@@ -40,7 +40,8 @@ export { inboxSawABill, putInUnderlagByAPerson }
 
 /**
  * A person decided it is handled in Underlag: filed it there by hand (putInUnderlagByAPerson), or put it back there
- * or marked its task Klar (placedByAPerson). The model's type never takes it out; the person's own in Dokument does.
+ * or marked its task Klar (placedByAPerson). The model's type never takes it out; the person's own in Dokument may
+ * (leavesForDokument).
  */
 function keptByAPerson(item: Parameters<typeof putInUnderlagByAPerson>[0] & SortedItemFields, documentUploadSource: string | null | undefined): boolean {
   return putInUnderlagByAPerson(item, documentUploadSource) || placedByAPerson(item)
@@ -188,8 +189,9 @@ export async function routeClassifiedDocument(
     if (input.decidedBy !== 'human' && (await isIssuedInvoiceCopy(supabase, input.companyId, input.documentId))) return 'left'
     // Its inbox item was taken out (a person's "Ta bort ur Inkorgen", or the inflow sorter's for a copy of a booked
     // purchase or a private purchase): the model's type that lands after it never files it again, which undid the
-    // removal seconds after it was made. Senast borttagna puts it back; a person's type in Dokument still queues it.
-    if (input.decidedBy !== 'human' && (await wasTakenOutOfInbox(supabase, input.companyId, input.documentId))) return 'taken_out'
+    // removal seconds after it was made. Senast borttagna puts it back, and so does a person's type in Dokument.
+    const takenOut = await wasTakenOutOfInbox(supabase, input.companyId, input.documentId)
+    if (takenOut && input.decidedBy !== 'human') return 'taken_out'
     // The door the document came through, not 'upload' for all of them: the source column keeps the closest value
     // its CHECK allows, and the canonical door rides beside it in channel_context (lib/intake/sources.ts).
     const intakeSource = intakeSourceFromUploadSource(d.upload_source, { fileName: d.file_name }) ?? 'upload'
@@ -209,6 +211,7 @@ export async function routeClassifiedDocument(
           ? { ...d.extracted_data, documentKind: 'credit_note' }
           : (d.extracted_data ?? null),
       extraction_skipped: d.extracted_data == null,
+      ...(takenOut ? putBackByAPerson() : {}),
     })
     if (error) throw new Error(`inbox item insert failed: ${error.message}`)
     if (d.extracted_data == null) await fillIfReadSince(supabase, input.companyId, input.documentId)
