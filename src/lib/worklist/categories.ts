@@ -1581,7 +1581,7 @@ export async function listReconciliationDue(
     .eq('company_id', companyId)
     .order('through_date', { ascending: false })
     .limit(500)
-  if (signoffError) throw signoffError
+  if (signoffError) throw dbError(signoffError)
   const signoffs = (signoffRows ?? []) as Array<{ account_key: string; through_date: string; reopened_at: string | null }>
   // Adoption gate: no sign-off ever (active or reopened) means no nudge.
   if (signoffs.length === 0) return { through, account_keys: [] }
@@ -1594,7 +1594,7 @@ export async function listReconciliationDue(
     .select('id, iban, currency, ledger_account, is_primary, created_at')
     .eq('company_id', companyId)
     .eq('enabled', true)
-  if (cashError) throw cashError
+  if (cashError) throw dbError(cashError)
   const cash = (cashRows ?? []) as Array<TwinCandidate & { iban: string | null; currency: string | null }>
   // Reconnect duplicates count once: the row the rail keeps.
   const twins = await supersededTwins(supabase, companyId, cash)
@@ -1607,7 +1607,7 @@ export async function listReconciliationDue(
       .select('id', { count: 'exact', head: true })
       .eq('company_id', companyId),
   )
-  if (skvError) throw skvError
+  if (skvError) throw dbError(skvError)
   // A skattekonto kept outside the books has no reconciliation to sign
   // (lib/company/skattekonto-in-books.ts).
   if ((skvCount ?? 0) > 0 && (await readSkattekontoInBooksOrDefault(supabase, companyId))) keys.push('skattekonto')

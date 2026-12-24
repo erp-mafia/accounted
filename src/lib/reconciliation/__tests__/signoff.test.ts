@@ -604,12 +604,22 @@ describe('signOffAccount: the bank balance on the through-date', () => {
     expect(bookedOnDayMock).not.toHaveBeenCalled()
   })
 
+  it('still signs when the currency could not be read either, and shows no booked balance in a currency it does not know', async () => {
+    const { supabase } = createQueuedMockSupabase()
+    statusMock.mockResolvedValue(bankStatus({ balance_check: null, balance_check_refusal: 'READ_FAILED' }, { currency: 'EUR' }))
+    foreignCurrencyMock.mockRejectedValue(new Error('statement timeout'))
+    expect(await sign(supabase, true)).toMatchObject({
+      would_sign: { bank_balance: { bank_balance: null, booked_balance: null, difference: null }, warning: { code: 'BANK_BALANCE_UNREAD' } },
+    })
+    expect(bookedOnDayMock).not.toHaveBeenCalled()
+  })
+
   // The bridge would be judged from 1 January, for a year that may begin in September.
   it('signs nothing when the fiscal year could not be read', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: null, error: { message: 'statement timeout' } })
     statusMock.mockResolvedValue(bankStatus({ balance_check: check(12345, 12345), balance_check_refusal: null }))
-    await expect(sign(supabase)).rejects.toMatchObject({ message: 'statement timeout' })
+    await expect(sign(supabase)).rejects.toThrow('statement timeout')
     expect(statusMock).not.toHaveBeenCalled()
     expect(insertMock).not.toHaveBeenCalled()
   })

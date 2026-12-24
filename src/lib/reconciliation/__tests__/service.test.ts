@@ -220,14 +220,14 @@ describe('listReconciliationAccounts', () => {
       await expect(listReconciliationAccounts(failed(), COMPANY, options)).rejects.toThrow('timeout')
     })
 
-    it('the sync time: left out, never "aldrig" and never called old, and the status is still given', async () => {
+    it('the sync time: said to be unread, so null is not never, and never called old; the status is still given', async () => {
       const boom = { data: null, error: { message: 'timeout' } }
       const at = '2026-08-20T06:00:00Z'
       // The newest row, or the connection both in the one read for all accounts and on its own.
       for (const sync of [[{ data: [] }, boom], [boom, { data: { created_at: at } }, boom]]) {
         const read = await readReconciliationAccounts(company({ sync }), COMPANY, options)
         const [bank] = read.accounts
-        expect(bank.source).toEqual({ type: 'psd2', synced_at: undefined, stale: false })
+        expect(bank.source).toEqual({ type: 'psd2', synced_at: null, synced_at_unread: true, stale: false })
         expect(bank.status?.state).toBe('reconciled')
         expect(read.failed_reads).toEqual([])
       }

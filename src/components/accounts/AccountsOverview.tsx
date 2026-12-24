@@ -194,7 +194,7 @@ export default function AccountsOverview({ autorun = false }: { autorun?: boolea
             dates, the open rows and Oförklarat are in the account's
             reconciliation, which the row opens. */}
         <td className={cn(TD_CLASS, DETAIL_COLUMN_CLASS, 'whitespace-nowrap date-figures text-muted-foreground')}>
-          {lastRead ? formatDate(lastRead) : lastRead === undefined ? tRec('tile_unknown') : <DefEmpty />}
+          {lastRead ? formatDate(lastRead) : a.source.synced_at_unread ? tRec('tile_unknown') : <DefEmpty />}
         </td>
         {/* Normal states are muted text (convention 5): a date, or never. An
             account Hem counts as due is the exception and carries the chip. */}

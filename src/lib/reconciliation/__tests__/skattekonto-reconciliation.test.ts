@@ -514,7 +514,7 @@ describe('getSkattekontoReconciliationStatus', () => {
   // were not read left no open ones and a difference nobody had, and a saldo
   // that was not read was "aldrig hämtat".
   describe('a read that fails gives no status', () => {
-    type Read = 'none' | 'saldo' | 'rows' | 'opening balance' | 'ledger entries' | 'entries linked before the history' | 'booked balance'
+    type Read = 'none' | 'saldo' | 'rows' | 'opening balance' | 'ledger entries' | 'entries linked before the history' | 'booked balance' | 'balance before the history'
 
     /** A company whose books agree with Skatteverket, with one of its reads down. */
     function statusWithout(read: Read) {
@@ -538,7 +538,13 @@ describe('getSkattekontoReconciliationStatus', () => {
         else fetchEntryLinesMock.mockResolvedValueOnce([line])
       }
       sumAccountBalanceMock.mockImplementation(async (_s: unknown, _c: unknown, _a: unknown, options: { beforeDate?: string }) =>
-        read === 'booked balance' ? null : options.beforeDate ? 2075 : 0,
+        options.beforeDate
+          ? read === 'balance before the history'
+            ? Promise.reject(down)
+            : 2075
+          : read === 'booked balance'
+            ? Promise.reject(down)
+            : 0,
       )
       return getSkattekontoReconciliationStatus(supabase as never, COMPANY, { today: TODAY })
     }
@@ -547,10 +553,10 @@ describe('getSkattekontoReconciliationStatus', () => {
       expect(await statusWithout('none')).toMatchObject({ is_reconciled: true, unexplained_difference: 0 })
     })
 
-    it.each<Read>(['saldo', 'rows', 'opening balance', 'ledger entries', 'entries linked before the history', 'booked balance'])(
+    it.each<Read>(['saldo', 'rows', 'opening balance', 'ledger entries', 'entries linked before the history', 'booked balance', 'balance before the history'])(
       'the %s',
       async (read) => {
-        await expect(statusWithout(read)).rejects.toThrow()
+        await expect(statusWithout(read)).rejects.toThrow('statement timeout')
       },
     )
   })
@@ -803,6 +809,7 @@ describe('getSkattekontoReconciliationStatus', () => {
       expect(sumAccountBalanceMock).toHaveBeenCalledWith(expect.anything(), COMPANY, '1630', {
         fromDate: IB_DATE,
         beforeDate: '2026-02-12',
+        strict: true,
       })
       expect(s.skattekonto?.history_start).toBe('2026-02-12')
       expect(s.skattekonto?.ledger_balance_before_start).toBe(4500)
@@ -826,8 +833,8 @@ describe('getSkattekontoReconciliationStatus', () => {
       const s = await getSkattekontoReconciliationStatus(supabase as never, COMPANY, { today: TODAY })
       if (!s) throw new Error('expected status')
       expect(sumAccountBalanceMock.mock.calls.map((c) => c[3])).toEqual([
-        { cutoffDate: TODAY },
-        { beforeDate: '2026-02-12' },
+        { cutoffDate: TODAY, strict: true },
+        { beforeDate: '2026-02-12', strict: true },
       ])
       expect(s.ledger_balance).toBe(1500)
       expect(s.skattekonto?.history_start).toBe('2026-02-12')
@@ -915,7 +922,7 @@ describe('getSkattekontoReconciliationStatus', () => {
       const s = await getSkattekontoReconciliationStatus(supabase as never, COMPANY, { today: TODAY })
       if (!s) throw new Error('expected status')
       expect(await findOpeningBalanceFloorMock.mock.results[0].value).toBeNull()
-      expect(sumAccountBalanceMock).toHaveBeenCalledWith(expect.anything(), COMPANY, '1630', { cutoffDate: TODAY })
+      expect(sumAccountBalanceMock).toHaveBeenCalledWith(expect.anything(), COMPANY, '1630', { cutoffDate: TODAY, strict: true })
       expect(s.ledger_balance).toBe(huvudbok)
       expect(s.ledger_balance).toBe(7000)
       expect(s.difference).toBe(0)

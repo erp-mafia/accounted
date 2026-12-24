@@ -19,7 +19,7 @@ export const reconciliationSummaryResource: McpResource = {
   uri: 'Accounted://reconciliation/summary',
   name: 'Reconciliation Summary',
   description:
-    'Per-account reconciliation state for the active company: bank accounts (bank:<cash_account_id>) and the skattekonto, each with state (reconciled / open / stale / not_configured, or unavailable when it could not be read), unexplained_difference, open counts (proposed, unmatched_external, unmatched_ledger), last outside fetch, and the latest sign-off date. failed_reads names what could not be read (empty when everything was): then the totals of open rows are null, and read again before you say anything about all accounts. Optional ?date_from=YYYY-MM-DD&date_to=YYYY-MM-DD scope the bank bridges. Read this before gnubok_get_reconciliation_status / gnubok_list_reconciliation_items to pick the account that needs work.',
+    'Per-account reconciliation state for the active company: bank accounts (bank:<cash_account_id>) and the skattekonto, each with state (reconciled / open / stale / not_configured, or unavailable when it could not be read), unexplained_difference, open counts (proposed, unmatched_external, unmatched_ledger), last outside fetch, and the latest sign-off date. failed_reads names what could not be read, and is empty when everything was. When it is not empty the totals of open rows are null: read again before you say anything about all accounts. synced_at_unread: the time of the last fetch could not be read. Optional ?date_from=YYYY-MM-DD&date_to=YYYY-MM-DD scope the bank bridges. Read this before gnubok_get_reconciliation_status / gnubok_list_reconciliation_items to pick the account that needs work.',
   mimeType: 'application/json',
   // The account list with its bridge and open counts: GET
   // /api/v1/.../reconciliation/accounts reads it under the same scope.
@@ -49,9 +49,9 @@ export const reconciliationSummaryResource: McpResource = {
       open_counts: a.status?.open_counts ?? null,
       as_of: a.status?.as_of ?? null,
       synced_at: a.source.synced_at,
+      ...(a.source.synced_at_unread ? { synced_at_unread: true } : {}),
       stale: a.source.stale,
       // Left out when the sign-offs could not be read: null says never signed.
-      // So is synced_at above, where null says never fetched.
       signed_off_through: a.signed_off_through,
       superseded_by: a.superseded_by,
     }))

@@ -87,7 +87,7 @@ export async function generateBokslutsbilagor(
     }),
   ])
 
-  const specifications: SpecificationAmounts = snapshot
+  const specificationsRead: SpecificationAmounts = snapshot
     ? await CLOSING_RECONCILIATION.specificationAmounts(
         supabase,
         companyId,
@@ -95,8 +95,10 @@ export async function generateBokslutsbilagor(
         new Set(accounts.filter((a) => a.kind === 'manual' && CLOSING_RECONCILIATION.specificationProviders[a.account_number]).map((a) => a.account_number)),
       )
     : new Map()
-  for (const [accountNumber, specification] of specifications) {
-    if (specification === null) throw new Error(`Kunde inte läsa det som ${accountNumber} stäms av mot (reskontra eller beräkning)`)
+  const specifications = new Map<string, { amount: number; unconverted_fx_count: number }>()
+  for (const [accountNumber, specification] of specificationsRead) {
+    if (specification instanceof Error) throw specification
+    specifications.set(accountNumber, specification)
   }
 
   const attachmentsByKey = new Map<string, AttachmentRow[]>()

@@ -85,6 +85,24 @@ describe('generateVacationLiability with opening balances', () => {
     expect(report.totals.totalLiability).toBe(60716.04)
   })
 
+  // Dropped, they left the debt too small, and 2920 was held against that.
+  it.each([
+    ['the vacation balances', 0, 'Vacation balances read failed'],
+    ['the opening balances', 1, 'Employee opening balances read failed'],
+    ['the remeasurements', 2, 'Vacation remeasurements read failed'],
+  ])('fails when %s could not be read', async (_what, failing, message) => {
+    enqueueSettingsAndClosures()
+    mock.enqueue({ data: [EMPLOYEE] })
+    mock.enqueue({ data: [] }) // booked sre page
+    for (const read of [0, 1, 2]) {
+      mock.enqueue(read === failing ? { data: null, error: { code: '57014', message: 'statement timeout' } } : { data: [] })
+    }
+    await expect(generateVacationLiability(supabase, COMPANY_ID, '2026-12-31')).rejects.toMatchObject({
+      code: '57014',
+      message: `${message}: statement timeout`,
+    })
+  })
+
   it('ignores opening rows for report years before the cutover year', async () => {
     enqueueSettingsAndClosures()
     mock.enqueue({ data: [EMPLOYEE] })

@@ -1,4 +1,4 @@
-import type { ReconciliationStatus } from '@/lib/reconciliation/schemas'
+import type { ReconciliationAccount, ReconciliationStatus } from '@/lib/reconciliation/schemas'
 
 /**
  * The two checks the reconciliation verdict sentence rests on, kept apart
@@ -30,11 +30,29 @@ export function skatteverketNotConnected(status: Pick<ReconciliationStatus, 'kin
   return status.kind === 'skattekonto' && status.skattekonto?.saldo_missing_reason === 'not_connected'
 }
 
+/** Why the bank's balance was not held against the books; null when it was, and on the other kinds. */
+function balanceCheckRefusal(status: Pick<ReconciliationStatus, 'kind' | 'bank'>): string | null {
+  if (status.kind !== 'bank') return null
+  return (status.bank as { balance_check_refusal?: string | null } | null)?.balance_check_refusal ?? null
+}
+
 /**
  * The bank's balance could not be held against the books this time. The
  * period's movements may agree, but that the bank and the books do is then
  * not known, so the page says neither that nor nothing.
  */
 export function bankBalanceUnread(status: Pick<ReconciliationStatus, 'kind' | 'bank'>): boolean {
-  return status.kind === 'bank' && (status.bank as { balance_check_refusal?: string | null } | null)?.balance_check_refusal === 'READ_FAILED'
+  return balanceCheckRefusal(status) === 'READ_FAILED'
+}
+
+/**
+ * The sign-off takes a balance read off a statement: a bank account no bank
+ * connection feeds, kept in the currency of the books (signOffAccount
+ * refuses it on any other).
+ */
+export function takesStatementBalance(
+  status: Pick<ReconciliationStatus, 'kind' | 'bank'>,
+  sourceType: ReconciliationAccount['source']['type'],
+): boolean {
+  return status.kind === 'bank' && sourceType !== 'psd2' && balanceCheckRefusal(status) !== 'FOREIGN_CURRENCY_ACCOUNT'
 }

@@ -179,7 +179,10 @@ describe('getManualReconciliationStatus', () => {
       source.mockRejectedValue(new Error('statement timeout'))
       const { supabase, enqueue } = createQueuedMockSupabase()
       enqueue({ data: PERIOD })
-      await expect(getManualReconciliationStatus(supabase as never, COMPANY, account, { asOf: '2026-07-31' })).rejects.toThrow(account)
+      await expect(getManualReconciliationStatus(supabase as never, COMPANY, account, { asOf: '2026-07-31' })).rejects.toThrow(
+        // The cause is kept: a timeout is worth asking again.
+        new RegExp(`${account}.*: statement timeout$`),
+      )
     }
   })
 })

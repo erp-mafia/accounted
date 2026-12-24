@@ -435,7 +435,8 @@ async function readAccounts(
         logo_url: bankLogoUrl(a.bank_connection_id ? bankNameByConnection.get(a.bank_connection_id) : null, a.name),
         source: {
           type: a.bank_connection_id ? 'psd2' : a.source === 'file' ? 'bank_file' : 'manual',
-          synced_at: syncedAt,
+          synced_at: syncedAt ?? null,
+          ...(syncedAt === undefined ? { synced_at_unread: true as const } : {}),
           stale: isSyncStale(syncedAt, today),
         },
         status: stateOf(status),

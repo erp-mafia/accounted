@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { bankBalanceUnread, lacksSkatteverketSaldo, sidesAgree, skatteverketNotConnected } from '../verdict'
+import { bankBalanceUnread, lacksSkatteverketSaldo, sidesAgree, skatteverketNotConnected, takesStatementBalance } from '../verdict'
 
 function skvBlock(reason: 'not_connected' | 'not_fetched' | null) {
   return {
@@ -53,5 +53,17 @@ describe('reconciliation verdict', () => {
     expect(bankBalanceUnread({ kind: 'bank', bank: { balance_check: {}, balance_check_refusal: null } })).toBe(false)
     expect(bankBalanceUnread({ kind: 'bank', bank: null })).toBe(false)
     expect(bankBalanceUnread({ kind: 'manual', bank: null })).toBe(false)
+  })
+
+  // The dialog asked for the statement's balance of a euro account, and the
+  // sign-off then refused it.
+  it('asks for a statement balance only where the sign-off takes one', () => {
+    const bank = (refusal: string | null) => ({ kind: 'bank' as const, bank: { balance_check: null, balance_check_refusal: refusal } })
+    expect(takesStatementBalance(bank('NO_BANK_BALANCE'), 'bank_file')).toBe(true)
+    expect(takesStatementBalance(bank('READ_FAILED'), 'bank_file')).toBe(true)
+    expect(takesStatementBalance(bank(null), 'bank_file')).toBe(true)
+    expect(takesStatementBalance(bank('FOREIGN_CURRENCY_ACCOUNT'), 'bank_file')).toBe(false)
+    expect(takesStatementBalance(bank('NO_BANK_BALANCE'), 'psd2')).toBe(false)
+    expect(takesStatementBalance({ kind: 'manual', bank: null }, 'manual')).toBe(false)
   })
 })

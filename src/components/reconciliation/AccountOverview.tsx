@@ -32,7 +32,7 @@ import type { SignoffBankBalance, SignoffWarning } from '@/lib/reconciliation/si
 import { ReconciliationUnderlag } from './ReconciliationUnderlag'
 import { MatcherPreview, type MatcherMatch } from './MatcherPreview'
 import { ReconciliationSummary } from './ReconciliationSummary'
-import { bankBalanceUnread, lacksSkatteverketSaldo, sidesAgree, skatteverketNotConnected } from './verdict'
+import { bankBalanceUnread, lacksSkatteverketSaldo, sidesAgree, skatteverketNotConnected, takesStatementBalance } from './verdict'
 import { PairRow, PairsHead } from './ReconciliationPairs'
 import { InfoTooltip } from '@/components/ui/info-tooltip'
 import { todayIsoStockholm } from '@/lib/dates/iso'
@@ -1239,7 +1239,7 @@ export function AccountOverview({ account, otherBankAccounts = [], window, onCha
         unexplained={status.unexplained_difference}
         currency={currency}
         askExternalBalance={isManual && !specification}
-        askStatementBalance={!isSkv && !isManual && account.source.type !== 'psd2'}
+        askStatementBalance={takesStatementBalance(status, account.source.type)}
         ledgerBalance={status.ledger_balance}
         onPreview={previewSignoff}
         onSubmit={submitSignoff}

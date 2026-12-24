@@ -183,7 +183,7 @@ describe('generateBokslutsbilagor', () => {
     ['the latest sign-offs', () => latestSignoffsMock.mockRejectedValue(new Error('signoffs down')), 'signoffs down'],
     ['the files', () => attachmentsMock.mockRejectedValue(new Error('files down')), 'files down'],
     ['the account list', () => listAccountsMock.mockRejectedValue(new Error('list down')), 'list down'],
-    ['a specification', () => specMock.mockResolvedValue(new Map([['1510', null]])), /1510/],
+    ['a specification', () => specMock.mockResolvedValue(new Map([['1510', new Error('ar ledger down')]])), 'ar ledger down'],
   ])('fails when %s could not be read', async (_what, fail, message) => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: PERIOD })

@@ -132,6 +132,13 @@ describe('Accounted://reconciliation/summary', () => {
       }
     })
 
+    it('a sync time that could not be read is said, so null is not never', async () => {
+      const source = { type: 'psd2', synced_at: null, stale: false }
+      const out = await read([account({ source: { ...source, synced_at_unread: true } }), account({ source })], [])
+      expect(out.accounts[0]).toMatchObject({ synced_at: null, synced_at_unread: true })
+      expect(out.accounts[1]).not.toHaveProperty('synced_at_unread')
+    })
+
     it('sign-offs that could not be read leave the date out, and an account only a sign-off lists may be missing', async () => {
       const { signed_off_through: _, ...withoutDate } = account({ status: reconciled })
       const out = await read([withoutDate], ['signoffs'])

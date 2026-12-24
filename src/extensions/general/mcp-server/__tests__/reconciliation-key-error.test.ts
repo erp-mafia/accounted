@@ -83,11 +83,11 @@ describe('unknownAccountKeyError', () => {
     expect(envelope(error)).toMatchObject({ code: 'SKATTEVERKET_NOT_CONNECTED', retryable: false })
   })
 
-  it('a failing token lookup still answers, as not connected', async () => {
+  it('a failing token lookup is said, and worth asking again: never that Skatteverket is not connected', async () => {
     tokenMock.mockRejectedValue(new Error('boom'))
     const error = await unknownAccountKeyError(supabase, COMPANY, 'skattekonto')
-    expect(error.message).toBe(SKATTEKONTO_NOT_CONNECTED_MESSAGE)
-    expect(envelope(error).code).toBe('SKATTEVERKET_NOT_CONNECTED')
+    expect(error.message).toMatch(/could not be read just now/)
+    expect(envelope(error)).toMatchObject({ code: 'TRANSIENT_ERROR', retryable: true })
   })
 
   it('a well-formed key the company lacks: VALIDATION_ERROR listing the keys that exist', async () => {

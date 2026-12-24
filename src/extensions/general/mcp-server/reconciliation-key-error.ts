@@ -43,17 +43,19 @@ export async function unknownAccountKeyError(
     // The company keeps its skattekonto outside the books: in_books false,
     // nothing to reconcile, book or link (lib/company/skattekonto-in-books.ts).
     if (!(await readSkattekontoInBooksOrDefault(supabase, companyId))) return skattekontoNotInBooksRefusal()
-    let token: Awaited<ReturnType<typeof findCompanyTokenUser>> = null
+    let token: Awaited<ReturnType<typeof findCompanyTokenUser>>
     try {
       token = await findCompanyTokenUser(supabase, companyId)
     } catch (err) {
-      // A lookup failure must not hide the original "unknown key" answer, but
-      // it is not the same as "not connected" either, so it leaves a trace.
       log.warn('skatteverket connection lookup failed while explaining account_key', {
         companyId,
         error: err instanceof Error ? err.message : String(err),
       })
-      token = null
+      // Not known to be missing: "not connected" would send the user to sign in for nothing.
+      return codedRefusal(
+        'TRANSIENT_ERROR',
+        'account_key skattekonto is not available: whether Skatteverket is connected could not be read just now. Send the same request again.',
+      )
     }
     if (!token) return codedRefusal('SKATTEVERKET_NOT_CONNECTED', SKATTEKONTO_NOT_CONNECTED_MESSAGE)
     // Every token row flagged needs_reconsent: the connection is gone until a

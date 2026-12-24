@@ -105,8 +105,10 @@ export function manualAccountKey(accountNumber: string): string {
 
 export const ReconciliationSourceSchema = z.object({
   type: z.enum(['psd2', 'bank_file', 'skatteverket_api', 'skatteverket_file', 'manual']),
-  /** ISO timestamp of the last successful sync / import; null when never, absent when it could not be read. */
-  synced_at: z.string().nullable().optional(),
+  /** ISO timestamp of the last successful sync / import; null when never, or with synced_at_unread. */
+  synced_at: z.string().nullable(),
+  /** The time could not be read: synced_at null is then not never, and stale false says nothing. */
+  synced_at_unread: z.literal(true).optional(),
   /** True when the outside truth is older than STALE_AFTER_DAYS. */
   stale: z.boolean(),
 })

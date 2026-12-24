@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { ISO_DATE_RE } from '@/lib/invariants'
 import { eventBus } from '@/lib/events/bus'
+import { dbError } from '@/lib/errors/db-error'
 import { createLogger } from '@/lib/logger'
 import { roundOre } from '@/lib/money'
 import { todayIsoStockholm } from '@/lib/dates/iso'
@@ -172,7 +173,7 @@ async function fiscalPeriodStartFor(
     .order('period_start', { ascending: false })
     .limit(1)
     .maybeSingle()
-  if (error) throw error
+  if (error) throw dbError(error, 'Kunde inte läsa räkenskapsåret')
   const start = (data as { period_start?: string | null } | null)?.period_start
   return typeof start === 'string' && ISO_DATE_RE.test(start) ? start : null
 }
@@ -211,6 +212,7 @@ async function bankBalanceAt(
   status: ReconciliationStatus,
   throughDate: string,
   refusal: BankBalanceCheckRefusal | null,
+  currencyKnown: boolean,
 ): Promise<SignoffBankBalance | null> {
   if (status.kind !== 'bank') return null
   const check = (status.bank as unknown as { balance_check?: BankBalanceCheck | null } | null)?.balance_check ?? null
@@ -229,7 +231,7 @@ async function bankBalanceAt(
   }
   if (refusal === 'FOREIGN_CURRENCY_ACCOUNT' || refusal === 'NO_FISCAL_PERIOD') return null
   let booked: number | null = null
-  if (refusal === 'NO_BANK_BALANCE' || refusal === 'READ_FAILED') {
+  if (currencyKnown && (refusal === 'NO_BANK_BALANCE' || refusal === 'READ_FAILED')) {
     booked = await bookedBalanceOnDay(supabase, companyId, status.account_number, throughDate).catch((err) => {
       log.warn('booked balance for sign-off failed', {
         companyId,
@@ -363,20 +365,25 @@ export async function signOffAccount(
   const checkRefusal =
     (status.bank as { balance_check_refusal?: BankBalanceCheckRefusal | null } | null)?.balance_check_refusal ?? null
   // A check that could not be read does not say which currency the account is
-  // kept in, and without that a balance in euro is judged against the books
-  // in kronor. Read on its own here, and a read that fails again throws.
-  const bankRefusal: BankBalanceCheckRefusal | null =
-    checkRefusal === 'READ_FAILED' && (await isKeptInForeignCurrency(supabase, companyId, status.currency))
-      ? 'FOREIGN_CURRENCY_ACCOUNT'
-      : checkRefusal
-  if (statedOnBank && bankRefusal === 'FOREIGN_CURRENCY_ACCOUNT') {
+  // kept in, and without that a balance in euro is judged against the books in
+  // kronor, or those are shown to the signer as euro. So it is read on its own,
+  // null when that fails too: only a stated balance cannot be signed without it.
+  const foreign =
+    checkRefusal === 'READ_FAILED'
+      ? await isKeptInForeignCurrency(supabase, companyId, status.currency).catch((err) => {
+          if (statedOnBank) throw err
+          return null
+        })
+      : checkRefusal === 'FOREIGN_CURRENCY_ACCOUNT'
+  const bankRefusal: BankBalanceCheckRefusal | null = foreign ? 'FOREIGN_CURRENCY_ACCOUNT' : checkRefusal
+  if (statedOnBank && foreign) {
     throw new ReconciliationSignoffError(
       'Kontot förs i en annan valuta än bokföringen, så ett angivet saldo kan inte jämföras med det bokförda. Signera utan saldo, med en notering om något avviker.',
       'EXTERNAL_BALANCE_NOT_ALLOWED',
     )
   }
 
-  const bankBalance = await bankBalanceAt(supabase, companyId, status, throughDate, bankRefusal)
+  const bankBalance = await bankBalanceAt(supabase, companyId, status, throughDate, bankRefusal, foreign !== null)
   let warning = bankBalanceWarning(bankBalance, status.account_number, status.currency, bankRefusal === 'READ_FAILED')
 
   if (stated != null) {

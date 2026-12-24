@@ -151,6 +151,24 @@ describe('sumAccountBalance', () => {
     })
   })
 
+  it('throws with strict, and keeps what went wrong, so the caller can tell a timeout', async () => {
+    const failing = [
+      [{ data: true }, { error: { message: 'canceling statement due to statement timeout' } }],
+      [{ data: false }, { error: { message: 'canceling statement due to statement timeout' } }],
+      [{ error: { message: 'canceling statement due to statement timeout' } }],
+    ]
+    for (const answers of failing) {
+      const { supabase, enqueue } = createQueuedMockSupabase()
+      for (const answer of answers) enqueue(answer)
+      await expect(sumAccountBalance(supabase as never, 'company-1', '1630', { strict: true })).rejects.toThrow(
+        /^Kunde inte läsa det bokförda saldot på 1630: .*canceling statement due to statement timeout/,
+      )
+    }
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueueSummaryRead(enqueue, [])
+    expect(await sumAccountBalance(supabase as never, 'company-1', '1630', { strict: true })).toBe(0)
+  })
+
   it('returns null, never 0, when it cannot tell which read applies', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ error: { message: 'connection reset' } })

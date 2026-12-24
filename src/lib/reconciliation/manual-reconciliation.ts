@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { PINNED_JURISDICTION, resolveAccountRole } from '@/lib/bookkeeping/account-roles'
+import { dbError } from '@/lib/errors/db-error'
 import { createLogger } from '@/lib/logger'
 import { roundOre } from '@/lib/money'
 import { generateTrialBalance } from '@/lib/reports/trial-balance'
@@ -124,17 +125,17 @@ export const SPECIFICATION_PROVIDERS: Record<string, SpecificationProvider> = {
 }
 
 /**
- * The specification per provider account. Null when its source could not be
- * read: the system keeps the outside side of the account, and it is not known
- * now. That is not an account without a specification, whose outside side is
- * the balance the signer states.
+ * The specification per provider account, or the error when its source could
+ * not be read: the system keeps the outside side of the account, and it is
+ * not known now. That is not an account without a specification, whose
+ * outside side is the balance the signer states.
  */
-export type SpecificationAmounts = Map<string, { amount: number; unconverted_fx_count: number } | null>
+export type SpecificationAmounts = Map<string, { amount: number; unconverted_fx_count: number } | Error>
 
 /**
  * Compute the specification amounts for the provider accounts, one read per
  * source (the two reskontra tie-outs and the vacation liability). A failed
- * source is logged and its accounts stay null.
+ * source is logged, and its accounts carry the error.
  */
 export function loadSpecificationAmounts(
   supabase: SupabaseClient,
@@ -171,9 +172,15 @@ async function readSpecificationAmounts(
   onlyAccounts?: ReadonlySet<string>,
 ): Promise<SpecificationAmounts> {
   const wants = (n: string) => !onlyAccounts || onlyAccounts.has(n)
-  // Unread until its source answers.
-  const out: SpecificationAmounts = new Map(Object.keys(SPECIFICATION_PROVIDERS).filter(wants).map((n) => [n, null]))
+  const out: SpecificationAmounts = new Map()
   const tasks: Array<Promise<void>> = []
+  /** The source could not be read, so none of the accounts it specifies has an amount. */
+  const unread = (source: ManualSpecification['provider']) => (err: unknown) => {
+    log.warn('specification failed', { companyId, source, error: dbError(err, null).message })
+    for (const [n, provider] of Object.entries(SPECIFICATION_PROVIDERS)) {
+      if (provider.key === source && wants(n)) out.set(n, dbError(err, `Kunde inte läsa det som ${n} stäms av mot`))
+    }
+  }
 
   if (wants(RECEIVABLES_ACCOUNT)) {
     tasks.push(
@@ -181,7 +188,7 @@ async function readSpecificationAmounts(
         .then((r) => {
           out.set(RECEIVABLES_ACCOUNT, { amount: roundOre(r.total_outstanding), unconverted_fx_count: r.unconverted_fx_count })
         })
-        .catch((err) => log.warn('AR specification failed', { companyId, error: String(err) })),
+        .catch(unread('ar')),
     )
   }
   if (wants(PAYABLES_ACCOUNT)) {
@@ -191,7 +198,7 @@ async function readSpecificationAmounts(
           // Liabilities carry credit balances: negative in ledger sign.
           out.set(PAYABLES_ACCOUNT, { amount: roundOre(-r.total_outstanding), unconverted_fx_count: r.unconverted_fx_count })
         })
-        .catch((err) => log.warn('AP specification failed', { companyId, error: String(err) })),
+        .catch(unread('ap')),
     )
   }
   if (wants('2920') || wants('2940')) {
@@ -204,7 +211,7 @@ async function readSpecificationAmounts(
           if (wants('2920')) out.set('2920', { amount: roundOre(-r.totals.accruedAmount), unconverted_fx_count: 0 })
           if (wants('2940')) out.set('2940', { amount: roundOre(-r.totals.accruedAvgifter), unconverted_fx_count: 0 })
         })
-        .catch((err) => log.warn('vacation specification failed', { companyId, error: String(err) })),
+        .catch(unread('vacation')),
     )
   }
   await Promise.all(tasks)
@@ -265,7 +272,7 @@ export function buildManualStatus(
   const provider = SPECIFICATION_PROVIDERS[row.account_number]
   const spec = provider ? specifications.get(row.account_number) : undefined
   const specification: ManualSpecification | null =
-    provider && spec
+    provider && spec && !(spec instanceof Error)
       ? {
           provider: provider.key,
           label_sv: provider.label_sv,
@@ -362,9 +369,8 @@ export async function getManualReconciliationStatus(
   const specifications = SPECIFICATION_PROVIDERS[accountNumber]
     ? await loadSpecificationAmounts(supabase, companyId, snapshot, new Set([accountNumber]))
     : new Map()
-  if (specifications.get(accountNumber) === null) {
-    throw new Error(`Kunde inte läsa det som ${accountNumber} stäms av mot (reskontra eller beräkning)`)
-  }
+  const specification = specifications.get(accountNumber)
+  if (specification instanceof Error) throw specification
   return buildManualStatus(row, snapshot, specifications)
 }
 
@@ -451,7 +457,7 @@ export async function listManualAccounts(
       const key = manualAccountKey(row.account_number)
       const signedOffThrough = options.signoffs?.get(key)?.through_date ?? null
       const status = withStatus ? buildManualStatus(row, snapshot, specifications) : null
-      const unread = options.signoffs === null || specifications.get(row.account_number) === null
+      const unread = options.signoffs === null || specifications.get(row.account_number) instanceof Error
       return {
         account_key: key,
         kind: 'manual',

@@ -46,14 +46,19 @@ export function ReconciliationUnderlag({ accountKey, throughDate, canWrite = tru
   const inputRef = useRef<HTMLInputElement>(null)
   const base = `/api/reconciliation/accounts/${encodeURIComponent(accountKey)}/attachments`
 
+  // Only the newest read may land: a slower one is of a date no longer shown.
+  const loadGen = useRef(0)
   const load = useCallback(async () => {
+    const gen = ++loadGen.current
     try {
       const res = await fetch(`${base}?through_date=${throughDate}`)
       if (!res.ok) throw new Error(`attachments ${res.status}`)
       const json = await res.json()
+      if (gen !== loadGen.current) return
       setAttachments((json.data?.attachments ?? []) as ReconciliationAttachment[])
       setLoadFailed(false)
     } catch {
+      if (gen !== loadGen.current) return
       setAttachments(null)
       setLoadFailed(true)
     }

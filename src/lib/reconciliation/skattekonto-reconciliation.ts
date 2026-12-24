@@ -825,20 +825,16 @@ export async function getSkattekontoReconciliationStatus(
   // opening side is the IB plus what was booked between it and historyStart.
   const sinceFloor = floor ? { fromDate: floor.date } : {}
   const [ledgerBalance, ledgerBeforeByDate, beforeStartOnAccount] = await Promise.all([
-    sumAccountBalance(supabase, companyId, account, { ...sinceFloor, cutoffDate }),
+    sumAccountBalance(supabase, companyId, account, { ...sinceFloor, cutoffDate, strict: true }),
     !historyStart
       ? 0
       : floor && historyStart === floor.date
         ? floor.amount
-        : sumAccountBalance(supabase, companyId, account, { ...sinceFloor, beforeDate: historyStart }),
+        : sumAccountBalance(supabase, companyId, account, { ...sinceFloor, beforeDate: historyStart, strict: true }),
     linkedBeforeStartIds.length > 0
       ? fetchEntryIdsOnAccount(supabase, companyId, linkedBeforeStartIds, account)
       : new Set<string>(),
   ])
-  // sumAccountBalance answers null for a failed read.
-  if (ledgerBalance === null || ledgerBeforeByDate === null) {
-    throw new Error(`Kunde inte läsa det bokförda saldot på ${account}`)
-  }
   // The rows linked to those entries, not the entries' whole net: a link
   // explains exactly its rows, and what the verifikat holds beyond them
   // (rows from before the fetched history) stays opening balance.
