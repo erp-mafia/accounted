@@ -20,7 +20,9 @@ import { dbError } from '@/lib/errors/db-error'
 import { roundOre } from '@/lib/money'
 import { readInSlices } from '@/lib/supabase/read-in-slices'
 import { fetchEntriesWithAccountLines, fetchLinesByEntryIds, type AccountLinesEntry } from './entry-lines'
+import { findImportedStornoPairs } from './imported-storno-pairs'
 import { NOT_AN_INVOICE_SOURCE_TYPES } from './journal-entry-source-types'
+import { formatVoucher } from './voucher-series-resolver'
 
 const SEARCH_DAYS = 180
 const MAX_CANDIDATES = 20
@@ -59,13 +61,27 @@ const LEDGERS = {
   customer: { accounts: groupOf('151'), sign: -1, ownSourceType: 'invoice_created' },
 } as const
 
-/** The posted verifikat whose net on the ledger's accounts is the invoice's (`isAmount`), each with every line it has. */
+/** Whether the verifikat is one Accounted posted for an invoice (LEDGERS): not offered, and refused when it is linked, also where that invoice names none. */
+export function isAnInvoicesOwnVoucher(
+  ledger: keyof typeof LEDGERS,
+  entry: { source_type: string | null; source_id: string | null },
+): boolean {
+  return entry.source_type === LEDGERS[ledger].ownSourceType && !!entry.source_id
+}
+
+/**
+ * The posted verifikat whose net on the ledger's accounts is the invoice's
+ * (`isAmount`), each with every line it has and what speaks against it on
+ * either ledger: another verifikat that takes it out again, as an imported
+ * storno does. Said, not left out: a kreditfaktura of the same day looks the
+ * same, and with an empty list the invoice would be booked a second time.
+ */
 export async function findBookedVouchers(
   supabase: SupabaseClient,
   companyId: string,
   search: { ledger: keyof typeof LEDGERS; isAmount: (net: number) => boolean; invoiceDate: string },
-): Promise<Array<{ entry: AccountLinesEntry; lines: BookedVoucherLine[] }>> {
-  const { accounts, sign, ownSourceType } = LEDGERS[search.ledger]
+): Promise<Array<{ entry: AccountLinesEntry; lines: BookedVoucherLine[]; warnings: BookedVoucherCandidate['warnings'] }>> {
+  const { accounts, sign } = LEDGERS[search.ledger]
 
   const entries = await fetchEntriesWithAccountLines(supabase, companyId, {
     start: addDaysIso(search.invoiceDate, -SEARCH_DAYS),
@@ -76,14 +92,17 @@ export async function findBookedVouchers(
   })
   if (!entries) throw new Error('booked voucher search: get_entries_with_account_lines is not in this database')
 
-  const booking = entries.filter((entry) => {
+  const booking: AccountLinesEntry[] = []
+  // The amount the other way: a payment, a kreditfaktura, or an imported storno.
+  const opposite: AccountLinesEntry[] = []
+  for (const entry of entries) {
     const source = entry.source_type ?? ''
-    if (source === 'opening_balance' || NOT_AN_INVOICE_SOURCE_TYPES.has(source)) return false
-    if (source === ownSourceType && entry.source_id) return false
+    if (source === 'opening_balance' || NOT_AN_INVOICE_SOURCE_TYPES.has(source)) continue
+    if (isAnInvoicesOwnVoucher(search.ledger, entry)) continue
     const net = entry.lines.reduce((sum, line) => sum + Number(line.credit_amount ?? 0) - Number(line.debit_amount ?? 0), 0)
     const booked = roundOre(sign * net)
-    return booked > 0 && search.isAmount(booked)
-  })
+    if (search.isAmount(Math.abs(booked))) (booked > 0 ? booking : opposite).push(entry)
+  }
   if (booking.length === 0) return []
 
   // A storno moved out of a locked year leaves its original posted
@@ -105,16 +124,26 @@ export async function findBookedVouchers(
 
   const lines = await fetchLinesByEntryIds<BookedVoucherLine>(
     supabase,
-    standing.map((entry) => entry.id),
+    [...standing, ...opposite].map((entry) => entry.id),
     'id, journal_entry_id, sort_order, account_number, debit_amount, credit_amount, currency, line_description, dimensions',
   )
-  return standing.map((entry) => ({
-    entry,
-    lines: lines
-      .filter((line) => line.journal_entry_id === entry.id)
-      .sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0)),
-  }))
+  const linesOf = ({ id }: AccountLinesEntry) =>
+    lines
+      .filter((line) => line.journal_entry_id === id)
+      .sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0))
+  const pairs = findImportedStornoPairs([...standing, ...opposite].map((entry) => ({ ...entry, lines: linesOf(entry) })))
+  return standing.map((entry) => {
+    const pair = pairs.find((ids) => ids.includes(entry.id))
+    const other = pair && opposite.find(({ id }) => pair.includes(id))
+    return { entry, lines: linesOf(entry), warnings: other ? [takenBackWarning(formatVoucher(entry), formatVoucher(other))] : [] }
+  })
 }
+
+const takenBackWarning = (label: string, other: string): BookedVoucherCandidate['warnings'][number] => ({
+  code: 'LINK_TAKEN_BACK',
+  message_sv: `Verifikation ${label} tas ut av ${other}, som har samma konton och belopp åt andra hållet. Koppla bara om ${other} är något annat än en rättelse, till exempel en kreditfaktura.`,
+  message_en: `Verifikat ${label} is cancelled out by ${other}, which has the same accounts and amounts the other way. Link it only if ${other} is something other than a correction, such as a credit note.`,
+})
 
 /** The likeliest first: the fewest warnings, then the date nearest the invoice's. */
 export function rankBookedVouchers(

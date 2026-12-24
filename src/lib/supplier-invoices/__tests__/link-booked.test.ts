@@ -197,6 +197,11 @@ describe('linkSupplierInvoiceToBookedVoucher', () => {
       { invoices: [invoice(), invoice({ id: 'si-other', registration_journal_entry_id: VOUCHER_ID })] },
       'SI_REGISTER_VOUCHER_TAKEN',
     ],
+    [
+      'that Accounted posted for another supplier invoice, which names none',
+      { entries: [entry({ source_type: 'supplier_invoice_registered', source_id: 'si-other' })] },
+      'SI_REGISTER_VOUCHER_TAKEN',
+    ],
   ])('refuses a verifikat %s and writes nothing', async (_what, tables, code) => {
     const state = books(tables)
     expect(await link(state)).toMatchObject({ ok: false, code })
@@ -235,7 +240,7 @@ describe('linkSupplierInvoiceToBookedVoucher', () => {
       const state = books({ invoices: [invoice({ items: onProject })] })
       expect(await link(state)).toMatchObject({
         ok: false,
-        code: 'SI_REGISTER_VOUCHER_UNSUPPORTED',
+        code: 'SI_BOOK_NOT_BOOKABLE',
         messageSv: expect.stringContaining('Attestera fakturan först'),
         messageEn: expect.any(String),
       })
@@ -334,6 +339,35 @@ describe('supplierInvoiceBookedVouchers', () => {
       }),
     )
     expect(ids(found)).toEqual([VOUCHER_ID])
+  })
+
+  it('says when another verifikat takes the purchase out again, as an imported storno does, and offers it last', async () => {
+    const takenBack = (overrides: Row) =>
+      books({
+        entries: [entry(), entry({ id: 'je-back', voucher_number: 46, ...overrides }), entry({ id: 'je-again', voucher_number: 47, entry_date: '2026-03-21' })],
+        lines: [
+          ...purchaseLines(),
+          ...toLines('je-back', [
+            { account_number: '2440', debit_amount: 10000 },
+            { account_number: '6110', credit_amount: 8000 },
+            { account_number: '2641', credit_amount: 2000 },
+          ]),
+          ...purchaseLines('je-again'),
+        ],
+      })
+    // An SIE file names no storno: the pair is told by its lines, and by the day or the text.
+    for (const overrides of [{ description: 'Korrigering av ver.nr. D45', entry_date: '2026-03-20' }, { description: 'Rättelse' }]) {
+      expect(await find(takenBack(overrides))).toMatchObject({
+        candidates: [
+          { journal_entry_id: 'je-again', warnings: [] },
+          { journal_entry_id: VOUCHER_ID, warnings: [{ code: 'LINK_TAKEN_BACK', message_sv: expect.stringContaining('D46'), message_en: expect.stringContaining('D46') }] },
+        ],
+      })
+    }
+    // A credit note of the same amount on another day is no storno.
+    expect(await find(takenBack({ description: 'Kreditfaktura 99', entry_date: '2026-03-20' }))).toMatchObject({
+      candidates: [{ journal_entry_id: VOUCHER_ID, warnings: [] }, { journal_entry_id: 'je-again', warnings: [] }],
+    })
   })
 
   it('says that the invoice has to be attested first when the link would take its förattest away', async () => {

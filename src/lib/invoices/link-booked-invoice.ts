@@ -14,7 +14,12 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { itemHasAccrual } from '@/lib/bookkeeping/accruals/account-suggestions'
-import { findBookedVouchers, rankBookedVouchers, type BookedVoucherCandidate } from '@/lib/bookkeeping/booked-voucher-candidates'
+import {
+  findBookedVouchers,
+  isAnInvoicesOwnVoucher,
+  rankBookedVouchers,
+  type BookedVoucherCandidate,
+} from '@/lib/bookkeeping/booked-voucher-candidates'
 import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
 import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
 import { CUSTOMER_RECEIVABLE_DEFAULT_ACCOUNT, isCustomerReceivableAccount } from '@/lib/bookkeeping/customer-receivable-lines'
@@ -195,7 +200,7 @@ export async function invoiceBookedVouchers(
 
   const candidates = booksInvoice
     .filter(({ entry }) => !taken.has(entry.id))
-    .map(({ entry, lines }): BookedVoucherCandidate => {
+    .map(({ entry, lines, warnings: takenBack }): BookedVoucherCandidate => {
       const label = registrationVoucherLabel(entry)
       return {
         journal_entry_id: entry.id,
@@ -203,6 +208,7 @@ export async function invoiceBookedVouchers(
         entry_date: entry.entry_date,
         description: entry.description,
         warnings: [
+          ...takenBack,
           ...voucherCorroborationWarnings({
             label,
             entryDate: entry.entry_date,
@@ -295,13 +301,15 @@ async function saleRefusal(
   journalEntryId: string,
 ): Promise<Failure | null> {
   const [entryRes, linesRes, storno] = await Promise.all([
-    supabase.from('journal_entries').select('status').eq('id', journalEntryId).eq('company_id', companyId).maybeSingle(),
+    supabase.from('journal_entries').select('status, source_type, source_id').eq('id', journalEntryId).eq('company_id', companyId).maybeSingle(),
     supabase.from('journal_entry_lines').select('account_number, debit_amount, credit_amount, currency').eq('journal_entry_id', journalEntryId),
     standingStornoOf(supabase, companyId, journalEntryId),
   ])
   if (entryRes.error) throw dbError(entryRes.error)
   if (linesRes.error) throw dbError(linesRes.error)
-  if ((entryRes.data as { status: string } | null)?.status !== 'posted' || storno) return { ok: false, code: 'INVOICE_REGISTER_VOUCHER_NOT_POSTED' }
+  const entry = entryRes.data as { status: string; source_type: string | null; source_id: string | null } | null
+  if (entry?.status !== 'posted' || storno) return { ok: false, code: 'INVOICE_REGISTER_VOUCHER_NOT_POSTED' }
+  if (isAnInvoicesOwnVoucher('customer', entry)) return { ok: false, code: 'INVOICE_REGISTER_VOUCHER_TAKEN' }
   const lines = (linesRes.data ?? []) as BookedInvoiceVoucherLine[]
   const currency = receivableForeignCurrency(lines)
   if (currency) return { ok: false, code: 'INVOICE_REGISTER_FOREIGN_CURRENCY', details: { currency } }

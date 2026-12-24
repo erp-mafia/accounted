@@ -21,6 +21,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import {
   findBookedVouchers,
+  isAnInvoicesOwnVoucher,
   rankBookedVouchers,
   type BookedVoucherCandidate,
 } from '@/lib/bookkeeping/booked-voucher-candidates'
@@ -173,10 +174,11 @@ export async function supplierInvoiceBookedVouchers(
   ])
 
   const candidates: BookedVoucherCandidate[] = []
-  for (const { entry, lines } of found) {
+  for (const { entry, lines, warnings: takenBack } of found) {
     const verdict = judgeSupplierVoucher(entry.id, entry, lines, holders.get(entry.id), match)
     if (!verdict.ok) continue
-    const { voucher, warnings } = verdict.judged
+    const { voucher } = verdict.judged
+    const warnings = [...takenBack, ...verdict.judged.warnings]
     candidates.push({
       journal_entry_id: voucher.journalEntryId,
       label: voucher.label,
@@ -234,7 +236,7 @@ export async function linkSupplierInvoiceToBookedVoucher(
   const [voucherRes, linesRes, holders] = await Promise.all([
     supabase
       .from('journal_entries')
-      .select('id, voucher_series, voucher_number, entry_date, description, status, source_type')
+      .select('id, voucher_series, voucher_number, entry_date, description, status, source_type, source_id')
       .eq('id', journalEntryId)
       .eq('company_id', companyId)
       .maybeSingle(),
@@ -249,19 +251,15 @@ export async function linkSupplierInvoiceToBookedVoucher(
   if (voucherRes.error) throw dbError(voucherRes.error)
   if (linesRes.error) throw dbError(linesRes.error)
 
+  const voucher = voucherRes.data as (SupplierVoucherRow & { source_id: string | null }) | null
   const lines = (linesRes.data ?? []) as Array<BookedSupplierInvoiceVoucherLine & { id: string }>
-  const verdict = judgeSupplierVoucher(
-    journalEntryId,
-    voucherRes.data as SupplierVoucherRow | null,
-    lines,
-    holders.get(journalEntryId),
-    toMatch(invoice),
-  )
+  const verdict = judgeSupplierVoucher(journalEntryId, voucher, lines, holders.get(journalEntryId), toMatch(invoice))
   if (!verdict.ok) return { ok: false, code: verdict.code, details: verdict.details }
+  if (voucher && isAnInvoicesOwnVoucher('supplier', voucher)) return { ok: false, code: 'SI_REGISTER_VOUCHER_TAKEN' }
   const { judged } = verdict
 
   const dropsPreAttest = await preAttestCheck(supabase, companyId, read)
-  if (dropsPreAttest(judged)) return { ok: false, code: 'SI_REGISTER_VOUCHER_UNSUPPORTED', ...PRE_ATTEST_REFUSAL }
+  if (dropsPreAttest(judged)) return { ok: false, code: 'SI_BOOK_NOT_BOOKABLE', ...PRE_ATTEST_REFUSAL }
 
   const { data: refusal, error } = await supabase.rpc('link_supplier_invoice_registration_voucher', {
     p_company_id: companyId,

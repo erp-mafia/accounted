@@ -213,6 +213,11 @@ describe('linkInvoiceToBookedVoucher', () => {
       'INVOICE_REGISTER_VOUCHER_NOT_SALE',
     ],
     [
+      'that Accounted posted for another invoice, which names none',
+      { entries: [entry({ source_type: 'invoice_created', source_id: 'inv-other' })] },
+      'INVOICE_REGISTER_VOUCHER_TAKEN',
+    ],
+    [
       'that puts the sale on 29xx',
       { lines: saleLines(VOUCHER_ID, [['1510', 1250]], [['2971', 1000], ['2611', 250]]) },
       'INVOICE_REGISTER_VOUCHER_NOT_SALE',
@@ -433,6 +438,14 @@ describe('invoiceBookedVouchers', () => {
   it('leaves out a verifikat of a locked year that a storno in a later period reverses', async () => {
     const storno = entry({ id: 'je-storno', source_type: 'storno', reverses_id: VOUCHER_ID, entry_date: '2027-01-02' })
     expect(ids(await find(books({ entries: [entry(), storno] })))).toEqual([])
+  })
+
+  it('says when another verifikat takes the sale out again, as an imported storno does', async () => {
+    const back = entry({ id: 'je-back', voucher_number: 8, entry_date: '2026-03-20', description: 'Korrigering av ver.nr. B7' })
+    const lines = [...saleLines(), ...saleLines('je-back', [['3001', 1000], ['2611', 250]], [['1510', 1250]])]
+    expect(await find(books({ entries: [entry(), back], lines }))).toMatchObject({
+      candidates: [{ journal_entry_id: VOUCHER_ID, warnings: [{ code: 'LINK_TAKEN_BACK', message_sv: expect.stringContaining('B8'), message_en: expect.stringContaining('B8') }] }],
+    })
   })
 
   it('puts a verifikat that does not name the invoice, or is dated far off, after one that does', async () => {
