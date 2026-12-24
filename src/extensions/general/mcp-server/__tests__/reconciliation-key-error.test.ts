@@ -154,8 +154,11 @@ describe('unknownAccountKeyError', () => {
     expect((await unknownAccountKeyError(supabase, COMPANY, 'manual:1510')).message).toBe(
       `Unknown account_key "manual:1510" for this company. Known keys: ${BANK_KEY}. Some accounts could not be read just now, so there may be more.`,
     )
-    // Sign-offs that could not be read cost no account.
+    // An account can be in the list for its sign-off alone.
     listMock.mockResolvedValue(list([BANK_KEY], ['signoffs']))
+    expect((await unknownAccountKeyError(supabase, COMPANY, 'manual:1510')).message).toMatch(/so there may be more\.$/)
+    // A status that could not be read costs no account.
+    listMock.mockResolvedValue(list([BANK_KEY], ['account_status']))
     expect((await unknownAccountKeyError(supabase, COMPANY, 'manual:1510')).message).toMatch(/Known keys: bank:[0-9-]+\.$/)
   })
 })
