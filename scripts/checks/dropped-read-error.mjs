@@ -19,12 +19,14 @@
  * (skatteverket, import, operations, pos-sales, webshop-orders, bolaget,
  * collections, booking-review, posting, customer-loss, spend, the event
  * handlers and the v1 API helpers), the API routes that serve them (ROUTES,
- * also under v1/companies/[companyId]/), and the skatteverket and mcp-server
- * extensions. The same for the connections to a previous accounting system
- * (lib/providers, the arcim-migration extension): a read that failed there told
- * a customer to make a working connection again. Everywhere else under lib/,
- * app/ and extensions/, only the reads that find a row by what somebody
- * presented, or take the stored secret it is compared with (CREDENTIAL_LOOKUP).
+ * also under v1/companies/[companyId]/), and the skatteverket, bolagsverket
+ * and mcp-server extensions. The same for the connections to a previous
+ * accounting system (lib/providers, the arcim-migration extension), where a
+ * read that failed told a customer to make a working connection again, and for
+ * the cloud-backup extension, where one would send the backup to a new folder.
+ * Everywhere else under lib/, app/ and extensions/, only the reads that find a
+ * row by what somebody presented, or take the stored secret it is compared
+ * with (CREDENTIAL_LOOKUP).
  *
  * Flagged, for a PostgREST read (`.from(...).select(...)`, `.rpc(...)` or
  * `readInSlices(...)`, which answers the same way):
@@ -83,8 +85,11 @@ const ROUTES =
   'accrual-schedules|betala|bookkeeping|expense-claims|extensions|fiscal-periods|import|invoices|journal-entries|' +
   'payment-orders|payments|pending-operations|pos-sales|reconciliation|recurring-invoice-schedules|reports/vat-declaration|' +
   'salary|salary-runs|skatteverket|supplier-invoices|supplier-payment-batches|tax-deadlines|transactions|vat|webshop-orders'
-/** The extensions that file with Skatteverket, book through the MCP tools or bring in the books of a previous system. */
-const EXTENSIONS = 'arcim-migration|mcp-server|skatteverket'
+/**
+ * The extensions that file with Skatteverket and Bolagsverket, book through the
+ * MCP tools, bring in the books of a previous system or store the backup.
+ */
+const EXTENSIONS = 'arcim-migration|bolagsverket|cloud-backup|mcp-server|skatteverket'
 const MONEY_PATH = new RegExp(
   `^(?:lib/(?:${AREAS})|app/api/(?:v1/companies/\\[companyId\\]/)?(?:${ROUTES})|extensions/general/(?:${EXTENSIONS}))/`,
 )

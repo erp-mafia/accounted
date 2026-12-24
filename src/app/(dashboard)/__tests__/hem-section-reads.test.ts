@@ -31,6 +31,7 @@ const reads = vi.hoisted(() => ({
   hasSkatteverketOmbudReadAccess: vi.fn(),
   listSupplierInvoiceAttestsDue: vi.fn(async () => []),
   listDocumentsToSign: vi.fn(async () => []),
+  listReturnsToSign: vi.fn(async (): Promise<unknown[]> => []),
   questionsEnabled: vi.fn(() => false),
   nextStepEnabled: vi.fn(() => false),
   decisionInboxEnabled: vi.fn(() => false),
@@ -75,6 +76,7 @@ vi.mock('@/lib/worklist', () => {
     listPaymentsPaidTwiceDue: none,
     listPaymentsToSignDue: none,
     listPaymentsVerificationDue: none,
+    listReturnsToSign: reads.listReturnsToSign,
     listSkattekontoPaymentDue: vi.fn(async () => null),
     listSuggestedMatches: none,
     listSupplierInvoiceAttestsDue: reads.listSupplierInvoiceAttestsDue,
@@ -350,6 +352,21 @@ describe('an empty list in a company that has booked nothing here', () => {
       })) as ReactElement<Record<string, unknown>>
       expect(props).toMatchObject({ emptyLedger: false, noBankFeed: false })
     }
+  })
+})
+
+describe('the declarations that wait for a signature at Skatteverket', () => {
+  it('are read once, for their rows and for the counts', async () => {
+    const waiting = [{ kind: 'vat', tax_period: '2026-Q3' }]
+    reads.listReturnsToSign.mockResolvedValueOnce(waiting)
+    const { sections } = await freshRequest()
+    const now = new Date('2026-12-11T08:00:00Z')
+    const { props } = (await sections.HemPanesSection({ companyId: 'company-1', userId: 'user-1', now, setupOpen: false })) as ReactElement<Record<string, unknown>>
+    expect(props.returnsToSign).toEqual(waiting)
+    expect(reads.listReturnsToSign.mock.calls).toEqual([[db.supabase, 'company-1', now]])
+    const { getWorklistCounts } = await import('@/lib/worklist')
+    const options = vi.mocked(getWorklistCounts).mock.calls.at(-1)?.[2]
+    await expect(options?.returnsToSign).resolves.toEqual(waiting)
   })
 })
 

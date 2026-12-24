@@ -349,6 +349,11 @@ describe('linkState', () => {
     expect(linkState(own, waiting, { id: 'b-link', status: 'created' })).toBe('in_signing')
     expect(linkState(own, waiting, { id: 'b-link', status: 'awaiting_signature' })).toBe('in_signing')
     expect(linkState(own, waiting, { id: 'b-link', status: 'failed' })).toBe('changed')
+    // Nobody knows what became of one of them at the bank: the sender looks, nothing is signed here.
+    expect(linkState(own, [waiting[0]!, { ...waiting[1]!, outcome_unknown_at: '2026-10-12T15:00:00Z' }], { id: 'b-link', status: 'created' })).toBe('changed')
+    // Its BankID finalised, and the bank has confirmed only one of them yet.
+    const confirming = [order('o1', { status: 'accepted', batch_id: 'b-link' }), order('o2', { status: 'awaiting_signature', batch_id: 'b-link' })]
+    expect(linkState(own, confirming, { id: 'b-link', status: 'signed' })).toBe('done')
     expect(linkState(own, [order('o1', { status: 'accepted', batch_id: 'b-link' }), order('o2', { status: 'executed', batch_id: 'b-link' })], null)).toBe('done')
     expect(linkState({ ...own, consumed_at: new Date().toISOString() }, waiting, null)).toBe('done')
   })

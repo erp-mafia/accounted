@@ -462,8 +462,15 @@ describe('POST /poll-events: the status refresh follows the filing even when the
     data: { version: '2.0', handlingsinfo: [{ handling: 'arsredovisning', idnummer: '49679' }], status: 'arsred_inkommen' },
   } as HandelseMeddelande
 
-  /** `open`: a filing of the company's is still open with Bolagsverket (sending, unknown, uploaded, inkommen, ...). */
-  function company(subscription: { url: string; expires_at: string | null } | null, open = true) {
+  /**
+   * `open`: a filing of the company's is still open with Bolagsverket (sending,
+   * unknown, uploaded, inkommen, ...). `unread`: the table that gives no answer.
+   */
+  function company(
+    subscription: { url: string; expires_at: string | null } | null,
+    open = true,
+    unread?: 'bolagsverket_subscriptions' | 'arsredovisning_submissions',
+  ) {
     return createTableMockSupabase({
       company_members: { data: { role: 'owner' }, error: null },
       extension_data: { data: { value: { environment: 'test' } }, error: null },
@@ -471,6 +478,7 @@ describe('POST /poll-events: the status refresh follows the filing even when the
       companies: { data: { org_number: '556000-1111' }, error: null },
       bolagsverket_subscriptions: { data: subscription, error: null },
       arsredovisning_submissions: { data: open ? [{ id: 'sub-1' }] : [], error: null },
+      ...(unread ? { [unread]: { data: null, error: { message: 'TypeError: fetch failed', code: '' } } } : {}),
     })
   }
 
@@ -576,6 +584,33 @@ describe('POST /poll-events: the status refresh follows the filing even when the
   it('polls with a run-out subscription as it stands, renewing nothing, when no filing is open', async () => {
     const poll = pollReturns([])
     const { supabase } = company({ url: 'https://old.example/hook', expires_at: '2020-01-01T00:00:00.000Z' }, false)
+
+    const res = await route('POST', '/poll-events').handler(makePost('/poll-events', {}), makeCtx(supabase))
+
+    expect((res as Response).status).toBe(200)
+    expect(ensureSubscription).not.toHaveBeenCalled()
+    expect(poll).toHaveBeenCalledWith({ url: 'https://old.example/hook', orgnr: ['5560001111'] })
+  })
+
+  // It answered "Status uppdaterad från Bolagsverket" without having asked.
+  it.each([
+    ['the subscription could not be read', false, 'bolagsverket_subscriptions'],
+    ['the subscription could not be read, with a filing open', true, 'bolagsverket_subscriptions'],
+    ['there is none, and it could not be read whether a filing is open', true, 'arsredovisning_submissions'],
+  ] as const)('says that it failed, and registers nothing, when %s', async (_why, open, unread) => {
+    const poll = pollReturns([])
+    const { supabase } = company(null, open, unread)
+
+    const res = await route('POST', '/poll-events').handler(makePost('/poll-events', {}), makeCtx(supabase))
+
+    expect((res as Response).status).toBe(500)
+    expect(ensureSubscription).not.toHaveBeenCalled()
+    expect(poll).not.toHaveBeenCalled()
+  })
+
+  it('polls with a run-out subscription as it stands when it could not be read whether a filing is open', async () => {
+    const poll = pollReturns([])
+    const { supabase } = company({ url: 'https://old.example/hook', expires_at: '2020-01-01T00:00:00.000Z' }, true, 'arsredovisning_submissions')
 
     const res = await route('POST', '/poll-events').handler(makePost('/poll-events', {}), makeCtx(supabase))
 
@@ -695,8 +730,12 @@ describe('POST /webhook', () => {
   async function deliver(
     headers: Record<string, string>,
     subscriptions: { data: unknown; error: unknown } = { data: [{ company_id: 'company-1', auth_secret: 's3cret', environment: 'prod' }], error: null },
+    delivery: { nr: number; status: string; filings: { data: unknown; error: unknown } } = { nr: -1, status: 'test', filings: { data: [], error: null } },
   ): Promise<Response> {
-    const { supabase } = createTableMockSupabase({ bolagsverket_subscriptions: subscriptions })
+    const { supabase } = createTableMockSupabase({
+      bolagsverket_subscriptions: subscriptions,
+      arsredovisning_submissions: delivery.filings,
+    })
     vi.mocked(createServiceClientNoCookies).mockReturnValue(supabase as never)
     const res = await route('POST', '/webhook').handler(
       new Request('http://localhost/api/extensions/ext/bolagsverket/webhook', {
@@ -705,9 +744,9 @@ describe('POST /webhook', () => {
         body: JSON.stringify({
           typ: 'AR-v2',
           id: '5560001111',
-          nr: -1,
+          nr: delivery.nr,
           tid: '2027-05-21T10:00:00.000+02:00',
-          data: { version: '2.0', handlingsinfo: [], status: 'test' },
+          data: { version: '2.0', handlingsinfo: [], status: delivery.status },
         }),
       }),
       makeCtx(supabase),
@@ -728,6 +767,19 @@ describe('POST /webhook', () => {
       expect(res.headers.get('Retry-After')).toBe('5')
       expect((await res.json()).error.code).toBe('TRANSIENT_ERROR')
     }
+  })
+
+  // The receiver's specification: 200, 201, 202 and 204 are taken as received,
+  // and after any other status Bolagsverket sends the same message again.
+  it('answers 503 to a händelse when the filing it is about could not be read, and 200 once it can', async () => {
+    const handelse = { nr: 5, status: 'arsred_registrerad' }
+    for (const error of [
+      { message: 'TypeError: fetch failed', code: '' },
+      { message: 'canceling statement due to statement timeout', code: '57014' },
+    ]) {
+      expect((await deliver({ Auth: 's3cret' }, undefined, { ...handelse, filings: { data: null, error } })).status).toBe(503)
+    }
+    expect((await deliver({ Auth: 's3cret' }, undefined, { ...handelse, filings: { data: [], error: null } })).status).toBe(200)
   })
 })
 

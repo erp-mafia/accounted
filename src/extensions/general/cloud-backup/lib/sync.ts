@@ -773,7 +773,7 @@ async function fetchCompanyInfo(
   supabase: SupabaseClient,
   companyId: string
 ): Promise<{ name: string; orgNumber: string | null; label: string }> {
-  const { data } = await queryInExecutionBudget(
+  const { data, error } = await queryInExecutionBudget(
     supabase
       .from('company_settings')
       .select('company_name, org_number')
@@ -781,6 +781,9 @@ async function fetchCompanyInfo(
       .maybeSingle(),
     DEFER_STATEMENT_TIMEOUT
   )
+  // Not "a company without a name": the label names its folder, and the whole
+  // backup would go to a new one beside the one it has.
+  if (error) throw dbError(error, 'Failed to read the company settings')
   const name = (data?.company_name as string) || 'företag'
   const orgNumber = (data?.org_number as string) || null
   const label = `${name} (${orgNumber || companyId.slice(0, 8)})`.replace(/[\\/]/g, '-')

@@ -3,6 +3,7 @@ import { clearBrowserStorage } from '@/lib/auth/clear-browser-storage'
 import { resetAnalyticsIdentity } from '@/lib/analytics/reset'
 import { scrubAuthCookies } from '@/lib/auth/browser-session-cookies'
 import { SIGN_OUT_EVERYWHERE_UNCONFIRMED_REASON } from '@/lib/auth/session-timeout-shared'
+import { isOutage } from '@/lib/errors/outage'
 
 /**
  * Browser side of the server-held session.
@@ -34,6 +35,15 @@ const NETWORK_ERROR: AuthClientError = {
   message: 'Kunde inte nå servern. Kontrollera anslutningen och försök igen.',
   message_en: 'Could not reach the server. Check your connection and try again.',
   status: 0,
+}
+
+/**
+ * Whether nobody got to check what was sent: our server was not reached, or it
+ * or the auth service was down or asked for a pause. A link or a code that
+ * failed that way still works, and may be sent again.
+ */
+export function authCallUnanswered(error: AuthClientError): boolean {
+  return error.status === 0 || isOutage(error)
 }
 
 function toClientError(status: number, body: unknown): AuthClientError {

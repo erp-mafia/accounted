@@ -1066,6 +1066,9 @@ export function createRowsMockSupabase(
       } else if (method === 'not' && args[1] === 'is' && args[2] === true) {
         // .not(column, 'is', true): IS NOT TRUE, which a NULL passes.
         out = out.filter((row) => row[column] !== true)
+      } else if (method === 'not' && args[1] === 'is' && args[2] === null) {
+        // .not(column, 'is', null): IS NOT NULL.
+        out = out.filter((row) => (row[column] ?? null) !== null)
       }
       else if (method === 'lt') out = out.filter((row) => String(row[column]) < String(value))
       else if (method === 'lte') out = out.filter((row) => String(row[column]) <= String(value))

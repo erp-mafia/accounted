@@ -4416,7 +4416,8 @@
     "other_subtitle": "Bekräfta för att fortsätta.",
     "other_button": "Fortsätt",
     "verifying": "Verifierar…",
-    "hint": "Av säkerhetsskäl används länken först när du klickar på knappen."
+    "hint": "Av säkerhetsskäl används länken först när du klickar på knappen.",
+    "unchecked": "Inloggningstjänsten svarar inte just nu. Försök igen om en stund."
   },
   "customer_detail": {
     "back": "Tillbaka till kunder",
@@ -16082,7 +16083,15 @@
     "payments_verification_expired_badge": "Utgången",
     "row_document_to_sign": "Signera {title}",
     "row_document_to_sign_detail": "Öppen till {date}",
-    "row_document_to_sign_detail_role": "Som {role}, öppen till {date}"
+    "row_document_to_sign_detail_role": "Som {role}, öppen till {date}",
+    "row_return_to_sign_vat": "Signera momsdeklarationen {period}",
+    "row_return_to_sign_vat_correction": "Signera rättelsen av momsen {period}",
+    "row_return_to_sign_agi": "Signera AGI {period}",
+    "row_return_to_sign_due": "Ska lämnas senast {date}",
+    "row_return_to_sign_overdue": "Skulle ha lämnats {date}",
+    "row_return_to_sign_deleted": "Skatteverket tar bort den {date} om ingen signerar",
+    "row_return_to_sign_vat_hint": "Momsdeklarationen ligger hos Skatteverket men räknas inte som inlämnad förrän någon signerar den med BankID. Är det redan gjort försvinner raden inom några timmar.",
+    "row_return_to_sign_agi_hint": "Arbetsgivardeklarationen ligger hos Skatteverket men räknas inte som inlämnad förrän någon signerar den med BankID. Är det redan gjort försvinner raden när Skatteverket har fört in den på skattekontot, oftast inom två dagar."
   },
   "cash_forecast": {
     "title": "Likviditetsprognos",
@@ -28533,6 +28542,9 @@
     "fact_bank": "Bank",
     "fact_to_approve": "Att godkänna",
     "fact_payment_day": "Första betalningsdag",
+    "fact_period": "Period",
+    "fact_file_by": "Ska lämnas senast",
+    "fact_deleted_on": "Tas bort om ingen signerar",
     "fact_bank_answered": "Bankens senaste svar",
     "done_title": "Hanterat",
     "done_headline": "{count, plural, one {Det senaste förslaget som är avgjort.} other {De # senaste förslagen som är avgjorda.}}",

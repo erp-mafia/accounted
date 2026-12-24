@@ -1612,11 +1612,19 @@ export function getAgiPaymentDeadlineForPeriod(
   month: number,
   settings: { vat_registered: boolean; vat_taxable_base_over_40m: boolean },
 ): DeadlineInstance | null {
-  if (month < 1 || month > 12) return null
   const storforetag = settings.vat_registered && settings.vat_taxable_base_over_40m
-  const config = TAX_DEADLINE_CONFIGS.find(
-    (c) => c.type === (storforetag ? 'skatteinbetalning' : 'arbetsgivardeklaration'),
-  )
+  return agiPeriodInstance(storforetag ? 'skatteinbetalning' : 'arbetsgivardeklaration', year, month, storforetag)
+}
+
+/** One AGI period's row of one of the two configs above, before it is moved to a banking day. */
+function agiPeriodInstance(
+  type: 'skatteinbetalning' | 'arbetsgivardeklaration',
+  year: number,
+  month: number,
+  storforetag: boolean,
+): DeadlineInstance | null {
+  if (month < 1 || month > 12) return null
+  const config = TAX_DEADLINE_CONFIGS.find((c) => c.type === type)
   if (!config) return null
   // Both generators read only these fields. The payment month exists whether
   // or not the employer is säsongsregistrerad, so that filter stays off.
@@ -1646,6 +1654,22 @@ export function getAgiPaymentDueDate(
   // Local noon: the day never shifts whatever the process time zone is.
   const due = getNextBankingDay(new Date(instance.year, instance.month, instance.day, 12))
   return `${due.getFullYear()}-${String(due.getMonth() + 1).padStart(2, '0')}-${String(due.getDate()).padStart(2, '0')}`
+}
+
+/**
+ * The last day (YYYY-MM-DD) to file one period's AGI: the
+ * arbetsgivardeklaration row's own date (the 26th above the SEK 40M VAT
+ * taxable base, where the tax is paid earlier). For a period the deadline
+ * list has no row for.
+ */
+export function getAgiFilingDueDate(
+  year: number,
+  month: number,
+  settings: { vat_registered: boolean; vat_taxable_base_over_40m: boolean },
+): string | null {
+  const storforetag = settings.vat_registered && settings.vat_taxable_base_over_40m
+  const instance = agiPeriodInstance('arbetsgivardeklaration', year, month, storforetag)
+  return instance && bankingDayIso(instance)
 }
 
 /**

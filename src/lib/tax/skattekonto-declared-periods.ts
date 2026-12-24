@@ -85,6 +85,8 @@ const VAT_TEXT = new RegExp(`^moms ${MONTH}(?: - ${MONTH})?$`, 'i')
 /** Before the period of a beslut that changes it: "Beslut 261103 ". */
 const VAT_DECISION_PREFIX = /^beslut \d{6} (?=moms )/i
 const AGI_TEXT = new RegExp(`^(?:arbetsgivaravgift|avdragen skatt) ${MONTH}$`, 'i')
+/** The same before the month of an AGI: "Beslut 261215 ". */
+const AGI_DECISION_PREFIX = /^beslut \d{6} (?=(?:arbetsgivaravgift|avdragen skatt) )/i
 
 /** "sept", "2026" as 2026-09; null for a word that is no month. */
 function monthKey(name: string, year: string): string | null {
@@ -186,6 +188,21 @@ export function bookedDeclarationFor(
   return booked.find((row) => row.kind === kind && isPeriodOfLabel(row, taxPeriod)) ?? null
 }
 
+/** The company's skattekonto rows whose text can name a declaration. */
+function readDeclarationRows(supabase: SupabaseDataClient, companyId: string): Promise<SkattekontoDeclarationRow[]> {
+  return fetchAllRows<SkattekontoDeclarationRow & { id: string }>(({ from, to }) =>
+    supabase
+      .from('skattekonto_transactions')
+      .select('id, transaktionsdatum, transaktionstext, belopp_skatteverket, status')
+      .eq('company_id', companyId)
+      .or(
+        'transaktionstext.like."Moms %",transaktionstext.like."Beslut % moms %",transaktionstext.like."Arbetsgivaravgift %",transaktionstext.like."Avdragen skatt %",transaktionstext.like."Beslut % arbetsgivaravgift %",transaktionstext.like."Beslut % avdragen skatt %"',
+      )
+      .order('id', { ascending: true })
+      .range(from, to),
+  )
+}
+
 /**
  * The declarations on the company's synced skattekonto, the newest period
  * first; empty when it syncs none. Throws when the rows cannot be read: the
@@ -195,17 +212,26 @@ export async function readBookedDeclarations(
   supabase: SupabaseDataClient,
   companyId: string,
 ): Promise<BookedDeclaration[]> {
-  return bookedDeclarations(
-    await fetchAllRows<SkattekontoDeclarationRow & { id: string }>(({ from, to }) =>
-      supabase
-        .from('skattekonto_transactions')
-        .select('id, transaktionsdatum, transaktionstext, belopp_skatteverket, status')
-        .eq('company_id', companyId)
-        .or(
-          'transaktionstext.like."Moms %",transaktionstext.like."Beslut % moms %",transaktionstext.like."Arbetsgivaravgift %",transaktionstext.like."Avdragen skatt %"',
-        )
-        .order('id', { ascending: true })
-        .range(from, to),
-    ),
-  )
+  return bookedDeclarations(await readDeclarationRows(supabase, companyId))
+}
+
+/**
+ * The months (YYYY-MM) an arbetsgivardeklaration shows for on the synced
+ * skattekonto, for a caller that asks whether one may be missing. So it counts
+ * more than a booked declaration: a row still to be booked, which Skatteverket
+ * puts there once the declaration is filed, and a beslut on the month, which a
+ * filed declaration at times comes as. A declaration with nothing to pay makes
+ * no row at all. Throws when the rows cannot be read.
+ */
+export async function readAgiMonthsOnSkattekonto(
+  supabase: SupabaseDataClient,
+  companyId: string,
+): Promise<ReadonlySet<string>> {
+  const months = new Set<string>()
+  for (const row of await readDeclarationRows(supabase, companyId)) {
+    if (row.status !== 'booked' && row.status !== 'upcoming') continue
+    const period = parseDeclaredPeriod(normalized(row.transaktionstext).replace(AGI_DECISION_PREFIX, ''))
+    if (period?.kind === 'agi') months.add(period.to)
+  }
+  return months
 }
