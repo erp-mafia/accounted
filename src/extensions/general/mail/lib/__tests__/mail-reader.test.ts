@@ -746,6 +746,11 @@ describe('a mail that keeps failing', () => {
     await go({ push: true, mailboxIds: new Set([MAILBOX_A, MAILBOX_B]) })
     expect(recordArrival).not.toHaveBeenCalled()
     expect(failuresRecorded().map(([id, record]) => [id, record.failures])).toEqual([[MAILBOX_A, { m1: MAX_ATTEMPTS - 1 }], [MAILBOX_B, { m3: 1 }]])
+
+    // The scheduled run counts, also while announcements are on.
+    const { go: scheduledRun } = setup([mailbox(MAILBOX_A, { failures: { m1: MAX_ATTEMPTS - 1 } })], [page([message('m1', 'Faktura 1')])], { fetchFailures })
+    await scheduledRun({ push: true })
+    expect(vi.mocked(recordArrival).mock.calls.map((c) => c[1].sourceRef)).toEqual(['m1'])
   })
 
   it('holds the cursor when the not-filed record cannot be written, rather than passing the mail silently', async () => {
@@ -757,6 +762,12 @@ describe('a mail that keeps failing', () => {
     await go()
     expect(saveReadPosition).not.toHaveBeenCalled()
     expect(failuresRecorded()[0][1].failures).toEqual({ m1: MAX_ATTEMPTS })
+
+    // The next run tries it once more, and passes it when it is recorded.
+    const next = setup([mailbox(MAILBOX_A, { failures: { m1: MAX_ATTEMPTS } })], [page([m1])], { download: fakeDownload({ m1: 'eml of mX' }) })
+    expect(await next.go()).toMatchObject({ givenUp: 1 })
+    expect(recordArrival).toHaveBeenCalledTimes(2)
+    expect(saveReadPosition).toHaveBeenCalledTimes(1)
   })
 
   it('gives up at once on a mail that can never read', async () => {
@@ -1514,6 +1525,24 @@ describe('the catch-up from the oldest open fiscal year', () => {
     await go()
     expect(connect.fetches.map((f) => f.body.ids)).toEqual([['m-next', 'm-late'], ['m-late']])
     expect(connect.messages.filter((m) => m.body.cursor)).toHaveLength(1)
+  })
+
+  it('leaves it to the stream in every read until the next scheduled run, however many are announced', async () => {
+    const bad = message('m-bad', 'Faktura 9')
+    const { connect, go, row } = follow(
+      fresh({ cursor: 'c-mid', backfillFrom: '2026-01-01', failures: { 'm-bad': MAX_ATTEMPTS } }),
+      (body) => (body.since ? page([bad], 'n-1') : body.cursor === 'c-mid' ? page([], 'c-next', true) : page([bad], 'h-1')),
+      { fetchFailures: { 'm-bad': { code: 'CONNECTOR_MAIL_PROVIDER_ERROR', retryable: true } } },
+    )
+    const announced = { push: true, mailboxIds: new Set([MAILBOX_A]) }
+    await go(announced)
+    expect(row()).toMatchObject({ cursor: 'c-next', failures: { 'm-bad': MAX_ATTEMPTS } })
+    expect(connect.fetches).toHaveLength(0)
+    // The stream comes to it, asks for it once more, and gives it up.
+    await go(announced)
+    expect(connect.fetches).toHaveLength(1)
+    expect(vi.mocked(recordArrival).mock.calls.map((c) => c[1].sourceRef)).toEqual(['m-bad'])
+    expect(row()).toMatchObject({ cursor: 'h-1', failures: {} })
   })
 
   it('gives up a new mail that can never be filed at once, and asks for it no more', async () => {

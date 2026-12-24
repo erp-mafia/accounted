@@ -784,8 +784,9 @@ type ReadPass =
    * a listing of its own. Only the attempts at a mail that fails are stored:
    * the stream's cursor, its mark and its held answer stay the stream's.
    * What it files the stream later leaves out, as any mail already handled,
-   * and a mail it cannot file it tries on, by itself every other run from
-   * MAX_ATTEMPTS on: to give one up that may yet be filed is the stream's.
+   * and a mail it cannot file it tries on, by itself every other scheduled
+   * run from MAX_ATTEMPTS on: to give one up that may yet be filed is the
+   * stream's.
    */
   | { kind: 'new_mail' }
 
@@ -797,6 +798,8 @@ async function readMailbox(read: MailboxRead, pass: ReadPass, ended: PassOutcome
   const { service, companyId, mailbox, summary, log, now } = read
   const { connection } = mailbox
   const newMail = pass.kind === 'new_mail'
+  // Only a scheduled run counts the attempts at a mail (MAX_ATTEMPTS). A read an announcement started names its mailboxes.
+  const scheduled = !read.mailboxIds
   const maxListed = newMail ? NEW_MAIL_LISTED : pass.maxListed
   // The new mail, and a stream behind it, read one page a run, short or not: the mailbox's calls at Connect are few.
   const onePage = maxListed <= PAGE_LIMIT
@@ -957,11 +960,11 @@ async function readMailbox(read: MailboxRead, pass: ReadPass, ended: PassOutcome
     const filedBefore = new Set(pageFiled)
     const unhandled = chosen.filter((message) => !handled.has(message.id) && !filedBefore.has(message.id))
     summary.alreadyHandled += chosen.length - unhandled.length
-    // What the new mail pass gave up stays out of it. What failed MAX_ATTEMPTS runs is tried on beside other new
-    // mail, and by itself every other run: the run between is the stream's, which such a mail would else stop.
+    // What the new mail pass gave up stays out of it. What failed MAX_ATTEMPTS runs is tried on beside other new mail,
+    // and by itself every other scheduled run: the reads between are the stream's, which such a mail would else stop.
     const waiting = newMail ? unhandled.filter((message) => failures[message.id] !== GIVEN_UP) : unhandled
     const streamsRun = newMail && waiting.every((message) => failures[message.id] === MAX_ATTEMPTS)
-    if (streamsRun) for (const { id } of waiting) failures[id] = MAX_ATTEMPTS - 1
+    if (streamsRun && scheduled) for (const { id } of waiting) failures[id] = MAX_ATTEMPTS - 1
     const toFile = streamsRun ? [] : waiting
     // Kept for this answer only: what it still holds of the earlier record, and what is filed now.
     const pageIds = new Set(page.messages.map((message) => message.id))
@@ -1083,7 +1086,7 @@ async function readMailbox(read: MailboxRead, pass: ReadPass, ended: PassOutcome
         carry()
         break
       }
-      const attempts = filing.kind === 'never' ? MAX_ATTEMPTS : (failures[message.id] ?? 0) + (read.mailboxIds ? 0 : 1)
+      const attempts = filing.kind === 'never' ? MAX_ATTEMPTS : (failures[message.id] ?? 0) + (scheduled ? 1 : 0)
       if (attempts > 0) failures[message.id] = newMail ? Math.min(attempts, MAX_ATTEMPTS) : attempts
       const givenUp = filing.kind === 'never' || (attempts >= MAX_ATTEMPTS && !newMail)
       if (givenUp && (await recordNotFiled(read, message, filing.code, attempts))) {
