@@ -276,9 +276,13 @@ describe('POST /api/v1/companies/:companyId/invoices/:id/mark-paid', () => {
     // the mock harness ignores projections, so without this assertion the
     // route can green-test while fetching a row that lacks the column.
     expect(String(invoiceSelects[0].args[0])).toContain('deduction_total')
+    // ...and external_invoice_number: the only number a self-billed invoice
+    // has, and what its payment verifikat names.
+    expect(String(invoiceSelects[0].args[0])).toContain('external_invoice_number')
     // Response select (the update's .select) keeps the public contract unchanged.
     expect(String(invoiceSelects[1].args[0])).not.toContain('journal_entry_id')
     expect(String(invoiceSelects[1].args[0])).not.toContain('deduction_total')
+    expect(String(invoiceSelects[1].args[0])).not.toContain('external_invoice_number')
   })
 
   it('clears AR (payment entry) when a cash-method company pays an invoice booked at send', async () => {

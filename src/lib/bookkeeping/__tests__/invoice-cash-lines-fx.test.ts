@@ -133,7 +133,10 @@ describe('buildInvoiceCashLines, foreign invoice with a known SEK bank amount', 
     const cash = buildInvoiceCashLines(eurInvoice(), 'aktiebolag', undefined, '1930', 4393.89).lines
     const clearing = buildInvoiceMatchClearingLines(
       { amount: 4393.89, amount_sek: null, currency: 'SEK', exchange_rate: null },
-      { currency: 'EUR', exchange_rate: 11.2645, remaining_amount: 400, total: 400, paid_amount: 0, invoice_number: '2026-101' },
+      {
+        currency: 'EUR', exchange_rate: 11.2645, remaining_amount: 400, total: 400, paid_amount: 0,
+        invoice_number: '2026-101', external_invoice_number: null,
+      },
       400,
       '1930',
     ).lines

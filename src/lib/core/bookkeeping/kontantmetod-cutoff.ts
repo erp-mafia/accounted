@@ -117,6 +117,7 @@ import { mappingVersion } from '@/lib/posting/mapping-version'
 import { postingPort } from '@/lib/posting/port'
 import type { BusinessEventTaxAmount } from '@/lib/posting/store'
 import { isLedgerCurrency, sekOfForeign } from '@/lib/bookkeeping/currency-utils'
+import { invoiceNumberOf, type InvoiceNumbers } from '@/lib/bookkeeping/invoice-number'
 import { isCreditNoteDocument, isSettledCreditNote } from '@/lib/bookkeeping/credit-note-state'
 import { OWED_INVOICE_STATUSES } from '@/lib/bookkeeping/matchable-statuses'
 import {
@@ -2015,7 +2016,7 @@ export async function collectKontantmetodCutoff(
         ({ from, to }) => {
           let query = supabase
             .from('invoices')
-            .select('id, invoice_number, invoice_date, status, total, total_sek, vat_amount, vat_amount_sek, vat_treatment, delivery_country, credited_invoice_id, document_type, currency, exchange_rate, deduction_total, deduction_reclaimed_total, paid_amount, paid_at, journal_entry_id')
+            .select('id, invoice_number, external_invoice_number, invoice_date, status, total, total_sek, vat_amount, vat_amount_sek, vat_treatment, delivery_country, credited_invoice_id, document_type, currency, exchange_rate, deduction_total, deduction_reclaimed_total, paid_amount, paid_at, journal_entry_id')
             .eq('company_id', companyId)
             .lte('invoice_date', periodEnd)
             // written_off: open on the day unless written off by then (below).
@@ -2141,7 +2142,7 @@ export async function collectKontantmetodCutoff(
     const documentType = row.document_type as string | null
     if (documentType && documentType !== 'invoice') continue
 
-    const reference = (row.invoice_number as string) ?? ''
+    const reference = invoiceNumberOf(row as InvoiceNumbers) ?? ''
     const asOf = customerOutstandingAsOf(row, invoicePayments, periodEnd)
     const { totalOwn, customerShareOwn, hasDeduction, outstandingOwn } = asOf
     if (asOf.basis === 'assumed' && Math.abs(outstandingOwn - customerShareOwn) >= ORE_TOLERANCE) {
@@ -3196,7 +3197,7 @@ async function resolveLiveCarries(
   for (const batch of chunked(customerMarkers, IN_CHUNK)) {
     const { data, error } = await supabase
       .from('invoices')
-      .select('id, invoice_number, journal_entry_id, total, credited_invoice_id')
+      .select('id, invoice_number, external_invoice_number, journal_entry_id, total, credited_invoice_id')
       .eq('company_id', companyId)
       .in('id', batch.map((m) => m.invoice_id as string))
     if (error) {
@@ -3208,7 +3209,7 @@ async function resolveLiveCarries(
       if (row && row.journal_entry_id === m.journal_entry_id) {
         customer.set(m.invoice_id as string, {
           entryId: m.journal_entry_id,
-          reference: (row.invoice_number as string | null) ?? (m.invoice_id as string),
+          reference: invoiceNumberOf(row as InvoiceNumbers) ?? (m.invoice_id as string),
           creditNote: isCreditNoteDocument(row),
         })
       }

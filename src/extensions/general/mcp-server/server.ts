@@ -276,6 +276,8 @@ import { computeLineNet, computeLineVat } from '@/lib/bookkeeping/invoice-line-a
 import { invoiceLacksCustomer } from '@/lib/invoices/invoice-customer'
 import { MAX_INVOICE_ATTACHMENTS, linkInvoiceAttachments } from '@/lib/invoices/invoice-attachments'
 import { creditNoteNumber, creditNoteOriginalReference } from '@/lib/invoices/build-credit-note'
+import { invoiceNumberOf } from '@/lib/bookkeeping/invoice-number'
+import { invoiceDisplayNumber } from '@/lib/invoices/display'
 import { resolveSupplierInvoiceExchangeRate } from '@/lib/currency/supplier-invoice-rate'
 import { getBranding } from '@/lib/branding/service'
 import { generateIncomeStatement } from '@/lib/reports/income-statement'
@@ -13869,11 +13871,11 @@ export const tools: McpTool[] = [
             'INVOICE_PAID_LIKELY_DUPLICATE',
             alreadyBooked
               ? `Possible double booking: the bank transaction that looks like the payment of invoice ` +
-                `${invoice.invoice_number} is already booked as a verifikat of its own. Do not book the payment again: ` +
+                `${invoiceDisplayNumber(invoice)} is already booked as a verifikat of its own. Do not book the payment again: ` +
                 `correct the double booking instead (reverse one of the verifikat with storno and attach the underlag to ` +
                 `the one that remains). Call again with allow_duplicate=true only if it really is a separate payment.`
               : `Possible double payment: an unbooked bank transaction looks like the payment of invoice ` +
-                `${invoice.invoice_number}. Match the bank transaction to the invoice with gnubok_match_transaction_to_invoice ` +
+                `${invoiceDisplayNumber(invoice)}. Match the bank transaction to the invoice with gnubok_match_transaction_to_invoice ` +
                 `instead. Call again with allow_duplicate=true only if it really is a separate payment.`,
             {
               description: alreadyBooked
@@ -13924,10 +13926,10 @@ export const tools: McpTool[] = [
         companyId,
         userId,
         type: 'mark_invoice_paid',
-        title: stagedTitle('mark_invoice_paid')`Betald: ${invoice.invoice_number} ${invoice.customer?.name ? `${invoice.customer.name}, ` : ''}${formatAmount(Number(invoice.total))} ${invoice.currency}`,
+        title: stagedTitle('mark_invoice_paid')`Betald: ${invoiceDisplayNumber(invoice)} ${invoice.customer?.name ? `${invoice.customer.name}, ` : ''}${formatAmount(Number(invoice.total))} ${invoice.currency}`,
         params: stagedParams,
         preview: {
-          invoice_number: invoice.invoice_number,
+          invoice_number: invoiceNumberOf(invoice),
           customer_name: invoice.customer?.name,
           total: invoice.total,
           currency: invoice.currency,
@@ -17880,7 +17882,7 @@ export const tools: McpTool[] = [
         companyId,
         userId,
         type: 'match_transaction_invoice',
-        title: stagedTitle('match_transaction_invoice')`Matcha: ${txDesc} → ${invoice.invoice_number}`,
+        title: stagedTitle('match_transaction_invoice')`Matcha: ${txDesc} → ${invoiceDisplayNumber(invoice)}`,
         params: {
           transaction_id: transactionId,
           invoice_id: invoiceId,
@@ -17902,7 +17904,7 @@ export const tools: McpTool[] = [
           // between the payment and the invoice it's being matched against
           // before approving.
           transaction_date: transaction.date,
-          invoice_number: invoice.invoice_number,
+          invoice_number: invoiceNumberOf(invoice),
           invoice_total: invoice.total,
           invoice_currency: invoice.currency,
           invoice_date: invoice.invoice_date,

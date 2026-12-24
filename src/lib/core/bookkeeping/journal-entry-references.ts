@@ -4,6 +4,7 @@ import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { dbError } from '@/lib/errors/db-error'
 import { ID_READ_CHUNK } from '@/lib/supabase/read-in-slices'
 import { chunk } from '@/lib/utils'
+import { invoiceNumberOf, type InvoiceNumbers } from '@/lib/bookkeeping/invoice-number'
 import { NON_ISSUED_INVOICE_STATUSES_FILTER } from '@/lib/bookkeeping/matchable-statuses'
 import { bookedTripCounts } from '@/lib/core/documents/mileage-underlag'
 import { paymentUnderlagDocuments } from '@/lib/core/documents/payment-underlag'
@@ -29,11 +30,11 @@ export interface UnderlagReference {
   type: UnderlagReferenceType
   id: string
   /**
-   * invoice_number / supplier_invoice_number, the salary run's period as
-   * `YYYY-MM`, or for 'mileage' the number of booked körjournal trips behind
-   * the verifikat (its id is then the verifikat's own): the UI builds the
-   * label from this. NULL for a supplier invoice without the supplier's
-   * number.
+   * The invoice's number (invoiceNumberOf) / supplier_invoice_number, the
+   * salary run's period as `YYYY-MM`, or for 'mileage' the number of booked
+   * körjournal trips behind the verifikat (its id is then the verifikat's
+   * own): the UI builds the label from this. NULL for a supplier invoice
+   * without the supplier's number.
    */
   number: string | null
   /**
@@ -66,9 +67,8 @@ export interface UnderlagReference {
  */
 const SALARY_RUN_ENTRY_TYPE = 'salary_payment'
 
-interface InvoiceRow {
+interface InvoiceRow extends InvoiceNumbers {
   id: string
-  invoice_number: string
 }
 
 interface SupplierInvoiceRow {
@@ -125,21 +125,21 @@ export async function getJournalEntryUnderlagReferences(
   journalEntryId: string,
 ): Promise<UnderlagReference[]> {
   // --- Customer invoices ---------------------------------------------------
-  const invoices = new Map<string, string>()
+  const invoices = new Map<string, string | null>()
 
   // Direct link (faktureringsmetod registration, or invoices.journal_entry_id).
   // Issued invoices only: a draft or cancelled invoice is no underlag, and the
   // verifikat page counts these references as underlag (same verdict as the
   // missing-underlag surfaces: NON_ISSUED_INVOICE_STATUSES).
   const directInvoices = await fetchAllRows<InvoiceRow>(({ from, to }) =>
-    supabase.from('invoices').select('id, invoice_number')
+    supabase.from('invoices').select('id, invoice_number, external_invoice_number')
       .eq('company_id', companyId).eq('journal_entry_id', journalEntryId)
       .not('status', 'in', NON_ISSUED_INVOICE_STATUSES_FILTER)
       .order('id', { ascending: true }).range(from, to),
   )
 
   for (const inv of (directInvoices ?? []) as InvoiceRow[]) {
-    invoices.set(inv.id, inv.invoice_number)
+    invoices.set(inv.id, invoiceNumberOf(inv))
   }
 
   // Payment rows (kontantmetod inbetalning, partial payments) → invoice_payments.
@@ -158,14 +158,14 @@ export async function getJournalEntryUnderlagReferences(
   // which the gateway refuses past its limit.
   for (const ids of chunk(Array.from(paymentInvoiceIds), LINK_LOOKUP_CHUNK)) {
     const paidInvoices = await fetchAllRows<InvoiceRow>(({ from, to }) =>
-      supabase.from('invoices').select('id, invoice_number')
+      supabase.from('invoices').select('id, invoice_number, external_invoice_number')
         .eq('company_id', companyId).in('id', ids)
         .not('status', 'in', NON_ISSUED_INVOICE_STATUSES_FILTER)
         .order('id', { ascending: true }).range(from, to),
     )
 
     for (const inv of (paidInvoices ?? []) as InvoiceRow[]) {
-      invoices.set(inv.id, inv.invoice_number)
+      invoices.set(inv.id, invoiceNumberOf(inv))
     }
   }
 

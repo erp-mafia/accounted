@@ -57,6 +57,23 @@ describe('getJournalEntryUnderlagReferences', () => {
     expect(refs).toEqual([{ type: 'invoice', id: 'inv-x', number: '003' }])
   })
 
+  it("names a self-billed invoice by the customer's number, booked or paid by the verifikat", async () => {
+    // The customer issued it: our invoice_number is null by design.
+    const refs = await run([
+      { data: [{ id: 'inv-booked', invoice_number: null, external_invoice_number: 'S2263' }] }, // 1. invoices direct
+      { data: [{ invoice_id: 'inv-paid' }] }, // 2. invoice_payments
+      { data: [{ id: 'inv-paid', invoice_number: null, external_invoice_number: 'S2264' }] }, // 3. invoices by id
+      { data: [] }, // 4. supplier registration
+      { data: [] }, // 5. supplier payment
+      { data: [] }, // 6. supplier_invoice_payments
+    ])
+
+    expect(refs).toEqual([
+      { type: 'invoice', id: 'inv-booked', number: 'S2263' },
+      { type: 'invoice', id: 'inv-paid', number: 'S2264' },
+    ])
+  })
+
   it('surfaces a supplier invoice linked via its registration booking', async () => {
     const refs = await run([
       { data: [] }, // 1. invoices direct

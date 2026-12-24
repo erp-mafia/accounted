@@ -224,6 +224,7 @@ export default function PaymentBookingDialog({
           invoice: {
             id: invoice.id,
             invoice_number: invoice.invoice_number,
+            external_invoice_number: invoice.external_invoice_number,
             customer_name: invoice.customer?.name ?? null,
             total: invoice.total,
             total_sek: invoice.total_sek,

@@ -1,3 +1,4 @@
+import { invoiceNumberOf } from '@/lib/bookkeeping/invoice-number'
 import { formatKronor } from '@/lib/utils'
 import type { CustomerLossInvoice } from './state'
 import type { CustomerLossView } from './view'
@@ -12,9 +13,9 @@ export function formatLossAmount(amount: number): string {
   return formatKronor(amount)
 }
 
-/** How a voucher names the invoice: its number, or a draft marker. */
-export function invoiceLabel(invoice: Pick<CustomerLossInvoice, 'id' | 'invoice_number'>): string {
-  return invoice.invoice_number ?? `utkast ${invoice.id.slice(0, 8)}`
+/** How a voucher names the invoice: its number (invoiceNumberOf), or a draft marker. */
+export function invoiceLabel(invoice: Pick<CustomerLossInvoice, 'id' | 'invoice_number' | 'external_invoice_number'>): string {
+  return invoiceNumberOf(invoice) ?? `utkast ${invoice.id.slice(0, 8)}`
 }
 
 const MAX_DESCRIPTION = 250

@@ -33,6 +33,7 @@ import { fxDeviationTooLarge } from './fx-settlement'
 import { overpaymentAllowed, overpaymentExcess, overpaymentLine } from './overpayment'
 import { paymentFeeAllowed, paymentFeeLine, paymentFeeShortfall } from './payment-fee'
 import { equalOre, roundOre, sumOre } from '@/lib/money'
+import { invoiceNumberOf } from './invoice-number'
 import { cashProRataUnsupportedReason, type CashProRataUnsupportedReason } from './booking-mode'
 import type {
   CompanySettings,
@@ -94,11 +95,12 @@ const draftTag = (invoiceId: string) => `utkast ${invoiceId.slice(0, 8)}`
 /**
  * What names the invoice in a row's text: its number, which says what the
  * verifikation is about (BFL 5 kap 7 §), or the draft tag before it has one.
+ * A self-billed invoice goes by the customer's number (invoiceNumberOf).
  * Every door numbers an invoice of ours before it books it. The send dialog
  * makes its rows earlier, so those hold the draft tag (withInvoiceNumber).
  */
-export function invoiceTag(invoice: Pick<Invoice, 'id' | 'invoice_number'>): string {
-  return invoice.invoice_number ?? draftTag(invoice.id)
+export function invoiceTag(invoice: Pick<Invoice, 'id' | 'invoice_number' | 'external_invoice_number'>): string {
+  return invoiceNumberOf(invoice) ?? draftTag(invoice.id)
 }
 
 /**
@@ -108,7 +110,7 @@ export function invoiceTag(invoice: Pick<Invoice, 'id' | 'invoice_number'>): str
  */
 export function withInvoiceNumber(
   lines: CreateJournalEntryLineInput[],
-  invoice: Pick<Invoice, 'id' | 'invoice_number'>,
+  invoice: Pick<Invoice, 'id' | 'invoice_number' | 'external_invoice_number'>,
 ): CreateJournalEntryLineInput[] {
   return lines.map((line) => ({
     ...line,
@@ -1034,6 +1036,8 @@ export function buildCreditNoteLines(
 export interface InvoiceCashLinesSource {
   id: string
   invoice_number: string | null
+  /** The customer's number on a self-billed invoice, whose invoice_number is null. */
+  external_invoice_number?: string | null
   currency: string
   exchange_rate?: number | null
   vat_treatment: VatTreatment
@@ -1261,7 +1265,7 @@ export function buildInvoiceCashLines(
     account_number: settlementAccountNumber,
     debit_amount: bankAmount,
     credit_amount: 0,
-    line_description: buildInvoiceDescription('Kontantbetalning kundfaktura', invoice.invoice_number, customerName, invoice.id),
+    line_description: buildInvoiceDescription('Kontantbetalning kundfaktura', invoiceNumberOf(invoice), customerName, invoice.id),
     dimensions: defaultDimensions,
   })
 
@@ -1282,7 +1286,7 @@ export function buildInvoiceCashLines(
   }
 
   return {
-    description: buildInvoiceDescription('Kontantbetalning kundfaktura', invoice.invoice_number, customerName, invoice.id),
+    description: buildInvoiceDescription('Kontantbetalning kundfaktura', invoiceNumberOf(invoice), customerName, invoice.id),
     lines,
   }
 }
@@ -1448,7 +1452,7 @@ export function buildInvoiceCashPartialLines(
 
   const description = buildInvoiceDescription(
     settles ? 'Kontant slutbetalning kundfaktura' : CASH_PARTIAL_FIRST_DESCRIPTION,
-    invoice.invoice_number,
+    invoiceNumberOf(invoice),
     customerName,
     invoice.id,
   )

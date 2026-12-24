@@ -6,8 +6,9 @@
  */
 import { isKronorCurrency, resolveSekAmount, resolveSekAmountOrNull } from './currency-utils'
 import { roundOre, ORE_TOLERANCE } from '@/lib/money'
+import { invoiceNumberOf } from './invoice-number'
 import { InvoiceFxRateMissingError } from './invoice-accounts'
-import { buildInvoiceCashLines } from './invoice-lines'
+import { buildInvoiceCashLines, buildInvoiceDescription } from './invoice-lines'
 import { statedSettlement } from './ledger-carried-sek'
 import { bookedOreRounding, fxDifferenceLine, oreRoundingLine, oreSettlementResidual } from './ore-rounding'
 import { getDisplayTotal } from '@/lib/bookkeeping/invoice-rounding'
@@ -18,6 +19,8 @@ export interface ProposePaymentLinesInput {
   invoice: {
     id: string
     invoice_number: string | null
+    /** The customer's number on a self-billed invoice, whose invoice_number is null. */
+    external_invoice_number?: string | null
     /** The customer's name, for the payment line text as the other doors book it. */
     customer_name?: string | null
     total: number
@@ -121,7 +124,7 @@ export function resolveInvoicePaymentSourceType(opts: {
 export function proposePaymentLines(input: ProposePaymentLinesInput): FormLine[] {
   const { invoice, accountingMethod, entityType, exchangeRateDifference } = input
   const { paymentAccount } = input
-  const desc = invoice.invoice_number ? `Betalning faktura ${invoice.invoice_number}` : 'Betalning faktura'
+  const desc = buildInvoiceDescription('Betalning faktura', invoiceNumberOf(invoice))
 
   // #1717: an invoice with a prior partial payment gets a proposal that
   // clears the actual remaining, never the full total.

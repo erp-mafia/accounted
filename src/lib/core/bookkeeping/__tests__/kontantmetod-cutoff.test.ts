@@ -1860,6 +1860,13 @@ describe('collectKontantmetodCutoff: per-invoice årsomföring', () => {
     expect(supplier).toMatchObject({ outstandingOwn: 500, totalOwn: 500, supplierType: 'swedish_business' })
   })
 
+  it("names a self-billed invoice by the customer's number, the only one it has", async () => {
+    const tables = cashTables()
+    tables.invoices![0] = { ...tables.invoices![0], invoice_number: null, external_invoice_number: 'S2263' }
+    const result = await collectPerInvoice(tables)
+    expect(result.carries.find((c) => c.side === 'customer')).toMatchObject({ reference: 'S2263' })
+  })
+
   // An invoice booked at issue before a switch to kontantmetoden, or carried
   // by an earlier run, sits on 1510 / 2440 already: carrying it again books
   // it twice (the method-switch double carry).

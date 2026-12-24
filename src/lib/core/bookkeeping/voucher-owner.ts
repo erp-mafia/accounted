@@ -3,6 +3,7 @@ import {
   isCreditableInvoiceStatus,
   isCreditableSupplierInvoiceStatus,
 } from '@/lib/bookkeeping/creditable-statuses'
+import { invoiceNumberOf, type InvoiceNumbers } from '@/lib/bookkeeping/invoice-number'
 import { dbError } from '@/lib/errors/db-error'
 import { createLogger } from '@/lib/logger'
 import { correctionChainRoot } from './correction-chain'
@@ -243,18 +244,18 @@ async function findOwner(
       case 'credit_note': {
         const { data, error } = await supabase
           .from('invoices')
-          .select('id, invoice_number, status')
+          .select('id, invoice_number, external_invoice_number, status')
           .eq('company_id', companyId)
           .eq('id', root.source_id)
           .maybeSingle()
         if (error) throw dbError(error, 'voucher owner: invoice')
-        const row = data as { id: string; invoice_number: string | null; status: string } | null
+        const row = data as ({ id: string; status: string } & InvoiceNumbers) | null
         if (!row) return null
         const credit = source.kind === 'invoice' && isCreditableInvoiceStatus(row.status)
         return {
           kind: source.kind,
           owner_id: row.id,
-          label: row.invoice_number ?? null,
+          label: invoiceNumberOf(row),
           action: credit ? 'credit_invoice' : 'open_invoice',
           href: `/invoices/${row.id}`,
           action_href: credit ? `/invoices/${row.id}/credit` : `/invoices/${row.id}`,
