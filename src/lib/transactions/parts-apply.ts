@@ -4,10 +4,11 @@
  * (the invoice blocks' answer, lib/transactions/open-invoices.ts) for a row a
  * person has not yet decided, and mark the row when the split explains it.
  *
- * Two doors bring a split: Open Payments' enrichment during ingest
- * (lib/transactions/ingest.ts) and Bankgirot's own deposit specification, the
- * BG Max file (lib/import/bgmax/attach.ts, crm#1170). Both go through here so
- * a split means the same thing whichever door it came through.
+ * Three doors bring a split: Open Payments' enrichment during ingest
+ * (lib/transactions/ingest.ts), Bankgirot's own deposit specification, the
+ * BG Max file (lib/import/bgmax/attach.ts, crm#1170), and our own payments of
+ * a day the bank debited as one row (lib/payments/orders/day-debit.ts). All go
+ * through here so a split means the same thing whichever door it came through.
  *
  * When two or more parts all resolved and sum to the row, the row is marked
  * potential_match_method = 'bankgiro_split' and a single-invoice hint it
@@ -51,6 +52,8 @@ export interface ApplySplitInput {
    * (booked, linked, ignored), whose parts are stored without suggestions.
    */
   pools: SplitSuggestionPools | null
+  /** One per part, in the parts' order, when the caller knows which invoice each part pays: nothing is looked up. */
+  suggestions?: PartSuggestion[]
 }
 
 export interface ApplySplitResult {
@@ -66,7 +69,7 @@ export interface ApplySplitResult {
  */
 export async function applyTransactionSplit(supabase: SupabaseClient, input: ApplySplitInput): Promise<ApplySplitResult> {
   const { companyId, userId, tx, parts, pools } = input
-  const suggestions = pools
+  const suggestions = input.suggestions ?? (pools
     ? OPEN_INVOICES.suggestSplitParts({
         parentAmount: tx.amount,
         parts,
@@ -74,7 +77,7 @@ export async function applyTransactionSplit(supabase: SupabaseClient, input: App
         supplierInvoices: tx.amount < 0 ? pools.supplierInvoices : [],
         excludeInvoiceIds: pools.excludeInvoiceIds,
       })
-    : undefined
+    : undefined)
   await storeTransactionParts(supabase, { companyId, transactionId: tx.id, parts, suggestions })
   if (!suggestions) return { suggestions: null, complete: false }
 

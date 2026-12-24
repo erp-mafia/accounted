@@ -13,6 +13,7 @@ export default {
   allowed: {
     'extensions/general/mcp-server/resources/attention.ts': 'the receipts table, not inbox items.',
     'lib/payments/orders/auto-settle.ts': 'a payment order linked to its debit, not an inbox item.',
+    'lib/payments/orders/day-debit.ts': 'a payment order linked to its debit, not an inbox item.',
     'lib/payments/orders/sync.ts': 'a payment order linked to its debit, not an inbox item.',
     'lib/transactions/document-attach.ts': 'the back-link of one item to one row: an item Arkiv took or a verifikat holds may still point at the row.',
     'extensions/general/mcp-server/server.ts': 'the bulk booking preflight sorts items by what it can do with them, and matched items are what it books.',

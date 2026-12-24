@@ -31,6 +31,9 @@ const mockBookExpensePayout = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/composition/expense-payout-debit', () => ({
   EXPENSE_PAYOUT_DEBIT: { id: 'expense-claims-bank-payment', module: 'expenses', book: mockBookExpensePayout },
 }))
+// The payments a bank debited as one row (day-debit.test.ts covers the suggestion itself).
+const mockSuggestDayDebits = vi.hoisted(() => vi.fn())
+vi.mock('../day-debit', () => ({ suggestDayDebits: mockSuggestDayDebits }))
 const NO_SIGNER = { psuId: null, ipAddress: null }
 
 import {
@@ -103,6 +106,7 @@ beforeEach(() => {
   resetPaymentInitiationProviders()
   mockCreateJournalEntry.mockResolvedValue({ id: 'je-payment' })
   mockStoredBatchSigner.mockResolvedValue(NO_SIGNER)
+  mockSuggestDayDebits.mockResolvedValue({ suggested: 0, deferred: 0, errors: 0 })
   db = createTableMockSupabase({
     company_settings: { data: { org_number: '556677-8899', accounting_method: 'accrual' } },
     cash_accounts: { data: { ledger_account: '1930', currency: 'SEK' } },
@@ -670,6 +674,7 @@ describe('syncPaymentOrderStatuses', () => {
       heldForPerson: 0,
       settledByDebit: 0,
       linkedByDebit: 0,
+      dayDebitsSuggested: 0,
       forgottenIps: 0,
       deferred: 0,
       banksNotAnswering: 0,
@@ -895,6 +900,15 @@ describe('syncPaymentOrderStatuses: the debit sweep', () => {
 
     expect(result).toMatchObject({ checked: 1, moved: 1, settledByDebit: 0, errors: 1 })
     expect(patches('payment_orders').at(-1)).toMatchObject({ status: 'executed' })
+  })
+})
+
+describe('syncPaymentOrderStatuses: the payments a bank debited as one row', () => {
+  it('are suggested after the debit sweeps, counted with them', async () => {
+    registerPaymentInitiationProvider(provider(vi.fn()))
+    mockSuggestDayDebits.mockResolvedValueOnce({ suggested: 2, deferred: 3, errors: 1 })
+
+    await expect(run()).resolves.toMatchObject({ dayDebitsSuggested: 2, deferred: 3, errors: 1 })
   })
 })
 

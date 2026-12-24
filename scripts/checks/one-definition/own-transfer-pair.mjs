@@ -10,6 +10,7 @@ export default {
   ],
   sanctioned: ['lib/bookkeeping/own-account-detector.ts', 'lib/transactions/own-transfer.ts'],
   allowed: {
+    'lib/payments/orders/auto-settle.ts': "signed payment orders' own debit on the bank, not a second bank row.",
     'lib/payments/orders/sync.ts': "a signed payment order's own debit on the bank, not a second bank row.",
   },
 }
