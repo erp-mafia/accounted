@@ -258,7 +258,8 @@ export function baseContentType(contentType: string | null | undefined): string 
 
 /**
  * Parts a mail carries for the mail's own sake: a calendar invite, an S/MIME
- * or PGP signature and its key, a contact card, a delivery report. None is a
+ * or PGP signature and its key, a contact card, a delivery report, a reaction.
+ * None is a
  * document in any form, so none can be underlag. A closed list on purpose:
  * a type the inbox merely does not take (a TIFF, a ZIP, an XML e-invoice) may
  * be the receipt in a format to send again, and keeps its rejection row.
@@ -275,6 +276,9 @@ const MAIL_MACHINERY_TYPES: ReadonlySet<string> = new Set([
   'message/delivery-status',
   'message/disposition-notification',
   'text/rfc822-headers',
+  // A Gmail emoji reaction to a mail, and the AMP rendering of a mail's own body.
+  'text/vnd.google.email-reaction+json',
+  'text/x-amp-html',
 ])
 
 export function isMailMachineryPart(contentType: string | null | undefined): boolean {
