@@ -690,7 +690,6 @@
       "components/bookkeeping/AccrualPeriodControl.tsx": 12,
       "components/bookkeeping/RattelseExplainer.tsx": 1,
       "components/bookkeeping/VoucherLinesTable.tsx": 1,
-      "components/bookkeeping/year-end/DispositionsStep.tsx": 40,
       "components/bookkeeping/year-end/EfDeclarationSection.tsx": 43,
       "components/common/CommandPalette.tsx": 35,
       "components/dashboard/CompanyTabSync.tsx": 2,
