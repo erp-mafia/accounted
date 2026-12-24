@@ -1344,6 +1344,27 @@ describe('model-free signed document uploads', () => {
     expect(remove).toHaveBeenCalledWith([pendingPath])
   })
 
+  it("lets the door's own check refuse the bytes: the pending object goes and nothing is archived", async () => {
+    results = [{ data: null, error: null }]
+    const pendingPath = buildPendingDocumentStoragePath(company, user, uploadId, 'invoice.pdf')
+    const buffer = pdfBuffer('cut off')
+    const remove = vi.fn().mockResolvedValue({ data: [], error: null })
+    const upload = vi.fn().mockResolvedValue({ data: {}, error: null })
+    serviceClientOverride = makeClient({ download: vi.fn().mockResolvedValue({ data: new Blob([buffer]), error: null }), remove, upload })
+    const client = makeClient()
+    const refusal = new Error('no reader opens it')
+    const checkBytes = vi.fn().mockRejectedValue(refusal)
+
+    await expect(
+      completePendingDocumentUpload(client as never, company, user, uploadId, 'invoice.pdf', 'application/pdf', undefined, { checkBytes }),
+    ).rejects.toBe(refusal)
+
+    expect(checkBytes).toHaveBeenCalledWith(buffer, 'application/pdf')
+    expect(remove).toHaveBeenCalledWith([pendingPath])
+    expect(upload).not.toHaveBeenCalled()
+    expect(client.from).toHaveBeenCalledTimes(1) // the look for a finished upload, never an insert
+  })
+
   it('codes an empty pending object as DOC_UPLOAD_EMPTY and removes it', async () => {
     results = [{ data: null, error: null }]
     const pendingPath = buildPendingDocumentStoragePath(company, user, uploadId, 'invoice.pdf')

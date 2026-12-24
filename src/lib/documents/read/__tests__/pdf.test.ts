@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { PDFDocument, StandardFonts } from 'pdf-lib'
-import { readPdfTextLayer, extractSinglePagePdf } from '../pdf'
+import { readPdfTextLayer, extractSinglePagePdf, isBrokenPdf } from '../pdf'
 
 // The real reader (pdf.js through unpdf) on a PDF generated in the test: no fixtures, no network.
 async function makePdf(lines: string[][]): Promise<Buffer> {
@@ -80,5 +80,36 @@ describe('readPdfTextLayer', () => {
     const out = await readPdfTextLayer(single)
     expect(out.pageCount).toBe(1)
     expect(out.pages[0].text).toContain('andra')
+  })
+})
+
+describe('isBrokenPdf', () => {
+  const asBuffer = (bytes: Buffer): ArrayBuffer => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer
+
+  it('says nothing about a whole PDF, and leaves the caller its bytes', async () => {
+    const whole = asBuffer(await makePdf([['Faktura 1042'], ['Sida 2']]))
+    const size = whole.byteLength
+    expect(await isBrokenPdf(whole)).toBe(false)
+    expect(whole.byteLength).toBe(size)
+  })
+
+  it('finds a PDF cut off on the way, however much of it arrived, and one typed from memory', async () => {
+    const whole = await makePdf([['Faktura 1042'], ['Sida 2'], ['Sida 3']])
+    for (const share of [0.1, 0.5, 0.9]) expect(await isBrokenPdf(asBuffer(whole.subarray(0, Math.floor(whole.length * share))))).toBe(true)
+    expect(await isBrokenPdf(asBuffer(Buffer.from('%PDF-1.4\nKvitto Loopia 299 kr\n%%EOF\n')))).toBe(true)
+  })
+
+  it('does not call a PDF broken for its password', async () => {
+    const id = '00112233445566778899aabbccddeeff'
+    const objects = ['<</Type/Catalog/Pages 2 0 R>>', '<</Type/Pages/Kids[]/Count 0>>', `<</Filter/Standard/V 1/R 2/Length 40/P -44/O<${'a1'.repeat(32)}>/U<${'b2'.repeat(32)}>>>`]
+    let text = '%PDF-1.4\n'
+    const offsets = objects.map((body, i) => { const at = text.length; text += `${i + 1} 0 obj\n${body}\nendobj\n`; return at })
+    const xref = text.length
+    text += `xref\n0 4\n0000000000 65535 f \n${offsets.map((at) => `${String(at).padStart(10, '0')} 00000 n \n`).join('')}`
+    text += `trailer\n<</Size 4/Root 1 0 R/Encrypt 3 0 R/ID[<${id}><${id}>]>>\nstartxref\n${xref}\n%%EOF\n`
+    const locked = Buffer.from(text, 'latin1')
+
+    await expect(readPdfTextLayer(locked)).rejects.toThrow(/password/i)
+    expect(await isBrokenPdf(asBuffer(locked))).toBe(false)
   })
 })

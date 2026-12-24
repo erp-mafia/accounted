@@ -896,6 +896,7 @@ import {
 import { resolveInvoicePdfSource, type InvoicePdfDelivery } from '@/lib/invoices/invoice-pdf-source'
 import { renderStoredInvoicePdf } from '@/lib/invoices/stored-invoice-pdf'
 import { documentUploadLimits } from './document-upload-limits'
+import { refuseBrokenPdf } from './broken-pdf'
 import { SIE_LIMITS } from '@/lib/import/sie-job-contract'
 import { apiKeyArrivalActor, readInboxItemArrivals, recordDocumentArrival, type ArrivalActor } from '@/lib/intake/arrivals'
 import { DOCUMENT_DETAIL_PARTS, parseDocumentDetailParts, readDocumentDetail } from '@/lib/documents/read/document-detail'
@@ -20340,7 +20341,7 @@ export const tools: McpTool[] = [
         // Archive only (crm#1848): nobody reads it for a booking, so the
         // document-extraction extension is told to stand down too ('none', as
         // every upload that already knows its verifikat).
-        { extractionOwner: archiveOnly ? 'none' : 'invoice-inbox', dedupeByContent: true },
+        { extractionOwner: archiveOnly ? 'none' : 'invoice-inbox', dedupeByContent: true, checkBytes: refuseBrokenPdf },
       )
       if (completed.document.deduplicated) {
         return withUploadBankMatch(supabase, companyId, args, await withMcpUploadArrival(supabase, companyId, userId, actor, await withUploadDocType(supabase, companyId, userId, await alreadyArchivedResult(supabase, companyId, completed.document.id), docType)))
@@ -20403,6 +20404,9 @@ export const tools: McpTool[] = [
         throw codedRefusal('DOC_UPLOAD_TOO_LARGE', `File too large (max ${MAX_DOCUMENT_SIZE / 1024 / 1024} MB)`)
       }
 
+      const bytes = buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength)
+      await refuseBrokenPdf(bytes, mimeType)
+
       // Content dedupe, as gnubok_complete_document_upload: the upload is
       // free-floating (no verifikat named), so the same bytes again are the
       // archived document, not a second one with a second inbox item. A second
@@ -20410,7 +20414,7 @@ export const tools: McpTool[] = [
       // copy: true.
       const doc = await uploadDocument(supabase, userId, companyId, {
         name: fileName,
-        buffer: buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength),
+        buffer: bytes,
         type: mimeType,
       }, { upload_source: 'api', extractionOwner: 'invoice-inbox', dedupeByContent: true })
       // A repeat is still a delivery: its arrival lands on the archived copy ("Kom även via").
