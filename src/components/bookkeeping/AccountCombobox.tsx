@@ -1,6 +1,7 @@
 'use client'
 
 import { useState, useRef, useEffect, useMemo, useCallback, useId } from 'react'
+import { useTranslations } from 'next-intl'
 import { PlusIcon } from '@/components/icons'
 import { Input } from '@/components/ui/input'
 import { POPOVER_STICKY_FILL_CLASS } from '@/components/ui/popover-surface'
@@ -66,7 +67,11 @@ interface AccountComboboxProps {
   id?: string
 }
 
-export default function AccountCombobox({ value, accounts, onChange, onCommit, onCreateAccount, catalog, notActivatedLabel = 'Aktiveras vid bokföring', className, inputRef, disabled = false, selectedName, inlineName, flat = false, placeholder = 'Sök konto…', id }: AccountComboboxProps) {
+export default function AccountCombobox({ value, accounts, onChange, onCommit, onCreateAccount, catalog, notActivatedLabel: notActivatedLabelProp, className, inputRef, disabled = false, selectedName, inlineName, flat = false, placeholder: placeholderProp, id }: AccountComboboxProps) {
+  const t = useTranslations('chart_of_accounts')
+  // The defaults speak the UI language; a host may still pass its own words.
+  const notActivatedLabel = notActivatedLabelProp ?? t('combobox_not_activated')
+  const placeholder = placeholderProp ?? t('combobox_search')
   const [search, setSearch] = useState(value)
   const [isOpen, setIsOpen] = useState(false)
   const containerRef = useRef<HTMLDivElement>(null)
@@ -307,17 +312,11 @@ export default function AccountCombobox({ value, accounts, onChange, onCommit, o
 
   const emptyPanelContent = (
     <>
-      <p className="text-sm text-muted-foreground">
-        Hittade inget konto som matchar.
-      </p>
+      <p className="text-sm text-muted-foreground">{t('combobox_no_match')}</p>
       {ACCOUNT_NUMBER_RE.test(search.trim()) ? (
-        <p className="text-xs text-muted-foreground mt-1">
-          Om det är ett giltigt BAS-konto aktiveras det när du bokför.
-        </p>
+        <p className="text-xs text-muted-foreground mt-1">{t('combobox_bas_hint')}</p>
       ) : (
-        <p className="text-xs text-muted-foreground mt-1">
-          Kontot kan behöva aktiveras i din kontoplan.
-        </p>
+        <p className="text-xs text-muted-foreground mt-1">{t('combobox_activate_hint')}</p>
       )}
       {onCreateAccount && (
         <button
@@ -330,7 +329,7 @@ export default function AccountCombobox({ value, accounts, onChange, onCommit, o
           }}
         >
           <PlusIcon className="h-3.5 w-3.5 shrink-0" />
-          <span className="truncate">Skapa konto &quot;{search.trim()}&quot;</span>
+          <span className="truncate">{t('combobox_create', { query: search.trim() })}</span>
         </button>
       )}
     </>

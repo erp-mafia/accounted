@@ -1,12 +1,14 @@
 'use client'
 
 import { useEffect, useState } from 'react'
+import { useTranslations } from 'next-intl'
 import {
   Dialog,
   DialogContent,
   DialogHeader,
   DialogTitle,
   DialogDescription,
+  DialogFailure,
   DialogFooter,
 } from '@/components/ui/dialog'
 import { SlideOver, SlideOverBody, SlideOverContent, SlideOverFooter, SlideOverHeader } from '@/components/ui/slide-over'
@@ -62,6 +64,8 @@ export function AddAccountDialog({
   // Loads the BAS chart chunk after mount so classification and the
   // standard-account check get the authoritative answer once it lands.
   useBasReference()
+  const t = useTranslations('chart_of_accounts')
+  const tCommon = useTranslations('common')
   const [accountNumber, setAccountNumber] = useState('')
   const [accountName, setAccountName] = useState('')
   const [description, setDescription] = useState('')
@@ -103,12 +107,12 @@ export function AddAccountDialog({
     setInactiveConflict(false)
 
     if (!ACCOUNT_NUMBER_RE.test(accountNumber)) {
-      setError('Kontonumret måste vara exakt 4 siffror')
+      setError(t('add_number_invalid'))
       return
     }
 
     if (!accountName.trim()) {
-      setError('Kontonamn krävs')
+      setError(t('add_name_required'))
       return
     }
 
@@ -155,7 +159,7 @@ export function AddAccountDialog({
       onCreated(createdAccount)
       onOpenChange(false)
     } catch (err) {
-      setError(err instanceof Error ? getUserErrorMessage(err) : 'Något gick fel')
+      setError(err instanceof Error ? `${t('add_failed')}: ${getUserErrorMessage(err)}` : t('add_failed'))
     } finally {
       setIsSaving(false)
     }
@@ -191,29 +195,28 @@ export function AddAccountDialog({
       onCreated({ account_number: accountNumber })
       onOpenChange(false)
     } catch (err) {
-      setError(err instanceof Error ? getUserErrorMessage(err) : 'Något gick fel')
+      setError(err instanceof Error ? `${t('add_reactivate_failed')}: ${getUserErrorMessage(err)}` : t('add_reactivate_failed'))
     } finally {
       setIsSaving(false)
     }
   }
 
   // One wording for both shells.
-  const title = 'Lägg till eget konto'
-  const lead = 'Skapa ett eget konto utanför BAS-standarden'
+  const title = t('add_title')
+  const lead = t('add_lead')
   const fields = (
         <div className={drawer ? 'space-y-4' : 'space-y-4 py-2'}>
           {isBASMatch && (
-            <div className="flex items-start gap-2 rounded-lg p-3 bg-control shadow-raised">
+            // Flat, as every block in a dialog or drawer (convention 13: no boxes inside).
+            <div className="flex items-start gap-2">
               <ExclamationTriangleIcon className="h-4 w-4 text-attn mt-0.5 shrink-0" />
-              <p className="text-sm text-attn">
-                Kontonummer {accountNumber} finns i BAS-standarden. Använd &quot;BAS-katalog&quot;-fliken för att aktivera standardkonton i stället.
-              </p>
+              <p className="text-sm text-attn">{t('add_bas_match', { number: accountNumber, tab: t('tab_bas_catalog') })}</p>
             </div>
           )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="space-y-2">
-              <Label>Kontonummer</Label>
+              <Label>{t('add_number_label')}</Label>
               <Input
                 value={accountNumber}
                 onChange={(e) => {
@@ -237,20 +240,20 @@ export function AddAccountDialog({
                     setNormalBalance(classifyAccount(v).normal_balance)
                   }
                 }}
-                placeholder="T.ex. 1935"
+                placeholder={t('add_number_placeholder')}
                 maxLength={4}
                 className="font-mono"
               />
             </div>
             <div className="space-y-2">
-              <Label>Normal saldo</Label>
+              <Label>{t('add_normal_balance')}</Label>
               <Select value={normalBalance} onValueChange={(v) => { if (v) setNormalBalance(v as 'debit' | 'credit') }}>
                 <SelectTrigger>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="debit">Debet</SelectItem>
-                  <SelectItem value="credit">Kredit</SelectItem>
+                  <SelectItem value="debit">{t('add_debit')}</SelectItem>
+                  <SelectItem value="credit">{t('add_credit')}</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -258,33 +261,26 @@ export function AddAccountDialog({
 
           {derived && (
             <p className="text-xs text-muted-foreground">
-              Auto-detekterad typ:{' '}
-              <span className="font-medium">
-                {derived.account_type === 'asset' ? 'Tillgång'
-                  : derived.account_type === 'liability' ? 'Skuld'
-                  : derived.account_type === 'equity' ? 'Eget kapital'
-                  : derived.account_type === 'untaxed_reserves' ? 'Obeskattade reserver'
-                  : derived.account_type === 'revenue' ? 'Intäkt'
-                  : 'Kostnad'}
-              </span>
+              {t('add_detected_type')}{' '}
+              <span className="font-medium">{t('add_type', { type: derived.account_type })}</span>
             </p>
           )}
 
           <div className="space-y-2">
-            <Label>Kontonamn</Label>
+            <Label>{t('add_name_label')}</Label>
             <Input
               value={accountName}
               onChange={(e) => setAccountName(e.target.value)}
-              placeholder="T.ex. Sparkonto företag"
+              placeholder={t('add_name_placeholder')}
             />
           </div>
 
           <div className="space-y-2">
-            <Label>Beskrivning <span className="text-muted-foreground">(valfritt)</span></Label>
+            <Label>{t('add_description_label')} <span className="text-muted-foreground">{t('add_optional')}</span></Label>
             <Textarea
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              placeholder="Kort beskrivning av kontots användning"
+              placeholder={t('add_description_placeholder')}
               rows={2}
             />
           </div>
@@ -303,43 +299,39 @@ export function AddAccountDialog({
 
           <div className="grid grid-cols-2 gap-4">
             <div className="space-y-2">
-              <Label>Standard moms <span className="text-muted-foreground">(valfritt)</span></Label>
+              <Label>{t('add_vat_label')} <span className="text-muted-foreground">{t('add_optional')}</span></Label>
               <Select value={defaultVatRate} onValueChange={setDefaultVatRate}>
                 <SelectTrigger>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="none">Ingen standard</SelectItem>
-                  <SelectItem value="0">Ingen moms</SelectItem>
-                  <SelectItem value="0.25">25 %</SelectItem>
-                  <SelectItem value="0.12">12 %</SelectItem>
-                  <SelectItem value="0.06">6 %</SelectItem>
+                  <SelectItem value="none">{t('add_vat_no_default')}</SelectItem>
+                  <SelectItem value="0">{t('add_vat_none')}</SelectItem>
+                  <SelectItem value="0.25">{t('add_vat_rate', { rate: 25 })}</SelectItem>
+                  <SelectItem value="0.12">{t('add_vat_rate', { rate: 12 })}</SelectItem>
+                  <SelectItem value="0.06">{t('add_vat_rate', { rate: 6 })}</SelectItem>
                 </SelectContent>
               </Select>
             </div>
             <div className="space-y-2">
-              <Label>SRU-kod <span className="text-muted-foreground">(valfritt)</span></Label>
+              <Label>{t('add_sru_label')} <span className="text-muted-foreground">{t('add_optional')}</span></Label>
               <Input
                 value={sruCode}
                 onChange={(e) => setSruCode(e.target.value)}
-                placeholder="T.ex. 7201"
+                placeholder={t('add_sru_placeholder')}
               />
             </div>
           </div>
 
-          {error && !inactiveConflict && (
-            <p className="text-sm text-destructive">{error}</p>
-          )}
-
           {inactiveConflict && (
-            <div className="space-y-3 rounded-lg p-3 bg-control shadow-raised">
+            <div className="space-y-3">
               <p className="text-sm text-foreground">{error}</p>
               <Button
                 type="button"
                 onClick={() => void handleReactivate()}
                 loading={isSaving}
               >
-                Aktivera kontot i stället
+                {t('add_reactivate')}
               </Button>
             </div>
           )}
@@ -347,15 +339,17 @@ export function AddAccountDialog({
   )
   const actions = (
     <>
-          <Button variant={drawer ? 'ghost' : 'outline'} onClick={() => onOpenChange(false)}>
-            Avbryt
+          {/* A refused create is said in the footer, beside its primary (convention 17). */}
+          {error && !inactiveConflict && <DialogFailure>{error}</DialogFailure>}
+          <Button variant="ghost" onClick={() => onOpenChange(false)}>
+            {tCommon('cancel')}
           </Button>
           <Button
             onClick={handleCreate}
             disabled={inactiveConflict || accountNumber.length !== 4 || !accountName.trim()}
             loading={isSaving}
           >
-            Skapa konto
+            {t('add_submit')}
           </Button>
     </>
   )
