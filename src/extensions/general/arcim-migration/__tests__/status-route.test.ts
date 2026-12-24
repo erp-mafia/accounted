@@ -85,16 +85,25 @@ type RecordedQuery = { table: string; filters: [string, unknown][]; limit?: numb
 /**
  * Table-aware Supabase mock: sie_imports answers the history list from
  * `history` and the completed-only lookup from `latestCompleted`; the count
- * tables answer 0. Every query is recorded so the predicate can be asserted.
+ * tables answer `counts`, or 0. A lookup or a count named in `unread` fails.
+ * Every query is recorded so the predicate can be asserted.
  */
-function buildSupabase(opts: { history: Row[]; latestCompleted: Row | null; user?: { id: string } | null }) {
+function buildSupabase(opts: {
+  history: Row[]
+  latestCompleted: Row | null
+  user?: { id: string } | null
+  counts?: Record<string, number>
+  unread?: string
+}) {
+  const unread = { data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' }, count: null }
   const queries: RecordedQuery[] = []
   const from = vi.fn((table: string) => {
     const q: RecordedQuery = { table, filters: [], single: false }
     queries.push(q)
     const resolve = () => {
-      if (table !== 'sie_imports') return { data: null, error: null, count: 0 }
+      if (table !== 'sie_imports') return opts.unread === table ? unread : { data: null, error: null, count: opts.counts?.[table] ?? 0 }
       const completedOnly = q.filters.some(([column, value]) => column === 'status' && value === 'completed')
+      if (q.single && opts.unread === 'latestCompleted') return unread
       if (q.single) return { data: completedOnly ? opts.latestCompleted : null, error: null }
       return { data: completedOnly ? opts.history.filter((r) => r.status === 'completed') : opts.history, error: null }
     }
@@ -225,6 +234,32 @@ describe('GET /status: completed SIE import', () => {
     expect(completedQuery!.filters).toContainEqual(['or', 'job_state.is.null,and(job_state.eq.completed,job_kind.eq.import)'])
     expect(completedQuery!.limit).toBe(1)
     expect(completedQuery!.single).toBe(true)
+  })
+
+  it('does not answer "no import" when the completed import could not be read', async () => {
+    // The page then asked a company with an imported ledger for a SIE file.
+    const { supabase } = buildSupabase({ history: [], latestCompleted: null, unread: 'latestCompleted' })
+
+    const res = await handler(statusRequest(), buildCtx(supabase))
+    const { body } = await parseJsonResponse<{ error: { code: string } }>(res)
+
+    expect(res.status).toBe(500)
+    expect(body.error.code).toBe('PROVIDER_STATUS_FAILED')
+  })
+
+  it('answers the rest without the register counts when one of them could not be read', async () => {
+    const counts = { customers: 12, suppliers: 4, invoices: 30 }
+    const entityCounts = async (unread?: string) => {
+      const { supabase } = buildSupabase({ history: [], latestCompleted: null, counts, unread })
+      const res = await handler(statusRequest(), buildCtx(supabase))
+      expect(res.status).toBe(200)
+      return (await parseJsonResponse<{ entityCounts: Row }>(res)).body.entityCounts
+    }
+
+    expect(await entityCounts()).toEqual(counts)
+    // "12 kunder, 4 leverantörer, 0 fakturor" would say that the invoices did
+    // not come in; the page leaves the line out at 0 customers.
+    expect(await entityCounts('invoices')).toEqual({ customers: 0, suppliers: 0, invoices: 0 })
   })
 
   it('answers false for a company that never completed an import', async () => {

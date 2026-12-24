@@ -56,6 +56,13 @@ const findOp = (call: RecordedCall, name: string, firstArg?: unknown) =>
 
 let serviceClient: { from: ReturnType<typeof vi.fn> }
 
+// The module's structured logger: the real one is silent at warn in tests.
+const { logWarn } = vi.hoisted(() => ({ logWarn: vi.fn() }))
+vi.mock('@/lib/logger', () => {
+  const logger = { info: vi.fn(), warn: logWarn, error: vi.fn(), child: (): unknown => logger }
+  return { createLogger: () => logger }
+})
+
 vi.mock('@/lib/supabase/server', () => ({
   createServiceClient: () => serviceClient,
   createServiceClientNoCookies: () => serviceClient,
@@ -186,6 +193,16 @@ describe('consumeOAuthState', () => {
     useResults([{ data: null, error: { message: 'boom' } }])
 
     await expect(consumeOAuthState('state-token')).resolves.toBeNull()
+  })
+
+  it('says in the log that the consent behind a spent state could not be read, not that it is gone', async () => {
+    useResults([
+      { data: { consent_id: 'consent-1', user_id: 'user-1' } },
+      { error: { message: 'canceling statement due to statement timeout', code: '57014' } },
+    ])
+
+    await expect(consumeOAuthState('state-token')).resolves.toBeNull()
+    expect(logWarn).toHaveBeenCalledWith(expect.stringContaining('could not be read'), expect.objectContaining({ consentId: 'consent-1', pgCode: '57014' }))
   })
 })
 
@@ -501,6 +518,13 @@ describe('OAuth handoff storage', () => {
     await expect(consumeHandoff('token', origin)).resolves.toBeNull()
     useResults([{ data: { consent_id: 'deleted-consent' } }, { data: null }])
     await expect(consumeHandoff('token', origin)).resolves.toBeNull()
+    expect(logWarn).not.toHaveBeenCalled()
+  })
+
+  it('says in the log that the consent behind a spent handoff could not be read', async () => {
+    useResults([{ data: { consent_id: 'consent-1' } }, { error: { message: 'TypeError: fetch failed', code: '' } }])
+    await expect(consumeHandoff('token', origin)).resolves.toBeNull()
+    expect(logWarn).toHaveBeenCalledWith(expect.stringContaining('could not be read'), expect.objectContaining({ consentId: 'consent-1' }))
   })
 
   it('fails the flow if the handoff cannot be stored', async () => {
@@ -544,6 +568,22 @@ describe('getConsent', () => {
     await expect(getConsent('other-tenants-consent', 'company-1')).rejects.toBeInstanceOf(
       ConsentNotFoundError,
     )
+  })
+
+  it('is not told as missing when it could not be read', async () => {
+    useResults([{ error: { message: 'canceling statement due to statement timeout', code: '57014' } }])
+
+    const error = await getConsent('consent-1', 'company-1').catch((e) => e)
+
+    expect(error).toBeInstanceOf(Error)
+    expect(error).not.toBeInstanceOf(ConsentNotFoundError)
+    expect(error).toMatchObject({ code: '57014' })
+  })
+
+  it('is missing when the id is no id at all', async () => {
+    useResults([{ error: { message: 'invalid input syntax for type uuid: "x"', code: '22P02' } }])
+
+    await expect(getConsent('x', 'company-1')).rejects.toBeInstanceOf(ConsentNotFoundError)
   })
 
   it('leaks no consent state in the not-found error', async () => {
