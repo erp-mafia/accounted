@@ -115,7 +115,7 @@ function missingSizeFigure(
   if (!year) {
     return {
       reason: `Räkenskapsåret före ${previous.name} finns inte i Accounted`,
-      remediation: `Bokför eller SIE-importera räkenskapsåret före ${previous.name} i Accounted. Var ${previous.name} företagets första räkenskapsår? Kontakta supporten så hjälper vi dig.`,
+      remediation: `Bokför eller SIE-importera räkenskapsåret före ${previous.name} i Accounted. Var ${previous.name} företagets första räkenskapsår? Rätta då dess startdatum till dagen då företaget registrerades, under Inställningar > Bokföring och skatt > Räkenskapsår. Är det redan rätt, kontakta supporten så hjälper vi dig.`,
     }
   }
   // K2 prints comparison figures the person states in place of the books', once the year is closed (comparison-figures.ts).
@@ -128,16 +128,14 @@ function missingSizeFigure(
         remediation: `Bokför eller SIE-importera räkenskapsåret ${year.name} i Accounted${stated}${reopened}.`,
       }
     case 'opening_balances': {
-      // Nothing happened in the year, or its bookkeeping is somewhere else. With one more limit at most left to exceed, a medelantal under its own settles it.
-      const medelantalSettles =
-        year.employees === null
-        && limits.filter((limit) => limit[0] !== 'employees' && exceededInBothYears(metrics, limit) !== false).length <= 1
-      const books = `Finns årets bokföring någon annanstans: bokför räkenskapsåret ${year.name} eller importera det med verifikationer i Accounted${stated}${reopened}.`
+      // Nothing happened in the year, or its bookkeeping is somewhere else: the medelantal tells which (sizeYear in build-data.ts).
+      const books = `räkenskapsåret ${year.name} eller importera det med verifikationer i Accounted${stated}${reopened}.`
       return {
         reason: `Räkenskapsåret ${year.name} har bara ingående balanser i Accounted`,
-        remediation: medelantalSettles
-          ? `Ange antalet under Medelantal anställda i årsredovisningen för ${year.name}, också om det är 0. ${books}`
-          : `${books} Hände inget under året? Kontakta supporten så hjälper vi dig.`,
+        remediation:
+          year.employees === null
+            ? `Ange antalet under Medelantal anställda i årsredovisningen för ${year.name}, också om det är 0. Finns årets bokföring någon annanstans: bokför ${books}`
+            : `Bokför ${books}`,
       }
     }
     case 'unreadable':

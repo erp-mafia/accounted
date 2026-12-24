@@ -1122,23 +1122,24 @@ describe("K2's moderföretag and size checks", () => {
       expect(remediation).not.toMatch(/jämförelsetal|klarmarkerat/)
     })
 
-    // It may be a year in which nothing happened: with one more limit at most left to exceed, the number of employees settles it.
+    // Nothing happened in it, or its bookkeeping is somewhere else: the number of employees tells which.
     it.each([
-      ['the size class', {}, LARGE, 40 * M, 41 * M],
-      ['the relief rule', { has_material_deferred_tax: true }, [4, 2 * M, 4 * M], 1.5 * M, 1.6 * M],
-    ] as const)('is the medelantal alone for a year with only its ingående balans when that decides %s', (_rule, answers, before, under, over) => {
-      const remediation = (total: number, employees: number | null = null) => {
+      ['the size class', {}, LARGE, 41 * M],
+      ['the relief rule', { has_material_deferred_tax: true }, [4, 2 * M, 4 * M], 1.6 * M],
+    ] as const)('is the medelantal of a year with only its ingående balans, and then its books, when it decides %s', (_rule, answers, before, over) => {
+      const remediation = (employees: number | null, total: number | null) => {
         const metrics = sizeMetrics('opening_balances', before)
         Object.assign(metrics.previous!, { balance_sheet_total: total, employees })
-        return k2({ ...completeProfile(), ...answers }, metrics).issues.map((issue) => issue.remediation ?? '')
+        return k2({ ...completeProfile(), ...answers }, metrics).issues.map((issue) => issue.remediation)
       }
-      const byNumber = 'Ange antalet under Medelantal anställda i årsredovisningen för 2025, också om det är 0.'
-      expect(remediation(under)[0].startsWith(byNumber)).toBe(true)
-      expect(remediation(under, 0)).toEqual([])
-      for (const employees of [null, 0]) {
-        expect(remediation(over, employees)).toEqual([
-          expect.stringMatching(/^Finns årets bokföring någon annanstans: .* Hände inget under året\? Kontakta supporten så hjälper vi dig\.$/),
+      const books = 'räkenskapsåret 2025 eller importera det med verifikationer i Accounted'
+      for (const total of [null, over]) {
+        expect(remediation(null, total)).toEqual([
+          expect.stringContaining(`Ange antalet under Medelantal anställda i årsredovisningen för 2025, också om det är 0. Finns årets bokföring någon annanstans: bokför ${books}`),
         ])
+      }
+      for (const [employees, total] of [[0, over], [5, null]] as const) {
+        expect(remediation(employees, total)).toEqual([expect.stringMatching(new RegExp(`^Bokför ${books}`))])
       }
     })
 

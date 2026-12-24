@@ -412,12 +412,13 @@ describe('GET .../arsredovisning/status', () => {
   it.each([
     ['the locked version may be filed, whatever the books say since', true, false],
     ['the locked version may not, though the report as it stands now may', false, true],
+    ['no version is locked, and the report as it stands now may', null, true],
   ])('answers the verdict the version is filed on: %s', async (_what, locked, now) => {
     vi.stubEnv('NEXT_PUBLIC_BOLAGSVERKET_FILING_ENABLED', 'true')
     vi.mocked(buildCanonicalAnnualReport).mockResolvedValue({ ...MODEL, eligibility: { digital_filing_eligible: now } } as never)
     use({
       fiscal_periods: PERIOD,
-      annual_report_versions: { data: [{ ...VERSION, status: 'signed', validation_summary: { digital_filing_eligible: locked } }], error: null },
+      annual_report_versions: { data: locked === null ? [] : [{ ...VERSION, status: 'signed', validation_summary: { digital_filing_eligible: locked } }], error: null },
       arsredovisning_signature_requests: { data: [slot(SIGNATURE_A, 'Anna Andersson', 'signed', 'bankid')], error: null },
       arsredovisning_narratives: AGM_RECORDED,
       arsredovisning_submissions: { data: [], error: null },
@@ -425,7 +426,7 @@ describe('GET .../arsredovisning/status', () => {
       signing_request_signers: { data: [], error: null },
     })
     const { data } = await (await get()).json()
-    expect(data.filing).toMatchObject({ digital_filing_eligible: locked, connected_filing: { enabled: locked } })
+    expect(data.filing).toMatchObject({ digital_filing_eligible: locked ?? now, connected_filing: { enabled: locked ?? now } })
   })
 
   it('tells the årsredovisning from the revisionsberättelse filed after it', async () => {

@@ -54,6 +54,8 @@ interface Case {
   opening2024?: { balance?: Line[]; verifikat?: Line[] }
   /** The ingående balans of 2025. */
   opening2025?: Line[]
+  /** The year has none of its own: it opens on what the books of the year before give. */
+  carriedOn?: '2024' | '2025'
   name2024?: string
   /** The answer on 2024's own årsredovisning: what the one before it was prepared under. */
   reportBefore2024?: 'k3' | 'none'
@@ -101,7 +103,7 @@ function tables(options: Case): Record<string, LedgerRow[]> {
     const period = books.fiscal_periods.find((row) => row.name === year)!
     if (typeof holds === 'string') {
       without((entry) => entry.fiscal_period_id === period.id && !(holds === 'opening_balance' && entry.source_type === 'opening_balance'))
-      Object.assign(period, { closing_entry_id: null, closed_externally: true, is_closed: true })
+      Object.assign(period, { closing_entry_id: null, closed_externally: true, is_closed: true, ...(holds === 'empty' ? { opening_balance_entry_id: null } : {}) })
       if (holds === 'absent') books.fiscal_periods = books.fiscal_periods.filter((row) => row !== period)
     } else {
       // Share capital paid in, and sales that cost as much as they gave.
@@ -119,12 +121,20 @@ function tables(options: Case): Record<string, LedgerRow[]> {
     if (verifikat) book('2024', verifikat, '2024-01-01')
   }
   if (options.opening2025) reopen(period('2025'), options.opening2025)
+  if (options.carriedOn) {
+    const year = period(options.carriedOn)
+    without((entry) => entry.id === year.opening_balance_entry_id)
+    year.opening_balance_entry_id = null
+  }
   if (options.open2024) Object.assign(period('2024'), { closed_externally: false, is_closed: false, closing_entry_id: null })
   if (options.holds2022) {
     books.fiscal_periods.push({ ...period('2024'), id: 'fp-2022', name: '2022', period_start: '2022-01-01', period_end: '2022-12-31', opening_balance_entry_id: null, previous_period_id: null })
   }
   for (const [year, period_start] of Object.entries(options.starts ?? {})) {
     Object.assign(period(year), { period_start })
+    for (const entry of books.journal_entries) {
+      if (entry.fiscal_period_id === period(year).id && String(entry.entry_date) < period_start) entry.entry_date = period_start
+    }
     const before = books.fiscal_periods.find((row) => row.name === String(Number(year) - 1))
     if (before) Object.assign(before, { period_end: new Date(Date.parse(period_start) - 86_400_000).toISOString().slice(0, 10) })
   }
@@ -195,12 +205,13 @@ describe.each(['k2', 'k3'] as const)('the size class from the books, %s', (frame
     ['the company has not said that 2024 is its first', { opening2024: {} }],
     ['its årsredovisning for 2024 says that there was one before it', { opening2024: {}, reportBefore2024: 'k3' }],
     ['2024 starts on the first of another month', { opening2024: {}, starts: { 2024: '2024-07-01' } }],
-    ...(['2091', '2098', '2099'] as const).flatMap((account): [string, Case][] => {
-      const opening2024 = { balance: [...shareCapital, ['1930', 5 * M, 0], [account, 0, 5 * M]] as Line[] }
+    ...([['a result on 2099', '2099', -5], ['a result on 2098', '2098', -5], ['a loss on 2091', '2091', 5], ['a loan', '2350', -5]] as const).flatMap(([what, account, amount]): [string, Case][] => {
+      const against = (debit: number): Line => [debit > 0 ? account : '1930', 5 * M, 0]
+      const opening2024 = { balance: [...shareCapital, against(amount), [amount > 0 ? '1930' : account, 0, 5 * M]] as Line[] }
       return [
-        [`2024 is named as the first but opens on a result on ${account}`, { opening2024, name2024: FIRST }],
-        [`2024 starts within a month but opens on a result on ${account}`, { opening2024, starts: { 2024: '2024-03-14' } }],
-        [`no årsredovisning came before 2024's, but it opens on a result on ${account}`, { opening2024, reportBefore2024: 'none' }],
+        [`2024 is named as the first but opens on ${what}`, { opening2024, name2024: FIRST }],
+        [`2024 starts within a month but opens on ${what}`, { opening2024, starts: { 2024: '2024-03-14' } }],
+        [`no årsredovisning came before 2024's, but it opens on ${what}`, { opening2024, reportBefore2024: 'none' }],
       ]
     }),
     ['2024 is named as the first, and 2022 is in Accounted', { opening2024: {}, name2024: FIRST, holds2022: true }],
@@ -208,19 +219,19 @@ describe.each(['k2', 'k3'] as const)('the size class from the books, %s', (frame
     const { size, texts } = await reportOf({ framework, 2024: LARGE, ...books })
     expect(size).toBe('unknown')
     expect(texts[0]).toMatch(/Räkenskapsåret före .*2024 finns inte i Accounted/)
-    expect(texts[0]).toMatch(/Var .*2024 företagets första räkenskapsår\? Kontakta supporten/)
+    expect(texts[0]).toMatch(/Var .*2024 företagets första räkenskapsår\? Rätta då dess startdatum till dagen då företaget registrerades, .* Är det redan rätt, kontakta supporten/)
   })
 
   it('reads 2023 when Accounted holds it, also when 2024 is named as the first', async () => {
     expect((await reportOf({ framework, 2023: LARGE, 2024: LARGE, name2024: FIRST })).size).toBe('larger')
   })
 
-  // "12 månader/räkenskapsårets längd i antal månader x nettoomsättning" (BFNAR 2006:11, comment to punkt 5 c).
+  // "12 månader/räkenskapsårets längd i antal månader x nettoomsättning" (BFNAR 2006:11, comment to punkt 5 c). The books sell for some 100 000 kr besides.
   it.each([
-    ['eighteen months, 2024', { 2023: '2022-07-01', 2024: '2023-07-01' }, 2024, [119, 121]],
-    ['eighteen months, 2023', { 2023: '2022-07-01' }, 2023, [119, 121]],
-    ['six months, 2024', { 2023: '2023-07-01', 2024: '2024-07-01' }, 2024, [39, 41]],
-    ['six months, 2023', { 2023: '2023-07-01' }, 2023, [39, 41]],
+    ['eighteen months, 2024', { 2023: '2022-07-01', 2024: '2023-07-01' }, 2024, [119, 120]],
+    ['eighteen months, 2023', { 2023: '2022-07-01' }, 2023, [119, 120]],
+    ['six months, 2024', { 2023: '2023-07-01', 2024: '2024-07-01' }, 2024, [39, 40]],
+    ['six months, 2023', { 2023: '2023-07-01' }, 2023, [39, 40]],
   ] as const)('holds the sales of a year of %s, against the limit for twelve months', async (_length, starts, year, [under, over]) => {
     const sizeAt = async (sales: number) => (await reportOf({ framework, starts, 2023: LARGE, 2024: LARGE, [year]: [10, 45, sales] })).size
     expect(await sizeAt(under)).toBe('smaller')
@@ -279,7 +290,7 @@ describe.each(['k2', 'k3'] as const)('the size class from the books, %s', (frame
 
   it('is open when the bookkeeping of 2024 is in another system: empty', async () => {
     // Neither the medelantal nor what 2025 opens on gives the comparison figures it lacks.
-    for (const year2023 of ['absent', LARGE, [10, 45, 90]] as const) {
+    for (const year2023 of ['absent', 'empty'] as const) {
       const { size, texts } = await reportOf({ framework, 2023: year2023, 2024: 'empty', typed: { 2024: 0 }, opening2025: opens(1) })
       expect(size).toBe('unknown')
       expect(texts[0]).toContain('Räkenskapsåret 2024 saknar bokföring i Accounted')
@@ -289,44 +300,75 @@ describe.each(['k2', 'k3'] as const)('the size class from the books, %s', (frame
     expect((await reportOf({ framework, 2024: 'empty' })).size).toBe('smaller')
   })
 
-  /** Klarmarkerat or still open: nothing happened in it, or its bookkeeping is somewhere else. */
-  it.each([['klarmarkerat', {}], ['open', { open2024: true }]] as const)('is open when 2024 has only its ingående balans, %s', async (_state, state) => {
-    const only = { framework, 2023: 'absent', 2024: 'opening_balance', ...state } as const
-    // 2025 opens on what 2024 closed on. Under that limit, the medelantal settles it, and 0 is an answer.
-    const small = await reportOf({ ...only, opening2025: opens(40) })
-    expect(small.size).toBe('unknown')
-    expect(small.texts[0]).toContain('Räkenskapsåret 2024 har bara ingående balanser i Accounted')
-    expect(small.texts[0]).toContain('Ange antalet under Medelantal anställda i årsredovisningen för 2024, också om det är 0.')
-    expect((await reportOf({ ...only, opening2025: opens(40), typed: { 2024: 0 } })).size).toBe('smaller')
-    expect((await reportOf({ ...only, opening2025: opens(40), typed: { 2024: 50 } })).size).toBe('smaller')
+  const ASKS = (year: string) => `Ange antalet under Medelantal anställda i årsredovisningen för ${year}, också om det är 0. Finns årets bokföring någon annanstans: bokför räkenskapsåret ${year} eller importera det med verifikationer i Accounted`
 
-    // Over one of the limits, or with none of them known, its sales are needed as well.
+  /** Klarmarkerat or still open. What 2025 opens on is what 2024 closed on, so something happened in it. */
+  it.each([['klarmarkerat', {}], ['open', { open2024: true }]] as const)('is open when 2024 has only its ingående balans and 2025 another one, %s', async (_state, state) => {
+    const only = { framework, 2023: 'absent', 2024: 'opening_balance', ...state } as const
+    const { size, texts } = await reportOf({ ...only, opening2025: opens(40) })
+    expect(size).toBe('unknown')
+    expect(texts[0]).toContain('Räkenskapsåret 2024 har bara ingående balanser i Accounted')
+    expect(texts[0]).toContain(ASKS('2024'))
+    // Under two of the limits, it is a mindre företag whatever it sold for.
+    for (const typed of [0, 50]) expect((await reportOf({ ...only, opening2025: opens(40), typed: { 2024: typed } })).size).toBe('smaller')
+
+    // Over one of the limits, its sales are needed as well.
     for (const books of [
-      { opening2025: opens(41) },
       { opening2025: opens(41), typed: { 2024: 0 } },
       { opening2025: opens(40), typed: { 2024: 51 } },
-      { opening2025: [], typed: { 2024: 0 } },
     ]) {
-      const { size, texts } = await reportOf({ ...only, ...books })
-      expect(size).toBe('unknown')
-      expect(texts[0]).toContain('importera det med verifikationer')
-      expect(texts[0]).toContain('Hände inget under året? Kontakta supporten')
-      expect(texts[0]).not.toContain('Medelantal anställda')
+      const open = await reportOf({ ...only, ...books })
+      expect(open.size).toBe('unknown')
+      expect(open.texts[0]).toContain('Bokför räkenskapsåret 2024 eller importera det med verifikationer i Accounted')
+      expect(open.texts[0]).not.toContain('Medelantal anställda')
     }
-    // A 2023 under them settles it, and one over them does when 2024 is too.
+    // A 2023 under them settles it, alone or with what 2024 closed on, and one over them does when 2024 is too.
     expect((await reportOf({ framework, 2024: 'opening_balance', ...state })).size).toBe('smaller')
+    expect((await reportOf({ ...only, 2023: [10, 45, 90], opening2025: opens(40) })).size).toBe('smaller')
     expect((await reportOf({ ...only, 2023: LARGE, opening2025: opens(41), typed: { 2024: 51 } })).size).toBe('larger')
   })
 
-  it('reads what a 2023 with only its ingående balans closed on from the ingående balans of 2024', async () => {
+  it.each<[string, Line[], string]>([
+    ['shares', [['1350', 45 * M, 0], ['2081', 0, 45 * M]], 'unknown'],
+    ['a machine partly written off, with öre', [['1210', 60 * M + 0.5, 0], ['1219', 0, 25 * M], ['2091', 0, 35 * M + 0.5]], 'smaller'],
+    ['nothing left but its equity', [['2091', 25_000, 0], ['2081', 0, 25_000]], 'smaller'],
+  ])('is one in which nothing happened when nobody was employed in 2024 and 2025 opens as it did: %s', async (_holds, balance, employed) => {
+    // On an ingående balans of its own, which is what 2024 closed on, or on what the books of 2024 carry on, which says nothing of it.
+    for (const [next, withSomebody] of [[{ opening2025: balance }, employed], [{ carriedOn: '2025' }, 'unknown']] as const) {
+      const only = { framework, 2024: 'opening_balance', opening2024: { balance }, ...next } as const
+      const asked = await reportOf(only)
+      expect(asked.size).toBe('unknown')
+      expect(asked.texts[0]).toContain(ASKS('2024'))
+      expect(await reportOf({ ...only, typed: { 2024: 0 } })).toMatchObject({ size: 'smaller', open: [] })
+      // Its bookkeeping is somewhere else.
+      const { size, texts } = await reportOf({ ...only, typed: { 2024: 1 } })
+      expect(size).toBe(withSomebody)
+      if (size === 'unknown') expect(texts[0]).toContain('Bokför räkenskapsåret 2024 eller importera det med verifikationer i Accounted')
+    }
+  })
+
+  it('reads a 2024 without anything booked in the same way, from what 2023 closed on', async () => {
+    const only = { framework, 2023: LARGE, 2024: 'empty', carriedOn: '2025' } as const
+    expect((await reportOf(only)).texts[0]).toContain(ASKS('2024'))
+    expect((await reportOf({ ...only, typed: { 2024: 0 } })).size).toBe('smaller')
+    expect((await reportOf({ ...only, typed: { 2024: 10 } })).size).toBe('unknown')
+  })
+
+  it('reads a 2023 with only its ingående balans in the same way, from what 2024 opens on', async () => {
     const only = { framework, 2023: 'opening_balance', 2024: LARGE, opening2025: opens(45) } as const
     const { size, texts } = await reportOf(only)
     expect(size).toBe('unknown')
     expect(texts[0]).toContain('Räkenskapsåret 2023 har bara ingående balanser i Accounted')
-    expect(texts[0]).toContain('Ange antalet under Medelantal anställda i årsredovisningen för 2023')
+    expect(texts[0]).toContain(ASKS('2023'))
     // Comparison figures are stated for the year before the report's only.
     expect(texts[0]).not.toContain('jämförelsetal')
     expect((await reportOf({ ...only, typed: { 2023: 10 } })).size).toBe('smaller')
+
+    // 2024 carries on what 2023 opened on: that says nothing of what a 2023 with people employed closed on.
+    expect((await reportOf({ ...only, carriedOn: '2024', typed: { 2023: 0 } })).size).toBe('smaller')
+    const employed = await reportOf({ ...only, carriedOn: '2024', typed: { 2023: 45 } })
+    expect(employed.size).toBe('unknown')
+    expect(employed.texts[0]).toContain('Bokför räkenskapsåret 2023 eller importera det med verifikationer i Accounted')
   })
 
   it('names the ways a year of its state has', async () => {
