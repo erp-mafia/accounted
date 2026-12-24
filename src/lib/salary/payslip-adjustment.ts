@@ -146,12 +146,11 @@ const ROW_COLUMNS =
 
 const PREVIEW_COLUMNS =
   `${ROW_COLUMNS}, avgifter_category, gross_salary, extra_tax_withheld, net_salary, vacation_accrual, vacation_accrual_avgifter, ` +
-  'employee:employees(first_name, last_name, f_skatt_status)'
+  'employee:employees(first_name, last_name)'
 
 type PreviewRow = PayslipAdjustmentRow &
   EffectiveFiguresInput & {
-    avgifter_category?: string | null
-    employee?: { first_name?: string | null; last_name?: string | null; f_skatt_status?: string | null } | null
+    employee?: { first_name?: string | null; last_name?: string | null } | null
   }
 
 /** The columns the adjustment writes, from the fields sent: only those present. */

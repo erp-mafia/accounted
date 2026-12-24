@@ -4,6 +4,7 @@ import {
   calculateAvgifterRate,
   prorateBaseSalaryForPeriod,
 } from '../calculation-engine'
+import { isFSkattPayslip } from '../declared-avgifter'
 import { payslipLineFlags } from '../line-item-roles'
 import { OneOffTaxAllocationError } from '../one-off-tax'
 import { deriveAbsenceLineItems, type AbsenceDay, type DeriveInput } from '../derive-absence-line-items'
@@ -280,6 +281,17 @@ describe('calculateSalary', () => {
     expect(result.avgifterCategory).toBe('exempt')
     expect(result.vacationAccrualAvgifter).toBe(0)
     expect(result.totalEmployerCost).toBe(result.grossSalary + result.vacationAccrual)
+  })
+
+  it.each([
+    ['F-skatt', { fSkattStatus: 'f_skatt' }, true],
+    ['F-skatt and exempt for the age', { fSkattStatus: 'f_skatt', personnummer: 'mock_old_person' }, true],
+    ['A-skatt', {}, false],
+    ['exempt for the age', { personnummer: 'mock_old_person' }, false],
+    ['idrottsersättning', { sportsCompensation: true, monthlySalary: 5000 }, false],
+  ])('stores a payslip that says whether it was calculated with F-skatt: %s', (_name, overrides, expected) => {
+    const result = calculateSalary(makeBasicInput(overrides), config2026, emptyTaxRates)
+    expect(isFSkattPayslip({ avgifter_basis: result.avgifterBasis, avgifter_category: result.avgifterCategory })).toBe(expected)
   })
 
   it('applies unverified flat 30%', () => {

@@ -11,17 +11,21 @@ import { rdDeductionSnapshot } from '../rd-deduction'
 import { regionalSupportSnapshot } from '../regional-support'
 import { salaryRunDataFromRows } from '../salary-entries'
 
+/** What the engine stores for a payee with F-skatt. */
+const F_SKATT = { avgifter_basis: 0, avgifter_category: 'exempt' }
+
 function row(overrides: Partial<EffectiveFiguresInput> = {}): EffectiveFiguresInput {
   return {
     gross_salary: 30000,
     tax_withheld: 7000,
     tax_withheld_override: null,
     net_salary: 23000,
+    avgifter_basis: 30000,
+    avgifter_category: 'standard',
     avgifter_amount: 9426,
     avgifter_amount_override: null,
     vacation_accrual: 3600,
     vacation_accrual_avgifter: 1131.12,
-    employee: { f_skatt_status: 'a_skatt' },
     ...overrides,
   }
 }
@@ -78,12 +82,17 @@ describe('effectiveRow', () => {
         avgifter_amount_override: 5000,
         vacation_accrual: 0,
         vacation_accrual_avgifter: 0,
-        employee: { f_skatt_status: 'f_skatt' },
+        ...F_SKATT,
       }),
     )
     expect(eff.avgifter_amount).toBe(0)
     expect(eff.avgifter_overridden).toBe(false)
     expect(eff.employer_cost).toBe(30000)
+  })
+
+  it('keeps an avgifter override whatever the employee card says today', () => {
+    const switched = { ...row({ avgifter_amount_override: 5000 }), employee: { f_skatt_status: 'f_skatt' } }
+    expect(effectiveRow(switched)).toMatchObject({ avgifter_amount: 5000, avgifter_overridden: true })
   })
 })
 
@@ -98,7 +107,7 @@ describe('effectiveRunTotals', () => {
         avgifter_amount_override: 5000,
         vacation_accrual: 0,
         vacation_accrual_avgifter: 0,
-        employee: { f_skatt_status: 'f_skatt' },
+        ...F_SKATT,
       }),
     ])
     expect(totals).toEqual({
@@ -152,7 +161,7 @@ describe('parity with the booking input (salaryRunDataFromRows)', () => {
         avgifter_amount_override: 5000,
         vacation_accrual: 0,
         vacation_accrual_avgifter: 0,
-        employee: { f_skatt_status: 'f_skatt' },
+        ...F_SKATT,
       }),
       employee_id: 'e-fskatt',
       avgifter_rate: 0,
@@ -272,7 +281,7 @@ describe('declaredAvgifterNote (crm#1149)', () => {
   it('is null for a run without avgifter (F-skatt only)', () => {
     expect(
       declaredAvgifterNote(
-        [runRow({ avgifter_basis: 0, avgifter_amount: 0, employee: { f_skatt_status: 'f_skatt' } })],
+        [runRow({ avgifter_amount: 0, ...F_SKATT })],
         null,
       ),
     ).toBeNull()

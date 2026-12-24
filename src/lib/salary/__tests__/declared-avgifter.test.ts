@@ -5,6 +5,7 @@ import {
   computeDeclaredAvgifterWithOverrides,
   declaredAvgifterByCategory,
   declaredAvgifterForRun,
+  isFSkattPayslip,
   reportingCategory,
   resolveDeclaredAvgifterParams,
 } from '../declared-avgifter'
@@ -166,12 +167,23 @@ describe('computeDeclaredAvgifterWithOverrides', () => {
   })
 })
 
+describe('isFSkattPayslip', () => {
+  it.each([
+    ['calculated with F-skatt', { avgifter_category: 'exempt', avgifter_basis: 0 }, true],
+    ['exempt for the age', { avgifter_category: 'exempt', avgifter_basis: 30000 }, false],
+    ['calculated with avgifter', { avgifter_category: 'standard', avgifter_basis: 30000 }, false],
+    ['never calculated', { avgifter_category: null, avgifter_basis: 0 }, false],
+    ['read without its underlag', { avgifter_category: 'exempt' } as never, false],
+  ])('%s', (_name, payslip, expected) => {
+    expect(isFSkattPayslip(payslip)).toBe(expected)
+  })
+})
+
 describe('declaredAvgifterForRun (crm#1149)', () => {
   const ROW = {
     avgifter_basis: 3456.78,
     avgifter_rate: 0.3142,
     avgifter_category: 'standard',
-    employee: { f_skatt_status: 'a_skatt' },
   }
 
   it('declares the whole-krona avgift where the öre-exact one is 1 086,12: trunc(3 456 × 31,42 %) = 1 085', () => {
@@ -192,9 +204,9 @@ describe('declaredAvgifterForRun (crm#1149)', () => {
         {
           ...ROW,
           avgifter_basis: 0,
+          avgifter_category: 'exempt',
           avgifter_basis_override: 15000,
           avgifter_amount_override: 4713,
-          employee: { f_skatt_status: 'f_skatt' },
         },
         // Basis-only override never reaches the IU: the filed 3 456,78 counts.
         { ...ROW, avgifter_basis_override: 40000 },

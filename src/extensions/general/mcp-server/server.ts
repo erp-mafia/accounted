@@ -23492,9 +23492,9 @@ export const tools: McpTool[] = [
         .from('salary_run_employees')
         // The embed deliberately excludes personnummer_last4: the mask plus
         // last4 reconstructs the full personnummer (see maskEmployeeForResponse).
-        // f_skatt_status feeds the effective figures (an F-skatt row ignores
-        // an avgifter override); personnel_category is what an unbooked run
-        // books with.
+        // f_skatt_status is the employee card's, as it is today (the figures
+        // read the payslip's own, isFSkattPayslip); personnel_category is what
+        // an unbooked run books with.
         .select('*, employee:employees(first_name, last_name, personnummer, f_skatt_status, personnel_category)')
         .eq('salary_run_id', id)
       // Unread rows would answer a run with no employees and zero totals.

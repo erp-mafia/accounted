@@ -6052,6 +6052,7 @@ export interface SalaryRunEmployee {
   avgifter_amount: number
   avgifter_amount_override: number | null
   avgifter_basis: number
+  avgifter_category: string | null
   avgifter_basis_override: number | null
   override_reason: string | null
   vacation_accrual: number
