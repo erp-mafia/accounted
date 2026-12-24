@@ -55,7 +55,7 @@
  * untagged: its rows are not that post's rows in the taxonomy.
  */
 import { roundWhole } from '@/lib/bokslut/ixbrl/whole-kronor'
-import { roundOre } from '@/lib/money'
+import { roundOre, sumOre } from '@/lib/money'
 import {
   buildRollforward,
   CATEGORY_LABELS,
@@ -63,6 +63,7 @@ import {
   type AnlaggningAsset,
   type CategoryRollforward,
 } from './anlaggningstillgangar-note'
+import type { NoteDepreciation } from './ledger-fixed-asset-notes'
 import { formatNoteKronor, formatPdfKronor } from './pdf-format'
 
 export type FixedAssetBlockKey = 'cost' | 'depreciation' | 'revaluation' | 'impairment'
@@ -769,12 +770,12 @@ export function statedWriteDownIssues(
     const unbooked = (statedAmount: number, booked: number) => statedAmount > 0 && (booked < 0.005 || statedAmount - booked > 1)
     if (unbooked(increase, outside.written)) {
       issues.push(
-        `Anläggningsnoten för ${label}: de angivna raderna ökar nedskrivningarna med ${formatPdfKronor(increase)} kr, men postens nedskrivningskonton har krediterats ${formatPdfKronor(outside.written)} kr utöver anläggningsregistret under året. En angiven nedskrivningsrad måste vara bokförd på postens nedskrivningskonton.`,
+        `Anläggningsnoten för ${label}: de angivna raderna ökar nedskrivningarna med ${formatPdfKronor(increase)} kr, men postens nedskrivningskonton har krediterats ${formatPdfKronor(outside.written)} kr utöver anläggningsregistret under året. En angiven nedskrivningsrad måste vara bokförd på postens nedskrivningskonton: ta annars bort den.`,
       )
     }
     if (unbooked(decrease, outside.released)) {
       issues.push(
-        `Anläggningsnoten för ${label}: de angivna raderna minskar nedskrivningarna med ${formatPdfKronor(decrease)} kr, men postens nedskrivningskonton har debiterats ${formatPdfKronor(outside.released)} kr utöver anläggningsregistret under året. En angiven nedskrivningsrad måste vara bokförd på postens nedskrivningskonton.`,
+        `Anläggningsnoten för ${label}: de angivna raderna minskar nedskrivningarna med ${formatPdfKronor(decrease)} kr, men postens nedskrivningskonton har debiterats ${formatPdfKronor(outside.released)} kr utöver anläggningsregistret under året. En angiven nedskrivningsrad måste vara bokförd på postens nedskrivningskonton: ta annars bort den.`,
       )
     }
   }
@@ -1281,6 +1282,27 @@ export function fixedAssetPostTieOut(
     }
   }
   return result
+}
+
+/** The accumulated avskrivningar the tables show, per post (NoteDepreciation in ledger-fixed-asset-notes.ts). */
+export function depreciationByPost(tables: readonly FixedAssetNoteTable[]): Map<string, NoteDepreciation> {
+  return new Map(
+    tables.flatMap((table) => {
+      if (table.post === null) return []
+      const rows = table.blocks.find((block) => block.key === 'depreciation')?.rows ?? []
+      const withAssets = rows.filter((row) => row.kind === 'movement' && row.key !== 'depreciation.arets').map((row) => row.effect * row.amount)
+      return [
+        [
+          table.post,
+          {
+            opening: rows.find((row) => row.kind === 'opening')?.amount ?? 0,
+            written: sumOre(withAssets.map((amount) => Math.max(0, amount))),
+            released: sumOre(withAssets.map((amount) => Math.max(0, -amount))),
+          },
+        ] as const,
+      ]
+    }),
+  )
 }
 
 /**

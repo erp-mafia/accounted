@@ -15,8 +15,10 @@
  * Pure, from the year's FULL trial balance. An account is an impairment
  * account when its name says so ("nedskrivning"), as in BAS (1018, 1118,
  * 1318, 1369, ...): the register cannot carry these and the chart is the
- * only source that names them.
+ * only source that names them. One the register depreciates on may hold its
+ * avskrivningar all the same (withoutSharedDepreciation).
  */
+import { isAccumulatedContraAccount } from '@/lib/bookkeeping/accumulated-contra-accounts'
 import { K2_BR_MAPPINGS, k2BrSectionForAccount } from '@/lib/bokslut/ixbrl/k2-mapper'
 import { roundWhole } from '@/lib/bokslut/ixbrl/whole-kronor'
 import type { WriteDownMovement } from '@/lib/bokslut/assets/value-adjustments'
@@ -228,17 +230,17 @@ export function buildFinancialFixedAssetsNote(
 }
 
 /**
- * Whether the year's ledger holds nedskrivningar of immateriella or
+ * Whether the year's books hold nedskrivningar of immateriella or
  * materiella anläggningstillgångar (ÅRL 4 kap. 5 §, K3 kapitel 27): an
- * impairment account of 1000-1299 at the start of the year or moved in it.
- * The register books its write-downs on the same accounts, so these are the
+ * impairment account of 1000-1299 at the start of the year or moved in it,
+ * or a write-down of the register, whatever account it is on. These are the
  * nedskrivningar the notes on anläggningstillgångar disclose. Finansiella
  * anläggningstillgångar (13xx) are not read here: chapter 11 values its own
  * (27.1 c), and andelar i dotter-, intresse- och gemensamt styrda företag
  * are holdsShareImpairments'.
  */
-export function holdsFixedAssetImpairments(rows: readonly Row[]): boolean {
-  return rows.some((row) => row.account_number >= '1000' && row.account_number < '1300' && isImpairment(row) && moved(row))
+export function holdsFixedAssetImpairments(rows: readonly Row[], registered: RegisteredWriteDowns = new Map()): boolean {
+  return holdsRegisteredWriteDowns(registered) || rows.some((row) => isTangibleImpairmentAccount(row) && moved(row))
 }
 
 /**
@@ -271,8 +273,171 @@ export function holdsShareImpairments(rows: readonly Row[]): boolean {
 /** What the register booked on one write-down account in the year, by account number. */
 export type RegisteredWriteDowns = ReadonlyMap<string, WriteDownMovement>
 
+const holdsRegisteredWriteDowns = (registered: RegisteredWriteDowns) =>
+  [...registered.values()].some((m) => m.opening !== 0 || m.writtenDown !== 0 || m.reversed !== 0 || m.disposed !== 0 || m.closing !== 0)
+
 function isTangibleImpairmentAccount(row: Row): boolean {
   return row.account_number >= '1000' && row.account_number < '1300' && isImpairment(row)
+}
+
+/** The accounts of 1000-1299 that can hold accumulated avskrivningar. */
+export interface DepreciationAccounts {
+  /** Those that hold no nedskrivningar by their names. */
+  own: ReadonlySet<string>
+  /**
+   * The write-down accounts that can hold them too: those the register
+   * depreciates on (an asset registered on 1228), then those named for both
+   * ("Ackumulerade av- och nedskrivningar").
+   */
+  shared: ReadonlySet<string>
+}
+
+export function depreciationAccountsOf(
+  rows: readonly Row[],
+  /** The accounts the register depreciates on. */
+  accumulated: ReadonlySet<string>,
+): DepreciationAccounts {
+  const onRegister = (row: Row) => accumulated.has(row.account_number)
+  const own = rows.filter(
+    (row) =>
+      row.account_number >= '1000' && row.account_number < '1300' && !isImpairment(row)
+      && (onRegister(row) || isNamedForDepreciation(row) || isAccumulatedContraAccount(row.account_number)),
+  )
+  const writeDownRows = rows.filter(isTangibleImpairmentAccount)
+  return { own: accountsOf(own), shared: accountsOf([...writeDownRows.filter(onRegister), ...writeDownRows.filter(isNamedForDepreciation)]) }
+}
+
+/** BAS 78xx, the cost of an avskrivning; a nedskrivning costs 77xx. */
+const isDepreciationCost = (account: string) => account.startsWith('78')
+
+/** A verifikat without its avskrivningar: what it books on their cost, taken off its lines on the accounts, the shared ones last. */
+export function withoutDepreciation<T extends WriteDownVoucher>(voucher: T, { own, shared }: DepreciationAccounts): T {
+  const lines = voucher.lines.map((line) => ({ ...line }))
+  const cost = lines.filter((line) => isDepreciationCost(line.account_number))
+  const onAccounts = [...own, ...shared].flatMap((account) => lines.filter((line) => line.account_number === account))
+  for (const [side, against] of [['credit', 'debit'], ['debit', 'credit']] as const) {
+    let left = cost.reduce((sum, line) => sum + (line[against] || 0), 0)
+    for (const line of onAccounts) {
+      const taken = Math.min(left, line[side] || 0)
+      line[side] = roundOre((line[side] || 0) - taken)
+      left -= taken
+    }
+  }
+  return { ...voucher, lines }
+}
+
+/** What the year's verifikat book as avskrivningar on each account (withoutDepreciation), a reversed one on both sides. */
+export type BookedDepreciation = ReadonlyMap<string, { credit: number; debit: number }>
+
+export function bookedDepreciation(vouchers: readonly WriteDownVoucher[], accounts: DepreciationAccounts): BookedDepreciation {
+  const booked = new Map<string, { credit: number; debit: number }>()
+  for (const voucher of vouchers) {
+    const { lines } = withoutDepreciation(voucher, accounts)
+    voucher.lines.forEach(({ account_number: account, credit, debit }, i) => {
+      const sum = booked.get(account) ?? { credit: 0, debit: 0 }
+      booked.set(account, { credit: roundOre(sum.credit + credit - lines[i].credit), debit: roundOre(sum.debit + debit - lines[i].debit) })
+    })
+  }
+  return booked
+}
+
+/** The note's accumulated avskrivningar in a post at the start of the year, and in it what came in (`written`) and left with an asset. */
+export type NoteDepreciation = Pick<Remainder, 'opening' | 'written' | 'released'>
+
+/**
+ * The trial balance without the avskrivningar on the shared accounts. The
+ * year's are what its verifikat book. At the start of the year, and in or
+ * gone with an asset, they are the note's that the post's own accounts of
+ * avskrivningar do not hold, a krona more or less being rounding. What a
+ * shared account has left is what the register wrote down on it and
+ * nedskrivningar booked by hand, as on any write-down account.
+ */
+export function withoutSharedDepreciation<T extends Row>(
+  rows: readonly T[],
+  { own, shared }: DepreciationAccounts,
+  books: {
+    yearsDepreciation: BookedDepreciation
+    note: ReadonlyMap<string, NoteDepreciation>
+    registered: RegisteredWriteDowns
+    postOfAccount: (account: string) => string | null
+  },
+): T[] {
+  const { registered } = books
+  const withoutYears = (row: T): T => {
+    const { credit, debit } = books.yearsDepreciation.get(row.account_number) ?? { credit: 0, debit: 0 }
+    return {
+      ...row,
+      period_credit: roundOre((row.period_credit || 0) - credit),
+      period_debit: roundOre((row.period_debit || 0) - debit),
+      closing_credit: roundOre((row.closing_credit || 0) - credit + debit),
+    }
+  }
+  const without = new Map<string, T>()
+  for (const [post, note] of books.note) {
+    const inPost = rows.filter((row) => books.postOfAccount(row.account_number) === post).map(withoutYears)
+    const left = { ...note }
+    for (const row of inPost.filter((candidate) => own.has(candidate.account_number))) {
+      const held = remainderOf(row, registered)
+      left.opening -= held.opening
+      left.written -= held.written
+      left.released -= held.released
+    }
+    const take = (row: T, part: keyof NoteDepreciation) => {
+      const most = Math.max(0, remainderOf(row, registered)[part])
+      const taken = left[part] >= most - 1 ? most : Math.max(0, left[part])
+      left[part] -= taken
+      return taken
+    }
+    for (const row of [...shared].flatMap((account) => inPost.filter((candidate) => candidate.account_number === account))) {
+      const taken = { opening: take(row, 'opening'), written: take(row, 'written'), released: take(row, 'released') }
+      without.set(row.account_number, {
+        ...row,
+        opening_credit: roundOre((row.opening_credit || 0) - taken.opening),
+        period_credit: roundOre((row.period_credit || 0) - taken.written),
+        period_debit: roundOre((row.period_debit || 0) - taken.released),
+        closing_credit: roundOre((row.closing_credit || 0) - taken.opening - taken.written + taken.released),
+      })
+    }
+  }
+  return rows.map((row) => without.get(row.account_number) ?? row)
+}
+
+/**
+ * What the note makes of each shared account withoutSharedDepreciation read,
+ * for the user to judge: the balance at the start of the year does not say
+ * how much of it was written down, only the register does.
+ */
+export function sharedAccountWarnings(
+  shared: ReadonlySet<string>,
+  rows: readonly Row[],
+  /** The same rows without the avskrivningar. */
+  without: readonly Row[],
+  /** The label of the account's post, when the note has a table for it. */
+  labelOf: (account: string) => string | undefined,
+): string[] {
+  return without.flatMap((row, i) => {
+    const label = shared.has(row.account_number) ? labelOf(row.account_number) : undefined
+    const depreciation = roundOre((rows[i].opening_credit || 0) - (row.opening_credit || 0))
+    const { opening, written } = remainderOf(row, new Map())
+    if (label === undefined || Math.max(depreciation, opening, written) < 0.005) return []
+    return [
+      `Anläggningsnoten för ${label}: konto ${row.account_number} kan ha både avskrivningar och nedskrivningar. Av det som fanns där vid årets ingång räknar noten ${fmt(depreciation)} som avskrivningar, efter anläggningsregistret, och ${fmt(opening)} som nedskrivningar. Av det som bokförts där under året räknar den ${fmt(written)} som nedskrivningar. Stämmer det inte, rätta registret: en tillgång saknas där, eller så är redan avskrivet belopp fel. Har kontot bara avskrivningar, ge det ett namn utan ordet nedskrivningar.`,
+    ]
+  })
+}
+
+/**
+ * For the ledger's note on nedskrivningar: the accounts in it whose names say
+ * they hold avskrivningar too. The register has no asset in their posts, so
+ * nothing tells the two apart.
+ */
+export function combinedAccountsInLedgerNoteWarnings(rows: readonly Row[], registered: RegisteredWriteDowns): string[] {
+  return outsideRegister(rows, registered)
+    .filter(({ name }) => isNamedForDepreciation({ account_name: name }))
+    .map(
+      ({ account }) =>
+        `Noten Nedskrivningar av anläggningstillgångar: konto ${account} har enligt sitt namn både avskrivningar och nedskrivningar, och noten visar allt på kontot som nedskrivningar. Lägg in tillgångarna i anläggningsregistret, så visar noten avskrivningarna för sig.`,
+    )
 }
 
 /** One write-down account's nedskrivningar booked outside the register (positive amounts). */
@@ -545,7 +710,10 @@ export interface PostGrossMovement {
 }
 
 const DEPRECIATION_NAME = /avskrivning/i
-const COMBINED_NAME = /av-\s*och\s*nedskrivning/i
+const COMBINED_NAME = /av-\s*(?:och|o|&|\/)\s*nedskrivning/i
+
+const isNamedForDepreciation = ({ account_name }: Pick<Row, 'account_name'>) =>
+  DEPRECIATION_NAME.test(account_name ?? '') || COMBINED_NAME.test(account_name ?? '')
 
 /** The register's accounts of accumulated avskrivningar and of nedskrivningar. */
 interface RegisterAccounts {
@@ -712,9 +880,7 @@ export function buildTangibleImpairmentNote(
       `  Utgående nedskrivningar: ${fmt(-row.closing)}`,
     ].join('\n'),
   )
-  const registerHolds = [...registered.values()].some(
-    (m) => m.opening !== 0 || m.writtenDown !== 0 || m.reversed !== 0 || m.disposed !== 0 || m.closing !== 0,
-  )
+  const registerHolds = holdsRegisteredWriteDowns(registered)
   return {
     number: noteNumber,
     title: 'Nedskrivningar av anläggningstillgångar',
