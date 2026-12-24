@@ -37,6 +37,14 @@ vi.mock('@/lib/auth/api-keys', async (importOriginal) => ({
   createServiceClientNoCookies: () => ({ from: serviceFrom }),
 }))
 
+// Default: no underlag on their way from a previous program, without a read
+// (lib/providers/__tests__/underlag-fetch.test.ts covers the read).
+const { readUnderlagFetch } = vi.hoisted(() => ({ readUnderlagFetch: vi.fn() }))
+vi.mock('@/lib/providers/underlag-fetch', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/providers/underlag-fetch')>()),
+  readUnderlagFetch,
+}))
+
 import {
   lockPeriod,
   unlockPeriod,
@@ -57,6 +65,7 @@ beforeEach(() => {
   results = []
   serviceInsert.mockResolvedValue({ data: null, error: null })
   serviceFrom.mockImplementation(() => ({ insert: serviceInsert }))
+  readUnderlagFetch.mockResolvedValue(null)
 })
 
 describe('lockPeriod', () => {
@@ -1369,6 +1378,71 @@ describe('SIE import hold refusals', () => {
     ]
     const result = await unlockPeriod(makeClient() as never, 'company-1', 'user-1', 'fp-1')
     expect(result.locked_at).toBeNull()
+  })
+})
+
+// ============================================================
+// Underlag still being fetched from the previous program: a locked or closed
+// year refuses every one of them (enforce_period_lock_documents), so the year
+// waits. Which fetches hold a year: lib/providers/__tests__/underlag-fetch.test.ts.
+// ============================================================
+
+describe('a year whose underlag are still being fetched', () => {
+  const year = makeFiscalPeriod({ id: 'fp-1', name: 'Räkenskapsår 2024', period_end: '2024-12-31' })
+  const NO_UNBOOKED = { count: 0, data: null, error: null }
+  const IMPORTED = { count: 3, data: null, error: null }
+  const updates = (supabase: ReturnType<typeof makeClient>) =>
+    supabase.from.mock.results.flatMap((r) => (r.value as { update: ReturnType<typeof vi.fn> }).update.mock.calls)
+
+  beforeEach(() => {
+    readUnderlagFetch.mockResolvedValue({ state: 'running', provider: 'fortnox', providerName: 'Fortnox', scanned: 4120, total: 6916 })
+  })
+
+  it('is not locked: lockPeriod says why, and writes nothing', async () => {
+    results = [{ data: year, error: null }, NO_UNBOOKED, NO_UNBOOKED, IMPORTED]
+    const supabase = makeClient()
+
+    await expect(lockPeriod(supabase as never, 'company-1', 'user-1', 'fp-1')).rejects.toMatchObject({
+      code: 'PERIOD_UNDERLAG_FETCH_UNFINISHED',
+      message: expect.stringContaining('Räkenskapsår 2024 kan inte låsas än. Underlagen från Fortnox hämtas just nu'),
+    })
+    expect(updates(supabase)).toEqual([])
+  })
+
+  it('is not klarmarkerat: markPeriodClosedExternally says why, and writes nothing', async () => {
+    results = [{ data: year, error: null }, IMPORTED, NO_UNBOOKED, NO_UNBOOKED, IMPORTED]
+    const supabase = makeClient()
+
+    await expect(markPeriodClosedExternally(supabase as never, 'company-1', 'user-1', 'fp-1')).rejects.toMatchObject({
+      code: 'PERIOD_UNDERLAG_FETCH_UNFINISHED',
+      message: expect.stringContaining('Räkenskapsår 2024 kan inte markeras som avslutat än'),
+    })
+    expect(updates(supabase)).toEqual([])
+  })
+
+  it('is klarmarkerat when it was locked already: it takes no underlag either way', async () => {
+    const locked = { ...year, locked_at: '2025-01-15T10:00:00Z' }
+    results = [
+      { data: locked, error: null }, IMPORTED, NO_UNBOOKED, NO_UNBOOKED,
+      { data: { ...locked, is_closed: true, closed_externally: true }, error: null },
+    ]
+    const closed = await markPeriodClosedExternally(makeClient() as never, 'company-1', 'user-1', 'fp-1')
+    expect(closed.closed_externally).toBe(true)
+    expect(readUnderlagFetch).not.toHaveBeenCalled()
+  })
+
+  it('names first what the person can do something about: the unbooked bank transactions', async () => {
+    results = [{ data: year, error: null }, { ...NO_UNBOOKED, count: 2 }, NO_UNBOOKED]
+    await expect(lockPeriod(makeClient() as never, 'company-1', 'user-1', 'fp-1')).rejects.toThrow('2 banktransaktion(er)')
+    expect(readUnderlagFetch).not.toHaveBeenCalled()
+  })
+
+  // The close asked before it booked anything (validateYearEndReadiness).
+  it('is locked by the year-end close, whose closing entry is posted by then', async () => {
+    results = [{ data: year, error: null }, NO_UNBOOKED, NO_UNBOOKED, { data: { ...year, locked_at: '2025-01-15T10:00:00Z' }, error: null }]
+    const locked = await lockPeriod(makeClient() as never, 'company-1', 'user-1', 'fp-1', { closingEntryPosted: true })
+    expect(locked.locked_at).toBeTruthy()
+    expect(readUnderlagFetch).not.toHaveBeenCalled()
   })
 })
 

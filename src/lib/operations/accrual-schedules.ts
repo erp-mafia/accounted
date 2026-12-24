@@ -281,11 +281,11 @@ export const accrualSchedulesCancel = defineOperation({
   docs: {
     summary: 'Undo a periodisering set up by hand: cancel its months not yet posted and storno the months it posted.',
     description:
-      'Ångra periodisering. The months not yet posted are cancelled and every month the plan posted is stornoed (dated today when today lies in that month\'s fiscal year, else on the month\'s own date), so the whole amount is back on the balance account. Only a manual plan: an invoice\'s plan is cancelled by crediting the invoice. Dry-runnable: the dry run lists the months it would cancel and reverse.',
+      'Ångra periodisering. The months not yet posted are cancelled and every month the plan posted is stornoed (dated today when today lies in that month\'s fiscal year, else on the month\'s own date), so the whole amount is back on the balance account. Only a manual plan: an invoice\'s plan is cancelled by crediting the invoice, and is taken here only to finish a credit that left a month unreversed. Dry-runnable: the dry run lists the months it would cancel and reverse.',
     useWhen: 'A manual periodisering was set up wrong (amount, accounts, months), or the item it spreads no longer exists.',
     doNotUseFor: 'Booking the rest now (Lös upp nu), moving the end or the booking day (replan it), or an invoice\'s plan (credit the invoice).',
     pitfalls: [
-      'A month whose storno fails (a locked or closed year) keeps the plan active with failed_reversals > 0 and a last_error on the month: unlock and cancel again.',
+      'A month whose storno fails (a locked or closed year) keeps the plan active with failed_reversals > 0 and a last_error on the month that says what to do. Then cancel again: only the months still standing are reversed.',
       'Reversing the origin verifikat runs the same undo on its own.',
     ],
     example: {
@@ -313,7 +313,7 @@ export const accrualSchedulesCancel = defineOperation({
     name: 'gnubok_cancel_accrual_schedule',
     title: 'Cancel Accrual Schedule (Ångra Periodisering)',
     description:
-      'Stage the undo of a periodisering set up by hand: its months not yet posted are cancelled and its posted months stornoed, so the amount is back on the balance account. Not for an invoice\'s plan (credit the invoice).',
+      'Stage the undo of a periodisering set up by hand: its months not yet posted are cancelled and its posted months stornoed, so the amount is back on the balance account. Not for an invoice\'s plan (credit the invoice), unless that credit left a month unreversed.',
     keywords: ['periodisering', 'ångra periodisering', 'ta bort periodisering', 'makulera periodisering'],
     stage: { pendingType: 'cancel_accrual_schedule', title: () => stagedTitle('cancel_accrual_schedule')`Ångra periodisering` },
   },

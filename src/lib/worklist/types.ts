@@ -414,8 +414,11 @@ export const WORKLIST_CATEGORIES = [
    *           paymentOrderWaitsFor of lib/payments/orders/status.ts, read by
    *           lib/payments/orders/unsigned-payments.ts. Every purpose (a
    *           supplier invoice, the skattekonto, a salary): the orders
-   *           Betalningar lists under Att godkänna and Att signera.
-   * Done:     signed (the BankID takes the order to the bank), or cancelled.
+   *           Betalningar lists under Att godkänna and Att signera, less the
+   *           salaries that have left the bank another way
+   *           (lib/payments/orders/salary-looks-paid.ts, settled).
+   * Done:     signed (the BankID takes the order to the bank), cancelled, or
+   *           a salary paid another way: its row on Betalningar says so.
    * The order already covers its invoice, which has left attested_to_pay, so
    * no invoice is in both rows. Counts PAYMENTS, but the total takes the row
    * as one thing to do (one visit to Betalningar), like attested_to_pay.
@@ -572,7 +575,7 @@ export interface AttestedToPayDue {
  * Betalningar. Null when there are none.
  */
 export interface PaymentsToSignDue {
-  /** Payments nobody has signed: the ones to approve and the ones to sign together. */
+  /** Payments nobody has signed, the ones to approve and the ones to sign together, less the salaries already paid another way. */
   count: number
   /** How many of them nobody has approved yet; the rest wait only for the BankID. */
   to_approve: number

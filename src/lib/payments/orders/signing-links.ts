@@ -49,8 +49,9 @@ import type { DebtorSnapshot } from './debtor'
 import { plusgiroAccountRequired } from './payment-accounts'
 import { masksPayeeAccount } from './person-approval'
 import type { SkattekontoPaymentWarning } from './prepare-skattekonto'
+import { salariesLookingPaid, type SalaryLooksPaid, type SalaryPaidSign } from './salary-looks-paid'
 import { OPEN_SKATTEKONTO_ORDER_STATUSES, skattekontoOrdersDuplicates } from './skattekonto-day'
-import type { PaymentOrderStatus } from './status'
+import { FINAL_PAYMENT_ORDER_STATUSES, type PaymentOrderStatus } from './status'
 import { openPaymentsDoor } from './switched-on'
 import { secondSignatureHere, secondSignatureViaApi } from './second-signature'
 import type { PaymentOrderBatchRow, PaymentOrderRow } from './types'
@@ -121,10 +122,12 @@ type LinkOrderRow = Pick<
   | 'outcome_unknown_at'
   | 'created_at'
   | 'purpose'
+  | 'salary_run_id'
+  | 'employee_id'
 > & { debtor_snapshot: Partial<DebtorSnapshot> | null }
 
 const ORDER_COLUMNS =
-  'id, user_id, status, batch_id, amount, currency, cash_account_id, requested_execution_date, payee_type, payee_bankgiro, payee_plusgiro, payee_clearing, payee_account, payee_iban, payee_name, payee_source, reference_type, reference, outcome_unknown_at, created_at, purpose, debtor_snapshot'
+  'id, user_id, status, batch_id, amount, currency, cash_account_id, requested_execution_date, payee_type, payee_bankgiro, payee_plusgiro, payee_clearing, payee_account, payee_iban, payee_name, payee_source, reference_type, reference, outcome_unknown_at, created_at, purpose, salary_run_id, employee_id, debtor_snapshot'
 
 type Failure = Extract<OperationOutcome<never>, { ok: false }>
 
@@ -553,6 +556,8 @@ export interface SigningLinkPageOrder {
   reference_type: 'ocr' | 'message'
   reference: string
   status: PaymentOrderStatus
+  /** A salary the bank has not accepted yet: why it looks paid already (salariesLookingPaid). Absent when nothing speaks for it. */
+  looks_paid?: SalaryPaidSign[]
 }
 
 export interface SigningLinkPageData {
@@ -645,7 +650,7 @@ export async function describePaymentSigningLink(service: SupabaseClient, link: 
   // Without the bank's recorded word the page names the online bank, as it did before.
   const secondHere = secondSignatureHere(waitingForSecond, await secondSignatureViaApi(service, link.company_id, waitingForSecond).catch(() => new Set<string>()))
   const debtor = orders[0]?.debtor_snapshot ?? null
-  const possibleDuplicates = await basketDuplicates(service, link.company_id, orders)
+  const [possibleDuplicates, looksPaid] = await Promise.all([basketDuplicates(service, link.company_id, orders), basketLooksPaid(service, link.company_id, orders)])
   return {
     state,
     company_name: sender.companyName,
@@ -667,6 +672,7 @@ export async function describePaymentSigningLink(service: SupabaseClient, link: 
       reference_type: o.reference_type,
       reference: o.reference,
       status: o.status,
+      ...(looksPaid.has(o.id) ? { looks_paid: looksPaid.get(o.id)!.signs } : {}),
     })),
     signing: batch ? { batch_id: batch.id, status: batch.status } : null,
     second_signature_here: secondHere,
@@ -690,6 +696,21 @@ async function basketDuplicates(service: SupabaseClient, companyId: string, orde
   } catch (err) {
     createLogger('betala').warn('signing link: skattekonto duplicates not read', { companyId, reason: (err as { message?: string })?.message })
     return []
+  }
+}
+
+/**
+ * Why a salary in the basket looks paid already, said on the page before the
+ * firmatecknare signs, as Betalningar says it. Advisory as well: a read that
+ * fails leaves the reasons out, never the page.
+ */
+async function basketLooksPaid(service: SupabaseClient, companyId: string, orders: readonly LinkOrderRow[]): Promise<Map<string, SalaryLooksPaid>> {
+  const toSign = orders.filter((o) => o.status !== 'accepted' && !FINAL_PAYMENT_ORDER_STATUSES.has(o.status))
+  try {
+    return await salariesLookingPaid(service, companyId, toSign)
+  } catch (err) {
+    createLogger('betala').warn('signing link: salaries that look paid not read', { companyId, reason: (err as { message?: string })?.message })
+    return new Map()
   }
 }
 

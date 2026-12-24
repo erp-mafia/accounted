@@ -495,7 +495,7 @@ describe('getErrorMessage: API response body vs new Error(body.error)', () => {
     error: {
       code: 'TARGET_PERIOD_LOCKED',
       message:
-        'Räkenskapsperioden för det valda datumet är låst (t.o.m. 2026-03-31). Lås upp perioden för att flytta verifikationen dit.',
+        'Räkenskapsperioden för det valda datumet är låst (t.o.m. 2026-03-31). Lås upp perioden och försök igen.',
       message_en: 'The fiscal period for the selected date is locked.',
       requestId: 'req_00000000-0000-4000-8000-000000000000',
       details: { lockDate: '2026-03-31' },
@@ -507,6 +507,11 @@ describe('getErrorMessage: API response body vs new Error(body.error)', () => {
     expect(msg).toContain('låst')
     expect(msg).toContain('2026-03-31')
     expect(msg).not.toBe('Något gick fel. Försök igen, och kontakta support om det fortsätter.')
+  })
+
+  it('a year locked on its own carries the moment it was locked, which is no "t.o.m." date', () => {
+    const msg = getErrorMessage({ error: { ...envelope.error, details: { lockDate: '2026-01-20T10:00:00.123456+00:00' } } }, { statusCode: 409 })
+    expect(msg).toBe('Räkenskapsperioden för det valda datumet är låst. Lås upp perioden och försök igen.')
   })
 
   it('the inner error object alone also resolves (forwarded body.error)', () => {

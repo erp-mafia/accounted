@@ -232,19 +232,25 @@ export function applySourceChartCsv(
     // drop out of the FK004 reconciliation with nothing said. The label keeps
     // the rate it already derived.
     if (stated === 0 && treatment.startsWith('reverse_charge')) return mapping
+    // Nor over a sats the company chose on an account without a momskod: that
+    // one stands beside the file's momskod (rateBeside). The file states
+    // another, so the mapping step asks.
+    if (!mapping.vatTreatmentReviewed && mapping.vatRateChosen) return { ...mapping, vatDecidedInChart: true }
     // Same ownership rule as the treatment above: a rate change on a row the
     // company chart had settled is news the user has to see, not something to
     // apply in silence. defaultVatRate is what buckets a reverse-charge row in
     // the rc-basis check, so a quiet change moves the FK004 reconciliation.
+    // The momskod itself would bring another sats, so the file's stands on the
+    // row like one somebody chose (vatRateAfterPick).
+    const withStated = { ...mapping, defaultVatRate: stated, vatRateChosen: true }
     return mapping.vatTreatmentReviewed
       ? {
-          ...mapping,
-          defaultVatRate: stated,
+          ...withStated,
           vatTreatmentSuggested: true,
           vatTreatmentReviewed: false,
           requiresVatTreatmentReview: true,
         }
-      : { ...mapping, defaultVatRate: stated }
+      : withStated
   })
 
   // Counted over the rows THIS file changed, not over everything carrying a

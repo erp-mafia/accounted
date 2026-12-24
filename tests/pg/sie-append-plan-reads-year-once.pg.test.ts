@@ -8,7 +8,11 @@
  *     copies, the same source number booked again, numbers and series that are
  *     missing, stornos on the same or another date, undo receipts of the right
  *     and of another batch, receipts that name nothing, other programs, other
- *     entries on the same dates.
+ *     entries on the same dates. The previous body is planned without nested
+ *     loops here: its verdicts do not depend on how it is joined, its time
+ *     does. With them, forty years of one company took it a minute whenever
+ *     the tables, as earlier test files left them, led the planner there,
+ *     while the current body took a second.
  *   - The work: a year whose import was replaced, planned with nested loops
  *     only and without the index on the posted source number, reads each entry
  *     a handful of times and not once per reversed copy.
@@ -141,6 +145,7 @@ afterEach(async () => {
 
 describe('sie_append_plan reads the year once', () => {
   it('gives the verdicts of the previous body on generated years', async () => {
+    await client.query('ALTER FUNCTION public.sie_append_plan_previous(uuid, uuid, text, jsonb) SET enable_nestloop = off')
     const seen: Record<string, number> = {}
     const count = (key: string) => { seen[key] = (seen[key] ?? 0) + 1 }
 

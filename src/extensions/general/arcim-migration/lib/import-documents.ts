@@ -184,6 +184,7 @@ import {
 } from '@/lib/invoices/invoice-deliveries'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { dbError } from '@/lib/errors/db-error'
+import { isPeriodLockRefusal } from '@/lib/errors/get-structured-error'
 import {
   checkExecutionBudget,
   currentExecutionBudget,
@@ -284,6 +285,11 @@ export interface ImportDocumentsOptions {
    * so a slice the tab retries after losing its answer is not run twice.
    */
   savedRun?: Pick<DocumentImportRunSummary, 'provider' | 'complete' | 'nextCursor'> | null
+  /**
+   * Called with the provider before anything is read from it: the listing
+   * alone can take minutes.
+   */
+  onStart?: (provider: string) => Promise<void>
   /**
    * Wall-clock budget for the attachment sweep of this call, counted after
    * the listing. Once spent, the sweep stops after the attachment in flight
@@ -1138,6 +1144,7 @@ export async function importProviderDocuments(
     dryRun = false,
     cursor = null,
     savedRun = null,
+    onStart,
     timeBudgetMs = DEFAULT_IMPORT_DOCUMENTS_TIME_BUDGET_MS,
     sweepDeadline,
     shouldContinue,
@@ -1184,6 +1191,7 @@ export async function importProviderDocuments(
     log.info('document import skipped: provider not supported', { provider })
     return result
   }
+  await onStart?.(provider)
 
   const bokioClient = provider === 'bokio' ? new BokioClient() : null
   // One Fortnox source per call: it keeps the financial years its listing read
@@ -1305,6 +1313,25 @@ export async function importProviderDocuments(
   const periodIdByEntry = new Map(vouchers.map((v) => [v.id, v.fiscal_period_id]))
   const periodById = new Map(periods.map((p) => [p.id, p]))
   const lockedPeriodIds = new Set<string>()
+  /**
+   * Whether the verifikat's year is locked or closed at this moment. The years
+   * above are read once, and a slice on the server runs for minutes: a year
+   * closed in the middle of it refuses every file that is left, and those wait
+   * for the year to be opened, unlike a file that could not be fetched. The
+   * answer stays in periodById, so the files after this one are not downloaded
+   * in vain. A read that fails leaves the years as they were.
+   */
+  const yearIsLockedNow = async (periodId: string): Promise<boolean> => {
+    try {
+      for (const period of await fetchFiscalPeriods(supabase, companyId)) periodById.set(period.id, period)
+    } catch (error) {
+      log.warn('could not read the fiscal years again', {
+        companyId,
+        reason: error instanceof Error ? error.message : 'unknown',
+      })
+    }
+    return isPeriodLocked(periodById.get(periodId))
+  }
 
   // Verifikat that already carry underlag from another path: the underlag
   // wizard, an API client, a manual upload. The import never adds to them. A
@@ -1747,6 +1774,15 @@ export async function importProviderDocuments(
         : undefined
       let documentId = alreadyOnVerifikat
       if (!documentId) {
+        // Asked again right before the copy is stored: once its delivery holds
+        // it the copy can only go on the invoice, and every later run skips it.
+        const periodId = journalEntryId ? periodIdByEntry.get(journalEntryId) : null
+        if (periodId && (await yearIsLockedNow(periodId))) {
+          result.locked++
+          copyCounts.locked++
+          lockedPeriodIds.add(periodId)
+          return
+        }
         const document = await uploadDocument(
           supabase,
           userId,
@@ -2067,6 +2103,15 @@ export async function importProviderDocuments(
           continue
         }
         throw new FortnoxDocumentScopesRequiredError(error)
+      }
+
+      // The year was closed under the run, and refused the file: it waits for
+      // the year to be opened, as the ones the check above stops, and is no
+      // failed fetch.
+      if (periodId && isPeriodLockRefusal(error) && (await yearIsLockedNow(periodId))) {
+        result.locked++
+        lockedPeriodIds.add(periodId)
+        continue
       }
 
       recordFailed(attachment.id, 'voucher', `${target.series}${target.number}`, journalEntryId)

@@ -29,6 +29,7 @@ import {
 } from './period-service'
 import { resolvePeriodLockForDate } from './period-status'
 import { unfinishedSieImportMessage } from './sie-import-hold'
+import { underlagFetchHolding, underlagFetchMessage } from '@/lib/bookkeeping/underlag-fetch-hold'
 import { generateResultAppropriation, previewResultAppropriation } from './result-appropriation-service'
 import {
   previewCurrencyRevaluation,
@@ -874,6 +875,29 @@ export async function validateYearEndReadiness(
     })
   }
 
+  // Check: the previous program's underlag are in. The close locks the year in
+  // step 7, and a locked year takes no more of them. Asked here only, before
+  // anything is posted. Fails closed, like the checks above. A year that is
+  // closed or locked already is their blockers' to report.
+  if (!period.is_closed && !period.locked_at) {
+    try {
+      const fetch = await underlagFetchHolding(supabase, companyId, period)
+      if (fetch) {
+        blockers.push({
+          code: 'UNDERLAG_FETCH_UNFINISHED',
+          message: underlagFetchMessage(period.name, fetch, 'year_end'),
+          provider: fetch.provider,
+        })
+      }
+    } catch (err) {
+      log.error('year-end readiness: underlag fetch check failed, blocking', err as Error, { companyId, fiscalPeriodId })
+      blockers.push({
+        code: 'UNDERLAG_FETCH_CHECK_FAILED',
+        message: 'Kontrollen av om årets underlag fortfarande hämtas kunde inte genomföras: försök igen',
+      })
+    }
+  }
+
   return {
     ready: blockers.length === 0,
     blockers,
@@ -1279,7 +1303,7 @@ export async function executeYearEndClosing(
   }
 
   // 7. Lock the period
-  await lockPeriod(supabase, companyId, userId, fiscalPeriodId)
+  await lockPeriod(supabase, companyId, userId, fiscalPeriodId, { closingEntryPosted: true })
 
   // 7b. The figures step 9 opens the next year with, read while nothing more
   //     can be posted and the close can still be stopped: a read that fails
