@@ -256,6 +256,24 @@ export function refusedPaymentTexts(
   return named.length > 0 ? named : null
 }
 
+/**
+ * The other payments of a signing the bank refused for one of them. Those
+ * let go left the signing, and nobody signed them. One still in it the bank
+ * took all the same (it may refuse a part of a basket,
+ * BASKET_PAYMENTS_PARTIALLY_REJECTED) or has not confirmed the cancel of: it
+ * may be paid, so it is listed with where it stands.
+ */
+export function restOfRefusedSigning<T extends { id: string }>(
+  signing: Pick<SigningView, 'orders' | 'refused_payments'> | null,
+  orders: readonly T[],
+): { listed: boolean; unsigned: T[] } {
+  const refused = new Set((signing?.refused_payments ?? []).map((r) => r.id))
+  const inSigning = new Set((signing?.orders ?? []).map((o) => o.id))
+  const rest = orders.filter((o) => !refused.has(o.id))
+  const unsigned = rest.filter((o) => !inSigning.has(o.id))
+  return { listed: unsigned.length < rest.length, unsigned }
+}
+
 /** The view a return from the bank's page starts from: the signing waits, and the first poll tells the truth. */
 function resumedView(batchId: string): SigningView {
   return { batch_id: batchId, status: 'awaiting_signature', challenge: null, failure_code: null, step: null, orders: [] }
@@ -773,17 +791,27 @@ export function BankIdSigningFlow({
 
   // Why the bank refused the whole signing, when it was for one of its payments, and how the others are paid.
   const refusedTexts = refusedPaymentTexts(t, signing, orders)
+  const rest = restOfRefusedSigning(signing, orders)
   const refusedLines = refusedTexts && (
     <div className="space-y-2 text-left">
       {refusedTexts.map(({ id, text }) => (
         <AttnLine key={id}>{text}</AttnLine>
       ))}
-      {orders.length > refusedTexts.length && <p className="text-[13px] text-muted-foreground">{t(client.ordersFixed ? 'signing_refused_rest_link' : 'signing_refused_rest')}</p>}
+      {rest.unsigned.length > 0 && (
+        <p className="text-[13px] text-muted-foreground">
+          {rest.listed
+            ? t(client.ordersFixed ? 'signing_refused_unsigned_link' : 'signing_refused_unsigned', {
+                count: rest.unsigned.length,
+                payments: rest.unsigned.map((o) => `${o.payee_name} ${formatCurrency(Number(o.amount), o.currency)}`).join(', '),
+              })
+            : t(client.ordersFixed ? 'signing_refused_rest_link' : 'signing_refused_rest')}
+        </p>
+      )}
     </div>
   )
 
   // Nothing was signed, but the bank kept a payment: those it kept are listed, as the payments are when they are signed.
-  const listsKept = !refusedLines && !stopped && !client.ordersFixed && (signing?.orders.length ?? 0) > 0
+  const listsKept = refusedLines ? rest.listed : !stopped && !client.ordersFixed && (signing?.orders.length ?? 0) > 0
   if (stage === 'stopped' && !listsKept) {
     return (
       <div className="space-y-4">
@@ -1003,7 +1031,7 @@ export function BankIdSigningFlow({
   const confirming = (signing?.orders ?? []).filter((o) => o.bank_confirming).length
   return (
     <div className="space-y-4">
-      {doneFailureText && <AttnLine>{doneFailureText}</AttnLine>}
+      {refusedLines ?? (doneFailureText && <AttnLine>{doneFailureText}</AttnLine>)}
       <ul className="space-y-2 text-[13px]">
         {(signing?.orders ?? []).map((o) => {
           const order = orders.find((p) => p.id === o.id)
