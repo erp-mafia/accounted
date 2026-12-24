@@ -1792,6 +1792,25 @@ describe('stagedFiledVatNote: the rest of the types that post (#4191, #4655)', (
       expect(batchPostings()).toEqual([{ entry_date: '2025-09-30', lines: swapped(month(900)), storno: true }])
     })
 
+    it.each([
+      ['with moms: the declaration reads its months as the sale, so nothing filed moves', true, null],
+      ['without: its months are the revenue, and each storno takes one back', false, 'ångrandet av periodiseringen'],
+    ])('a customer invoice\'s periodisering whose credit is finished here, %s', async (_case, withMoms, what) => {
+      filed.dates = new Set(['2025-09-01'])
+      leaf.filedPeriodVouchersWarning.mockResolvedValue(q3Warning({ ruta05: -1000 }))
+      const { client } = tables({
+        journal_entries: [{ id: 'e-1', status: 'posted', entry_date: '2025-09-01', lines: month(1000) }],
+        accrual_schedules: { direction: 'revenue', invoice_id: 'inv-1' },
+        'rpc:vat_invoice_deferral_schedules': [{ schedule_id: 's-1', with_moms: withMoms }],
+        company_settings: { bookkeeping_locked_through: null },
+        fiscal_periods: years,
+      })
+
+      expect(await stagedNote(client, 'c-1', { operation_type: 'cancel_accrual_schedule', params: {}, preview_data: preview('e-1') }, log)).toBe(
+        what && ONE_Q3(what),
+      )
+    })
+
     it('a lock date or fiscal years that cannot be read: no note, and the staging goes on', async () => {
       filed.dates = new Set(['2025-09-01'])
       const { client } = tables({

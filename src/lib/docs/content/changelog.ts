@@ -35,6 +35,11 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
+### Accrual schedules: finishing the credit of an invoice (2026-12)
+
+- **Changed: \`POST /accrual-schedules/{id}/cancel\` also takes an invoice's schedule when the credit of the invoice did not reverse every posted month** (2026-12-24), because its year is locked for instance. It answered \`400 ACCRUAL_CANCEL_NOT_MANUAL\`. The months still standing are reversed and the schedule is cancelled; a month already reversed is left as it is. An invoice's schedule that no credit has touched is still refused: credit the invoice.
+- **Fix: a schedule whose undo left a month standing stays \`active\`** (2026-12-24), with the reason in the month's \`last_error\`, until that month is reversed. It could end as \`completed\`. A dry run of the next cancel lists only the months left to reverse. \`gnubok_cancel_accrual_schedule\` does the same. The API version date is unchanged.
+
 ### Payroll: FoU-avdrag, and the avgifter after it (2026-12)
 
 - **New: \`rd_deduction\` on \`POST /employees\` and \`PATCH /employees/{id}\`** (2026-12-24). The employee works with research or development (lag 2023:747). Every salary run then asks whether the month it is paid out in met the conditions, and a yes takes 20 % of the pay off the arbetsgivaravgifter, never below the ålderspensionsavgift: 7510 and 2731 are booked after it, and the AGI carries ruta 470 and 475 with a lower ruta 487. The answer is given per payslip in the app or with the MCP tool \`gnubok_set_rd_deduction_month\`. The tick alone makes no avdrag: \`:calculate\` warns about each employee nobody has answered for. Employee responses do not return the field. Default \`false\`.
