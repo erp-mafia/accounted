@@ -624,8 +624,10 @@ export const PATCH = withApiV1<{ params: Promise<{ companyId: string; id: string
           ...build.invoiceFields,
           ...updateData,
           // Not editable here, so not written: a send can have given the draft
-          // another link since it was read.
+          // another link, or the editor made it another document, since it was
+          // read.
           payment_link_url: undefined,
+          document_type: undefined,
           updated_at: new Date().toISOString(),
         })
         .eq('company_id', ctx.companyId!)

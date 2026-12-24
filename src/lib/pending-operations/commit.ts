@@ -244,7 +244,7 @@ import {
   resolveInvoiceReplyTo,
   type ResolvedInvoiceEmailRecipients,
 } from '@/lib/invoices/email-recipients'
-import { ensureInvoiceNumber, InvoiceNumberSeriesBehindError } from '@/lib/invoices/ensure-invoice-number'
+import { ensureInvoiceNumber } from '@/lib/invoices/ensure-invoice-number'
 import { convertToInvoice } from '@/lib/invoices/convert-to-invoice'
 import { invoicePdfFilename } from '@/lib/invoices/pdf-filename'
 import {
@@ -2668,8 +2668,9 @@ async function commitUpdateInvoice(
     .update({
       ...build.invoiceFields,
       // Not editable here, so not written: a send can have given the draft
-      // another link since it was read.
+      // another link, or the editor made it another document, since it was read.
       payment_link_url: undefined,
+      document_type: undefined,
       updated_at: new Date().toISOString(),
     })
     .eq('id', invoiceId)
@@ -3429,9 +3430,9 @@ async function commitSendInvoice(
   try {
     await ensureInvoiceNumber(supabase, companyId, invoice as Invoice)
   } catch (err) {
-    if (err instanceof InvoiceNumberSeriesBehindError) {
-      return { error: err.message, errorCode: err.code, status: 409 }
-    }
+    // A refusal that used nothing up: the series is behind, or the draft is another kind of document by now.
+    const refused = userFacingCode(err)
+    if (refused) return { error: (err as Error).message, errorCode: refused, status: 409 }
     return { error: `Failed to assign invoice number: ${err instanceof Error ? err.message : 'unknown'}`, status: 500 }
   }
 
