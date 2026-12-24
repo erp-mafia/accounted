@@ -528,7 +528,8 @@ export default function AttGoraSection({
         setOverdueInvoices(json.data.overdueInvoices ?? null)
         setCountsIncomplete(json.data.incomplete === true)
         // What the next step is picked from comes with the page: read it with the new counts.
-        if (nextStep) router.refresh()
+        // So do the returns to sign, whose deadlines the new counts leave out.
+        if (nextStep || json.data.counts.return_to_sign !== returnsToSign.length) router.refresh()
       }
     } catch (err) {
       // Stale counts self-correct on the next page load: never block the

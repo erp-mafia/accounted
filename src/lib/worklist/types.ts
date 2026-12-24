@@ -375,7 +375,7 @@ export const WORKLIST_CATEGORIES = [
   'documents_to_sign',
   /**
    * Declarations that lie at Skatteverket and wait for a BankID signature
-   * ("Signera momsdeklarationen för kvartal 3 2026"), one item per period,
+   * ("Signera momsdeklarationen Q3 2026"), one item per period,
    * opening the page with the signing link. Skatteverket counts none of them
    * as filed before it is signed.
    * Pending:  a momsdeklaration locked for signing or an
@@ -573,8 +573,8 @@ export interface DocumentToSignDue {
 
 /**
  * One declaration that lies at Skatteverket unsigned: the Att göra row "Signera
- * momsdeklarationen för {period}", which opens the page with the signing link
- * (return_to_sign).
+ * momsdeklarationen {period}" or "Signera AGI {period}", which opens the page
+ * with the signing link (return_to_sign).
  */
 export interface ReturnToSignDue {
   kind: 'vat' | 'agi'

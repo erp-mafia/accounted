@@ -418,7 +418,7 @@ function SkatteverketPanelInner({
       const res = await fetch(
         `/api/extensions/ext/skatteverket/declaration/lock?redovisare=${encodeURIComponent(
           await getRedovisare()
-        )}&redovisningsperiod=${getRedovisningsperiod()}`,
+        )}&redovisningsperiod=${getRedovisningsperiod()}&periodType=${periodType}&year=${effectiveYear}&period=${period}`,
         { method: 'PUT' }
       )
       const result = await res.json()

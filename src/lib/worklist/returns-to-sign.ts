@@ -8,8 +8,8 @@
  * unsigned: whoever signs does it on Skatteverket's site, and Accounted learns
  * of it by asking. A row that asks for a signature already made is worse than
  * none, so a return is listed only when Accounted has looked at Skatteverket
- * lately (LOOK_VALID_MS), and long enough after the return was sent for a
- * signature made at once to have shown. Where it can no longer look (no ombud,
+ * lately, and long enough after the return was sent for a signature made at
+ * once to have shown (LookRule). Where it can no longer look (no ombud,
  * a revoked one, an outage) it does not know, and the period's deadline row
  * stands as before. What a look is differs:
  *
@@ -22,13 +22,15 @@
  *   tells, read daily as ombud: a filed month shows there within a day or two,
  *   a weekend included. It tells nothing about a month with nothing to pay or
  *   a correction of a filed month, and nothing where it has never shown an
- *   arbetsgivardeklaration at all: those are not listed.
+ *   arbetsgivardeklaration at all: those are not listed. Nor is one that no
+ *   longer says what its salary runs say.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { agiPeriodFiled } from '@/lib/deadlines/agi-period-filed'
 import { formatAgiPeriodDashed } from '@/lib/deadlines/agi-reporting-period'
 import { isOpenDeadline } from '@/lib/deadlines/open'
 import { dbError } from '@/lib/errors/db-error'
+import { deriveAgiFilingState, type AgiFilingRun, type AgiSubmissionState } from '@/lib/salary/agi-submission-state'
 import { readStoredSubmission, vatLockCorrectsFiling, vatLockOf } from '@/lib/skatteverket/inlamnat'
 import { vatDraftDeletionDay, vatDraftPastRetention } from '@/lib/skatteverket/vat-draft-retention'
 import { getAgiFilingDueDate } from '@/lib/tax/deadline-config'
@@ -39,11 +41,16 @@ import { vatReturnToSignHref } from '@/lib/vat/period-selection'
 import type { ReturnToSignDue } from './types'
 
 const HOUR_MS = 60 * 60 * 1000
-/** From when a look tells: this long after the return was sent. */
-const VAT_TELLS_AFTER_MS = 12 * HOUR_MS
-const AGI_TELLS_AFTER_MS = 72 * HOUR_MS
-/** How long a look tells: both are read at least daily while Accounted can read them. */
-const LOOK_VALID_MS = 48 * HOUR_MS
+interface LookRule {
+  /** A look tells from this long after the return was sent. */
+  tellsAfterMs: number
+  /** And for this long: a few readings missed in a row mean that Accounted can no longer look. */
+  validMs: number
+}
+/** Read every second hour. */
+const VAT_LOOK: LookRule = { tellsAfterMs: 12 * HOUR_MS, validMs: 6 * HOUR_MS }
+/** Read daily. */
+const AGI_LOOK: LookRule = { tellsAfterMs: 72 * HOUR_MS, validMs: 48 * HOUR_MS }
 
 const VAT_KEY = /^submission_(\d{6})$/
 const AGI_KEY = /^agi_submission_(\d{4})-?(\d{2})$/
@@ -56,8 +63,8 @@ interface StoredRow {
 }
 
 /** The earliest look (epoch ms) that shows, now, that a return sent at `sentAt` is unsigned. */
-function looksCountFrom(sentAt: string, tellsAfterMs: number, now: Date): number {
-  return Math.max(Date.parse(sentAt) + tellsAfterMs, now.getTime() - LOOK_VALID_MS)
+function looksCountFrom(sentAt: string, look: LookRule, now: Date): number {
+  return Math.max(Date.parse(sentAt) + look.tellsAfterMs, now.getTime() - look.validMs)
 }
 
 /**
@@ -102,20 +109,23 @@ async function vatReturnToSign(
   const correction = vatLockCorrectsFiling(lock)
   const { data: look, error } = await supabase
     .from('skatteverket_api_audit_log')
-    .select('response_status')
+    .select('response_status, user_id')
     .eq('company_id', companyId)
     .eq('endpoint', 'inlamnat')
     .eq('redovisningsperiod', redovisningsperiod)
     .eq('outcome', 'ok')
-    .gte('created_at', new Date(looksCountFrom(lock.lockedAt, VAT_TELLS_AFTER_MS, now)).toISOString())
+    .gte('created_at', new Date(looksCountFrom(lock.lockedAt, VAT_LOOK, now)).toISOString())
     .order('created_at', { ascending: false })
     .limit(1)
     .maybeSingle()
   if (error) throw dbError(error, 'reads of filed returns could not be read')
   // The newest look decides: Skatteverket has nothing on file for the period
-  // (404). For a correction it has the filing that is corrected (200), and the
-  // job that read the list marks the lock as signed when it holds a newer one.
+  // (404). For a correction it has the filing that is corrected (200), and only
+  // the kvittens cron's look (nobody asked: no user) says no more is there: it
+  // marks the lock as signed when the list holds a newer filing. The Moms page
+  // reads the same list and leaves the lock as it is.
   if (look?.response_status !== (correction ? 200 : 404)) return null
+  if (correction && look.user_id !== null) return null
 
   const { due_date, tax_period } = await vatPeriodDeadline(supabase, companyId, place)
   const deleted_on = vatDraftDeletionDay(lock.lockedAt)
@@ -150,19 +160,19 @@ async function agiReturnsToSign(
   now: Date,
 ): Promise<ReturnToSignDue[]> {
   const synced = Date.parse(String(stored.find((row) => row.key === SKATTEKONTO_SYNCED_KEY)?.value))
-  const waiting = new Set<string>()
+  const waiting = new Map<string, AgiSubmissionState>()
   for (const { key, value } of stored) {
     const month = AGI_KEY.exec(key)
     const state = month ? readStoredSubmission(value) : null
     if (!month || state?.status !== 'awaiting_signing' || typeof state.updatedAt !== 'string') continue
-    if (synced >= looksCountFrom(state.updatedAt, AGI_TELLS_AFTER_MS, now)) waiting.add(`${month[1]}-${month[2]}`)
+    if (synced >= looksCountFrom(state.updatedAt, AGI_LOOK, now)) waiting.set(`${month[1]}-${month[2]}`, state as AgiSubmissionState)
   }
   if (waiting.size === 0) return []
 
   const [{ data, error }, onSkattekonto] = await Promise.all([
     supabase
       .from('agi_declarations')
-      .select('period_year, period_month, status, is_correction, salary_run_id, total_tax, total_avgifter')
+      .select('period_year, period_month, status, salary_run_id, salary_run_ids, total_tax, total_avgifter')
       .eq('company_id', companyId)
       .eq('status', 'pending_signature'),
     readAgiMonthsOnSkattekonto(supabase, companyId),
@@ -174,8 +184,12 @@ async function agiReturnsToSign(
   for (const declaration of data ?? []) {
     const period = { periodYear: declaration.period_year as number, periodMonth: declaration.period_month as number }
     const taxPeriod = formatAgiPeriodDashed(period)
-    if (!waiting.has(taxPeriod) || onSkattekonto.has(taxPeriod) || declaration.is_correction) continue
+    const submission = waiting.get(taxPeriod)
+    const runId = declaration.salary_run_id as string | null
+    if (!submission || !runId || onSkattekonto.has(taxPeriod)) continue
     if (!(Number(declaration.total_tax) + Number(declaration.total_avgifter) > 0)) continue
+    const covered = (declaration.salary_run_ids as string[] | null)?.length ? (declaration.salary_run_ids as string[]) : [runId]
+    if (!(await saysWhatRunsSay(supabase, companyId, covered, submission))) continue
     const filing = await agiPeriodFiled(supabase, companyId, period, { status: declaration.status as string })
     if (!filing.ok) throw dbError(filing.error, 'filed AGI months could not be read')
     if (filing.filed) continue
@@ -193,10 +207,35 @@ async function agiReturnsToSign(
       deleted_on: null,
       sign_by: dueDate,
       deadline_ids: deadline.asking,
-      href: declaration.salary_run_id ? `/salary/runs/${declaration.salary_run_id}` : '/salary',
+      href: `/salary/runs/${runId}`,
     })
   }
   return found
+}
+
+/**
+ * Whether the declaration sent still says what the salary runs it covers say.
+ * A corrected run has other figures, and so has a declaration made anew since:
+ * neither is to be signed (the run's page warns of the second). A run that is
+ * not booked yet has no signing link on its page.
+ */
+async function saysWhatRunsSay(
+  supabase: SupabaseClient,
+  companyId: string,
+  runIds: string[],
+  submission: AgiSubmissionState,
+): Promise<boolean> {
+  const { data, error } = await supabase
+    .from('salary_runs')
+    .select('id, status, agi_generated_at, agi_submitted_at')
+    .eq('company_id', companyId)
+    .in('id', runIds)
+  if (error) throw dbError(error, 'salary_runs read failed')
+  const runs = (data ?? []) as Array<AgiFilingRun & { status: string }>
+  return (
+    runs.length === runIds.length &&
+    runs.every((run) => run.status === 'booked' && deriveAgiFilingState(run, submission) === 'awaiting_signing')
+  )
 }
 
 async function agiDueDate(

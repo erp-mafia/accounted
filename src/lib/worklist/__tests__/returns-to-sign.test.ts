@@ -24,7 +24,7 @@ const vatState = (over: Row = {}) =>
     periodType: 'quarterly', year: 2026, period: 3, ...over,
   }))
 const look = (created_at: string, over: Row = {}) =>
-  row({ endpoint: 'inlamnat', redovisningsperiod: '202609', outcome: 'ok', response_status: 404, created_at, ...over })
+  row({ endpoint: 'inlamnat', redovisningsperiod: '202609', outcome: 'ok', response_status: 404, user_id: null, created_at, ...over })
 const deadline = (over: Row = {}) =>
   row({
     id: 'deadline-1', tax_deadline_type: 'moms_quarterly', tax_period: '2026-Q3', due_date: '2026-11-12',
@@ -35,8 +35,14 @@ const agiState = (over: Row = {}) =>
   stored('agi_submission_202611', JSON.stringify({ status: 'awaiting_signing', updatedAt: '2026-12-08T10:00:00Z', ...over }))
 const declaration = (over: Row = {}) =>
   row({
-    period_year: 2026, period_month: 11, status: 'pending_signature', is_correction: false, salary_run_id: 'run-1',
+    period_year: 2026, period_month: 11, status: 'pending_signature', salary_run_id: 'run-1', salary_run_ids: null,
     total_tax: 9000, total_avgifter: 12000, ...over,
+  })
+/** The run whose declaration was sent on 8 December: generated just before. */
+const salaryRun = (over: Row = {}) =>
+  row({
+    id: 'run-1', status: 'booked', period_year: 2026, period_month: 11, payment_date: '2026-11-25',
+    agi_generated_at: '2026-12-08T09:59:00Z', agi_submitted_at: null, ...over,
   })
 const synced = (at: string) => stored('skattekonto_last_synced_at', at)
 const kontoRow = (transaktionstext: string, status = 'booked') =>
@@ -89,7 +95,7 @@ describe('a momsdeklaration locked for signing', () => {
 
   it.each([
     ['nobody has looked', []],
-    ['the last look is older than two days', [look('2026-12-22T04:59:00Z')]],
+    ['the last look is older than six hours', [look('2026-12-23T22:59:00Z')]],
     ['the look was refused', [look('2026-12-24T04:00:00Z', { outcome: 'auth_error', response_status: 429 })]],
     ['the last look found a filing', [look('2026-12-24T02:00:00Z'), look('2026-12-24T04:00:00Z', { response_status: 200 })]],
     ['the look was at another period', [look('2026-12-24T04:00:00Z', { redovisningsperiod: '202612' })]],
@@ -130,12 +136,24 @@ describe('a momsdeklaration locked for signing', () => {
       { correction: true, due_date: null, deleted_on: '2027-01-07', sign_by: '2027-01-07', deadline_ids: [] },
     ])
   })
+
+  it('that corrects a filed period is not told on a look someone made: it may have found the correction signed', async () => {
+    const looks = [
+      look('2026-12-24T02:30:00Z', { response_status: 200 }),
+      look('2026-12-24T04:00:00Z', { response_status: 200, user_id: 'user-1' }),
+    ]
+    expect(await read({ extension_data: [vatState({ kvittenserAtLock: ['kv-1'] })], skatteverket_api_audit_log: looks })).toEqual([])
+    // A first return needs no such care: nothing on file is nothing on file, whoever asked.
+    const none = [look('2026-12-24T04:00:00Z', { user_id: 'user-1' })]
+    expect(await read({ extension_data: [vatState()], skatteverket_api_audit_log: none })).toHaveLength(1)
+  })
 })
 
 describe('an arbetsgivardeklaration with a signing link', () => {
   const waiting = {
     extension_data: [agiState(), synced('2026-12-23T16:00:00Z')],
     agi_declarations: [declaration()],
+    salary_runs: [salaryRun()],
     skattekonto_transactions: [kontoRow('Arbetsgivaravgift okt 2026')],
   }
 
@@ -149,8 +167,28 @@ describe('an arbetsgivardeklaration with a signing link', () => {
     ])
   })
 
-  it('leads to the salary page when its run is gone', async () => {
-    expect(await read({ ...waiting, agi_declarations: [declaration({ salary_run_id: null })] })).toMatchObject([{ href: '/salary' }])
+  it('is told when the file was made twice before it was sent, which marks the declaration as a correction', async () => {
+    expect(await read({ ...waiting, agi_declarations: [declaration({ is_correction: true })] })).toHaveLength(1)
+  })
+
+  it.each([
+    ['is corrected: it has other figures', { status: 'corrected' }],
+    ['is not booked: its page has no signing link', { status: 'approved' }],
+    ['has had its declaration made anew since', { agi_generated_at: '2026-12-09T08:00:00Z' }],
+    ['is filed', { agi_submitted_at: '2026-12-08T11:00:00Z' }],
+  ])('is not told when its salary run %s', async (_what, over) => {
+    expect(await read({ ...waiting, salary_runs: [salaryRun(over)] })).toEqual([])
+  })
+
+  it('is not told when its salary run is gone', async () => {
+    expect(await read({ ...waiting, agi_declarations: [declaration({ salary_run_id: null })] })).toEqual([])
+    expect(await read({ ...waiting, salary_runs: [] })).toEqual([])
+  })
+
+  it('of several salary runs is told only while it says what all of them say', async () => {
+    const both = { ...waiting, agi_declarations: [declaration({ salary_run_ids: ['run-1', 'run-2'] })] }
+    expect(await read({ ...both, salary_runs: [salaryRun(), salaryRun({ id: 'run-2' })] })).toHaveLength(1)
+    expect(await read({ ...both, salary_runs: [salaryRun(), salaryRun({ id: 'run-2', status: 'corrected' })] })).toEqual([])
   })
 
   it('stands in for the deadline row that asks for the same month', async () => {
@@ -186,13 +224,12 @@ describe('an arbetsgivardeklaration with a signing link', () => {
   it.each([
     ['filed', { status: 'submitted' }],
     ['made anew and not uploaded', { status: 'draft' }],
-    ['a correction, which the skattekonto cannot tell from the first', { is_correction: true }],
     ['without anything to pay, which the skattekonto never shows', { total_tax: 0, total_avgifter: 0 }],
   ])('is not told when it is %s', async (_what, over) => {
     expect(await read({ ...waiting, agi_declarations: [declaration(over)] })).toEqual([])
   })
 
-  it('is not told when a kvittens is on file for the month', async () => {
+  it('is not told when a kvittens is on file for the month: a correction waits, and the skattekonto cannot tell when it is signed', async () => {
     expect(await read({ ...waiting, agi_kvittenser: [row({ id: 'kv-1', period_year: 2026, period_month: 11 })] })).toEqual([])
   })
 
@@ -214,6 +251,7 @@ describe('the list', () => {
       extension_data: [agiState(), synced('2026-12-23T16:00:00Z'), vatState()],
       skatteverket_api_audit_log: [look('2026-12-24T04:00:00Z')],
       agi_declarations: [declaration()],
+      salary_runs: [salaryRun()],
       skattekonto_transactions: [kontoRow('Arbetsgivaravgift okt 2026')],
     })
     expect(items.map((item) => [item.kind, item.sign_by])).toEqual([['vat', '2026-11-12'], ['agi', '2026-12-14']])

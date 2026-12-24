@@ -16054,7 +16054,7 @@
     "row_return_to_sign_due": "Ska lämnas senast {date}",
     "row_return_to_sign_overdue": "Skulle ha lämnats {date}",
     "row_return_to_sign_deleted": "Skatteverket tar bort den {date} om ingen signerar",
-    "row_return_to_sign_vat_hint": "Momsdeklarationen ligger hos Skatteverket men räknas inte som inlämnad förrän någon signerar den med BankID.",
+    "row_return_to_sign_vat_hint": "Momsdeklarationen ligger hos Skatteverket men räknas inte som inlämnad förrän någon signerar den med BankID. Är det redan gjort försvinner raden inom några timmar.",
     "row_return_to_sign_agi_hint": "Arbetsgivardeklarationen ligger hos Skatteverket men räknas inte som inlämnad förrän någon signerar den med BankID. Är det redan gjort försvinner raden när Skatteverket har fört in den på skattekontot, oftast inom två dagar."
   },
   "cash_forecast": {

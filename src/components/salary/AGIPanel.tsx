@@ -997,7 +997,12 @@ export function AGIPanel(props: AGIPanelProps) {
     return (
       <DetailSection kicker={t('title')}>
         <p className="text-sm text-muted-foreground">{t('connect_description')}</p>
-        {signingLink && <div className="mt-3">{signingLink}</div>}
+        {signingLink && (
+          <div className="mt-3 space-y-2">
+            <p className="text-sm text-muted-foreground">{t('pending_signature_unverifiable')}</p>
+            {signingLink}
+          </div>
+        )}
         {downloadError}
         {companyDataFix}
         {!readOnly && (
