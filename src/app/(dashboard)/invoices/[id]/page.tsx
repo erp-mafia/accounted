@@ -27,6 +27,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { useToast } from '@/components/ui/use-toast'
 import { formatCurrency, formatDate, formatDateTime, cn, formatRowAmount } from '@/lib/utils'
+import { invoiceAwaitsBooking } from '@/lib/invoices/awaits-booking'
 import { getVatTreatmentLabel } from '@/lib/invoices/vat-rules'
 import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
 import { invoiceDisplayNumber, isTextLikeLine } from '@/lib/invoices/display'
@@ -2123,12 +2124,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
   const issuesByBooking = booksOnIssue && isRealInvoice
   // #967: sent under deferred booking; ekonomi books the revenue verifikat
   // from here afterwards.
-  const canBookAfterwards =
-    isRealInvoice &&
-    !isCreditNote &&
-    !invoice.journal_entry_id &&
-    accountingMethod === 'accrual' &&
-    ['sent', 'overdue'].includes(invoice.status)
+  const canBookAfterwards = accountingMethod === 'accrual' && invoiceAwaitsBooking(invoice)
   const preferredSendMode = getCreditNoteSendMode({
     customerHasEmail,
     isSandbox,
