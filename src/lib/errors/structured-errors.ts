@@ -5704,13 +5704,20 @@ const YEAR_END: Record<string, StructuredErrorEntry> = {
       'The fiscal period has no posted activity, so no year-end voucher can be created. Post or import the period activity before running year-end closing.',
     retryable: false,
   },
+  // The closing verifikat of an earlier program often comes with the SIE
+  // import and has moved the result already: that year is marked as closed.
   YEAR_END_RESULT_ZERO: {
     httpStatus: 409,
     message_sv:
-      'Årets resultat är 0 kr, så bokslutet har inget resultat att föra över till eget kapital. Har resultatet redan bokförts mot 8999 för hand: återför (storno) det verifikatet och kör bokslutet igen, så bokförs årets resultat i bokslutsverifikationen.',
+      'Årets resultat är redan 0 kr, så bokslutet har inget resultat att föra över till eget kapital. Är bokslutet gjort i ett tidigare program: klarmarkera året på sidan Bokslut i stället. Har resultatet bokförts mot 8999 för hand här: återför (storno) det verifikatet och kör bokslutet igen, så bokförs årets resultat i bokslutsverifikationen.',
     message_en:
-      'The year\'s result is 0 kr, so the year-end has no result to carry into equity. If the result was already booked against 8999 by hand, reverse (storno) that voucher and run the year-end again, so the year-end voucher books it.',
+      'The year\'s result is already 0 kr, so the year-end has no result to carry into equity. If the year-end was made in an earlier program, mark the year as closed on the Year-end page instead. If the result was booked against 8999 by hand here, reverse (storno) that voucher and run the year-end again, so the year-end voucher books it.',
     retryable: false,
+    remediation: {
+      description:
+        'Tell the user why. Read account 8999 for the year with gnubok_get_general_ledger. When its verifikat came with the SIE import, the year was closed in the earlier program: stage gnubok_close_fiscal_period_external for the year. When it was booked here, stage gnubok_reverse_journal_entry for it and, after approval, gnubok_run_year_end again.',
+      tool: 'gnubok_get_general_ledger',
+    },
   },
   // Interim block (#3442), lifted when the per-invoice cut-off (årsomföring,
   // #3440) shipped: nothing raises it any more. The code stays registered:

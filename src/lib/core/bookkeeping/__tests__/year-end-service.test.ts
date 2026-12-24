@@ -1596,6 +1596,30 @@ describe('validateYearEndReadiness', () => {
   })
 })
 
+describe('executeYearEndClosing: a year with nothing to close', () => {
+  const RESULT = { account_number: '3001', account_name: 'Tjänsteintäkter', account_class: 3, closing_debit: 0, closing_credit: 500 }
+  const CLOSED_ELSEWHERE = { account_number: '8999', account_name: 'Årets resultat', account_class: 8, closing_debit: 500, closing_credit: 0 }
+  const BANK = { account_number: '1930', account_name: 'Bank', account_class: 1, closing_debit: 500, closing_credit: 0 }
+
+  it.each([
+    ['YEAR_END_RESULT_ZERO', [BANK, RESULT, CLOSED_ELSEWHERE]],
+    ['YEAR_END_NO_ACTIVITY', [BANK]],
+  ])('answers %s and posts nothing', async (code, rows) => {
+    const period = makeFiscalPeriod({ id: 'fp-1', is_closed: false, closing_entry_id: null })
+    vi.mocked(generateTrialBalance).mockResolvedValue({ rows, isBalanced: true, totalDebit: 1000, totalCredit: 1000 } as never)
+    const client = makeFilteringClient({
+      fiscal_periods: [{ ...period, company_id: 'company-1', period_end: '2024-12-31' }],
+      journal_entries: [{ id: 'je-1', company_id: 'company-1', fiscal_period_id: 'fp-1', status: 'posted', voucher_series: 'A', voucher_number: 1, entry_date: '2024-01-01' }],
+      company_settings: [{ company_id: 'company-1', entity_type: 'aktiebolag' }],
+    })
+
+    const refusal = await executeYearEndClosing(client as never, 'company-1', 'user-1', 'fp-1').catch((err: unknown) => err)
+
+    expect((refusal as { code?: string }).code).toBe(code)
+    expect(createJournalEntry).not.toHaveBeenCalled()
+  })
+})
+
 describe('generateOpeningBalances: one IB per year', () => {
   it('refuses before reading or posting anything when the next year has an IB', async () => {
     vi.mocked(assertNoOpeningBalance).mockRejectedValueOnce(

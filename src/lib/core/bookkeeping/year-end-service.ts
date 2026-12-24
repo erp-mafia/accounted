@@ -72,6 +72,7 @@ import { ARETS_RESULTAT_CLOSING_ACCOUNT, isYearTaxAccount } from '@/lib/bookkeep
 import { priorResultCarry, type PriorResultCarry } from './prior-result-carry'
 import { previousYearStillOpen, type OpenPreviousYear } from './previous-year-open'
 import { nextYearRefusal } from './next-year-lock'
+import { nothingToClose } from './nothing-to-close'
 import { buildOpeningBalanceLines, fetchObjectClosingBalances } from './opening-balance-split'
 import { listVoucherGaps } from './voucher-gaps'
 import {
@@ -1182,14 +1183,8 @@ export async function executeYearEndClosing(
     resultAppropriation: false,
   })
 
-  if (preview.closingLines.length === 0) {
-    if (preview.resultAccountSummary.length === 0) {
-      throw new Error('No result accounts to close: period has no activity')
-    }
-    // The result accounts net to 0: nothing to carry into equity, typically
-    // because the result was already moved there by hand through 8999.
-    throw new Error('Result is zero: nothing to carry into equity')
-  }
+  const nothing = nothingToClose(preview)
+  if (nothing) throw nothing
 
   // 3a. INVARIANT: closing entry must balance to the öre before commit.
   // This guards against rounding drift in previewYearEndClosing: the DB

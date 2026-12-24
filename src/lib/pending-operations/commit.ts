@@ -112,6 +112,7 @@ import {
 import { linkOpeningBalance, OpeningBalanceExistsError } from '@/lib/import/opening-balance/existing'
 import { saveVoucherGapExplanation, voucherGapExplanationFromParams } from '@/lib/core/bookkeeping/voucher-gaps'
 import { MarkInvoiceSentPaidAtIssueSchema, SIEImportFlagsSchema } from '@/lib/api/schemas'
+import { nothingToCloseCode } from '@/lib/core/bookkeeping/nothing-to-close'
 import { closePeriod, lockPeriod, resolvePeriodStatusForDate } from '@/lib/core/bookkeeping/period-service'
 import {
   executeYearEndClosing,
@@ -4472,6 +4473,9 @@ async function commitRunYearEnd(
       },
     }
   } catch (err) {
+    // A year with nothing to close keeps its own code and sentence, as on Bokslut.
+    const nothing = nothingToCloseCode(err)
+    if (nothing) return { error: getErrorMessage(err), errorCode: nothing, status: 409 }
     return failUnlessBookkeepingError(err, 'Year-end failed', 400)
   }
 }
