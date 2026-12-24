@@ -84,6 +84,47 @@ export interface FailedUnderlagSample {
   refused?: true
 }
 
+/**
+ * The names kept of the files behind `failed`: up to MAX_FAILED_SAMPLES of
+ * those a new run can bring, and as many of the copies the provider refuses.
+ * They used to share one cap, so a run with hundreds of refused copies named
+ * no receipt that was still missing.
+ */
+export function keptFailedSamples(samples: FailedUnderlagSample[]): FailedUnderlagSample[] {
+  const kept = { refused: 0, other: 0 }
+  return samples.filter((sample) => ++kept[sample.refused ? 'refused' : 'other'] <= MAX_FAILED_SAMPLES)
+}
+
+/** What the provider answered about customer invoices it will not hand out as PDF, and for how many. */
+export interface RefusedCopyAnswer {
+  status: number
+  /** The provider's error code, when its answer names one. */
+  code: string | null
+  /** The provider's own sentence, when it may be shown (customer-invoice-copy-refusals.ts). */
+  message: string | null
+  count: number
+}
+
+/** The most different answers a slice or a run keeps. */
+const MAX_REFUSED_COPY_ANSWERS = 5
+
+/**
+ * The different answers, most common first: of refusals, one invoice each, or
+ * of answers already counted, so a run adds up its slices'. Names no invoice.
+ */
+export function refusedCopyAnswers(
+  answers: Iterable<Omit<RefusedCopyAnswer, 'count'> & { count?: number }>,
+): RefusedCopyAnswer[] {
+  const byAnswer = new Map<string, RefusedCopyAnswer>()
+  for (const { status, code, message, count = 1 } of answers) {
+    const key = `${status}|${code ?? ''}|${message ?? ''}`
+    const counted = byAnswer.get(key)
+    if (counted) counted.count += count
+    else byAnswer.set(key, { status, code, message, count })
+  }
+  return [...byAnswer.values()].sort((a, b) => b.count - a.count).slice(0, MAX_REFUSED_COPY_ANSWERS)
+}
+
 /** Who answered the latest slice: the tab's chain, or the server's continuation. */
 export type DocumentImportRunDriver = 'browser' | 'server'
 
@@ -129,6 +170,14 @@ export interface DocumentImportRunSummary {
    * stored before it existed.
    */
   failedSamples?: FailedUnderlagSample[]
+  /**
+   * Among `failed`: customer invoices the provider will not hand out as PDF.
+   * A new run does not bring them, so the page tells them apart from the files
+   * it can bring. Absent on summaries stored before it existed
+   * (withRefusedCopies in customer-invoice-copy-refusals.ts fills it in).
+   */
+  refused?: number
+  refusedAnswers?: RefusedCopyAnswer[]
   unreachableSources: UnreachableAttachmentSource[]
   /** Where the next slice of an unfinished run continues; null once complete. */
   nextCursor: string | null
@@ -280,7 +329,18 @@ export function foldDocumentImportSlice(
       0,
       MAX_UNMATCHED_SAMPLES,
     ),
-    failedSamples: [...(base?.failedSamples ?? []), ...slice.failedSamples].slice(0, MAX_FAILED_SAMPLES),
+    failedSamples: keptFailedSamples([...(base?.failedSamples ?? []), ...slice.failedSamples]),
+    // A run with failures from before they were told apart stays without the
+    // count: withRefusedCopies reads it back whole once the run is done.
+    ...(base?.failed && base.refused === undefined
+      ? {}
+      : {
+          refused: (base?.refused ?? 0) + (slice.customerInvoicePdfs?.refused ?? 0),
+          refusedAnswers: refusedCopyAnswers([
+            ...(base?.refusedAnswers ?? []),
+            ...(slice.customerInvoicePdfs?.refusedAnswers ?? []),
+          ]),
+        }),
     unreachableSources: [...unreachableByScope.values()],
     nextCursor: slice.partial ? slice.nextCursor : null,
     // A slice that answered got through: the connection works again.
@@ -350,6 +410,8 @@ function isDocumentImportRunSummary(value: unknown): value is DocumentImportRunS
     Array.isArray(summary.lockedPeriods) &&
     Array.isArray(summary.unmatchedSamples) &&
     (summary.failedSamples === undefined || Array.isArray(summary.failedSamples)) &&
+    optional(summary.refused, 'number') &&
+    (summary.refusedAnswers === undefined || Array.isArray(summary.refusedAnswers)) &&
     Array.isArray(summary.unreachableSources) &&
     (summary.nextCursor === null || typeof summary.nextCursor === 'string') &&
     optional(summary.needsReconnect, 'boolean') &&

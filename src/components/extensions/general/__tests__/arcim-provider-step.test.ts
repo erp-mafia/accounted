@@ -533,6 +533,55 @@ describe('ProviderStep, a finished underlag run that left files out', () => {
     expect(page).toContain(T.ext_arcim_documents_last_run_failed_show)
   })
 
+  // Invoices Fortnox answers "have moved" read as "kunde inte hämtas", under a
+  // button to fetch them again, which brings none of them.
+  describe('customer invoices the provider will not hand out as PDF', () => {
+    const MOVED = 'Din fakturahantering har flyttat. Kontakta oss.'
+    const REFUSED = {
+      ...RUN,
+      unmatched: 0,
+      unmatchedSamples: [],
+      failed: 401,
+      failedSamples: [
+        { uploadId: 'ci:1', kind: 'customer_invoice' as const, label: '1042', date: '2016-09-30', journalEntryId: null, refused: true as const },
+        { uploadId: 'file-9', kind: 'voucher' as const, label: 'B2', date: '2023-01-05', journalEntryId: 'je-2' },
+      ],
+      refused: 400,
+      refusedAnswers: [{ status: 400, code: '2005057', message: MOVED, count: 400 }],
+    }
+
+    it('says so apart from the files a new run can bring, with what to do and what Fortnox answered', () => {
+      const page = text(render({ ...status(true), latestDocumentImport: REFUSED }))
+      expect(page).toContain('Kom inte med: 400 kundfakturor som Fortnox inte lämnar ut som PDF, 1 kunde inte hämtas.')
+      expect(page).toContain('Fakturorna finns här, men utan PDF, och det hjälper inte att hämta igen. Spara PDF:erna från Fortnox, eller be Fortnox om dem, innan du säger upp Fortnox.')
+      expect(page).toContain([
+        'Visa vilka kundfakturor och vad Fortnox svarade',
+        `Fortnox svarade för 400 fakturor: ${MOVED}`,
+        'Kundfaktura 1042, 2016-09-30',
+        'och 399 till',
+      ].join('\n'))
+      expect(page).toContain([T.ext_arcim_documents_last_run_failed_show, 'Verifikat B2, 2023-01-05'].join('\n'))
+    })
+
+    it('shows the names alone when the provider gave no sentence, and nothing it does not know', () => {
+      const silent = { ...REFUSED, failed: 1, refused: 1, refusedAnswers: [{ status: 400, code: 'operation-not-allowed', message: null, count: 1 }] }
+      const named = text(render({ ...status(true), latestDocumentImport: silent }))
+      expect(named).toContain('Kom inte med: 1 kundfaktura som Fortnox inte lämnar ut som PDF.')
+      expect(named).toContain('Fakturan finns här, men utan PDF, och det hjälper inte att hämta igen. Spara PDF:en från Fortnox')
+      expect(named).toContain([T.ext_arcim_documents_refused_copies_show, 'Kundfaktura 1042, 2016-09-30'].join('\n'))
+      // Refused before the names were marked: neither a name nor an answer to show.
+      const unnamed = text(render({ ...status(true), latestDocumentImport: { ...silent, failedSamples: undefined } }))
+      expect(unnamed).toContain('1 kundfaktura som Fortnox inte lämnar ut som PDF')
+      expect(unnamed).not.toContain(T.ext_arcim_documents_refused_copies_show)
+    })
+
+    it('says the same in English', () => {
+      const page = text(render({ ...status(true), latestDocumentImport: REFUSED }, 'en'))
+      expect(page).toContain('Not included: 400 customer invoices Fortnox will not hand out as PDF, 1 could not be fetched.')
+      expect(page).toContain(`Fortnox answered for 400 invoices: ${MOVED}`)
+    })
+  })
+
   it('shows no list for a run that left nothing out', () => {
     const page = text(render({ ...status(true), latestDocumentImport: { ...RUN, unmatched: 0, unmatchedSamples: [] } }))
     expect(page).not.toContain(T.ext_arcim_documents_last_run_unmatched_show)

@@ -450,6 +450,33 @@ describe('gnubok_connect_migration', () => {
       expect(result.instructions).toContain('underlag.failed_files')
     })
 
+    it('says which failed files no new run brings, and what the provider answered', async () => {
+      const moved = 'Din fakturahantering har flyttat. Kontakta oss.'
+      const value = {
+        provider: 'fortnox', complete: true, updatedAt: '2026-11-03T13:07:02.863Z', total: 500,
+        linked: 95, skipped: 0, unmatched: 0, failed: 405, locked: 0, unreachableSources: [],
+        refused: 404,
+        refusedAnswers: [
+          { status: 400, code: '2005057', message: moved, count: 400 },
+          { status: 404, code: null, message: null, count: 4 },
+        ],
+      }
+      const result = (await migrationTool.execute(
+        { provider: 'fortnox' }, COMPANY_ID, 'user-1', run(value) as never
+      )) as { underlag: Record<string, unknown>; instructions: string }
+
+      expect(result.underlag).toMatchObject({ failed: 405, refused: 404, refused_answers: [{ message: moved, invoices: 400 }] })
+      expect(result.instructions).toContain('underlag.refused')
+
+      // A run stored before it counted them does not claim there were none.
+      const { refused: _refused, refusedAnswers: _refusedAnswers, ...older } = value
+      const before = (await migrationTool.execute(
+        { provider: 'fortnox' }, COMPANY_ID, 'user-1', run(older) as never
+      )) as { underlag: Record<string, unknown> }
+      expect(before.underlag).not.toHaveProperty('refused')
+      expect(before.underlag).not.toHaveProperty('refused_answers')
+    })
+
     // The run saved which files had no verifikat here; an agent saw only the
     // count, and each one had to be looked up in the previous program.
     it('names the files no verifikat was found for, with the reason', async () => {

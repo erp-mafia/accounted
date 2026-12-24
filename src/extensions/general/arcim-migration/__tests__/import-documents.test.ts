@@ -2978,6 +2978,40 @@ describe('Fortnox customer invoice copies (#165)', () => {
       expect(errorSpy).not.toHaveBeenCalled()
     })
 
+    it('says what Fortnox answered about every refused invoice, also one an earlier run was refused', async () => {
+      const at = new Date(Date.now() - 24 * 60 * 60_000).toISOString()
+      mockInvoicePreview.mockRejectedValue(badRequest())
+      const { supabase } = withCustomerInvoices(wire(), TWO, {
+        ...NUMBERS,
+        copyRefusals: { [ACCOUNT]: { '1001': { status: 400, code: '2000999', message: 'Kan inte skapa utskrift.', at } } },
+      })
+
+      const result = await run(supabase)
+
+      expect(mockInvoicePreview).toHaveBeenCalledTimes(1)
+      expect(result.customerInvoicePdfs).toMatchObject({
+        refused: 2,
+        refusedAnswers: [{ status: 400, code: '2000999', message: 'Kan inte skapa utskrift.', count: 2 }],
+      })
+    })
+
+    it('names a file a new run can bring also after more refusals than the list holds', async () => {
+      const at = new Date(Date.now() - 24 * 60 * 60_000).toISOString()
+      const refusedNumbers = Array.from({ length: MAX_FAILED_SAMPLES + 1 }, (_, i) => String(1001 + i))
+      const documentNumbers = Object.fromEntries([...refusedNumbers, '9999'].map((number) => [`inv-${number}`, number]))
+      mockInvoicePreview.mockRejectedValue(new FortnoxApiError('Fortnox API error: 500 Internal Server Error', 500))
+      const { supabase } = withCustomerInvoices(wire(), Object.keys(documentNumbers).map((id) => ({ ...PAID, id })), {
+        documentNumbers,
+        copyRefusals: { [ACCOUNT]: Object.fromEntries(refusedNumbers.map((number) => [number, { status: 400, code: '2005057', message: null, at }])) },
+      })
+
+      const result = await run(supabase)
+
+      expect(result.failed).toBe(MAX_FAILED_SAMPLES + 2)
+      expect(result.failedSamples.filter((sample) => !sample.refused).map((sample) => sample.label)).toEqual(['9999'])
+      expect(result.failedSamples.filter((sample) => sample.refused)).toHaveLength(MAX_FAILED_SAMPLES)
+    })
+
     it('asks once more when the kept refusal is older than a week', async () => {
       const at = new Date(Date.now() - 8 * 24 * 60 * 60_000).toISOString()
       const { supabase } = withCustomerInvoices(wire(), [PAID], {

@@ -428,7 +428,7 @@ describe('GET /status: latest underlag run (crm#1410)', () => {
   async function latestDocumentImport(stored: unknown, latestCompleted: Row | null = null) {
     const { supabase } = buildSupabase({ history: [], latestCompleted })
     const ctx = buildCtx(supabase)
-    const get = vi.fn().mockResolvedValue(stored)
+    const get = vi.fn(async (key: string) => (typeof stored === 'function' ? stored(key) : stored))
     ;(ctx as unknown as { settings: unknown }).settings = { get, set: vi.fn(), clear: vi.fn() }
     const res = await handler(statusRequest(), ctx)
     const { body } = await parseJsonResponse<{ latestDocumentImport: unknown }>(res)
@@ -456,6 +456,22 @@ describe('GET /status: latest underlag run (crm#1410)', () => {
   it('answers null before any run, and for a value that is not a run', async () => {
     expect((await latestDocumentImport(null)).body.latestDocumentImport).toBeNull()
     expect((await latestDocumentImport({ linked: 3 })).body.latestDocumentImport).toBeNull()
+  })
+
+  it('tells the invoices the provider will not hand out apart in a run stored before it counted them', async () => {
+    const at = '2026-10-22T09:00:00.000Z'
+    const refusal = { status: 400, code: '2005057', message: 'Din fakturahantering har flyttat.', at }
+    const stored = {
+      document_import_run: { ...STORED_RUN, failed: 3 },
+      customer_invoice_copy_refusals: { '5560000001': { '1001': refusal, '1002': refusal } },
+    }
+    const { body } = await latestDocumentImport((key: keyof typeof stored) => stored[key])
+
+    expect(body.latestDocumentImport).toMatchObject({
+      failed: 3,
+      refused: 2,
+      refusedAnswers: [{ status: 400, code: '2005057', message: 'Din fakturahantering har flyttat.', count: 2 }],
+    })
   })
 
   describe('a silent run the server picks up again (crm#1581)', () => {
