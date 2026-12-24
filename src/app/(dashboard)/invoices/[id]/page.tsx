@@ -3641,7 +3641,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
                         {t('book_action')}
                       </Button>
                     )}
-                    {canWrite && invoice.invoice_number && !hasAccruedItems && isLedgerCurrency(invoice.currency) && (
+                    {canWrite && !isInvoicer && invoice.invoice_number && !hasAccruedItems && isLedgerCurrency(invoice.currency) && (
                       <Button variant="ghost" className="-my-1" onClick={() => setShowLinkBooked(true)} disabled={isUpdating}>
                         {tLinkBooked('action')}
                       </Button>
