@@ -35,6 +35,13 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
+### Salaries paid from the bank, purchase categories and year-end accruals (2026-12)
+
+- **New endpoint: \`POST /salary-runs/{id}/payment-orders\`** (2026-12-24, scope \`payroll:write\`): the net pay of an approved, paid or booked salary run as draft bank payments, one per employee, from the \`cash_account_id\` you name. \`?dry_run=true\` answers each payment, the total and the day first. The amounts are the run's and the accounts the employee cards'; the request states neither. Approve the drafts with \`POST /payment-orders/approve\`; a person signs them with BankID, as for supplier payments. For a run that is paid or booked, has a payment file or had a payment that did not go through it answers \`409 SALARY_RUN_BANK_PAYMENT_CONFIRMATION_REQUIRED\`: send it with \`?stage=true\`, and the person who approves it in Accounted confirms that the salaries have not been paid another way.
+- **New endpoint: \`GET /purchase-categories\`** (2026-12-24, scope \`transactions:read\`): the codes inbox items carry as \`purchase_category\`, with Swedish and English names and the BAS accounts each is usually booked on. \`?group=\` answers one group.
+- **New endpoint: \`GET /fiscal-periods/{id}/accruals-proposal\`** (2026-12-24, scope \`reports:read\`): the year-end accruals Accounted proposes for a period, today the change of the vacation liability, with balanced lines for \`POST /journal-entries\`. It books nothing and names no employee: the liability of each is on \`GET /reports/vacation-liability\`.
+- Additive; the API version date is unchanged.
+
 ### Payroll: a correction after a salary the bank did not pay (2026-12)
 
 - **Changed: \`POST /salary-runs/{id}/payment-file\` of a correction run no longer takes for granted that the earlier run was paid** (2026-12-24). It counted a run without bank payments as paid and wrote only the difference, also when the run was corrected before anybody had been paid. It now answers the same \`409 SALARY_RUN_EARLIER_PAY_UNKNOWN\` as below for every employee whom bank payments made in Accounted have not paid the whole earlier salary, so also when it was paid by a payment file or by hand. When a person has answered in Accounted, the file carries the rest. \`gnubok_prepare_salary_payments\` does the same. The API version date is unchanged.

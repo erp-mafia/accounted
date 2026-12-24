@@ -244,6 +244,8 @@ const DEFINITIONS: readonly ModuleDefinition[] = [
       'unexplained',
       // Periodiseringar (lib/bookkeeping/accruals): re-planning a schedule.
       'accrual-schedules',
+      // The purchase-category taxonomy and its usual BAS accounts: reference data.
+      'purchase-categories',
       'budgets',
       // The liquidity forecast and its rows (lib/forecast, a composition
       // layer): a report read from the ledger and the blocks, in the always-on
@@ -270,6 +272,7 @@ const DEFINITIONS: readonly ModuleDefinition[] = [
       'measures',
       'unexplained',
       'accrual-schedules',
+      'purchase-categories',
       'budgets',
       'cash-forecast',
       'cash-forecast-rows',
@@ -458,8 +461,10 @@ const DEFINITIONS: readonly ModuleDefinition[] = [
     // tax-loss-carryforwards: the underskottsregister (lib/bokslut/loss-carryforward).
     // inventory-counts: the year-end stock count (lib/bokslut/stock-count,
     // Bolaget, behind BOLAGET_COMPANY_IDS); session routes and MCP only.
+    // accruals-proposal: the year-end accruals of a period (lib/bokslut/accruals).
     operationPrefixes: [
       'arsredovisning',
+      'accruals-proposal',
       'k3-transition',
       'deferred-tax',
       'accounting-policies',
@@ -471,6 +476,7 @@ const DEFINITIONS: readonly ModuleDefinition[] = [
     ],
     v1Segments: [
       'fiscal-periods/:id/arsredovisning',
+      'fiscal-periods/:id/accruals-proposal',
       'fiscal-periods/:id/deferred-tax',
       'k3-transition',
       'accounting-policies',

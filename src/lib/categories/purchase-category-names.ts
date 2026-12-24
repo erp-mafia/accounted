@@ -1,6 +1,6 @@
 /**
  * Display names of the purchase-category taxonomy for server code that has
- * no request locale (the MCP taxonomy tool). The names live in
+ * no request locale (the taxonomy read over REST and MCP). The names live in
  * messages/<locale>.json under purchaseCategories, like every UI string; the
  * dashboard reads them with useTranslations('purchaseCategories'). Loaded
  * lazily so the message catalogue stays out of every importer's bundle.
