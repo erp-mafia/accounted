@@ -122,7 +122,8 @@ export type DetailsChip =
   | { kind: 'invoice_date'; date: string }
   | { kind: 'due'; date: string; days: number | null }
   | { kind: 'valid_until'; date: string; days: number | null }
-  | { kind: 'currency'; currency: string }
+  /** labelled: "Valuta SEK", where no other chip beside it says what kind of value the row holds. */
+  | { kind: 'currency'; currency: string; labelled?: true }
   /** From the customer card: there is no per-invoice language. */
   | { kind: 'language'; language: DetailsLanguage }
   /** dims null: the dashed "+ Dimensioner" chip. */
@@ -143,8 +144,9 @@ export interface DetailsChipsInput {
 }
 
 /**
- * The chip row, in reading order. A received självfaktura shows its dates
- * next to the issuer, so only the due date and the currency are chips there.
+ * The chip row, in reading order. A received självfaktura shows all three of
+ * its dates as fields next to the issuer, so only the currency is a chip
+ * there, and it says what it is.
  *
  * Leveransdatum is not a chip: it prints only when it differs from the
  * invoice date, and then the section opens by itself (resolveDetailsExpansion).
@@ -153,9 +155,10 @@ export interface DetailsChipsInput {
  * (p2-coverage 3.2) on one line.
  */
 export function resolveDetailsChips(input: DetailsChipsInput): DetailsChip[] {
+  if (input.isSelfBilled) return [{ kind: 'currency', currency: input.currency, labelled: true }]
   const chips: DetailsChip[] = []
-  if (!input.isSelfBilled && input.invoiceDate) chips.push({ kind: 'invoice_date', date: input.invoiceDate })
-  if (input.documentType === 'quote' && !input.isSelfBilled) {
+  if (input.invoiceDate) chips.push({ kind: 'invoice_date', date: input.invoiceDate })
+  if (input.documentType === 'quote') {
     if (input.validUntil) {
       chips.push({ kind: 'valid_until', date: input.validUntil, days: termDays(input.invoiceDate, input.validUntil) })
     }
@@ -163,11 +166,9 @@ export function resolveDetailsChips(input: DetailsChipsInput): DetailsChip[] {
     chips.push({ kind: 'due', date: input.dueDate, days: termDays(input.invoiceDate, input.dueDate) })
   }
   chips.push({ kind: 'currency', currency: input.currency })
-  if (!input.isSelfBilled) {
-    chips.push({ kind: 'language', language: input.language })
-    if (input.documentType === 'invoice' && input.dimensionsEnabled) {
-      chips.push({ kind: 'dimensions', dims: input.dims })
-    }
+  chips.push({ kind: 'language', language: input.language })
+  if (input.documentType === 'invoice' && input.dimensionsEnabled) {
+    chips.push({ kind: 'dimensions', dims: input.dims })
   }
   return chips
 }

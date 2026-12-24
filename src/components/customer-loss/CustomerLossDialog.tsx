@@ -3,7 +3,7 @@
 import { useRef, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogFailure, DialogFooter, DialogHeader, DialogTitle, useDialogFailure } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogFailure, DialogFooter, DialogHeader, DialogTitle, useDialogFailure, DialogConsequence } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
@@ -247,7 +247,15 @@ export function CustomerLossDialog({ invoiceId, invoiceNumber, view, providerNam
         </div>
 
         <DialogFooter>
-          {failure && <DialogFailure>{failure}</DialogFailure>}
+          {failure ? (
+            <DialogFailure>{failure}</DialogFailure>
+          ) : notBooked ? (
+            <DialogConsequence>{t('not_booked_consequence')}</DialogConsequence>
+          ) : kind && isIsoDateShaped(entryDate) ? (
+            <DialogConsequence>
+              {t(kind === 'confirmed' ? 'confirmed_consequence' : 'doubtful_consequence', { date: formatDate(entryDate) })}
+            </DialogConsequence>
+          ) : null}
           <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={sending}>
             {t('cancel')}
           </Button>

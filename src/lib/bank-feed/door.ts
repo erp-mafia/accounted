@@ -1,8 +1,8 @@
 /**
  * Who may read their bank through Open Payments from this installation.
  *
- * Two questions, asked at every door that starts something new (a consent,
- * an account selection, a sync a person asks for):
+ * Three questions, asked at every door that offers or starts a connection (the
+ * banks to choose from, a link, a consent):
  *
  *   1. Does the installation reach the account information provider at all?
  *      A connector key (lib/bank-feed/connect.ts): the Connect adapter on
@@ -29,11 +29,13 @@
  *      installation that runs Enable Banking on its own credentials keeps
  *      the switch off until its operator sets it: own credentials are never
  *      moved aside by a default.
+ *   3. Is it a sandbox company? Its books are made up: no real bank is read
+ *      into them, whatever its plan or its place on the list.
  *
- * Polling, syncing on the cron and disconnecting a connection that already
- * exists never ask here: a consent a company signed must stay followable and
- * removable after it leaves the pilot, so those paths take the adapter from
- * getBankFeedConnect() directly.
+ * Polling, signing again, choosing its accounts, syncing and disconnecting a
+ * connection that already exists never ask here: a consent a company signed
+ * must stay followable and removable after it leaves the pilot, so those paths
+ * take the adapter from getBankFeedConnect() directly.
  */
 
 import { companyFeatureInTable, companyFeatureOn, envCompanyRollout } from '@/lib/company-features/rollout'
@@ -42,13 +44,14 @@ import { hasOwnEnableBankingCredentials } from '@/lib/entitlements/own-credentia
 import { flagEnabled, isSelfHosted } from '@/lib/env/public-flags'
 import { CAPABILITY } from '@/lib/entitlements/keys'
 import type { OperationContext } from '@/lib/operations/types'
+import { isSandboxCompanyOrThrow } from '@/lib/sandbox/guard'
 import { getBankFeedConnect, type BankFeedConnect } from './connect'
 
 /** The environment as a plain map: process.env, or a test's object. */
 export type BankFeedEnv = Readonly<Record<string, string | undefined>>
 
 /** Why a company cannot read its bank through Open Payments right now. */
-export type BankFeedUnavailableReason = 'no_connector' | 'not_in_pilot' | 'subscription'
+export type BankFeedUnavailableReason = 'no_connector' | 'not_in_pilot' | 'subscription' | 'sandbox'
 
 export type BankFeedDoor =
   | { ok: true; connect: BankFeedConnect }
@@ -91,16 +94,17 @@ export function startingGrants(env: BankFeedEnv = process.env): CapabilityGrantO
 
 /**
  * The adapter for a company that may read its bank through Open Payments, or
- * the reason it may not.
+ * the reason it may not. Throws when the sandbox flag cannot be read: a guess
+ * would close a real company's link for good (lib/clients/connect-link).
  */
 export async function openBankFeedDoor(ctx: Pick<OperationContext, 'supabase' | 'companyId'>): Promise<BankFeedDoor> {
   const connect = getBankFeedConnect()
   if (!connect) return { ok: false, reason: 'no_connector' }
-  if (companyFeatureInTable('open_payments_reading', ctx.companyId)) return { ok: true, connect }
-  const pilot = bankFeedPilot()
-  if (!pilot) return { ok: false, reason: 'not_in_pilot' }
-  if (pilot !== 'all') return pilot.has(ctx.companyId.toLowerCase()) ? { ok: true, connect } : { ok: false, reason: 'not_in_pilot' }
-  if (await hasCapability(ctx.supabase, ctx.companyId, CAPABILITY.bank_sync, startingGrants())) return { ok: true, connect }
+  const pilot = bankFeedPilotAdmits(ctx.companyId)
+  if (pilot === 'no') return { ok: false, reason: 'not_in_pilot' }
+  // Before the plan, so a demo visitor is refused, never upsold.
+  if (await isSandboxCompanyOrThrow(ctx.supabase, ctx.companyId)) return { ok: false, reason: 'sandbox' }
+  if (pilot === 'yes' || (await hasCapability(ctx.supabase, ctx.companyId, CAPABILITY.bank_sync, startingGrants()))) return { ok: true, connect }
   return { ok: false, reason: 'subscription' }
 }
 

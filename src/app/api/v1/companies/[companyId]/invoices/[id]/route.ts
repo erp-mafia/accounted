@@ -620,7 +620,14 @@ export const PATCH = withApiV1<{ params: Promise<{ companyId: string; id: string
       // 0-row update instead of rewriting a now-issued invoice.
       const { data: updatedRow, error: updateErr } = await ctx.supabase
         .from('invoices')
-        .update({ ...build.invoiceFields, ...updateData, updated_at: new Date().toISOString() })
+        .update({
+          ...build.invoiceFields,
+          ...updateData,
+          // Not editable here, so not written: a send can have given the draft
+          // another link since it was read.
+          payment_link_url: undefined,
+          updated_at: new Date().toISOString(),
+        })
         .eq('company_id', ctx.companyId!)
         .eq('id', invoiceId)
         .eq('status', 'draft')

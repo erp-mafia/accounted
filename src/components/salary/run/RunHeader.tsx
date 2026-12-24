@@ -19,6 +19,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  DialogConsequence,
 } from '@/components/ui/dialog'
 import {
   DropdownMenu,
@@ -473,6 +474,7 @@ export function RunHeader({
             ))}
           </div>
           <DialogFooter>
+            <DialogConsequence>{t('payslips_channel_consequence')}</DialogConsequence>
             <Button variant="ghost" onClick={() => onPayslipDialogOpenChange(false)}>
               {t('payslips_channel_cancel')}
             </Button>

@@ -20,6 +20,12 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { PageHeader } from '@/components/ui/page-header'
 import { HelpPopover } from '@/components/ui/help-popover'
 import {
@@ -27,6 +33,7 @@ import {
   ArrowTopRightOnSquareIcon,
   CheckCircleIcon,
   DocumentArrowDownIcon,
+  EllipsisHorizontalIcon,
   PlusIcon,
   TrashIcon,
 } from '@/components/icons'
@@ -60,6 +67,7 @@ import {
   type AnnualReportComplianceSummary,
 } from '@/components/bokslut/AnnualReportStudio'
 import { StepRail } from '@/components/bokslut/StepRail'
+import { useReopenClosedYear } from '@/components/bokslut/use-reopen-closed-year'
 import { K3DisclosureEditor } from '@/components/bokslut/K3DisclosureEditor'
 import { ComparisonFiguresPanel } from '@/components/bokslut/flow/ComparisonFiguresEditor'
 import { enqueueFlowSave } from '@/components/bokslut/flow/save-queue'
@@ -139,6 +147,8 @@ export default function ArsredovisningPage() {
   const tHelp = useTranslations('annualReportHelp')
   const tSign = useTranslations('annualReportSigning')
   const tFlow = useTranslations('annualReportFlow')
+  const tSettings = useTranslations('settings_bookkeeping')
+  const reopenYear = useReopenClosedYear(periodId)
   const tBoard = useTranslations('bolaget_roles')
   // Avtal och åtaganden (Bolaget): what the registers write when a field is left empty.
   const tCommitments = useTranslations('bolaget_commitments')
@@ -1118,7 +1128,24 @@ export default function ArsredovisningPage() {
         }
         // The year is the sidebar's (app-wide context); the way back to
         // the bokslut is the rail's first step (Bokslut).
+        action={
+          reopenYear.offered ? (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="ghost" size="icon-toolbar" aria-label={tFlow('menu.label')}>
+                  <EllipsisHorizontalIcon className="h-4 w-4" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem onSelect={reopenYear.ask}>
+                  {tSettings('fy_reopen_closed_submit')}
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          ) : undefined
+        }
       />
+      {reopenYear.dialog}
 
       {/* One numbered sequence for the whole page: what is done, what is
           next and what blocks (crm#1172). Each step scrolls to its section. */}

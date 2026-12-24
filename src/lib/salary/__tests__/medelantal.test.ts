@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { computeMedelantalAnstallda, resolveMedelantalAnstallda } from '../medelantal'
+import { computeMedelantalAnstallda, hadEmployeeInPeriod, resolveMedelantalAnstallda } from '../medelantal'
 
 describe('resolveMedelantalAnstallda', () => {
   const START = '2025-07-01'
@@ -186,5 +186,23 @@ describe('computeMedelantalAnstallda', () => {
         '2024-12-31', // reversed
       ),
     ).toBe(0)
+  })
+})
+
+describe('hadEmployeeInPeriod', () => {
+  const employed = (employment_start: string, employment_end: string | null) => ({ employment_start, employment_end })
+
+  it('counts anyone employed on some day of the period, however little', () => {
+    expect(hadEmployeeInPeriod([employed('2024-03-01', null)], '2025-01-01', '2025-12-31')).toBe(true)
+    expect(hadEmployeeInPeriod([employed('2025-12-31', null)], '2025-01-01', '2025-12-31')).toBe(true)
+    expect(hadEmployeeInPeriod([employed('2024-03-01', '2025-01-01')], '2025-01-01', '2025-12-31')).toBe(true)
+  })
+
+  it('leaves out who left before the period or came after it', () => {
+    expect(hadEmployeeInPeriod([], '2025-01-01', '2025-12-31')).toBe(false)
+    expect(hadEmployeeInPeriod([employed('2024-03-01', '2024-12-31')], '2025-01-01', '2025-12-31')).toBe(false)
+    expect(hadEmployeeInPeriod([employed('2026-01-01', null)], '2025-01-01', '2025-12-31')).toBe(false)
+    // An end date before the start date holds no day.
+    expect(hadEmployeeInPeriod([employed('2025-12-01', '2025-01-01')], '2025-01-01', '2025-12-31')).toBe(false)
   })
 })

@@ -12,7 +12,9 @@ import { readsAutomatically, summarizeMailboxes, type MailConnectionsView } from
 import { useMailConnections } from '@/components/extensions/general/use-mail-connections'
 import { IntakeAddressRow, type DoorRowFrameProps } from '@/components/inkorg/AddMailboxDialog'
 import { DoorMark } from '@/components/inkorg/door-icon'
+import { AttnLine } from '@/components/ui/attn-line'
 import { Button } from '@/components/ui/button'
+import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { StatusGlyph } from '@/components/ui/status-glyph'
 import { useCompany } from '@/contexts/CompanyContext'
 import { bankLogoUrl } from '@/lib/cash-accounts/bank-logos'
@@ -42,13 +44,13 @@ import { KALLOR_HREF, cameFromForPage, withCameFrom } from '@/lib/navigation/cam
  * mailboxes are read until they say the card is due: a company that has both
  * pays for nothing more.
  */
-export function KallorFirstRun({ closed }: { closed: boolean }) {
+export function KallorFirstRun({ closed, compact = false }: { closed: boolean; compact?: boolean }) {
   const [gone, setGone] = useState(closed)
   if (gone) return null
-  return <KallorFirstRunGate onClose={() => setGone(true)} />
+  return <KallorFirstRunGate onClose={() => setGone(true)} compact={compact} />
 }
 
-function KallorFirstRunGate({ onClose }: { onClose: () => void }) {
+function KallorFirstRunGate({ onClose, compact }: { onClose: () => void; compact: boolean }) {
   const { company, isSandbox, role } = useCompany()
   const openPayments = useOpenPaymentsAvailability()
   // Where this build connects no bank or no mailbox, that step asks nothing and counts as done.
@@ -60,6 +62,7 @@ function KallorFirstRunGate({ onClose }: { onClose: () => void }) {
   const hasMailbox = !hasMail ? true : mail.loading ? null : mail.view ? mail.view.connections.length > 0 : null
   if (!firstRunDue({ canWrite: role !== 'viewer', sandbox: isSandbox, closed: false, hasBank, hasMailbox })) return null
   return (
+    <KallorFirstRunFrame compact={compact} hasBank={hasBank === true} hasMailbox={hasMailbox === true} onClose={onClose}>
     <KallorSourcesProvider scope="first-run">
       <KallorFirstRunCard
         onClose={onClose}
@@ -70,6 +73,53 @@ function KallorFirstRunGate({ onClose }: { onClose: () => void }) {
         mailView={mail.view}
       />
     </KallorSourcesProvider>
+    </KallorFirstRunFrame>
+  )
+}
+
+/**
+ * Where the Inkorg already holds work, the card is one line over it, not a
+ * screen in front of it: the steps' progress and "Visa stegen", which opens
+ * the card, and "Klart för nu". Where the Inkorg is empty the card is the
+ * page, and shows whole from the start.
+ */
+function KallorFirstRunFrame({
+  compact,
+  hasBank,
+  hasMailbox,
+  onClose,
+  children,
+}: {
+  compact: boolean
+  hasBank: boolean
+  hasMailbox: boolean
+  onClose: () => void
+  children: ReactNode
+}) {
+  const t = useTranslations('kallor')
+  const { company } = useCompany()
+  const [open, setOpen] = useState(!compact)
+  if (open) return <>{children}</>
+  const progress = firstRunProgress({ hasBank, hasMailbox })
+  function close() {
+    onClose()
+    if (company?.id) persistUiState({ kallor_intro_closed: { [company.id]: new Date().toISOString() } })
+  }
+  return (
+    <AttnLine
+      tone="info"
+      action={{ label: t('first_run_show'), onClick: () => setOpen(true) }}
+      trailing={
+        <span className="print:hidden">
+          {' · '}
+          <button type="button" onClick={close} className={QUIET_LINK_CLASS}>
+            {t('first_run_close')}
+          </button>
+        </span>
+      }
+    >
+      {t('first_run_line_compact', { done: progress.done, of: progress.of })}
+    </AttnLine>
   )
 }
 

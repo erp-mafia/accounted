@@ -912,8 +912,12 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
       // last day the bank takes), the kontantmetoden cut-off the year-end
       // check prepares (it names the invoices or the filed VAT periods), and
       // an attest policy whose project has no förattestant left (it names the
-      // project), and a supplier match that stopped after its storno (it names
-      // the reversed verifikat).
+      // project), a supplier match that stopped after its storno (it names
+      // the reversed verifikat), a company verification the payment provider
+      // refused (no payment was involved, as the registry's says), and one
+      // bank account switched on or off on a connection that changed (it has
+      // no account picker to open again, as the registry's says). A conflict
+      // says which one it is; the registry's English for it is the one word.
       if (
         locale === 'en' &&
         (FINANCE_LEASE_NAMED_REFUSALS.has(structured.code as string) ||
@@ -926,10 +930,13 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
           structured.code === 'PEPPOL_FISCAL_PERIOD_MISSING' ||
           structured.code === 'PAYMENT_ORDERS_PLUSGIRO_ACCOUNT_REQUIRED' ||
           structured.code === 'PAYMENT_DATE_TOO_FAR_AHEAD' ||
+          structured.code === 'PAYMENT_PROVIDER_REFUSED' ||
           structured.code === 'PAYMENT_RELEASE_NEEDS_BANK_CHECK' ||
           structured.code === 'ATTEST_PROJECT_NO_PRE_ATTESTER' ||
+          structured.code === 'BANK_CONFIGURATION_CHANGED' ||
           structured.code === 'MATCH_SI_PAYMENT_FAILED_AFTER_STORNO' ||
           structured.code === 'MATCH_SI_ROW_TAKEN_AFTER_STORNO' ||
+          structured.code === 'CONFLICT' ||
           structured.code === 'FORBIDDEN') &&
         typeof structured.message_en === 'string' &&
         structured.message_en.trim()

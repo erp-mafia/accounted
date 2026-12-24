@@ -1270,12 +1270,12 @@ const BOOKKEEPING: Record<string, StructuredErrorEntry> = {
   TARGET_PERIOD_CLOSED: {
     httpStatus: 409,
     message_sv:
-      'Räkenskapsåret som täcker datumet är stängt med bokslut, så inget kan bokföras eller stornas där. Är årsredovisningen för året inte undertecknad, fastställd eller inskickad kan företagets ägare öppna året igen under Inställningar → Bokföring och skatt → Räkenskapsår. Annars rättar du verifikatet med Rätta rader: stornot och det rättade verifikatet bokförs då i första öppna period, med hänvisning till originalet.',
+      'Räkenskapsåret som täcker datumet är stängt med bokslut, så inget kan bokföras eller stornas där. Är årsredovisningen för året inte undertecknad, fastställd eller inskickad kan företagets ägare eller en administratör på redovisningsbyrån öppna året igen under Inställningar → Bokföring och skatt → Räkenskapsår. Annars rättar du verifikatet med Rätta rader: stornot och det rättade verifikatet bokförs då i första öppna period, med hänvisning till originalet.',
     message_en:
-      'The fiscal year covering the date is closed with a year-end closing, so nothing can be posted or reversed in it. If the annual report for that year has not been signed, adopted or filed, the company owner can reopen the year under Settings → Bookkeeping and tax → Fiscal years. Otherwise, correct the voucher with Correct lines: the storno and the corrected voucher are then posted in the first open period, referring to the original.',
+      'The fiscal year covering the date is closed with a year-end closing, so nothing can be posted or reversed in it. If the annual report for that year has not been signed, adopted or filed, the company owner or an admin at the accounting firm can reopen the year under Settings → Bookkeeping and tax → Fiscal years. Otherwise, correct the voucher with Correct lines: the storno and the corrected voucher are then posted in the first open period, referring to the original.',
     remediation: {
       description:
-        'Do not retry and do not unlock: a closed year cannot be unlocked. Ask the user whether the årsredovisning for that year has been signed, adopted or filed. Not signed, adopted or filed: the company owner reopens the year in the app under Inställningar → Bokföring och skatt → Räkenskapsår (owner only, typed confirmation; there is no API or MCP door), which reverses the year-end closing by storno; the user then books the correction in that year and runs the year-end again. Signed, adopted or filed: correct it with gnubok_correct_entry, which books the storno and the corrected verifikat dated in the first open, unlocked period, naming the original (rättelse av fel through the open year, K2 punkt 2.12). A reversal or a date move cannot leave the closed year; an opening balance, year-end or VAT settlement verifikat keeps its date, so book a new verifikation in the open year for it instead.',
+        'Do not retry and do not unlock: a closed year cannot be unlocked. Ask the user whether the årsredovisning for that year has been signed, adopted or filed. Not signed, adopted or filed: the company owner or an admin at the accounting firm reopens the year in the app under Inställningar → Bokföring och skatt → Räkenskapsår (typed confirmation; there is no API or MCP door), which reverses the year-end closing by storno; the user then books the correction in that year and runs the year-end again. Signed, adopted or filed: correct it with gnubok_correct_entry, which books the storno and the corrected verifikat dated in the first open, unlocked period, naming the original (rättelse av fel through the open year, K2 punkt 2.12). A reversal or a date move cannot leave the closed year; an opening balance, year-end or VAT settlement verifikat keeps its date, so book a new verifikation in the open year for it instead.',
       tool: 'gnubok_correct_entry',
     },
   },
@@ -5314,11 +5314,11 @@ const PERIOD: Record<string, StructuredErrorEntry> = {
   // open year (crm#1290).
   PERIOD_UNLOCK_CLOSED: {
     httpStatus: 409,
-    message_sv: 'Ett stängt räkenskapsår kan inte låsas upp, men det kan öppnas igen under Inställningar → Bokföring och skatt → Räkenskapsår. Ett år som klarmarkerats i ett tidigare program öppnas av ägare eller administratör; ett år som stängts med bokslut i Accounted öppnas av företagets ägare så länge årsredovisningen inte är undertecknad, fastställd eller inskickad. Annars bokför du rättelser som nya verifikat i det öppna räkenskapsåret.',
-    message_en: 'A closed fiscal year cannot be unlocked, but it can be reopened under Settings → Bookkeeping and tax → Fiscal years. An owner or admin reopens a year marked as closed in a previous system; the company owner reopens a year closed with a year-end closing in Accounted, as long as the annual report has not been signed, adopted or filed. Otherwise, post corrections as new vouchers in the open fiscal year.',
+    message_sv: 'Ett stängt räkenskapsår kan inte låsas upp, men det kan öppnas igen under Inställningar → Bokföring och skatt → Räkenskapsår. Ett år som klarmarkerats i ett tidigare program öppnas av ägare eller administratör; ett år som stängts med bokslut i Accounted öppnas av företagets ägare eller en administratör på redovisningsbyrån så länge årsredovisningen inte är undertecknad, fastställd eller inskickad. Annars bokför du rättelser som nya verifikat i det öppna räkenskapsåret.',
+    message_en: 'A closed fiscal year cannot be unlocked, but it can be reopened under Settings → Bookkeeping and tax → Fiscal years. An owner or admin reopens a year marked as closed in a previous system; the company owner or an admin at the accounting firm reopens a year closed with a year-end closing in Accounted, as long as the annual report has not been signed, adopted or filed. Otherwise, post corrections as new vouchers in the open fiscal year.',
     remediation: {
       description:
-        'A year marked closed in a previous system (closed_externally, no closing entry): reopen it with gnubok_reopen_fiscal_period_external. A year closed by a year-end run here: ask the user whether its årsredovisning has been signed, adopted or filed. Not signed, adopted or filed: the company owner reopens it in the app under Inställningar → Bokföring och skatt → Räkenskapsår (no API or MCP door). Signed, adopted or filed: book corrections as new verifikationer dated in the open fiscal year (rättelse av fel, K2 punkt 2.12).',
+        'A year marked closed in a previous system (closed_externally, no closing entry): reopen it with gnubok_reopen_fiscal_period_external. A year closed by a year-end run here: ask the user whether its årsredovisning has been signed, adopted or filed. Not signed, adopted or filed: the company owner or an admin at the accounting firm reopens it in the app under Inställningar → Bokföring och skatt → Räkenskapsår (no API or MCP door). Signed, adopted or filed: book corrections as new verifikationer dated in the open fiscal year (rättelse av fel, K2 punkt 2.12).',
       tool: 'gnubok_list_fiscal_periods',
     },
   },
@@ -5329,8 +5329,8 @@ const PERIOD: Record<string, StructuredErrorEntry> = {
   },
   PERIOD_REOPEN_NOT_EXTERNAL: {
     httpStatus: 409,
-    message_sv: 'Räkenskapsåret stängdes med ett bokslut i Accounted och öppnas inte som ett klarmarkerat år. Är årsredovisningen inte undertecknad, fastställd eller inskickad kan företagets ägare öppna det igen under Inställningar → Bokföring och skatt → Räkenskapsår; annars bokför du rättelser som nya verifikat i det öppna räkenskapsåret.',
-    message_en: 'The fiscal year was closed with a year-end run in Accounted and is not reopened as a year marked closed elsewhere. If the annual report has not been signed, adopted or filed, the company owner can reopen it under Settings → Bookkeeping and tax → Fiscal years; otherwise, post corrections as new vouchers in the open fiscal year.',
+    message_sv: 'Räkenskapsåret stängdes med ett bokslut i Accounted och öppnas inte som ett klarmarkerat år. Är årsredovisningen inte undertecknad, fastställd eller inskickad kan företagets ägare eller en administratör på redovisningsbyrån öppna det igen under Inställningar → Bokföring och skatt → Räkenskapsår; annars bokför du rättelser som nya verifikat i det öppna räkenskapsåret.',
+    message_en: 'The fiscal year was closed with a year-end run in Accounted and is not reopened as a year marked closed elsewhere. If the annual report has not been signed, adopted or filed, the company owner or an admin at the accounting firm can reopen it under Settings → Bookkeeping and tax → Fiscal years; otherwise, post corrections as new vouchers in the open fiscal year.',
   },
   // Creating and editing a räkenskapsår (lib/core/bookkeeping/fiscal-year-service.ts,
   // operations fiscal-periods.create / .update). The shape rules are BFL 3 kap.
@@ -5539,8 +5539,8 @@ const PERIOD: Record<string, StructuredErrorEntry> = {
   },
   FISCAL_YEAR_REOPEN_FORBIDDEN: {
     httpStatus: 403,
-    message_sv: 'Bara företagets ägare kan öppna ett stängt räkenskapsår igen.',
-    message_en: 'Only the company owner can reopen a closed fiscal year.',
+    message_sv: 'Bara företagets ägare eller en administratör på redovisningsbyrån kan öppna ett stängt räkenskapsår igen.',
+    message_en: 'Only the company owner or an admin at the accounting firm can reopen a closed fiscal year.',
   },
   FISCAL_YEAR_REOPEN_INELIGIBLE: {
     httpStatus: 409,
@@ -5649,7 +5649,7 @@ const YEAR_END: Record<string, StructuredErrorEntry> = {
     retryable: false,
     remediation: {
       description:
-        'Ask the user whether this year was already closed in an earlier program. If so, stage gnubok_close_fiscal_period_external for this year. If not, find the next year with gnubok_list_fiscal_periods and open it: stage gnubok_unlock_period when its status is locked, or gnubok_reopen_fiscal_period_external when it was closed in an earlier program. A next year closed with a bokslut in Accounted is reopened by the company owner in the app. After approval, run gnubok_year_end_readiness again.',
+        'Ask the user whether this year was already closed in an earlier program. If so, stage gnubok_close_fiscal_period_external for this year. If not, find the next year with gnubok_list_fiscal_periods and open it: stage gnubok_unlock_period when its status is locked, or gnubok_reopen_fiscal_period_external when it was closed in an earlier program. A next year closed with a bokslut in Accounted is reopened by the company owner or an admin at the accounting firm in the app. After approval, run gnubok_year_end_readiness again.',
       tool: 'gnubok_list_fiscal_periods',
     },
   },
@@ -5829,9 +5829,9 @@ const FX: Record<string, StructuredErrorEntry> = {
   FX_MONTHLY_REVALUATION_CORRECTION_REFUSED: {
     httpStatus: 409,
     message_sv:
-      'Valutaomvärderingen per månadsskifte och dess återföring rättas inte var för sig: de tar ut varandra över månadsskiftet. Makulera verifikatet på sitt eget datum och omvärdera per månadsskiftet igen under Inställningar, Bokföring och skatt, så bokförs ett nytt par.',
+      'Valutaomvärderingen per månadsskifte och dess återföring rättas inte var för sig: de tar ut varandra över månadsskiftet. Makulera verifikatet på sitt eget datum och omvärdera per månadsskiftet igen under Inställningar, Bokföring, så bokförs ett nytt par.',
     message_en:
-      'A month-end currency revaluation and its återföring are not corrected one at a time: they net to zero across the month end. Reverse the verifikat on its own date and run the month-end revaluation again under Settings, Bookkeeping and tax, which books a new pair.',
+      'A month-end currency revaluation and its återföring are not corrected one at a time: they net to zero across the month end. Reverse the verifikat on its own date and run the month-end revaluation again under Settings, Bookkeeping, which books a new pair.',
     retryable: false,
     remediation: {
       description:
@@ -7807,7 +7807,7 @@ const PROVIDER_MIGRATION: Record<string, StructuredErrorEntry> = {
  * stays closed.
  */
 const DOCUMENT_LOCKED_YEAR_WAY_OUT =
-  'The verifikat\'s fiscal year is locked or closed, and the database refuses every document on it. Read the year with gnubok_list_fiscal_periods (GET /fiscal-periods). Locked, not closed: unlock it with gnubok_unlock_period (POST /fiscal-periods/{id}/unlock). Marked closed in a previous system (closed_externally, no closing entry): reopen it with gnubok_reopen_fiscal_period_external (POST /fiscal-periods/{id}/reopen-external). Closed by a year-end run in Accounted: only the company owner reopens it, in the app under Inställningar → Bokföring och skatt → Räkenskapsår, while its årsredovisning is not signed, adopted or filed (no API or MCP door). Reopening a year is the user\'s decision. Then send the request again, on /api/v1 with a new Idempotency-Key (the refusal is cached under the old one), and lock or close the year again.'
+  'The verifikat\'s fiscal year is locked or closed, and the database refuses every document on it. Read the year with gnubok_list_fiscal_periods (GET /fiscal-periods). Locked, not closed: unlock it with gnubok_unlock_period (POST /fiscal-periods/{id}/unlock). Marked closed in a previous system (closed_externally, no closing entry): reopen it with gnubok_reopen_fiscal_period_external (POST /fiscal-periods/{id}/reopen-external). Closed by a year-end run in Accounted: only the company owner or an admin at the accounting firm reopens it, in the app under Inställningar → Bokföring och skatt → Räkenskapsår, while its årsredovisning is not signed, adopted or filed (no API or MCP door). Reopening a year is the user\'s decision. Then send the request again, on /api/v1 with a new Idempotency-Key (the refusal is cached under the old one), and lock or close the year again.'
 
 /**
  * Why a verifikat in a locked or closed year takes no document, and the ways
@@ -7824,9 +7824,9 @@ const DOCUMENT_LOCKED_YEAR_WAY_OUT =
  */
 const DOCUMENT_LOCKED_YEAR = {
   message_sv:
-    'Verifikationen ligger i ett låst eller stängt räkenskapsår, och där går det inte att lägga till underlag. Lås upp året eller öppna det igen under Inställningar → Bokföring och skatt → Räkenskapsår, lägg till underlaget och lås eller stäng sedan året igen. Ett år som stängts med bokslut i Accounted kan bara företagets ägare öppna, och bara så länge årsredovisningen inte är undertecknad, fastställd eller inskickad. Går året inte att öppna kan filen ändå sparas, utan koppling till verifikationen.',
+    'Verifikationen ligger i ett låst eller stängt räkenskapsår, och där går det inte att lägga till underlag. Lås upp året eller öppna det igen under Inställningar → Bokföring och skatt → Räkenskapsår, lägg till underlaget och lås eller stäng sedan året igen. Ett år som stängts med bokslut i Accounted kan bara företagets ägare eller en administratör på redovisningsbyrån öppna, och bara så länge årsredovisningen inte är undertecknad, fastställd eller inskickad. Går året inte att öppna kan filen ändå sparas, utan koppling till verifikationen.',
   message_en:
-    'The voucher is in a locked or closed fiscal year, where no document can be added. Unlock or reopen the year under Settings → Bookkeeping and tax → Fiscal years, add the document, then lock or close the year again. Only the company owner can reopen a year closed with a year-end closing in Accounted, and only while its annual report has not been signed, adopted or filed. If the year cannot be reopened, the file can still be kept, without a link to the voucher.',
+    'The voucher is in a locked or closed fiscal year, where no document can be added. Unlock or reopen the year under Settings → Bookkeeping and tax → Fiscal years, add the document, then lock or close the year again. Only the company owner or an admin at the accounting firm can reopen a year closed with a year-end closing in Accounted, and only while its annual report has not been signed, adopted or filed. If the year cannot be reopened, the file can still be kept, without a link to the voucher.',
   remediation: {
     description: `${DOCUMENT_LOCKED_YEAR_WAY_OUT} A year that stays closed: the file is kept unlinked. Send an upload again without journal_entry_id; a document that is already stored stays as it is (GET /documents?linked=false lists both).`,
     tool: 'gnubok_list_fiscal_periods',
@@ -11346,6 +11346,109 @@ const ACCOUNT_SECURITY: Record<string, StructuredErrorEntry> = {
         'Do not send the same password again: it is already set (details.passwordChanged is true) and an unchanged password is refused. Sign the user out of all devices, then sign in with the new password.',
     },
   },
+  // POST /api/account/email: the auth server refuses an address another login
+  // has. The settings form offers the merge (lib/auth/account-merge-link.ts).
+  ACCOUNT_EMAIL_TAKEN: {
+    httpStatus: 409,
+    message_sv: 'Adressen hör till ett annat konto. Är det också ditt kan du slå ihop kontona.',
+    message_en: 'The address belongs to another account. If it is yours too, you can merge the accounts.',
+    retryable: false,
+    remediation: {
+      description:
+        'POST /api/account/merge with the address mails a link to it. Opened in this session, the link merges that account into this one; the address can then be taken.',
+    },
+  },
+  // Merging another login into this one (POST /api/account/merge and
+  // /api/account/merge/confirm, migration *_account_merge.sql). The words the
+  // database answers map to these in lib/auth/account-merge.ts.
+  ACCOUNT_MERGE_NO_ACCOUNT: {
+    httpStatus: 404,
+    message_sv: 'Inget konto har den adressen. Du kan byta till den direkt.',
+    message_en: 'No account has that address. You can change to it directly.',
+    retryable: false,
+  },
+  ACCOUNT_MERGE_SAME_ACCOUNT: {
+    httpStatus: 400,
+    message_sv: 'Det är adressen till kontot du är inloggad på.',
+    message_en: 'That is the address of the account you are signed in to.',
+    retryable: false,
+  },
+  ACCOUNT_MERGE_ACCOUNT_CLOSED: {
+    httpStatus: 409,
+    message_sv: 'Kontot är raderat eller redan ihopslaget med ett annat, så det går inte att slå ihop.',
+    message_en: 'The account has been deleted or already merged into another, so it cannot be merged.',
+    retryable: false,
+  },
+  ACCOUNT_MERGE_OTHER_HAS_SECOND_FACTOR: {
+    httpStatus: 409,
+    message_sv:
+      'Det andra kontot skyddas med en kod från en autentiseringsapp, så en länk i mejlet räcker inte för att slå ihop det. Kontakta oss så hjälper vi dig.',
+    message_en:
+      'The other account is protected by an authenticator app code, so a mailed link is not enough to merge it. Contact us and we will help.',
+    retryable: false,
+  },
+  ACCOUNT_MERGE_OTHER_HAS_BANKID: {
+    httpStatus: 409,
+    message_sv: 'Det andra kontot loggar in med BankID och kan inte slås ihop härifrån. Kontakta oss så hjälper vi dig.',
+    message_en: 'The other account signs in with BankID and cannot be merged from here. Contact us and we will help.',
+    retryable: false,
+  },
+  ACCOUNT_MERGE_OTHER_SPONSORS_SERVICE_ACCOUNT: {
+    httpStatus: 409,
+    message_sv:
+      'Det andra kontot står som ansvarig för ett tjänstekonto, som skulle sluta fungera om kontona slogs ihop. Kontakta oss så hjälper vi dig.',
+    message_en:
+      'The other account is the sponsor of a service account, which would stop working if the accounts were merged. Contact us and we will help.',
+    retryable: false,
+  },
+  ACCOUNT_MERGE_TOO_SOON: {
+    httpStatus: 429,
+    message_sv: 'Vi skickade nyss en länk. Vänta en stund och försök igen.',
+    message_en: 'A link was sent a moment ago. Wait a while and try again.',
+    retryable: true,
+  },
+  ACCOUNT_MERGE_LINK_NOT_FOUND: {
+    httpStatus: 404,
+    message_sv: 'Länken gäller inte. Be om en ny under Inställningar → Ditt konto.',
+    message_en: 'The link is not valid. Ask for a new one under Settings → Your account.',
+    retryable: false,
+  },
+  ACCOUNT_MERGE_LINK_USED: {
+    httpStatus: 410,
+    message_sv: 'Länken är redan använd eller ersatt av en nyare. Be om en ny under Inställningar → Ditt konto.',
+    message_en: 'The link has been used or replaced by a newer one. Ask for a new one under Settings → Your account.',
+    retryable: false,
+  },
+  ACCOUNT_MERGE_LINK_EXPIRED: {
+    httpStatus: 410,
+    message_sv: 'Länken har gått ut. Be om en ny under Inställningar → Ditt konto.',
+    message_en: 'The link has expired. Ask for a new one under Settings → Your account.',
+    retryable: false,
+  },
+  ACCOUNT_MERGE_WRONG_ACCOUNT: {
+    httpStatus: 403,
+    message_sv: 'Länken hör till ett annat konto. Logga in med kontot som bad om sammanslagningen och öppna länken igen.',
+    message_en: 'The link belongs to another account. Sign in with the account that asked for the merge and open the link again.',
+    retryable: false,
+  },
+  ACCOUNT_MERGE_ALREADY_DONE: {
+    httpStatus: 409,
+    message_sv: 'Kontona är redan ihopslagna.',
+    message_en: 'The accounts are already merged.',
+    retryable: false,
+  },
+  ACCOUNT_MERGE_MAIL_FAILED: {
+    httpStatus: 502,
+    message_sv: 'Inget är ändrat. Mejlet med länken kunde inte skickas, försök igen om en stund.',
+    message_en: 'Nothing has changed. The mail with the link could not be sent; try again in a while.',
+    retryable: true,
+  },
+  ACCOUNT_MERGE_FAILED: {
+    httpStatus: 500,
+    message_sv: 'Inget är ändrat. Kontona kunde inte slås ihop just nu, försök igen om en stund.',
+    message_en: 'Nothing has changed. The accounts could not be merged just now; try again in a while.',
+    retryable: true,
+  },
 }
 
 // ─────────────────────────────────────────────────────────────────
@@ -14076,11 +14179,11 @@ const DIMENSION: Record<string, StructuredErrorEntry> = {
   },
   COUNTERPARTY_TEMPLATE_NAME_TAKEN: {
     httpStatus: 409,
-    message_sv: 'Det finns redan en mall med det här namnet.',
-    message_en: 'Another active counterparty template already has this name.',
+    message_sv: 'Det finns redan en mall med det här namnet, aktiv eller pausad.',
+    message_en: 'Another counterparty template, active or paused, already has this name.',
     remediation: {
       description:
-        'Pick another name: two active templates cannot share one. gnubok_get_counterparty_templates lists the names in use.',
+        'Pick another name: two templates cannot share one, and a paused one keeps its name. gnubok_get_counterparty_templates with include_paused true lists the names in use.',
     },
   },
   // Account dimension rules (lib/dimensions/rules-service.ts, operations
@@ -17835,6 +17938,16 @@ const SIGNING: Record<string, StructuredErrorEntry> = {
     httpStatus: 403,
     message_sv: 'Det här steget görs av någon som tecknar firman. Skicka länken vidare till den personen.',
     message_en: 'This step is taken by someone who signs for the company. Pass the link on to that person.',
+  },
+  // On a client connect link in place of ORG_NUMBER_CONTESTED,
+  // ORG_NUMBER_PROVEN_TWICE and DIGITAL_MAILBOX_ORG_NUMBER_SHARED, whose way
+  // out is in the app: the person on the link has no account.
+  CLIENT_LINK_ORG_NUMBER_SHARED: {
+    httpStatus: 409,
+    message_sv:
+      'Organisationsnumret används av fler än ett företag här, så steget går inte att göra från länken. Den som skickade länken kan hjälpa till.',
+    message_en:
+      'The organisation number is used by more than one company here, so this step cannot be taken from the link. The person who sent the link can help.',
   },
   CLIENT_LINK_STEP_UNAVAILABLE: {
     httpStatus: 409,

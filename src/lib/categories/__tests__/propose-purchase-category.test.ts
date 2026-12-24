@@ -652,6 +652,78 @@ describe('lineCategoryShares', () => {
   })
 })
 
+describe('proposePurchaseCategory: as last time, where nothing else decides', () => {
+  const ticket = receipt([{ description: 'Zon 1, 60 min, vuxen', lineTotal: 40 }], { merchantCategory: 'other', supplierName: 'Exempeltrafiken AB' })
+  const train = 'expense.travel.train'
+  const last = (code: string, offerOnly = false) => ({ lastChoice: { code, offerOnly } })
+
+  it('a bus ticket nothing names takes the category the person chose last time', () => {
+    expect(proposePurchaseCategory({ extraction: ticket })).toBeNull()
+    expect(proposePurchaseCategory({ extraction: ticket, ...last(train) })).toEqual({ code: train, source: 'counterparty', level: 'Trolig' })
+  })
+
+  it('picks one category of a shared booked account (5810: flights, trains, taxis)', () => {
+    expect(proposePurchaseCategory({ counterparty: { account: '5810', cleanHits: 9 }, suggestedAccount: '5810', extraction: ticket, ...last(train) })).toEqual({
+      code: train,
+      source: 'counterparty',
+      level: 'Trolig',
+    })
+  })
+
+  it('changes no answer the evidence already gives', () => {
+    const decided: PurchaseCategoryInput[] = [
+      { counterparty: { account: '6212', cleanHits: 12 } },
+      { extraction: receipt([{ description: 'Kontorsstol Markus', lineTotal: 1999 }]) },
+      { suggestedAccount: '6530' },
+      { extraction: receipt([], { merchantCategory: 'taxi' }) },
+      { supplierInstruction: 'expense.equipment.tools' },
+      { override: 'expense.equipment.furniture' },
+    ]
+    for (const input of decided) {
+      expect(proposePurchaseCategory(input)).not.toBeNull()
+      expect(proposePurchaseCategory({ ...input, ...last(train) })).toEqual(proposePurchaseCategory(input))
+    }
+  })
+
+  it.each(['5410', '6990'])('gives way to another account in the books or suggested for the purchase (%s)', (account) => {
+    expect(proposePurchaseCategory({ counterparty: { account, cleanHits: 2 }, extraction: ticket, ...last(train) })).toBeNull()
+    expect(proposePurchaseCategory({ suggestedAccount: account, extraction: ticket, ...last(train) })).toBeNull()
+  })
+
+  it('gives way to a document that names something else on any line', () => {
+    const bag = receipt([
+      { description: 'Arbetshandskar', lineTotal: 119.2 },
+      { description: 'Motorolja 5W-30', lineTotal: 319.2 },
+      { description: 'Verktygslåda 19"', lineTotal: 399.2 },
+    ])
+    expect(proposePurchaseCategory({ extraction: bag, ...last('expense.equipment.tools') })).toBeNull()
+  })
+
+  it('gives way to the person\'s own words on this underlag', () => {
+    expect(proposePurchaseCategory({ extraction: ticket, ...last(train), personNote: 'Taxi till kunden' })).toBeNull()
+  })
+
+  it.each(['restaurant', 'cafe', 'grocery'])('asks at a %s whatever was chosen last time: this one can be representation', (merchantCategory) => {
+    const dinner = receipt([{ description: 'Entrecôte 2 st', lineTotal: 1600 }], { merchantCategory })
+    for (const code of ['expense.personnel.refreshments', 'expense.consumables.operating_supplies', 'expense.marketing.events']) {
+      expect(proposePurchaseCategory({ extraction: dinner, ...last(code) })).toBeNull()
+    }
+    const byName = receipt([], { merchantCategory: 'other', supplierName: 'Café Exemplet' })
+    expect(proposePurchaseCategory({ extraction: byName, ...last('expense.personnel.refreshments') })).toBeNull()
+  })
+
+  it('only offers the choice where the purchase needs the person (offerOnly)', () => {
+    const input: PurchaseCategoryInput = { extraction: ticket, ...last(train, true) }
+    expect(proposePurchaseCategory(input)).toBeNull()
+    expect(purchaseCategoryAlternatives(input)[0]).toEqual({ code: train, source: 'counterparty' })
+  })
+
+  it('is no proposal for a letter, and ignores a code that is not in the taxonomy', () => {
+    expect(proposePurchaseCategory({ extraction: { documentKind: 'government_letter' }, ...last(train) })).toBeNull()
+    expect(proposePurchaseCategory({ extraction: ticket, ...last('gone.code') })).toBeNull()
+  })
+})
+
 describe('purchaseCategoryAlternatives', () => {
   it('offers what a restaurant receipt can mean, where the proposal stays null', () => {
     const input: PurchaseCategoryInput = { extraction: receipt([], { merchantCategory: 'restaurant' }) }

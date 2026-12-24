@@ -16,6 +16,7 @@ import { useToast } from '@/components/ui/use-toast'
 import { cn, formatCurrency, formatDate } from '@/lib/utils'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { isAccruedBalanceAccount } from '@/lib/bookkeeping/accruals/account-suggestions'
+import { accrualRemaining } from '@/lib/bookkeeping/accruals/remaining'
 import { VTD_CLASS, VTH_CLASS } from '@/components/ui/dry-table'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 import type {
@@ -27,8 +28,16 @@ import type {
 
 export type ReplannableSchedule = Pick<
   AccrualSchedule,
-  'id' | 'status' | 'direction' | 'balance_account' | 'description' | 'period_start' | 'period_end' | 'release_day'
-> & { installments: Pick<AccrualScheduleInstallment, 'status'>[] }
+  | 'id'
+  | 'status'
+  | 'direction'
+  | 'balance_account'
+  | 'description'
+  | 'period_start'
+  | 'period_end'
+  | 'release_day'
+  | 'total_amount'
+> & { installments: Pick<AccrualScheduleInstallment, 'status' | 'amount'>[] }
 
 /**
  * True when "Ändra periodisering" can act on the schedule: active, a
@@ -181,18 +190,21 @@ export function AccrualReplanDialog({ schedule, onOpenChange, onReplanned }: Acc
       <span className="text-muted-foreground">-</span>
     )
 
+  // What is left is known before any change: the schedule's own months say it
+  // until the server's dry run answers. Without a schedule there is no amount
+  // to say, so the closing dialog never falls back to one.
+  const whatIsLeft = schedule
+    ? t('replan_description', {
+        remaining: formatCurrency(preview?.remaining_amount ?? accrualRemaining(schedule)),
+      })
+    : undefined
+
   return (
     <ConfirmDialog
       open={schedule !== null}
       onOpenChange={onOpenChange}
       title={t('replan_title')}
-      description={
-        schedule?.description
-          ? `${schedule.description}. ${t('replan_description', {
-              remaining: formatCurrency(preview?.remaining_amount ?? 0),
-            })}`
-          : t('replan_description', { remaining: formatCurrency(preview?.remaining_amount ?? 0) })
-      }
+      description={schedule?.description ? `${schedule.description}. ${whatIsLeft}` : whatIsLeft}
       confirmLabel={t('replan_confirm')}
       confirmDisabled={!preview || loading}
       onConfirm={handleConfirm}

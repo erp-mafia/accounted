@@ -18,7 +18,7 @@ import {
   readBankIdFlow,
   setBankIdFlowCookies,
 } from './lib/bankid-flow-cookie'
-import { lookupCompanyByOrgNumber, lookupCompanyOutcome, searchCompaniesForLookup } from './lib/lookup'
+import { lookupCompanyByOrgNumber, lookupCompanyOutcome, orgNumberForLog, searchCompaniesForLookup } from './lib/lookup'
 import { buildCompanyProfile } from './lib/profile'
 import { fetchOwnershipTreeOutcome } from './lib/ownership-tree'
 import { fetchRegisterFactsOutcome } from './lib/register-facts'
@@ -479,8 +479,8 @@ const BANKID_START_COOLDOWN_MS = 5_000
  *   - upstream 5xx         → 502 (TIC outage)
  *   - other / unknown      → 500
  *
- * Always logs the cleaned org number so we can correlate failures with input
- * in Vercel logs.
+ * Always logs what was asked so we can correlate failures with input in Vercel
+ * logs: a lookup's org number as orgNumberForLog gives it, a search's name.
  */
 function handleTicError(
   error: unknown,
@@ -686,7 +686,7 @@ export const ticExtension: Extension = {
 
           return NextResponse.json({ data: result })
         } catch (error) {
-          return handleTicError(error, log, 'lookup', cleanedOrgNumber, 'Failed to look up company')
+          return handleTicError(error, log, 'lookup', orgNumberForLog(orgNumber), 'Failed to look up company')
         }
       },
     },

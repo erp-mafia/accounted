@@ -18,6 +18,7 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { RemoveCashAccountDialog } from '@/components/settings/RemoveCashAccountDialog'
 import ChangeAccountLedgerDialog, { type LedgerChangeAccountRow } from '@/components/accounts/ChangeAccountLedgerDialog'
 import { RenameCashAccountDialog } from '@/components/accounts/RenameCashAccountDialog'
+import { Badge } from '@/components/ui/badge'
 import { SwitchedOffBankAccounts } from '@/components/accounts/SwitchedOffBankAccounts'
 import { cashAccountLabel, useBankAccountActions } from '@/components/accounts/use-bank-account-actions'
 import { AccountLogo } from '@/components/reconciliation/ReconciliationRail'
@@ -30,15 +31,28 @@ import { useCompany } from '@/contexts/CompanyContext'
 import type { CashAccount } from '@/types'
 import { reconciliationHref } from '@/lib/reconciliation/account-links'
 import { parseAccountKey, type ReconciliationAccount } from '@/lib/reconciliation/schemas'
+import type { ReconciliationDue } from '@/lib/worklist/categories'
 
-async function fetchAccounts(url: string): Promise<ReconciliationAccount[]> {
+interface AccountList {
+  accounts: ReconciliationAccount[]
+  /** What Hem's "Konton att stämma av" counts, by the same read (lib/worklist/categories.ts). */
+  due: ReconciliationDue | null
+}
+
+async function fetchAccounts(url: string): Promise<AccountList> {
   const res = await fetch(url)
   if (!res.ok) throw new Error(`${url} ${res.status}`)
-  const json = (await res.json()) as { data?: { accounts?: ReconciliationAccount[] } }
-  return json.data?.accounts ?? []
+  const json = (await res.json()) as { data?: Partial<AccountList> }
+  return { accounts: json.data?.accounts ?? [], due: json.data?.due ?? null }
 }
 
 const COLUMNS = 7
+
+// The list's own width (its @container) from which the dates, the open rows
+// and Oförklarat have room beside the name and Saldo. The list's width, not
+// the window's: with both side menus open a laptop's window is wide and the
+// list is not, and the dates were printed over the account number.
+const DETAIL_COLUMN_CLASS = 'hidden @min-[720px]:table-cell'
 
 /**
  * Konton: the one list of every account with an outside truth (product
@@ -48,8 +62,10 @@ const COLUMNS = 7
  * the bank rows stay in view. Each row says when the account was last read,
  * through which date it is signed off, how many rows still need a look, what
  * is unexplained and the balance the outside last reported; the row opens the
- * account's reconciliation. The mark in front of the name says where the
- * money comes from, so there is no source column.
+ * account's reconciliation. The accounts Hem's "Konton att stämma av" counts
+ * are named above the table with the date they should be signed off through,
+ * and carry the amber chip in their row. The mark in front of the name says
+ * where the money comes from, so there is no source column.
  *
  * The route is read without a window, so the counts and the unexplained
  * difference cover 1 January to today: the service default the v1 API and
@@ -77,7 +93,7 @@ export default function AccountsOverview({ autorun = false }: { autorun?: boolea
   const tRemove = useTranslations('settings_voucher_series')
   const tLedger = useTranslations('bank_ledger_change')
   const router = useRouter()
-  const { data, isLoading, error, mutate } = useSWR<ReconciliationAccount[]>('/api/reconciliation/accounts', fetchAccounts)
+  const { data, isLoading, error, mutate } = useSWR<AccountList>('/api/reconciliation/accounts?with_due=true', fetchAccounts)
   const [manualOpen, setManualOpen] = useState(false)
   const [removing, setRemoving] = useState<{ id: string; label: string } | null>(null)
   const [changing, setChanging] = useState<LedgerChangeAccountRow | null>(null)
@@ -93,7 +109,10 @@ export default function AccountsOverview({ autorun = false }: { autorun?: boolea
     await Promise.all([mutate(), refreshCashAccounts()])
   }
   const { savingId, setEnabled, makePrimary } = useBankAccountActions(refreshAll)
-  const accounts = data ?? []
+  const accounts = data?.accounts ?? []
+  const dueKeys = new Set(data?.due?.account_keys)
+  const due = accounts.filter((a) => dueKeys.has(a.account_key))
+  const dueThrough = data?.due ? formatDate(data.due.through) : ''
   // A reconnect duplicate stays listed, muted with its marker: it may still
   // hold rows nobody linked.
   const fed = accounts.filter((a) => a.kind !== 'manual')
@@ -110,6 +129,7 @@ export default function AccountsOverview({ autorun = false }: { autorun?: boolea
 
   const renderRow = (a: ReconciliationAccount) => {
     const review = toReview(a)
+    const signedOff = a.signed_off_through ? formatDate(a.signed_off_through) : tRec('v2_never')
     const lastRead = lastReadFor(a)
     const unexplained = a.status?.unexplained_difference ?? null
     // Green only when the account is reconciled: a zero with open rows is
@@ -159,20 +179,27 @@ export default function AccountsOverview({ autorun = false }: { autorun?: boolea
             </span>
           </Link>
         </td>
-        {/* On a phone (below sm) the row is the account and its balance:
-            the dates, the open rows and Oförklarat are in the account's
+        {/* In a narrow list the row is the account and its balance: the
+            dates, the open rows and Oförklarat are in the account's
             reconciliation, which the row opens. */}
-        <td className={cn(TD_CLASS, 'hidden whitespace-nowrap date-figures text-muted-foreground sm:table-cell')}>
+        <td className={cn(TD_CLASS, DETAIL_COLUMN_CLASS, 'whitespace-nowrap date-figures text-muted-foreground')}>
           {lastRead ? formatDate(lastRead) : <DefEmpty />}
         </td>
-        {/* Normal states are muted text (convention 5): a date, or never. */}
-        <td className={cn(TD_CLASS, 'hidden whitespace-nowrap date-figures text-muted-foreground sm:table-cell')}>
-          {a.signed_off_through ? formatDate(a.signed_off_through) : tRec('v2_never')}
+        {/* Normal states are muted text (convention 5): a date, or never. An
+            account Hem counts as due is the exception and carries the chip. */}
+        <td className={cn(TD_CLASS, DETAIL_COLUMN_CLASS, 'whitespace-nowrap date-figures text-muted-foreground')}>
+          {dueKeys.has(a.account_key) ? (
+            <Badge variant="warning" title={t('due_title', { date: dueThrough })}>
+              {signedOff}
+            </Badge>
+          ) : (
+            signedOff
+          )}
         </td>
-        <td className={cn(TD_CLASS, 'hidden whitespace-nowrap text-muted-foreground sm:table-cell')} data-ph-mask>
+        <td className={cn(TD_CLASS, DETAIL_COLUMN_CLASS, 'whitespace-nowrap text-muted-foreground')} data-ph-mask>
           {review > 0 ? tRec('v2_rows_open', { count: review }) : <DefEmpty />}
         </td>
-        <td className={cn(TD_CLASS, 'hidden whitespace-nowrap text-right tabular-nums sm:table-cell', tone)} data-ph-mask>
+        <td className={cn(TD_CLASS, DETAIL_COLUMN_CLASS, 'whitespace-nowrap text-right tabular-nums', tone)} data-ph-mask>
           {unexplained == null ? <DefEmpty /> : formatRowAmount(unexplained, a.currency)}
         </td>
         <td className={cn(TD_CLASS, 'whitespace-nowrap text-right tabular-nums')} data-ph-mask>
@@ -219,23 +246,31 @@ export default function AccountsOverview({ autorun = false }: { autorun?: boolea
   return (
     <div className="stagger-enter">
       {/* A failed refresh keeps the rows under one line (Stil v3 states). */}
-      {error && data && (
+      {error && data ? (
         <AttnLine className="mb-3" action={{ label: tCommon('retry'), onClick: () => void mutate() }}>
           {tCommon('refresh_failed')}
         </AttnLine>
-      )}
+      ) : due.length > 0 ? (
+        // What the Hem row asked for, in its own words: which accounts, and
+        // through which date. Said here at every width; a narrow list has no
+        // sign-off column to mark.
+        <AttnLine className="mb-3">
+          {t('due_line', { date: dueThrough })}{' '}
+          <span data-ph-mask>{due.map((a) => `${a.name} (${a.account_number})`).join(', ')}</span>
+        </AttnLine>
+      ) : null}
       {/* Bleeds exactly the panel padding (MainContainer px-4 md:px-6) less the
           8px list bleed: a wider bleed overshot a phone's 16px gutter and
           scrolled the page sideways. */}
-      <div className="-mx-4 overflow-x-auto px-2 md:-mx-6 md:px-4">
+      <div className="@container -mx-4 overflow-x-auto px-2 md:-mx-6 md:px-4">
         <table className="w-full border-collapse text-[13px]">
           <thead>
             <tr>
               <th className={cn(TH_CLASS, '!pl-0 w-full')}>{t('th_account')}</th>
-              <th className={cn(TH_CLASS, 'hidden sm:table-cell')}>{t('th_synced')}</th>
-              <th className={cn(TH_CLASS, 'hidden sm:table-cell')}>{t('th_signed_off')}</th>
-              <th className={cn(TH_CLASS, 'hidden sm:table-cell')}>{t('th_review')}</th>
-              <th className={cn(TH_CLASS, 'hidden text-right sm:table-cell')}>{tRec('v2_th_unexplained')}</th>
+              <th className={cn(TH_CLASS, DETAIL_COLUMN_CLASS)}>{t('th_synced')}</th>
+              <th className={cn(TH_CLASS, DETAIL_COLUMN_CLASS)}>{t('th_signed_off')}</th>
+              <th className={cn(TH_CLASS, DETAIL_COLUMN_CLASS)}>{t('th_review')}</th>
+              <th className={cn(TH_CLASS, DETAIL_COLUMN_CLASS, 'text-right')}>{tRec('v2_th_unexplained')}</th>
               <th className={cn(TH_CLASS, 'text-right')}>{t('th_balance')}</th>
               {/* The row menu's width, before there is a row: without it every
                   column moved left by a button when the accounts landed. */}

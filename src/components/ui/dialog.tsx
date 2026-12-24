@@ -37,13 +37,15 @@ DialogOverlay.displayName = DialogPrimitive.Overlay.displayName
  * Stil v3 dialog widths (design.md, "Dialogs"): confirm 440px (a question and
  * one sentence), form 560px (the default), wide 720px (a table or a preview
  * beside the form). document is the one exception, for a dialog whose job is
- * to show a document page or a wide report next to its controls.
+ * to show a document page or a wide report next to its controls; it also
+ * leaves out a docked agent sheet (--agent-sheet-w, unset otherwise), as the
+ * centring below does, so its right edge never slides under the sheet.
  */
 const DIALOG_WIDTH = {
   confirm: "sm:max-w-[440px]",
   form: "sm:max-w-[560px]",
   wide: "sm:max-w-[720px]",
-  document: "sm:max-w-[min(1120px,calc(100vw-4rem))]",
+  document: "sm:max-w-[min(1120px,calc(100vw-var(--agent-sheet-w,0px)-4rem))]",
 } as const
 
 export type DialogSize = keyof typeof DIALOG_WIDTH

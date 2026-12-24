@@ -2,7 +2,7 @@ import * as React from 'react'
 import { LockClosedIcon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
-import { PageHeaderBelow, PageHeaderParent } from '@/components/ui/page-header'
+import { PageHeaderBelow, PageHeaderFailure, PageHeaderParent } from '@/components/ui/page-header'
 import { PageHeaderActions } from '@/components/ui/page-header-actions'
 
 interface RecordHeaderProps {
@@ -19,6 +19,8 @@ interface RecordHeaderProps {
   facts?: React.ReactNode
   /** The bar's actions; a page with none for this user passes nothing. */
   actions?: React.ReactNode
+  /** Why the last of those actions failed: the red line under the bar (PageHeaderFailure). */
+  failure?: React.ReactNode
 }
 
 /**
@@ -27,7 +29,7 @@ interface RecordHeaderProps {
  * on a phone the bar has no room for them, so they are the first line under
  * it (PageHeaderBelow). Written once here, so no page renders them twice.
  */
-export function RecordHeader({ parent, title, mask, help, status, facts, actions }: RecordHeaderProps) {
+export function RecordHeader({ parent, title, mask, help, status, facts, actions, failure }: RecordHeaderProps) {
   const masked = mask ? '' : undefined
   return (
     <>
@@ -49,6 +51,7 @@ export function RecordHeader({ parent, title, mask, help, status, facts, actions
         {status}
         {facts ? <p data-ph-mask={masked}>{facts}</p> : null}
       </PageHeaderBelow>
+      <PageHeaderFailure>{failure}</PageHeaderFailure>
     </>
   )
 }

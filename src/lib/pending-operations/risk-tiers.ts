@@ -460,6 +460,9 @@ const RISK_TIERS = {
   // the same builder as create_invoice (nothing is booked or sent at commit;
   // the draft can be deleted). Same tier as create_invoice.
   create_invoice_from_sales_order: 'medium',
+  // Unnumbered DRAFTS of the byrå's hours in its own company, one per client:
+  // nothing is booked or sent, and deleting a draft frees its hours.
+  create_byra_time_invoices: 'medium',
   // Recurring invoice schedules: the commit only creates/edits the monthly
   // template (nothing is booked or sent at commit time), and the schedule is
   // pausable/deletable before the next cron run. Not 'low' because an

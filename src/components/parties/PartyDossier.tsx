@@ -5,6 +5,7 @@ import { isLegalPersonOrgNumber } from '@/lib/invariants/org-number'
 import { useLocale, useTranslations } from 'next-intl'
 import { EllipsisHorizontalIcon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
+import { RowFailure } from '@/components/ui/row-failure'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { VTD_CLASS, VTH_CLASS } from '@/components/ui/dry-table'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
@@ -69,6 +70,7 @@ export function PartyDossier({
   onPickRegistry,
   fetching = false,
   reloadKey,
+  failure = null,
 }: {
   partyId: string | null
   period: RegisterPeriod
@@ -77,6 +79,8 @@ export function PartyDossier({
   onClose: () => void
   onPromote: (id: string, roles: PartyRole[]) => void
   onDismiss: (id: string) => void
+  /** Why the last action pressed here failed: one red line under the buttons. */
+  failure?: string | null
   onMerge: (subject: MergeCandidate, suggested: MergeCandidate[]) => void
   /** Fetch registry facts from SCB for this party; undefined hides the item. */
   onFetchRegistry?: (id: string) => void
@@ -242,6 +246,7 @@ export function PartyDossier({
                     </DropdownMenuContent>
                   </DropdownMenu>
                 </div>
+                <RowFailure>{failure}</RowFailure>
               </div>
 
               {/* A counterparty that is both customer and supplier: open items, the net and Kvitta. */}

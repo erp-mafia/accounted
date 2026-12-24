@@ -8,6 +8,7 @@ import {
 import { validateInk2BlanketterSru } from '@/tests/sru-validators'
 import type { INK2Declaration } from '../types'
 import { INK2_FIELD_TABLES, ink2NonNegativeCodes } from '../field-table'
+import { upplysningarTicked } from '../upplysning-boxes'
 
 function makeDeclaration(overrides?: Partial<INK2Declaration>): INK2Declaration {
   const defaultInk2r = {
@@ -539,3 +540,19 @@ describe('INK2 SRU Generator: sales of shares (4.7 and 4.8 a/c)', () => {
   })
 })
 
+
+describe('INK2 SRU Generator: upplysningar om årsredovisningen (8040/8041, 8044/8045)', () => {
+  const answers = [null, true, false] as const
+  const cases = answers.flatMap((uppdragstagare) => answers.map((revision) => ({ uppdragstagare, revision })))
+
+  it.each(cases)('uppdragstagare $uppdragstagare, revision $revision: the file ticks exactly the boxes upplysningarTicked names', (upplysningar) => {
+    const sru = generateSRUSubmission(makeDeclaration({ arsredovisningUpplysningar: upplysningar })).blanketterSru
+    const ticked = [...sru.matchAll(/#UPPGIFT (804[0145]) X/g)].map((m) => m[1])
+    const expected = [
+      ...(upplysningar.uppdragstagare === null ? [] : [upplysningar.uppdragstagare ? '8040' : '8041']),
+      ...(upplysningar.revision === null ? [] : [upplysningar.revision ? '8044' : '8045']),
+    ]
+    expect(ticked).toEqual(expected)
+    expect(upplysningarTicked(upplysningar).map((box) => box.code)).toEqual(expected)
+  })
+})

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { bankDetailsSettled, closeOutcome, consentRefused, displayBankName, flowAccountContext, flowReducer, officeChoiceMissing, offersOtherSigner, openFlow, pollingActive, redirectInFlight, removesConnectionOnClose, signingApproach, stepAfterActivation, type FlowState } from '../connect-flow-reducer'
+import { bankDetailsSettled, closeOutcome, consentRefused, displayBankName, flowAccountContext, flowReducer, officeChoiceMissing, offersOtherSigner, openFlow, pollingActive, redirectInFlight, removesConnectionOnClose, signingApproach, stepAfterActivation, verificationOffered, type FlowState } from '../connect-flow-reducer'
 import { replacedAccountContext } from '../connection-kind'
 import type { BankIdChallenge, ConnectionAttempt, ConnectionPoll, ConnectionView, OpenPaymentsBankDetails, PolledAccount } from '../open-payments-client'
 import { selectionBlocker } from '../account-selection'
@@ -808,10 +808,18 @@ describe('the payments step', () => {
   })
 
   it('stepAfterActivation offers payments only when available and unverified', () => {
-    expect(stepAfterActivation({ paymentsOffered: true, verification: 'invalid' })).toBe('payments')
-    expect(stepAfterActivation({ paymentsOffered: true, verification: 'unknown' })).toBe('payments')
-    expect(stepAfterActivation({ paymentsOffered: true, verification: 'valid' })).toBe('done')
-    expect(stepAfterActivation({ paymentsOffered: false, verification: null })).toBe('done')
-    expect(stepAfterActivation({ paymentsOffered: null, verification: null })).toBe('done')
+    expect(stepAfterActivation({ paymentsOffered: true, verification: 'invalid', context: null })).toBe('payments')
+    expect(stepAfterActivation({ paymentsOffered: true, verification: 'unknown', context: null })).toBe('payments')
+    expect(stepAfterActivation({ paymentsOffered: true, verification: 'valid', context: null })).toBe('done')
+    expect(stepAfterActivation({ paymentsOffered: false, verification: null, context: null })).toBe('done')
+    expect(stepAfterActivation({ paymentsOffered: null, verification: null, context: null })).toBe('done')
+  })
+
+  it('asks for no verification after a private account: its payments wait for none', () => {
+    expect(stepAfterActivation({ paymentsOffered: true, verification: 'invalid', context: 'private' })).toBe('done')
+    expect(stepAfterActivation({ paymentsOffered: true, verification: 'invalid', context: 'corporate' })).toBe('payments')
+    expect(verificationOffered({ paymentsOffered: null, context: 'private' })).toBe(false)
+    expect(verificationOffered({ paymentsOffered: null, context: null })).toBeNull()
+    expect(verificationOffered({ paymentsOffered: true, context: null })).toBe(true)
   })
 })

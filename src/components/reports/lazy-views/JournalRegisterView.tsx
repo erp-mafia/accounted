@@ -57,7 +57,7 @@ export default function JournalRegisterView({ periodId }: { periodId: string }) 
   const first = periodId ? `/api/reports/journal-register/page?${new URLSearchParams({ period_id: periodId })}` : null
   const { pages, loading, error, hasMore, loadMore, retry } = useReportPages<JournalRegisterPageData>(
     first,
-    'Kunde inte hämta grundbok',
+    t('load_failed'),
     (page) => page.next && first
       ? `${first}&${new URLSearchParams({
           after_series: page.next.voucher_series,
@@ -98,8 +98,8 @@ export default function JournalRegisterView({ periodId }: { periodId: string }) 
   if (!totals || entries.length === 0) {
     return (
       <ReportEmptyState
-        title="Inga verifikat i perioden"
-        description="Det finns inga bokförda verifikat i den valda perioden."
+        title={t('empty_title')}
+        description={t('empty_description')}
       />
     )
   }

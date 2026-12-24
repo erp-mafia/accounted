@@ -2665,7 +2665,13 @@ async function commitUpdateInvoice(
   // editing never (re)allocates a number nor changes lifecycle state.
   const { data: updated, error: updateError } = await supabase
     .from('invoices')
-    .update({ ...build.invoiceFields, updated_at: new Date().toISOString() })
+    .update({
+      ...build.invoiceFields,
+      // Not editable here, so not written: a send can have given the draft
+      // another link since it was read.
+      payment_link_url: undefined,
+      updated_at: new Date().toISOString(),
+    })
     .eq('id', invoiceId)
     .eq('company_id', companyId)
     .eq('status', 'draft')

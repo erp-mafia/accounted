@@ -23,9 +23,9 @@ import { TH_CLASS, TD_CLASS, QUIET_LINK_CLASS, HOVER_REVEAL_CLASS, RowFoldout } 
 import { useToast } from '@/components/ui/use-toast'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { cn, formatCurrency, formatDate, formatRowAmount } from '@/lib/utils'
-import { roundOre } from '@/lib/money'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { AccrualReplanDialog, canReplanSchedule } from '@/components/bookkeeping/AccrualReplanDialog'
+import { accrualRemaining } from '@/lib/bookkeeping/accruals/remaining'
 import { ManualAccrualDialog } from '@/components/bookkeeping/ManualAccrualDialog'
 import { Button } from '@/components/ui/button'
 import type {
@@ -50,16 +50,6 @@ const SCHEDULE_STATUS_KEY: Record<AccrualScheduleStatus, 'status_active' | 'stat
 
 function monthLabel(periodMonth: string): string {
   return periodMonth.slice(0, 7)
-}
-
-function sumPosted(installments: AccrualScheduleInstallment[]): number {
-  return (
-    Math.round(
-      installments
-        .filter((i) => i.status === 'posted')
-        .reduce((sum, i) => sum + i.amount, 0) * 100,
-    ) / 100
-  )
 }
 
 export default function AccrualSchedulesPage() {
@@ -197,9 +187,7 @@ export default function AccrualSchedulesPage() {
     [schedules],
   )
 
-  const dissolveRemaining = dissolveTarget
-    ? roundOre(dissolveTarget.total_amount - sumPosted(dissolveTarget.installments))
-    : 0
+  const dissolveRemaining = dissolveTarget ? accrualRemaining(dissolveTarget) : 0
 
   return (
     <div className="space-y-8">
@@ -293,11 +281,7 @@ export default function AccrualSchedulesPage() {
               </thead>
               <tbody className="stagger-enter">
                 {schedules.map((schedule) => {
-                  const dissolved = sumPosted(schedule.installments)
-                  const remaining =
-                    schedule.status === 'cancelled'
-                      ? 0
-                      : roundOre(schedule.total_amount - dissolved)
+                  const remaining = accrualRemaining(schedule)
                   const isOpen = expanded.has(schedule.id)
                   const sourceHref = schedule.supplier_invoice_id
                     ? `/supplier-invoices/${schedule.supplier_invoice_id}`

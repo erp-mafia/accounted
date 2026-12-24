@@ -267,6 +267,8 @@ export interface UserUiState {
   tx_columns?: { hidden?: string[] }
   // Leverantörsfakturor's extra columns switched on (lib/supplier-invoices/list-columns).
   si_columns?: { shown?: string[] }
+  // Kundfakturor's extra columns switched on: 'invoice_date' (app/(dashboard)/invoices/page).
+  ci_columns?: { shown?: string[] }
   // Kom igång steps this user chose to skip, keyed per company
   // (companyId -> step ids, lib/onboarding/checklist SKIPPABLE_SETUP_STEPS).
   setup_skipped?: Record<string, string[]>
@@ -284,6 +286,10 @@ export interface UserUiState {
   // keyed per company (companyId -> ISO timestamp, lib/questions/consent).
   // Hides the ask for this person only; the company's answer is not touched.
   agent_questions_not_now?: Record<string, string>
+  // The move whose receipt this user closed on Hem, keyed per company
+  // (companyId -> ISO timestamp of that move, lib/providers/move-receipt.ts):
+  // it is shown again only when something newer has been moved.
+  move_receipt_closed?: Record<string, string>
   // When this user answered Hem's offer of a weekly run, scheduled or not now,
   // keyed per company (companyId -> ISO timestamp, lib/worklist/hem-step).
   weekly_run_answered?: Record<string, string>

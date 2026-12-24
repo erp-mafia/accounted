@@ -123,6 +123,10 @@ export interface NodePages {
   accounts: string
   /** Frister. */
   deadlines: string
+  /** Källor → Bank: the bank connections. */
+  bank: string
+  /** Källor → Skatteverket: the connection there. */
+  skatteverket: string
 }
 
 export function describeNode(
@@ -179,13 +183,13 @@ export function describeNode(
         link: view('map'),
       }
     case 'bank':
-      return { kind, title: t('graph.bank_text', { date: date(node.date) ?? '' }), meta: [t('sources.connections')], link: { href: '/settings/banking', label: t('graph.open', { page: t('sources.connections') }) } }
+      return { kind, title: t('graph.bank_text', { date: date(node.date) ?? '' }), meta: [t('sources.connections')], link: page('/settings/banking', pages?.bank) }
     case 'skatteverket':
       return {
         kind,
         title: t('graph.skatteverket_text', { status: node.status && STATUS.has(node.status) ? t(`value_enums.${node.status}`) : (node.status ?? '') }),
         meta: [t('sources.connections')],
-        link: { href: '/settings/tax', label: t('graph.open', { page: t('sources.connections') }) },
+        link: page('/settings/skatteverket', pages?.skatteverket),
       }
     case 'inbox':
       return { kind, title: node.text ?? '', meta: [t('sources.connections')], link: null }

@@ -414,6 +414,23 @@ describe('TIC company profile (fetchCompanyProfile service)', () => {
     ])
   })
 
+  // A sole trader's org number is the owner's personnummer.
+  it('logs its failed calls with the number of a company, never with a person\'s', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    mockSearch.mockResolvedValue(mockDoc)
+    mockKeptSupplementary()
+    mockStatus.mockRejectedValue(new Error('timeout'))
+
+    await fetchProfile('556036-0793')
+    expect(JSON.stringify(warn.mock.calls)).toContain('5560360793')
+
+    warn.mockClear()
+    await fetchProfile('900101-2385')
+    expect(warn).toHaveBeenCalledTimes(1)
+    expect(JSON.stringify(warn.mock.calls)).not.toMatch(/900101|2385/)
+    warn.mockRestore()
+  })
+
   it('lists only the sections whose call failed', async () => {
     // What a spent budget looks like: the search document comes from the
     // shared cache, a detail call is refused with the rate-limit error.

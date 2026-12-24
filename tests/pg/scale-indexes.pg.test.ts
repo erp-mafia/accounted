@@ -4,7 +4,8 @@ import { getClient, getPool } from './setup'
 /**
  * The indexes of 2026-11-12 (migrations 20261112214701 to 20261112214705)
  * serve the statements they were built for; the read cron's backfill since
- * 20261115130917 dropped the older index its function's plan preferred.
+ * 20261115130917 dropped the older index its function's plan preferred, and
+ * the run ledger's last report since 20261223110000.
  *
  * Each of those statements read a whole table on production because no index
  * matched it: a lookup by a column with no index, a foreign-key check on a
@@ -290,6 +291,32 @@ describe('document_classifications', () => {
       [NO_ONE, '50', '0'],
     )
     expect(indexes).toContain('idx_document_classifications_company_created')
+  })
+})
+
+describe('cron_runs', () => {
+  it("finds a scheduled job's last report without reading the job's runs", async () => {
+    // lastReportedAt (lib/cron/watch.ts), as PostgREST sends it. idx_cron_runs_path_started holds neither the status nor
+    // alerted_at, so through it every run of the job was read and sorted, tens of thousands for a job run every minute.
+    const read = await tableRead(
+      `SELECT alerted_at FROM public.cron_runs
+       WHERE path = $1 AND status = $2 AND NOT alerted_at IS NULL
+       ORDER BY alerted_at DESC LIMIT $3 OFFSET $4`,
+      ['text', 'text', 'int', 'int'],
+      [`'/api/events/dispatch/cron'`, `'failed'`, '1', '0'],
+      'cron_runs',
+    )
+    expect(read).toEqual({
+      scans: [
+        {
+          type: expect.stringMatching(/^Index (Only )?Scan$/),
+          index: 'idx_cron_runs_reported',
+          leading: 'path',
+          cond: '((path = $1) AND (status = $2))',
+        },
+      ],
+      sorts: [],
+    })
   })
 })
 

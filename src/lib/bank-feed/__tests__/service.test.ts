@@ -878,6 +878,33 @@ describe('pollBankFeedConsent', () => {
     expect(mocks.emit).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'bank_connection.superseded' }))
   })
 
+  // Off for two months, then renewed: the listing's own balance time would say the account was read today.
+  it('keeps the last read of an account no connection reads: switched off, or released by an earlier renewal', async () => {
+    const OFF_SINCE = '2026-08-10T03:00:00+00:00'
+    const finalized = async (cashRows: unknown[]) => {
+      mocks.serviceRpc.mockClear()
+      mocks.connect.mockReturnValue(fakeConnect({ pollConsentSigning: vi.fn().mockResolvedValue({ state: 'valid', challenge: null, failureCode: null, scaStatus: 'finalised', consentStatus: 'valid', validUntil: '2027-03-29' }) }))
+      mocks.serviceRpc.mockResolvedValue({ data: { connection_id: CONNECTION, accounts: [], superseded: [], already_finalized: false }, error: null })
+      const { supabase } = stub({ bank_connections: [{ data: row(), error: null }], ...orgAnswers(), cash_accounts: [{ data: cashRows, error: null }] })
+      expect(await pollBankFeedConsent({ ...ctx, supabase }, { connectionId: CONNECTION })).toMatchObject({ ok: true })
+      return (mocks.serviceRpc.mock.calls[0][1] as { p_accounts: Array<Record<string, unknown>> }).p_accounts.find((a) => a.uid === 'ACC003')!
+    }
+    const cashRow = (overrides: Record<string, unknown>) => ({ id: 'cash-1', iban: ACCOUNTS.find((a) => a.uid === 'ACC003')!.iban, currency: 'SEK', ledger_account: '1940', bank_connection_id: 'bc-old', enabled: false, balance_updated_at: OFF_SINCE, ...overrides })
+
+    for (const rows of [[cashRow({})], [cashRow({ bank_connection_id: null, enabled: true })]]) {
+      const kept = await finalized(rows)
+      expect(kept).toMatchObject({ enabled: true, balance_updated_at: OFF_SINCE })
+      expect(kept).not.toHaveProperty('balance')
+      expect(kept).not.toHaveProperty('available_balance')
+    }
+
+    for (const rows of [[], [cashRow({ enabled: true })], [cashRow({}), cashRow({ id: 'cash-2', enabled: true })], [cashRow({ balance_updated_at: null })]]) {
+      const listed = await finalized(rows)
+      expect(listed).toHaveProperty('balance')
+      expect(listed.balance_updated_at).not.toBe(OFF_SINCE)
+    }
+  })
+
   it('answers valid again for a row already awaiting selection, and the consent over as its own code', async () => {
     mocks.connect.mockReturnValue(fakeConnect())
     const stored = [{ uid: 'ACC003', currency: 'SEK', enabled: true, iban: 'SE8050000000052131234567', ledger_account: '1930' }]

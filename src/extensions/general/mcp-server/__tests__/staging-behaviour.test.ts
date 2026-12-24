@@ -395,6 +395,8 @@ function createRecordingClient(
     // A read for the posted storno of a verifikat (storno-target.ts) finds
     // none: no verifikat here is corrected yet.
     let stornoRead = false
+    // A read for another row than the one held (a name twin) finds none.
+    let otherRowRead = false
     const chain: unknown = new Proxy(
       {},
       {
@@ -402,7 +404,7 @@ function createRecordingClient(
           if (prop === 'then') {
             return (resolve: (value: unknown) => void) =>
               resolve(
-                empty.includes(table) || stornoRead
+                empty.includes(table) || stornoRead || otherRowRead
                   ? { data: single ? null : [], error: null, count: 0 }
                   : { data: single ? row : [row], error: null, count: counts[table] ?? 1 },
               )
@@ -425,6 +427,12 @@ function createRecordingClient(
               if (column === 'reverses_id') stornoRead = true
               const byId = column === 'id' ? rowsById[table]?.[String(value)] : undefined
               if (byId) row = { ...row, id: value, ...byId }
+              return chain
+            }
+          }
+          if (prop === 'neq') {
+            return (column: string, value: unknown) => {
+              if (column === 'id' && value === row.id) otherRowRead = true
               return chain
             }
           }
@@ -797,6 +805,19 @@ const K3_TRANSITION = {
 const MARCH_DRAFT = { status: 'draft', period_year: 2026, period_month: 3, deviation_period_start: null, deviation_period_end: null }
 
 const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
+  // The byrå's hours: an owner of the team, the company it invoices from, and
+  // one hour at the firm's own price for a client with a customer card.
+  gnubok_invoice_byra_time: {
+    args: { through: '2026-11-30', clients: [{ client_name: 'Alfa AB' }] },
+    rows: {
+      team_members: { team_id: SOME_UUID, role: 'owner', teams: { id: SOME_UUID, name: 'Byrån', kind: 'byra' } },
+      company_members: { role: 'owner' },
+      byra_invoicing: { company_id: COMPANY_ID, default_hourly_rate: 900 },
+      byra_time_entries: { user_id: USER_ID, company_id: null, client_name: 'Alfa AB', activity: 'Lön', worked_on: '2026-11-03', hours: 1, billable_hours: 1, note: null },
+      customers: { name: 'Alfa AB', customer_type: 'swedish_business', org_number: null, language: 'sv' },
+    },
+    empty: ['articles', 'byra_client_agreements', 'byra_billed_periods'],
+  },
   // Kapital och utdelning (Bolaget, generated only while BOLAGET_COMPANY_IDS
   // names a company): an aktiebolag whose aktiebok holds one owner of 1 000
   // A-shares, a dividend decided at the årsstämma (booked for the payout), a
@@ -1679,12 +1700,10 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
     args: { is_active: false },
     rows: { account_dimension_rules: { rule_type: 'required', value_id: null } },
   },
-  // A learned booking rule: renamed, or paused. Every read of the table
-  // answers the same row, so the rename's name-twin read finds an inactive
-  // one, which never refuses (the active-template read filters in SQL).
+  // A learned booking rule: renamed, or paused.
   gnubok_rename_counterparty_template: {
     args: { counterparty_name: 'Hallon' },
-    rows: { categorization_templates: { counterparty_name: 'hallon ab 4471', counterparty_aliases: [], debit_account: '6211', credit_account: '1930', is_active: false, mode: 'paused', always_review: false } },
+    rows: { categorization_templates: { counterparty_name: 'hallon ab 4471', counterparty_aliases: [], debit_account: '6211', credit_account: '1930', is_active: true, mode: 'propose', always_review: false } },
   },
   gnubok_update_counterparty_template: {
     args: { mode: 'paused' },

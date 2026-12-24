@@ -99,6 +99,8 @@ export interface MemorySupabase {
   rpcs: Map<string, (args: Record<string, unknown>) => unknown>
   /** Every write, in order: [table, operation, payload]. */
   writes: [string, 'insert' | 'update' | 'delete', Row][]
+  /** The columns of every read, in order: [table, columns]. The rows are answered whole whatever was asked for. */
+  selects: [string, string][]
   /** Make every `${table}:${operation}` call answer this error (tests of failure paths). */
   failures: Map<string, { message: string; code?: string }>
 }
@@ -106,6 +108,7 @@ export interface MemorySupabase {
 export function createMemorySupabase(): MemorySupabase {
   const tables = new Map<string, Row[]>()
   const writes: MemorySupabase['writes'] = []
+  const selects: MemorySupabase['selects'] = []
   const failures: MemorySupabase['failures'] = new Map()
   const rpcs = new Map<string, (args: Record<string, unknown>) => unknown>([
     ['collection_obligation_counts', () => [{ open_cases: 0, unbooked_collected_payments: 0, unbooked_settlements: 0 }]],
@@ -255,7 +258,8 @@ export function createMemorySupabase(): MemorySupabase {
     }
 
     const chain = {
-      select(_columns?: string, options?: { count?: string; head?: boolean }) {
+      select(columns?: string, options?: { count?: string; head?: boolean }) {
+        selects.push([table, columns ?? '*'])
         if (options?.head) countHead = true
         return chain
       },
@@ -364,6 +368,7 @@ export function createMemorySupabase(): MemorySupabase {
     },
     rpcs,
     writes,
+    selects,
     failures,
   }
 }

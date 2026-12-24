@@ -19,6 +19,7 @@ import { RESULT_CLASS_LABELS as CLASS_LABELS } from './result-class-labels'
 import { RESULT_AFTER_FINANCIAL_LABEL, splitClass8 } from './class-8-groups'
 import { dbError } from '@/lib/errors/db-error'
 import { requireFiscalPeriod } from '@/lib/bookkeeping/fiscal-period-row'
+import { fetchTimeLimitedDimensions } from '@/lib/bookkeeping/dimension-carry'
 
 /**
  * Resultatrapport: operational P&L report.
@@ -73,14 +74,19 @@ export async function generateResultatrapport(
   // Prior-period comparison. Full period: the previous fiscal period.
   // Narrowed range: the same window shifted one year back (#862), so
   // "Hittills i år" compares against the same dates last year.
-  // Dimension filter: no comparison at all; project codes are time-limited
-  // under K2/K3 (registry start/end dates), so "this code last year" may be
-  // a different project entirely: drop the column rather than compare
+  // Dimension filter: the comparison is filtered on the same codes, and only
+  // where a code names the same thing every year (kostnadsställe). Project
+  // codes are time-limited under K2/K3 (registry start/end dates), and so are
+  // those of a dimension under projekt: "this code last year" may be a
+  // different project entirely, so drop the column rather than compare
   // unrelated activity (#862 review).
   const hasRange = Boolean(options?.fromDate || options?.toDate)
-  const isFullPeriod = !hasRange && !options?.dimensions
   const readPrior = async (): Promise<{ rows: TrialBalanceRow[]; info: { start: string; end: string } | null }> => {
-    if (isFullPeriod) {
+    if (options?.dimensions) {
+      const timeLimited = await fetchTimeLimitedDimensions(supabase, companyId)
+      if (Object.keys(options.dimensions).some((dimNo) => timeLimited.has(dimNo))) return { rows: [], info: null }
+    }
+    if (!hasRange) {
       // The year ending the day before this one starts: the continuity link
       // when it is adjacent, the date otherwise (multi-year SIE imports created
       // before the importer set previous_period_id), never a year across a gap.
@@ -95,10 +101,10 @@ export async function generateResultatrapport(
       // closed, so without it the comparison column reads zero throughout.
       const priorTb = await generateTrialBalance(supabase, companyId, prior.id, {
         closingEntry: 'exclude-all-year-end',
+        dimensions: options?.dimensions,
       })
       return { rows: filterPnl(priorTb.rows), info: { start: prior.period_start, end: prior.period_end } }
     }
-    if (!hasRange || options?.dimensions) return { rows: [], info: null }
     // Same window, prior year. Shift the window back one year (leap-day
     // clamped) and read activity from whichever fiscal period(s) cover the
     // shifted dates: brutet räkenskapsår can split a calendar window across
@@ -133,6 +139,7 @@ export async function generateResultatrapport(
           closingEntry: 'exclude-all-year-end',
           fromDate: part.from,
           toDate: part.to,
+          dimensions: options?.dimensions,
         }),
       ),
     )

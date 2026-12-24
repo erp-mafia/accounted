@@ -14,7 +14,7 @@ import {
 } from '@/components/icons'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { RowFailure, useRowFailure } from '@/components/ui/row-failure'
+import { RowFailure, useHeaderFailure, useRowFailure } from '@/components/ui/row-failure'
 import { PageHeader } from '@/components/ui/page-header'
 import { TableSkeleton } from '@/components/ui/table-skeleton'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
@@ -190,6 +190,8 @@ export default function RotRutOverviewPage() {
   const [busyId, setBusyId] = useState<string | null>(null)
   // A failed mark, cancel or download says so under the request's row (RowFailure), never in a toast.
   const { failureFor, fail: failRow, clear: clearRowFailure } = useRowFailure()
+  // Importera beslut sits in the top bar: its failure is said under the bar.
+  const headerFailure = useHeaderFailure()
   const [importing, setImporting] = useState(false)
   const [linkingRequest, setLinkingRequest] = useState<PayoutRequest | null>(null)
 
@@ -369,12 +371,13 @@ export default function RotRutOverviewPage() {
   async function importBeslut(file: File) {
     if (!canWrite || importing) return
     setImporting(true)
+    headerFailure.clear()
     try {
       let parsed: unknown
       try {
         parsed = JSON.parse(await file.text())
       } catch {
-        toast({ title: t('import_failed_title'), description: t('import_invalid_json'), variant: 'destructive' })
+        headerFailure.fail(`${t('import_failed_title')}: ${t('import_invalid_json')}`)
         return
       }
       const response = await fetch('/api/rot-rut/beslut/import', {
@@ -383,32 +386,24 @@ export default function RotRutOverviewPage() {
         body: JSON.stringify(parsed),
       })
       if (!response.ok) {
-        toast({
-          title: t('import_failed_title'),
-          description: await getResponseErrorMessage(response, 'invoice', locale),
-          variant: 'destructive',
-        })
+        headerFailure.fail(`${t('import_failed_title')}: ${await getResponseErrorMessage(response, 'invoice', locale)}`)
         return
       }
       const body = (await response.json()) as { data: BeslutImportResult }
       const failed = body.data.results.filter((r) => r.status === 'error')
-      toast({
-        title: t('import_done_title'),
-        description:
-          t('import_done_description', {
-            imported: body.data.imported,
-            already: body.data.already_imported,
-            errors: body.data.errors,
-          }) + (failed.length > 0 ? ' ' + failed.map((r) => `${r.namn}: ${r.error ?? ''}`).join(' ') : ''),
-        variant: body.data.errors > 0 && body.data.imported === 0 ? 'destructive' : undefined,
-      })
+      const summary =
+        t('import_done_description', {
+          imported: body.data.imported,
+          already: body.data.already_imported,
+          errors: body.data.errors,
+        }) + (failed.length > 0 ? ' ' + failed.map((r) => `${r.namn}: ${r.error ?? ''}`).join(' ') : '')
+      // Nothing imported and some refused is a failure, said under the bar; a
+      // mixed result is a done message that lists the refused ones.
+      if (body.data.errors > 0 && body.data.imported === 0) headerFailure.fail(`${t('import_failed_title')}: ${summary}`)
+      else toast({ title: t('import_done_title'), description: summary })
       await load()
     } catch (error) {
-      toast({
-        title: t('import_failed_title'),
-        description: getErrorMessage(error, { context: 'invoice', locale }),
-        variant: 'destructive',
-      })
+      headerFailure.fail(`${t('import_failed_title')}: ${getErrorMessage(error, { context: 'invoice', locale })}`)
     } finally {
       setImporting(false)
       if (fileInputRef.current) fileInputRef.current.value = ''
@@ -494,6 +489,7 @@ export default function RotRutOverviewPage() {
             </Button>
           </div>
         }
+        failure={headerFailure.failure}
       />
 
       {loadError?.kind === 'refresh' ? (

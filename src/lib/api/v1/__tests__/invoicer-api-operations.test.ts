@@ -388,8 +388,12 @@ describe("the v1 endpoints the role's scopes reach", () => {
         // refused in the handler: mark-sent's paid_at_issue
         // (roleMayIssueInvoicePaid), create's is_self_billed and
         // link-credit-note's journal_entry_id (INVOICER_API_INPUT_ROUTES).
+        // byra-invoicing.create-invoices asks for more than the role by itself:
+        // an owner or admin of the byrå team who keeps the company's books
+        // (lib/byra/time/invoicing/load.ts invoicingScope).
         'articles.create',
         'articles.list',
+        'byra-invoicing.create-invoices',
         'customers.bulk-create',
         'customers.create',
         'customers.delete',

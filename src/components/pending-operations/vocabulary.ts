@@ -232,6 +232,7 @@ export const SINGLE_ACTION_WARNING_KEYS: Readonly<Record<string, string>> = {
   change_supplier_invoice_supplier: 'warning_change_supplier_invoice_supplier',
   delete_dimension: 'warning_delete_dimension',
   create_invoice: 'warning_create_invoice',
+  create_byra_time_invoices: 'warning_create_byra_time_invoices',
   create_self_billed_invoice: 'warning_create_self_billed_invoice',
   categorize_transaction: 'warning_categorize_transaction',
   match_transaction_invoice: 'warning_match_transaction_invoice',

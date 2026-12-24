@@ -151,10 +151,10 @@ export const FIRST_READ_LOOKBACK_DAYS = 30
 export const BACKFILL_MAX_DAYS = 548
 /**
  * Catch-ups under way at once, and moved on in one run, at most. The others
- * wait their turn (a catch-up begins only while fewer are under way, one with
- * no room in its company's day not counted), so the catch-ups of many new
- * mailboxes never take the run's time, or the AI's pace, from every mailbox's
- * new mail.
+ * wait their turn (a catch-up begins only while fewer are under way, one in
+ * a paused mailbox, or with no room in its company's day, not counted), so
+ * the catch-ups of many new mailboxes never take the run's time, or the AI's
+ * pace, from every mailbox's new mail.
  */
 export const MAX_CATCH_UPS = 10
 /**
@@ -183,8 +183,13 @@ export const DEFAULT_RATE_LIMIT_WAIT_SECONDS = 15 * 60
  * every other mailbox would meet too.
  */
 export const KEY_LIMITED_AFTER = 2
-/** How long a mailbox Connect cannot read for us (another account's token, no mailbox) is left before it is tried again. */
-export const READER_PAUSE_MS = 24 * 60 * 60 * 1000
+/**
+ * How long a mailbox Connect cannot read for us (another account's token, no
+ * mailbox) is left before it is tried again. An hour: the refusal may be a
+ * passing fault at the provider, and one that stands costs a call an hour,
+ * fewer than a mailbox that is read.
+ */
+export const READER_PAUSE_MS = 60 * 60 * 1000
 /**
  * The Inkorg quota (lib/rate-limits/inbox.ts: 30 a minute, 500 a day, per
  * company) is shared with uploads, the intake address and WhatsApp. The reader
@@ -601,6 +606,7 @@ export async function runMailReader(run: MailReaderRun, deps: MailReaderDeps = {
   const quotaShort = new Set<string>()
   // Connect's rate-limit refusals since a call was last answered (KEY_LIMITED_AFTER).
   const pace = { limitedInARow: 0 }
+  const waitsPast = (mailbox: ReadableMailbox, at: number): boolean => mailbox.nextReadAt !== null && Date.parse(mailbox.nextReadAt) > at
   // Whether a company's day has room for its catch-ups (catchUpDayRoom), read once a run. Without it a catch-up takes
   // no turn and holds no place: it goes on in the evening, or tomorrow. A day that cannot be read has none.
   const catchUpRoom = new Map<string, boolean>()
@@ -613,11 +619,13 @@ export async function runMailReader(run: MailReaderRun, deps: MailReaderDeps = {
     }
     return room
   }
-  // Catch-ups: under way now (begun, not done, and with room today), and moved on this run (MAX_CATCH_UPS). A push
-  // names only some mailboxes, so only a run over every mailbox, which sees them all, begins one.
+  // Catch-ups: under way now (begun, not done, not waiting past the next run, as in a paused mailbox, and with room
+  // today), and moved on this run (MAX_CATCH_UPS). A push names only some mailboxes, so only a run over every mailbox,
+  // which sees them all, begins one.
+  const nextRun = now() + DEFAULT_RATE_LIMIT_WAIT_SECONDS * 1000
   let catchUpsUnderWay = 0
   for (const { companyId, mailbox } of queue) {
-    if (catchUpOf(mailbox) === 'running' && (await hasCatchUpRoom(companyId))) catchUpsUnderWay += 1
+    if (catchUpOf(mailbox) === 'running' && !waitsPast(mailbox, nextRun) && (await hasCatchUpRoom(companyId))) catchUpsUnderWay += 1
   }
   let catchUpsMoved = 0
 
@@ -635,7 +643,7 @@ export async function runMailReader(run: MailReaderRun, deps: MailReaderDeps = {
       summary.watched += 1
       continue
     }
-    if (quotaShort.has(companyId) || (mailbox.nextReadAt && Date.parse(mailbox.nextReadAt) > now())) {
+    if (quotaShort.has(companyId) || waitsPast(mailbox, now())) {
       summary.waiting += 1
       continue
     }

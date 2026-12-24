@@ -11,6 +11,7 @@ import {
   DialogHeader,
   DialogTitle,
   useDialogFailure,
+  DialogConsequence,
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -333,9 +334,13 @@ export default function MarkOrderBookedDialog({
         )}
 
         <DialogFooter>
-          {failure && <DialogFailure>{failure}</DialogFailure>}
+          {failure ? (
+            <DialogFailure>{failure}</DialogFailure>
+          ) : !failures ? (
+            <DialogConsequence>{t('mark_consequence')}</DialogConsequence>
+          ) : null}
           {failures ? (
-            <Button variant="outline" onClick={() => onOpenChange(false)}>
+            <Button onClick={() => onOpenChange(false)}>
               {t('bulk_close')}
             </Button>
           ) : (

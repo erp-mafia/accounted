@@ -90,7 +90,7 @@ export const PATCH = withRouteContext<{ params: Promise<{ id: string }> }>(
     // received self-billing document) may be edited.
     const { data: existing, error: fetchError } = await supabase
       .from('invoices')
-      .select('id, status, invoice_number, journal_entry_id, is_self_billed, credited_invoice_id, document_type, quote_status, deduction_personnummer_encrypted, deduction_personnummer_last4, vat_treatment_override, delivery_country')
+      .select('id, status, invoice_number, journal_entry_id, is_self_billed, credited_invoice_id, document_type, quote_status, deduction_personnummer_encrypted, deduction_personnummer_last4, vat_treatment_override, delivery_country, payment_link_url')
       .eq('id', id)
       .eq('company_id', companyId!)
       .single()
@@ -205,10 +205,16 @@ export const PATCH = withRouteContext<{ params: Promise<{ id: string }> }>(
             return rest
           })()
         : build.invoiceFields
+    const linkChanged = updateFields.payment_link_url !== (existing.payment_link_url ?? null)
     const { data: updated, error: updateError } = await supabase
       .from('invoices')
       .update({
         ...updateFields,
+        // The id marks a link we made (holdsPaymentLinkOfEarlierTry), so it
+        // goes when the link does. A link left as it was is not written at
+        // all: a send can have given the draft another one since it was read.
+        payment_link_url: linkChanged ? updateFields.payment_link_url : undefined,
+        stripe_payment_link_id: linkChanged ? null : undefined,
         payment_cash_account_id: payeeFields.payment_cash_account_id,
         payment_details: payeeFields.payment_details,
         updated_at: new Date().toISOString(),

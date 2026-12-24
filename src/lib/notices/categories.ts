@@ -26,7 +26,7 @@ import { isOutsideTruthStale } from '@/lib/reconciliation/schemas'
 import { readSkatteverketConnection, type SkatteverketConnectionState } from '@/lib/skatteverket/connection-state'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { switchStateFor, type CompanySwitchState } from '@/lib/bank-feed/switch-campaign'
-import { switchDeepLink } from '@/lib/bank-feed/switch-link'
+import { switchLinkFor } from '@/lib/bank-feed/switch-link'
 import { kivraPendingLongEnough } from '@/lib/inkorg/kivra-activation-watch'
 import { WAYS_IN_HREF } from '@/lib/navigation/settings-sections'
 import { expiringBankConnectionsFrom, storedSkvSessionNeedsReconnect } from './predicates'
@@ -280,7 +280,7 @@ export function bankSwitchNeededNotice(state: CompanySwitchState): Notice | null
       messageKey: one ? (bankName ? 'bank_switch_stopped_one' : 'bank_switch_stopped_one_unnamed') : 'bank_switch_stopped_many',
       messageParams: params,
       actionKey: 'bank_switch_action',
-      actionHref: one ? switchDeepLink(one.connection_id) : '/settings/connections',
+      actionHref: switchLinkFor(state),
     }
   }
   return {
@@ -290,7 +290,7 @@ export function bankSwitchNeededNotice(state: CompanySwitchState): Notice | null
     messageKey: one ? 'bank_switch_update_one' : 'bank_switch_update_many',
     messageParams: params,
     actionKey: 'bank_switch_here',
-    actionHref: one ? switchDeepLink(one.connection_id) : '/settings/connections',
+    actionHref: switchLinkFor(state),
   }
 }
 

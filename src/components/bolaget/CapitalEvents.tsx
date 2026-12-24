@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { BolagetHeader } from './BolagetHeader'
 import { Button } from '@/components/ui/button'
@@ -11,7 +11,8 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
 import { AttnLine } from '@/components/ui/attn-line'
-import { Dialog, DialogConsequence, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogConsequence, DialogContent, DialogFailure, DialogFooter, DialogHeader, DialogTitle, useDialogFailure } from '@/components/ui/dialog'
+import { RowFailure, useRowFailure } from '@/components/ui/row-failure'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { LIST_BLEED_CLASS, TD_CLASS, TH_CLASS, QUIET_LINK_CLASS, VTD_CLASS, VTH_CLASS } from '@/components/ui/dry-table'
 import { ContextPicker } from '@/components/common/ContextPicker'
@@ -166,6 +167,14 @@ export function CapitalEvents() {
   const [preview, setPreview] = useState<Preview | null>(null)
   // Cancelling a booked or paid dividend: the stornos it posts, previewed before it is confirmed.
   const [cancelling, setCancelling] = useState<{ dividend: PageData['dividends'][number]; reversals: Array<{ role: 'payout' | 'decision'; voucher: string; entry_date: string }> } | null>(null)
+  // A refused save is said where it was pressed: the open dialog's footer
+  // (confirmFooter and the cancel dialog), a dividend row's own action under
+  // that row, KU31's Spara beside it; never in a toast.
+  const [dialogFailure, setDialogFailure] = useDialogFailure(
+    Boolean(dividendForm || action || contributionForm || changeForm || changeBook || ledger || cancelling),
+  )
+  const { failureFor, fail: failRow, clear: clearRow } = useRowFailure()
+  const [ku31Failure, setKu31Failure] = useState<string | null>(null)
 
   const fail = useCallback(
     (title: string, body: unknown) => toast({ title, description: getErrorMessage(body, { locale, fallback: title }), variant: 'destructive' }),
@@ -226,13 +235,18 @@ export function CapitalEvents() {
     return [...set].sort((a, b) => b - a)
   }, [data, ku31Year])
 
-  async function post(url: string, body: unknown, dryRun: boolean, failTitle: string): Promise<{ ok: boolean; data?: Preview; warnings?: Array<{ message_sv: string; message_en: string }> }> {
+  /** With rowKey (a row's own action), a refusal is said under that row; otherwise in the open dialog's footer. */
+  async function post(url: string, body: unknown, dryRun: boolean, failTitle: string, rowKey?: string): Promise<{ ok: boolean; data?: Preview; warnings?: Array<{ message_sv: string; message_en: string }> }> {
     setBusy(true)
+    setDialogFailure(null)
+    clearRow()
     try {
       const res = await fetch(`${url}${dryRun ? '?dry_run=true' : ''}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
       const json = await res.json().catch(() => ({}))
       if (!res.ok) {
-        fail(failTitle, json)
+        const text = `${failTitle}: ${getErrorMessage(json, { locale, fallback: failTitle })}`
+        if (rowKey) failRow(rowKey, text)
+        else setDialogFailure(text)
         return { ok: false }
       }
       return { ok: true, data: json.data as Preview, warnings: json.warnings }
@@ -304,13 +318,13 @@ export function CapitalEvents() {
   }
 
   async function cancelDividend(dividendId: string) {
-    const result = await post(`/api/bolaget/capital/dividends/${dividendId}/cancel`, {}, false, t('cancel_failed'))
+    const result = await post(`/api/bolaget/capital/dividends/${dividendId}/cancel`, {}, false, t('cancel_failed'), dividendId)
     if (result.ok) done(t('cancel_saved'))
   }
 
   /** A booked or paid dividend is undone by storno: say which verifikat get one before it posts (convention 10). */
   async function openCancel(d: PageData['dividends'][number]) {
-    const result = await post(`/api/bolaget/capital/dividends/${d.dividend_id}/cancel`, {}, true, t('cancel_failed'))
+    const result = await post(`/api/bolaget/capital/dividends/${d.dividend_id}/cancel`, {}, true, t('cancel_failed'), d.dividend_id)
     if (!result.ok) return
     const data = result.data ?? {}
     setCancelling({
@@ -331,6 +345,7 @@ export function CapitalEvents() {
 
   async function saveKu31() {
     setBusy(true)
+    setKu31Failure(null)
     try {
       const res = await fetch(`/api/bolaget/capital/ku31/${ku31Year}`, {
         method: 'PUT',
@@ -343,7 +358,7 @@ export function CapitalEvents() {
         }),
       })
       const body = await res.json().catch(() => ({}))
-      if (!res.ok) return fail(t('ku31_save_failed'), body)
+      if (!res.ok) return setKu31Failure(`${t('ku31_save_failed')}: ${getErrorMessage(body, { locale, fallback: t('ku31_save_failed') })}`)
       toast({ title: t('ku31_saved') })
       // Read again and not taken from the answer: another year can be chosen by now, or a read from before the save under way.
       loadKu31()
@@ -557,6 +572,7 @@ export function CapitalEvents() {
   function confirmFooter(onCancel: () => void, submit: (dryRun: boolean) => void, confirmLabel: string) {
     return (
       <DialogFooter>
+        {dialogFailure && <DialogFailure>{dialogFailure}</DialogFailure>}
         <Button variant="ghost" onClick={onCancel} disabled={busy}>
           {t('cancel')}
         </Button>
@@ -701,7 +717,8 @@ export function CapitalEvents() {
             </thead>
             <tbody>
               {dividends.map((d) => (
-                <tr key={d.dividend_id} className="group hover:bg-secondary/35">
+                <Fragment key={d.dividend_id}>
+                <tr className="group hover:bg-secondary/35">
                   <td className={cn(TD_CLASS, 'date-figures')}>
                     <button type="button" className={NAME_LINK_CLASS} onClick={() => setSplit(d)}>
                       {formatDate(d.decided_on)}
@@ -748,6 +765,14 @@ export function CapitalEvents() {
                     )}
                   </td>
                 </tr>
+                {failureFor(d.dividend_id) && (
+                  <tr>
+                    <td colSpan={6} className="px-2 pb-2">
+                      <RowFailure>{failureFor(d.dividend_id)}</RowFailure>
+                    </td>
+                  </tr>
+                )}
+                </Fragment>
               ))}
             </tbody>
           </table>
@@ -897,6 +922,7 @@ export function CapitalEvents() {
                   {t('ku31_save')}
                 </Button>
               )}
+              <RowFailure className="basis-full">{ku31Failure}</RowFailure>
               {data?.can_download_ku31 && ku31.ready ? (
                 <Button variant="outline" asChild>
                   <a href={`/api/bolaget/capital/ku31/${ku31Year}/file`}>
@@ -1184,7 +1210,7 @@ export function CapitalEvents() {
             </div>
           )}
           <DialogFooter>
-            <DialogConsequence>{t('cancel_consequence')}</DialogConsequence>
+            {dialogFailure ? <DialogFailure>{dialogFailure}</DialogFailure> : <DialogConsequence>{t('cancel_consequence')}</DialogConsequence>}
             <Button variant="ghost" onClick={() => setCancelling(null)} disabled={busy}>
               {tCommon('close')}
             </Button>

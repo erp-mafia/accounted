@@ -111,10 +111,10 @@ export const ENABLE_BANKING_CLOSED_MESSAGE = 'Den gamla bankkopplingen tar inte 
 export function enableBankingClosedMessage(bankName: string | null | undefined): string {
   const bank = (bankName ?? '').trim()
   if (!bank) {
-    return `${ENABLE_BANKING_CLOSED_MESSAGE} Koppla banken med BankID under Kopplingar i stället, eller importera kontoutdrag som fil om banken inte finns där.`
+    return `${ENABLE_BANKING_CLOSED_MESSAGE} Koppla banken med BankID under Inställningar → Källor → Bank i stället, eller importera kontoutdrag som fil om banken inte finns där.`
   }
   return bankCoveredByOpenPayments(bank)
-    ? `${ENABLE_BANKING_CLOSED_MESSAGE} Koppla ${bank} med BankID under Kopplingar i stället, så hämtas transaktionerna genom den nya leverantören.`
+    ? `${ENABLE_BANKING_CLOSED_MESSAGE} Koppla ${bank} med BankID under Inställningar → Källor → Bank i stället, så hämtas transaktionerna genom den nya leverantören.`
     : `${ENABLE_BANKING_CLOSED_MESSAGE} ${bank} nås inte av den nya leverantören: importera kontoutdrag därifrån som fil under Importera, Bankfil.`
 }
 

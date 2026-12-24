@@ -55,7 +55,8 @@ describe('lists on the shared selection', () => {
     'app/(dashboard)/invoices/page.tsx',
     'app/(dashboard)/supplier-invoices/page.tsx',
     'app/(dashboard)/orders/page.tsx',
-    'app/(dashboard)/pending/page.tsx',
+    // Att godkänna's selection, shared with the Inkorg's Godkänn.
+    'components/pending-operations/bulk/use-bulk-approval.tsx',
     'app/(dashboard)/skattekonto/page.tsx',
     'components/bookkeeping/ChartOfAccountsManager.tsx',
     'components/payments/PaymentOrdersPage.tsx',
@@ -73,7 +74,7 @@ describe('lists on the shared selection', () => {
   // pane) and the transactions page its two-selection bar; the rest use the
   // shared one.
   it.each([
-    'app/(dashboard)/pending/page.tsx',
+    'components/pending-operations/bulk/BulkApproveBar.tsx',
     'app/(dashboard)/skattekonto/page.tsx',
     'components/bookkeeping/ChartOfAccountsManager.tsx',
     'components/payments/PaymentOrdersPage.tsx',

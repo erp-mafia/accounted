@@ -1,6 +1,7 @@
 'use client'
 
 import { useState } from 'react'
+import Link from 'next/link'
 import { useLocale, useTranslations } from 'next-intl'
 import { useCompanySettings } from '@/lib/reference-data/hooks'
 import { useCompany } from '@/contexts/CompanyContext'
@@ -16,6 +17,7 @@ import {
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
+import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -458,7 +460,22 @@ function NewEmployeeForm({ onCreated, onCancel }: { onCreated: () => void; onCan
             </Field>
             {salaryType === 'monthly' ? (
               <Field label={tEmployee('form_monthly_salary')} htmlFor="monthly_salary" required>
-                <Input id="monthly_salary" name="monthly_salary" type="number" step="0.01" min="1" required />
+                <Input
+                  id="monthly_salary"
+                  name="monthly_salary"
+                  type="number"
+                  step="0.01"
+                  min="1"
+                  required
+                  aria-describedby="no_pay_hint"
+                  // 0 is an owner who takes no salary: say the way on, not the
+                  // browser's "must be at least 1".
+                  onChange={(e) =>
+                    e.target.setCustomValidity(
+                      e.target.value !== '' && Number(e.target.value) === 0 ? tEmployee('form_monthly_salary_zero') : '',
+                    )
+                  }
+                />
               </Field>
             ) : (
               <Field label={tEmployee('form_hourly_rate')} htmlFor="hourly_rate" required>
@@ -466,6 +483,17 @@ function NewEmployeeForm({ onCreated, onCancel }: { onCreated: () => void; onCan
               </Field>
             )}
           </div>
+          {/* An individuppgift is only for someone who got pay, a benefit or
+              travel compensation (SFL 26 kap. 19 a-19 c §§). */}
+          <p id="no_pay_hint" className="text-xs text-muted-foreground">
+            {tEmployee.rich('form_no_pay_hint', {
+              link: (chunks) => (
+                <Link href="/salary" className={QUIET_LINK_CLASS}>
+                  {chunks}
+                </Link>
+              ),
+            })}
+          </p>
           {asksRegionalSupport && (
             <div className="flex items-start gap-2">
               <Checkbox

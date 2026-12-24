@@ -5,8 +5,9 @@ import { Button } from '@/components/ui/button'
 import { DialogFooter } from '@/components/ui/dialog'
 import { VerificationStateText } from '@/components/payments/VerificationStateText'
 import { useFormat } from '@/lib/hooks/use-format'
+import { verificationRequiredFor } from '@/lib/payments/orders/readiness'
 import { FORM_OUT_STATES, RENEWAL_DUE_STATES, type VerificationState } from '@/lib/payments/orders/verification-state'
-import type { FlowState } from '../connect-flow-reducer'
+import { flowAccountContext, type FlowState } from '../connect-flow-reducer'
 import type { VerificationStartKind } from '../use-bank-connect-controller'
 
 /** Step 0 (switch only): what changes, in three lines (the provider is named behind the title's "?"). */
@@ -128,8 +129,9 @@ export function DoneStep({ state, onClose }: { state: FlowState; onClose: () => 
   const count = viewAccounts.length > 0 ? viewAccounts.filter((a) => a.enabled).length : Object.values(state.selection).filter((c) => c.enabled).length
   const syncLine = firstSyncLine(state, t)
   // Payments are available to the company when a verification status was
-  // read at all (the offer itself is shown only while unverified).
-  const paymentsAvailable = state.verification !== null || state.paymentsOffered === true
+  // read at all (the offer itself is shown only while unverified). A private
+  // account's payments wait for no verification: nothing is said about one.
+  const paymentsAvailable = (state.verification !== null || state.paymentsOffered === true) && verificationRequiredFor(flowAccountContext(state))
   const verificationState = state.verificationState
   const paymentsLine = !paymentsAvailable
     ? null

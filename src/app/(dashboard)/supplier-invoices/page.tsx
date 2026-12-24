@@ -71,6 +71,7 @@ import {
   isToPayInList,
   DEFAULT_SUPPLIER_INVOICE_LIST_TAB,
   listTabFromParam,
+  rowsInYear,
   SUPPLIER_INVOICE_LIST_TABS,
   type SupplierInvoiceListTab as ListTab,
 } from '@/lib/supplier-invoices/list-tabs'
@@ -528,16 +529,14 @@ export default function SupplierInvoicesPage() {
 
   // The search and the year first, then the tab: what the search finds that
   // the tab leaves out is counted below the list.
-  const searchedInvoices = invoices.filter((inv) => {
-    // The OCR too (lib/supplier-invoices/list-search.ts): a bank row or a
-    // payment advice may carry nothing else.
-    const matchesSearch = supplierInvoiceMatchesSearch(inv, searchTerm) !== null
-    const matchesFy =
-      !fyPeriod ||
-      (inv.invoice_date >= fyPeriod.period_start && inv.invoice_date <= fyPeriod.period_end)
-    return matchesSearch && matchesFy
-  })
-  const filteredInvoices = searchedInvoices.filter(TAB_FILTER[activeTab])
+  // The OCR too (lib/supplier-invoices/list-search.ts): a bank row or a
+  // payment advice may carry nothing else.
+  const matchingInvoices = invoices.filter((inv) => supplierInvoiceMatchesSearch(inv, searchTerm) !== null)
+  const { rows: searchedInvoices } = rowsInYear(matchingInvoices, fyPeriod)
+  const { rows: filteredInvoices, outsideYear } = rowsInYear(matchingInvoices.filter(TAB_FILTER[activeTab]), fyPeriod)
+  // Said on the segments, whose counts cover every year. The Status picker's
+  // views carry no count, and a paid invoice of another year is not missed.
+  const otherYearsCount = (SEGMENT_TABS as readonly ListTab[]).includes(activeTab) ? outsideYear : 0
   // Invoices the search finds that the tab leaves out. A search on the
   // default view for a paid invoice must not read as "not registered", or the
   // invoice is registered twice: one line under the list says how many and
@@ -676,11 +675,11 @@ export default function SupplierInvoicesPage() {
     [],
   )
 
-  // Each segment's count, over every year (the rows follow the sidebar's year).
+  // Each segment's count, over every year (the rows follow the sidebar's year;
+  // otherYearsLine says how many it leaves out).
   const segmentCounts = Object.fromEntries(
     SEGMENT_TABS.map((tab) => [tab, invoices.filter(TAB_FILTER[tab]).length]),
   ) as Record<(typeof SEGMENT_TABS)[number], number>
-  const outstandingCount = segmentCounts.outstanding
   // The invoices that wait on their attest: the Registrerade segment carries their mark.
   const attestWaiting = attestWaitCount(invoices)
 
@@ -859,6 +858,16 @@ export default function SupplierInvoicesPage() {
       </span>
       <Button variant="link" onClick={() => changeTab('all')}>
         {t('show_all')}
+      </Button>
+    </div>
+  )
+  // The invoices the segment counts and the chosen year leaves out, one click
+  // away: under the rows, or in their place when the year has none.
+  const otherYearsLine = otherYearsCount > 0 && (
+    <div className="flex flex-wrap items-center gap-x-3 py-3 text-[13px] text-muted-foreground">
+      <span>{t('hidden_other_years', { count: otherYearsCount })}</span>
+      <Button variant="link" onClick={() => followPeriodId(null)}>
+        {tFiscalYear('empty_show_all')}
       </Button>
     </div>
   )
@@ -1055,38 +1064,42 @@ export default function SupplierInvoicesPage() {
         // the loading line below says it is coming, or the line above says
         // the read failed. A search of spaces only finds every row, so it
         // takes the empty states below.
-        hiddenHitsLine ||
-        (wholeRegisterLoaded && (
-          <div className="flex flex-wrap items-center gap-x-3 py-3 text-[13px] text-muted-foreground">
-            <span data-ph-mask="">{t('no_search_results_description', { term: searchTerm })}</span>
-            <Button variant="link" onClick={() => setSearchTerm('')}>
-              {tCommon('clear_search')}
-            </Button>
-          </div>
-        ))
-      ) : filteredInvoices.length === 0 && activeTab === 'outstanding' && invoices.length > 0 ? (
-        outstandingCount === 0 ? (
-          <EmptyState
-            tone="done"
-            icon={CheckIcon}
-            title={t('empty_outstanding_title')}
-            secondaryActionLabel={t('show_all')}
-            onSecondaryAction={() => changeTab('all')}
-          />
+        hiddenHitsLine || otherYearsLine ? (
+          <>
+            {otherYearsLine}
+            {hiddenHitsLine}
+          </>
         ) : (
-          // Left to handle, all of it dated in another räkenskapsår than the
-          // sidebar's: the view never says nothing is left when something is,
-          // and the way to those invoices is one click.
-          <DataListEmpty
-            icon={<DocumentArrowUpIcon className="h-5 w-5" />}
-            title={t('empty_outstanding_other_years', { count: outstandingCount })}
-            action={
-              <Button variant="outline" size="toolbar" onClick={() => followPeriodId(null)}>
-                {tFiscalYear('empty_show_all')}
+          wholeRegisterLoaded && (
+            <div className="flex flex-wrap items-center gap-x-3 py-3 text-[13px] text-muted-foreground">
+              <span data-ph-mask="">{t('no_search_results_description', { term: searchTerm })}</span>
+              <Button variant="link" onClick={() => setSearchTerm('')}>
+                {tCommon('clear_search')}
               </Button>
-            }
-          />
+            </div>
+          )
         )
+      ) : filteredInvoices.length === 0 && otherYearsCount > 0 ? (
+        // All of it dated in another räkenskapsår than the sidebar's: the view
+        // never says nothing is left when something is, and the way to those
+        // invoices is one click.
+        <DataListEmpty
+          icon={<DocumentArrowUpIcon className="h-5 w-5" />}
+          title={t('hidden_other_years', { count: otherYearsCount })}
+          action={
+            <Button variant="outline" size="toolbar" onClick={() => followPeriodId(null)}>
+              {tFiscalYear('empty_show_all')}
+            </Button>
+          }
+        />
+      ) : filteredInvoices.length === 0 && activeTab === 'outstanding' && invoices.length > 0 ? (
+        <EmptyState
+          tone="done"
+          icon={CheckIcon}
+          title={t('empty_outstanding_title')}
+          secondaryActionLabel={t('show_all')}
+          onSecondaryAction={() => changeTab('all')}
+        />
       ) : filteredInvoices.length === 0 && searchedInvoices.length === 0 && wholeRegisterLoaded && emptyYear ? (
         // Nothing dated in the chosen räkenskapsår, invoices in others: name
         // the year and offer the current one instead of the first invoice.
@@ -1522,6 +1535,7 @@ export default function SupplierInvoicesPage() {
         />
       )}
 
+      {!isLoading && filteredInvoices.length > 0 && otherYearsLine}
       {!isLoading && filteredInvoices.length > 0 && hiddenHitsLine}
 
       {showNewInvoice && (

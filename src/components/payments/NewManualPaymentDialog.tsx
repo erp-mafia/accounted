@@ -45,7 +45,7 @@ export default function NewManualPaymentDialog({
   const [kind, setKind] = useState<PayeeKind>('bank_account')
   const setup = useBankPaymentDialog(open, { toGiro: kind !== 'bank_account' })
   const { availability, payableAccounts, accountId, setAccountId } = setup
-  const { busy, create: createDraft } = useDraftPaymentCreate('manual_payment', setup, { onCreated, onOpenChange })
+  const { busy, create: createDraft, failure: createFailure } = useDraftPaymentCreate('manual_payment', setup, { open, onCreated, onOpenChange })
   const { accounts } = useAccounts(true)
 
   // One key per opened form: a second send of the same form returns the same draft.
@@ -97,6 +97,7 @@ export default function NewManualPaymentDialog({
       onOpenChange={onOpenChange}
       setup={setup}
       busy={busy}
+      failure={createFailure}
       ready={ready}
       onCreate={() => void create()}
     >

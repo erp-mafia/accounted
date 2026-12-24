@@ -24,7 +24,7 @@ describe('the cockpit on the rail', () => {
 
   it('shows no row for Automationer while every automation is still coming, and keeps its page', () => {
     const shown = gateAreas(NAV_V3_AREAS, (item) => !item.hidden).find((area) => area.id === 'byra')!
-    expect(areaItems(shown).map((item) => item.href)).toEqual(['/byra', '/clients', '/byra/activity', '/byra/access', '/byra/tasks', '/byra/kpi'])
+    expect(areaItems(shown).map((item) => item.href)).toEqual(['/byra', '/clients', '/byra/activity', '/byra/access', '/byra/tasks', '/byra/time', '/byra/kpi'])
     // The gate every menu asks (the rail, the phone, the palette, the assistant's map) drops a hidden row.
     expect(read('src/lib/navigation/nav-gates.ts')).toContain('if (item.hidden) return false')
     expect(read('src/app/(dashboard)/byra/automations/page.tsx')).toContain("t('automations_title')")

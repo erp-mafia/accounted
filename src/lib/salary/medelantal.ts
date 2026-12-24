@@ -68,6 +68,24 @@ export function computeMedelantalAnstallda(
 }
 
 /**
+ * Whether anyone in the register was employed on some day of the period. An
+ * average that rounds to 0 does not say so: someone employed a few hours a
+ * week is an employee all the same. An end date before the start date holds no
+ * day, as in the average.
+ */
+export function hadEmployeeInPeriod(
+  employees: ReadonlyArray<Pick<EmployeePeriodInput, 'employment_start' | 'employment_end'>>,
+  periodStartIso: string,
+  periodEndIso: string,
+): boolean {
+  return employees.some(
+    (e) =>
+      e.employment_start <= periodEndIso
+      && (!e.employment_end || (e.employment_end >= periodStartIso && e.employment_end >= e.employment_start)),
+  )
+}
+
+/**
  * The figure the årsredovisning discloses: a manual override from
  * arsredovisning_narratives when the user has set one, otherwise the FTE
  * average above. One resolver so the PDF note, the iXBRL fact, and any

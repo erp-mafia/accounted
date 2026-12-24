@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 import {
   buildFinancialFixedAssetsNote,
   buildTangibleImpairmentNote,
+  financialAccountsMovedBothWays,
+  financialMoveWithinPostWarnings,
   grossMovementsByPost,
   grossOpeningsByPost,
   hasBothWriteDownMovements,
@@ -40,6 +42,7 @@ describe('buildFinancialFixedAssetsNote', () => {
         row('1930', 'Företagskonto', 1, 1, 1),
       ],
       4,
+      { underK3: true },
     )
     expect(note?.number).toBe(4)
     expect(note?.title).toBe('Finansiella anläggningstillgångar')
@@ -54,8 +57,163 @@ describe('buildFinancialFixedAssetsNote', () => {
   })
 
   it('is absent without financial fixed assets, and leaves the deferred tax asset to its own note', () => {
-    expect(buildFinancialFixedAssetsNote([row('1930', 'Företagskonto', 1000, 0, 0)], 3)).toBeNull()
-    expect(buildFinancialFixedAssetsNote([row('1370', 'Uppskjuten skattefordran', 4000, 0, 0)], 3)).toBeNull()
+    expect(buildFinancialFixedAssetsNote([row('1930', 'Företagskonto', 1000, 0, 0)], 3, { underK3: true })).toBeNull()
+    expect(buildFinancialFixedAssetsNote([row('1370', 'Uppskjuten skattefordran', 4000, 0, 0)], 3, { underK3: true })).toBeNull()
+  })
+
+  it('K2: what 1370 holds is in the note, as it is in the post Andra långfristiga fordringar', () => {
+    const rows = [row('1370', 'Uppskjuten skattefordran', 4000, 0, 0), row('1385', 'Kapitalförsäkring', 6000, 0, 0)]
+    expect(plain(buildFinancialFixedAssetsNote(rows, 3, { underK3: false })?.body)).toContain('  Utgående redovisat värde: 10 000 kr')
+    expect(plain(buildFinancialFixedAssetsNote(rows, 3, { underK3: true })?.body)).toContain('  Utgående redovisat värde: 6 000 kr')
+  })
+})
+
+describe('buildFinancialFixedAssetsNote: what came in and went out', () => {
+  const voucher = (id: string, lines: Array<[string, number, number]>, more: Partial<WriteDownVoucher> = {}): WriteDownVoucher => ({
+    id,
+    reverses_id: null,
+    source_type: 'manual',
+    lines: lines.map(([account_number, debit, credit]) => ({ account_number, debit, credit })),
+    ...more,
+  })
+  const bodyOf = (rows: ReturnType<typeof row>[], vouchers: WriteDownVoucher[]) =>
+    plain(buildFinancialFixedAssetsNote(rows, 3, { underK3: false, vouchers })?.body)
+  const deposit = voucher('deposit', [['1385', 200, 0], ['1930', 0, 200]])
+
+  it('names the accounts to read only for a post that moved both ways', () => {
+    expect(financialAccountsMovedBothWays([row('1385', 'Kapitalförsäkring', 1000, 700, 0)], false)).toEqual([])
+    expect(financialAccountsMovedBothWays([row('1385', 'Kapitalförsäkring', 1000, 700, 200)], false)).toEqual(['1385'])
+    // Two accounts of one post, each moved one way.
+    expect(
+      financialAccountsMovedBothWays([row('1380', 'Fordringar', 500, 0, 500), row('1385', 'Kapitalförsäkring', 0, 500, 0)], false),
+    ).toEqual(['1380', '1385'])
+    // A purchase and a write-down are two kinds of movement.
+    expect(
+      financialAccountsMovedBothWays([row('1385', 'Kapitalförsäkring', 0, 500, 0), row('1389', 'Ackumulerade nedskrivningar', 0, 0, 50)], false),
+    ).toEqual([])
+  })
+
+  it('leaves out a verifikat and its storno, and keeps a deposit and a withdrawal of the same amount', () => {
+    const rows = [row('1385', 'Kapitalförsäkring', 1000, 200, 200)]
+    const back = voucher('back', [['1385', 0, 200], ['1930', 200, 0]])
+    const reversed = bodyOf(rows, [deposit, { ...back, source_type: 'storno', reverses_id: 'deposit' }])
+    expect(reversed).toContain('  Tillkommande: 0 kr\n  Avgående: 0 kr\n  Utgående anskaffningsvärde: 1 000 kr')
+    for (const vouchers of [[deposit, back], [deposit, { ...back, reverses_id: 'last-year' }]]) {
+      expect(bodyOf(rows, vouchers)).toContain('  Tillkommande: 200 kr\n  Avgående: \u2212200 kr')
+    }
+  })
+
+  it('leaves out a replaced ingående balans and its storno, and does not read the year\'s own', () => {
+    // The trial balance opens with the new one (1 200) and has the old one
+    // (1 000) and its storno among the year's debits and credits.
+    const rows = [row('1385', 'Kapitalförsäkring', 1200, 1000, 1000)]
+    const opening = (id: string, amount: number) =>
+      voucher(id, [['1385', amount, 0], ['2091', 0, amount]], { source_type: 'opening_balance' })
+    const storno = voucher('storno', [['1385', 0, 1000], ['2091', 1000, 0]], { source_type: 'storno', reverses_id: 'ib-old' })
+    expect(bodyOf(rows, [opening('ib-old', 1000), storno, opening('ib-new', 1200)])).toContain(
+      '  Ingående anskaffningsvärde: 1 200 kr\n  Tillkommande: 0 kr\n  Avgående: 0 kr',
+    )
+  })
+
+  it('leaves out a balance moved between two accounts of the post', () => {
+    const rows = [row('1380', 'Andra långfristiga fordringar', 500, 0, 500), row('1385', 'Kapitalförsäkring', 0, 500, 0)]
+    expect(bodyOf(rows, [voucher('move', [['1385', 500, 0], ['1380', 0, 500]])])).toContain(
+      '  Tillkommande: 0 kr\n  Avgående: 0 kr\n  Utgående anskaffningsvärde: 500 kr',
+    )
+  })
+
+  it('leaves out the move of an impaired holding with its nedskrivningar', () => {
+    const rows = [
+      row('1380', 'Andra långfristiga fordringar', 500, 0, 500),
+      row('1385', 'Kapitalförsäkring', 0, 500, 0),
+      row('1388', 'Ackumulerade nedskrivningar', -50, 50, 0),
+      row('1389', 'Ackumulerade nedskrivningar', 0, 0, 50),
+    ]
+    const body = bodyOf(rows, [voucher('move', [['1385', 500, 0], ['1380', 0, 500], ['1388', 50, 0], ['1389', 0, 50]])])
+    expect(body).toContain('  Tillkommande: 0 kr\n  Avgående: 0 kr\n  Utgående anskaffningsvärde: 500 kr')
+    expect(body).toContain('  Årets nedskrivningar: 0 kr\n  Återförda och avgående nedskrivningar: 0 kr')
+  })
+
+  it.each<[string, Array<[string, number, number]>, string, string]>([
+    ['at a gain', [['1351', 700, 0], ['1350', 0, 500], ['8220', 0, 200]], '700', '500'],
+    ['at a loss', [['1351', 400, 0], ['8230', 100, 0], ['1350', 0, 500]], '400', '500'],
+    ['on one account, at a gain', [['1350', 700, 0], ['1350', 0, 500], ['8220', 0, 200]], '700', '500'],
+    ['with the rest to the bank', [['1351', 300, 0], ['1930', 200, 0], ['1350', 0, 500]], '300', '500'],
+    ['through the bank at the booked value', [['1930', 500, 0], ['1350', 0, 500], ['1351', 500, 0], ['1930', 0, 500]], '500', '500'],
+  ])('keeps a holding sold and another bought in one verifikat, %s', (_, lines, bought, sold) => {
+    const of = (account: string, side: 1 | 2) =>
+      lines.filter((line) => line[0] === account).reduce((sum, line) => sum + line[side], 0)
+    const rows = [
+      row('1350', 'Andelar i börsnoterade företag', 500, of('1350', 1), of('1350', 2)),
+      row('1351', 'Andelar i fonder', 0, of('1351', 1), of('1351', 2)),
+    ]
+    const switched = voucher('switch', lines)
+    expect(bodyOf(rows, [switched])).toContain(`  Tillkommande: ${bought} kr\n  Avgående: \u2212${sold} kr`)
+    // Reversed in the year, all of it goes.
+    const back = voucher('back', lines.map(([account, debit, credit]) => [account, credit, debit]), {
+      source_type: 'storno',
+      reverses_id: 'switch',
+    })
+    const both = rows.map((r) => {
+      const total = r.period_debit + r.period_credit
+      return row(r.account_number, r.account_name, r.opening_debit, total, total)
+    })
+    expect(bodyOf(both, [switched, back])).toContain('  Tillkommande: 0 kr\n  Avgående: 0 kr\n  Utgående anskaffningsvärde: 500 kr')
+  })
+
+  it('keeps a holding that left for another post and one that came from it, in one verifikat', () => {
+    // 500 goes from Andra långfristiga värdepappersinnehav to Andra
+    // långfristiga fordringar and another holding of 300 the other way.
+    const rows = [
+      row('1350', 'Andelar i börsnoterade företag', 500, 0, 500),
+      row('1351', 'Andelar i fonder', 0, 300, 0),
+      row('1380', 'Andra långfristiga fordringar', 0, 500, 0),
+      row('1385', 'Kapitalförsäkring', 300, 0, 300),
+    ]
+    const swap = voucher('swap', [['1380', 500, 0], ['1350', 0, 500], ['1351', 300, 0], ['1385', 0, 300]])
+    const [securities, receivables] = bodyOf(rows, [swap])?.split('\n\n') ?? []
+    expect(securities).toContain('  Tillkommande: 300 kr\n  Avgående: \u2212500 kr')
+    expect(receivables).toContain('  Tillkommande: 500 kr\n  Avgående: \u2212300 kr')
+  })
+
+  it('keeps a new holding taken up at the carrying amount of an impaired one', () => {
+    const rows = [
+      row('1350', 'Andelar i börsnoterade företag', 500, 0, 500),
+      row('1351', 'Andelar i fonder', 0, 450, 0),
+      row('1358', 'Ackumulerade nedskrivningar', -50, 50, 0),
+    ]
+    const exchange = voucher('exchange', [['1351', 450, 0], ['1358', 50, 0], ['1350', 0, 500]])
+    const body = bodyOf(rows, [exchange])
+    expect(body).toContain('  Tillkommande: 450 kr\n  Avgående: \u2212500 kr')
+    expect(body).toContain('  Årets nedskrivningar: 0 kr\n  Återförda och avgående nedskrivningar: 50 kr')
+    expect(financialMoveWithinPostWarnings(rows, [exchange], false)).toEqual([])
+  })
+
+  it('names the verifikat it read as moved within the post, unless it was reversed', () => {
+    const rows = [row('1380', 'Andra långfristiga fordringar', 500, 0, 500), row('1385', 'Kapitalförsäkring', 0, 500, 0)]
+    const move = voucher('move', [['1385', 500, 0], ['1380', 0, 500]], { voucher: 'A12' })
+    const warnings = financialMoveWithinPostWarnings(rows, [move, deposit], false)
+    expect(warnings).toHaveLength(1)
+    expect(plain(warnings[0])).toContain('verifikat A12 (500 kr) flyttar belopp mellan konton i posten Andra långfristiga fordringar')
+    const back = voucher('back', [['1380', 500, 0], ['1385', 0, 500]], { source_type: 'storno', reverses_id: 'move' })
+    expect(financialMoveWithinPostWarnings(rows, [move, back], false)).toEqual([])
+  })
+
+  it('has no block for a post that only held a verifikat and its storno', () => {
+    const storno = voucher('back', [['1385', 0, 200], ['1930', 200, 0]], { source_type: 'storno', reverses_id: 'deposit' })
+    expect(
+      buildFinancialFixedAssetsNote([row('1385', 'Kapitalförsäkring', 0, 200, 200)], 3, { underK3: false, vouchers: [deposit, storno] }),
+    ).toBeNull()
+  })
+
+  it('prints the redovisat värde the balance sheet prints, rounding halves as the statements do', () => {
+    const rows = [row('1385', 'Kapitalförsäkring', 10_000.45, 0, 0), row('1389', 'Ackumulerade nedskrivningar', 0, 0, 1_500.5)]
+    const note = (printed: number) =>
+      plain(buildFinancialFixedAssetsNote(rows, 3, { underK3: false, balanceSheetPost: () => printed })?.body)
+    expect(note(8_501)).toContain('  Utgående redovisat värde: 8 501 kr')
+    expect(note(8_501)).toContain('  Årets nedskrivningar: \u22121 501 kr')
+    // A post that differs by more than rounding keeps the note's own figure.
+    expect(note(9_000)).toContain('  Utgående redovisat värde: 8 500 kr')
   })
 })
 
@@ -367,6 +525,15 @@ describe('withoutInternalMovements', () => {
       voucher('v2', [['1158', 7_000, 0], ['7780', 0, 7_000]]),
     ])
     expect(result.get('ByggnaderMark')).toMatchObject({ written: 7_000, released: 7_000 })
+  })
+
+  it('takes out a replaced ingående balans and its storno', () => {
+    const replaced: WriteDownVoucher = { ...voucher('ib-old', [['2091', 7_000, 0], ['1118', 0, 7_000]]), source_type: 'opening_balance' }
+    const result = withoutInternalMovements(outside(7_000, 7_000), [
+      replaced,
+      voucher('v1', [['1118', 7_000, 0], ['2091', 0, 7_000]], 'ib-old'),
+    ])
+    expect(result.get('ByggnaderMark')).toMatchObject({ written: 0, released: 0 })
   })
 
   it('reads a storno whose original is not among the year\'s verifikat as it stands', () => {

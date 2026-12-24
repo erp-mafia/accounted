@@ -37,8 +37,8 @@ function registryDeps(supabase: SupabaseClient, companyId: string): FiscalYearRe
 /**
  * GET /api/bookkeeping/fiscal-periods/[id]/reopen
  *
- * Owner-only preview for reopening a year closed with a bokslut in Accounted
- * (crm#1290): the gates that refuse it, the verifikat the reopen reverses by
+ * Preview for reopening a year closed with a bokslut in Accounted, for those
+ * who may (src/lib/company/closed-year-reopen.ts, crm#1290): the gates that refuse it, the verifikat the reopen reverses by
  * storno and the unsigned årsredovisning it supersedes. The reopen checks
  * every gate again, so this is informational only.
  */
@@ -86,7 +86,7 @@ export const POST = withRouteContext<Params>(
       },
       {
         ...registryDeps(supabase, companyId!),
-        // The posting port's events, while POSTING_EVENTS is on: the owner reopened the year.
+        // The posting port's events, while POSTING_EVENTS is on: a person reopened the year.
         posting: () => ({ linkBasis: linkBasisColumns('user_created') }),
       },
     )

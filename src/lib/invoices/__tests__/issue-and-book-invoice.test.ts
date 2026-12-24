@@ -62,6 +62,12 @@ vi.mock('@/lib/invoices/invoice-deliveries', () => ({
   recordManualInvoiceDelivery: (...args: unknown[]) => mockRecordManualInvoiceDelivery(...args),
 }))
 
+const mockRenewPaymentLink = vi.fn()
+vi.mock('@/lib/extensions/payment-links', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/extensions/payment-links')>()),
+  renewPaymentLinkOfEarlierTry: async (...args: unknown[]) => (await mockRenewPaymentLink(...args)) ?? [],
+}))
+
 const mockSettleInvoicePayment = vi.fn()
 vi.mock('@/lib/invoices/settle-invoice-payment', () => ({
   settleInvoicePayment: (...args: unknown[]) => mockSettleInvoicePayment(...args),
@@ -603,6 +609,21 @@ describe('issueAndBookInvoice', () => {
       expect(await issue()).toEqual({ ok: false, errorCode: 'INVOICE_MARK_SENT_BOOK_FAILED' })
       expect(findCalls('invoices', 'update')).toEqual([])
     })
+  })
+
+  it('renews the payment link of an earlier try before anything is issued, and says when that failed', async () => {
+    const draft = makeDraft()
+    const linkFailure = { step: 'payment_link', reason: 'Betalningslänken kunde inte förnyas.' }
+    mockRenewPaymentLink.mockImplementationOnce(async () => {
+      expect(findCalls('invoices', 'update')).toEqual([])
+      return [linkFailure]
+    })
+    enqueue({ data: [{ id: 'inv-1' }], error: null }) // CAS flip
+    mockCreateInvoiceJournalEntry.mockResolvedValue({ id: 'je-7' })
+    enqueue({ data: null, error: null }) // journal_entry_id link
+
+    expect(await issue(draft)).toMatchObject({ ok: true, partialFailures: expect.arrayContaining([linkFailure]) })
+    expect(mockRenewPaymentLink).toHaveBeenCalledExactlyOnceWith(mockSupabase, 'company-1', 'user-1', draft, log)
   })
 
   it('books, links, archives the PDF, records delivery and emits invoice.sent', async () => {

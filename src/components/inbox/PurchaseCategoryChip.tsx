@@ -187,7 +187,7 @@ export function PurchaseCategoryChip({
       <Dialog open={open} onOpenChange={(next) => (saving ? undefined : setOpen(next))}>
         <DialogContent
           // On a touch screen the dialog itself holds focus (below): no outline for that.
-          className="focus-visible:outline-none sm:max-w-lg"
+          className="focus-visible:outline-none"
           onOpenAutoFocus={(e) => {
             e.preventDefault()
             // The search field takes focus, except on a touch screen, where it

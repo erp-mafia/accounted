@@ -11,6 +11,7 @@ import { matchSupplierId, supplierIdentityFrom } from '@/lib/suppliers/match-sup
 import { isArchiveOnlyUpload } from '@/lib/documents/archive-only'
 import { documentsHeldByOpenExpenseReports } from '@/lib/documents/expense-report-hold'
 import { isIssuedInvoiceCopy } from '@/lib/documents/issued-invoice-copy'
+import { wasTakenOutOfInbox } from '@/lib/documents/inbox-taken-out'
 import { UNDERLAG_DOC_TYPES } from '@/lib/documents/classify/taxonomy'
 
 /**
@@ -45,6 +46,8 @@ export type RouteOutcome =
   | 'duplicate_of_queued_or_booked'
   | 'routed_to_arkiv'
   | 'left'
+  /** Its inbox item was taken out and not put back (wasTakenOutOfInbox): the model's type files nothing again. */
+  | 'taken_out'
   | 'not_found'
 
 /** The queue item's hint for a voucher type: a credit note comes from a supplier, so its hint is supplier_invoice. */
@@ -172,6 +175,10 @@ export async function routeClassifiedDocument(
     // supplier invoice or a credit note, and queueing it put the company's sales in Underlag as purchases to book. A
     // person's type in Dokument still queues it, as for an archive-only upload.
     if (input.decidedBy !== 'human' && (await isIssuedInvoiceCopy(supabase, input.companyId, input.documentId))) return 'left'
+    // Its inbox item was taken out (a person's "Ta bort ur Inkorgen", or the inflow sorter's for a copy of a booked
+    // purchase or a private purchase): the model's type that lands after it never files it again, which undid the
+    // removal seconds after it was made. Senast borttagna puts it back; a person's type in Dokument still queues it.
+    if (input.decidedBy !== 'human' && (await wasTakenOutOfInbox(supabase, input.companyId, input.documentId))) return 'taken_out'
     // The door the document came through, not 'upload' for all of them: the source column keeps the closest value
     // its CHECK allows, and the canonical door rides beside it in channel_context (lib/intake/sources.ts).
     const intakeSource = intakeSourceFromUploadSource(d.upload_source, { fileName: d.file_name }) ?? 'upload'

@@ -6,9 +6,14 @@ import { isCompanyQuestionsEnabled } from '@/lib/env/company-questions-switch'
 import type { AiClient, AiConnection } from '@/lib/onboarding/ai-clients'
 import { readAiConnection, readFirstTaskClient } from '@/lib/onboarding/ai-clients.server'
 import { awaitsAgentQuestionsAnswer, putOffAgentQuestions } from '@/lib/questions/consent'
+import { readMoveReceipt, type MoveReceipt } from '@/lib/providers/move-receipt'
+import { roleMayWrite } from '@/lib/auth/role-may-write'
 import { hasSkatteverketOmbudReadAccess } from '@/lib/skatteverket/ombud-access'
 import { createServiceClient } from '@/lib/supabase/server'
+import { createLogger } from '@/lib/logger'
 import type { UserUiState } from '@/types'
+
+const log = createLogger('hem')
 
 /**
  * Reads the Hem islands share. The islands stream independently and would
@@ -101,4 +106,26 @@ export async function asksAboutAgentQuestions(companyId: string, userId: string)
   const { supabase } = await getDashboardAuthContext()
   const { data } = await supabase.from('user_preferences').select('ui_state').eq('user_id', userId).maybeSingle()
   return !putOffAgentQuestions((data?.ui_state as UserUiState | null | undefined) ?? null, companyId)
+}
+
+/**
+ * The receipt of the company's move here (lib/providers/move-receipt.ts,
+ * components/dashboard/HemMoveReceipt), or null: nothing moved lately, or this
+ * person closed it. Not for a read-only member, who can do nothing about what
+ * is left. A failed read shows no receipt: one with a part missing would say
+ * that something did not come in.
+ */
+export async function readHemMoveReceipt(companyId: string, userId: string, now: Date): Promise<MoveReceipt | null> {
+  if (!roleMayWrite(await getDashboardCompanyRole())) return null
+  const { supabase } = await getDashboardAuthContext()
+  try {
+    return await readMoveReceipt(supabase, companyId, now, async () => {
+      const { data, error } = await supabase.from('user_preferences').select('ui_state').eq('user_id', userId).maybeSingle()
+      if (error) throw new Error(error.message)
+      return (data?.ui_state as UserUiState | null | undefined)?.move_receipt_closed?.[companyId] ?? null
+    })
+  } catch (err) {
+    log.warn('the move receipt could not be read', { companyId, error: err instanceof Error ? err.message : String(err) })
+    return null
+  }
 }

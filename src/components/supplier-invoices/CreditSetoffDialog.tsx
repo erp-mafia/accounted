@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogFailure, useDialogFailure } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogFailure, useDialogFailure, DialogConsequence } from '@/components/ui/dialog'
 import { AttnLine } from '@/components/ui/attn-line'
 import { LoadError } from '@/components/ui/empty-state'
 import { Input } from '@/components/ui/input'
@@ -216,7 +216,11 @@ export function CreditSetoffDialog({
         )}
 
         <DialogFooter>
-          {dialogFailure && <DialogFailure>{dialogFailure}</DialogFailure>}
+          {dialogFailure ? (
+            <DialogFailure>{dialogFailure}</DialogFailure>
+          ) : isIsoDateShaped(setoffDate) ? (
+            <DialogConsequence>{t('setoff_consequence', { date: formatDate(setoffDate) })}</DialogConsequence>
+          ) : null}
           <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={sending}>
             {tCommon('cancel')}
           </Button>

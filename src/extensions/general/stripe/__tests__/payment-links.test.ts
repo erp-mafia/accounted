@@ -155,7 +155,7 @@ describe('stripe payment links', () => {
           unit_amount: 123456,
           product_data: { name: 'Faktura F-2026-0001' },
         },
-        { stripeAccount: 'acct_1', idempotencyKey: 'acc_inv_price_inv-1_123456' },
+        { stripeAccount: 'acct_1', idempotencyKey: 'acc_inv_price_inv-1_sek_123456' },
       )
       expect(paymentLinksCreate).toHaveBeenCalledWith(
         {
@@ -167,15 +167,16 @@ describe('stripe payment links', () => {
             invoice_number: 'F-2026-0001',
           },
         },
-        { stripeAccount: 'acct_1', idempotencyKey: 'acc_inv_plink_inv-1_123456' },
+        { stripeAccount: 'acct_1', idempotencyKey: 'acc_inv_plink_inv-1_sek_123456' },
       )
       // With several Stripe accounts connected, links are made on the first one.
       expect(findCalls('stripe_connections', 'order')).toEqual([['connected_at', { ascending: true }]])
       expect(findCalls('stripe_connections', 'limit')).toEqual([[1]])
     })
 
-    it('derives fresh idempotency keys when the payable amount changes', async () => {
+    it('derives fresh idempotency keys when the payable amount or its currency changes', async () => {
       const { supabase, enqueue } = createQueuedMockSupabase()
+      enqueue({ data: ACTIVE_CONNECTION })
       enqueue({ data: ACTIVE_CONNECTION })
       enqueue({ data: ACTIVE_CONNECTION })
       const invoice = makeEligibleInvoice()
@@ -191,11 +192,22 @@ describe('stripe payment links', () => {
       await createInvoicePaymentLink(
         supabase as unknown as SupabaseClient, 'company-1', 'user-1', invoice,
       )
+      // The same figure in another currency is another amount.
+      invoice.currency = 'EUR'
+      await createInvoicePaymentLink(
+        supabase as unknown as SupabaseClient, 'company-1', 'user-1', invoice,
+      )
 
-      expect(pricesCreate.mock.calls[0][1].idempotencyKey).toBe('acc_inv_price_inv-1_125000')
-      expect(pricesCreate.mock.calls[1][1].idempotencyKey).toBe('acc_inv_price_inv-1_99950')
-      expect(paymentLinksCreate.mock.calls[0][1].idempotencyKey).toBe('acc_inv_plink_inv-1_125000')
-      expect(paymentLinksCreate.mock.calls[1][1].idempotencyKey).toBe('acc_inv_plink_inv-1_99950')
+      expect(pricesCreate.mock.calls.map((call) => call[1].idempotencyKey)).toEqual([
+        'acc_inv_price_inv-1_sek_125000',
+        'acc_inv_price_inv-1_sek_99950',
+        'acc_inv_price_inv-1_eur_99950',
+      ])
+      expect(paymentLinksCreate.mock.calls.map((call) => call[1].idempotencyKey)).toEqual([
+        'acc_inv_plink_inv-1_sek_125000',
+        'acc_inv_plink_inv-1_sek_99950',
+        'acc_inv_plink_inv-1_eur_99950',
+      ])
     })
 
     // crm#1568: the link charged remaining_amount, the exact ledger figure, so

@@ -72,7 +72,7 @@ describe('the search-as-you-type rows', () => {
   it('Enter takes a row only when one is highlighted, and searches otherwise', () => {
     expect(journey).toContain('const active = suggestActive >= 0 ? suggestions[suggestActive] : undefined')
     const enter = journey.slice(journey.indexOf("if (e.key === 'Enter') {"))
-    expect(enter.indexOf('pickSuggestion(active)')).toBeLessThan(enter.indexOf('submitOrg(orgInput)'))
+    expect(enter.indexOf('pickSuggestion(active)')).toBeLessThan(enter.indexOf('submitOrg('))
     // A click on a row is still a pick.
     expect(stepSource('orgnr')).toMatch(/onMouseDown=\{\(e\) => \{\s*e\.preventDefault\(\)\s*pickSuggestion\(s\)/)
   })
@@ -82,7 +82,7 @@ describe('the search-as-you-type rows', () => {
     // the register rows are the only place it shows, so a miss must not
     // leave them suppressed for the text just searched.
     expect(journey).toContain("(query === lastConfirmed.current && state.lookupNote !== 'nomatch')")
-    expect(journey).toContain('[orgInput, state.step, state.lookupPending, state.searchHits.length, state.lookupNote]')
+    expect(journey).toContain('[orgTyped, state.step, state.lookupPending, state.searchHits.length, state.lookupNote]')
   })
 })
 
@@ -95,7 +95,34 @@ describe('the line that identifies an organisation', () => {
     // No second definition: nothing in the journey formats a number itself.
     expect(journey).not.toContain('identFor')
     expect(journey).not.toContain('formatOrgNumberDisplay')
-    expect(journey).toContain("import { companyLine } from '@/lib/onboarding-journey/company-line'")
+    expect(journey).toMatch(/import \{ companyLine\b[^}]*\} from '@\/lib\/onboarding-journey\/company-line'/)
+  })
+})
+
+describe("a sole trader's number, which is the owner's personnummer", () => {
+  it('is not in the BankID list, nor in the field the pick opens', () => {
+    const picker = readFileSync(path.resolve(__dirname, '../..', 'BankIdCompanyPicker.tsx'), 'utf8')
+    expect(picker).toContain('{companyLineNumber({')
+    expect(journey).toContain('const pickedText = orgFieldTextForPick(initialOrgNumber, initialLegalName)')
+    expect(journey).toContain('const orgInput = orgTyped ?? pickedText')
+  })
+
+  it('is what Enter means while the field is untouched, and only then', () => {
+    expect(journey).toContain('submitOrg(orgUntouched && initialOrgNumber ? initialOrgNumber : orgInput)')
+    // Untouched is kept as such, never read off the text: a name typed or
+    // taken from a row can be the firm's own and still mean another company.
+    expect(journey).toContain('const [orgTyped, setOrgTyped] = useState<string | null>(null)')
+    expect(journey).toContain('const orgUntouched = orgTyped === null')
+    const calls = [...journey.matchAll(/setOrgTyped\(([^)]*)\)/g)].map((m) => m[1])
+    expect(calls).toEqual(['saved.orgUntouched ? null : saved.orgInput', 'suggestion.name', 'e.target.value'])
+    // So a reload keeps what was typed, and does not submit the pick over it.
+    expect(journey).toContain('({ journey: state, orgInput, orgUntouched })')
+    expect(journey).toMatch(/if \(initialOrgNumber && orgUntouched && state\.step === 'orgnr' [^\n]*\) submitOrg\(initialOrgNumber\)/)
+  })
+
+  it('is not in the VAT help, and masked on the card', () => {
+    expect(stepSource('moms')).toContain('if (s.vat_number && !vatNumberHoldsPersonalNumber(s.vat_number)) {')
+    expect(journey).toContain('const number = orgNumberOnCard(s.org_number)')
   })
 })
 

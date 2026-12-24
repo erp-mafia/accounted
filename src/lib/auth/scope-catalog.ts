@@ -74,6 +74,13 @@ export const API_KEY_SCOPES = {
   // directly, as the forecast's rows, and never in the client's own approval
   // list. The week is read with companies:read.
   'tasks:write':        { label: 'Byråuppgifter: skriv', description: 'Lägg upp, ändra, ta bort och bocka av byråns återkommande uppgifter per klient (skrivs direkt, når aldrig bokföringen)' },
+  // The accounting firm's time register (lib/byra/time): the hours its team
+  // works. Its own scopes, not companies:read and tasks:write, because the
+  // hours are personal data (internal hours and absence among them) that a key
+  // made for the clients' books must not open. Never bookkeeping, so REST and
+  // MCP both write directly.
+  'time:read':          { label: 'Byråns tid: läs',     description: 'Läs tiden byråns team har lagt in: din egen, och teamets tid på klienter, avtalen och vad som kan faktureras om du är ägare eller administratör' },
+  'time:write':         { label: 'Byråns tid: skriv',   description: 'Lägg in, ändra och ta bort tid och lås veckor i byråns tidrapportering, och ändra klienternas avtal om du är ägare eller administratör (skrivs direkt, når aldrig bokföringen eller lönen)' },
 } as const
 
 export type ApiKeyScope = keyof typeof API_KEY_SCOPES
@@ -191,10 +198,11 @@ export const STAGING_SCOPES: ApiKeyScope[] = [
  * reaches the books belongs here: forecast:write writes the liquidity
  * forecast's rows, planning data that no verifikat reads (decision
  * 2026-10-28), and tasks:write the accounting firm's recurring tasks, its
- * own planning of the work (#4166). Every scope that creates or changes
+ * own planning of the work (#4166), and time:write the hours the firm's team
+ * works, which no verifikat or payslip reads. Every scope that creates or changes
  * räkenskapsinformation stages (STAGING_SCOPES).
  */
-export const DIRECT_WRITE_SCOPES: readonly ApiKeyScope[] = ['forecast:write', 'tasks:write']
+export const DIRECT_WRITE_SCOPES: readonly ApiKeyScope[] = ['forecast:write', 'tasks:write', 'time:write']
 
 /**
  * Detect a segregation-of-duties conflict between staging and approval scopes
@@ -240,6 +248,7 @@ export const SCOPE_GROUPS: readonly ScopeGroup[] = [
   { domain: 'reports',            label: 'Rapporter',           scopes: ['reports:read'] },
   { domain: 'forecast',           label: 'Likviditetsprognos',  scopes: ['forecast:write'] },
   { domain: 'tasks',              label: 'Byråuppgifter',       scopes: ['tasks:write'] },
+  { domain: 'time',               label: 'Byråns tid',          scopes: ['time:read', 'time:write'] },
   { domain: 'bookkeeping',        label: 'Bokföring',           scopes: ['bookkeeping:write'] },
   { domain: 'payroll',            label: 'Löner',               scopes: ['payroll:read', 'payroll:write'] },
   { domain: 'documents',          label: 'Dokument',            scopes: ['documents:read', 'documents:write'] },
@@ -284,6 +293,19 @@ export const TOOL_SCOPE_MAP: Record<string, ApiKeyScope> = {
   gnubok_update_byra_task:                'tasks:write',
   gnubok_remove_byra_task:                'tasks:write',
   gnubok_complete_byra_task:              'tasks:write',
+  // The firm's time register: company-less, for the key's user in their byrå team.
+  gnubok_list_byra_time:                  'time:read',
+  gnubok_byra_time_weeks:                 'time:read',
+  gnubok_log_byra_time:                   'time:write',
+  gnubok_update_byra_time:                'time:write',
+  gnubok_remove_byra_time:                'time:write',
+  gnubok_lock_byra_time_week:             'time:write',
+  // What the firm's clients pay for the hours, on the company it invoices from.
+  gnubok_list_byra_time_to_invoice:       'time:read',
+  gnubok_get_byra_earnings:               'time:read',
+  gnubok_list_byra_agreements:            'time:read',
+  gnubok_set_byra_agreement:              'time:write',
+  gnubok_invoice_byra_time:               'invoices:write',
   gnubok_portfolio_readiness:             'reports:read',
   gnubok_run_across_companies:            'companies:read',
   gnubok_stage_across_companies:          'companies:read',

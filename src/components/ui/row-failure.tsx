@@ -33,3 +33,17 @@ export function useRowFailure() {
   const failureFor = React.useCallback((key: string) => (failure?.key === key ? failure.reason : null), [failure])
   return { failureFor, fail, clear }
 }
+
+/**
+ * The top bar's one failure and why (founder call 2026-12-23): `fail(reason)`
+ * where a top-bar action fails, `failure` into PageHeader's `failure` (or a
+ * PageHeaderFailure after a hand-rolled header), and `clear()` when the next
+ * action starts. A top-bar action has no row or footer to say it under, so
+ * the bar has its own line.
+ */
+export function useHeaderFailure() {
+  const [failure, setFailure] = React.useState<string | null>(null)
+  const fail = React.useCallback((reason: string) => setFailure(reason), [])
+  const clear = React.useCallback(() => setFailure(null), [])
+  return { failure, fail, clear }
+}

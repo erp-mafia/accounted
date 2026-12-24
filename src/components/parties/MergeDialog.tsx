@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogFailure, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import type { Register, RegisterRow } from '@/lib/parties/register'
 import { formatOrgNumberDisplay } from '@/lib/invariants/org-number'
@@ -27,6 +27,7 @@ export function MergeDialog({
   suggested,
   busy,
   onMerge,
+  failure = null,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -34,6 +35,8 @@ export function MergeDialog({
   suggested: MergeCandidate[]
   busy: boolean
   onMerge: (survivorId: string, mergedIds: string[]) => Promise<void>
+  /** Why the last merge was refused, said in the footer. */
+  failure?: string | null
 }) {
   const t = useTranslations('parties')
   const tCommon = useTranslations('common')
@@ -146,6 +149,7 @@ export function MergeDialog({
           ) : null}
         </div>
         <DialogFooter>
+          {failure && <DialogFailure>{failure}</DialogFailure>}
           <Button type="button" variant="ghost" onClick={() => onOpenChange(false)} disabled={busy}>
             {tCommon('cancel')}
           </Button>
