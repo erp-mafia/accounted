@@ -267,9 +267,9 @@ export interface EquitySpecificationYear {
   loss_cover_transfers?: LossCoverTransfer[]
   /**
    * An uppskrivning was set aside to the uppskrivningsfond by a verifikat
-   * no storno of the year undoes. The movements show the net of it
-   * and of what was taken back beside it, which can be nothing (ÅRL 5 kap.
-   * 11 §). Absent when none was.
+   * no storno of the year undoes, whatever row the user chose for it. The
+   * movements show the net of it and of what was taken back beside it, which
+   * can be nothing (ÅRL 5 kap. 11 §). Absent when none was.
    */
   revaluation_set_aside?: true
   /**
@@ -752,6 +752,11 @@ function mirrors(analysis: EntryAnalysis, original: readonly EntryPart[]): boole
   return original.length > 0 && [...concepts].every((concept) => equalOre(analysis.byConcept.get(concept) ?? 0, -(moved.get(concept) ?? 0)))
 }
 
+/** Whether the parts set an uppskrivning aside to the fund. */
+function setsAsideRevaluation(parts: readonly EntryPart[]): boolean {
+  return parts.some((part) => part.concept === 'Uppskrivningsfond' && part.kind === 'uppskrivning' && part.amount > 0)
+}
+
 // ─── Builder ───────────────────────────────────────────────────────────────
 
 function netCredit(row: { debit?: number; credit?: number }): number {
@@ -800,6 +805,7 @@ export function computeEquitySpecificationYear(
     a.reverses_id && !b.reverses_id ? 1 : !a.reverses_id && b.reverses_id ? -1 : a.entry_date.localeCompare(b.entry_date),
   )
   const recordedEntries = new Set(input.entries.flatMap((entry) => (entry.recorded_kind ? [entry.id] : [])))
+  const setsAside = new Set<string>()
   for (const entry of ordered) {
     const analysis = analyse(entry, posts)
     if (!analysis) continue
@@ -842,6 +848,8 @@ export function computeEquitySpecificationYear(
       })
     }
     partsByEntry.set(entry.id, parts)
+    // As booked too: the row the person chose for the verifikat does not undo the avsättning.
+    if (setsAsideRevaluation(parts) || (userKind && setsAsideRevaluation(partsAs(undefined)))) setsAside.add(entry.id)
     for (const part of parts) addMovement(movements.get(part.concept)!, part.kind, part.amount)
     if (userKind) {
       userClassified.push({
@@ -963,10 +971,7 @@ export function computeEquitySpecificationYear(
   const undone = new Set(
     input.entries.flatMap((entry) => (entry.reverses_id && partsByEntry.has(entry.reverses_id) ? [entry.id, entry.reverses_id] : [])),
   )
-  const setAside = [...partsByEntry].some(
-    ([id, parts]) =>
-      !undone.has(id) && parts.some((part) => part.concept === 'Uppskrivningsfond' && part.kind === 'uppskrivning' && part.amount > 0),
-  )
+  const setAside = [...setsAside].some((id) => !undone.has(id))
 
   const totalMovements: Partial<Record<EquityMovementKind, number>> = {}
   for (const post of postYears) {

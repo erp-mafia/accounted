@@ -11,8 +11,17 @@ import type { DisclosureRequirement } from './types'
 
 /** What the books say about the notes a K2 year may owe. */
 export interface K2DisclosureFacts extends Pick<DisclosureFacts, 'revaluationReserveChanged'> {
-  /** The uppskrivningsfond in the year's two balance sheets, whole kronor. */
-  revaluationReserve: { opening: number; closing: number }
+  /**
+   * The uppskrivningsfond's column in the year's changes in equity, as the
+   * report prints it: what it opens on, each change, what it closes on.
+   * Empty when nothing is left to print of it.
+   */
+  revaluationReserveYear: ReadonlyArray<{ label: string; amount: number }>
+}
+
+/** The fund's year as its note prints it, an amount per line. */
+function reserveLines({ revaluationReserveYear }: K2DisclosureFacts): string[] {
+  return revaluationReserveYear.map(({ label, amount }) => `${label} ${formatNoteKronor(amount)} kr`)
 }
 
 export const K2_REQUIREMENTS: ReadonlyArray<DisclosureRequirement<K2DisclosureFacts>> = [
@@ -22,11 +31,20 @@ export const K2_REQUIREMENTS: ReadonlyArray<DisclosureRequirement<K2DisclosureFa
     sources: ['ÅRL 5 kap. 11 §', 'K2 4.12'],
     frameworks: ['k2'],
     sizes: ['smaller'],
-    // The paragraph's four points: the table of changes in equity holds the
-    // amounts of the first three, but the note is where the law asks for them.
+    // The paragraph's four points less the amounts the note prints itself.
     textLabel:
-      'Ange fondens storlek vid årets början och slut, vad som har satts av till fonden och hur det har behandlats skattemässigt, vad som har förts från fonden och hur det har använts, och det värde tillgångarna skulle ha haft i balansräkningen utan uppskrivning.',
-    hint: ({ facts }) =>
-      `Enligt balansräkningen var fonden ${formatNoteKronor(facts.revaluationReserve.opening)} kr vid årets början och ${formatNoteKronor(facts.revaluationReserve.closing)} kr vid årets slut.`,
+      'Ange hur det som har satts av till fonden har behandlats skattemässigt, hur det som har förts från fonden har använts, och det värde tillgångarna skulle ha haft i balansräkningen utan uppskrivning.',
+    hint: ({ facts }) => {
+      const lines = reserveLines(facts)
+      return [
+        ...(lines.length > 0 ? [`Noten skriver själv ut fondens belopp: ${lines.join('; ')}.`] : []),
+        // No row between the opening and the closing: what was set aside was taken back.
+        ...(lines.length > 2 ? [] : ['Årets förändringar går jämnt ut: ange också hur mycket som har satts av till fonden och hur mycket som har förts från den.']),
+      ].join(' ')
+    },
+    render: ({ facts }, answer) => {
+      const text = answer.text?.trim()
+      return text ? [reserveLines(facts).join('\n'), text].filter(Boolean).join('\n\n') : null
+    },
   },
 ]

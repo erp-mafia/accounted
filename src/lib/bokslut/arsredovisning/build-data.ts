@@ -127,6 +127,7 @@ import {
   noteAsset,
 } from './asset-note-figures'
 import {
+  equitySpecificationTable,
   k2EquityPosts,
   loadEquityEntries,
   loadEquitySpecification,
@@ -1220,11 +1221,17 @@ function k2DisclosuresOfYear(
   tbFullRows: TrialBalanceRow[],
   specification: EquitySpecification,
 ): DisclosureEvaluation[] {
-  const reserve = specification.current.posts.find((post) => post.concept === 'Uppskrivningsfond')
+  const { columns, rows } = equitySpecificationTable(specification.current, specification.row_labels)
+  const fund = columns.findIndex(({ concept }) => concept === 'Uppskrivningsfond')
   return evaluateK2Disclosures({
     facts: {
       revaluationReserveChanged: revaluationReserveChanged(tbFullRows, specification),
-      revaluationReserve: { opening: reserve?.opening ?? 0, closing: reserve?.closing ?? 0 },
+      revaluationReserveYear:
+        fund === -1
+          ? []
+          : rows
+              .filter(({ is_total, cells }) => is_total || cells[fund] !== 0)
+              .map(({ label, cells }) => ({ label, amount: cells[fund] })),
     },
     answers: normalizeDisclosureAnswers(narrative?.disclosure_answers),
   })

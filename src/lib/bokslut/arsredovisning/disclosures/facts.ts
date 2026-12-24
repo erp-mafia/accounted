@@ -312,17 +312,19 @@ function pensionsOfYear(rows: readonly TbRow[]): NonNullable<DisclosureFacts['pe
 
 /**
  * ÅRL 5 kap. 11 § asks when the uppskrivningsfond's "storlek eller
- * sammansättning" has changed. Its size: a krona on a fund the year's
- * verifikat leave as it was is only the rounding of the two balance sheets.
- * Its sammansättning: an uppskrivning was set aside, also when as much was
- * used or taken back.
+ * sammansättning" has changed. Its size: the year's verifikat change it,
+ * also when the opening the person stated (comparison-figures.ts) is what it
+ * closes on, or the two balance sheets differ; a krona on a fund the verifikat
+ * leave as it was is only their rounding. Its sammansättning: an uppskrivning
+ * was set aside, also when as much was used or taken back.
  */
 export function revaluationReserveChanged(rows: readonly TbRow[], spec: EquitySpecification | undefined): boolean {
   const reserve = spec?.current.posts.find((post) => post.concept === 'Uppskrivningsfond')
+  const booked = Math.abs(netInYear(rows, [r('2085', '2085')]))
   return (
     Boolean(spec?.current.revaluation_set_aside)
-    || (reserve !== undefined
-      && Math.abs(reserve.closing - reserve.opening) > (Math.abs(netInYear(rows, [r('2085', '2085')])) < 0.005 ? 1 : 0))
+    || booked >= 1
+    || (reserve !== undefined && Math.abs(reserve.closing - reserve.opening) > (booked < 0.005 ? 1 : 0))
   )
 }
 

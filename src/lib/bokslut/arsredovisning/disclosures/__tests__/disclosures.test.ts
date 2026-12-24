@@ -303,7 +303,7 @@ describe('the K3 disclosure matrix', () => {
     // CompanyStep.tsx reads AR-K2- as a setting of the framework.
     expect([...K2_EDITOR_CODES].every((code) => code.startsWith('AR-NOTE-'))).toBe(true)
     expect(editableDisclosures(evaluateK2Disclosures({
-      facts: { revaluationReserveChanged: true, revaluationReserve: { opening: 0, closing: 1 } },
+      facts: { revaluationReserveChanged: true, revaluationReserveYear: [] },
       answers: {},
     })).map((e) => e.code)).toEqual([...K2_EDITOR_CODES])
     const k3Ids = DISCLOSURE_REQUIREMENTS.map((requirement) => requirement.id)

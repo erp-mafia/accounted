@@ -7,6 +7,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createLedgerFakeDb } from '@/tests/ledger-fake-db'
 import { BOOKS_COMPANY_ID, bookInReportBooks, reportBooks } from '@/tests/fixtures/report-books'
+import type { EquityMovementKind } from '../equity-kinds'
 import { buildCanonicalAnnualReport } from '../model'
 
 beforeEach(() => {
@@ -27,8 +28,14 @@ type Framework = keyof typeof NOTE_CODE
 /** `undoes`: a storno of the verifikat with that description. */
 type Voucher = [date: string, description: string, debit: string, credit: string, amount: number, undoes?: string]
 
+/** What the person has said: rows of the equity table by the verifikat's description, the comparison year's figures. */
+interface Said {
+  rows?: Record<string, EquityMovementKind>
+  stated?: Record<string, number>
+}
+
 /** The fund as the 2025 report prints it, and whether the lock waits for its note. */
-async function fundOf2025(framework: Framework, vouchers: Voucher[]) {
+async function fundOf2025(framework: Framework, vouchers: Voucher[], { rows = {}, stated }: Said = {}) {
   const tables = reportBooks('aktiebolag')
   tables.companies = tables.companies.map((row) => ({ ...row, accounting_framework: framework }))
   const ids = new Map<string, string>()
@@ -37,6 +44,10 @@ async function fundOf2025(framework: Framework, vouchers: Voucher[]) {
     ids.set(description, id)
     if (undoes) Object.assign(tables.journal_entries.find((entry) => entry.id === id)!, { source_type: 'storno', reverses_id: ids.get(undoes) })
   }
+  Object.assign(tables.arsredovisning_narratives[0], {
+    equity_movement_overrides: Object.fromEntries(Object.entries(rows).map(([description, kind]) => [ids.get(description), kind])),
+    ...(stated ? { comparison_figures: stated } : {}),
+  })
   const db = createLedgerFakeDb({ companyId: BOOKS_COMPANY_ID, tables })
   const model = await buildCanonicalAnnualReport(db.supabase as never, BOOKS_COMPANY_ID, 'fp-2025', {
     generatedAt: '2026-02-01T10:00:00.000Z',
@@ -82,6 +93,15 @@ describe.each<Framework>(['k2', 'k3'])('the note on the uppskrivningsfond, %s', 
     expect(await fundOf2025(framework, vouchers)).toEqual({ printed, asked: true })
   })
 
+  it('is asked for: land written up and taken back the same year, whatever row the person chose for the verifikat', async () => {
+    const vouchers: Voucher[] = [
+      ['2025-06-30', 'Uppskrivning av mark', '1130', '2085', 100_000],
+      ['2025-09-30', 'Återtagen uppskrivning', '2085', '1130', 100_000],
+    ]
+    const rows = { 'Uppskrivning av mark': 'rattelse_av_fel', 'Återtagen uppskrivning': 'rattelse_av_fel' } as const
+    expect(await fundOf2025(framework, vouchers, { rows })).toEqual({ printed: [0, 0], asked: true })
+  })
+
   it.each<[string, Voucher[], number[]]>([
     ['no fund', [], [0, 0]],
     // Nothing is booked on it: the two balance sheets round 237 277,37 kr to different kronor.
@@ -110,4 +130,13 @@ describe.each<Framework>(['k2', 'k3'])('the note on the uppskrivningsfond, %s', 
   ])('is not asked for: %s', async (_, vouchers, printed) => {
     expect(await fundOf2025(framework, vouchers)).toEqual({ printed, asked: false })
   })
+})
+
+// Only a K2 report prints figures the person states for the comparison year (comparison-figures.ts).
+it('the note on the uppskrivningsfond, k2, is asked for: a part of the fund used, when its stated opening is what it closes on', async () => {
+  const vouchers: Voucher[] = [
+    ['2024-06-30', 'Uppskrivning av mark', '1130', '2085', 100_000],
+    ['2025-06-30', 'Till fritt eget kapital', '2085', '2091', 40_000],
+  ]
+  expect(await fundOf2025('k2', vouchers, { stated: { Uppskrivningsfond: 60_000 } })).toEqual({ printed: [60_000, 60_000], asked: true })
 })

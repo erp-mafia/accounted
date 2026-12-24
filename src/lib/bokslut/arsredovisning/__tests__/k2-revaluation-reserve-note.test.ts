@@ -1,11 +1,11 @@
 /**
  * The K2 note on the uppskrivningsfond (ÅRL 5 kap. 11 §, which 5 kap. 1 §
  * puts on mindre företag too, and which BFNAR 2016:10 punkt 4.12 names at
- * the post in the balance sheet). The books show how the fund changed, not
- * how a set-aside was taxed, what a transfer was used for or what the assets
- * would have stood at without the uppskrivning: the person writes it, the
- * year cannot be locked without it, and the text prints in the PDF and is
- * tagged in the iXBRL document. When the note is asked for:
+ * the post in the balance sheet). The books show how the fund changed, and
+ * the note prints it. How a set-aside was taxed, what a transfer was used for
+ * and what the assets would have stood at without the uppskrivning the person
+ * writes: the year cannot be locked without it. The note prints in the PDF
+ * and is tagged in the iXBRL document. When the note is asked for:
  * uppskrivningsfond-note.test.ts.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -23,8 +23,13 @@ const OPTIONS = { generatedAt: '2026-02-01T10:00:00.000Z', todayIso: '2026-02-01
 const CODE = 'AR-NOTE-REVALUATION-RESERVE'
 const TITLE = 'Uppskrivningsfond'
 const CONCEPT = 'se-gen-base:NotUppskrivningsfond'
-const SIZE = 'Fonden var 100 000 kr vid årets början och 60 000 kr vid årets slut.'
-const USE = '40 000 kr har förts till balanserat resultat. Marken skulle utan uppskrivning ha tagits upp till 250 000 kr.'
+/** What the note says of the fund by itself, from the books. */
+const AMOUNTS = ['Belopp vid årets ingång 100 000 kr', 'Omföring mellan poster i eget kapital −40 000 kr', 'Belopp vid årets utgång 60 000 kr']
+const USE = 'Det som har förts från fonden har ökat balanserat resultat.'
+const VALUE = 'Marken skulle utan uppskrivning ha tagits upp till 250 000 kr.'
+
+/** Amounts are printed with no-break spaces. */
+const plain = (text: string | null | undefined) => text?.replace(/[^\S\n]/g, ' ')
 
 /** Land written up in 2024; in 2025 a part of the fund is moved to fritt eget kapital, unless nothing moves. */
 async function build({ moved = true, answer }: { moved?: boolean; answer?: Record<string, unknown> } = {}) {
@@ -50,7 +55,7 @@ afterEach(() => {
 })
 
 describe('K2 note on the uppskrivningsfond (ÅRL 5 kap. 11 §)', () => {
-  it('asks for the text when the fund has changed, with the balance sheet figures beside the question', async () => {
+  it('asks for the text when the fund has changed, with what the books say of its year beside the question', async () => {
     const model = await build()
     expect(model.report.accounting_framework).toBe('k2')
     expect(model.report.noter.map((note) => note.title)).not.toContain(TITLE)
@@ -64,39 +69,39 @@ describe('K2 note on the uppskrivningsfond (ÅRL 5 kap. 11 §)', () => {
     const [asked, ...others] = model.report.k2_disclosures ?? []
     expect(others).toEqual([])
     expect(asked).toMatchObject({ id: 'not.uppskrivningsfond', status: 'missing' })
-    // The amounts are printed with no-break spaces.
-    expect(asked.hint?.replace(/\s/g, ' ')).toBe(
-      'Enligt balansräkningen var fonden 100 000 kr vid årets början och 60 000 kr vid årets slut.',
-    )
+    expect(plain(asked.hint)).toBe(`Noten skriver själv ut fondens belopp: ${AMOUNTS.join('; ')}.`)
   })
 
-  it('prints the text as a note, tags it, and asks for nothing more', async () => {
-    const model = await build({ answer: { text: `${SIZE}\n\n${USE}` } })
+  it("prints the fund's amounts and the text as a note, tags it, and asks for nothing more", async () => {
+    const model = await build({ answer: { text: `${USE}\n\n${VALUE}` } })
     const note = model.report.noter.find((entry) => entry.title === TITLE)
-    expect(note?.body).toBe(`${SIZE}\n\n${USE}`)
+    expect(plain(note?.body)).toBe(`${AMOUNTS.join('\n')}\n\n${USE}\n\n${VALUE}`)
     expect(model.report.noter.map((entry) => entry.number)).toEqual(model.report.noter.map((_, index) => index + 1))
     expect(model.validation.issues.map((issue) => issue.code)).not.toContain(CODE)
 
     const pdf = pdfTextStrings(await renderToBuffer(ArsredovisningPDF({ data: model.report }))).join(' ')
-    expect(pdf.replace(/\s+/g, ' ')).toContain('har förts till balanserat resultat')
+    // The PDF's font has no minus sign: it prints a hyphen (pdf-format.ts).
+    for (const line of [...AMOUNTS, 'har ökat balanserat resultat']) expect(pdf.replace(/\s+/g, ' ')).toContain(line.replace('−', '-'))
 
     if (!model.ixbrl) throw new Error('the model carries no iXBRL input')
     const { xhtml } = generateIxbrlDocument(model.ixbrl)
     expect(xhtml).toContain(`Not ${note?.number} ${TITLE}`)
-    expect(xhtml).toMatch(new RegExp(`contextRef="period0" name="${CONCEPT}"[^>]*><p>${SIZE}</p>\\s*<p>${USE}</p></ix:nonNumeric>`))
+    expect(plain(xhtml)).toMatch(
+      new RegExp(`contextRef="period0" name="${CONCEPT}"[^>]*><p>${AMOUNTS.join('<br/>')}</p>\\s*<p>${USE}</p>\\s*<p>${VALUE}</p></ix:nonNumeric>`),
+    )
     expect(XMLValidator.validate(xhtml)).toBe(true)
   }, 30_000)
 
   it('gives the page the answer it asks for and no other, as content of Noter', async () => {
-    const { report } = await build({ answer: { text: SIZE } })
-    expect(report.disclosures.disclosure_answers).toEqual({ 'not.uppskrivningsfond': { text: SIZE } })
+    const { report } = await build({ answer: { text: USE } })
+    expect(report.disclosures.disclosure_answers).toEqual({ 'not.uppskrivningsfond': { text: USE } })
     const input = { report, profile: null, tax: null }
     expect(flowStepContent('notes', input)).toMatchObject({ disclosures: report.disclosures })
     expect(flowStepContent('directors_report', input)).toMatchObject({ k3_answers: undefined })
   })
 
   it('leaves a year whose fund did not change as it was: nothing asked, stored or printed', async () => {
-    const { report, validation } = await build({ moved: false, answer: { text: SIZE } })
+    const { report, validation } = await build({ moved: false, answer: { text: USE } })
     expect(report.noter.map((note) => note.title)).not.toContain(TITLE)
     expect(validation.issues.map((issue) => issue.code)).not.toContain(CODE)
     expect(report).not.toHaveProperty('k2_disclosures')
