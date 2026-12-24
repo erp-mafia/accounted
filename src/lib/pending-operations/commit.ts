@@ -33,12 +33,12 @@ import {
   type CategorizeMatchedTransactionOpts,
 } from '@/lib/transactions/categorize-core'
 import { fetchExchangeRate, isExchangeRateTemporarilyUnavailable } from '@/lib/currency/riksbanken'
-import { matchPairs, setItemIgnored, unmatchLink } from '@/lib/reconciliation/actions'
+import { matchPairs, setItemIgnored, unmatchLink, type SkippedPair } from '@/lib/reconciliation/actions'
 import { ReconciliationSignoffError, signOffAccount } from '@/lib/reconciliation/signoff'
 import { bookResidualAndLink, ReconciliationResidualError } from '@/lib/reconciliation/residual'
 import { SKATTEKONTO_ACCOUNT_KEY } from '@/lib/reconciliation/schemas'
 import { SkattekontoLinkError } from '@/lib/skatteverket/skattekonto-link'
-import { getErrorMessage } from '@/lib/errors/get-error-message'
+import { getErrorMessage, isSwedishUserMessage } from '@/lib/errors/get-error-message'
 import { createCustomer, PERSONAL_NUMBER_CIPHERTEXT_RE, updateCustomer } from '@/lib/customers/customer-commands'
 import { toCustomerRecord } from '@/lib/customers/customer-record'
 import {
@@ -88,7 +88,7 @@ import { PackageSwitchParamsSchema, switchCompanyPackage } from '@/lib/suggestio
 import { createGrantFromOperation, revokeGrantFromOperation } from '@/lib/grants/commit'
 import { CreateGrantParamsSchema, GRANT_OPERATION_TYPES, RevokeGrantParamsSchema } from '@/lib/grants/types'
 import { grantsEnabled } from '@/lib/grants/flag'
-import { withAddedAccounts, type ApprovalProgress } from './added-accounts-answer'
+import { sentence, withAddedAccounts, type ApprovalProgress } from './added-accounts-answer'
 import { runInOperationCommit } from './commit-scope'
 import { recordOperationDecision } from '@/lib/suggestion-log/operation'
 import type { ApprovalDoor } from '@/lib/suggestion-log/approval-door'
@@ -7115,6 +7115,29 @@ async function commitBulkBookInboxItems(
   }
 }
 
+const UUID_IN_TEXT = UUID_RE.source.slice(1, -1) // without its anchors
+/** An id in a skip's sentence: bare, or first in brackets that list several. */
+const SKIPPED_ID = new RegExp(`\\s*\\(${UUID_IN_TEXT}[^)]*\\)|\\s+${UUID_IN_TEXT}`, 'gi')
+
+/** A read or a write that failed: a Swedish label, then the database's own text. */
+const FAILED_CALL = /^Kunde inte [^:]+: ([^]+)$/
+
+/** Why one pair was skipped, for a person: its own sentence, never the database's English. */
+function skipReason(message: string): string {
+  const reason = message.replace(SKIPPED_ID, '')
+  const own = FAILED_CALL.exec(reason)?.[1] ?? reason
+  return isSwedishUserMessage(own) ? sentence(reason) : 'Kopplingen stannade på ett tekniskt fel.'
+}
+
+/**
+ * Why an approval linked nothing, for the person who gave it: each reason
+ * once, without ids. The code is the refusal's own, and data.skipped holds
+ * every pair with its code, its ids and its full message for a client.
+ */
+function nothingLinked(skipped: SkippedPair[]): string {
+  return ['Ingen koppling kunde göras.', ...new Set(skipped.map((pair) => skipReason(pair.message)))].join(' ')
+}
+
 /**
  * reconciliation_match: link the staged pairs on one account through the
  * same service the page and the v1 API use. Every pair is re-validated at
@@ -7153,7 +7176,7 @@ async function commitReconciliationMatch(
   const settled = result.settled ?? []
   if (result.applied.length + settled.length === 0) {
     return {
-      error: `Ingen koppling kunde göras: ${result.skipped.map((s) => s.code).join(', ')}`,
+      error: nothingLinked(result.skipped),
       errorCode: result.skipped[0]?.code,
       status: 409,
       data: { account_key: accountKey, applied: result.applied, skipped: result.skipped },

@@ -10,7 +10,7 @@ import { oldestStagedFirst } from '@/lib/pending-operations/commit-order'
 import { recordAppApproval } from '@/lib/pending-operations/record-app-approval'
 import { sharedAcknowledgmentGroup } from '@/lib/pending-operations/shared-acknowledgment'
 import { createAttestDecisionBatch } from '@/lib/supplier-invoices/attest-decision-notify'
-import { getErrorMessage } from '@/lib/errors/get-error-message'
+import { refusalForPerson } from '@/lib/pending-operations/approval-refusal'
 import { unconfirmedPayslipsOf } from '@/lib/salary/payslips/delivery-status'
 import { createStartBudget } from '@/lib/pending-operations/bulk-commit-budget'
 import { countBulkResults, type BulkCommitItemResult } from '@/lib/pending-operations/bulk-commit-run'
@@ -148,16 +148,15 @@ export const POST = withRouteContext(
           results.push({ id, status: 'committed', ...(unconfirmedPayslips > 0 ? { unconfirmed_payslips: unconfirmedPayslips } : {}) })
         } else {
           // The executor's error strings mix Swedish user messages with raw
-          // Supabase/Zod English: map to Swedish before they land in the
-          // user-visible per-item results (issue #337). Raw stays in logs.
+          // Supabase/Zod English and wording for an agent (tool names,
+          // arguments, codes): the per-item results answer as the single
+          // approval does (issue #337). Raw stays in logs.
           log.warn('bulk commit item failed', {
             operationId: id,
             rawError: result.error,
             status: result.http_status,
           })
-          const mapped = getErrorMessage(result.error ?? null, {
-            statusCode: result.http_status ?? 500,
-          })
+          const mapped = refusalForPerson(result.error, result.http_status ?? 500)
           results.push(
             result.status === 'rejected' && result.auto_rejected
               ? { id, status: 'rejected', error: mapped }

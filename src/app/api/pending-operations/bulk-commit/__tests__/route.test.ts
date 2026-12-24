@@ -660,6 +660,30 @@ describe('POST /api/pending-operations/bulk-commit', () => {
     expect(body.data.results).toEqual([{ id: VALID_ID_1, status: 'failed', error: answer.message_sv }])
   })
 
+  it('leaves out the wording for an agent, as the single approval does', async () => {
+    enqueue({ data: [makeOp({ id: VALID_ID_1, operation_type: 'reconciliation_match' })] })
+    mockCommit.mockResolvedValue({
+      status: 'rejected',
+      auto_rejected: true,
+      error:
+        'Ingen koppling kunde göras. Verifikatet saknar en matchande rad på 1630. ' +
+        'Är det ett samlingsverifikat kan du koppla ändå med allow_remainder.',
+      http_status: 409,
+      code: 'PAIR_NOT_CLOSED',
+      operation_status: 'rejected',
+    })
+    const request = createMockRequest('/api/pending-operations/bulk-commit', {
+      method: 'POST',
+      body: { ids: [VALID_ID_1] },
+    })
+    const { body } = await parseJsonResponse<{ data: { results: Array<{ id: string; status: string; error?: string }> } }>(
+      await POST(request, emptyParams),
+    )
+    expect(body.data.results).toEqual([
+      { id: VALID_ID_1, status: 'rejected', error: 'Ingen koppling kunde göras. Verifikatet saknar en matchande rad på 1630.' },
+    ])
+  })
+
   it('reports commit failures as failed and aggregates a mixed summary', async () => {
     enqueue({
       data: [
