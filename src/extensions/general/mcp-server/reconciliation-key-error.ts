@@ -3,6 +3,12 @@ import { lacksAccounts, parseAccountKey } from '@/lib/reconciliation/schemas'
 import { readReconciliationAccounts } from '@/lib/reconciliation/service'
 import { codedRefusal } from '@/lib/errors/refusal'
 import { findCompanyTokenUserOrThrow } from '@/extensions/general/skatteverket/lib/resolve-auth'
+import {
+  SKATTEKONTO_UNAVAILABLE_KEY,
+  type SkattekontoUnavailableReason,
+  type SkattekontoUnavailableState,
+} from '@/extensions/general/skatteverket/lib/skattekonto-sync'
+import { skatteverketOmbudReadAccessOrThrow } from '@/lib/skatteverket/ombud-access'
 import { createLogger } from '@/lib/logger'
 import { readSkattekontoInBooksOrDefault, skattekontoNotInBooksRefusal } from '@/lib/company/skattekonto-in-books'
 
@@ -17,11 +23,30 @@ export const SKATTEKONTO_CONNECTION_EXPIRED_MESSAGE =
 export const SKATTEKONTO_NOT_SYNCED_MESSAGE =
   'Skatteverket är kopplat men inga skattekontohändelser har hämtats ännu. account_key skattekonto finns när den första hämtningen är klar.'
 
+export const SKATTEKONTO_NO_ACCOUNT_MESSAGE =
+  'Skatteverket är kopplat men har inget skattekonto för företaget ännu. Det är vanligt för nystartade företag. Accounted frågar igen automatiskt, och account_key skattekonto finns när kontot finns hos Skatteverket. Ingen behöver ansluta igen.'
+
+export const SKATTEKONTO_NOT_AUTHORIZED_MESSAGE =
+  'Skatteverket nekar den som anslöt med BankID att läsa företagets skattekonto (auktorisation saknas). En firmatecknare eller ett ombud för företaget hos Skatteverket behöver ansluta (gnubok_connect_skatteverket ger länken).'
+
+/** What Skatteverket answered the last fetch when it had nothing to hand over; null when no such answer is on file. */
+async function readUnavailableReason(supabase: SupabaseClient, companyId: string): Promise<SkattekontoUnavailableReason | null> {
+  const { data, error } = await supabase
+    .from('extension_data')
+    .select('value')
+    .eq('company_id', companyId)
+    .eq('extension_id', 'skatteverket')
+    .eq('key', SKATTEKONTO_UNAVAILABLE_KEY)
+    .maybeSingle()
+  if (error) throw error
+  return (data?.value as SkattekontoUnavailableState | null | undefined)?.reason ?? null
+}
+
 /**
  * The reconciliation services answer null for an account key the company
- * cannot resolve. For "skattekonto" that null has one cause the agent can act
- * on (no Skatteverket data yet), so name it; for every other key, list the keys
- * that do exist so the next call is a pick, not a guess.
+ * cannot resolve. For "skattekonto" that null means no Skatteverket data yet,
+ * so say why; for every other key, list the keys that do exist so the next
+ * call is a pick, not a guess.
  *
  * Every answer carries a code: as plain errors they reached agents as
  * UNKNOWN_ERROR ("Något gick fel. Försök igen."), and one agent asked 13 times
@@ -43,9 +68,15 @@ export async function unknownAccountKeyError(
     // The company keeps its skattekonto outside the books: in_books false,
     // nothing to reconcile, book or link (lib/company/skattekonto-in-books.ts).
     if (!(await readSkattekontoInBooksOrDefault(supabase, companyId))) return skattekontoNotInBooksRefusal()
+    let ombud: boolean
     let token: Awaited<ReturnType<typeof findCompanyTokenUserOrThrow>>
+    let unavailable: SkattekontoUnavailableReason | null
     try {
-      token = await findCompanyTokenUserOrThrow(supabase, companyId)
+      ;[ombud, token, unavailable] = await Promise.all([
+        skatteverketOmbudReadAccessOrThrow(companyId),
+        findCompanyTokenUserOrThrow(supabase, companyId),
+        readUnavailableReason(supabase, companyId),
+      ])
     } catch (err) {
       log.warn('skatteverket connection lookup failed while explaining account_key', {
         companyId,
@@ -56,6 +87,22 @@ export async function unknownAccountKeyError(
         'TRANSIENT_ERROR',
         'account_key skattekonto is not available: whether Skatteverket is connected could not be read just now. Send the same request again.',
       )
+    }
+    // Skatteverket has answered: it is connected, and there is no skattekonto
+    // to read. Without a live connection that answer may be old, so the
+    // connection is named first, below.
+    const login = !!token && !token.needsReconsent
+    if (unavailable === 'no_account' && (ombud || login)) {
+      return codedRefusal('SKATTEKONTO_UNAVAILABLE', SKATTEKONTO_NO_ACCOUNT_MESSAGE)
+    }
+    // Accounted reads as the company's ombud: no person's login is needed.
+    if (ombud) return codedRefusal('SKATTEKONTO_NOT_SYNCED', SKATTEKONTO_NOT_SYNCED_MESSAGE)
+    if (unavailable === 'not_authorized' && login) {
+      return codedRefusal('SKATTEKONTO_UNAVAILABLE', SKATTEKONTO_NOT_AUTHORIZED_MESSAGE, {
+        description:
+          'Skip the skattekonto and continue with the other accounts. Tell the user that the person who connected may not read it at Skatteverket: an authorised signatory or an ombud of the company must connect. gnubok_connect_skatteverket gives the link. Do not ask again until the user says that person has connected.',
+        tool: 'gnubok_connect_skatteverket',
+      })
     }
     if (!token) return codedRefusal('SKATTEVERKET_NOT_CONNECTED', SKATTEKONTO_NOT_CONNECTED_MESSAGE)
     // Every token row flagged needs_reconsent: the connection is gone until a
