@@ -37,7 +37,7 @@ const { listAccountsMock, statusMock, itemsMock, matchMock, unmatchMock, ignoreM
 }))
 
 vi.mock('@/lib/reconciliation/service', () => ({
-  listReconciliationAccounts: listAccountsMock,
+  readReconciliationAccounts: listAccountsMock,
   getAccountStatus: statusMock,
 }))
 vi.mock('@/lib/reconciliation/items', async () => {
@@ -134,7 +134,7 @@ describe('v1 reconciliation accounts', () => {
         idempotency_keys: { data: null },
       }),
     )
-    listAccountsMock.mockResolvedValue([{ account_key: 'skattekonto', kind: 'skattekonto' }])
+    listAccountsMock.mockResolvedValue({ accounts: [{ account_key: 'skattekonto', kind: 'skattekonto' }], failed_reads: [] })
     statusMock.mockResolvedValue({ account_key: 'skattekonto', kind: 'skattekonto', items: { proposed: [] }, bridge: [] })
     itemsMock.mockResolvedValue({ items: [], count: 0, total_count: 0, has_more: false, older_unmatched_count: 0 })
     matchMock.mockResolvedValue({ dry_run: false, considered: 1, applied: [{ external_id: ROW, journal_entry_id: ENTRY }], skipped: [] })
@@ -160,7 +160,19 @@ describe('v1 reconciliation accounts', () => {
     expect(res.status).toBe(200)
     const body = await res.json()
     expect(body.data.accounts[0].account_key).toBe('skattekonto')
+    expect(body.data.failed_reads).toEqual([])
     expect(listAccountsMock).toHaveBeenCalledWith(expect.anything(), COMPANY_ID, expect.objectContaining({ withStatus: false }))
+  })
+
+  it('GET accounts names what could not be read beside the accounts that could', async () => {
+    authOk(['reconciliation:read'])
+    listAccountsMock.mockResolvedValue({ accounts: [{ account_key: `bank:${CASH}`, kind: 'bank', status: null }], failed_reads: ['account_status'] })
+    const res = await listGET(req(BASE), params())
+    expect(res.status).toBe(200)
+    expect((await res.json()).data).toEqual({
+      accounts: [{ account_key: `bank:${CASH}`, kind: 'bank', status: null }],
+      failed_reads: ['account_status'],
+    })
   })
 
   it('GET accounts rejects a malformed date with VALIDATION_ERROR', async () => {

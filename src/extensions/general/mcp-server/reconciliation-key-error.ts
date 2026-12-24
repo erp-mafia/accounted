@@ -1,8 +1,8 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { parseAccountKey } from '@/lib/reconciliation/schemas'
-import { listReconciliationAccounts } from '@/lib/reconciliation/service'
+import { lacksAccounts, parseAccountKey } from '@/lib/reconciliation/schemas'
+import { readReconciliationAccounts } from '@/lib/reconciliation/service'
 import { codedRefusal } from '@/lib/errors/refusal'
-import { findCompanyTokenUser } from '@/extensions/general/skatteverket/lib/resolve-auth'
+import { findCompanyTokenUserOrThrow } from '@/extensions/general/skatteverket/lib/resolve-auth'
 import { createLogger } from '@/lib/logger'
 import { readSkattekontoInBooksOrDefault, skattekontoNotInBooksRefusal } from '@/lib/company/skattekonto-in-books'
 
@@ -43,17 +43,19 @@ export async function unknownAccountKeyError(
     // The company keeps its skattekonto outside the books: in_books false,
     // nothing to reconcile, book or link (lib/company/skattekonto-in-books.ts).
     if (!(await readSkattekontoInBooksOrDefault(supabase, companyId))) return skattekontoNotInBooksRefusal()
-    let token: Awaited<ReturnType<typeof findCompanyTokenUser>> = null
+    let token: Awaited<ReturnType<typeof findCompanyTokenUserOrThrow>>
     try {
-      token = await findCompanyTokenUser(supabase, companyId)
+      token = await findCompanyTokenUserOrThrow(supabase, companyId)
     } catch (err) {
-      // A lookup failure must not hide the original "unknown key" answer, but
-      // it is not the same as "not connected" either, so it leaves a trace.
       log.warn('skatteverket connection lookup failed while explaining account_key', {
         companyId,
         error: err instanceof Error ? err.message : String(err),
       })
-      token = null
+      // Not known to be missing: "not connected" would send the user to sign in for nothing.
+      return codedRefusal(
+        'TRANSIENT_ERROR',
+        'account_key skattekonto is not available: whether Skatteverket is connected could not be read just now. Send the same request again.',
+      )
     }
     if (!token) return codedRefusal('SKATTEVERKET_NOT_CONNECTED', SKATTEKONTO_NOT_CONNECTED_MESSAGE)
     // Every token row flagged needs_reconsent: the connection is gone until a
@@ -65,20 +67,23 @@ export async function unknownAccountKeyError(
   }
 
   let known: string[] = []
+  let whole = false
   try {
-    const accounts = await listReconciliationAccounts(supabase, companyId, { withStatus: false })
-    known = (accounts ?? []).map((account) => account.account_key)
+    const { accounts, failed_reads } = await readReconciliationAccounts(supabase, companyId, { withStatus: false })
+    known = accounts.map((account) => account.account_key)
+    whole = !lacksAccounts(failed_reads)
   } catch (err) {
     log.warn('reconciliation account listing failed while explaining account_key', {
       companyId,
       error: err instanceof Error ? err.message : String(err),
     })
-    known = []
   }
   const format = parsed ? '' : ' Format: "skattekonto", "bank:<cash_account_id>" or "manual:<BAS>".'
   const keys = known.length > 0
-    ? ` Known keys: ${known.join(', ')}.`
-    : ' No reconciliation accounts yet: connect a bank or Skatteverket, or use manual:<BAS>.'
+    ? ` Known keys: ${known.join(', ')}.${whole ? '' : ' Some accounts could not be read just now, so there may be more.'}`
+    : whole
+      ? ' No reconciliation accounts yet: connect a bank or Skatteverket, or use manual:<BAS>.'
+      : ' The reconciliation accounts could not be read just now: try again, or use manual:<BAS>.'
   const lead = missing
     ? 'account_key is required.'
     : sent === null

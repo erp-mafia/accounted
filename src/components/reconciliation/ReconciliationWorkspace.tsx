@@ -13,7 +13,7 @@ import { EmptyNoFiscalYear, LoadError } from '@/components/ui/empty-state'
 import { useFiscalScope } from '@/components/providers/FiscalScopeProvider'
 import { ReportDateRange, type DateRangeValue } from '@/components/common/ReportDateRange'
 import { manualMatchDate, withManualMatch } from '@/lib/reconciliation/manual-match-href'
-import type { ReconciliationAccount } from '@/lib/reconciliation/schemas'
+import { lacksAccounts, type ReconciliationAccount, type ReconciliationFailedRead } from '@/lib/reconciliation/schemas'
 import { periodForWindow } from '@/lib/reports/report-drilldown'
 import { AccountOverview, type ReconciliationWindow } from './AccountOverview'
 import { ManualMatchMode } from './ManualMatchMode'
@@ -46,6 +46,8 @@ export function ReconciliationWorkspace() {
   const searchParams = useSearchParams()
   const [accounts, setAccounts] = useState<ReconciliationAccount[] | null>(null)
   const [loadError, setLoadError] = useState(false)
+  // A kind of account could not be read, so the list lacks accounts the company may have.
+  const [listIncomplete, setListIncomplete] = useState(false)
   // The year is app-wide context (the sidebar); reconciling needs one started year.
   const { periodId, period, periods, ready: fyReady, followPeriodId } = useFiscalScope({ allowAll: false, hideFuture: true })
   // The row a link to Matcha manuellt is about: its year opens and the sidebar
@@ -105,6 +107,7 @@ export function ReconciliationWorkspace() {
       const json = await res.json()
       if (gen !== loadGen.current) return
       setAccounts((json.data?.accounts ?? []) as ReconciliationAccount[])
+      setListIncomplete(lacksAccounts((json.data?.failed_reads ?? []) as ReconciliationFailedRead[]))
     } catch {
       if (gen === loadGen.current) setLoadError(true)
     }
@@ -130,8 +133,10 @@ export function ReconciliationWorkspace() {
 
   // An account the list does not hold (none named, a stale link, a balance
   // account without a balance) has no flow here: back to the list, as the
-  // table that used to stand here did.
-  const unknownAccount = accounts !== null && flowAccount === null
+  // table that used to stand here did. Missing because its kind could not be
+  // read is not unknown: that is a load failure, said below.
+  const unreadAccount = flowAccount === null && listIncomplete
+  const unknownAccount = accounts !== null && flowAccount === null && !listIncomplete
   useEffect(() => {
     if (unknownAccount) router.replace(ACCOUNTS_HREF)
   }, [unknownAccount, router])
@@ -144,9 +149,12 @@ export function ReconciliationWorkspace() {
           <span className="flex items-baseline gap-x-2 md:flex-wrap">
             <span data-ph-mask>{t('v2_flow_title', { name: flowAccount.name })}</span>
             <span className="text-xs font-normal text-muted-foreground">
+              {/* Absent when the sign-offs could not be read: then nothing is said. */}
               {flowAccount.signed_off_through
                 ? t('v2_last_signed', { date: formatDate(flowAccount.signed_off_through) })
-                : t('v2_never_signed')}
+                : flowAccount.signed_off_through === null
+                  ? t('v2_never_signed')
+                  : null}
               {/* AccountOverview renders the sign-off's details and Öppna igen here. */}
               <span ref={setSignoffSlot} />
             </span>
@@ -185,7 +193,7 @@ export function ReconciliationWorkspace() {
   )
 
   // Nothing on screen yet: the load failure says so in place of the account.
-  if (loadError && !accounts) {
+  if ((loadError && !accounts) || unreadAccount) {
     return (
       <div className="space-y-6">
         {header}

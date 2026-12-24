@@ -1,6 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createLogger } from '@/lib/logger'
-import { hasSkatteverketOmbudReadAccess } from './ombud-access'
+import { skatteverketOmbudReadAccessOrThrow } from './ombud-access'
 
 const log = createLogger('skatteverket-connection-state')
 
@@ -13,7 +13,7 @@ const log = createLogger('skatteverket-connection-state')
  *
  * The saldo snapshot outlives a disconnect, so without this the
  * reconciliation compared the books with a saldo the company no longer
- * reads (crm#1701). 'unknown' when the token read fails: a failed read never
+ * reads (crm#1701). 'unknown' when either read fails: a failed read never
  * says "not connected".
  */
 export type SkatteverketConnectionState = 'connected' | 'not_connected' | 'unknown'
@@ -32,5 +32,10 @@ export async function readSkatteverketConnection(
     return 'unknown'
   }
   if ((data ?? []).length > 0) return 'connected'
-  return (await hasSkatteverketOmbudReadAccess(companyId)) ? 'connected' : 'not_connected'
+  try {
+    return (await skatteverketOmbudReadAccessOrThrow(companyId)) ? 'connected' : 'not_connected'
+  } catch (err) {
+    log.warn('skatteverket ombud read failed', { companyId, error: err instanceof Error ? err.message : String(err) })
+    return 'unknown'
+  }
 }
