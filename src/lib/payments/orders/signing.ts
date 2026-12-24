@@ -1807,9 +1807,13 @@ async function pollSigningAsItStands(
     if (unpayable.size > 0) return { ok: false, code: 'PAYMENT_ORDERS_INELIGIBLE', details: { orders: [...unpayable] } }
     // BankID is shown only while every payment of the signing waits for it: a
     // start stores it a moment before its orders follow, and ends the signing
-    // when one of them has left (beginSca).
+    // when one of them has left (beginSca). One cancelled or let go since may
+    // still be in what the bank signs; the BankID runs out, and what is left
+    // is signed anew. The bank's page without its link can sign nothing.
     const complete = orders.filter((o) => o.status === 'awaiting_signature').length === batch.order_count
-    return { ok: true, data: view(batch, orders, complete ? polledChallenge(progress.challenge, input.pickedUp) : null, null, progress.step) }
+    const challenge = polledChallenge(progress.challenge, input.pickedUp)
+    const linkless = challenge?.approach === 'redirect' && !challenge.redirectUrl
+    return { ok: true, data: view(batch, orders, complete || linkless ? challenge : null, null, progress.step) }
   }
 
   if (progress.state === 'failed') {

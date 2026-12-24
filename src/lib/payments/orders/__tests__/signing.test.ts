@@ -1977,10 +1977,11 @@ describe('restartPaymentSigning', () => {
       expect(isSignableAgain(held[0]!, signing.status)).toBe(true)
     })
 
+    const theirBankId = () => ({ status: 'awaiting_signature' as const, provider_authorisation_id: 'auth-other', signing_started_at: new Date().toISOString() })
     it.each([
-      ['is a BankID, stored already', 0, { status: 'awaiting_signature', provider_authorisation_id: 'auth-other' }],
-      ['is a BankID, two seconds later', 2, { status: 'awaiting_signature', provider_authorisation_id: 'auth-other' }],
-      ['is a refusal for good, two seconds later', 2, { status: 'failed' }],
+      ['is a BankID, stored already', 0, theirBankId()],
+      ['is a BankID, two seconds later', 2, theirBankId()],
+      ['is a refusal for good, two seconds later', 2, { status: 'failed' as const }],
     ])('never ends a signing another request started meanwhile, whose answer from the bank %s', async (_, seconds, answer) => {
       const signing = batch({ signing_target: 'payment', order_count: 1 })
       const held = [waitingOrder('o1', 1)]
@@ -2017,7 +2018,7 @@ describe('restartPaymentSigning', () => {
       holdSigning(db, signing, held)
       const rows = rowsTable([signing])
       db.setTable('payment_order_batches', (chain) => {
-        if (chain.some((c) => c.method === 'update')) signing.status = 'awaiting_signature'
+        if (chain.some((c) => c.method === 'update')) Object.assign(signing, theirBankId())
         return rows(chain)
       })
       db.setTable('rpc:rebatch_payment_orders_for_signing', { data: { ok: true, same: true, batch: { ...signing }, orders: [{ ...held[0] }] } })
@@ -2195,16 +2196,19 @@ describe('pollPaymentSigning', () => {
   it.each([
     ['the start has stored it, and its payments follow in a moment', [inSigning[0]!, { ...inSigning[1]!, status: 'submitted' as const }]],
     ['one left while the bank started it, and the start is about to end it', [inSigning[0]!]],
-  ])('shows no BankID until every payment of the signing waits for it: %s', async (_, orders) => {
-    registerPaymentInitiationProvider(
-      fakeProvider({
-        pollSigning: vi.fn().mockResolvedValue({ state: 'pending', challenge: { approach: 'decoupled', autostartToken: null, qrData: 'bankid.qr.2', qrImage: null, redirectUrl: null }, failureCode: null }),
-      }),
-    )
+    ['one was cancelled since', [inSigning[0]!, { ...inSigning[1]!, status: 'cancelled' as const }]],
+  ])('shows no BankID while not every payment of the signing waits for it: %s', async (_, orders) => {
+    const challenge = { approach: 'decoupled', autostartToken: null, qrData: 'bankid.qr.2', qrImage: null, redirectUrl: null }
+    const pollSigning = vi.fn().mockResolvedValue({ state: 'pending', challenge, failureCode: null })
+    registerPaymentInitiationProvider(fakeProvider({ pollSigning }))
     db.setTable('payment_order_batches', { data: signing })
     db.setTable('payment_orders', { data: orders })
-
     expect(await pollPaymentSigning(ctx, { batchId: 'batch-1', signer: SIGNER })).toMatchObject({ ok: true, data: { status: 'awaiting_signature', challenge: null } })
+
+    // A press that picks up a signing on the bank's own page learns that it is there: nothing is signed with that.
+    const atTheBank = { ...challenge, approach: 'redirect', qrData: null }
+    pollSigning.mockResolvedValue({ state: 'pending', challenge: atTheBank, failureCode: null })
+    expect(await pollPaymentSigning(ctx, { batchId: 'batch-1', signer: SIGNER, pickedUp: true })).toMatchObject({ ok: true, data: { challenge: atTheBank } })
   })
 
   it("never answers a signing on the bank's own page with a link-less challenge, so the start's link stays on screen (crm#1282)", async () => {
