@@ -18,6 +18,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createLogger } from '@/lib/logger'
 import type { CommitActor } from '@/lib/bookkeeping/actor-context'
+import { storableText } from '@/lib/invariants/storable-text'
 import { INTAKE_SOURCE_IDS, isIntakeSourceId, type IntakeSourceId } from '@/lib/intake/sources'
 import { isCompanyFolderDocumentKey, isDocumentKeyOfCompany, isPlainStorageKey } from '@/lib/core/documents/storage-key'
 
@@ -164,28 +165,23 @@ const MAX_SOURCE_REF_CHARS = 512
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const SHA256_RE = /^[0-9a-f]{64}$/
 
-// Postgres text and jsonb both refuse U+0000; mail bodies do carry it.
-// eslint-disable-next-line no-control-regex
-const NUL_RE = /\u0000/g
-
 function cleanText(value: string | null | undefined, max: number): string | null {
-  if (value == null) return null
-  const cleaned = value.replace(NUL_RE, '')
-  if (cleaned.length === 0) return null
-  return cleaned.length > max ? cleaned.slice(0, max) : cleaned
+  // Again after the cut: one through an emoji leaves half its surrogate pair.
+  return storableText(storableText(value ?? '').slice(0, max)) || null
 }
 
 /**
- * The source_ref an arrival is recorded under: trimmed, without NUL, capped;
- * null when nothing is left. A door that dedupes its own rows on the same
- * reference (fileReceivedMail) checks that its key is already in this form,
- * so the two can never tell one delivery from another differently.
+ * The source_ref an arrival is recorded under: trimmed, capped and storable
+ * (lib/invariants/storable-text.ts); null when nothing is left. A door that
+ * dedupes its own rows on the same reference (fileReceivedMail) checks that
+ * its key is already in this form, so the two can never tell one delivery
+ * from another differently.
  */
 export function arrivalSourceRef(ref: string | null | undefined): string | null {
   return cleanText(ref?.trim(), MAX_SOURCE_REF_CHARS)
 }
 
-/** A jsonb-safe copy: no NUL characters, long strings capped, no undefined. */
+/** A jsonb-safe copy: every string storable, long strings capped, no undefined. */
 export function sanitiseArrivalJson(value: unknown, depth = 0): unknown {
   if (value == null) return null
   if (typeof value === 'string') return cleanText(value, MAX_JSON_STRING_CHARS) ?? ''
@@ -197,7 +193,7 @@ export function sanitiseArrivalJson(value: unknown, depth = 0): unknown {
     const out: Record<string, unknown> = {}
     for (const [key, v] of Object.entries(value as Record<string, unknown>)) {
       if (v === undefined) continue
-      out[key.replace(NUL_RE, '').slice(0, 200)] = sanitiseArrivalJson(v, depth + 1)
+      out[cleanText(key, 200) ?? ''] = sanitiseArrivalJson(v, depth + 1)
     }
     return out
   }

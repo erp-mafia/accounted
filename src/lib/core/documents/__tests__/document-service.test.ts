@@ -746,6 +746,15 @@ describe('uploadDocument', () => {
     expect(plain.doc_type).toBeUndefined()
   })
 
+  it('keeps a file name without a character the database refuses', async () => {
+    results = [{ data: makeDocumentAttachment({ id: 'doc-1' }), error: null }]
+    const supabase = makeClient()
+
+    await uploadDocument(supabase as never, 'user-1', 'company-1', { name: 'kvitto\u0000.pdf', buffer: pdfBuffer(), type: 'application/pdf' })
+
+    expect(supabase.from.mock.results[0]!.value.insert.mock.calls[0]![0]).toMatchObject({ file_name: 'kvitto.pdf' })
+  })
+
   it('writes to the company-scoped key, not the legacy uploader-scoped key', async () => {
     results = [{ data: makeDocumentAttachment({ id: 'doc-1' }), error: null }]
 

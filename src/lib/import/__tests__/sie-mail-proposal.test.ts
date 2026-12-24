@@ -206,6 +206,13 @@ describe('proposeMailedSIEFile: what it stages', () => {
     expect(staged().previewData).toMatchObject({ email_from: 'f'.repeat(200), email_subject: 's'.repeat(200) })
   })
 
+  it('leaves no half emoji where it cuts: the database refuses one, and the proposal with it', async () => {
+    await proposeMailedSIEFile(books().db, 'company-1', 'owner-1', {
+      filename: 'kassa.si', bytes: bytesOf(register()), emailId: 'em_1', attachmentId: 'att_1', from: 'kassa@register.example', subject: `${'s'.repeat(199)}\u{1F600}`,
+    })
+    expect(staged().previewData).toMatchObject({ email_from: 'kassa@register.example', email_subject: `${'s'.repeat(199)}\uFFFD` })
+  })
+
   it('takes a file whose verifikat has neither series nor number', async () => {
     const loose = ver('', '20260311', 'Kortköp', [['6110', '80.00'], ['1930', '-80.00']], '')
     expect(await propose(books(), register([loose]))).toMatchObject({ outcome: 'proposed' })
