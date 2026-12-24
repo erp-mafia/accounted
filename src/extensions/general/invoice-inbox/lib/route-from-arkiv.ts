@@ -1,7 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { arkivSectionRollout, isArkivSectionEnabled } from '@/lib/arkiv/flag'
 import { resolveInboxKind, type InboxKindSource } from '@/lib/documents/inbox-kind'
-import { placedByAPerson, putBackByAPerson, type SortedItemFields } from '@/lib/intake/sorted-place'
+import { placedByAPerson, type SortedItemFields } from '@/lib/intake/sorted-place'
 import { inboxSawABill, leavesForDokument, putInUnderlagByAPerson } from '@/lib/intake/sorter'
 import { inboxSourceForIntake, intakeSourceFromUploadSource } from '@/lib/intake/sources'
 import { isInboxItemTaken, isOpenInboxItem, whereInboxItemFree, whereInboxItemOpen } from '@/lib/documents/inbox-item-state'
@@ -211,7 +211,11 @@ export async function routeClassifiedDocument(
           ? { ...d.extracted_data, documentKind: 'credit_note' }
           : (d.extracted_data ?? null),
       extraction_skipped: d.extracted_data == null,
-      ...(takenOut ? putBackByAPerson() : {}),
+      // Put back by a person: it stays (placedByAPerson), as from Senast borttagna. undefined is dropped by supabase-js.
+      sorted_as: takenOut ? 'inkommande' : undefined,
+      sort_reason: takenOut ? 'person_returned' : undefined,
+      sort_confidence: takenOut ? 'exact' : undefined,
+      sorted_at: takenOut ? now : undefined,
     })
     if (error) throw new Error(`inbox item insert failed: ${error.message}`)
     if (d.extracted_data == null) await fillIfReadSince(supabase, input.companyId, input.documentId)

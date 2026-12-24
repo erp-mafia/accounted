@@ -184,7 +184,7 @@ describe('routeClassifiedDocument', () => {
       enqueue({ data: [] }) // never taken out
       enqueue({})
       expect(await retypedByPerson('receipt')).toBe('queued')
-      expect(findCall('invoice_inbox_items', 'insert')?.[0]).not.toHaveProperty('sort_reason')
+      expect(findCall('invoice_inbox_items', 'insert')?.[0]).toMatchObject({ sorted_as: undefined, sort_reason: undefined })
     })
 
     it('files nothing when whether it was taken out cannot be read', async () => {

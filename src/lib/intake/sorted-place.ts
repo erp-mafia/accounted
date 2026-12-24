@@ -45,11 +45,6 @@ export function whereNotPlacedByAPerson<Query>(query: Query): Query {
     .or('sort_reason.is.null,sort_reason.neq.person_returned') as Query
 }
 
-/** What putting an item back writes on it, so that it stays (placedByAPerson). */
-export function putBackByAPerson() {
-  return { sorted_as: 'inkommande', sort_reason: 'person_returned', sort_confidence: 'exact', sorted_at: new Date().toISOString() } as const
-}
-
 /** The reasons a reminder or a copy is linked by: the links that take an item out of the to-do lists. */
 export const LINK_BY_ITSELF_REASONS: ReadonlySet<SortReason> = new Set<SortReason>([
   'reminder_invoice_number',
