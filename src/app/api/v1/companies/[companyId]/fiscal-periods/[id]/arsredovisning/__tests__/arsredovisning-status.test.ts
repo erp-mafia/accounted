@@ -413,6 +413,7 @@ describe('GET .../arsredovisning/status', () => {
     ['the locked version may be filed, whatever the books say since', true, false],
     ['the locked version may not, though the report as it stands now may', false, true],
     ['no version is locked, and the report as it stands now may', null, true],
+    ['no version is locked, and the report as it stands now may not', null, false],
   ])('answers the verdict the version is filed on: %s', async (_what, locked, now) => {
     vi.stubEnv('NEXT_PUBLIC_BOLAGSVERKET_FILING_ENABLED', 'true')
     vi.mocked(buildCanonicalAnnualReport).mockResolvedValue({ ...MODEL, eligibility: { digital_filing_eligible: now } } as never)

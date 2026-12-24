@@ -24,7 +24,7 @@ import { currentConceptTexts, noteBodyOf } from './note-concept-texts'
 import type { NoteEntry } from './types'
 import { listSignatureRequests } from './signature-service'
 import { getAnnualReportProfile } from './profile-service'
-import { evaluateAnnualReportEligibility } from './eligibility'
+import { evaluateAnnualReportEligibility, NO_COMPANY_THAT_YEAR } from './eligibility'
 import { k3FirstYearStatus, k3PreviousYear } from './k3-first-year'
 import {
   validateAnnualReportCompleteness,
@@ -217,11 +217,12 @@ export async function buildCanonicalAnnualReport(
     supportsIxbrl(entityType) &&
     medelantal.previous?.figure === null
   ) {
-    const why = metrics.previous?.gap
+    const gap = metrics.previous?.gap
+    const why = gap
       ? 'inga affärshändelser är bokförda på året i Accounted'
       : 'året har personalkostnader, men ingen anställd i Löner'
     report.warnings.push(
-      `Medelantal anställda för räkenskapsåret ${lastYear.name} lämnas tomt i den digitala årsredovisningen: ${why}, och inget antal är angivet. Ange antalet under Medelantal anställda i årsredovisningen för ${lastYear.name}, eller lägg in årets anställda i Löner, om det ska stå med.`,
+      `Medelantal anställda för räkenskapsåret ${lastYear.name} lämnas tomt i den digitala årsredovisningen: ${why}, och inget antal är angivet. ${gap === 'empty' ? `${NO_COMPANY_THAT_YEAR} Ange annars` : 'Ange'} antalet under Medelantal anställda i årsredovisningen för ${lastYear.name}, eller lägg in årets anställda i Löner, om det ska stå med.`,
     )
   }
   const k3 = report.accounting_framework === 'k3' ? built.k3 ?? null : null

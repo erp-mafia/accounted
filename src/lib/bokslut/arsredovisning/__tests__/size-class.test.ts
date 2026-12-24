@@ -63,6 +63,8 @@ interface Case {
   open2024?: true
   /** The company has a 2022 in Accounted. */
   holds2022?: true
+  /** The status of a version of the year's own årsredovisning. */
+  version?: { 2023?: string; 2024?: string }
   /** The first day of a year, when it is not 1 January. The year before it ends the day before. */
   starts?: { 2023?: string; 2024?: string }
   /** The comparison column, typed on 2025's årsredovisning (K2). */
@@ -152,6 +154,7 @@ function tables(options: Case): Record<string, LedgerRow[]> {
     fiscal_period_frameworks: [
       { company_id: BOOKS_COMPANY_ID, fiscal_period_id: 'fp-2025', framework: options.framework ?? 'k2', source: 'election' },
     ],
+    annual_report_versions: Object.entries(options.version ?? {}).map(([year, status]) => ({ company_id: BOOKS_COMPANY_ID, fiscal_period_id: `fp-${year}`, status })),
   }
 }
 
@@ -191,6 +194,10 @@ describe.each(['k2', 'k3'] as const)('the size class from the books, %s', (frame
   it.each<[string, Case]>([
     ['the company was created with it as its first', { opening2024: {}, name2024: FIRST }],
     ['its share capital was entered as an ingående balans', { opening2024: { balance: shareCapital }, name2024: FIRST }],
+    ...(['2082', '2083', '2093', '2097'] as const).map((account): [string, Case] => [
+      `more capital was entered with it, on ${account}`,
+      { opening2024: { balance: [...shareCapital, ['1930', 5 * M, 0], [account, 0, 5 * M]] }, name2024: FIRST },
+    ]),
     ['an aktieägartillskott was booked on 2091 the first day', { opening2024: { verifikat: [['1930', 5 * M, 0], ['2091', 0, 5 * M]] }, name2024: FIRST }],
     ['its own årsredovisning says that there was none before it', { opening2024: {}, reportBefore2024: 'none' }],
     ['it starts on another day than the first of a month', { opening2024: {}, starts: { 2024: '2024-03-14' } }],
@@ -205,7 +212,7 @@ describe.each(['k2', 'k3'] as const)('the size class from the books, %s', (frame
     ['the company has not said that 2024 is its first', { opening2024: {} }],
     ['its årsredovisning for 2024 says that there was one before it', { opening2024: {}, reportBefore2024: 'k3' }],
     ['2024 starts on the first of another month', { opening2024: {}, starts: { 2024: '2024-07-01' } }],
-    ...([['a result on 2099', '2099', -5], ['a result on 2098', '2098', -5], ['a loss on 2091', '2091', 5], ['a loan', '2350', -5]] as const).flatMap(([what, account, amount]): [string, Case][] => {
+    ...([['a result on 2090', '2090', -5], ['a result on 2099', '2099', -5], ['a result on 2098', '2098', -5], ['a loss on 2091', '2091', 5], ['a loan', '2350', -5]] as const).flatMap(([what, account, amount]): [string, Case][] => {
       const against = (debit: number): Line => [debit > 0 ? account : '1930', 5 * M, 0]
       const opening2024 = { balance: [...shareCapital, against(amount), [amount > 0 ? '1930' : account, 0, 5 * M]] as Line[] }
       return [
@@ -219,7 +226,7 @@ describe.each(['k2', 'k3'] as const)('the size class from the books, %s', (frame
     const { size, texts } = await reportOf({ framework, 2024: LARGE, ...books })
     expect(size).toBe('unknown')
     expect(texts[0]).toMatch(/Räkenskapsåret före .*2024 finns inte i Accounted/)
-    expect(texts[0]).toMatch(/Var .*2024 företagets första räkenskapsår\? Rätta då dess startdatum till dagen då företaget registrerades, .* Är det redan rätt, kontakta supporten/)
+    expect(texts[0]).toMatch(/Var .*2024 företagets första räkenskapsår\? Rätta då dess startdatum till dagen då företaget registrerades, .* Är det redan rätt, eller går det inte att ändra, kontakta supporten/)
   })
 
   it('reads 2023 when Accounted holds it, also when 2024 is named as the first', async () => {
@@ -279,11 +286,13 @@ describe.each(['k2', 'k3'] as const)('the size class from the books, %s', (frame
   it.each([
     ['2023', 'fp-2023'],
     ['2024', 'fp-2024'],
-  ])('is open when the books of %s cannot be read', async (year, id) => {
+  ])('is open when the books of %s cannot be read, also with a medelantal of 0', async (year, id) => {
     unreadable.add(id)
-    const { size, texts } = await reportOf({ framework, 2023: LARGE, 2024: LARGE })
-    expect(size).toBe('unknown')
-    expect(texts[0]).toContain(`Siffrorna för räkenskapsåret ${year} kunde inte läsas`)
+    for (const employees of [60, 0]) {
+      const { size, texts } = await reportOf({ framework, 2023: LARGE, 2024: LARGE, [year]: [employees, 45, 90] })
+      expect(size).toBe('unknown')
+      expect(texts[0]).toContain(`Siffrorna för räkenskapsåret ${year} kunde inte läsas`)
+    }
   })
 
   const opens = (total: number): Line[] => [['1930', total * M, 0], ['2081', 0, total * M]]
@@ -294,6 +303,8 @@ describe.each(['k2', 'k3'] as const)('the size class from the books, %s', (frame
       const { size, texts } = await reportOf({ framework, 2023: year2023, 2024: 'empty', typed: { 2024: 0 }, opening2025: opens(1) })
       expect(size).toBe('unknown')
       expect(texts[0]).toContain('Räkenskapsåret 2024 saknar bokföring i Accounted')
+      // Or it is none of the company's: older onboarding could begin with one.
+      expect(texts[0]).toMatch(/ Fanns inte företaget då\? Ta bort räkenskapsåret under Inställningar > Bokföring och skatt > Räkenskapsår\.$/)
       expect(texts[0]).not.toContain('Medelantal anställda')
     }
     // A 2023 under the limits settles it.
@@ -344,6 +355,19 @@ describe.each(['k2', 'k3'] as const)('the size class from the books, %s', (frame
       const { size, texts } = await reportOf({ ...only, typed: { 2024: 1 } })
       expect(size).toBe(withSomebody)
       if (size === 'unknown') expect(texts[0]).toContain('Bokför räkenskapsåret 2024 eller importera det med verifikationer i Accounted')
+    }
+  })
+
+  // Its save is refused once Bolagsverket has registered it: nothing could be typed there.
+  it.each(['ready_for_signature', 'registered'])('is not asked of a year whose own årsredovisning is locked on its ingående balans: %s', async (status) => {
+    for (const year of ['2023', '2024'] as const) {
+      const dormant = { framework, 2023: LARGE, 2024: LARGE, [year]: 'opening_balance' } as const
+      expect((await reportOf(dormant)).size).toBe('unknown')
+      for (const other of ['draft', 'superseded']) expect((await reportOf({ ...dormant, version: { [year]: other } })).size).toBe('unknown')
+      const { size, open, model } = await reportOf({ ...dormant, version: { [year]: status } })
+      expect(size).toBe('smaller')
+      expect(open).toEqual([])
+      if (year === '2024') expect(model.ixbrl?.medelantalAnstallda.previous ?? 0).toBe(0)
     }
   })
 
@@ -430,7 +454,14 @@ describe('a K2 year whose 2024 was kept in another system', () => {
     const said = model.report.warnings.filter((warning) => warning.startsWith('Medelantal anställda för räkenskapsåret 2024 lämnas tomt'))
     expect(said).toHaveLength(1)
     expect(said[0]).toContain('inga affärshändelser är bokförda på året i Accounted')
-    expect(said[0]).not.toContain('personalkostnader')
+    expect(said[0]).not.toMatch(/personalkostnader|Ta bort/)
+  })
+
+  // A figure typed for a year keeps the year from being removed.
+  it('asks first whether the company was there, of a 2024 with nothing before it', async () => {
+    const { model } = await reportOf({ 2023: 'absent', 2024: 'empty' })
+    const said = model.report.warnings.filter((warning) => warning.startsWith('Medelantal anställda för räkenskapsåret 2024 lämnas tomt'))
+    expect(said).toEqual([expect.stringMatching(/ Fanns inte företaget då\? Ta bort räkenskapsåret under .*Räkenskapsår\. Ange annars antalet under Medelantal anställda i årsredovisningen för 2024,/)])
   })
 })
 

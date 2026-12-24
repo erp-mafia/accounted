@@ -36,6 +36,7 @@ import { loadResultBeforeDisposition, type ComparisonPair, type ResultBeforeDisp
 import { normalizePreviousYearEquityMovements } from './balance-file-equity'
 import { getMedelantalOverride, getNarrative, listFixedAssetNoteRows, type NarrativeRow } from './narrative-service'
 import { getAnnualReportProfile } from './profile-service'
+import { SIGNING_STATUSES } from './signature-pages'
 import { formatPdfKronor } from './pdf-format'
 import { dispositionText } from './disposition-text'
 import { loadRegisterNotes, type RegisterNotes } from '@/lib/commitments/disclosures'
@@ -475,6 +476,7 @@ export async function buildArsredovisningReport(
       : []
   })
   const balanceFileYears = await loadBalanceFileYears(supabase, companyId, balanceFileCandidates)
+  const reportedYears = await yearsWithLockedReport(supabase, companyId, balanceFileCandidates.map((year) => year.periodId))
   /** Why a year gives no figures of its own (PreviousYearGap); null when it gives them. */
   const gapOf = (year: PeriodRow): PreviousYearGap | null => {
     const pair = tbPairs.get(year.id)
@@ -483,7 +485,8 @@ export async function buildArsredovisningReport(
     if (pair.full.length === 0 && pair.preClosing.length === 0) return 'empty'
     if (balanceFile === 'read') return null
     // Nothing happened in the year, or its bookkeeping is somewhere else: the books read the same.
-    return holdsOnlyOpeningBalances(pair.full as TrialBalanceRow[]) ? 'opening_balances' : null
+    // Its own årsredovisning, locked on these books, has said that they are the year's.
+    return holdsOnlyOpeningBalances(pair.full as TrialBalanceRow[]) && !reportedYears.has(year.id) ? 'opening_balances' : null
   }
   for (const [periodId, year] of balanceFileYears) {
     const name = tbTargets.get(periodId)?.name ?? ''
@@ -1223,6 +1226,19 @@ function sizeYear(
   }
 }
 
+/** The years, of these, whose own årsredovisning is locked in Accounted. */
+async function yearsWithLockedReport(supabase: SupabaseClient, companyId: string, periodIds: string[]): Promise<ReadonlySet<string>> {
+  if (periodIds.length === 0) return new Set()
+  const { data, error } = await supabase
+    .from('annual_report_versions')
+    .select('fiscal_period_id')
+    .eq('company_id', companyId)
+    .in('fiscal_period_id', periodIds)
+    .in('status', [...SIGNING_STATUSES])
+  if (error) throw dbError(error)
+  return new Set((data ?? []).map((version) => version.fiscal_period_id as string))
+}
+
 /**
  * The balansomslutning of a year's own ingående balans, which is what the year
  * before it closed on (ÅRL 2 kap. 4 § första stycket 7). A year without one
@@ -1245,7 +1261,8 @@ const BEFORE_THE_FIRST_YEAR: AnnualReportMetricsYear = {
  * on the year's own K3 årsredovisning that there was none before it, or with a
  * start on another day than the first of a month, which only a first year has
  * (BFL 3 kap. 1 and 3 §§). No year that opens on an earlier result or a debt
- * is: all that can come before the first is the capital paid in (BAS 2080-2089).
+ * is: all that can come before the first is the capital paid in (BAS 2080-2089,
+ * aktieägartillskott on 2093 and överkurs on 2097).
  */
 function isFirstYear(
   year: PeriodRow,
@@ -1254,7 +1271,7 @@ function isFirstYear(
 ): boolean {
   return (
     (isDeclaredFirstFiscalYearName(year.name) || reportBefore === 'none' || !year.period_start.endsWith('-01'))
-    && !rows.some((row) => /^2(?!08)/.test(row.account_number) && !isZeroOre(row.opening_debit - row.opening_credit))
+    && !rows.some((row) => /^2(?!08|093|097)/.test(row.account_number) && !isZeroOre(row.opening_debit - row.opening_credit))
   )
 }
 

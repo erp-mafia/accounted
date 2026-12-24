@@ -197,6 +197,15 @@ function makeSupabase(opts: {
       }
       return query
     }
+    if (table === 'annual_report_versions') {
+      // yearsWithLockedReport: select().eq(company_id).in(fiscal_period_id).in(status)
+      const query = {
+        select: () => query,
+        eq: () => query,
+        in: (column: string): unknown => (column === 'status' ? Promise.resolve({ data: [], error: null }) : query),
+      }
+      return query
+    }
     if (table === 'fiscal_period_frameworks' && opts.frameworkByPeriod) {
       const byPeriod = opts.frameworkByPeriod
       return {

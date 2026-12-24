@@ -98,6 +98,9 @@ function reliefClassification(
   return exceeds ? 'not_eligible' : 'eligible'
 }
 
+/** Older onboarding could begin with a year before the company was registered. Whatever is saved on the year keeps it from being removed, so this is said before anything is asked for it. */
+export const NO_COMPANY_THAT_YEAR = 'Fanns inte företaget då? Ta bort räkenskapsåret under Inställningar > Bokföring och skatt > Räkenskapsår.'
+
 /**
  * What limits that are still open (exceedsMoreThanOne null) wait for, and
  * what gives it: one year at a time, the latest first, and only a figure
@@ -115,7 +118,7 @@ function missingSizeFigure(
   if (!year) {
     return {
       reason: `Räkenskapsåret före ${previous.name} finns inte i Accounted`,
-      remediation: `Bokför eller SIE-importera räkenskapsåret före ${previous.name} i Accounted. Var ${previous.name} företagets första räkenskapsår? Rätta då dess startdatum till dagen då företaget registrerades, under Inställningar > Bokföring och skatt > Räkenskapsår. Är det redan rätt, kontakta supporten så hjälper vi dig.`,
+      remediation: `Bokför eller SIE-importera räkenskapsåret före ${previous.name} i Accounted. Var ${previous.name} företagets första räkenskapsår? Rätta då dess startdatum till dagen då företaget registrerades, under Inställningar > Bokföring och skatt > Räkenskapsår. Är det redan rätt, eller går det inte att ändra, kontakta supporten så hjälper vi dig.`,
     }
   }
   // K2 prints comparison figures the person states in place of the books', once the year is closed (comparison-figures.ts).
@@ -125,7 +128,7 @@ function missingSizeFigure(
     case 'empty':
       return {
         reason: `Räkenskapsåret ${year.name} saknar bokföring i Accounted`,
-        remediation: `Bokför eller SIE-importera räkenskapsåret ${year.name} i Accounted${stated}${reopened}.`,
+        remediation: `Bokför eller SIE-importera räkenskapsåret ${year.name} i Accounted${stated}${reopened}. ${NO_COMPANY_THAT_YEAR}`,
       }
     case 'opening_balances': {
       // Nothing happened in the year, or its bookkeeping is somewhere else: the medelantal tells which (sizeYear in build-data.ts).
