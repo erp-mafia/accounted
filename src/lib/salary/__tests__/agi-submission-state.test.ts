@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  agiFiledOutside,
   deriveAgiFilingState,
   resolveRunAgiKvittensnummer,
   resolveRunAgiSubmission,
@@ -547,5 +548,30 @@ describe('run page and AGI panel derivations', () => {
     expect(resolveRunAgiSubmission(run, lockedDraft)).toBeNull()
     expect(panelView(run, lockedDraft).awaitingSigning).toBe(true)
     expect(panelView(run, lockedDraft).isSigned).toBe(false)
+  })
+})
+
+describe('agiFiledOutside', () => {
+  it('a marked month finishes the step, whether or not the file was ever generated here', () => {
+    expect(agiFiledOutside('none', { marked: true })).toBe('marked')
+    expect(agiFiledOutside('generated', { marked: true })).toBe('marked')
+  })
+
+  it('a month not marked can be, before anything is sent from here', () => {
+    expect(agiFiledOutside('none', { marked: false })).toBe('offer')
+    expect(agiFiledOutside('generated', { marked: false })).toBe('offer')
+  })
+
+  it.each(['underlag_submitted', 'awaiting_signing', 'signed'] as const)(
+    'what Skatteverket holds comes before the mark: %s',
+    (state) => {
+      expect(agiFiledOutside(state, { marked: true })).toBeNull()
+      expect(agiFiledOutside(state, { marked: false })).toBeNull()
+    },
+  )
+
+  it('a run with no mark to show or set has neither', () => {
+    expect(agiFiledOutside('none', null)).toBeNull()
+    expect(agiFiledOutside('none', undefined)).toBeNull()
   })
 })

@@ -9,6 +9,8 @@ import { dbError } from '@/lib/errors/db-error'
 import { updateDraftSalaryRun, type SalaryRunHeaderPatch } from '@/lib/salary/update-run'
 import { deleteDraftSalaryRun } from '@/lib/salary/delete-run'
 import { isPayslipSentStatus, isUnconfirmedPayslipDelivery } from '@/lib/salary/payslips/delivery-status'
+import { readAgiFilingMark } from '@/lib/deadlines/agi-period-filed'
+import { agiReportingPeriod } from '@/lib/deadlines/agi-reporting-period'
 
 export const GET = withRouteContext<{ params: Promise<{ id: string }> }>(
   'salary.runs.get',
@@ -26,7 +28,7 @@ export const GET = withRouteContext<{ params: Promise<{ id: string }> }>(
       return NextResponse.json({ error: 'Lönekörning hittades inte' }, { status: 404 })
     }
 
-    // These five reads only depend on `run` (already fetched) + companyId, so
+    // These six reads only depend on `run` (already fetched) + companyId, so
     // fire them concurrently - the detail GET is on the hot path for every
     // status transition, and serial round-trips dominated its latency.
     type PreviousRun = {
@@ -36,7 +38,7 @@ export const GET = withRouteContext<{ params: Promise<{ id: string }> }>(
       by_employee: Record<string, { gross: number; tax: number; net: number }>
     }
 
-    const [employeesResult, arbetsgivare, previousRun, correctedByRunId, deliveriesResult] =
+    const [employeesResult, arbetsgivare, previousRun, correctedByRunId, deliveriesResult, filingMark] =
       await Promise.all([
         // Employees with line items. A failed embed here (e.g. a schema/column
         // mismatch on the joined tables) must surface - silently returning an
@@ -116,6 +118,12 @@ export const GET = withRouteContext<{ params: Promise<{ id: string }> }>(
           .eq('salary_run_id', id)
           .eq('company_id', companyId)
           .order('sent_at', { ascending: false }),
+        // Whether the month's AGI is marked as filed outside Accounted, and the
+        // deadline that carries the mark. A correction declares the month anew:
+        // the mark is not about it (agiPeriodMarkedFiled).
+        run.status === 'booked' && !run.is_correction
+          ? readAgiFilingMark(supabase, companyId, agiReportingPeriod(run), run.paid_at ?? null)
+          : { ok: true as const, mark: null },
       ])
 
     const { data: employees, error: employeesError } = employeesResult
@@ -129,6 +137,8 @@ export const GET = withRouteContext<{ params: Promise<{ id: string }> }>(
     // The Lönebesked step and the unapprove warning count sent payslips: an
     // unread list would show none sent and invite sending them again.
     if (deliveriesResult.error) return errorResponse(dbError(deliveriesResult.error, 'salary_payslip_deliveries read failed'), log)
+    // The AGI step says filed or not from it: an unread mark is not "not filed".
+    if (!filingMark.ok) return errorResponse(dbError(filingMark.error, 'deadlines read failed'), log)
     const deliveries = deliveriesResult.data
     const latestByEmployee = new Map<string, NonNullable<typeof deliveries>[number]>()
     for (const d of deliveries || []) {
@@ -160,6 +170,7 @@ export const GET = withRouteContext<{ params: Promise<{ id: string }> }>(
         previous_run: previousRun,
         corrected_by_run_id: correctedByRunId,
         payslip_deliveries_summary: deliveriesSummary,
+        agi_filing_mark: filingMark.mark,
         // maskEmployeeForResponse drops the ciphertext and personnummer_last4
         // from every embedded employee, exposing only `personnummer_masked`.
         employees: (employees || []).map(emp => ({

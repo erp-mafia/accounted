@@ -1,5 +1,6 @@
 import { formatCurrency } from '@/lib/utils'
 import type { SalaryRun } from '@/types'
+import type { AgiFilingMark } from '@/lib/deadlines/agi-period-filed'
 
 /** Latest-attempt payslip delivery counts, from GET /api/salary/runs/[id]. */
 export interface PayslipDeliveriesSummary {
@@ -25,6 +26,8 @@ export type RunDetail = SalaryRun & {
   previous_run?: PreviousRunDiff | null
   corrected_by_run_id?: string | null
   payslip_deliveries_summary?: PayslipDeliveriesSummary
+  /** The month's mark as filed outside Accounted; null when there is none to show or set. */
+  agi_filing_mark?: AgiFilingMark | null
 }
 
 export function periodLabelOf(run: Pick<SalaryRun, 'period_year' | 'period_month'>): string {

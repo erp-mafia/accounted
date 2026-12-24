@@ -527,6 +527,67 @@ describe('GET /api/salary/runs/[id] — additive detail fields', () => {
     expect(body.error.code).toBe('TRANSIENT_ERROR')
   })
 
+  describe('the AGI of the month marked as filed outside Accounted', () => {
+    const BOOKED = { ...GET_RUN, status: 'booked', is_correction: false, paid_at: '2026-07-24T08:00:00+00:00' }
+    const DEADLINE_ROW = {
+      id: '5c1f0000-0000-4000-8000-0000000000d1',
+      status: 'upcoming',
+      is_completed: true,
+      completed_at: '2026-08-10T12:00:00+00:00',
+      status_changed_at: '2026-08-11T07:00:00+00:00',
+    }
+
+    async function read(run: Record<string, unknown>, deadlines: { data: unknown; error?: unknown }) {
+      const { supabase, enqueueMany, findCalls } = createQueuedMockSupabase()
+      authed(supabase)
+      enqueueMany([
+        { data: run },
+        { data: [] }, // employees
+        { data: null }, // settings
+        { data: null }, // no previous booked run
+        { data: [] }, // deliveries
+        deadlines,
+      ])
+      const response = await GET(
+        createMockRequest(`/api/salary/runs/${RUN_2}`),
+        createMockRouteParams({ id: RUN_2 }),
+      )
+      const answer = await parseJsonResponse<{ data: { agi_filing_mark: unknown }; error: { code: string } }>(response)
+      return { ...answer, asked: findCalls('deadlines', 'eq') }
+    }
+
+    it('a booked run carries the mark on the deadline of its payout month', async () => {
+      const { status, body, asked } = await read({ ...BOOKED, payment_date: '2026-08-05' }, { data: [DEADLINE_ROW] })
+      expect(status).toBe(200)
+      expect(body.data.agi_filing_mark).toEqual({
+        deadline_id: DEADLINE_ROW.id,
+        marked: true,
+        ticked: true,
+        completed_at: DEADLINE_ROW.completed_at,
+      })
+      expect(asked).toContainEqual(['tax_period', '2026-08'])
+      expect(asked).toContainEqual(['company_id', 'company-1'])
+    })
+
+    it.each([
+      ['a run not booked yet', { ...BOOKED, status: 'paid' }],
+      ['a correction, which declares the month anew,', { ...BOOKED, is_correction: true }],
+    ])('%s has none, and no deadline is read', async (_which, run) => {
+      const { body, asked } = await read(run, { data: [DEADLINE_ROW] })
+      expect(body.data.agi_filing_mark).toBeNull()
+      expect(asked).toEqual([])
+    })
+
+    it('fails when the deadline cannot be read, instead of showing the AGI as not filed', async () => {
+      const { status, body } = await read(BOOKED, {
+        data: null,
+        error: { message: 'canceling statement due to statement timeout', code: '57014' },
+      })
+      expect(status).toBe(503)
+      expect(body.error.code).toBe('TRANSIENT_ERROR')
+    })
+  })
+
   it('returns previous_run null on the first-ever run', async () => {
     const { supabase, enqueueMany } = createQueuedMockSupabase()
     authed(supabase)
