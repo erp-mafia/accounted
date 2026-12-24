@@ -172,6 +172,7 @@ export const SINGLE_ACTION_WARNING_KEYS: Readonly<Record<string, string>> = {
   confirm_supplier_payee: 'warning_confirm_supplier_payee',
   bank_feed_invite: 'warning_bank_feed_invite',
   request_payment_signature: 'warning_request_payment_signature',
+  cancel_payment_signing_link: 'warning_cancel_payment_signing_link',
   book_invoice: 'warning_book_invoice',
   bulk_book_invoices: 'warning_bulk_book_invoices',
   book_supplier_invoice: 'warning_book_supplier_invoice',

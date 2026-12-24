@@ -8,7 +8,7 @@
 -- Same expand pattern as 20261214113523, with the list read from the
 -- constraint's current definition, so a type added on another branch is
 -- never dropped. The CHECK only grows, so validating it can fail no row. It
--- is validated in 20261223133800, in its own transaction, so the scan of the
+-- is validated in 20261224035100, in its own transaction, so the scan of the
 -- table runs under SHARE UPDATE EXCLUSIVE and not under this migration's
 -- ACCESS EXCLUSIVE lock: the pg-real suite asserts convalidated on this
 -- constraint.

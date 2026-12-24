@@ -1,4 +1,4 @@
--- Validate the operation type CHECK re-added in 20261223133700.
+-- Validate the operation type CHECK re-added in 20261224035000.
 -- Separate transaction: the scan runs under SHARE UPDATE EXCLUSIVE, not under
 -- the ACCESS EXCLUSIVE lock of the preceding migration. VALIDATE CONSTRAINT
 -- only reads the rows; nothing is rewritten.
