@@ -245,13 +245,13 @@ interface ExistingAttachment {
 }
 
 function wireBokio(
-  opts: { existingAttachments?: ExistingAttachment[]; voucherRef?: BokioVoucherRef } = {},
+  opts: { existingAttachments?: ExistingAttachment[]; voucherRef?: BokioVoucherRef; periods?: PeriodFixture[] } = {},
 ) {
   mockFetchUploads.mockResolvedValue([UPLOAD] as never)
   mockFetchVoucherIndex.mockResolvedValue(new Map([['bokio-je-1', opts.voucherRef ?? VOUCHER_REF]]))
   mockDownload.mockResolvedValue({ bytes: bytesOf('PDFBYTES'), contentType: 'application/octet-stream' })
   return rangeMockSupabase({
-    fiscal_periods: PERIODS,
+    fiscal_periods: opts.periods ?? PERIODS,
     journal_entries: GNUBOK_VOUCHERS,
     document_attachments: opts.existingAttachments ?? [],
   })
@@ -1282,6 +1282,22 @@ describe('importProviderDocuments', () => {
         open()
         expect(await sweep(supabase)).toMatchObject({ linked: 2, skipped: 2, locked: 0, failed: 0, lockedPeriods: [] })
         expect(documents.map((d) => d.journal_entry_id)).toEqual(['je-2023', 'je-2024', 'je-2023-b', 'je-2023-c'])
+      })
+
+      // The file is on its verifikat: opening the year is not what it waits for.
+      it('counts a stored file whose record failed as failed, also when its year has closed since', async () => {
+        const periods = [PERIODS[0]]
+        const supabase = wireBokio({ periods })
+        vi.mocked(supabase.rpc).mockImplementation((async () => {
+          periods[0] = { ...PERIODS[0], ...CLOSED }
+          return { data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } }
+        }) as never)
+
+        const result = await sweep(supabase)
+
+        expect(mockUpload).toHaveBeenCalledTimes(1)
+        expect(result).toMatchObject({ scanned: 1, linked: 0, locked: 0, failed: 1, lockedPeriods: [] })
+        expect(result.failedSamples).toEqual([expect.objectContaining({ uploadId: 'up-1', journalEntryId: 'je-1' })])
       })
     })
   })

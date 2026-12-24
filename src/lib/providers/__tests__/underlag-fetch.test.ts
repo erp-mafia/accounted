@@ -166,7 +166,7 @@ describe('readUnderlagFetch', () => {
     const from = vi.fn((table: string) => {
       const answer: Answer = { data: null, error: null, ...answers[table] }
       const query: Record<string, unknown> = {}
-      for (const method of ['select', 'eq', 'order', 'limit']) {
+      for (const method of ['select', 'eq', 'in', 'or', 'order', 'limit']) {
         query[method] = (...args: unknown[]) => {
           ;(asked[table] ??= []).push([method, ...args])
           return query
@@ -195,6 +195,16 @@ describe('readUnderlagFetch', () => {
     expect(asked.extension_data).toContainEqual(['eq', 'key', UNDERLAG_SLICE_STARTED_KEY])
     expect(asked.migration_jobs).toContainEqual(['order', 'created_at', { ascending: false }])
     expect(asked.provider_consents).toContainEqual(['eq', 'status', 1])
+  })
+
+  // The server starts the run of the latest import that finished, whatever
+  // came after it: one that stopped midway, or one from a program without files.
+  it('reads past a register import the server starts nothing from', async () => {
+    const { supabase, asked } = client({ migration_jobs: { data: registerJob() }, provider_consents: { data: [{ id: 'consent-1' }] } })
+    await readUnderlagFetch(supabase, 'company-1', NOW)
+
+    expect(asked.migration_jobs).toContainEqual(['in', 'provider', ['fortnox', 'bokio', 'visma']])
+    expect(asked.migration_jobs).toContainEqual(['or', 'phase.eq.completed,state.in.(queued,running,retry_wait)'])
   })
 
   it.each(['extension_data', 'migration_jobs', 'provider_consents'])(

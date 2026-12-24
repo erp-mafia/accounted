@@ -346,11 +346,24 @@ describe('POST /import-documents keeps the run outcome (crm#1410)', () => {
     expect(set).not.toHaveBeenCalled()
   })
 
-  it('answers the slice even when the summary cannot be stored', async () => {
+  // A year closed under a fetch nobody knows of takes none of its files.
+  it('fetches nothing when it cannot say that the slice has begun', async () => {
+    const fetched = vi.fn(() => realSlice)
     ;(importProviderDocuments as Mock).mockImplementation(async (options) => {
       await options.onStart('fortnox')
-      return realSlice
+      return fetched()
     })
+    const { ctx } = contextWithSettings(vi.fn().mockRejectedValue(new Error('extension_data set failed')))
+
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(await handler(request(false), ctx))
+
+    expect(status).toBe(500)
+    expect(body.error.code).toBe('PROVIDER_IMPORT_DOCUMENTS_FAILED')
+    expect(fetched).not.toHaveBeenCalled()
+  })
+
+  it('answers the slice even when the summary cannot be stored', async () => {
+    ;(importProviderDocuments as Mock).mockResolvedValue(realSlice)
     const { ctx } = contextWithSettings(vi.fn().mockRejectedValue(new Error('extension_data set failed')))
 
     const { status, body } = await parseJsonResponse<{ success: boolean; result: { linked: number } }>(

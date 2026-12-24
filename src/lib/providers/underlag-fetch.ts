@@ -21,7 +21,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { dbError } from '@/lib/errors/db-error'
 import type { ProviderMigrationJob } from '@/lib/providers/migration-contract'
-import { supportsUnderlagImport, type UnderlagImportProvider } from '@/lib/providers/underlag-import'
+import { supportsUnderlagImport, UNDERLAG_IMPORT_PROVIDERS, type UnderlagImportProvider } from '@/lib/providers/underlag-import'
 import { PROVIDER_DISPLAY_NAMES } from '@/lib/providers/unfinished-connect'
 
 /** Failed server attempts in a row after which nobody carries a run on but a person. */
@@ -79,7 +79,11 @@ export interface UnderlagFetchRows {
   run: { value: unknown; updated_at: string } | null
   /** The latest slice a tab began (UNDERLAG_SLICE_STARTED_KEY); updated_at is when. */
   started: { value: unknown; updated_at: string } | null
-  /** The company's latest register import. */
+  /**
+   * The company's latest register import that is going on, or that finished:
+   * the ones the server starts a run after. One that stopped midway says
+   * nothing of the finished one before it.
+   */
   job: Pick<ProviderMigrationJob, 'provider' | 'phase' | 'state' | 'consent_id' | 'created_at' | 'updated_at'> | null
   /** Connections a member has accepted: without one the server starts no run. */
   acceptedConsentIds: readonly string[]
@@ -150,6 +154,8 @@ export async function readUnderlagFetch(
       .from('migration_jobs')
       .select('provider, phase, state, consent_id, created_at, updated_at')
       .eq('company_id', companyId)
+      .in('provider', [...UNDERLAG_IMPORT_PROVIDERS])
+      .or(`phase.eq.completed,state.in.(${GOING_ON.join()})`)
       .order('created_at', { ascending: false })
       .limit(1)
       .maybeSingle(),

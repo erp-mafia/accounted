@@ -184,6 +184,7 @@ import {
 } from '@/lib/invoices/invoice-deliveries'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { dbError } from '@/lib/errors/db-error'
+import { isPeriodLockRefusal } from '@/lib/errors/get-structured-error'
 import {
   checkExecutionBudget,
   currentExecutionBudget,
@@ -2104,9 +2105,10 @@ export async function importProviderDocuments(
         throw new FortnoxDocumentScopesRequiredError(error)
       }
 
-      // The year was closed under the run: the file waits for the year to be
-      // opened, as the ones the check above stops, and is no failed fetch.
-      if (periodId && (await yearIsLockedNow(periodId))) {
+      // The year was closed under the run, and refused the file: it waits for
+      // the year to be opened, as the ones the check above stops, and is no
+      // failed fetch.
+      if (periodId && isPeriodLockRefusal(error) && (await yearIsLockedNow(periodId))) {
         result.locked++
         lockedPeriodIds.add(periodId)
         continue
