@@ -62,11 +62,12 @@ function addresses(value?: string | string[]): string[] {
 
 /**
  * The first step of every email send, before a number is allocated: who sends
- * is checked, and the delivery gets its id. For a draft nothing is written:
- * the change from draft to sent decides which of two senders emails it, so a
- * send that is refused keeps nobody out. An issued invoice sent again has no
- * such change, so there the id is a row that holds other senders out until the
- * email is captured, or for 15 minutes.
+ * is checked, and the delivery gets its id. For a draft invoice nothing is
+ * written: the change from draft to sent decides which of two senders emails
+ * it, so a send that is refused keeps nobody out. An issued document can be
+ * emailed again without such a change, and a credit note by this same send, so
+ * there the id is a row that holds other senders out until the email is
+ * captured, or for 15 minutes.
  * The stateless service-role client is only transport for the service-only RPC:
  * the RPC re-authorizes userId as a writable member of companyId and scopes the
  * invoice row to the same company before it can write anything.

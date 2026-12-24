@@ -352,8 +352,8 @@ export const POST = withRouteContext(
     try {
       await ensureInvoiceNumber(supabase, companyId!, invoice as Invoice)
     } catch (err) {
-      // A series refusal used up nothing: the draft can be sent again, by
-      // anyone, once the company has set where its series continues.
+      // A series refusal used up nothing: the draft can be sent again once the
+      // company has set where its series continues.
       opLog.error('failed to assign invoice number on send', err as Error)
       const failure = invoiceNumberingFailure(err, 'INVOICE_SEND_NUMBER_ASSIGN_FAILED')
       return errorResponseFromCode(failure.code, opLog, {

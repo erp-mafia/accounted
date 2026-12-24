@@ -1,4 +1,4 @@
--- A send that is refused leaves nothing behind.
+-- A send of a draft invoice that is refused leaves nothing behind.
 --
 -- Every email send asks for its reservation first, before it numbers, renders,
 -- books and emails the draft. The reservation was a row, and nothing took the
@@ -12,8 +12,11 @@
 -- invoice) and the id the delivery will have. The row is written under that id
 -- when the email is captured, and only for an invoice that has left draft.
 --
--- An issued invoice that is emailed again changes no status, so there the row
--- stays the lock: one sender at a time, and free to others after 15 minutes.
+-- The row stays the lock, for one sender at a time and free to others after 15
+-- minutes, where that change does not keep a second send out:
+--   * an issued document that is emailed again changes no status;
+--   * a draft credit note is emailed again by the same send once it is issued,
+--     so a second send could start while the first is still under way.
 --
 -- Both functions are restated from their newest definition,
 -- 20260723003000_restrict_invoice_delivery_payload_select.sql. CREATE OR
@@ -33,7 +36,7 @@ SET search_path = pg_catalog, public
 AS $$
 DECLARE
   actor_id uuid;
-  invoice_status text;
+  issue_is_the_lock boolean;
   delivery_id uuid;
   existing_actor_id uuid;
   existing_created_at timestamptz;
@@ -43,7 +46,8 @@ BEGIN
     p_actor_user_id
   );
 
-  SELECT i.status INTO invoice_status
+  SELECT i.status = 'draft' AND i.credited_invoice_id IS NULL
+    INTO issue_is_the_lock
   FROM public.invoices i
   WHERE i.id = p_invoice_id AND i.company_id = p_company_id;
 
@@ -52,7 +56,7 @@ BEGIN
       USING ERRCODE = 'P0002';
   END IF;
 
-  IF invoice_status = 'draft' THEN
+  IF issue_is_the_lock THEN
     RETURN gen_random_uuid();
   END IF;
 
@@ -146,7 +150,8 @@ BEGIN
   RETURNING id INTO captured_id;
 
   -- Reserved as a draft: there is no row yet, and the invoice is issued by now.
-  -- An id that already has a row is captured once, above, and never here.
+  -- An id that has a row is captured above, once, and never here. A sender whose
+  -- row was taken over after 15 minutes has none left and is recorded here too.
   IF captured_id IS NULL THEN
     INSERT INTO public.invoice_deliveries (
       id, company_id, user_id, invoice_id, channel, status,
@@ -178,6 +183,6 @@ END;
 $$;
 
 COMMENT ON FUNCTION public.reserve_invoice_delivery(uuid, uuid, uuid) IS
-  'Service-only first step of an invoice email: checks the sender and gives the id of the delivery. Writes nothing for a draft; for an issued invoice the row holds other senders out until it is captured, for 15 minutes at most.';
+  'Service-only first step of an invoice email: checks the sender and gives the id of the delivery. Writes nothing for a draft invoice. For a credit note, and for an issued document that is emailed again, the row holds other senders out until it is captured, for 15 minutes at most.';
 
 NOTIFY pgrst, 'reload schema';
