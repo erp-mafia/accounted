@@ -59,7 +59,9 @@ describe('report query counts', () => {
     // it stated.
     // 49: an aktiebolag's aktiebok against the share count the aktiekapital
     // note prints (share_register_events, company_settings).
-    expect(db.total()).toBe(49)
+    // 46 again: the employees and last year's typed medelantal are read once
+    // for the note, the iXBRL document and the size limits.
+    expect(db.total()).toBe(46)
   })
 
   it('one SIE export reads the previous year as sums per account, whatever its size', async () => {
