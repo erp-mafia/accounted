@@ -253,6 +253,8 @@ function DecisionInboxInner({
     typedSearch.current = text
     startTransition(() => setSearch(text))
   }
+  // Whether the list has caught up with the field: a press that acts on several rows waits for it.
+  const listed = () => typedSearch.current === search
   // The open row the search found when it opened: it keeps its place while it is open, also when
   // what it says changes under it (a document that has now been read).
   const [heldKey, setHeldKey] = useState<string | null>(null)
@@ -587,6 +589,7 @@ function DecisionInboxInner({
     onUndone: (failures) => setApprovalResults((previous) => recordFailures(previous, failures)),
     // The first proposal the run left out on purpose opens here, to be decided on its own.
     reviewOne: (id) => open(proposalRowKey(id)),
+    listed,
   })
   const proposalFailures = useMemo(
     () => new Map(Object.entries(approvalResults).map(([id, failure]) => [id, failureSentence(failure, tPending)])),
@@ -770,10 +773,10 @@ function DecisionInboxInner({
           onToggleFold={pressFold}
           onFoldAction={pressFoldAction}
           // Its confirm marks every one of them: not offered beside the ones a search found.
-          onMarkPreviousSystem={searching ? undefined : () => openPreviousConfirm.current?.()}
+          onMarkPreviousSystem={searching ? undefined : () => listed() && openPreviousConfirm.current?.()}
           approvals={canWrite ? { bulk, failures: proposalFailures } : undefined}
         />
-        <RemoveSeveralBar selection={selection} selectableCount={removableIds.length} putBackIds={putBackIds} onRemoved={() => handled('document')} />
+        <RemoveSeveralBar selection={selection} selectableCount={removableIds.length} putBackIds={putBackIds} listed={listed} onRemoved={() => handled('document')} />
         {/* Godkänn's bulk bar: the proposals picked, approved or rejected together. */}
         {canWrite && bulk.selection.selectedIds.size > 0 && <BulkApproveBar bulk={bulk} canWrite={canWrite} rejecting={bulk.rejecting} />}
         {/* The way back for what was removed by mistake, for whoever may remove. */}

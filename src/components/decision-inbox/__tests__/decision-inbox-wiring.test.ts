@@ -20,6 +20,8 @@ const STAGES = {
 const INKORG_STAGE = read('../../inkorg/FocusStage.tsx')
 const INKORG_MISSING = read('../../inkorg/MissingFocusStage.tsx')
 const HOOK = read('../../bookkeeping/use-next-step-rows.ts')
+const BULK = read('../../pending-operations/bulk/use-bulk-approval.tsx')
+const REMOVE = read('../../inkorg/RemoveSeveralBar.tsx')
 
 /**
  * Inkorg, the decision inbox. The repo does not render components in tests,
@@ -279,8 +281,19 @@ describe('the search over the shown group', () => {
     expect(PAGE).toContain('exactTransactionIds(searching ? found : list)')
   })
 
-  it('offers no press that marks every row of the previous system beside the ones it found', () => {
-    expect(PAGE).toContain('onMarkPreviousSystem={searching ? undefined : () => openPreviousConfirm.current?.()}')
+  it('offers no press that takes more than the ones it found: the previous system, a feed booked per day', () => {
+    expect(PAGE).toContain('onMarkPreviousSystem={searching ? undefined : () => listed() && openPreviousConfirm.current?.()}')
+    expect(LIST).toMatch(/fold\.cashAccountId && search\.trim\(\) === ''\n\s+\? \{ href: bookPerDayHref\(fold\.cashAccountId\)/)
+  })
+
+  it('approves, rejects and removes several only once the list has caught up with the field', () => {
+    expect(PAGE).toContain('const listed = () => typedSearch.current === search')
+    expect(PAGE).toMatch(/useBulkApproval\(\{[\s\S]*?\n {4}listed,\n {2}\}\)/)
+    expect(PAGE).toMatch(/<RemoveSeveralBar[^\n]* listed=\{listed\}/)
+    // Asked before anything is armed, sent or confirmed: the second press and Enter go through press too.
+    expect(BULK).toMatch(/function press\(from: BulkOrigin\) \{\n\s+if \(options\.listed\?\.\(\) === false\) return/)
+    expect(BULK).toMatch(/async function rejectSelected\(feedback: RejectFeedback\) \{\n\s+if \(options\.listed\?\.\(\) === false\) return/)
+    expect(REMOVE).toContain('if (ids.length === 0 || listed?.() === false) return')
   })
 
   it('reviews the exact matches of what the field says, also while the list still follows it', () => {

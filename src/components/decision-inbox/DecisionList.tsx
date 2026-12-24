@@ -394,7 +394,8 @@ export function DecisionList({
     const title = fold.kind === 'previous' ? t('fold_previous_title') : (face.title ?? tList('unnamed'))
     const action =
       fold.kind === 'feed'
-        ? fold.cashAccountId
+        ? // It books from every row of the account: not offered beside the ones a search found.
+          fold.cashAccountId && search.trim() === ''
           ? { href: bookPerDayHref(fold.cashAccountId), label: t('fold_feed_action'), external: false }
           : null
         : fold.kind === 'portal'
