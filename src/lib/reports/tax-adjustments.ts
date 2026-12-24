@@ -12,6 +12,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import type { EntityType, TrialBalanceRow } from '@/types'
 import { equalOre, roundOre } from '@/lib/money'
 import { formatKronor } from '@/lib/utils'
+import { fileInEtjanstInstead } from '@/lib/reports/ink2/filing-path'
 import { generateTrialBalance } from '@/lib/reports/trial-balance'
 import { isEntityType, resolveCompanyEntityType, supportsMemberCapital, usesInk2 } from '@/lib/company/entity-type'
 
@@ -443,9 +444,10 @@ export function buildTaxAdjustmentItems(
  * does an income typed under "Ej skattepliktiga intäkter". The books do not say
  * whether it is the same one, so both count and the person is asked: once for
  * each typed figure, until the adjustments are saved with the account among
- * them. The bokslut and the declaration ask in the same words.
+ * them. The bokslut and the declaration ask in the same words. A closed year
+ * saves none, so its declaration says what to do about it there.
  */
-export function typedAndBookedWarnings(items: readonly TaxAdjustmentItem[]): string[] {
+export function typedAndBookedWarnings(items: readonly TaxAdjustmentItem[], closed = false): string[] {
   return MANUAL_ADJUSTMENTS.flatMap((manual) => {
     const typed = items.find((item) => item.sourceKey === manual.sourceKey && item.included)
     const booked = items.filter(
@@ -457,8 +459,11 @@ export function typedAndBookedWarnings(items: readonly TaxAdjustmentItem[]): str
     )
     const [row, same] =
       manual.adjustmentType === 'non_deductible_expense' ? ['4.3', 'samma kostnad'] : ['4.5', 'samma intäkt']
+    const wayOut = closed
+      ? `rätta då det inskrivna beloppet i bokslutet (Dispositioner) om räkenskapsåret kan öppnas igen (Inställningar > Bokföring och skatt > Räkenskapsår), eller dra av den från punkt ${row}c i deklarationen. ${fileInEtjanstInstead('det lägre beloppet')} Annars stämmer det, och inget behöver ändras.`
+      : 'dra då av den från det inskrivna beloppet under Skattemässiga justeringar i bokslutets steg Dispositioner. Annars stämmer det, och frågan försvinner när justeringarna sparas igen.'
     return [
-      `${accounts} var inte med när ${formatKronor(typed.amount)} sparades under ${manual.description}, och nu räknas båda (INK2S punkt ${row}). Är det ${same} räknas den dubbelt: dra då av den från det inskrivna beloppet under Skattemässiga justeringar i bokslutets steg Dispositioner. Annars stämmer det, och frågan försvinner när justeringarna sparas igen.`,
+      `${accounts} var inte med när ${formatKronor(typed.amount)} sparades under ${manual.description}, och nu räknas båda (INK2S punkt ${row}). Är det ${same} räknas den dubbelt: ${wayOut}`,
     ]
   })
 }

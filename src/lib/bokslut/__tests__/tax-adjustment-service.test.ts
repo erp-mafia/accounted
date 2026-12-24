@@ -616,6 +616,9 @@ describe('a saved choice, and an account the user was never asked about', () => 
       expect(questions(await load(client))).toEqual([
         expect.stringMatching(/^300 kr på konto 8314 .*Ej skattepliktiga intäkter.*\(INK2S punkt 4\.5\)\. Är det samma intäkt räknas den dubbelt/),
       ])
+      expect(typedAndBookedWarnings((await load(client)).items, true)).toEqual([
+        expect.stringContaining('eller dra av den från punkt 4.5c i deklarationen'),
+      ])
     })
 
     it('asks nothing about an account the user unticked, or that lost some of its balance', async () => {

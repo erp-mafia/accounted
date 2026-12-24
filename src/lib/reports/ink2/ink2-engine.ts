@@ -718,7 +718,7 @@ export async function generateINK2Declaration(
       `Medlemsavgifter ${Math.trunc(membershipFees.amount)} kr har tagits upp som ej skattepliktiga (INK2S 4.5c). De administrationskostnader som avgifterna täcker är inte avdragsgilla och ska anges som ytterligare ej avdragsgilla kostnader (INK2S 4.3c) i bokslutets skattemässiga justeringar.`,
     )
   }
-  warnings.push(...typedAndBookedWarnings(adjustmentItems))
+  warnings.push(...typedAndBookedWarnings(adjustmentItems, (period as FiscalPeriod).is_closed))
 
   // 4.14 a empty and no underskottsregister row for the year: say when last
   // year's own declaration in the app ended in an underskott (never entered
