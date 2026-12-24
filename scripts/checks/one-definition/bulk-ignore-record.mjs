@@ -6,9 +6,16 @@ export default {
   match: [
     // A write of the flag: a new door either records its press or says why it does not.
     /\.update\(\{[^}]*\bis_ignored:/,
+    // The same write with its fields on lines of their own. A payload handed over in a variable is not seen.
+    /^\s*is_ignored:\s*(?:true|false|ignored),?\s*$/,
   ],
-  sanctioned: ['lib/transactions/unlinked-open-rows.ts', 'lib/transactions/bulk-ignore.ts'],
+  sanctioned: [
+    'lib/transactions/bulk-ignore-record.ts',
+    'lib/transactions/unlinked-open-rows.ts',
+    'lib/transactions/bulk-ignore.ts',
+  ],
   allowed: {
+    'app/api/transactions/[id]/book/route.ts': 'one row its own verifikat books: the flag is cleared by the booking, not by a restore',
     'lib/transactions/ignore.ts': 'one row at a time: an ignore is recorded as a decision in suggestion_log, a restore is not recorded',
     'lib/transactions/categorize-core.ts': 'one row a posted verifikat already books, so it is not ignored: the flag is only restated',
     'lib/transactions/channel-twins.ts': 'copies of rows that stay, recorded row by row with the row each one duplicates (BankTransactionTwinsIgnored)',

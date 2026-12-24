@@ -80,6 +80,20 @@ describe('a transfer row the sweep after an import missed', () => {
     const byId = Object.fromEntries(rows.map((r) => [r.id, r]))
     expect(byId[transferRow]).toMatchObject({ is_ignored: false, journal_entry_id: transfer })
     expect(byId[splitRow]).toMatchObject({ is_ignored: true })
+    // The press left its record, with the marked row and not the linked one.
+    const { rows: records } = await getPool().query(
+      "SELECT user_id, new_state FROM public.audit_log WHERE company_id = $1 AND table_name = 'transactions' AND new_state ? 'bulk_reason'", [companyId])
+    expect(records).toEqual([{
+      user_id: userId,
+      new_state: expect.objectContaining({
+        is_ignored: true,
+        bulk_reason: 'previous_system',
+        bulk_date: '2026-11-23',
+        cash_account_id: second,
+        sums: [{ currency: 'SEK', amount_out: 777, amount_in: 0 }],
+        transaction_ids: [splitRow],
+      }),
+    }])
   })
 
   it('a salary verifikat dated after the last booked purchase does not vouch for the rows in between', async () => {

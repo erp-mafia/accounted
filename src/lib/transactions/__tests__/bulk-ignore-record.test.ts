@@ -36,7 +36,11 @@ const ROWS = [
 
 /** The row as audit_log answers it, read by the report. */
 const eventOf = (row: Record<string, unknown>) =>
-  auditRowToEvent({ id: 'audit-1', created_at: '2026-06-01T09:00:00Z', ...row } as unknown as AuditLogEntry)
+  auditRowToEvent({ id: 'audit-1', created_at: '2026-06-01T09:00:00Z', ...row } as unknown as AuditLogEntry, {
+    rattelseMetadataAt: new Map(),
+    entryById: new Map(),
+    userLabels: new Map([['user-2', 'Bo Ek']]),
+  })
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -170,12 +174,12 @@ describe('the record in the behandlingshistorik', () => {
     })
   })
 
-  it('names the agent that proposed it beside the person who approved it', async () => {
-    const proposedBy = { pending_operation_id: 'op-1', actor_type: 'mcp_oauth', actor_label: 'Claude' }
+  it('names the agent that proposed it, and for whom, beside the person who approved it', async () => {
+    const proposedBy = { pending_operation_id: 'op-1', user_id: 'user-2', actor_type: 'mcp_oauth', actor_label: 'Claude' }
     const event = await written({ userId: 'user-1', reason: 'before_date', date: '2026-04-01', proposedBy }, true)
     expect(insert.mock.calls[0][1]).toMatchObject({ new_state: { proposed_by: proposedBy } })
     expect(event).toMatchObject({ actor: { type: 'user', user_id: 'user-1' } })
-    expect(event?.details.at(-1)).toBe('Föreslaget av: Claude')
+    expect(event?.details.at(-1)).toBe('Föreslaget av: Claude åt Bo Ek')
   })
 
   it('one row and one day read as one, and money that did not move is not named', async () => {

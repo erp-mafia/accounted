@@ -1305,7 +1305,12 @@ async function commitIgnoreTransaction(
       userId,
       pendingOp.actor_type === 'user'
         ? undefined
-        : { pending_operation_id: pendingOp.id, actor_type: pendingOp.actor_type, actor_label: pendingOp.actor_label },
+        : {
+            pending_operation_id: pendingOp.id,
+            user_id: pendingOp.user_id,
+            actor_type: pendingOp.actor_type,
+            actor_label: pendingOp.actor_label,
+          },
     )
     return {
       data: {

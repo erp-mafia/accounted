@@ -57,6 +57,8 @@ export interface BulkIgnorePress {
 /** Who staged the proposal, as its pending_operations row names them. */
 export interface BulkIgnoreProposer {
   pending_operation_id: string
+  /** The person the agent acted for: not always the one who approved. */
+  user_id: string
   actor_type: string
   actor_label: string | null
 }

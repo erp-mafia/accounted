@@ -268,13 +268,13 @@ describe('commitPendingOperation: ignore_transaction over pinned ids (crm#1647)'
     enqueue({ data: [{ id: A }, { id: B }] }) // update ... select
     enqueue({ data: null }) // finalize
 
-    const staged = { ...bulkOp(), actor_type: 'mcp_oauth' as const, actor_label: 'Claude' }
+    const staged = { ...bulkOp(), user_id: 'user-2', actor_type: 'mcp_oauth' as const, actor_label: 'Claude' }
     const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', staged)
 
     expect(result.status).toBe('committed')
     expect(vi.mocked(recordBulkIgnore).mock.calls[0][1]).toMatchObject({
       userId: 'user-1',
-      proposedBy: { pending_operation_id: 'op-1', actor_type: 'mcp_oauth', actor_label: 'Claude' },
+      proposedBy: { pending_operation_id: 'op-1', user_id: 'user-2', actor_type: 'mcp_oauth', actor_label: 'Claude' },
     })
   })
 

@@ -67,7 +67,8 @@ describe('the record of bank rows ignored many at a time', () => {
       user_id: userId,
       action: 'UPDATE',
       record_id: null,
-      new_state: { is_ignored: true, bulk_reason: 'before_date', row_count: 3, transaction_ids: ids },
+      // The write answers its rows in no fixed order.
+      new_state: { is_ignored: true, bulk_reason: 'before_date', row_count: 3, transaction_ids: expect.arrayContaining(ids) },
     })
 
     // The whole range of days, so the test does not depend on the day it runs.
