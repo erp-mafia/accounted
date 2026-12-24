@@ -10676,6 +10676,7 @@
     "run_now_confirm_title": "Skapa faktura nu?",
     "run_now_success_title": "Faktura skapad",
     "run_now_failed_title": "Kunde inte skapa faktura",
+    "run_now_no_answer": "Vi fick inget svar, så fakturan kan ha skapats. Titta bland fakturorna innan du försöker igen.",
     "resume_autosend_confirm": "Aktivera ”{name}” igen? Detta återupptar automatiska utskick till kunden enligt schemats intervall.",
     "resume_autosend_confirm_title": "Återuppta automatiska utskick?",
     "send_time": "kl {time}",

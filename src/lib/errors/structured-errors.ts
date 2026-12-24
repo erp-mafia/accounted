@@ -4371,13 +4371,14 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
     },
   },
   // "Skapa faktura nu" lost the run claim to another run of the same schedule
-  // (another tab, or the hourly cron): nothing was created by this request.
+  // (another tab, the hourly cron, or the same press whose answer was lost):
+  // nothing was created by this request.
   RECURRING_RUN_IN_PROGRESS: {
     httpStatus: 409,
     message_sv:
-      'En faktura skapas redan från det här schemat. Ingen ny faktura skapades. Ladda om sidan och se om fakturan finns innan du försöker igen.',
+      'En faktura har redan skapats från det här schemat, eller skapas just nu. Ingen ny faktura skapades. Stäng rutan och titta bland fakturorna innan du försöker igen.',
     message_en:
-      'An invoice is already being created from this schedule. No new invoice was created. Reload and check for the invoice before trying again.',
+      'An invoice has already been created from this schedule, or is being created now. No new invoice was created. Close this and check your invoices before trying again.',
   },
   // "Skapa faktura nu" stopped with its invoice in place, or possibly in
   // place (lib/invoices/recurring-schedule-run.ts): a retry could bill the
