@@ -1,6 +1,6 @@
-import { useTranslations } from 'next-intl'
+import { useLocale, useTranslations } from 'next-intl'
 import { Badge } from '@/components/ui/badge'
-import { formatDate } from '@/lib/utils'
+import { formatDate, intlDateLocale } from '@/lib/utils'
 import { statusesInForce } from '@/lib/company/snapshot-statuses'
 import { firmInForce } from '@/lib/company-lookup/snapshot-firm'
 import { SettingsRow, SettingsRowNote } from '@/components/settings/SettingsRows'
@@ -79,6 +79,7 @@ function cleanSignatory(raw: string | null | undefined): string[] {
 
 export function CompanyProfileView({ snapshot }: { snapshot: SnapshotShape | null }) {
   const t = useTranslations('settings_company')
+  const numberLocale = intlDateLocale(useLocale())
   if (!snapshot) {
     // Dynamic status (nothing fetched yet): stays visible as a quiet line.
     // Nothing fetches it on its own; the Hämta row below does.
@@ -91,21 +92,21 @@ export function CompanyProfileView({ snapshot }: { snapshot: SnapshotShape | nul
 
   const entityLabel =
     snapshot.legalEntityType === 'AB'
-      ? 'Aktiebolag'
+      ? t('profile_entity_ab')
       : snapshot.legalEntityType === 'EF'
-        ? 'Enskild firma'
+        ? t('profile_entity_ef')
         : snapshot.legalEntityType ?? null
 
   const reg = snapshot.registration
   const regBadges = [
-    reg?.fTax ? 'F-skatt' : null,
-    reg?.vat ? 'Moms' : null,
-    reg?.payroll ? 'Arbetsgivare' : null,
+    reg?.fTax ? t('profile_reg_f_tax') : null,
+    reg?.vat ? t('profile_reg_vat') : null,
+    reg?.payroll ? t('profile_reg_employer') : null,
   ].filter(Boolean) as string[]
 
   const fyLabel =
     snapshot.fiscalYear?.startMonthDay && snapshot.fiscalYear?.endMonthDay
-      ? `${snapshot.fiscalYear.startMonthDay} till ${snapshot.fiscalYear.endMonthDay}`
+      ? t('profile_fiscal_year_range', { start: snapshot.fiscalYear.startMonthDay, end: snapshot.fiscalYear.endMonthDay })
       : null
 
   // The dated statuses that still describe the firm: a strike-off the firm
@@ -129,7 +130,7 @@ export function CompanyProfileView({ snapshot }: { snapshot: SnapshotShape | nul
 
   return (
     <>
-      <SettingsRow label="Företag">
+      <SettingsRow label={t('profile_row_company')}>
         {firm.name ? (
           <span className="text-foreground">{firm.name}</span>
         ) : (
@@ -143,7 +144,7 @@ export function CompanyProfileView({ snapshot }: { snapshot: SnapshotShape | nul
       </SettingsRow>
 
       {snapshot.address && (
-        <SettingsRow label="Adress">
+        <SettingsRow label={t('profile_row_address')}>
           <span className="text-muted-foreground">
             {[
               snapshot.address.street,
@@ -156,7 +157,7 @@ export function CompanyProfileView({ snapshot }: { snapshot: SnapshotShape | nul
       )}
 
       {regBadges.length > 0 && (
-        <SettingsRow label="Registrerat för">
+        <SettingsRow label={t('profile_row_registered_for')}>
           {regBadges.map((b) => (
             <Badge key={b} variant="secondary" className="font-normal">{b}</Badge>
           ))}
@@ -164,7 +165,7 @@ export function CompanyProfileView({ snapshot }: { snapshot: SnapshotShape | nul
       )}
 
       {Array.isArray(snapshot.sniCodes) && snapshot.sniCodes.length > 0 && (
-        <SettingsRow label="SNI-koder" align="baseline">
+        <SettingsRow label={t('profile_row_sni')} align="baseline">
           <ul className="w-full space-y-1">
             {snapshot.sniCodes.map((s) => (
               <li key={s.code} className="text-sm tabular-nums">
@@ -177,7 +178,7 @@ export function CompanyProfileView({ snapshot }: { snapshot: SnapshotShape | nul
       )}
 
       {Array.isArray(snapshot.bankAccounts) && snapshot.bankAccounts.length > 0 && (
-        <SettingsRow label="Bankuppgifter" align="baseline">
+        <SettingsRow label={t('profile_row_bank')} align="baseline">
           {/* Registry read-out, not a setting: without the note this row makes
               the bankgiro look configured while payment files and invoices
               read the bank accounts under Fakturor. */}
@@ -190,16 +191,13 @@ export function CompanyProfileView({ snapshot }: { snapshot: SnapshotShape | nul
                 </li>
               ))}
             </ul>
-            <SettingsRowNote className="block">
-              Enligt Bolagsverket. Fakturor och betalfiler använder bankkontona
-              under Inställningar → Fakturor.
-            </SettingsRowNote>
+            <SettingsRowNote className="block">{t('profile_bank_note')}</SettingsRowNote>
           </div>
         </SettingsRow>
       )}
 
       {firm.purpose && (
-        <SettingsRow label="Verksamhet" align="baseline">
+        <SettingsRow label={t('profile_row_business')} align="baseline">
           <p className="text-sm leading-6 text-muted-foreground">{firm.purpose}</p>
         </SettingsRow>
       )}
@@ -209,38 +207,38 @@ export function CompanyProfileView({ snapshot }: { snapshot: SnapshotShape | nul
           registry that reports none) knows nothing about headcount, so it
           must not read as "no employees" next to a filled payroll. */}
       {snapshot.employeeRange && (
-        <SettingsRow label="Anställda">
+        <SettingsRow label={t('profile_row_employees')}>
           <span className="text-muted-foreground">{snapshot.employeeRange}</span>
         </SettingsRow>
       )}
 
-      <SettingsRow label="Senaste bokslut">
+      <SettingsRow label={t('profile_row_latest_accounts')}>
         {snapshot.financials ? (
           <>
             <span>
-              <span className="text-muted-foreground">Nettoomsättning </span>
+              <span className="text-muted-foreground">{t('profile_net_sales')} </span>
               <span className="tabular-nums">
                 {snapshot.financials.netSalesK != null
-                  ? `${snapshot.financials.netSalesK.toLocaleString('sv-SE')} tkr`
+                  ? t('profile_thousands', { amount: snapshot.financials.netSalesK.toLocaleString(numberLocale) })
                   : '-'}
               </span>
             </span>
             <span>
-              <span className="text-muted-foreground">Rörelseresultat </span>
+              <span className="text-muted-foreground">{t('profile_operating_profit')} </span>
               <span className="tabular-nums">
                 {snapshot.financials.operatingProfitK != null
-                  ? `${snapshot.financials.operatingProfitK.toLocaleString('sv-SE')} tkr`
+                  ? t('profile_thousands', { amount: snapshot.financials.operatingProfitK.toLocaleString(numberLocale) })
                   : '-'}
               </span>
             </span>
           </>
         ) : (
-          <span className="text-muted-foreground">Inga finansiella uppgifter tillgängliga.</span>
+          <span className="text-muted-foreground">{t('profile_no_financials')}</span>
         )}
       </SettingsRow>
 
       {datedStatuses.length > 0 && (
-        <SettingsRow label="Status" align="baseline">
+        <SettingsRow label={t('profile_row_status')} align="baseline">
           <dl className="w-full space-y-1">
             {datedStatuses.map((s, i) => (
               <div key={`${s.code}-${i}`} className="flex items-center justify-between gap-3 text-sm">
@@ -257,13 +255,13 @@ export function CompanyProfileView({ snapshot }: { snapshot: SnapshotShape | nul
       )}
 
       {fyLabel && (
-        <SettingsRow label="Räkenskapsår">
-          <span className="tabular-nums text-muted-foreground">Nuvarande: {fyLabel}</span>
+        <SettingsRow label={t('profile_row_fiscal_year')}>
+          <span className="tabular-nums text-muted-foreground">{t('profile_fiscal_year_current', { range: fyLabel })}</span>
         </SettingsRow>
       )}
 
       {signatoryRules.length > 0 && (
-        <SettingsRow label="Firmateckning" align="baseline">
+        <SettingsRow label={t('profile_row_signatory')} align="baseline">
           <ul className="w-full space-y-1">
             {signatoryRules.map((rule, i) => (
               <li key={i} className="text-sm leading-6 text-muted-foreground">
@@ -275,16 +273,16 @@ export function CompanyProfileView({ snapshot }: { snapshot: SnapshotShape | nul
       )}
 
       {firm.representatives.length > 0 && (
-        <SettingsRow label="Företrädare" align="baseline">
+        <SettingsRow label={t('profile_row_representatives')} align="baseline">
           <div className="w-full">
             {snapshot.board && (
               <p className="mb-2 text-xs text-muted-foreground">
                 {[
                   snapshot.board.numberOfBoardMembers != null
-                    ? `${snapshot.board.numberOfBoardMembers} styrelseledamot/-ledamöter`
+                    ? t('profile_board_members', { count: snapshot.board.numberOfBoardMembers })
                     : null,
                   snapshot.board.numberOfDeputyBoardMembers != null
-                    ? `${snapshot.board.numberOfDeputyBoardMembers} suppleant(er)`
+                    ? t('profile_board_deputies', { count: snapshot.board.numberOfDeputyBoardMembers })
                     : null,
                 ]
                   .filter(Boolean)

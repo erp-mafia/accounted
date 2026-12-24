@@ -232,21 +232,7 @@ export function AccountingFrameworkForm({ current, onSaved }: AccountingFramewor
         label={t('framework_label')}
         htmlFor="accounting_framework"
         help={
-          <>
-            K2 är standard för mindre bolag och innebär förenklade regler. Större företag
-            ska tillämpa K3 och upprätta kassaflödesanalys: dit räknas bland annat bolag
-            som överskrider mer än ett av tre tröskelvärden (nettoomsättning &gt; 80 MSEK,
-            tillgångar &gt; 40 MSEK, fler än 50 anställda) under vart och ett av de två
-            senaste räkenskapsåren, och bolag med noterade värdepapper. För räkenskapsår
-            som börjar efter 2025-12-31 är K2 dessutom stängt för bolag med utländsk
-            filial, kryptotillgångar eller aktierelaterade ersättningar, och för bolag där
-            byggnader ger minst 75 % av nettoomsättningen. Med K3
-            valt bygger Accounted årsredovisningen enligt K3-mallen: kassaflödesanalys,
-            förändring av eget kapital som egen räkning och utökade noter.
-            Anläggningsregistret tar emot komponentuppdelning först med K3, som kräver
-            komponentavskrivning när komponenterna har väsentligt olika nyttjandeperioder.
-            Obeskattade reserver redovisas brutto i juridisk person enligt K3 punkt 29.37.
-          </>
+          <>{t('framework_help')}</>
         }
       >
         <SettingsSelect
@@ -282,29 +268,13 @@ export function AccountingFrameworkForm({ current, onSaved }: AccountingFramewor
               {year && <span className="block">{t('applies_to', { year: year.name })}</span>}
               {pending === 'k2' ? (
                 <>
-                  <span className="block">
-                    Bokförda saldon för uppskjuten skatt (konto 2240 / 8940) och gjorda
-                    komponentavskrivningar återförs inte automatiskt: de måste hanteras
-                    manuellt.
-                  </span>
-                  <span className="block">
-                    Årsredovisningens K3-innehåll (kassaflödesanalys, K3-noter och
-                    uppskjuten skatt) gäller inte längre. Fortsätt?
-                  </span>
+                  <span className="block">{t('dialog_k2_balances')}</span>
+                  <span className="block">{t('dialog_k2_content')}</span>
                 </>
               ) : (
                 <>
-                  <span className="block">
-                    Årsredovisningen byggs då enligt K3-mallen: kassaflödesanalys,
-                    förändring av eget kapital som egen räkning och utökade noter.
-                    Kassaflödesanalys är i sig ett krav för större företag, inte en följd
-                    av regelverksvalet.
-                  </span>
-                  <span className="block">
-                    Komponentavskrivning blir obligatorisk för tillgångar vars komponenter
-                    har väsentligt olika nyttjandeperioder (K3 punkt 17.4).
-                    Anläggningsregistret tar emot komponentuppdelning först när K3 är valt.
-                  </span>
+                  <span className="block">{t('dialog_k3_template')}</span>
+                  <span className="block">{t('dialog_k3_components')}</span>
                 </>
               )}
             </DialogDescription>
