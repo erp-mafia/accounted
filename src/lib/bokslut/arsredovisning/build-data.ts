@@ -1340,14 +1340,11 @@ async function buildRollforwardAssets(
   const asOfPeriod = (asset: Asset) =>
     period ? noteAsset(asset, splitByAsset.get(asset.id), period.period_start) : asset
   const asRegistered = { assets: assets.map(asOfPeriod), postedSchedules: schedules }
+  const componentSplits = await loadPostedComponentSplits(supabase, companyId, asRegistered.assets, schedules)
   // A K3 year reads a component asset as the components it had in the year. A
   // K2 report reads the asset row as it always has.
   const { assets: noteAssets, postedSchedules } = underK3
-    ? componentsAsAssets({
-        ...asRegistered,
-        componentSplits: await loadPostedComponentSplits(supabase, companyId, asRegistered.assets, schedules),
-        fiscalPeriods: allPeriods,
-      })
+    ? componentsAsAssets({ ...asRegistered, componentSplits, fiscalPeriods: allPeriods })
     : asRegistered
   const computed = computeAssetNoteFigures({
     assets: noteAssets,
@@ -1355,6 +1352,7 @@ async function buildRollforwardAssets(
     fiscalPeriods: allPeriods,
     currentPeriodId: fiscalPeriodId,
     transitionSplits,
+    componentSplits,
   })
   const { figures, outcomes } = period
     ? moveInYearOpenings({ assets: noteAssets, figures: computed, period, postOfAccount: books.postOfAccount, rows: books.rows })
