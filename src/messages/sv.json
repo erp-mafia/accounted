@@ -19890,7 +19890,7 @@
     "signoff_force": "Signera trots oförklarad differens",
     "signoff_bank_balance_missing": "Det finns inget saldo från banken per {date}. Bokfört på {account} samma dag är {booked}.",
     "signoff_bank_balance_missing_short": "Det finns inget saldo från banken per {date} att jämföra {account} med.",
-    "signoff_bank_balance_unread": "Bankens saldo per {date} kunde inte läsas just nu, så det är inte jämfört med bokföringen.",
+    "signoff_bank_balance_unread": "Bankens saldo per {date} kunde inte jämföras med bokföringen just nu.",
     "signoff_bank_balance_hint": "Det stoppar inte signeringen, men jämför med kontoutdraget.",
     "signoff_confirm": "Signera",
     "signoff_cancel": "Avbryt",

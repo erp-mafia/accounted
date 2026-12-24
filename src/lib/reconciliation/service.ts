@@ -200,9 +200,8 @@ async function bankStatus(
   account: CashAccountRow,
   window: { from: string; to: string },
   today: string,
-  connectionSyncedAt?: string | null,
-  /** The account's sync time when the caller reads it anyway (the list). */
-  syncedAtRead?: Promise<string | null | undefined>,
+  /** The account's sync time, which the list reads for its row anyway. */
+  syncedAtRead: Promise<string | null | undefined> = latestBankSyncAt(supabase, companyId, account),
 ): Promise<ReconciliationStatus> {
   const currency = account.currency ?? 'SEK'
   const [raw, syncedAt] = await Promise.all([
@@ -216,7 +215,7 @@ async function bankStatus(
       account.id,
       Boolean(account.is_primary),
     ),
-    syncedAtRead ?? latestBankSyncAt(supabase, companyId, account, connectionSyncedAt),
+    syncedAtRead,
   ])
   const stale = isSyncStale(syncedAt, today)
   // The bank-reported (booked) balance, mirrored from the last PSD2 balance
@@ -382,8 +381,8 @@ async function readAccounts(
   const signoffs = await signoffsRead
 
   // One read per company for the connections: bank_name resolves the logo,
-  // last_synced_at dates the account. A failed read costs the logos, never the
-  // list; each account then reads its own timestamp.
+  // last_synced_at dates the account. A failed read costs the logos and the
+  // dates, never the list.
   const bankNameByConnection = new Map<string, string>()
   const syncedAtByConnection = new Map<string, string | null>()
   const connectionIds = [...new Set(cashAccounts.map((a) => a.bank_connection_id).filter((x): x is string => !!x))]
@@ -408,16 +407,15 @@ async function readAccounts(
   const bankAccountsRead = Promise.all(
     cashAccounts.map(async (a): Promise<ReconciliationAccount> => {
       let status: ReconciliationStatus | null = null
-      const connectionSyncedAt = !a.bank_connection_id
-        ? null
-        : connectionsUnread
-          ? undefined
-          : (syncedAtByConnection.get(a.bank_connection_id) ?? null)
-      // One read of the sync time serves both the status and the row.
-      const syncedAtRead = latestBankSyncAt(supabase, companyId, a, connectionSyncedAt)
+      // One read of the sync time serves both the status and the row. Without
+      // the connection's half it is not known, and is not asked for again.
+      const syncedAtRead =
+        a.bank_connection_id && connectionsUnread
+          ? Promise.resolve(undefined)
+          : latestBankSyncAt(supabase, companyId, a, (a.bank_connection_id && syncedAtByConnection.get(a.bank_connection_id)) || null)
       if (withStatus) {
         try {
-          status = await bankStatus(supabase, companyId, a, window, today, connectionSyncedAt, syncedAtRead)
+          status = await bankStatus(supabase, companyId, a, window, today, syncedAtRead)
         } catch (err) {
           log.warn('bank status failed for account', {
             companyId,

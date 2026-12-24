@@ -714,9 +714,8 @@ export async function getSkattekontoReconciliationStatus(
   options: SkattekontoReconciliationOptions = {},
 ): Promise<SkattekontoReconciliationResult | null> {
   const today = options.today ?? todayIsoStockholm()
-  const [storedSnapshot, rows, connection, inBooks] = await Promise.all([
-    readSnapshot(supabase, companyId),
-    fetchRows(supabase, companyId),
+  const [[snapshotRead, rowsRead], connection, inBooks] = await Promise.all([
+    Promise.allSettled([readSnapshot(supabase, companyId), fetchRows(supabase, companyId)]),
     readSkatteverketConnection(supabase, companyId).catch((err): SkatteverketConnectionState => {
       log.warn('skatteverket connection read failed', {
         companyId,
@@ -731,7 +730,12 @@ export async function getSkattekontoReconciliationStatus(
       }),
     ),
   ])
+  // First: a failed read says nothing about a skattekonto kept outside the books.
   if (!inBooks) return null
+  if (snapshotRead.status === 'rejected') throw snapshotRead.reason
+  if (rowsRead.status === 'rejected') throw rowsRead.reason
+  const storedSnapshot = snapshotRead.value
+  const rows = rowsRead.value
   const snapshot = connection === 'not_connected' ? null : storedSnapshot
   const saldoMissingReason = snapshot ? null : connection === 'not_connected' ? 'not_connected' : 'not_fetched'
   if (!snapshot && rows.length === 0) return null

@@ -151,6 +151,7 @@ export function AccountOverview({ account, otherBankAccounts = [], window, onCha
   // only when asked for. Null until read; a refresh reads them again.
   const [beforeOpen, setBeforeOpen] = useState(false)
   const [beforeItems, setBeforeItems] = useState<ReconciliationItem[] | null>(null)
+  const [beforeUnread, setBeforeUnread] = useState(false)
   const searchParams = useSearchParams()
   const autorunRequested = searchParams.get('autorun') === '1'
   const autorunDone = useRef(false)
@@ -185,6 +186,7 @@ export function AccountOverview({ account, otherBankAccounts = [], window, onCha
       setStatus(statusJson.data as ReconciliationStatus)
       setItems(itemsJson.data as ItemsPayload)
       setBeforeItems(null)
+      setBeforeUnread(false)
     } catch {
       if (gen !== loadGen.current) return
       if (shownPeriod.current !== period) {
@@ -220,13 +222,14 @@ export function AccountOverview({ account, otherBankAccounts = [], window, onCha
         const res = await fetch(`${base}/items?${qs.toString()}`)
         if (!res.ok) throw new Error(`before_history ${res.status}`)
         const json = await res.json()
-        if (!cancelled) setBeforeItems((json.data?.items ?? []) as ReconciliationItem[])
+        if (cancelled) return
+        setBeforeItems((json.data?.items ?? []) as ReconciliationItem[])
+        setBeforeUnread(false)
       } catch {
+        if (cancelled) return
         // Closed again under the notice: an open, empty list would say there are none.
-        if (!cancelled) {
-          setBeforeOpen(false)
-          setLoadError(true)
-        }
+        setBeforeOpen(false)
+        setBeforeUnread(true)
       }
     })()
     return () => {
@@ -928,7 +931,7 @@ export function AccountOverview({ account, otherBankAccounts = [], window, onCha
           verifikat already covers, with the way to link them. One line: the
           why behind the "?". A skattekonto without a saldo has nothing to be
           stale: the verdict already says why there is none (crm#1701). */}
-      {loadError ? (
+      {loadError || beforeUnread ? (
         // A failed refresh keeps the rows and takes the one notice slot.
         <AttnLine action={{ label: tCommon('retry'), onClick: () => void load() }}>{tCommon('refresh_failed')}</AttnLine>
       ) : status.stale && !lacksSkatteverketSaldo(status) ? (

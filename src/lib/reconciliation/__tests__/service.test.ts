@@ -223,17 +223,18 @@ describe('listReconciliationAccounts', () => {
     it('the sync time: said to be unread, so null is not never, and never called old; the status is still given', async () => {
       const boom = { data: null, error: { message: 'timeout' } }
       const at = '2026-08-20T06:00:00Z'
-      // The newest row, or the connection both in the one read for all accounts and on its own.
-      for (const sync of [[{ data: [] }, boom], [boom, { data: { created_at: at } }, boom]]) {
-        const read = await readReconciliationAccounts(company({ sync }), COMPANY, options)
+      // The account's newest row, or the one read of the connections, which is not made again per account.
+      for (const sync of [[{ data: [] }, boom], [boom]]) {
+        const supabase = company({ sync })
+        const read = await readReconciliationAccounts(supabase, COMPANY, options)
+        const connectionReads = (supabase as { from: { mock: { calls: string[][] } } }).from.mock.calls.filter(([table]) => table === 'bank_connections')
+        expect(connectionReads).toHaveLength(1)
         const [bank] = read.accounts
         expect(bank.source).toEqual({ type: 'psd2', synced_at: null, synced_at_unread: true, stale: false })
         expect(bank.status?.state).toBe('reconciled')
         expect(read.failed_reads).toEqual([])
       }
-      // The connection answers when it is asked on its own.
-      const read = await readReconciliationAccounts(
-        company({ sync: [boom, { data: null }, { data: { last_synced_at: at } }] }), COMPANY, options)
+      const read = await readReconciliationAccounts(company(), COMPANY, options)
       expect(read.accounts[0].source).toEqual({ type: 'psd2', synced_at: at, stale: false })
     })
 

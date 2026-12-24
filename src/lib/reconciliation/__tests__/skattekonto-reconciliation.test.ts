@@ -240,6 +240,14 @@ describe('getSkattekontoReconciliationStatus', () => {
     expect(await getSkattekontoReconciliationStatus(supabase as never, COMPANY, { today: TODAY })).toBeNull()
   })
 
+  it('outside the books a read that fails is no failure: there is still nothing to reconcile', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: null, error: { message: 'statement timeout' } }) // the saldo
+    enqueue({ data: null, error: { message: 'statement timeout' } }) // the rows
+    inBooks.value = false
+    expect(await getSkattekontoReconciliationStatus(supabase as never, COMPANY, { today: TODAY })).toBeNull()
+  })
+
   it('returns null when the company has neither a snapshot nor rows', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueueBase(enqueue, { saldo: null, rows: [] })

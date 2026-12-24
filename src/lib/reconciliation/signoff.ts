@@ -270,7 +270,7 @@ function bankBalanceWarning(
   if (unread) {
     return {
       code: 'BANK_BALANCE_UNREAD',
-      message: `Bankens saldo per ${date} kunde inte läsas just nu, så ${accountNumber} är inte jämfört med det. Signeringen stoppas inte av det; försök igen, eller kontrollera saldot mot kontoutdraget.`,
+      message: `Bankens saldo per ${date} kunde inte jämföras med ${accountNumber} just nu. Signeringen stoppas inte av det; försök igen, eller kontrollera saldot mot kontoutdraget.`,
     }
   }
   const money = (amount: number) => formatCurrency(amount, currency)

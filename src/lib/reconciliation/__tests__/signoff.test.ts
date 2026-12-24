@@ -589,7 +589,7 @@ describe('signOffAccount: the bank balance on the through-date', () => {
     if (!result || result.dry_run) throw new Error('expected a sign-off')
     expect(result.bank_balance).toMatchObject({ as_of: '2026-10-31', bank_balance: null, booked_balance: 12000, difference: null })
     expect(result.warning?.code).toBe('BANK_BALANCE_UNREAD')
-    expect(result.warning?.message).toMatch(/^Bankens saldo per 2026-10-31 kunde inte läsas just nu/)
+    expect(result.warning?.message).toMatch(/^Bankens saldo per 2026-10-31 kunde inte jämföras med \d{4} just nu/)
     expect(result.warning?.message).not.toContain('Det finns inget saldo')
     expect(insertMock).toHaveBeenCalledTimes(1)
   })
@@ -602,6 +602,15 @@ describe('signOffAccount: the bank balance on the through-date', () => {
     expect(await sign(supabase, true)).toMatchObject({ would_sign: { bank_balance: null, warning: null } })
     expect(foreignCurrencyMock).toHaveBeenCalledWith(supabase, COMPANY, 'EUR')
     expect(bookedOnDayMock).not.toHaveBeenCalled()
+  })
+
+  it('still signs when the booked balance could not be read, and shows none', async () => {
+    const { supabase } = createQueuedMockSupabase()
+    statusMock.mockResolvedValue(bankStatus({ balance_check: null, balance_check_refusal: 'NO_BANK_BALANCE' }))
+    bookedOnDayMock.mockRejectedValue(new Error('statement timeout'))
+    expect(await sign(supabase, true)).toMatchObject({
+      would_sign: { bank_balance: { bank_balance: null, booked_balance: null }, warning: { code: 'NO_BANK_BALANCE' } },
+    })
   })
 
   it('still signs when the currency could not be read either, and shows no booked balance in a currency it does not know', async () => {
