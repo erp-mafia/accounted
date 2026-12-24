@@ -128,17 +128,45 @@ describe('cannot_check, never ok', () => {
     expect((await results(ctxFor({ declared: [] }), 'vat_declared_not_settled')).results[0].refusal).toMatchObject({ code: 'NO_DECLARED_PERIODS' })
   })
 
-  // Helårsmoms is a räkenskapsår (SFL 26 kap. 10-11 §§). A year ticked off as
-  // declared that ended before the company's first one, or was kept in another
-  // program, is no period of these books: the check answered SOURCE_FAILED for it.
-  it('VAT: a declared year no räkenskapsår in the books ends in is left out, and the periods the books hold are checked', async () => {
-    const data = await results(ctxFor({ declared: ['2025', '2026-Q1'] }), 'vat_declared_not_settled')
+  // A declaration filed before the company came here is on record too, and the
+  // books say nothing about its period. The check answered SOURCE_FAILED for a
+  // year none of the räkenskapsår ends in (SFL 26 kap. 10-11 §§), and read a
+  // quarter as declared with 0 kr.
+  it.each<[string, string, ((d: ReturnType<typeof checkFixture>) => void) | undefined]>([
+    ['a year', '2025', undefined],
+    ['a quarter', '2025-Q4', undefined],
+    [
+      'a broken year',
+      '2024/2025',
+      (d) => {
+        d.fiscalPeriods = d.fiscalPeriods.map((p) => ({ ...p, period_start: '2025-10-01', period_end: '2026-09-30' }))
+        d.extraTables!.company_settings[0].fiscal_year_start_month = 10
+      },
+    ],
+  ])('VAT: %s declared before the first räkenskapsår in the books is left out, and the periods the books hold are checked', async (_, outside, patch) => {
+    const data = await results(ctxFor({ declared: [outside, '2026-Q1'] }, {}, patch), 'vat_declared_not_settled')
     expect(data.status).toBe('ok')
     expect(data.results.map((r) => r.subject)).toEqual([expect.objectContaining({ label: 'Kvartal 1 2026' })])
 
-    const alone = (await results(ctxFor({ declared: ['2025'] }), 'vat_declared_not_settled')).results
+    const alone = (await results(ctxFor({ declared: [outside] }, {}, patch), 'vat_declared_not_settled')).results
     expect(alone.map((r) => r.refusal?.code)).toEqual(['NO_DECLARED_PERIODS'])
     expect(alone[0].refusal!.message_sv).toContain('Ingen momsperiod i bokföringen är markerad som deklarerad')
+  })
+
+  it('VAT: a declared period the books hold is never left out, whether or not it can be read', async () => {
+    const year = (await results(ctxFor({ declared: ['2026'] }), 'vat_declared_not_settled', '2027-03-01')).results
+    expect(year).toEqual([expect.objectContaining({ subject: expect.objectContaining({ period_type: 'yearly', year: 2026 }), refusal: null })])
+
+    // An extended first räkenskapsår: none ends in 2025, and its first months are in the books.
+    const extended = ctxFor({ declared: ['2025', '2026-Q1'] }, {}, (d) => {
+      d.fiscalPeriods = d.fiscalPeriods.map((p) => ({ ...p, period_start: '2025-07-03' }))
+    })
+    const partly = await results(extended, 'vat_declared_not_settled')
+    expect(partly.status).toBe('cannot_check')
+    expect(partly.results.map((r) => r.refusal?.code)).toEqual([undefined, 'SOURCE_FAILED'])
+
+    const unread = ctxFor({ declared: ['2026-Q1'] }, { rpcs: { get_vat_declaration_totals: { message: 'canceling statement due to statement timeout', code: '57014' } } })
+    expect((await results(unread, 'vat_declared_not_settled')).results.map((r) => r.refusal?.code)).toEqual(['SOURCE_FAILED'])
   })
 
   it('an unreadable source is SOURCE_FAILED, retryable only when transient', async () => {
