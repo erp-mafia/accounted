@@ -231,7 +231,7 @@ describe('the five everyday dialogs take Enter', () => {
     ['CorrectMetadataDialog', '../../bookkeeping/CorrectMetadataDialog.tsx', 'onKeyDown={(e) => submitOnEnter(e, () => void handleSubmit(), hasChange && !isSubmitting)}', '<Button onClick={() => handleSubmit()} disabled={!hasChange || isSubmitting} loading={isSubmitting}>'],
     ['PaymentBookingDialog', '../../invoices/PaymentBookingDialog.tsx', 'onKeyDown={(e) => submitOnEnter(e, handleSubmit, canSubmit)}', 'disabled={!isBalanced || !isInitialized}'],
     ['AddPayslipLineDialog', '../../salary/AddPayslipLineDialog.tsx', 'onKeyDown={(e) => submitOnEnter(e, handleAdd, !submitting)}', '<Button type="button" onClick={handleAdd} loading={submitting}>'],
-    ['SupplierPaymentDialog', '../../supplier-invoices/SupplierPaymentDialog.tsx', "submitOnEnter(e, () => void handleMarkPaid(false), payTab === 'new' && !isProcessing && editor.validation.isValid)", 'disabled={isProcessing || !editor.validation.isValid}'],
+    ['SupplierPaymentDialog', '../../supplier-invoices/SupplierPaymentDialog.tsx', "submitOnEnter(e, () => void handleMarkPaid(), payTab === 'new' && !isProcessing && editor.validation.isValid)", 'disabled={isProcessing || !editor.validation.isValid}'],
     ['RecordateEntryDialog', '../../bookkeeping/RecordateEntryDialog.tsx', 'onKeyDown={(e) => submitOnEnter(e, () => void handleSubmit(), canSubmit)}', 'disabled={!canSubmit}'],
   ])('%s presses its primary on Enter, under the primary\'s own condition', (_name, path, wiring, primary) => {
     const source = read(path)
