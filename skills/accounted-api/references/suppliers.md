@@ -1573,7 +1573,9 @@ The link opens nothing any more. The payments are not touched: approved ones sta
 **Pitfalls:**
 - The id is signing_link_id from the answer that made the link, or details.signing_link_ids of PAYMENT_SIGNING_LINK_ALREADY_OPEN.
 - PAYMENT_SIGNING_LINK_NOT_OPEN: the payments were already signed through the link.
-- A BankID signing already started from the link is not stopped at the bank (state in_signing on a dry run). A new link for its payments is refused with PAYMENT_ORDERS_WRONG_STATUS until they are approved again. When the bank never says how the signing ended, they are signed again or cancelled in Accounted; the link, if kept, can resume the signing.
+- cancelled does not mean unsigned: when the signer approved in the BankID app and never came back to the page, the link is still open and is cancelled like any other. Read the payments (GET /payment-orders/{id}) before paying one another way.
+- The link belongs to the person who made it. When an agent asked for it, that is whoever approved the proposal.
+- A BankID signing already started from the link is not stopped at the bank (state in_signing on a dry run; a link for the second signature says second_signature, started or not). A new link for its payments is refused with PAYMENT_ORDERS_WRONG_STATUS until they are approved again. When the bank never says how the signing ended, they are signed again or cancelled in Accounted; the link, if kept, can resume the signing.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
