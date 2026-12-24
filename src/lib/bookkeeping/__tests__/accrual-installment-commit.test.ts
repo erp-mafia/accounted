@@ -10,9 +10,8 @@
  * races, nothing written for a month already taken) is pinned against real
  * Postgres in tests/pg/accrual-installment-commit.pg.test.ts. These tests pin
  * the engine's side: what it sends, that a draft is never stranded, that a
- * month already taken is an answer and not an error, and that only a
- * database without the function yet (PGRST202) makes the door post the draft
- * the old way through its own commit, reported as an error once per process.
+ * month already taken is an answer and not an error, and that a commit whose
+ * answer was lost is answered as what the database did.
  *
  * Also pinned here: the generic commit (commitEntry, behind the dashboard,
  * the v1 API, MCP and the posting port) and createJournalEntry refuse a
@@ -20,13 +19,14 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createTableMockSupabase } from '@/tests/helpers'
+import type { JournalEntry } from '@/types'
 
 const emit = vi.fn().mockResolvedValue([])
 vi.mock('@/lib/events', () => ({
   eventBus: { emit: (...args: unknown[]) => emit(...args) },
 }))
 
-// log.error is what reaches the error tracker: the fallback must be reported.
+// log.error is what reaches the error tracker.
 const mockLogError = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/logger', async (importOriginal) => {
   const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: mockLogError, child: vi.fn() }
@@ -36,15 +36,13 @@ vi.mock('@/lib/logger', async (importOriginal) => {
 
 const { commitAccrualInstallment, commitAccrualDissolution, commitEntry, createJournalEntry } = await import('../engine')
 const { AccrualDraftPostedByScheduleError, BookkeepingDatabaseError } = await import('../errors')
-// Imported with the errors module above: a test below resets the module
-// registry, and the mapping must see the same error classes.
 const { errorResponse } = await import('@/lib/errors/get-structured-error')
 const { getErrorMessage } = await import('@/lib/errors/get-error-message')
 const { runWithActor } = await import('../actor-context-node')
 
 const COMPANY = 'company-1'
 const USER = 'user-1'
-const DRAFT = { id: 'draft-1' }
+const DRAFT = { id: 'draft-1', company_id: COMPANY, status: 'draft', voucher_series: 'A', voucher_number: 0, lines: [] } as unknown as JournalEntry
 const INSTALLMENT = 'inst-1'
 const POSTED = { id: 'draft-1', company_id: COMPANY, status: 'posted', voucher_number: 12, lines: [] }
 
@@ -105,78 +103,67 @@ describe('commitAccrualInstallment', () => {
     expect(emit).not.toHaveBeenCalled()
   })
 
-  it('a database without the function yet (PGRST202): the door posts the draft through its own commit, reported once per process', async () => {
-    // A fresh module: the report is once per process, and an earlier test in
-    // this file could already have made it.
-    vi.resetModules()
-    const fresh = await import('../engine')
+  it.each([
+    ['refused by the database', { code: 'P0001', message: 'Cannot write to a locked period' }],
+    // The migration has not run yet: the month waits for it, and is never posted some other way.
+    ['a database without the function', { code: 'PGRST202', message: 'Could not find the function public.commit_accrual_installment' }],
+  ])('%s: the draft is cancelled and it throws, nothing was numbered', async (_case, error) => {
+    const mock = createTableMockSupabase({
+      'rpc:commit_accrual_installment': { error },
+      journal_entries: { data: { ...DRAFT, status: 'cancelled' } },
+    })
 
-    for (let run = 0; run < 2; run++) {
-      const mock = createTableMockSupabase({
-        'rpc:commit_accrual_installment': {
-          error: { code: 'PGRST202', message: 'Could not find the function public.commit_accrual_installment' },
-        },
-        journal_entries: { data: POSTED },
-      })
-      const result = await fresh.commitAccrualInstallment(mock.supabase as never, COMPANY, USER, DRAFT, INSTALLMENT)
-      // Posted the way it was before the function; the caller claims the month.
-      expect(result).toEqual({ outcome: 'posted_unclaimed', entry: POSTED })
-      expect(mock.findCall('rpc:commit_journal_entry', 'rpc')).toEqual([expect.objectContaining({ p_entry_id: 'draft-1' })])
-      // Not the generic commit: its periodisering refusal is never asked.
-      expect(mock.findCalls('journal_entries', 'select')).not.toContainEqual(['source_type'])
-      expect(mock.tables()).not.toContain('accrual_schedule_installments')
-    }
+    await expect(
+      commitAccrualInstallment(mock.supabase as never, COMPANY, USER, DRAFT, INSTALLMENT),
+    ).rejects.toBeInstanceOf(BookkeepingDatabaseError)
 
-    const fallbackReports = mockLogError.mock.calls.filter(([message]) =>
-      String(message).includes('commit_accrual_installment is not in the database'),
+    expect(draftCancels(mock)).toEqual([{ status: 'cancelled' }])
+    expect(mock.supabase.rpc).toHaveBeenCalledTimes(1)
+    expect(mockLogError).toHaveBeenCalledWith(
+      'commit_accrual_installment RPC failed', expect.anything(), expect.objectContaining({ pgCode: error.code }),
     )
-    expect(fallbackReports).toHaveLength(1)
-    expect(fallbackReports[0]![2]).toEqual(expect.objectContaining({ pgCode: 'PGRST202' }))
-  })
-
-  it('a fallback commit that fails leaves the draft cancelled, with no number', async () => {
-    const mock = createTableMockSupabase({
-      'rpc:commit_accrual_installment': { error: { code: 'PGRST202', message: 'function not found' } },
-      'rpc:commit_journal_entry': { error: { code: 'P0001', message: 'Cannot write to locked/closed fiscal period' } },
-    })
-
-    await expect(
-      commitAccrualInstallment(mock.supabase as never, COMPANY, USER, DRAFT, INSTALLMENT),
-    ).rejects.toBeInstanceOf(BookkeepingDatabaseError)
-
-    expect(draftCancels(mock)).toEqual([{ status: 'cancelled' }])
     expect(emit).not.toHaveBeenCalled()
   })
 
-  it('42883 is a failure inside the function, not a missing deploy: the draft is cancelled and it throws', async () => {
+  it('a commit whose answer was lost: the posted verifikat is the answer, never a failure', async () => {
     const mock = createTableMockSupabase({
-      'rpc:commit_accrual_installment': {
-        error: { code: '42883', message: 'operator does not exist: uuid = text' },
-      },
+      'rpc:commit_accrual_installment': { error: { message: 'TypeError: fetch failed' } },
+      journal_entries: { data: POSTED },
     })
 
-    await expect(
-      commitAccrualInstallment(mock.supabase as never, COMPANY, USER, DRAFT, INSTALLMENT),
-    ).rejects.toBeInstanceOf(BookkeepingDatabaseError)
+    const result = await commitAccrualInstallment(mock.supabase as never, COMPANY, USER, DRAFT, INSTALLMENT)
 
-    expect(draftCancels(mock)).toEqual([{ status: 'cancelled' }])
-    expect(mockLogError).toHaveBeenCalledWith('commit_accrual_installment RPC failed', expect.anything(), expect.objectContaining({ pgCode: '42883' }))
-    expect(emit).not.toHaveBeenCalled()
+    expect(result).toEqual({ outcome: 'posted', entry: POSTED })
+    // The cancel only takes a row that is still a draft.
+    expect(mock.findCalls('journal_entries', 'eq').slice(0, 2)).toEqual([['id', 'draft-1'], ['status', 'draft']])
+    expect(emit).toHaveBeenCalledTimes(1)
   })
 
-  it('a refused commit cancels the draft and throws: nothing was numbered', async () => {
+  it('a lost answer, and a verifikat that cannot be read back whole: posted, with the number it got', async () => {
     const mock = createTableMockSupabase({
-      'rpc:commit_accrual_installment': {
-        error: { code: 'P0001', message: 'Cannot write to a locked period' },
-      },
+      'rpc:commit_accrual_installment': { error: { message: 'TypeError: fetch failed' } },
+      journal_entries: (chain) =>
+        chain.some(({ method, args }) => method === 'select' && String(args[0]).includes('lines:'))
+          ? { error: { message: 'TypeError: fetch failed' } }
+          : { data: { ...POSTED, voucher_series: 'A' } },
     })
 
-    await expect(
-      commitAccrualInstallment(mock.supabase as never, COMPANY, USER, DRAFT, INSTALLMENT),
-    ).rejects.toBeInstanceOf(BookkeepingDatabaseError)
+    expect(await commitAccrualInstallment(mock.supabase as never, COMPANY, USER, DRAFT, INSTALLMENT)).toEqual({
+      outcome: 'posted',
+      entry: { ...DRAFT, status: 'posted', voucher_number: 12 },
+    })
+  })
 
-    expect(draftCancels(mock)).toEqual([{ status: 'cancelled' }])
-    expect(emit).not.toHaveBeenCalled()
+  it('a posted verifikat that cannot be read back is still posted', async () => {
+    const mock = createTableMockSupabase({
+      'rpc:commit_accrual_installment': { data: [{ outcome: 'posted', voucher_number: 12 }] },
+      journal_entries: { error: { message: 'TypeError: fetch failed' } },
+    })
+
+    expect(await commitAccrualInstallment(mock.supabase as never, COMPANY, USER, DRAFT, INSTALLMENT)).toEqual({
+      outcome: 'posted',
+      entry: { ...DRAFT, status: 'posted', voucher_number: 12 },
+    })
   })
 
   it('an answer without an outcome is an error, never read as posted', async () => {
@@ -236,25 +223,26 @@ describe('commitAccrualDissolution', () => {
     expect(emit).not.toHaveBeenCalled()
   })
 
-  it('only PGRST202 posts the draft the old way; any other refusal cancels it and throws', async () => {
-    const missing = createTableMockSupabase({
-      'rpc:commit_accrual_dissolution': { error: { code: 'PGRST202', message: 'function not found' } },
-      journal_entries: { data: POSTED },
-    })
-    expect(await commitAccrualDissolution(missing.supabase as never, COMPANY, USER, DRAFT, LINK)).toEqual({
-      outcome: 'posted_unclaimed',
-      entry: POSTED,
-    })
-    // The months are the caller's to claim; the door wrote none of them.
-    expect(missing.tables()).not.toContain('accrual_schedule_installments')
-
-    const refused = createTableMockSupabase({
+  it('a refusal cancels the draft and throws', async () => {
+    const mock = createTableMockSupabase({
       'rpc:commit_accrual_dissolution': { error: { code: '23514', message: 'The pending months add up to 8000, the draft voucher to 4000' } },
+      journal_entries: { data: { ...DRAFT, status: 'cancelled' } },
     })
     await expect(
-      commitAccrualDissolution(refused.supabase as never, COMPANY, USER, DRAFT, LINK),
+      commitAccrualDissolution(mock.supabase as never, COMPANY, USER, DRAFT, LINK),
     ).rejects.toBeInstanceOf(BookkeepingDatabaseError)
-    expect(draftCancels(refused)).toEqual([{ status: 'cancelled' }])
+    expect(draftCancels(mock)).toEqual([{ status: 'cancelled' }])
+  })
+
+  it('a commit whose answer was lost: the posted verifikat is the answer, never a failure', async () => {
+    const mock = createTableMockSupabase({
+      'rpc:commit_accrual_dissolution': { error: { message: 'TypeError: fetch failed' } },
+      journal_entries: { data: POSTED },
+    })
+    expect(await commitAccrualDissolution(mock.supabase as never, COMPANY, USER, DRAFT, LINK)).toEqual({
+      outcome: 'posted',
+      entry: POSTED,
+    })
   })
 })
 
