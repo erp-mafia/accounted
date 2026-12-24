@@ -176,7 +176,7 @@ function SignatoryLinkDialogInner({ options, onClose }: { options: SignatoryLink
                   {trimmedEmail ? <span data-ph-mask="">{t('send_consequence', { email: trimmedEmail })}</span> : t('create_link_consequence')}
                 </DialogConsequence>
               )}
-              <Button type="button" variant="ghost" onClick={onClose}>
+              <Button type="button" variant="ghost" onClick={onClose} disabled={busy}>
                 {t('cancel')}
               </Button>
               <Button type="submit" loading={busy} disabled={!emailValid}>

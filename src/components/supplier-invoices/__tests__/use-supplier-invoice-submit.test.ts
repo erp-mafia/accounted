@@ -2,17 +2,19 @@
  * The submit hook, walked through what a person does, one handler at a time:
  * which requests leave the editor when a registration is confirmed.
  *
- * The hook keeps its state with useState and useReducer only, so a slot
- * store stands in for React: render() runs the hook the way a render does,
- * the handlers it hands out write the slots, and the next render() sees
- * them. No DOM and no renderer. fetch is the only way out, and it is
- * recorded.
+ * The hook keeps its state in a few of React's hooks, so a slot store stands
+ * in for React: render() runs the hook the way a render does, the handlers it
+ * hands out write the slots, and the next render() sees them. No DOM and no
+ * renderer. fetch is the only way out, and it is recorded.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { PayerChoice } from '@/lib/expenses/payer'
 import type { SupplierInvoiceFormData } from '@/lib/supplier-invoices/form-payload'
 
-const store = vi.hoisted(() => ({ slots: [] as unknown[], cursor: 0 }))
+const store = vi.hoisted(() => ({ slots: [] as unknown[], cursor: 0, written: false }))
+/** Said when the place for a red line is gone (lost-failure.ts). */
+const lostToast = vi.hoisted(() => vi.fn())
+vi.mock('@/components/ui/use-toast', () => ({ toast: lostToast }))
 
 vi.mock('react', async (importOriginal) => {
   const actual = await importOriginal<typeof import('react')>()
@@ -28,9 +30,14 @@ vi.mock('react', async (importOriginal) => {
       const index = slot(() => (typeof initial === 'function' ? (initial as () => unknown)() : initial))
       const set = (next: unknown) => {
         store.slots[index] = typeof next === 'function' ? (next as (previous: unknown) => unknown)(store.slots[index]) : next
+        store.written = true
       }
       return [store.slots[index], set]
     },
+    useRef: (initial: unknown) => store.slots[slot(() => ({ current: initial }))],
+    useCallback: (handler: unknown) => handler,
+    // Run once; its slot holds the cleanup, which leave() runs.
+    useEffect: (effect: () => unknown) => void slot(effect),
     useReducer: (reducer: (state: unknown, action: unknown) => unknown, initial: unknown) => {
       const index = slot(() => initial)
       const dispatch = (action: unknown) => {
@@ -50,9 +57,10 @@ const fetchMock = vi.fn()
 const finishCreate = vi.fn()
 
 /** One render of the hook: the state as it is now, and handlers that see it. */
-function render(overrides: Partial<HookParams> = {}) {
+function render(overrides: Partial<HookParams> = {}): ReturnType<typeof supplierInvoiceSubmit> {
   store.cursor = 0
-  return supplierInvoiceSubmit({
+  store.written = false
+  const hook = supplierInvoiceSubmit({
     t: ((key: string) => key) as never,
     ta: ((key: string) => key) as never,
     toast: vi.fn() as never,
@@ -73,7 +81,12 @@ function render(overrides: Partial<HookParams> = {}) {
     acknowledgesInReview: async () => true,
     ...overrides,
   })
+  // State written while it renders renders it again, as React does.
+  return store.written ? render(overrides) : hook
 }
+
+/** The person leaves the form. */
+const leave = () => store.slots.forEach((held) => typeof held === 'function' && held())
 
 const form = (payer: PayerChoice): SupplierInvoiceFormData => ({
   supplier_id: 'supplier-1',
@@ -102,8 +115,9 @@ const matchTo = (transactionId: string) => `POST /api/transactions/${transaction
 
 beforeEach(() => {
   vi.clearAllMocks()
+  // The watch a red line starts (lost-failure.ts) must not outlive its test.
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
   store.slots.length = 0
-  store.cursor = 0
   fetchMock.mockImplementation(async (url: string) => {
     const body = /register-and-settle$/.test(url)
       ? { data: { supplier_invoice_id: 'si-1', arrival_number: 7, settled: true, settlement_error: null } }
@@ -111,6 +125,10 @@ beforeEach(() => {
     return { ok: true, status: 200, json: async () => body }
   })
   vi.stubGlobal('fetch', fetchMock)
+})
+afterEach(() => {
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
 })
 
 describe('useSupplierInvoiceSubmit: a bank row belongs to the submit it was picked for', () => {
@@ -188,4 +206,158 @@ describe('useSupplierInvoiceSubmit: a bank row belongs to the submit it was pick
       expect(requests()).not.toContain(matchTo('tx-S'))
     })
   })
+})
+
+/**
+ * The review dialog stays open while the registration runs. A request without
+ * an answer used to leave it running for good, with no reason given. The
+ * server may have registered the invoice all the same, and a självfaktura has
+ * no number that would stop a second one: the person is told to look first.
+ */
+describe('useSupplierInvoiceSubmit: a registration without an answer ends, and says so', () => {
+  const noJson = async () => {
+    throw new SyntaxError('Unexpected token <')
+  }
+  /** The ways an answer is lost: no connection, the platform's own page after too long, a body cut off. */
+  const LOST: Array<[string, () => Promise<unknown>]> = [
+    ['no connection', () => Promise.reject(new TypeError('Failed to fetch'))],
+    ['a 504 page', async () => ({ ok: false, status: 504, json: noJson })],
+    ['a 200 that cannot be read', async () => ({ ok: true, status: 200, json: noJson })],
+  ]
+  const existing = { id: 'si-0', supplier_invoice_number: 'F-2002', status: 'credited', credit_note_id: 'cn-0' }
+  const taken = async () => ({
+    ok: false,
+    status: 409,
+    json: async () => ({ error: { code: 'SI_CREATE_DUPLICATE_INVOICE_NUMBER', message: 'Numret finns redan', details: { existing } } }),
+  })
+  const lostOn = (path: RegExp, answer = LOST[0][1]) => {
+    const answers = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation(async (url: string) => (path.test(url) ? answer() : answers(url)))
+  }
+
+  it.each(LOST)('%s: in the review, which stays open', async (_name, answer) => {
+    lostOn(/\/api\/supplier-invoices$/, answer)
+    const hook = () => render()
+    await hook().onSubmit(form('unpaid'))
+    await hook().handleConfirm()
+
+    expect(hook()).toMatchObject({ isSubmitting: false, showReview: true, reviewFailure: 'register_no_answer' })
+    expect(finishCreate).not.toHaveBeenCalled()
+  })
+
+  it.each(LOST)('%s: in the form, for an enskild firma', async (_name, answer) => {
+    lostOn(/\/api\/supplier-invoices$/, answer)
+    const hook = () => render({ isEF: true })
+    await hook().onSubmit(form('unpaid'))
+    await hook().handleConfirm()
+
+    expect(hook()).toMatchObject({ isSubmitting: false, submitFailure: 'register_no_answer' })
+    expect(finishCreate).not.toHaveBeenCalled()
+  })
+
+  it('a refusal without JSON is a refusal', async () => {
+    lostOn(/\/api\/supplier-invoices$/, async () => ({ ok: false, status: 413, json: noJson }))
+    const hook = () => render()
+    await hook().onSubmit(form('unpaid'))
+    await hook().handleConfirm()
+
+    expect(hook().reviewFailure).toMatch(/^register_invoice_failed_title: /)
+  })
+
+  it('in the form, when it was to settle against a bank row', async () => {
+    lostOn(/register-and-settle$/)
+    const hook = () => render({ isEF: true, inboxItemId: 'item-1', settleTransactionId: 'tx-S' })
+    await hook().onSubmit(form('company'))
+    await hook().handleConfirm()
+
+    expect(hook()).toMatchObject({ isSubmitting: false, showReview: false, submitFailure: 'register_no_answer' })
+    expect(finishCreate).not.toHaveBeenCalled()
+  })
+
+  it('in the form, when it was to be matched to a picked bank row', async () => {
+    lostOn(/\/api\/supplier-invoices$/)
+    const hook = () => render({ isEF: true })
+    await hook().onSubmit(form('company'))
+    await hook().handlePickTransaction('tx-X')
+    await hook().handleConfirm()
+
+    expect(hook()).toMatchObject({ isSubmitting: false, submitFailure: 'register_no_answer' })
+    expect(requests()).toEqual([CREATE])
+  })
+
+  it('after the credit note in its way was undone', async () => {
+    lostOn(/\/api\/supplier-invoices$/, taken)
+    const toast = vi.fn()
+    const t = ((key: string, values?: { reason?: string }) => values?.reason ?? key) as never
+    const hook = () => render({ toast: toast as never, t })
+    await hook().onSubmit(form('unpaid'))
+    await hook().handleConfirm()
+    expect(hook().conflict).toMatchObject({ existing })
+    lostOn(/\/api\/supplier-invoices$/)
+    await hook().handleUncreditAndRetry()
+
+    expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title: 'uncredit_but_register_failed_title', description: 'register_no_answer' }))
+  })
+
+  // Nothing holds the form while an enskild firma's registration runs, and the number dialog goes with it.
+  it.each([
+    ['a lost answer', LOST[0][1], 'register_no_answer'],
+    ['a number that is taken', taken, expect.stringMatching(/^register_invoice_failed_title: ./)],
+  ])('%s is said in a toast when the form was left before it came', async (_what, answer, title) => {
+    vi.stubGlobal('document', { querySelectorAll: () => [] })
+    lostOn(/\/api\/supplier-invoices$/, () => {
+      leave()
+      return answer()
+    })
+    const hook = () => render({ isEF: true })
+    await hook().onSubmit(form('unpaid'))
+    await hook().handleConfirm()
+    vi.advanceTimersByTime(2000)
+
+    expect(lostToast).toHaveBeenCalledWith({ title, variant: 'destructive' })
+  })
+
+  it('is gone when the review opens again, which may be about another invoice', async () => {
+    lostOn(/\/api\/supplier-invoices$/)
+    const hook = () => render()
+    await hook().onSubmit(form('unpaid'))
+    await hook().handleConfirm()
+    hook().setShowReview(false)
+    await hook().onSubmit(form('unpaid'))
+
+    expect(hook()).toMatchObject({ showReview: true, reviewFailure: null })
+  })
+
+  it('why a credit note could not be undone is gone when the number dialog opens again', async () => {
+    lostOn(/\/api\/supplier-invoices$/, taken)
+    lostOn(/uncredit$/, async () => ({ ok: false, status: 409, json: async () => ({}) }))
+    const hook = () => render()
+    const register = async () => {
+      await hook().onSubmit(form('unpaid'))
+      await hook().handleConfirm()
+    }
+    await register()
+    await hook().handleUncreditAndRetry()
+    expect(hook().conflictFailure).toMatch(/^uncredit_failed_title: ./)
+    hook().setConflict(null)
+    await register()
+
+    expect(hook()).toMatchObject({ conflict: { existing }, conflictFailure: null })
+  })
+
+  it.each([['an enskild firma', true], ['an aktiebolag', false]])(
+    '%s: registered but not matched is said, and the editor goes on to the invoice',
+    async (_name, isEF) => {
+      lostOn(/match-supplier-invoice$/)
+      const toast = vi.fn()
+      const hook = () => render({ isEF, toast: toast as never })
+      await hook().onSubmit(form('company'))
+      await hook().handlePickTransaction('tx-X')
+      await hook().handleConfirm()
+
+      expect(hook().isSubmitting).toBe(false)
+      expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title: 'invoice_registered_match_failed_title', variant: 'destructive' }))
+      expect(finishCreate).toHaveBeenCalledWith('si-1')
+    },
+  )
 })

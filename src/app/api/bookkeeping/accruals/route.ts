@@ -4,9 +4,11 @@ import { withRouteContext } from '@/lib/api/with-route-context'
 import { validateBody, validateQuery } from '@/lib/api/validate'
 import { errorResponse } from '@/lib/errors/get-structured-error'
 import {
+  CREATE_DAY_IS_FOR_DEFERRALS,
   CREATE_NEEDS_A_PERIOD,
   CreateManualAccrualFields,
   accrualSchedulesCreate,
+  createDayApplies,
   createNamesPeriod,
 } from '@/lib/operations/accrual-schedules'
 import { sessionFailureResponse } from '@/lib/operations/session'
@@ -17,7 +19,9 @@ import { todayIsoStockholm } from '@/lib/dates/iso'
 
 const CreateBodySchema = CreateManualAccrualFields.extend({
   dry_run: z.boolean().optional(),
-}).refine(createNamesPeriod, CREATE_NEEDS_A_PERIOD)
+})
+  .refine(createNamesPeriod, CREATE_NEEDS_A_PERIOD)
+  .refine(createDayApplies, CREATE_DAY_IS_FOR_DEFERRALS)
 
 const ListQuerySchema = z.object({
   status: z.enum(['active', 'completed', 'cancelled', 'all']).default('active'),

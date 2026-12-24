@@ -5,12 +5,14 @@ import { fortnoxVatCodeToTreatment } from '@/lib/providers/fortnox/vat-codes'
 import { applyMappingOverride } from '../account-mapper'
 import {
   applySourceVatCodes,
+  applyVatTreatmentReview,
   enrichAccountMappingsWithVat,
   enrichChangedAccountMappingWithVat,
+  vatRateForPickedMomskod,
   vatReviewToAsk,
 } from '../account-vat-treatment'
 import { resolveEffectiveVatRate } from '@/lib/reports/vat-revenue-accounts'
-import { seededVatRate } from '@/lib/vat/moms-box-mapping'
+import { createdVatRate, seededVatRate } from '@/lib/vat/moms-box-mapping'
 import { applySourceChartCsv } from '../source-chart/apply-source-chart'
 import { buildSIEVatDefaults } from '../account-sync'
 import type { AccountMapping } from '../types'
@@ -215,13 +217,60 @@ describe('a sales account created at another sats than the source sells at', () 
     const newest = readdirSync(dir).sort().reverse()
       .map((name) => readFileSync(join(dir, name), 'utf8'))
       .find((sql) => sql.includes('FUNCTION public.set_known_default_vat_rate()'))
-    const { '3740': rounding, ...sales } = Object.fromEntries(
+    const created = Object.fromEntries(
       [...newest!.matchAll(/WHEN '(\d{4})' THEN ([\d.]+)/g)].map(([, number, rate]) => [number, Number(rate)]),
     )
+    const numbers = Array.from({ length: 8000 }, (_, i) => String(1000 + i)).filter((number) => createdVatRate(number) !== null)
+    expect(Object.fromEntries(numbers.map((number) => [number, createdVatRate(number)]))).toEqual(created)
+    const { '3740': rounding, ...sales } = created
     expect(Object.keys(sales)).toEqual(['3001', '3002', '3003', '3004'])
     for (const [number, rate] of Object.entries(sales)) expect(seededVatRate(number), number).toBe(rate)
     // Öresavrundning carries no moms: its 0 % is no starting value.
     expect(rounding).toBe(0)
     expect(seededVatRate('3740')).toBeNull()
+  })
+
+  /** An import into a kontoplan that lacks the accounts: it creates each and then writes what its row says. */
+  const NEW = ['3001', '3002', '3003', '3004', '3740']
+
+  it('keeps the sats the database creates an account with, where nothing names a momskod', () => {
+    const rows = [...NEW.map((number) => mapping(number, 'Konto')), mapping('3041', 'Försäljning')]
+    const viaBoth = (chart: never[]) => [
+      viaFortnox(rows, [['3041', 'MP2']], chart),
+      viaChartFile(rows, ['True;3041;Försäljning;05-12%'], chart),
+    ]
+    const created = NEW.map((number) => [number, { treatment: null, rate: createdVatRate(number) }])
+    for (const asked of viaBoth([])) {
+      expect(stored(asked)).toEqual({ ...Object.fromEntries(created), '3041': { treatment: 'reduced_12', rate: 0.12 } })
+    }
+    // An account the company has keeps what it has there, also none.
+    for (const asked of viaBoth(NEW.map((number) => account(number, null, LATER)))) {
+      expect(asked.slice(0, NEW.length).map((row) => row.defaultVatRate)).toEqual(NEW.map(() => null))
+    }
+    // Outside the VAT register the import writes none of them.
+    expect(stored(vatReviewToAsk(enrichAccountMappingsWithVat(rows, []), false))).toEqual({})
+  })
+
+  it('gives a momskod on such an account its own sats, and VMB none', () => {
+    const rows = [mapping('3001', 'Försäljning logi'), mapping('3003', 'Försäljning'), mapping('3740', 'Öresutjämning')]
+    const expected = {
+      '3001': { treatment: 'reduced_12', rate: 0.12 },
+      '3003': { treatment: 'standard_25', rate: 0.25 },
+      '3740': { treatment: 'standard_25', rate: 0.25 },
+    }
+    const asked = viaFortnox(rows, [['3001', 'MP2'], ['3003', 'MP1'], ['3740', 'MP1']], [])
+    expect(stored(asked)).toEqual(expected)
+    expect(stored(viaChartFile(
+      rows, ['True;3001;Försäljning logi;05-12%', 'True;3003;Försäljning;05-25%', 'True;3740;Öresutjämning;05-25%'], [],
+    ))).toEqual(expected)
+    // Without the momskod the account has the sats it is created with, which nobody chose either.
+    expect(asked.map((row) => vatRateForPickedMomskod(row, null))).toEqual([0.25, 0.06, 0])
+    const [without] = applyVatTreatmentReview(asked, '3001', null, 0.25, true)
+    expect(vatRateForPickedMomskod(without, 'reduced_6')).toBe(0.06)
+    // From the source's code, from the name and picked: 12 % on a new 3002 is nobody's.
+    const none = { '3002': { treatment: 'vmb', rate: null } }
+    expect(stored(viaFortnox([mapping('3002', 'Försäljning')], [['3002', 'BVMB']], []))).toEqual(none)
+    expect(stored(viaFortnox([mapping('3002', 'Försäljning VMB')], [], []))).toEqual(none)
+    expect(vatRateForPickedMomskod(viaFortnox([mapping('3002', 'Försäljning')], [], [])[0], 'vmb')).toBeNull()
   })
 })

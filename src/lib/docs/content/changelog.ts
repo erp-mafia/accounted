@@ -35,6 +35,11 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
+### Accrual schedules: the booking day at creation, and a new name (2026-12)
+
+- **New: optional \`release_day\` on \`POST /accrual-schedules\`** (2026-12-24), the day of the month each month books on, the first month included: 1-31, where 31 is the last day of every month. Omitted or \`null\` it is the first, as before. Until now the day could only be set with \`replan\`, after the current month had booked. Only for a deferral: with an upplupen kostnad or intäkt, which always books on the last day, it answers \`400\`. The response carries \`release_day\`, and each month of the dry run its \`booking_date\` (\`null\` for a month already due that no open period can take).
+- **New: optional \`description\` on \`POST /accrual-schedules/{id}/replan\`** (2026-12-24) renames a running schedule, on its own or together with a new end or day. Vouchers already posted keep their text, and a new name alone posts nothing. The response carries \`description_before\` and \`description_after\`. \`gnubok_create_accrual_schedule\` and \`gnubok_replan_accrual_schedule\` take the same fields. Additive; the API version date is unchanged.
+
 ### Accrual schedules: finishing the credit of an invoice (2026-12)
 
 - **Changed: \`POST /accrual-schedules/{id}/cancel\` also takes an invoice's schedule when the credit of the invoice did not reverse every posted month** (2026-12-24), because its year is locked for instance. It answered \`400 ACCRUAL_CANCEL_NOT_MANUAL\`. The months still standing are reversed and the schedule is cancelled; a month already reversed is left as it is. An invoice's schedule that no credit has touched is still refused: credit the invoice.

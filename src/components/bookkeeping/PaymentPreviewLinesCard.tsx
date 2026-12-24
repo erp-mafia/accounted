@@ -193,7 +193,7 @@ export function PaymentPreviewLinesCard({
 
       {editor.isEditing && (
         // Plain Enter in the rows never books the dialog around them (components/ui/dialog-keyboard.ts).
-        <div data-kontering-lines="" className="space-y-2">
+        <fieldset data-kontering-lines="" disabled={disabled} className="min-w-0 space-y-2">
           {editor.lines.map((line, i) => (
             <div
               key={i}
@@ -279,7 +279,7 @@ export function PaymentPreviewLinesCard({
           {validation.accountInvalid && (
             <p className="text-xs text-destructive">{t('booking_account_invalid')}</p>
           )}
-        </div>
+        </fieldset>
       )}
     </div>
   )

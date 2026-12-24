@@ -274,6 +274,8 @@ function wireFortnox(
     vouchers?: typeof GNUBOK_VOUCHERS
     providerCompanyId?: string
     existingAttachments?: ExistingAttachment[]
+    /** What earlier runs' arrivals say: the document each Fortnox file was stored as. */
+    arrivals?: { source_ref: string; attachment_id: string | null }[]
   } = {},
 ) {
   mockResolveConsent.mockResolvedValue({
@@ -303,6 +305,7 @@ function wireFortnox(
         },
       ],
     document_attachments: opts.existingAttachments ?? [],
+    arrivals: opts.arrivals ?? [],
   })
 }
 
@@ -603,6 +606,134 @@ describe('importProviderDocuments', () => {
 
     expect(result).toMatchObject({ scanned: 1, linked: 1, skipped: 0 })
     expect(mockUpload).toHaveBeenCalledTimes(1)
+  })
+
+  // A re-run used to download every file of the archive to compare its
+  // content: as long as the first run, for the few files that were missing.
+  describe('a Fortnox file an earlier run stored', () => {
+    const STORED = { id: 'earlier-doc', sha256_hash: 'sha-FORTNOX-PDF', journal_entry_id: 'je-1', upload_source: 'api' }
+    const ARRIVAL = { source_ref: 'earlier-doc', attachment_id: FORTNOX_CONNECTION.fileId }
+    const A13 = { ...GNUBOK_VOUCHERS[0], id: 'je-2', source_voucher_series: 'A', source_voucher_number: 13 }
+    const A12 = { ...A13, id: 'je-1', source_voucher_number: 12 }
+
+    beforeEach(() => {
+      mockArchivedForOwnEntry.mockResolvedValue(true)
+    })
+
+    it('is already there on a re-run: only the file that is missing is downloaded', async () => {
+      const supabase = wireFortnox({
+        connections: [FORTNOX_CONNECTION, { ...FORTNOX_CONNECTION, fileId: 'fortnox-file-2' }],
+        existingAttachments: [STORED],
+        arrivals: [ARRIVAL],
+      })
+      mockDownloadFortnoxArchiveFile.mockResolvedValue({ bytes: bytesOf('NEW-PDF'), contentType: 'application/pdf' })
+
+      const result = await importProviderDocuments({ supabase, companyId: COMPANY, userId: USER, consentId: 'c1' })
+
+      expect(result).toMatchObject({ scanned: 2, linked: 1, skipped: 1, failed: 0 })
+      expect(mockDownloadFortnoxArchiveFile.mock.calls.map((call) => call[2])).toEqual(['fortnox-file-2'])
+    })
+
+    it('counts as already there in the dry run, not as a file to fetch', async () => {
+      const supabase = wireFortnox({ existingAttachments: [STORED], arrivals: [ARRIVAL] })
+
+      const result = await importProviderDocuments({ supabase, companyId: COMPANY, userId: USER, consentId: 'c1', dryRun: true })
+
+      expect(result).toMatchObject({ scanned: 1, linked: 0, skipped: 1 })
+    })
+
+    it('is already there in a year locked since, without a download', async () => {
+      const supabase = wireFortnox({
+        periods: [{ ...PERIODS[0], is_closed: true }],
+        existingAttachments: [STORED],
+        arrivals: [ARRIVAL],
+      })
+
+      const result = await importProviderDocuments({ supabase, companyId: COMPANY, userId: USER, consentId: 'c1' })
+
+      expect(result).toMatchObject({ skipped: 1, locked: 0 })
+      expect(mockDownloadFortnoxArchiveFile).not.toHaveBeenCalled()
+    })
+
+    it('is fetched for the verifikat that lacks it when it is attached to several', async () => {
+      const supabase = wireFortnox({
+        connections: [FORTNOX_CONNECTION, { ...FORTNOX_CONNECTION, number: 13 }],
+        vouchers: [A12, A13],
+        existingAttachments: [STORED],
+        arrivals: [ARRIVAL],
+      })
+
+      const result = await importProviderDocuments({ supabase, companyId: COMPANY, userId: USER, consentId: 'c1' })
+
+      expect(result).toMatchObject({ scanned: 2, linked: 1, skipped: 1, failed: 0 })
+      expect(mockDownloadFortnoxArchiveFile).toHaveBeenCalledTimes(1)
+      expect(mockUpload.mock.calls.map((call) => call[4]?.journal_entry_id)).toEqual(['je-2'])
+    })
+
+    it('is already there on each of its verifikat, whichever of its documents the arrivals name last', async () => {
+      const onBoth = [STORED, { ...STORED, id: 'other-doc', journal_entry_id: 'je-2' }]
+      const supabase = wireFortnox({
+        connections: [FORTNOX_CONNECTION, { ...FORTNOX_CONNECTION, number: 13 }],
+        vouchers: [A12, A13],
+        existingAttachments: onBoth,
+        arrivals: [ARRIVAL, { ...ARRIVAL, source_ref: 'other-doc' }],
+      })
+
+      const result = await importProviderDocuments({ supabase, companyId: COMPANY, userId: USER, consentId: 'c1' })
+
+      expect(result).toMatchObject({ scanned: 2, linked: 0, skipped: 2 })
+      expect(mockDownloadFortnoxArchiveFile).not.toHaveBeenCalled()
+    })
+
+    it('is fetched again once its document is gone from the archive', async () => {
+      const supabase = wireFortnox({ existingAttachments: [], arrivals: [ARRIVAL] })
+
+      const result = await importProviderDocuments({ supabase, companyId: COMPANY, userId: USER, consentId: 'c1' })
+
+      expect(result).toMatchObject({ linked: 1, skipped: 0 })
+    })
+
+    it('is told by its content when it was stored before arrivals were recorded', async () => {
+      const supabase = wireFortnox({ existingAttachments: [STORED], arrivals: [] })
+
+      const result = await importProviderDocuments({ supabase, companyId: COMPANY, userId: USER, consentId: 'c1' })
+
+      expect(result).toMatchObject({ linked: 0, skipped: 1 })
+      expect(mockDownloadFortnoxArchiveFile).toHaveBeenCalledTimes(1)
+      expect(mockUpload).not.toHaveBeenCalled()
+    })
+
+    it('is known from the company\'s own migration arrivals, read page after page', async () => {
+      const base = wireFortnox({ existingAttachments: [STORED] })
+      const requests: unknown[] = []
+      // A full page of other files first: the stored one is on the next page.
+      const others = Array.from({ length: 1000 }, (_, i) => ({ source_ref: `doc-${String(i).padStart(4, '0')}`, attachment_id: `other-${i}` }))
+      const supabase = {
+        rpc: base.rpc,
+        from(table: string) {
+          if (table !== 'arrivals') return base.from(table)
+          const filters: Record<string, unknown> = {}
+          const node = {
+            select: () => node,
+            eq: (column: string, value: unknown) => Object.assign(node, { _: (filters[column] = value) }),
+            gt: (column: string, value: unknown) => Object.assign(node, { _: (filters[`after ${column}`] = value) }),
+            order: (column: string, { ascending }: { ascending: boolean }) => Object.assign(node, { _: (filters.order = [column, ascending]) }),
+            limit: (count: number) => {
+              requests.push({ ...filters, limit: count })
+              return Promise.resolve({ data: filters['after source_ref'] ? [ARRIVAL] : others, error: null })
+            },
+          }
+          return node
+        },
+      } as unknown as SupabaseClient
+
+      const result = await importProviderDocuments({ supabase, companyId: COMPANY, userId: USER, consentId: 'c1' })
+
+      expect(result).toMatchObject({ linked: 0, skipped: 1 })
+      expect(mockDownloadFortnoxArchiveFile).not.toHaveBeenCalled()
+      const page = { company_id: COMPANY, source: 'migration', order: ['source_ref', true], limit: 1000 }
+      expect(requests).toEqual([page, { ...page, 'after source_ref': 'doc-0999' }])
+    })
   })
 
   describe('the read of the documents a company already has, over several pages', () => {
@@ -967,6 +1098,7 @@ describe('importProviderDocuments', () => {
       voucher: '(unresolved)',
       date: '',
       reason: 'no_voucher_ref',
+      fileName: 'kvitto.pdf',
     })
     expect(mockDownloadFortnoxArchiveFile).not.toHaveBeenCalled()
   })
@@ -1761,7 +1893,7 @@ describe('importProviderDocuments', () => {
 
       expect(result).toMatchObject({ scanned: 1, linked: 0, unmatched: 1, failed: 0 })
       expect(result.unmatchedSamples).toEqual([
-        { uploadId: 'fortnox-file-1', voucher: 'A12', date: '2021-02-04', reason: 'only_reversed' },
+        { uploadId: 'fortnox-file-1', voucher: 'A12', date: '2021-02-04', reason: 'only_reversed', fileName: 'kvitto.pdf' },
       ])
       expect(mockDownloadFortnoxArchiveFile).not.toHaveBeenCalled()
       expect(mockUpload).not.toHaveBeenCalled()
