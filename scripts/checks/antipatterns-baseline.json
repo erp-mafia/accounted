@@ -692,8 +692,6 @@
       "components/bookkeeping/VoucherLinesTable.tsx": 1,
       "components/bookkeeping/year-end/DispositionsStep.tsx": 40,
       "components/bookkeeping/year-end/EfDeclarationSection.tsx": 43,
-      "components/bookkeeping/year-end/ManualAccrualsEditor.tsx": 5,
-      "components/bookkeeping/year-end/StatementReconciliationPanel.tsx": 5,
       "components/common/CommandPalette.tsx": 35,
       "components/dashboard/CompanyTabSync.tsx": 2,
       "components/dashboard/SuggestionCards.tsx": 1,
