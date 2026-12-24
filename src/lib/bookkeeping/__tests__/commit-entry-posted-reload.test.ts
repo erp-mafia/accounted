@@ -64,11 +64,12 @@ describe('commitEntry: the commit answered an error', () => {
   beforeEach(() => vi.clearAllMocks())
 
   const lost = { error: { message: 'TypeError: fetch failed' } }
-  const commitAfter = (read: object, ...then: object[]) =>
+  const answered = (answer: object, read: object, ...then: object[]) =>
     commitEntry(
-      createTableMockSupabase({ journal_entries: [{ data: read }, ...then], 'rpc:commit_journal_entry': lost }).supabase as never,
+      createTableMockSupabase({ journal_entries: [{ data: read }, ...then], 'rpc:commit_journal_entry': answer }).supabase as never,
       'company-1', 'user-1', 'je-1',
     )
+  const commitAfter = (read: object, ...then: object[]) => answered(lost, read, ...then)
 
   it('and the draft is posted: that verifikat is the answer, announced once', async () => {
     await expect(commitAfter(draft, { data: posted }, { data: posted })).resolves.toEqual(posted)
@@ -84,6 +85,12 @@ describe('commitEntry: the commit answered an error', () => {
     ['was posted before this commit', posted, { data: posted }],
   ])('and the entry %s: the commit failed', async (_case, read, then) => {
     await expect(commitAfter(read, then, then)).rejects.toMatchObject({ operation: 'commit_entry', message: expect.stringContaining('fetch failed') })
+    expect(emit).not.toHaveBeenCalled()
+  })
+
+  it('and the error is the database\'s own refusal: another call posted the draft, and announced it', async () => {
+    const refusal = { error: { message: 'Draft journal entry not found: je-1', code: 'P0001' } }
+    await expect(answered(refusal, draft, { data: posted }, { data: posted })).rejects.toMatchObject({ operation: 'commit_entry', pgCode: 'P0001' })
     expect(emit).not.toHaveBeenCalled()
   })
 })

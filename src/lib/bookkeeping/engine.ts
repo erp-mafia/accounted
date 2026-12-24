@@ -1072,11 +1072,12 @@ export async function detachDraftFromSource(
  * end's currency revaluation or its återföring is refused the same way: the
  * pair is posted only together, by commitMonthlyCurrencyRevaluation.
  *
- * A commit that answers an error is asked for what it did (postedOrThrow). A
- * draft that stands posted is answered as posted: only the answer was lost, or
- * another call posted the same draft meanwhile. Told that it failed, a person
- * books it again. Only an entry that was read as a draft here: one that was
- * posted before is refused as it was.
+ * A commit whose answer was lost is asked for what it did (postedOrThrow): a
+ * draft that stands posted is answered as posted. Told that it failed, a
+ * person books it again. Only an entry that was read as a draft here: one that
+ * was posted before is refused as it was. So is a commit the database refused
+ * itself (a RAISE, P0001): this call posted nothing, and a draft that is gone
+ * was posted by another call, which has the answer and announced it.
  */
 export async function commitEntry(
   supabase: SupabaseClient,
@@ -1111,7 +1112,8 @@ export async function commitEntry(
   try {
     return await postDraftEntry(supabase, companyId, userId, entryId, commitMethod, rubricVersion, draft)
   } catch (commitError) {
-    if (draft.status !== 'draft') throw commitError
+    const refused = commitError instanceof BookkeepingDatabaseError && commitError.pgCode === 'P0001'
+    if (draft.status !== 'draft' || refused) throw commitError
     return postedOrThrow(supabase, companyId, userId, draft, commitError)
   }
 }

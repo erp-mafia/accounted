@@ -7,9 +7,10 @@
  * Over a real PostgREST and Postgres: the number is drawn and the draft posted
  * by the time the answer is lost. Nothing in the books is faked.
  */
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { commitEntry, createDraftEntry } from '@/lib/bookkeeping/engine'
 import { createJournalEntries } from '@/lib/bookkeeping/journal-entry-batch'
+import { eventBus } from '@/lib/events/bus'
 import type { CreateJournalEntryInput } from '@/types'
 import { seedCompany } from '@/tests/pg/fixtures'
 import { getPool } from '@/tests/pg/setup'
@@ -70,16 +71,20 @@ describe('the commit of a draft whose answer is lost', () => {
     expect((await books(c)).map((entry) => entry.status)).toEqual(['posted', 'posted'])
   })
 
-  it('is answered as the same verifikat when another call posted the draft meanwhile', async () => {
+  it('is a failure when another call posted the draft meanwhile, which announced it: nothing is announced twice', async () => {
     const c = await company()
     const { id } = await createDraftEntry(supabase, c.companyId, c.userId, input(c, 'Licens'))
+    const announced = vi.fn()
+    const stop = eventBus.on('journal_entry.committed', ({ entry }) => announced(entry.id))
     const second = clientHeldAt(committing)
     const pressed = commitEntry(second.client, c.companyId, c.userId, id)
     await second.reached
     await commitEntry(supabase, c.companyId, c.userId, id)
     second.release()
 
-    expect(await pressed).toMatchObject({ id, status: 'posted', voucher_number: 1 })
+    await expect(pressed).rejects.toMatchObject({ operation: 'commit_entry', pgCode: 'P0001' })
+    stop()
+    expect(announced.mock.calls).toEqual([[id]])
     expect(await books(c)).toEqual([{ id, status: 'posted', voucher_number: 1 }])
   })
 
