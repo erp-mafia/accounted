@@ -1,14 +1,7 @@
 'use client'
 
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { Button } from '@/components/ui/button'
-import {
-  ArrowRightIcon,
-  CheckCircleIcon,
-  ExclamationTriangleIcon,
-  XCircleIcon,
-} from '@/components/icons'
-import Link from 'next/link'
+import { CheckCircleIcon, ExclamationTriangleIcon } from '@/components/icons'
+import { EmptyState } from '@/components/ui/empty-state'
 import { useTranslations } from 'next-intl'
 import { ImportNotices } from '@/components/import/ImportNotices'
 import { resolveNotices, type ImportNotice } from '@/lib/import/notices'
@@ -60,106 +53,62 @@ export default function RegisterResultStep({
           listLabel: t(`result_list_${entity}`),
           listHref: ENTITY_LIST_HREF[entity],
         }
-  const totalProcessed = result.created + result.updated + result.skipped + result.failed
-  const isPartial = result.failed > 0 && result.created + result.updated > 0
+  const processed = result.created + result.updated + result.skipped + result.failed
+  const cameIn = result.created + result.updated
+  // Nothing came in and rows failed. Rows that came in beside failed ones are
+  // a done import with a list of what is left, not a failed one.
+  const failed = !result.success && cameIn === 0
 
   return (
-    <Card>
-      <CardHeader>
-        <div className="flex items-center gap-3">
-          {result.success ? (
-            <CheckCircleIcon className="h-5 w-5 text-success" />
-          ) : isPartial ? (
-            <ExclamationTriangleIcon className="h-5 w-5 text-warning" />
-          ) : (
-            <XCircleIcon className="h-5 w-5 text-destructive" />
-          )}
-          <CardTitle>
-            {result.success
-              ? copy.successTitle
-              : isPartial
-                ? t('imported_with_errors_title')
-                : copy.failTitle}
-          </CardTitle>
-        </div>
-      </CardHeader>
-      <CardContent className="space-y-6">
-        {/* Stats */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-          <Stat label={t('stat_created')} value={result.created} accent="success" />
-          <Stat label={t('stat_updated')} value={result.updated} accent="warning" />
-          <Stat label={t('stat_skipped')} value={result.skipped} />
-          <Stat label={t('stat_failed')} value={result.failed} accent={result.failed > 0 ? 'destructive' : 'muted'} />
-        </div>
-
-        {totalProcessed === 0 && (
-          <p className="text-sm text-muted-foreground">{t('no_rows_processed')}</p>
-        )}
-
-        {/* Errors */}
-        {result.errors.length > 0 && (
-          <div className="space-y-2">
-            <h4 className="text-sm font-medium">{t('rows_failed_title')}</h4>
-            <div className="bg-destructive/8 rounded-lg max-h-60 overflow-y-auto">
-              <ul className="divide-y divide-destructive/20">
-                {result.errors.map((e, i) => (
-                  <li key={i} className="px-3 py-2 text-sm">
-                    <span className="font-medium">{t('row_error', { row: e.row_index, name: e.name })}</span>
-                    <span className="text-muted-foreground">: {e.reason}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-            {/* A batched import keeps the first rows of a long list
-                (MERGED_ERRORS_SHOWN): say so, never let it read as all. */}
-            {result.failed > result.errors.length && (
-              <p className="text-xs text-muted-foreground">
-                {t('errors_shown', { shown: result.errors.length, failed: result.failed })}
-              </p>
-            )}
-          </div>
-        )}
-
-        {/* Non-fatal notes (e.g. dropped revenue-account overrides): one
-            sentence if something needs a hand, the rest folded. */}
-        <ImportNotices notices={resolveNotices(result)} />
-
-        <div className="flex flex-wrap gap-3">
-          <Button asChild>
-            <Link href={copy.listHref}>
-              {copy.listLabel}
-              <ArrowRightIcon className="h-4 w-4 ml-2" />
-            </Link>
-          </Button>
-          <Button variant="ghost" onClick={onNewImport}>{t('new_import')}</Button>
-        </div>
-      </CardContent>
-    </Card>
-  )
-}
-
-function Stat({
-  label,
-  value,
-  accent,
-}: {
-  label: string
-  value: number
-  accent?: 'success' | 'warning' | 'destructive' | 'muted'
-}) {
-  return (
-    <div className="rounded-lg p-4 text-center bg-control shadow-raised">
-      <p
-        className={
-          accent === 'success' ? 'font-display text-2xl tabular-nums text-success' :
-          accent === 'warning' ? 'font-display text-2xl tabular-nums text-warning' :
-          accent === 'destructive' ? 'font-display text-2xl tabular-nums text-destructive' :
-          'font-display text-2xl tabular-nums'
+    <div className="space-y-6">
+      <EmptyState
+        tone={failed ? 'error' : 'done'}
+        icon={failed ? ExclamationTriangleIcon : CheckCircleIcon}
+        title={
+          result.success
+            ? cameIn > 0 ? copy.successTitle : t('nothing_new_title')
+            : failed ? copy.failTitle : t('imported_with_errors_title')
         }
-      >
-        {value}
-      </p>
-      <p className="text-sm text-muted-foreground mt-1">{label}</p>
+        description={
+          processed === 0
+            ? t('no_rows_processed')
+            : t('imported_description', {
+                created: result.created,
+                updated: result.updated,
+                skipped: result.skipped,
+                failed: result.failed,
+              })
+        }
+        actionLabel={copy.listLabel}
+        actionHref={copy.listHref}
+        secondaryActionLabel={t('new_import')}
+        onSecondaryAction={onNewImport}
+      />
+
+      {result.errors.length > 0 && (
+        <section className="space-y-2">
+          <h3 className="text-sm font-medium">{t('rows_failed_title')}</h3>
+          <ul className="max-h-60 overflow-y-auto text-sm">
+            {result.errors.map((e, i) => (
+              <li key={i} className="border-b-hairline py-2 last:border-b-0">
+                <span className="font-medium">{t('row_error', { row: e.row_index, name: e.name })}</span>
+                <span className="text-muted-foreground">: {e.reason}</span>
+              </li>
+            ))}
+          </ul>
+          {/* A batched import keeps the first rows of a long list
+              (MERGED_ERRORS_SHOWN): say so, never let it read as all. */}
+          {result.failed > result.errors.length && (
+            <p className="text-xs text-muted-foreground">
+              {t('errors_shown', { shown: result.errors.length, failed: result.failed })}
+            </p>
+          )}
+        </section>
+      )}
+
+      {/* Non-fatal notes (e.g. dropped revenue-account overrides): one
+          sentence if something needs a hand, the rest folded. */}
+      <ImportNotices notices={resolveNotices(result)} />
     </div>
   )
 }
