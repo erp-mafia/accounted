@@ -38,9 +38,11 @@ import { ID_READ_CHUNK } from '@/lib/supabase/read-in-slices'
 import { chunk } from '@/lib/utils'
 import {
   VAT_FILING_DEADLINE_TYPES,
+  indexVatFilings,
   parseVatFilingReference,
   vatFilingDateProblem,
   vatFilingDeadlineType,
+  vatFilingKey,
   vatFilingLabelFiscalYearEndMonth,
   vatFilingPeriodFromTaxPeriod,
   vatFilingPeriodRange,
@@ -320,6 +322,15 @@ export async function listVatFilings(
     if (record) records.push(record)
   }
   return records
+}
+
+/** The record of one period as filed, or null when none is on record. */
+export async function vatFilingOnRecord(
+  supabase: SupabaseClient,
+  companyId: string,
+  { periodType, year, period }: VatFilingPeriodInput,
+): Promise<VatFilingRecord | null> {
+  return indexVatFilings(await listVatFilings(supabase, companyId)).get(vatFilingKey(periodType, year, period)) ?? null
 }
 
 /**
