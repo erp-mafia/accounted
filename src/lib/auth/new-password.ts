@@ -18,6 +18,9 @@
  */
 export const PASSWORD_SYMBOLS = '!@#$%^&*()_+-=[]{};\'\\:"|<>?,./`~'
 
+/** The least number of characters, for the check below and the fields' own minLength. */
+export const PASSWORD_MIN_LENGTH = 8
+
 /**
  * Which of the requirements a password meets, for the list under a field.
  * The length is counted in characters, as the auth server counts it, not in
@@ -25,7 +28,7 @@ export const PASSWORD_SYMBOLS = '!@#$%^&*()_+-=[]{};\'\\:"|<>?,./`~'
  */
 export function passwordRequirements(password: string) {
   return {
-    length: [...password].length >= 8,
+    length: [...password].length >= PASSWORD_MIN_LENGTH,
     letterCase: /[a-z]/.test(password) && /[A-Z]/.test(password),
     number: /[0-9]/.test(password),
     special: [...password].some((character) => PASSWORD_SYMBOLS.includes(character)),

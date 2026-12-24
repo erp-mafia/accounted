@@ -185,14 +185,49 @@ describe('POST /api/auth/signup', () => {
     },
   )
 
+  it.each([73, 300])('refuses a password of %i characters itself, as too long and never as a bad address', async (length) => {
+    const password = validBody.password.padEnd(length, 'x')
+    const res = await POST(makeRequest({ ...validBody, password }, { host: 'app.accounted.se' }))
+    const { body: json } = await parseJsonResponse<{ error: { code: string; message: string } }>(res)
+
+    expect(res.status).toBe(400)
+    expect(json.error.code).toBe('AUTH_PASSWORD_TOO_LONG')
+    expect(json.error.message).toContain('högst 72 tecken')
+    expect(classifyAuthError(json.error)).toBe('weak_password')
+    expect(signUpMock).not.toHaveBeenCalled()
+  })
+
+  it('never logs the password, whatever happens to it', async () => {
+    // The logger is quiet under test, so it is asked to speak as in production.
+    vi.stubEnv('NODE_ENV', 'production')
+    const logged: unknown[] = []
+    const spies = (['log', 'warn', 'error'] as const).map((level) =>
+      vi.spyOn(console, level).mockImplementation((...args: unknown[]) => void logged.push(...args)),
+    )
+    const weak = 'Sommaräng1'
+    await POST(makeRequest({ ...validBody, password: weak }, { host: 'app.accounted.se' }))
+    await POST(makeRequest(validBody, { host: 'app.accounted.se' }))
+    signUpMock.mockResolvedValue({
+      data: { user: null, session: null },
+      error: { code: 'weak_password', message: 'weak', status: 422, reasons: ['pwned'] },
+    })
+    await POST(makeRequest(validBody, { host: 'app.accounted.se' }))
+    spies.forEach((spy) => spy.mockRestore())
+    vi.unstubAllEnvs()
+
+    const text = logged.map((entry) => (typeof entry === 'string' ? entry : JSON.stringify(entry))).join('\n')
+    expect(text).toContain('signUp rejected')
+    expect(text).not.toContain(validBody.password)
+    expect(text).not.toContain(weak)
+  })
+
   it.each([
-    ['on a list of leaked ones', { code: 'weak_password', message: 'Password is known to be weak and easy to guess, please choose a different one.', status: 422, reasons: ['pwned'] }, validBody.password, 'AUTH_PASSWORD_LEAKED', 'känd läcka'],
-    ['weak by a stricter policy', { code: 'weak_password', message: 'Password should be at least 20 characters.', status: 422, reasons: ['length'] }, validBody.password, 'AUTH_PASSWORD_WEAK', 'för svagt'],
-    ['too long', { code: 'validation_failed', message: 'Password cannot be longer than 72 characters', status: 400 }, `${validBody.password}${'x'.repeat(72)}`, 'AUTH_PASSWORD_TOO_LONG', 'högst 72 tecken'],
-  ])('says what is wrong with a password GoTrue refuses as %s, under the password field', async (_why, error, password, code, sentence) => {
+    ['on a list of leaked ones', { code: 'weak_password', message: 'Password is known to be weak and easy to guess, please choose a different one.', status: 422, reasons: ['pwned'] }, 'AUTH_PASSWORD_LEAKED', 'känd läcka'],
+    ['weak by a stricter policy', { code: 'weak_password', message: 'Password should be at least 20 characters.', status: 422, reasons: ['length'] }, 'AUTH_PASSWORD_WEAK', 'för svagt'],
+  ])('says what is wrong with a password GoTrue refuses as %s', async (_why, error, code, sentence) => {
     signUpMock.mockResolvedValue({ data: { user: null, session: null }, error })
 
-    const res = await POST(makeRequest({ ...validBody, password }, { host: 'app.accounted.se' }))
+    const res = await POST(makeRequest(validBody, { host: 'app.accounted.se' }))
     const { body: json } = await parseJsonResponse<{ error: { code: string; message: string } }>(res)
 
     expect(res.status).toBe(400)

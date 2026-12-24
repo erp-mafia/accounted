@@ -11428,9 +11428,9 @@ const ACCOUNT_SECURITY: Record<string, StructuredErrorEntry> = {
   AUTH_PASSWORD_WEAK: {
     httpStatus: 400,
     message_sv:
-      'Lösenordet är för svagt. Det måste vara minst 8 tecken och innehålla versaler, gemener, siffror och minst ett specialtecken, till exempel ! ? # eller %. Å, ä och ö räknas inte.',
+      'Lösenordet är för svagt. Det måste vara minst 8 tecken och innehålla versaler, gemener, siffror och minst ett specialtecken, till exempel ! ? # eller %. Å, ä och ö räknas inte som specialtecken.',
     message_en:
-      'The password is too weak. It must be at least 8 characters and include uppercase, lowercase, digits and at least one special character, for example ! ? # or %. Letters such as å, ä and ö do not count.',
+      'The password is too weak. It must be at least 8 characters and include uppercase, lowercase, digits and at least one special character, for example ! ? # or %. Letters such as å, ä and ö are not special characters.',
     retryable: false,
     remediation: {
       description: 'Choose another password that meets the requirements in the message.',
@@ -11455,11 +11455,11 @@ const ACCOUNT_SECURITY: Record<string, StructuredErrorEntry> = {
       description: 'Choose a password other than the current one.',
     },
   },
-  // The auth server reads at most 72 bytes of a password, and å takes two.
+  // The auth server reads at most 72 bytes of a password: å takes two, an emoji four.
   AUTH_PASSWORD_TOO_LONG: {
     httpStatus: 400,
-    message_sv: 'Lösenordet är för långt. Det får vara högst 72 tecken, och å, ä och ö räknas som två.',
-    message_en: 'The password is too long. It can be at most 72 characters, and letters such as å, ä and ö count as two.',
+    message_sv: 'Lösenordet är för långt. Det får vara högst 72 tecken, och bokstäver som å, ä och ö räknas som två eller fler.',
+    message_en: 'The password is too long. It can be at most 72 characters, and letters such as å, ä and ö count as two or more.',
     retryable: false,
     remediation: {
       description: 'Choose a shorter password.',

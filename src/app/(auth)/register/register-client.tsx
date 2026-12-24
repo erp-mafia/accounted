@@ -52,7 +52,7 @@ import { buildLoginHref, persistLoginMethodHint, type LoginMethod } from '@/lib/
 import { handOffLoginEmail } from '@/lib/auth/login-email-handoff'
 import type { SessionAuthMethod } from '@/lib/auth/session-timeout-shared'
 import { INVITE_TOKEN_HEADER } from '@/lib/auth/invite-token-header'
-import { isStrongPassword, passwordRequirements } from '@/lib/auth/new-password'
+import { isStrongPassword, PASSWORD_MIN_LENGTH, passwordRequirements } from '@/lib/auth/new-password'
 import { safeReturnTo } from '@/lib/auth/safe-return-to'
 import { cn } from '@/lib/utils'
 import type { GoTrueAuthSettings } from '@/lib/auth/gotrue-providers'
@@ -800,7 +800,7 @@ export function RegisterClient({ authSettings }: { authSettings: GoTrueAuthSetti
                     }
                   }}
                   required
-                  minLength={8}
+                  minLength={PASSWORD_MIN_LENGTH}
                   disabled={isLoading}
                   aria-invalid={passwordError ? true : undefined}
                   aria-describedby="password-requirements"
@@ -869,7 +869,7 @@ export function RegisterClient({ authSettings }: { authSettings: GoTrueAuthSetti
                   }
                 }}
                 required
-                minLength={8}
+                minLength={PASSWORD_MIN_LENGTH}
                 disabled={isLoading}
                 aria-invalid={confirmError ? true : undefined}
                 aria-describedby={confirmError ? 'confirm-password-error' : undefined}

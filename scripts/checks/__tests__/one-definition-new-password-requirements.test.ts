@@ -28,6 +28,12 @@ describe('new-password-requirements', () => {
     'const long = [...password].length >= 8',
     '  password: z.string().min(8).max(256),',
     '  newPassword: z.string().trim().min(12),',
+    "    .refine((value) => /[^a-zA-Z0-9]/.test(value), 'special')",
+    "    .regex(/[^a-zA-Z0-9]/, 'special')",
+    'const MIN_PASSWORD_LENGTH = 8',
+    'if (password.trim().length < 8) return',
+    'const STRONG = /^(?=.*[a-z])(?=.*[A-Z])(?=.*[0-9]).{8,}$/',
+    '              minLength={8}',
   ])('catches %s', (line) => {
     expect(hits(line)).toBe(true)
   })
@@ -40,6 +46,11 @@ describe('new-password-requirements', () => {
     'const typed = password.length > 0',
     'if (!isStrongPassword(password)) return',
     '  .refine((v) => !/[^a-zA-Z0-9]/.test(v), "letters and digits only")',
+    "if (/[^a-zA-Z0-9]/.test(reference)) return 'letters and digits only'",
+    'const id = name.replace(/[^a-zA-Z0-9]/g, "-")',
+    // The one-time code, and a field that reads the rule.
+    '                  minLength={6}',
+    '              minLength={PASSWORD_MIN_LENGTH}',
     'const known = /weak/.test(passwordError)',
   ])('leaves %s', (line) => {
     expect(hits(line)).toBe(false)
