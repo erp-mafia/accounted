@@ -6,11 +6,12 @@
 -- date, route, purpose and distance, and the database keeps them frozen while
 -- the verifikat stands (enforce_booked_mileage_trip_immutability,
 -- 20260807113215). The company compiles this verifikation itself (BFNAR
--- 2013:2 punkt 5.2); BFL 5 kap 7 § lets it name the records the
--- affärshändelse rests on and where they are kept. BFNAR 2013:2 punkt 5.13
--- lets a self-compiled verifikation refer to them, and punkt 5.14 requires
--- it to say where the original information is kept: the verifikat page and
--- its PDF name the körjournal. Every missing-underlag surface read
+-- 2013:2 punkt 5.2); BFL 5 kap 7 § requires it to name the records the
+-- affärshändelse rests on, where there are any, and where they are
+-- available. BFNAR 2013:2 punkt 5.13 lets a self-compiled verifikation refer
+-- to them, and punkt 5.14 requires it to say where the original information
+-- is kept: the verifikat page and its PDF name the körjournal. Every
+-- missing-underlag surface read
 -- only documents, waivers and invoice links, so such a verifikat warned
 -- "Underlag saknas" and was sent to the mail search although nothing could
 -- be uploaded that the körjournal does not already hold. A posted verifikat
