@@ -26,10 +26,11 @@ function MessageShell({ title, body }: { title: string; body: string }) {
 export default async function KopplaPage({ params }: { params: Promise<{ token: string }> }) {
   const { token } = await params
   const service = createServiceClientNoCookies()
-  const resolved = await resolveInviteToken(service, token).catch((error: unknown) => {
+  const unread = (error: unknown) => {
     createLogger('koppla-page').error('bank connection link not read', toError(error))
     return null
-  })
+  }
+  const resolved = await resolveInviteToken(service, token).catch(unread)
   if (!resolved) return <StandaloneLinkUnread />
 
   // Unknown, expired and consumed read the same: the link no longer opens
@@ -41,7 +42,8 @@ export default async function KopplaPage({ params }: { params: Promise<{ token: 
 
   // The same door as the session routes: a company the pilot does not admit
   // gets a plain answer, not a flow that fails at the first call.
-  const door = await openBankFeedDoor({ supabase: service, companyId: invite.company_id })
+  const door = await openBankFeedDoor({ supabase: service, companyId: invite.company_id }).catch(unread)
+  if (!door) return <StandaloneLinkUnread />
   if (!door.ok) {
     return (
       <MessageShell

@@ -1,5 +1,6 @@
 import type { ReactElement } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { setBankFeedConnectForTests, type BankFeedConnect } from '@/lib/bank-feed/connect'
 import { generateInviteToken } from '@/lib/bank-feed/invites'
 import { generatePayslipToken } from '@/lib/salary/payslips/links'
 import { RESOLVER_FAILURES } from '@/tests/fixtures/company-resolver-failures'
@@ -54,6 +55,24 @@ describe.each(PAGES)('%s', (_path, page, token) => {
   it('still says that a link nobody made opens nothing', async () => {
     mock.enqueue({ data: null })
     expect((await open()).type).not.toBe(StandaloneLinkUnread)
+  })
+})
+
+describe('/koppla with a link that works', () => {
+  it("asks for a reload when the company's plan could not be read, and does not say that it lacks one", async () => {
+    setBankFeedConnectForTests({} as BankFeedConnect)
+    vi.stubEnv('OPENPAYMENTS_READING_COMPANY_IDS', '*')
+    try {
+      mock.enqueueMany([
+        { data: { id: 'invite-1', company_id: '11111111-1111-4111-8111-111111111111', expires_at: new Date(Date.now() + 86_400_000).toISOString(), consumed_at: null } },
+        { data: { is_sandbox: false } },
+        { error: RESOLVER_FAILURES[0][1] }, // the grants
+      ])
+      expect((await KopplaPage({ params: Promise.resolve({ token: generateInviteToken().token }) })).type).toBe(StandaloneLinkUnread)
+    } finally {
+      vi.unstubAllEnvs()
+      setBankFeedConnectForTests(undefined)
+    }
   })
 })
 
