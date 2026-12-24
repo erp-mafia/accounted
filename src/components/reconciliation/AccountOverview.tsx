@@ -32,7 +32,7 @@ import type { SignoffBankBalance, SignoffWarning } from '@/lib/reconciliation/si
 import { ReconciliationUnderlag } from './ReconciliationUnderlag'
 import { MatcherPreview, type MatcherMatch } from './MatcherPreview'
 import { ReconciliationSummary } from './ReconciliationSummary'
-import { lacksSkatteverketSaldo, sidesAgree, skatteverketNotConnected } from './verdict'
+import { bankBalanceUnread, lacksSkatteverketSaldo, sidesAgree, skatteverketNotConnected } from './verdict'
 import { PairRow, PairsHead } from './ReconciliationPairs'
 import { InfoTooltip } from '@/components/ui/info-tooltip'
 import { todayIsoStockholm } from '@/lib/dates/iso'
@@ -208,10 +208,15 @@ export function AccountOverview({ account, otherBankAccounts = [], window, onCha
       })
       try {
         const res = await fetch(`${base}/items?${qs.toString()}`)
-        const json = res.ok ? await res.json() : null
-        if (!cancelled) setBeforeItems(((json?.data?.items ?? []) as ReconciliationItem[]))
+        if (!res.ok) throw new Error(`before_history ${res.status}`)
+        const json = await res.json()
+        if (!cancelled) setBeforeItems((json.data?.items ?? []) as ReconciliationItem[])
       } catch {
-        if (!cancelled) setBeforeItems([])
+        // Closed again under the notice: an open, empty list would say there are none.
+        if (!cancelled) {
+          setBeforeOpen(false)
+          setLoadError(true)
+        }
       }
     })()
     return () => {
@@ -701,6 +706,9 @@ export function AccountOverview({ account, otherBankAccounts = [], window, onCha
   const balanceCheck =
     !isSkv && !isManual ? ((status.bank as { balance_check?: BankBalanceCheck | null } | null)?.balance_check ?? null) : null
   const balanceDiffers = balanceCheck !== null && Math.abs(balanceCheck.difference) >= 0.005
+  // The comparison could not be read: nothing is known about the balance, so
+  // the page neither says it agrees nor stays silent about it.
+  const balanceUnread = bankBalanceUnread(status)
   const balanceParts =
     balanceCheck && balanceDiffers
       ? [
@@ -777,7 +785,9 @@ export function AccountOverview({ account, otherBankAccounts = [], window, onCha
             ? t('v2_verdict_ok_manual')
             : balanceDiffers
               ? t('v2_verdict_ok_bank_balance_differs')
-              : t('v2_verdict_ok_bank')
+              : balanceUnread
+                ? t('v2_verdict_ok_bank_movements')
+                : t('v2_verdict_ok_bank')
         : explained.length > 0
           ? t('v2_verdict_diff', { explanations: explained.join(', ') })
           : null
@@ -822,12 +832,20 @@ export function AccountOverview({ account, otherBankAccounts = [], window, onCha
             </div>
           ))}
         </div>
-        <p className={cn('text-[13px]', status.is_reconciled && !balanceDiffers ? 'text-success' : 'text-muted-foreground')} data-ph-mask>
+        <p className={cn('text-[13px]', status.is_reconciled && !balanceDiffers && !balanceUnread ? 'text-success' : 'text-muted-foreground')} data-ph-mask>
           {verdict}
           <button type="button" onClick={() => setBridgeOpen((v) => !v)} className={cn(QUIET_LINK_CLASS, verdict && 'ml-3', 'text-xs')}>
             {bridgeOpen ? t('v2_hide_bridge') : t('v2_show_bridge')}
           </button>
         </p>
+        {balanceUnread && (
+          <p className="text-xs text-muted-foreground">
+            {t('balance_check_unread')}
+            <button type="button" onClick={() => void load()} className={cn(QUIET_LINK_CLASS, 'ml-3')}>
+              {tCommon('retry')}
+            </button>
+          </p>
+        )}
         {balanceCheck && (
           <div className="space-y-1 text-xs text-muted-foreground" data-ph-mask>
             <p>

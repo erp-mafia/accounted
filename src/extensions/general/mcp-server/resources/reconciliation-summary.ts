@@ -1,5 +1,5 @@
 import type { McpResource } from './types'
-import { listReconciliationAccounts } from '@/lib/reconciliation/service'
+import { readReconciliationAccounts } from '@/lib/reconciliation/service'
 import { ISO_DATE_RE } from '@/lib/invariants'
 import { badArgument } from '@/lib/errors/refusal'
 
@@ -11,13 +11,15 @@ import { badArgument } from '@/lib/errors/refusal'
  * rail of the Avstämning page as a resource. Optional ?date_from / ?date_to
  * scope the bank bridges (the skattekonto bridge is anchored at its saldo
  * snapshot). Same service function the page and the v1 API use, so the
- * agent sees exactly what the user sees.
+ * agent sees exactly what the user sees. What could not be read is named in
+ * failed_reads and is never answered as "not configured", as zero open rows
+ * or as "everything is explained".
  */
 export const reconciliationSummaryResource: McpResource = {
   uri: 'Accounted://reconciliation/summary',
   name: 'Reconciliation Summary',
   description:
-    'Per-account reconciliation state for the active company: bank accounts (bank:<cash_account_id>) and the skattekonto, each with state (reconciled / open / stale / not_configured), unexplained_difference, open counts (proposed, unmatched_external, unmatched_ledger), last outside fetch, and the latest sign-off date. Optional ?date_from=YYYY-MM-DD&date_to=YYYY-MM-DD scope the bank bridges. Read this before gnubok_get_reconciliation_status / gnubok_list_reconciliation_items to pick the account that needs work.',
+    'Per-account reconciliation state for the active company: bank accounts (bank:<cash_account_id>) and the skattekonto, each with state (reconciled / open / stale, or unavailable when it could not be read), unexplained_difference, open counts (proposed, unmatched_external, unmatched_ledger), last outside fetch, and the latest sign-off date. failed_reads names what could not be read (empty when everything was): then read again before you say anything about all accounts. Optional ?date_from=YYYY-MM-DD&date_to=YYYY-MM-DD scope the bank bridges. Read this before gnubok_get_reconciliation_status / gnubok_list_reconciliation_items to pick the account that needs work.',
   mimeType: 'application/json',
   // The account list with its bridge and open counts: GET
   // /api/v1/.../reconciliation/accounts reads it under the same scope.
@@ -28,7 +30,7 @@ export const reconciliationSummaryResource: McpResource = {
     if ((dateFrom && !ISO_DATE_RE.test(dateFrom)) || (dateTo && !ISO_DATE_RE.test(dateTo))) {
       throw badArgument(dateFrom && !ISO_DATE_RE.test(dateFrom) ? 'date_from' : 'date_to', 'date_from / date_to must be YYYY-MM-DD')
     }
-    const accounts = await listReconciliationAccounts(supabase, companyId, {
+    const { accounts, failed_reads } = await readReconciliationAccounts(supabase, companyId, {
       withStatus: true,
       windowFrom: dateFrom,
       windowTo: dateTo,
@@ -40,13 +42,16 @@ export const reconciliationSummaryResource: McpResource = {
       name: a.name,
       account_number: a.account_number,
       currency: a.currency,
-      state: a.status?.state ?? 'not_configured',
+      // The status is asked for, so null is one that could not be read: how
+      // many rows are open is then not known, and never zero.
+      state: a.status?.state ?? 'unavailable',
       unexplained_difference: a.status?.unexplained_difference ?? null,
-      open_counts: a.status?.open_counts ?? { proposed: 0, unmatched_external: 0, unmatched_ledger: 0 },
+      open_counts: a.status?.open_counts ?? null,
       as_of: a.status?.as_of ?? null,
       synced_at: a.source.synced_at,
       stale: a.source.stale,
-      signed_off_through: a.signed_off_through ?? null,
+      // Left out when the sign-offs could not be read: null says never signed.
+      signed_off_through: a.signed_off_through,
       superseded_by: a.superseded_by,
     }))
 
@@ -56,16 +61,21 @@ export const reconciliationSummaryResource: McpResource = {
       reconciled: live.filter((r) => r.state === 'reconciled').length,
       open: live.filter((r) => r.state === 'open' || r.state === 'stale').length,
       not_configured: live.filter((r) => r.state === 'not_configured').length,
-      proposed: live.reduce((s, r) => s + r.open_counts.proposed, 0),
-      unmatched_external: live.reduce((s, r) => s + r.open_counts.unmatched_external, 0),
-      unmatched_ledger: live.reduce((s, r) => s + r.open_counts.unmatched_ledger, 0),
+      unavailable: live.filter((r) => r.state === 'unavailable').length,
+      // Of the accounts that could be read.
+      proposed: live.reduce((s, r) => s + (r.open_counts?.proposed ?? 0), 0),
+      unmatched_external: live.reduce((s, r) => s + (r.open_counts?.unmatched_external ?? 0), 0),
+      unmatched_ledger: live.reduce((s, r) => s + (r.open_counts?.unmatched_ledger ?? 0), 0),
     }
+    // An account without its status, or missing from the list. (Failed
+    // sign-offs hide a date, not whether the account is explained.)
+    const accountsUnread = failed_reads.some((read) => read !== 'signoffs')
 
     // Point at the account with the most open work; proposals first since
     // they are one staged call away from done.
     const target =
-      [...live]
-        .filter((r) => r.state === 'open' || r.state === 'stale')
+      live
+        .flatMap((r) => (r.open_counts && (r.state === 'open' || r.state === 'stale') ? [{ ...r, open_counts: r.open_counts }] : []))
         .sort(
           (x, y) =>
             y.open_counts.proposed - x.open_counts.proposed ||
@@ -78,6 +88,7 @@ export const reconciliationSummaryResource: McpResource = {
       generated_at: new Date().toISOString(),
       window: { from: dateFrom ?? null, to: dateTo ?? null },
       totals,
+      failed_reads,
       accounts: rows,
       next: target
         ? target.open_counts.proposed > 0
@@ -91,13 +102,18 @@ export const reconciliationSummaryResource: McpResource = {
               tool: 'gnubok_list_reconciliation_items',
               args: { account_key: target.account_key },
             }
-        : {
-            description:
-              totals.accounts === 0
-                ? 'Inga konton med en sanning utanför bokföringen (koppla bank eller Skatteverket).'
-                : 'Alla konton är förklarade. Signera månaden med gnubok_reconcile_signoff per konto.',
-            tool: totals.accounts === 0 ? undefined : 'gnubok_reconcile_signoff',
-          },
+        : accountsUnread
+          ? {
+              description:
+                'Alla konton kunde inte läsas just nu (se failed_reads), så det går inte att säga att de är förklarade. Läs resursen igen innan du signerar.',
+            }
+          : {
+              description:
+                totals.accounts === 0
+                  ? 'Inga konton med en sanning utanför bokföringen (koppla bank eller Skatteverket).'
+                  : 'Alla konton är förklarade. Signera månaden med gnubok_reconcile_signoff per konto.',
+              tool: totals.accounts === 0 ? undefined : 'gnubok_reconcile_signoff',
+            },
     }
   },
 }

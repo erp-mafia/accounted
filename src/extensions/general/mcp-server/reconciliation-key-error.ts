@@ -1,6 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { parseAccountKey } from '@/lib/reconciliation/schemas'
-import { listReconciliationAccounts } from '@/lib/reconciliation/service'
+import { lacksAccounts, parseAccountKey } from '@/lib/reconciliation/schemas'
+import { readReconciliationAccounts } from '@/lib/reconciliation/service'
 import { codedRefusal } from '@/lib/errors/refusal'
 import { findCompanyTokenUser } from '@/extensions/general/skatteverket/lib/resolve-auth'
 import { createLogger } from '@/lib/logger'
@@ -65,20 +65,23 @@ export async function unknownAccountKeyError(
   }
 
   let known: string[] = []
+  let whole = false
   try {
-    const accounts = await listReconciliationAccounts(supabase, companyId, { withStatus: false })
-    known = (accounts ?? []).map((account) => account.account_key)
+    const { accounts, failed_reads } = await readReconciliationAccounts(supabase, companyId, { withStatus: false })
+    known = accounts.map((account) => account.account_key)
+    whole = !lacksAccounts(failed_reads)
   } catch (err) {
     log.warn('reconciliation account listing failed while explaining account_key', {
       companyId,
       error: err instanceof Error ? err.message : String(err),
     })
-    known = []
   }
   const format = parsed ? '' : ' Format: "skattekonto", "bank:<cash_account_id>" or "manual:<BAS>".'
   const keys = known.length > 0
-    ? ` Known keys: ${known.join(', ')}.`
-    : ' No reconciliation accounts yet: connect a bank or Skatteverket, or use manual:<BAS>.'
+    ? ` Known keys: ${known.join(', ')}.${whole ? '' : ' Some accounts could not be read just now, so there may be more.'}`
+    : whole
+      ? ' No reconciliation accounts yet: connect a bank or Skatteverket, or use manual:<BAS>.'
+      : ' The reconciliation accounts could not be read just now: try again, or use manual:<BAS>.'
   const lead = missing
     ? 'account_key is required.'
     : sent === null

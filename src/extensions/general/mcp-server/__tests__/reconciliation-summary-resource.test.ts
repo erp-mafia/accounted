@@ -3,7 +3,7 @@ import { createQueuedMockSupabase } from '@/tests/helpers'
 
 const listMock = vi.fn()
 vi.mock('@/lib/reconciliation/service', () => ({
-  listReconciliationAccounts: (...args: unknown[]) => listMock(...args),
+  readReconciliationAccounts: (...args: unknown[]) => listMock(...args),
   getAccountStatus: vi.fn(),
 }))
 
@@ -32,6 +32,9 @@ function account(overrides: Record<string, unknown> = {}) {
   }
 }
 
+const NOTHING_OPEN = { proposed: 0, unmatched_external: 0, unmatched_ledger: 0 }
+const reconciled = { state: 'reconciled', as_of: '2026-08-23T00:00:00Z', unexplained_difference: 0, open_counts: NOTHING_OPEN }
+
 describe('Accounted://reconciliation/summary', () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -40,7 +43,7 @@ describe('Accounted://reconciliation/summary', () => {
 
   it('lists accounts with state, counts and sign-off, totals them, and points at the account with proposals', async () => {
     const { supabase } = createQueuedMockSupabase()
-    listMock.mockResolvedValue([
+    listMock.mockResolvedValue({ failed_reads: [], accounts: [
       account(),
       account({
         account_key: 'skattekonto',
@@ -52,7 +55,7 @@ describe('Accounted://reconciliation/summary', () => {
       }),
       // A reconnect duplicate is listed but not counted.
       account({ account_key: 'bank:22222222-2222-4222-8222-222222222222', superseded_by: `bank:${CASH}` }),
-    ])
+    ] })
     const out = (await reconciliationSummaryResource.read({
       supabase: supabase as never,
       companyId: 'company-1',
@@ -61,7 +64,8 @@ describe('Accounted://reconciliation/summary', () => {
       query: new URLSearchParams('date_from=2026-07-01&date_to=2026-07-31'),
     })) as Record<string, unknown>
     expect(listMock).toHaveBeenCalledWith(supabase, 'company-1', { withStatus: true, windowFrom: '2026-07-01', windowTo: '2026-07-31' })
-    expect(out.totals).toMatchObject({ accounts: 2, reconciled: 1, open: 1, proposed: 2, unmatched_external: 1 })
+    expect(out.totals).toMatchObject({ accounts: 2, reconciled: 1, open: 1, unavailable: 0, proposed: 2, unmatched_external: 1 })
+    expect(out.failed_reads).toEqual([])
     const accounts = out.accounts as Array<Record<string, unknown>>
     expect(accounts).toHaveLength(3)
     expect(accounts[0]).toMatchObject({ account_key: `bank:${CASH}`, state: 'open', signed_off_through: '2026-06-30' })
@@ -70,9 +74,7 @@ describe('Accounted://reconciliation/summary', () => {
 
   it('suggests signing off when everything is reconciled, and rejects a malformed window', async () => {
     const { supabase } = createQueuedMockSupabase()
-    listMock.mockResolvedValue([
-      account({ status: { state: 'reconciled', as_of: '2026-08-23T00:00:00Z', unexplained_difference: 0, open_counts: { proposed: 0, unmatched_external: 0, unmatched_ledger: 0 } } }),
-    ])
+    listMock.mockResolvedValue({ failed_reads: [], accounts: [account({ status: reconciled })] })
     const out = (await reconciliationSummaryResource.read({
       supabase: supabase as never,
       companyId: 'company-1',
@@ -90,5 +92,49 @@ describe('Accounted://reconciliation/summary', () => {
         query: new URLSearchParams('date_from=20260701'),
       }),
     ).rejects.toThrow(/YYYY-MM-DD/)
+  })
+
+  // What could not be read was answered as an account that is not set up, with
+  // zero open rows, and as "alla konton är förklarade, signera månaden".
+  describe('when something could not be read', () => {
+    async function read(accounts: unknown[], failedReads: string[]) {
+      listMock.mockResolvedValue({ accounts, failed_reads: failedReads })
+      const { supabase } = createQueuedMockSupabase()
+      return (await reconciliationSummaryResource.read({
+        supabase: supabase as never,
+        companyId: 'company-1',
+        userId: 'user-1',
+        scopes: [],
+      })) as { totals: Record<string, number>; failed_reads: string[]; accounts: Array<Record<string, unknown>>; next: { description: string; tool?: string } }
+    }
+
+    it('a bank account without its status is unavailable, with no counts, and nothing is suggested for signing', async () => {
+      const out = await read([account({ status: null }), account({ account_key: 'skattekonto', kind: 'skattekonto', status: reconciled })], ['bank_status'])
+      expect(out.accounts[0]).toMatchObject({ state: 'unavailable', unexplained_difference: null, open_counts: null })
+      expect(out.totals).toMatchObject({ accounts: 2, reconciled: 1, open: 0, not_configured: 0, unavailable: 1 })
+      expect(out.failed_reads).toEqual(['bank_status'])
+      expect(out.next.tool).toBeUndefined()
+      expect(out.next.description).toMatch(/kunde inte läsas/)
+    })
+
+    it('an account that is known to be open is still the next step', async () => {
+      const out = await read([account({ status: null }), account({ account_key: 'bank:33333333-3333-4333-8333-333333333333' })], ['bank_status'])
+      expect(out.next).toMatchObject({ tool: 'gnubok_reconcile_match', args: { account_key: 'bank:33333333-3333-4333-8333-333333333333' } })
+    })
+
+    it('missing accounts are neither all explained nor none at all', async () => {
+      for (const accounts of [[account({ status: reconciled })], []]) {
+        const out = await read(accounts, ['manual'])
+        expect(out.next.tool).toBeUndefined()
+        expect(out.next.description).toMatch(/kunde inte läsas/)
+      }
+    })
+
+    it('sign-offs that could not be read leave the date out, and the accounts stay explained', async () => {
+      const { signed_off_through: _, ...withoutDate } = account({ status: reconciled })
+      const out = await read([withoutDate], ['signoffs'])
+      expect(JSON.parse(JSON.stringify(out.accounts[0]))).not.toHaveProperty('signed_off_through')
+      expect(out.next).toMatchObject({ tool: 'gnubok_reconcile_signoff' })
+    })
   })
 })

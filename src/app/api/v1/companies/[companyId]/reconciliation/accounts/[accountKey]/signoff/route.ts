@@ -40,13 +40,13 @@ const SignoffBankBalance = z
   })
   .nullable()
   .describe(
-    "Bank accounts only: the bank's own balance against the booked balance on the account at the end of through_date. bank_balance is what the bank reported for that day, else the balance after its last row through it; null when the feed has none. unbooked, before_history and rest split the difference as bank.balance_check does (before_history is usually an opening balance that never reached the books). Null for an account kept in another currency than the books.",
+    "Bank accounts only: the bank's own balance against the booked balance on the account at the end of through_date. bank_balance is what the bank reported for that day, else the balance after its last row through it; null when the feed has none, or when it could not be read (warning BANK_BALANCE_UNREAD). unbooked, before_history and rest split the difference as bank.balance_check does (before_history is usually an opening balance that never reached the books). Null for an account kept in another currency than the books.",
   )
 
 const SignoffWarning = z
-  .object({ code: z.enum(['BANK_BALANCE_DIFFERS', 'NO_BANK_BALANCE']), message: z.string() })
+  .object({ code: z.enum(['BANK_BALANCE_DIFFERS', 'NO_BANK_BALANCE', 'BANK_BALANCE_UNREAD']), message: z.string() })
   .nullable()
-  .describe('Set when the bank balance differs from the books on through_date, or there is none to compare with. Never blocks the sign-off.')
+  .describe('Set when the bank balance differs from the books on through_date, there is none to compare with, or it could not be read this time (BANK_BALANCE_UNREAD). Never blocks the sign-off.')
 
 const SignoffResponse = z.object({
   dry_run: z.boolean(),

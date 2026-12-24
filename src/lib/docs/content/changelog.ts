@@ -35,6 +35,11 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
+### Reconciliation: what could not be read is named (2026-12)
+
+- **New: \`failed_reads\` on \`GET /reconciliation/accounts\`** (2026-12-24). A failed read costs only its own part of the list, as before, and the answer now says which: \`bank_status\` (a bank account is listed with \`status\` null), \`skattekonto\` or \`manual\` (those accounts are missing from the list), \`signoffs\` (\`signed_off_through\` is left out on every account). Empty when everything was read. The resource \`Accounted://reconciliation/summary\` answers the same, and a bank account whose status could not be read has \`state\` \`unavailable\` and \`open_counts\` null instead of \`not_configured\` and zeros. Additive; the API version date is unchanged.
+- **Changed: a bank balance that could not be read is not one the bank lacks** (2026-12-24). \`GET /reconciliation/accounts/{accountKey}\` answers \`bank.balance_check_refusal\` \`READ_FAILED\` (it was null), and leaves \`signoff\` out when the sign-off could not be read (it was null, which means there is none). The warning on \`POST /reconciliation/accounts/{accountKey}/signoff\` is then \`BANK_BALANCE_UNREAD\` instead of \`NO_BANK_BALANCE\`; it still never blocks the sign-off.
+
 ### Payroll: FoU-avdrag, and the avgifter after it (2026-12)
 
 - **New: \`rd_deduction\` on \`POST /employees\` and \`PATCH /employees/{id}\`** (2026-12-24). The employee works with research or development (lag 2023:747). Every salary run then asks whether the month it is paid out in met the conditions, and a yes takes 20 % of the pay off the arbetsgivaravgifter, never below the ålderspensionsavgift: 7510 and 2731 are booked after it, and the AGI carries ruta 470 and 475 with a lower ruta 487. The answer is given per payslip in the app or with the MCP tool \`gnubok_set_rd_deduction_month\`. The tick alone makes no avdrag: \`:calculate\` warns about each employee nobody has answered for. Employee responses do not return the field. Default \`false\`.

@@ -53,7 +53,7 @@ export interface SignoffErrorDetails {
   warning?: SignoffWarning | null
 }
 
-export type SignoffWarningCode = 'BANK_BALANCE_DIFFERS' | 'NO_BANK_BALANCE'
+export type SignoffWarningCode = 'BANK_BALANCE_DIFFERS' | 'NO_BANK_BALANCE' | 'BANK_BALANCE_UNREAD'
 
 /** What the signer should see beside a sign-off; never a refusal. */
 export interface SignoffWarning {
@@ -69,7 +69,7 @@ export interface SignoffWarning {
  */
 export interface SignoffBankBalance {
   as_of: string
-  /** What the bank reported for the day, else the balance after its last row through it; null when the feed has none. */
+  /** What the bank reported for the day, else the balance after its last row through it; null when the feed has none, or when it could not be read (BANK_BALANCE_UNREAD). */
   bank_balance: number | null
   /** Booked balance at the end of as_of, opening balance included; null when it cannot be read in the account's currency. */
   booked_balance: number | null
@@ -141,7 +141,7 @@ export interface SignoffPreview {
   previous_through_date: string | null
   /** Bank accounts (null for the others): the bank's balance against the books at the end of through_date. */
   bank_balance: SignoffBankBalance | null
-  /** The bank's balance differs from the books on through_date, or there is none to compare with. */
+  /** The bank's balance differs from the books on through_date, there is none to compare with, or it could not be read. */
   warning: SignoffWarning | null
 }
 
@@ -239,7 +239,7 @@ async function bankBalanceAt(
   const refusal = bank?.balance_check_refusal ?? null
   if (refusal === 'FOREIGN_CURRENCY_ACCOUNT' || refusal === 'NO_FISCAL_PERIOD') return null
   let booked: number | null = null
-  if (refusal === 'NO_BANK_BALANCE') {
+  if (refusal === 'NO_BANK_BALANCE' || refusal === 'READ_FAILED') {
     booked = await bookedBalanceOnDay(supabase, companyId, status.account_number, throughDate).catch((err) => {
       log.warn('booked balance for sign-off failed', {
         companyId,
@@ -264,9 +264,17 @@ function bankBalanceWarning(
   comparison: SignoffBankBalance | null,
   accountNumber: string,
   currency: string,
+  unread: boolean,
 ): SignoffWarning | null {
   if (!comparison) return null
   const { as_of: date, bank_balance: bank, booked_balance: booked, difference, unbooked, before_history: before } = comparison
+  // The bank may well have a balance for the date: that it has none is not known.
+  if (unread) {
+    return {
+      code: 'BANK_BALANCE_UNREAD',
+      message: `Bankens saldo per ${date} kunde inte läsas just nu, så ${accountNumber} är inte jämfört med det. Signeringen stoppas inte av det; försök igen, eller kontrollera saldot mot kontoutdraget.`,
+    }
+  }
   const money = (amount: number) => formatCurrency(amount, currency)
   if (bank !== null && booked !== null && difference !== null) {
     if (Math.abs(difference) < 0.005) return null
@@ -371,7 +379,7 @@ export async function signOffAccount(
   }
 
   const bankBalance = await bankBalanceAt(supabase, companyId, status, throughDate)
-  let warning = bankBalanceWarning(bankBalance, status.account_number, status.currency)
+  let warning = bankBalanceWarning(bankBalance, status.account_number, status.currency, bankRefusal === 'READ_FAILED')
 
   if (stated != null) {
     // The booked side at the end of the date. A bank account's own
@@ -384,8 +392,8 @@ export async function signOffAccount(
     status.difference = difference
     status.unexplained_difference = difference
     status.is_reconciled = difference != null && Math.abs(difference) < 0.005
-    // The statement's balance is the one the bank had none of.
-    if (warning?.code === 'NO_BANK_BALANCE') warning = null
+    // The statement's balance stands in for the one the bank had none of, or that could not be read.
+    if (warning?.code !== 'BANK_BALANCE_DIFFERS') warning = null
   }
 
   // The sign-off's rule is the explained difference (decision 2026-08-23):

@@ -3,15 +3,17 @@ import { createLogger } from '@/lib/logger'
 import { roundOre } from '@/lib/money'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { getReconciliationStatus as getBankReconciliationStatus } from './bank-reconciliation'
-import { checkBankBalance } from './bank-balance-check'
+import { checkBankBalance, type BankBalanceCheckResult } from './bank-balance-check'
 import { getSkattekontoReconciliationStatus } from './skattekonto-reconciliation'
 import {
   bankAccountKey,
   isOutsideTruthStale,
   parseAccountKey,
+  ReconciliationFailedReadSchema,
   SKATTEKONTO_ACCOUNT_KEY,
   type BridgeLine,
   type ReconciliationAccount,
+  type ReconciliationFailedRead,
   type ReconciliationStatus,
 } from './schemas'
 import { getLatestSignoff, getLatestSignoffs } from './signoff-store'
@@ -286,17 +288,55 @@ function stateOf(status: ReconciliationStatus | null): ReconciliationAccount['st
   }
 }
 
+export interface ReconciliationAccountsRead {
+  accounts: ReconciliationAccount[]
+  /** What could not be read, so what the list does not hold; empty when it is whole. */
+  failed_reads: ReconciliationFailedRead[]
+}
+
 /**
  * Every account with an outside truth, as the side list shows them: enabled
  * cash accounts (deduplicated per IBAN + currency, the reconnect-duplicate
  * case) plus the skattekonto when the
  * company has a saldo snapshot or rows.
+ *
+ * A failed read costs only its own part of the list, never the rest, and is
+ * named in failed_reads: a caller that shows the list says so.
+ */
+export async function readReconciliationAccounts(
+  supabase: SupabaseClient,
+  companyId: string,
+  options: ListAccountsOptions = {},
+): Promise<ReconciliationAccountsRead> {
+  const { accounts, failures } = await readAccounts(supabase, companyId, options)
+  return { accounts, failed_reads: ReconciliationFailedReadSchema.options.filter((read) => failures.has(read)) }
+}
+
+/**
+ * The same list for a caller that says something about every account in it
+ * ("alla balanskonton är signerade", a checklist step that does not apply).
+ * An account left out because its read failed would count as one the company
+ * does not have, so that failure is thrown. A bank account whose status alone
+ * could not be read is in the list, with status null.
  */
 export async function listReconciliationAccounts(
   supabase: SupabaseClient,
   companyId: string,
   options: ListAccountsOptions = {},
 ): Promise<ReconciliationAccount[]> {
+  const { accounts, failures } = await readAccounts(supabase, companyId, options)
+  for (const [read, error] of failures) {
+    if (read !== 'bank_status') throw error
+  }
+  return accounts
+}
+
+async function readAccounts(
+  supabase: SupabaseClient,
+  companyId: string,
+  options: ListAccountsOptions,
+): Promise<{ accounts: ReconciliationAccount[]; failures: Map<ReconciliationFailedRead, unknown> }> {
+  const failures = new Map<ReconciliationFailedRead, unknown>()
   const today = options.today ?? todayIsoStockholm()
   const withStatus = options.withStatus ?? true
   const window = {
@@ -315,6 +355,7 @@ export async function listReconciliationAccounts(
   // accounts; the rail shows "avstämt t.o.m." next to the live status. A
   // failed read must not hide the accounts.
   const signoffsRead = getLatestSignoffs(supabase, companyId).catch((err) => {
+    failures.set('signoffs', err)
     log.warn('sign-off read failed', { companyId, error: err instanceof Error ? err.message : String(err) })
     return new Map<string, Awaited<ReturnType<typeof getLatestSignoff>>>()
   })
@@ -363,6 +404,7 @@ export async function listReconciliationAccounts(
         try {
           status = await bankStatus(supabase, companyId, a, window, today, connectionSyncedAt, syncedAtRead)
         } catch (err) {
+          failures.set('bank_status', err)
           log.warn('bank status failed for account', {
             companyId,
             cashAccountId: a.id,
@@ -422,6 +464,7 @@ export async function listReconciliationAccounts(
     }
     return null
   })().catch((err) => {
+    failures.set('skattekonto', err)
     log.warn('skattekonto status failed', {
       companyId,
       error: err instanceof Error ? err.message : String(err),
@@ -441,6 +484,7 @@ export async function listReconciliationAccounts(
     signoffs,
     withStatus,
   }).catch((err): ReconciliationAccount[] => {
+    failures.set('manual', err)
     log.warn('manual accounts failed', { companyId, error: err instanceof Error ? err.message : String(err) })
     return []
   })
@@ -448,7 +492,10 @@ export async function listReconciliationAccounts(
   const [bankAccounts, skattekonto, manual] = await Promise.all([bankAccountsRead, skattekontoRead, manualRead])
   const manualAccounts = skattekonto ? manual.filter((a) => a.account_number !== skattekonto.account_number) : manual
 
-  return [...bankAccounts, ...(skattekonto ? [skattekonto] : []), ...manualAccounts]
+  const accounts = [...bankAccounts, ...(skattekonto ? [skattekonto] : []), ...manualAccounts]
+  // Null says an account was never signed off, which is not known here.
+  if (failures.has('signoffs')) for (const account of accounts) delete account.signed_off_through
+  return { accounts, failures }
 }
 
 export interface GetAccountStatusOptions {
@@ -502,26 +549,26 @@ export async function getAccountStatus(
     // The bank's balance against the books on the bank's own day (or on
     // balanceCheckOn), beside the movement bridge (lib/reconciliation/bank-balance-check.ts). Read for one
     // account only: the rail stays one status read per account. A failed read
-    // costs this block, never the status.
+    // costs this block, never the status, and says so (READ_FAILED).
     const [bank, balanceCheck] = await Promise.all([
       bankStatus(supabase, companyId, account, window, today),
       (options.balanceCheckOn
         ? checkBankBalance(supabase, companyId, account, { on: options.balanceCheckOn })
         : checkBankBalance(supabase, companyId, account)
-      ).catch((err) => {
+      ).catch((err): BankBalanceCheckResult => {
         log.warn('bank balance check failed', {
           companyId,
           cashAccountId: account.id,
           error: err instanceof Error ? err.message : String(err),
         })
-        return null
+        return { check: null, refusal: 'READ_FAILED' }
       }),
     ])
     status = bank
     status.bank = {
       ...status.bank,
-      balance_check: balanceCheck?.check ?? null,
-      balance_check_refusal: balanceCheck?.refusal ?? null,
+      balance_check: balanceCheck.check,
+      balance_check_refusal: balanceCheck.refusal,
     }
   }
   if (parsed.kind === 'manual') {
@@ -533,12 +580,12 @@ export async function getAccountStatus(
   if (!status) return null
 
   // The latest active sign-off rides along on every status read (page, v1,
-  // MCP) so "avstämt t.o.m." never needs a second call.
+  // MCP) so "avstämt t.o.m." never needs a second call. Left out when it
+  // could not be read: null says there is none.
   try {
     status.signoff = await getLatestSignoff(supabase, companyId, accountKey)
   } catch (err) {
     log.warn('sign-off read failed', { companyId, accountKey, error: err instanceof Error ? err.message : String(err) })
-    status.signoff = null
   }
 
   // A manual account without a system specification has no live outside

@@ -4,7 +4,7 @@ import { Fragment, useMemo, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import useSWR from 'swr'
-import { useTranslations } from 'next-intl'
+import { useLocale, useTranslations } from 'next-intl'
 import { TH_CLASS, TD_CLASS, QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { DefEmpty } from '@/components/ui/detail-section'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -30,20 +30,22 @@ import { useCashAccounts } from '@/lib/reference-data/hooks'
 import { useCompany } from '@/contexts/CompanyContext'
 import type { CashAccount } from '@/types'
 import { reconciliationHref } from '@/lib/reconciliation/account-links'
-import { parseAccountKey, type ReconciliationAccount } from '@/lib/reconciliation/schemas'
+import { parseAccountKey, type ReconciliationAccount, type ReconciliationFailedRead } from '@/lib/reconciliation/schemas'
 import type { ReconciliationDue } from '@/lib/worklist/categories'
 
 interface AccountList {
   accounts: ReconciliationAccount[]
   /** What Hem's "Konton att stämma av" counts, by the same read (lib/worklist/categories.ts). */
   due: ReconciliationDue | null
+  /** What could not be read, so what the list does not hold. */
+  failed_reads: ReconciliationFailedRead[]
 }
 
 async function fetchAccounts(url: string): Promise<AccountList> {
   const res = await fetch(url)
   if (!res.ok) throw new Error(`${url} ${res.status}`)
   const json = (await res.json()) as { data?: Partial<AccountList> }
-  return { accounts: json.data?.accounts ?? [], due: json.data?.due ?? null }
+  return { accounts: json.data?.accounts ?? [], due: json.data?.due ?? null, failed_reads: json.data?.failed_reads ?? [] }
 }
 
 const COLUMNS = 7
@@ -65,7 +67,9 @@ const DETAIL_COLUMN_CLASS = 'hidden @min-[720px]:table-cell'
  * account's reconciliation. The accounts Hem's "Konton att stämma av" counts
  * are named above the table with the date they should be signed off through,
  * and carry the amber chip in their row. The mark in front of the name says
- * where the money comes from, so there is no source column.
+ * where the money comes from, so there is no source column. What could not be
+ * read is named above the table and says "okänt" in its row, never a dash or
+ * "aldrig".
  *
  * The route is read without a window, so the counts and the unexplained
  * difference cover 1 January to today: the service default the v1 API and
@@ -92,6 +96,7 @@ export default function AccountsOverview({ autorun = false }: { autorun?: boolea
   const tParm = useTranslations('bokslutsbilagor')
   const tRemove = useTranslations('settings_voucher_series')
   const tLedger = useTranslations('bank_ledger_change')
+  const locale = useLocale()
   const router = useRouter()
   const { data, isLoading, error, mutate } = useSWR<AccountList>('/api/reconciliation/accounts?with_due=true', fetchAccounts)
   const [manualOpen, setManualOpen] = useState(false)
@@ -110,6 +115,7 @@ export default function AccountsOverview({ autorun = false }: { autorun?: boolea
   }
   const { savingId, setEnabled, makePrimary } = useBankAccountActions(refreshAll)
   const accounts = data?.accounts ?? []
+  const failedReads = data?.failed_reads ?? []
   const dueKeys = new Set(data?.due?.account_keys)
   const due = accounts.filter((a) => dueKeys.has(a.account_key))
   const dueThrough = data?.due ? formatDate(data.due.through) : ''
@@ -129,7 +135,12 @@ export default function AccountsOverview({ autorun = false }: { autorun?: boolea
 
   const renderRow = (a: ReconciliationAccount) => {
     const review = toReview(a)
-    const signedOff = a.signed_off_through ? formatDate(a.signed_off_through) : tRec('v2_never')
+    // The status is asked for, so an account without one could not be read;
+    // the sign-off date is left out when the sign-offs could not be.
+    const statusUnread = a.status === null
+    const signedOff = a.signed_off_through
+      ? formatDate(a.signed_off_through)
+      : tRec(a.signed_off_through === null ? 'v2_never' : 'tile_unknown')
     const lastRead = lastReadFor(a)
     const unexplained = a.status?.unexplained_difference ?? null
     // Green only when the account is reconciled: a zero with open rows is
@@ -197,10 +208,10 @@ export default function AccountsOverview({ autorun = false }: { autorun?: boolea
           )}
         </td>
         <td className={cn(TD_CLASS, DETAIL_COLUMN_CLASS, 'whitespace-nowrap text-muted-foreground')} data-ph-mask>
-          {review > 0 ? tRec('v2_rows_open', { count: review }) : <DefEmpty />}
+          {review > 0 ? tRec('v2_rows_open', { count: review }) : statusUnread ? tRec('tile_unknown') : <DefEmpty />}
         </td>
         <td className={cn(TD_CLASS, DETAIL_COLUMN_CLASS, 'whitespace-nowrap text-right tabular-nums', tone)} data-ph-mask>
-          {unexplained == null ? <DefEmpty /> : formatRowAmount(unexplained, a.currency)}
+          {unexplained != null ? formatRowAmount(unexplained, a.currency) : statusUnread ? tRec('tile_unknown') : <DefEmpty />}
         </td>
         <td className={cn(TD_CLASS, 'whitespace-nowrap text-right tabular-nums')} data-ph-mask>
           {a.balance != null ? formatRowAmount(a.balance, a.currency) : <DefEmpty />}
@@ -249,6 +260,12 @@ export default function AccountsOverview({ autorun = false }: { autorun?: boolea
       {error && data ? (
         <AttnLine className="mb-3" action={{ label: tCommon('retry'), onClick: () => void mutate() }}>
           {tCommon('refresh_failed')}
+        </AttnLine>
+      ) : failedReads.length > 0 ? (
+        <AttnLine className="mb-3" action={{ label: tCommon('retry'), onClick: () => void mutate() }}>
+          {t('unread_line', {
+            parts: new Intl.ListFormat(locale, { type: 'conjunction' }).format(failedReads.map((read) => t(`unread_${read}`))),
+          })}
         </AttnLine>
       ) : due.length > 0 ? (
         // What the Hem row asked for, in its own words: which accounts, and
@@ -301,7 +318,7 @@ export default function AccountsOverview({ autorun = false }: { autorun?: boolea
               </tr>
             ) : (
               <>
-                {fed.length === 0 ? (
+                {fed.length === 0 && !failedReads.includes('skattekonto') ? (
                   <tr>
                     <td colSpan={COLUMNS} className={cn(TD_CLASS, '!pl-0 py-8 text-muted-foreground')}>
                       {t('empty')}{' '}

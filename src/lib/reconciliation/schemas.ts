@@ -161,6 +161,11 @@ export const ReconciliationAccountSchema = z.object({
   currency: z.string(),
   logo_url: z.string().nullable(),
   source: ReconciliationSourceSchema,
+  /**
+   * Null when it was not asked for, and for a bank account whose status could
+   * not be read (failed_reads then holds bank_status): not known, never
+   * reconciled and never without open rows.
+   */
   status: z
     .object({
       state: ReconciliationStateSchema,
@@ -176,7 +181,7 @@ export const ReconciliationAccountSchema = z.object({
     .nullable(),
   /** Another enabled cash account shares this IBAN and currency (reconnect duplicate). */
   superseded_by: AccountKeySchema.nullable(),
-  /** through_date of the latest active sign-off, null when the account was never signed off. */
+  /** through_date of the latest active sign-off, null when the account was never signed off, absent when the sign-offs could not be read. */
   signed_off_through: z.string().nullable().optional(),
   /** Balance the outside last reported (bank or Skatteverket saldo); null when unknown, absent for manual accounts. */
   balance: z.number().nullable().optional(),
@@ -184,6 +189,24 @@ export const ReconciliationAccountSchema = z.object({
   balance_at: z.string().nullable().optional(),
 })
 export type ReconciliationAccount = z.infer<typeof ReconciliationAccountSchema>
+
+/**
+ * What could not be read when the account list was put together. The list
+ * holds everything else, so it is not whole: nothing may be said about all
+ * accounts from it, and an account missing from it may exist.
+ *
+ *   bank_status  a bank account is listed without its status
+ *   skattekonto  the skattekonto is not listed
+ *   manual       the other balance accounts are not listed
+ *   signoffs     signed_off_through is left out on every account
+ */
+export const ReconciliationFailedReadSchema = z.enum(['bank_status', 'skattekonto', 'manual', 'signoffs'])
+export type ReconciliationFailedRead = z.infer<typeof ReconciliationFailedReadSchema>
+
+/** Whether accounts are missing from the list, not only a status or a date in it: an account that is not there may exist. */
+export function lacksAccounts(failedReads: readonly ReconciliationFailedRead[]): boolean {
+  return failedReads.includes('skattekonto') || failedReads.includes('manual')
+}
 
 /** One explanatory line of the bridge: label + amount + the filter that lists its rows. */
 export const BridgeLineSchema = z.object({
@@ -489,7 +512,7 @@ export const ReconciliationStatusSchema = z.object({
   bank: z.record(z.string(), z.unknown()).nullable(),
   /** Balances and specification for the manual kind; absent on the other kinds. */
   manual: ManualStatusBlockSchema.nullable().optional(),
-  /** Latest active sign-off on the account (lib/reconciliation/signoff.ts); null when none. */
+  /** Latest active sign-off on the account (lib/reconciliation/signoff.ts); null when none, absent when it could not be read. */
   signoff: ReconciliationSignoffSchema.nullable().optional(),
 })
 export type ReconciliationStatus = z.infer<typeof ReconciliationStatusSchema>

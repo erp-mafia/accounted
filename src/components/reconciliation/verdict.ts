@@ -29,3 +29,12 @@ export function lacksSkatteverketSaldo(status: Pick<ReconciliationStatus, 'kind'
 export function skatteverketNotConnected(status: Pick<ReconciliationStatus, 'kind' | 'skattekonto'>): boolean {
   return status.kind === 'skattekonto' && status.skattekonto?.saldo_missing_reason === 'not_connected'
 }
+
+/**
+ * The bank's balance could not be held against the books this time. The
+ * period's movements may agree, but that the bank and the books do is then
+ * not known, so the page says neither that nor nothing.
+ */
+export function bankBalanceUnread(status: Pick<ReconciliationStatus, 'kind' | 'bank'>): boolean {
+  return status.kind === 'bank' && (status.bank as { balance_check_refusal?: string | null } | null)?.balance_check_refusal === 'READ_FAILED'
+}

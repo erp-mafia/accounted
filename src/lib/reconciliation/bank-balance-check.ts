@@ -71,7 +71,8 @@ export interface BankBalanceCheck {
   rest: number
 }
 
-export type BankBalanceCheckRefusal = 'NO_BANK_BALANCE' | 'FOREIGN_CURRENCY_ACCOUNT' | 'NO_FISCAL_PERIOD'
+/** Why there is no check. READ_FAILED: it could not be read (the callers' word for a check that threw), so nothing is known about the balance. */
+export type BankBalanceCheckRefusal = 'NO_BANK_BALANCE' | 'FOREIGN_CURRENCY_ACCOUNT' | 'NO_FISCAL_PERIOD' | 'READ_FAILED'
 
 export type BankBalanceCheckResult =
   | { check: BankBalanceCheck; refusal: null }

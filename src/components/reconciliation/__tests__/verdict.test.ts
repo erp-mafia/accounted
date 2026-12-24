@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { lacksSkatteverketSaldo, sidesAgree, skatteverketNotConnected } from '../verdict'
+import { bankBalanceUnread, lacksSkatteverketSaldo, sidesAgree, skatteverketNotConnected } from '../verdict'
 
 function skvBlock(reason: 'not_connected' | 'not_fetched' | null) {
   return {
@@ -43,5 +43,15 @@ describe('reconciliation verdict', () => {
     expect(skatteverketNotConnected({ kind: 'skattekonto', skattekonto: skvBlock(null) })).toBe(false)
     expect(skatteverketNotConnected({ kind: 'skattekonto', skattekonto: null })).toBe(false)
     expect(skatteverketNotConnected({ kind: 'bank', skattekonto: skvBlock('not_connected') })).toBe(false)
+  })
+
+  // The page said "Banken och bokföringen stämmer" in green when the balance
+  // comparison had failed: a check that was not made is no agreement.
+  it('does not know the bank balance when it could not be read, only then', () => {
+    expect(bankBalanceUnread({ kind: 'bank', bank: { balance_check: null, balance_check_refusal: 'READ_FAILED' } })).toBe(true)
+    expect(bankBalanceUnread({ kind: 'bank', bank: { balance_check: null, balance_check_refusal: 'NO_BANK_BALANCE' } })).toBe(false)
+    expect(bankBalanceUnread({ kind: 'bank', bank: { balance_check: {}, balance_check_refusal: null } })).toBe(false)
+    expect(bankBalanceUnread({ kind: 'bank', bank: null })).toBe(false)
+    expect(bankBalanceUnread({ kind: 'manual', bank: null })).toBe(false)
   })
 })
