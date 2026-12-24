@@ -290,8 +290,9 @@ export function SupplierPaymentDialog({
         setDuplicate(null)
         await onPaid()
       }
-    } catch (err) {
-      setDialogFailure(`${t('payment_failed_title')}: ${getErrorMessage(err, { context: 'supplier_invoice' })}`)
+    } catch {
+      // No answer: the payment may be booked, and nothing stops a second part payment.
+      setDialogFailure(t('payment_no_answer'))
     } finally {
       setIsProcessing(false)
     }
@@ -321,8 +322,9 @@ export function SupplierPaymentDialog({
           />
           <Tabs value={payTab} onValueChange={(v) => setPayTab(v as 'new' | 'existing')}>
             <TabsList className="grid w-full grid-cols-2">
-              <TabsTrigger value="new">{t('tab_new_payment')}</TabsTrigger>
-              <TabsTrigger value="existing">{t('tab_existing_voucher')}</TabsTrigger>
+              {/* While a payment is on its way everything stands still: what is booked is what the dialog shows. */}
+              <TabsTrigger value="new" disabled={isProcessing}>{t('tab_new_payment')}</TabsTrigger>
+              <TabsTrigger value="existing" disabled={isProcessing}>{t('tab_existing_voucher')}</TabsTrigger>
             </TabsList>
             <TabsContent value="new" className="mt-4">
               <div className="space-y-4">
@@ -334,6 +336,7 @@ export function SupplierPaymentDialog({
                     value={paymentDate}
                     max={todayIsoStockholm()}
                     onChange={(e) => setPaymentDate(e.target.value)}
+                    disabled={isProcessing}
                     className="w-full sm:w-48"
                   />
                 </div>
@@ -348,6 +351,7 @@ export function SupplierPaymentDialog({
                       // A SEK figure typed for one amount says nothing about another.
                       setPaySek('')
                     }}
+                    disabled={isProcessing}
                   />
                   <p className="text-xs text-muted-foreground">
                     {t('remaining_to_pay', { amount: formatAmount(invoice.remaining_amount), currency: invoice.currency })}
@@ -362,7 +366,7 @@ export function SupplierPaymentDialog({
                       value={paySek}
                       onChange={(e) => setPaySek(e.target.value)}
                       placeholder={markPaidPreview?.paid_sek != null ? formatAmount(markPaidPreview.paid_sek) : undefined}
-                      disabled={editor.isEdited}
+                      disabled={editor.isEdited || isProcessing}
                       className="w-full sm:w-48 text-right tabular-nums"
                     />
                     {markPaidPreview?.paid_sek != null && (
@@ -382,6 +386,7 @@ export function SupplierPaymentDialog({
                       value={paymentAccount}
                       accounts={paymentAccounts}
                       onChange={setPaymentAccount}
+                      disabled={isProcessing}
                     />
                   )}
                   <p className="text-xs text-muted-foreground">{t('payment_account_help')}</p>
@@ -423,9 +428,9 @@ export function SupplierPaymentDialog({
 
                 <BankAppQrDisclosure qr={bankAppQr} />
 
-                <div className="flex justify-end gap-2">
+                <div className="flex justify-end gap-2" data-dialog-footer="">
                   {dialogFailure && <DialogFailure>{dialogFailure}</DialogFailure>}
-                  <Button variant="ghost" onClick={() => onOpenChange(false)}>
+                  <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={isProcessing}>
                     {t('cancel')}
                   </Button>
                   <Button
@@ -515,7 +520,7 @@ export function SupplierPaymentDialog({
             </div>
             <DialogFooter>
               {dialogFailure && <DialogFailure>{dialogFailure}</DialogFailure>}
-              <Button variant="ghost" onClick={() => setDuplicate(null)}>
+              <Button variant="ghost" onClick={() => setDuplicate(null)} disabled={isProcessing}>
                 {t('cancel')}
               </Button>
               <Button variant="outline" onClick={() => duplicate && handleMarkPaid(duplicate.payment)} disabled={isProcessing} loading={isProcessing}>

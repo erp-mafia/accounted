@@ -11254,6 +11254,7 @@
     "approved_title": "Attesterad",
     "approved_description": "Fakturan är attesterad och kan betalas",
     "payment_failed_title": "Betalning misslyckades",
+    "payment_no_answer": "Vi fick inget svar, så betalningen kan ha bokförts. Ladda om sidan och se vad som är betalt innan du registrerar den igen.",
     "paid_title": "Betald",
     "partial_payment_title": "Delbetalning registrerad",
     "amount_registered_description": "{amount} registrerat",

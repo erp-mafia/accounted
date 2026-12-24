@@ -11254,6 +11254,7 @@
     "approved_title": "Approved",
     "approved_description": "The invoice has been approved",
     "payment_failed_title": "Payment failed",
+    "payment_no_answer": "We got no answer, so the payment may have been booked. Reload the page and see what is paid before you register it again.",
     "paid_title": "Paid",
     "partial_payment_title": "Partial payment registered",
     "amount_registered_description": "{amount} registered",
