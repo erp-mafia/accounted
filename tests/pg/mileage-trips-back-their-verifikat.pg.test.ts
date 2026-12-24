@@ -4,7 +4,7 @@ import { seedCompany, insertPostedJournalEntry, insertTransaction } from './fixt
 
 /**
  * A milersättning verifikat is backed by the körjournal trips booked onto it
- * (migration 20261222160000).
+ * (migration 20261224024500).
  *
  * Booking the körjournal posts one 'manual' verifikat for the period and
  * stamps each trip booked with its id; those rows are its underlag (BFL 5 kap
