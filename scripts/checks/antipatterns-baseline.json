@@ -721,7 +721,6 @@
       "components/reports/lazy-views/VatDeclarationView.tsx": 94,
       "components/reports/NEDeclarationView.tsx": 16,
       "components/reports/PeriodiskSammanstallningView.tsx": 19,
-      "components/reports/SkatteverketPanel.tsx": 62,
       "components/salary/EmployeeBenefitsPanel.tsx": 6,
       "components/settings/AccountingFrameworkForm.tsx": 5,
       "components/settings/BankNameCombobox.tsx": 1,
