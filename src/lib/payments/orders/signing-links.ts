@@ -234,6 +234,9 @@ async function checkBasket(ctx: OperationContext, input: IssuePaymentSigningLink
     ])
     if (inSigning.error) throw inSigning.error
     const signing = (inSigning.data ?? []) as Array<{ id: string; status: PaymentOrderStatus }>
+    // A bank that takes the second signature in its online bank has nothing to sign on the page.
+    const waiting = orders.filter((o) => o.status === 'awaiting_second_signer').map((o) => o.id)
+    if (!secondSignatureHere(waiting, viaApi)) return { ok: false, code: 'PAYMENT_SECOND_SIGNATURE_IN_ONLINE_BANK' }
     // The second signature signs the whole basket: the page shows every payment in it that waits.
     // One the bank has not answered about yet may wait too, so the link is made once it has.
     const unanswered = signing.filter((o) => WAITING_AT_BANK.has(o.status)).map((o) => o.id)
@@ -241,15 +244,13 @@ async function checkBasket(ctx: OperationContext, input: IssuePaymentSigningLink
       return {
         ok: false,
         code: 'PAYMENT_ORDERS_WRONG_STATUS',
-        messageSv: 'Banken har inte svarat om alla betalningar i signeringen än. Den andra signaturen gäller alla, så försök igen om en stund.',
-        messageEn: 'The bank has not answered about every payment in the signing yet. The second signature covers them all, so try again in a while.',
-        details: { reason: 'second_signature_waits_for_the_bank', bank_confirming: unanswered },
+        messageSv: 'Banken har inte svarat om alla betalningar i signeringen än. Den andra signaturen gäller alla, så försök igen om en stund, eller kontrasignera på Betalningar, där alla visas.',
+        messageEn: 'The bank has not answered about every payment in the signing yet. The second signature covers them all, so try again in a while, or countersign on the Payments page, which shows them all.',
+        details: { bank_confirming: unanswered },
       }
     }
     const missing = signing.filter((o) => o.status === 'awaiting_second_signer' && !ids.includes(o.id)).map((o) => o.id)
     if (missing.length > 0) return { ok: false, code: 'PAYMENT_ORDERS_WRONG_STATUS', details: { reason: 'second_signature_names_every_payment', missing } }
-    // A bank that takes the second signature in its online bank has nothing to sign on the page.
-    if (!secondSignatureHere(ids, viaApi)) return { ok: false, code: 'PAYMENT_SECOND_SIGNATURE_IN_ONLINE_BANK' }
   } else {
     const notApproved = orders.filter((o) => o.status !== 'approved' || o.outcome_unknown_at)
     if (notApproved.length > 0) {

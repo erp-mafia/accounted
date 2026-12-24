@@ -210,9 +210,15 @@ describe('issuePaymentSigningLink', () => {
         code: 'PAYMENT_ORDERS_WRONG_STATUS',
         messageSv: expect.stringContaining('Banken har inte svarat om alla betalningar'),
         messageEn: expect.stringContaining('has not answered about every payment'),
-        details: { reason: 'second_signature_waits_for_the_bank', bank_confirming: ['o2'] },
+        details: { bank_confirming: ['o2'] },
       })
       expect(inserted()).toEqual([])
+    })
+
+    it('names the online bank at once where it takes the second signature: no wait gives a link', async () => {
+      db.setTable('payment_orders', [{ data: [second[0]!] }, { data: [second[0]!, { ...second[1]!, status: 'awaiting_signature' }] }])
+      db.setTable('payment_order_events', { data: [{ payment_order_id: 'o1', detail: {} }] })
+      expect(await issuePaymentSigningLink(ctx, { orderIds: ['o1'] })).toMatchObject({ ok: false, code: 'PAYMENT_SECOND_SIGNATURE_IN_ONLINE_BANK' })
     })
 
     it('leaves out a payment of the signing the bank took on one signature', async () => {
