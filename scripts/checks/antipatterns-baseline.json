@@ -693,7 +693,6 @@
       "components/bookkeeping/RattelseExplainer.tsx": 1,
       "components/bookkeeping/VoucherLinesTable.tsx": 1,
       "components/bookkeeping/year-end/AccrualsStep.tsx": 14,
-      "components/bookkeeping/year-end/DepreciationPanel.tsx": 62,
       "components/bookkeeping/year-end/DispositionsStep.tsx": 40,
       "components/bookkeeping/year-end/EfDeclarationSection.tsx": 43,
       "components/bookkeeping/year-end/ExecuteStep.tsx": 15,
