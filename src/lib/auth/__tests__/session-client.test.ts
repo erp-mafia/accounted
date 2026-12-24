@@ -13,6 +13,7 @@ vi.mock('@/lib/analytics/reset', () => ({ resetAnalyticsIdentity: mocks.resetAna
 vi.mock('@/lib/auth/browser-session-cookies', () => ({ scrubAuthCookies: mocks.scrub }))
 
 import {
+  authCallUnanswered,
   fetchSessionUser,
   onSignedOutElsewhere,
   signInWithPassword,
@@ -74,6 +75,21 @@ describe('sign-in helpers', () => {
 
     fetchMock.mockRejectedValueOnce(new TypeError('offline'))
     expect((await signInWithPassword({ email: 'a@b.se', password: 'x' })).error).toMatchObject({ code: 'network_error', status: 0 })
+  })
+
+  it('tells a link or a code that nobody checked from one that was refused', async () => {
+    const verify = async () => {
+      const { error } = await verifyOtp({ type: 'recovery', token_hash: 'h' })
+      return error && authCallUnanswered(error)
+    }
+    fetchMock.mockRejectedValueOnce(new TypeError('offline'))
+    expect(await verify()).toBe(true)
+    fetchMock.mockResolvedValueOnce(json(503, { error: { code: 'AUTH_UNAVAILABLE', message: 'x' } }))
+    expect(await verify()).toBe(true)
+    fetchMock.mockResolvedValueOnce(json(429, { error: 'För många förfrågningar.' }))
+    expect(await verify()).toBe(true)
+    fetchMock.mockResolvedValueOnce(json(403, { error: { code: 'otp_expired', message: 'x' } }))
+    expect(await verify()).toBe(false)
   })
 })
 

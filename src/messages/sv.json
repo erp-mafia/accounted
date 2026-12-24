@@ -4416,7 +4416,8 @@
     "other_subtitle": "Bekräfta för att fortsätta.",
     "other_button": "Fortsätt",
     "verifying": "Verifierar…",
-    "hint": "Av säkerhetsskäl används länken först när du klickar på knappen."
+    "hint": "Av säkerhetsskäl används länken först när du klickar på knappen.",
+    "unchecked": "Inloggningstjänsten svarar inte just nu. Försök igen om en stund."
   },
   "customer_detail": {
     "back": "Tillbaka till kunder",

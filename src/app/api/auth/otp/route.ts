@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { createClient, createServiceClient } from '@/lib/supabase/server'
 import { validateBody } from '@/lib/api/validate'
+import { authGaveNoAnswer, authUnavailableApiResponse } from '@/lib/auth/auth-unavailable'
 import { settlePendingBankIdLink } from '@/lib/auth/pending-bankid'
 import { createLogger } from '@/lib/logger'
 import {
@@ -66,6 +67,8 @@ export async function POST(request: Request) {
 
   if (error || !data.session) {
     log.warn('verifyOtp rejected', { type: input.type, status: error?.status, code: error?.code })
+    // Not checked is not refused: the same link or code may be sent again.
+    if (authGaveNoAnswer(error)) return authUnavailableApiResponse(null, 'sign-in')
     return gotrueErrorResponse(error ?? { code: 'otp_invalid', status: 400 })
   }
 
