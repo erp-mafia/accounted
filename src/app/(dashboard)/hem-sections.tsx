@@ -37,6 +37,7 @@ import {
   listDocumentsToSign,
   listExpensePayoutsDue,
   listPaymentsFailedDue,
+  listPaymentsPaidTwiceDue,
   listPaymentsToSignDue,
   listPaymentsVerificationDue,
   listReturnsToSign,
@@ -399,6 +400,9 @@ export async function HemPanesSection({
   // And for the bank payments that did not go through: the count is the
   // list's length.
   const paymentsFailedPromise = listPaymentsFailedDue(supabase, companyId)
+  // And for payments that seem to have left the account twice: one row per
+  // extra bank row, the count is the list's length.
+  const paymentsPaidTwicePromise = listPaymentsPaidTwiceDue(supabase, companyId)
   // And the supplier invoices that wait to be paid: one Betala row, without
   // the ones the failed-payment rows above already show.
   const attestedToPayPromise = listAttestedToPayDue(supabase, companyId, { paymentsFailed: paymentsFailedPromise })
@@ -440,6 +444,7 @@ export async function HemPanesSection({
     documentsToSign,
     returnsToSign,
     paymentsFailed,
+    paymentsPaidTwice,
     attestedToPay,
     paymentsToSign,
     nextDeadlineRes,
@@ -464,6 +469,7 @@ export async function HemPanesSection({
         paymentsVerificationDue: paymentsVerificationPromise,
         supplierPayeeChangesDue: supplierPayeeChangesPromise,
         paymentsFailedDue: paymentsFailedPromise,
+        paymentsPaidTwiceDue: paymentsPaidTwicePromise,
         openSuggestions: openSuggestionsPromise,
         documentsToSign: documentsToSignPromise,
         returnsToSign: returnsToSignPromise,
@@ -491,6 +497,7 @@ export async function HemPanesSection({
       documentsToSignPromise,
       returnsToSignPromise,
       paymentsFailedPromise,
+      paymentsPaidTwicePromise,
       attestedToPayPromise,
       paymentsToSignPromise,
       // Hem's glance line: the next open deadline from today on (the same
@@ -628,6 +635,7 @@ export async function HemPanesSection({
       paymentsVerification={paymentsVerification}
       supplierPayeeChanges={supplierPayeeChanges}
       paymentsFailed={paymentsFailed}
+      paymentsPaidTwice={paymentsPaidTwice}
       invoiceSets={suggestedMatches.filter((m) => (m.allocations?.length ?? 0) > 0)}
       suggestions={openSuggestions}
       openQuestions={openQuestions}

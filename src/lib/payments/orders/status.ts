@@ -159,6 +159,13 @@ export function paymentOrderWaitsFor(order: { status: PaymentOrderStatus | strin
 export const SIGNING_FINISHED_BATCH_STATUSES: ReadonlySet<string> = new Set(['signed', 'awaiting_second_signer'])
 
 /**
+ * The codes with which the bank itself ends a payment (provider_status):
+ * cancelled, rejected. The lifecycle trigger ends a signed payment on the same
+ * two.
+ */
+export const BANK_ENDED_PROVIDER_STATUSES = ['CANC', 'RJCT'] as const
+
+/**
  * How long the status sync keeps asking about a BankID the bank still reports
  * open, or cannot read: far past any BankID's own life. Past it the orders go
  * back to 'submitted', as every unfinished signing did before crm#1470, and

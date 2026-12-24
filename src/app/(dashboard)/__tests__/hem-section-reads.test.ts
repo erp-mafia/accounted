@@ -73,6 +73,7 @@ vi.mock('@/lib/worklist', () => {
     listDocumentsToSign: reads.listDocumentsToSign,
     listExpensePayoutsDue: none,
     listPaymentsFailedDue: none,
+    listPaymentsPaidTwiceDue: none,
     listPaymentsToSignDue: none,
     listPaymentsVerificationDue: none,
     listReturnsToSign: reads.listReturnsToSign,

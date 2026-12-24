@@ -40,6 +40,7 @@ vi.mock('../categories', () => ({
   countDocumentsToSign: vi.fn().mockResolvedValue(0),
   listReturnsToSign: vi.fn().mockResolvedValue([]),
   countPaymentsFailedDue: vi.fn().mockResolvedValue(0),
+  countPaymentsPaidTwiceDue: vi.fn().mockResolvedValue(0),
   countAttestedToPayDue: vi.fn().mockResolvedValue(0),
   countPaymentsToSignDue: vi.fn().mockResolvedValue(0),
   // The real watcher's contract: run the reads, report the categories whose
@@ -161,6 +162,7 @@ describe('getWorklistCounts', () => {
       documents_to_sign: 0,
       return_to_sign: 0,
       payment_failed: 0,
+      payment_paid_twice: 0,
       attested_to_pay: 0,
       payments_to_sign: 0,
     })
@@ -197,6 +199,20 @@ describe('getWorklistCounts', () => {
     expect(second.counts.payment_failed).toBe(1)
     expect(second.total).toBe(32)
     expect(countPaymentsFailedDue).not.toHaveBeenCalled()
+  })
+
+  it('counts the payments that seem to have left twice, from a caller-supplied list when given', async () => {
+    const { countPaymentsPaidTwiceDue } = await import('../categories')
+    const base = (await getWorklistCounts(supabase, 'company-1', { paymentsPaidTwiceDue: [] })).total
+    expect(countPaymentsPaidTwiceDue).not.toHaveBeenCalled()
+    vi.mocked(countPaymentsPaidTwiceDue).mockResolvedValueOnce(4)
+    const counted = await getWorklistCounts(supabase, 'company-1')
+    expect(counted.counts.payment_paid_twice).toBe(4)
+    expect(counted.total).toBe(base + 4)
+    expect(countPaymentsPaidTwiceDue).toHaveBeenCalledWith(supabase, 'company-1')
+    const given = await getWorklistCounts(supabase, 'company-1', { paymentsPaidTwiceDue: Promise.resolve([{ transaction_id: 't1' }] as never[]) })
+    expect(given.counts.payment_paid_twice).toBe(1)
+    expect(given.total).toBe(base + 1)
   })
 
   it('counts the invoices to pay as one row in the total, from a caller-supplied value when given', async () => {

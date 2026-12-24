@@ -5,6 +5,7 @@ import type {
   DocumentToSignDue,
   ExpensePayoutDue,
   PaymentFailedDue,
+  PaymentPaidTwiceDue,
   PaymentsToSignDue,
   PaymentsVerificationDue,
   ReturnToSignDue,
@@ -42,6 +43,7 @@ import {
   countReminderBatchReady,
   getOverdueInvoicesDue,
   countPaymentsFailedDue,
+  countPaymentsPaidTwiceDue,
   countPaymentsToSignDue,
   countPaymentsVerificationDue,
   countPendingOperations,
@@ -121,6 +123,12 @@ export interface GetWorklistCountsOptions {
    * second read.
    */
   paymentsFailedDue?: PaymentFailedDue[] | Promise<PaymentFailedDue[]>
+  /**
+   * The payments that seem to have left the account twice the caller is
+   * already fetching (Hem renders one row each): the count is the list's
+   * length instead of a second read.
+   */
+  paymentsPaidTwiceDue?: PaymentPaidTwiceDue[] | Promise<PaymentPaidTwiceDue[]>
   /**
    * The open suggestions the caller is already fetching (Hem renders one
    * Förslag card each, at most three): the count is the list's length
@@ -208,6 +216,7 @@ export async function getWorklistCounts(
       documentsToSign,
       returnToSign,
       paymentFailed,
+      paymentPaidTwice,
       attestedToPay,
       paymentsToSign,
       openBankRows,
@@ -270,6 +279,9 @@ export async function getWorklistCounts(
     options.paymentsFailedDue
       ? Promise.resolve(options.paymentsFailedDue).then((rows) => rows.length)
       : countPaymentsFailedDue(supabase, companyId),
+    options.paymentsPaidTwiceDue
+      ? Promise.resolve(options.paymentsPaidTwiceDue).then((rows) => rows.length)
+      : countPaymentsPaidTwiceDue(supabase, companyId),
     options.attestedToPayDue !== undefined
       ? Promise.resolve(options.attestedToPayDue).then((due) => due?.count ?? 0)
       : countAttestedToPayDue(supabase, companyId),
@@ -319,6 +331,7 @@ export async function getWorklistCounts(
       documents_to_sign: documentsToSign,
       return_to_sign: returnToSign,
       payment_failed: paymentFailed,
+      payment_paid_twice: paymentPaidTwice,
       attested_to_pay: attestedToPay,
       payments_to_sign: paymentsToSign,
     },
@@ -353,6 +366,7 @@ export async function getWorklistCounts(
       documentsToSign +
       returnToSign +
       paymentFailed +
+      paymentPaidTwice +
       // One payment run, however many invoices it pays (lib/worklist/types.ts).
       (attestedToPay > 0 ? 1 : 0) +
       // One visit to Betalningar, however many payments wait there.
