@@ -669,17 +669,19 @@ async function loadPaidRunForBooking(
     return { ok: false, code: 'SALARY_RUN_BOOK_NOT_PAID', details: { current_status: status } }
   }
 
-  const ahead = paymentDateAheadRefusal(run, args.confirmPaymentDateAhead)
-  if (ahead) return ahead
-
-  const periodRefusal = await bookingPeriodRefusal(supabase, args.companyId, run, dryRun)
-  if (periodRefusal) return periodRefusal
-
+  // First, as in the walk below: no other date and no unlocked period would
+  // let this roster be booked, and the period step can open a fiscal year.
   const roster = await loadRoster(supabase, args.salaryRunId)
   if (!roster.ok) return roster
   // A run approved before negative net pay was stopped at the approval, or emptied after its calculation.
   const refusedRoster = rosterRefusal(run, roster.data)
   if (refusedRoster) return refusedRoster
+
+  const ahead = paymentDateAheadRefusal(run, args.confirmPaymentDateAhead)
+  if (ahead) return ahead
+
+  const periodRefusal = await bookingPeriodRefusal(supabase, args.companyId, run, dryRun)
+  if (periodRefusal) return periodRefusal
   const bookedFromBank = await netPayBookedFromBankRefusal(supabase, args.companyId, run, roster.data, args.log)
   if (bookedFromBank) return bookedFromBank
   return { ok: true, data: { run, roster: roster.data } }

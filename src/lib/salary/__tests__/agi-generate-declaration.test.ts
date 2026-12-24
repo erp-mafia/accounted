@@ -184,6 +184,42 @@ describe('generateAgiDeclaration: a stale run', () => {
   })
 })
 
+describe('generateAgiDeclaration: a run everyone was taken off after its calculation', () => {
+  const emptied = (run: Record<string, unknown>, afterRoster: { data?: unknown }[] = []) => {
+    const db = createQueuedMockSupabase()
+    db.enqueueMany([{ data: run }, { data: COMPANY }, { data: SETTINGS }, { data: PROFILE }, { data: [] }, ...afterRoster])
+    return db
+  }
+
+  it.each(['review', 'approved', 'paid'])('declares no nolldeklaration for one in %s: its amounts are of people no longer on it', async (status) => {
+    const { supabase, findCall } = emptied({ ...RUN, status })
+
+    const result = await generateAgiDeclaration({ ...ARGS, supabase: supabase as never })
+
+    expect(result).toEqual({ ok: false, code: 'SALARY_RUN_AMOUNTS_WITHOUT_EMPLOYEES' })
+    expect(findCall('agi_declarations', 'insert')).toBeUndefined()
+  })
+
+  it('declares a nolldeklaration once it is calculated again with nobody on it', async () => {
+    const { supabase } = emptied({ ...RUN, total_gross: 0, total_tax: 0 }, [
+      { data: null }, // agi_declarations maybeSingle
+      { data: [] }, // salary_runs: no other live run paid out in the month
+      { data: { id: 'agi-1' } }, // agi_declarations insert
+      { data: null }, // salary_runs update
+    ])
+
+    expect(await generateAgiDeclaration({ ...ARGS, supabase: supabase as never })).toMatchObject({ ok: true, employeeCount: 0 })
+  })
+
+  it('answers one already filed with the declaration as it was filed', async () => {
+    const filed = { id: 'agi-1', salary_run_id: 'run-1', status: 'submitted', submitted_at: '2026-07-09T08:30:00Z', xml_content: '<filed/>', employee_count: 0 }
+    const { supabase, findCall } = emptied({ ...RUN, status: 'paid', agi_submitted_at: '2026-07-09T08:30:00Z' }, [{ data: filed }])
+
+    expect(await generateAgiDeclaration({ ...ARGS, supabase: supabase as never })).toMatchObject({ ok: true, xml: '<filed/>', filed: true })
+    expect(findCall('agi_declarations', 'update')).toBeUndefined()
+  })
+})
+
 describe('generateAgiDeclaration: a failed read stops the declaration', () => {
   const TIMEOUT = { data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } }
 

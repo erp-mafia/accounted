@@ -567,6 +567,24 @@ describe('a run with amounts and nobody on it', () => {
     expect(findCall('salary_runs', 'update')).toBeUndefined()
     expect(createSalaryRunEntries).not.toHaveBeenCalled()
   })
+
+  // A confirmed date or an unlocked month would only lead to the same refusal.
+  it.each([
+    ['the booking', bookPaidSalaryRun],
+    ['its dry run', previewPaidSalaryRunBooking],
+  ])('is refused by %s of a paid run before its payment date is asked about', async (_, book) => {
+    vi.mocked(checkPeriodLock).mockResolvedValue({ locked: true, reason: 'period_is_closed' })
+    for (const confirmPaymentDateAhead of [false, true]) {
+      const { supabase, enqueueMany } = createQueuedMockSupabase()
+      enqueueMany([{ data: makeRun({ status: 'paid', payment_date: '2999-12-31' }) }, { data: [] }])
+
+      expect(await book(supabase as never, { ...ARGS, confirmPaymentDateAhead })).toEqual({
+        ok: false,
+        code: 'SALARY_RUN_AMOUNTS_WITHOUT_EMPLOYEES',
+      })
+    }
+    expect(checkPeriodLock).not.toHaveBeenCalled()
+  })
 })
 
 describe('bookPaidSalaryRun', () => {
@@ -595,8 +613,8 @@ describe('bookPaidSalaryRun', () => {
   })
 
   it('refuses a payment date in a locked period with PERIOD_LOCKED before claiming or posting', async () => {
-    const { supabase, enqueue } = createQueuedMockSupabase()
-    enqueue({ data: makeRun({ status: 'paid' }) })
+    const { supabase, enqueueMany } = createQueuedMockSupabase()
+    enqueueMany([{ data: makeRun({ status: 'paid' }) }, { data: [makeSre()] }])
     vi.mocked(checkPeriodLock).mockResolvedValue({
       locked: true,
       reason: 'period_locked_at_set',
@@ -804,8 +822,8 @@ describe('previewPaidSalaryRunBooking', () => {
 
   // The v1 dry run used to answer ok for a booking that then failed.
   it('answers NO_OPEN_PERIOD_FOR_DATE like the booking does when no fiscal year covers the payment date', async () => {
-    const { supabase, enqueue } = createQueuedMockSupabase()
-    enqueue({ data: makeRun({ status: 'paid' }) })
+    const { supabase, enqueueMany } = createQueuedMockSupabase()
+    enqueueMany([{ data: makeRun({ status: 'paid' }) }, { data: [makeSre()] }])
     vi.mocked(checkPeriodLock).mockResolvedValue({ locked: false, reason: 'no_fiscal_period' })
 
     const result = await previewPaidSalaryRunBooking(supabase as never, ARGS)
@@ -829,9 +847,9 @@ describe('the first run of the year after the latest recorded one', () => {
     vi.mocked(openNextFiscalYear).mockResolvedValue(true)
     enqueueMany([
       { data: nextYearRun('paid') },
+      { data: [makeSre()] },
       { data: [] }, // no year on the payment date
       { data: [{ id: 'fy-2027' }] }, // the one just opened
-      { data: [makeSre()] },
       { data: BOOKING_CLAIM },
       { data: null },
       { data: { id: 'run-1', status: 'booked' } },
@@ -1404,8 +1422,8 @@ describe('salary run booking with the payment date still ahead (crm#1216)', () =
   })
 
   it('bookPaidSalaryRun refuses without the confirmation, before claiming or posting', async () => {
-    const { supabase, enqueue } = createQueuedMockSupabase()
-    enqueue({ data: makeRun({ status: 'paid', payment_date: AHEAD }) })
+    const { supabase, enqueueMany } = createQueuedMockSupabase()
+    enqueueMany([{ data: makeRun({ status: 'paid', payment_date: AHEAD }) }, { data: [makeSre()] }])
 
     const result = await bookPaidSalaryRun(supabase as never, ARGS)
 
@@ -1419,8 +1437,8 @@ describe('salary run booking with the payment date still ahead (crm#1216)', () =
   })
 
   it('previewPaidSalaryRunBooking answers the same refusal', async () => {
-    const { supabase, enqueue } = createQueuedMockSupabase()
-    enqueue({ data: makeRun({ status: 'paid', payment_date: AHEAD }) })
+    const { supabase, enqueueMany } = createQueuedMockSupabase()
+    enqueueMany([{ data: makeRun({ status: 'paid', payment_date: AHEAD }) }, { data: [makeSre()] }])
 
     const result = await previewPaidSalaryRunBooking(supabase as never, ARGS)
 

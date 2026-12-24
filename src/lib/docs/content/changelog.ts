@@ -52,7 +52,7 @@ The first stable release of the public REST API. Six phases of development cover
 
 ### Payroll: a run nobody is left on (2026-12)
 
-- **Changed: a run whose employees were all removed after it was calculated has to be calculated again** (2026-12-24). It kept the amounts of the people taken off it, and could be approved and marked as paid with them. \`:approve\` now answers \`400 SALARY_RUN_APPROVE_VALIDATION_FAILED\` for it, and \`:book\` \`409 SALARY_RUN_AMOUNTS_WITHOUT_EMPLOYEES\` instead of \`500 SALARY_RUN_BOOK_FAILED\`, on a dry run too. Calculated again it is a nollkörning, or a run of the employees added to it. The API version date is unchanged.
+- **Changed: a run whose employees were all removed after it was calculated has to be calculated again** (2026-12-24). It kept the amounts of the people taken off it, and could be approved and marked as paid with them. \`:approve\` now answers \`400 SALARY_RUN_APPROVE_VALIDATION_FAILED\` for it, and \`:book\` \`409 SALARY_RUN_AMOUNTS_WITHOUT_EMPLOYEES\` instead of \`500 SALARY_RUN_BOOK_FAILED\`, on a dry run too. \`:generate-agi\` answers that \`409\` as well, instead of making a nolldeklaration of it. Calculated again it is a nollkörning, or a run of the employees added to it. The API version date is unchanged.
 
 ### Bank payments: who cancelled one, and why its BankID ended unsigned (2026-12)
 

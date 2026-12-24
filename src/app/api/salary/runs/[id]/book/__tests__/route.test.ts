@@ -342,7 +342,7 @@ describe('POST /api/salary/runs/[id]/book: payment date still ahead', () => {
   it('answers 422 in Swedish without the confirmation and posts nothing', async () => {
     const { supabase, enqueueMany } = createQueuedMockSupabase()
     vi.mocked(requireAuth).mockResolvedValue({ user: mockUser as never, supabase: supabase as never, error: null })
-    enqueueMany([{ data: aheadRun() }])
+    enqueueMany([{ data: aheadRun() }, { data: roster }])
 
     const request = createMockRequest('/api/salary/runs/run-1/book', { method: 'POST' })
     const response = await POST(request, createMockRouteParams({ id: 'run-1' }))
@@ -404,9 +404,9 @@ describe('POST /api/salary/runs/[id]/book: no fiscal year covers the payment dat
     vi.mocked(createSalaryRunEntries).mockRejectedValue(new Error('Ingen öppen räkenskapsperiod för datum 2026-04-25'))
     enqueueMany([
       { data: makePaidRun({ total_gross: 30000, total_tax: 7000, total_net: 23000, total_avgifter: 9426 }) },
+      { data: [{ employee_id: 'e1', employee: { employment_type: 'employee' }, line_items: [] }] },
       // The latest recorded year: the payment date is not in the one after it.
       { data: [{ period_start: '2024-01-01', period_end: '2024-12-31' }] },
-      { data: [{ employee_id: 'e1', employee: { employment_type: 'employee' }, line_items: [] }] },
       { data: 'booking-claim-1' }, // claim_salary_run_booking
     ])
 

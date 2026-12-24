@@ -957,6 +957,7 @@ describe('POST /salary-runs/:id/book', () => {
       createTableMockSupabase({
         company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
         salary_runs: { data: paidRun, error: null },
+        salary_run_employees: { data: [employeeRow], error: null },
         idempotency_keys: { data: null, error: null },
       }).supabase,
     )
@@ -984,6 +985,7 @@ describe('POST /salary-runs/:id/book', () => {
       createTableMockSupabase({
         company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
         salary_runs: { data: { ...paidRun, payment_date: '2999-12-31' }, error: null },
+        salary_run_employees: { data: [employeeRow], error: null },
         idempotency_keys: { data: null, error: null },
       }).supabase,
     )
