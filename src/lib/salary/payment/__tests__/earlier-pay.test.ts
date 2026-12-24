@@ -111,9 +111,13 @@ describe('readEarlierPay', () => {
 
   it('says when another correction lies between, which may have paid the salary by hand', async () => {
     const runs = [run('run-0', null), run('run-1', 'run-0'), run('run-2', 'run-1', { status: 'approved' })]
-    const orders = [order('o-a', 'Anna', 'rejected'), order('o-b', 'Bertil', 'rejected', { salary_run_id: 'run-1' })]
+    const orders = [order('o-b', 'Bertil', 'rejected'), order('o-2', 'Anna', 'rejected'), order('o-1', 'Anna', 'cancelled', { salary_run_id: 'run-1' })]
     const known = await readEarlierPay(ctxOf(books(orders, { runs, pays: [...PAYS, pay('run-2', 'Anna', 31500), pay('run-2', 'Bertil', 31500)] })), 'run-2')
-    expect(known?.ended.map((pay) => [pay.name, pay.salary_run_id, pay.corrected_since])).toEqual([['Anna Berg', 'run-0', true], ['Bertil Berg', 'run-1', false]])
+    expect(known?.ended.map((pay) => [pay.name, pay.salary_run_id, pay.corrected_since])).toEqual([
+      ['Anna Berg', 'run-0', true],
+      ['Anna Berg', 'run-1', false],
+      ['Bertil Berg', 'run-0', true],
+    ])
   })
 
   it('names who is still to be paid the earlier salary, once somebody has said that it is not paid', async () => {

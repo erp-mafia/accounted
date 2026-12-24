@@ -77,7 +77,8 @@ interface CorrectionRun extends PayableRunRef {
 
 const RUN_COLUMNS = 'id, corrects_run_id, payment_file_generated_at'
 
-const byName = (a: EarlierPay, b: EarlierPay) => a.name.localeCompare(b.name, 'sv') || a.payment_order_id.localeCompare(b.payment_order_id)
+/** An employee's own stay in the order of their runs, as the chain is read. */
+const byName = (a: EarlierPay, b: EarlierPay) => a.name.localeCompare(b.name, 'sv')
 
 /** What the correction asks and tells of the earlier pays. Null when the run is not found; empty for an ordinary run. */
 export async function readEarlierPay(
