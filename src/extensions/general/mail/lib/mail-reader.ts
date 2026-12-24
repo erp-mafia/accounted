@@ -41,9 +41,9 @@
  *      against the size and sha256 Connect named, and file it through the
  *      Inkorg's fileReceivedMail as the mailbox door, while the company
  *      keeps a reserve of its Inkorg quota for the other doors. A mail that
- *      fails MAX_ATTEMPTS runs (its fetch, download or filing) is recorded
- *      as not filed (an arrival the Inkorg shows) and passed, at once when
- *      Connect says asking again cannot help.
+ *      fails MAX_ATTEMPTS scheduled runs (its fetch, download or filing) is
+ *      recorded as not filed (an arrival the Inkorg shows) and passed, at
+ *      once when Connect says asking again cannot help.
  *   7. Acknowledge every message of the answer, chosen or not, so Connect
  *      deletes the copies it made.
  *   8. Store nextCursor only when every chosen mail was handled. Otherwise
@@ -140,8 +140,14 @@ export const PAGE_LIMIT = 25
 /** Messages listed per mailbox per run, chosen or not; the rest wait for the next run. */
 export const MAX_LISTED_PER_MAILBOX = 100
 /** `messages` calls per mailbox per run: the pages, a token refresh's retry and a cursor restart. Bounds a run of empty pages too. */
-/** Runs a chosen mail is tried in before it is recorded as not filed and passed. */
+/**
+ * Scheduled runs a chosen mail fails in before it is recorded as not filed
+ * and passed. A read that an announcement started is no attempt: they come
+ * several a minute, and an outage of some minutes would use up every one.
+ */
 export const MAX_ATTEMPTS = 3
+/** What stands as the attempts at a mail the new mail pass gave up, more than it counts to: it keeps no list of what it handled. */
+const GIVEN_UP = MAX_ATTEMPTS + 1
 /** The first read starts this many days back, at the least: the catch-up starts at the oldest open fiscal year (backfillSince). */
 export const FIRST_READ_LOOKBACK_DAYS = 30
 /**
@@ -316,9 +322,9 @@ export interface MailReaderRun {
    * announcements, read here only every `intervalMs`, while all of these
    * hold: a live watch, a verified announcement within `pushSeenWithinMs`
    * (announcements demonstrably arrive), no announcement waiting uncovered,
-   * and a read that ended well within `intervalMs`. Any of them missing, it
-   * is read every run as before. Null or absent reads every mailbox, and no
-   * push column is read.
+   * and a last read that ended well, within `intervalMs`. Any of them
+   * missing, it is read every run as before. Null or absent reads every
+   * mailbox, and no push column is read.
    */
   pushFallback?: { intervalMs: number; pushSeenWithinMs: number } | null
 }
@@ -388,6 +394,11 @@ export function backfillSince(fiscalYearStart: string | null, now: number): stri
 function catchUpDayRoom(dayLeft: number, now: number): number {
   const dayEnds = stockholmWallTimeToUtc(todayIsoStockholm(new Date(now)), NEW_MAIL_DAY_ENDS).getTime()
   return dayLeft - DAY_QUOTA_RESERVE - (now < dayEnds ? NEW_MAIL_DAY_RESERVE : 0)
+}
+
+/** An instant that has come, else none: a mail dated ahead, as an imported one may be, is no mark. A restart from there would find nothing. */
+function come(at: string | null, now: number): string | null {
+  return at !== null && Date.parse(at) <= now ? at : null
 }
 
 /** The later of two instants, either missing. */
@@ -505,13 +516,14 @@ export const WATCH_START_ANNOUNCEMENT_MS = 60_000
 /**
  * Whether the cron may leave this mailbox to its announcements this run
  * (MailReaderRun.pushFallback): a live watch, a verified announcement within
- * `pushSeenWithinMs`, none waiting uncovered, and a read that ended well
- * within `intervalMs`. A wrong push audience or a broken subscription stops
- * the announcements, so within `pushSeenWithinMs` the mailbox is read every
- * run again.
+ * `pushSeenWithinMs`, none waiting uncovered, and a last read that ended well,
+ * within `intervalMs`. One that failed, was put off or was cut short left
+ * unread what it was announced for, and its claim cleared the mark. A wrong
+ * push audience or a broken subscription stops the announcements, so within
+ * `pushSeenWithinMs` the mailbox is read every run again.
  */
 export function leftToPush(
-  mailbox: Pick<ReadableMailbox, 'watchExpiresAt' | 'lastPushAt' | 'pushPendingAt' | 'lastReadAt'>,
+  mailbox: Pick<ReadableMailbox, 'watchExpiresAt' | 'lastPushAt' | 'pushPendingAt' | 'nextReadAt' | 'lastAttemptAt' | 'lastReadAt'>,
   fallback: { intervalMs: number; pushSeenWithinMs: number },
   now: number,
 ): boolean {
@@ -524,9 +536,11 @@ export function leftToPush(
   // A watch lasts GMAIL_WATCH_LIFETIME_MS, so it began that long before it ends.
   const watchStartedAt = Date.parse(mailbox.watchExpiresAt) - GMAIL_WATCH_LIFETIME_MS
   if (mailbox.lastPushAt && Date.parse(mailbox.lastPushAt) - watchStartedAt < WATCH_START_ANNOUNCEMENT_MS) return false
-  if (mailbox.pushPendingAt) return false
+  if (mailbox.pushPendingAt || mailbox.nextReadAt) return false
   const readAge = since(mailbox.lastReadAt)
-  return readAge !== null && readAge < fallback.intervalMs
+  const attemptAge = since(mailbox.lastAttemptAt)
+  // The last attempt is the last good read: that one ended after its claim.
+  return readAge !== null && attemptAge !== null && readAge <= attemptAge && readAge < fallback.intervalMs
 }
 
 /** Run the reader over the switched-on companies' consented mailboxes. */
@@ -770,8 +784,8 @@ type ReadPass =
    * a listing of its own. Only the attempts at a mail that fails are stored:
    * the stream's cursor, its mark and its held answer stay the stream's.
    * What it files the stream later leaves out, as any mail already handled,
-   * and a mail it could not file in MAX_ATTEMPTS runs is the stream's to try
-   * once more, and to give up.
+   * and a mail it cannot file it tries on, by itself every other run from
+   * MAX_ATTEMPTS on: to give one up that may yet be filed is the stream's.
    */
   | { kind: 'new_mail' }
 
@@ -791,7 +805,7 @@ async function readMailbox(read: MailboxRead, pass: ReadPass, ended: PassOutcome
   // The running state, written with every record. The attempts at a mail stand until the stream has stored the
   // answer it is in, so those of the new mail are kept while the stream moves on elsewhere.
   let failures = { ...mailbox.failures }
-  let newestFiledAt = mailbox.newestFiledAt
+  let newestFiledAt = come(mailbox.newestFiledAt, now())
   // The mails of the held answer this reader already filed or gave up: a
   // mail the hunt met first keeps the hunt's arrival, so this is how a
   // re-read of the same answer knows not to file it again.
@@ -943,8 +957,12 @@ async function readMailbox(read: MailboxRead, pass: ReadPass, ended: PassOutcome
     const filedBefore = new Set(pageFiled)
     const unhandled = chosen.filter((message) => !handled.has(message.id) && !filedBefore.has(message.id))
     summary.alreadyHandled += chosen.length - unhandled.length
-    // What the new mail pass could not file in MAX_ATTEMPTS runs waits for the stream, so that it holds up neither.
-    const toFile = newMail ? unhandled.filter((message) => (failures[message.id] ?? 0) < MAX_ATTEMPTS) : unhandled
+    // What the new mail pass gave up stays out of it. What failed MAX_ATTEMPTS runs is tried on beside other new
+    // mail, and by itself every other run: the run between is the stream's, which such a mail would else stop.
+    const waiting = newMail ? unhandled.filter((message) => failures[message.id] !== GIVEN_UP) : unhandled
+    const streamsRun = newMail && waiting.every((message) => failures[message.id] === MAX_ATTEMPTS)
+    if (streamsRun) for (const { id } of waiting) failures[id] = MAX_ATTEMPTS - 1
+    const toFile = streamsRun ? [] : waiting
     // Kept for this answer only: what it still holds of the earlier record, and what is filed now.
     const pageIds = new Set(page.messages.map((message) => message.id))
     const filedNow = pageFiled.filter((id) => pageIds.has(id))
@@ -1065,13 +1083,15 @@ async function readMailbox(read: MailboxRead, pass: ReadPass, ended: PassOutcome
         carry()
         break
       }
-      const attempts = filing.kind === 'never' ? MAX_ATTEMPTS : (failures[message.id] ?? 0) + 1
-      failures[message.id] = attempts
+      const attempts = filing.kind === 'never' ? MAX_ATTEMPTS : (failures[message.id] ?? 0) + (read.mailboxIds ? 0 : 1)
+      if (attempts > 0) failures[message.id] = newMail ? Math.min(attempts, MAX_ATTEMPTS) : attempts
       const givenUp = filing.kind === 'never' || (attempts >= MAX_ATTEMPTS && !newMail)
       if (givenUp && (await recordNotFiled(read, message, filing.code, attempts))) {
         // Recorded once (an arrival the Inkorg shows) and passed.
         summary.givenUp += 1
         filedNow.push(message.id)
+        // The arrival of a mail the hunt met first stays the hunt's, and would not leave it out of the next pass.
+        if (newMail) failures[message.id] = GIVEN_UP
         continue
       }
       summary.notFiled += 1
@@ -1101,13 +1121,12 @@ async function readMailbox(read: MailboxRead, pass: ReadPass, ended: PassOutcome
     if (newMail) {
       // One page, the newest. The mailbox was read now; its position stays the stream's.
       await saveNewMailRead(service, connection, { now: now(), failures })
+      // The stream may move on in this run, and writes them back.
+      mailbox.failures = failures
       break
     }
-    // The stream has passed the answer: every mail of it, chosen or not and whoever filed it, moves the mark. Not one
-    // dated ahead, as an imported mail may be: a restart from there would find nothing.
-    for (const { receivedAt } of page.messages) {
-      if (Date.parse(receivedAt) <= now()) newestFiledAt = later(newestFiledAt, receivedAt)
-    }
+    // The stream has passed the answer: every mail of it, chosen or not and whoever filed it, moves the mark.
+    for (const { receivedAt } of page.messages) newestFiledAt = later(newestFiledAt, come(receivedAt, now()))
     failures = Object.fromEntries(Object.entries(failures).filter(([id]) => !pageIds.has(id)))
     await saveReadPosition(service, connection, { cursor: page.nextCursor, now: now(), newestFiledAt, failures })
     pageFiled = []
@@ -1151,9 +1170,11 @@ async function acknowledge(read: MailboxRead, ids: string[]): Promise<void> {
 /**
  * A chosen mail the reader gives up on, recorded once as an arrival of the
  * mailbox door: the Inkorg shows that it came and was not filed, and the
- * next read leaves it out (handledMessageIds). Its envelope only; the mail
- * itself stays in the mailbox. False when the record could not be written,
- * so the mail is tried again rather than passed silently.
+ * next read leaves it out (handledMessageIds). Neither holds for a mail the
+ * receipt hunt met first, whose arrival stays the hunt's: it is passed
+ * without a line in the Inkorg. Its envelope only; the mail itself stays in
+ * the mailbox. False when the record could not be written, so the mail is
+ * tried again rather than passed silently.
  */
 async function recordNotFiled(read: MailboxRead, message: MailMessage, code: string, attempts: number): Promise<boolean> {
   const recorded = await recordArrival(read.service, {

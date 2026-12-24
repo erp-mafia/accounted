@@ -41,6 +41,7 @@ import {
   readerStatusOf,
   readerWatchOf,
   recordReadFailure,
+  recordReadWait,
   saveReaderWatch,
   setReaderConsent,
 } from '../mail-reader-state'
@@ -590,8 +591,30 @@ describe('push marks', () => {
   })
 })
 
+describe('recordReadWait', () => {
+  it('writes when the read may go on and what its held answer came to, and never where the reader starts again', async () => {
+    const { supabase, calls } = client(() => ({ data: null, error: null }))
+    await recordReadWait(supabase, connection('m1'), { nextReadAt: Date.parse('2026-12-16T12:01:00Z'), failures: { g2: 1 }, pageFiled: ['g1'] })
+    await recordReadWait(supabase, connection('m1'), { nextReadAt: null, failures: {}, pageFiled: [] })
+    expect(calls.map((c) => c.ops)).toEqual([
+      [
+        ['update', { reader_next_read_at: '2026-12-16T12:01:00.000Z', reader_failures: { g2: 1 }, reader_page_filed: ['g1'] }],
+        ['eq', 'id', 'm1'],
+        ['eq', 'company_id', COMPANY],
+      ],
+      [
+        ['update', { reader_next_read_at: null, reader_failures: {}, reader_page_filed: [] }],
+        ['eq', 'id', 'm1'],
+        ['eq', 'company_id', COMPANY],
+      ],
+    ])
+    const failed = client(() => ({ data: null, error: { message: 'down' } }))
+    await expect(recordReadWait(failed.supabase, connection('m1'), { nextReadAt: null, failures: {}, pageFiled: [] })).rejects.toThrow('wait record failed')
+  })
+})
+
 describe('the catch-up state', () => {
-  it("reads the first day of the company's oldest open fiscal year, and none when the read fails", async () => {
+  it("reads the first day of the company's oldest open fiscal year, and takes a failed read for no answer", async () => {
     const { supabase, calls } = client(() => ({ data: [{ period_start: '2025-07-01' }], error: null }))
     expect(await oldestOpenFiscalYearStart(supabase, COMPANY)).toBe('2025-07-01')
     expect(calls[0].table).toBe('fiscal_periods')
@@ -599,7 +622,7 @@ describe('the catch-up state', () => {
     expect(calls[0].ops).toContainEqual(['eq', 'is_closed', false])
     expect(calls[0].ops).toContainEqual(['order', 'period_start', { ascending: true }])
     const failed = client(() => ({ data: null, error: { message: 'down' } }))
-    expect(await oldestOpenFiscalYearStart(failed.supabase, COMPANY)).toBeNull()
+    await expect(oldestOpenFiscalYearStart(failed.supabase, COMPANY)).rejects.toThrow('fiscal year read failed')
     const none = client(() => ({ data: [], error: null }))
     expect(await oldestOpenFiscalYearStart(none.supabase, COMPANY)).toBeNull()
   })
@@ -633,6 +656,7 @@ describe('the catch-up state', () => {
         reader_last_read_at: '2026-12-21T12:00:00.000Z',
         reader_last_error_code: null,
         reader_last_error_at: null,
+        reader_next_read_at: null,
         reader_failures: { g1: 3 },
       },
     ])

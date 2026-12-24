@@ -536,8 +536,8 @@ export async function saveReadPosition(
 
 /**
  * A mailbox's new mail was read before it is caught up (the reader's new
- * mail pass): it was read now, but its position, its mark, and what its held
- * answer filed, stay the stream's.
+ * mail pass): it was read now, and no wait stands, but its position, its
+ * mark, and what its held answer filed, stay the stream's.
  */
 export async function saveNewMailRead(
   service: SupabaseClient,
@@ -550,6 +550,7 @@ export async function saveNewMailRead(
       reader_last_read_at: new Date(read.now).toISOString(),
       reader_last_error_code: null,
       reader_last_error_at: null,
+      reader_next_read_at: null,
       reader_failures: read.failures,
     })
     .eq('id', connection.id)
@@ -559,8 +560,10 @@ export async function saveNewMailRead(
 
 /**
  * The first day of the company's oldest open fiscal year, the day the
- * reader's catch-up reads from; null when the company has none open or the
- * read failed (the catch-up then starts FIRST_READ_LOOKBACK_DAYS back).
+ * reader's catch-up reads from; null when the company has none open (the
+ * catch-up then starts FIRST_READ_LOOKBACK_DAYS back). Throws on a failed
+ * read: a catch-up begins once, and one begun from the wrong day would leave
+ * the rest of the year unread for good.
  */
 export async function oldestOpenFiscalYearStart(service: SupabaseClient, companyId: string): Promise<string | null> {
   const { data, error } = await service
@@ -570,7 +573,7 @@ export async function oldestOpenFiscalYearStart(service: SupabaseClient, company
     .eq('is_closed', false)
     .order('period_start', { ascending: true })
     .limit(1)
-  if (error) return null
+  if (error) throw new Error(`mail reader fiscal year read failed: ${error.message}`)
   const start = (data?.[0] as { period_start?: unknown } | undefined)?.period_start
   return typeof start === 'string' ? start.slice(0, 10) : null
 }

@@ -29,8 +29,8 @@
  *
  * The cron stays the fallback. It reads a watched mailbox at most every
  * PUSH_FALLBACK_INTERVAL_MS only while announcements demonstrably arrive (one
- * within PUSH_SEEN_WITHIN_MS) and none waits uncovered; otherwise every run,
- * as before (mail-reader.ts, leftToPush).
+ * within PUSH_SEEN_WITHIN_MS), none waits uncovered and the last read ended
+ * well; otherwise every run, as before (mail-reader.ts, leftToPush).
  *
  * Off unless GMAIL_PUSH_ENABLED is set (push-switch.ts): then nothing makes,
  * renews or stops a watch, nothing reads or writes the push columns, the
