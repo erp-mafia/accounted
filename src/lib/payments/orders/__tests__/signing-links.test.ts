@@ -400,9 +400,12 @@ describe('cancelPaymentSigningLink', () => {
     expect(await cancelPaymentSigningLink(ctx, { signingLinkId: LINK_ID })).toMatchObject({ ok: false, code: 'PAYMENT_SIGNING_LINK_NOT_OPEN' })
   })
 
-  it('says the link is no longer open when it was signed through between the read and the write', async () => {
-    db.setTable('payment_signing_links', [{ data: linkRow() }, { data: [] }])
-    expect(await cancelPaymentSigningLink(ctx, { signingLinkId: LINK_ID })).toMatchObject({ ok: false, code: 'PAYMENT_SIGNING_LINK_NOT_OPEN' })
+  it.each([
+    ['signed through', { consumed_at: '2026-12-01T10:00:00Z' }, { ok: false, code: 'PAYMENT_SIGNING_LINK_NOT_OPEN' }],
+    ['cancelled by someone else', { cancelled_at: '2026-12-01T10:00:00Z' }, { ok: true, data: { signing_link_id: LINK_ID, cancelled: true } }],
+  ])('answers what closed the link when it was %s between the read and the write', async (_what, closed, answer) => {
+    db.setTable('payment_signing_links', [{ data: linkRow() }, { data: [] }, { data: linkRow(closed) }])
+    expect(await cancelPaymentSigningLink(ctx, { signingLinkId: LINK_ID })).toMatchObject(answer)
   })
 
   it('says on a dry run that a BankID was started from the link', async () => {
