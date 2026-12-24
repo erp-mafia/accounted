@@ -108,10 +108,14 @@ describe('K2 note on the uppskrivningsfond (ÅRL 5 kap. 11 §)', () => {
     expect(XMLValidator.validate(xhtml)).toBe(true)
   }, 30_000)
 
-  it('prints what was set aside and what was taken back, not their net', async () => {
-    const setAside: Voucher = { date: '2025-03-31', description: 'Uppskrivning av byggnad', lines: [['1110', 50_000, 0], ['2085', 0, 50_000]] }
-    const takenBack: Voucher = { date: '2025-09-30', description: 'Nedsättning av mark', lines: [['2085', 20_000, 0], ['1130', 0, 20_000]] }
-    expect(await printed({ vouchers: [WRITTEN_UP, setAside, takenBack] })).toEqual([
+  const SET_ASIDE: Voucher = { date: '2025-03-31', description: 'Uppskrivning av byggnad', lines: [['1110', 50_000, 0], ['2085', 0, 50_000]] }
+  const TAKEN_BACK: Voucher = { date: '2025-09-30', description: 'Nedsättning av mark', lines: [['2085', 20_000, 0], ['1130', 0, 20_000]] }
+
+  it.each<[string, Voucher[]]>([
+    ['two verifikat', [SET_ASIDE, TAKEN_BACK]],
+    ['one verifikat', [{ ...SET_ASIDE, lines: [...SET_ASIDE.lines, ...TAKEN_BACK.lines] }]],
+  ])('prints what was set aside and what was taken back, not their net: %s', async (_, vouchers) => {
+    expect(await printed({ vouchers: [WRITTEN_UP, ...vouchers] })).toEqual([
       'Belopp vid årets ingång 100 000 kr',
       'Uppskrivning av anläggningstillgång 50 000 kr',
       'Uppskrivning av anläggningstillgång −20 000 kr',

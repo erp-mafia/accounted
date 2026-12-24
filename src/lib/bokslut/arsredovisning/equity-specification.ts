@@ -814,6 +814,8 @@ export function computeEquitySpecificationYear(
   )
   const recordedEntries = new Set(input.entries.flatMap((entry) => (entry.recorded_kind ? [entry.id] : [])))
   const setsAside = new Set<string>()
+  // What each verifikat set aside to the uppskrivningsfond (+) and took from it (-), on its row.
+  const reserveByEntry = new Map<string, Array<{ kind: EquityMovementKind; amount: number }>>()
   for (const entry of ordered) {
     const analysis = analyse(entry, posts)
     if (!analysis) continue
@@ -872,6 +874,14 @@ export function computeEquitySpecificationYear(
     }
     const externalPart = parts.find((part) => !INTERNAL_KINDS.has(part.kind))
     kindByEntry.set(entry.id, externalPart?.kind ?? parts[0]?.kind ?? 'omforing')
+    const reserve = analysis.gross.get('Uppskrivningsfond')
+    if (reserve) {
+      const net = parts.filter((part) => part.concept === 'Uppskrivningsfond')
+      const kind = net[0]?.kind ?? kindByEntry.get(entry.id)!
+      // Credited and debited by the same verifikat: its parts hold the net.
+      const both = Math.min(reserve.credit, reserve.debit)
+      reserveByEntry.set(entry.id, both > 0 ? [...net, { kind, amount: both }, { kind, amount: -both }] : net)
+    }
     if (parts.some((part) => part.kind === 'ovrigt')) {
       unclassified.push({
         journal_entry_id: entry.id,
@@ -981,10 +991,9 @@ export function computeEquitySpecificationYear(
   )
   const setAside = [...setsAside].some((id) => !undone.has(id))
   const reserveMoves: Partial<Record<EquityMovementKind, { set_aside: number; taken: number }>> = {}
-  for (const [id, parts] of partsByEntry) {
+  for (const [id, amounts] of reserveByEntry) {
     if (undone.has(id)) continue
-    for (const { concept, kind, amount } of parts) {
-      if (concept !== 'Uppskrivningsfond') continue
+    for (const { kind, amount } of amounts) {
       const moves = (reserveMoves[kind] ??= { set_aside: 0, taken: 0 })
       const way = amount > 0 ? 'set_aside' : 'taken'
       moves[way] = roundOre(moves[way] + amount)
