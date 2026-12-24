@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createTableMockSupabase } from '@/tests/helpers'
 import { createLogger } from '@/lib/logger'
 
@@ -12,7 +12,8 @@ vi.mock('@/lib/bookkeeping/entry-lines', () => ({
   fetchEntryLines: vi.fn(async () => mocks.ledgerLines),
 }))
 
-vi.mock('../service', () => ({
+vi.mock('../service', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../service')>()),
   createAccrualSchedule: (...args: unknown[]) => mocks.createAccrualSchedule(...args),
   cancelSchedules: (...args: unknown[]) => mocks.cancelSchedules(...args),
 }))
@@ -257,6 +258,70 @@ describe('createManualAccrualSchedule: input rules', () => {
       expect.objectContaining({ sourceKind: 'manual', balanceAccount: '1730', targetAccount: '6310', totalAmountSek: 6000, periodStart: '2026-07-01', periodEnd: '2026-12-31' }),
       { originJournalEntryId: ORIGIN, postingFloorDate: '2026-01-10' },
     )
+  })
+})
+
+describe('createManualAccrualSchedule: the day the months book on', () => {
+  const YEAR_2025 = { period_start: '2025-01-01', period_end: '2025-12-31', is_closed: false, locked_at: null }
+  const YEAR_2026 = { period_start: '2026-01-01', period_end: '2026-12-31', is_closed: false, locked_at: null }
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-02-10T12:00:00Z'))
+  })
+  afterEach(() => vi.useRealTimers())
+
+  /** The days the preview states for four months from December 2025, today being 2026-02-10. */
+  async function days(
+    input: Partial<Parameters<typeof createManualAccrualSchedule>[1]>,
+    books: { years?: unknown[]; lockedThrough?: string } = {},
+  ) {
+    const { ctx, setTable } = setup()
+    setTable('journal_entries', { data: { ...ORIGIN_ENTRY, entry_date: '2025-12-10' } })
+    setTable('fiscal_periods', { data: books.years ?? [YEAR_2025, YEAR_2026] })
+    setTable('company_settings', { data: { bookkeeping_locked_through: books.lockedThrough ?? null } })
+    const outcome = await createManualAccrualSchedule(ctx, { ...INPUT, period_start: '2025-12-01', months: 4, ...input }, { dryRun: true })
+    if (!outcome.ok || !outcome.dryRun) throw new Error(JSON.stringify(outcome))
+    return (outcome.preview.installments as Array<{ booking_date: string | null }>).map((month) => month.booking_date)
+  }
+  const accrued = { balance_account: '2990', origin_journal_entry_id: undefined }
+
+  it('previews every month, the first included, on the chosen day', async () => {
+    expect(await days({ release_day: 31 })).toEqual(['2025-12-31', '2026-01-31', '2026-02-28', '2026-03-31'])
+  })
+
+  it('previews the first of the month when no day is chosen, never before the origin or the lock date', async () => {
+    expect(await days({})).toEqual(['2025-12-10', '2026-01-01', '2026-02-01', '2026-03-01'])
+    expect(await days({}, { lockedThrough: '2026-01-31' })).toEqual(['2026-02-01', '2026-02-01', '2026-02-01', '2026-03-01'])
+  })
+
+  it("previews an upplupen kostnad on each month's last day", async () => {
+    expect(await days(accrued)).toEqual(['2025-12-31', '2026-01-31', '2026-02-28', '2026-03-31'])
+  })
+
+  it('moves a month of a closed year to the next open one, as the posting does', async () => {
+    expect(await days({ release_day: 31 }, { years: [{ ...YEAR_2025, is_closed: true }, YEAR_2026] })).toEqual([
+      '2026-01-01', '2026-01-31', '2026-02-28', '2026-03-31',
+    ])
+  })
+
+  it('answers null for a month already due that no open period takes', async () => {
+    const locked = { ...YEAR_2025, locked_at: '2026-01-20T00:00:00Z' }
+    expect(await days({}, { years: [locked, YEAR_2026] })).toEqual([null, '2026-01-01', '2026-02-01', '2026-03-01'])
+    expect(await days(accrued, { lockedThrough: '2025-12-31' })).toEqual([null, '2026-01-31', '2026-02-28', '2026-03-31'])
+  })
+
+  it('previews the planned day of a month to come whose fiscal year does not exist yet', async () => {
+    expect(await days({ period_start: '2026-12-01', months: 2, release_day: 31 })).toEqual(['2026-12-31', '2027-01-31'])
+  })
+
+  it('creates the plan on the chosen day, and on the first when none is chosen', async () => {
+    const { ctx } = setup()
+
+    await createManualAccrualSchedule(ctx, { ...INPUT, release_day: 31 }, { dryRun: false })
+    await createManualAccrualSchedule(ctx, INPUT, { dryRun: false })
+
+    expect(mocks.createAccrualSchedule.mock.calls.map((call) => (call[3] as { releaseDay: number | null }).releaseDay)).toEqual([31, null])
   })
 })
 
