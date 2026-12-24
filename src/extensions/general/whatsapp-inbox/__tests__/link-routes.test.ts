@@ -242,6 +242,15 @@ describe('GET /link', () => {
     })
   })
 
+  it('answers 500 when the link cannot be read, never that there is none', async () => {
+    const userMock = createQueuedMockSupabase()
+    userMock.enqueue({ error: { message: 'statement timeout' } })
+
+    const response = await route.handler(request('/link', 'GET'), makeCtx(userMock.supabase))
+    expect(response.status).toBe(500)
+    expect(await response.json()).toEqual({ error: 'Kunde inte läsa WhatsApp-kopplingen.' })
+  })
+
   it('reports linked: false without touching the service client', async () => {
     const userMock = createQueuedMockSupabase()
     userMock.enqueue({ data: null }) // no active link row

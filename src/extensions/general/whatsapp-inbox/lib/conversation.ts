@@ -30,6 +30,7 @@ import { createLogger } from '@/lib/logger'
 import type { WhatsAppConversation, WhatsAppMessage } from '@/types'
 import { decryptPhone } from './phone-crypto'
 import { TEMPLATE } from './messages'
+import { readFailed, writeFailed } from './unanswered'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 
 const log = createLogger('whatsapp-inbox/conversation')
@@ -198,17 +199,21 @@ export async function getOrCreateConversation(
   supabase: SupabaseClient,
   phoneLinkId: string,
 ): Promise<WhatsAppConversation | null> {
-  const { data: existing } = await supabase
+  const { data: existing, error } = await supabase
     .from('whatsapp_conversations')
     .select('*')
     .eq('phone_link_id', phoneLinkId)
     .maybeSingle()
+  if (error) throw readFailed('conversation', error)
   if (existing) return existing as WhatsAppConversation
-  const { data: created } = await supabase
+  const { data: created, error: createError } = await supabase
     .from('whatsapp_conversations')
     .insert({ phone_link_id: phoneLinkId })
     .select('*')
     .maybeSingle()
+  // Another message of the same sender created it first.
+  if (createError?.code === '23505') return getOrCreateConversation(supabase, phoneLinkId)
+  if (createError) throw writeFailed('conversation', createError)
   return (created as WhatsAppConversation | null) ?? null
 }
 
@@ -216,11 +221,12 @@ export async function loadConversation(
   supabase: SupabaseClient,
   conversationId: string,
 ): Promise<WhatsAppConversation | null> {
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from('whatsapp_conversations')
     .select('*')
     .eq('id', conversationId)
     .maybeSingle()
+  if (error) throw readFailed('conversation', error)
   return (data as WhatsAppConversation | null) ?? null
 }
 
@@ -283,7 +289,11 @@ export async function updateConversation(
       const written = Array.isArray(data) ? (data[0] as WhatsAppConversation) : null
       return written ?? ({ ...current, ...patch } as WhatsAppConversation)
     }
-    current = await loadConversation(supabase, current.id)
+    // Not read again, the write is given up like a race lost too many times.
+    current = await loadConversation(supabase, current.id).catch((err: unknown) => {
+      log.warn('conversation write gave up', { conversationId: conversation.id, error: err instanceof Error ? err.message : String(err) })
+      return null
+    })
   }
   log.warn('conversation write gave up after concurrent modifications', {
     conversationId: conversation.id,
@@ -417,13 +427,14 @@ export async function resolveAnswerTarget(
     now.getTime() - new Date(question.asked_at).getTime() <= LATE_ANSWER_MAX_AGE_MS
 
   if (quotedWamid) {
-    const { data: quotedRow } = await supabase
+    const { data: quotedRow, error } = await supabase
       .from('whatsapp_messages')
       .select('inbox_item_id')
       .eq('wamid', quotedWamid)
       .not('inbox_item_id', 'is', null)
       .limit(1)
       .maybeSingle()
+    if (error) throw readFailed('quoted message', error)
     const quotedItemId = (quotedRow as { inbox_item_id: string | null } | null)?.inbox_item_id
     if (quotedItemId) {
       // Quoting the very question that is open: an ordinary answer, not late.

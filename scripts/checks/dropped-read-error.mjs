@@ -23,7 +23,8 @@
  * and mcp-server extensions. The same for the connections to a previous
  * accounting system (lib/providers, the arcim-migration extension), where a
  * read that failed told a customer to make a working connection again, and for
- * the cloud-backup extension, where one would send the backup to a new folder.
+ * the cloud-backup extension, where one would send the backup to a new folder,
+ * and for the whatsapp-inbox extension, where one would skip a receipt for good.
  * Everywhere else under lib/, app/ and extensions/, only the reads that find a
  * row by what somebody presented, or take the stored secret it is compared
  * with (CREDENTIAL_LOOKUP).
@@ -87,9 +88,10 @@ const ROUTES =
   'salary|salary-runs|skatteverket|supplier-invoices|supplier-payment-batches|tax-deadlines|transactions|vat|webshop-orders'
 /**
  * The extensions that file with Skatteverket and Bolagsverket, book through the
- * MCP tools, bring in the books of a previous system or store the backup.
+ * MCP tools, bring in the books of a previous system, store the backup or take
+ * in receipts from the chat.
  */
-const EXTENSIONS = 'arcim-migration|bolagsverket|cloud-backup|mcp-server|skatteverket'
+const EXTENSIONS = 'arcim-migration|bolagsverket|cloud-backup|mcp-server|skatteverket|whatsapp-inbox'
 const MONEY_PATH = new RegExp(
   `^(?:lib/(?:${AREAS})|app/api/(?:v1/companies/\\[companyId\\]/)?(?:${ROUTES})|extensions/general/(?:${EXTENSIONS}))/`,
 )

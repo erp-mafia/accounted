@@ -103,12 +103,13 @@ export async function mintLinkCode(
   // The person's own codes only: a code minted for a company (below) is
   // neither counted nor burnt here.
   const windowStart = new Date(Date.now() - CODE_TTL_MS).toISOString()
-  const { count } = await serviceClient
+  const { count, error: countError } = await serviceClient
     .from('whatsapp_link_codes')
     .select('id', { count: 'exact', head: true })
     .eq('user_id', userId)
     .is('company_id', null)
     .gte('created_at', windowStart)
+  if (countError) throw new Error(`Failed to count link codes: ${countError.message}`)
   if ((count ?? 0) >= MAX_CODES_PER_TTL_WINDOW) throw new LinkCodeRateLimitError()
 
   await serviceClient
