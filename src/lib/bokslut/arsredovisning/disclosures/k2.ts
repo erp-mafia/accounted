@@ -11,11 +11,7 @@ import type { DisclosureRequirement } from './types'
 
 /** What the books say about the notes a K2 year may owe. */
 export interface K2DisclosureFacts extends Pick<DisclosureFacts, 'revaluationReserveChanged'> {
-  /**
-   * The uppskrivningsfond's column in the year's changes in equity, as the
-   * report prints it: what it opens on, each change, what it closes on.
-   * Empty when nothing is left to print of it.
-   */
+  /** What the fund opens on, was raised and lowered by, and closes on, whole kronor (equity-specification.ts). */
   revaluationReserveYear: ReadonlyArray<{ label: string; amount: number }>
 }
 
@@ -34,17 +30,10 @@ export const K2_REQUIREMENTS: ReadonlyArray<DisclosureRequirement<K2DisclosureFa
     // The paragraph's four points less the amounts the note prints itself.
     textLabel:
       'Ange hur det som har satts av till fonden har behandlats skattemässigt, hur det som har förts från fonden har använts, och det värde tillgångarna skulle ha haft i balansräkningen utan uppskrivning.',
-    hint: ({ facts }) => {
-      const lines = reserveLines(facts)
-      return [
-        ...(lines.length > 0 ? [`Noten skriver själv ut fondens belopp: ${lines.join('; ')}.`] : []),
-        // No row between the opening and the closing: what was set aside was taken back.
-        ...(lines.length > 2 ? [] : ['Årets förändringar går jämnt ut: ange också hur mycket som har satts av till fonden och hur mycket som har förts från den.']),
-      ].join(' ')
-    },
+    hint: ({ facts }) => `Noten skriver själv ut fondens belopp: ${reserveLines(facts).join('; ')}.`,
     render: ({ facts }, answer) => {
       const text = answer.text?.trim()
-      return text ? [reserveLines(facts).join('\n'), text].filter(Boolean).join('\n\n') : null
+      return text ? `${reserveLines(facts).join('\n')}\n\n${text}` : null
     },
   },
 ]

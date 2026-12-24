@@ -497,7 +497,7 @@ describe('where the checks say a K3 answer is given', () => {
     // The same editor asks for a K2 year's notes, under its own heading and button.
     const [k2Note] = disclosureIssues(
       evaluateK2Disclosures({
-        facts: { revaluationReserveChanged: true, revaluationReserveYear: [] },
+        facts: { revaluationReserveChanged: true, revaluationReserveYear: [{ label: 'Belopp vid årets utgång', amount: 1 }] },
         answers: {},
       }),
       'k2',

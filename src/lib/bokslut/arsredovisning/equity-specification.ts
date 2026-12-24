@@ -269,9 +269,17 @@ export interface EquitySpecificationYear {
    * An uppskrivning was set aside to the uppskrivningsfond by a verifikat
    * no storno of the year undoes, whatever row the user chose for it. The
    * movements show the net of it and of what was taken back beside it, which
-   * can be nothing (ÅRL 5 kap. 11 §). Absent when none was.
+   * can be nothing (ÅRL 5 kap. 11 §). Absent when none was, and in a K2
+   * report (withoutRevaluationFacts).
    */
   revaluation_set_aside?: true
+  /**
+   * What verifikat no storno of the year undoes took from the
+   * uppskrivningsfond (öre, negative) on a row where others set aside to it:
+   * the row shows their net, the K2 note both (revaluationReserveYear).
+   * Absent when no row holds both, and in the report (withoutRevaluationFacts).
+   */
+  revaluation_reserve_taken?: Partial<Record<EquityMovementKind, number>>
   /**
    * K3, a year read from an SIE balance file: the posts whose change the
    * file does not show in full, or that have stated rows
@@ -972,6 +980,13 @@ export function computeEquitySpecificationYear(
     input.entries.flatMap((entry) => (entry.reverses_id && partsByEntry.has(entry.reverses_id) ? [entry.id, entry.reverses_id] : [])),
   )
   const setAside = [...setsAside].some((id) => !undone.has(id))
+  const reserveParts = [...partsByEntry].flatMap(([id, parts]) =>
+    undone.has(id) ? [] : parts.filter((part) => part.concept === 'Uppskrivningsfond'),
+  )
+  const reserveTaken: Partial<Record<EquityMovementKind, number>> = {}
+  for (const { kind, amount } of reserveParts) {
+    if (amount < 0 && reserveParts.some((part) => part.kind === kind && part.amount > 0)) addMovement(reserveTaken, kind, amount)
+  }
 
   const totalMovements: Partial<Record<EquityMovementKind, number>> = {}
   for (const post of postYears) {
@@ -1000,6 +1015,7 @@ export function computeEquitySpecificationYear(
     ...(userClassified.length > 0 ? { user_classified: userClassified } : {}),
     ...(lossCoverTransfers.length > 0 ? { loss_cover_transfers: lossCoverTransfers } : {}),
     ...(setAside ? { revaluation_set_aside: true } : {}),
+    ...(!k3 && Object.keys(reserveTaken).length > 0 ? { revaluation_reserve_taken: reserveTaken } : {}),
   }
 }
 
@@ -1615,6 +1631,40 @@ export function equitySpecificationTable(year: EquitySpecificationYear, rowLabel
     is_total: true,
   })
   return { year: year.name, columns, rows }
+}
+
+/**
+ * The uppskrivningsfond's year as its K2 note prints it (ÅRL 5 kap. 11 §
+ * 1-3): what it opens on, what was set aside to it and what was taken from it
+ * on each row of the table, and what it closes on.
+ */
+export function revaluationReserveYear({ current, row_labels }: EquitySpecification): Array<{ label: string; amount: number }> {
+  const fund = current.posts.find((post) => post.concept === 'Uppskrivningsfond')
+  return [
+    { label: equityBalanceLabel('opening', row_labels), amount: fund?.opening ?? 0 },
+    ...EQUITY_MOVEMENT_KINDS.flatMap(({ kind }) => {
+      const taken = Math.round(current.revaluation_reserve_taken?.[kind] ?? 0)
+      return [(fund?.movements[kind] ?? 0) - taken, taken]
+        .filter((amount) => amount !== 0)
+        .map((amount) => ({ label: equityMovementLabel(kind, row_labels), amount }))
+    }),
+    { label: equityBalanceLabel('closing', row_labels), amount: fund?.closing ?? 0 },
+  ]
+}
+
+/**
+ * The specification as a K2 report stores it. What it says for the note on
+ * the uppskrivningsfond alone is in the note when the year owes one
+ * (disclosures/k2.ts); a report that owes none is stored as it always was.
+ */
+export function withoutRevaluationFacts(specification: EquitySpecification): EquitySpecification {
+  const stored = (year: EquitySpecificationYear): EquitySpecificationYear => {
+    const kept = { ...year }
+    delete kept.revaluation_set_aside
+    delete kept.revaluation_reserve_taken
+    return kept
+  }
+  return { ...specification, current: stored(specification.current), previous: specification.previous && stored(specification.previous) }
 }
 
 /**

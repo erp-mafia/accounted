@@ -127,10 +127,11 @@ import {
   noteAsset,
 } from './asset-note-figures'
 import {
-  equitySpecificationTable,
   k2EquityPosts,
   loadEquityEntries,
   loadEquitySpecification,
+  revaluationReserveYear,
+  withoutRevaluationFacts,
   type EquitySpecification,
 } from './equity-specification'
 import { loadK3TransitionForYear } from '@/lib/bokslut/k3-transition/transition-service'
@@ -1122,7 +1123,7 @@ export async function buildArsredovisningReport(
     balansrakning,
     noter,
     kassaflodesanalys,
-    equity_specification,
+    equity_specification: accountingFramework === 'k2' ? withoutRevaluationFacts(equity_specification) : equity_specification,
     // Only when the books ask for one: an absent key keeps the content hash
     // of every other K2 report unchanged.
     ...(k2Disclosures.length > 0 ? { k2_disclosures: k2Disclosures } : {}),
@@ -1221,17 +1222,10 @@ function k2DisclosuresOfYear(
   tbFullRows: TrialBalanceRow[],
   specification: EquitySpecification,
 ): DisclosureEvaluation[] {
-  const { columns, rows } = equitySpecificationTable(specification.current, specification.row_labels)
-  const fund = columns.findIndex(({ concept }) => concept === 'Uppskrivningsfond')
   return evaluateK2Disclosures({
     facts: {
       revaluationReserveChanged: revaluationReserveChanged(tbFullRows, specification),
-      revaluationReserveYear:
-        fund === -1
-          ? []
-          : rows
-              .filter(({ is_total, cells }) => is_total || cells[fund] !== 0)
-              .map(({ label, cells }) => ({ label, amount: cells[fund] })),
+      revaluationReserveYear: revaluationReserveYear(specification),
     },
     answers: normalizeDisclosureAnswers(narrative?.disclosure_answers),
   })
