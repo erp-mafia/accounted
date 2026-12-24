@@ -18,9 +18,9 @@ const ReplanAccrualBodySchema = ReplanAccrualFields.extend({
  * PATCH /api/bookkeeping/accruals/[id]
  *
  * "Ändra periodisering": re-plan the months not yet posted with a new
- * period end and/or the day each month books on. { dry_run: true } answers
- * the months before and after and writes nothing; the dialog shows it
- * before the user confirms. The rules live in replanRemainingInstallments,
+ * period end and/or the day each month books on, or give the periodisering a
+ * new name (description). { dry_run: true } answers the months before and
+ * after and writes nothing; the dialog shows it before the user confirms. The rules live in replanRemainingInstallments,
  * the same service the v1 endpoint and gnubok_replan_accrual_schedule run
  * (operation accrual-schedules.replan).
  */
@@ -30,7 +30,7 @@ export const PATCH = withRouteContext<{ params: Promise<{ id: string }> }>(
     const { id } = await params
     const validation = await validateBody(request, ReplanAccrualBodySchema)
     if (!validation.success) return validation.response
-    const { dry_run: dryRun, period_end, release_day } = validation.data
+    const { dry_run: dryRun, period_end, release_day, description } = validation.data
 
     const outcome = await replanRemainingInstallments(
       { supabase, companyId, userId: user.id, log },
@@ -38,6 +38,7 @@ export const PATCH = withRouteContext<{ params: Promise<{ id: string }> }>(
       {
         ...(period_end !== undefined ? { periodEnd: period_end } : {}),
         ...(release_day !== undefined ? { releaseDay: release_day } : {}),
+        ...(description !== undefined ? { description } : {}),
       },
       { dryRun: dryRun === true },
     )

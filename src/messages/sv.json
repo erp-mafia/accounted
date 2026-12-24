@@ -15,6 +15,7 @@
   },
   "common": {
     "unknown_error": "Okänt fel",
+    "save_no_answer": "Vi fick inget svar, så det kan ha sparats. Titta i listan innan du sparar igen.",
     "skip_to_content": "Hoppa till innehåll",
     "viewer_disabled_tooltip": "Du har endast läsbehörighet i detta företag",
     "page_not_found": "Sidan finns inte",
@@ -2655,7 +2656,7 @@
     "type_replan_accrual_schedule": "Ändra periodisering",
     "type_create_accrual_schedule": "Ny periodisering",
     "type_cancel_accrual_schedule": "Ångra periodisering",
-    "warning_create_accrual_schedule": "Genom att klicka godkänn så läggs periodiseringen upp, och varje månad som redan har börjat bokförs direkt som ett eget verifikat mot balanskontot. Resten bokförs månad för månad. Verifikaten kan inte ändras i efterhand, bara rättas med storno eller genom att periodiseringen ångras.",
+    "warning_create_accrual_schedule": "Genom att klicka godkänn så läggs periodiseringen upp, och varje månad som redan har börjat bokförs direkt som ett eget verifikat mot balanskontot, om inte den valda bokföringsdagen ligger framåt. Resten bokförs månad för månad. Verifikaten kan inte ändras i efterhand, bara rättas med storno eller genom att periodiseringen ångras.",
     "warning_cancel_accrual_schedule": "Genom att klicka godkänn så stryks periodiseringens månader som inte har bokförts, och varje månad som har bokförts vänds med ett stornoverifikat, så att beloppet går tillbaka till balanskontot. Stornoverifikaten kan inte tas bort.",
     "type_redate_entry": "Flytta verifikat till annat datum",
     "type_mark_no_document_required": "Inget underlag krävs",
@@ -2972,6 +2973,7 @@
     "preview_purchase_category_scope_every_time_named": "Det här underlaget och nya underlag från {supplier}",
     "preview_purchase_category_books_nothing": "Inget bokförs. Kategorin säger vad som köptes, kontot väljs när underlaget bokförs.",
     "preview_field": {
+      "release_day": "Bokförs den",
       "friskvard_allowance": "Friskvård under året",
       "clients_left_out": "Får inget utkast",
       "total_excl_vat": "Summa exkl. moms (kr)",
@@ -3259,6 +3261,10 @@
       "match_count": "Bankrader som matchas"
     },
     "preview_value": {
+      "release_day": {
+        "first": "Den 1",
+        "last": "Sista dagen i månaden"
+      },
       "invoice_number": {
         "(allocated atomically on commit)": "Tilldelas när du godkänner"
       },
@@ -3799,6 +3805,7 @@
     "create_and_download": "Skapa och ladda ner",
     "created_toast": "Betalfil nedladdad",
     "create_failed_title": "Kunde inte skapa betalfilen",
+    "create_no_answer": "Vi fick inget svar, så betalfilen kan ha skapats. Se efter under Betalfiler innan du skapar en ny.",
     "preview_failed_title": "Kunde inte förbereda betalfilen",
     "download_failed_title": "Nedladdningen misslyckades",
     "download_timeout": "Servern svarade inte i tid. Filen finns sparad under Betalfiler och kan laddas ner igen därifrån.",
@@ -3877,7 +3884,7 @@
   },
   "accruals": {
     "manual_title": "Ny periodisering",
-    "manual_description": "Dela det som finns kvar på balanskontot över kalendermånader. Månader som redan har börjat bokförs direkt, resten bokförs löpande.",
+    "manual_description": "Dela det som finns kvar på balanskontot över kalendermånader. Månader som redan har börjat bokförs direkt, om inte den valda bokföringsdagen ligger framåt. Resten bokförs löpande.",
     "manual_source_origin": "Utgår från verifikat {label}.",
     "manual_source_opening_balance": "Utan verifikat utgår periodiseringen från den ingående balansen på kontot. Gäller beloppet ett visst verifikat, öppna det och välj Periodisera på raden.",
     "manual_direction": "Typ",
@@ -3894,6 +3901,8 @@
     "manual_room_accrued": "En upplupen post bokförs sista dagen i varje månad och hämtar inget belopp från kontot.",
     "manual_room_loading": "Läser saldot på kontot…",
     "manual_preview": "Förhandsvisa",
+    "manual_preview_day": "Bokförs {date}",
+    "manual_preview_no_period": "Ingen öppen period att bokföra i",
     "manual_preview_total": "Totalt {amount} på {months} månader",
     "manual_confirm": "Skapa periodisering",
     "manual_created": "Periodiseringen skapades",
@@ -3947,7 +3956,9 @@
     "replan_col_month": "Månad",
     "replan_col_now": "Nu",
     "replan_col_after": "Efter ändringen",
-    "replan_unchanged": "Välj ett nytt slutdatum eller en annan bokföringsdag för att se ändringen.",
+    "replan_unchanged": "Välj ett nytt slutdatum eller en annan bokföringsdag för att se ändringen, eller skriv en ny beskrivning.",
+    "replan_renamed": "Beskrivningen används på månaderna som inte är bokförda. Bokförda verifikat behåller sin text.",
+    "replan_name_missing": "Skriv en beskrivning.",
     "replan_loading": "Räknar fram månaderna…",
     "replan_confirm": "Ändra",
     "replan_success_title": "Periodiseringen ändrades",
@@ -11224,6 +11235,7 @@
     "invoice_registered_and_matched_description": "Ankomstnummer: {number}. Markerad som betald.",
     "invoice_registered_match_failed_title": "Faktura registrerad: kunde inte matcha",
     "register_invoice_failed_title": "Kunde inte registrera faktura",
+    "register_no_answer": "Vi fick inget svar, så fakturan kan ha registrerats. Titta bland leverantörsfakturorna innan du registrerar den igen.",
     "uncredit_failed_title": "Kunde inte ångra kreditering",
     "uncredit_and_register_success_title": "Kreditering ångrad och faktura registrerad",
     "uncredit_but_register_failed_title": "Kreditering ångrad, men nya fakturan kunde inte registreras",
@@ -11325,6 +11337,7 @@
     "approved_title": "Attesterad",
     "approved_description": "Fakturan är attesterad och kan betalas",
     "payment_failed_title": "Betalning misslyckades",
+    "payment_no_answer": "Vi fick inget svar, så betalningen kan ha bokförts. Ladda om sidan och se vad som är betalt innan du registrerar den igen.",
     "paid_title": "Betald",
     "partial_payment_title": "Delbetalning registrerad",
     "amount_registered_description": "{amount} registrerat",
@@ -13072,6 +13085,8 @@
     "ext_arcim_documents_last_run_unmatched": "{count} utan matchande verifikat",
     "ext_arcim_documents_last_run_locked": "{count} i låsta räkenskapsår ({years})",
     "ext_arcim_documents_last_run_failed": "{count} kunde inte hämtas",
+    "ext_arcim_documents_last_run_unmatched_show": "Visa vilka utan matchande verifikat",
+    "ext_arcim_documents_last_run_failed_show": "Visa vilka som inte kunde hämtas",
     "ext_arcim_documents_last_run_unreachable": "underlag på leverantörsfakturor",
     "ext_arcim_documents_last_run_unreachable_customer_invoices": "kundfakturor som PDF",
     "ext_arcim_documents_last_run_unreachable_voucher_files": "underlag på verifikat och leverantörsfakturor",
@@ -13142,6 +13157,14 @@
     "ext_arcim_documents_failed_item_refused": "{provider} lämnar inte ut den som PDF, spara en kopia från {provider}",
     "ext_arcim_documents_failed_more": "och {count} till",
     "ext_arcim_documents_unmatched_help": "Sparades inte: verifikatet saknas här eller går inte att peka ut säkert.",
+    "ext_arcim_documents_unmatched_no_verifikat": "Verifikatet finns inte här, till exempel för att det är makulerat i {provider}:",
+    "ext_arcim_documents_unmatched_no_fiscal_year": "Räkenskapsåret finns inte här:",
+    "ext_arcim_documents_unmatched_only_reversed": "Verifikatet är makulerat här:",
+    "ext_arcim_documents_unmatched_several_posted": "Flera verifikat här har samma nummer i {provider}:",
+    "ext_arcim_documents_unmatched_date_mismatch": "Verifikatet med samma nummer i {provider} har ett annat datum här:",
+    "ext_arcim_documents_unmatched_no_voucher_ref": "{provider} säger inte vilket verifikat underlaget hör till:",
+    "ext_arcim_documents_unmatched_item_year": "året från {date}",
+    "ext_arcim_documents_unmatched_item_unknown": "Underlag utan verifikatnummer",
     "ext_arcim_documents_partial_failure": "Försök igen, det blir inga dubbletter.",
     "ext_arcim_documents_locked": "I låsta räkenskapsår ({years})",
     "ext_arcim_documents_locked_offer": "{count, plural, one {# av dem hör till ett låst räkenskapsår ({years}) och kopplas när du öppnar året igen.} other {# av dem hör till låsta räkenskapsår ({years}) och kopplas när du öppnar åren igen.}}",
@@ -16727,7 +16750,7 @@
     "settings_open": "Öppna pågående arbeten"
   },
   "periodiseringar": {
-    "help": "Periodisera en fakturarad när du registrerar en leverantörsfaktura eller skapar en kundfaktura, så fördelas beloppet över månaderna här. Månadens andel bokförs automatiskt den första dagen i månaden, eller den dag du väljer med Ändra periodisering. En upplupen kostnad bokförs den sista dagen i varje månad.",
+    "help": "Periodisera en fakturarad när du registrerar en leverantörsfaktura eller skapar en kundfaktura, så fördelas beloppet över månaderna här. Månadens andel bokförs automatiskt den första dagen i månaden, eller den dag du väljer i Ny periodisering eller Ändra periodisering. En upplupen kostnad bokförs den sista dagen i varje månad.",
     "load_failed": "Kunde inte ladda periodiseringar",
     "post_done_title": "Periodiseringar bokförda",
     "post_done_description": "{posted} verifikat bokfördes.",
