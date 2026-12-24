@@ -172,6 +172,7 @@ describe('commitPendingOperation: reconciliation_match with a bank 1:N pair (#15
       { pair, code: 'ENTRY_REVERSED', message: `Verifikat A12 (${E1}) är makulerat och kan inte kopplas.` },
       { pair, code: 'ALREADY_LINKED', message: `7 händelser är kopplade till det, sammanlagt 100,00 kr (${T1}, ${T2} och 5 till).` },
       { pair, code: 'PAIR_NOT_CLOSED', message: 'Verifikationen saknar rad på 1930' },
+      { pair, code: 'LINK_RACE', message: 'Kunde inte koppla: canceling statement due to statement timeout' },
       { pair, code: 'UNKNOWN', message: 'canceling statement due to statement timeout' },
     ]
     const { supabase, enqueue } = createQueuedMockSupabase()
@@ -184,7 +185,7 @@ describe('commitPendingOperation: reconciliation_match with a bank 1:N pair (#15
     expect(result.error).toBe(
       'Ingen koppling kunde göras. Transaktionen är redan kopplad till en verifikation. ' +
         'Verifikat A12 är makulerat och kan inte kopplas. 7 händelser är kopplade till det, sammanlagt 100,00 kr. ' +
-        'Verifikationen saknar rad på 1930.',
+        'Verifikationen saknar rad på 1930. Kunde inte koppla.',
     )
     // The approvals page shows it whole.
     expect(personRefusalText(result.error)).toBe(result.error)
