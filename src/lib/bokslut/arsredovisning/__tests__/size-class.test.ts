@@ -55,6 +55,8 @@ interface Case {
   /** The ingående balans of 2025. */
   opening2025?: Line[]
   name2024?: string
+  /** The answer on 2024's own årsredovisning: what the one before it was prepared under. */
+  reportBefore2024?: 'k3' | 'none'
   /** 2024 is not closed, neither here nor in another system. */
   open2024?: true
   /** The company has a 2022 in Accounted. */
@@ -134,6 +136,9 @@ function tables(options: Case): Record<string, LedgerRow[]> {
       medelantal_anstallda_override: typeof holds === 'string' ? options.typed?.[year as '2023' | '2024'] ?? null : holds[0],
       ...(year === '2025' && options.statedColumn ? { comparison_figures: options.statedColumn } : {}),
     })),
+    ...(options.reportBefore2024
+      ? { annual_report_profiles: [{ company_id: BOOKS_COMPANY_ID, fiscal_period_id: 'fp-2024', previous_year_framework: options.reportBefore2024 }] }
+      : {}),
     fiscal_period_frameworks: [
       { company_id: BOOKS_COMPANY_ID, fiscal_period_id: 'fp-2025', framework: options.framework ?? 'k2', source: 'election' },
     ],
@@ -177,6 +182,7 @@ describe.each(['k2', 'k3'] as const)('the size class from the books, %s', (frame
     ['the company was created with it as its first', { opening2024: {}, name2024: FIRST }],
     ['its share capital was entered as an ingående balans', { opening2024: { balance: shareCapital }, name2024: FIRST }],
     ['an aktieägartillskott was booked on 2091 the first day', { opening2024: { verifikat: [['1930', 5 * M, 0], ['2091', 0, 5 * M]] }, name2024: FIRST }],
+    ['its own årsredovisning says that there was none before it', { opening2024: {}, reportBefore2024: 'none' }],
     ['it starts on another day than the first of a month', { opening2024: {}, starts: { 2024: '2024-03-14' } }],
     ['its bookkeeping is in another system', { opening2024: {}, name2024: FIRST, 2024: 'empty' }],
   ])('is a mindre företag its two first räkenskapsår, whatever its figures: 2024 is the first, and %s', async (_when, books) => {
@@ -187,12 +193,14 @@ describe.each(['k2', 'k3'] as const)('the size class from the books, %s', (frame
 
   it.each<[string, Case]>([
     ['the company has not said that 2024 is its first', { opening2024: {} }],
+    ['its årsredovisning for 2024 says that there was one before it', { opening2024: {}, reportBefore2024: 'k3' }],
     ['2024 starts on the first of another month', { opening2024: {}, starts: { 2024: '2024-07-01' } }],
     ...(['2091', '2098', '2099'] as const).flatMap((account): [string, Case][] => {
       const opening2024 = { balance: [...shareCapital, ['1930', 5 * M, 0], [account, 0, 5 * M]] as Line[] }
       return [
         [`2024 is named as the first but opens on a result on ${account}`, { opening2024, name2024: FIRST }],
         [`2024 starts within a month but opens on a result on ${account}`, { opening2024, starts: { 2024: '2024-03-14' } }],
+        [`no årsredovisning came before 2024's, but it opens on a result on ${account}`, { opening2024, reportBefore2024: 'none' }],
       ]
     }),
     ['2024 is named as the first, and 2022 is in Accounted', { opening2024: {}, name2024: FIRST, holds2022: true }],

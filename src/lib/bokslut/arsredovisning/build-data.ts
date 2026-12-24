@@ -35,6 +35,7 @@ import { holdsOnlyOpeningBalances, loadBalanceFileYears } from './balance-file-y
 import { loadResultBeforeDisposition, type ComparisonPair, type ResultBeforeDisposition } from './result-before-disposition'
 import { normalizePreviousYearEquityMovements } from './balance-file-equity'
 import { getMedelantalOverride, getNarrative, listFixedAssetNoteRows, type NarrativeRow } from './narrative-service'
+import { getAnnualReportProfile } from './profile-service'
 import { formatPdfKronor } from './pdf-format'
 import { dispositionText } from './disposition-text'
 import { loadRegisterNotes, type RegisterNotes } from '@/lib/commitments/disclosures'
@@ -153,7 +154,7 @@ import {
   writeDownsOutsideRegisterByPost,
 } from './ledger-fixed-asset-notes'
 import { medelantalOfYear, MEDELANTAL_MISSING_NOTE, type YearMedelantal } from '@/lib/salary/medelantal'
-import type { AnnualReportMetricsYear, AnnualReportSizeMetrics } from './compliance-types'
+import type { AnnualReportMetricsYear, AnnualReportProfile, AnnualReportSizeMetrics } from './compliance-types'
 import type { PreviousYearGap } from './eligibility'
 import { ANNUAL_MEETING_MONTHS, deadlineAfterYearEnd } from '@/lib/tax/annual-report-deadlines'
 import type {
@@ -659,8 +660,9 @@ export async function buildArsredovisningReport(
       sales: rr.Nettoomsattning.current,
       closedOn: () => openingTotal(previousRows, legalForm),
     })
-  } else if (prevPeriodRow && prevPeriodRow === sortedPeriods[0] && isFirstYear(prevPeriodRow, previousRows, legalForm)) {
-    size.earlier = BEFORE_THE_FIRST_YEAR
+  } else if (prevPeriodRow && prevPeriodRow === sortedPeriods[0]) {
+    const { previous_year_framework: reportBefore } = await getAnnualReportProfile(supabase, companyId, prevPeriodRow.id)
+    if (isFirstYear(prevPeriodRow, reportBefore, previousRows, legalForm)) size.earlier = BEFORE_THE_FIRST_YEAR
   }
 
   // Merge precedence: caller overrides → persisted narrative → boilerplate
@@ -1234,15 +1236,22 @@ const BEFORE_THE_FIRST_YEAR: AnnualReportMetricsYear = {
 
 /**
  * Whether the company has said that this is its first räkenskapsår: with the
- * name the year got when the company was created in Accounted, or with a start
- * on another day than the first of a month, which only a first year has (BFL 3
- * kap. 1 and 3 §§). No year that opens on the result of an earlier one is.
+ * name the year got when the company was created in Accounted, with the answer
+ * on the year's own K3 årsredovisning that there was none before it, or with a
+ * start on another day than the first of a month, which only a first year has
+ * (BFL 3 kap. 1 and 3 §§). No year that opens on the result of an earlier one
+ * is.
  */
-function isFirstYear(year: PeriodRow, rows: readonly TrialBalanceRow[], legalForm: K2LegalForm): boolean {
+function isFirstYear(
+  year: PeriodRow,
+  reportBefore: AnnualReportProfile['previous_year_framework'],
+  rows: readonly TrialBalanceRow[],
+  legalForm: K2LegalForm,
+): boolean {
   const { closing, priorYearCarry } = resultClosingAccounts(legalForm)
   const earlierResults = [closing, priorYearCarry, retainedResultAccount(legalForm)]
   return (
-    (isDeclaredFirstFiscalYearName(year.name) || !year.period_start.endsWith('-01'))
+    (isDeclaredFirstFiscalYearName(year.name) || reportBefore === 'none' || !year.period_start.endsWith('-01'))
     && !rows.some((row) => earlierResults.includes(row.account_number) && !isZeroOre(row.opening_debit - row.opening_credit))
   )
 }
