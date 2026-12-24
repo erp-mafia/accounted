@@ -228,7 +228,7 @@ async function insertPayment(c: Company, runId: string, employeeId: string, amou
     `INSERT INTO public.payment_orders
        (company_id, user_id, purpose, salary_run_id, employee_id, amount, requested_execution_date, cash_account_id, debtor_snapshot,
         payee_type, payee_clearing, payee_account, payee_name, payee_source, reference_type, reference, idempotency_key)
-     VALUES ($1, $2, 'salary', $3, $4, $5, '2026-10-27', $6, $7::jsonb,
+     VALUES ($1, $2, 'salary', $3, $4, $5::numeric(12, 2), '2026-10-27', $6, $7::jsonb,
         'bank_account', '6000', '123456789', 'Anna Andersson', 'employee', 'message', 'Lön 2026-10', $8)
      RETURNING id`,
     [c.companyId, c.userId, runId, employeeId, amount, c.cashAccountId, JSON.stringify(DEBTOR), randomUUID()],

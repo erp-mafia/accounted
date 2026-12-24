@@ -30,6 +30,7 @@ const order = (id: string, name: string, status: string, overrides: Row = {}): R
 /** How much somebody said the employee of an ended payment has got, on run-1 unless it says otherwise. */
 const said = (payment_order_id: string, amount: number, salary_run_id = 'run-1', occurred_at = '2026-10-26T08:00:00Z'): Row => ({
   id: `${payment_order_id}-${salary_run_id}-${occurred_at}`, company_id: COMPANY, payment_order_id, event_type: 'earlier_pay_answered', occurred_at, detail: { salary_run_id, amount },
+  'detail->>salary_run_id': salary_run_id,
 })
 /** The same of an employee no payment ended for. */
 const saidOf = (employee_id: string, amount: number, salary_run_id = 'run-1', occurred_at = '2026-10-26T08:00:00Z'): Row => ({
@@ -544,7 +545,9 @@ describe('answerEarlierPay', () => {
     const events: Row[] = []
     const wrote = answered({ ok: true }, () => events.push(said('o-a', 0), said('o-b', 30000)))
     const db = books([order('o-a', 'Anna', 'rejected'), order('o-b', 'Bertil', 'rejected'), order('o-c', 'Cecilia', 'rejected')], { events })
-    expect(await answerEarlierPay(ctxOf(db), { salaryRunId: 'run-1', fileMadeAt: null, answers: [answerOf(0, 'o-a'), answerOf(30000, 'o-b')] })).toMatchObject({
+    // Bertil's payment as it is read names him too: the answer is still written on the payment alone.
+    const [, bertil] = (await readEarlierPay(ctxOf(db), 'run-1'))!.asked
+    expect(await answerEarlierPay(ctxOf(db), { salaryRunId: 'run-1', fileMadeAt: null, answers: [answerOf(0, 'o-a'), { payments: bertil.ended, amount: 30000 }] })).toMatchObject({
       ok: true,
       data: { asked: [{ name: 'Anna Berg', left: 31000 }, { name: 'Bertil Berg', left: 1000 }, { name: 'Cecilia Berg', left: null }] },
     })

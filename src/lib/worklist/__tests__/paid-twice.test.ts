@@ -499,7 +499,7 @@ describe('two people with the same salary on the same day', () => {
     const whole = salary('Anna', { amount: 29500 })
     expect(await told({ orders: [cancelled(whole), whole], rows: rows(2, { amount: -29500 }) }, tables)).toEqual([])
     // Once somebody has said that the colleague had got nothing, it is one amount.
-    const payment_order_events = [{ payment_order_id: null, company_id: raised.company_id, event_type: 'earlier_pay_answered', detail: { salary_run_id: 'run-december', employee_id: 'Bo', amount: 0 }, occurred_at: '2026-12-21T08:00:00Z' }]
+    const payment_order_events = [{ payment_order_id: null, company_id: raised.company_id, event_type: 'earlier_pay_answered', detail: { salary_run_id: 'run-december', employee_id: 'Bo', amount: 0 }, 'detail->>salary_run_id': 'run-december', occurred_at: '2026-12-21T08:00:00Z' }]
     expect(await told({ orders: [cancelled(raised), raised], rows: rows(2, { amount: -500 }) }, { ...tables, payment_order_events })).toEqual([['row-2', 'Anna Lindqvist']])
   })
 

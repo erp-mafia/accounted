@@ -387,7 +387,13 @@ export async function answerEarlierPay(
     p_company_id: ctx.companyId,
     p_salary_run_id: input.salaryRunId,
     p_file_made_at: input.fileMadeAt,
-    p_answers: input.answers.flatMap(({ payments, amount }) => payments.map((pay) => ({ ...pay, amount: roundOre(amount) }))),
+    p_answers: input.answers.flatMap(({ payments, amount }) =>
+      payments.map((pay) => ({
+        ...('payment_order_id' in pay ? { payment_order_id: pay.payment_order_id } : { employee_id: pay.employee_id }),
+        answered_at: pay.answered_at,
+        amount: roundOre(amount),
+      })),
+    ),
     p_user_id: ctx.userId,
   })
   if (error) throw error

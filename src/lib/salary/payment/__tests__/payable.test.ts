@@ -462,7 +462,7 @@ describe('loadCorrectionPaidBefore', () => {
 
   it('reads the newest answer about an employee without a bank payment, given on the correction itself', async () => {
     const saidOf = (id: string, amount: number, occurred_at: string, { salary_run_id = 'run-c1', employee_id = 'anna', ...overrides }: Record<string, unknown> = {}) =>
-      said(id, null as never, amount, occurred_at, { detail: { salary_run_id, employee_id, amount }, ...overrides })
+      said(id, null as never, amount, occurred_at, { detail: { salary_run_id, employee_id, amount }, 'detail->>salary_run_id': salary_run_id, ...overrides })
     const answerOn = async (events: Array<Record<string, unknown>>, orders: Array<Record<string, unknown>> = []) => (await paidBeforeOf(books(orders, events))).byEmployee.get('anna')!.asked!.said
     const first = saidOf('e1', 0, '2026-10-24T08:00:00Z')
 
