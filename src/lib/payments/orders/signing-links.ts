@@ -50,7 +50,7 @@ import { plusgiroAccountRequired } from './payment-accounts'
 import { masksPayeeAccount } from './person-approval'
 import type { SkattekontoPaymentWarning } from './prepare-skattekonto'
 import { OPEN_SKATTEKONTO_ORDER_STATUSES, skattekontoOrdersDuplicates } from './skattekonto-day'
-import type { PaymentOrderStatus } from './status'
+import { isBankConfirming, type PaymentOrderStatus } from './status'
 import { openPaymentsDoor } from './switched-on'
 import { secondSignatureHere, secondSignatureViaApi } from './second-signature'
 import type { PaymentOrderBatchRow, PaymentOrderRow } from './types'
@@ -496,7 +496,8 @@ export async function listOpenPaymentSigningLinks(ctx: Pick<OperationContext, 's
  *                     it, unsigned: resume it (poll, or BankID again).
  *   second_signature: every order waits in the link's signing for another
  *                     signatory: sign as that signatory (startSecondSignature).
- *   done:             the link's signing finalised (or every order moved past it).
+ *   done:             the link's signing finalised (or every order moved past it),
+ *                     also while the bank still confirms its payments.
  *   changed:          an order left 'approved' another way (cancelled, signed
  *                     or un-approved elsewhere): nothing is signed here.
  */
@@ -507,18 +508,18 @@ const PAST_SIGNING: ReadonlySet<PaymentOrderStatus> = new Set(['awaiting_second_
 
 export function linkState(
   link: Pick<PaymentSigningLinkRow, 'order_ids' | 'batch_id' | 'consumed_at'>,
-  orders: ReadonlyArray<Pick<LinkOrderRow, 'id' | 'status' | 'batch_id'>>,
+  orders: ReadonlyArray<Pick<LinkOrderRow, 'id' | 'status' | 'batch_id' | 'outcome_unknown_at'>>,
   batch: Pick<PaymentOrderBatchRow, 'id' | 'status'> | null,
 ): SigningLinkState {
   if (link.consumed_at) return 'done'
   if (orders.length !== new Set(link.order_ids).size) return 'changed'
   if (orders.every((o) => o.status === 'approved')) return 'ready'
   const inLinkBatch = link.batch_id !== null && orders.every((o) => o.batch_id === link.batch_id)
-  if (inLinkBatch && batch && (batch.status === 'created' || batch.status === 'awaiting_signature') && orders.every((o) => WAITING_AT_BANK.has(o.status))) {
+  if (inLinkBatch && batch && (batch.status === 'created' || batch.status === 'awaiting_signature') && orders.every((o) => WAITING_AT_BANK.has(o.status) && !o.outcome_unknown_at)) {
     return 'in_signing'
   }
   if (inLinkBatch && batch?.status === 'awaiting_second_signer' && orders.every((o) => o.status === 'awaiting_second_signer')) return 'second_signature'
-  if (inLinkBatch && orders.every((o) => PAST_SIGNING.has(o.status))) return 'done'
+  if (inLinkBatch && orders.every((o) => PAST_SIGNING.has(o.status) || isBankConfirming(o, batch?.status))) return 'done'
   return 'changed'
 }
 

@@ -942,6 +942,73 @@ describe('startPaymentSigning', () => {
   it('is unavailable without a registered provider', async () => {
     expect(await startPaymentSigning(ctx, { orderIds: ['o1'], method: 'qr', signer: SIGNER })).toMatchObject({ ok: false, code: 'PAYMENTS_UNAVAILABLE' })
   })
+
+  it('tells its caller the signing the payments went into before the bank is asked for them, and goes on when the caller cannot take note of it', async () => {
+    const provider = fakeProvider()
+    registerPaymentInitiationProvider(provider)
+    const single = batch({ signing_target: 'payment', order_count: 1 })
+    db.setTable('payment_orders', [
+      { data: [order('o1')] },
+      { data: [{ id: 'o1' }] },
+      { data: [{ id: 'o1' }] },
+      { data: [waitingOrder('o1', 1)] },
+      { data: [{ id: 'o1' }] },
+      { data: [waitingOrder('o1', 1, { status: 'awaiting_signature' })] },
+    ])
+    db.setTable('rpc:claim_payment_orders_for_signing', { data: { ok: true, batch: single, orders: [claimedOrder('o1')] } })
+    db.setTable('payment_order_batches', [{ data: single }, { data: { ...single, status: 'awaiting_signature', provider_authorisation_id: 'auth-1' } }])
+    const onClaimed = vi.fn().mockRejectedValue(new Error('connection reset'))
+
+    const result = await startPaymentSigning(ctx, { orderIds: ['o1'], method: 'qr', signer: SIGNER, onClaimed })
+
+    expect(result).toMatchObject({ ok: true, data: { batch_id: 'batch-1', challenge: { qrData: 'bankid.qr.1' } } })
+    expect(onClaimed.mock.calls).toEqual([['batch-1']])
+    expect(onClaimed.mock.invocationCallOrder[0]).toBeLessThan((provider.createPayment as ReturnType<typeof vi.fn>).mock.invocationCallOrder[0]!)
+    expect(log.warn).toHaveBeenCalledWith('a claimed signing could not be noted by its caller', { batchId: 'batch-1', error: 'connection reset' })
+  })
+
+  describe('pressed again over payments that are being signed', () => {
+    const open = batch({ status: 'awaiting_signature', provider_batch_id: 'basket-at-bank', provider_authorisation_id: 'auth-1', signing_method: 'qr', signer_user_id: USER })
+    const inSigning = [waitingOrder('o1', 1, { status: 'awaiting_signature' }), waitingOrder('o2', 2, { status: 'awaiting_signature' })]
+    const pending = () =>
+      fakeProvider({
+        pollSigning: vi.fn().mockResolvedValue({ state: 'pending', challenge: { approach: 'decoupled', autostartToken: null, qrData: 'bankid.qr.2', qrImage: null, redirectUrl: null }, failureCode: null }),
+      })
+    const nothingStarted = (provider: ReturnType<typeof fakeProvider>) => {
+      expect(db.findCalls('rpc:claim_payment_orders_for_signing', 'rpc')).toEqual([])
+      expect(provider.createPayment).not.toHaveBeenCalled()
+      expect(provider.startSigning).not.toHaveBeenCalled()
+    }
+
+    it("continues the person's own BankID, whose first answer may never have reached their screen, and starts nothing", async () => {
+      const provider = pending()
+      registerPaymentInitiationProvider(provider)
+      db.setTable('payment_orders', { data: inSigning })
+      db.setTable('payment_order_batches', { data: open })
+
+      const result = await startPaymentSigning(ctx, { orderIds: ['o1', 'o2'], method: 'qr', signer: SIGNER })
+
+      expect(result).toMatchObject({ ok: true, data: { batch_id: 'batch-1', status: 'awaiting_signature', challenge: { qrData: 'bankid.qr.2' } } })
+      expect(provider.pollSigning).toHaveBeenCalledWith(expect.anything(), { kind: 'basket', providerBasketId: 'basket-at-bank' }, 'auth-1', 'qr')
+      nothingStarted(provider)
+    })
+
+    it.each([
+      ["somebody else's BankID", { ...open, signer_user_id: 'someone-else' }, inSigning, SIGNER],
+      ['a signing that holds more than what was asked for', open, [...inSigning, waitingOrder('o3', 3, { status: 'awaiting_signature' })], SIGNER],
+      ['a signing whose BankID has ended', { ...open, status: 'failed' as const }, inSigning, SIGNER],
+      ["the sender's own signing, from a payment signing link", open, inSigning, { ...SIGNER, lookupOnFile: false }],
+    ])('refuses as changed for %s, and starts nothing', async (_, signing, inIt, signer) => {
+      const provider = pending()
+      registerPaymentInitiationProvider(provider)
+      db.setTable('payment_orders', [{ data: inSigning }, { data: inIt }])
+      db.setTable('payment_order_batches', { data: signing })
+
+      expect(await startPaymentSigning(ctx, { orderIds: ['o1', 'o2'], method: 'qr', signer })).toEqual({ ok: false, code: 'PAYMENT_ORDERS_WRONG_STATUS' })
+      expect(provider.pollSigning).not.toHaveBeenCalled()
+      nothingStarted(provider)
+    })
+  })
 })
 
 describe('a refused start says where it left the payments (crm#1357)', () => {
@@ -1173,7 +1240,9 @@ describe('the monthly cap on bank payments', () => {
 })
 
 describe('restartPaymentSigning', () => {
-  const restart = () => restartPaymentSigning(ctx, { batchId: 'batch-1', method: 'qr', signer: SIGNER })
+  const onClaimed = vi.fn().mockResolvedValue(undefined)
+  const restart = () => restartPaymentSigning(ctx, { batchId: 'batch-1', method: 'qr', signer: SIGNER, onClaimed })
+  beforeEach(() => onClaimed.mockClear())
 
   it('starts the same signing again through the database, which re-checks every invoice under lock', async () => {
     const provider = fakeProvider()
@@ -1232,6 +1301,9 @@ describe('restartPaymentSigning', () => {
     expect(provider.startSigning).toHaveBeenCalledWith(expect.anything(), { kind: 'payment', providerPaymentId: 'pay-1', product: 'swedish-giro' }, 'qr', null)
     expect(provider.createPayment).not.toHaveBeenCalled()
     expect(provider.createSigningBasket).not.toHaveBeenCalled()
+    // The caller hears of the new signing before its BankID starts.
+    expect(onClaimed.mock.calls).toEqual([['batch-2']])
+    expect(onClaimed.mock.invocationCallOrder[0]).toBeLessThan((provider.startSigning as ReturnType<typeof vi.fn>).mock.invocationCallOrder[0]!)
   })
 
   it('sends the kept PSU-ID on the restart\'s reads and BankID, and keeps it for a new signing over the same payments', async () => {
@@ -1436,6 +1508,9 @@ describe('restartPaymentSigning', () => {
       const result = await restart()
 
       expect(result).toMatchObject({ ok: true, data: { batch_id: 'batch-2', status: 'awaiting_signature', challenge: { qrData: 'bankid.qr.new' } } })
+      // The caller hears of each signing the payments were in: the last one is where they are.
+      expect(onClaimed.mock.calls).toEqual([['batch-1'], ['batch-2']])
+      expect(onClaimed.mock.invocationCallOrder[1]).toBeLessThan((provider.createPayment as ReturnType<typeof vi.fn>).mock.invocationCallOrder[0]!)
       // The expired payment is cancelled at the bank, confirmed, and its order released before anything new.
       expect(provider.cancelPayment).toHaveBeenCalledWith(expect.anything(), 'pay-1', 'swedish-giro')
       expect(releases()).toEqual([expect.objectContaining({ p_order_id: 'o1', p_provider_payment_id: 'pay-1', p_reason: 'SIGNING_EXPIRED' })])

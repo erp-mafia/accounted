@@ -22,7 +22,7 @@ import { VerificationStateText } from './VerificationStateText'
 import { verificationStep } from '@/lib/payments/orders/readiness'
 import { BankPaymentsAllowanceLine } from './BankPaymentsAllowance'
 import { RequestSigningLinkPanel } from './RequestSigningLinkDialog'
-import { autoStartSigningMethod, leadingSigningMethod, otherSigningMethod, type BankIdSigningWay } from './signing-method'
+import { autoStartSigningMethod, leadingSigningMethod, otherSigningMethod, signingMethodOf, type BankIdSigningWay } from './signing-method'
 import { isKronorCurrency } from '@/lib/bookkeeping/currency-utils'
 import {
   allowanceRefusalOf,
@@ -154,9 +154,10 @@ interface BankIdSigningFlowProps {
   /** The bank the payments leave from, named with its mark on the signing step. */
   bankName?: string | null
   /**
-   * Back from the bank's own page (the redirect method): the signing to pick
-   * up at its poll. ok waits for the bank's answer; error shows the bank's
-   * code while the poll settles, then offers to try again.
+   * Back from the bank's own page (the redirect method), or the signing link
+   * reopened: the signing to pick up at its poll. ok waits for the bank's
+   * answer, and shows its QR when it has one; error shows the bank's code
+   * while the poll settles, then offers to try again.
    */
   resume?: PaymentSigningReturn | null
   /** Where the calls go; the session routes when absent. */
@@ -253,7 +254,8 @@ function resumedView(batchId: string): SigningView {
  *   signing: the challenge, polled every second; an abandoned signing offers to start again.
  *            A bank that signs on its own page gets one line and one button,
  *            Fortsätt till {bank}; coming back from it (resume), the stage
- *            waits for the bank's answer without a QR.
+ *            waits for the bank's answer without a QR, unless the bank's
+ *            answer brings one: a signing in our screen, reopened.
  *   done:    where each payment stands at the bank; one the bank is still
  *            confirming after the BankID reads as such (not as waiting for a
  *            signature) and is read again for a few minutes
@@ -441,11 +443,6 @@ export function BankIdSigningFlow({
     setStepsSeen([])
   }
 
-  /** The server decides for a bank that signs only on its own page: the challenge's approach, not the method asked for, is what is on screen. */
-  function adoptMethod(chosen: SigningMethod, view: SigningView) {
-    setMethod(view.challenge?.approach === 'redirect' ? 'redirect' : chosen)
-  }
-
   async function begin(chosen: SigningMethod) {
     if (authoriserRefused()) return
     setMethod(chosen)
@@ -468,7 +465,7 @@ export function BankIdSigningFlow({
             : await client.start({ orderIds: orders.map((o) => o.id), ...signer })
       markSentToBank()
       setSigning(view)
-      adoptMethod(chosen, view)
+      setMethod(signingMethodOf(view.challenge, chosen))
       setStage(stageAfter(view, client.ordersFixed))
     } catch (error) {
       const code = error instanceof PaymentsClientError ? error.code : null
@@ -546,7 +543,7 @@ export function BankIdSigningFlow({
     try {
       const view = await client.restart({ batchId: signing.batch_id, method: chosen, personalNumber: typedNumber, psuAuthoriserId: typedAuthoriser })
       setAllowance(null)
-      adoptMethod(chosen, view)
+      setMethod(signingMethodOf(view.challenge, chosen))
       applyView(view)
     } catch (error) {
       // Asked for a number it did not ask for: the field shows on this retry, which keeps its signing.
@@ -648,6 +645,7 @@ export function BankIdSigningFlow({
         const view = await client.poll({ batchId, personalNumber: typedNumber, psuAuthoriserId: typedAuthoriser }, controller.signal)
         if (stopped) return
         setSigning((prev) => merge(prev, view))
+        setMethod((current) => signingMethodOf(view.challenge, current))
         const next = stageAfter(view, client.ordersFixed)
         if (next !== 'signing') {
           setStage(next)

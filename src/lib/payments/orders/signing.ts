@@ -1099,9 +1099,42 @@ async function sendAndSign(
   return beginSca(ctx, provider, party, batch, method, ret)
 }
 
+/**
+ * Told the signing (payment_order_batches.id) the payments were claimed into,
+ * before the bank is asked for a payment or a BankID: for a caller that must
+ * find that signing again also when the start then fails, or its answer is
+ * lost on the way.
+ */
+type OnClaimed = (batchId: string) => Promise<void>
+
+/** The payments are claimed: a caller that cannot take note of it stops nothing, or they would wait claimed and unsent. */
+async function tellClaimed(ctx: OperationContext, onClaimed: OnClaimed | undefined, batchId: string): Promise<void> {
+  if (!onClaimed) return
+  try {
+    await onClaimed(batchId)
+  } catch (error) {
+    ctx.log.warn('a claimed signing could not be noted by its caller', { batchId, error: error instanceof Error ? error.message : String(error) })
+  }
+}
+
+/**
+ * The signing these payments are in, when the person asking started its
+ * BankID, it is still open and it holds exactly these payments. The answer to
+ * that start may never have reached their screen: pressed again, the same
+ * BankID goes on as the poll follows it, and nothing new is started. Never on
+ * the payment signing link (lookupOnFile false): the context's user there is
+ * the sender, and the link knows its own signing (signing-link-signing.ts).
+ */
+async function ownOpenSigning(ctx: OperationContext, orders: readonly PaymentOrderRow[], signer: SignerInput): Promise<string | null> {
+  const batchId = orders[0]?.batch_id
+  if (signer.lookupOnFile === false || !batchId || orders.some((o) => o.batch_id !== batchId)) return null
+  const open = await loadBatch(createServiceClient(), ctx.companyId, batchId)
+  return open?.batch.status === 'awaiting_signature' && open.batch.signer_user_id === ctx.userId && open.orders.length === orders.length ? batchId : null
+}
+
 export async function startPaymentSigning(
   ctx: OperationContext,
-  input: { orderIds: string[]; method: SigningMethod; signer: SignerInput; returnOrigin?: string | null; returnPath?: string | null; today?: string },
+  input: { orderIds: string[]; method: SigningMethod; signer: SignerInput; returnOrigin?: string | null; returnPath?: string | null; today?: string; onClaimed?: OnClaimed },
 ): Promise<OperationOutcome<SigningView>> {
   const ids = [...new Set(input.orderIds)]
   if (ids.length === 0) return { ok: false, code: 'PAYMENT_ORDERS_EMPTY_SELECTION' }
@@ -1117,7 +1150,10 @@ export async function startPaymentSigning(
   if (previewError) throw previewError
   const previewOrders = (preview ?? []) as PaymentOrderRow[]
   if (previewOrders.length !== ids.length) return { ok: false, code: 'PAYMENT_ORDER_NOT_FOUND' }
-  if (previewOrders.some((o) => o.status !== 'approved')) return { ok: false, code: 'PAYMENT_ORDERS_WRONG_STATUS' }
+  if (previewOrders.some((o) => o.status !== 'approved')) {
+    const open = await ownOpenSigning(ctx, previewOrders, input.signer)
+    return open ? pollPaymentSigning(ctx, { batchId: open, signer: input.signer }) : { ok: false, code: 'PAYMENT_ORDERS_WRONG_STATUS' }
+  }
   if (new Set(previewOrders.map((o) => o.cash_account_id)).size > 1) return { ok: false, code: 'PAYMENT_ORDERS_MIXED_ACCOUNTS' }
   if (new Set(previewOrders.map((o) => o.currency)).size > 1) return { ok: false, code: 'PAYMENT_ORDERS_MIXED_CURRENCY' }
   // A payment abroad: only for a company the cross-border pilot names, one
@@ -1213,6 +1249,7 @@ export async function startPaymentSigning(
     }
   }
 
+  await tellClaimed(ctx, input.onClaimed, claimed.batch.id)
   const started = await sendAndSign(ctx, provider, party.ctx, { batch: claimed.batch, orders: claimed.orders }, plan.method, ret)
   if (!started.ok) return withSigningAsItStands(ctx, claimed.batch.id, started, built.holderSigns)
   // The owner's number is never remembered as the acting person's own (party.ts, typedIsOwner).
@@ -1286,7 +1323,7 @@ async function rememberTypedSigner(ctx: OperationContext, signer: SignerInput): 
  */
 export async function restartPaymentSigning(
   ctx: OperationContext,
-  input: { batchId: string; method: SigningMethod; signer: SignerInput; returnOrigin?: string | null; returnPath?: string | null },
+  input: { batchId: string; method: SigningMethod; signer: SignerInput; returnOrigin?: string | null; returnPath?: string | null; onClaimed?: OnClaimed },
 ): Promise<OperationOutcome<SigningView>> {
   const provider = await getPaymentInitiationProvider(ctx.companyId)
   if (!provider) return { ok: false, code: 'PAYMENTS_UNAVAILABLE' }
@@ -1328,7 +1365,7 @@ export async function restartPaymentSigning(
   // it is cancelled at the bank and created again under a new quote, as after
   // an expired signing (a cancel the bank does not confirm holds it for a person).
   if (waiting.some((order) => abroadQuoteLapsed(order, Date.now()))) {
-    return sayingWhoSigns(await recreateAfterExpiredSigning(ctx, provider, party.ctx, batch, plan.method, ret, { ok: false, code: 'PAYMENT_ABROAD_QUOTE_EXPIRED' }), built)
+    return sayingWhoSigns(await recreateAfterExpiredSigning(ctx, provider, party.ctx, batch, plan.method, ret, { ok: false, code: 'PAYMENT_ABROAD_QUOTE_EXPIRED' }, input.onClaimed), built)
   }
 
   const unpayable = await unpayableOrders(writer, waiting)
@@ -1378,6 +1415,7 @@ export async function restartPaymentSigning(
     }
   }
   let next = moved.batch
+  await tellClaimed(ctx, input.onClaimed, next.id)
   // The payments keep the PSU-ID they were created with, and the signing the
   // IP address of the person restarting it, a new signing or the same one: a
   // signing started before the address was kept has none, and the status
@@ -1395,7 +1433,7 @@ export async function restartPaymentSigning(
   // The payments had an authorisation before (this signing started once) and
   // the bank refuses to start another on them: they are recreated.
   if (batch.provider_authorisation_id && isStaleAuthorisationRefusal(started)) {
-    return sayingWhoSigns(await recreateAfterExpiredSigning(ctx, provider, party.ctx, next, plan.method, ret, started), built)
+    return sayingWhoSigns(await recreateAfterExpiredSigning(ctx, provider, party.ctx, next, plan.method, ret, started, input.onClaimed), built)
   }
   if (started.details?.authorisation_exists !== true) return started
   // It refuses for one that is not made anew that way. While the start that
@@ -1495,6 +1533,7 @@ async function recreateAfterExpiredSigning(
   method: SigningMethod,
   ret: SigningReturnOrigin | null,
   refusal: SigningRefusal,
+  onClaimed: OnClaimed | undefined,
 ): Promise<OperationOutcome<SigningView>> {
   const providerCode = refusal.details?.provider_code
   ctx.log.warn('bank refused a new authorisation on signed-before payments; recreating them', { batchId: expired.id, code: providerCode })
@@ -1522,6 +1561,7 @@ async function recreateAfterExpiredSigning(
       details: { claim_code: claimed.code, claim_details: claimed.details as Record<string, unknown> | undefined, recreated: false },
     }
   }
+  await tellClaimed(ctx, onClaimed, claimed.batch.id)
   const previous = new Map(stopped.released.map((r) => [r.order.id, r.providerPaymentId]))
   await logPaymentOrderEvents(
     writer,
