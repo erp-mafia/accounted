@@ -296,7 +296,7 @@ export function DecisionList({
           ? { id: itemId, selection }
           : null
     const picked = pick !== null && pick.selection.selectedIds.has(pick.id)
-    // An approval of the last bulk run that did not go through says why under its row.
+    // An approval that did not go through says why under its row.
     const failure = operationId !== null ? (approvals?.failures.get(operationId) ?? null) : null
     return (
       <li key={row.key} className={cn(ROW_FRAME_CLASS, picked && 'bg-secondary/35', inFold && 'pl-6', failure && 'flex-wrap')}>

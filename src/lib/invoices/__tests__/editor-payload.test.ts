@@ -460,6 +460,19 @@ describe('buildInvoiceWritePayload semantics', () => {
     expect(body.default_dimensions).toEqual({})
   })
 
+  it.each([
+    ['kept', 'https://pay.example/1', undefined],
+    ['cleared', '', ''],
+    ['another', 'https://pay.example/2', 'https://pay.example/2'],
+  ])('sends the payment link of a draft only when the person changed it: %s', (_label, payment_link_url, sent) => {
+    const body = buildInvoiceWritePayload(form({ payment_link_url }), {
+      oreRounding: true,
+      defaultDims: {},
+      openedWithPaymentLink: 'https://pay.example/1',
+    })
+    expect(JSON.parse(jsonOf(body)).payment_link_url).toBe(sent)
+  })
+
   it('sends the VAT statement pair only when one is given (crm#1007)', () => {
     const none = JSON.parse(jsonOf(buildInvoiceWritePayload(form(), { oreRounding: true, defaultDims: {} })))
     expect(none).not.toHaveProperty('vat_treatment')

@@ -406,9 +406,9 @@ describe('payment orders before the bank has them', () => {
   it('says who cancelled an order and how its latest BankID ended unsigned, from its history', async () => {
     enqueue({
       data: [
-        draftOrder({ id: 'cancelled-here', status: 'cancelled', provider_status: 'CANC' }),
+        draftOrder({ id: 'cancelled-here', status: 'cancelled', provider_status: 'CANC', provider_payment_id: 'pay-1', cancelled_by: 'user-1', signed_at: null }),
         draftOrder({ id: 'back-to-sign', status: 'approved', approved_at: '2026-12-20T13:45:00Z' }),
-        draftOrder({ id: 'paid', status: 'executed' }),
+        draftOrder({ id: 'paid', status: 'executed', cancelled_by: null }),
       ],
     })
     enqueue({ data: [] }) // no approval notes
@@ -429,7 +429,9 @@ describe('payment orders before the bank has them', () => {
     )
 
     expect(status).toBe(200)
-    expect(body.data.find((o) => o.id === 'cancelled-here')).toMatchObject({ cancelled_by: 'person' })
+    // Who by kind, never the user's id; nobody had signed it, so what it was to pay is still to pay.
+    expect(body.data.find((o) => o.id === 'cancelled-here')).toMatchObject({ cancelled_by: 'person', ended_at_bank: true })
+    expect(body.data.filter((o) => o.ended_at_bank)).toHaveLength(1)
     expect(body.data.find((o) => o.id === 'back-to-sign')).toMatchObject({ last_signing_failure: { code: 'SCA_FAILED', at: '2026-12-20T13:50:00Z' } })
     expect(body.data.find((o) => o.id === 'paid')).not.toHaveProperty('cancelled_by')
     // An executed order's history is not read: its answer is on the row.

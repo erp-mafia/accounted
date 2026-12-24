@@ -422,12 +422,11 @@ describe('CreateInvoiceSchema', () => {
     }
   })
 
-  it('payment_link_url normalises empty string to undefined (form always sends the field)', () => {
-    const result = CreateInvoiceSchema.safeParse(validInvoice({ payment_link_url: '' }))
-    expect(result.success).toBe(true)
-    if (result.success) {
-      expect(result.data.payment_link_url).toBeUndefined()
-    }
+  it.each([
+    ['an emptied field', '', null],
+    ['one that was not sent', undefined, undefined],
+  ])('payment_link_url tells %s apart', (_label, payment_link_url, read) => {
+    expect(UpdateInvoiceSchema.parse(validInvoice({ payment_link_url })).payment_link_url).toBe(read)
   })
 
   it('payment_link_url rejects non-https and malformed values', () => {

@@ -332,9 +332,23 @@ export interface AccountMapping {
    * account's momskod (vatDecidedInChart): it carries one, or the account was
    * changed after it was created. Set by enrichAccountMappingsWithVat on the
    * rows that can carry a momskod; absent on a row it has not read, which the
-   * mapping step treats as decided.
+   * mapping step treats as decided. Also where the company chose the momssats
+   * and the source's chart file states another (applySourceChartCsv).
    */
   vatDecidedInChart?: boolean
+  /**
+   * The momssats the kontoplan has on the account, if any, and whether the
+   * company chose it. Set by enrichAccountMappingsWithVat, like
+   * vatDecidedInChart; absent where the kontoplan lacks the account.
+   */
+  vatRateInChart?: { rate: number; chosen: boolean } | null
+  /**
+   * Whether somebody chose the momssats the row shows: the company in its
+   * kontoplan, the user in the mapping step, or the source's chart file. That
+   * one stands when a momskod is picked, and any other gives way to the
+   * momskod's own (vatRateAfterPick).
+   */
+  vatRateChosen?: boolean
 }
 
 /**

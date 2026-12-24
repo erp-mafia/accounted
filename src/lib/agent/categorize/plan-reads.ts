@@ -63,7 +63,7 @@ const MAX_DOCUMENT_ROWS = 1000
 /** Rows per page of the walk over money out, and how many pages a run turns at most. */
 const PAGE_ROWS = 200
 const MAX_PAGES = 10
-/** How many times a run reads a company's own rules and counterparts at most (three small queries each). */
+/** How many times a run reads a company's own rules and counterparts at most (a few small queries each). */
 const MAX_COMPANIES_ASKED = 60
 
 interface ReadableCompany {

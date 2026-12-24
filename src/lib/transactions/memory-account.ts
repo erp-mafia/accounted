@@ -4,6 +4,7 @@ import { keywordMatcher } from '@/lib/bookkeeping/booking-templates'
 import { normalizeMerchantName } from '@/lib/documents/core-receipt-matcher'
 import { isCashLedger } from '@/lib/bookkeeping/bank-leg'
 import { isSkatteverketPayment } from '@/lib/bookkeeping/skatteverket-payment'
+import { ownSkattekontoOcrFor } from '@/lib/bookkeeping/own-skattekonto-ocr'
 import {
   accountProposal,
   categoryForAccount,
@@ -148,11 +149,13 @@ interface ReadFact {
 
 /**
  * The facts that speak of each row and the account numbers they name, before
- * the chart is read. Pure. A row with no fact that names a number is left out.
+ * the chart is read. Pure. A row with no fact that names a number is left out,
+ * and so is a payment to Skatteverket (`ownOcr` as isSkatteverketPayment takes it).
  */
 export function factsNamingRows(
   transactions: readonly Transaction[],
   facts: readonly MemoryFact[],
+  ownOcr: string | null,
 ): Map<string, Array<{ id: string; numbers: readonly string[] }>> {
   const read: ReadFact[] = facts
     .map((f) => ({ id: f.id, numbers: accountNumbersIn(f.content), mentions: factMentions(f.content) }))
@@ -161,7 +164,7 @@ export function factsNamingRows(
   if (read.length === 0) return out
   for (const tx of transactions) {
     // A payment to Skatteverket books on the skattekonto (leadWithSkattekonto).
-    if (isSkatteverketPayment(tx)) continue
+    if (isSkatteverketPayment(tx, ownOcr)) continue
     const rowName = rowNameOf(tx)
     if (!rowName || !namesCounterparty(rowName)) continue
     const words = rowNameWords(rowName)
@@ -182,9 +185,10 @@ export async function memoryAccountsFor(
   companyId: string,
   transactions: readonly Transaction[],
   facts: readonly MemoryFact[],
+  ownOcr?: string | null,
 ): Promise<Map<string, MemoryAccount>> {
   const out = new Map<string, MemoryAccount>()
-  const named = factsNamingRows(transactions, facts)
+  const named = factsNamingRows(transactions, facts, await ownSkattekontoOcrFor(supabase, companyId, transactions, ownOcr))
   if (named.size === 0) return out
 
   const numbers = [...new Set([...named.values()].flatMap((hits) => hits.flatMap((h) => h.numbers)))]

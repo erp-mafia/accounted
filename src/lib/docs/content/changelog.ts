@@ -35,9 +35,10 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
-### Payroll: a run nobody is left on (2026-12)
+### Accrual schedules: the booking day at creation, and a new name (2026-12)
 
-- **Changed: a run whose employees were all removed after it was calculated has to be calculated again** (2026-12-24). It kept the amounts of the people taken off it, and could be approved and marked as paid with them. \`:approve\` now answers \`400 SALARY_RUN_APPROVE_VALIDATION_FAILED\` for it, and \`:book\` \`409 SALARY_RUN_AMOUNTS_WITHOUT_EMPLOYEES\` instead of \`500 SALARY_RUN_BOOK_FAILED\`, on a dry run too. Calculated again it is a nollkörning, or a run of the employees added to it. The API version date is unchanged.
+- **New: optional \`release_day\` on \`POST /accrual-schedules\`** (2026-12-24), the day of the month each month books on, the first month included: 1-31, where 31 is the last day of every month. Omitted or \`null\` it is the first, as before. Until now the day could only be set with \`replan\`, after the current month had booked. Only for a deferral: with an upplupen kostnad or intäkt, which always books on the last day, it answers \`400\`. The response carries \`release_day\`, and each month of the dry run its \`booking_date\` (\`null\` for a month already due that no open period can take).
+- **New: optional \`description\` on \`POST /accrual-schedules/{id}/replan\`** (2026-12-24) renames a running schedule, on its own or together with a new end or day. Vouchers already posted keep their text, and a new name alone posts nothing. The response carries \`description_before\` and \`description_after\`. \`gnubok_create_accrual_schedule\` and \`gnubok_replan_accrual_schedule\` take the same fields. Additive; the API version date is unchanged.
 
 ### Accrual schedules: finishing the credit of an invoice (2026-12)
 
@@ -48,6 +49,10 @@ The first stable release of the public REST API. Six phases of development cover
 
 - **New: \`rd_deduction\` on \`POST /employees\` and \`PATCH /employees/{id}\`** (2026-12-24). The employee works with research or development (lag 2023:747). Every salary run then asks whether the month it is paid out in met the conditions, and a yes takes 20 % of the pay off the arbetsgivaravgifter, never below the ålderspensionsavgift: 7510 and 2731 are booked after it, and the AGI carries ruta 470 and 475 with a lower ruta 487. The answer is given per payslip in the app or with the MCP tool \`gnubok_set_rd_deduction_month\`. The tick alone makes no avdrag: \`:calculate\` warns about each employee nobody has answered for. Employee responses do not return the field. Default \`false\`.
 - **New: \`avgifterDeductions\` on \`GET /reports/salary-journal\`, and \`rdDeduction\` in the \`totals\` of \`GET /reports/avgifter-basis\`** (2026-12-24). The period's FoU-avdrag and regionalt stöd, with the avgifter and the employer cost after them; \`null\` on the salary journal when no run has one. A run's \`total_avgifter\` and \`total_employer_cost\` stay before both. Additive; the API version date is unchanged.
+
+### Payroll: a run nobody is left on (2026-12)
+
+- **Changed: a run whose employees were all removed after it was calculated has to be calculated again** (2026-12-24). It kept the amounts of the people taken off it, and could be approved and marked as paid with them. \`:approve\` now answers \`400 SALARY_RUN_APPROVE_VALIDATION_FAILED\` for it, and \`:book\` \`409 SALARY_RUN_AMOUNTS_WITHOUT_EMPLOYEES\` instead of \`500 SALARY_RUN_BOOK_FAILED\`, on a dry run too. Calculated again it is a nollkörning, or a run of the employees added to it. The API version date is unchanged.
 
 ### Bank payments: who cancelled one, and why its BankID ended unsigned (2026-12)
 

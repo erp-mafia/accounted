@@ -13,18 +13,55 @@
 import { randomUUID } from 'node:crypto'
 import { describe, expect, it, vi } from 'vitest'
 
+const session = vi.hoisted(() => ({ userId: '', companyId: '', supabase: undefined as unknown }))
+
 vi.mock('@/lib/supabase/server', async () => {
   const { createToolPgClient } = await import('./client')
   return { createClient: vi.fn(), createServiceClient: () => createToolPgClient() }
+})
+// The editor's session: the owner of the seeded company, on the client a test gives it.
+vi.mock('@/lib/api/with-route-context', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/api/with-route-context')>()),
+  withRouteContext:
+    (_operation: string, handler: (...args: unknown[]) => unknown) =>
+    (request: Request, params: unknown) =>
+      handler(
+        request,
+        { supabase: session.supabase, companyId: session.companyId, user: { id: session.userId }, log, requestId: 'test' },
+        params,
+      ),
+}))
+// An API key of the same owner, on the same client.
+vi.mock('@/lib/auth/api-keys', async (importOriginal) => {
+  const { createToolPgClient } = await import('./client')
+  return {
+    ...(await importOriginal<typeof import('@/lib/auth/api-keys')>()),
+    createServiceClientNoCookies: () => session.supabase ?? createToolPgClient(),
+    validateApiKey: async () => ({
+      userId: session.userId,
+      companyId: session.companyId,
+      apiKeyId: null,
+      apiKeyName: 'Nyckel',
+      scopes: ['invoices:write'],
+      mode: 'live',
+      unattendedCommitLimit: null,
+      allowedCompanyIds: null,
+      readOnlyCompanyIds: null,
+      serviceAccount: null,
+    }),
+  }
 })
 
 import { applyPaymentLinkToInvoice, renewPaymentLinkOfEarlierTry } from '@/lib/extensions/payment-links'
 import { extensionRegistry } from '@/lib/extensions/registry'
 import type { InvoiceWriteItemRow } from '@/lib/invoices/build-invoice-write'
+import { ensureInvoiceNumber } from '@/lib/invoices/ensure-invoice-number'
 import { bookingRowsMadeFrom } from '@/lib/invoices/invoice-as-read'
 import { snapshotInvoicePayee } from '@/lib/invoices/invoice-payee'
-import { markInvoiceSentAndBook, type IssuableInvoice } from '@/lib/invoices/issue-and-book-invoice'
+import { issueAndBookInvoice, markInvoiceSentAndBook, type IssuableInvoice } from '@/lib/invoices/issue-and-book-invoice'
 import { replaceInvoiceItems } from '@/lib/invoices/replace-invoice-items'
+import { PATCH as saveInEditor } from '@/app/api/invoices/[id]/route'
+import { PATCH as editOverApi } from '@/app/api/v1/companies/[companyId]/invoices/[id]/route'
 import type { CompanySettings } from '@/types'
 import { insertCashAccount, seedCompany } from '@/tests/pg/fixtures'
 import { getPool } from '@/tests/pg/setup'
@@ -33,7 +70,7 @@ import { createToolPgClient } from './client'
 const log = { debug() {}, info() {}, warn() {}, error() {}, child: () => log } as never
 const settings = { accounting_method: 'accrual', entity_type: 'aktiebolag', vat_registered: true } as CompanySettings
 
-async function draft() {
+async function draft({ numbered = true } = {}) {
   const { userId, companyId } = await seedCompany()
   const pool = getPool()
   await pool.query(
@@ -56,7 +93,7 @@ async function draft() {
        (id, user_id, company_id, customer_id, invoice_number, invoice_date, due_date, status, document_type,
         currency, subtotal, vat_amount, total, paid_amount, remaining_amount, vat_treatment, vat_rate)
      VALUES ($1, $2, $3, $4, $5, '2026-03-10', '2026-04-09', 'draft', 'invoice', 'SEK', 1000, 250, 1250, 0, 1250, 'standard_25', 25)`,
-    [invoiceId, userId, companyId, customerId, `F-${invoiceId.slice(0, 8)}`],
+    [invoiceId, userId, companyId, customerId, numbered ? `F-${invoiceId.slice(0, 8)}` : null],
   )
   await pool.query(
     `INSERT INTO public.invoice_items (invoice_id, sort_order, description, quantity, unit, unit_price, line_total, vat_rate, vat_amount)
@@ -170,7 +207,8 @@ describe('a draft saved again while it is being issued', () => {
   })
 
   it('is not issued with anything it no longer has: document type, customer, account, dates, currency, VAT treatment, delivery country, deduction, rounding, dimensions, payment link', async () => {
-    const sale = await draft()
+    // Without a number, which would keep its document type.
+    const sale = await draft({ numbered: false })
     const first = await insertCashAccount({ companyId: sale.companyId, ledgerAccount: '1930' })
     const second = await insertCashAccount({ companyId: sale.companyId, ledgerAccount: '1940' })
 
@@ -211,9 +249,107 @@ describe('a draft saved again while it is being issued', () => {
     }
     expect(await sale.books()).toEqual(NOTHING_BOOKED)
 
-    // Read again, it is issued as it now stands.
-    expect(await sale.issue(await sale.read())).toMatchObject({ ok: true })
+    // Read again, it is numbered and issued as it now stands.
+    const asItStands = await sale.read()
+    await ensureInvoiceNumber(sale.supabase, sale.companyId, asItStands)
+    expect(await sale.issue(asItStands)).toMatchObject({ ok: true })
     expect(await sale.books()).toEqual({ verifikat: 1, receivable: 1250 })
+  })
+})
+
+describe('an unnumbered draft made into a proforma while it was being issued', () => {
+  /** The number the company's next invoice gets. */
+  const nextInvoiceNumber = async (companyId: string) => {
+    const { rows } = await getPool().query<{ next_invoice_number: number }>(
+      'SELECT next_invoice_number FROM public.company_settings WHERE company_id = $1',
+      [companyId],
+    )
+    return rows[0]!.next_invoice_number
+  }
+
+  it('takes no invoice number: the next invoice gets it, and the series has no hole', async () => {
+    const sale = await draft({ numbered: false })
+    const asRead = await sale.read()
+    await sale.save("document_type = 'proforma'")
+
+    const issued = await issueAndBookInvoice({
+      supabase: sale.supabase,
+      companyId: sale.companyId,
+      userId: asRead.user_id,
+      invoice: asRead,
+      settings: { ...settings, company_name: 'Butik AB', vat_number: 'SE556677889901', bankgiro: '5050-1055' } as CompanySettings,
+      log,
+    })
+
+    expect(await sale.read()).toMatchObject({ document_type: 'proforma', status: 'draft', invoice_number: null })
+    expect(await nextInvoiceNumber(sale.companyId)).toBe(1)
+    expect(issued).toMatchObject({ ok: false, errorCode: 'INVOICE_CHANGED_DURING_ISSUE' })
+  })
+
+  it('stays an invoice when its number was taken first, and the editor says why', async () => {
+    const sale = await draft({ numbered: false })
+    const { user_id: userId, customer_id: customerId, id } = await sale.read()
+    // The save has read the draft and is about to write it when an issue takes the number.
+    const supabase = createToolPgClient({
+      beforeRequest: async (method, url) => {
+        if (method === 'PATCH' && url.includes('/invoices?')) {
+          await ensureInvoiceNumber(sale.supabase, sale.companyId, await sale.read())
+        }
+      },
+    })
+    Object.assign(session, { userId, companyId: sale.companyId, supabase })
+
+    const answer = await saveInEditor(
+      new Request(`http://localhost/api/invoices/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          document_type: 'proforma',
+          customer_id: customerId,
+          invoice_date: '2026-03-10',
+          due_date: '2026-04-09',
+          currency: 'SEK',
+          items: [{ description: 'Konsulttimme', quantity: 1, unit: 'st', unit_price: 1000, vat_rate: 25 }],
+        }),
+      }),
+      { params: Promise.resolve({ id }) },
+    )
+
+    expect(await sale.read()).toMatchObject({ document_type: 'invoice', status: 'draft', invoice_number: '001' })
+    expect([answer.status, (await answer.json()).error?.code]).toEqual([400, 'INVOICE_UPDATE_DOCUMENT_TYPE_LOCKED'])
+  })
+})
+
+describe('a draft made into another document while an API edit of its lines was on the way', () => {
+  it('stays as the editor saved it: the edit was worked out for the document it had been', async () => {
+    const sale = await draft({ numbered: false })
+    const { user_id: userId, id } = await sale.read()
+    await sale.save("document_type = 'proforma', remaining_amount = 0")
+    // The edit has read the proforma, on which nothing is owed, and is about
+    // to write it when the editor makes it an invoice.
+    const supabase = createToolPgClient({
+      beforeRequest: async (method, url) => {
+        if (method === 'PATCH' && url.includes('/invoices?')) {
+          await sale.save("document_type = 'invoice', remaining_amount = 1250")
+        }
+      },
+    })
+    Object.assign(session, { userId, companyId: sale.companyId, supabase })
+
+    const answer = await editOverApi(
+      new Request(`http://localhost/api/v1/companies/${sale.companyId}/invoices/${id}`, {
+        method: 'PATCH',
+        headers: {
+          Authorization: 'Bearer test-fixture-not-a-real-key',
+          'Idempotency-Key': randomUUID(),
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ items: [{ description: 'Konsulttimme', quantity: 2, unit: 'st', unit_price: 1000, vat_rate: 25 }] }),
+      }),
+      { params: Promise.resolve({ companyId: sale.companyId, id }) },
+    )
+
+    expect(await sale.read()).toMatchObject({ document_type: 'invoice', total: 1250, remaining_amount: 1250, items: [{ quantity: 1 }] })
+    expect([answer.status, (await answer.json()).error?.code]).toEqual([409, 'INVOICE_UPDATE_NOT_DRAFT'])
   })
 })
 

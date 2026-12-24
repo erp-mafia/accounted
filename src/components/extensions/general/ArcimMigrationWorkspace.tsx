@@ -376,6 +376,7 @@ import type {
   DocumentImportRunStatus,
   FailedUnderlagSample,
 } from '@/extensions/general/arcim-migration/lib/document-import-run'
+import { unmatchedUnderlagFiles, type UnmatchedReason, type UnmatchedUnderlagFile } from '@/lib/providers/underlag-unmatched'
 import type { FortnoxTopupView } from '@/extensions/general/arcim-migration/lib/fortnox-topup'
 import {
   buildMigrateRequests,
@@ -956,7 +957,7 @@ export function DocumentImportRunLine({ run }: { run: DocumentImportRunStatus })
         {t('ext_arcim_documents_last_run_complete', { date: formatDate(note.date), present: note.present, total: note.total })}
       </p>
       {left.length > 0 && <p className={line}>{t('ext_arcim_documents_last_run_left', { items: left.join(', ') })}</p>}
-      <FailedUnderlagList samples={note.failedSamples} failed={note.failed} provider={provider} />
+      <LeftOutUnderlagLists note={note} provider={provider} />
       {filesNeedReconnect && (
         <p className="mt-0.5 text-xs text-foreground">{t('ext_arcim_documents_last_run_voucher_files_reconnect', { provider })}</p>
       )}
@@ -2618,10 +2619,12 @@ const FAILED_UNDERLAG_ITEM = {
  * again does not bring it, so its copy is kept from the provider.
  */
 function FailedUnderlagList({
+  summary,
   samples,
   failed,
   provider,
 }: {
+  summary: string
   samples: FailedUnderlagSample[]
   failed: number
   provider: string
@@ -2630,7 +2633,7 @@ function FailedUnderlagList({
   if (samples.length === 0) return null
   const more = failed - samples.length
   return (
-    <DocumentDisclosure summary={t('ext_arcim_documents_failed_show')}>
+    <DocumentDisclosure summary={summary}>
       <ul className="space-y-0.5 tabular-nums">
         {samples.map((sample) => {
           const name = t(FAILED_UNDERLAG_ITEM[sample.kind], { label: sample.label, provider })
@@ -2654,6 +2657,87 @@ function FailedUnderlagList({
         {more > 0 && <li>{t('ext_arcim_documents_failed_more', { count: more })}</li>}
       </ul>
     </DocumentDisclosure>
+  )
+}
+
+/** Why a file found no verifikat, as the heading over the files it holds for. */
+const UNMATCHED_UNDERLAG_REASON = {
+  no_verifikat: 'ext_arcim_documents_unmatched_no_verifikat',
+  no_fiscal_year: 'ext_arcim_documents_unmatched_no_fiscal_year',
+  only_reversed: 'ext_arcim_documents_unmatched_only_reversed',
+  several_posted: 'ext_arcim_documents_unmatched_several_posted',
+  date_mismatch: 'ext_arcim_documents_unmatched_date_mismatch',
+  no_voucher_ref: 'ext_arcim_documents_unmatched_no_voucher_ref',
+} as const satisfies Record<UnmatchedReason, string>
+
+/**
+ * Which files "Utan matchande verifikat" counts, one click down: what each
+ * sits on in the source, under the reason it was left out. A voided verifikat
+ * does not come over, but its receipt can still be the underlag of another,
+ * so the person must be able to find it again.
+ */
+function UnmatchedUnderlagList({
+  summary,
+  files,
+  unmatched,
+  provider,
+}: {
+  summary: string
+  files: UnmatchedUnderlagFile[]
+  unmatched: number
+  provider: string
+}) {
+  const t = useTranslations('extensions')
+  if (files.length === 0) return null
+  const more = unmatched - files.length
+  const reasons = [...new Set(files.map((file) => file.reason))]
+  const nameOf = (file: UnmatchedUnderlagFile) => {
+    const name = file.kind === 'voucher'
+      ? t('ext_arcim_documents_failed_item_voucher', { label: file.label })
+      : file.kind === 'supplier_invoice'
+        ? t('ext_arcim_documents_failed_item_supplier_invoice', { label: file.label, provider })
+        : t('ext_arcim_documents_unmatched_item_unknown')
+    const date = file.date && (file.dateIsYearStart
+      ? t('ext_arcim_documents_unmatched_item_year', { date: formatDate(file.date) })
+      : formatDate(file.date))
+    return [name, date, file.fileName].filter(Boolean).join(', ')
+  }
+  return (
+    <DocumentDisclosure summary={summary}>
+      {reasons.map((reason) => (
+        <div key={reason ?? 'unknown'}>
+          {reason && <p className="text-foreground">{t(UNMATCHED_UNDERLAG_REASON[reason], { provider })}</p>}
+          <ul className="space-y-0.5 tabular-nums">
+            {/* One Fortnox file can sit on several verifikat: the id alone repeats. */}
+            {files.filter((file) => file.reason === reason).map((file) => (
+              <li key={`${file.uploadId}|${file.label}|${file.date}`}>{nameOf(file)}</li>
+            ))}
+          </ul>
+        </div>
+      ))}
+      {more > 0 && <p>{t('ext_arcim_documents_failed_more', { count: more })}</p>}
+    </DocumentDisclosure>
+  )
+}
+
+/** Under a finished run's "Kom inte med" line: the files behind its counts, each list named by its count. */
+function LeftOutUnderlagLists({ note, provider }: { note: FinishedDocumentImportNote; provider: string }) {
+  const t = useTranslations('extensions')
+  return (
+    <>
+      <UnmatchedUnderlagList
+        summary={t('ext_arcim_documents_last_run_unmatched_show')}
+        files={note.unmatchedFiles}
+        unmatched={note.unmatched}
+        provider={provider}
+      />
+      <FailedUnderlagList
+        summary={t('ext_arcim_documents_last_run_failed_show')}
+        samples={note.failedSamples}
+        failed={note.failed}
+        provider={provider}
+      />
+    </>
   )
 }
 
@@ -2943,7 +3027,7 @@ export function DocumentImportFollowUp({
         sub={leftOut.length > 0 ? (
           <>
             {t('ext_arcim_documents_last_run_left', { items: leftOut.join(', ') })}
-            <FailedUnderlagList samples={finished.failedSamples} failed={finished.failed} provider={provider} />
+            <LeftOutUnderlagLists note={finished} provider={provider} />
           </>
         ) : undefined}
       >
@@ -3047,7 +3131,14 @@ export function DocumentImportFollowUp({
                   tone="failed"
                   label={t('ext_arcim_documents_failed')}
                   hint={t('ext_arcim_documents_partial_failure')}
-                  detail={<FailedUnderlagList samples={failedSamples ?? []} failed={failed} provider={provider} />}
+                  detail={
+                    <FailedUnderlagList
+                      summary={t('ext_arcim_documents_failed_show')}
+                      samples={failedSamples ?? []}
+                      failed={failed}
+                      provider={provider}
+                    />
+                  }
                 >
                   <Button variant="outline" onClick={onImport}>
                     <ArrowUturnLeftIcon className="h-4 w-4" />
@@ -3075,6 +3166,14 @@ export function DocumentImportFollowUp({
                   count={unmatched}
                   label={t('ext_arcim_documents_unmatched')}
                   hint={t('ext_arcim_documents_unmatched_help')}
+                  detail={
+                    <UnmatchedUnderlagList
+                      summary={t('ext_arcim_documents_failed_show')}
+                      files={unmatchedUnderlagFiles(state.result.provider, state.result.unmatchedSamples)}
+                      unmatched={unmatched}
+                      provider={provider}
+                    />
+                  }
                 />
               )}
             </ul>
@@ -4832,9 +4931,9 @@ export default function ArcimMigrationWorkspace({
   ) => {
     setSieData(prev => prev ? {
       ...prev,
-      mappings: applyVatTreatmentReview(prev.mappings, sourceAccount, treatment, rate),
+      mappings: applyVatTreatmentReview(prev.mappings, sourceAccount, treatment, rate, vatRegistered),
     } : null)
-  }, [])
+  }, [vatRegistered])
 
   const handleConfirmAllVatTreatments = useCallback(() => {
     setSieData(prev => prev ? {

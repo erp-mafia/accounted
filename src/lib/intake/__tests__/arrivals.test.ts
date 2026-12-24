@@ -251,6 +251,14 @@ describe('recordArrival', () => {
     expect((row.message_text as string).length).toBe(100_000)
     expect(row.sender).toEqual({ from: 'x@y.example' })
   })
+
+  it('leaves no half of an emoji where the text is cut: the database refuses it, and the arrival with it', async () => {
+    mock.enqueue({ data: null })
+    mock.enqueue({ data: [arrivalRow()] })
+    await recordArrival(supabase, { ...baseInput, messageText: `${'a'.repeat(99_999)}\uD83D\uDE00` })
+    const [row] = mock.findCall('arrivals', 'upsert') as [Record<string, unknown>]
+    expect(row.message_text).toBe(`${'a'.repeat(99_999)}\uFFFD`)
+  })
 })
 
 describe('storeArrivalOriginal', () => {

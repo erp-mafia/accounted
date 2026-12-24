@@ -1238,8 +1238,8 @@ function SIEImportWizard({
     treatment: AccountVatTreatment | null,
     rate: number | null,
   ) => {
-    setMappings((prev) => applyVatTreatmentReview(prev, sourceAccount, treatment, rate))
-  }, [])
+    setMappings((prev) => applyVatTreatmentReview(prev, sourceAccount, treatment, rate, vatRegistered))
+  }, [vatRegistered])
 
   const handleConfirmAllVatTreatments = useCallback(() => {
     setMappings((prev) => applyVatTreatmentReviewAll(prev, vatRegistered))
