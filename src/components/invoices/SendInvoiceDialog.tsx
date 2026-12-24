@@ -972,6 +972,10 @@ export default function SendInvoiceDialog({
   // Convention 10, the whole outcome up front: created with its number, then
   // where it goes, then what books. Where nothing books at the send, the
   // editor's sentence for kontantmetoden or a deferred booking.
+  // A payee, an address or the tick on Swedish VAT is missing: the body says
+  // which, and the footer does not promise a send that cannot go yet.
+  const waitsForDetails =
+    payeeGap || payeeRefused || partiesRefused || (needsSwedishVatAcknowledgement && !swedishVatAcknowledged)
   const consequence =
     sendConsequence && createsOnConfirm
       ? [
@@ -1097,6 +1101,46 @@ export default function SendInvoiceDialog({
                   onSaved={handlePayeeSaved}
                 />
               )
+            )}
+
+            {/* What can stop the send comes before what it does: under the
+                booking table it is below the fold, beside a grey button. */}
+            <InvoicePartiesNotice
+              verdict={partiesVerdict}
+              customerId={invoice.customer?.id}
+              canEditCompany={isCompanyAdmin}
+            />
+
+            {vatCustomer && vatWarnings.length > 0 && (
+              <div className="space-y-3">
+                <VatTreatmentNotice
+                  customer={vatCustomer}
+                  lineVatRates={invoiceLineVatRates}
+                  onValidated={(result) => {
+                    setValidatedCustomer({
+                      ...vatCustomer,
+                      vat_number: result.vat_number,
+                      vat_number_validated: true,
+                      vat_number_validated_at: new Date().toISOString(),
+                    })
+                    onInvoiceChanged?.()
+                  }}
+                  editHref={`/invoices/${invoice.id}/edit`}
+                />
+                {needsSwedishVatAcknowledgement && (
+                  <div className="flex items-start gap-2">
+                    <Checkbox
+                      id="send-swedish-vat-acknowledged"
+                      checked={swedishVatAcknowledged}
+                      onCheckedChange={(checked) => setSwedishVatAcknowledged(checked === true)}
+                      className="mt-0.5"
+                    />
+                    <Label htmlFor="send-swedish-vat-acknowledged" className="text-[13px] font-normal leading-5">
+                      {tVat('acknowledge_swedish_vat')}
+                    </Label>
+                  </div>
+                )}
+              </div>
             )}
 
             {/* A confirm that creates names the number first; by hand it is
@@ -1269,44 +1313,6 @@ export default function SendInvoiceDialog({
               <p className="text-[13px] text-muted-foreground">{t('explain_eu_sale_cash')}</p>
             )}
 
-            <InvoicePartiesNotice
-              verdict={partiesVerdict}
-              customerId={invoice.customer?.id}
-              canEditCompany={isCompanyAdmin}
-            />
-
-            {vatCustomer && vatWarnings.length > 0 && (
-              <div className="space-y-3">
-                <VatTreatmentNotice
-                  customer={vatCustomer}
-                  lineVatRates={invoiceLineVatRates}
-                  onValidated={(result) => {
-                    setValidatedCustomer({
-                      ...vatCustomer,
-                      vat_number: result.vat_number,
-                      vat_number_validated: true,
-                      vat_number_validated_at: new Date().toISOString(),
-                    })
-                    onInvoiceChanged?.()
-                  }}
-                  editHref={`/invoices/${invoice.id}/edit`}
-                />
-                {needsSwedishVatAcknowledgement && (
-                  <div className="flex items-start gap-2">
-                    <Checkbox
-                      id="send-swedish-vat-acknowledged"
-                      checked={swedishVatAcknowledged}
-                      onCheckedChange={(checked) => setSwedishVatAcknowledged(checked === true)}
-                      className="mt-0.5"
-                    />
-                    <Label htmlFor="send-swedish-vat-acknowledged" className="text-[13px] font-normal leading-5">
-                      {tVat('acknowledge_swedish_vat')}
-                    </Label>
-                  </div>
-                )}
-              </div>
-            )}
-
             {/* Extra copies for this send only (owner/admin), behind "Fler
                 alternativ"; an invalid address keeps them open. */}
             {mode === 'email' && canCustomizeRecipients && (
@@ -1392,7 +1398,7 @@ export default function SendInvoiceDialog({
               )}
             </DialogConsequence>
           ) : (
-            consequence && (
+            consequence && !waitsForDetails && (
               <DialogConsequence>
                 {/* data-ph-mask: the customer's address is user data. */}
                 <span data-ph-mask="">{consequence}</span>
@@ -1415,10 +1421,7 @@ export default function SendInvoiceDialog({
               changedSince ||
               (editable && (!isBalanced || hasOrphanAmounts)) ||
               (mode === 'email' && (isSandbox || !canEmail || !!recipientError || attachmentsBusy)) ||
-              payeeGap ||
-              payeeRefused ||
-              partiesRefused ||
-              (needsSwedishVatAcknowledgement && !swedishVatAcknowledged) ||
+              waitsForDetails ||
               (createsOnConfirm && (numbering === null || createRefusal !== null))
             }
             title={

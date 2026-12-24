@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { drawn, json, textOf, type Page } from '@/tests/drawn'
 import { renderHook } from '@/tests/render-hook'
 import { AttnLine } from '@/components/ui/attn-line'
+import { Badge } from '@/components/ui/badge'
 
 const { toast } = vi.hoisted(() => ({ toast: vi.fn() }))
 vi.mock('next-intl', () => {
@@ -45,6 +46,17 @@ it('says that a month failed, not that it is booked by itself every night', asyn
   const waiting = await openPage(null)
   expect(waiting.line()).toContain('due_months')
   await waiting.page.unmount()
+})
+
+it('marks the row that holds the failed month, which the notice says to open', async () => {
+  const marked = async (lastError: string | null) => {
+    const { page } = await openPage(lastError)
+    const badges = drawn(page.current).filter((el) => el.type === Badge).map((el) => textOf(el.props.children))
+    await page.unmount()
+    return badges
+  }
+  expect(await marked('Perioden är låst')).toEqual(['installment_error'])
+  expect(await marked(null)).toEqual([])
 })
 
 it('reads the schedules once and lets the segment pick among them', async () => {

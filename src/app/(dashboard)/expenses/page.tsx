@@ -1416,7 +1416,7 @@ export default function ExpenseClaimsPage() {
                     />
                   ) : null}
                 </td>
-                <td className={`${TD_CLASS} tabular-nums`}>{formatDate(c.expense_date)}</td>
+                <td className={`${TD_CLASS} whitespace-nowrap tabular-nums`}>{formatDate(c.expense_date)}</td>
                 <td className={TD_CLASS}>
                   {c.journal_entry_id ? (
                     <Link
