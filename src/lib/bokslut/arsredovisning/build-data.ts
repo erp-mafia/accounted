@@ -28,6 +28,7 @@ import {
 } from '@/lib/bokslut/ixbrl/document/statements'
 import { roundWhole } from '@/lib/bokslut/ixbrl/whole-kronor'
 import { buildBrRows, buildRrRows } from './statement-rows'
+import { shareCapitalMismatch } from './share-capital-note'
 import { printedLongTermDebtPosts } from './note-references'
 import { holdsOnlyOpeningBalances, loadBalanceFileYears } from './balance-file-year'
 import { loadResultBeforeDisposition, type ComparisonPair, type ResultBeforeDisposition } from './result-before-disposition'
@@ -836,12 +837,13 @@ export async function buildArsredovisningReport(
 
   const resultatrakning = buildRrRows(k3Presentation ?? mapping)
   const brRows = buildBrRows(balanceSheetMapping)
+  const shareCapitalRow = brRows.equityLiabilities.find((row) => row.semantic_key === 'balance_sheet_share_capital')?.current ?? null
+  const shareCapitalWarning = shareCapital ? shareCapitalMismatch(shareCapital.aktiekapital, shareCapitalRow) : null
 
   // K3: the inputs of the disclosure matrix and of the K3 scope checks,
   // evaluated by the model once the size class and the profile are known.
   let k3: K3BuildContext | null = null
   if (accountingFramework === 'k3') {
-    const shareCapitalRow = brRows.equityLiabilities.find((row) => row.semantic_key === 'balance_sheet_share_capital')?.current ?? null
     const equityRow = brRows.equityLiabilities.find((row) => row.semantic_key === 'balance_sheet_equity_total')?.current ?? null
     // The principles' facts read beside the books: the company's recorded
     // model for own development (K3 18.7), the register's own development
@@ -901,6 +903,7 @@ export async function buildArsredovisningReport(
     ...statementWarnings,
     ...balanceSheetMapping.warnings,
     ...noterWarnings,
+    ...(shareCapitalWarning ? [shareCapitalWarning] : []),
     ...equity_specification.warnings,
     ...registerOverrideWarnings(narrative, registerTexts),
   ]
