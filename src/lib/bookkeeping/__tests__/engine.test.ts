@@ -2265,6 +2265,7 @@ describe('reverseEntry: bank transaction unlink', () => {
    * (the pointer reset and the supplementary-link drop live in that RPC since
    * #2061; its semantics are pinned in tests/pg/release-reversed-entry-
    * transactions.pg.test.ts, here only the call and the fallthrough are).
+   * `sliceDropError` is what dropping a split's surviving slices answers.
    */
   function setup(
     opts: {
@@ -2272,6 +2273,7 @@ describe('reverseEntry: bank transaction unlink', () => {
       remainingLinks?: Array<string | RemainingRow>
       txRows?: TxRow[]
       release?: { data: unknown; error: unknown }
+      sliceDropError?: { code: string; message: string }
     } = {},
   ) {
     let jeCall = 0
@@ -2361,7 +2363,10 @@ describe('reverseEntry: bank transaction unlink', () => {
         }
         if (table === 'transaction_voucher_links') {
           return recorder(linkOps, (current, [from, to]) => {
-            if (current.op !== 'select') return { error: null }
+            if (current.op !== 'select') {
+              const dropsSlices = current.filters.some(([op, column]) => op === 'in' && column === 'transaction_id')
+              return { error: dropsSlices ? (opts.sliceDropError ?? null) : null }
+            }
             if (linkSelectCall++ === 0) {
               return { data: (opts.voucherLinks ?? []).map((transaction_id) => ({ transaction_id })), error: null }
             }
@@ -2507,6 +2512,25 @@ describe('reverseEntry: bank transaction unlink', () => {
       ['in', 'id', ['tx-s']],
       ['is', 'journal_entry_id', null],
     ])
+  })
+
+  it('keeps a split linked when its surviving slices cannot be dropped, and still releases the row beside it', async () => {
+    // Cleared with its slices left, tx-s would read as booked from itself and
+    // could never be unlinked. tx-a has no anchor left and goes as usual.
+    const { supabase, txWrites, linkOps } = setup({
+      voucherLinks: ['tx-s', 'tx-a'],
+      remainingLinks: [{ transaction_id: 'tx-s', role: 'bank_line', allocated_amount: -300 }],
+      txRows: [{ id: 'tx-s', amount: -800, journal_entry_id: null }],
+      sliceDropError: { code: '57014', message: 'canceling statement due to statement timeout' },
+    })
+
+    const result = await reverseEntry(supabase as never, 'company-1', 'user-1', 'entry-1')
+
+    expect(result.id).toBe('reversal-1')
+    expect(linkOps.map((o) => o.op)).toEqual(['select', 'delete', 'select', 'delete'])
+    const releases = txWrites.filter((write) => write.op === 'update')
+    expect(releases).toHaveLength(1)
+    expect(releases[0].filters).toContainEqual(['in', 'id', ['tx-a']])
   })
 
   it('keeps a row whose surviving slices still sum to its amount, or that carries a non-bank_line anchor', async () => {

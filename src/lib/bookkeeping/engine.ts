@@ -3558,6 +3558,7 @@ export async function releaseBankRowsOfReversedEntry(
             }
           }
         }
+        let slicesDropped = true
         if (partialSplitIds.length > 0) {
           const { error: partialDeleteError } = await supabase
             .from('transaction_voucher_links')
@@ -3565,13 +3566,17 @@ export async function releaseBankRowsOfReversedEntry(
             .eq('company_id', companyId)
             .in('transaction_id', partialSplitIds)
           if (partialDeleteError) {
+            // The slices are all still there, so their rows are not released:
+            // a cleared row that holds links reads as booked from itself
+            // (isUnlinkableBankLink) and could never be unlinked.
+            slicesDropped = false
             log.error('failed to drop the surviving slices of a split transaction after storno', partialDeleteError, {
               entryId,
             })
           }
         }
         const stillAnchored = new Set(
-          [...remainingByTx.keys()].filter((id) => !partialSplitIds.includes(id)),
+          [...remainingByTx.keys()].filter((id) => !slicesDropped || !partialSplitIds.includes(id)),
         )
         const releaseIds = junctionTxIds.filter((id) => !stillAnchored.has(id))
         if (releaseIds.length > 0) {
