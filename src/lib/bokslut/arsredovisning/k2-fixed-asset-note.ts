@@ -540,6 +540,48 @@ export function carriedFromEarlierYears(
   return carried
 }
 
+/** How many amounts the years before stated that a post's opening balances sum. The two posts of K2's koncessioner share theirs (carriedIntoK3Year). */
+function carriedAmounts(post: string, earlierYears: readonly FixedAssetNoteRows[]): number {
+  const koncessioner: readonly string[] = [K2_KONCESSIONER, K2_KONCESSIONER_SPLIT_POST]
+  const from = koncessioner.includes(post) ? koncessioner : [post]
+  return earlierYears
+    .flatMap((year) => from.flatMap((name) => Object.keys(year[name as FixedAssetNotePost] ?? {})))
+    .filter((row) => !row.startsWith('impairment.')).length
+}
+
+/**
+ * The carried amounts with their rounding settled against the books. A row
+ * is stated in whole kronor (statedRowIssue) and booked in öre, so it may be
+ * half a krona off, and carried year after year the halves add up: of an
+ * uppskrivning written off by 3 333,33 kr a year, the rows are 1,32 kr off
+ * after the fourth, more than the krona the tie-out allows, though every one
+ * is what was booked. The year opens with last year's utgående balans (ÅRL
+ * 2 kap. 4 § första stycket 7), which the books hold: a difference no larger
+ * than the rows and that krona explain is taken off what they left, on the
+ * uppskrivningar if the post has any. A larger one stays for the tie-out.
+ */
+export function settleCarriedRounding(
+  tables: readonly FixedAssetNoteTable[],
+  carried: ReadonlyMap<FixedAssetNotePost, CarriedOpening>,
+  /** The rows of the years before, as stated. */
+  earlierYears: readonly FixedAssetNoteRows[],
+  /** The post's booked value at the start of the year, less what the ledger note discloses. */
+  openingOnBooks: (post: string) => number,
+): Map<FixedAssetNotePost, CarriedOpening> {
+  const settled = new Map(carried)
+  for (const table of tables) {
+    const post = table.post as FixedAssetNotePost | null
+    const amounts = post && carried.get(post)
+    if (!post || !amounts) continue
+    const off = roundOre(fixedAssetOpeningCarrying(table) - openingOnBooks(post))
+    if (Math.abs(off) > 1 + carriedAmounts(post, earlierYears) / 2) continue
+    if (amounts.revaluation) settled.set(post, { ...amounts, revaluation: roundOre(amounts.revaluation - off) })
+    else if (amounts.cost !== 0) settled.set(post, { ...amounts, cost: roundOre(amounts.cost - off) })
+    else settled.set(post, { ...amounts, depreciation: roundOre(amounts.depreciation + off) })
+  }
+  return settled
+}
+
 /** The stated rows of a year before a K3 year, as carriedIntoK3Year reads them. */
 export interface EarlierYearRows {
   rows: FixedAssetNoteRows
@@ -1017,7 +1059,9 @@ function buildTable(
       effect: row.effect,
       kind: 'movement' as const,
     }))
-    const end = roundOre(movements.reduce((sum, row) => sum + row.effect * row.amount, opening))
+    const sum = roundOre(movements.reduce((total, row) => total + row.effect * row.amount, opening))
+    // The last avskrivning of an uppskrivning, stated in whole kronor, may take off some öre more than were left.
+    const end = def.key === 'revaluation' && sum < 0 && sum > -1 ? 0 : sum
     closing[def.key] = end
     // Anskaffningsvärden always print; another block only when it holds a figure.
     if (def.key !== 'cost' && opening === 0 && end === 0 && movements.every((row) => row.amount === 0)) continue

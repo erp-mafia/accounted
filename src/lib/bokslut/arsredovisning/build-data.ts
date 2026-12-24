@@ -99,6 +99,7 @@ import {
   fixedAssetGrossOpeningDifferences,
   k2KoncessionerSplit,
   k2KoncessionerSplitWithoutK2Amounts,
+  settleCarriedRounding,
   statedTranslationIssues,
   understatedRevaluationNotices,
   statedWriteDownIssues,
@@ -1795,6 +1796,7 @@ async function fixedAssetTablesNote(
     .filter((earlier) => earlier.period_end < periodStart)
     .sort((a, b) => a.period_start.localeCompare(b.period_start))
   const statedByPeriod = earlierPeriods.length > 0 ? await listFixedAssetNoteRows(supabase, companyId, notePosts) : null
+  const earlierRows = earlierPeriods.flatMap((earlier) => statedByPeriod?.get(earlier.id) ?? [])
   let carried: Map<FixedAssetNotePost, CarriedOpening>
   let translatedPosts: readonly string[] = []
   if (year.underK3) {
@@ -1812,12 +1814,12 @@ async function fixedAssetTablesNote(
     warnings.push(...k3.warnings)
     errors.push(...k3.errors)
   } else {
-    carried = carriedFromEarlierYears(
-      earlierPeriods.flatMap((earlier) => statedByPeriod?.get(earlier.id) ?? []),
-      notePosts,
-    )
+    carried = carriedFromEarlierYears(earlierRows, notePosts)
   }
-  const tablesWith = (outsideWriteDowns: ReadonlyMap<string, WriteDownsOutsideRegister>) =>
+  const tablesWith = (
+    outsideWriteDowns: ReadonlyMap<string, WriteDownsOutsideRegister>,
+    openings: ReadonlyMap<string, CarriedOpening> = carried,
+  ) =>
     buildK2FixedAssetTables({
       assets: rollforwardAssets,
       periodStart,
@@ -1827,9 +1829,13 @@ async function fixedAssetTablesNote(
       labelOfPost,
       postOrder,
       outsideWriteDowns,
-      carried,
+      carried: openings,
       notePosts,
     })
+  const settledTables = (
+    outsideWriteDowns: ReadonlyMap<string, WriteDownsOutsideRegister>,
+    openingOnBooks: (post: string) => number,
+  ) => tablesWith(outsideWriteDowns, settleCarriedRounding(tablesWith(outsideWriteDowns), carried, earlierRows, openingOnBooks))
   const postRowsOf = (post: string) => tbFullRows.filter((row) => postOfAccount(row.account_number) === post)
   const onBooks = (post: string, at: 'opening' | 'closing') =>
     postRowsOf(post).reduce(
@@ -1845,7 +1851,9 @@ async function fixedAssetTablesNote(
   // what is avskrivningar (one read, and only then).
   const named = depreciationAccountsOf(tbFullRows, registerAccounts.accumulated)
   const { untiedPosts } = fixedAssetPostTieOut(
-    named.shared.size > 0 ? tablesWith(writeDownsOutsideRegisterByPost(tbFullRows, registeredWriteDowns, postOfAccount)) : [],
+    named.shared.size > 0
+      ? settledTables(writeDownsOutsideRegisterByPost(tbFullRows, registeredWriteDowns, postOfAccount), (post) => onBooks(post, 'opening'))
+      : [],
     new Set(),
     { opening: (post) => onBooks(post, 'opening'), closing: (post) => onBooks(post, 'closing') },
   )
@@ -1876,7 +1884,16 @@ async function fixedAssetTablesNote(
       vouchers.map((voucher) => withoutDepreciation(voucher, depreciationAccounts)),
     )
   }
-  const fixedAssetTables = tablesWith(outsideWriteDowns)
+  // What the ledger note discloses for a post with a table (net debit), when
+  // its write-downs beyond the register could not go in the table.
+  const inLedgerNote = (post: string, at: 'opening' | 'closing') =>
+    tangibleImpairmentBalance(
+      writeDownRows.filter((row) => postOfAccount(row.account_number) === post && !outsideWriteDowns.get(post)?.accounts.includes(row.account_number)),
+      registeredWriteDowns,
+      at,
+    )
+  const booked = (at: 'opening' | 'closing') => (post: string) => roundOre(onBooks(post, at) - inLedgerNote(post, at))
+  const fixedAssetTables = settledTables(outsideWriteDowns, booked('opening'))
   // A stated nedskrivning row must be booked on the post's write-down accounts.
   errors.push(...statedWriteDownIssues(statedRows, outsideWriteDowns, labelOfPost, notePosts))
   // One source per nedskrivning: a post with a table shows all of its own
@@ -1903,15 +1920,6 @@ async function fixedAssetTablesNote(
     // named for its closing only when the whole ties (the posts then offset
     // each other). An opening balance the books did not hold is a finding of
     // its own and is always reported.
-    // What the ledger note discloses for a post (net debit), when its
-    // write-downs beyond the register could not go in the table.
-    const inLedgerNote = (post: string, at: 'opening' | 'closing') =>
-      tangibleImpairmentBalance(
-        ledgerNoteRows.filter((row) => postOfAccount(row.account_number) === post),
-        registeredWriteDowns,
-        at,
-      )
-    const booked = (at: 'opening' | 'closing') => (post: string) => roundOre(onBooks(post, at) - inLedgerNote(post, at))
     // A post whose figures a user stated, this year or in one before it.
     const statedPosts = new Set<string>([...postsWithStatedRows(statedRows), ...carried.keys()])
     const perPost = fixedAssetPostTieOut(fixedAssetTables, statedPosts, {

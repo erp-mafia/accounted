@@ -6,6 +6,8 @@ import {
   k3AssetPostLabel,
   statementConcepts,
 } from '@/lib/bokslut/ixbrl/document/statements'
+import { roundWhole } from '@/lib/bokslut/ixbrl/whole-kronor'
+import { roundOre } from '@/lib/money'
 import { k3BrPostForAccount } from '../k3-presentation'
 import type { AnlaggningAsset } from '../anlaggningstillgangar-note'
 import {
@@ -24,6 +26,7 @@ import {
   mergeFixedAssetNoteRows,
   normalizeFixedAssetNoteRows,
   postsWithStatedRows,
+  settleCarriedRounding,
   statedRevaluationIssues,
   statedRowIssue,
   statedRowPostIssue,
@@ -1246,6 +1249,50 @@ describe('uppskrivningar (a K3 note)', () => {
     const years = [{ [BUILDINGS]: { 'revaluation.ingaende': 80_000 } }, { [BUILDINGS]: { 'revaluation.forsaljningar': 80_000 } }]
     expect(carriedFromEarlierYears(years.slice(0, 1), K3_FIXED_ASSET_NOTE_POSTS).get(BUILDINGS)?.revaluation).toBe(80_000)
     expect(carriedFromEarlierYears(years, K3_FIXED_ASSET_NOTE_POSTS).size).toBe(0)
+  })
+
+  it.each([
+    [30, 3_333.33],
+    [6, 16_666.67],
+  ])('ties every one of the %i years an uppskrivning of 100 000 kr is written off, each stated as booked in whole kronor', (years, yearly) => {
+    const rows: FixedAssetNoteRows[] = [{ [BUILDINGS]: { 'revaluation.arets': 100_000 } }]
+    let left = 100_000
+    for (let year = 1; year <= years; year += 1) {
+      const booked = year === years ? left : yearly
+      const stated = { [BUILDINGS]: { 'revaluation.avskrivningar': roundWhole(booked) } }
+      const carried = carriedFromEarlierYears(rows, K3_FIXED_ASSET_NOTE_POSTS)
+      // The building itself opens at 1 000 000 - 100 000 and writes off 20 000.
+      const settled = settleCarriedRounding(buildK3(stated, carried), carried, rows, () => roundOre(900_000 + left))
+      const [table] = buildK3(stated, settled)
+      expect(roundWhole(amounts(table)['revaluation.opening']), `year ${year}`).toBe(roundWhole(left))
+      left = roundOre(left - booked)
+      expect(Math.abs(table.carrying - (880_000 + left)), `year ${year}`).toBeLessThanOrEqual(1)
+      expect(statedRevaluationIssues([table], stated, new Map()), `year ${year}`).toEqual([])
+      rows.push(stated)
+    }
+    // Written off: whatever the rows add up to, the next year has none.
+    const carried = carriedFromEarlierYears(rows, K3_FIXED_ASSET_NOTE_POSTS)
+    const [after] = buildK3({}, settleCarriedRounding(buildK3({}, carried), carried, rows, () => 900_000))
+    expect(after.blocks.map((block) => block.key)).toEqual(['cost', 'depreciation'])
+  })
+
+  it('leaves a difference the rounding of the rows does not explain to the tie-out', () => {
+    const rows = [{ [BUILDINGS]: { 'revaluation.arets': 100_000 } }, { [BUILDINGS]: { 'revaluation.avskrivningar': 3_333, 'impairment.fusion': 5 } }]
+    const carried = carriedFromEarlierYears(rows, K3_FIXED_ASSET_NOTE_POSTS)
+    const settle = (openingOnBooks: number) => settleCarriedRounding(buildK3({}, carried), carried, rows, () => openingOnBooks).get(BUILDINGS)?.revaluation
+    // Two rows of half a krona and the krona the tie-out allows.
+    expect(settle(996_665)).toBe(96_665)
+    expect(settle(996_664.99)).toBe(96_667)
+  })
+
+  it('settles the omräkningsdifferenser of a post without uppskrivningar', () => {
+    const rows = [1, 2, 3].map(() => ({ [BUILDINGS]: { 'cost.omrakningsdifferenser': 1_001, 'depreciation.omrakningsdifferenser': -200 } }))
+    const carried = carriedFromEarlierYears(rows)
+    expect(carried.get(BUILDINGS)).toEqual({ cost: 3_003, depreciation: 600 })
+    // Booked as 1 000,50 and 200,40 a year.
+    expect(settleCarriedRounding(buildK3({}, carried), carried, rows, () => 902_400.3).get(BUILDINGS)).toEqual({ cost: 3_000.3, depreciation: 600 })
+    const onlyDepreciation = new Map([[BUILDINGS, { cost: 0, depreciation: 600 }]] as const)
+    expect(settleCarriedRounding(buildK3({}, onlyDepreciation), onlyDepreciation, rows, () => 899_398.8).get(BUILDINGS)).toEqual({ cost: 0, depreciation: 601.2 })
   })
 
   it('keeps the rows out of a K2 note, and off goodwill, whose K3 note has none', () => {
