@@ -324,9 +324,9 @@ export interface ImportDocumentsOptions {
    * (DOCUMENT_IMPORT_SERVER_MAX_FAILURES, over an hour of tries). When that
    * file gets no answer again it is counted failed and passed, so that one that
    * never gets an answer cannot hold the files after it for good. Only when
-   * something shows that it is this file and no outage: the provider hands out
-   * another one, or a later file gets through in the slice. Otherwise the slice
-   * fails and the run stays unfinished.
+   * something shows that it is this file and no outage: the provider answers
+   * for another one, or a later file gets through in the slice. Otherwise the
+   * slice fails and the run stays unfinished.
    */
   lastTry?: boolean
   /** Clock, injectable for tests. */
@@ -1529,8 +1529,8 @@ export async function importProviderDocuments(
   }
   /**
    * Whether a failure is this file's own at the provider: asked the same about
-   * another file of its kind (up to three), the provider answers. No for a
-   * failure that was not the provider's.
+   * another file of its kind (up to three), the provider hands it out or
+   * refuses that one file. No for a failure that was not the provider's.
    */
   const providerAnswersForAnother = async (file: ProviderAttachment, error: unknown): Promise<boolean> => {
     if (!unanswered || unanswered.error !== error) return false
@@ -1538,8 +1538,10 @@ export async function importProviderDocuments(
     const others = attachments.filter(
       (other) => other !== file && !other.customerInvoice === !file.customerInvoice && !other.refPending === !file.refPending,
     )
+    const refusedOne = (answer: unknown) =>
+      permanentCopyRefusal(answer, now()) !== null && !customerInvoiceRegisterRefused(answer) && !refusal(answer)
     for (const other of others.slice(0, 3)) {
-      if (await ask(other).then(() => true, () => false)) return true
+      if (await ask(other).then(() => true, refusedOne)) return true
     }
     return false
   }

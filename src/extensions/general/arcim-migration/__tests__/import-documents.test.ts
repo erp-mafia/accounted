@@ -2779,11 +2779,12 @@ describe('importProviderDocuments', () => {
         })
 
         describe('a file Fortnox answers 500 for', () => {
-          const wireFortnoxFailing = (failing: string[], inPlace: string[] = []) => {
+          const wireFortnoxFailing = (failing: string[], inPlace: string[] = [], refused: string[] = []) => {
             for (const id of inPlace) stored.push({ id: 'doc-' + id, sha256_hash: 'sha-PDF-' + id, journal_entry_id: 'je-1', upload_source: 'api' })
             const supabase = wireBooks()
             mockDownloadFortnoxArchiveFile.mockImplementation(async (_client, _token, id) => {
               if (failing.includes(id)) throw new FortnoxApiError('Fortnox API error: 500', 500)
+              if (refused.includes(id)) throw new FortnoxApiError('Fortnox API error: 404', 404)
               return { bytes: bytesOf('PDF-' + id), contentType: 'application/pdf' }
             })
             return supabase
@@ -2796,6 +2797,14 @@ describe('importProviderDocuments', () => {
 
             expect(result).toMatchObject({ scanned: 2, linked: 0, skipped: 1, failed: 1, partial: false, nextCursor: null })
             expect(result!.failedSamples).toEqual([expect.objectContaining({ uploadId: 'file-b' })])
+          })
+
+          it('is passed when Fortnox refuses the others one by one: it does answer', async () => {
+            const supabase = wireFortnoxFailing(['file-b'], ['file-a'], ['file-a', 'file-c'])
+
+            const { result } = await slice(supabase, { cursor: 'file-a', lastTry: true })
+
+            expect(result).toMatchObject({ scanned: 2, linked: 0, failed: 2, partial: false, nextCursor: null })
           })
 
           it('does not take the next such file along: that one gets tries of its own', async () => {
@@ -3480,7 +3489,7 @@ describe('Fortnox customer invoice copies (#165)', () => {
       const at = new Date(Date.now() - 24 * 60 * 60_000).toISOString()
       const refusedNumbers = Array.from({ length: MAX_FAILED_SAMPLES + 1 }, (_, i) => String(1001 + i))
       const documentNumbers = Object.fromEntries([...refusedNumbers, '9999'].map((number) => [`inv-${number}`, number]))
-      mockInvoicePreview.mockRejectedValue(new FortnoxApiError('Fortnox API error: 500 Internal Server Error', 500))
+      mockDetectMagic.mockReturnValue(null) // handed out, but no PDF
       const { supabase } = withCustomerInvoices(wire(), Object.keys(documentNumbers).map((id) => ({ ...PAID, id })), {
         documentNumbers,
         copyRefusals: { [ACCOUNT]: Object.fromEntries(refusedNumbers.map((number) => [number, { status: 400, code: '2005057', message: null, at }])) },
