@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { createQueuedMockSupabase } from '@/tests/helpers'
+import { createQueuedMockSupabase, createTableMockSupabase } from '@/tests/helpers'
 import { getStructuredError } from '@/lib/errors/get-structured-error'
 import type { UnderlagFetch } from '@/lib/providers/underlag-fetch'
 
@@ -56,6 +56,14 @@ describe('underlagFetchHolding', () => {
     const supabase = books(3)
     expect(await underlagFetchHolding(supabase, 'company-1', YEAR)).toEqual(RUNNING)
     expect(readFetch).toHaveBeenCalledWith(supabase, 'company-1')
+  })
+
+  it('counts the verifikat of that company, dated in that year', async () => {
+    const { supabase, findCalls } = createTableMockSupabase({ imported_entries: { data: null, count: 3 } })
+    expect(await underlagFetchHolding(supabase as unknown as SupabaseClient, 'company-1', YEAR)).toEqual(RUNNING)
+    expect(findCalls('imported_entries', 'eq')).toContainEqual(['company_id', 'company-1'])
+    expect(findCalls('imported_entries', 'gte')).toEqual([['entry_date', '2024-01-01']])
+    expect(findCalls('imported_entries', 'lte')).toEqual([['entry_date', '2024-12-31']])
   })
 
   it('holds no year that only has verifikat booked here: no fetched file goes on one', async () => {

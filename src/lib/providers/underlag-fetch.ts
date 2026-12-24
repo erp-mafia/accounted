@@ -70,6 +70,10 @@ interface KeptRun {
   startedAt: string
   scanned: number
   total: number
+  /** The point the next slice goes on from. */
+  nextCursor?: string | null
+  /** Who answered the latest slice: a tab, or the server. */
+  driver?: string
   needsReconnect?: boolean
   serverFailures?: number
 }
@@ -94,6 +98,14 @@ function keptRun(value: unknown): KeptRun | null {
   return run && supportsUnderlagImport(run.provider) && typeof run.complete === 'boolean' ? run : null
 }
 
+/**
+ * Whether anybody can carry an unfinished run on: from the point it reached,
+ * or from the top when the server queued it itself (serverMayContinue in the
+ * extension's document-import-run.ts). A slice that could not read the
+ * program's list leaves neither, and the page that drove it stops there.
+ */
+const canGoOn = (run: KeptRun) => Boolean(run.nextCursor) || (run.driver === 'server' && run.scanned === 0)
+
 const GOING_ON: readonly ProviderMigrationJob['state'][] = ['queued', 'running', 'retry_wait']
 
 /** Where the fetch stands by those rows, or null when there is none to wait for. */
@@ -105,17 +117,18 @@ export function underlagFetchNow({ run: row, started, job, acceptedConsentIds }:
   const waitsForReconnect = run?.needsReconnect === true
 
   if (
-    row && unfinished && !waitsForReconnect && alive(row.updated_at) &&
-    (run?.serverFailures ?? 0) < UNDERLAG_RUN_MAX_SERVER_FAILURES
+    row && run && unfinished && canGoOn(run) && !waitsForReconnect && alive(row.updated_at) &&
+    (run.serverFailures ?? 0) < UNDERLAG_RUN_MAX_SERVER_FAILURES
   ) {
     return { state: 'running', ...unfinished }
   }
 
   // A slice begun since the run was last written: its answer is on the way.
+  // One run is kept per company, so another program's is no answer to it.
   const begunFrom = (started?.value as { provider?: string } | null | undefined)?.provider
   if (
     started && supportsUnderlagImport(begunFrom) && now - Date.parse(started.updated_at) <= UNDERLAG_SLICE_MAX_MS &&
-    (!row || Date.parse(row.updated_at) < Date.parse(started.updated_at))
+    (!row || run?.provider !== begunFrom || Date.parse(row.updated_at) < Date.parse(started.updated_at))
   ) {
     return { state: 'running', ...from(begunFrom), scanned: 0, total: 0 }
   }

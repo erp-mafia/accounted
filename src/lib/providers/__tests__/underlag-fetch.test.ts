@@ -18,7 +18,15 @@ const SLICE_MINUTES = UNDERLAG_SLICE_MAX_MS / 60_000
 /** A run in the middle: 4 120 of 6 916 files gone through. */
 function keptRun(summary: Record<string, unknown> = {}, updatedMinutesAgo = 1) {
   return {
-    value: { provider: 'fortnox', complete: false, startedAt: minutesAgo(60), scanned: 4120, total: 6916, ...summary },
+    value: {
+      provider: 'fortnox',
+      complete: false,
+      startedAt: minutesAgo(60),
+      scanned: 4120,
+      total: 6916,
+      nextCursor: 'file-4120',
+      ...summary,
+    },
     updated_at: minutesAgo(updatedMinutesAgo),
   }
 }
@@ -52,7 +60,8 @@ describe('underlagFetchNow', () => {
     })
 
     it('is running from the moment the server queues it, before the first slice has answered', () => {
-      expect(now({ run: keptRun({ scanned: 0, total: 0 }) })).toEqual({ state: 'running', provider: 'fortnox', providerName: 'Fortnox', scanned: 0, total: 0 })
+      const queued = keptRun({ driver: 'server', nextCursor: null, scanned: 0, total: 0 })
+      expect(now({ run: queued })).toEqual({ state: 'running', provider: 'fortnox', providerName: 'Fortnox', scanned: 0, total: 0 })
     })
 
     it('is running while the server waits between two attempts', () => {
@@ -72,6 +81,13 @@ describe('underlagFetchNow', () => {
       ['kept with a time that cannot be read', { ...keptRun(), updated_at: 'never' }],
     ])('has stopped when it is %s', (_when, run) => {
       expect(now({ run })).toEqual({ state: 'stopped', provider: 'fortnox', providerName: 'Fortnox', scanned: 4120, total: 6916 })
+    })
+
+    // The program's list could not be read, so the slice reached no file: the
+    // page stops there, and the server has no point to carry the run on from.
+    it('has stopped when it has no point to go on from', () => {
+      const run = keptRun({ driver: 'browser', nextCursor: null, scanned: 0, total: 0 })
+      expect(now({ run })).toEqual({ state: 'stopped', provider: 'fortnox', providerName: 'Fortnox', scanned: 0, total: 0 })
     })
 
     it('says nothing when the row holds something else', () => {
@@ -101,6 +117,11 @@ describe('underlagFetchNow', () => {
       expect(now({ run: keptRun({ complete: true }, 1), started: begun(2) })).toBeNull()
       expect(now({ run: keptRun({ needsReconnect: true }, 1), started: begun(2) })).toMatchObject({ state: 'stopped' })
       expect(now({ run: keptRun({}, 3), started: begun(1) })).toMatchObject({ state: 'running', scanned: 4120 })
+    })
+
+    // One run is kept per company, whichever program it reads.
+    it('is running when what was written after it is another program\'s run', () => {
+      expect(now({ run: keptRun({ provider: 'bokio', complete: true }, 1), started: begun(2) })).toEqual(running)
     })
 
     it('holds nothing once no answer can come any more', () => {

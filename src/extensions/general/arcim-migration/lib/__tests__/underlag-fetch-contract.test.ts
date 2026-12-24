@@ -3,6 +3,7 @@ import { underlagFetchNow, type UnderlagFetchRows } from '@/lib/providers/underl
 import type { ImportDocumentsResult } from '../import-documents'
 import {
   DOCUMENT_IMPORT_SERVER_MAX_FAILURES,
+  documentImportContinuesOnServer,
   documentImportServerMayStart,
   foldDocumentImportSlice,
   markDocumentImportNeedsReconnect,
@@ -57,6 +58,30 @@ describe('the kept run, as the doors that close a year read it', () => {
     const refused = markDocumentImportNeedsReconnect(midway, 'fortnox', 'file-40', minutesAgo(1))
     expect(read(refused)).toEqual({ state: 'stopped', provider: 'fortnox', providerName: 'Fortnox', scanned: 40, total: 100 })
     expect(read({ ...midway, serverFailures: DOCUMENT_IMPORT_SERVER_MAX_FAILURES })).toMatchObject({ state: 'stopped' })
+  })
+
+  // A year waits for a run only while somebody carries it on.
+  it('is going exactly when the server would carry it on', () => {
+    const nothingListed = foldDocumentImportSlice(
+      null,
+      { ...SLICE, scanned: 0, linked: 0, total: 0, nextCursor: null },
+      null,
+      minutesAgo(3),
+    )!
+    const facts = { connection: { id: 'consent-1', createdAt: minutesAgo(600) }, ledgerImportedAt: minutesAgo(500) }
+    const runs: [DocumentImportRunSummary, boolean][] = [
+      [queued, true],
+      [midway, true],
+      [nothingListed, false],
+      [{ ...nothingListed, driver: 'server' }, true],
+      [{ ...midway, complete: true, nextCursor: null }, false],
+      [{ ...midway, needsReconnect: true }, false],
+      [{ ...midway, serverFailures: DOCUMENT_IMPORT_SERVER_MAX_FAILURES }, false],
+    ]
+    for (const [run, going] of runs) {
+      expect(documentImportContinuesOnServer(run, NOW, facts)).toBe(going)
+      expect(read(run)?.state === 'running').toBe(going)
+    }
   })
 })
 

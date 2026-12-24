@@ -723,7 +723,7 @@ describe('a year an SIE import still holds', () => {
 // system still sends would never reach their verifikat.
 describe('a year whose underlag are still being fetched from the previous system', () => {
   const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString()
-  const RUN = { provider: 'fortnox', complete: false, startedAt: minutesAgo(60), scanned: 4120, total: 6916 }
+  const RUN = { provider: 'fortnox', complete: false, startedAt: minutesAgo(60), scanned: 4120, total: 6916, nextCursor: 'file-4120' }
   const books = (tables: Record<string, TableResp>) =>
     makeClient({
       company_members: MEMBER,
