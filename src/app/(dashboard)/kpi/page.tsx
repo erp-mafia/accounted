@@ -9,7 +9,6 @@ import { EmptyNoFiscalYear, EmptyState, LoadError } from '@/components/ui/empty-
 import { PageHeader } from '@/components/ui/page-header'
 import { HelpPopover } from '@/components/ui/help-popover'
 import { AttnLine } from '@/components/ui/attn-line'
-import { useToast } from '@/components/ui/use-toast'
 import { useFiscalScope } from '@/components/providers/FiscalScopeProvider'
 import { DimensionFilter, type DimensionFilterValue } from '@/components/reports/DimensionFilter'
 import { KPIPanes, KPIBreakdown } from '@/components/kpi/KPIStory'
@@ -34,7 +33,6 @@ import type { KPIReport, KPIPreferences } from '@/types'
 export default function KpiPage() {
   const t = useTranslations('kpi')
   const locale = useLocale() as ErrorLocale
-  const { toast } = useToast()
   // The fiscal year is app-wide context (the sidebar); a KPI view needs one started year.
   const { periodId: scopedPeriodId, ready: fyReady } = useFiscalScope({ allowAll: false, hideFuture: true })
   const selectedPeriod = scopedPeriodId ?? ''
@@ -135,16 +133,16 @@ export default function KpiPage() {
   }, [selectedPeriod, fetchReport])
 
   /**
-   * Resolves true only when the row was written. The dialog keeps itself open on
-   * false, so the draft the user assembled survives a failed save.
+   * Resolves null only when the row was written, otherwise why not. The dialog
+   * keeps itself open on a reason and says it in its footer, so the draft the
+   * user assembled survives a failed save.
    *
    * The previous version swallowed both the `!res.ok` throw and every thrown
    * fetch behind "Silently fail: user can retry": the dialog closed, this grid
    * went on rendering the layout the user had just picked, and the next page
-   * load read the untouched row back and reverted it. Exactly one toast per
-   * outcome, since TOAST_LIMIT is 1.
+   * load read the untouched row back and reverted it.
    */
-  async function handleSavePreferences(prefs: KPIPreferences): Promise<boolean> {
+  async function handleSavePreferences(prefs: KPIPreferences): Promise<string | null> {
     let result
     setIsSavingPrefs(true)
     try {
@@ -156,25 +154,21 @@ export default function KpiPage() {
       setIsSavingPrefs(false)
     }
 
+    // Why it failed goes back to the dialog, which says it in its footer.
     if (!result.ok) {
-      toast({
-        title: t('save_failed_title'),
-        description: failureDescription(result, {
-          // A timeout on a write is genuinely ambiguous: the row may have been
-          // written. Say that instead of claiming the save failed.
-          timeout: t('save_timeout'),
-          network: t('save_network'),
-        }),
-        variant: 'destructive',
-      })
-      return false
+      return `${t('save_failed_title')}: ${failureDescription(result, {
+        // A timeout on a write is genuinely ambiguous: the row may have been
+        // written. Say that instead of claiming the save failed.
+        timeout: t('save_timeout'),
+        network: t('save_network'),
+      })}`
     }
 
     setPreferences(result.preferences)
     // Not awaited: the layout is stored, so the dialog closes now. A failing
     // refetch reports itself through the `error` surface below.
     if (selectedPeriod) void fetchReport(selectedPeriod)
-    return true
+    return null
   }
 
   const isLoadingPrefs = preferences === null && prefsError === null
@@ -239,8 +233,8 @@ export default function KpiPage() {
         <ReportPrintHeader period={report?.period ?? null} className="mb-3" />
 
         {/* Live region always mounted so a failed read is announced when it
-            appears, not merely inserted. Inline, never a toast: TOAST_LIMIT is
-            1 and a toast here could evict a save failure's toast. */}
+            appears, not merely inserted. Inline, never a toast (design.md
+            convention 17: a failed load says so in the page). */}
         <div id={prefsStatusId} role="status" aria-live="polite">
           {prefsError && (
             <AttnLine

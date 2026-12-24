@@ -127,6 +127,14 @@ describe('projectRunDates', () => {
     ])
   })
 
+  it('projects an every-other-year schedule', () => {
+    expect(projectRunDates('2027-02-15', 15, 24, 3)).toEqual([
+      '2027-02-15',
+      '2029-02-15',
+      '2031-02-15',
+    ])
+  })
+
   it('projects a quarterly schedule and clamps day 31', () => {
     expect(projectRunDates('2027-02-28', 31, 3, 4)).toEqual([
       '2027-02-28',

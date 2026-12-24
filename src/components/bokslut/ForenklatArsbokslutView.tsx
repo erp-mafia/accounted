@@ -24,6 +24,7 @@ import { HelpPopover } from '@/components/ui/help-popover'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useFiscalScope, useUrlFiscalPeriod } from '@/components/providers/FiscalScopeProvider'
 import { useToast } from '@/components/ui/use-toast'
+import { RowFailure, useRowFailure } from '@/components/ui/row-failure'
 import { formatCurrency, formatDate } from '@/lib/utils'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import type { ForenklatArsbokslut } from '@/lib/bokslut/forenklat-arsbokslut/service'
@@ -170,9 +171,13 @@ export function ForenklatArsbokslutView({ periodId }: { periodId: string | null 
     void load()
   }, [load])
 
+  // A refused save is said under the row it was pressed in: the eligibility
+  // confirmation or the document's Spara (RowFailure), never in a toast.
+  const { failureFor, fail: failRow, clear: clearRow } = useRowFailure()
   const patch = useCallback(
-    async (body: Record<string, unknown>): Promise<boolean> => {
+    async (body: Record<string, unknown>, where: 'eligibility' | 'document'): Promise<boolean> => {
       if (!periodId) return false
+      clearRow()
       const res = await fetch(`/api/bookkeeping/fiscal-periods/${periodId}/forenklat-arsbokslut`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
@@ -180,12 +185,12 @@ export function ForenklatArsbokslutView({ periodId }: { periodId: string | null 
       })
       if (!res.ok) {
         const payload = await res.json().catch(() => null)
-        toast({ title: t('save_error'), description: getErrorMessage(payload?.error, { locale }), variant: 'destructive' })
+        failRow(where, `${t('save_error')}: ${getErrorMessage(payload?.error, { locale })}`)
         return false
       }
       return true
     },
-    [periodId, locale, t, toast],
+    [periodId, locale, t, clearRow, failRow],
   )
 
   const saveDocument = async () => {
@@ -196,7 +201,7 @@ export function ForenklatArsbokslutView({ periodId }: { periodId: string | null 
         signatories: signatories
           .filter((s) => s.name.trim() !== '')
           .map((s) => ({ name: s.name.trim(), role: s.role.trim() === '' ? null : s.role.trim() })),
-      })
+      }, 'document')
       if (ok) {
         toast({ title: t('saved') })
         await load()
@@ -209,7 +214,7 @@ export function ForenklatArsbokslutView({ periodId }: { periodId: string | null 
   const setConfirmation = async (confirmed: boolean) => {
     setConfirming(true)
     try {
-      if (await patch({ eligibility_confirmed: confirmed })) await load()
+      if (await patch({ eligibility_confirmed: confirmed }, 'eligibility')) await load()
     } finally {
       setConfirming(false)
     }
@@ -369,6 +374,7 @@ export function ForenklatArsbokslutView({ periodId }: { periodId: string | null 
                 {t('eligibility_confirm')}
               </Button>
             )}
+            <RowFailure className="basis-full">{failureFor('eligibility')}</RowFailure>
           </div>
         </div>
       </section>
@@ -467,6 +473,7 @@ export function ForenklatArsbokslutView({ periodId }: { periodId: string | null 
             <Button disabled={!canWrite || !dirty} title={lockedTitle} loading={saving} onClick={() => void saveDocument()}>
               {t('save')}
             </Button>
+            <RowFailure className="basis-full">{failureFor('document')}</RowFailure>
           </div>
         </div>
       </section>

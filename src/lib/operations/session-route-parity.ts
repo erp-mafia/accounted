@@ -85,6 +85,8 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   // ── Auth, account, user preferences ────────────────────────────────
   'POST /api/account/delete': uiOnly('destructive owner-only account erasure (GDPR), confirmed in the browser'),
   'POST /api/account/email': uiOnly(AUTH),
+  'POST /api/account/merge': uiOnly(AUTH),
+  'POST /api/account/merge/confirm': uiOnly(AUTH),
   'POST /api/account/password': uiOnly(AUTH),
   'POST /api/account/employments/accept': uiOnly(AUTH),
   'POST /api/account/employments/:id/absence-requests': uiOnly(EMPLOYEE_SELF),
@@ -200,6 +202,14 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'DELETE /api/byra/tasks/rules/:id': covered([`DELETE ${V}/byra-tasks/:id`, 'gnubok_remove_byra_task']),
   'PUT /api/byra/tasks/rules/:id/done/:date': covered([`POST ${V}/byra-tasks/:id/complete`, 'gnubok_complete_byra_task']),
   'DELETE /api/byra/tasks/rules/:id/done/:date': covered([`POST ${V}/byra-tasks/:id/complete`, 'gnubok_complete_byra_task'], 'is_completed false'),
+  // The firm's time register: one door set for the team, no company in the path.
+  'POST /api/byra/time/entries': covered(['POST /api/v1/byra/time-entries', 'gnubok_log_byra_time'], 'an agent door takes many entries at once, each with an external_reference'),
+  'PATCH /api/byra/time/entries/:id': covered(['PATCH /api/v1/byra/time-entries/:id', 'gnubok_update_byra_time']),
+  'DELETE /api/byra/time/entries/:id': covered(['DELETE /api/v1/byra/time-entries/:id', 'gnubok_remove_byra_time']),
+  'PUT /api/byra/time/invoicing/settings': uiOnly('which company the firm invoices from, and its own hourly price, are chosen by an owner or admin in the app'),
+  'PUT /api/byra/time/invoicing/agreement': covered([`PUT ${V}/byra-agreements`, 'gnubok_set_byra_agreement']),
+  'POST /api/byra/time/invoicing/invoices': covered([`POST ${V}/byra-invoicing/invoices`, 'gnubok_invoice_byra_time']),
+  'PUT /api/byra/time/weeks/:day': covered(['PUT /api/v1/byra/time-weeks/:week', 'gnubok_lock_byra_time_week']),
 
   // ── Settings ───────────────────────────────────────────────────────
   'PUT /api/settings': covered(
@@ -806,6 +816,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'POST /api/bank/open-payments/connections/:id/select': gap('P3', 'choose which accounts sync after the consent and start the first import, as for Enable Banking; their ledger accounts have a door (POST /cash-accounts/change-ledgers, gnubok_change_bank_ledgers). Svea: also signs the second consent, which stays a person\'s act'),
   'POST /api/bank/open-payments/connections/:id/sync': covered([`POST ${V}/bank-connections/:connectionId/sync`, 'gnubok_sync_bank'], 'both doors fall through to the Open Payments runner for its connections'),
   'DELETE /api/bank/open-payments/connections/:id': gap('P3', 'remove a bank connection, as for Enable Banking'),
+  'PATCH /api/bank/open-payments/connections/:id': gap('P3', 'switch one account of an active connection on or off, as for Enable Banking'),
   'PATCH /api/bank/connections/:id/ledgers': covered([`POST ${V}/cash-accounts/change-ledgers`, 'gnubok_change_bank_ledgers'], 'named by cash_account_id instead of the connection account uid (crm#1663)'),
   'POST /api/clients/bank-switch/remind': uiOnly('a byrå mails its own clients about the one-off Enable Banking to Open Payments switch; the campaign ends with the deadline'),
   'POST /api/bank/open-payments/invites': covered([`POST ${V}/bank-feed/invites`, 'gnubok_bank_feed_connect_link'], 'the signatory link (operation bank-feed.invite): the firmatecknare still signs the consent in person'),
@@ -1475,5 +1486,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
  * approved), the run menu first; an agent's door needs a pending type of its own.
  * 184 -> 185: Ta bort on a rule under Bokföringsregler, the row menu first; an
  * agent pauses a rule, and deleting one needs a pending type of its own.
+ * 185 -> 186: one bank account of an Open Payments connection on or off in its
+ * settings row, a gap like the account choice beside it.
  */
-export const GAP_CEILING = 185
+export const GAP_CEILING = 186

@@ -10,6 +10,13 @@
 import { ISO_DATE_RE } from '@/lib/invariants'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 
+/**
+ * The longest interval a schedule can have: every other year. The dialog, the
+ * request schemas and the cron read it here; the database holds the same cap
+ * in recurring_invoice_schedules_interval_months_check.
+ */
+export const MAX_INTERVAL_MONTHS = 24
+
 /** Last day of the month (1-indexed result, 0-indexed month). */
 export function lastDayOfMonth(year: number, monthIndex0: number): number {
   // Day 0 of next month = last day of this month.

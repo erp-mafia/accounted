@@ -210,6 +210,8 @@ describe('path parameter typing', () => {
       'supplier-payment-batches/:id': 'supplier_payment_batch',
       'suppliers/:id': 'supplier',
       'tax-loss-carryforwards/:id': null,
+      'time-entries/:id': null,
+      'time-weeks/:week': null,
       'transactions/:id': 'transaction',
       'underlag/:documentId': 'document',
       'values/:valueId': 'dimension_value',

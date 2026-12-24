@@ -653,6 +653,9 @@ const LEDGER_SCAN_SANCTIONED = new Set([
   // commit_deferred_tax pins (a posted year_end voucher on 8940, 2240 and
   // 1370 only); it reads no amounts.
   'lib/bokslut/tax-provision/deferred-tax-postings.ts',
+  // Reads the one bolagsskatt voucher the bokslut step booked, to see whether
+  // it holds the whole booked tax; that tax comes from generateTrialBalance.
+  'lib/bokslut/tax-provision/bokslut-tax-voucher.ts',
 ])
 
 const LEDGER_SCAN_RE =

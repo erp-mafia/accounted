@@ -1274,6 +1274,31 @@ describe('a slice answer this tab never got', () => {
     expect(final).toMatchObject({ scanned: 640, linked: 0, skipped: 637, unmatched: 3, total: 640, partial: false })
   })
 
+  it('counts the slice whose answer was lost when the retry went on behind it', async () => {
+    const own = '2026-12-01T18:50:30Z'
+    const slice = (nextCursor: string) => result({
+      dryRun: false, scanned: 30, linked: 28, skipped: 0, unmatched: 2, total: 640, partial: true, nextCursor, run: own,
+    })
+    const at = (scanned: number) => rerun({
+      scanned, linked: (scanned / 30) * 28, skipped: 0, unmatched: (scanned / 30) * 2, nextCursor: `file-0${scanned}`,
+    })
+    const fetcher = server(null, [
+      { kept: at(30), answer: slice('file-030') },
+      // Lost while the server still runs it: the kept run has not moved.
+      {},
+      // The retry waited for that slice (file-060) and answers for the next one.
+      { kept: at(90), answer: slice('file-090') },
+      { answer: result({ dryRun: false, scanned: 550, linked: 550, skipped: 0, unmatched: 0, total: 640, run: own }) },
+    ])
+    const onProgress = vi.fn()
+
+    const final = await run(fetcher, onProgress)
+
+    expect(importBodies(fetcher).map((body) => body.cursor)).toEqual([undefined, 'file-030', 'file-030', 'file-090'])
+    expect(onProgress).toHaveBeenLastCalledWith(expect.objectContaining({ scanned: 90, linked: 84, unmatched: 6 }))
+    expect(final).toMatchObject({ scanned: 640, linked: 634, unmatched: 6, partial: false })
+  })
+
   it('ends with the totals of the run the server finished while the tab was away, without another slice', async () => {
     const fetcher = server(earlier, [
       {

@@ -3,7 +3,9 @@ import { createExtensionContext } from '@/lib/extensions/context-factory'
 import type { ExtensionContext } from '@/lib/extensions/types'
 import { hasCapability } from '@/lib/entitlements/has-capability'
 import { CAPABILITY } from '@/lib/entitlements/keys'
+import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { AGIKontrolleraHUSchema, AGIKontrolleraIUSchema } from '@/lib/salary/agi/kontrollera-schemas'
+import { isSandboxCompanyOrThrow } from '@/lib/sandbox/guard'
 import type {
   AgiUppgift,
   AgiValidateResult,
@@ -24,8 +26,9 @@ import { isSkatteverketEnabled } from '@/lib/skatteverket/enabled'
  * skattekonto sync (contract: lib/skatteverket/extension-actions.ts). The v1
  * operations and MCP reach them through extensionRegistry services; the
  * extension's own dashboard routes call them directly. One implementation of
- * the gate (SKATTEVERKET_ENABLED, the paid skatteverket capability), the
- * connection resolution and the SKV call (the transport writes its audit row).
+ * the gate (SKATTEVERKET_ENABLED, never a sandbox company, the paid
+ * skatteverket capability), the connection resolution and the SKV call (the
+ * transport writes its audit row).
  *
  * Membership: every caller has already established a non-viewer member of
  * the company (withApiV1 / the MCP door refuse viewers; the dashboard routes
@@ -47,6 +50,11 @@ const CAPABILITY_BLOCKED: SkvActionFailure = {
   error: 'Den här funktionen kräver en betald prenumeration. Uppgradera för att fortsätta använda externa tjänster.',
 }
 
+function sandboxBlocked(): SkvActionFailure {
+  const entry = getErrorEntry('SANDBOX_BLOCKED')!
+  return { ok: false, code: 'SANDBOX_BLOCKED', http_status: entry.httpStatus, error: entry.message_sv }
+}
+
 /** Same sentences the extension's read routes answer (readAuthFailureResponse in index.ts). */
 const NEEDS_RECONSENT_SV =
   'Anslutningen mot Skatteverket har gått ut. Skatteverkets inloggning räcker i ungefär tio timmar, så detta är normalt. Anslut igen med BankID.'
@@ -54,6 +62,7 @@ const NOT_CONNECTED_SV = 'Inte ansluten till Skatteverket.'
 
 async function gate(supabase: SupabaseClient, companyId: string): Promise<SkvActionFailure | null> {
   if (!isSkatteverketEnabled()) return DISABLED
+  if (await isSandboxCompanyOrThrow(supabase, companyId)) return sandboxBlocked()
   if (!(await hasCapability(supabase, companyId, CAPABILITY.skatteverket))) return CAPABILITY_BLOCKED
   return null
 }

@@ -17,6 +17,7 @@ import { TableSkeleton } from '@/components/ui/table-skeleton'
 import { ToastAction } from '@/components/ui/toast'
 import { ToolbarSearch, TOOLBAR_SEARCH_END_CLASS } from '@/components/ui/toolbar-search'
 import { useToast } from '@/components/ui/use-toast'
+import { useHeaderFailure, useRowFailure } from '@/components/ui/row-failure'
 import { CounterpartList } from '@/components/parties/CounterpartList'
 import { MergeDialog, type MergeCandidate } from '@/components/parties/MergeDialog'
 import { PartyDossier } from '@/components/parties/PartyDossier'
@@ -55,6 +56,9 @@ async function post<T>(url: string, body?: unknown): Promise<T> {
  * any other, marked "ny", and the actions live on the row. Unnamed spend
  * stays off the list and shows on the transactions as cleansed text.
  */
+/** The failure key of the dossier drawer's own buttons (a list row's key is its id). */
+const DOSSIER_ROW = '__dossier__'
+
 function CounterpartsPage() {
   const t = useTranslations('parties')
   const tCommon = useTranslations('common')
@@ -122,8 +126,9 @@ function CounterpartsPage() {
     setDossierReload((k) => k + 1)
   }, [])
 
-  // Why an action failed, as one sentence: the rename dialog says it in its
-  // footer, the row actions in a toast (they have no row line yet).
+  // Why an action failed, as one sentence: the rename and merge dialogs say it
+  // in their footer, a row's menu under the row, the dossier under its buttons
+  // (failRow, keyed by where it was pressed); Ångra pressed in a toast in a toast.
   const failureText = useCallback(
     (err?: unknown) =>
       err instanceof PostRefused
@@ -135,23 +140,29 @@ function CounterpartsPage() {
     (err?: unknown) => toast({ title: failureText(err), variant: 'destructive' }),
     [toast, failureText],
   )
+  const rowFailure = useRowFailure()
+  const [mergeFailure, setMergeFailure] = useState<string | null>(null)
 
-  // Read new ledger suggestions and bank strings on the explicit action.
+  // Read new ledger suggestions and bank strings on the explicit action. A
+  // failed read says so under the top bar, where Läs nya was pressed.
+  const headerFailure = useHeaderFailure()
+  const { fail: failHeader, clear: clearHeader } = headerFailure
   const refresh = useCallback(
     async () => {
       if (refreshing) return
       setRefreshing(true)
+      clearHeader()
       try {
         const result = await refreshCounterparts(post)
         if (result.status === 'success') toast({ title: t('cp_refreshed', { count: result.count }) })
-        else toast({ title: t(result.status === 'partial' ? 'cp_refresh_partial' : 'cp_refresh_failed'), variant: 'destructive' })
+        else failHeader(t(result.status === 'partial' ? 'cp_refresh_partial' : 'cp_refresh_failed'))
       } finally {
         // Attachments, merges and partially committed requests also change rows.
         reload()
         setRefreshing(false)
       }
     },
-    [refreshing, toast, t, reload],
+    [refreshing, toast, t, reload, clearHeader, failHeader],
   )
 
   // Opening the page reads; it never writes. New bank strings are read by
@@ -168,27 +179,32 @@ function CounterpartsPage() {
     })
   }
 
-  async function promote(partyId: string, roles: PartyRole[]) {
+  async function promote(partyId: string, roles: PartyRole[], from: string) {
     setBusy(true)
+    rowFailure.clear()
     try {
       await post('/api/parties/promote', { items: [{ partyId, roles }] })
       undoToast(t('promoted_title', { count: 1, detail: roles.includes('supplier') ? t('summary_suppliers', { count: 1 }) : t('summary_customers', { count: 1 }) }), '/api/parties/promote/undo', [partyId])
       reload()
     } catch (err) {
-      fail(err)
+      rowFailure.fail(from, failureText(err))
     } finally {
       setBusy(false)
     }
   }
 
-  async function dismiss(partyId: string) {
+  // True when dismissed, so the dossier closes only then (a refusal is said in it).
+  async function dismiss(partyId: string, from: string): Promise<boolean> {
     setBusy(true)
+    rowFailure.clear()
     try {
       await post('/api/parties/decide', { partyIds: [partyId], kind: 'dismiss' })
       undoToast(t('dismissed_title', { count: 1 }), '/api/parties/decide/undo', [partyId])
       reload()
+      return true
     } catch (err) {
-      fail(err)
+      rowFailure.fail(from, failureText(err))
+      return false
     } finally {
       setBusy(false)
     }
@@ -196,6 +212,7 @@ function CounterpartsPage() {
 
   async function runMerge(survivorId: string, mergedIds: string[]) {
     setBusy(true)
+    setMergeFailure(null)
     try {
       const { decisionId } = await post<{ decisionId: string }>('/api/parties/merge', { survivorId, mergedIds })
       toast({
@@ -209,7 +226,7 @@ function CounterpartsPage() {
       setMerge(null)
       reload()
     } catch (err) {
-      fail(err)
+      setMergeFailure(failureText(err))
     } finally {
       setBusy(false)
     }
@@ -262,12 +279,13 @@ function CounterpartsPage() {
 
   async function notSame(row: CounterpartRow) {
     setBusy(true)
+    rowFailure.clear()
     try {
       await post('/api/parties/aliases', { aliasKeys: row.aliasKeys, action: 'not_same' })
       toast({ title: t('cp_not_same_done', { name: row.name }) })
       reload()
     } catch (err) {
-      fail(err)
+      rowFailure.fail(row.id, failureText(err))
     } finally {
       setBusy(false)
     }
@@ -288,6 +306,7 @@ function CounterpartsPage() {
             </button>
           ) : undefined
         }
+        failure={headerFailure.failure}
       />
       {/* The register is read, not kept: say so where it opens, not only in the help. */}
       <p className="max-w-2xl text-[13px] text-muted-foreground">{t('cp_nothing_to_do')}</p>
@@ -357,8 +376,9 @@ function CounterpartsPage() {
           onMerge={(row) =>
             row.partyId && setMerge({ subject: { id: row.partyId, displayName: row.name, orgNumber: row.orgNumber, status: row.status }, suggested: [] })
           }
-          onPromote={(row, roles) => row.partyId && void promote(row.partyId, roles)}
-          onDismiss={(row) => row.partyId && void dismiss(row.partyId)}
+          onPromote={(row, roles) => row.partyId && void promote(row.partyId, roles, row.id)}
+          onDismiss={(row) => row.partyId && void dismiss(row.partyId, row.id)}
+          failureFor={rowFailure.failureFor}
         />
       )}
 
@@ -379,11 +399,13 @@ function CounterpartsPage() {
         busy={busy}
         reloadKey={dossierReload}
         onClose={() => setDossierId(null)}
-        onPromote={(id, roles) => void promote(id, roles)}
+        onPromote={(id, roles) => void promote(id, roles, DOSSIER_ROW)}
         onDismiss={(id) => {
-          void dismiss(id)
-          setDossierId(null)
+          void dismiss(id, DOSSIER_ROW).then((dismissed) => {
+            if (dismissed) setDossierId(null)
+          })
         }}
+        failure={rowFailure.failureFor(DOSSIER_ROW)}
         onMerge={(subject, suggested) => setMerge({ subject, suggested })}
         onFetchRegistry={scbEnabled ? (id) => void fetchRegistry(id) : undefined}
         onPickRegistry={scbEnabled ? (id, name) => setPicker({ partyId: id, name }) : undefined}
@@ -404,7 +426,19 @@ function CounterpartsPage() {
       ) : null}
 
       {merge ? (
-        <MergeDialog open onOpenChange={(open) => (!open ? setMerge(null) : undefined)} subject={merge.subject} suggested={merge.suggested} busy={busy} onMerge={runMerge} />
+        <MergeDialog
+          open
+          onOpenChange={(open) => {
+            if (open) return
+            setMerge(null)
+            setMergeFailure(null)
+          }}
+          subject={merge.subject}
+          suggested={merge.suggested}
+          busy={busy}
+          onMerge={runMerge}
+          failure={mergeFailure}
+        />
       ) : null}
 
       <Dialog open={!!rename} onOpenChange={(open) => (!open ? setRename(null) : undefined)}>

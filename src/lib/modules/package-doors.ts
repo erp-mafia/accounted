@@ -211,6 +211,7 @@ const BANK: PackageDoors = {
   ],
   continue: [
     'DELETE /api/bank/open-payments/connections/:id',
+    'PATCH /api/bank/open-payments/connections/:id',
     'POST /api/bank/open-payments/connections/:id/poll',
     'POST /api/bank/open-payments/connections/:id/restart',
     'POST /api/bank/open-payments/connections/:id/select',

@@ -15,8 +15,10 @@
  *     ticked off (or the filing date a recorded moms or AGI filing gave it);
  *   - a tick may say the day the work was done (`doneOn`): a declaration
  *     Skatteverket has booked on the skattekonto is recorded on that day
- *     (lib/tax/skattekonto-declared-periods.ts), not on the day of the press;
- *   - only is_completed and completed_at move. The stored status column
+ *     (lib/tax/skattekonto-declared-periods.ts), not on the day of the press.
+ *     status_changed_at then keeps the moment of the press, as it does for
+ *     agi-filings.mark: agiPeriodMarkedFiled reads when the mark was made;
+ *   - nothing else in the row moves. The stored status column
  *     follows the filing flow and the nightly status job, not this tick, so
  *     no reader here hands it out next to is_completed: a deadline ticked off
  *     after its date keeps status 'overdue' in the row;
@@ -194,10 +196,16 @@ export async function setDeadlineCompletion(
   }
   if (!changed) return { ok: true, data: { deadline: existing, changed: false } }
 
-  const completedAt = input.doneOn ? `${input.doneOn}T12:00:00.000Z` : new Date().toISOString()
+  const now = new Date().toISOString()
+  const completedAt = input.doneOn ? `${input.doneOn}T12:00:00.000Z` : now
   const { data: updated, error: updateError } = await supabase
     .from('deadlines')
-    .update({ is_completed: target, completed_at: target ? completedAt : null })
+    .update({
+      is_completed: target,
+      completed_at: target ? completedAt : null,
+      // Undefined leaves the column out of the write.
+      status_changed_at: target && input.doneOn ? now : undefined,
+    })
     .eq('id', existing.id)
     .eq('company_id', companyId)
     .select(DEADLINE_SELECT)

@@ -38,6 +38,12 @@ function ident(name: string): string {
   return `"${name}"`
 }
 
+/** The name a selected column answers under: like a JSON key, it may be camelCase, which a column never is. */
+function aliasIdent(name: string): string {
+  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) throw new Unsupported(`alias ${JSON.stringify(name)}`)
+  return `"${name}"`
+}
+
 // ---------------------------------------------------------------------------
 // Catalog: foreign keys, primary keys, unique column sets, function signatures
 // ---------------------------------------------------------------------------
@@ -203,10 +209,10 @@ interface ColumnRef {
 }
 
 function parseColumnRef(raw: string): ColumnRef {
-  const match = /^([a-z_][a-z0-9_]*)((?:->>?[a-z_][a-z0-9_]*)*)$/.exec(raw)
+  const match = /^([a-z_][a-z0-9_]*)((?:->>?[A-Za-z_][A-Za-z0-9_]*)*)$/.exec(raw)
   if (!match) throw new Unsupported(`column ${JSON.stringify(raw)}`)
   const path: ColumnRef['path'] = []
-  const re = /(->>?)([a-z_][a-z0-9_]*)/g
+  const re = /(->>?)([A-Za-z_][A-Za-z0-9_]*)/g
   let m: RegExpExecArray | null
   while ((m = re.exec(match[2] ?? '')) !== null) path.push({ op: m[1] as '->' | '->>', key: m[2]! })
   return { column: match[1]!, path }
@@ -514,7 +520,7 @@ class SqlBuilder {
       } else if (item.kind === 'column') {
         let sql = columnSql(alias, item.expr)
         if (item.cast) sql = `(${sql})::${item.cast}`
-        out.push(`${sql} AS ${ident(item.alias)}`)
+        out.push(`${sql} AS ${aliasIdent(item.alias)}`)
       } else {
         if (!table) throw new Unsupported('embed on an RPC result')
         const rel = this.relationship(table, item.relation, item.hint)

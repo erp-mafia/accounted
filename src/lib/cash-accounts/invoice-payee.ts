@@ -116,6 +116,29 @@ export async function updateCashAccountPayee(
 }
 
 /**
+ * Put back the name the company has given an account, after a save that
+ * wrote the bank's own name on its row (switchBankFeedAccount). The UPDATE
+ * carries the condition itself: a row that no longer has the bank's name was
+ * renamed in the meantime, and keeps the newer name. A row a renewal has
+ * moved to another connection since is that connection's to name.
+ */
+export async function putBackCashAccountName(
+  supabase: SupabaseClient,
+  companyId: string,
+  cashAccountId: string,
+  names: { own: string; bank: string; connectionId: string },
+): Promise<void> {
+  const { error } = await supabase
+    .from('cash_accounts')
+    .update({ name: names.own })
+    .eq('company_id', companyId)
+    .eq('id', cashAccountId)
+    .eq('bank_connection_id', names.connectionId)
+    .eq('name', names.bank)
+  if (error) throw new Error(`cash_accounts name not put back: ${error.message}`)
+}
+
+/**
  * Point the bank identity (iban) of a disabled account typed in by hand at
  * its printed IBAN, or clear it with null (lib/cash-accounts/manage.ts
  * decides when). The UPDATE carries the conditions itself, under the same

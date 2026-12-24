@@ -548,7 +548,7 @@ export default function BulkBookDialog({
           </div>
 
           <DialogFooter>
-            <Button variant="outline" onClick={() => onOpenChange(false)}>
+            <Button onClick={() => onOpenChange(false)}>
               {t('close')}
             </Button>
           </DialogFooter>

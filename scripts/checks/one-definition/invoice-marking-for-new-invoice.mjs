@@ -14,6 +14,7 @@ export default {
   ],
   sanctioned: ['lib/customers/invoice-marking.ts'],
   allowed: {
+    'lib/byra/time/invoicing/create.ts': "the byrå's hours carry no Märkning of their own: the card is the only source",
     'lib/invoices/create-from-webshop-order.ts': 'a webshop order carries no Märkning of its own: the card is the only source',
     'lib/invoices/recurring-schedule-service.ts': 'a recurring schedule carries no Märkning of its own: the card is the only source',
     'lib/invoices/editor/customer-reference.ts': "the editor's prefill: the card's Märkning is put in the field for the user to keep or clear",

@@ -37,15 +37,19 @@ vi.mock('@/lib/extensions/context-factory', () => ({
   }),
 }))
 
+import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { SkatteverketAuthError } from '../lib/api-client'
 import { SkatteverketSkattekontoError } from '../lib/skattekonto-client'
 import { previewSkattekontoSync, syncSkattekontoNow, validateAgiUppgift } from '../lib/core-actions'
+import { createTableMockSupabase } from '@/tests/helpers'
 
-const supabase = {} as never
+const db = createTableMockSupabase()
+const supabase = db.supabase as never
 const HU = { agRegistreradId: '165560000167', redovisningsPeriod: '202609', summaSkatteavdr: 8200 }
 
 beforeEach(() => {
   vi.clearAllMocks()
+  db.reset()
   process.env.SKATTEVERKET_ENABLED = 'true'
   hasCapabilityMock.mockResolvedValue(true)
   auditMock.mockResolvedValue(undefined)
@@ -101,6 +105,31 @@ describe('validateAgiUppgift', () => {
     huMock.mockRejectedValue(new SkatteverketAuthError('Inte ansluten', 'NOT_CONNECTED'))
     const result = await validateAgiUppgift(supabase, 'u', 'c', { uppgift: 'huvuduppgift', payload: HU })
     expect(result).toMatchObject({ ok: false, code: 'SKATTEVERKET_NOT_CONNECTED', details: { skv_code: 'NOT_CONNECTED' } })
+  })
+})
+
+// The v1 API and the MCP tools come here, past the dashboard's own gate.
+describe('a sandbox company speaks to no tax authority', () => {
+  it('answers SANDBOX_BLOCKED without calling SKV', async () => {
+    db.setTable('company_settings', { data: { is_sandbox: true } })
+    huMock.mockResolvedValue({ ok: true, status: 200, data: { status: 'OK', fel: [] } })
+    resolveReadAuthMock.mockResolvedValue({ ok: true, auth: { mode: 'system' }, source: 'system', tokenUserId: null })
+    syncMock.mockResolvedValue({ booked: 0 })
+
+    const refused = { ok: false, code: 'SANDBOX_BLOCKED', http_status: 403, error: getErrorEntry('SANDBOX_BLOCKED')!.message_sv }
+    expect(await validateAgiUppgift(supabase, 'u', 'c', { uppgift: 'huvuduppgift', payload: HU })).toEqual(refused)
+    expect(await previewSkattekontoSync(supabase, 'u', 'c')).toEqual(refused)
+    expect(await syncSkattekontoNow(supabase, 'u', 'c')).toEqual(refused)
+    expect(huMock).not.toHaveBeenCalled()
+    expect(syncMock).not.toHaveBeenCalled()
+  })
+
+  it('calls nothing when the flag cannot be read', async () => {
+    db.setTable('company_settings', { error: { message: 'connection lost' } })
+    await expect(validateAgiUppgift(supabase, 'u', 'c', { uppgift: 'huvuduppgift', payload: HU })).rejects.toThrow('sandbox flag')
+    await expect(syncSkattekontoNow(supabase, 'u', 'c')).rejects.toThrow('sandbox flag')
+    expect(huMock).not.toHaveBeenCalled()
+    expect(syncMock).not.toHaveBeenCalled()
   })
 })
 

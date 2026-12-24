@@ -392,7 +392,9 @@ export default function RecurringInvoicesPage() {
                               ? t('interval_semiannual')
                               : s.interval_months === 12
                                 ? t('interval_yearly')
-                                : t('interval_every_n', { n: s.interval_months })}
+                                : s.interval_months === 24
+                                  ? t('interval_biennial')
+                                  : t('interval_every_n', { n: s.interval_months })}
                         </>
                       )}
                     </span>

@@ -1015,7 +1015,7 @@ export async function ledgerDividendPayouts(supabase: SupabaseClient, companyId:
   return { unlinked: open.filter((p) => !undone.has(p.journal_entry_id)), annulled: open.filter((p) => undone.has(p.journal_entry_id)), undone, entries }
 }
 
-/** The eget kapital accounts a dividend is taken from (DIVIDEND_SOURCE_ACCOUNTS); the daily KU31 reminder asks for payouts from them (companies_with_equity_payouts). */
+/** The eget kapital accounts a dividend is taken from (DIVIDEND_SOURCE_ACCOUNTS); the daily KU31 reminder asks for payouts from them (companies_with_equity_payouts_among). */
 export const EQUITY_PAYOUT_ACCOUNTS: readonly string[] = DIVIDEND_SOURCE_ACCOUNTS
 
 interface EntryLine {

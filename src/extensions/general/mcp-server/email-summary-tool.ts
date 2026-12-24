@@ -88,7 +88,7 @@ export function createEmailSummaryTool(annotations: McpToolAnnotations): McpTool
         case 'no_address':
           return { sent: false, message: "Nothing was sent: this connection's user has no confirmed login address. Do not retry, for this or another company." }
         case 'unavailable':
-          return { sent: false, message: 'Nothing was sent: this installation has no email service set up. Do not retry.' }
+          return { sent: false, message: 'Nothing was sent: this is a sandbox company, or the installation has no email service set up. Do not retry.' }
         case 'refused':
           return { sent: false, message: 'Nothing was sent: the email service refused the mail. Try once more, then leave it.' }
       }

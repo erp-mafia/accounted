@@ -10,6 +10,7 @@ import {
   DialogDescription,
   DialogFooter,
   DialogConsequence,
+  DialogFailure,
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -54,6 +55,7 @@ interface Props {
  */
 export default function StrikeLinesDialog({ entry, open, onOpenChange, onCorrected, filedVat }: Props) {
   const { toast } = useToast()
+  const tCommon = useTranslations('common')
   const t = useTranslations('journal_detail')
   // The full chart (deactivated rows included) comes from the session cache
   // (lib/reference-data); only the static BAS catalogue is loaded per open,
@@ -221,8 +223,8 @@ export default function StrikeLinesDialog({ entry, open, onOpenChange, onCorrect
         throw error
       }
       toast({
-        title: 'Verifikatet rättat',
-        description: 'De strukna raderna visas överstrukna i verifikatet.',
+        title: t('correct_metadata_done_title'),
+        description: t('strike_done_description'),
       })
       onOpenChange(false)
       onCorrected()
@@ -244,26 +246,14 @@ export default function StrikeLinesDialog({ entry, open, onOpenChange, onCorrect
           {/* Convention 7: the how-it-works copy lives behind the "?", not in
               the dialog flow. */}
           <div className="flex items-center gap-2">
-            <DialogTitle>Stryk rader i verifikatet</DialogTitle>
+            <DialogTitle>{t('strike_title')}</DialogTitle>
             <RattelseExplainer>
-              <p>
-                Här stryks felaktiga rader och ersätts direkt i samma verifikat,
-                utan ändringsverifikat. Det fungerar bara i öppna, olåsta
-                perioder.
-              </p>
-              <p>
-                Varje rättelse loggas med vem och när, och de ursprungliga
-                raderna förblir synliga i verifikatets rättelsehistorik.
-              </p>
-              <p>
-                Om månaden redan är momsdeklarerad kan en ändring av momskonton
-                påverka den inlämnade deklarationen.
-              </p>
+              <p>{t('strike_help_scope')}</p>
+              <p>{t('strike_help_logged')}</p>
+              <p>{t('strike_help_vat')}</p>
             </RattelseExplainer>
           </div>
-          <DialogDescription>
-            De strukna raderna förblir synliga (överstrukna) i verifikatet.
-          </DialogDescription>
+          <DialogDescription>{t('strike_description')}</DialogDescription>
         </DialogHeader>
 
         {/* The button in the top bar opens this without passing the Rätta
@@ -276,7 +266,7 @@ export default function StrikeLinesDialog({ entry, open, onOpenChange, onCorrect
 
         {/* Original lines with strike checkboxes */}
         <div className="space-y-1">
-          <p className="text-sm font-medium">Markera rader som ska strykas</p>
+          <p className="text-sm font-medium">{t('strike_pick_label')}</p>
           <div className="divide-y-hairline">
             {originalLines.map((line) => {
               const struck = strikeIds.has(line.id)
@@ -287,7 +277,7 @@ export default function StrikeLinesDialog({ entry, open, onOpenChange, onCorrect
                 <label
                   key={line.id}
                   className={`flex items-center gap-3 px-3 py-2 text-sm transition-colors ${isForeign ? 'opacity-60' : 'cursor-pointer hover:bg-secondary/60'}`}
-                  title={isForeign ? 'Rader i utländsk valuta rättas med ändringsverifikat' : undefined}
+                  title={isForeign ? t('strike_foreign_title') : undefined}
                 >
                   <Checkbox
                     checked={struck}
@@ -302,8 +292,8 @@ export default function StrikeLinesDialog({ entry, open, onOpenChange, onCorrect
                   </span>
                   <span className={`tabular-nums shrink-0 ${struck ? 'line-through text-muted-foreground' : ''}`}>
                     {Number(line.debit_amount) > 0
-                      ? `${formatAmount(Number(line.debit_amount))} D`
-                      : `${formatAmount(Number(line.credit_amount))} K`}
+                      ? `${formatAmount(Number(line.debit_amount))} ${t('strike_debit_short')}`
+                      : `${formatAmount(Number(line.credit_amount))} ${t('strike_credit_short')}`}
                   </span>
                 </label>
               )
@@ -314,10 +304,8 @@ export default function StrikeLinesDialog({ entry, open, onOpenChange, onCorrect
         {/* Replacement lines */}
         <div className="space-y-2">
           <div className="space-y-1">
-            <p className="text-sm font-medium">Ersättningsrader</p>
-            <p className="text-xs text-muted-foreground">
-              Lägg till de rader som ska gälla i stället. Verifikatet måste balansera efter rättelsen.
-            </p>
+            <p className="text-sm font-medium">{t('strike_replacement_label')}</p>
+            <p className="text-xs text-muted-foreground">{t('strike_replacement_hint')}</p>
           </div>
 
           {accountsStatus !== 'ready' && (
@@ -351,12 +339,12 @@ export default function StrikeLinesDialog({ entry, open, onOpenChange, onCorrect
             minLines={0}
             header={false}
             labels={{
-              account: 'Konto',
-              description: 'Beskrivning',
-              debit: 'Debet',
-              credit: 'Kredit',
-              addRow: 'Lägg till rad',
-              removeRow: 'Ta bort rad',
+              account: t('correction_line_account'),
+              description: t('correction_line_description'),
+              debit: t('correction_line_debit'),
+              credit: t('correction_line_credit'),
+              addRow: t('correction_line_add'),
+              removeRow: t('correction_line_remove'),
             }}
           />
         </div>
@@ -364,13 +352,13 @@ export default function StrikeLinesDialog({ entry, open, onOpenChange, onCorrect
         {/* Effective balance after the rättelse */}
         <div className="flex justify-end gap-6 text-sm pt-2 border-t-hairline">
           <div>
-            <span className="text-muted-foreground mr-2">Debet efter rättelse:</span>
+            <span className="text-muted-foreground mr-2">{t('strike_debit_after')}:</span>
             <span className={!isBalanced ? 'text-destructive font-medium' : 'font-medium'}>
               {formatAmount(totalDebit)}
             </span>
           </div>
           <div>
-            <span className="text-muted-foreground mr-2">Kredit efter rättelse:</span>
+            <span className="text-muted-foreground mr-2">{t('strike_credit_after')}:</span>
             <span className={!isBalanced ? 'text-destructive font-medium' : 'font-medium'}>
               {formatAmount(totalCredit)}
             </span>
@@ -378,29 +366,26 @@ export default function StrikeLinesDialog({ entry, open, onOpenChange, onCorrect
         </div>
 
         {hasChange && !isBalanced && (
-          <p className="text-sm text-destructive">
-            Debet och kredit måste vara lika och större än 0 efter rättelsen.
-          </p>
+          <p className="text-sm text-destructive">{t('strike_unbalanced')}</p>
         )}
         {hasChange && isBalanced && effectiveCount < 2 && (
-          <p className="text-sm text-destructive">
-            Verifikatet måste ha minst två rader efter rättelsen. Använd Återför (storno) för att
-            makulera hela verifikatet.
-          </p>
+          <p className="text-sm text-destructive">{t('strike_too_few', { reverse: t('reverse_action') })}</p>
         )}
 
         <DialogFooter>
-          {refusalMessage && (
-            <DialogConsequence role="alert" className="text-destructive">
+          {refusalMessage ? (
+            <DialogFailure>
               {/* data-ph-mask: the server's sentence can name accounts and amounts */}
               <span data-ph-mask="">{refusalMessage}</span>
-            </DialogConsequence>
+            </DialogFailure>
+          ) : (
+            <DialogConsequence>{t('correct_metadata_consequence')}</DialogConsequence>
           )}
           <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={isSubmitting}>
-            Avbryt
+            {tCommon('cancel')}
           </Button>
-          <Button onClick={handleSubmit} disabled={!canSubmit || isSubmitting}>
-            {isSubmitting ? 'Rättar…' : 'Rätta verifikatet'}
+          <Button onClick={handleSubmit} disabled={!canSubmit || isSubmitting} loading={isSubmitting}>
+            {isSubmitting ? t('correcting') : t('strike_submit')}
           </Button>
         </DialogFooter>
       </DialogContent>

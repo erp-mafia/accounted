@@ -30,6 +30,7 @@ import {
   listRecurringSchedules,
   updateRecurringSchedule,
 } from '@/lib/invoices/recurring-schedule-actions'
+import { MAX_INTERVAL_MONTHS } from '@/lib/invoices/recurring-run-date'
 import { defineOperation } from './types'
 import { stagedTitle } from '@/lib/pending-operations/staged-title'
 
@@ -70,7 +71,7 @@ const CreateInput = CreateRecurringScheduleObjectSchema.extend({
   customer_id: C.customer_id.describe('The customer the invoices go to (GET /customers, gnubok_list_customers).'),
   name: C.name.describe('Internal name of the schedule, not printed on the invoice.'),
   day_of_month: C.day_of_month.describe('Day the invoice is created; 29-31 clamp to the last day in shorter months.'),
-  interval_months: C.interval_months.describe('Months between invoices, any whole number 1-12. Default 1 (monthly); 3 = quarterly, 6 = half-yearly, 12 = yearly.'),
+  interval_months: C.interval_months.describe(`Months between invoices, any whole number 1-${MAX_INTERVAL_MONTHS}. Default 1 (monthly); 3 = quarterly, 6 = half-yearly, 12 = yearly, 24 = every other year.`),
   send_hour: C.send_hour.describe('Whole hour (0-23) in Europe/Stockholm time at which the schedule runs. Default 8.'),
   payment_terms_days: C.payment_terms_days.describe('due_date = invoice_date + these days. Default 30.'),
   currency: C.currency.describe('Default SEK.'),
@@ -103,7 +104,7 @@ const UpdateInput = UpdateRecurringScheduleObjectSchema.extend({
   schedule_id: SCHEDULE_ID,
   customer_id: U.customer_id.describe('Move the schedule to another customer of the company.'),
   day_of_month: U.day_of_month.describe('1-31, clamped in shorter months. A change moves next_run_date to the next run on the new day.'),
-  interval_months: U.interval_months.describe('Months between invoices, 1-12. A change alone leaves next_run_date as it is.'),
+  interval_months: U.interval_months.describe(`Months between invoices, 1-${MAX_INTERVAL_MONTHS}. A change alone leaves next_run_date as it is.`),
   send_hour: U.send_hour.describe('Whole hour (0-23) in Europe/Stockholm time.'),
   your_reference: U.your_reference.describe('null clears it.'),
   our_reference: U.our_reference.describe('null clears it.'),
@@ -175,7 +176,7 @@ const ListedSchedule = z.object({
   customer_id: z.string().uuid(),
   customer_name: z.string().nullable(),
   day_of_month: z.number().int().describe('1-31; clamps to the last day in shorter months.'),
-  interval_months: z.number().int().describe('Months between runs, 1-12 (3 = quarterly, 12 = yearly).'),
+  interval_months: z.number().int().describe(`Months between runs, 1-${MAX_INTERVAL_MONTHS} (3 = quarterly, 12 = yearly, 24 = every other year).`),
   send_hour: z.number().int().describe('Whole hour 0-23 in Europe/Stockholm time.'),
   payment_terms_days: z.number().int(),
   currency: z.string(),
@@ -257,7 +258,7 @@ export const recurringInvoiceSchedulesList = defineOperation({
     name: 'gnubok_list_recurring_schedules',
     title: 'List Recurring Invoice Schedules',
     description:
-      "List the company's recurring invoice schedules: auto-create customer invoices on day_of_month (clamps to the last day in shorter months) every interval_months months (1-12) at send_hour, Europe/Stockholm. Shows status, auto_send and next_run_date.",
+      `List the company's recurring invoice schedules: auto-create customer invoices on day_of_month (clamps to the last day in shorter months) every interval_months months (1-${MAX_INTERVAL_MONTHS}) at send_hour, Europe/Stockholm. Shows status, auto_send and next_run_date.`,
     keywords: ['återkommande fakturor', 'stående faktura', 'abonnemang'],
   },
   run: (ctx, input) => listRecurringSchedules(ctx, input),

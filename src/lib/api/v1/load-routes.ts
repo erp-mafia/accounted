@@ -555,9 +555,17 @@ import '@/app/api/v1/companies/[companyId]/skatteverket/vat-declarations/route'
 import '@/app/api/v1/portfolio/overview/route'
 // The accounting firm's recurring tasks: the week across the clients, and the writes per client (#4166).
 import '@/app/api/v1/byra/tasks/route'
+import '@/app/api/v1/byra/time-entries/route'
+import '@/app/api/v1/byra/time-entries/[id]/route'
+import '@/app/api/v1/byra/time-weeks/route'
+import '@/app/api/v1/byra/time-weeks/[week]/route'
 import '@/app/api/v1/companies/[companyId]/byra-tasks/route'
 import '@/app/api/v1/companies/[companyId]/byra-tasks/[id]/route'
 import '@/app/api/v1/companies/[companyId]/byra-tasks/[id]/complete/route'
+import '@/app/api/v1/companies/[companyId]/byra-invoicing/earnings/route'
+import '@/app/api/v1/companies/[companyId]/byra-invoicing/to-invoice/route'
+import '@/app/api/v1/companies/[companyId]/byra-invoicing/invoices/route'
+import '@/app/api/v1/companies/[companyId]/byra-agreements/route'
 import '@/app/api/v1/companies/[companyId]/client-links/route'
 
 // crm#1367: kvittning, a customer invoice set off against a supplier invoice

@@ -83,13 +83,22 @@ export interface OperationContext {
    */
   apiKeyId?: string
   /**
-   * The calling key's scopes (ApiV1Context.scopes), set by the v1 door only:
-   * for an operation whose input decides that a further scope is needed
-   * (webshop-orders.create-invoice creates a customer card only for a key
-   * that may create customers). Undefined on every other door, so an
-   * operation that asks must treat undefined as not granted.
+   * The calling key's scopes, set by the v1 door (ApiV1Context.scopes) and by
+   * the MCP door when it stages a tool the dispatcher hands them to
+   * (KEY_SCOPE_TOOLS): for an operation whose input decides that a further
+   * scope is needed (webshop-orders.create-invoice creates a customer card
+   * only for a key that may create customers). Undefined on every other door,
+   * so an operation that asks must treat undefined as not granted.
    */
   keyScopes?: readonly ApiKeyScope[]
+  /**
+   * The companies a limited key reaches, set by the v1 and MCP doors; null or
+   * undefined for one that reaches every company its user does. For an
+   * operation on one company that answers about others too (byra-invoicing: the
+   * firm's own company, and what each of its clients pays), which a key
+   * limited to some of them must not read.
+   */
+  keyCompanies?: readonly string[] | null
 }
 
 /** A non-blocking note about a write that went through, in both languages. */

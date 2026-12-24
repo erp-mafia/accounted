@@ -26,10 +26,17 @@ import {
   preparesForenklatArsbokslut,
   resultClosingAccounts,
 } from '@/lib/company/entity-type'
+import { ATTN_ACTION_CLASS } from '@/components/ui/attn-line'
+import { FiscalYearReopenDialog } from '@/components/settings/FiscalYearReopenDialog'
+import { useMayReopenClosedYear } from '@/components/settings/use-may-reopen-closed-year'
+import { invalidateReferenceData } from '@/lib/reference-data/invalidate'
 import { StatementReconciliationPanel } from './StatementReconciliationPanel'
 
 interface ResultStepProps {
   result: YearEndResult
+  periodName: string
+  /** The year is open again and its bokslut reversed. */
+  onReopened: () => void
 }
 
 const ORE_TOLERANCE = 0.005
@@ -40,9 +47,12 @@ const INCOME_RETURN_REPORT: Partial<Record<'INK2' | 'NE' | 'INK3', 'ink2-declara
   NE: 'ne-declaration',
 }
 
-export function ResultStep({ result }: ResultStepProps) {
+export function ResultStep({ result, periodName, onReopened }: ResultStepProps) {
   const t = useTranslations('yearEndResult')
+  const tSettings = useTranslations('settings_bookkeeping')
   const [acknowledged, setAcknowledged] = useState(false)
+  const [reopenOpen, setReopenOpen] = useState(false)
+  const mayReopen = useMayReopenClosedYear()
 
   const continuity = result.continuity
   const discrepancies = continuity?.discrepancies ?? []
@@ -87,7 +97,24 @@ export function ResultStep({ result }: ResultStepProps) {
           <p className="text-muted-foreground">
             Perioden är stängd och en ny räkenskapsperiod har skapats.
           </p>
+          {offersArsredovisning && mayReopen && (
+            <p className="text-[13px] leading-5 text-muted-foreground">
+              {t('reopen_note')}{' '}
+              <button type="button" onClick={() => setReopenOpen(true)} className={ATTN_ACTION_CLASS}>
+                {tSettings('fy_reopen_closed_submit')}
+              </button>
+            </p>
+          )}
       </div>
+
+      <FiscalYearReopenDialog
+        periodId={result.closingEntry.fiscal_period_id}
+        periodName={periodName}
+        open={reopenOpen}
+        onOpenChange={setReopenOpen}
+        onReopened={() => void invalidateReferenceData('ref:fiscal-periods')}
+        onDone={onReopened}
+      />
 
       <section>
         <div className="mb-1 flex items-center gap-2 px-1">

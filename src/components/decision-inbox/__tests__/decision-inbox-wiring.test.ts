@@ -299,10 +299,19 @@ describe("the inbox's groups in the menu", () => {
   const NAV = read('../../dashboard/DashboardNav.tsx')
   const SIDEBAR = read('../../dashboard/AreaSidebar.tsx')
 
-  it('draws them under Inkorg while it is open, from what the inbox published, the shown one lit', () => {
-    expect(NAV).toContain('if (!item.requiresDecisionInbox || cockpitMode || !isActive(item.href) || !inboxPlaces) return undefined')
-    expect(NAV).toContain('active: place === inboxPlaces.shown,')
+  it('draws them under Inkorg on every page, from what the inbox published, the shown one lit on the Inkorg', () => {
+    expect(NAV).toContain('if (!item.requiresDecisionInbox || cockpitMode || !inboxPlaces) return undefined')
+    expect(NAV).toContain('active: onInbox && place === inboxPlaces.shown,')
     expect(NAV).toContain('const active = isActive(item.href) && !children?.some((child) => child.active)')
+  })
+
+  it('reads the list in the background until a count is known, as the inbox reads it', () => {
+    const WARMUP = read('../../dashboard/InboxListWarmup.tsx')
+    expect(NAV).toContain("dynamic(() => import('./InboxListWarmup').then((mod) => mod.InboxListWarmup), { ssr: false })")
+    expect(NAV).toContain('navGate.decisionInboxEnabled === true && inboxDecisions === null')
+    expect(NAV).toContain('{warmInbox && <InboxListWarmup companyId={warmInbox} questionsEnabled={navGate.companyQuestionsEnabled === true} />}')
+    expect(WARMUP).toContain('const read = useNextStepRows({ questionsEnabled })')
+    expect(WARMUP).toContain('usePublishInboxCount(companyId, ready ? decisionCount(read.list, read.proposalCount) : null)')
   })
 
   it('as items of the same list after the row, so its star and focus stay its own', () => {

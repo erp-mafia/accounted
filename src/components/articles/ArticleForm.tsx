@@ -8,6 +8,7 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 import { useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
+import { DialogFailure } from '@/components/ui/dialog'
 import {
   SettingsGroup,
   SettingsInput,
@@ -57,6 +58,8 @@ interface ArticleFormProps {
   onCancel?: () => void
   /** Set by a host that owns the primary (a drawer's fixed footer): the form takes this id and renders no submit row of its own; the host's button submits it through the `form` attribute. */
   formId?: string
+  /** Why the last save failed, said in the form's own submit row beside Spara (not with `formId`: the host says it). */
+  failure?: string | null
 }
 
 export default function ArticleForm({
@@ -65,6 +68,7 @@ export default function ArticleForm({
   initialData,
   onCancel,
   formId,
+  failure = null,
 }: ArticleFormProps) {
   const { canWrite } = useCanWrite()
   const supabase = createClient()
@@ -562,7 +566,8 @@ export default function ArticleForm({
         )}
         {/* The host's footer carries Avbryt and the primary when the form has an id. */}
         {!formId && (
-          <div className="ml-auto flex items-center gap-2">
+          <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+            {failure && <DialogFailure>{failure}</DialogFailure>}
             {onCancel && (
               <Button type="button" variant="ghost" onClick={onCancel}>
                 {tCommon('cancel')}

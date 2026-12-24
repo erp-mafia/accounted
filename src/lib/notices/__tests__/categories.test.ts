@@ -195,7 +195,7 @@ describe('bank switch notices', () => {
       messageKey: 'bank_switch_update_many',
       messageParams: { count: 2, deadline: DEADLINE_PARAM },
       actionKey: 'bank_switch_here',
-      actionHref: '/settings/connections',
+      actionHref: '/settings/connections?bank_connect_switch=all',
     })
   })
 

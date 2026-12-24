@@ -10,9 +10,13 @@ vi.mock('@/lib/agent-skills/catalog', () => ({ loadSkillCatalog: vi.fn(), loadCa
 vi.mock('@/lib/agent-skills/agent-bundle', async (original) => ({ ...(await original<object>()), loadAgentBundle: vi.fn() }))
 
 import { eventBus } from '@/lib/events/bus'
-import { loadCatalogSkill } from '@/lib/agent-skills/catalog'
+import { loadCatalogSkill, loadSkillCatalog } from '@/lib/agent-skills/catalog'
 import { loadAgentBundle } from '@/lib/agent-skills/agent-bundle'
 import { analysisSkills } from '@/lib/agent-skills/analyses'
+import { PREPARE_INSTRUCTIONS } from '@/lib/ai-handoff/tasks'
+import en from '@/messages/en.json'
+import sv from '@/messages/sv.json'
+import { workflowSkills } from '../skills'
 import { tools, type ActorContext } from '../server'
 
 const tool = tools.find((t) => t.name === 'gnubok_get_task')!
@@ -42,6 +46,29 @@ describe('gnubok_get_task', () => {
   it('lists unattended in its wire schema and stays a read', () => {
     expect((tool.inputSchema.properties as Record<string, unknown>).unattended).toEqual({ type: 'boolean' })
     expect(tool.annotations.readOnlyHint).toBe(true)
+  })
+
+  it('names only tools and skills that exist when it prepares the whole to-do list', () => {
+    const text = PREPARE_INSTRUCTIONS.join('\n')
+    const registry = new Set(tools.map((t) => t.name))
+    const named = [...new Set(text.match(/gnubok_[a-z_]+/g))]
+    expect(named.length).toBeGreaterThan(5)
+    expect(named.filter((name) => !registry.has(name))).toEqual([])
+    const slugs = new Set(workflowSkills.map((s) => s.slug))
+    const skills = [...PREPARE_INSTRUCTIONS[1].matchAll(/([a-z-]+) \(/g)].map((m) => m[1])
+    expect(skills).toEqual(['bookkeep', 'kvittojakten', 'reconcile-month', 'quarterly-vat-review', 'payroll-monthly'])
+    expect(skills.filter((slug) => !slugs.has(slug))).toEqual([])
+  })
+
+  it.each([['sv', sv], ['en', en]] as const)('answers the kind each prompt in the app sends (%s)', async (_locale, messages) => {
+    vi.mocked(loadSkillCatalog).mockResolvedValue([])
+    vi.spyOn(eventBus, 'emit').mockResolvedValue(undefined as never)
+    const kindIn = (prompt: string) => /kind "([a-z-]+)"/.exec(prompt)?.[1]
+    expect(kindIn(messages.hem.step_prepare_prompt)).toBe('prepare')
+    expect(kindIn(messages.dashboard.first_thing_book_prompt)).toBe('bookkeep')
+    for (const kind of ['prepare', 'bookkeep']) {
+      await expect(tool.execute({ kind }, 'company-a', 'user-1', db() as never, actor)).resolves.toMatchObject({ kind, company_id: 'company-a' })
+    }
   })
 
   it('records an analysis it delivered inline, as load_skill would have', async () => {

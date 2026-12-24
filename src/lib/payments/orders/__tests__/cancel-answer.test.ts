@@ -227,6 +227,14 @@ describe('an unsigned payment the bank will not cancel (crm#1282)', () => {
     expect(db.findCall('payment_orders', 'update')?.[0]).toMatchObject({ status: 'cancelled', provider_status: 'CANC' })
   })
 
+  it.each([null, ''])('writes a cancel the bank confirmed without a code (%j) as cancelled at the bank: the database ends a signed payment on that alone', async (providerStatus) => {
+    const order = waitingOrder('o1', 1, { status: 'accepted' })
+    const outcome = await cancelAnswered(order, { outcome: 'cancelled', providerStatus })
+
+    expect(outcome).toEqual({ ok: true, data: { cancelled: true, status: 'cancelled' } })
+    expect(db.findCall('payment_orders', 'update')?.[0]).toMatchObject({ status: 'cancelled', provider_status: 'CANC' })
+  })
+
   it.each([
     ['a signing started minutes ago', waitingOrder('o1', 1, { status: 'submitted' }), RCVD, abandoned(5)],
     ['a signing still open', waitingOrder('o1', 1, { status: 'awaiting_signature' }), RCVD, { status: 'awaiting_signature', signing_started_at: minutesAgo(120), signed_at: null }],

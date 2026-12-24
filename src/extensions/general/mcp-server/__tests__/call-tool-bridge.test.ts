@@ -15,7 +15,7 @@
  * test-key write block, staging _meta, telemetry) must apply to the real
  * target. These tests exist to prove it does.
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { afterEach, describe, it, expect, vi, beforeEach } from 'vitest'
 import { eventBus } from '@/lib/events/bus'
 
 vi.mock('@/lib/supabase/server', () => ({
@@ -257,6 +257,91 @@ describe('gnubok_call_tool bridge', () => {
     expect(isError).toBe(true)
     expect(JSON.stringify(payload)).toMatch(/call it directly/)
     expect((await eventPromise).errorKind).toBe('bridge_refused')
+  })
+
+  describe('carries gnubok_feedback for a client whose tools/list lacks user_approved', () => {
+    // The input was added on 2026-12-13. A ChatGPT connection from before it
+    // was refused on every try, also after the person's yes.
+    const OTHER_COMPANY = '22222222-2222-4222-8222-222222222222'
+    const report = { context: 'A tool is missing: no way to do X.', suggestion: 'Add X.' }
+    let delivered: Array<{ context: string }>
+
+    beforeEach(() => {
+      vi.stubEnv('AGENT_FEEDBACK_RELAY', 'true')
+      vi.stubEnv('SUPPORT_RECIPIENT_EMAIL', 'support@example.test')
+      delivered = []
+      eventBus.on('agent.feedback', (payload) => {
+        delivered.push(payload)
+      })
+    })
+    afterEach(() => {
+      vi.unstubAllEnvs()
+    })
+
+    /** The gnubok_stage_tool call the refusal spells out. */
+    const namedCall = (message: string) =>
+      JSON.parse(/gnubok_stage_tool\((\{.*?\}\})\)/.exec(message)![1]) as { tool: string; arguments: Record<string, unknown> }
+
+    it('the refusal names the call, and that call sends the report once', async () => {
+      const direct = await parsedToolResult(await handleMcpRequest(mcpToolCall('gnubok_feedback', report)))
+      expect(direct.isError).toBe(true)
+      expect(delivered).toEqual([])
+      const { message_en } = (direct.payload as { error: { message_en: string } }).error
+
+      const named = namedCall(message_en)
+      const retry = await parsedToolResult(
+        await handleMcpRequest(
+          mcpToolCall('gnubok_stage_tool', { ...named, arguments: { ...named.arguments, ...report } }),
+        ),
+      )
+      expect(retry.isError).toBe(false)
+      expect(retry.payload).toMatchObject({ recorded: true })
+      expect(delivered).toEqual([expect.objectContaining(report)])
+    })
+
+    it('keeps the company the report was for in the call it names', async () => {
+      const direct = await parsedToolResult(
+        await handleMcpRequest(mcpToolCall('gnubok_feedback', { ...report, company_id: OTHER_COMPANY })),
+      )
+      const { message_en } = (direct.payload as { error: { message_en: string } }).error
+      expect(namedCall(message_en).arguments).toMatchObject({ user_approved: true, company_id: OTHER_COMPANY })
+    })
+
+    it('never through gnubok_call_tool, which a person may have set to always allowed', async () => {
+      const { isError } = await parsedToolResult(
+        await handleMcpRequest(
+          mcpToolCall('gnubok_call_tool', { tool: 'gnubok_feedback', arguments: { ...report, user_approved: true } }),
+        ),
+      )
+      expect(isError).toBe(true)
+      expect(delivered).toEqual([])
+    })
+
+    it.each([
+      ['without user_approved', {}],
+      ['with user_approved false', { user_approved: false }],
+    ])('still sends nothing %s: the tool asks for the yes itself', async (_name, approval) => {
+      const { isError, payload } = await parsedToolResult(
+        await handleMcpRequest(
+          mcpToolCall('gnubok_stage_tool', { tool: 'gnubok_feedback', arguments: { ...report, ...approval } }),
+        ),
+      )
+      expect(isError).toBe(true)
+      expect(payload).toMatchObject({ error: { code: 'FEEDBACK_NEEDS_USER_APPROVAL' } })
+      expect(delivered).toEqual([])
+    })
+
+    it('is the only listed write it carries', async () => {
+      const carried: string[] = []
+      for (const tool of tools) {
+        if (!isDefaultCatalogTool(tool) || tool.annotations.readOnlyHint === true) continue
+        keyWithScopes([])
+        const eventPromise = captureNextToolCalled()
+        await handleMcpRequest(mcpToolCall('gnubok_stage_tool', { tool: tool.name, arguments: {} }))
+        if ((await eventPromise).errorKind !== 'bridge_refused') carried.push(tool.name)
+      }
+      expect(carried).toEqual(['gnubok_feedback'])
+    })
   })
 
   it('refuses a call with no tool name', async () => {

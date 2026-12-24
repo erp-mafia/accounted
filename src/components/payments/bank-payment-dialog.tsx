@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState, type ReactNode, type RefObject } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogFailure, DialogFooter, DialogHeader, DialogTitle, useDialogFailure } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { AttnLine } from '@/components/ui/attn-line'
@@ -143,28 +143,31 @@ export function useBankPaymentDialog(
   const chargeOpened = useCallback((next: BankPaymentsUsage | null) => {
     if (next) setUsage(next)
   }, [])
-  return { availability, usage, raiseIncluded, chargeOpened, accountId, setAccountId, payableAccounts, account, primaryAccount, unsupportedBank, readiness, verificationLine, rememberAccount, accountRefusal, refuseAccount, fail }
+  return { availability, usage, raiseIncluded, chargeOpened, accountId, setAccountId, payableAccounts, account, primaryAccount, unsupportedBank, readiness, verificationLine, rememberAccount, accountRefusal, refuseAccount, fail, messageOf }
 }
 
 /**
  * Creating the draft of a one-form payment dialog (Ny betalning, utlägg via
  * banken): the account remembered, a toast that names a payment day the bank
- * moved, the page told and the dialog closed; a failure as a toast in the
- * person's language. The dialog's messages hold created_title,
- * created_description, date_moved and create_failed_title.
+ * moved, the page told and the dialog closed; a refusal said in the
+ * dialog's footer (`failure`, for DraftPaymentDialogFrame) in the person's
+ * language, cleared as the dialog opens again. The dialog's messages hold
+ * created_title, created_description, date_moved and create_failed_title.
  */
 export function useDraftPaymentCreate(
   messages: 'manual_payment' | 'expense_bank_payment',
-  setup: Pick<BankPaymentDialogSetup, 'rememberAccount' | 'fail'>,
-  { onCreated, onOpenChange }: { onCreated: () => void; onOpenChange: (open: boolean) => void },
+  setup: Pick<BankPaymentDialogSetup, 'rememberAccount' | 'messageOf'>,
+  { open, onCreated, onOpenChange }: { open: boolean; onCreated: () => void; onOpenChange: (open: boolean) => void },
 ) {
   const tDialog = useTranslations(messages)
   const { toast } = useToast()
   const [busy, setBusy] = useState(false)
-  const { rememberAccount, fail } = setup
+  const [failure, setFailure] = useDialogFailure(open)
+  const { rememberAccount, messageOf } = setup
   const create = useCallback(
     async (prepare: () => Promise<{ warnings: Array<{ code: 'date_moved'; from: string; to: string }> }>) => {
       setBusy(true)
+      setFailure(null)
       try {
         const prepared = await prepare()
         rememberAccount()
@@ -176,14 +179,14 @@ export function useDraftPaymentCreate(
         onCreated()
         onOpenChange(false)
       } catch (error) {
-        fail(tDialog('create_failed_title'), error)
+        setFailure(`${tDialog('create_failed_title')}: ${messageOf(error)}`)
       } finally {
         setBusy(false)
       }
     },
-    [tDialog, toast, rememberAccount, fail, onCreated, onOpenChange],
+    [tDialog, toast, rememberAccount, messageOf, setFailure, onCreated, onOpenChange],
   )
-  return { busy, create }
+  return { busy, create, failure }
 }
 
 /**
@@ -202,6 +205,7 @@ export function DraftPaymentDialogFrame({
   busy,
   ready,
   onCreate,
+  failure = null,
   children,
 }: {
   messages: 'manual_payment' | 'expense_bank_payment'
@@ -211,6 +215,8 @@ export function DraftPaymentDialogFrame({
   busy: boolean
   ready: boolean
   onCreate: () => void
+  /** Why the last create was refused (useDraftPaymentCreate's `failure`), said in the footer. */
+  failure?: string | null
   children: ReactNode
 }) {
   const tDialog = useTranslations(messages)
@@ -225,10 +231,11 @@ export function DraftPaymentDialogFrame({
           <div className="space-y-4 text-[13px]">{children}</div>
         </BankPaymentAccountGate>
         <DialogFooter>
+          {failure && <DialogFailure>{failure}</DialogFailure>}
           <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={busy}>
             {tDialog('cancel')}
           </Button>
-          <Button onClick={onCreate} disabled={!ready || busy}>
+          <Button onClick={onCreate} disabled={!ready || busy} loading={busy}>
             {tDialog('create')}
           </Button>
         </DialogFooter>

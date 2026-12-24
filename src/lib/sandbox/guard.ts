@@ -38,6 +38,20 @@ export async function readSandboxFlag(
   return data?.is_sandbox === true
 }
 
+/**
+ * isSandboxCompany for a door that something leaves through: throws when the
+ * flag could not be read, so nothing leaves on a guess and a real company is
+ * not told that it is a sandbox. TRANSIENT_ERROR: the caller may try again.
+ */
+export async function isSandboxCompanyOrThrow(
+  supabase: SupabaseClient,
+  companyId: string,
+): Promise<boolean> {
+  const sandbox = await readSandboxFlag(supabase, companyId)
+  if (sandbox === null) throw Object.assign(new Error('The sandbox flag could not be read'), { code: 'TRANSIENT_ERROR' })
+  return sandbox
+}
+
 /** What a sandbox user is told, on every door. */
 export const SANDBOX_BLOCKED_MESSAGE_SV =
   'Inte tillgängligt i sandlådan. Skapa ett konto för att använda AI-assistenten och externa tjänster.'

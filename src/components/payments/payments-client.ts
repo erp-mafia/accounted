@@ -13,6 +13,7 @@ import type { PaymentOrderStatus } from '@/lib/payments/orders/status'
 import type { VerificationState } from '@/lib/payments/orders/verification-state'
 import { paymentsReadiness, type PaymentAccountContext, type PaymentsReadiness } from '@/lib/payments/orders/readiness'
 import type { DocumentChecks, InvoiceDocumentFacts, InvoiceDocumentSource } from '@/lib/payments/orders/invoice-document'
+import type { PaymentOrderCancelledBy, PaymentOrderSigningFailure } from '@/lib/payments/orders/order-ending'
 // A warning on a payment in to the skattekonto: the shape the route answers with, one definition.
 import type { SkattekontoPaymentWarning } from '@/lib/payments/orders/prepare-skattekonto'
 import type { PaymentPacksView, ScheduledPacks } from '@/lib/stripe/payment-packs'
@@ -172,6 +173,10 @@ export interface PaymentOrder {
   possible_duplicates?: SkattekontoPaymentWarning[]
   /** Approved through the API on behalf of a person in the caller's own system: who, as the call named them (lib/payments/orders/approval-note). Absent otherwise. */
   approval_note?: string
+  /** On a cancelled order, who cancelled it (lib/payments/orders/order-ending). Absent when the history does not say. */
+  cancelled_by?: PaymentOrderCancelledBy
+  /** The order's latest signing, when its BankID ended without a signature and no new one is known to have started since (lib/payments/orders/order-ending). On awaiting_second_signer it is the second signatory's. Absent otherwise. */
+  last_signing_failure?: PaymentOrderSigningFailure
   /** The invoice paid, with what its document states (lib/payments/orders/invoice-document). */
   supplier_invoice: (InvoiceDocumentSource & {
     id: string
@@ -285,6 +290,16 @@ export interface SupplierInvoicePaymentRow {
   currency: string
   transaction_id: string | null
   journal_entry_id: string | null
+}
+
+/**
+ * Why a BankID ended without a signature, for a list row: the code
+ * (lib/payments/orders/order-ending) in a few words when it has them, else as
+ * the sentence the sign dialog shows for it, else the code itself.
+ */
+export function signingFailureText(t: { has: (key: string) => boolean; (key: string, values?: Record<string, string>): string }, code: string): string {
+  const key = `signing_failure_${code}`
+  return t.has(key) ? t(key) : (providerCodeText(t, code) ?? t('signing_failure_code', { code }))
 }
 
 /**
@@ -969,6 +984,11 @@ export function payeeLabel(
     case 'iban':
       return order.payee_iban ?? ''
   }
+}
+
+/** The reference a payment carries, as the app writes it: "OCR 4400112233", or the message as it is sent. */
+export function paymentReferenceLabel(type: PaymentOrder['reference_type'], reference: string): string {
+  return type === 'ocr' ? `OCR ${reference}` : reference
 }
 
 /** The name the list shows for an order: the supplier, then the invoice number. */

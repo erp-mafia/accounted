@@ -121,14 +121,18 @@ export function rowOptionBadges(item: RowBadgeItem, ctx: RowBadgeContext): RowBa
 // Units that count hours, as typed or picked from the unit list.
 const HOUR_UNITS = new Set(['tim', 'timme', 'timmar', 'h', 'hr', 'hrs', 'hour', 'hours'])
 
+/** Whether a unit, as typed or picked, counts hours. */
+export function isHourUnit(unit: string | null | undefined): boolean {
+  return HOUR_UNITS.has(unit?.trim().toLowerCase() ?? '')
+}
+
 /**
  * Arbetstimmar for a deduction row, taken from the row itself when it is
  * billed by the hour: 6 tim at 480 kr is 6 hours of work. Null when the
  * unit is not hours (the user types them).
  */
 export function defaultLaborHours(item: { unit?: string | null; quantity?: number | null }): number | null {
-  const unit = item.unit?.trim().toLowerCase() ?? ''
   const quantity = Number(item.quantity)
-  if (!HOUR_UNITS.has(unit) || !Number.isFinite(quantity) || quantity <= 0) return null
+  if (!isHourUnit(item.unit) || !Number.isFinite(quantity) || quantity <= 0) return null
   return quantity
 }

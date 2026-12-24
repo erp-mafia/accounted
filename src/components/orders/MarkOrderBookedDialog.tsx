@@ -340,7 +340,7 @@ export default function MarkOrderBookedDialog({
             <DialogConsequence>{t('mark_consequence')}</DialogConsequence>
           ) : null}
           {failures ? (
-            <Button variant="outline" onClick={() => onOpenChange(false)}>
+            <Button onClick={() => onOpenChange(false)}>
               {t('bulk_close')}
             </Button>
           ) : (

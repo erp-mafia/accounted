@@ -144,10 +144,10 @@ export interface ToolCallRow {
 
 /**
  * Write scopes whose tools never reach the client's books or registers: the
- * agent's own memory and questions, the forecast's rows, the byrå's tasks.
+ * agent's own memory and questions, the forecast's rows, the byrå's tasks and hours.
  * A refusal there stopped nothing that would have landed.
  */
-const OFF_BOOKS_SCOPES: ReadonlySet<string> = new Set(['agent:write', 'forecast:write', 'tasks:write'])
+const OFF_BOOKS_SCOPES: ReadonlySet<string> = new Set(['agent:write', 'forecast:write', 'tasks:write', 'time:write'])
 
 /** A refused call that stopped a write: a write tool, refused for a reason that is not the agent's own slip. */
 export function isStoppedWrite(row: Pick<ToolCallRow, 'scope' | 'error_kind'>): boolean {

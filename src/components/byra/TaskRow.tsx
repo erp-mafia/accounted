@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -30,6 +30,8 @@ interface TaskRowProps {
   /** Null for a rule that has ended: its past days can still be ticked, the rule no longer changes. */
   onEdit: (() => void) | null
   onRemove: (() => void) | null
+  /** Under the row, for the task just ticked: how long it took. */
+  children?: ReactNode
 }
 
 /**
@@ -49,6 +51,7 @@ export function TaskRow({
   onToggle,
   onEdit,
   onRemove,
+  children,
 }: TaskRowProps) {
   const t = useTranslations('byra_tasks')
   const locale = useLocale()
@@ -105,6 +108,7 @@ export function TaskRow({
           aria-hidden="true"
         />
       </div>
+      {children}
       {open && (
         <RowFoldout>
           <div className="space-y-3 pb-3 pl-9 pr-2 pt-1 text-sm">

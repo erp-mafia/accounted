@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
 import { EmptyState } from '@/components/ui/empty-state'
-import { useToast } from '@/components/ui/use-toast'
+import { RowFailure } from '@/components/ui/row-failure'
 import { reloadTo, signOut } from '@/lib/auth/session-client'
 import { resolveIcon } from '@/lib/extensions/icon-resolver'
 
@@ -41,11 +41,13 @@ export function ExtensionSandboxLockState({
   ctaLabel,
 }: ExtensionSandboxLockStateProps) {
   const [isLeaving, setIsLeaving] = useState(false)
+  // A sign-out that did not reach the server is said under the button.
+  const [failure, setFailure] = useState<string | null>(null)
   const t = useTranslations('extensions')
-  const { toast } = useToast()
 
   async function handleCreateAccount() {
     setIsLeaving(true)
+    setFailure(null)
     // An error here means the server could not be reached, so the anonymous
     // session cookie is still in place (a refused revocation still deletes
     // it, and answers without an error).
@@ -54,11 +56,7 @@ export function ExtensionSandboxLockState({
       // Navigating anyway would land on /register with the anonymous session
       // still live, which registers INTO the sandbox: the exact outcome the
       // sign-out exists to prevent. Stay put and let the user retry.
-      toast({
-        title: t('sandbox_locked_signout_error_title'),
-        description: t('sandbox_locked_signout_error_description'),
-        variant: 'destructive',
-      })
+      setFailure(`${t('sandbox_locked_signout_error_title')}: ${t('sandbox_locked_signout_error_description')}`)
       setIsLeaving(false)
       return
     }
@@ -75,9 +73,10 @@ export function ExtensionSandboxLockState({
       <EmptyState icon={Icon} title={title} description={description}>
         <div className="flex flex-col items-start gap-3">
           <p className="max-w-sm text-[13px] text-muted-foreground text-pretty">{note}</p>
-          <Button size="toolbar" onClick={handleCreateAccount} disabled={isLeaving}>
+          <Button size="toolbar" onClick={handleCreateAccount} loading={isLeaving}>
             {ctaLabel}
           </Button>
+          <RowFailure>{failure}</RowFailure>
         </div>
       </EmptyState>
     </div>

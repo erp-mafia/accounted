@@ -31,6 +31,7 @@ import {
   SendInvoiceSchema,
   MarkInvoicePaidSchema,
   CreateRecurringScheduleSchema,
+  UpdateRecurringScheduleSchema,
   // Customer schemas
   CreateCustomerSchema,
   // Supplier schemas
@@ -3729,7 +3730,7 @@ describe('Integration with test helpers', () => {
 // Employee bank-account validation (CreateEmployeeSchema)
 // ============================================================
 
-describe('CreateEmployeeSchema bank details', () => {
+describe('CreateEmployeeSchema salary amount and bank details', () => {
   const baseEmployee = {
     first_name: 'Anna',
     last_name: 'Andersson',
@@ -3747,6 +3748,19 @@ describe('CreateEmployeeSchema bank details', () => {
   it('accepts an employee with no bank details', () => {
     const result = CreateEmployeeSchema.safeParse(baseEmployee)
     expect(result.success).toBe(true)
+  })
+
+  it('refuses a monthly salary of 0 and points to the run without employees', () => {
+    const result = CreateEmployeeSchema.safeParse({ ...baseEmployee, monthly_salary: 0 })
+    expect(result.success).toBe(false)
+    const issue = result.error?.issues.find((i) => i.path[0] === 'monthly_salary')
+    expect(issue?.message).toContain('lönekörningen går att göra utan anställda')
+  })
+
+  it('asks for a missing monthly salary without that pointer', () => {
+    const result = CreateEmployeeSchema.safeParse({ ...baseEmployee, monthly_salary: undefined })
+    const issue = result.error?.issues.find((i) => i.path[0] === 'monthly_salary')
+    expect(issue?.message).toBe('Månadslön krävs och måste vara större än 0 för månadslöneform')
   })
 
   it('accepts a valid clearing + account pair', () => {
@@ -3974,8 +3988,8 @@ describe('CreateRecurringScheduleSchema interval_months', () => {
     if (result.success) expect(result.data.interval_months).toBe(1)
   })
 
-  it('accepts quarterly, half-yearly and yearly intervals', () => {
-    for (const interval of [3, 6, 12]) {
+  it('accepts quarterly, half-yearly, yearly and every-other-year intervals', () => {
+    for (const interval of [3, 6, 12, 24]) {
       const result = CreateRecurringScheduleSchema.safeParse({ ...base, interval_months: interval })
       expect(result.success).toBe(true)
       if (result.success) expect(result.data.interval_months).toBe(interval)
@@ -3984,8 +3998,13 @@ describe('CreateRecurringScheduleSchema interval_months', () => {
 
   it('rejects out-of-range or fractional intervals', () => {
     expect(CreateRecurringScheduleSchema.safeParse({ ...base, interval_months: 0 }).success).toBe(false)
-    expect(CreateRecurringScheduleSchema.safeParse({ ...base, interval_months: 13 }).success).toBe(false)
+    expect(CreateRecurringScheduleSchema.safeParse({ ...base, interval_months: 25 }).success).toBe(false)
     expect(CreateRecurringScheduleSchema.safeParse({ ...base, interval_months: 1.5 }).success).toBe(false)
+  })
+
+  it('holds an update to the same range', () => {
+    expect(UpdateRecurringScheduleSchema.safeParse({ interval_months: 24 }).success).toBe(true)
+    expect(UpdateRecurringScheduleSchema.safeParse({ interval_months: 25 }).success).toBe(false)
   })
 })
 

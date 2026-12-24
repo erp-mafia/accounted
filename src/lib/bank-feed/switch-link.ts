@@ -13,9 +13,14 @@ export function switchDeepLink(connectionId: string, origin = ''): string {
   return `${origin}/settings/connections?${SWITCH_DEEP_LINK_PARAM}=${encodeURIComponent(connectionId)}`
 }
 
-/** The one connection's deep link, or Kopplingar when several wait (each row there offers the switch). */
+/**
+ * The one connection's deep link, or the same page with none of them named
+ * when several wait: each row there offers the switch. `all` is no
+ * connection's id, so nothing opens by itself; without a query the address
+ * opens Källor instead (settings/connections/page.tsx).
+ */
 export function switchLinkFor(state: { pending: ReadonlyArray<{ connection_id: string }> }, origin = ''): string {
-  return state.pending.length === 1 ? switchDeepLink(state.pending[0].connection_id, origin) : `${origin}/settings/connections`
+  return switchDeepLink(state.pending.length === 1 ? state.pending[0].connection_id : 'all', origin)
 }
 
 /**
