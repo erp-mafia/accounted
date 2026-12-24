@@ -168,6 +168,8 @@ export function carriesIdOf(
   order: Pick<PaymentOrderRow, 'end_to_end_id' | 'provider_payment_id'>,
 ): boolean {
   if (debit.end_to_end_id?.trim().toLowerCase() === order.end_to_end_id.toLowerCase()) return true
+  // One of ours that names another payment decides: the text cannot hand its debit to this one.
+  if (carriesOwnEndToEndId(debit)) return false
   const bankId = bareId(order.provider_payment_id)
   return /^[0-9a-f]{32}$/.test(bankId) && [debit.end_to_end_id, debit.description, debit.reference].some((text) => bareId(text).includes(bankId))
 }

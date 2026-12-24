@@ -118,6 +118,8 @@ describe('findOrderForDebit', () => {
     // A row that names both is a person's to split, and a payment made in the online bank has an id nobody here knows.
     expect(findOrderForDebit(seb('1b9d6bcdbbfd4b2d9b5dab8dfbbd4bed 9b1deb4d3b7d4bad9bdd2b0d7b3dcb6d'), [november, december])).toBeNull()
     expect(findOrderForDebit(seb('6ec0bd7f11c043da975e2a8ad9ebae0b'), [november, december])).toBeNull()
+    // One of our own ids names its payment and no other, whatever the text says.
+    expect(findOrderForDebit({ ...seb('1b9d6bcdbbfd4b2d9b5dab8dfbbd4bed'), end_to_end_id: `ACC${'9'.repeat(32)}` }, [november, december])).toBeNull()
   })
 
   it('answers null for no candidates', () => {
