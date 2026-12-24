@@ -20,7 +20,7 @@ import {
   type PresentedClient,
 } from '@/lib/auth/oauth-client-auth'
 import { partnerByraRateLimit, partnerClientValue } from '@/lib/auth/oauth-partner-clients'
-import { oauthUnread } from '@/lib/auth/credential-unread'
+import { unreadRfc6749Response } from '@/lib/auth/credential-unread'
 import { getActiveCompanyId } from '@/lib/company/context'
 import { isUuid } from '@/lib/invariants/uuid'
 import { toError } from '@/lib/errors/to-error'
@@ -196,7 +196,7 @@ async function handleAuthorizationCodeGrant(params: URLSearchParams, presented: 
   // server_error: repeating cannot help.
   if (spendError) {
     log.error('authorization code not spent', { code: spendError.code, message: spendError.message })
-    return oauthUnread('The authorization code', spendError, 'Try again in a moment, and sign in again if the code is refused then.')
+    return unreadRfc6749Response('The authorization code', spendError, 'Try again in a moment, and sign in again if the code is refused then.')
   }
 
   // Clean up expired codes (non-blocking, best-effort)
@@ -534,7 +534,7 @@ async function handleRefreshTokenGrant(params: URLSearchParams, presented: Prese
   if (error) {
     console.error('[mcp-oauth/token] refresh rotation failed', { code: error.code, message: error.message })
     // The grant stands, and a repeat gets the same pair ('replayed' below).
-    return oauthUnread('The refresh token', error, 'Keep it and try again in a moment.')
+    return unreadRfc6749Response('The refresh token', error, 'Keep it and try again in a moment.')
   }
 
   const result = (Array.isArray(data) ? data[0] : data) as

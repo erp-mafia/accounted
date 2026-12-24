@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server'
 import crypto from 'crypto'
 import { registrableRedirectUris, resolveRedirectUri, type RedirectUriResolution } from '@/lib/auth/oauth-allowlist'
 import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
-import { oauthUnread } from '@/lib/auth/credential-unread'
+import { unreadRfc6749Response } from '@/lib/auth/credential-unread'
 import { checkRateLimit } from '@/lib/auth/rate-limit-http'
 import { truncateIp } from '@/lib/api/v1/with-api-v1'
 import { createLogger } from '@/lib/logger'
@@ -95,7 +95,7 @@ export async function POST(request: Request) {
     const resolution: RedirectUriResolution =
       typeof uri === 'string' ? await resolveRedirectUri(uri, allowlistClient) : { allowed: false }
     if (!resolution.allowed) {
-      if (resolution.unavailable) return oauthUnread('The redirect URIs', resolution.unavailable)
+      if (resolution.unavailable) return unreadRfc6749Response('The redirect URIs', resolution.unavailable)
       // The origin only: a path can carry a per-user id. Without this line a
       // client whose callbacks changed fails here with nothing in the log.
       log.warn('redirect_uri refused', {

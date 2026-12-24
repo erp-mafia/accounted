@@ -55,7 +55,7 @@ export function temporarilyUnavailable(description: string): NextResponse {
  * server_error: a client told to wait would wait for as long as the fault
  * lasts, and a new sign-in may take another way past it.
  */
-export function oauthUnread(what: string, cause: unknown, next = 'Try again in a moment.'): NextResponse {
+export function unreadRfc6749Response(what: string, cause: unknown, next = 'Try again in a moment.'): NextResponse {
   if (!isLastingFault(cause)) return temporarilyUnavailable(`${what} could not be checked just now. ${next}`)
   return NextResponse.json({ error: 'server_error', error_description: `${what} could not be checked` }, { status: 500 })
 }

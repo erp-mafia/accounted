@@ -15,7 +15,7 @@ import { resolveAttestBatch } from '@/lib/supplier-invoices/attest-batches'
 import { resolveAttestLink } from '@/lib/supplier-invoices/attest-links'
 import { RESOLVER_FAILURES } from '@/tests/fixtures/company-resolver-failures'
 import { createQueuedMockSupabase } from '@/tests/helpers'
-import { credentialUnread, oauthUnread, temporarilyUnavailable, unreadTextResponse } from '../credential-unread'
+import { credentialUnread, unreadRfc6749Response, temporarilyUnavailable, unreadTextResponse } from '../credential-unread'
 
 const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn() }
 
@@ -117,7 +117,7 @@ describe('the forms of the answer', () => {
   })
 
   it.each(RESOLVER_FAILURES)('names what was not checked and what to do next on OAuth: %s', async (_case, error) => {
-    const response = oauthUnread('The refresh token', error, 'Keep it and try again in a moment.')
+    const response = unreadRfc6749Response('The refresh token', error, 'Keep it and try again in a moment.')
     expect(response.status).toBe(503)
     expect(response.headers.get('Retry-After')).toBe('5')
     expect(await response.json()).toEqual({
@@ -127,7 +127,7 @@ describe('the forms of the answer', () => {
   })
 
   it.each(LASTING)('is server_error on OAuth, without a wait, on %s', async (_case, error) => {
-    const response = oauthUnread('The refresh token', error, 'Keep it and try again in a moment.')
+    const response = unreadRfc6749Response('The refresh token', error, 'Keep it and try again in a moment.')
     expect(response.status).toBe(500)
     expect(response.headers.get('Retry-After')).toBeNull()
     expect(await response.json()).toEqual({ error: 'server_error', error_description: 'The refresh token could not be checked' })

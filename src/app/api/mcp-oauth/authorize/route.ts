@@ -23,7 +23,7 @@ import {
   type RedirectUriResolution,
 } from '@/lib/auth/oauth-allowlist'
 import { refuseForeignPartnerClientId } from '@/lib/auth/oauth-client-auth'
-import { oauthUnread } from '@/lib/auth/credential-unread'
+import { unreadRfc6749Response } from '@/lib/auth/credential-unread'
 import { resolveDiscoveryBaseUrl } from '@/lib/api/v1/base-url'
 import { requestCspNonce } from '@/lib/security/csp'
 import {
@@ -334,7 +334,7 @@ export async function GET(request: Request) {
   const resolution = await resolveRedirectUri(redirectUri, undefined, { consentingUserId: user.id })
   if (!resolution.allowed) {
     // Never a redirect: the URI is not checked.
-    if (resolution.unavailable) return oauthUnread('The redirect_uri', resolution.unavailable)
+    if (resolution.unavailable) return unreadRfc6749Response('The redirect_uri', resolution.unavailable)
     return NextResponse.json(
       { error: 'invalid_request', error_description: 'redirect_uri is not allowed' },
       { status: 400 }
@@ -1228,7 +1228,7 @@ export async function POST(request: Request) {
   const resolution = await resolveRedirectUri(redirectUri, undefined, { consentingUserId: user.id })
   if (!resolution.allowed) {
     // Never a redirect: the URI is not checked.
-    if (resolution.unavailable) return oauthUnread('The redirect_uri', resolution.unavailable)
+    if (resolution.unavailable) return unreadRfc6749Response('The redirect_uri', resolution.unavailable)
     return NextResponse.json(
       { error: 'invalid_request', error_description: 'redirect_uri is not allowed' },
       { status: 400 }
