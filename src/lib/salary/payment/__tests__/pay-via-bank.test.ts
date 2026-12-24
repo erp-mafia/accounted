@@ -67,14 +67,24 @@ type Chain = Array<{ method: string; args: unknown[] }>
 
 /**
  * payment_orders answers by what the chain asks: the run's own orders
- * ('id, employee_id, status') or the accounts already paid by an executed
- * salary payment ('employee_id, payee_clearing, payee_account').
+ * ('id, employee_id, status'), the ones of them that ended (with cancelled_by)
+ * or the accounts already paid by an executed salary payment
+ * ('employee_id, payee_clearing, payee_account').
  */
-function paymentOrders(runOrders: Array<{ id: string; employee_id: string; status: string }>, paid: Array<Record<string, string>> = []) {
+function paymentOrders(
+  runOrders: Array<{ id: string; employee_id: string; status: string }>,
+  paid: Array<Record<string, string>> = [],
+  ended: Array<Record<string, string | null>> = [],
+) {
   return (calls: Chain) => {
-    const select = calls.find((c) => c.method === 'select')?.args[0]
+    const select = String(calls.find((c) => c.method === 'select')?.args[0])
     if (select === 'id, employee_id, status') return { data: runOrders }
-    return { data: paid }
+    if (!select.includes('cancelled_by')) return { data: paid }
+    // The ended ones of this run and this company, and no others.
+    expect(calls.filter((c) => c.method === 'eq' || c.method === 'in').map((c) => c.args)).toEqual([
+      ['company_id', COMPANY], ['salary_run_id', RUN], ['purpose', 'salary'], ['status', ['rejected', 'failed', 'cancelled']],
+    ])
+    return { data: ended }
   }
 }
 
@@ -294,6 +304,22 @@ describe('prepareSalaryBankPayment', () => {
         code: 'SALARY_RUN_BANK_PAYMENT_CONFIRMATION_REQUIRED',
         details: { status },
       })
+    }
+  })
+
+  it('asks for the confirmation when a payment to one of them ended at the bank unpaid, for the pay may have left another way since', async () => {
+    const prepare = (input = {}) => prepareSalaryBankPayment(ctx, { salaryRunId: RUN, cashAccountId: 'acct-1', today: TODAY, ...input })
+    const refused = { employee_id: 'emp-anna', status: 'rejected', provider_payment_id: 'op-1', cancelled_by: null, signed_at: '2026-10-15T08:00:00Z' }
+    db.setTable('payment_orders', paymentOrders([], [], [refused]))
+    const details = { status: 'approved', payment_file_generated_at: null }
+    expect(await prepare()).toEqual({ ok: false, code: 'SALARY_RUN_BANK_PAYMENT_CONFIRMATION_REQUIRED', details })
+    expect(await prepare({ dryRun: true })).toMatchObject({ ok: true, preview: { confirmation_required: details } })
+    expect((await prepare({ confirmedUnpaid: true })).ok).toBe(true)
+
+    // Not for one that never reached the bank, nor for a colleague who is not paid now.
+    for (const ended of [{ ...refused, status: 'cancelled', provider_payment_id: null, cancelled_by: 'user-1' }, { ...refused, employee_id: 'emp-cecilia' }]) {
+      db.setTable('payment_orders', paymentOrders([], [], [ended]))
+      expect((await prepare()).ok).toBe(true)
     }
   })
 

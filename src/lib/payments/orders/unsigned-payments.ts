@@ -23,11 +23,11 @@ import { sumOre } from '@/lib/money'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { salariesThatLeft, type SalaryPayment } from './salary-looks-paid'
 import {
+  embeddedStatusOf,
   isSignableAgain,
   paymentOrderWaitsFor,
-  signingStatusOf,
   UNSIGNED_PAYMENT_ORDER_STATUSES,
-  type EmbeddedSigning,
+  type EmbeddedStatus,
   type PaymentOrderWaitsFor,
 } from './status'
 
@@ -41,7 +41,7 @@ export interface UnsignedOrderRow {
   provider_payment_id?: string | null
   outcome_unknown_at?: string | null
   batch_id?: string | null
-  signing?: EmbeddedSigning
+  signing?: EmbeddedStatus
 }
 
 /**
@@ -50,7 +50,7 @@ export interface UnsignedOrderRow {
  * Skatteverket" asks for the money again (skattekonto-underway.ts).
  */
 function askedFor(row: UnsignedOrderRow): PaymentOrderWaitsFor | null {
-  if (row.purpose !== 'skattekonto' && isSignableAgain(row, signingStatusOf(row.signing))) return 'signature'
+  if (row.purpose !== 'skattekonto' && isSignableAgain(row, embeddedStatusOf(row.signing))) return 'signature'
   return paymentOrderWaitsFor(row)
 }
 

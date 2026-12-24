@@ -410,7 +410,8 @@ export const WORKLIST_CATEGORIES = [
    *           (isKeptInStoppedSigning), of whatever purpose but the
    *           skattekonto, whose own row asks for the money again:
    *           listPaymentsInStoppedSignings.
-   * Done:     cancelled on Betalningar, or a salary paid another way.
+   * Done:     cancelled on Betalningar, or its invoice or its salary paid
+   *           another way.
    *
    * The people behind a payment the bank refused are also mailed once
    * (lib/payments/orders/outcome-notify.ts).
@@ -491,6 +492,8 @@ export interface SalaryPaymentsFailedDue extends PaymentNotMade {
   /** cancelled: at the bank, by the bank or by a person before anyone had signed. */
   status: 'rejected' | 'failed' | 'cancelled'
   salary_run_id: string
+  /** A later run has corrected this one, which can no longer be paid from Accounted; the correction pays only the difference. */
+  run_corrected: boolean
   /** Who the payments were to (payment_orders.payee_name), by name; never empty. */
   payee_names: string[]
   /** The run's payday. */

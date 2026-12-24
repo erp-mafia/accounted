@@ -674,7 +674,7 @@ export default function AttGoraSection({
       const to = { count: item.payee_names.length, payee: item.payee_names[0] }
       const row =
         item.kind === 'salary'
-          ? { key: `salary-payment-failed-${item.salary_run_id}-${item.status}`, label: t('row_salary_payment_failed', to), hint: t('row_salary_payment_failed_hint'), href: `/salary/runs/${item.salary_run_id}` }
+          ? { key: `salary-payment-failed-${item.salary_run_id}-${item.status}`, label: t('row_salary_payment_failed', to), hint: t(item.run_corrected ? 'row_salary_payment_failed_hint_corrected' : 'row_salary_payment_failed_hint'), href: `/salary/runs/${item.salary_run_id}` }
           : { key: 'payments-never-signed', label: t('row_payments_never_signed', to), hint: t('row_payments_never_signed_hint', to), href: PAYMENTS_PAGE_PATH }
       rows.push({
         ...failed,

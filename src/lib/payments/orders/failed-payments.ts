@@ -32,7 +32,7 @@ import type { InvoicePaymentFailedDue, PaymentsInStoppedSigningDue, SalaryPaymen
 import { PAYABLE_SUPPLIER_INVOICE_STATUSES } from '../batch-eligibility'
 import { PAYMENT_REFUSAL_CODES } from './failed-payment-reason'
 import { payKey, salariesThatLeft, type SalaryPayment } from './salary-looks-paid'
-import { isKeptInStoppedSigning, signingStatusOf, type EmbeddedSigning, type PaymentOrderStatus } from './status'
+import { embeddedStatusOf, endedAtBank, isKeptInStoppedSigning, type EmbeddedStatus, type PaymentOrderStatus } from './status'
 
 export const FAILED_PAYMENT_ORDER_STATUSES = ['rejected', 'failed'] as const satisfies readonly PaymentOrderStatus[]
 
@@ -212,17 +212,6 @@ interface EndedSalaryRow {
 }
 
 /**
- * Whether a salary payment that ended did so at the bank with the salary still
- * to pay: refused there, or cancelled there by the bank, or by a person before
- * anyone had signed it (one in a stopped signing is cancelled before it can be
- * made again). A person who cancels a signed payment has decided, and one
- * cancelled before the bank had it was never on its way.
- */
-function endedAtBank(order: EndedSalaryRow): boolean {
-  return order.status !== 'cancelled' || (order.provider_payment_id !== null && (!order.cancelled_by || !order.signed_at))
-}
-
-/**
  * Salaries whose bank payment ended without paying them (endedAtBank), and
  * that still need paying (lib/worklist payment_failed): one row for the
  * payments of a run that ended for the same reason, earliest payday first.
@@ -262,17 +251,16 @@ export async function listSalariesAfterFailedPayment(
         .range(from, to),
     { maxRows: MOST_ENDED },
   )
-  // The newest of each pay; older ones are history.
+  // Read newest first: the first of each pay is its newest, older ones are history.
   const newest = new Map<string, EndedSalaryRow>()
   for (const order of ended.filter(endedAtBank)) {
-    const known = newest.get(payKey(order))
-    if (!known || Date.parse(order.created_at) > Date.parse(known.created_at)) newest.set(payKey(order), order)
+    if (!newest.has(payKey(order))) newest.set(payKey(order), order)
   }
   if (newest.size === 0) return []
 
-  const { data, error } = await readInSlices<{ id: string; payment_date: string; payment_file_generated_at: string | null }>(
+  const { data, error } = await readInSlices<{ id: string; status: string; payment_date: string; payment_file_generated_at: string | null }>(
     [...new Set([...newest.values()].map((order) => order.salary_run_id))],
-    (slice) => supabase.from('salary_runs').select('id, payment_date, payment_file_generated_at').eq('company_id', companyId).in('id', slice),
+    (slice) => supabase.from('salary_runs').select('id, status, payment_date, payment_file_generated_at').eq('company_id', companyId).in('id', slice),
   )
   if (error) throw error
   const runs = new Map(data.map((run) => [run.id, run]))
@@ -312,6 +300,7 @@ export async function listSalariesAfterFailedPayment(
     .map(({ group: [{ salary_run_id, status, reason_code }], told }): SalaryPaymentsFailedDue => ({
       kind: 'salary',
       salary_run_id,
+      run_corrected: runs.get(salary_run_id)!.status === 'corrected',
       due_date: runs.get(salary_run_id)!.payment_date,
       status,
       reason_code,
@@ -328,7 +317,8 @@ interface UnsignedAtBankRow extends SalaryPayment {
   provider_error_code: string | null
   outcome_unknown_at: string | null
   batch_id: string | null
-  signing: EmbeddedSigning
+  signing: EmbeddedStatus
+  supplier_invoice: EmbeddedStatus
 }
 
 /**
@@ -340,8 +330,9 @@ interface UnsignedAtBankRow extends SalaryPayment {
  * signed again. Each leaves when a person cancels it on Betalningar.
  *
  * Not the skattekonto, whose own row asks for the money again
- * (skattekonto-underway.ts), nor a salary the bank shows has left another way
- * (salariesThatLeft).
+ * (skattekonto-underway.ts), nor one of an invoice that needs no payment any
+ * more, nor a salary the bank shows has left another way, from whichever
+ * account (salariesThatLeft).
  *
  * Throws on a failed read; the worklist soft-fails it.
  */
@@ -350,7 +341,7 @@ export async function listPaymentsInStoppedSignings(supabase: SupabaseClient, co
     supabase
       .from('payment_orders')
       .select(
-        'id, status, amount, currency, payee_name, salary_run_id, employee_id, cash_account_id, requested_execution_date, created_at, provider_payment_id, provider_error_code, outcome_unknown_at, batch_id, signing:payment_order_batches!fk_payment_orders_batch(status)',
+        'id, status, amount, currency, payee_name, salary_run_id, employee_id, cash_account_id, requested_execution_date, created_at, provider_payment_id, provider_error_code, outcome_unknown_at, batch_id, signing:payment_order_batches!fk_payment_orders_batch(status), supplier_invoice:supplier_invoices(status)',
       )
       .eq('company_id', companyId)
       .eq('status', 'submitted')
@@ -358,8 +349,11 @@ export async function listPaymentsInStoppedSignings(supabase: SupabaseClient, co
       .order('id', { ascending: true })
       .range(from, to),
   )
-  const kept = rows.filter((row) => isKeptInStoppedSigning(row, signingStatusOf(row.signing)))
-  const left = await salariesThatLeft(supabase, companyId, kept)
+  const payable: ReadonlySet<string | null> = new Set(PAYABLE_SUPPLIER_INVOICE_STATUSES)
+  const kept = rows.filter(
+    (row) => isKeptInStoppedSigning(row, embeddedStatusOf(row.signing)) && (!row.supplier_invoice || payable.has(embeddedStatusOf(row.supplier_invoice))),
+  )
+  const left = await salariesThatLeft(supabase, companyId, kept.map((order) => ({ ...order, cash_account_id: null })))
   return toldTogether(kept.filter((order) => !left.has(order.id)), (order) => [order.currency, order.provider_error_code].join(':'))
     .map(({ group, told }): PaymentsInStoppedSigningDue => ({
       kind: 'stopped_signing',

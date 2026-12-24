@@ -146,8 +146,10 @@ describe('listSalariesAfterFailedPayment', () => {
     const anna = refused('o1', 'Anna', { status: 'failed', provider_payment_id: null, provider_error_code: 'SWEDBANK_CLEARING_FIVE_DIGITS' })
     const aSupplier = refused('o2', 'Leverantören AB', { purpose: 'supplier_invoice' })
     expect(await listed([anna, aSupplier], { runs: [booked] })).toEqual([
-      { kind: 'salary', salary_run_id: 'run-1', payee_names: ['Anna'], due_date: PAYDAY, amount: 28291, currency: 'SEK', status: 'failed', reason_code: 'SWEDBANK_CLEARING_FIVE_DIGITS' },
+      { kind: 'salary', salary_run_id: 'run-1', run_corrected: false, payee_names: ['Anna'], due_date: PAYDAY, amount: 28291, currency: 'SEK', status: 'failed', reason_code: 'SWEDBANK_CLEARING_FIVE_DIGITS' },
     ])
+    // A corrected run takes no more payments, and the row says so.
+    expect(await listed([anna], { runs: [run('run-1', { status: 'corrected' })] })).toEqual([expect.objectContaining({ payee_names: ['Anna'], run_corrected: true })])
   })
 
   it('gathers the salaries of a run that ended for the same reason in one row, the earliest payday first', async () => {
@@ -269,7 +271,7 @@ describe('listPaymentsInStoppedSignings', () => {
   const kept = (id: string, payee: string, overrides: Row = {}): Row =>
     refused(id, payee, { status: 'submitted', signing: { status: 'failed' }, provider_error_code: 'PSU_OPEN_BANKING_RIGHTS_MISSING', ...overrides })
   const toASupplier = (id: string, payee: string, overrides: Row = {}): Row =>
-    kept(id, payee, { purpose: 'supplier_invoice', supplier_invoice_id: `inv-${id}`, salary_run_id: null, employee_id: null, ...overrides })
+    kept(id, payee, { purpose: 'supplier_invoice', supplier_invoice: { status: 'approved' }, salary_run_id: null, employee_id: null, ...overrides })
   const listed = (orders: Row[], rest: Parameters<typeof books>[1] = {}) => listPaymentsInStoppedSignings(books(orders, rest).supabase as unknown as SupabaseClient, COMPANY)
 
   it('gathers the payments that stopped for the same reason in one row, whatever they were to pay, the earliest day first', async () => {
@@ -277,8 +279,9 @@ describe('listPaymentsInStoppedSignings', () => {
       await listed([
         toASupplier('o1', 'Derome Bygg AB', { amount: '496.00', requested_execution_date: '2026-10-26' }),
         kept('o2', 'Anna', { amount: '28291.10' }),
-        toASupplier('o3', 'Acme GmbH', { currency: 'EUR', amount: 90 }),
-        toASupplier('o4', 'Bygg AB', { provider_error_code: null, requested_execution_date: '2026-10-21' }),
+        toASupplier('o3', 'Acme GmbH', { currency: 'EUR', amount: 90, supplier_invoice: { status: 'overdue' } }),
+        // Entered by hand, for no invoice.
+        toASupplier('o4', 'Bygg AB', { purpose: 'manual', supplier_invoice: null, provider_error_code: null, requested_execution_date: '2026-10-21' }),
       ]),
     ).toEqual([
       { kind: 'stopped_signing', status: 'unsigned', payee_names: ['Bygg AB'], due_date: '2026-10-21', amount: 28291, currency: 'SEK', reason_code: null },
@@ -300,9 +303,15 @@ describe('listPaymentsInStoppedSignings', () => {
     ).toEqual([])
   })
 
-  it('leaves out a salary the bank shows has left another way', async () => {
-    const orders = [kept('o1', 'Anna'), kept('o2', 'Bertil', { amount: 30000 })]
-    expect((await listed(orders, { debits: [debit('tx-1', 28291, '2026-10-24')] })).map((row) => row.payee_names)).toEqual([['Bertil']])
+  it('leaves out a salary the bank shows has left another way, from another account too, and an invoice paid or credited since', async () => {
+    const orders = [
+      kept('o1', 'Anna'),
+      kept('o2', 'Bertil', { amount: 30000 }),
+      kept('o3', 'Cecilia', { amount: 31000 }),
+      ...['paid', 'credited'].map((status) => toASupplier(`o-${status}`, 'Bygg AB', { supplier_invoice: { status } })),
+    ]
+    const debits = [debit('tx-1', 28291, '2026-10-24'), debit('tx-2', 31000, '2026-10-24', { cash_account_id: 'acct-2' })]
+    expect((await listed(orders, { debits })).map((row) => row.payee_names)).toEqual([['Bertil']])
   })
 
   it('throws a failed read, for the worklist to soft-fail', async () => {

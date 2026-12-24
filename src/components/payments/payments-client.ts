@@ -163,6 +163,8 @@ export interface PaymentOrder {
   sign_again?: boolean
   /** Unsigned at the bank in a signing that stopped (the bank did not confirm its cancel, or takes no more BankID on it): not on its way, Avbryt lets it go (isKeptInStoppedSigning). Absent from servers before it. */
   signing_stopped?: boolean
+  /** Refused or closed at the bank with what it was to pay still to pay (endedAtBank). Absent from servers before it. */
+  ended_at_bank?: boolean
   /** The bank waits for another signatory and takes that signature through the API: Kontrasignera signs it here (lib/payments/orders/second-signature). Absent from servers before it. */
   sign_second?: boolean
   /**

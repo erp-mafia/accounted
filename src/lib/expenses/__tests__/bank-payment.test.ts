@@ -289,8 +289,16 @@ describe('prepareExpensePayoutOrder', () => {
     // A Swedbank clearing without its fifth digit, which the paying bank would refuse at the signing.
     db.setTable('employees', { data: { ...EMPLOYEE, clearing_number: '8327' } })
     const short = await prepareExpensePayoutOrder(ctx, BASE)
-    expect(short).toMatchObject({ ok: false, code: 'SALARY_RUN_BANK_PAYMENT_EMPLOYEE_BANK_INVALID', details: { employees: [{ problem: 'clearing_fifth_digit' }] } })
+    expect(short).toMatchObject({
+      ok: false,
+      code: 'SALARY_RUN_BANK_PAYMENT_EMPLOYEE_BANK_INVALID',
+      messageEn: expect.stringMatching(/^Anna Berg: the clearing number starts with 8 but has only four digits/),
+      details: { employees: [{ problem: 'clearing_fifth_digit' }] },
+    })
     expect(rpcCalls()).toEqual([])
+    // Danske Bank takes the first four digits, so it pays the same account.
+    mock.debtor.mockResolvedValueOnce({ ok: true, debtor: { ...DEBTOR, bic: 'DABASESX' } })
+    expect((await prepareExpensePayoutOrder(ctx, BASE)).ok).toBe(true)
   })
 
   it('refuses an account the company cannot pay from', async () => {

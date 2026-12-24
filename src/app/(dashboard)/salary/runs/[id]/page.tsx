@@ -1202,13 +1202,14 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
   // are on and none is live yet: the header's button, the payment file folded
   // under the section as the other way. Markera som betald moves to the menu.
   // A booked run may not have paid out yet either (booked before payday), nor
-  // one marked paid whose payment did not go through: the section offers it
-  // there, and the dialog asks the person to confirm the pay has not left
+  // one marked paid whose payment ended at the bank unpaid: the section offers
+  // it there, and the dialog asks the person to confirm the pay has not left
   // another way.
+  const endedAtBank = bankPayments.orders?.filter((order) => order.ended_at_bank) ?? null
   const canPayViaBank =
     canWrite &&
     bankPayments.available === true &&
-    (run.status === 'approved' || run.status === 'booked' || (run.status === 'paid' && hasPaymentToMakeAgain(bankPayments))) &&
+    (run.status === 'approved' || run.status === 'booked' || (run.status === 'paid' && hasPaymentToMakeAgain({ orders: endedAtBank, live: bankPayments.live }))) &&
     !noPayout
   // Until both answers are in, the way to pay is unknown: no pay button and no
   // payment panels yet, rather than the file first and then folded away.
@@ -1254,9 +1255,13 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
   // ...and says what follows: the day the bank executes the run's payments,
   // after which the run is paid by itself, booked and declared; and the day
   // the period's tax must be on the skattekonto (getAgiPaymentDueDate). Not
-  // while one waits for a signature: the bank pays out nothing unsigned.
+  // while one waits for a signature, for the bank pays out nothing unsigned,
+  // nor while one is to be made again, for the run is not paid without it.
   const bankPayoutDate =
-    run.status === 'approved' && inBankPayment && bankPayments.live.every((order) => order.status === 'accepted' || order.status === 'executed')
+    run.status === 'approved' &&
+    inBankPayment &&
+    bankPayments.live.every((order) => order.status === 'accepted' || order.status === 'executed') &&
+    !hasPaymentToMakeAgain(bankPayments)
       ? (bankPayments.live
           .map((order) => order.requested_execution_date)
           .filter(Boolean)

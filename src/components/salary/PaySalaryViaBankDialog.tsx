@@ -316,7 +316,7 @@ export default function PaySalaryViaBankDialog({ open, onOpenChange, salaryRunId
           <p className="text-muted-foreground">
             {confirmation.payment_file_generated_at
               ? t('confirm_file', { date: formatDate(confirmation.payment_file_generated_at) })
-              : t('confirm_status')}
+              : t(confirmation.status === 'approved' ? 'confirm_ended' : 'confirm_status')}
           </p>
           <label className="flex items-start gap-2">
             <Checkbox className="mt-0.5" checked={confirmedUnpaid} onCheckedChange={(v) => setConfirmedUnpaid(v === true)} />
