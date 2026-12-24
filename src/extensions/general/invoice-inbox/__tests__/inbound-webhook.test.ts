@@ -852,7 +852,16 @@ describe('POST /inbound', () => {
       expect(file).toMatchObject({ name: 'faktura-1020.pdf', type: 'application/pdf' })
     })
 
-    it('still refuses application/octet-stream with no extension that names a type', async () => {
+    it('files application/octet-stream with no extension as the PDF its bytes show', async () => {
+      const pdf = new TextEncoder().encode('%PDF-1.7 faktura').buffer as ArrayBuffer
+      const res = await deliver({ id: 'att_bin', filename: 'attachment-2._', content_type: 'application/octet-stream' }, pdf)
+      const body = await res.json()
+      expect(body.data.results).toEqual([{ attachment_id: 'att_bin', inbox_item_id: 'item-photo-1' }])
+      const [, , , file] = vi.mocked(uploadAndExtract).mock.calls[0]
+      expect(file).toMatchObject({ name: 'attachment-2._', type: 'application/pdf' })
+    })
+
+    it('still refuses application/octet-stream with no extension whose bytes are no document', async () => {
       const res = await deliver({ id: 'att_bin', filename: 'attachment-2._', content_type: 'application/octet-stream' }, PDF)
       const body = await res.json()
       expect(body.data.results[0].error).toBe('Unsupported type application/octet-stream')

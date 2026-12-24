@@ -50,6 +50,7 @@ import { isOutage } from '@/lib/errors/outage'
 import { hasSIEFileExtension } from '@/lib/import/sie-file-extensions'
 import { storableJson, storableText } from '@/lib/invariants/storable-text'
 import { declaredDocumentType } from '@/lib/documents/upload-types'
+import { detectFileMagic } from '@/lib/core/documents/document-service'
 import {
   uploadAndExtract,
   sanitiseFilename,
@@ -94,6 +95,37 @@ function partShape(att: ReceivedMailAttachment, embedded?: boolean): InboundAtta
     size: att.size,
     embedded,
   }
+}
+
+/**
+ * Types a sender's mail client gives a file it could not name: a portal's
+ * invoice PDF sent as application/octet-stream with no extension
+ * ("attachment-2._"), an Outlook "Faktura_1.pdf" declared text/plain. Each
+ * was refused as a type the inbox does not take, and the invoice was lost.
+ * For these the first bytes say what the file is; a type that names a
+ * format is taken as declared. The upload checks the bytes again.
+ */
+const UNNAMED_PART_TYPES = new Set([
+  '',
+  'application/octet-stream',
+  'binary/octet-stream',
+  'application/unknown',
+  'application/download',
+  'application/x-download',
+  'application/force-download',
+  'text/plain',
+])
+
+/** A part's type: as declared, or for one its mail client could not name, the document type its bytes show. */
+function partDocumentType(declared: string, bytes: ArrayBuffer | Uint8Array): string {
+  if (!UNNAMED_PART_TYPES.has(baseContentType(declared))) return declared
+  const shown = detectFileMagic(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes))
+  return shown && EMAIL_ALLOWED_MIME_TYPES.has(shown) ? shown : declared
+}
+
+/** A file name whose extension names a document the inbox takes ("Faktura_1.pdf"). */
+function namesDocumentFile(name: string | null | undefined): boolean {
+  return EMAIL_ALLOWED_MIME_TYPES.has(declaredDocumentType({ name, type: 'application/octet-stream' }))
 }
 
 /** What the door writes on the rows it files (lib/intake/sources.ts). */
@@ -755,8 +787,10 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
     // own (filed, duplicate, rejected or failed), so the mail stays
     // visible; a text/plain part alone keeps its rejection row. An SIE
     // file is text too, and some systems declare it so: its name tells.
+    // So does a PDF or a photo its mail client declared text/plain: it is
+    // read, not set aside without a row.
     const isTextAlternative = (type: string | null | undefined, name: string | null | undefined) =>
-      isPlainTextPart(type) && !hasSIEFileExtension(name ?? '')
+      isPlainTextPart(type) && !hasSIEFileExtension(name ?? '') && !namesDocumentFile(name)
     const hasNonTextPart = documentAttachments.some((att) => !isTextAlternative(att.contentType, att.filename))
     // The same for the parts a mail carries for its own sake (a calendar
     // invite, an S/MIME signature, a contact card): never a document,
@@ -830,11 +864,24 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
         // The type the sender's mail client declared, read the way the
         // upload doors read it: a JPEG declared image/jpg is a JPEG, and
         // a known file sent as application/octet-stream is what its
-        // extension says. The upload checks the bytes against it.
+        // extension says. One it could not name is what its bytes show
+        // (partDocumentType). The upload checks the bytes against it.
+        const declared = declaredDocumentType({ name: filename, type: fetched.contentType })
         const download = {
           ...fetched,
           filename,
-          contentType: declaredDocumentType({ name: filename, type: fetched.contentType }),
+          contentType: partDocumentType(declared, fetched.buffer),
+        }
+        // A part whose bytes show an image is then classified as a declared
+        // image is: a small inline one is the sender's decoration (a shop's
+        // order mail sends its product pictures as application/octet-stream),
+        // and with nothing else filed the body is (onlyRefused below).
+        if (
+          download.contentType !== declared &&
+          isSignatureImage({ ...partShape(att, embeddedIds.has(normaliseContentId(att.contentId))), content_type: download.contentType })
+        ) {
+          attachmentOutcomes.push({ id: att.id, outcome: 'ignored', reason: 'signature_image', mime: download.contentType })
+          continue
         }
 
         // Gmail "Forward as attachment" wraps the original email as message/rfc822.
@@ -987,12 +1034,23 @@ export const fileReceivedMail: FileReceivedMail = async (supabase, input) => {
           for (let i = 0; i < innerAttachments.length; i++) {
             if (innerDropped[i]) continue
             const inner = innerAttachments[i]
-            const innerType = declaredDocumentType({ name: inner.filename, type: sanitiseMime(inner.contentType) })
+            const innerDeclared = declaredDocumentType({ name: inner.filename, type: sanitiseMime(inner.contentType) })
             const innerName = sanitiseFilename(inner.filename, `attachment-${i}`)
             const innerBuffer = inner.content
             if (!innerBuffer) continue
+            const innerType = partDocumentType(innerDeclared, innerBuffer)
             const innerId = `${att.id}#${i}`
-            if (innerIsSignature[i]) {
+            // Read as the outer mail's parts are: one whose bytes show a small inline image is a decoration.
+            const innerShownSignature =
+              innerType !== innerDeclared &&
+              isSignatureImage({
+                content_type: innerType,
+                content_disposition: inner.contentDisposition,
+                content_id: inner.contentId,
+                size: inner.size,
+                embedded: inner.related,
+              })
+            if (innerIsSignature[i] || innerShownSignature) {
               attachmentOutcomes.push({ id: innerId, outcome: 'ignored', reason: 'signature_image', mime: innerType })
               continue
             }
