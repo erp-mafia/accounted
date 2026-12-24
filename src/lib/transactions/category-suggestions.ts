@@ -166,7 +166,9 @@ export function mappingRuleMatches(
 export function getSuggestedCategories(
   transaction: Transaction,
   mappingRules: MappingRule[],
-  merchantHistory: Record<string, number>
+  merchantHistory: Record<string, number>,
+  /** As isSkatteverketPayment takes it (ownSkattekontoOcrFor). */
+  ownOcr: string | null,
 ): SuggestedCategory[] {
   const suggestions: SuggestedCategory[] = []
   const seen = new Set<string>()
@@ -230,7 +232,7 @@ export function getSuggestedCategories(
   // offered for it, as no learned counterpart is (crm#1275). The catalog
   // template that books it tags the row expense_other, which read back here
   // as 6991 (crm#1920).
-  const history: Record<string, number> = isSkatteverketPayment(transaction) ? {} : merchantHistory
+  const history: Record<string, number> = isSkatteverketPayment(transaction, ownOcr) ? {} : merchantHistory
   const historyEntries = Object.entries(history)
     .sort(([, a], [, b]) => b - a)
     .filter(([cat]) => !seen.has(cat))

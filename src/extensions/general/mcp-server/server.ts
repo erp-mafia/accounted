@@ -785,6 +785,7 @@ import { voucherOwnerOrNull } from '@/lib/core/bookkeeping/voucher-owner'
 import { negatesOriginal } from '@/lib/core/bookkeeping/correction-shape'
 import { getSuggestedCategories, buildMerchantHistory, merchantHistoryFor, type SuggestedCategory } from '@/lib/transactions/category-suggestions'
 import { proposeForTransactions, proposeOwnTransfers } from '@/lib/transactions/propose'
+import { ownSkattekontoOcrFor } from '@/lib/bookkeeping/own-skattekonto-ocr'
 import { groupForAccount } from '@/lib/bookkeeping/template-groups'
 import { getDefaultAccountForCategory } from '@/lib/bookkeeping/category-mapping'
 import { isAutoLearnedMappingRule, mappingRulesBesideSwitchedOff, mappingRulesRead } from '@/lib/bookkeeping/mapping-engine'
@@ -8624,7 +8625,7 @@ export const tools: McpTool[] = [
       // state and its records per resource. Undeclared like underlag.
       const job = await migrationJobStatus(supabase, companyId, provider)
       const underlagStep = underlag
-        ? ` Underlag are a separate step on the same page, after the bookkeeping import: the user clicks "Hämta underlag" on the ${info.name} row${provider === 'fortnox' ? ' (a Fortnox connection made before file access was part of the first login asks for it once)' : ''}; files already there are skipped.${provider === 'visma' ? ' From Visma that step fetches the PDF of each customer invoice the import brought in, nothing else: other underlag the user uploads ("Ladda upp underlag").' : ''} underlag.status says where that step stands (not_fetched, expected (on their way, nothing counted yet), incomplete, needs_reconnect or complete); call this tool again to check. underlag.unmatched_files names up to 20 of the files counted in unmatched, which were NOT saved here: the verifikat or supplier invoice each sits on in ${info.name}, date or fiscal_year_start (verifikat numbers start over each year), file_name when known (only to a connection with documents:read), and reason: no_verifikat (that verifikat did not come here, for example because it is voided in ${info.name}), no_fiscal_year, only_reversed (it is reversed here), several_posted (several verifikat here come from that number in ${info.name}; they can be numbered otherwise here), date_mismatch or no_voucher_ref. A file another verifikat needs, the user downloads from ${info.name} and uploads here. underlag.failed_files names up to 100 of the files counted in failed (the verifikat or invoice, its date, journal_entry_id when known), so it can hold fewer than failed and is absent on a run stored before it named them; refused: true means ${info.name} will not hand that file out as PDF, so the user keeps a copy from ${info.name}.`
+        ? ` Underlag are a separate step on the same page, after the bookkeeping import: the user clicks "Hämta underlag" on the ${info.name} row${provider === 'fortnox' ? ' (a Fortnox connection made before file access was part of the first login asks for it once)' : ''}; files already there are skipped.${provider === 'visma' ? ' From Visma that step fetches the PDF of each customer invoice the import brought in, nothing else: other underlag the user uploads ("Ladda upp underlag").' : ''} underlag.status says where that step stands (not_fetched, expected (on their way, nothing counted yet), incomplete, needs_reconnect or complete); call this tool again to check. underlag.unmatched_files names up to 20 of the files counted in unmatched, which were NOT saved here: the verifikat or supplier invoice each sits on in ${info.name}, date or fiscal_year_start (verifikat numbers start over each year), file_name when known (only to a connection with documents:read), and reason: no_verifikat (that verifikat did not come here, for example because it is voided in ${info.name}), no_fiscal_year, only_reversed (it is reversed here), several_posted (several verifikat here come from that number in ${info.name}; they can be numbered otherwise here), date_mismatch or no_voucher_ref. A file another verifikat needs, the user downloads from ${info.name} and uploads here. underlag.failed_files names the files counted in failed, up to 100 refused and 100 others (the verifikat or invoice, its date, journal_entry_id when known), so it can hold fewer than failed and is absent on a run stored before it named them; refused: true means ${info.name} will not hand that customer invoice out as PDF. underlag.refused, absent on an older run, counts all of those: fetching again does not bring them, so the user saves the PDFs from ${info.name} or asks ${info.name} for them before cancelling it; underlag.refused_answers is what ${info.name} answered, which can say whom to ask there.`
         : ` ${info.name} underlag are not fetched: the user uploads them ("Ladda upp underlag").`
       return {
         provider,
@@ -15621,8 +15622,9 @@ export const tools: McpTool[] = [
       const merchantHistory = buildMerchantHistory(historicalTxns ?? [])
 
       // Batch counterparty template matching
+      const ownOcr = await ownSkattekontoOcrFor(supabase, companyId, transactions as Transaction[])
       const counterpartyMatches = await findCounterpartyTemplatesBatch(
-        supabase, companyId, transactions as Transaction[]
+        supabase, companyId, transactions as Transaction[], ownOcr
       )
 
       // Generate suggestions per transaction
@@ -15646,6 +15648,7 @@ export const tools: McpTool[] = [
                 (tx as Transaction).merchant_name,
                 (tx as Transaction).original_description ?? (tx as Transaction).description,
               ),
+          ownOcr,
         )
 
         if (cpMatch) {

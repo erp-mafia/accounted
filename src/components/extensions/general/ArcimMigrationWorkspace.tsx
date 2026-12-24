@@ -64,6 +64,7 @@ import {
   documentReconnectRefused,
   documentRunNeedsReconnect,
   documentRunReconnectPlan,
+  failedApart,
   fetchKeptDocumentImport,
   fetchResumableDocumentImport,
   parseArcimDocumentResumeMarker,
@@ -886,11 +887,13 @@ const UNREACHABLE_LEFT_OUT = {
 /** What a finished underlag run left out, named the same under its connection and in the offer. */
 function documentRunLeftOut(
   note: FinishedDocumentImportNote,
+  provider: string,
   t: ReturnType<typeof useTranslations<'extensions'>>,
 ): string[] {
   return [
     note.unmatched > 0 ? t('ext_arcim_documents_last_run_unmatched', { count: note.unmatched }) : null,
     note.locked > 0 ? t('ext_arcim_documents_last_run_locked', { count: note.locked, years: note.lockedYears }) : null,
+    note.refused > 0 ? t('ext_arcim_documents_last_run_refused_copies', { count: note.refused, provider }) : null,
     note.failed > 0 ? t('ext_arcim_documents_last_run_failed', { count: note.failed }) : null,
     ...note.unreachable.map((source) => t(UNREACHABLE_LEFT_OUT[source])),
   ].filter((item): item is string => item !== null)
@@ -946,11 +949,12 @@ export function DocumentImportRunLine({ run }: { run: DocumentImportRunStatus })
   // The files on the verifikat get a line of their own when the reconnect on
   // the row brings them: what is missing, and what the button does.
   const filesNeedReconnect = run.voucherFilesNeedReconnect === true
+  const provider = ARCIM_PROVIDERS.find(p => p.id === run.provider)?.name ?? run.provider
   const left = documentRunLeftOut(
     filesNeedReconnect ? { ...note, unreachable: note.unreachable.filter(source => source !== 'voucher_files') } : note,
+    provider,
     t,
   )
-  const provider = ARCIM_PROVIDERS.find(p => p.id === run.provider)?.name ?? run.provider
   return (
     <>
       <p className={line}>
@@ -2614,31 +2618,32 @@ const FAILED_UNDERLAG_ITEM = {
  * verifikat (a link when the verifikat is here) or its invoice, in the
  * source's own numbering. A count alone left a byrå unable to find the few
  * among thousands of verifikat without underlag before cancelling the old
- * system. Runs stored before the names were kept show nothing here. A copy
- * the provider will not hand out (a credited Bokio invoice) says so: asking
- * again does not bring it, so its copy is kept from the provider.
+ * system. Runs stored before the names were kept show nothing here.
  */
 function FailedUnderlagList({
   summary,
   samples,
   failed,
   provider,
+  answers = [],
 }: {
   summary: string
   samples: FailedUnderlagSample[]
   failed: number
   provider: string
+  /** What the provider answered about them, above the names. */
+  answers?: string[]
 }) {
   const t = useTranslations('extensions')
-  if (samples.length === 0) return null
+  if (failed === 0 || (samples.length === 0 && answers.length === 0)) return null
   const more = failed - samples.length
   return (
     <DocumentDisclosure summary={summary}>
+      {answers.map((answer) => <p key={answer}>{answer}</p>)}
       <ul className="space-y-0.5 tabular-nums">
         {samples.map((sample) => {
           const name = t(FAILED_UNDERLAG_ITEM[sample.kind], { label: sample.label, provider })
-          const dated = sample.date ? `${name}, ${formatDate(sample.date)}` : name
-          const text = sample.refused ? `${dated}: ${t('ext_arcim_documents_failed_item_refused', { provider })}` : dated
+          const text = sample.date ? `${name}, ${formatDate(sample.date)}` : name
           return (
             <li key={sample.uploadId}>
               {sample.journalEntryId ? (
@@ -2654,9 +2659,37 @@ function FailedUnderlagList({
             </li>
           )
         })}
-        {more > 0 && <li>{t('ext_arcim_documents_failed_more', { count: more })}</li>}
+        {samples.length > 0 && more > 0 && <li>{t('ext_arcim_documents_failed_more', { count: more })}</li>}
       </ul>
     </DocumentDisclosure>
+  )
+}
+
+/**
+ * The customer invoices the provider will not hand out as PDF: which they
+ * are, and its own answer, which can say whom to ask there: Fortnox gives a
+ * phone number and a mail address for the ones it says have moved.
+ */
+function RefusedCopiesList({
+  refused,
+  refusedSamples,
+  refusedAnswers,
+  provider,
+}: Pick<FinishedDocumentImportNote, 'refused' | 'refusedSamples' | 'refusedAnswers'> & { provider: string }) {
+  const t = useTranslations('extensions')
+  const answers = refusedAnswers.flatMap(({ message, count }) =>
+    message ? [t('ext_arcim_documents_refused_copies_answer', { provider, count, message })] : [],
+  )
+  return (
+    <FailedUnderlagList
+      summary={answers.length > 0
+        ? t('ext_arcim_documents_refused_copies_show_answer', { provider })
+        : t('ext_arcim_documents_refused_copies_show')}
+      samples={refusedSamples}
+      failed={refused}
+      provider={provider}
+      answers={answers}
+    />
   )
 }
 
@@ -2720,17 +2753,24 @@ function UnmatchedUnderlagList({
   )
 }
 
-/** Under a finished run's "Kom inte med" line: the files behind its counts, each list named by its count. */
+/**
+ * Under a finished run's "Kom inte med" line: what to do about the invoices no
+ * new run brings, and the files behind its counts, each list named by its count.
+ */
 function LeftOutUnderlagLists({ note, provider }: { note: FinishedDocumentImportNote; provider: string }) {
   const t = useTranslations('extensions')
   return (
     <>
+      {note.refused > 0 && (
+        <p className="mt-0.5 text-xs text-muted-foreground">{t('ext_arcim_documents_refused_copies_help', { count: note.refused, provider })}</p>
+      )}
       <UnmatchedUnderlagList
         summary={t('ext_arcim_documents_last_run_unmatched_show')}
         files={note.unmatchedFiles}
         unmatched={note.unmatched}
         provider={provider}
       />
+      <RefusedCopiesList {...note} provider={provider} />
       <FailedUnderlagList
         summary={t('ext_arcim_documents_last_run_failed_show')}
         samples={note.failedSamples}
@@ -3008,7 +3048,7 @@ export function DocumentImportFollowUp({
       ...unreachableNotes,
     ]
     const finished = state.finished ?? null
-    const leftOut = finished ? documentRunLeftOut(finished, t) : []
+    const leftOut = finished ? documentRunLeftOut(finished, provider, t) : []
     // A run the server finished on this connection leads: its files are on
     // their verifikat, and fetching again (for files added in the source
     // since) is the quiet way on that says it only adds what is missing. An
@@ -3090,7 +3130,8 @@ export function DocumentImportFollowUp({
       // The run is a success with exceptions, never a scoreboard: what landed
       // leads, and only the counts above zero follow, each with its own way
       // forward.
-      const { linked, skipped, unmatched, failed, failedSamples, customerInvoicePdfs } = state.result
+      const { linked, skipped, unmatched, customerInvoicePdfs } = state.result
+      const apart = failedApart(state.result)
       // Customer invoice copies (Fortnox, Visma, Bokio) say where they went: a copy on the
       // invoice only is archived but not on a verifikat, so the lead, which
       // counts what is on the verifikat, leaves it out.
@@ -3102,10 +3143,6 @@ export function DocumentImportFollowUp({
         invoiceOnly > 0 ? t('ext_arcim_documents_customer_invoice_pdfs_invoice_only', { count: invoiceOnly }) : null,
         (customerInvoicePdfs?.skipped ?? 0) > 0
           ? t('ext_arcim_documents_customer_invoice_pdfs_skipped', { count: customerInvoicePdfs?.skipped ?? 0 })
-          : null,
-        // Among "Kunde inte hämtas" below: the ones a retry will not bring.
-        (customerInvoicePdfs?.refused ?? 0) > 0
-          ? t('ext_arcim_documents_customer_invoice_pdfs_refused', { count: customerInvoicePdfs?.refused ?? 0, provider })
           : null,
       ].filter((part): part is string => part !== null)
       const customerSummary = customerParts.length > 0
@@ -3123,19 +3160,19 @@ export function DocumentImportFollowUp({
             </>
           ) : undefined}
         >
-          {(failed > 0 || lockedCount > 0 || unmatched > 0) && (
+          {(apart.failed > 0 || apart.refused > 0 || lockedCount > 0 || unmatched > 0) && (
             <ul className="divide-y-hairline border-y-hairline">
-              {failed > 0 && (
+              {apart.failed > 0 && (
                 <DocumentOutcomeRow
-                  count={failed}
+                  count={apart.failed}
                   tone="failed"
                   label={t('ext_arcim_documents_failed')}
                   hint={t('ext_arcim_documents_partial_failure')}
                   detail={
                     <FailedUnderlagList
                       summary={t('ext_arcim_documents_failed_show')}
-                      samples={failedSamples ?? []}
-                      failed={failed}
+                      samples={apart.failedSamples}
+                      failed={apart.failed}
                       provider={provider}
                     />
                   }
@@ -3145,6 +3182,15 @@ export function DocumentImportFollowUp({
                     {t('ext_arcim_documents_retry_import')}
                   </Button>
                 </DocumentOutcomeRow>
+              )}
+              {/* No "Försök igen": the provider answers the same again. */}
+              {apart.refused > 0 && (
+                <DocumentOutcomeRow
+                  count={apart.refused}
+                  label={t('ext_arcim_documents_refused_copies', { provider })}
+                  hint={t('ext_arcim_documents_refused_copies_help', { count: apart.refused, provider })}
+                  detail={<RefusedCopiesList {...apart} provider={provider} />}
+                />
               )}
               {lockedCount > 0 && (
                 <DocumentOutcomeRow

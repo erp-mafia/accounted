@@ -1,5 +1,5 @@
 import { calculateConfidence } from '@/lib/bookkeeping/counterparty-templates'
-import { precedentText, type PrecedentLines } from '@/lib/transactions/booking-precedent'
+import { counterpartyText, type PrecedentLines } from '@/lib/transactions/booking-precedent'
 import type { Transaction } from '@/types'
 
 /**
@@ -43,7 +43,7 @@ export function precedentLinesProposal(tx: Row, replay: PrecedentLines): Record<
     categorize_args: null,
     bulk_book_args: {
       tx_ids: [tx.id],
-      entry_description: (precedentText(tx) ?? tx.description ?? 'Banktransaktion').slice(0, 500),
+      entry_description: (counterpartyText(tx) ?? tx.description ?? 'Banktransaktion').slice(0, 500),
       manual_lines: replay.lines.map((l) => ({ account_number: l.account, debit_amount: l.debit, credit_amount: l.credit })),
     },
   }

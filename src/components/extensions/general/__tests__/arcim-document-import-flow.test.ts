@@ -18,6 +18,7 @@ import {
   documentReconnectRefused,
   documentRunNeedsReconnect,
   documentRunReconnectPlan,
+  failedApart,
   fetchKeptDocumentImport,
   fetchResumableDocumentImport,
   finishedDocumentImport,
@@ -557,6 +558,24 @@ describe('resumable import (one server slice per call)', () => {
     expect(merged.customerInvoicePdfs).toEqual({ scanned: 5, linked: 2, invoiceOnly: 1, skipped: 1, locked: 1, failed: 3, refused: 3 })
   })
 
+  it('keeps the refused invoices and what the provider answered through every slice of the import', async () => {
+    const answer = { status: 400, code: '2005057', message: 'Din fakturahantering har flyttat.' }
+    const slice = (refused: number) => ({
+      ...result({ failed: refused }),
+      customerInvoicePdfs: {
+        scanned: refused, linked: 0, invoiceOnly: 0, skipped: 0, locked: 0, failed: refused, refused, refusedAnswers: [{ ...answer, count: refused }],
+      },
+    })
+    const answers = [slice(100), slice(50)].map((wire) => requestArcimDocumentImport(
+      'consent-1', false, vi.fn().mockResolvedValue(jsonResponse({ success: true, result: wire })),
+    ))
+
+    const merged = mergeArcimDocumentImportResults(await answers[0]!, await answers[1]!)
+
+    expect(merged).toMatchObject({ failed: 150, refused: 150, refusedAnswers: [{ ...answer, count: 150 }] })
+    expect(failedApart(merged)).toMatchObject({ failed: 0, refused: 150 })
+  })
+
   it('sums locked receipts across slices and keeps each locked year once, oldest first', () => {
     const merged = mergeArcimDocumentImportResults(
       result({ locked: 3, lockedPeriods: ['2024', '2025'] }),
@@ -955,19 +974,28 @@ describe('the latest run under its connection (crm#1410)', () => {
       failed: 0,
       // A summary stored before the names were kept names none.
       failedSamples: [],
+      // Nor does one from before the refused copies were counted say anything of them.
+      refused: 0,
+      refusedSamples: [],
+      refusedAnswers: [],
       unreachable: [],
     })
   })
 
-  it('names the files that could not be fetched, as the run kept them', () => {
+  it('tells the files a new run can bring from the invoices the provider will not hand out', () => {
     const failedSamples = [
       { uploadId: 'f-1', kind: 'voucher' as const, label: 'A12', date: '2021-03-01', journalEntryId: 'je-1' },
       { uploadId: 'f-2', kind: 'customer_invoice' as const, label: '1001', date: '', journalEntryId: null },
-      // A copy the provider will not hand out keeps saying so, for the page to say to keep it from there.
+    ]
+    const refusedSamples = [
       { uploadId: 'ci:f-3', kind: 'customer_invoice' as const, label: '1042', date: '', journalEntryId: null, refused: true as const },
     ]
+    const refusedAnswers = [{ status: 400, code: '2005057', message: 'Din fakturahantering har flyttat.', count: 400 }]
 
-    expect(documentImportRunNote({ ...run, failed: 3, failedSamples })).toMatchObject({ failed: 3, failedSamples })
+    // More are refused than named: the count decides, not the names.
+    expect(documentImportRunNote({
+      ...run, failed: 402, failedSamples: [...failedSamples, ...refusedSamples], refused: 400, refusedAnswers,
+    })).toMatchObject({ failed: 2, failedSamples, refused: 400, refusedSamples, refusedAnswers })
   })
 
   it('names each source the provider held back once, whatever scopes it refused', () => {

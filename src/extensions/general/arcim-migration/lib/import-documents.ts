@@ -209,13 +209,14 @@ import { recordDocumentArrival } from '@/lib/intake/arrivals'
 import { refusedByCompanyContext } from '@/lib/company/company-context-refusal'
 import {
   continuationCursor,
-  MAX_FAILED_SAMPLES,
+  keptFailedSamples,
+  refusedCopyAnswers,
   type DocumentImportRunSummary,
   type FailedUnderlagSample,
+  type RefusedCopyAnswer,
 } from './document-import-run'
 import {
   COPY_REFUSAL_RETRY_AFTER_MS,
-  copyRefusalCauses,
   keepCopyRefusals,
   permanentCopyRefusal,
   readCopyRefusals,
@@ -377,7 +378,7 @@ export interface ImportDocumentsResult {
   /** The first unmatched files, read back by unmatchedUnderlagFiles (lib/providers/underlag-unmatched.ts). */
   unmatchedSamples: { uploadId: string; voucher: string; date: string; reason: UnmatchedReason; fileName?: string }[]
   /**
-   * The files behind `failed`, up to MAX_FAILED_SAMPLES per call, so the page
+   * The files behind `failed`, as keptFailedSamples caps them, so the page
    * can say which verifikat or invoice is still missing its file. A count
    * alone left a byrå unable to find the few among thousands of verifikat
    * without underlag, and so unable to tell that the move was complete.
@@ -437,6 +438,8 @@ export interface CustomerInvoiceCopyCounts {
    * these are not asked on every run, and their failed samples say so.
    */
   refused: number
+  /** What the provider answered about the refused ones. Absent when there were none. */
+  refusedAnswers?: RefusedCopyAnswer[]
 }
 
 /** Fortnox scopes behind the document import (Fortnox's scope table). */
@@ -1482,8 +1485,8 @@ export async function importProviderDocuments(
       result.unmatchedSamples.push({ uploadId, voucher, date, reason, ...(fileName ? { fileName } : {}) })
     }
   }
-  // Every file counted failed is also named (up to MAX_FAILED_SAMPLES), with
-  // the date of the verifikat it was meant for when that is known.
+  // Every file counted failed is also named (keptFailedSamples caps the names
+  // at the end), with the date of the verifikat it was meant for when known.
   const recordFailed = (
     uploadId: string,
     kind: FailedUnderlagSample['kind'],
@@ -1492,7 +1495,6 @@ export async function importProviderDocuments(
     refused = false,
   ) => {
     result.failed++
-    if (result.failedSamples.length >= MAX_FAILED_SAMPLES) return
     const date = journalEntryId ? (entryDateById.get(journalEntryId) ?? '').slice(0, 10) : ''
     result.failedSamples.push({ uploadId, kind, label, date, journalEntryId, ...(refused ? { refused: true as const } : {}) })
   }
@@ -1613,6 +1615,9 @@ export async function importProviderDocuments(
     }
   }
   const newCopyRefusals = new Map<string, CopyRefusal>()
+  // Every refusal counted in this call, known or new: the page says what the
+  // provider answered.
+  const refusedCopies: CopyRefusal[] = []
   // Invoices that hold their copy by now: a refusal kept for one is dropped.
   const settledCopies = new Set<string>()
   let copyRefusalsUnkept = 0
@@ -1653,6 +1658,7 @@ export async function importProviderDocuments(
       return
     }
     copyCounts.refused++
+    refusedCopies.push(refused)
     newCopyRefusals.set(copyRefusalKey(copy), refused)
     // Kept in batches too, so a sweep that ends on a refused connection
     // still leaves most of what it learned.
@@ -1777,7 +1783,8 @@ export async function importProviderDocuments(
     }
     if (customerInvoiceCopiesRefused) return
     // The provider refused this very invoice lately: counted, not asked again.
-    if (knownCopyRefusals.has(copyRefusalKey(copy))) {
+    const knownRefusal = knownCopyRefusals.get(copyRefusalKey(copy))
+    if (knownRefusal) {
       recordFailed(
         attachment.id,
         'customer_invoice',
@@ -1787,6 +1794,7 @@ export async function importProviderDocuments(
       )
       copyCounts.failed++
       copyCounts.refused++
+      refusedCopies.push(knownRefusal)
       return
     }
 
@@ -2276,9 +2284,11 @@ export async function importProviderDocuments(
       provider,
       refused: newCopyRefusals.size,
       retryAfterDays: COPY_REFUSAL_RETRY_AFTER_MS / 86_400_000,
-      causes: copyRefusalCauses(newCopyRefusals.values()),
+      causes: refusedCopyAnswers(newCopyRefusals.values()),
     })
   }
+  if (refusedCopies.length > 0) copyCounts.refusedAnswers = refusedCopyAnswers(refusedCopies)
+  result.failedSamples = keptFailedSamples(result.failedSamples)
 
   result.lockedPeriods = [...lockedPeriodIds]
     .map((id) => periodById.get(id))

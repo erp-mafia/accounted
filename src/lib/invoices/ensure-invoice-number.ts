@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Invoice, InvoiceDocumentType } from '@/types'
-import { userFacing } from '@/lib/errors/user-facing'
+import { getErrorEntry } from '@/lib/errors/structured-errors'
+import { userFacing, userFacingCode } from '@/lib/errors/user-facing'
 import { invoiceSeriesBehindMessages, type InvoiceSeriesBehind } from '@/lib/company/invoice-number-series'
 
 type InvoiceShape = Pick<Invoice, 'id' | 'invoice_number'> & {
@@ -56,8 +57,8 @@ function seriesBehindFrom(error: { code?: string; message?: string; details?: st
 
 /**
  * How a door answers a failed numbering: the series refusal with its own code,
- * sentence and numbers (the company can act on it), anything else with the
- * door's own code.
+ * sentence and numbers (the company can act on it), a draft that is another
+ * kind of document by now with that code, anything else with the door's own.
  */
 export function invoiceNumberingFailure(
   err: unknown,
@@ -66,7 +67,7 @@ export function invoiceNumberingFailure(
   if (err instanceof InvoiceNumberSeriesBehindError) {
     return { code: err.code, messageSv: err.message, messageEn: err.messageEn, details: { ...err.details } }
   }
-  return { code: fallbackCode }
+  return { code: userFacingCode(err) ?? fallbackCode }
 }
 
 /**
@@ -79,8 +80,9 @@ export function invoiceNumberingFailure(
  * PF- series, a följesedel the next one of its FS- series; an invoice the
  * next one of the company's invoice_prefix series. Throws
  * InvoiceNumberSeriesBehindError when the series already has a higher number
- * than the next one. A quote is never numbered here: it takes its OF- number
- * at insert.
+ * than the next one, and INVOICE_CHANGED_DURING_ISSUE when the draft was made
+ * into the other kind since it was read. A quote is never numbered here: it
+ * takes its OF- number at insert.
  */
 export async function ensureInvoiceNumber(
   supabase: SupabaseClient,
@@ -124,6 +126,9 @@ export async function ensureInvoiceNumber(
   if (rpcError || !assigned) {
     const behind = rpcError ? seriesBehindFrom(rpcError) : null
     if (behind) throw new InvoiceNumberSeriesBehindError(behind)
+    if (rpcError?.code === 'PT409' && rpcError.message === 'INVOICE_CHANGED_DURING_ISSUE') {
+      throw userFacing(new Error(getErrorEntry(rpcError.message)?.message_sv), rpcError.message)
+    }
     throw new Error(`Failed to assign invoice number: ${rpcError?.message ?? 'no value returned'}`)
   }
 

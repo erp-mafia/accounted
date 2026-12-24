@@ -233,6 +233,35 @@ describe('DocumentImportFollowUp, one way forward per state', () => {
     expect(html).toContain(ext.ext_arcim_documents_retry_import)
   })
 
+  // Every one of them is refused again: a button that says otherwise sends
+  // the person through the whole fetch for nothing.
+  it('offers no retry for the customer invoices the provider will not hand out, and says what to do', () => {
+    const refused = (failed: number) => render(state({
+      phase: 'complete',
+      found: 214,
+      result: result({
+        linked: 151,
+        failed,
+        refused: 60,
+        refusedAnswers: [{ status: 400, code: '2005057', message: 'Din fakturahantering har flyttat.', count: 60 }],
+        dryRun: false,
+      }),
+    })).replace(/<!-- -->/g, '')
+
+    const only = refused(60)
+    expect(only).toContain('Kundfakturor som Fortnox inte lämnar ut som PDF')
+    expect(only).toContain('Spara PDF:erna från Fortnox, eller be Fortnox om dem, innan du säger upp Fortnox.')
+    expect(only).toContain('Fortnox svarade för 60 fakturor: Din fakturahantering har flyttat.')
+    expect(only).not.toContain(ext.ext_arcim_documents_failed)
+    expect(only).not.toContain(ext.ext_arcim_documents_retry_import)
+    expect(only).not.toContain('text-destructive')
+
+    // A file that did fail keeps its own count and its retry.
+    const both = refused(62)
+    expect(both).toContain(ext.ext_arcim_documents_retry_import)
+    expect(both).toMatch(/text-destructive">2</)
+  })
+
   it('shows the running counts while importing', () => {
     const html = render(STATES.importing!)
     expect(html).toContain('120 av 214')

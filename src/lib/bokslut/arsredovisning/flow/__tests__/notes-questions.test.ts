@@ -3,7 +3,10 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { NarrativeUpdateSchema } from '../../workflow-schemas'
 import type { ArsredovisningData, NoteEntry } from '../../types'
+import { MEDELANTAL_MISSING_NOTE } from '@/lib/salary/medelantal'
+import { flowIssueKind } from '../issues'
 import {
+  AVERAGE_EMPLOYEES_CODE,
   NOTES_QUESTION_CODES,
   averageEmployeesPatch,
   isNotesQuestionCode,
@@ -246,5 +249,16 @@ describe('the notes the questions print in', () => {
     for (const code of Object.values(NOTES_QUESTION_CODES)) expect(completeness).toContain(`'${code}'`)
     expect(isNotesQuestionCode('AR-NOTE-PARENT-UNCONFIRMED')).toBe(true)
     expect(isNotesQuestionCode('AR-K3-DISCLOSURES-NOT-EVALUATED')).toBe(false)
+  })
+
+  it('asks for medelantal anställda in its own note, and does not say a missing figure is from Löner', () => {
+    const completeness = readFileSync(join(__dirname, '..', '..', 'completeness.ts'), 'utf8')
+    expect(completeness).toContain(`'${AVERAGE_EMPLOYEES_CODE}'`)
+    expect(isNotesQuestionCode(AVERAGE_EMPLOYEES_CODE)).toBe(true)
+    expect(flowIssueKind({ code: AVERAGE_EMPLOYEES_CODE })).toBe('question')
+    const answers = notesAnswers(report())
+    const note = (body: string) => ({ number: 2, title: 'Medelantal anställda', body })
+    expect(noteSource(note('Under räkenskapsåret har medeltalet anställda uppgått till 2.'), answers)).toBe('payroll')
+    expect(noteSource(note(MEDELANTAL_MISSING_NOTE), answers)).toBeNull()
   })
 })

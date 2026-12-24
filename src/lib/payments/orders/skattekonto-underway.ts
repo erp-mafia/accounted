@@ -6,7 +6,7 @@
  * payment, and by the forecast adapters. Nothing here is server-only.
  */
 import { roundOre, sumOre } from '@/lib/money'
-import { isSkatteverketPayment, MAY_PAY_SKATTEVERKET } from '@/lib/bookkeeping/skatteverket-payment'
+import { isSkatteverketPayment, mayPaySkatteverket } from '@/lib/bookkeeping/skatteverket-payment'
 import { debitInExecutionWindow } from '@/lib/dates/debit-window'
 import { addDaysIso, todayIsoStockholm } from '@/lib/dates/iso'
 import { executionDateFor } from '@/lib/payments/bank-days'
@@ -222,17 +222,19 @@ export interface SkattekontoBankRow {
 }
 
 /**
- * The company's bank rows that may pay Skatteverket (MAY_PAY_SKATTEVERKET;
+ * The company's bank rows that may pay Skatteverket (mayPaySkatteverket;
  * skattekontoBankRowCovers keeps the ones that do), as far back as a deposit
  * may still be missing from the saldo (SKATTEKONTO_CREDIT_WINDOW_DAYS), booked
  * or not: booking a payment here does not bring it to Skatteverket any sooner.
  * Never an ignored row: that is how the copy of a payment is set aside.
  * One read, capped at MAX_BANK_ROWS, earliest first. Throws on a failed read.
+ * `ownOcr` is the company's own (companySkattekontoOcr), or null without one.
  */
 export async function readSkattekontoBankRows(
   supabase: SupabaseDataClient,
   companyId: string,
   today: string,
+  ownOcr: string | null,
 ): Promise<SkattekontoBankRow[]> {
   const { data, error } = await supabase
     .from('transactions')
@@ -243,7 +245,7 @@ export async function readSkattekontoBankRows(
     .lt('amount', 0)
     .gte('date', addDaysIso(today, -SKATTEKONTO_CREDIT_WINDOW_DAYS))
     .lte('date', today)
-    .or(MAY_PAY_SKATTEVERKET)
+    .or(mayPaySkatteverket(ownOcr))
     .order('date', { ascending: false })
     .order('id', { ascending: true })
     .limit(MAX_BANK_ROWS)
@@ -263,12 +265,14 @@ export async function readSkattekontoBankRows(
  *
  * A row may pay another skattekonto (the owner's private tax), so the caller
  * lets these answer what stands below zero and never a coming charge, which
- * they would hide until it is drawn. `rows` come earliest first.
+ * they would hide until it is drawn. `rows` come earliest first, and `ownOcr`
+ * as they were read with it.
  */
 export function skattekontoBankRowCovers(
   rows: readonly SkattekontoBankRow[],
   orders: readonly SkattekontoPaymentOrderCover[],
   nowMs: number,
+  ownOcr: string | null,
 ): SkattekontoPaymentOrderCover[] {
   // Earliest first on both sides, so two equal payments each find their own row.
   const own = orders
@@ -281,7 +285,7 @@ export function skattekontoBankRowCovers(
     return order < 0
   }
   return rows
-    .filter((row) => isSkatteverketPayment({ ...row, amount: Number(row.amount) }))
+    .filter((row) => isSkatteverketPayment({ ...row, amount: Number(row.amount) }, ownOcr))
     // The bank nearly always pays on the day asked for: those rows find their order first.
     .filter(notAnOrders((row, order) => row.date === order.requested_execution_date))
     .filter(notAnOrders(debitInExecutionWindow))

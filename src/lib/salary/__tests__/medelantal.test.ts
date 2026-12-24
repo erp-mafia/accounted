@@ -1,39 +1,45 @@
 import { describe, it, expect } from 'vitest'
-import { computeMedelantalAnstallda, hadEmployeeInPeriod, resolveMedelantalAnstallda } from '../medelantal'
+import { computeMedelantalAnstallda, hadEmployeeInPeriod, medelantalOfYear, type EmployeePeriodInput } from '../medelantal'
 
-describe('resolveMedelantalAnstallda', () => {
-  const START = '2025-07-01'
-  const END = '2026-06-30'
-  // The support case: owner registered in Löner from 2026-01-01 in a
-  // July-June year. 181 / 365 = 0.496 rounds to 0 although salary was
-  // drawn all year.
-  const halfYearOwner = [
-    { employment_start: '2026-01-01', employment_end: null, employment_degree: 100 },
-  ]
+describe('medelantalOfYear', () => {
+  const year = (
+    override: number | null | undefined,
+    employees: EmployeePeriodInput[],
+    { salaries = 0, periodStart = '2025-07-01', periodEnd = '2026-06-30' } = {},
+  ) => medelantalOfYear({ override, employees, periodStart, periodEnd, salaries })
+  const employed = (employment_start: string, employment_degree = 100) => [{ employment_start, employment_end: null, employment_degree }]
+  // An owner registered in Löner from 2026-01-01 in a July-June year:
+  // 181 / 365 = 0.496 rounds to 0 although salary was drawn all year.
+  const halfYearOwner = employed('2026-01-01')
 
-  it('falls back to the FTE average when no override is set', () => {
-    expect(resolveMedelantalAnstallda(null, halfYearOwner, START, END)).toBe(0)
-    expect(resolveMedelantalAnstallda(undefined, halfYearOwner, START, END)).toBe(0)
+  it('falls back to the FTE average when no figure is typed', () => {
+    expect(year(null, halfYearOwner)).toEqual({ figure: 0, employed: true })
+    expect(year(undefined, halfYearOwner)).toEqual({ figure: 0, employed: true })
+    expect(year(null, employed('2020-01-01'), { salaries: 480_000 })).toEqual({ figure: 1, employed: true })
   })
 
-  it('lets a manual figure replace the FTE average', () => {
-    expect(resolveMedelantalAnstallda(1, halfYearOwner, START, END)).toBe(1)
-    expect(resolveMedelantalAnstallda(3, [], START, END)).toBe(3)
+  it('lets a typed figure replace the FTE average', () => {
+    expect(year(1, halfYearOwner).figure).toBe(1)
+    expect(year(3, []).figure).toBe(3)
   })
 
-  it('treats an explicit 0 as an override, not as "unset"', () => {
-    const fullYear = [
-      { employment_start: '2020-01-01', employment_end: null, employment_degree: 100 },
-    ]
-    expect(resolveMedelantalAnstallda(0, fullYear, START, END)).toBe(0)
+  it('treats a typed 0 as a figure, not as "unset"', () => {
+    expect(year(0, employed('2020-01-01'))).toEqual({ figure: 0, employed: true })
+    expect(year(0, [], { salaries: 480_000 })).toEqual({ figure: 0, employed: true })
   })
 
-  it('ignores a negative or non-finite override', () => {
-    const fullYear = [
-      { employment_start: '2020-01-01', employment_end: null, employment_degree: 100 },
-    ]
-    expect(resolveMedelantalAnstallda(-1, fullYear, START, END)).toBe(1)
-    expect(resolveMedelantalAnstallda(Number.NaN, fullYear, START, END)).toBe(1)
+  it('ignores a negative or non-finite typed figure', () => {
+    expect(year(-1, employed('2020-01-01')).figure).toBe(1)
+    expect(year(Number.NaN, employed('2020-01-01')).figure).toBe(1)
+  })
+
+  it('is not known when the year paid salaries and nobody in the register was employed in it', () => {
+    expect(year(null, [], { salaries: 480_000 })).toEqual({ figure: null, employed: true })
+    expect(year(null, employed('2026-07-01'), { salaries: 480_000 })).toEqual({ figure: null, employed: true })
+  })
+
+  it('is 0, with nobody employed, for a year without salaries and employees', () => {
+    expect(year(null, [])).toEqual({ figure: 0, employed: false })
   })
 })
 

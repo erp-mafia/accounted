@@ -130,6 +130,12 @@ export interface InvoiceWritePayloadOptions {
   defaultDims: Record<string, string>
   /** The invoice's own VAT treatment (domesticReverseChargeStatement); absent = not sent. */
   vatStatement?: EditorVatStatement
+  /**
+   * Edit mode: the payment link the form opened with. One that is still the
+   * same is not sent: a send can have given the draft another since, and this
+   * one would replace it.
+   */
+  openedWithPaymentLink?: string
 }
 
 /**
@@ -146,7 +152,7 @@ export interface InvoiceWritePayloadOptions {
  */
 export function buildInvoiceWritePayload<
   TItem extends DeductionItemFields & { dimensions?: Record<string, string> | null },
-  TForm extends SelfBillingCarrierFields & { items: TItem[]; document_type?: string },
+  TForm extends SelfBillingCarrierFields & { items: TItem[]; document_type?: string; payment_link_url?: string },
 >(data: TForm, options: InvoiceWritePayloadOptions) {
   const items =
     data.document_type && data.document_type !== 'invoice'
@@ -156,6 +162,7 @@ export function buildInvoiceWritePayload<
   const sanitizedItems = sanitizeDeductionItems(pruneItemDimensions(items))
   return {
     ...stripSelfBillingFields(data),
+    ...(data.payment_link_url === options.openedWithPaymentLink ? { payment_link_url: undefined } : {}),
     ...(options.saveAsDraft ? { save_as_draft: true } : {}),
     ...(options.vatStatement ?? {}),
     ore_rounding: options.oreRounding,

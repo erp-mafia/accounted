@@ -41,7 +41,7 @@ vi.mock('@/lib/commitments/disclosures', () => ({
 }))
 
 import {
-  buildArsredovisningData, buildArsredovisningReport, longTermDebtNote, resolveMedelantalNote,
+  buildArsredovisningData, buildArsredovisningReport, longTermDebtNote, medelantalNote,
   K3_CASH_FLOW_FAILED_WARNING, K3_CASH_FLOW_TAX_ALLOCATION_WARNING,
 } from '../build-data'
 import { balanceFileEquityIssues } from '../equity-specification'
@@ -4513,29 +4513,33 @@ describe('buildArsredovisningData: comparison year from an SIE balance file', ()
 })
 
 describe('buildArsredovisningData: medelantal anställda missing vs zero (feedback seq 366434)', () => {
-  const SALARY_ROW = {
-    account_number: '7210',
-    account_name: 'Löner till tjänstemän',
-    account_class: 7,
-    opening_debit: 0,
-    opening_credit: 0,
-    period_debit: 480_000,
-    period_credit: 480_000,
-    closing_debit: 480_000,
-    closing_credit: 480_000,
-  }
-
+  /** A year's salary on 7210, which the closing entry has taken to 0 in the full trial balance. */
   function plantSalaryYear() {
-    mockedTrialBalance.mockResolvedValue({
-      rows: [SALARY_ROW],
-      totalDebit: 480_000,
-      totalCredit: 480_000,
-      isBalanced: true,
+    mockedTrialBalance.mockImplementation(async (_supabase, _companyId, _periodId, options) => {
+      const closed = options?.closingEntry === 'include'
+      return {
+        rows: [
+          {
+            account_number: '7210',
+            account_name: 'Löner till tjänstemän',
+            account_class: 7,
+            opening_debit: 0,
+            opening_credit: 0,
+            period_debit: 480_000,
+            period_credit: closed ? 480_000 : 0,
+            closing_debit: closed ? 0 : 480_000,
+            closing_credit: 0,
+          },
+        ],
+        totalDebit: 480_000,
+        totalCredit: 480_000,
+        isBalanced: true,
+      }
     })
   }
 
   it.each(['k2', 'k3'] as const)(
-    '%s: salary posted, no employees, no override: the note says the figure is missing and the preview flags it',
+    '%s: salary posted, no employees, no override: the note says the figure is missing',
     async (framework) => {
       plantSalaryYear()
       const supabase = makeSupabase({ accountingFramework: framework })
@@ -4545,13 +4549,11 @@ describe('buildArsredovisningData: medelantal anställda missing vs zero (feedba
       expect(note?.body).toBe(
         'Uppgift om medelantal anställda saknas: ange antalet under Årsredovisning (not Medelantal anställda).',
       )
-      expect(note?.body).not.toContain('inte haft några anställda')
-      expect(data.warnings.some((w) => w.includes('7000-7399') && w.includes('Medelantal anställda'))).toBe(true)
     },
   )
 
   it.each(['k2', 'k3'] as const)(
-    '%s: an explicit override of 0 next to posted salary is the user\'s figure: the note says 0, not that nobody was employed, no warning',
+    '%s: an explicit override of 0 next to posted salary is the user\'s figure: the note says 0, not that nobody was employed',
     async (framework) => {
       plantSalaryYear()
       const supabase = makeSupabase({ accountingFramework: framework, medelantalOverride: 0 })
@@ -4559,43 +4561,33 @@ describe('buildArsredovisningData: medelantal anställda missing vs zero (feedba
       const data = await buildArsredovisningData(supabase, 'co1', 'fp1')
       const note = data.noter.find((n) => n.title === 'Medelantal anställda')
       expect(note?.body).toBe('Under räkenskapsåret har medeltalet anställda uppgått till 0.')
-      expect(data.warnings.some((w) => w.includes('Medelantal anställda'))).toBe(false)
     },
   )
 
   it.each(['k2', 'k3'] as const)(
-    '%s: no salary posted and no employees still reads "inga anställda" without a warning',
+    '%s: no salary posted and no employees still reads "inga anställda"',
     async (framework) => {
       const supabase = makeSupabase({ accountingFramework: framework })
       // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
       const data = await buildArsredovisningData(supabase, 'co1', 'fp1')
       const note = data.noter.find((n) => n.title === 'Medelantal anställda')
       expect(note?.body).toBe('Bolaget har inte haft några anställda under räkenskapsåret.')
-      expect(data.warnings.some((w) => w.includes('Medelantal anställda'))).toBe(false)
     },
   )
 
-  it('resolveMedelantalNote: reads period activity on 7000-7399 only', () => {
-    const row = (account: string, debit: number, credit: number) => ({
-      account_number: account,
-      period_debit: debit,
-      period_credit: credit,
-    })
-    const missing = resolveMedelantalNote({ medelantal: 0, hasOverride: false, tbFullRows: [row('7010', 100, 0)] })
-    expect(missing.body).toContain('saknas')
-    expect(missing.warning).toContain('7000-7399')
-    // 7510 (arbetsgivaravgifter) alone, or a 7xxx row with no activity, is not salary.
-    expect(resolveMedelantalNote({ medelantal: 0, hasOverride: false, tbFullRows: [row('7510', 100, 0)] }).warning).toBeNull()
-    expect(resolveMedelantalNote({ medelantal: 0, hasOverride: false, tbFullRows: [row('7210', 0, 0)] }).warning).toBeNull()
-    expect(resolveMedelantalNote({ medelantal: 2, hasOverride: false, tbFullRows: [] }).body).toBe(
-      'Under räkenskapsåret har medeltalet anställda uppgått till 2.',
+  it('medelantalNote: an average of 0 with someone employed in the year is a figure, not "inga anställda"', () => {
+    expect(medelantalNote({ figure: 0, employed: true }, 'aktiebolag')?.body).toBe(
+      'Under räkenskapsåret har medeltalet anställda uppgått till 0.',
+    )
+    expect(medelantalNote({ figure: 0, employed: false }, 'ekonomisk_forening')?.body).toBe(
+      'Föreningen har inte haft några anställda under räkenskapsåret.',
     )
   })
 
-  it('resolveMedelantalNote: an average of 0 with someone employed in the year is a figure, not "inga anställda"', () => {
-    const note = resolveMedelantalNote({ medelantal: 0, hasOverride: false, employedInYear: true, tbFullRows: [] })
-    expect(note.body).toBe('Under räkenskapsåret har medeltalet anställda uppgått till 0.')
-    expect(note.warning).toBeNull()
+  it('medelantalNote: a form that prepares no årsredovisning has it only with a figure to give', () => {
+    expect(medelantalNote({ figure: 2, employed: true }, 'enskild_firma')?.body).toContain('uppgått till 2.')
+    expect(medelantalNote({ figure: 0, employed: false }, 'enskild_firma')).toBeNull()
+    expect(medelantalNote({ figure: null, employed: true }, 'enskild_firma')).toBeNull()
   })
 })
 

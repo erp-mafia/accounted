@@ -442,8 +442,9 @@ const HEADLINE_KEYS = ['total', 'amount', 'transaction_amount', 'payment_amount'
 // links (read as kronor, "2 kr" for two files), and removing an inbox item
 // states the amount read off its document to tell one item from another
 // (as a headline it read as something to book). That amount stays a line of
-// the proposal.
-const NO_AMOUNT_TYPES: ReadonlySet<string> = new Set(['link_documents_to_vouchers', 'delete_inbox_item'])
+// the proposal. Cancelling a signing link states the total of the payments it
+// covers, which stay as they are.
+const NO_AMOUNT_TYPES: ReadonlySet<string> = new Set(['link_documents_to_vouchers', 'delete_inbox_item', 'cancel_payment_signing_link'])
 
 /**
  * The headline number of a proposal: the amount its preview states, else the

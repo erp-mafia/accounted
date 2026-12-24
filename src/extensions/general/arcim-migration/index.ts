@@ -65,6 +65,7 @@ import {
   recordDocumentImportSlice,
   type DocumentImportRunSummary,
 } from './lib/document-import-run'
+import { withRefusedCopies } from './lib/customer-invoice-copy-refusals'
 import { holdDocumentImportSlice, releaseDocumentImportSlice } from './lib/document-import-slice-hold'
 import { fetchFortnoxAssetPreview } from './lib/import-assets'
 import { countUnderlagOnReplacedCopies } from './lib/replaced-copy-underlag'
@@ -491,8 +492,9 @@ export const arcimMigrationExtension: Extension = {
           // What the latest underlag run found, linked and left, so the
           // connections list can answer "did everything come in?" after a
           // reload (crm#1410). Display only: a failed read shows nothing.
-          const latestDocumentRun = ctx.settings
-            ? await readDocumentImportRun(ctx.settings).catch((error: unknown) => {
+          const { settings } = ctx
+          const latestDocumentRun = settings
+            ? await readDocumentImportRun(settings).then(run => run && withRefusedCopies(settings, run)).catch((error: unknown) => {
               moduleLog.warn('document import run unavailable', {
                 companyId,
                 error: error instanceof Error ? error.message : String(error),

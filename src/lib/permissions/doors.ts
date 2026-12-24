@@ -348,6 +348,7 @@ export const OPERATION_DOORS: Readonly<Record<string, DoorSpec>> = Object.freeze
   'payment-orders.cancel': PAYMENTS,
   'payments.verification-start': PAYMENTS,
   'payment-signing-links.create': PAYMENTS,
+  'payment-signing-links.cancel': PAYMENTS,
   'supplier-payment-batches.create': PAYMENTS,
   'supplier-payment-batches.cancel': PAYMENTS,
   'supplier-payment-batches.preview': PAYMENTS_READ,

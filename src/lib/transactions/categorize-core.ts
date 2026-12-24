@@ -55,6 +55,7 @@ import {
   type BookingTemplate,
 } from '@/lib/bookkeeping/booking-templates'
 import { isSkatteverketPayment } from '@/lib/bookkeeping/skatteverket-payment'
+import { ownSkattekontoOcrFor } from '@/lib/bookkeeping/own-skattekonto-ocr'
 import { reconcileRcBasisWithCostLines, reverseChargeBoxesBooked, reverseChargeCostAccounts } from '@/lib/bookkeeping/rc-basis-reconcile'
 import { reverseChargeAccountConflict, type ReverseChargeAccountConflict } from '@/lib/bookkeeping/voucher-line-vat-code'
 import { chartVatTreatmentsLoader, type ChartVatTreatmentsLoader } from '@/lib/bookkeeping/chart-vat-treatments'
@@ -1013,10 +1014,18 @@ export async function buildCategorizeMapping(
   // 25 %) cannot post input VAT on one (crm#1275); the preview refuses the
   // same. A manual multi-line booking (/transactions/[id]/book) states its
   // lines itself and may settle 26xx with the payment, so it is not refused.
-  if (isSkatteverketPayment(transaction) && mappingResult.vat_lines.length > 0) {
-    return refuse('TX_CATEGORIZE_SKATTEVERKET_VAT', {
-      vatAccounts: mappingResult.vat_lines.map((line) => line.account_number),
-    })
+  if (mappingResult.vat_lines.length > 0) {
+    let ownOcr: string | null
+    try {
+      ownOcr = await ownSkattekontoOcrFor(supabase, companyId, [transaction])
+    } catch (cause) {
+      return refuse('TRANSIENT_ERROR', undefined, { cause })
+    }
+    if (isSkatteverketPayment(transaction, ownOcr)) {
+      return refuse('TX_CATEGORIZE_SKATTEVERKET_VAT', {
+        vatAccounts: mappingResult.vat_lines.map((line) => line.account_number),
+      })
+    }
   }
 
   // Issue #1643 problem 4: never book the COUNTER leg onto an orphaned
