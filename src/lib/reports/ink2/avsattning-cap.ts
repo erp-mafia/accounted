@@ -58,7 +58,8 @@ export function yearsAvsattning(
     sumOre([income, -fell, ...fonder.map((fond) => -fond.underNew)]),
     sumOre([cost, -newFond]),
   ))
-  const beforeReturn = Math.min(newFond, sumOre([cost, -income, fell]))
+  // Beside the year's own fond, one that grew without naming a year is an older one that was moved.
+  const beforeReturn = Math.min(grew(['this year']) || newFond, sumOre([cost, -income, fell]))
   const deducted = Math.max(sumOre([cost, -takenBack]), beforeReturn)
   return { booked: deducted || grew(['this year']), deducted }
 }
