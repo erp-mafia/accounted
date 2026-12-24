@@ -593,6 +593,8 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
         description: getErrorMessage(result, { context: 'salary', statusCode: res.status }),
         variant: 'destructive',
       })
+      // Corrected by somebody else meanwhile: the page then links to the correction.
+      await loadRun()
     } catch (err) {
       toast({
         title: t('toast_correction_failed'),
