@@ -136,7 +136,7 @@ describe('reverseEntry: a missing required hook refuses the storno', () => {
   })
 
   it('reverses a source type that needs no mirror with no hook registered', async () => {
-    const client = clientFor(originalOf('manual'))
+    const client = clientFor(originalOf('bank_transaction'))
     await reverseEntry(client as never, 'company-1', 'user-1', 'entry-1')
     expect(h.trace).toContain('rpc commit_journal_entry')
     expect(h.trace.slice(-2)).toEqual(['emit journal_entry.committed', 'emit journal_entry.reversed'])
@@ -145,13 +145,13 @@ describe('reverseEntry: a missing required hook refuses the storno', () => {
 
 describe('reverseEntry: running the registered hooks', () => {
   it('hands each hook the client, the company, the actor and the original as read', async () => {
-    const original = originalOf('manual')
+    const original = originalOf('bank_transaction')
     const client = clientFor(original)
     const seen: unknown[] = []
     h.hooks.push({
       id: 'probe',
       module: 'ledger',
-      sourceTypes: ['manual'],
+      sourceTypes: ['bank_transaction'],
       beforeReversal: async (ctx) => void seen.push(ctx),
       afterReversal: async (ctx) => void seen.push(ctx),
     })
@@ -171,12 +171,12 @@ describe('reverseEntry: running the registered hooks', () => {
   })
 
   it('refuses before any write when a beforeReversal throws, and runs no afterReversal', async () => {
-    const client = clientFor(originalOf('manual'))
+    const client = clientFor(originalOf('bank_transaction'))
     const after = vi.fn(async () => {})
     h.hooks.push({
       id: 'refuser',
       module: 'ledger',
-      sourceTypes: ['manual'],
+      sourceTypes: ['bank_transaction'],
       beforeReversal: async () => {
         throw new Error('held')
       },
@@ -188,12 +188,12 @@ describe('reverseEntry: running the registered hooks', () => {
   })
 
   it('runs afterReversal hooks in list order, one at a time, after the CAS and before the emits', async () => {
-    const client = clientFor(originalOf('manual'))
+    const client = clientFor(originalOf('bank_transaction'))
     h.hooks.push(
       {
         id: 'first',
         module: 'ledger',
-        sourceTypes: ['manual'],
+        sourceTypes: ['bank_transaction'],
         // Yields to the timer queue: hooks started together would interleave here.
         afterReversal: async () => {
           h.trace.push('first:start')
@@ -204,7 +204,7 @@ describe('reverseEntry: running the registered hooks', () => {
       {
         id: 'second',
         module: 'invoicing',
-        sourceTypes: ['manual'],
+        sourceTypes: ['bank_transaction'],
         afterReversal: async () => void h.trace.push('second'),
       },
     )
@@ -218,18 +218,18 @@ describe('reverseEntry: running the registered hooks', () => {
   })
 
   it('propagates an afterReversal throw: the storno stands, later hooks and the emits are skipped', async () => {
-    const client = clientFor(originalOf('manual'))
+    const client = clientFor(originalOf('bank_transaction'))
     const second = vi.fn(async () => {})
     h.hooks.push(
       {
         id: 'failing',
         module: 'ledger',
-        sourceTypes: ['manual'],
+        sourceTypes: ['bank_transaction'],
         afterReversal: async () => {
           throw new Error('mirror failed')
         },
       },
-      { id: 'second', module: 'ledger', sourceTypes: ['manual'], afterReversal: second },
+      { id: 'second', module: 'ledger', sourceTypes: ['bank_transaction'], afterReversal: second },
     )
     await expect(reverseEntry(client as never, 'company-1', 'user-1', 'entry-1')).rejects.toThrow('mirror failed')
     expect(h.trace).toContain('rpc commit_journal_entry')

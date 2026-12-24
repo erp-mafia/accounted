@@ -1,6 +1,7 @@
 /**
  * The supplier invoice side of a storno of its registration verifikat
- * (source_type supplier_invoice_registered).
+ * (source_type supplier_invoice_registered, or an imported or manual one the
+ * invoice was linked to).
  *
  * reverseEntry() (lib/bookkeeping/engine.ts) runs both functions through the
  * reversal hook list (lib/composition/reversal-hooks.ts). The invoice is the

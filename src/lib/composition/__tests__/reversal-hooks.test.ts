@@ -147,8 +147,16 @@ describe('reversal hook list: completeness', () => {
     expect(extra).toEqual([])
   })
 
-  it('runs at most one beforeReversal and at most one hook per source type', () => {
-    for (const type of REVERSAL_MIRROR_REQUIRED) {
+  // A verifikat in the books before the invoice was linked to it says nothing
+  // of which register the invoice stands in, so both are asked.
+  it('runs the hooks of both invoice registers on an imported and on a manual verifikat', () => {
+    for (const type of ['import', 'manual']) {
+      expect(covered(type).map((hook) => hook.id), type).toEqual(['supplier-invoice-registration', 'customer-invoice-verifikat'])
+    }
+  })
+
+  it('runs at most one beforeReversal and at most one hook per other source type', () => {
+    for (const type of REVERSAL_MIRROR_REQUIRED.filter((t) => t !== 'import' && t !== 'manual')) {
       expect(covered(type).filter((hook) => hook.beforeReversal).length, type).toBeLessThanOrEqual(1)
       expect(covered(type).length, type).toBe(1)
     }
