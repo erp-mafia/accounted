@@ -121,8 +121,8 @@ export async function findUnlinkedOpenRows(
 
 /**
  * Set the ignore flag on the rows among `ids` that still match the selection
- * on their own columns, dated on or before `through`; answers the ids
- * written. Throws on a database failure; rows written by an earlier chunk
+ * on their own columns, dated on or before `through` and on the press's bank
+ * account when it names one; answers the ids written. Throws on a database failure; rows written by an earlier chunk
  * stay written, and a retry skips them. What was written is recorded as one
  * press, also when a later chunk throws.
  */
@@ -137,11 +137,12 @@ export async function ignoreUnlinkedOpenRows(
   try {
     for (let i = 0; i < ids.length; i += ID_READ_CHUNK) {
       const part = ids.slice(i, i + ID_READ_CHUNK)
-      const write = supabase.from('transactions').update({ is_ignored: true })
-      const { data, error } = await onOrBeforeAndUnlinked(write, companyId, through)
+      let write = onOrBeforeAndUnlinked(supabase.from('transactions').update({ is_ignored: true }), companyId, through)
         .in('id', part)
         .eq('is_ignored', false)
-        .select('id, date, amount, currency')
+      // The account the record names: a row moved off it since the read is not written.
+      if (press.cashAccountId) write = write.eq('cash_account_id', press.cashAccountId)
+      const { data, error } = await write.select('id, date, amount, currency')
       if (error) throw dbError(error, null)
       written.push(...((data ?? []) as BulkIgnoredRow[]))
     }

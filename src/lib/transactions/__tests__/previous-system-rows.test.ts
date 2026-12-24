@@ -328,6 +328,23 @@ describe('markPreviousSystemRows', () => {
     expect(rows[1].is_ignored).toBe(false)
   })
 
+  it('skips a row moved to another bank account between the read and the write', async () => {
+    const rows = [
+      tx('a1', '2026-06-04', { cash_account_id: 'acct-savings' }),
+      tx('a2', CUTOFF, { cash_account_id: 'acct-savings' }),
+    ]
+    const { client } = seed({ rows, cashAccounts: [{ id: 'acct-savings', company_id: COMPANY, ledger_account: '1932' }] })
+    const sweep = await runUnattendedReconciliationSweep(client, COMPANY, 'user-1', {})
+    vi.mocked(runUnattendedReconciliationSweep).mockImplementationOnce(async () => {
+      rows[1].cash_account_id = 'acct-northmill'
+      return sweep
+    })
+
+    const outcome = await markPreviousSystemRows(client, COMPANY, CUTOFF, { cashAccountId: 'acct-savings', userId: 'user-1' })
+    expect(outcome).toMatchObject({ ok: true, transaction_ids: ['a1'] })
+    expect(rows[1].is_ignored).toBe(false)
+  })
+
   it('marks only rows the sweep ran over: a row that arrived meanwhile stays open', async () => {
     const rows = [tx('a1', '2026-05-04'), tx('a2', '2026-06-01')]
     const open = openOf(rows)
