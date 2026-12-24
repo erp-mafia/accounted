@@ -128,6 +128,19 @@ describe('cannot_check, never ok', () => {
     expect((await results(ctxFor({ declared: [] }), 'vat_declared_not_settled')).results[0].refusal).toMatchObject({ code: 'NO_DECLARED_PERIODS' })
   })
 
+  // Helårsmoms is a räkenskapsår (SFL 26 kap. 10-11 §§). A year ticked off as
+  // declared that ended before the company's first one, or was kept in another
+  // program, is no period of these books: the check answered SOURCE_FAILED for it.
+  it('VAT: a declared year no räkenskapsår in the books ends in is left out, and the periods the books hold are checked', async () => {
+    const data = await results(ctxFor({ declared: ['2025', '2026-Q1'] }), 'vat_declared_not_settled')
+    expect(data.status).toBe('ok')
+    expect(data.results.map((r) => r.subject)).toEqual([expect.objectContaining({ label: 'Kvartal 1 2026' })])
+
+    const alone = (await results(ctxFor({ declared: ['2025'] }), 'vat_declared_not_settled')).results
+    expect(alone.map((r) => r.refusal?.code)).toEqual(['NO_DECLARED_PERIODS'])
+    expect(alone[0].refusal!.message_sv).toContain('Ingen momsperiod i bokföringen är markerad som deklarerad')
+  })
+
   it('an unreadable source is SOURCE_FAILED, retryable only when transient', async () => {
     // The kundreskontra reads its population in one call (get_ar_ledger_invoices).
     const permanent = ctxFor({}, { rpcs: { get_ar_ledger_invoices: { message: 'permission denied for table invoices', code: '42501' } } })

@@ -795,7 +795,7 @@
         "SKATTEKONTO_NOT_IN_BOOKS": "The tax account is kept outside the books.",
         "NO_SKATTEVERKET_BALANCE": "Skatteverket's balance has not been fetched yet.",
         "NOT_VAT_REGISTERED": "The company is not registered for VAT.",
-        "NO_DECLARED_PERIODS": "No VAT period is marked as declared.",
+        "NO_DECLARED_PERIODS": "No VAT period in the books is marked as declared.",
         "SOURCE_FAILED": "The source could not be read right now."
       }
     }
