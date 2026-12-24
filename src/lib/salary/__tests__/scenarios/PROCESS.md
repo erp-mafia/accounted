@@ -129,7 +129,7 @@ CI, not on a machine without Docker.
   and read the amounts per employee before anything is approved.
 - **Covered by:** a correction run pays each employee its effective net minus
   what its corrected chain paid them, an overpayment is named and never
-  paid or deducted (migration 20261224043700, `salary_run_payable_amounts`;
+  paid or deducted (migration 20261224063700, `salary_run_payable_amounts`;
   `payment/payable.ts`). Once a bank payment of the chain has ended without
   paying, a person says how much the employee has got, and until then no
   payment of the correction is made to them (`payment/earlier-pay.ts`).

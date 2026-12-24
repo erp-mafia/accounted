@@ -3,7 +3,7 @@
  * used by every path that moves the net pay (the bank payments of
  * pay-via-bank.ts, the pain.001 and Bankgirot LB files and their bank list
  * in build-payment-file.ts) and mirrored by the database function
- * salary_run_payable_amounts (newest body: migration 20261224043700), which
+ * salary_run_payable_amounts (newest body: migration 20261224063700), which
  * create_salary_payment_orders and the run's paid-by-bank step read.
  *
  * An ordinary run pays the effective net (effectiveNetPayout, rounded to

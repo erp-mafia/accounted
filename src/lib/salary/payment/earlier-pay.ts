@@ -10,7 +10,7 @@
  * The answer is one amount per employee: everything they have got of this
  * salary, through the bank, by a payment file or by hand, but for the
  * correction's own bank payment, which is counted by itself. It is written by
- * answer_earlier_salary_pay (migration 20261224043700) on the log of each
+ * answer_earlier_salary_pay (migration 20261224063700) on the log of each
  * payment that ended, with who and when, and can be changed for as long as the
  * correction is not itself corrected.
  *

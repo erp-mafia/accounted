@@ -5,7 +5,7 @@ import { getPool, withUserContext } from './setup'
 import { insertAuthUser, insertCashAccount, insertCompanyMember, seedCompany } from './fixtures'
 
 // pg-real coverage for 20261027213117_salary_correction_pays_difference.sql
-// and 20261224043700_correction_asks_about_pay_that_did_not_come.sql:
+// and 20261224063700_correction_asks_about_pay_that_did_not_come.sql:
 // salary_run_payable_amounts (an ordinary run pays its effective net; a
 // correction run pays the difference against what the chain of runs it
 // replaces already paid, the largest effective net on the chain; a new
