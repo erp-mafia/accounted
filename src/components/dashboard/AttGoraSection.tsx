@@ -14,7 +14,7 @@ import { Dialog, DialogConsequence, DialogContent, DialogFooter, DialogFailure, 
 import { useToast } from '@/components/ui/use-toast'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { Skeleton, LateReveal } from '@/components/ui/skeleton'
-import { GuidedSteps, HemCalm, type HemView, type LeadAction, type NeedRow } from './att-gora-views'
+import { GuidedSteps, HemCalm, hemHref, type HemView, type LeadAction, type NeedRow } from './att-gora-views'
 import { countRowSpecs } from './need-rows'
 import { isAwaitingAttestInList } from '@/lib/supplier-invoices/list-tabs'
 import type { SupplierInvoiceRow } from './StepItems'
@@ -25,7 +25,7 @@ import { switchDeepLink } from '@/lib/bank-feed/switch-link'
 import { useBookingScreenEnabled, useCompany } from '@/contexts/CompanyContext'
 import type { AiTaskCategory } from '@/lib/worklist/ai-task'
 import { pickHemStep, type HemNextStepFacts } from '@/lib/worklist/hem-step'
-import type { DocumentToSignDue, PaymentFailedDue, PaymentsVerificationDue, SuggestedMatch, SupplierPayeeChangeDue } from '@/lib/worklist/types'
+import type { DocumentToSignDue, PaymentFailedDue, PaymentPaidTwiceDue, PaymentsVerificationDue, SuggestedMatch, SupplierPayeeChangeDue } from '@/lib/worklist/types'
 import type { AllocationTransaction } from '@/components/transactions/MatchAllocationDialog'
 import { HEM_HREF } from '@/lib/navigation/hem-address'
 import { PAYMENTS_PAGE_PATH } from '@/lib/payments/orders/page-path'
@@ -172,6 +172,12 @@ interface AttGoraSectionProps {
    * signed, opening Betalningar, where they are cancelled first.
    */
   paymentsFailed?: PaymentFailedDue[]
+  /**
+   * Bank rows that seem to be a payment leaving the account a second time
+   * (lib/worklist payment_paid_twice): one Granska row each, opening its own
+   * step, which leads to the bank row.
+   */
+  paymentsPaidTwice?: PaymentPaidTwiceDue[]
   /**
    * Bank rows that settle several open invoices of one counterparty
    * (lib/worklist listSuggestedMatches, the matches carrying `allocations`):
@@ -371,6 +377,7 @@ export default function AttGoraSection({
   paymentsVerification = null,
   supplierPayeeChanges = [],
   paymentsFailed = [],
+  paymentsPaidTwice = [],
   invoiceSets = [],
   suggestions = [],
   openQuestions = 0,
@@ -470,6 +477,12 @@ export default function AttGoraSection({
   const [attestError, setAttestError] = useState<string | null>(null)
   // Börja: the step on screen. undefined until the rows exist.
   const [stepKey, setStepKey] = useState<string | null | undefined>(initialStep ?? undefined)
+  // A link from Hem to a step keeps this section mounted: open the step it names.
+  const [linkedStep, setLinkedStep] = useState(initialStep)
+  if (initialStep !== linkedStep) {
+    setLinkedStep(initialStep)
+    if (initialStep) setStepKey(initialStep)
+  }
   // The grouped overdue row's facts, refreshed with the counts so its
   // count, amount and date never disagree.
   const [overdueInvoices, setOverdueInvoices] = useState(worklist.overdueInvoices ?? null)
@@ -963,6 +976,27 @@ export default function AttGoraSection({
   }
 
   // Granska
+  // Urgent: the payee has money to pay back, and the bank row looks like one
+  // more to book. The row opens its step, which has room to say so on a phone
+  // too, and the step leads to the bank row.
+  for (const item of paymentsPaidTwice) {
+    const key = `payment-paid-twice-${item.transaction_id}`
+    const date = formatDate(item.date)
+    add({
+      key,
+      group: 'review',
+      urgent: true,
+      icon: ExclamationTriangleIcon,
+      name: item.payee_name ?? undefined,
+      label: item.payee_name ? t('row_payment_paid_twice', { payee: item.payee_name }) : t('row_payment_paid_twice_unnamed'),
+      hint: t('row_payment_paid_twice_hint', { purpose: item.purpose }),
+      detail: t('row_payment_paid_twice_detail', { purpose: item.purpose, date }),
+      href: hemHref('borja', key),
+      stepGo: { label: t('row_payment_paid_twice_open'), href: `/transactions?highlight=${item.transaction_id}` },
+      amount: { value: item.amount, currency: item.currency },
+      facts: [...fact('payee', item.payee_name), ...fact('date', date)],
+    })
+  }
   specRow('document-relevance', DocumentMagnifyingGlassIcon)
   specRow('document-unclassified', DocumentMagnifyingGlassIcon)
   specRow('document-field-review', DocumentMagnifyingGlassIcon)

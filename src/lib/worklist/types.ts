@@ -11,6 +11,8 @@
  * whose write makes an item drop out of the count, everywhere, at once.
  */
 
+import type { PaymentOrderRow } from '@/lib/payments/orders/types'
+
 export const WORKLIST_CATEGORIES = [
   /**
    * Unbooked bank transactions ("N st att bokföra").
@@ -418,6 +420,21 @@ export const WORKLIST_CATEGORIES = [
    */
   'payment_failed',
   /**
+   * Bank payments that seem to have left the account twice ("Möjlig
+   * dubbelbetalning till {mottagare}"), one item per extra bank row, opening
+   * its own step, which leads to the bank row. Shown in the Nu band: the payee
+   * has money to pay back, a thing of its own to do besides booking the row,
+   * which looks like one more salary or invoice.
+   * Pending:  an open bank row among debits that are one more than the
+   *           payments they can be for: an order was cancelled here without
+   *           the bank saying that it ended the payment, and the same salary,
+   *           invoice or utlägg was paid again: paid-twice.ts
+   *           listPaymentsPaidTwice.
+   * Done:     a person books one of those debits as money to get back or
+   *           ignores it, or books them all. Nothing here does.
+   */
+  'payment_paid_twice',
+  /**
    * Supplier invoices that wait to be paid ("Betala 3 leverantörsfakturor"),
    * one grouped row, the invoices the Att betala tab lists.
    * Pending:  waitsToBePaid of lib/supplier-invoices/to-pay.ts (loadToPayQueue):
@@ -516,6 +533,23 @@ export interface PaymentsInStoppedSigningDue extends PaymentNotMade {
 
 /** One row of the payment_failed category. */
 export type PaymentFailedDue = InvoicePaymentFailedDue | SalaryPaymentsFailedDue | PaymentsInStoppedSigningDue
+
+/**
+ * One bank row that seems to be a payment leaving the account a second time:
+ * the Att göra row "Möjlig dubbelbetalning till {mottagare}".
+ */
+export interface PaymentPaidTwiceDue {
+  /** The extra bank row. */
+  transaction_id: string
+  purpose: PaymentOrderRow['purpose']
+  /** Who was paid twice; null when the row can be the payment of one of several. */
+  payee_name: string | null
+  /** What left the account, above zero. */
+  amount: number
+  currency: string
+  /** The row's booking day. */
+  date: string
+}
 
 /**
  * One supplier invoice whose stated bank details wait for a person: the Att

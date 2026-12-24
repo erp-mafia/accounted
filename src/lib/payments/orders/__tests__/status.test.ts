@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
+  BANK_ENDED_PROVIDER_STATUSES,
   countsAsUsedBankPayment,
   canMovePaymentOrder,
   isBankConfirming,
@@ -59,6 +60,12 @@ describe('payment order statuses', () => {
     const finished = lifecycleBody().match(/b\.signed_at IS NOT NULL OR b\.status IN \(([^)]*)\)/)
     expect(finished).not.toBeNull()
     expect([...finished![1]!.matchAll(/'(\w+)'/g)].map((m) => m[1]).sort()).toEqual([...SIGNING_FINISHED_BATCH_STATUSES].sort())
+  })
+
+  it('holds a payment for ended by the bank on the codes the trigger does', () => {
+    const ended = lifecycleBody().match(/NEW\.provider_status, ''\)\) NOT IN \(([^)]*)\)/)
+    expect(ended).not.toBeNull()
+    expect([...ended![1]!.matchAll(/'(\w+)'/g)].map((m) => m[1]).sort()).toEqual([...BANK_ENDED_PROVIDER_STATUSES].sort())
   })
 
   it('never lets a final status move', () => {

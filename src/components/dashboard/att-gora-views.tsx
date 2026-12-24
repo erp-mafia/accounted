@@ -43,7 +43,7 @@ import {
 
 export type HemView = 'hem' | 'borja'
 
-const hemHref = (view: HemView | 'gjort', step?: string) =>
+export const hemHref = (view: HemView | 'gjort', step?: string) =>
   view === 'hem' ? HEM_HREF : `/?vy=${view}${step ? `&steg=${encodeURIComponent(step)}` : ''}`
 
 export interface NeedRow extends NeedRowFacts {

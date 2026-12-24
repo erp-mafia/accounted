@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Transaction } from '@/types'
-import { debitNamesPayee, findOrderForDebit, type OrderDebit } from '../debit-match'
+import { debitNamesPayee, debitNamesPayeeInFull, findOrderForDebit, type OrderDebit } from '../debit-match'
 import { ARCIM, arcimDebit, arcimOrder } from './fixtures'
 
 function debitOf(row: Transaction): OrderDebit {
@@ -144,5 +144,19 @@ describe('debitNamesPayee', () => {
     expect(debitNamesPayee({ ...BARE, description: 'VATTENFALL' }, order)).toBe(false)
     expect(debitNamesPayee({ ...BARE, description: 'ICA' }, arcimOrder({ payee_bankgiro: null, payee_name: 'ICA AB' }))).toBe(false)
     expect(debitNamesPayee({ ...BARE, description: 'AKERI SVENSSON' }, arcimOrder({ payee_bankgiro: null, payee_name: 'Åkeri Svensson AB' }))).toBe(true)
+  })
+})
+
+describe('debitNamesPayeeInFull', () => {
+  it('takes the whole name or an account of the payee, never only a surname somebody else has too', () => {
+    const bo = arcimOrder({ payee_name: 'Bo Åkerlund', payee_bankgiro: null, payee_account: '901234567' })
+    const names = (own: Partial<OrderDebit>) => debitNamesPayeeInFull({ ...BARE, ...own }, bo)
+
+    expect(names({ description: 'LÖN BO AKERLUND 000123' })).toBe(true)
+    expect(names({ description: 'LÖN', counterparty_account: '8327901234567' })).toBe(true)
+    for (const description of ['LÖN ANNA ÅKERLUND', 'LÖN BOEL ÅKERLUND']) {
+      expect(debitNamesPayee({ ...BARE, description }, bo)).toBe(true)
+      expect(names({ description })).toBe(false)
+    }
   })
 })
