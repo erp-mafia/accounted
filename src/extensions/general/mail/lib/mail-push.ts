@@ -52,7 +52,7 @@ import { createLogger, type Logger } from '@/lib/logger'
 import { getAccessToken, type MailConnectionRow } from './connections'
 import { MAIL_CONNECT_UNCONFIGURED, MAIL_CONNECT_UNREACHABLE, stopMailboxWatch, watchMailbox, type MailConnectDeps } from './connect-mail'
 import type { PushAuthConfig } from './google-push-auth'
-import { runMailReader, type MailReaderDeps, type MailReaderSummary } from './mail-reader'
+import { MAILBOX_ROOM_MS, runMailReader, type MailReaderDeps, type MailReaderSummary } from './mail-reader'
 import {
   clearReaderWatch,
   listAllReadableMailboxes,
@@ -92,8 +92,6 @@ const WATCH_ROOM_MS = 30_000
 export const PUSH_MIN_INTERVAL_MS = 30_000
 /** A pushed read whose mailbox another run holds looks again this often. */
 export const PUSH_HELD_POLL_MS = 10_000
-/** Time left that starting a read needs; past it a mark stays for the next announcement or the cron. */
-const PUSH_READ_ROOM_MS = 120_000
 
 /** The reader's code when no access token could be had for a watch. */
 export const PUSH_TOKEN_UNAVAILABLE = 'MAIL_PUSH_TOKEN_UNAVAILABLE'
@@ -495,8 +493,9 @@ function msUntilDue(state: PushState, now: number): number | null {
  * sooner than PUSH_MIN_INTERVAL_MS after its last read started, and when no
  * other run holds it (looked at again every PUSH_HELD_POLL_MS). A mark some
  * read's claim cleared meanwhile is covered and needs nothing more. A
- * mailbox inside a wait, or one not due before the run's time is up, keeps
- * its mark for the next announcement or the cron.
+ * mailbox inside a wait, or one not due while the run has the time the
+ * reader begins a mailbox with (MAILBOX_ROOM_MS), keeps its mark for the
+ * next announcement or the cron.
  */
 export async function readPushedMailboxes(run: PushReadRun, deps: PushReadDeps = {}): Promise<MailReaderSummary[]> {
   const now = deps.now ?? Date.now
@@ -521,7 +520,7 @@ export async function readPushedMailboxes(run: PushReadRun, deps: PushReadDeps =
       }
     }
     if (due.length > 0) {
-      if (run.deadlineAt - now() < PUSH_READ_ROOM_MS) return passes
+      if (run.deadlineAt - now() < MAILBOX_ROOM_MS) return passes
       const passStart = now()
       const summary = await runMailReader(
         {
@@ -552,7 +551,7 @@ export async function readPushedMailboxes(run: PushReadRun, deps: PushReadDeps =
       continue
     }
     if (still.length === 0) return passes
-    if (now() + wait + PUSH_READ_ROOM_MS > run.deadlineAt) return passes
+    if (now() + wait + MAILBOX_ROOM_MS > run.deadlineAt) return passes
     await sleep(wait)
     pending = still
   }

@@ -62,6 +62,7 @@ import { MAIL_FETCH_MAX } from '@accounted/connect-contract'
 import {
   KEY_LIMITED_AFTER,
   MAILBOX_READER_DOOR,
+  MAILBOX_ROOM_MS,
   MAX_ATTEMPTS,
   MAX_LISTED_PER_MAILBOX,
   PAGE_LIMIT,
@@ -1125,11 +1126,12 @@ describe('bounds', () => {
     expect(connect.messages.length).toBe(MAX_LISTED_PER_MAILBOX / PAGE_LIMIT + 2)
   })
 
-  it('starts no read that could outlive the run', async () => {
+  it('begins no mailbox without the time to file from it: not tried, it goes first in the next run', async () => {
     const { connect, go } = setup([mailbox()], [page([message('m1', 'Faktura 1')])])
-    await go({ deadlineAt: NOW + 30_000 })
+    await go({ deadlineAt: NOW + MAILBOX_ROOM_MS - 1 })
     expect(claimMailbox).not.toHaveBeenCalled()
     expect(connect.fetch).not.toHaveBeenCalled()
+    expect((await go({ deadlineAt: NOW + MAILBOX_ROOM_MS })).filed).toBe(1)
   })
 
   it('leaves a mailbox inside its wait for later', async () => {
@@ -1218,7 +1220,7 @@ describe('the catch-up from the oldest open fiscal year', () => {
     expect(failuresRecorded()[0][1]).toMatchObject(held)
   })
 
-  it('reads only the catch-up of a mailbox on push, its new mail coming by push', async () => {
+  it('reads the new mail of a mailbox on push before its catch-up too: its claim has cleared the mark of an announcement nobody else reads', async () => {
     const pushedFresh = fresh({
       cursor: 'c-mid',
       backfillFrom: '2026-01-01',
@@ -1227,9 +1229,14 @@ describe('the catch-up from the oldest open fiscal year', () => {
       pushPendingAt: null,
       lastReadAt: new Date(NOW - 60_000).toISOString(),
     })
-    const { connect, go } = setup([pushedFresh], [page([], 'c-next', true)])
-    await go({ push: true, pushFallback: { intervalMs: 3_600_000, pushSeenWithinMs: 21_600_000 } })
-    expect(connect.messages.map((m) => m.body.cursor)).toEqual(['c-mid'])
+    // Announced after the run had listed the mailbox, or in a read that Connect refused.
+    const { connect, go } = setup([pushedFresh], [page([message('m-new', 'Faktura 9')], 'n-1', true), page([], 'n-1', true), page([], 'c-next', true)])
+    const cron = { push: true, pushFallback: { intervalMs: 3_600_000, pushSeenWithinMs: 21_600_000 } }
+    await go(cron)
+    expect(vi.mocked(claimMailbox).mock.calls[0][3]).toMatchObject({ clearPushMark: true })
+    expect(fileMail.mock.calls.map((c) => c[1].dedupeKey)).toEqual(['m-new'])
+    await go(cron)
+    expect(connect.messages.map((m) => m.body.since ?? m.body.cursor)).toEqual([NEW_MAIL_SINCE, NEW_MAIL_SINCE, 'c-mid'])
   })
 
   it(`begins a catch-up only while fewer than ${MAX_CATCH_UPS} are under way, and never on a push`, async () => {
@@ -1468,6 +1475,13 @@ describe('the catch-up from the oldest open fiscal year', () => {
     // It has passed the newest mail, though the new mail pass filed it: gone once more, it starts from there.
     await go()
     expect(connect.messages.at(-1)?.body.since).toBe('2026-12-14')
+  })
+
+  it('never moves the mark past now: a restart from an imported mail dated ahead would find nothing', async () => {
+    const dated = (id: string, receivedAt: string) => message(id, 'Hej', undefined, { receivedAt })
+    const { go } = setup([mailbox(MAILBOX_A, { cursor: 'h-1' })], [page([dated('m-ahead', '2027-03-01T08:00:00Z'), dated('m-1', '2026-12-16T09:00:00Z')], 'h-2')])
+    await go()
+    expect(vi.mocked(saveReadPosition).mock.calls.map((c) => c[2].newestFiledAt)).toEqual(['2026-12-16T09:00:00Z'])
   })
 
   it('reads all that came while a mailbox was away too long for the history, its new mail beside it', async () => {
