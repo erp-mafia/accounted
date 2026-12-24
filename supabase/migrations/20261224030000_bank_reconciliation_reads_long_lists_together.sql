@@ -326,23 +326,32 @@ BEGIN
     FROM unnest(p_entry_ids) AS c(id)
     -- A hashed lookup; x.id is never NULL, so NOT IN is NOT EXISTS.
     WHERE c.id NOT IN (
+      WITH links AS MATERIALIZED (
+        SELECT l.journal_entry_id, l.transaction_id, l.role, l.allocated_amount
+        FROM public.transaction_voucher_links l
+        WHERE l.company_id = p_company_id
+      ),
+      -- The bank rows on this account among those the links name. Each is
+      -- looked up once, by its id: joined, the planner, which expects far
+      -- more of them, may read the bank rows of every company instead.
+      rows_here AS MATERIALIZED (
+        SELECT b.id
+        FROM (SELECT DISTINCT k.transaction_id AS id FROM links k) b
+        CROSS JOIN LATERAL (
+          SELECT 1
+          FROM public.transactions t
+          JOIN public.cash_accounts ca ON ca.id = t.cash_account_id
+          WHERE t.id = b.id
+            AND ca.ledger_account = p_account_number
+            AND ca.currency = 'SEK'
+          OFFSET 0
+        ) t
+      )
       SELECT x.id
       FROM (
         SELECT l.journal_entry_id AS id, true AS link, -l.allocated_amount AS amount,
-               l.role = 'bank_line' AND l.transaction_id IN (
-                 SELECT t.id
-                 FROM (
-                   SELECT DISTINCT k.transaction_id AS id
-                   FROM public.transaction_voucher_links k
-                   WHERE k.company_id = p_company_id
-                 ) k
-                 JOIN public.transactions t ON t.id = k.id
-                 JOIN public.cash_accounts ca ON ca.id = t.cash_account_id
-                 WHERE ca.ledger_account = p_account_number
-                   AND ca.currency = 'SEK'
-               ) AS here
-        FROM public.transaction_voucher_links l
-        WHERE l.company_id = p_company_id
+               l.role = 'bank_line' AND l.transaction_id IN (SELECT h.id FROM rows_here h) AS here
+        FROM links l
         UNION ALL
         SELECT a.journal_entry_id, false, a.debit - a.credit, true
         FROM public.ledger_account_entries a
