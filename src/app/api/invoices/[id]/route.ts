@@ -205,7 +205,9 @@ export const PATCH = withRouteContext<{ params: Promise<{ id: string }> }>(
             return rest
           })()
         : build.invoiceFields
-    const linkChanged = updateFields.payment_link_url !== (existing.payment_link_url ?? null)
+    // Omitted = the person did not touch the link.
+    const linkChanged =
+      input.payment_link_url !== undefined && updateFields.payment_link_url !== (existing.payment_link_url ?? null)
     const { data: updated, error: updateError } = await supabase
       .from('invoices')
       .update({
