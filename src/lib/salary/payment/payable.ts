@@ -76,8 +76,6 @@ interface EarlierPayment {
   answer_lost: boolean
   /** Of one that ended: what a person has said since, on the correction. */
   said: SaidPaid | null
-  /** And what was last said of it on another correction. */
-  said_before: SaidPaid | null
 }
 
 /** One employee's pay on one run of the chain. */
@@ -106,18 +104,24 @@ export interface OpenEarlierPay extends EarlierPay {
   answer_lost: boolean
 }
 
+/** One that ended without paying. */
+export interface EndedEarlierPay extends EarlierPay {
+  /** When somebody last answered about it on the correction: only a person who has seen that answer changes it. */
+  answered_at: string | null
+}
+
 /** What a person has to say of an employee whose bank payment ended without paying. */
 export interface AskedPay {
   /** The payments that ended. */
-  ended: EarlierPay[]
+  ended: EndedEarlierPay[]
   /** What the chain's other bank payments have paid the employee, or still may: part of the answer, which is never less. */
   by_bank: number
   /** What the runs make likely that the employee has got, the least first: the answers to choose from. */
   likely: number[]
+  /** Their salary on the runs, null when a correction among them has changed it. */
+  salary: number | null
   /** The answer; null while nobody has given one, or a payment has ended since. */
   said: SaidPaid | null
-  /** What was last said on a correction before this one: they may have got more since. */
-  said_before: SaidPaid | null
   /** When each payment file that may have paid them was made: one of a run they were on, unless a bank payment to them was made on it since. */
   files: string[]
 }
@@ -181,27 +185,32 @@ export function likelyAmounts(amounts: readonly number[], byBank: number): numbe
 /** What one employee was paid by the runs they are on: the rule of this module's header. */
 function paidToEmployee(rows: ReadonlyArray<EarlierPayRow>): PaidBeforeEntry {
   const name = rows.find((row) => row.name)?.name ?? ''
-  const largestNet = Math.max(0, ...rows.map(effectiveNetOre))
-  const ended = rows.flatMap((row) => (row.payment && hasEnded(row.payment) ? [{ ...row.payment, net: effectiveNetOre(row) }] : []))
-  if (ended.length === 0) return { amount: largestNet, name, asked: null }
+  const nets = rows.map(effectiveNetOre)
+  const ended = rows.flatMap(({ payment }) => (payment && hasEnded(payment) ? [payment] : []))
+  if (ended.length === 0) return { amount: Math.max(0, ...nets), name, asked: null }
 
   const by_bank = sumOre(rows.flatMap(({ payment }) => (payment && !hasEnded(payment) ? [payment.amount] : [])))
+  // The salary of a run, and what they had when a payment of it that ended was made. Not of a run before the last
+  // bank payment that counts: the salary of that one's run has all they had by then.
+  const lastByBank = rows.findIndex(({ payment }) => payment && !hasEnded(payment))
+  const likely = (lastByBank < 0 ? rows : rows.slice(0, lastByBank + 1)).flatMap((row) => {
+    const net = effectiveNetOre(row)
+    return row.payment && hasEnded(row.payment) ? [net - row.payment.amount, net] : [net]
+  })
   // An answer is written on every payment that had ended. One without it ended
   // since, and two that differ were given on different knowledge: it is asked again.
   const answers = ended.flatMap(({ said }) => said ?? [])
   const agreed = answers.length === ended.length && answers.every(({ amount }) => amount === answers[0].amount)
   const said = agreed ? { amount: answers[0].amount, at: answers.map(({ at }) => at).sort().at(-1)! } : null
-  const said_before = ended.flatMap(({ said_before }) => said_before ?? []).sort((a, b) => a.at.localeCompare(b.at)).at(-1) ?? null
   return {
     amount: said?.amount ?? by_bank,
     name,
     asked: {
-      ended: ended.map(({ id, salary_run_id, amount }) => ({ payment_order_id: id, salary_run_id, employee_id: rows[0].employee_id, name, amount })),
+      ended: ended.map(({ id, salary_run_id, amount, said }) => ({ payment_order_id: id, salary_run_id, employee_id: rows[0].employee_id, name, amount, answered_at: said?.at ?? null })),
       by_bank,
-      // Nothing more than that, what each payment that ended was to be added to, what was said before, or all of it.
-      likely: likelyAmounts([by_bank, ...ended.map(({ net, amount }) => net - amount), said_before?.amount ?? by_bank, largestNet], by_bank),
+      likely: likelyAmounts([by_bank, ...likely], by_bank),
+      salary: nets.every((net) => net === nets[0]) ? nets[0] : null,
       said,
-      said_before,
       files: rows.flatMap(({ payment, file_made_at }) =>
         file_made_at && (!payment || (hasEnded(payment) && Date.parse(payment.created_at) < Date.parse(file_made_at))) ? [file_made_at] : [],
       ),
@@ -211,8 +220,9 @@ function paidToEmployee(rows: ReadonlyArray<EarlierPayRow>): PaidBeforeEntry {
 
 /**
  * What the chain paid each employee, with the payments the bank still may
- * make. `chain` holds each run's roster. Pure, so the rule is tested without a
- * database; salary_run_payable_amounts is the same rule in SQL.
+ * make. `chain` holds each run's roster, the corrected run's first. Pure, so
+ * the rule is tested without a database; salary_run_payable_amounts is the same
+ * rule in SQL.
  */
 export function paidBeforeFromChain(
   chain: ReadonlyArray<ReadonlyArray<EarlierPayRow>>,
@@ -359,11 +369,10 @@ async function readChainPayments(
     error: null,
   }))
   if (answers.error) throw answers.error
-  // Read newest first: the first of each payment is the answer that holds.
-  const [said, saidBefore] = [new Map<string, SaidPaid>(), new Map<string, SaidPaid>()]
+  // Read newest first: the first of each payment is the answer that holds. One given on another correction was not about this one.
+  const said = new Map<string, SaidPaid>()
   for (const { payment_order_id, detail, occurred_at } of answers.data) {
-    const holds = detail?.salary_run_id === correctionId ? said : saidBefore
-    if (!holds.has(payment_order_id)) holds.set(payment_order_id, { amount: roundOre(Number(detail?.amount)), at: occurred_at })
+    if (detail?.salary_run_id === correctionId && !said.has(payment_order_id)) said.set(payment_order_id, { amount: roundOre(Number(detail.amount)), at: occurred_at })
   }
   return new Map(
     [...speaking].map(([pay, { id, salary_run_id, status, amount, outcome_unknown_at, created_at }]) => [
@@ -376,7 +385,6 @@ async function readChainPayments(
         created_at,
         answer_lost: Boolean(outcome_unknown_at),
         said: said.get(id) ?? null,
-        said_before: saidBefore.get(id) ?? null,
       },
     ]),
   )
@@ -456,6 +464,10 @@ export async function loadCorrectionPaidBefore(
 /** Why a correction is not paid while an earlier pay is not known (earlierPayUnknown), for the dashboard's legacy `{ error }` envelope. */
 export const EARLIER_PAY_UNKNOWN_SV =
   'En bankbetalning på den tidigare körningen nekades eller avbröts. Svara på rättelsens sida hur mycket av lönen som är betalt, så betalas rätt belopp.'
+
+/** Why no payment file is made as before once an answer has come after the last one, for the same envelope. */
+export const ANSWERED_SINCE_FILE_SV =
+  'Svaret om den tidigare lönen har ändrats sedan betalfilen skapades. Har den filen godkänts i banken, betala resten i internetbanken. Annars kan du skapa en ny version av filen i formatet ISO 20022 (pain.001).'
 
 /** A correction that raises nobody's net: nothing for a payment to pay. */
 export const CORRECTION_NOTHING_TO_PAY_SV = 'Rättelsen ger ingen skillnad att betala ut jämfört med den tidigare körningen.'

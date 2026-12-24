@@ -6,7 +6,7 @@ import {
 } from '@/lib/salary/payment/build-payment-file'
 import { fileResponse } from '@/lib/api/file-response'
 import { SALARY_IN_BANK_PAYMENT_FILE_SV } from '@/lib/salary/payment/in-bank-payment'
-import { CORRECTION_NOTHING_TO_PAY_SV, EARLIER_PAY_UNKNOWN_SV } from '@/lib/salary/payment/payable'
+import { ANSWERED_SINCE_FILE_SV, CORRECTION_NOTHING_TO_PAY_SV, EARLIER_PAY_UNKNOWN_SV } from '@/lib/salary/payment/payable'
 import { validateBody } from '@/lib/api/validate'
 import { NewSalaryPaymentFileVersionSchema } from '@/lib/api/schemas'
 
@@ -64,7 +64,7 @@ function legacyError(result: SalaryPaymentFileError): NextResponse {
       return NextResponse.json(
         {
           error: result.details.answered_since
-            ? 'Svaret om den tidigare lönen har ändrats sedan betalfilen skapades. Skapa en ny version av filen om den tidigare inte har godkänts i banken. Har den godkänts, betala resten i internetbanken.'
+            ? ANSWERED_SINCE_FILE_SV
             : 'Bekräfta att den tidigare betalfilen inte har godkänts i banken innan du skapar en ny version.',
         },
         { status: 400 },

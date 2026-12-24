@@ -26,8 +26,12 @@ const get = () => GET(createMockRequest(URL), params)
 const post = (body: unknown) => POST(createMockRequest(URL, { method: 'POST', body }), params)
 
 type ErrorBody = { error: { code: string; message: string } }
-const KNOWN = { asked: [{ employee_id: 'emp-1', left: null }], open: [], file_made_on: null }
-const answersOf = (answer: Record<string, unknown>) => ({ answers: [{ payment_order_ids: [ORDER], amount: 0, was: null, ...answer }] })
+const KNOWN = { asked: [{ employee_id: 'emp-1', left: null }], open: [], file_made_at: null }
+const SEEN = '2026-10-26T08:00:00.123456+00:00'
+const answersOf = (answer: Record<string, unknown>, file_made_at: unknown = null) => ({
+  file_made_at,
+  answers: [{ payments: [{ payment_order_id: ORDER, answered_at: null }], amount: 0, ...answer }],
+})
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -54,9 +58,12 @@ describe('/api/salary/runs/[id]/payment/earlier-pay', () => {
     expect(await parseJsonResponse<ErrorBody>(await get())).toMatchObject({ status: 404, body: { error: { code: 'SALARY_RUN_NOT_FOUND' } } })
   })
 
-  it('answers 400 without an answer or a payment, for an id that is none and for an amount that is no amount of money', async () => {
-    const wrong = [{ payment_order_ids: [] }, { payment_order_ids: ['o-1'] }, { amount: undefined }, { amount: null }, { amount: '100' }, { amount: -1 }, { amount: 0.001 }, { was: undefined }]
-    for (const body of [{}, { answers: [] }, ...wrong.map(answersOf)]) {
+  it('answers 400 without an answer, a payment or what the person saw, for an id that is none and for an amount that is no amount of money', async () => {
+    const wrongPayments = [[], [ORDER], [{ payment_order_id: 'o-1', answered_at: null }], [{ payment_order_id: ORDER }], [{ payment_order_id: ORDER, answered_at: 'yesterday' }]]
+    const wrongAmounts = [undefined, null, '100', -1, 0.001]
+    const { answers } = answersOf({})
+    const wrong = [{}, { answers }, { file_made_at: null }, { file_made_at: null, answers: [] }, { file_made_at: '2026-10-26', answers }]
+    for (const body of [...wrong, ...wrongPayments.map((payments) => answersOf({ payments })), ...wrongAmounts.map((amount) => answersOf({ amount }))]) {
       expect((await post(body)).status).toBe(400)
     }
     expect(earlier.answer).not.toHaveBeenCalled()
@@ -68,13 +75,14 @@ describe('/api/salary/runs/[id]/payment/earlier-pay', () => {
     expect(earlier.answer).not.toHaveBeenCalled()
   })
 
-  it('takes the answers as the person\'s own', async () => {
+  it('takes the answers as the person\'s own, with what they saw to the microsecond', async () => {
     earlier.answer.mockResolvedValue({ ok: true, data: KNOWN })
-    for (const [amount, was] of [[0, null], [28000, 0], [12345.67, 28000]]) {
-      expect(await parseJsonResponse(await post(answersOf({ amount, was })))).toMatchObject({ status: 200, body: { data: KNOWN } })
+    for (const [amount, answered_at, fileMadeAt] of [[0, null, null], [28000, SEEN, null], [12345.67, SEEN, SEEN]]) {
+      const payments = [{ payment_order_id: ORDER, answered_at }]
+      expect(await parseJsonResponse(await post(answersOf({ payments, amount }, fileMadeAt)))).toMatchObject({ status: 200, body: { data: KNOWN } })
       expect(earlier.answer).toHaveBeenLastCalledWith(
         expect.objectContaining({ companyId: 'company-1', userId: 'user-1' }),
-        { salaryRunId: RUN, answers: [{ paymentOrderIds: [ORDER], amount, was }] },
+        { salaryRunId: RUN, fileMadeAt, answers: [{ payments, amount }] },
       )
     }
   })

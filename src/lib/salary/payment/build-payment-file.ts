@@ -289,8 +289,7 @@ interface RunRow {
   payment_date: string
   /** The run's pain.001 version (20261015230000); absent before the column existed. */
   payment_file_version?: number | null
-  /** The run's latest payment file. */
-  payment_file_format?: string | null
+  /** When the run's latest payment file was made. */
   payment_file_generated_at?: string | null
   /** The posted salary verifikat of a booked run: its net pay credit names the paying account. */
   salary_entry_id?: string | null
@@ -612,11 +611,6 @@ export async function buildSalaryPaymentFile(
   const paidBefore = chain.paidBefore
   const unknown = earlierPayUnknown(runEmployees, paidBefore)
   if (unknown.length > 0) return fail('EARLIER_PAY_UNKNOWN', format, { employees: unknown })
-  // An answer changes what the file pays. Under the ids of the file made before
-  // it the bank may refuse this one as a duplicate, and nothing would say so.
-  const fileMadeAt = runRow.payment_file_format === 'pain001' ? runRow.payment_file_generated_at : null
-  const answeredSince = fileMadeAt && [...(paidBefore?.byEmployee.values() ?? [])].some(({ asked }) => asked?.said && Date.parse(asked.said.at) > Date.parse(fileMadeAt))
-  if (answeredSince && format === 'pain001' && !input.newVersion) return fail('NEW_VERSION_UNCONFIRMED', format, { answered_since: true })
 
   // 7. Bank details, but only for employees who actually appear in the file
   // (positive payout). A zero-net employee is filtered out below, so missing
@@ -650,6 +644,12 @@ export async function buildSalaryPaymentFile(
       correction: { corrects_run_id: correction.correctsRunId, overpaid: correction.overpaid, open: correction.open },
     })
   }
+  // An answer changes what is left to pay, and a file made after it pays
+  // everybody on the correction again, also those the file before it has paid.
+  // So only a new version is made then: it asks whether that file was approved.
+  const fileMadeAt = runRow.payment_file_generated_at
+  const answeredSince = fileMadeAt && [...(paidBefore?.byEmployee.values() ?? [])].some(({ asked }) => asked?.said && Date.parse(asked.said.at) > Date.parse(fileMadeAt))
+  if (answeredSince && !input.newVersion) return fail('NEW_VERSION_UNCONFIRMED', format, { answered_since: true })
 
   const missingBank = paid.filter(({ sre }) => !sre.employee?.clearing_number || !sre.employee?.bank_account_number)
   if (missingBank.length > 0) {
@@ -684,7 +684,7 @@ export async function buildSalaryPaymentFile(
   if (correction) {
     warnings.push(CORRECTION_DIFFERENCE_ONLY_SV)
     if (skipped > 0) {
-      warnings.push(`${skipped} anställd(a) utan skillnad mot den tidigare körningen ingår inte i filen.`)
+      warnings.push(`${skipped} anställd(a) utan något kvar att betala ingår inte i filen.`)
     }
     warnings.push(...openEarlierPaySentencesSv(correction.open, (amount) => formatCurrency(amount)))
     const overpaidSentence = overpaidSentenceSv(correction.overpaid, (amount) => formatCurrency(amount))

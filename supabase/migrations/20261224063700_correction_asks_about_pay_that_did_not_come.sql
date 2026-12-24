@@ -32,8 +32,8 @@
 --      pay of one of its employees is not known, or the bank has paid them less
 --      than the run is to. What it does is now a function of its own,
 --      mark_salary_run_paid_by_bank, which the answer runs too;
---   5. adds answer_earlier_salary_pay, which writes the answer and takes away
---      the payments it outdates that the bank does not have yet;
+--   5. adds answer_earlier_salary_pay, which writes the answer, when what it
+--      was given on still holds, and takes away the payments it outdates;
 --   6. replaces refuse_salary_payment_file_in_bank_payment: a payment file of a
 --      correction is kept only when it pays what the answers leave to pay, and
 --      no file is kept beside bank payments prepared at the same moment.
@@ -484,13 +484,20 @@ REVOKE ALL ON FUNCTION public.salary_run_paid_by_bank() FROM PUBLIC, anon, authe
 -- 5. answer_earlier_salary_pay(): how much an employee has got
 -- ---------------------------------------------------------------------------
 -- p_salary_run_id is the correction the answer is given on. p_answers holds one
--- {payment_order_id, amount} for every payment that ended, the same amount for
--- all of one employee's: everything they have got of this salary but the
--- correction's own bank payments. The caller (lib/salary/payment/earlier-pay.ts)
--- has read the payments as ones of the correction's chain.
+-- {payment_order_id, answered_at, amount} for every payment that ended, the same
+-- amount for all of one employee's: everything they have got of this salary but
+-- the correction's own bank payments. answered_at and p_file_made_at are what
+-- the person saw: the last answer about the payment, and the correction's
+-- payment file. The caller (lib/salary/payment/earlier-pay.ts) has read the
+-- payments as ones of the correction's chain.
+--
+-- After it, no payment of the correction to one of them can be signed with
+-- another amount than what is left: one not at the bank yet goes, and while one
+-- waits there for a BankID no answer is taken.
 CREATE OR REPLACE FUNCTION public.answer_earlier_salary_pay(
   p_company_id    uuid,
   p_salary_run_id uuid,
+  p_file_made_at  timestamptz,
   p_answers       jsonb,
   p_user_id       uuid DEFAULT NULL
 )
@@ -504,6 +511,7 @@ DECLARE
   v_actor       uuid := COALESCE(p_user_id, auth.uid());
   v_caller_role text;
   v_status      text;
+  v_file_made   timestamptz;
 BEGIN
   -- 1. Actor + tenant guard, as in create_salary_payment_orders.
   IF v_jwt_role IN ('anon', 'authenticated') THEN
@@ -534,7 +542,7 @@ BEGIN
 
   -- 2. The correction, locked: no payment of it is prepared, and no payment
   --    file of it kept, beside the answer.
-  SELECT sr.status INTO v_status
+  SELECT sr.status, sr.payment_file_generated_at INTO v_status, v_file_made
     FROM public.salary_runs sr
    WHERE sr.id = p_salary_run_id AND sr.company_id = p_company_id
      FOR UPDATE;
@@ -546,7 +554,46 @@ BEGIN
     RETURN jsonb_build_object('ok', false, 'code', 'run_corrected');
   END IF;
 
-  -- 3. The answer, on each payment's own log.
+  -- 3. What the person saw still holds: nobody has answered since, and no
+  --    payment file has been made that they would not have counted.
+  IF v_file_made IS DISTINCT FROM p_file_made_at OR EXISTS (
+    SELECT 1
+      FROM jsonb_to_recordset(p_answers) AS a(payment_order_id uuid, answered_at timestamptz)
+     WHERE a.answered_at IS DISTINCT FROM (
+             SELECT max(e.occurred_at) FROM public.payment_order_events e
+              WHERE e.payment_order_id = a.payment_order_id
+                AND e.company_id = p_company_id
+                AND e.event_type = 'earlier_pay_answered'
+                AND e.detail ->> 'salary_run_id' = p_salary_run_id::text)
+  ) THEN
+    RETURN jsonb_build_object('ok', false, 'code', 'changed');
+  END IF;
+
+  -- 4. The correction's own payments that the bank does not have, locked, so
+  --    that none is claimed for a signing beside the answer. One that waits
+  --    for a BankID, or comes back from it, would be signed with the amount it
+  --    has: it is signed or cancelled first.
+  PERFORM 1
+     FROM public.payment_orders po
+    WHERE po.company_id = p_company_id
+      AND po.salary_run_id = p_salary_run_id
+      AND po.purpose = 'salary'
+      AND po.status IN ('draft', 'approved')
+    ORDER BY po.id
+      FOR NO KEY UPDATE;
+  IF EXISTS (
+    SELECT 1
+      FROM jsonb_to_recordset(p_answers) AS a(payment_order_id uuid)
+      JOIN public.payment_orders ended ON ended.id = a.payment_order_id AND ended.company_id = p_company_id
+      JOIN public.payment_orders own ON own.employee_id = ended.employee_id AND own.company_id = p_company_id
+     WHERE own.salary_run_id = p_salary_run_id
+       AND own.purpose = 'salary'
+       AND own.status IN ('submitted', 'awaiting_signature')
+  ) THEN
+    RETURN jsonb_build_object('ok', false, 'code', 'in_signing');
+  END IF;
+
+  -- 5. The answer, on each payment's own log.
   INSERT INTO public.payment_order_events (company_id, payment_order_id, event_type, actor_user_id, detail, occurred_at)
   SELECT po.company_id, po.id, 'earlier_pay_answered', v_actor,
          jsonb_build_object('salary_run_id', p_salary_run_id, 'amount', a.amount), clock_timestamp()
@@ -556,9 +603,8 @@ BEGIN
      AND po.purpose = 'salary'
      AND po.status IN ('rejected', 'failed', 'cancelled');
 
-  -- 4. The correction's own payments that the bank does not have yet and that no
-  --    longer pay what is left go, approved or not: an approved one could be
-  --    signed with an amount the answer has changed.
+  -- 6. The payments locked above that no longer pay what is left go, approved
+  --    or not.
   WITH outdated AS (
     SELECT po.id, po.status
       FROM public.payment_orders po
@@ -568,7 +614,6 @@ BEGIN
        AND po.purpose = 'salary'
        AND po.status IN ('draft', 'approved')
        AND po.amount <> pa.payable
-       FOR NO KEY UPDATE OF po
   ), gone AS (
     UPDATE public.payment_orders po
        SET status = 'cancelled', cancelled_at = now(), cancelled_by = v_actor
@@ -581,7 +626,7 @@ BEGIN
          jsonb_build_object('reason', 'earlier_pay_answered')
     FROM outdated;
 
-  -- 5. The bank may have paid everyone else already: with the last answer the
+  -- 7. The bank may have paid everyone else already: with the last answer the
   --    correction is paid.
   IF EXISTS (
     SELECT 1 FROM public.payment_orders po
@@ -597,8 +642,8 @@ BEGIN
 END;
 $function$;
 
-REVOKE ALL ON FUNCTION public.answer_earlier_salary_pay(uuid, uuid, jsonb, uuid) FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.answer_earlier_salary_pay(uuid, uuid, jsonb, uuid) TO service_role;
+REVOKE ALL ON FUNCTION public.answer_earlier_salary_pay(uuid, uuid, timestamptz, jsonb, uuid) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.answer_earlier_salary_pay(uuid, uuid, timestamptz, jsonb, uuid) TO service_role;
 
 -- ---------------------------------------------------------------------------
 -- 6. A payment file of a correction pays what the answers leave to pay

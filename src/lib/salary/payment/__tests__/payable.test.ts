@@ -24,7 +24,7 @@ function row(employee_id: string, net: number, name = employee_id, tax = 0, over
 function paidBy(
   status: PaymentOrderStatus,
   of: ReturnType<typeof row>,
-  { said = null, amount = of.net_salary, answer_lost = false, said_before = null }: { said?: number | null; amount?: number; answer_lost?: boolean; said_before?: number | null } = {},
+  { said = null, amount = of.net_salary, answer_lost = false }: { said?: number | null; amount?: number; answer_lost?: boolean } = {},
 ): EarlierPayRow {
   return {
     ...of,
@@ -36,7 +36,6 @@ function paidBy(
       created_at: '2026-10-22T08:00:00Z',
       answer_lost,
       said: said === null ? null : { amount: said, at: '2026-10-24T08:00:00Z' },
-      said_before: said_before === null ? null : { amount: said_before, at: '2026-10-23T08:00:00Z' },
     },
   }
 }
@@ -115,6 +114,7 @@ describe('paidBeforeFromChain', () => {
 
   const anna = row('anna', 30000, 'Anna Andersson')
   const raised = row('anna', 31000, 'Anna Andersson')
+  const lowered = row('anna', 28000, 'Anna Andersson')
   /** What Anna was paid by the runs, the corrected run first. */
   const paidTo = (...runs: EarlierPayRow[]) => paidBeforeFromChain(runs.map((run) => [run])).byEmployee.get('anna')!
 
@@ -136,16 +136,16 @@ describe('paidBeforeFromChain', () => {
         amount: 0,
         name: 'Anna Andersson',
         asked: {
-          ended: [{ payment_order_id: `${status}-anna-30000`, salary_run_id: 'run-0', employee_id: 'anna', name: 'Anna Andersson', amount: 30000 }],
+          ended: [{ payment_order_id: `${status}-anna-30000`, salary_run_id: 'run-0', employee_id: 'anna', name: 'Anna Andersson', amount: 30000, answered_at: null }],
           by_bank: 0,
           likely: [0, 30000],
+          salary: 30000,
           said: null,
-          said_before: null,
           files: [],
         },
       })
       for (const said of [0, 12000.5, 30000, 45000]) {
-        expect(paidTo(paidBy(status, anna, { said }))).toMatchObject({ amount: said, asked: { said: { amount: said } } })
+        expect(paidTo(paidBy(status, anna, { said }))).toMatchObject({ amount: said, asked: { said: { amount: said }, ended: [{ answered_at: '2026-10-24T08:00:00Z' }] } })
       }
     }
   })
@@ -159,29 +159,28 @@ describe('paidBeforeFromChain', () => {
       // It was the correction's payment of the difference that the bank refused.
       [[paidBy('rejected', raised, { amount: 1000 }), paidBy('executed', anna)], { by_bank: 30000, likely: [30000, 31000] }],
       [[paidBy('rejected', raised, { amount: 1000 }), anna], { by_bank: 0, likely: [0, 30000, 31000] }],
-      // The correction has no payment on record: by hand it paid the difference, all of it, or nothing.
-      [[raised, paidBy('rejected', anna)], { by_bank: 0, likely: [0, 31000] }],
-      [[paidBy('rejected', raised), paidBy('cancelled', anna)], { by_bank: 0, likely: [0, 31000] }],
-      // The first salary came by hand, and then the difference did not.
+      // The correction has no payment on record: by hand it paid what was left, or nothing, after the first came by hand, or not.
+      [[raised, paidBy('rejected', anna)], { by_bank: 0, likely: [0, 30000, 31000] }],
+      [[lowered, paidBy('rejected', anna)], { by_bank: 0, likely: [0, 28000, 30000] }],
+      [[paidBy('rejected', raised), paidBy('cancelled', anna)], { by_bank: 0, likely: [0, 30000, 31000] }],
       [[paidBy('rejected', raised, { amount: 1000 }), paidBy('cancelled', anna)], { by_bank: 0, likely: [0, 30000, 31000] }],
+      // The first came by hand, in part. The bank refused the rest on the correction, and has paid it on the one after.
+      [[paidBy('rejected', raised, { amount: 18500 }), paidBy('cancelled', anna)], { by_bank: 0, likely: [0, 12500, 30000, 31000] }],
+      [[paidBy('executed', raised, { amount: 18500 }), paidBy('rejected', raised, { amount: 18500 }), paidBy('cancelled', anna)], { by_bank: 18500, likely: [18500, 31000] }],
     ]
     for (const [runs, expected] of cases) {
       expect(paidTo(...runs)).toMatchObject({ amount: expected.by_bank, asked: { ...expected, said: null } })
     }
   })
 
-  it('offers what was said on an earlier correction, and tells it: they may have got more since', () => {
-    expect(paidTo(raised, paidBy('rejected', anna, { said_before: 5000 }))).toMatchObject({
-      amount: 0,
-      asked: { said: null, said_before: { amount: 5000, at: '2026-10-23T08:00:00Z' }, likely: [0, 5000, 31000] },
-    })
-    expect(paidTo(paidBy('rejected', raised, { amount: 1000, said_before: 5000 }), anna).asked!.likely).toEqual([0, 5000, 30000, 31000])
-    // Never less than the bank has paid since.
-    expect(paidTo(paidBy('executed', raised, { amount: 26000 }), paidBy('rejected', anna, { said_before: 5000 })).asked!.likely).toEqual([26000, 31000])
-    // The newest of them.
-    const saidOn = (of: EarlierPayRow, at: string) => ({ ...of, payment: { ...of.payment!, said_before: { amount: Number(at.slice(8, 10)), at } } })
-    const [older, newer] = [saidOn(paidBy('rejected', anna), '2026-10-23T08:00:00Z'), saidOn(paidBy('rejected', raised), '2026-10-24T08:00:00Z')]
-    for (const runs of [[older, newer], [newer, older]]) expect(paidTo(...runs).asked!.said_before!.amount).toBe(24)
+  it('names their earlier salary only while it is one amount: a correction that changed it leaves two', () => {
+    const salaryOf = (...runs: EarlierPayRow[]) => paidTo(...runs).asked!.salary
+    expect(salaryOf(paidBy('rejected', anna))).toBe(30000)
+    expect(salaryOf(anna, paidBy('rejected', anna))).toBe(30000)
+    for (const changed of [raised, lowered]) {
+      expect(salaryOf(changed, paidBy('rejected', anna))).toBeNull()
+      expect(salaryOf(anna, changed, paidBy('rejected', anna))).toBeNull()
+    }
   })
 
   it('tells each payment file that may have paid them: one of a run without a bank payment to them, or made since it', () => {
@@ -430,11 +429,8 @@ describe('loadCorrectionPaidBefore', () => {
     expect(await answerOn([])).toBeNull()
     expect(await answerOn([first])).toEqual({ amount: 0, at: '2026-10-24T08:00:00Z' })
     expect(await answerOn([first, said('e2', 'o1', 12500.5, '2026-10-25T08:00:00Z')])).toEqual({ amount: 12500.5, at: '2026-10-25T08:00:00Z' })
-    // The correction of the correction asks anew: money may have come since, by hand. It tells the newest answer before it.
-    const again = { id: 'run-c2', corrects_run_id: 'run-c1' }
-    expect(await answerOn([first], again)).toBeNull()
-    const before = (await paidBeforeOf(books(refused, [first, said('e2', 'o1', 12500.5, '2026-10-25T08:00:00Z')]), again)).byEmployee.get('anna')!.asked!
-    expect(before.said_before).toEqual({ amount: 12500.5, at: '2026-10-25T08:00:00Z' })
+    // The correction of the correction asks anew: money may have come since, by hand.
+    expect(await answerOn([first], { id: 'run-c2', corrects_run_id: 'run-c1' })).toBeNull()
     // Any other event of the payment is no answer, nor is another company's.
     expect(await answerOn([said('e1', 'o1', 0, '2026-10-24T08:00:00Z', { event_type: 'status_changed' })])).toBeNull()
     expect(await answerOn([said('e1', 'o1', 0, '2026-10-24T08:00:00Z', { company_id: 'company-2' })])).toBeNull()

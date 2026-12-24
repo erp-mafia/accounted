@@ -190,12 +190,33 @@ async function corrected(runId: string): Promise<string> {
   return runId
 }
 
-/** What a person says on a correction that an employee has got, of each payment to them that ended without paying. */
-async function answer(c: Company, correctionId: string, orderIds: string | string[], amount: unknown, userId = c.userId) {
-  const answers = [orderIds].flat().map((payment_order_id) => ({ payment_order_id, amount }))
-  const { rows } = await getPool().query<{ result: { ok: boolean; code?: string } }>(
-    `SELECT public.answer_earlier_salary_pay($1, $2, $3::jsonb, $4) AS result`,
-    [c.companyId, correctionId, JSON.stringify(answers), userId],
+/** What the correction's page shows now: when its payment file was made, and when each payment was last answered about. */
+async function seen(correctionId: string, orderIds: string[]) {
+  const { rows } = await getPool().query<{ file_made_at: string | null; answered_at: Record<string, string> | null }>(
+    `SELECT (SELECT payment_file_generated_at::text FROM public.salary_runs WHERE id = $1::uuid) AS file_made_at,
+            (SELECT jsonb_object_agg(payment_order_id, answered_at) FROM (
+               SELECT payment_order_id, max(occurred_at)::text AS answered_at FROM public.payment_order_events
+                WHERE payment_order_id = ANY($2::uuid[]) AND event_type = 'earlier_pay_answered' AND detail ->> 'salary_run_id' = $1::text
+                GROUP BY payment_order_id) last) AS answered_at`,
+    [correctionId, orderIds],
+  )
+  return rows[0]!
+}
+
+/** What a person says on a correction that an employee has got, of each payment to them that ended without paying: on what the page shows now, unless they saw it before. */
+async function answer(
+  c: Company,
+  correctionId: string,
+  orderIds: string | string[],
+  amount: unknown,
+  { userId = c.userId, saw, db = getPool() }: { userId?: string; saw?: Awaited<ReturnType<typeof seen>>; db?: Pick<Pool, 'query'> } = {},
+) {
+  const ids = [orderIds].flat()
+  const { file_made_at, answered_at } = saw ?? (await seen(correctionId, ids))
+  const answers = ids.map((id) => ({ payment_order_id: id, answered_at: answered_at?.[id] ?? null, amount }))
+  const { rows } = await db.query<{ result: { ok: boolean; code?: string } }>(
+    `SELECT public.answer_earlier_salary_pay($1, $2, $3::timestamptz, $4::jsonb, $5) AS result`,
+    [c.companyId, correctionId, file_made_at, JSON.stringify(answers), userId],
   )
   return rows[0]!.result
 }
@@ -356,7 +377,7 @@ describe('salary_run_payable_amounts', () => {
         if (pay.said !== null) expect(await answer(c, second, id, pay.said)).toEqual({ ok: true })
         const said = pay.said === null ? null : { amount: pay.said, at: '2026-10-28T08:00:00Z' }
         const created_at = '2026-10-27T08:00:00Z'
-        return { ...row, payment: { id, salary_run_id: runId, status: pay.became, amount: pay.amount, created_at, answer_lost: false, said, said_before: null } }
+        return { ...row, payment: { id, salary_run_id: runId, status: pay.became, amount: pay.amount, created_at, answer_lost: false, said } }
       }
       const chain = [[await rowOf(first, NETS.first, pays.first)], [await rowOf(original, NETS.original, pays.original)]]
       const paidBefore = { correctsRunId: first, chainRunIds: [first, original], ...paidBeforeFromChain(chain) }
@@ -686,10 +707,74 @@ describe('answer_earlier_salary_pay', () => {
     for (const id of Object.values(idOf)) await setStatus(id, 'approved')
     await answer(c, correction, anna, 12000)
     expect((await cancelledFrom()).at(-1)).toEqual({ ...gone, employee_id: c.annaId, from_status: 'approved' })
-    // One the bank has stands: only the bank can end it.
+    // One the bank has taken stands: only the bank can end it.
     await setStatus(idOf[c.bertilId]!, 'submitted', AT_BANK)
-    await answer(c, correction, bertil, 5000)
-    expect((await paymentsOf()).filter((o) => !['cancelled', 'draft'].includes(o.status))).toEqual([{ employee_id: c.bertilId, amount: 31000, status: 'submitted', cancelled_by: null }])
+    await setStatus(idOf[c.bertilId]!, 'accepted', `, provider_status = 'ACSP'`)
+    expect(await answer(c, correction, bertil, 5000)).toEqual({ ok: true })
+    expect((await paymentsOf()).filter((o) => !['cancelled', 'draft'].includes(o.status))).toEqual([{ employee_id: c.bertilId, amount: 31000, status: 'accepted', cancelled_by: null }])
+  })
+
+  it('takes no answer about somebody while a payment of the correction to them waits for a BankID: it would be signed as it is, or come back so', async () => {
+    const { c, anna, bertil, correction } = await refused()
+    await answer(c, correction, [anna, bertil], 0)
+    const { orders } = await createOrders(c, correction)
+    const annas = orders!.find((o) => o.employee_id === c.annaId)!.id as string
+    await setStatus(annas, 'approved')
+    for (const status of ['submitted', 'awaiting_signature']) {
+      await setStatus(annas, status, AT_BANK)
+      expect(await answer(c, correction, anna, 30000)).toEqual({ ok: false, code: 'in_signing' })
+    }
+    expect((await answersOf(anna)).map(({ detail }) => detail.amount)).toEqual([0])
+    // It holds up nobody else's.
+    expect(await answer(c, correction, bertil, 30000)).toEqual({ ok: true })
+
+    // Not signed, it comes back and can go.
+    const { rows } = await getPool().query(`SELECT public.release_payment_order($1, $2, NULL, $3, 'CANC', 'SIGNING_STOPPED') AS result`, [c.companyId, annas, `pay-${annas}`])
+    expect(rows[0].result).toEqual({ ok: true, status: 'approved' })
+    expect(await answer(c, correction, anna, 30000)).toEqual({ ok: true })
+    const { rows: after } = await getPool().query(`SELECT status FROM public.payment_orders WHERE id = $1`, [annas])
+    expect(after).toEqual([{ status: 'cancelled' }])
+  })
+
+  it('waits for a payment that is being taken to its BankID, and is then not taken', async () => {
+    const { c, anna, bertil, correction } = await refused()
+    await answer(c, correction, [anna, bertil], 0)
+    const { orders } = await createOrders(c, correction)
+    const annas = orders!.find((o) => o.employee_id === c.annaId)!.id as string
+    await setStatus(annas, 'approved')
+    const signing = await getPool().connect()
+    const answering = await getPool().connect()
+    try {
+      await signing.query('BEGIN')
+      await signing.query(`UPDATE public.payment_orders SET status = 'submitted' ${AT_BANK} WHERE id = $1`, [annas])
+      const { rows } = await answering.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')
+      const answered = answer(c, correction, anna, 30000, { db: answering })
+      await waitUntilBlockedOnLock(rows[0]!.pid)
+      await signing.query('COMMIT')
+      expect(await answered).toEqual({ ok: false, code: 'in_signing' })
+    } finally {
+      await signing.query('ROLLBACK')
+      signing.release()
+      answering.release()
+    }
+  })
+
+  it('takes no answer on what has changed since the person saw it: another answer, or a payment file', async () => {
+    const { c, anna, correction } = await refused()
+    const before = await seen(correction, [anna])
+    expect(await answer(c, correction, anna, 30000)).toEqual({ ok: true })
+    const answeredSince = { ok: false, code: 'changed' }
+    expect(await answer(c, correction, anna, 0, { saw: before })).toEqual(answeredSince)
+    const beforeTheFile = await seen(correction, [anna])
+    await getPool().query(`UPDATE public.salary_runs SET payment_file_generated_at = now() WHERE id = $1`, [correction])
+    expect(await answer(c, correction, anna, 0, { saw: beforeTheFile })).toEqual(answeredSince)
+    expect((await answersOf(anna)).map(({ detail }) => detail.amount)).toEqual([30000])
+    expect(await answer(c, correction, anna, 0)).toEqual({ ok: true })
+
+    // What was said on the correction before is no answer on this one.
+    await corrected(correction)
+    const second = await insertRun(c, 'approved', { [c.annaId]: { net: 32000, tax: 9000 } }, correction)
+    expect(await answer(c, second, anna, 0, { saw: { file_made_at: null, answered_at: null } })).toEqual({ ok: true })
   })
 
   it('takes no answer on a correction that has been corrected: the one that corrects it asks', async () => {
@@ -716,11 +801,11 @@ describe('answer_earlier_salary_pay', () => {
     const { c, anna, correction } = await refused()
     const viewer = await insertAuthUser()
     await insertCompanyMember({ companyId: c.companyId, userId: viewer, role: 'viewer' })
-    await expect(answer(c, correction, anna, 0, viewer)).rejects.toThrow(/no write role/)
-    await expect(answer(c, correction, anna, 0, await insertAuthUser())).rejects.toThrow(/no write role/)
+    await expect(answer(c, correction, anna, 0, { userId: viewer })).rejects.toThrow(/no write role/)
+    await expect(answer(c, correction, anna, 0, { userId: await insertAuthUser() })).rejects.toThrow(/no write role/)
     await expect(
       withUserContext(c.userId, (client) =>
-        client.query(`SELECT public.answer_earlier_salary_pay($1, $2, $3::jsonb)`, [c.companyId, correction, JSON.stringify([{ payment_order_id: anna, amount: 0 }])]),
+        client.query(`SELECT public.answer_earlier_salary_pay($1, $2, NULL, $3::jsonb)`, [c.companyId, correction, JSON.stringify([{ payment_order_id: anna, amount: 0 }])]),
       ),
     ).rejects.toThrow(/permission denied for function/)
     expect(await answersOf(anna)).toEqual([])

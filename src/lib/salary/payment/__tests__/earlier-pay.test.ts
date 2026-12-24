@@ -66,16 +66,17 @@ describe('readEarlierPay', () => {
       order('o-c', 'Cecilia', 'accepted'),
     ])
     // 22:30 UTC is the day after in Stockholm.
-    const ended = { salary_run_id: 'run-0', amount: 30000, ended_on: '2026-10-23', left_account_on: null, unconfirmed: false }
-    const question = { net: 31000, by_bank: 0, likely: [0, 30000], said: null, said_before: null, own: null, paid_here: false, files: [], by_file: 0, left: null }
+    const ended = { salary_run_id: 'run-0', amount: 30000, ended_on: '2026-10-23', left_account_on: null, unconfirmed: false, answered_at: null }
+    const question = { net: 31000, by_bank: 0, likely: [0, 30000, 31000], salary: 30000, whole: 31000, said: null, own: null, paid_here: false, files: [], by_file: 0, left: null }
     expect(await readEarlierPay(ctxOf(db), 'run-1')).toEqual({
       asked: [
         { ...question, employee_id: 'emp-Anna', name: 'Anna Berg', ended: [{ ...ended, payment_order_id: 'o-a', employee_id: 'emp-Anna', name: 'Anna Berg', refused: true }] },
         { ...question, employee_id: 'emp-Bertil', name: 'Bertil Berg', ended: [{ ...ended, payment_order_id: 'o-b', employee_id: 'emp-Bertil', name: 'Bertil Berg', refused: false }] },
       ],
       open: [{ payment_order_id: 'o-c', salary_run_id: 'run-0', employee_id: 'emp-Cecilia', name: 'Cecilia Berg', amount: 30000, answer_lost: false }],
-      file_made_on: null,
+      file_made_at: null,
       pays_others: false,
+      for_all: 'salary',
     })
   })
 
@@ -116,20 +117,23 @@ describe('readEarlierPay', () => {
 
   it('has nothing to ask of an ordinary run nor of one whose salaries were paid, and finds no run of another company', async () => {
     const db = books([order('o-a', 'Anna', 'executed')])
-    const nothing = { asked: [], open: [], file_made_on: null, pays_others: false }
+    const nothing = { asked: [], open: [], file_made_at: null, pays_others: false, for_all: null }
     expect(await readEarlierPay(ctxOf(db), 'run-0')).toEqual(nothing)
     expect(await readEarlierPay(ctxOf(db), 'run-1')).toEqual(nothing)
     expect(await readEarlierPay({ ...ctxOf(db), companyId: 'company-2' }, 'run-1')).toBeNull()
   })
 
-  it('does not ask of somebody the correction has nothing left to pay whatever the answer, and shows an answer that was given', async () => {
+  it('asks of somebody the correction has nothing to pay whatever the answer too: they may have got too much', async () => {
     const refused = [order('o-a', 'Anna', 'rejected')]
     const removed = [pay('run-0', 'Anna', 30000)]
-    expect(await askedOf(refused, { pays: removed })).toEqual([])
-    expect(await askedOf(refused, { pays: [...removed, pay('run-1', 'Anna', 0)] })).toEqual([])
-    expect(await askedOf(refused, { pays: removed, events: [said('o-a', 30000)] })).toMatchObject([{ net: 0, left: -30000 }])
-    // Paid all of it here already.
-    expect(await askedOf([...refused, order('o-1', 'Anna', 'approved', { salary_run_id: 'run-1', amount: '31000.00' })])).toEqual([])
+    for (const pays of [removed, [...removed, pay('run-1', 'Anna', 0)]]) {
+      expect(await askedOf(refused, { pays })).toMatchObject([{ net: 0, whole: 0, likely: [0, 30000], left: null }])
+      expect(await askedOf(refused, { pays, events: [said('o-a', 30000)] })).toMatchObject([{ net: 0, left: -30000 }])
+    }
+    // The correction is paying them all of it already.
+    const all = [...refused, order('o-1', 'Anna', 'approved', { salary_run_id: 'run-1', amount: '31000.00' })]
+    expect(await askedOf(all)).toMatchObject([{ whole: 0, likely: [0, 30000], left: null }])
+    expect(await askedOf(all, { events: [said('o-a', 30000)] })).toMatchObject([{ left: -30000 }])
   })
 
   it('leaves to pay what neither the answer nor the correction\'s own bank payment covers', async () => {
@@ -144,11 +148,9 @@ describe('readEarlierPay', () => {
     expect(await left(12345.67)).toEqual([18654.33, null])
     expect(await left(31000)).toEqual([0, null])
     expect(await left(31000.5)).toEqual([-0.5, null])
-    for (const status of ['approved', 'submitted', 'awaiting_signature', 'awaiting_second_signer', 'accepted']) {
+    for (const status of ['draft', 'approved', 'submitted', 'awaiting_signature', 'awaiting_second_signer', 'accepted']) {
       expect(await left(0, paidHere(status, '1000.00'))).toEqual([30000, { amount: 1000, executed: false }])
     }
-    // Nobody has approved a draft, and paying the correction replaces it.
-    expect(await left(0, paidHere('draft', '1000.00'))).toEqual([31000, null])
     expect(await left(30000, paidHere('executed', '1000.00'))).toEqual([0, { amount: 1000, executed: true }])
     expect(await left(30000, paidHere('executed', '31000.00'))).toEqual([-30000, { amount: 31000, executed: true }])
     // One that ended pays nothing, nor does a colleague's.
@@ -159,7 +161,7 @@ describe('readEarlierPay', () => {
     const withFile = async (amount: number, payment_file_generated_at: string, ...here: Row[]) => {
       const runs = [RUNS[0], { ...RUNS[1], payment_file_generated_at }]
       const known = await readEarlierPay(ctxOf(books([order('o-a', 'Anna', 'rejected'), ...here], { events: [said('o-a', amount)], runs })), 'run-1')
-      expect(known!.file_made_on).toBe(payment_file_generated_at.startsWith('2026-10-26') ? '2026-10-27' : '2026-10-25')
+      expect(known!.file_made_at).toBe(payment_file_generated_at)
       return [known!.asked[0].by_file, known!.asked[0].left, known!.asked[0].files]
     }
     expect(await withFile(30000, '2026-10-26T23:00:00Z')).toEqual([1000, 0, []])
@@ -187,10 +189,25 @@ describe('readEarlierPay', () => {
     const ways = [{ status: 'paid' }, { status: 'booked' }, { payment_file_generated_at: '2026-10-25T08:00:00Z' }]
 
     it('offers what it can have paid them too, unless it paid them through the bank', async () => {
-      expect((await known({}, [anna])).asked).toMatchObject([{ paid_here: false, likely: [0, 30000] }])
+      expect((await known({}, [anna])).asked).toMatchObject([{ paid_here: false, likely: [0, 30000, 31000] }])
       for (const way of ways) {
         expect((await known(way, [anna])).asked).toMatchObject([{ paid_here: true, likely: [0, 1000, 30000, 31000] }])
-        expect((await known(way, [anna, here('Anna')])).asked).toMatchObject([{ paid_here: false, likely: [0, 30000] }])
+        expect((await known(way, [anna, here('Anna')])).asked).toMatchObject([{ paid_here: false, likely: [0, 30000], whole: 30000 }])
+      }
+    })
+
+    it('lets everybody be answered at once with the whole corrected salary, unless one of them may have got more', async () => {
+      const lowered = (name: string) => PAYS.map((row) => (row.salary_run_id === 'run-1' && row.employee_id === `emp-${name}` ? { ...row, net_salary: 29000 } : row))
+      const forAll = async (way: Row, pays = PAYS, events: Row[] = []) =>
+        (await readEarlierPay(ctxOf(books([anna, bertil], { events, pays, runs: [RUNS[0], { ...RUNS[1], ...way }] })), 'run-1'))!.for_all
+      expect(await forAll({})).toBe('salary')
+      // Nothing of the correction is paid: the earlier salary is what they have got, whatever it is now.
+      expect(await forAll({}, lowered('Anna'))).toBe('salary')
+      for (const way of ways) {
+        expect(await forAll(way)).toBe('whole')
+        expect(await forAll(way, lowered('Anna'))).toBeNull()
+        // One who has been answered for is not asked of again.
+        expect(await forAll(way, lowered('Anna'), [said('o-a', 30000)])).toBe('whole')
       }
     })
 
@@ -218,11 +235,23 @@ describe('readEarlierPay', () => {
         ended.map((payment) => payment.payment_order_id), likely, left,
       ])
     const both = ['o-1', 'o-0']
-    expect(await asked([])).toEqual([[both, [0, 30000, 31000], null]])
+    expect(await asked([])).toEqual([[both, [0, 30000, 31000, 31500], null]])
     // Said on the correction before this one, or of only one of the two.
     expect(await asked([said('o-0', 0), said('o-1', 0)])).toEqual([[both, expect.anything(), null]])
     expect(await asked([said('o-0', 0, 'run-2')])).toEqual([[both, expect.anything(), null]])
     expect(await asked([said('o-0', 30000, 'run-2'), said('o-1', 30000, 'run-2')])).toEqual([[both, expect.anything(), 1500]])
+  })
+
+  it('lets nobody be answered with their earlier salary where a correction before this one changed it, for it is two amounts', async () => {
+    const runs = [run('run-0', null), run('run-1', 'run-0'), run('run-2', 'run-1', { status: 'approved' })]
+    const orders = [order('o-a', 'Anna', 'rejected'), order('o-b', 'Bertil', 'rejected')]
+    const forAll = async (changed: number) => {
+      const pays = ['Anna', 'Bertil'].flatMap((name) => [pay('run-0', name, 30000), pay('run-1', name, name === 'Anna' ? changed : 30000), pay('run-2', name, 29000)])
+      const known = (await readEarlierPay(ctxOf(books(orders, { runs, pays })), 'run-2'))!
+      return [known.for_all, known.asked.map(({ likely }) => likely)]
+    }
+    expect(await forAll(30000)).toEqual(['salary', [[0, 29000, 30000], [0, 29000, 30000]]])
+    expect(await forAll(28000)).toEqual([null, [[0, 28000, 29000, 30000], [0, 29000, 30000]]])
   })
 })
 
@@ -243,14 +272,26 @@ describe('people who answer what is true and do what the page says', () => {
     return { pick, now, runs, pays, orders, events, ctx: () => ctxOf(books(orders, { runs, pays, events })) }
   }
 
+  /** What can become of a payment next. One that is submitted waits for its BankID: it is signed, or let go. */
+  const NEXT: Record<string, string[]> = {
+    draft: ['approved', 'approved', 'cancelled'],
+    approved: ['submitted', 'submitted', 'accepted', 'cancelled'],
+    submitted: ['accepted', 'approved'],
+    accepted: ['executed', 'executed', 'rejected', 'cancelled'],
+  }
+  const ON_ITS_WAY = Object.keys(NEXT)
+
   it('get every salary right to the öre, and none twice, whatever became of the payments', async () => {
+    /** What the people came to do, over all the companies. */
+    const done = new Set<string>()
     for (let seed = 1; seed <= 200; seed++) {
       const { pick, now, runs, pays, orders, events, ctx } = booksOf(seed)
       const staff = ['Anna', 'Bertil', 'Cecilia'].slice(0, pick(1, 2, 3))
       const got = new Map(staff.map((name) => [name, 0]))
+      const person = ({ name }: AskedEmployee) => name.split(' ')[0]
       const ofPerson = (name: string, ...statuses: string[]) => orders.filter((order) => order.employee_id === `emp-${name}` && statuses.includes(order.status as string))
       const sum = (of: Row[]) => of.reduce((total, { amount }) => total + Number(amount), 0)
-      const has = (name: string) => roundOre(got.get(name)! + sum(ofPerson(name, 'approved', 'accepted')))
+      const has = (name: string) => roundOre(got.get(name)! + sum(ofPerson(name, ...ON_ITS_WAY)))
       const give = (name: string, amount: number) => got.set(name, roundOre(got.get(name)! + amount))
       const [corrections, largest] = [pick(1, 2, 3), new Map(staff.map((name) => [name, 0]))]
 
@@ -264,81 +305,113 @@ describe('people who answer what is true and do what the page says', () => {
           largest.set(name, Math.max(largest.get(name)!, net))
         }
         const owed = (name: string) => roundOre(nets.get(name)! - has(name))
-        const ownOf = (name: string) => ofPerson(name, 'approved', 'accepted', 'executed').find((order) => order.salary_run_id === id)
+        const ownOf = (name: string) => ofPerson(name, ...ON_ITS_WAY, 'executed').find((order) => order.salary_run_id === id)
+        /** What they have got, but for the correction's own bank payment. */
+        const truth = (name: string) => roundOre(has(name) - Number(ownOf(name)?.amount ?? 0))
         const willBeAskedOf = (name: string) =>
-          runs.some((each) => ofPerson(name, 'rejected', 'cancelled').some((order) => order.salary_run_id === each.id) && !ofPerson(name, 'approved', 'accepted', 'executed').some((order) => order.salary_run_id === each.id))
+          runs.some((each) => ofPerson(name, 'rejected', 'cancelled').some((order) => order.salary_run_id === each.id) && !ofPerson(name, ...ON_ITS_WAY, 'executed').some((order) => order.salary_run_id === each.id))
         /** The payment file nobody has given to the bank yet, and those paid on this run by one that was, or by hand. */
         let file: Array<[string, number]> | null = null
         const paidOutside = new Set<string>()
+        const payables = async () => {
+          const chain = await loadCorrectionPaidBefore(ctx().supabase, COMPANY, { id, corrects_run_id: thisRun.corrects_run_id as string | null })
+          if (!chain.ok) throw chain.error
+          return staff.flatMap((name): Array<[string, number]> => {
+            const asked = chain.paidBefore?.byEmployee.get(`emp-${name}`)?.asked
+            const row = { net_salary: nets.get(name)!, tax_withheld: 9000, tax_withheld_override: null }
+            return asked && !asked.said ? [] : [[name, payableAmount(row, `emp-${name}`, chain.paidBefore)]]
+          })
+        }
+        // As the database takes an answer (answer_earlier_salary_pay).
+        const rpc = async (_: string, { p_file_made_at, p_answers }: { p_file_made_at: string | null; p_answers: Array<{ payment_order_id: string; answered_at: string | null; amount: number }> }) => {
+          const lastAnswer = (paymentId: string) => events.filter((event) => event.payment_order_id === paymentId && (event.detail as Row).salary_run_id === id).at(-1)?.occurred_at ?? null
+          if (p_file_made_at !== thisRun.payment_file_generated_at || p_answers.some((of) => of.answered_at !== lastAnswer(of.payment_order_id))) return { data: { ok: false, code: 'changed' } }
+          const people = p_answers.map((of) => orders.find((order) => order.id === of.payment_order_id)!.employee_id)
+          if (orders.some((order) => order.salary_run_id === id && order.status === 'submitted' && people.includes(order.employee_id))) return { data: { ok: false, code: 'in_signing' } }
+          for (const { payment_order_id, amount } of p_answers) events.push({ ...said(payment_order_id, amount, id, now()), id: `e-${events.length}` })
+          for (const [name, payable] of await payables()) {
+            const own = ownOf(name)
+            if (own && ['draft', 'approved'].includes(own.status as string) && Number(own.amount) !== payable) own.status = 'cancelled'
+          }
+          return { data: { ok: true } }
+        }
+        mock.service = { rpc }
 
         for (let step = 0; ; step++) {
           expect(step).toBeLessThan(300)
           const page = (await readEarlierPay(ctx(), id))!
-          const payables = async () => {
-            const chain = await loadCorrectionPaidBefore(ctx().supabase, COMPANY, { id, corrects_run_id: thisRun.corrects_run_id as string | null })
-            if (!chain.ok) throw chain.error
-            return staff.flatMap((name): Array<[string, number]> => {
-              const asked = chain.paidBefore?.byEmployee.get(`emp-${name}`)?.asked
-              const row = { net_salary: nets.get(name)!, tax_withheld: 9000, tax_withheld_override: null }
-              return asked && !asked.said ? [] : [[name, payableAmount(row, `emp-${name}`, chain.paidBefore)]]
-            })
-          }
-          const answer = async (of: AskedEmployee[], amountOf: (name: string) => number) => {
-            for (const { ended, name } of of) {
-              for (const { payment_order_id } of ended) events.push({ ...said(payment_order_id, amountOf(name.split(' ')[0]), id, now()), id: `e-${events.length}` })
+          const answer = async (how: string, of: AskedEmployee[], amountOf: (employee: AskedEmployee) => number | null) => {
+            const outcome = await answerEarlierPay(ctx(), { salaryRunId: id, fileMadeAt: page.file_made_at, answers: of.map((employee) => ({ payments: employee.ended, amount: amountOf(employee)! })) })
+            if (outcome.ok && !outcome.dryRun) {
+              done.add(how)
+              // What is kept is what is true.
+              for (const employee of outcome.data.asked.filter(({ employee_id }) => of.some((each) => each.employee_id === employee_id))) {
+                expect([seed, how, employee.name, employee.said?.amount]).toEqual([seed, how, employee.name, truth(person(employee))])
+              }
+              return
             }
-            // As the database does (answer_earlier_salary_pay): an approved payment of another amount goes.
-            for (const [name, payable] of await payables()) {
-              const own = ownOf(name)
-              if (own?.status === 'approved' && Number(own.amount) !== payable) own.status = 'cancelled'
-            }
-            file = null
+            const inSigning = of.flatMap((employee) => ofPerson(person(employee), 'submitted').filter((order) => order.salary_run_id === id))
+            expect([seed, how, outcome, inSigning.length > 0]).toEqual([seed, how, expect.objectContaining({ code: 'CONFLICT' }), true])
+            done.add('is refused while a payment is in signing')
+            for (const payment of inSigning) payment.status = pick(...NEXT.submitted)
           }
-          /** What they have got, but for the correction's own bank payment. */
-          const truth = (name: string) => roundOre(has(name) - Number(ownOf(name)?.amount ?? 0))
-          const person = ({ name }: AskedEmployee) => name.split(' ')[0]
-
+          const true_ = (employee: AskedEmployee) => truth(person(employee))
           if (i < corrections && staff.every((name) => owed(name) <= 0 || willBeAskedOf(name)) && pick(true, false, false)) break
 
           const unanswered = page.asked.filter((employee) => !employee.said)
           if (unanswered.length > 0) {
-            const bulk = unanswered.every((employee) => !employee.paid_here)
-            if (bulk && unanswered.every((employee) => truth(person(employee)) === employee.likely.at(-1))) await answer(unanswered, (name) => unanswered.find((employee) => person(employee) === name)!.likely.at(-1)!)
-            else if (bulk && unanswered.every((employee) => truth(person(employee)) === 0 && employee.by_bank === 0)) await answer(unanswered, () => 0)
-            else {
-              expect(truth(person(unanswered[0]))).toBeGreaterThanOrEqual(unanswered[0].by_bank)
-              await answer([unanswered[0]], truth)
+            // An answer for everybody is given when what it says is true of each of them.
+            const says = {
+              whole: (employee: AskedEmployee) => has(person(employee)) >= employee.net,
+              salary: (employee: AskedEmployee) => pays.some((row) => row.employee_id === employee.employee_id && row.salary_run_id !== id && row.net_salary === true_(employee)),
             }
+            const { for_all } = page
+            if (for_all && unanswered.every(says[for_all])) await answer(`all: ${for_all}`, unanswered, (employee) => employee[for_all])
+            else if (unanswered.every((employee) => employee.by_bank === 0 && true_(employee) === 0)) await answer('all: nothing', unanswered, () => 0)
+            else await answer(unanswered[0].likely.includes(true_(unanswered[0])) ? 'chosen' : 'typed', [unanswered[0]], true_)
+            continue
+          }
+          const inCash = page.asked.find((employee) => owed(person(employee)) >= 5000 && !(file ?? []).some(([name]) => name === person(employee)))
+          if (inCash && pick(true, ...Array<boolean>(9).fill(false))) {
+            give(person(inCash), 5000)
             continue
           }
           if (file && pick(true, false)) {
-            for (const [name, amount] of file as Array<[string, number]>) {
-              give(name, amount)
-              paidOutside.add(name)
-              expect([seed, name, has(name)]).toEqual([seed, name, nets.get(name)])
-            }
+            const outdated = page.asked.some((employee) => employee.said!.at > page.file_made_at!)
+            // Who has it in hand sees what it pays: one that pays somebody more than is left is thrown away.
+            if ((file as Array<[string, number]>).every(([name, amount]) => amount <= owed(name))) {
+              done.add(outdated ? 'approves the file made before an answer' : 'approves the file')
+              for (const [name, amount] of file as Array<[string, number]>) {
+                give(name, amount)
+                paidOutside.add(name)
+              }
+            } else expect([seed, outdated]).toEqual([seed, true])
             file = null
             continue
           }
-          const changed = page.asked.find((employee) => employee.left! + (file ? employee.by_file : 0) !== owed(person(employee)))
+          const changed = page.asked.find((employee) => roundOre(employee.left! + (file ? employee.by_file : 0)) !== owed(person(employee)))
           if (changed) {
-            await answer([changed], truth)
+            await answer('changed', [changed], true_)
             continue
           }
 
           const byHand = (name: string) => {
             give(name, owed(name))
             paidOutside.add(name)
+            if (file?.some(([paid]) => paid === name)) file = null
             if (!page.asked.some((employee) => person(employee) === name)) thisRun.status = 'booked'
           }
           const waits = page.asked.find((employee) => employee.left! > 0)
           const unpaid = waits ? person(waits) : staff.find((name) => owed(name) > 0 && !(file ?? []).some(([paid]) => paid === name))
           if (!unpaid) {
-            const open = staff.flatMap((name) => ofPerson(name, 'approved', 'accepted'))
+            const open = staff.flatMap((name) => ofPerson(name, ...ON_ITS_WAY))
             if (open.length > 0 && (i === corrections || pick(true, false))) {
               for (const payment of pick(open, [pick(...open)])) {
-                payment.status = payment.status === 'approved' ? pick('accepted', 'accepted', 'cancelled') : pick('executed', 'executed', 'rejected', 'cancelled')
-                if (payment.status === 'executed') give((payment.employee_id as string).slice(4), Number(payment.amount))
+                const name = (payment.employee_id as string).slice(4)
+                payment.status = pick(...NEXT[payment.status as string])
+                if (payment.status === 'executed') give(name, Number(payment.amount))
+                // Somebody may pay it by hand before anybody is asked.
+                if (['rejected', 'cancelled'].includes(payment.status as string) && owed(name) > 0 && pick(true, false)) byHand(name)
               }
               continue
             }
@@ -347,9 +420,11 @@ describe('people who answer what is true and do what the page says', () => {
           }
 
           const toPay = (await payables()).filter(([name, amount]) => amount > 0 && !ownOf(name))
-          const othersHaveGot = toPay.some(([name]) => paidOutside.has(name))
+          // One the page asks about has been answered for, but for what the payment file has paid them since.
+          const othersHaveGot = toPay.some(([name]) => paidOutside.has(name) && page.asked.find((employee) => person(employee) === name)?.by_file !== 0)
           // The page says when they can be paid by hand only; for a payment of this run that ended, the dialog asks whether anybody has been paid another way.
           if (waits ? waits.own || (page.pays_others && othersHaveGot) : othersHaveGot) {
+            done.add('by hand alone')
             byHand(unpaid)
             continue
           }
@@ -357,7 +432,7 @@ describe('people who answer what is true and do what the page says', () => {
           expect(toPay.map(([name]) => name)).toContain(unpaid)
           const way = pick('bank', 'bank', 'file', 'hand')
           if (way === 'bank') {
-            for (const [name, amount] of toPay) orders.push(order(`o-${orders.length}`, name, pick('approved', 'accepted'), { salary_run_id: id, amount, created_at: now() }))
+            for (const [name, amount] of toPay) orders.push(order(`o-${orders.length}`, name, pick('draft', 'approved', 'submitted', 'accepted'), { salary_run_id: id, amount, created_at: now() }))
             file = null
           } else if (way === 'hand') {
             for (const [name] of toPay) byHand(name)
@@ -374,9 +449,21 @@ describe('people who answer what is true and do what the page says', () => {
           expect([seed, salaries]).toEqual([seed, []])
         }
         thisRun.status = 'corrected'
-        for (const payment of orders) if (payment.status === 'approved' && pick(true, false)) payment.status = 'accepted'
+        for (const payment of orders) if (['draft', 'approved', 'submitted'].includes(payment.status as string) && pick(true, false)) payment.status = 'accepted'
       }
     }
+    expect([...done].sort()).toEqual([
+      'all: nothing',
+      'all: salary',
+      'all: whole',
+      'approves the file',
+      'approves the file made before an answer',
+      'by hand alone',
+      'changed',
+      'chosen',
+      'is refused while a payment is in signing',
+      'typed',
+    ])
   })
 })
 
@@ -393,17 +480,22 @@ describe('answerEarlierPay', () => {
     return () => service.findCall('rpc:answer_earlier_salary_pay', 'rpc')?.[0]
   }
 
+  const answerOf = (amount: number, ...payment_order_ids: string[]) => ({ payments: payment_order_ids.map((payment_order_id) => ({ payment_order_id, answered_at: null as string | null })), amount })
+
   it('writes each answer on every payment it is about, through the database function and as the person, and gives back what is known then', async () => {
     const events: Row[] = []
     const wrote = answered({ ok: true }, () => events.push(said('o-a', 0), said('o-b', 30000)))
     const db = books([order('o-a', 'Anna', 'rejected'), order('o-b', 'Bertil', 'rejected'), order('o-c', 'Cecilia', 'rejected')], { events })
-    const answers = [{ paymentOrderIds: ['o-a'], amount: 0, was: null }, { paymentOrderIds: ['o-b'], amount: 30000, was: null }]
-    expect(await answerEarlierPay(ctxOf(db), { salaryRunId: 'run-1', answers })).toMatchObject({
+    expect(await answerEarlierPay(ctxOf(db), { salaryRunId: 'run-1', fileMadeAt: null, answers: [answerOf(0, 'o-a'), answerOf(30000, 'o-b')] })).toMatchObject({
       ok: true,
       data: { asked: [{ name: 'Anna Berg', left: 31000 }, { name: 'Bertil Berg', left: 1000 }, { name: 'Cecilia Berg', left: null }] },
     })
     expect(wrote()).toEqual({
-      p_company_id: COMPANY, p_salary_run_id: 'run-1', p_answers: [{ payment_order_id: 'o-a', amount: 0 }, { payment_order_id: 'o-b', amount: 30000 }], p_user_id: 'user-1',
+      p_company_id: COMPANY,
+      p_salary_run_id: 'run-1',
+      p_file_made_at: null,
+      p_answers: [{ payment_order_id: 'o-a', answered_at: null, amount: 0 }, { payment_order_id: 'o-b', answered_at: null, amount: 30000 }],
+      p_user_id: 'user-1',
     })
   })
 
@@ -418,7 +510,7 @@ describe('answerEarlierPay', () => {
       order('o-x', 'Anna', 'rejected', { salary_run_id: 'run-9' }),
     ]
     const db = books(orders, { runs, pays: [...PAYS, pay('run-2', 'Anna', 31500), pay('run-2', 'Cecilia', 31500)] })
-    const answer = (ctx: OperationContext, ...paymentOrderIds: string[]) => answerEarlierPay(ctx, { salaryRunId: 'run-2', answers: [{ paymentOrderIds, amount: 0, was: null }] })
+    const answer = (ctx: OperationContext, ...ids: string[]) => answerEarlierPay(ctx, { salaryRunId: 'run-2', fileMadeAt: null, answers: [answerOf(0, ...ids)] })
     for (const ids of [['o-0'], ['o-1'], ['o-b'], ['o-x'], ['o-0', 'o-1', 'o-c']]) {
       expect(await answer(ctxOf(db), ...ids)).toMatchObject({ ok: false, code: 'CONFLICT', messageSv: expect.stringMatching(/har ändrats sedan sidan lästes/) })
     }
@@ -428,16 +520,13 @@ describe('answerEarlierPay', () => {
     expect(wrote()).toMatchObject({ p_answers: [{ payment_order_id: 'o-0', amount: 0 }, { payment_order_id: 'o-1', amount: 0 }] })
   })
 
-  it('changes no answer but the one the person saw: a colleague may have given another since', async () => {
-    const wrote = answered({ ok: true })
-    const answer = (was: number | null, events: Row[]) =>
-      answerEarlierPay(ctxOf(books([order('o-a', 'Anna', 'rejected')], { events })), { salaryRunId: 'run-1', answers: [{ paymentOrderIds: ['o-a'], amount: 0, was }] })
-    const changed = { ok: false, code: 'CONFLICT', messageSv: expect.stringMatching(/har ändrats sedan sidan lästes/) }
-    expect(await answer(null, [said('o-a', 0)])).toMatchObject(changed)
-    expect(await answer(30000, [said('o-a', 31000)])).toMatchObject(changed)
-    expect(await answer(30000, [])).toMatchObject(changed)
-    expect(wrote()).toBeUndefined()
-    expect(await answer(31000, [said('o-a', 31000)])).toMatchObject({ ok: true })
+  it('hands on what the person saw, not what is known now: whether it still holds is settled where the answer is written', async () => {
+    const wrote = answered({ ok: false, code: 'changed' })
+    const [saw, since] = ['2026-10-26T08:00:00.123456+00:00', '2026-10-27T08:00:00.123456+00:00']
+    const db = books([order('o-a', 'Anna', 'rejected')], { events: [said('o-a', 31000, 'run-1', since)], runs: [RUNS[0], { ...RUNS[1], payment_file_generated_at: since }] })
+    const answers = [{ payments: [{ payment_order_id: 'o-a', answered_at: saw }], amount: 0 }]
+    expect(await answerEarlierPay(ctxOf(db), { salaryRunId: 'run-1', fileMadeAt: saw, answers })).toMatchObject({ ok: false, code: 'CONFLICT', messageSv: expect.stringMatching(/har ändrats sedan sidan lästes/) })
+    expect(wrote()).toMatchObject({ p_file_made_at: saw, p_answers: [{ payment_order_id: 'o-a', answered_at: saw, amount: 0 }] })
   })
 
   it('takes no amount below what the bank has paid, or still may', async () => {
@@ -445,7 +534,7 @@ describe('answerEarlierPay', () => {
     const runs = [run('run-0', null), run('run-1', 'run-0'), run('run-2', 'run-1', { status: 'approved' })]
     const orders = [order('o-0', 'Anna', 'rejected'), order('o-1', 'Anna', 'accepted', { salary_run_id: 'run-1', amount: '1000.00' })]
     const db = books(orders, { runs, pays: [...PAYS, pay('run-2', 'Anna', 31500)] })
-    const answer = (amount: number) => answerEarlierPay(ctxOf(db), { salaryRunId: 'run-2', answers: [{ paymentOrderIds: ['o-0'], amount, was: null }] })
+    const answer = (amount: number) => answerEarlierPay(ctxOf(db), { salaryRunId: 'run-2', fileMadeAt: null, answers: [answerOf(amount, 'o-0')] })
     expect(await answer(999.99)).toEqual({ ok: false, code: 'VALIDATION_ERROR' })
     expect(wrote()).toBeUndefined()
     // What a computer makes of an amount in decimals is written as the amount.
@@ -453,11 +542,14 @@ describe('answerEarlierPay', () => {
     expect(wrote()).toMatchObject({ p_answers: [{ payment_order_id: 'o-0', amount: 1000 }] })
   })
 
-  it('takes no answer on a correction that is itself corrected', async () => {
-    answered({ ok: false, code: 'run_corrected' })
-    const db = books([order('o-a', 'Anna', 'rejected')])
-    const answers = [{ paymentOrderIds: ['o-a'], amount: 0, was: null }]
-    expect(await answerEarlierPay(ctxOf(db), { salaryRunId: 'run-1', answers })).toEqual({ ok: false, code: 'SALARY_RUN_ALREADY_CORRECTED' })
+  it('says why no answer is taken: a payment waits for its signature, or the correction is itself corrected', async () => {
+    const refusedWith = async (code: string) => {
+      answered({ ok: false, code })
+      return answerEarlierPay(ctxOf(books([order('o-a', 'Anna', 'rejected')])), { salaryRunId: 'run-1', fileMadeAt: null, answers: [answerOf(0, 'o-a')] })
+    }
+    expect(await refusedWith('in_signing')).toMatchObject({ ok: false, code: 'CONFLICT', messageSv: expect.stringMatching(/väntar på signering/), messageEn: expect.stringMatching(/waiting to be signed/) })
+    expect(await refusedWith('run_corrected')).toEqual({ ok: false, code: 'SALARY_RUN_ALREADY_CORRECTED' })
+    expect(await refusedWith('invalid_payload')).toEqual({ ok: false, code: 'UNKNOWN_ERROR', details: { rpc_code: 'invalid_payload' } })
   })
 })
 
@@ -494,10 +586,12 @@ describe('correctedSalariesToSettle', () => {
     const bertil = { ...salary, employee_id: 'emp-Bertil', payee_name: 'Bertil Berg', answered: true }
     // Those settled are asked about all the same: a payment of the correction to them that ended leaves nothing to pay.
     expect(await settle(orders, { events })).toMatchObject({ salaries: [{ ...bertil, amount: 1500 }], asked: ['run-2:emp-Anna', 'run-2:emp-Bertil', 'run-2:emp-Cecilia'] })
-    const paid = order('o-2', 'Bertil', 'approved', { salary_run_id: 'run-2', amount: '1500.00' })
-    expect((await settle([...orders, paid], { events })).salaries).toEqual([])
+    const paying = (status: string, amount = '1500.00') => order('o-2', 'Bertil', status, { salary_run_id: 'run-2', amount })
+    // A draft counts too: it has a row of its own until it is signed.
+    for (const status of ['draft', 'approved', 'executed']) expect((await settle([...orders, paying(status)], { events })).salaries).toEqual([])
     // Part of it is being paid and nobody has said the rest: the most that can be left is less by it.
-    expect((await settle([orders[1], paid])).salaries).toEqual([{ ...bertil, answered: false, amount: 30000 }])
+    expect((await settle([orders[1], paying('approved')])).salaries).toEqual([{ ...bertil, answered: false, amount: 30000 }])
+    expect(await settle([orders[1], paying('approved', '31500.00')])).toMatchObject({ salaries: [], asked: ['run-2:emp-Bertil'] })
     // Said of the correction before, which has been corrected since: asked again.
     expect((await settle([orders[1]], { events: [said('o-b', 0)] })).salaries).toEqual([{ ...bertil, answered: false, amount: 31500 }])
   })

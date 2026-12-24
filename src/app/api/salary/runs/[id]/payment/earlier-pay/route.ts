@@ -7,16 +7,18 @@ import { atMostTwoDecimals } from '@/lib/money'
 import { sessionFailureResponse } from '@/lib/operations/session'
 import { answerEarlierPay, readEarlierPay } from '@/lib/salary/payment/earlier-pay'
 
+const seenAt = z.string().datetime({ offset: true }).nullable()
+
 const AnswersSchema = z.object({
+  /** When the correction's payment file was made, as the page showed. */
+  file_made_at: seenAt,
   answers: z
     .array(
       z.object({
-        /** Every payment to the employee that had ended when the question was read. */
-        payment_order_ids: z.array(z.uuid()).min(1).max(100),
+        /** Every payment to the employee that had ended when the question was read, and when it was last answered. */
+        payments: z.array(z.object({ payment_order_id: z.uuid(), answered_at: seenAt })).min(1).max(100),
         /** All they have got of the salary, but for the correction's own bank payment. */
         amount: z.number().min(0).refine(atMostTwoDecimals),
-        /** The answer the page showed, null when there was none. */
-        was: z.number().nullable(),
       }),
     )
     .min(1)
@@ -42,9 +44,9 @@ export const GET = withRouteContext<{ params: Promise<{ id: string }> }>(
 )
 
 /**
- * POST { answers }: how much each of those employees has got, in a person's
- * word, which decides what the correction pays. Session only: an agent never
- * answers it.
+ * POST { file_made_at, answers }: how much each of those employees has got, in
+ * a person's word, which decides what the correction pays, with what the page
+ * showed them. Session only: an agent never answers it.
  */
 export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
   'salary.run.payment.earlier_pay.answer',
@@ -52,9 +54,9 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
     const { id } = await params
     const validation = await validateBody(request, AnswersSchema)
     if (!validation.success) return validation.response
-    const answers = validation.data.answers.map(({ payment_order_ids, amount, was }) => ({ paymentOrderIds: payment_order_ids, amount, was }))
+    const { file_made_at: fileMadeAt, answers } = validation.data
 
-    const outcome = await answerEarlierPay({ supabase, companyId, userId: user.id, log }, { salaryRunId: id, answers })
+    const outcome = await answerEarlierPay({ supabase, companyId, userId: user.id, log }, { salaryRunId: id, fileMadeAt, answers })
     if (!outcome.ok) return sessionFailureResponse(outcome, log, requestId)
     if (outcome.dryRun) return NextResponse.json({ data: outcome.preview })
     return NextResponse.json({ data: outcome.data })

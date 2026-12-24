@@ -108,12 +108,19 @@ it('leaves the same amounts to pay in the application and in the database, befor
 
   // Never less than the bank has paid, or still may.
   const said = asked.map(({ by_bank }, i) => Math.max([0, 1000, 30000, 31500.5, 40000][i % 5]!, by_bank))
-  const answers = asked.map(({ ended }, i) => ({ paymentOrderIds: ended.map((payment) => payment.payment_order_id), amount: said[i]!, was: null }))
-  const answered = await answerEarlierPay(ctx, { salaryRunId: second, answers })
-  if (!answered.ok) throw new Error(answered.code)
+  // The page they answer on tells of a payment file, and of nobody's answer.
+  await getPool().query(`UPDATE public.salary_runs SET payment_file_generated_at = now() - interval '1 minute' WHERE id = $1`, [second])
+  const { file_made_at: fileMadeAt } = (await readEarlierPay(ctx, second))!
+  const answersOn = (page: typeof asked) => page.map(({ ended }, i) => ({ payments: ended, amount: said[i]! }))
+  const answer = (page: typeof asked) => answerEarlierPay(ctx, { salaryRunId: second, fileMadeAt, answers: answersOn(page) })
+  expect(await answer(asked)).toMatchObject({ ok: true })
+  // On the page as it was before that, no answer is taken; as it is now, to the microsecond, one is.
+  expect(await answer(asked)).toMatchObject({ ok: false, code: 'CONFLICT' })
+  const answered = await answer((await readEarlierPay(ctx, second))!.asked)
+  if (!answered.ok || answered.dryRun) throw new Error('the answers were not taken')
 
   const left = new Map(await leftToPay())
-  const told = answered.data!.asked.map(({ employee_id, said: given, left: rest }) => ({ employee_id, given: given!.amount, rest }))
+  const told = answered.data.asked.map(({ employee_id, said: given, left: rest }) => ({ employee_id, given: given!.amount, rest }))
   expect(told).toEqual(asked.map(({ employee_id }, i) => ({ employee_id, given: said[i], rest: left.get(employee_id) })))
   const { salaries } = await correctedSalariesToSettle(supabase, companyId, [original, first])
   expect(salaries.map(({ employee_id, amount }) => [employee_id, amount]).sort()).toEqual(told.flatMap(({ employee_id, rest }) => (rest! > 0 ? [[employee_id, rest]] : [])).sort())

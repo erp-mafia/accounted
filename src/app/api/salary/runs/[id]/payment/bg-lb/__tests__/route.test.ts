@@ -122,28 +122,39 @@ describe('GET /api/salary/runs/[id]/payment/bg-lb', () => {
     expect(generateBgLb).not.toHaveBeenCalled()
   })
 
-  it('returns 409 and makes no file when a bank payment of an earlier salary was refused and nobody has said how much of it is paid', async () => {
-    const { enqueueMany } = authed()
-    const employee = { employee_id: 'e1', employee: { first_name: 'Anna', last_name: 'A', clearing_number: '6000', bank_account_number: '123456789' } }
-    enqueueMany([
-      { data: { id: 'run-1', status: 'approved', period_year: 2026, period_month: 9, payment_date: '2026-09-25', corrects_run_id: 'run-0' } },
-      { data: { name: 'Bolaget AB', org_number: '5560000000' } }, // companies
-      { data: { company_name: 'Bolaget AB', bankgiro: '123-4567' } }, // company_settings
-      { data: [employee] }, // salary_run_employees
-      { data: { id: 'run-0', corrects_run_id: null } }, // the corrected run
-      { data: [{ id: 'sre-0', salary_run_id: 'run-0', ...employee }] }, // its roster
-      { data: [{ id: 'o-1', salary_run_id: 'run-0', employee_id: 'e1', status: 'rejected', amount: 20000, created_at: '2026-09-22T08:00:00Z' }] }, // its bank payments
-      { data: [] }, // the answers
-    ])
+  describe('of a correction, when a bank payment of an earlier salary was refused', () => {
+    const file = async (answers: unknown[], run: Record<string, unknown> = {}) => {
+      const { enqueueMany } = authed()
+      const employee = { employee_id: 'e1', employee: { first_name: 'Anna', last_name: 'A', clearing_number: '6000', bank_account_number: '123456789' } }
+      enqueueMany([
+        { data: { id: 'run-1', status: 'approved', period_year: 2026, period_month: 9, payment_date: '2026-09-25', corrects_run_id: 'run-0', ...run } },
+        { data: { name: 'Bolaget AB', org_number: '5560000000' } }, // companies
+        { data: { company_name: 'Bolaget AB', bankgiro: '123-4567' } }, // company_settings
+        { data: [employee] }, // salary_run_employees
+        { data: { id: 'run-0', corrects_run_id: null } }, // the corrected run
+        { data: [{ id: 'sre-0', salary_run_id: 'run-0', ...employee }] }, // its roster
+        { data: [{ id: 'o-1', salary_run_id: 'run-0', employee_id: 'e1', status: 'rejected', amount: 20000, created_at: '2026-09-22T08:00:00Z' }] }, // its bank payments
+        { data: answers },
+      ])
+      const response = await GET(createMockRequest('/api/salary/runs/run-1/payment/bg-lb'), createMockRouteParams({ id: 'run-1' }))
+      expect(generateBgLb).not.toHaveBeenCalled()
+      return [response.status, (await response.json()).error]
+    }
 
-    const response = await GET(
-      createMockRequest('/api/salary/runs/run-1/payment/bg-lb'),
-      createMockRouteParams({ id: 'run-1' }),
-    )
+    it('returns 409 and makes no file while nobody has said how much of it is paid', async () => {
+      expect(await file([])).toEqual([
+        409,
+        'En bankbetalning på den tidigare körningen nekades eller avbröts. Svara på rättelsens sida hur mycket av lönen som är betalt, så betalas rätt belopp.',
+      ])
+    })
 
-    expect(response.status).toBe(409)
-    expect((await response.json()).error).toBe('En bankbetalning på den tidigare körningen nekades eller avbröts. Svara på rättelsens sida hur mycket av lönen som är betalt, så betalas rätt belopp.')
-    expect(generateBgLb).not.toHaveBeenCalled()
+    it('returns 400 and makes no file as before once somebody has answered after the last one', async () => {
+      const answer = { payment_order_id: 'o-1', detail: { salary_run_id: 'run-1', amount: 0 }, occurred_at: '2026-09-24T08:00:00Z' }
+      expect(await file([answer], { payment_file_format: 'bg_lb', payment_file_generated_at: '2026-09-23T08:00:00Z' })).toEqual([
+        400,
+        'Svaret om den tidigare lönen har ändrats sedan betalfilen skapades. Har den filen godkänts i banken, betala resten i internetbanken. Annars kan du skapa en ny version av filen i formatet ISO 20022 (pain.001).',
+      ])
+    })
   })
 
   it('returns 404 when the run does not exist', async () => {

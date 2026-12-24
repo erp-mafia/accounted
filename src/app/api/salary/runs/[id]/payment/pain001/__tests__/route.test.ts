@@ -133,11 +133,11 @@ describe('GET /api/salary/runs/[id]/payment/pain001', () => {
       ])
     })
 
-    it('returns 400 and makes no file under the ids of the one made before the answer', async () => {
+    it('returns 400 and makes no file as before once somebody has answered after the last one', async () => {
       const answer = { payment_order_id: 'o-1', detail: { salary_run_id: 'run-1', amount: 0 }, occurred_at: '2026-09-24T08:00:00Z' }
       expect(await file([answer], { payment_file_format: 'pain001', payment_file_generated_at: '2026-09-23T08:00:00Z' })).toEqual([
         400,
-        'Svaret om den tidigare lönen har ändrats sedan betalfilen skapades. Skapa en ny version av filen om den tidigare inte har godkänts i banken. Har den godkänts, betala resten i internetbanken.',
+        'Svaret om den tidigare lönen har ändrats sedan betalfilen skapades. Har den filen godkänts i banken, betala resten i internetbanken. Annars kan du skapa en ny version av filen i formatet ISO 20022 (pain.001).',
       ])
     })
   })

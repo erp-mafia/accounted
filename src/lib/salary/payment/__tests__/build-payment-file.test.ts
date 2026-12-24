@@ -1117,7 +1117,7 @@ describe('payment file of a correction run', () => {
       open: [],
     })
     expect(result.warnings).toContain('Rättelse: det som redan är betalt på den tidigare körningen är borträknat.')
-    expect(result.warnings).toContain('1 anställd(a) utan skillnad mot den tidigare körningen ingår inte i filen.')
+    expect(result.warnings).toContain('1 anställd(a) utan något kvar att betala ingår inte i filen.')
     expect(result.warnings.some((w) => w.startsWith('Enligt rättelsen har Bertil B (') && w.includes('för mycket'))).toBe(true)
     // The archived row carries the file's own figures: the difference.
     expect(findCall('salary_payment_files', 'insert')?.[0]).toMatchObject({ employee_count: 2, total_amount: 10500 })
@@ -1186,15 +1186,16 @@ describe('payment file of a correction run', () => {
     }
   })
 
-  it('makes no second bank file under the ids of the one made before an answer: the bank would refuse it as a duplicate', async () => {
-    const build = async (made: { payment_file_format: string; payment_file_generated_at: string }, input: Partial<Parameters<typeof buildSalaryPaymentFile>[1]> = {}) => {
+  it('makes no file once somebody has answered after the last one, but as a new version: it would pay everybody on the correction again', async () => {
+    const left = [{ ...anna, net_salary: 21500 }, { ...bertil, net_salary: 19000 }]
+    const build = async (made: { payment_file_format?: string; payment_file_generated_at?: string }, input: Partial<Parameters<typeof buildSalaryPaymentFile>[1]> = {}, rows = left) => {
       const { supabase, enqueueMany, calls } = client()
       enqueueMany([
-        { data: { ...correctionRun, payment_file_version: 1, ...made } },
+        { data: { ...correctionRun, payment_file_version: 1, payment_file_format: 'pain001', payment_file_generated_at: '2026-04-24T07:00:00Z', ...made } },
         { data: company },
         { data: settings },
         ...(input.format === 'bg_lb' ? [] : ONLY_1930),
-        { data: [{ ...anna, net_salary: 21500 }, { ...bertil, net_salary: 19000 }] },
+        { data: rows },
         { data: { id: 'run-0', corrects_run_id: null } },
         { data: chainRows(anna, bertil) },
         { data: [bertilsPayment('rejected')] },
@@ -1205,19 +1206,23 @@ describe('payment file of a correction run', () => {
       const result = await buildSalaryPaymentFile(supabase, { companyId: COMPANY_ID, runId: RUN_ID, userId: USER_ID, format: 'pain001', ...input })
       return { result, wrote: calls.filter((c) => c.method === 'insert' || c.method === 'update').length }
     }
-    const before = { payment_file_format: 'pain001', payment_file_generated_at: '2026-04-24T07:00:00Z' }
 
-    for (const dryRun of [false, true]) {
-      const { result, wrote } = await build(before, { dryRun })
-      expect(result).toEqual({ ok: false, code: 'NEW_VERSION_UNCONFIRMED', format: 'pain001', details: { answered_since: true } })
-      expect(wrote).toBe(0)
+    // Whichever format either of them has.
+    for (const payment_file_format of ['pain001', 'bg_lb']) {
+      for (const [format, dryRun] of [['pain001', false], ['pain001', true], ['bg_lb', false], ['bg_lb', true]] as const) {
+        const { result, wrote } = await build({ payment_file_format }, { format, dryRun })
+        expect(result).toEqual({ ok: false, code: 'NEW_VERSION_UNCONFIRMED', format, details: { answered_since: true } })
+        expect(wrote).toBe(0)
+      }
+      const next = await build({ payment_file_format }, { newVersion: true, confirmPreviousNotApproved: true })
+      expect(next.result).toMatchObject({ ok: true, version: 2 })
+      // Made after the answer: the same file again.
+      for (const format of ['pain001', 'bg_lb'] as const) {
+        expect((await build({ payment_file_format, payment_file_generated_at: '2026-04-24T09:00:00Z' }, { format })).result).toMatchObject({ ok: true, format, version: 1 })
+      }
     }
-    const next = await build(before, { newVersion: true, confirmPreviousNotApproved: true })
-    expect(next.result).toMatchObject({ ok: true, version: 2 })
-    // The same file again, and the ones that carry no ids the bank knows a duplicate by.
-    expect((await build({ ...before, payment_file_generated_at: '2026-04-24T09:00:00Z' })).result).toMatchObject({ ok: true, version: 1 })
-    expect((await build({ ...before, payment_file_format: 'bg_lb' })).result).toMatchObject({ ok: true })
-    expect((await build(before, { format: 'bg_lb' })).result).toMatchObject({ ok: true, format: 'bg_lb' })
+    // Nobody is left to pay, so there is no file to ask for a new version of.
+    expect((await build({}, {}, [anna, { ...bertil, net_salary: 0 }])).result).toMatchObject({ ok: false, code: 'NOTHING_TO_PAY' })
   })
 
   it('counts a payment the bank has not made yet as paid, and names it in the warnings', async () => {

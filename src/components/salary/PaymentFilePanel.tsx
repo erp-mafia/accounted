@@ -366,9 +366,10 @@ export function PaymentFilePanel({
             </span>
           </div>
 
-          {/* A new version only once a pain.001 has been made: it exists for a
-              file the bank refused or that named the wrong account. */}
-          {format === 'pain001' && paymentFileFormat === 'pain001' && paymentFileGeneratedAt && (
+          {/* A new version only once a file has been made: it exists for one the
+              bank refused, one that named the wrong account, and one made
+              before the answer that decides what a correction pays. */}
+          {format === 'pain001' && paymentFileGeneratedAt && (
             <div className="flex justify-end">
               <button
                 type="button"

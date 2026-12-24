@@ -51,22 +51,22 @@ export function RunEarlierPay({
   if (!data) return <RowFailure>{error?.message}</RowFailure>
   if (data.asked.length === 0 && data.open.length === 0) return null
 
+  const { file_made_at, for_all } = data
   const unanswered = data.asked.filter((employee) => !employee.said)
   const openPays = [
     ['earlier_open', data.open.filter((pay) => !pay.answer_lost)],
     ['earlier_open_lost', data.open.filter((pay) => pay.answer_lost)],
   ] as const
 
-  async function save(answersAt: string, employees: AskedEmployee[], amountOf: (employee: AskedEmployee) => number) {
+  const save = async (employees: AskedEmployee[], amountOf: (employee: AskedEmployee) => number | null) => {
     setSaving(true)
     setFailure(null)
     try {
       const answers = employees.map((employee) => ({
-        payment_order_ids: employee.ended.map((pay) => pay.payment_order_id),
+        payments: employee.ended.map(({ payment_order_id, answered_at }) => ({ payment_order_id, answered_at })),
         amount: amountOf(employee),
-        was: employee.said?.amount ?? null,
       }))
-      const res = await fetch(answersAt, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ answers }) })
+      const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ file_made_at, answers }) })
       if (res.ok) {
         setTyped(null)
       } else {
@@ -83,7 +83,7 @@ export function RunEarlierPay({
   }
 
   /** What to count, and what not, in how much the employee has got. */
-  const known = ({ ended, by_bank, own, files, said_before }: AskedEmployee) => [
+  const known = ({ ended, by_bank, own, files }: AskedEmployee) => [
     ...ended.flatMap((pay) => [
       t(pay.refused ? 'earlier_refused' : pay.unconfirmed ? 'earlier_unconfirmed' : 'earlier_cancelled', {
         amount: formatRunAmount(pay.amount),
@@ -93,7 +93,6 @@ export function RunEarlierPay({
     ]),
     ...(by_bank > 0 ? [t('earlier_by_bank', { amount: formatRunAmount(by_bank) })] : []),
     ...(files.length > 0 ? [t('earlier_files', { count: files.length, dates: files.map((day) => formatDate(day)).join(', ') })] : []),
-    ...(said_before ? [t('earlier_said_before', { amount: formatRunAmount(said_before.amount), date: formatDate(said_before.at) })] : []),
     ...(own ? [t('earlier_own', { amount: formatRunAmount(own.amount) })] : []),
   ]
 
@@ -104,7 +103,7 @@ export function RunEarlierPay({
       return [t('earlier_left', { amount: formatRunAmount(left) }), ...(byHand ? [t(byHand, { name })] : [])].join(' ')
     }
     if (left < 0) return t(own && !own.executed ? 'earlier_too_much_own' : 'earlier_too_much', { amount: formatRunAmount(-left) })
-    if (data.file_made_on && by_file > 0) return t('earlier_by_file', { date: formatDate(data.file_made_on), amount: formatRunAmount(by_file) })
+    if (file_made_at && by_file > 0) return t('earlier_by_file', { date: formatDate(file_made_at), amount: formatRunAmount(by_file) })
     return t('earlier_settled')
   }
 
@@ -147,7 +146,7 @@ export function RunEarlierPay({
                         value={text !== null ? OTHER : said ? String(said.amount) : ''}
                         onValueChange={(value) => {
                           setTyped(value === OTHER ? { employee_id, text: '' } : null)
-                          if (value !== OTHER) void save(url, [employee], () => Number(value))
+                          if (value !== OTHER) void save([employee], () => Number(value))
                         }}
                         disabled={saving}
                       >
@@ -179,7 +178,7 @@ export function RunEarlierPay({
                       className="mt-1 flex flex-wrap items-center gap-2 sm:justify-end"
                       onSubmit={(event) => {
                         event.preventDefault()
-                        if (amount !== null) void save(url, [employee], () => amount)
+                        if (amount !== null) void save([employee], () => amount)
                       }}
                     >
                       {by_bank > 0 && <span className="w-full text-xs text-muted-foreground sm:w-auto">{t('earlier_least', { amount: formatRunAmount(by_bank) })}</span>}
@@ -201,20 +200,21 @@ export function RunEarlierPay({
               )
             })}
           </ul>
-          {/* Where the correction may have paid them too, neither amount is what they have all got. */}
-          {canWrite && unanswered.length > 1 && !unanswered.some(({ paid_here }) => paid_here) && (
+          {canWrite && unanswered.length > 1 && (
             <div className="mt-2 flex flex-wrap gap-2">
-              <Button variant="outline" disabled={saving} onClick={() => void save(url, unanswered, ({ likely }) => likely[likely.length - 1])}>
-                {t('earlier_all_paid')}
-              </Button>
+              {for_all && (
+                <Button variant="outline" disabled={saving} onClick={() => void save(unanswered, (employee) => employee[for_all])}>
+                  {t(for_all === 'whole' ? 'earlier_all_whole' : 'earlier_all_paid')}
+                </Button>
+              )}
               {unanswered.every(({ by_bank }) => by_bank === 0) && (
-                <Button variant="outline" disabled={saving} onClick={() => void save(url, unanswered, () => 0)}>
+                <Button variant="outline" disabled={saving} onClick={() => void save(unanswered, () => 0)}>
                   {t('earlier_none_paid')}
                 </Button>
               )}
             </div>
           )}
-          {canWrite && unanswered.length > 0 && <p className="mt-2 text-sm text-muted-foreground">{t('earlier_note')}</p>}
+          {canWrite && unanswered.some(({ whole, by_bank }) => whole > by_bank) && <p className="mt-2 text-sm text-muted-foreground">{t('earlier_note')}</p>}
           <RowFailure className="mt-1">{failure}</RowFailure>
         </DetailSection>
       )}
