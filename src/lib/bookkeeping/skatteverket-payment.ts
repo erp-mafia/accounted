@@ -46,6 +46,11 @@ function numbersIn(text: string): string[] {
  */
 const LIKE_A_SKATTEKONTO_OCR = /^[1-9]\d{12}$/
 
+/** Whether a number, digits only, could be the OCR of a skattekonto: its shape and its check digit. */
+export function likeSkattekontoOcr(digits: string): boolean {
+  return LIKE_A_SKATTEKONTO_OCR.test(digits) && luhnValidate(digits)
+}
+
 /**
  * isSkatteverketPayment as a filter on `transactions` (PostgREST `.or()`), wide
  * on purpose: every row the function accepts passes it, and some others do. So
@@ -74,7 +79,7 @@ export function mayPaySkatteverket(ownOcr: string | null): string {
 export function mayCarrySkattekontoOcr(tx: PaymentRow): boolean {
   return (
     Number(tx.amount) < 0 &&
-    textsOf(tx).some((s) => numbersIn(s).some((n) => LIKE_A_SKATTEKONTO_OCR.test(n) && luhnValidate(n))) &&
+    textsOf(tx).some((s) => numbersIn(s).some(likeSkattekontoOcr)) &&
     !isSkatteverketPayment(tx, null)
   )
 }

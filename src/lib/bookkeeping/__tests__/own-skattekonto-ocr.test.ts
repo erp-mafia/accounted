@@ -31,6 +31,11 @@ describe('companySkattekontoOcr', () => {
     await expect(companySkattekontoOcr(client, COMPANY)).resolves.toBe(REPORTED_OCR)
   })
 
+  it.each(['18', '5544668808'])('is never a shorter number from the snapshot (%s), which other rows hold too', async (ocrNummer) => {
+    const { client } = company({ extension_data: { data: { value: { saldo: { ocrNummer } } } } })
+    await expect(companySkattekontoOcr(client, COMPANY)).resolves.toBe(OWN_OCR)
+  })
+
   it("carries the owner's century for an enskild firma", async () => {
     const { client } = company({ company_settings: { data: { org_number: '19850716-2389', entity_type: 'enskild_firma' } } })
     await expect(companySkattekontoOcr(client, COMPANY)).resolves.toMatch(/^198507162389\d$/)
