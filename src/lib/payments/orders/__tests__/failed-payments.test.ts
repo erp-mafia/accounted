@@ -181,9 +181,9 @@ describe('listSalariesAfterFailedPayment', () => {
       cancelled('o3', 'Cecilia', { provider_error_code: 'SIGNING_SESSION_EXPIRED' }),
       cancelled('o4', 'David', { cancelled_by: 'user-1', provider_error_code: 'FORMAT_ERROR' }),
       cancelled('o5', 'Eva', { signed_at: '2026-10-22T08:02:00Z' }),
-      // Signed and then cancelled by a person, and cancelled before the bank had it.
-      cancelled('o6', 'Filip', { cancelled_by: 'user-1', signed_at: '2026-10-22T08:02:00Z' }),
-      cancelled('o7', 'Greta', { cancelled_by: 'user-1', provider_payment_id: null }),
+      // Signed and then cancelled by a person ahead of its day, and cancelled before the bank had it.
+      cancelled('o6', 'Filip', { cancelled_by: 'user-1', signed_at: '2026-10-22T08:02:00Z', cancelled_at: '2026-10-22T21:59:00Z' }),
+      cancelled('o7', 'Greta', { cancelled_by: 'user-1', provider_payment_id: null, batch_id: null }),
     ])
     expect(rows.map((row) => [row.payee_names, row.status, row.reason_code])).toEqual([
       [['Anna'], 'rejected', 'FORMAT_ERROR'],
@@ -191,9 +191,21 @@ describe('listSalariesAfterFailedPayment', () => {
     ])
   })
 
+  it('asks again for a salary whose payment a person ended because it had not left: on its day or later, or settled as not at the bank', async () => {
+    const ended = (id: string, name: string, overrides: Row) => refused(id, name, { status: 'cancelled', provider_error_code: null, cancelled_by: 'user-1', ...overrides })
+    const rows = await listed([
+      // Two minutes past midnight in Stockholm on its payment day.
+      ended('o1', 'Anna', { signed_at: '2026-10-22T08:02:00Z', cancelled_at: '2026-10-22T22:02:00Z' }),
+      ended('o2', 'Bertil', { signed_at: '2026-10-22T08:02:00Z', cancelled_at: '2026-10-25T09:00:00Z' }),
+      // The bank never answered when it was made: it has no payment id, only the signing it was made in.
+      ended('o3', 'Cecilia', { provider_payment_id: null, cancelled_at: '2026-10-22T09:00:00Z' }),
+    ])
+    expect(rows.map((row) => [row.payee_names, row.status, row.reason_code])).toEqual([[['Anna', 'Bertil', 'Cecilia'], 'cancelled', null]])
+  })
+
   it('rests while another payment of the salary is open or paid, and comes back when that one is cancelled', async () => {
     const [anna, bertil] = [refused('o1', 'Anna'), refused('o2', 'Bertil')]
-    const again = (status: string, overrides: Row = {}) => ({ ...anna, id: 'o3', status, created_at: '2026-10-22T09:00:00Z', provider_payment_id: null, provider_error_code: null, ...overrides })
+    const again = (status: string, overrides: Row = {}) => ({ ...anna, id: 'o3', status, created_at: '2026-10-22T09:00:00Z', provider_payment_id: null, batch_id: null, provider_error_code: null, ...overrides })
     for (const status of ['draft', 'approved', 'submitted', 'awaiting_signature', 'awaiting_second_signer', 'accepted', 'executed']) {
       expect(await names([anna, bertil, again(status)])).toEqual(['Bertil'])
     }

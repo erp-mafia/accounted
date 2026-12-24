@@ -88,6 +88,13 @@ export function isBasClaimAccount(account: string): boolean {
   return CLAIM_ACCOUNT.test(account)
 }
 
+const OTHER_DEBT_ACCOUNT = /^28/
+
+/** What the company owes somebody who is no supplier, an utlägg or an owner's loan: group 28, övriga kortfristiga skulder. */
+export function isBasOtherDebtAccount(account: string): boolean {
+  return OTHER_DEBT_ACCOUNT.test(account)
+}
+
 /**
  * The direction a line on a förutbetald (deferral) interim account is
  * periodiserad in, or null when the account holds no deferral by its BAS

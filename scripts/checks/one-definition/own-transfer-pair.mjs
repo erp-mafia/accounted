@@ -10,6 +10,7 @@ export default {
   ],
   sanctioned: ['lib/bookkeeping/own-account-detector.ts', 'lib/transactions/own-transfer.ts'],
   allowed: {
+    'lib/payments/orders/own-debits.ts': "a payment order's own debit, and money of its amount that has come in since, not a second bank row.",
     'lib/payments/orders/sync.ts': "a signed payment order's own debit on the bank, not a second bank row.",
   },
 }

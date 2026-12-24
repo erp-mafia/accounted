@@ -568,7 +568,8 @@ export interface PaymentsUnheardDue extends Pick<PaymentNotMade, 'amount' | 'cur
   kind: 'unheard'
   /**
    * day_passed: signed, and its day has passed without the bank confirming it.
-   * no_answer: signed, and the bank has not answered about it for days.
+   * no_answer: signed, and the bank has not answered about it for days. Both
+   * hold one whose BankID the bank has said nothing of for days: it may be signed.
    * second_signature, second_signature_in_bank: the bank waits for another
    * signatory, who signs through Betalningar or in the online bank.
    * answer_lost: the bank never answered when it was made. Nobody has signed it.

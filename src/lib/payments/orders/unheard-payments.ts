@@ -9,22 +9,20 @@
  *
  * Told in Att göra (lib/worklist payment_failed), derived here on every read,
  * nothing written: a payment leaves when the bank answers, when its own debit
- * stands among the bank rows, or when a person settles or cancels it.
+ * stands among the bank rows (own-debits.ts), or when a person cancels it or
+ * settles one whose making the bank never answered.
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { readPhysicalKeys } from '@/lib/cash-accounts/twins'
-import { DEBIT_WINDOW_DAYS_AFTER, DEBIT_WINDOW_DAYS_BEFORE } from '@/lib/dates/debit-window'
-import { addDaysIso, todayIsoStockholm } from '@/lib/dates/iso'
+import { todayIsoStockholm } from '@/lib/dates/iso'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { ID_READ_CHUNK } from '@/lib/supabase/read-in-slices'
 import { chunk } from '@/lib/utils'
 import type { PaymentsUnheardDue } from '@/lib/worklist/types'
-import type { Transaction } from '@/types'
 import { PAYABLE_SUPPLIER_INVOICE_STATUSES } from '../batch-eligibility'
-import { canBeDebitOf, debitOfTransaction, orderDebitAmount } from './debit-match'
 import { toldTogether } from './failed-payments'
-import { MOST_ROWS, salariesThatLeft } from './salary-looks-paid'
+import { DEBITED_ORDER_COLUMNS, paymentsWithOwnDebit, type DebitedOrder } from './own-debits'
+import { salariesThatLeft } from './salary-looks-paid'
 import { secondSignatureHere, secondSignatureViaApi } from './second-signature'
 import { BANK_HELD_PAYMENT_ORDER_STATUSES, embeddedStatusOf, isBankConfirming, type EmbeddedStatus } from './status'
 import type { PaymentOrderRow } from './types'
@@ -37,52 +35,13 @@ import type { PaymentOrderRow } from './types'
 export const BANK_SILENT_DAYS_TOLD = 3
 
 interface HeldOrder
-  extends Pick<
-    PaymentOrderRow,
-    | 'id'
-    | 'status'
-    | 'batch_id'
-    | 'supplier_invoice_id'
-    | 'salary_run_id'
-    | 'employee_id'
-    | 'amount'
-    | 'currency'
-    | 'fx_total_amount'
-    | 'debtor_snapshot'
-    | 'payee_name'
-    | 'cash_account_id'
-    | 'end_to_end_id'
-    | 'requested_execution_date'
-    | 'provider_status_at'
-    | 'outcome_unknown_at'
-    | 'matched_transaction_id'
-    | 'created_at'
-  > {
+  extends DebitedOrder,
+    Pick<PaymentOrderRow, 'status' | 'batch_id' | 'payee_name' | 'provider_status_at' | 'outcome_unknown_at' | 'created_at'> {
   signing: EmbeddedStatus
   supplier_invoice: EmbeddedStatus
 }
 
-/** A bank row, as far as it says which payment it is the debit of. */
-type DebitRow = Pick<
-  Transaction,
-  | 'id'
-  | 'amount'
-  | 'currency'
-  | 'date'
-  | 'value_date'
-  | 'cash_account_id'
-  | 'description'
-  | 'original_description'
-  | 'reference'
-  | 'counterparty_iban'
-  | 'counterparty_account'
-  | 'end_to_end_id'
-  | 'supplier_invoice_id'
-  | 'is_business'
->
-
-const ORDER_COLUMNS =
-  'id, status, batch_id, supplier_invoice_id, salary_run_id, employee_id, amount, currency, fx_total_amount, debtor_snapshot, payee_name, cash_account_id, end_to_end_id, requested_execution_date, provider_status_at, outcome_unknown_at, matched_transaction_id, created_at, signing:payment_order_batches!fk_payment_orders_batch(status), supplier_invoice:supplier_invoices(status)'
+const ORDER_COLUMNS = `${DEBITED_ORDER_COLUMNS}, status, batch_id, payee_name, provider_status_at, outcome_unknown_at, created_at, signing:payment_order_batches!fk_payment_orders_batch(status), supplier_invoice:supplier_invoices(status)`
 
 /** Whether somebody has signed the payment: the bank pays it, or waits for one more signature. */
 const isSigned = (order: HeldOrder) =>
@@ -95,97 +54,16 @@ const lastAnswerOf = (order: HeldOrder) => order.provider_status_at ?? order.cre
  * What is known of a payment the bank holds that somebody has to look into, or
  * null for one that is on its way as it should be, or that another row asks
  * for (one nobody has signed). The payment day comes first: past it, the
- * question is whether the money left, whatever the bank said before.
+ * question is whether the money left, whatever the bank said before. One in a
+ * BankID the bank has said nothing of for days may be signed.
  */
 function unheardStateOf(order: HeldOrder, now: Date): Exclude<PaymentsUnheardDue['state'], 'second_signature_in_bank'> | null {
   if (order.outcome_unknown_at) return 'answer_lost'
-  if (!isSigned(order)) return null
+  const silent = now.getTime() - Date.parse(lastAnswerOf(order)) > BANK_SILENT_DAYS_TOLD * 86_400_000
+  if (!isSigned(order) && !(silent && order.status === 'awaiting_signature')) return null
   if (order.requested_execution_date < todayIsoStockholm(now)) return 'day_passed'
-  if (now.getTime() - Date.parse(lastAnswerOf(order)) > BANK_SILENT_DAYS_TOLD * 86_400_000) return 'no_answer'
+  if (silent) return 'no_answer'
   return order.status === 'awaiting_second_signer' ? 'second_signature' : null
-}
-
-/**
- * Of the signed payments whose day has `passed`, those whose own debit stands
- * among the bank rows, by id. Most debits move their order on by themselves
- * (auto-settle.ts); these name theirs too poorly for that. A row answers for
- * one payment only: of several that it can be the debit of, one still on its
- * way or confirmed by the bank among them, none is taken for paid until each
- * has a row.
- */
-async function leftTheAccount(
-  supabase: SupabaseClient,
-  companyId: string,
-  passed: readonly HeldOrder[],
-  signed: readonly HeldOrder[],
-): Promise<ReadonlySet<string>> {
-  // More of them than a company has at once: the bank is silent about them all, and one read holds no more amounts.
-  if (passed.length === 0 || passed.length > ID_READ_CHUNK) return new Set()
-  const first = passed.map((order) => order.requested_execution_date).sort()[0]!
-  const since = addDaysIso(first, -(DEBIT_WINDOW_DAYS_BEFORE + DEBIT_WINDOW_DAYS_AFTER))
-  const amounts = new Set(passed.map((order) => -orderDebitAmount(order).amount))
-  // To this day: a row that carries the payment's own id is its debit however late the bank made it.
-  const rows = await fetchAllRows<DebitRow>(
-    ({ from, to }) =>
-      supabase
-        .from('transactions')
-        .select(
-          'id, amount, currency, date, value_date, cash_account_id, description, original_description, reference, counterparty_iban, counterparty_account, end_to_end_id, supplier_invoice_id, is_business',
-        )
-        .eq('company_id', companyId)
-        .eq('is_ignored', false)
-        .in('amount', [...amounts])
-        .gte('date', since)
-        .order('id', { ascending: true })
-        .range(from, to),
-    { maxRows: MOST_ROWS },
-  )
-  if (rows.length === 0) return new Set()
-
-  const last = rows.map((row) => row.date).sort().at(-1)!
-  const confirmed = await fetchAllRows<HeldOrder>(
-    ({ from, to }) =>
-      supabase
-        .from('payment_orders')
-        .select(ORDER_COLUMNS)
-        .eq('company_id', companyId)
-        .eq('status', 'executed')
-        .gte('requested_execution_date', since)
-        .lte('requested_execution_date', addDaysIso(last, DEBIT_WINDOW_DAYS_BEFORE + DEBIT_WINDOW_DAYS_AFTER))
-        .order('id', { ascending: true })
-        .range(from, to),
-    { maxRows: MOST_ROWS },
-  )
-  // Cut short, the read cannot say whose the rows are: told once too often rather than taken for paid.
-  if (confirmed.length >= MOST_ROWS) return new Set()
-  const ofAnother = new Set(confirmed.map((order) => order.matched_transaction_id))
-  const debits = rows.filter((row) => !ofAnother.has(row.id) && row.is_business !== false)
-  if (debits.length === 0) return new Set()
-
-  // A reconnect can leave one bank account on two rows: the debit on the one, the payment on the other.
-  // Only a payment of one of the amounts can share a row.
-  const payments = [...signed, ...confirmed.filter((order) => !order.matched_transaction_id)].filter((order) => amounts.has(-orderDebitAmount(order).amount))
-  const keys = await readPhysicalKeys(supabase, companyId, [...payments, ...debits].map((one) => one.cash_account_id))
-  const onAccount = <T extends { cash_account_id: string | null }>(one: T): T => ({ ...one, cash_account_id: keys.get(one.cash_account_id ?? '') ?? one.cash_account_id })
-  const rowsOf = new Map(
-    payments.map((order) => [
-      order,
-      debits.filter(
-        (row) =>
-          (!row.supplier_invoice_id || row.supplier_invoice_id === order.supplier_invoice_id) &&
-          canBeDebitOf(onAccount(debitOfTransaction(row as Transaction)), onAccount(order)),
-      ),
-    ]),
-  )
-  return new Set(
-    passed
-      .filter((order) => {
-        const own = rowsOf.get(order)!
-        const sharing = payments.filter((other) => rowsOf.get(other)!.some((row) => own.includes(row)))
-        return own.length > 0 && own.length >= sharing.length
-      })
-      .map((order) => order.id),
-  )
 }
 
 /**
@@ -223,8 +101,9 @@ export async function listUnheardPayments(supabase: SupabaseClient, companyId: s
   const inState = (...wanted: PaymentsUnheardDue['state'][]) => [...states.keys()].filter((order) => wanted.includes(states.get(order)!))
   // The second signature is given for a whole signing at once, so where is asked of every payment that waits in it.
   const waiting = inState('second_signature').length > 0 ? held.filter((order) => order.status === 'awaiting_second_signer') : []
-  const [left, paidAnotherWay, viaApi] = await Promise.all([
-    leftTheAccount(supabase, companyId, inState('day_passed'), held.filter(isSigned)),
+  const unanswered = inState('day_passed', 'no_answer')
+  const [paid, paidAnotherWay, viaApi] = await Promise.all([
+    paymentsWithOwnDebit(supabase, companyId, unanswered, held.filter((order) => isSigned(order) || unanswered.includes(order))),
     salariesThatLeft(supabase, companyId, inState('second_signature', 'answer_lost').map((order) => ({ ...order, cash_account_id: null }))),
     Promise.all(chunk(waiting.map((order) => order.id), ID_READ_CHUNK).map((ids) => secondSignatureViaApi(supabase, companyId, ids))),
   ])
@@ -234,7 +113,7 @@ export async function listUnheardPayments(supabase: SupabaseClient, companyId: s
     if (!secondSignatureHere(signing, signedHere)) states.set(order, 'second_signature_in_bank')
   }
 
-  const unheard = [...states.keys()].filter((order) => !left.has(order.id) && !paidAnotherWay.has(order.id))
+  const unheard = [...states.keys()].filter((order) => !paid.has(order.id) && !paidAnotherWay.has(order.id))
   return toldTogether(unheard, (order) => `${states.get(order)}:${order.currency}`)
     .map(
       ({ group, told }): PaymentsUnheardDue => ({
