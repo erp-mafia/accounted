@@ -23948,7 +23948,7 @@
     "on_done": "Kontot är på igen"
   },
   "previous_system_rows": {
-    "line": "{count, plural, one {# bankrad är} other {# bankrader är}} från tiden före {date}, som redan finns i bokföringen från ditt tidigare system.",
+    "line": "{count, plural, one {# bankrad är} other {# bankrader är}} från tiden före {date} och finns redan i bokföringen från ditt tidigare system.",
     "action": "{count, plural, one {Markera den som bokförd där} other {Markera dem som bokförda där}}",
     "confirm_title": "{count, plural, one {Markera # bankrad som bokförd i ditt tidigare system?} other {Markera # bankrader som bokförda i ditt tidigare system?}}",
     "confirm_body": "Det sista verifikatet från din SIE-import är daterat {cutoff} (verifikat som ditt tidigare system daterade efter importen räknas inte). {count, plural, one {Raden är daterad} other {Raderna är daterade}} {same, select, yes {{first}} other {{first} till {last}}} och har inget kopplat i Accounted.",
@@ -23960,7 +23960,7 @@
     "show_ignored": "Visa ignorerade",
     "show_ignored_alt": "Visa ignorerade transaktioner",
     "failed": "Raderna kunde inte markeras. Försök igen.",
-    "line_on_accounts": "{count, plural, one {# bankrad} other {# bankrader}} på {accounts} är från tiden före {date}, som redan finns i bokföringen från ditt tidigare system.",
+    "line_on_accounts": "{count, plural, one {# bankrad} other {# bankrader}} på {accounts} är från tiden före {date} och finns redan i bokföringen från ditt tidigare system.",
     "unknown_account": "rader på ett okänt bankkonto",
     "unassigned_account": "rader utan bankkonto",
     "matched_title": "Raderna fanns redan i bokföringen",
