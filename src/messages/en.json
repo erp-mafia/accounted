@@ -15,6 +15,7 @@
   },
   "common": {
     "unknown_error": "Unknown error",
+    "save_no_answer": "We got no answer, so it may have been saved. Look in the list before you save again.",
     "skip_to_content": "Skip to content",
     "viewer_disabled_tooltip": "You only have viewer access in this company",
     "page_not_found": "This page does not exist",
@@ -11224,6 +11225,7 @@
     "invoice_registered_and_matched_description": "Arrival number: {number}. Marked as paid.",
     "invoice_registered_match_failed_title": "Invoice registered: could not match",
     "register_invoice_failed_title": "Could not register invoice",
+    "register_no_answer": "We got no answer, so the invoice may have been registered. Look among the supplier invoices before you register it again.",
     "uncredit_failed_title": "Could not undo credit note",
     "uncredit_and_register_success_title": "Credit undone and invoice registered",
     "uncredit_but_register_failed_title": "Credit undone, but the new invoice could not be registered",
