@@ -35,6 +35,13 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
+### Salaries paid from the bank, purchase categories and year-end accruals (2026-12)
+
+- **New endpoint: \`POST /salary-runs/{id}/payment-orders\`** (2026-12-24, scope \`payroll:write\`): the net pay of an approved, paid or booked salary run as draft bank payments, one per employee, from the \`cash_account_id\` you name. \`?dry_run=true\` answers each payment, the total and the day first. The amounts are the run's and the accounts the employee cards'; the request states neither. Approve the drafts with \`POST /payment-orders/approve\`; a person signs them with BankID, as for supplier payments. For a run that is paid or booked, has a payment file or had a payment that did not go through it answers \`409 SALARY_RUN_BANK_PAYMENT_CONFIRMATION_REQUIRED\`: send it with \`?stage=true\`, and the person who approves it in Accounted confirms that the salaries have not been paid another way.
+- **New endpoint: \`GET /purchase-categories\`** (2026-12-24, scope \`transactions:read\`): the codes inbox items carry as \`purchase_category\`, with Swedish and English names and the BAS accounts each is usually booked on. \`?group=\` answers one group.
+- **New endpoint: \`GET /fiscal-periods/{id}/accruals-proposal\`** (2026-12-24, scope \`reports:read\`): the year-end accruals Accounted proposes for a period, today the change of the vacation liability, with balanced lines for \`POST /journal-entries\`. It books nothing and names no employee: the liability of each is on \`GET /reports/vacation-liability\`.
+- Additive; the API version date is unchanged.
+
 ### Reconciliation: one bank transaction against up to 2000 verifikat (2026-12)
 
 - **Changed: \`POST /reconciliation/accounts/{accountKey}/links\` links one bank transaction to at most 2000 existing verifikat** (2026-12-24), up from 499. The other limits are unchanged: 200 pairs and 10 000 verifikat in one request, and 499 invoices in \`POST /transactions/{id}/match-batch\`, which books them in one verifikat. A large split can take a minute or more to answer: allow for it in the client timeout, and repeat with the same \`Idempotency-Key\` when no answer came. \`gnubok_reconcile_match\` takes the same number. The API version date is unchanged.

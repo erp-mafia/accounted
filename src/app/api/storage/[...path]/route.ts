@@ -1,5 +1,6 @@
 import { createLogger } from '@/lib/logger'
 import { createServiceClient } from '@/lib/supabase/server'
+import { withStorageAnswerLimit } from '@/lib/supabase/storage-answer-limit'
 import { contentDisposition } from '@/lib/api/content-disposition'
 import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import {
@@ -265,7 +266,7 @@ async function proxy(request: Request, method: 'GET' | 'HEAD' | 'PUT'): Promise<
 
   let upstream: Response
   try {
-    upstream = await fetch(resolved.url, {
+    upstream = await withStorageAnswerLimit()(resolved.url, {
       method,
       headers,
       ...(body ? { body } : {}),

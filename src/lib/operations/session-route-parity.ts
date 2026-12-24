@@ -310,8 +310,8 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
 
   // ── Accruals (periodiseringar) ─────────────────────────────────────
   'POST /api/bookkeeping/fiscal-periods/:id/accruals': covered(
-    ['gnubok_propose_accruals', 'gnubok_create_voucher', `POST ${V}/journal-entries`],
-    'proposal is read-only and an MCP tool only; posting goes through a generic voucher on either door',
+    [`GET ${V}/fiscal-periods/:id/accruals-proposal`, 'gnubok_propose_accruals', 'gnubok_create_voucher', `POST ${V}/journal-entries`],
+    'the proposal is read-only; posting goes through a generic voucher on either door',
   ),
   'POST /api/bookkeeping/accruals/:id/dissolve': gap('P3', 'dissolve an accrual schedule early'),
   'POST /api/bookkeeping/accruals/post-due': gap('P3', 'manual trigger of the daily accrual run (list via gnubok_list_accrual_schedules)'),
@@ -1027,8 +1027,8 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
     'new version with new_version + confirm_previous_not_approved; no MCP door builds payment files',
   ),
   'POST /api/salary/runs/:id/payment/pay-via-bank': covered(
-    ['gnubok_prepare_salary_payments'],
-    'staged; for a paid or booked run the person approving in the app confirms the pay has not left another way (the route takes confirmed_unpaid, the tool never does); no v1 endpoint; approving and signing the drafts are the supplier payments\' doors',
+    [`POST ${V}/salary-runs/:id/payment-orders`, 'gnubok_prepare_salary_payments'],
+    'for a paid or booked run both doors stage, and the person approving in the app confirms the pay has not left another way (the route takes confirmed_unpaid, neither door does); approving and signing the drafts are the supplier payments\' doors',
   ),
   'POST /api/salary/runs/:id/payment/earlier-pay': uiOnly("a person's word on how much an employee has got of a salary that bank payments made here did not pay, which decides what a correction pays: never an agent's; every door that pays the correction refuses until it is given (SALARY_RUN_EARLIER_PAY_UNKNOWN)"),
   'POST /api/salary/runs/:id/payslips/send': covered([`POST ${V}/salary-runs/:id/send-payslips`, 'gnubok_send_payslips']),

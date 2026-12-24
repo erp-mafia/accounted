@@ -212,6 +212,7 @@ import {
   inboxItemsMatchTransaction,
 } from './inbox-matches'
 import { inboxItemsSetPurchaseCategory } from './inbox-purchase-category'
+import { purchaseCategoriesList } from './purchase-categories'
 import { documentsSearch } from './document-search'
 import {
   transactionsBulkBook,
@@ -248,6 +249,7 @@ import {
   journalEntriesPostDraft,
 } from './journal-entries'
 import { accrualSchedulesCancel, accrualSchedulesCreate, accrualSchedulesReplan } from './accrual-schedules'
+import { accrualsProposalGet } from './accruals-proposal'
 import {
   auditTrailList,
   reportsBehandlingshistorik,
@@ -583,6 +585,7 @@ const CORE_OPERATIONS: readonly AnyOperation[] = [
   inboxItemsMatchTransaction,
   // inbox purchase category
   inboxItemsSetPurchaseCategory,
+  purchaseCategoriesList,
   // transactions
   transactionsDelete,
   transactionsUpdate,
@@ -620,6 +623,7 @@ const CORE_OPERATIONS: readonly AnyOperation[] = [
   accrualSchedulesCreate,
   accrualSchedulesReplan,
   accrualSchedulesCancel,
+  accrualsProposalGet,
   // filing-reports
   reportsInk2,
   reportsInk3,

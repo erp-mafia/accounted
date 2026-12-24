@@ -2,7 +2,7 @@
 
 # Documents endpoints
 
-The WORM document archive (7-year legal retention: uploads are permanent) and inbox-item stamping. Link every uploaded receipt/invoice document to its journal entry. Signing requests send an archived PDF for BankID signing; each signer signs in person, and the signed copy and evidence package land in the archive.
+The WORM document archive (7-year legal retention: uploads are permanent), inbox-item stamping and the purchase categories an inbox item can carry. Link every uploaded receipt/invoice document to its journal entry. Signing requests send an archived PDF for BankID signing; each signer signs in person, and the signed copy and evidence package land in the archive.
 
 Conventions (auth, envelope, pagination, dry-run, idempotency, standard errors)
 are in SKILL.md and are not repeated per endpoint.
@@ -1799,6 +1799,79 @@ Example response `200`:
           "user_id": "8a3e…"
         },
         "removed_because": null
+      }
+    ]
+  },
+  "meta": {
+    "request_id": "req_…",
+    "api_version": "2026-05-12"
+  }
+}
+```
+
+---
+
+### `GET /api/v1/companies/{companyId}/purchase-categories`
+
+**List the purchase categories, each with the BAS accounts it is usually booked on.**
+`scope:transactions:read · risk:low · idempotent`
+
+The taxonomy inbox items read as purchase_category: stable codes (e.g. expense.software.saas) with Swedish and English names and the typical BAS accounts, the usual one first, grouped by the business-event category each is a child of (expense.software). The same for every company, and it changes only with version. Reference only: books nothing.
+
+**Use when:** Showing a category by name, mapping your own categories to Accounted's, or choosing a code for PUT /inbox-items/{id}/purchase-category.
+**Do not use for:** What a certain purchase was booked on, or the company's chart of accounts (GET /accounts): a typical account may be missing or inactive there.
+
+**Pitfalls:**
+- The accounts are typical, not decided: the booking decides the account, and the VAT is not stated here.
+- Cache on version, not on the number of codes.
+
+| Parameter | In | Type | Required | Notes |
+|---|---|---|---|---|
+| `companyId` | path | `string` | yes |  |
+| `group` | query | `"expense.software" \| "expense.telecom" \| "expense.office" \| "expense.premises" \| "expense.equipment" \| "expense.consumables" \| "expense.vehicle" \| "expense.travel" \| "expense.representation" \| "expense.marketing" \| "expense.professional_services" \| "expense.goods" \| "expense.personnel" \| "expense.education" \| "expense.insurance" \| "expense.bank_fees" \| "expense.card_fees" \| "expense.fees"` | no | Only this group: a business-event category, e.g. "expense.software". Omit for the whole taxonomy. |
+
+Response `200`:
+```ts
+{
+  data: {
+    version: string,
+    country: string,
+    groups: { group: string, name: string, name_en: string, categories: { code: string, name: string, name_en: string, accounts: string[] }[] }[]
+  },
+  meta: {
+    request_id: string,
+    api_version: string,
+    next_cursor?: string | null,
+    audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
+    partial_expansions?: string[],
+    coverage?: Record<string, unknown>
+  }
+}
+```
+
+Example response `200`:
+```json
+{
+  "data": {
+    "version": "pc-2026-10",
+    "country": "SE",
+    "groups": [
+      {
+        "group": "expense.software",
+        "name": "Programvara och IT-tjänster",
+        "name_en": "Software and IT services",
+        "categories": [
+          {
+            "code": "expense.software.saas",
+            "name": "Programvaruabonnemang (SaaS)",
+            "name_en": "Software subscriptions (SaaS)",
+            "accounts": [
+              "5420",
+              "6540"
+            ]
+          }
+        ]
       }
     ]
   },

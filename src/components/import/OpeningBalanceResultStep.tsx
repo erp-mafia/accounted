@@ -32,11 +32,7 @@ export default function OpeningBalanceResultStep({
             <XCircleIcon className="h-5 w-5 text-destructive" />
           )}
           <CardTitle>
-            {result.success
-              ? isCorrection
-                ? 'Ingående balanser korrigerade'
-                : 'Ingående balanser bokförda'
-              : 'Importen misslyckades'}
+            {t(result.success ? (isCorrection ? 'ob_result_corrected' : 'ob_result_booked') : 'ob_result_failed')}
           </CardTitle>
         </div>
       </CardHeader>
@@ -49,19 +45,19 @@ export default function OpeningBalanceResultStep({
                 <p className="font-display text-2xl tabular-nums">
                   {result.lines_created}
                 </p>
-                <p className="text-sm text-muted-foreground mt-1">Kontorader</p>
+                <p className="text-sm text-muted-foreground mt-1">{t('ob_result_lines')}</p>
               </div>
               <div className="rounded-lg p-4 text-center bg-control shadow-raised">
                 <p className="font-display text-2xl tabular-nums">
                   {formatWholeKr(result.total_debit)}
                 </p>
-                <p className="text-sm text-muted-foreground mt-1">Debet (kr)</p>
+                <p className="text-sm text-muted-foreground mt-1">{t('ob_result_debit')}</p>
               </div>
               <div className="rounded-lg p-4 text-center bg-control shadow-raised">
                 <p className="font-display text-2xl tabular-nums">
                   {formatWholeKr(result.total_credit)}
                 </p>
-                <p className="text-sm text-muted-foreground mt-1">Kredit (kr)</p>
+                <p className="text-sm text-muted-foreground mt-1">{t('ob_result_credit')}</p>
               </div>
             </div>
 
@@ -71,11 +67,11 @@ export default function OpeningBalanceResultStep({
               <p className="text-sm text-muted-foreground">{t('ob_result_resume_sie_hint')}</p>
             ) : (
               <div className="space-y-2">
-                <h4 className="text-sm font-medium">Nästa steg</h4>
+                <h4 className="text-sm font-medium">{t('ob_result_next_title')}</h4>
                 <ol className="text-sm text-muted-foreground space-y-1.5 list-decimal list-inside">
-                  <li>Granska verifikatet i bokföringen</li>
-                  <li>Kontrollera balansrapporten att beloppen stämmer</li>
-                  <li>Börja importera banktransaktioner eller skapa verifikat</li>
+                  <li>{t('ob_result_next_review')}</li>
+                  <li>{t('ob_result_next_balance')}</li>
+                  <li>{t('ob_result_next_import')}</li>
                 </ol>
               </div>
             )}
@@ -91,18 +87,18 @@ export default function OpeningBalanceResultStep({
               {result.journal_entry_id && (
                 <Button asChild variant={onResumeSieImport ? 'outline' : 'default'}>
                   <Link href={`/bookkeeping/${result.journal_entry_id}`}>
-                    Visa verifikat
+                    {t('ob_result_show_voucher')}
                     <ArrowRightIcon className="h-4 w-4 ml-2" />
                   </Link>
                 </Button>
               )}
               <Button variant="outline" asChild>
                 <Link href="/reports">
-                  Visa rapporter
+                  {t('ob_result_show_reports')}
                 </Link>
               </Button>
               <Button variant="ghost" onClick={onNewImport}>
-                Ny import
+                {t('ob_result_new_import')}
               </Button>
             </div>
           </>
@@ -110,13 +106,13 @@ export default function OpeningBalanceResultStep({
           <>
             <div className="bg-destructive/8 rounded-lg px-4 py-3">
               <p className="text-sm text-destructive">
-                {result.error || 'Ett okänt fel uppstod vid importen.'}
+                {result.error || t('ob_result_unknown_error')}
               </p>
             </div>
 
             <div className="flex gap-3">
               <Button variant="outline" onClick={onNewImport}>
-                Försök igen
+                {t('ob_result_retry')}
               </Button>
             </div>
           </>

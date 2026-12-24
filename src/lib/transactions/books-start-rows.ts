@@ -14,9 +14,10 @@
  * Setting the rows aside is the previous-system mark's selection with the day
  * before the start as its last day (lib/transactions/unlinked-open-rows.ts):
  * open rows linked to nothing get the ignore flag, nothing is booked or
- * deleted, and each row comes back one by one under Alla, Ignorerade. It is
- * refused while the company has books here: a start after a verifikat booked
- * here would set aside rows those books may need, and with imported books the
+ * deleted, each row comes back one by one under Alla, Ignorerade, and the
+ * press leaves one record in the behandlingshistorik. It is refused while the
+ * company has books here: a start after a verifikat booked here would set
+ * aside rows those books may need, and with imported books the
  * previous-system mark, which first links the rows an imported verifikat
  * fits, is the door.
  */
@@ -100,12 +101,21 @@ export type BooksStartOutcome =
  * caller (booksStartDateIssue). Throws on a database failure; rows written
  * by an earlier chunk stay written, and a retry skips them.
  */
-export async function startBooksAt(supabase: SupabaseClient, companyId: string, startDate: string): Promise<BooksStartOutcome> {
+export async function startBooksAt(
+  supabase: SupabaseClient,
+  companyId: string,
+  startDate: string,
+  userId: string,
+): Promise<BooksStartOutcome> {
   const here = await booksHere(supabase, companyId)
   if (here.own) return { ok: false, reason: 'own_verifikat' }
   if (here.previousSystem) return { ok: false, reason: 'previous_system' }
   const through = lastDayBeforeStart(startDate)
   const rows = (await findUnlinkedOpenRows(supabase, companyId, through)).filter((row) => !isFeedConnectorRow(row))
-  const written = await ignoreUnlinkedOpenRows(supabase, companyId, through, rows.map((row) => row.id))
+  const written = await ignoreUnlinkedOpenRows(supabase, companyId, through, rows.map((row) => row.id), {
+    userId,
+    reason: 'books_start',
+    date: startDate,
+  })
   return { ok: true, start_date: startDate, transaction_ids: written }
 }

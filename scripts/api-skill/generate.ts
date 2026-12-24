@@ -141,9 +141,9 @@ const GROUPS: Array<{ file: string; title: string; members: string[]; blurb: str
   {
     file: 'documents.md',
     title: 'Documents',
-    members: ['documents', 'inbox-items', 'signing-requests'],
+    members: ['documents', 'inbox-items', 'purchase-categories', 'signing-requests'],
     blurb:
-      'The WORM document archive (7-year legal retention: uploads are permanent) and inbox-item stamping. ' +
+      'The WORM document archive (7-year legal retention: uploads are permanent), inbox-item stamping and the purchase categories an inbox item can carry. ' +
       'Link every uploaded receipt/invoice document to its journal entry. ' +
       'Signing requests send an archived PDF for BankID signing; each signer signs in person, and the signed copy and evidence package land in the archive.',
   },
@@ -206,8 +206,8 @@ const GROUPS: Array<{ file: string; title: string; members: string[]; blurb: str
     title: 'Salary runs',
     members: ['salary-runs'],
     blurb:
-      'Swedish payroll runs: create -> calculate -> approve -> payment-file (pain.001 / LB) -> ' +
-      'mark-paid -> book -> generate-agi (arbetsgivardeklaration), with per-employee payslips, ' +
+      'Swedish payroll runs: create -> calculate -> approve -> payment-file (pain.001 / LB) or ' +
+      'payment-orders (draft bank payments, signed with BankID in Accounted) -> mark-paid -> book -> generate-agi (arbetsgivardeklaration), with per-employee payslips, ' +
       'draft-only line edits and :correct (rättelsekörning) for a booked run.',
   },
   {

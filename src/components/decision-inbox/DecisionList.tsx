@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button'
 import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { LIST_BLEED_CLASS } from '@/components/ui/dry-table-classes'
 import { PageHeader } from '@/components/ui/page-header'
+import { ToolbarSearch, TOOLBAR_SEARCH_END_CLASS } from '@/components/ui/toolbar-search'
 import { RowSelectCheckbox } from '@/components/ui/dry-table'
 import { ContextPicker } from '@/components/common/ContextPicker'
 import { useDoorName, type MailProvider } from '@/components/inkorg/door-icon'
@@ -34,7 +35,7 @@ import { bookPerDayHref } from '@/lib/transactions/book-per-day'
 import { shortDate } from '@/lib/inkorg/dates'
 import { OVERDUE_CHIP } from '@/lib/status-display'
 import type { NextStepList, NextStepPlace, NextStepRow, RowFold } from '@/lib/worklist/next-step-list'
-import { mailboxOfSourceKey, nextPlace, openableKeys, placeCounts, placeRows, removableItemId, type SourceKey } from '@/lib/worklist/decision-inbox'
+import { mailboxOfSourceKey, nextPlace, openableKeys, placeCounts, removableItemId, type SourceKey } from '@/lib/worklist/decision-inbox'
 import type { BulkSelection } from '@/lib/hooks/use-bulk-selection'
 import type { IntakeSourceId } from '@/lib/intake/sources'
 import { cn, formatCurrency, formatDate } from '@/lib/utils'
@@ -183,10 +184,13 @@ function useAskText(): (ask: RowAsk) => string {
  */
 export function DecisionList({
   list,
+  rows,
   shown,
   onShow,
   faceSources,
   onOpen,
+  search,
+  onSearch,
   proposalCount,
   proposalsRead,
   exactCount,
@@ -206,13 +210,19 @@ export function DecisionList({
   onMarkPreviousSystem,
   approvals,
 }: {
+  /** The list the counts are of, whatever is searched for. */
   list: NextStepList
+  /** The shown place's rows, as the search leaves them (row-search.ts). */
+  rows: readonly NextStepRow[]
   /** The place whose rows are listed (shownPlace). */
   shown: NextStepPlace
   onShow: (place: NextStepPlace) => void
   /** What the rows' faces read: the items, questions and proposals as read. */
   faceSources: RowFaceSources
   onOpen: (key: string) => void
+  /** What the shown place is searched for; '' lists every row. */
+  search: string
+  onSearch: (text: string) => void
   /** How many proposals wait in all, beyond the ones read. */
   proposalCount: number
   /** How many proposals the list reads at most. */
@@ -259,6 +269,7 @@ export function DecisionList({
   const tList = useTranslations('to_book_list')
   const tInkorg = useTranslations('inkorg')
   const tPending = useTranslations('pending')
+  const tCommon = useTranslations('common')
   const groupLabel = useGroupLabel()
   const askText = useAskText()
   const doorName = useDoorName(mailProvider)
@@ -271,7 +282,16 @@ export function DecisionList({
   const approvable = new Set(approvals ? approvals.bulk.eligible.map((op) => op.id) : [])
 
   const quiet = shown === 'pa_vag'
-  const faces = placeRows(list, shown).map((row) => {
+  // The field keeps its own text, so a key shows at once however long the list under it is.
+  const searchField = useRef<HTMLInputElement>(null)
+  const clearSearch = () => {
+    if (searchField.current) {
+      searchField.current.value = ''
+      searchField.current.focus()
+    }
+    onSearch('')
+  }
+  const faces = rows.map((row) => {
     const face = rowFace(row, faceSources)
     return { row, face, ask: face.ask ? askText(face.ask) : null }
   })
@@ -374,7 +394,8 @@ export function DecisionList({
     const title = fold.kind === 'previous' ? t('fold_previous_title') : (face.title ?? tList('unnamed'))
     const action =
       fold.kind === 'feed'
-        ? fold.cashAccountId
+        ? // It books from every row of the account: not offered beside the ones a search found.
+          fold.cashAccountId && search.trim() === ''
           ? { href: bookPerDayHref(fold.cashAccountId), label: t('fold_feed_action'), external: false }
           : null
         : fold.kind === 'portal'
@@ -522,15 +543,25 @@ export function DecisionList({
       />
       {notices}
       <div className={cn(LIST_BLEED_CLASS, 'min-w-0')}>
-        {placePicker('mx-2 mb-3 md:hidden')}
-        {/* One line over the rows, only where it says something they do not: the question every row
-            asks, said once, and what to do in Hantera and På väg. */}
-        {(shared || LEAD_KEPT.has(shown)) && (
-          <p className="px-2 pb-3 text-[13px] text-muted-foreground">
-            {shared && <span className="font-medium text-strong">{LEAD_KEPT.has(shown) ? `${shared} ` : shared}</span>}
-            {LEAD_KEPT.has(shown) && tGroups(`lead_${shown}`)}
-          </p>
-        )}
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-2 pb-3">
+          {placePicker('md:hidden')}
+          {/* One line over the rows, only where it says something they do not: the question every row
+              asks, said once, and what to do in Hantera and På väg. */}
+          {(shared || LEAD_KEPT.has(shown)) && (
+            <p className="order-last basis-full text-[13px] text-muted-foreground md:order-none md:basis-auto">
+              {shared && <span className="font-medium text-strong">{LEAD_KEPT.has(shown) ? `${shared} ` : shared}</span>}
+              {LEAD_KEPT.has(shown) && tGroups(`lead_${shown}`)}
+            </p>
+          )}
+          <ToolbarSearch
+            ref={searchField}
+            containerClassName={TOOLBAR_SEARCH_END_CLASS}
+            placeholder={tList('search_placeholder')}
+            aria-label={tList('search_placeholder')}
+            defaultValue={search}
+            onChange={(e) => onSearch(e.target.value)}
+          />
+        </div>
         {/* Why Godkänn's approve-all takes fewer than the group holds, as Att godkänna says it. */}
         {bulk && bulk.eligible.length > 0 && bulk.excluded > 0 && (
           <p className="px-2 pb-3 text-[13px] text-muted-foreground">
@@ -539,7 +570,17 @@ export function DecisionList({
         )}
         {stepLine}
         {/* A container: a row lays itself out by the list's width, which beside the menu on a tablet is a phone's. */}
-        <ul className="stagger-enter @container border-t-hairline">{faces.map((entry) => renderRow(entry))}</ul>
+        {faces.length > 0 ? (
+          <ul className="stagger-enter @container border-t-hairline">{faces.map((entry) => renderRow(entry))}</ul>
+        ) : (
+          // No hits: one muted line where the first row would be, as in Att bokföra.
+          <div className="flex flex-wrap items-center gap-x-3 px-2 py-3 text-[13px] text-muted-foreground">
+            <span>{tList('no_hits')}</span>
+            <Button variant="link" onClick={clearSearch}>
+              {tCommon('clear_search')}
+            </Button>
+          </div>
+        )}
         {shown === 'godkann' && proposalCount > proposalsRead && (
           <p className="px-2 py-3">
             <Link href="/pending" className={QUIET_LINK_CLASS}>

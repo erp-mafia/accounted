@@ -42,6 +42,7 @@ export const GET = withRouteContext('transaction.previous_system_rows', async (r
       transaction_ids: found.ids,
       first_date: found.first_date,
       last_date: found.last_date,
+      sums: found.sums,
       accounts: found.accounts,
     },
   })

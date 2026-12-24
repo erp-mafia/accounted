@@ -303,7 +303,7 @@ import { resolveAgentWorklist, verifikatNextStepKinds, type NextStepKind, type V
 import { isSkatteverketEnabled } from '@/lib/skatteverket/enabled'
 import { kontrollErrorCount, readKontrollResultat } from '@/lib/skatteverket/kontroll'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
-import { chunk, formatAmount } from '@/lib/utils'
+import { chunk, formatAmount, formatCurrency } from '@/lib/utils'
 import { ID_READ_CHUNK, readInSlices } from '@/lib/supabase/read-in-slices'
 import { filedVatPeriodsOfDates } from '@/lib/vat/filed-period-for-date'
 import { expandParty } from '@/lib/parties/party-api'
@@ -901,7 +901,6 @@ import { readTransactionWithVouchers } from '@/lib/transactions/read-with-vouche
 import { createArkivTools } from './arkiv-tools'
 import { createAffarTools } from './affar-tools'
 import { createFormationTools } from './formation-tools'
-import { createPurchaseCategoryTools } from './purchase-category-tools'
 import { createFeedTools } from './feed-tools'
 import { createByraTimeTools } from './byra-time-tools'
 import { OPEN_QUESTIONS_HOW, answerQuestionWithFact, briefingQuestion, createQuestionTools } from './question-tools'
@@ -20749,8 +20748,6 @@ export const tools: McpTool[] = [
     },
   },
 
-  ...createPurchaseCategoryTools({ readOnly: ANNOTATIONS_READ_ONLY }),
-
   {
     name: 'gnubok_create_supplier_invoice_from_inbox',
     keywords: ['leverantörsfaktura', 'inkorg', 'underlag'],
@@ -26448,6 +26445,14 @@ export const tools: McpTool[] = [
           before_date: beforeDate,
           first_date: found.first_date,
           last_date: found.last_date,
+          // One bank account holds one currency; rows of an older mix are listed per currency, as
+          // texts, since the approval card states a list of texts and drops a list of objects.
+          ...(found.sums.length === 1
+            ? found.sums[0]
+            : {
+                amount_out: found.sums.filter((s) => s.amount_out > 0).map((s) => formatCurrency(s.amount_out, s.currency)),
+                amount_in: found.sums.filter((s) => s.amount_in > 0).map((s) => formatCurrency(s.amount_in, s.currency)),
+              }),
           will_be_ignored: !restore,
           // No verifikat is written, so a locked or closed period does not block it.
           writes_verifikat: false,

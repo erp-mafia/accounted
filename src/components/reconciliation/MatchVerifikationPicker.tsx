@@ -1,6 +1,7 @@
 'use client'
 
 import { useState, useMemo } from 'react'
+import { useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Badge } from '@/components/ui/badge'
@@ -24,10 +25,11 @@ import { isStrongMatch } from '@/lib/reconciliation/match-strength'
  */
 function confidenceMark(
   confidence: number | undefined,
+  t: (key: string) => string,
 ): { label: string; variant: 'secondary' | null } | null {
   if (!confidence) return null
-  if (isStrongMatch(confidence)) return { label: 'Stark träff', variant: null }
-  return { label: 'Trolig träff', variant: 'secondary' }
+  if (isStrongMatch(confidence)) return { label: t('picker_strong_match'), variant: null }
+  return { label: t('picker_likely_match'), variant: 'secondary' }
 }
 
 /**
@@ -98,10 +100,11 @@ interface MatchPickerProps {
 export function MatchVerifikationPicker({
   glLines,
   disabled,
-  placeholder = 'Sök ver.nr, datum, belopp eller beskrivning…',
+  placeholder,
   selectedIds,
   onToggle,
 }: MatchPickerProps) {
+  const t = useTranslations('reconciliation')
   const [search, setSearch] = useState('')
 
   // Chips, in pick order, one per verifikat (a verifikat with two lines on the
@@ -128,7 +131,7 @@ export function MatchVerifikationPicker({
     // green "Stark träff" can't visually encourage an accidental double-match:
     // "Redan matchad" is the signal that matters there (N:1 stays opt-in).
     const strength =
-      (line.linked_transaction_count ?? 0) > 0 ? null : confidenceMark(line.confidence)
+      (line.linked_transaction_count ?? 0) > 0 ? null : confidenceMark(line.confidence, t)
     return (
       <div className="flex flex-wrap items-center gap-x-2 rounded-lg bg-secondary/40 px-3 py-2 text-sm bg-control shadow-raised sm:flex-nowrap">
         <span className="font-mono text-xs shrink-0">{formatVoucher(line)}</span>
@@ -175,14 +178,14 @@ export function MatchVerifikationPicker({
   const listContent =
     filtered.length === 0 ? (
       <div className="px-3 py-4 text-sm text-muted-foreground text-center">
-        Inga verifikat matchar &quot;{search}&quot;
+        {t('picker_no_match', { search })}
       </div>
     ) : (
       <div className="max-h-72 overflow-y-auto">
         {filtered.map((line) => {
           const amount = line.debit_amount > 0 ? line.debit_amount : -line.credit_amount
           const strength =
-            (line.linked_transaction_count ?? 0) > 0 ? null : confidenceMark(line.confidence)
+            (line.linked_transaction_count ?? 0) > 0 ? null : confidenceMark(line.confidence, t)
           const picked = pickedSet.has(line.journal_entry_id)
           return (
             <button
@@ -222,7 +225,7 @@ export function MatchVerifikationPicker({
                 )}
                 {(line.linked_transaction_count ?? 0) > 0 && (
                   <Badge variant="secondary" className="shrink-0 text-xs">
-                    Matchad
+                    {t('picker_matched')}
                   </Badge>
                 )}
               </span>
@@ -231,7 +234,7 @@ export function MatchVerifikationPicker({
         })}
         {glLines.length > filtered.length && (
           <div className="px-3 py-2 text-xs text-muted-foreground border-t-hairline bg-secondary/30">
-            Visar {filtered.length} av {glLines.length}: sök för att filtrera fler.
+            {t('picker_showing', { shown: filtered.length, total: glLines.length })}
           </div>
         )}
       </div>
@@ -243,7 +246,7 @@ export function MatchVerifikationPicker({
       <Input
         value={search}
         onChange={(e) => setSearch(e.target.value)}
-        placeholder={placeholder}
+        placeholder={placeholder ?? t('picker_placeholder')}
         disabled={disabled}
         className="pl-9"
       />

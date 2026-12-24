@@ -1,6 +1,6 @@
 'use client'
 
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import dynamic from 'next/dynamic'
 import { useRouter, useSearchParams } from 'next/navigation'
 import useSWR from 'swr'
@@ -34,6 +34,7 @@ import { useCompanyOptional } from '@/contexts/CompanyContext'
 import { usePreviousSystemRowsNotice } from '@/components/transactions/PreviousSystemRowsNotice'
 import { useBulkSelection } from '@/lib/hooks/use-bulk-selection'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
+import { useListViewAddress } from '@/lib/hooks/use-list-view-address'
 import { removalCanBePutBack } from '@/lib/documents/inbox-item-state'
 import { isEditableTarget, isOverlayBlocking } from '@/lib/hooks/detail-pager-guards'
 import { refreshWorklistBadges } from '@/lib/hooks/use-worklist-badges'
@@ -41,6 +42,7 @@ import { offersRemoval, type InkorgStartable } from '@/lib/inkorg/decision'
 import { mailProviderOf, sourceKeyOf } from '@/lib/inkorg/items'
 import { focusAfterChange, focusKeyAction, neighbour } from '@/lib/inkorg/focus'
 import type { InkorgPaymentAccount } from '@/lib/inkorg/payment-accounts'
+import { LIST_SEARCH_KEY, readListSearch } from '@/lib/navigation/list-view-query'
 import { IGNORED_ROWS_HREF } from '@/lib/transactions/history-filter'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import type { ReadyMatch } from '@/lib/transactions/ready-matches'
@@ -91,6 +93,7 @@ import { StartStepOrList, booksStartStepKey, readBooksStartStep } from './StartS
 import { trackInkorg } from './track'
 import { useInkorgTracking } from './use-inkorg-tracking'
 import type { RowFaceSources } from './row-face'
+import { searchPlace } from './row-search'
 import type { StageContext } from './stage-context'
 import { useRowActions } from './use-row-actions'
 
@@ -239,6 +242,22 @@ function DecisionInboxInner({
   const [wantedPlace, setWantedPlace] = useState<NextStepPlace | null>(() => parsePlace(searchParams.get(DECISION_INBOX_PLACE_PARAM)))
   // The way in the person chose to list (Inkommande's door views): none lists every row.
   const [wantedSource, setWantedSource] = useState<SourceKey | null>(() => parseSource(searchParams.get(DECISION_INBOX_SOURCE_PARAM)))
+  // The search over the shown group, kept from group to group as Att bokföra keeps it between its
+  // tabs: a purchase that gets its receipt moves from Hitta to Bokför. The address follows it.
+  const [search, setSearch] = useState(() => readListSearch(searchParams))
+  useListViewAddress(DECISION_INBOX_PATH, { [LIST_SEARCH_KEY]: search })
+  // What the field says now, for a press made while the list still follows it.
+  const typedSearch = useRef(search)
+  // Every row of the group is drawn: as a transition, a long list never holds up the next key.
+  const searchFor = (text: string) => {
+    typedSearch.current = text
+    startTransition(() => setSearch(text))
+  }
+  // Whether the list has caught up with the field: a press that acts on several rows waits for it.
+  const listed = () => typedSearch.current === search
+  // The open row the search found when it opened: it keeps its place while it is open, also when
+  // what it says changes under it (a document that has now been read).
+  const [heldKey, setHeldKey] = useState<string | null>(null)
   // A filing approved here that is filed only once it is signed: the dialog outlives its row.
   const [signingPrompt, setSigningPrompt] = useState<SigningPrompt | null>(null)
   // Godkänn's spot check before approving all (SpotCheckSample), in place of its list while open.
@@ -325,7 +344,11 @@ function DecisionInboxInner({
   const openListed = openRow === null || rowsByKey(shownList).has(openRow.key)
   // An open row shows its own place: the keys step through its group, and back lands on its tab.
   const shown = shownPlace(shownList, openRow?.place ?? wantedPlace)
-  const keys = useMemo(() => openableKeys(placeRows(shownList, shown), unfolded), [shownList, shown, unfolded])
+  // The shown group as the search leaves it: what is listed, stepped through and picked. The counts stay the whole group's.
+  const held = openKey === heldKey ? heldKey : null
+  const found = useMemo(() => searchPlace(shownList, shown, search, faceSources, held), [shownList, shown, search, faceSources, held])
+  const openFound = openRow === null || rowsByKey(found).has(openRow.key)
+  const keys = useMemo(() => openableKeys(placeRows(found, shown), unfolded), [found, shown, unfolded])
   // A row opened out of a fold keeps its fold unfolded, so the keys step through its neighbours and back lands beside it.
   const openFold = openKey ? foldKeyOf(list, openKey) : null
   useEffect(() => {
@@ -335,7 +358,13 @@ function DecisionInboxInner({
     if (openRow && openRow.place !== wantedPlace) setWantedPlace(openRow.place)
     // A row opened from an address that the chosen way in does not list: every row is listed again.
     if (!openListed) setWantedSource(null)
-  }, [openRow, wantedPlace, openListed])
+    // The same for a row the search does not find, asked once the way in lists it.
+    else if (!openFound) {
+      typedSearch.current = ''
+      setSearch('')
+    }
+    setHeldKey(openRow && openFound ? openRow.key : null)
+  }, [openRow, wantedPlace, openListed, openFound])
   const empty = list.groups.length === 0 && list.onTheWay.length === 0
   useInkorgTracking({ list, byKey, openKey, shown, loading, failed, proposalCount, entered, viaRef: openVia })
   // The next step Hem names, picked by its rule from what this list holds: the bank rows under
@@ -427,12 +456,12 @@ function DecisionInboxInner({
   // opened row would let a person remove. A row that leaves the tab leaves the selection.
   const removable = useMemo(() => {
     if (!canWrite || loading || failed) return []
-    return placeRows(shownList, shown).flatMap((row) => {
+    return placeRows(found, shown).flatMap((row) => {
       const id = removableItemId(row)
       const item = id ? items.get(id) : undefined
       return item && offersRemoval(item) ? [item] : []
     })
-  }, [canWrite, loading, failed, shownList, shown, items])
+  }, [canWrite, loading, failed, found, shown, items])
   const removableIds = useMemo(() => removable.map((item) => item.id), [removable])
   const removableSet = useMemo(() => new Set(removableIds), [removableIds])
   // The removals that can be undone: what the bar's confirm and its Ångra may promise.
@@ -458,10 +487,26 @@ function DecisionInboxInner({
     if (url.href !== window.location.href) window.history.replaceState(null, '', url)
   }, [openKey, wantedPlace, wantedSource])
 
+  // A decided row leaves the list: the next one opens by itself (the one after it, else the
+  // one before), arriving as a finished one leaves; with none left, back to the list.
+  // Before the effect that settles: a row that is gone when the list has loaded was not decided
+  // here, and only what the address asks for opens.
+  const settled = useRef(false)
+  const previousKeys = useRef<string[]>(keys)
+  useEffect(() => {
+    const previous = previousKeys.current
+    previousKeys.current = keys
+    if (!settled.current || !openKey || byKey.has(openKey) || previous.length === 0) return
+    setMotion({ direction: 1, completed: true })
+    openVia.current = 'next'
+    setOpenKey(focusAfterChange(previous, keys, openKey))
+    // Only the list drives this; the open row it reads is the one the list changed under.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [keys])
+
   // Once the list has loaded, the row the address asked for. Where it waits no more: the row
   // after it when the address names one (back from the booking screen, booked: the next one
   // opens, as Inkommande steps on), the proposal's or the question's own page, else the list.
-  const settled = useRef(false)
   const askedNext = useRef(parseRowKey(searchParams.get(DECISION_INBOX_NEXT_PARAM)))
   // An inbox item the address named (an Inkommande link, ?dokument=): the row it stands in opens.
   const askedItem = useRef(parseItemId(searchParams.get(DECISION_INBOX_ITEM_PARAM)))
@@ -482,33 +527,22 @@ function DecisionInboxInner({
       router.replace(proposalReviewHref(asked.slice(3)))
       return
     }
-    const next = askedNext.current
-    if (next && byKey.has(next)) {
+    const next = askedNext.current ? byKey.get(askedNext.current) : undefined
+    // Only one the search still finds opens by itself: any other would let go of the search.
+    if (next && rowsByKey(searchPlace(list, next.place, search, faceSources)).has(next.key)) {
       setMotion({ direction: 1, completed: true })
       openVia.current = 'next'
-      setOpenKey(next)
+      setOpenKey(next.key)
       return
     }
+    // Its group is listed instead, with the search kept.
+    if (next) setWantedPlace(next.place)
     if (asked.startsWith('q:') && questionsEnabled) {
       router.replace('/questions')
       return
     }
     setOpenKey(null)
-  }, [loading, failed, openKey, byKey, list, router, questionsEnabled])
-
-  // A decided row leaves the list: the next one opens by itself (the one after it, else the
-  // one before), arriving as a finished one leaves; with none left, back to the list.
-  const previousKeys = useRef<string[]>(keys)
-  useEffect(() => {
-    const previous = previousKeys.current
-    previousKeys.current = keys
-    if (!settled.current || !openKey || byKey.has(openKey) || previous.length === 0) return
-    setMotion({ direction: 1, completed: true })
-    openVia.current = 'next'
-    setOpenKey(focusAfterChange(previous, keys, openKey))
-    // Only the list drives this; the open row it reads is the one the list changed under.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [keys])
+  }, [loading, failed, openKey, byKey, list, search, faceSources, router, questionsEnabled])
 
   const open = useCallback((key: string) => {
     setMotion({ direction: 0, completed: false })
@@ -539,11 +573,11 @@ function DecisionInboxInner({
   // the proposals the group lists, in its order; the reads of a decided proposal follow the run.
   const godkannOps = useMemo(() => {
     if (!canWrite || shown !== 'godkann') return NO_PROPOSALS
-    return placeRows(shownList, 'godkann').flatMap((row) => {
+    return placeRows(found, 'godkann').flatMap((row) => {
       const op = row.subject.kind === 'proposal' ? read.proposals.get(row.subject.operationId) : undefined
       return op ? [op] : []
     })
-  }, [canWrite, shown, shownList, read.proposals])
+  }, [canWrite, shown, found, read.proposals])
   const readProposals = useMemo(() => [...read.proposals.values()], [read.proposals])
   const bulk = useBulkApproval({
     ops: godkannOps,
@@ -555,6 +589,7 @@ function DecisionInboxInner({
     onUndone: (failures) => setApprovalResults((previous) => recordFailures(previous, failures)),
     // The first proposal the run left out on purpose opens here, to be decided on its own.
     reviewOne: (id) => open(proposalRowKey(id)),
+    listed,
   })
   const proposalFailures = useMemo(
     () => new Map(Object.entries(approvalResults).map(([id, failure]) => [id, failureSentence(failure, tPending)])),
@@ -605,11 +640,17 @@ function DecisionInboxInner({
   })
 
   // The exact matches under Koppla: one press opens the ready-made matches' review with them.
-  const exact = useMemo(() => exactTransactionIds(list), [list])
+  // While a search is on, only the ones it found.
+  const searching = search.trim() !== ''
+  const exact = useMemo(() => exactTransactionIds(searching ? found : list), [searching, found, list])
   const [reviewing, setReviewing] = useState<readonly ReadyMatch[] | null>(null)
   const pressExact = () => {
-    trackInkorg('inkorg_exact_pressed', { count: exact.length })
-    const chosen = new Set(exact)
+    // The review takes what the field says, also while the list still follows it.
+    const typed = typedSearch.current
+    const pressed = typed === search ? exact : exactTransactionIds(typed.trim() === '' ? list : searchPlace(shownList, shown, typed, faceSources))
+    if (pressed.length === 0) return
+    trackInkorg('inkorg_exact_pressed', { count: pressed.length })
+    const chosen = new Set(pressed)
     setReviewing(toBook.readyMatches.filter((m) => chosen.has(m.transactionId)))
   }
 
@@ -638,7 +679,7 @@ function DecisionInboxInner({
     rowActions,
     focusActions,
     // Back from a page opened here (the booking screen): this row, or once it has left, the one after it.
-    backHref: decisionInboxHref(row.key, neighbour(keys, row.key, 1) ?? neighbour(keys, row.key, -1)),
+    backHref: decisionInboxHref(row.key, neighbour(keys, row.key, 1) ?? neighbour(keys, row.key, -1), search),
     handled,
     close: back,
     skip: () => (neighbour(keys, row.key, 1) ? step(1) : back()),
@@ -702,6 +743,7 @@ function DecisionInboxInner({
         <StartStepOrList help={help} onRowsSetAside={() => void handled('bank')} onShowIgnored={() => router.push(IGNORED_ROWS_HREF)}>
         <DecisionList
           list={shownList}
+          rows={placeRows(found, shown)}
           shown={shown}
           onShow={(place) => {
             showPlace(place, 'list')
@@ -709,6 +751,8 @@ function DecisionInboxInner({
           }}
           faceSources={faceSources}
           onOpen={open}
+          search={search}
+          onSearch={searchFor}
           proposalCount={proposalCount}
           proposalsRead={PROPOSALS_READ}
           notices={notices}
@@ -728,10 +772,11 @@ function DecisionInboxInner({
           stepLeads={stepOnBokfor?.kind === 'prepare'}
           onToggleFold={pressFold}
           onFoldAction={pressFoldAction}
-          onMarkPreviousSystem={() => openPreviousConfirm.current?.()}
+          // Its confirm marks every one of them: not offered beside the ones a search found.
+          onMarkPreviousSystem={searching ? undefined : () => listed() && openPreviousConfirm.current?.()}
           approvals={canWrite ? { bulk, failures: proposalFailures } : undefined}
         />
-        <RemoveSeveralBar selection={selection} selectableCount={removableIds.length} putBackIds={putBackIds} onRemoved={() => handled('document')} />
+        <RemoveSeveralBar selection={selection} selectableCount={removableIds.length} putBackIds={putBackIds} listed={listed} onRemoved={() => handled('document')} />
         {/* Godkänn's bulk bar: the proposals picked, approved or rejected together. */}
         {canWrite && bulk.selection.selectedIds.size > 0 && <BulkApproveBar bulk={bulk} canWrite={canWrite} rejecting={bulk.rejecting} />}
         {/* The way back for what was removed by mistake, for whoever may remove. */}

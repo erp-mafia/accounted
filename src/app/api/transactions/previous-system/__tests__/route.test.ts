@@ -23,6 +23,8 @@ vi.mock('@/lib/reconciliation/unattended-sweep', () => ({
 
 vi.mock('@/lib/supabase/server', () => ({
   createClient: () => Promise.resolve(db.supabase),
+  // audit_log takes the record of a press from the service role only.
+  createServiceClient: () => db.supabase,
 }))
 
 vi.mock('@/lib/company/context', () => ({
@@ -57,7 +59,7 @@ function tx(id: string, date: string, extra: Row = {}): Row {
   }
 }
 
-/** The update on transactions: applies the chain's filters, writes the rows and answers their ids. */
+/** The update on transactions: applies the chain's filters, writes the rows and answers them. */
 function writeTo(rows: Row[]): TableMockResolver {
   return (chain) => {
     let out = rows
@@ -71,7 +73,7 @@ function writeTo(rows: Row[]): TableMockResolver {
     const update = chain.find((c) => c.method === 'update')
     if (!update) return { data: out, error: null }
     for (const r of out) Object.assign(r, update.args[0] as Row)
-    return { data: out.map((r) => ({ id: r.id })), error: null }
+    return { data: out.map((r) => ({ ...r })), error: null }
   }
 }
 
@@ -146,7 +148,7 @@ describe('GET /api/transactions/previous-system', () => {
 
     const { status, body } = await parseJsonResponse<{ data: unknown }>(await get())
     expect(status).toBe(200)
-    expect(body.data).toEqual({ cutoff: null, count: 0, transaction_ids: [], first_date: null, last_date: null, accounts: [] })
+    expect(body.data).toEqual({ cutoff: null, count: 0, transaction_ids: [], first_date: null, last_date: null, sums: [], accounts: [] })
     expect(db.tables()).not.toContain('open_bank_rows')
   })
 
@@ -160,7 +162,7 @@ describe('GET /api/transactions/previous-system', () => {
 
     const { status, body } = await parseJsonResponse<{ data: unknown }>(await get())
     expect(status).toBe(200)
-    expect(body.data).toEqual({ cutoff: CUTOFF, count: 2, transaction_ids: ['a1', 'a2'], first_date: '2026-05-04', last_date: CUTOFF, accounts: [{ cash_account_id: null, count: 2 }] })
+    expect(body.data).toEqual({ cutoff: CUTOFF, count: 2, transaction_ids: ['a1', 'a2'], first_date: '2026-05-04', last_date: CUTOFF, sums: [{ currency: 'SEK', amount_out: 200, amount_in: 0 }], accounts: [{ cash_account_id: null, count: 2 }] })
   })
 
   it('counts only the chosen bank account, and every account for an id that is not a uuid', async () => {
@@ -174,7 +176,7 @@ describe('GET /api/transactions/previous-system', () => {
 
     const scoped = await parseJsonResponse<{ data: unknown }>(await get(`?cash_account_id=${first}`))
     expect(scoped.status).toBe(200)
-    expect(scoped.body.data).toEqual({ cutoff: CUTOFF, count: 1, transaction_ids: ['f1'], first_date: '2026-05-04', last_date: '2026-05-04', accounts: [{ cash_account_id: first, count: 1 }] })
+    expect(scoped.body.data).toEqual({ cutoff: CUTOFF, count: 1, transaction_ids: ['f1'], first_date: '2026-05-04', last_date: '2026-05-04', sums: [{ currency: 'SEK', amount_out: 100, amount_in: 0 }], accounts: [{ cash_account_id: first, count: 1 }] })
 
     const fallback = await parseJsonResponse<{ data: { count: number } }>(await get('?cash_account_id=not-a-uuid'))
     expect(fallback.status).toBe(200)
@@ -293,5 +295,27 @@ describe('POST /api/transactions/previous-system', () => {
       ['a2', true],
       ['b-after', false],
     ])
+  })
+
+  it('leaves one record of the press by the signed-in person, and none when nothing was marked', async () => {
+    seed([tx('a1', '2026-05-04'), tx('a2', CUTOFF)])
+    await post({ cutoff: CUTOFF })
+    await post({ cutoff: CUTOFF })
+
+    const records = db.findCalls('audit_log', 'insert')
+    expect(records).toHaveLength(1)
+    expect(records[0][0]).toMatchObject({
+      user_id: 'user-1',
+      company_id: COMPANY,
+      actor_type: 'user',
+      new_state: {
+        is_ignored: true,
+        bulk_reason: 'previous_system',
+        bulk_date: CUTOFF,
+        row_count: 2,
+        sums: [{ currency: 'SEK', amount_out: 200, amount_in: 0 }],
+        transaction_ids: ['a1', 'a2'],
+      },
+    })
   })
 })

@@ -3284,6 +3284,33 @@ describe('generateBehandlingshistorik: Beslut och förslag', () => {
     expect(resolve.mock.calls.flatMap((c: unknown[]) => c[0] as string[]).filter((id: string) => id === 'user-3')).toHaveLength(1)
   })
 
+  it('names the person an agent proposed a bulk ignore for, when somebody else approved it', async () => {
+    mockResults = {
+      fiscal_periods: [{ data: period }],
+      company_settings: [{ data: { company_name: 'T', org_number: null } }],
+    }
+    rpcResults = {
+      behandlingshistorik_sources: ledger({
+        audit: [auditRow({
+          table_name: 'transactions',
+          record_id: null,
+          old_state: { is_ignored: false },
+          new_state: {
+            is_ignored: true, bulk_reason: 'before_date', bulk_date: '2026-03-01', cash_account_id: 'acct-1', row_count: 2,
+            first_date: '2026-02-02', last_date: '2026-02-20', sums: [{ currency: 'SEK', amount_out: 300, amount_in: 0 }],
+            transaction_ids: ['tx-1', 'tx-2'],
+            proposed_by: { pending_operation_id: 'op-7', user_id: 'user-3', actor_type: 'mcp_oauth', actor_label: 'Claude' },
+          },
+        })],
+      }),
+    }
+    const resolve = vi.fn().mockResolvedValue(new Map([['user-1', 'anna@example.se'], ['user-3', 'kim@example.se']]))
+    const report = await generateBehandlingshistorik(makeClient(), 'company-1', { periodId: 'period-1' }, { resolveUserLabels: resolve })
+    const [event] = report!.events.filter((e) => e.code === 'bank_rows.ignored')
+    expect(event.actor.label).toBe('anna@example.se')
+    expect(event.details).toContain('Föreslaget av: Claude åt kim@example.se')
+  })
+
   it('lists no decision when the year has none', async () => {
     mockResults = {
       fiscal_periods: [{ data: period }],
