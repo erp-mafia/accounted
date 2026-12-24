@@ -12,6 +12,7 @@ vi.mock('@/lib/reference-data/hooks', () => {
   const chart = { accounts: [], isLoading: false }
   return { useAccounts: () => chart, usePaymentBankLedger: () => '1930' }
 })
+vi.mock('@/lib/hooks/use-bas-catalog', () => ({ useBasCatalog: () => ({ catalog: [] }) }))
 vi.mock('@/components/payments/BankHeldPaymentNotes', () => ({
   BankHeldPaymentNotes: () => null,
   useBankHeldPaymentWarnings: () => ({ warnings: [], failed: false, pending: false }),
@@ -19,12 +20,14 @@ vi.mock('@/components/payments/BankHeldPaymentNotes', () => ({
 
 import AccountCombobox from '@/components/bookkeeping/AccountCombobox'
 import { PaymentPreviewLinesCard } from '@/components/bookkeeping/PaymentPreviewLinesCard'
+import { Dialog, DialogFooter } from '@/components/ui/dialog'
 import { SupplierPaymentDialog } from '../SupplierPaymentDialog'
 
 const ROWS = [
   { account_number: '2440', debit_amount: 1100, credit_amount: 0, line_description: 'Leverantörsskuld' },
   { account_number: '1930', debit_amount: 0, credit_amount: 1100, line_description: 'Bank' },
 ]
+const card = (page: Page) => drawn(page.current).find((el) => el.type === PaymentPreviewLinesCard)!.props
 const DUPLICATE = { error: { code: 'SI_PAID_LIKELY_DUPLICATE', details: { candidates: [{ id: 'row', date: '2026-12-01', amount: -1234, description: null, merchant_name: null }] } } }
 
 /** Enters a payment the server holds as a likely duplicate, books it anyway, and answers what was sent both times. */
@@ -67,10 +70,9 @@ it('books the SEK the person typed when a likely duplicate is booked anyway', as
 })
 
 it('books the rows the person edited when a likely duplicate is booked anyway', async () => {
-  const editor = (page: Page) => drawn(page.current).find((el) => el.type === PaymentPreviewLinesCard)!.props.editor
   const [refused, forced] = await bookAnyway(async (page) => {
-    await page.act(() => editor(page).toggleEditing())
-    await page.act(() => editor(page).updateLine(1, { account_number: '1940' }))
+    await page.act(() => card(page).editor.toggleEditing())
+    await page.act(() => card(page).editor.updateLine(1, { account_number: '1940' }))
   })
   expect(refused.lines).toMatchObject([{ account_number: '2440' }, { account_number: '1940', credit_amount: 1100 }])
   expect(forced).toEqual({ ...refused, force: true })
@@ -78,9 +80,10 @@ it('books the rows the person edited when a likely duplicate is booked anyway', 
 
 describe('while a payment is on its way', () => {
   const invoice = { id: 'invoice', currency: 'EUR', remaining_amount: 100 } as never
-  async function pay(answer: () => Promise<Response>) {
+  /** The dialog with the payment sent; `given` answers it and the payments sent after it, in order. */
+  async function pay(...given: Array<() => Promise<Response>>) {
     vi.stubGlobal('fetch', async (_url: string, init?: RequestInit) =>
-      init?.method === 'POST' ? answer() : json(200, { entry_type: 'clearing', lines: ROWS, paid_sek: 1100 }),
+      init?.method === 'POST' ? given.shift()!() : json(200, { entry_type: 'clearing', lines: ROWS, paid_sek: 1100 }),
     )
     const page = await renderHook(
       () => SupplierPaymentDialog({ invoice, open: true, onOpenChange: () => {}, defaultPaymentAccount: '1930', onPaid: () => {} }),
@@ -89,26 +92,56 @@ describe('while a payment is on its way', () => {
     await page.act(() => void control(page, 'register_payment').props.onClick())
     return page
   }
+  /** The payment dialog, and the warning that opens over it. */
+  const dialog = (page: Page, n: number): Page => ({ ...page, current: drawn(page.current).filter((el) => el.type === Dialog)[n] })
+  /** The buttons in the dialog's footer, where components/ui/dialog.tsx looks for one that runs. */
+  const footer = (page: Page) => {
+    const marked = drawn(page.current).filter((el) => 'data-dialog-footer' in el.props || el.type === DialogFooter)
+    return drawn(marked).filter((el) => el.props.onClick).map((el) => [textOf(el), el.props.disabled])
+  }
 
   it('nothing in the dialog can be changed or left, so what is booked is what it shows', async () => {
     const { answer, give } = held()
     const page = await pay(() => answer)
     const locked = () => [
       ...['payment-date', 'payment-amount', 'payment-amount-sek'].map((field) => control(page, field, 0, 'onChange').props.disabled),
-      drawn(page.current).find((el) => el.type === AccountCombobox)!.props.disabled,
-      drawn(page.current).find((el) => el.props.value === 'existing' && textOf(el) === 'tab_existing_voucher')!.props.disabled,
-      control(page, 'cancel').props.disabled,
+      ...[AccountCombobox, PaymentPreviewLinesCard].map((what) => drawn(page.current).find((el) => el.type === what)!.props.disabled),
+      ...['tab_new_payment', 'tab_existing_voucher'].map((tab) => drawn(page.current).find((el) => el.props.value && textOf(el) === tab)!.props.disabled),
     ]
-    expect(locked()).toEqual(Array(6).fill(true))
+    expect(locked()).toEqual(Array(7).fill(true))
+    expect(footer(dialog(page, 0))).toEqual([['cancel', true], ['processing', true]])
     await page.act(() => give(json(409, {})))
-    expect(locked()).toEqual(Array(6).fill(false))
-    expect(redLines(page)).toContainEqual(expect.stringContaining('payment_failed_title: '))
+    expect(locked()).toEqual(Array(7).fill(false))
+    expect(footer(dialog(page, 0))).toEqual([['cancel', false], ['register_payment', false]])
+    expect(redLines(dialog(page, 0))).toEqual([expect.stringContaining('payment_failed_title: ')])
     await page.unmount()
   })
 
-  it('an answer that never comes is not said to be a refusal: a second part payment would be booked too', async () => {
-    const page = await pay(() => Promise.reject(new TypeError('Failed to fetch')))
-    expect(redLines(page)).toContain('payment_no_answer')
+  it('the rows being edited stand still too', async () => {
+    const editor = { isEditing: true, isEdited: true, lines: [], validation: { isValid: true, isBalanced: true, accountInvalid: false, totalDebit: 0, totalCredit: 0, diff: 0 } }
+    const page = await renderHook(() => PaymentPreviewLinesCard({ editor: editor as never, lines: null, canEdit: true, disabled: true }), undefined)
+    const rows = drawn(page.current).find((el) => 'data-kontering-lines' in el.props)!
+    expect([rows.type, rows.props.disabled]).toEqual(['fieldset', true])
+    await page.unmount()
+  })
+
+  it('the warning stays until the payment booked past it has its answer, which is said in it', async () => {
+    const { answer, give } = held()
+    const page = await pay(async () => json(409, DUPLICATE), () => answer)
+    await page.act(() => void control(page, 'create_voucher_anyway').props.onClick())
+    expect(footer(dialog(page, 1))).toEqual([['cancel', true], ['processing', true]])
+    await page.act(() => give(json(409, {})))
+    expect(footer(dialog(page, 1))).toEqual([['cancel', false], ['create_voucher_anyway', false]])
+    expect(redLines(dialog(page, 1))).toEqual([expect.stringContaining('payment_failed_title: ')])
+    await page.unmount()
+  })
+
+  it.each([
+    ['no connection', () => Promise.reject(new TypeError('Failed to fetch'))],
+    ['a page from the platform', async () => new Response('<html>Gateway</html>', { status: 504 })],
+  ])('%s is not said to be a refusal: a second part payment would be booked too', async (_what, answer) => {
+    const page = await pay(answer)
+    expect(redLines(dialog(page, 0))).toEqual(['payment_no_answer'])
     await page.unmount()
   })
 })

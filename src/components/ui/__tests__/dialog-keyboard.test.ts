@@ -246,7 +246,7 @@ describe('the five everyday dialogs take Enter', () => {
 
   it('marks the rows of both kontering editors', () => {
     expect(read('../../bookkeeping/KonteringLinesEditor.tsx')).toContain('data-kontering-lines=""')
-    expect(read('../../bookkeeping/PaymentPreviewLinesCard.tsx')).toContain('<div data-kontering-lines="" className="space-y-2">')
+    expect(read('../../bookkeeping/PaymentPreviewLinesCard.tsx')).toContain('data-kontering-lines=""')
   })
 
   it('the date field and the comboboxes without a combobox role are marked', () => {

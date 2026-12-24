@@ -127,7 +127,12 @@ export default function PaymentFileDialog({
         setPreviewError(getErrorMessage(body, { locale }))
         return
       }
-      setPreview(body.data as Preview)
+      const read = body.data as Preview
+      setPreview(read)
+      // What was typed stays when the lines are read again, unless less than that is left to pay now.
+      const tooMuch = ([id, typed]: [string, string]) =>
+        read.eligible.some((line) => line.id === id && (parseAmountInput(typed) ?? 0) > line.amount)
+      setAmounts((typed) => Object.fromEntries(Object.entries(typed).filter((entry) => !tooMuch(entry))))
     } catch {
       setPreviewError(getErrorMessage(null, { locale }))
     } finally {
