@@ -61,8 +61,12 @@ function addresses(value?: string | string[]): string[] {
 }
 
 /**
- * Persist a reusable delivery attempt before allocating an invoice number.
- * The unique preparing row is also the concurrency lock for one invoice send.
+ * The first step of every email send, before a number is allocated: who sends
+ * is checked, and the delivery gets its id. For a draft nothing is written:
+ * the change from draft to sent decides which of two senders emails it, so a
+ * send that is refused keeps nobody out. An issued invoice sent again has no
+ * such change, so there the id is a row that holds other senders out until the
+ * email is captured, or for 15 minutes.
  * The stateless service-role client is only transport for the service-only RPC:
  * the RPC re-authorizes userId as a writable member of companyId and scopes the
  * invoice row to the same company before it can write anything.
