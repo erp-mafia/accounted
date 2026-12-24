@@ -13,6 +13,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createTableMockSupabase } from '@/tests/helpers'
 import {
+  PaymentProviderError,
   registerPaymentInitiationProvider,
   resetPaymentInitiationProviders,
   type PaymentCancelResult,
@@ -44,6 +45,7 @@ import { syncPaymentOrderStatuses } from '../sync'
 const RCVD: ProviderPaymentState = { providerStatus: 'RCVD', status: 'submitted', messages: [] }
 const CANC: ProviderPaymentState = { providerStatus: 'CANC', status: 'cancelled', messages: [] }
 const ACSP: ProviderPaymentState = { providerStatus: 'ACSP', status: 'accepted', messages: [] }
+const CANCELLED: PaymentCancelResult = { outcome: 'cancelled', providerStatus: 'CANC' }
 
 const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }
 let db: ReturnType<typeof createTableMockSupabase>
@@ -62,12 +64,23 @@ beforeEach(() => {
   ctx = { supabase: db.supabase as never, companyId: COMPANY, userId: USER, log: log as never }
 })
 
-/** One payment whose BankID (auth-1) has run out unnoticed. `during` is the call whose answer comes late: Signera igen is done before it. */
-function lateAnswer(during: 'cancelPayment' | 'getPaymentState', cancelAnswer: PaymentCancelResult = { outcome: 'cancelled', providerStatus: 'CANC' }) {
+interface LateAnswer {
+  /** The call whose answer comes late: Signera igen is done before it. */
+  during: 'cancelPayment' | 'getPaymentState'
+  /** What the bank answers the first cancel. */
+  toCancel?: PaymentCancelResult | PaymentProviderError
+  /** The signing is old enough for the status sync's pass over abandoned ones. */
+  abandoned?: boolean
+}
+
+/** One payment whose BankID (auth-1) has run out unnoticed. */
+function lateAnswer({ during, toCancel = CANCELLED, abandoned = true }: LateAnswer) {
   const held = waitingOrder('o1', 1, { status: 'awaiting_signature' })
   const signings = [batch({ signing_target: 'payment', order_count: 1, status: 'awaiting_signature', provider_authorisation_id: 'auth-1', signing_started_at: '2026-09-30T08:00:00Z' })]
   holdSigning(db, signings[0]!, [held])
-  db.setTable('payment_order_batches', rowsTable(signings))
+  // The pass over abandoned signings asks for those started before a time.
+  const signingRows = rowsTable(signings)
+  db.setTable('payment_order_batches', (chain) => (!abandoned && chain.some((c) => c.method === 'lt') ? { data: [] } : signingRows(chain)))
   db.setTable('rpc:claim_payment_orders_for_signing', () => {
     const next = batch({ id: 'batch-2', signing_target: 'payment', order_count: 1, created_at: new Date().toISOString() })
     signings.push(next)
@@ -93,12 +106,12 @@ function lateAnswer(during: 'cancelPayment' | 'getPaymentState', cancelAnswer: P
         return { ...RCVD, providerPaymentId: 'pay-2', product: 'swedish-giro' }
       }),
       cancelPayment: vi.fn().mockImplementation(async (_, id: string) => {
-        const first = !asked
+        const answer = asked ? CANCELLED : toCancel
         asked = true
-        if (first && cancelAnswer.outcome !== 'cancelled') return cancelAnswer
-        atTheBank[id] = CANC
+        if (answer === CANCELLED) atTheBank[id] = CANC
         await late('cancelPayment')
-        return { outcome: 'cancelled', providerStatus: 'CANC' }
+        if (answer instanceof Error) throw answer
+        return answer
       }),
       getPaymentState: vi.fn().mockImplementation(async (_, id: string) => {
         await late('getPaymentState')
@@ -120,17 +133,26 @@ function lateAnswer(during: 'cancelPayment' | 'getPaymentState', cancelAnswer: P
 }
 
 describe('a bank answer about a payment that was made anew meanwhile', () => {
-  it.each([
-    ['the bank confirms Avbryt', 'cancelPayment', undefined, () => cancelPaymentOrder(ctx, { orderId: 'o1' })],
-    ['the bank does not confirm Avbryt, and reads cancelled', 'getPaymentState', { outcome: 'not_cancelled', providerStatus: null }, () => cancelPaymentOrder(ctx, { orderId: 'o1' })],
-    ['the status sync reads cancelled', 'getPaymentState', undefined, () => syncPaymentOrderStatuses(db.supabase as never, log as never)],
-  ] as const)('leaves the new payment alone, to be signed: %s', async (_, during, cancelAnswer, ask) => {
-    const { held, atTheBank } = lateAnswer(during, cancelAnswer)
+  const avbryt = () => cancelPaymentOrder(ctx, { orderId: 'o1' })
+  const sync = () => syncPaymentOrderStatuses(db.supabase as never, log as never)
+  // "Changed in the meantime, reload", never "the bank did not confirm".
+  const CHANGED = { ok: false, code: 'PAYMENT_ORDERS_WRONG_STATUS' }
 
-    await ask()
+  it.each<[string, LateAnswer, () => Promise<unknown>, object]>([
+    ['the bank confirms Avbryt', { during: 'cancelPayment' }, avbryt, CHANGED],
+    ['the bank does not confirm Avbryt, and reads cancelled', { during: 'getPaymentState', toCancel: { outcome: 'not_cancelled', providerStatus: null } }, avbryt, CHANGED],
+    ['the bank refuses Avbryt with an error, and reads cancelled', { during: 'getPaymentState', toCancel: new PaymentProviderError('Method not allowed', 'SERVICE_INVALID', false, 405) }, avbryt, CHANGED],
+    ['the status sync reads cancelled, for an abandoned signing', { during: 'getPaymentState' }, sync, { moved: 0, errors: 0 }],
+    ['the status sync reads cancelled, in its round of the payments at the bank', { during: 'getPaymentState', abandoned: false }, sync, { moved: 0, errors: 0 }],
+  ])('leaves the new payment alone, to be signed: %s', async (_, how, ask, answer) => {
+    const { held, atTheBank } = lateAnswer(how)
+
+    expect(await ask()).toMatchObject(answer)
 
     expect(atTheBank).toEqual({ 'pay-1': CANC, 'pay-2': RCVD })
     expect(held).toMatchObject({ status: 'awaiting_signature', batch_id: 'batch-2', provider_payment_id: 'pay-2', cancelled_at: null })
+    // What the bank said of the old one stays in the log: nobody asks about it again.
+    expect([...log.warn.mock.calls, ...log.error.mock.calls].flat()).toContainEqual(expect.objectContaining({ orderId: 'o1', providerPaymentId: 'pay-1' }))
 
     atTheBank['pay-2'] = ACSP
     expect(await pollPaymentSigning(ctx, { batchId: 'batch-2', signer: SIGNER })).toMatchObject({ ok: true, data: { status: 'signed' } })

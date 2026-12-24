@@ -219,6 +219,15 @@ describe('an unsigned payment the bank will not cancel (crm#1282)', () => {
     )
   })
 
+  it('says the order changed when a new signing got there first', async () => {
+    registerPaymentInitiationProvider(fakeProvider({ cancelPayment: vi.fn().mockResolvedValue(RCVD) }))
+    const order = waitingOrder('o1', 1, { status: 'submitted' })
+    db.setTable('payment_orders', (chain) => ({ data: chain.some((c) => c.method === 'update') ? [] : [order] }))
+    db.setTable('payment_order_batches', { data: abandoned(120) })
+
+    expect(await cancelPaymentOrder(ctx, { orderId: 'o1', releaseUnsigned: true })).toMatchObject({ ok: false, code: 'PAYMENT_ORDERS_WRONG_STATUS' })
+  })
+
   it('asks the bank again first and cancels as usual when it confirms this time', async () => {
     const order = waitingOrder('o1', 1, { status: 'submitted' })
     const outcome = await cancelAnswered(order, { outcome: 'cancelled', providerStatus: 'CANC' }, abandoned(120), { releaseUnsigned: true })

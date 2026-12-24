@@ -568,6 +568,10 @@ export async function cancelPaymentOrder(
     return done
   }
 
+  // The order moved on while the bank answered. Signed again it has another
+  // payment, which can still be signed: never "the bank did not confirm".
+  const movedOn: OperationOutcome<never> = { ok: false, code: 'PAYMENT_ORDERS_WRONG_STATUS', details: { payment_order_id: order.id } }
+
   // A payment the bank holds unsigned and refused to cancel (refusedWhileUnsigned,
   // or a refusal the bank's status read showed unsigned): released here on
   // request when isReleasableUnsigned allows it, otherwise refused with whether
@@ -584,8 +588,9 @@ export async function cancelPaymentOrder(
         released_unsigned: true,
         ...extra,
       })
-      if (done) ctx.log.info('unsigned bank payment released here after the bank refused its cancel', { orderId: order.id })
-      return { ok: true, data: { cancelled: done, status: done ? 'cancelled' : order.status, released_unsigned: done } }
+      if (!done) return movedOn
+      ctx.log.info('unsigned bank payment released here after the bank refused its cancel', { orderId: order.id })
+      return { ok: true, data: { cancelled: true, status: 'cancelled', released_unsigned: true } }
     }
     return {
       ok: false,
@@ -651,7 +656,7 @@ export async function cancelPaymentOrder(
     const state = await readBankState(ctx, provider, party.ctx, order)
     if (state && CLOSED_UNPAID.has(state.status)) {
       const next = await applyProviderState(writer, order, state, ctx.userId, ctx.log)
-      if (CLOSED_UNPAID.has(next)) return { ok: true, data: { cancelled: next === 'cancelled', status: next } }
+      return CLOSED_UNPAID.has(next) ? { ok: true, data: { cancelled: next === 'cancelled', status: next } } : movedOn
     }
     if (state?.status === 'submitted') {
       // Read after the bank refused, so a signing started meanwhile counts.
@@ -699,7 +704,7 @@ export async function cancelPaymentOrder(
       const state = await readBankState(ctx, provider, party.ctx, order)
       if (state && CLOSED_UNPAID.has(state.status)) {
         const next = await applyProviderState(writer, order, state, ctx.userId, ctx.log)
-        if (CLOSED_UNPAID.has(next)) return { ok: true, data: { cancelled: next === 'cancelled', status: next } }
+        return CLOSED_UNPAID.has(next) ? { ok: true, data: { cancelled: next === 'cancelled', status: next } } : movedOn
       }
       // The bank says, in this read, that it holds the payment unsigned (its
       // 'submitted': RCVD or PDNG), and no signature of it finished here:
@@ -743,8 +748,9 @@ export async function cancelPaymentOrder(
   const done = await markCancelled(order.status, { providerStatus: answer.providerStatus || 'CANC' })
   if (!done) {
     ctx.log.error('bank cancelled a payment but its order had moved on', undefined, { orderId: order.id, providerPaymentId: order.provider_payment_id })
+    return movedOn
   }
-  return { ok: true, data: { cancelled: done, status: done ? 'cancelled' : order.status } }
+  return { ok: true, data: { cancelled: true, status: 'cancelled' } }
 }
 
 /**

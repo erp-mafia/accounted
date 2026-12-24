@@ -78,5 +78,8 @@ export async function applyProviderState(
     ], log)
     return next
   }
+  // Another writer was first, or the payment was made anew since: nobody asks
+  // the bank about that one again, so what it said of it stays in the log.
+  if (moves) log.warn('bank answer not applied: its order had moved on', { orderId: order.id, providerPaymentId: order.provider_payment_id, providerStatus: state.providerStatus })
   return order.status
 }
